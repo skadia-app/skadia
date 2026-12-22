@@ -1,0 +1,162 @@
+package garmin
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Export versions use ISO strings, epoch milliseconds, or calendar components.
+// Keep optional fields raw until needed so an unfamiliar fallback never
+// invalidates a record with an authoritative timestamp.
+func exportTimeText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	if raw[0] == '"' {
+		var text string
+		_ = json.Unmarshal(raw, &text)
+		return strings.TrimSpace(text)
+	}
+	if raw[0] == '[' {
+		var c []int
+		if json.Unmarshal(raw, &c) != nil {
+			return ""
+		}
+		switch len(c) {
+		case 3:
+			return fmt.Sprintf("%04d-%02d-%02d", c[0], c[1], c[2])
+		case 6, 7:
+			ts := fmt.Sprintf("%04d-%02d-%02dT%02d:%02d:%02d", c[0], c[1], c[2], c[3], c[4], c[5])
+			if len(c) == 7 {
+				ts += fmt.Sprintf(".%09d", c[6])
+			}
+			return ts
+		}
+		return ""
+	}
+	return string(raw)
+}
+
+func parseGarminTime(s string) (time.Time, error) {
+	return parseExportInstant(s, time.UTC)
+}
+
+func parseExportInstant(s string, loc *time.Location) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC(), nil
+	}
+	if ms, err := strconv.ParseInt(s, 10, 64); err == nil && ms > 0 {
+		if len(s) == 10 {
+			return time.Unix(ms, 0).UTC(), nil
+		}
+		if len(s) == 12 || len(s) == 13 {
+			return time.UnixMilli(ms).UTC(), nil
+		}
+	}
+	wall, err := time.Parse("2006-01-02T15:04:05", s)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return localInstant(wall, loc), nil
+}
+
+// wall holds validated wall-clock fields in UTC. Using the pre-transition
+// offset picks the earlier occurrence in a fold and shifts a missing time
+// forward by the size of the gap. Explicit offsets bypass this conversion.
+func localInstant(wall time.Time, loc *time.Location) time.Time {
+	if loc == nil || loc == time.UTC {
+		return wall
+	}
+	t := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), loc)
+	start, end := t.ZoneBounds()
+	for _, change := range []time.Time{start, end} {
+		if change.IsZero() {
+			continue
+		}
+		_, before := change.Add(-time.Second).Zone()
+		_, after := change.Zone()
+		delta := wall.Unix() - change.Unix()
+		if int64(min(before, after)) <= delta && delta < int64(max(before, after)) {
+			return wall.Add(-time.Duration(before) * time.Second)
+		}
+	}
+	return t.UTC()
+}
+
+func exportDay(raw json.RawMessage) string {
+	text := exportTimeText(raw)
+	if d, err := time.Parse(time.DateOnly, text); err == nil {
+		return d.Format(time.DateOnly)
+	}
+	if d, err := parseGarminTime(text); err == nil {
+		return d.Format(time.DateOnly)
+	}
+	return ""
+}
+
+// exportInstantDay is exportDay for a field that holds an instant.
+func exportInstantDay(raw json.RawMessage, loc *time.Location) string {
+	text := exportTimeText(raw)
+	if _, err := time.Parse(time.DateOnly, text); err != nil {
+		if at, err := parseGarminTime(text); err == nil {
+			return at.In(loc).Format(time.DateOnly)
+		}
+	}
+	return exportDay(raw)
+}
+
+func observationTime(absolute, local json.RawMessage, loc *time.Location) time.Time {
+	if t, err := parseGarminTime(exportTimeText(absolute)); err == nil {
+		return t
+	}
+	t, _ := parseExportInstant(exportTimeText(local), loc)
+	return t
+}
+
+type exportMeasurement struct {
+	instant time.Time
+	key     string
+	legacy  time.Time
+}
+
+func weightMeasurement(timestamp, date json.RawMessage, source string, loc *time.Location) (exportMeasurement, error) {
+	raw := exportTimeText(timestamp)
+	if raw == "" {
+		raw = exportTimeText(date)
+	}
+	day, err := time.Parse(time.DateOnly, raw)
+	if err != nil {
+		t, err := parseGarminTime(raw)
+		if err != nil {
+			return exportMeasurement{}, err
+		}
+		// Only legacy manual entries use an unzoned midnight placeholder.
+		// Midnight on a scale, an epoch instant, or a zoned timestamp is exact.
+		if !strings.EqualFold(source, "MANUAL") || !strings.Contains(raw, "T00:00:00") || strings.ContainsAny(raw[10:], "Z+-") || t.Nanosecond() != 0 {
+			return exportMeasurement{instant: t, key: "instant:" + t.Format(time.RFC3339Nano)}, nil
+		}
+		day = t
+	}
+	instant := localInstant(day.Add(12*time.Hour), loc)
+	return exportMeasurement{instant: instant, key: "date:" + day.Format(time.DateOnly), legacy: day}, nil
+}
+
+func pressureMeasurement(timestamp, calendar json.RawMessage, loc *time.Location) (exportMeasurement, error) {
+	raw := exportTimeText(calendar)
+	wall, wallErr := time.Parse("2006-01-02T15:04:05", raw)
+	if t, err := parseGarminTime(exportTimeText(timestamp)); err == nil {
+		m := exportMeasurement{instant: t, key: "instant:" + t.Format(time.RFC3339Nano)}
+		if wallErr == nil {
+			m.legacy = wall.Truncate(time.Second)
+		}
+		return m, nil
+	}
+	if wallErr != nil {
+		return exportMeasurement{}, wallErr
+	}
+	instant := localInstant(wall, loc)
+	return exportMeasurement{instant: instant, key: "wall:" + wall.Format(time.RFC3339Nano), legacy: wall.Truncate(time.Second)}, nil
+}

@@ -1,12 +1,14 @@
 package garmin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
+	"path"
 	"strings"
 	"time"
 
@@ -30,31 +32,51 @@ func (s *StepsImporter) Description() string {
 }
 func (s *StepsImporter) Priority() int { return 40 }
 
-func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
-	files, _ := src.FindFiles("DI_CONNECT/DI-Connect-Aggregator/UDSFile_*.json")
-	if len(files) == 0 {
-		return false, 0, nil
-	}
-	// Count actual JSON records instead of using a fixed heuristic.
-	total := 0
-	for _, f := range files {
-		var records []struct{}
-		if err := src.ReadJSON(f, &records); err != nil {
-			continue
+const (
+	udsGlob       = "DI-Connect-Aggregator/UDSFile_*.json"
+	sleepGlob     = "DI-Connect-Wellness/*_sleepData.json"
+	wellnessGlob  = "DI-Connect-Wellness/*_wellnessActivities.json"
+	weightGlob    = "DI-Connect-Wellness/*_userBioMetrics.json"
+	pressureGlob  = "DI-Connect-Wellness/BloodPressureFile_*.json"
+	readinessGlob = "DI-Connect-Metrics/TrainingReadinessDTO_*.json"
+	loadGlob      = "DI-Connect-Metrics/MetricsAcuteTrainingLoad_*.json"
+	ageGlob       = "DI-Connect-Wellness/*_fitnessAgeData.json"
+	uploadsGlob   = "DI-Connect-Uploaded-Files/UploadedFiles_*.zip"
+)
+
+// Accept both the enclosing DI_CONNECT directory and its extracted contents.
+// Use the same search for detection and import so partial archives work too.
+func exportFiles(src ExportSource, pattern string) ([]string, error) {
+	var all []string
+	for _, prefix := range []string{"DI_CONNECT/", ""} {
+		files, err := src.FindFiles(prefix + pattern)
+		if err != nil {
+			return nil, err
 		}
-		total += len(records)
+		all = append(all, files...)
 	}
-	return true, total, nil
+	return all, nil
 }
 
-// parseGarminTime parses Garmin's timestamp strings (with optional fractional seconds).
-func parseGarminTime(s string) (time.Time, error) {
-	for _, f := range []string{"2006-01-02T15:04:05.0", "2006-01-02T15:04:05", "2006-01-02T15:04:05.999"} {
-		if t, err := time.Parse(f, s); err == nil {
-			return t.UTC(), nil
+func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
+	available, total := false, 0
+	for _, pattern := range []string{
+		udsGlob, sleepGlob, wellnessGlob, weightGlob, pressureGlob,
+		readinessGlob, loadGlob, ageGlob,
+	} {
+		files, err := exportFiles(src, pattern)
+		if err != nil {
+			return false, 0, err
+		}
+		for _, file := range files {
+			available = true
+			var records []json.RawMessage
+			if src.ReadJSON(file, &records) == nil {
+				total += len(records)
+			}
 		}
 	}
-	return time.Time{}, errors.New("invalid timestamp format")
+	return available, total, nil
 }
 
 // parseBodyBattery extracts min/max values from Garmin's bodyBattery JSON field.
@@ -96,20 +118,23 @@ func parseBodyBattery(raw json.RawMessage) (min, max *int) {
 
 // garminUDSRecord matches UDSFile_*.json items.
 type garminUDSRecord struct {
-	CalendarDate        string          `json:"calendarDate"`
-	TotalSteps          *int            `json:"totalSteps"`
-	DailyStepGoal       *int            `json:"dailyStepGoal"`
-	RestingHeartRate    *int            `json:"restingHeartRate"`
-	MinHeartRate        *int            `json:"minHeartRate"`
-	MaxHeartRate        *int            `json:"maxHeartRate"`
-	TotalKilocalories   *float64        `json:"totalKilocalories"`
-	ActiveKilocalories  *float64        `json:"activeKilocalories"`
-	BmrKilocalories     *float64        `json:"bmrKilocalories"`
-	TotalDistanceMeters *float64        `json:"totalDistanceMeters"`
-	HighlyActiveSeconds *int            `json:"highlyActiveSeconds"`
-	ActiveSeconds       *int            `json:"activeSeconds"`
-	AllDayStress        json.RawMessage `json:"allDayStress"`
-	BodyBattery         json.RawMessage `json:"bodyBattery"`
+	CalendarDate               string          `json:"calendarDate"`
+	IncludesWellnessData       *bool           `json:"includesWellnessData"`
+	TotalSteps                 *int            `json:"totalSteps"`
+	DailyStepGoal              *int            `json:"dailyStepGoal"`
+	CurrentDayRestingHeartRate *int            `json:"currentDayRestingHeartRate"` // Daily resting HR for this calendar date
+	RestingHeartRate           *int            `json:"restingHeartRate"`           // Platform 7-day rolling mean (reference only)
+	MinHeartRate               *int            `json:"minHeartRate"`
+	MaxHeartRate               *int            `json:"maxHeartRate"`
+	TotalKilocalories          *float64        `json:"totalKilocalories"`
+	ActiveKilocalories         *float64        `json:"activeKilocalories"`
+	BmrKilocalories            *float64        `json:"bmrKilocalories"`
+	TotalDistanceMeters        *float64        `json:"totalDistanceMeters"`
+	HighlyActiveSeconds        *int            `json:"highlyActiveSeconds"`
+	ActiveSeconds              *int            `json:"activeSeconds"`
+	AllDayStress               json.RawMessage `json:"allDayStress"`
+	BodyBattery                json.RawMessage `json:"bodyBattery"`
+	Hydration                  json.RawMessage `json:"hydration"`
 }
 
 // garminSleepRecord matches *_sleepData.json items.
@@ -143,10 +168,12 @@ type garminWellnessActivity struct {
 // garminBioMetrics matches *_userBioMetrics.json items.
 type garminBioMetrics struct {
 	Weight *struct {
-		Weight       float64 `json:"weight"`
-		BMI          float64 `json:"bmi"`
-		BodyFat      float64 `json:"bodyFat"`
-		TimestampGMT string  `json:"timestampGMT"`
+		Weight       float64         `json:"weight"`
+		BMI          float64         `json:"bmi"`
+		BodyFat      float64         `json:"bodyFat"`
+		TimestampGMT json.RawMessage `json:"timestampGMT"`
+		Date         json.RawMessage `json:"date"`
+		SourceType   string          `json:"sourceType"`
 	} `json:"weight"`
 }
 
@@ -157,32 +184,36 @@ type garminBloodPressure struct {
 		Diastolic int `json:"diastolic"`
 	} `json:"bloodPressure"`
 	MetaData *struct {
-		CalendarDate []int `json:"calendarDate"` // [year, month, day, hour, min, sec]
+		CalendarDate            json.RawMessage `json:"calendarDate"` // [year, month, day, hour, min, sec] in local time
+		MeasurementTimestampGMT json.RawMessage `json:"measurementTimestampGMT"`
 	} `json:"metaData"`
 }
 
 // garminTrainingReadiness matches TrainingReadinessDTO_*.json items.
 type garminTrainingReadiness struct {
-	CalendarDate               string   `json:"calendarDate"`
-	Score                      *int     `json:"score"`
-	Level                      *string  `json:"level"`
-	SleepScore                 *int     `json:"sleepScore"`
-	RecoveryTime               *int     `json:"recoveryTime"`
-	AcwrFactorPercent          *float64 `json:"acwrFactorPercent"`
-	StressHistoryFactorPercent *float64 `json:"stressHistoryFactorPercent"`
-	HRVFactorPercent           *float64 `json:"hrvFactorPercent"`
-	SleepHistoryFactorPercent  *float64 `json:"sleepHistoryFactorPercent"`
-	RecoveryTimeFactorPercent  *float64 `json:"recoveryTimeFactorPercent"`
-	HRVWeeklyAverage           *float64 `json:"hrvWeeklyAverage"`
+	CalendarDate               json.RawMessage `json:"calendarDate"`
+	Timestamp                  json.RawMessage `json:"timestamp"`
+	TimestampLocal             json.RawMessage `json:"timestampLocal"`
+	Score                      *int            `json:"score"`
+	Level                      *string         `json:"level"`
+	SleepScore                 *int            `json:"sleepScore"`
+	RecoveryTime               *int            `json:"recoveryTime"`
+	AcwrFactorPercent          *float64        `json:"acwrFactorPercent"`
+	StressHistoryFactorPercent *float64        `json:"stressHistoryFactorPercent"`
+	HRVFactorPercent           *float64        `json:"hrvFactorPercent"`
+	SleepHistoryFactorPercent  *float64        `json:"sleepHistoryFactorPercent"`
+	RecoveryTimeFactorPercent  *float64        `json:"recoveryTimeFactorPercent"`
+	HRVWeeklyAverage           *float64        `json:"hrvWeeklyAverage"`
 }
 
 // garminTrainingLoad matches MetricsAcuteTrainingLoad_*.json items.
 type garminTrainingLoad struct {
-	CalendarDate             int64    `json:"calendarDate"` // Unix milliseconds
-	AcwrPercent              *float64 `json:"acwrPercent"`
-	AcwrStatus               *string  `json:"acwrStatus"`
-	DailyTrainingLoadAcute   *float64 `json:"dailyTrainingLoadAcute"`
-	DailyTrainingLoadChronic *float64 `json:"dailyTrainingLoadChronic"`
+	CalendarDate             json.RawMessage `json:"calendarDate"`
+	Timestamp                json.RawMessage `json:"timestamp"`
+	AcwrPercent              *float64        `json:"acwrPercent"`
+	AcwrStatus               *string         `json:"acwrStatus"`
+	DailyTrainingLoadAcute   *float64        `json:"dailyTrainingLoadAcute"`
+	DailyTrainingLoadChronic *float64        `json:"dailyTrainingLoadChronic"`
 }
 
 // garminFitnessAge matches DI-Connect-Wellness/*_fitnessAgeData.json items.
@@ -191,33 +222,63 @@ type garminFitnessAge struct {
 	CurrentBioAge float64 `json:"currentBioAge"` // fitness age in years
 }
 
-// garminHydrationLog matches DI-Connect-Aggregator/HydrationLogFile_*.json items.
-type garminHydrationLog struct {
-	CalendarDate string  `json:"calendarDate"` // "YYYY-MM-DD"
-	ValueInML    float64 `json:"valueInML"`    // intake in ml (0 for sweat-loss entries)
-}
-
 type healthPosition struct {
 	file, record int
+	name         string // base name of the export file
 }
 
-// Yield one file at a time and retain one-based source positions for diagnostics.
+// ordered describes a record that several files or lines can repeat for one
+// day. Without a time of its own the last one in the export counts.
+func (pos healthPosition) ordered(state string, observed time.Time) model.HealthOrigin {
+	origin := model.HealthOrigin{ObservedAt: observed, ExportState: state}
+	if observed.IsZero() {
+		origin.ExportFile, origin.ExportRecord = pos.name, pos.record
+	}
+	return origin
+}
+
+// readRawRecords reads one export file as raw array elements, so a malformed
+// record cannot discard unrelated measurements in the same file. A failure is
+// reported in result.
+func readRawRecords(src ExportSource, fileIdx int, file, category string, result *ImportResult) ([]json.RawMessage, error) {
+	var rows []json.RawMessage
+	if err := src.ReadJSON(file, &rows); err != nil {
+		reason := importutil.SafeErrorReason(err)
+		slog.Warn("garmin health: cannot read file", "module", "health", "category", category, "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
+		result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d (json): %s", category, fileIdx+1, reason))
+		return nil, errors.New(reason)
+	}
+	return rows, nil
+}
+
+// readJSONFiles yields the records of all files that match glob, one file at a
+// time, with one-based source positions for diagnostics.
 func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category string, result *ImportResult) iter.Seq2[healthPosition, T] {
 	return func(yield func(healthPosition, T) bool) {
-		files, _ := src.FindFiles(glob)
+		files, err := exportFiles(src, glob)
+		if err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("health %s: %s", category, importutil.SafeErrorReason(err)))
+			return
+		}
 		for fileIdx, f := range files {
 			if ctx.Err() != nil {
 				return
 			}
-			var records []T
-			if err := src.ReadJSON(f, &records); err != nil {
-				reason := importutil.SafeErrorReason(err)
-				slog.Warn("garmin health: cannot read file", "module", "health", "category", category, "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d (json): %s", category, fileIdx+1, reason))
+			rows, err := readRawRecords(src, fileIdx, f, category, result)
+			if err != nil {
 				continue
 			}
-			for i, record := range records {
-				if ctx.Err() != nil || !yield(healthPosition{fileIdx + 1, i + 1}, record) {
+			for i, raw := range rows {
+				if ctx.Err() != nil {
+					return
+				}
+				pos := healthPosition{fileIdx + 1, i + 1, path.Base(f)}
+				var record T
+				if err := json.Unmarshal(raw, &record); err != nil {
+					pos.fail(result, category, err)
+					continue
+				}
+				if !yield(pos, record) {
 					return
 				}
 			}
@@ -241,26 +302,184 @@ func (pos healthPosition) add(result *ImportResult, category, field, reason, log
 	result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d record %d%s: %s", category, pos.file, pos.record, field, reason))
 }
 
+// exportState returns the latest data day in all health files of the export. A
+// newer export replaces the values of an older one, whatever the import order.
+// Days after the import are planning data and do not count. Instants count for
+// their day in the zone of now, so that a day still running stays the last one.
+func exportState(ctx context.Context, src ExportSource, now time.Time) string {
+	type record struct {
+		CalendarDate      json.RawMessage `json:"calendarDate"`
+		StartTimestampGMT json.RawMessage `json:"startTimestampGMT"`
+		AsOfDateGMT       json.RawMessage `json:"asOfDateGmt"`
+		Weight            *struct {
+			TimestampGMT json.RawMessage `json:"timestampGMT"`
+			Date         json.RawMessage `json:"date"`
+			SourceType   string          `json:"sourceType"`
+		} `json:"weight"`
+		MetaData *struct {
+			CalendarDate json.RawMessage `json:"calendarDate"`
+		} `json:"metaData"`
+	}
+	calendar := func(r record) string { return exportDay(r.CalendarDate) }
+	days := map[string]func(record) string{
+		udsGlob: calendar, sleepGlob: calendar, readinessGlob: calendar, loadGlob: calendar,
+		wellnessGlob: func(r record) string { return exportInstantDay(r.StartTimestampGMT, now.Location()) },
+		ageGlob:      func(r record) string { return exportInstantDay(r.AsOfDateGMT, now.Location()) },
+		weightGlob: func(r record) string {
+			if r.Weight == nil {
+				return ""
+			}
+			m, err := weightMeasurement(r.Weight.TimestampGMT, r.Weight.Date, r.Weight.SourceType, now.Location())
+			if err != nil {
+				return ""
+			}
+			return m.instant.In(now.Location()).Format(time.DateOnly)
+		},
+		pressureGlob: func(r record) string {
+			if r.MetaData == nil {
+				return ""
+			}
+			return exportDay(r.MetaData.CalendarDate)
+		},
+	}
+	today, latest := now.Format(time.DateOnly), ""
+	for glob, dayOf := range days {
+		files, err := exportFiles(src, glob)
+		if err != nil {
+			continue // The import of this file type reports it.
+		}
+		for _, file := range files {
+			var rows []json.RawMessage
+			if ctx.Err() != nil || src.ReadJSON(file, &rows) != nil {
+				continue
+			}
+			for _, raw := range rows {
+				var r record
+				if json.Unmarshal(raw, &r) != nil {
+					continue
+				}
+				if day := dayOf(r); day <= today && day > latest {
+					latest = day
+				}
+			}
+		}
+	}
+	return latest
+}
+
 func (s *StepsImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
 	result := &ImportResult{}
+	state := exportState(ctx, params.Source, time.Now().In(loadUserLocation(ctx, params.DB, params.UserID)))
 
-	result.Imported += s.importUDS(ctx, params, result)
-	result.Imported += s.importSleep(ctx, params, result)
-	result.Imported += s.importHRV(ctx, params, result)
-	result.Imported += s.importWeight(ctx, params, result)
-	result.Imported += s.importBloodPressure(ctx, params, result)
-	result.Imported += s.importTrainingReadiness(ctx, params, result)
-	result.Imported += s.importTrainingLoad(ctx, params, result)
-	result.Imported += s.importFitnessAge(ctx, params, result)
-	result.Imported += s.importHydration(ctx, params, result)
+	result.Imported += s.importUDS(ctx, params, state, result)
+	result.Imported += s.importSleep(ctx, params, state, result)
+	result.Imported += s.importHRV(ctx, params, state, result)
+	result.Imported += s.importWeight(ctx, params, state, result)
+	result.Imported += s.importBloodPressure(ctx, params, state, result)
+	result.Imported += s.importTrainingReadiness(ctx, params, state, result)
+	result.Imported += s.importTrainingLoad(ctx, params, state, result)
+	result.Imported += s.importFitnessAge(ctx, params, state, result)
 
 	// Monitoring FIT files (HRV, Ruhepuls) sind jetzt im separaten MonitoringFITImporter.
 
 	return result, ctx.Err()
 }
 
-func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, result *ImportResult) int {
-	files, _ := params.Source.FindFiles("DI_CONNECT/DI-Connect-Aggregator/UDSFile_*.json")
+func validBPM(v *int) *int {
+	if v == nil || !validRestingHR(*v) {
+		return nil
+	}
+	return v
+}
+
+// summary converts the daily record of the export.
+func (rec *garminUDSRecord) summary(userID, state string) *model.HealthDailySummary {
+	bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
+	hydrationML, hydrationGoalML := parseHydration(rec.Hydration)
+	return &model.HealthDailySummary{
+		Origin:                model.HealthOrigin{ExportState: state},
+		UserID:                userID,
+		CalendarDate:          rec.CalendarDate,
+		TotalSteps:            rec.TotalSteps,
+		StepGoal:              rec.DailyStepGoal,
+		RestingHeartRate:      validBPM(rec.CurrentDayRestingHeartRate),
+		RestingHeartRate7dAvg: validBPM(rec.RestingHeartRate),
+		MinHeartRate:          rec.MinHeartRate,
+		MaxHeartRate:          rec.MaxHeartRate,
+		TotalCalories:         rec.TotalKilocalories,
+		ActiveCalories:        rec.ActiveKilocalories,
+		BmrCalories:           rec.BmrKilocalories,
+		TotalDistanceM:        rec.TotalDistanceMeters,
+		HighlyActiveSeconds:   rec.HighlyActiveSeconds,
+		ActiveSeconds:         rec.ActiveSeconds,
+		StressAvg:             parseStressAverage(rec.AllDayStress),
+		BodyBatteryMin:        bbMin,
+		BodyBatteryMax:        bbMax,
+		HydrationML:           hydrationML,
+		HydrationGoalML:       hydrationGoalML,
+		SourceType:            "garmin",
+	}
+}
+
+// hasReadings reports whether the day has a value that was measured or entered.
+// Goals and the basal metabolic rate exist without either.
+func hasReadings(s *model.HealthDailySummary) bool {
+	for _, v := range []*int{s.TotalSteps, s.RestingHeartRate, s.RestingHeartRate7dAvg, s.MinHeartRate, s.MaxHeartRate, s.HighlyActiveSeconds, s.ActiveSeconds, s.BodyBatteryMin, s.BodyBatteryMax} {
+		if v != nil && *v > 0 {
+			return true
+		}
+	}
+	for _, v := range []*float64{s.ActiveCalories, s.TotalDistanceM, s.StressAvg, s.HydrationML} {
+		if v != nil && *v > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func parseStressAverage(raw json.RawMessage) *float64 {
+	var allDayStress struct {
+		AggregatorList []struct {
+			Type               string  `json:"type"`
+			AverageStressLevel float64 `json:"averageStressLevel"`
+		} `json:"aggregatorList"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &allDayStress) != nil {
+		return nil
+	}
+	for _, agg := range allDayStress.AggregatorList {
+		if agg.Type == "TOTAL" {
+			return &agg.AverageStressLevel
+		}
+	}
+	return nil
+}
+
+// parseHydration returns the amount of the day and its goal. Zero means unknown.
+func parseHydration(raw json.RawMessage) (amountML, goalML *float64) {
+	var hydration struct {
+		ValueInML    *float64 `json:"valueInML"`
+		GoalInML     *float64 `json:"goalInML"`
+		BaseGoalInML *float64 `json:"baseGoalInML"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &hydration) != nil {
+		return nil, nil
+	}
+	positive := func(v *float64) *float64 {
+		if v == nil || *v <= 0 {
+			return nil
+		}
+		return v
+	}
+	return positive(hydration.ValueInML), cmp.Or(positive(hydration.GoalInML), positive(hydration.BaseGoalInML))
+}
+
+func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	files, err := exportFiles(params.Source, udsGlob)
+	if err != nil {
+		result.Errors = append(result.Errors, "health uds: "+importutil.SafeErrorReason(err))
+		return 0
+	}
 	total := 0
 
 	var batchIDPtr *string
@@ -275,69 +494,34 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 		tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", "", nil, batchIDPtr, model.ImportTypeMonitoring)
 		tracker.Processing(ctx)
 
-		var records []garminUDSRecord
-		if err := params.Source.ReadJSON(f, &records); err != nil {
-			reason := importutil.SafeErrorReason(err)
-			slog.Warn("garmin health: cannot read UDS file", "module", "health", "category", "uds", "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("health uds file %d (json): %s", fileIdx+1, reason))
-			tracker.Error(ctx, errors.New(reason))
+		rows, err := readRawRecords(params.Source, fileIdx, f, "uds", result)
+		if err != nil {
+			tracker.Error(ctx, err)
 			continue
 		}
 
 		fileImported := 0
 		var failure error
-		for recIdx, rec := range records {
+		for recIdx, raw := range rows {
 			if err := ctx.Err(); err != nil {
 				failure = err
 				break
 			}
-			pos := healthPosition{fileIdx + 1, recIdx + 1}
+			pos := healthPosition{fileIdx + 1, recIdx + 1, path.Base(f)}
+			var rec garminUDSRecord
+			if err := json.Unmarshal(raw, &rec); err != nil {
+				failure = err
+				pos.fail(result, "uds", err)
+				continue
+			}
 			if rec.CalendarDate == "" {
 				failure = errors.New("invalid format")
 				pos.fail(result, "uds", failure)
 				continue
 			}
-
-			// Parse stress average from allDayStress.aggregatorList
-			var stressAvg *float64
-			if len(rec.AllDayStress) > 0 && string(rec.AllDayStress) != "null" {
-				var allDayStress struct {
-					AggregatorList []struct {
-						Type               string  `json:"type"`
-						AverageStressLevel float64 `json:"averageStressLevel"`
-					} `json:"aggregatorList"`
-				}
-				if err := json.Unmarshal(rec.AllDayStress, &allDayStress); err == nil {
-					for _, agg := range allDayStress.AggregatorList {
-						if agg.Type == "TOTAL" {
-							v := agg.AverageStressLevel
-							stressAvg = &v
-							break
-						}
-					}
-				}
-			}
-
-			bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
-
-			summary := &model.HealthDailySummary{
-				UserID:              params.UserID,
-				CalendarDate:        rec.CalendarDate,
-				TotalSteps:          rec.TotalSteps,
-				StepGoal:            rec.DailyStepGoal,
-				RestingHeartRate:    rec.RestingHeartRate,
-				MinHeartRate:        rec.MinHeartRate,
-				MaxHeartRate:        rec.MaxHeartRate,
-				TotalCalories:       rec.TotalKilocalories,
-				ActiveCalories:      rec.ActiveKilocalories,
-				BmrCalories:         rec.BmrKilocalories,
-				TotalDistanceM:      rec.TotalDistanceMeters,
-				HighlyActiveSeconds: rec.HighlyActiveSeconds,
-				ActiveSeconds:       rec.ActiveSeconds,
-				StressAvg:           stressAvg,
-				BodyBatteryMin:      bbMin,
-				BodyBatteryMax:      bbMax,
-				SourceType:          "garmin",
+			summary := rec.summary(params.UserID, state)
+			if rec.IncludesWellnessData != nil && !*rec.IncludesWellnessData && !hasReadings(summary) {
+				continue // A placeholder day.
 			}
 
 			if err := params.DB.UpsertHealthDailySummary(ctx, summary); err != nil {
@@ -350,6 +534,8 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 
 		total += fileImported
 		switch {
+		case failure == nil && fileImported == 0:
+			tracker.Skipped(ctx, "no wellness data", nil)
 		case failure == nil:
 			tracker.Completed(ctx, "")
 		case fileImported == 0:
@@ -362,9 +548,8 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 	return total
 }
 
-func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminSleepRecord](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_sleepData.json", "sleep", result)
+func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	records := readJSONFiles[garminSleepRecord](ctx, params.Source, sleepGlob, "sleep", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.SleepStartTimestampGMT == "" {
@@ -382,15 +567,24 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 			continue
 		}
 
-		// Parse sleep scores
+		// Parse sleep scores (including sub-scores matching HealthSleep.Score*).
 		var scoreOverall, scoreQuality, scoreDuration, scoreDeep, scoreRem *int
+		var scoreLight, scoreAwakeTime, scoreAwakenings, scoreCombinedAwake, scoreRestlessness, scoreInterruptions, scoreRecovery *int16
 		if len(rec.SleepScores) > 0 && string(rec.SleepScores) != "null" {
 			var scores struct {
-				OverallScore  *int `json:"overallScore"`
-				QualityScore  *int `json:"qualityScore"`
-				DurationScore *int `json:"durationScore"`
-				DeepScore     *int `json:"deepScore"`
-				RemScore      *int `json:"remScore"`
+				OverallScore           *int   `json:"overallScore"`
+				QualityScore           *int   `json:"qualityScore"`
+				DurationScore          *int   `json:"durationScore"`
+				DeepScore              *int   `json:"deepScore"`
+				RemScore               *int   `json:"remScore"`
+				LightScore             *int16 `json:"lightScore"`
+				AwakeTimeScore         *int16 `json:"awakeTimeScore"`
+				AwakeningsCountScore   *int16 `json:"awakeningsCountScore"`
+				CombinedAwakeScore     *int16 `json:"combinedAwakeScore"`
+				RestfulnessScore       *int16 `json:"restfulnessScore"`
+				SleepRestlessnessScore *int16 `json:"sleepRestlessnessScore"`
+				InterruptionsScore     *int16 `json:"interruptionsScore"`
+				RecoveryScore          *int16 `json:"recoveryScore"`
 			}
 			if err := json.Unmarshal(rec.SleepScores, &scores); err == nil {
 				scoreOverall = scores.OverallScore
@@ -398,28 +592,48 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 				scoreDuration = scores.DurationScore
 				scoreDeep = scores.DeepScore
 				scoreRem = scores.RemScore
+				scoreLight = scores.LightScore
+				scoreAwakeTime = scores.AwakeTimeScore
+				scoreAwakenings = scores.AwakeningsCountScore
+				scoreCombinedAwake = scores.CombinedAwakeScore
+				// Garmin's restfulness score maps to score_restlessness (same scale as FIT msg 346 field 10).
+				if scores.RestfulnessScore != nil {
+					scoreRestlessness = scores.RestfulnessScore
+				} else {
+					scoreRestlessness = scores.SleepRestlessnessScore
+				}
+				scoreInterruptions = scores.InterruptionsScore
+				scoreRecovery = scores.RecoveryScore
 			}
 		}
 
 		sleep := &model.HealthSleep{
-			UserID:          params.UserID,
-			CalendarDate:    rec.CalendarDate,
-			SleepStartUTC:   &startUTC,
-			SleepEndUTC:     &endUTC,
-			DeepSeconds:     rec.DeepSleepSeconds,
-			LightSeconds:    rec.LightSleepSeconds,
-			RemSeconds:      rec.RemSleepSeconds,
-			AwakeSeconds:    rec.AwakeSleepSeconds,
-			RespirationAvg:  rec.AverageRespiration,
-			AwakeCount:      rec.AwakeCount,
-			AvgSleepStress:  rec.AvgSleepStress,
-			RestlessMoments: rec.RestlessMomentCount,
-			ScoreOverall:    scoreOverall,
-			ScoreQuality:    scoreQuality,
-			ScoreDuration:   scoreDuration,
-			ScoreDeep:       scoreDeep,
-			ScoreRem:        scoreRem,
-			SourceType:      "garmin",
+			Origin:             model.HealthOrigin{ExportState: state},
+			UserID:             params.UserID,
+			CalendarDate:       rec.CalendarDate,
+			SleepStartUTC:      &startUTC,
+			SleepEndUTC:        &endUTC,
+			DeepSeconds:        rec.DeepSleepSeconds,
+			LightSeconds:       rec.LightSleepSeconds,
+			RemSeconds:         rec.RemSleepSeconds,
+			AwakeSeconds:       rec.AwakeSleepSeconds,
+			RespirationAvg:     rec.AverageRespiration,
+			AwakeCount:         rec.AwakeCount,
+			AvgSleepStress:     rec.AvgSleepStress,
+			RestlessMoments:    rec.RestlessMomentCount,
+			ScoreOverall:       scoreOverall,
+			ScoreQuality:       scoreQuality,
+			ScoreDuration:      scoreDuration,
+			ScoreDeep:          scoreDeep,
+			ScoreRem:           scoreRem,
+			ScoreLight:         scoreLight,
+			ScoreAwakeTime:     scoreAwakeTime,
+			ScoreAwakenings:    scoreAwakenings,
+			ScoreCombinedAwake: scoreCombinedAwake,
+			ScoreRestlessness:  scoreRestlessness,
+			ScoreInterruptions: scoreInterruptions,
+			ScoreRecovery:      scoreRecovery,
+			SourceType:         "garmin",
 		}
 
 		if err := params.DB.UpsertHealthSleep(ctx, sleep); err != nil {
@@ -432,9 +646,8 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 	return total
 }
 
-func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminWellnessActivity](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_wellnessActivities.json", "hrv", result)
+func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	records := readJSONFiles[garminWellnessActivity](ctx, params.Source, wellnessGlob, "hrv", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.WellnessActivityType != "HEALTH_MONITORING" {
@@ -485,6 +698,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 		// Store health snapshot (all fields from Garmin Health Snapshot feature).
 		if rmssd != nil || heartRate != nil {
 			snap := &model.HealthHRVSnapshot{
+				Origin:          model.HealthOrigin{ExportState: state},
 				UserID:          params.UserID,
 				MeasuredAtUTC:   measuredAt,
 				RmssdMS:         rmssd,
@@ -508,6 +722,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 		if stressLevel != nil {
 			stressF := float64(*stressLevel)
 			ss := &model.HealthStressSnapshot{
+				Origin:        model.HealthOrigin{ExportState: state},
 				UserID:        params.UserID,
 				MeasuredAtUTC: measuredAt,
 				StressLevel:   &stressF,
@@ -522,6 +737,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 		if spo2 != nil {
 			spo2F := float64(*spo2)
 			sp := &model.HealthSpO2Snapshot{
+				Origin:        model.HealthOrigin{ExportState: state},
 				UserID:        params.UserID,
 				MeasuredAtUTC: measuredAt,
 				SpO2Pct:       &spo2F,
@@ -536,25 +752,30 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 	return total
 }
 
-func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminBioMetrics](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_userBioMetrics.json", "weight", result)
+func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	records := readJSONFiles[garminBioMetrics](ctx, params.Source, weightGlob, "weight", result)
+	loc := loadUserLocation(ctx, params.DB, params.UserID)
 	total := 0
 	for pos, rec := range records {
 		if rec.Weight == nil || rec.Weight.Weight <= 0 {
 			continue
 		}
+		// Skip profile setting snapshots; only import actual weight measurements.
+		if strings.EqualFold(rec.Weight.SourceType, "USER_SETTING") {
+			continue
+		}
 
-		measuredAt, err := parseGarminTime(rec.Weight.TimestampGMT)
+		measurement, err := weightMeasurement(rec.Weight.TimestampGMT, rec.Weight.Date, rec.Weight.SourceType, loc)
 		if err != nil {
 			pos.report(result, "weight", "measured_at", "invalid timestamp format")
 			continue
 		}
-
 		entry := &model.HealthWeightEntry{
+			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key},
 			UserID:        params.UserID,
-			MeasuredAtUTC: measuredAt,
-			WeightG:       int(rec.Weight.Weight), // Garmin liefert bereits Gramm
+			MeasuredAtUTC: measurement.instant,
+			LegacyAt:      measurement.legacy,
+			WeightG:       int(rec.Weight.Weight), // Already in grams.
 			SourceType:    "garmin",
 		}
 		if rec.Weight.BMI > 0 {
@@ -576,26 +797,27 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, r
 	return total
 }
 
-func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminBloodPressure](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/BloodPressureFile_*.json", "blood_pressure", result)
+func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	records := readJSONFiles[garminBloodPressure](ctx, params.Source, pressureGlob, "blood_pressure", result)
+	loc := loadUserLocation(ctx, params.DB, params.UserID)
 	total := 0
 	for pos, rec := range records {
 		if rec.BloodPressure == nil || rec.MetaData == nil {
 			continue
 		}
-		cd := rec.MetaData.CalendarDate
-		if len(cd) < 6 {
+		measurement, err := pressureMeasurement(rec.MetaData.MeasurementTimestampGMT, rec.MetaData.CalendarDate, loc)
+		if err != nil {
+			pos.report(result, "blood_pressure", "measured_at", "invalid timestamp format")
 			continue
 		}
-
-		measuredAt := time.Date(cd[0], time.Month(cd[1]), cd[2], cd[3], cd[4], cd[5], 0, time.UTC)
-
+		measuredAt := measurement.instant
 		sys := rec.BloodPressure.Systolic
 		dia := rec.BloodPressure.Diastolic
 		bp := &model.HealthBloodPressure{
+			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key},
 			UserID:        params.UserID,
 			MeasuredAtUTC: measuredAt,
+			LegacyAt:      measurement.legacy,
 			Systolic:      &sys,
 			Diastolic:     &dia,
 			SourceType:    "garmin",
@@ -611,18 +833,25 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 	return total
 }
 
-func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminTrainingReadiness](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Metrics/TrainingReadinessDTO_*.json", "readiness", result)
-	total := 0
+func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	records := readJSONFiles[garminTrainingReadiness](ctx, params.Source, readinessGlob, "readiness", result)
+
+	// Submit every non-empty observation to the same per-field merge used
+	// across files and separate imports. Count unique days for progress.
+	loc := loadUserLocation(ctx, params.DB, params.UserID)
+	days := make(map[string]bool)
 	for pos, rec := range records {
-		if rec.CalendarDate == "" {
+		calDate := exportDay(rec.CalendarDate)
+		if calDate == "" || (rec.Score == nil && rec.Level == nil && rec.SleepScore == nil &&
+			rec.RecoveryTime == nil && rec.AcwrFactorPercent == nil && rec.HRVFactorPercent == nil &&
+			rec.SleepHistoryFactorPercent == nil && rec.StressHistoryFactorPercent == nil &&
+			rec.RecoveryTimeFactorPercent == nil && rec.HRVWeeklyAverage == nil) {
 			continue
 		}
-
 		r := &model.HealthReadinessScore{
 			UserID:                 params.UserID,
-			CalendarDate:           rec.CalendarDate,
+			CalendarDate:           calDate,
+			Origin:                 pos.ordered(state, observationTime(rec.Timestamp, rec.TimestampLocal, loc)),
 			Score:                  rec.Score,
 			Level:                  rec.Level,
 			SleepScore:             rec.SleepScore,
@@ -640,26 +869,26 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 			pos.fail(result, "readiness", err)
 			continue
 		}
-		total++
+		days[calDate] = true
 	}
-	slog.Info("garmin health: imported training readiness scores", "count", total)
-	return total
+	slog.Info("garmin health: imported training readiness scores", "count", len(days))
+	return len(days)
 }
 
-func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminTrainingLoad](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_*.json", "training_load", result)
-	total := 0
+func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	records := readJSONFiles[garminTrainingLoad](ctx, params.Source, loadGlob, "training_load", result)
+
+	days := make(map[string]bool)
 	for pos, rec := range records {
-		if rec.CalendarDate == 0 {
+		calDate := exportDay(rec.CalendarDate)
+		if calDate == "" || (rec.DailyTrainingLoadAcute == nil && rec.DailyTrainingLoadChronic == nil &&
+			rec.AcwrPercent == nil && rec.AcwrStatus == nil) {
 			continue
 		}
-
-		calDate := time.UnixMilli(rec.CalendarDate).UTC().Format("2006-01-02")
-
 		load := &model.HealthTrainingLoad{
 			UserID:       params.UserID,
 			CalendarDate: calDate,
+			Origin:       pos.ordered(state, observationTime(rec.Timestamp, nil, nil)),
 			ATLAcute:     rec.DailyTrainingLoadAcute,
 			CTLChronic:   rec.DailyTrainingLoadChronic,
 			AcwrPct:      rec.AcwrPercent,
@@ -671,15 +900,14 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 			pos.fail(result, "training_load", err)
 			continue
 		}
-		total++
+		days[calDate] = true
 	}
-	slog.Info("garmin health: imported training load records", "count", total)
-	return total
+	slog.Info("garmin health: imported training load records", "count", len(days))
+	return len(days)
 }
 
-func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminFitnessAge](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_fitnessAgeData.json", "fitness_age", result)
+func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+	records := readJSONFiles[garminFitnessAge](ctx, params.Source, ageGlob, "fitness_age", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.AsOfDateGmt == "" || rec.CurrentBioAge <= 0 {
@@ -692,6 +920,7 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 		}
 		age := rec.CurrentBioAge
 		fa := &model.HealthFitnessAge{
+			Origin:       model.HealthOrigin{ExportState: state},
 			UserID:       params.UserID,
 			CalendarDate: calDate,
 			FitnessAge:   &age,
@@ -704,48 +933,5 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 		total++
 	}
 	slog.Info("garmin health: imported fitness age records", "count", total)
-	return total
-}
-
-func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams, result *ImportResult) int {
-	// Per-day valueInML entries are aggregated and saved to health_daily_summary.hydration_ml.
-	// Only entries with valueInML > 0 (actual intake, not sweat-loss) are counted.
-	records := readJSONFiles[garminHydrationLog](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Aggregator/HydrationLogFile_*.json", "hydration", result)
-
-	type dayTotal struct {
-		first healthPosition
-		ml    float64
-	}
-	hydrationByDate := map[string]*dayTotal{}
-	var days []string
-	for pos, rec := range records {
-		if rec.CalendarDate == "" || rec.ValueInML <= 0 {
-			continue
-		}
-		if hydrationByDate[rec.CalendarDate] == nil {
-			hydrationByDate[rec.CalendarDate] = &dayTotal{first: pos}
-			days = append(days, rec.CalendarDate)
-		}
-		hydrationByDate[rec.CalendarDate].ml += rec.ValueInML
-	}
-
-	total := 0
-	for _, calDate := range days {
-		day := hydrationByDate[calDate]
-		pos, ml := day.first, day.ml
-		summary := &model.HealthDailySummary{
-			UserID:       params.UserID,
-			CalendarDate: calDate,
-			HydrationML:  &ml,
-			SourceType:   "garmin",
-		}
-		if err := params.DB.UpsertHealthDailySummary(ctx, summary); err != nil {
-			pos.fail(result, "hydration", err)
-			continue
-		}
-		total++
-	}
-	slog.Info("garmin health: imported hydration records", "count", total)
 	return total
 }

@@ -319,7 +319,7 @@ func TestDecodeMonitoringBSourcePriority(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			parsed, err := decodeMonitoringB(raw, "synthetic-user")
+			parsed, err := decodeMonitoringB(raw, "synthetic-user", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -357,7 +357,7 @@ func TestDecodeMonitoringBFirstNonNilFieldWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := decodeMonitoringB(raw, "synthetic-user")
+	parsed, err := decodeMonitoringB(raw, "synthetic-user", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestDecodeMonitoringBFirstNonNilFieldWins(t *testing.T) {
 	if hsaOnly.HeartRate == nil || *hsaOnly.HeartRate != 91 {
 		t.Errorf("HSA-only sample = %+v", hsaOnly)
 	}
-	if parsed.RestingHRByDate["2026-01-01"] != 45 {
-		t.Errorf("resting HR = %v", parsed.RestingHRByDate)
+	if parsed.RestingHR.Daily["2026-01-01"].Value != 45 {
+		t.Errorf("resting HR = %v", parsed.RestingHR)
 	}
 }

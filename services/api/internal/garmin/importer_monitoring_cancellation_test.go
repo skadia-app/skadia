@@ -178,7 +178,8 @@ func TestMonitoringCountsOnlyForProgressConsumer(t *testing.T) {
 			if progress {
 				want = 2
 			}
-			if err != nil || result.Imported != 1 || src.finds != want || src.opens != want {
+			// Every search covers both directory layouts.
+			if err != nil || result.Imported != 1 || src.finds != 2*want || src.opens != want {
 				t.Fatalf("result=%+v err=%v finds=%d opens=%d", result, err, src.finds, src.opens)
 			}
 		})
