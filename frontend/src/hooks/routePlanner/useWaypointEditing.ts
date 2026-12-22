@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import type { RouteWaypoint } from '@/api/routes'
-import { legKey, legKeys, withoutLegWork, withPendingLegs, withWaypoints } from './legWork'
+import { legKey, legKeys, withPendingLegs, withWaypoints } from './legWork'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, segmentKey } from './stats'
 import { joinLegs } from './waypointLegs'
@@ -62,9 +62,13 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
   const removeWaypoint = useCallback(
     (wpId: string) => {
       updateState(s => {
-        const remaining = s.waypoints.filter(w => w.id !== wpId)
-        // Without the legs of this waypoint when they cannot become one.
-        return withWaypoints(withoutImportedMarker(s, wpId) ?? s, remaining)
+        const idx = s.waypoints.findIndex(w => w.id === wpId)
+        if (idx < 0) return s
+        const remaining = s.waypoints.filter((_, i) => i !== idx)
+        const joined = withoutImportedMarker(s, wpId)
+        if (joined) return withWaypoints(joined, remaining)
+        const [before, after] = [s.waypoints[idx - 1], s.waypoints[idx + 1]]
+        return withPendingLegs(withWaypoints(s, remaining), before && after ? [legKey(before, after)] : [])
       })
     },
     [updateState],
@@ -82,16 +86,16 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
     [updateState],
   )
 
+  // Legs between waypoints that stay neighbours in the same direction keep their line.
   const reorderWaypoints = useCallback(
     (waypoints: RouteWaypoint[]) => {
       updateState(s => {
-        const withoutLines = {
-          ...withoutLegWork(s, legKeys(s.waypoints)),
-          segments: [],
-          statsCache: {},
-          routeStats: null,
-        }
-        return withPendingLegs(withWaypoints(withoutLines, waypoints), legKeys(waypoints))
+        if (waypoints.every((waypoint, i) => waypoint.id === s.waypoints[i]?.id)) return s
+        const old = new Set(legKeys(s.waypoints))
+        return withPendingLegs(
+          withWaypoints(s, waypoints),
+          legKeys(waypoints).filter(key => !old.has(key)),
+        )
       })
     },
     [updateState],

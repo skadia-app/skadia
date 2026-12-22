@@ -272,6 +272,24 @@ describe('useRoutePlanner keeps every line in step with its waypoints', () => {
     expect(requests.map(request => request.profile)).toEqual(['mtb', expect.stringMatching(/^brouter:/), 'mtb'])
   })
 
+  it('calculates the gap after removing a waypoint', async () => {
+    const { result, requests } = await renderWith(savedRoute(['a', 'b', 'c', 'd']))
+    await act(async () => result.current.removeWaypoint('b'))
+    expect(requests.map(({ from, to }) => [from, to])).toEqual([
+      [
+        [47, 11],
+        [47.2, 11.2],
+      ],
+    ])
+    await requests[0].succeed()
+    expect(legs(result)).toEqual(['a-c', 'c-d'])
+
+    // At the end of the route, only the leg goes.
+    await act(async () => result.current.removeWaypoint('d'))
+    expect(legs(result)).toEqual(['a-c'])
+    expect(requests).toHaveLength(1)
+  })
+
   it('keeps the line at an imported place while another leg is calculated', async () => {
     const route = savedRoute(['a', 'b', 'c', 'd', 'e'])
     route.waypoints[1] = { ...route.waypoints[1], poi_name: 'Test spring' }
@@ -285,6 +303,65 @@ describe('useRoutePlanner keeps every line in step with its waypoints', () => {
     expect(requests).toHaveLength(1)
     expect(result.current.isCalculating).toBe(false)
   })
+
+  it('calculates only new pairs after reordering', async () => {
+    const { result, requests } = await renderWith(savedRoute(['a', 'b', 'c', 'd']))
+    const kept = result.current.segments[0]
+    const [a, b, c, d] = result.current.waypoints
+    await act(async () => result.current.reorderWaypoints([c, a, b, d]))
+
+    expect(result.current.waypoints.map(wp => wp.type)).toEqual(['start', 'via', 'via', 'end'])
+    expect(result.current.segments).toEqual([kept])
+    expect(result.current.segments[0]).toBe(kept)
+    for (const request of [...requests]) await request.succeed()
+    expect(requests.map(({ from, to }) => [from, to])).toEqual([
+      [c.latlng, a.latlng],
+      [b.latlng, d.latlng],
+    ])
+    expect(legs(result)).toEqual(['c-a', 'a-b', 'b-d'])
+  })
+
+  it('keeps drawn and pending legs whose waypoints stay neighbours after reordering', async () => {
+    const route = savedRoute(['a', 'b', 'c', 'd'])
+    route.segments[0] = { ...route.segments[0], mode: 'offroad', control_points: [] }
+    const { result, requests } = await renderWith(route)
+    const drawn = result.current.segments[0]
+    await act(async () => result.current.moveWaypoint('d', [47.4, 11.4]))
+    const [a, b, c, d] = result.current.waypoints
+    await act(async () => result.current.reorderWaypoints([c, d, a, b]))
+
+    expect(result.current.segments).toEqual([expect.objectContaining({ from_waypoint: 'c' }), drawn])
+    expect(requests.map(({ from, to }) => [from, to])).toEqual([
+      [c.latlng, d.latlng],
+      [d.latlng, a.latlng],
+    ])
+    await requests[0].succeed()
+    await requests[1].succeed()
+    expect(legs(result)).toEqual(['c-d', 'd-a', 'a-b'])
+  })
+
+  it.each(['reordering', 'removing a waypoint'])(
+    'shows way details after %s only when they cover the whole route',
+    async action => {
+      const route = savedRoute(['a', 'b', 'c', 'd'])
+      const { result, requests } = await renderWith({
+        ...route,
+        enrichment: { enrichment_version: 1, forest_pct: 0.5 },
+      })
+      expect(result.current.routeStats?.forest_pct).toBe(0.5)
+      const [a, b, c, d] = result.current.waypoints
+      await act(async () => {
+        if (action === 'reordering') result.current.reorderWaypoints([c, a, b, d])
+        else result.current.removeWaypoint('b')
+      })
+      await requests[0].succeed({ forest_pct: 1 })
+      expect(result.current.routeStats).toBeNull()
+
+      await act(async () => void result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+      for (let i = 1; i < requests.length; i++) await requests[i].succeed({ forest_pct: 1 })
+      expect(result.current.routeStats?.forest_pct).toBe(1)
+    },
+  )
 
   it('does not take an answer from before the same route was loaded again', async () => {
     const route = savedRoute(['a', 'b'])
