@@ -955,6 +955,18 @@
         "forests": "Bosques",
         "visitedPois": "Paradas visitadas",
         "amenities": "Paradas (teselas)"
+      },
+      "time": {
+        "label": "Fecha para {{name}}",
+        "current": "Actual",
+        "earlier": "{{name}}: fecha anterior",
+        "later": "{{name}}: fecha siguiente",
+        "loading": "Cargando las fechas…",
+        "unreachable": "Ahora mismo no se pueden cargar las fechas disponibles.",
+        "none": "El servicio no indica ninguna fecha.",
+        "drawing": "Cargando el mapa para esta fecha…",
+        "noData": "No hay datos para esta fecha (comprobado en el centro del mapa).",
+        "failed": "El servicio no entrega ahora mismo el mapa para esta fecha."
       }
     },
     "customMapPanel": {

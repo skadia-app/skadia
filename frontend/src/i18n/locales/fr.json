@@ -955,6 +955,18 @@
         "forests": "Forêts",
         "visitedPois": "Haltes visitées",
         "amenities": "Haltes (tiles)"
+      },
+      "time": {
+        "label": "Date pour {{name}}",
+        "current": "Actuel",
+        "earlier": "{{name}} : date précédente",
+        "later": "{{name}} : date suivante",
+        "loading": "Chargement des dates…",
+        "unreachable": "Les dates disponibles ne peuvent pas être chargées pour le moment.",
+        "none": "Le service n’indique aucune date.",
+        "drawing": "Chargement de la carte pour cette date…",
+        "noData": "Aucune donnée pour cette date (vérifié au centre de la carte).",
+        "failed": "Le service ne fournit pas la carte pour cette date pour le moment."
       }
     },
     "customMapPanel": {

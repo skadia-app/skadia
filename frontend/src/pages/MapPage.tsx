@@ -32,6 +32,7 @@ import { useSegmentLayer } from './map/useSegmentLayer'
 import { useGeographicOverlays } from './map/useGeographicOverlays'
 import { PlannerSidebar, PlannerDialogs, PlannerProfile } from './map/PlannerPanels'
 import { MapLayerPicker } from './map/MapLayerPicker'
+import { OverlayTimes } from './map/OverlayTimes'
 import { ViewModePicker } from './map/ViewModePicker'
 import { LocationDialogs } from './map/LocationDialogs'
 import { LocationTagPopup } from './map/LocationTagPopup'
@@ -89,7 +90,7 @@ function LoadedMapPage() {
   const [showSegments, setShowSegments] = useState(false)
   const route = useMapPlanner(mapRef, styleVersion, catalog)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
-  const { panel, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
+  const { panel, times, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
   const { overlayState } = panel
 
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
@@ -175,7 +176,9 @@ function LoadedMapPage() {
               isMapTilesLoading={isMapTilesLoading}
               terraIncognitaFetching={terraIncognitaFetching}
               terraIncognitaData={terraIncognitaData}
-            />
+            >
+              <OverlayTimes {...times} />
+            </ViewModePicker>
 
             {/* Geocoding search — centered, drops below buttons on narrow widths */}
             <div

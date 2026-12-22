@@ -955,6 +955,18 @@
         "forests": "Boschi",
         "visitedPois": "Soste visitate",
         "amenities": "Soste (tiles)"
+      },
+      "time": {
+        "label": "Data per {{name}}",
+        "current": "Attuale",
+        "earlier": "{{name}}: data precedente",
+        "later": "{{name}}: data successiva",
+        "loading": "Caricamento delle date…",
+        "unreachable": "Al momento non è possibile caricare le date disponibili.",
+        "none": "Il servizio non indica alcuna data.",
+        "drawing": "Caricamento della mappa per questa data…",
+        "noData": "Nessun dato per questa data (verificato al centro della mappa).",
+        "failed": "Al momento il servizio non fornisce la mappa per questa data."
       }
     },
     "customMapPanel": {

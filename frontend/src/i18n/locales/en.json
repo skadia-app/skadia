@@ -955,6 +955,18 @@
         "forests": "Forests",
         "visitedPois": "Visited food stops",
         "amenities": "Food stops (tiles)"
+      },
+      "time": {
+        "label": "Time for {{name}}",
+        "current": "Current",
+        "earlier": "{{name}}: earlier time",
+        "later": "{{name}}: later time",
+        "loading": "Loading the times …",
+        "unreachable": "The available times cannot be loaded at the moment.",
+        "none": "The service does not list any times.",
+        "drawing": "Loading the map for this time …",
+        "noData": "No data for this time (checked in the middle of the map).",
+        "failed": "The service does not deliver the map for this time at the moment."
       }
     },
     "customMapPanel": {
