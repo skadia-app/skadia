@@ -2742,21 +2742,51 @@ test_profile_install_reports_only_files_others_cannot_read() {
         || fail "reported: $(cat "$dir/err")"
 }
 
+# Prepares $1 for brouter-build-segments.sh with a builder stub that writes
+# the segment E5_N45 and a cp stub that logs its targets.
+prepare_segment_build() {
+    mkdir -p "$1/scripts" "$1/bin" "$1/data/brouter/profiles"
+    cp "$ROOT/scripts/brouter-build-segments.sh" "$1/scripts/"
+    touch "$1/data/brouter/brouter-server-all.jar" "$1/data/brouter/profiles/lookups.dat" "$1/map.osm.pbf"
+    printf '#!/bin/sh\ncase "$*" in *WayLinker*) echo segment > segments/E5_N45.rd5 ;; esac\n' > "$1/bin/java"
+    printf '#!/bin/sh\necho "$2" >> "%s/copies"\nexec "%s" "$@"\n' "$1" "$(command -v cp)" > "$1/bin/cp"
+    chmod +x "$1/bin/java" "$1/bin/cp"
+}
+
 # A segment gets its final name only when it is complete, also when the
 # working directory is on another file system.
 test_segment_build_copies_to_a_temporary_name() {
     local dir
     dir="$(mktemp -d)"
-    mkdir -p "$dir/scripts" "$dir/bin" "$dir/data/brouter/profiles"
-    cp "$ROOT/scripts/brouter-build-segments.sh" "$dir/scripts/"
-    touch "$dir/data/brouter/brouter-server-all.jar" "$dir/data/brouter/profiles/lookups.dat" "$dir/map.osm.pbf"
-    printf '#!/bin/sh\ncase "$*" in *WayLinker*) echo segment > segments/E5_N45.rd5 ;; esac\n' > "$dir/bin/java"
-    printf '#!/bin/sh\necho "$2" >> "%s/copies"\nexec "%s" "$@"\n' "$dir" "$(command -v cp)" > "$dir/bin/cp"
-    chmod +x "$dir/bin/java" "$dir/bin/cp"
-    JAVA_HOME='' PATH="$dir/bin:$PATH" bash "$dir/scripts/brouter-build-segments.sh" "$dir/map.osm.pbf" > "$dir/out"
+    prepare_segment_build "$dir"
+    (umask 077 && JAVA_HOME='' PATH="$dir/bin:$PATH" bash "$dir/scripts/brouter-build-segments.sh" "$dir/map.osm.pbf" > "$dir/out")
     [[ "$(cat "$dir/copies")" == "$dir/data/brouter/segments/E5_N45."*.rd5.tmp ]] || fail "copied to $(cat "$dir/copies")"
-    [ "$(ls -A "$dir/data/brouter/segments")" = E5_N45.rd5 ] || fail "files: $(ls -A "$dir/data/brouter/segments")"
+    local files="" f
+    for f in "$dir/data/brouter/segments"/* "$dir/data/brouter/segments"/.[!.]*; do
+        [ -e "$f" ] && [ "$f" != "$dir/data/brouter/segments/.E5_N45.rd5.lock" ] && files+="${f##*/} "
+    done
+    [ "$files" = "E5_N45.rd5 " ] || fail "files: $(ls -A "$dir/data/brouter/segments")"
     assert_file_mode "$dir/data/brouter/segments/E5_N45.rd5" 644
+    if command -v flock >/dev/null 2>&1; then
+        # Readable for the API, also under a strict umask of the caller.
+        assert_file_mode "$dir/data/brouter/segments/.E5_N45.rd5.lock" 644
+    fi
+}
+
+# The move of a built segment takes the lock file the API uses for the tile;
+# where locking fails, the segment still moves.
+test_segment_build_moves_under_the_tile_lock() {
+    local dir status
+    for status in 0 1; do
+        dir="$(mktemp -d)"
+        prepare_segment_build "$dir"
+        printf '#!/bin/sh\necho "$1" >> "%s/locks"\n[ %s = 0 ] || exit 1\nshift\nexec "$@"\n' "$dir" "$status" > "$dir/bin/flock"
+        chmod +x "$dir/bin/flock"
+        JAVA_HOME='' PATH="$dir/bin:$PATH" bash "$dir/scripts/brouter-build-segments.sh" "$dir/map.osm.pbf" > "$dir/out"
+        [ "$(cat "$dir/locks")" = "$dir/data/brouter/segments/.E5_N45.rd5.lock" ] || fail "locked: $(cat "$dir/locks")"
+        [ "$(cat "$dir/data/brouter/segments/E5_N45.rd5")" = segment ] || fail "flock exit $status: segment not moved"
+        [ "$(ls "$dir/data/brouter/segments")" = E5_N45.rd5 ] || fail "flock exit $status: files: $(ls -A "$dir/data/brouter/segments")"
+    done
 }
 
 # Prepares $1 with the download script and a compose stub that logs its calls;
