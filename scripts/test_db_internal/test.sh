@@ -657,7 +657,7 @@ test_gc_drops_db_whose_first_migration_failed() {
   assert_db_dropped "$db" "gc drops the database of a removed worktree whose migration failed"
 }
 
-test_gc_drops_db_of_replaced_worktree() {
+test_gc_keeps_dbs_at_existing_worktree() {
   # shellcheck source=lib.sh
   source "$SCRIPT_DIR/lib.sh"
   local repo parent own
@@ -670,13 +670,13 @@ test_gc_drops_db_of_replaced_worktree() {
 
   (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
 
-  assert_db_dropped "${FIX}0000000000b1" "gc drops a week-old DB whose path holds another worktree"
+  assert_db_kept "${FIX}0000000000b1" "gc keeps an old DB while its path holds a worktree"
   assert_db_kept "${FIX}0000000000b4" "gc keeps a recently used DB whose path holds another worktree"
   assert_db_kept "$own" "gc keeps a week-old DB of the worktree at its path"
 }
 
-# The database of an instance is listed with the name of the instance, and
-# only its own last use counts: the worktree is still there in both cases.
+# Instance databases remain registered while their worktree exists, even
+# when the last use is old. Removing the worktree makes them GC candidates.
 test_instance_databases_are_listed_and_cleaned_up() {
   # shellcheck source=lib.sh
   source "$SCRIPT_DIR/lib.sh"
@@ -693,7 +693,103 @@ test_instance_databases_are_listed_and_cleaned_up() {
     "inspect shows the name of the instance"
   (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
   assert_db_kept "$used" "gc keeps the DB of an instance after a new run"
-  assert_db_dropped "$unused" "gc drops the DB of an instance after a week without use"
+  assert_db_kept "$unused" "gc keeps an old instance DB while its worktree exists"
+
+  rm -rf "$repo"
+  (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
+  assert_db_dropped "$unused" "gc drops the old instance DB after its worktree is removed"
+}
+
+# Keep a running instance through a worktree move even if its old
+# registration has not been refreshed and there are no database connections.
+test_gc_keeps_active_instance_without_db_connection() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local fixture_old fixture_moved fixture_dir fixture_db fixture_lock
+  local fixture_bad_path fixture_record=
+  fixture_dir="$(mktemp -d)" || return 1
+  cleanup_dirs+=("$fixture_dir")
+  fixture_old="$fixture_dir/worktree"
+  fixture_moved="$fixture_dir/moved"
+  git init -q "$fixture_old" || return 1
+  fixture_db="$(cd "$fixture_old" && SKADIA_TEST_DB_INSTANCE=compiling worktree_db_name)" || return 1
+  fixture_lock="$(worktree_db_lock_file "${fixture_db#"$FIX"}")" || return 1
+  cleanup_paths+=("$fixture_lock")
+
+  # shellcheck disable=SC2329 # The stubs and callback are invoked indirectly.
+  (
+    # Stub every database boundary; the only client count is zero.
+    psql_admin() {
+      case "${1:-}" in
+        --set=re=*) printf '%s\n' "$fixture_db" ;;
+        --set=db=*) echo 0 ;;
+        -c) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+    gc_registration() {
+      if [ -n "$fixture_record" ]; then
+        printf '%s' "$fixture_record"
+        return
+      fi
+      local reads last_used=1.500000
+      reads="$(cat "$fixture_dir/reads")" || return 1
+      printf '%s\n' "$((reads + 1))" > "$fixture_dir/reads" || return 1
+      if [ "$fixture_refresh" = yes ] && [ "$reads" -gt 0 ]; then
+        last_used=2.500000
+      fi
+      printf '%s\t%s\t%s\n' "$fixture_old" "$last_used" "$((8 * 86400 + reads))"
+    }
+    drop_test_database() { printf '%s\n' "$1" >> "$fixture_dir/dropped"; }
+    collect_fixture() {
+      echo 0 > "$fixture_dir/reads" || return 1
+      (cd "$fixture_dir" && cmd_gc "")
+    }
+
+    fixture_refresh=no
+    : > "$fixture_dir/dropped" || exit 1
+    (cd "$fixture_old" && SKADIA_TEST_DB_INSTANCE=compiling cmd_with_worktree_db_lock collect_fixture) || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "" \
+      "gc keeps an active instance at an existing worktree" || exit 1
+
+    mv -- "$fixture_old" "$fixture_moved" || exit 1
+    assert_eq "$(cd "$fixture_moved" && SKADIA_TEST_DB_INSTANCE=compiling worktree_db_name)" "$fixture_db" \
+      "moving a worktree within its filesystem preserves the instance name" || exit 1
+    (cd "$fixture_moved" && SKADIA_TEST_DB_INSTANCE=compiling cmd_with_worktree_db_lock collect_fixture) || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "" \
+      "gc keeps a moved active instance with no DB connection" || exit 1
+
+    # The characters are legal in worktree names, but not unambiguous in
+    # the tab-separated registration. In both cases the prefix alone is gone.
+    for fixture_bad_path in "$fixture_old"$'\tworktree' "$fixture_old"$'\nworktree'; do
+      mv -- "$fixture_moved" "$fixture_bad_path" || exit 1
+      fixture_record="$fixture_bad_path"$'\t1\t691200\n'
+      collect_fixture || exit 1
+      assert_eq "$(cat "$fixture_dir/dropped")" "" \
+        "gc rejects a registration with a tab or newline in the worktree path" || exit 1
+      mv -- "$fixture_bad_path" "$fixture_moved" || exit 1
+    done
+
+    for fixture_record in \
+      "$fixture_old"$'\tinvalid\t691200\n' \
+      "$fixture_old"$'\t1\tinvalid\n' \
+      "$fixture_old"$'\t1\t691200\n/another-worktree\t2\t691200\n' \
+      "$fixture_old"$'\t1\t691200\n\n'; do
+      collect_fixture || exit 1
+      assert_eq "$(cat "$fixture_dir/dropped")" "" \
+        "gc rejects malformed and multiline registration records" || exit 1
+    done
+    fixture_record=
+    rm -rf -- "$fixture_moved" || exit 1
+    fixture_refresh=yes
+    collect_fixture || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "" \
+      "gc keeps an unlocked orphan when the registration changes before recheck" || exit 1
+    fixture_refresh=no
+    collect_fixture || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "$fixture_db" \
+      "gc collects an unlocked orphan whose registration is unchanged"
+  )
 }
 
 test_gc_drops_db_with_timescaledb_scheduler() {
@@ -901,8 +997,9 @@ run_test test_gc_keeps_locked_worktree_db
 run_test test_gc_follows_moved_worktree
 run_test test_gc_uses_database_comment_registration
 run_test test_gc_drops_db_whose_first_migration_failed
-run_test test_gc_drops_db_of_replaced_worktree
+run_test test_gc_keeps_dbs_at_existing_worktree
 run_test test_instance_databases_are_listed_and_cleaned_up
+run_test test_gc_keeps_active_instance_without_db_connection
 run_test test_gc_drops_db_with_timescaledb_scheduler
 run_test test_gc_races_with_connecting_client
 run_test test_gc_outside_git_repository

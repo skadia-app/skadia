@@ -109,10 +109,15 @@ migrations_fingerprint_for_root() {
   )
 }
 
+worktree_db_lock_file() {
+  [[ "$1" =~ ^[0-9a-f]{12}$ ]] || return 1
+  printf '/tmp/skadia-test-db-%s.lock' "$1"
+}
+
 cmd_with_worktree_db_lock() {
   local slug lock_file
-  slug="$(worktree_slug)"
-  lock_file="/tmp/skadia-test-db-${slug}.lock"
+  slug="$(worktree_slug)" || return 1
+  lock_file="$(worktree_db_lock_file "$slug")" || return 1
 
   exec 9>"$lock_file"
   flock -x 9 || { echo "test_db.sh: could not acquire lock $lock_file" >&2; return 1; }
@@ -284,10 +289,6 @@ SQL
 : "${SKADIA_TEST_DB_AUTO_GC_INTERVAL:=3600}"
 # gc never drops a database that was used more recently than this.
 TEST_DB_GC_MIN_IDLE_SECONDS=3600
-# A database whose recorded path now holds a different worktree (removed and
-# recreated at the same path) is dropped after this much idle time, and so is
-# a further database of a worktree (SKADIA_TEST_DB_INSTANCE).
-TEST_DB_GC_REPLACED_IDLE_SECONDS=604800
 
 TEST_DB_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -392,33 +393,49 @@ locked_worktree_paths() {
     /^locked/ { print path }'
 }
 
-# gc_registration prints "<worktree_path>\t<idle_seconds>" for a database
-# registered by this script, or nothing. The database comment written by
-# register_test_db takes precedence; databases created before it existed are
-# read from their _test_meta table.
+# gc_registration prints "<worktree_path>\t<last_used_epoch>\t<idle_seconds>"
+# or nothing. The path and timestamp are stable across reads unless the
+# registration changed. The database comment takes precedence over _test_meta.
 gc_registration() {
   local db="$1" reg
-  reg="$(psql_admin --set=db="$db" 2>/dev/null <<'SQL'
-SELECT substring(c FROM E'\nworktree_path=([^\n\t]*)$') || E'\t'
-  || (floor(extract(epoch FROM now()))
-      - substring(c FROM E'\nlast_used_epoch=([0-9]{1,12})\n')::bigint)::bigint
+  reg="$(psql_admin --set=db="$db" 2>/dev/null <<'SQL' && printf '.'
+SELECT path || E'\t' || last_used || E'\t'
+  || (floor(extract(epoch FROM now())) - last_used)::bigint
 FROM (
-  SELECT shobj_description(oid, 'pg_database') AS c
-  FROM pg_database WHERE datname = :'db'
-) d
-WHERE c LIKE E'skadia-test-db v1\n%';
+  SELECT substring(c FROM E'\nworktree_path=([^\n\t]*)$') AS path,
+         substring(c FROM E'\nlast_used_epoch=([0-9]{1,12})\n')::bigint AS last_used
+  FROM (
+    SELECT shobj_description(oid, 'pg_database') AS c
+    FROM pg_database WHERE datname = :'db'
+  ) d
+  WHERE c LIKE E'skadia-test-db v1\n%'
+) registration
+WHERE path IS NOT NULL AND last_used IS NOT NULL;
 SQL
-)" || reg=""
-  if [ -n "$reg" ]; then
-    printf '%s\n' "$reg"
+)" || return 1
+  if [ "$reg" != '.' ]; then
+    printf '%s' "${reg%.}"
     return 0
   fi
   PGPASSWORD="$SKADIA_TEST_PG_PASSWORD" psql \
     -h "$SKADIA_TEST_PG_HOST" -p "$SKADIA_TEST_PG_PORT" \
     -U "$SKADIA_TEST_PG_USER" -d "$db" \
     -tA -F $'\t' -v ON_ERROR_STOP=1 --no-psqlrc \
-    -c "SELECT worktree_path, floor(extract(epoch FROM now() - last_used_at))::bigint
-        FROM _test_meta WHERE id = 1" 2>/dev/null || true
+    -c "SELECT worktree_path, extract(epoch FROM last_used_at),
+              floor(extract(epoch FROM now() - last_used_at))::bigint
+        FROM _test_meta WHERE id = 1" 2>/dev/null
+}
+
+# Require one complete row. A sentinel prevents command substitution from
+# hiding extra newlines. A legacy worktree path can contain tabs or newlines;
+# never mistake its first field for the full path of a missing worktree.
+gc_read_registration() {
+  local raw reg record_re=$'^/[^\t\n]*\t-?[0-9]+([.][0-9]+)?\t-?[0-9]+$'
+  raw="$(gc_registration "$1" && printf '.')" || return 1
+  [[ "$raw" == *$'\n.' ]] || return 1
+  reg="${raw%$'\n.'}"
+  [[ "$reg" =~ $record_re ]] || return 1
+  printf '%s' "$reg"
 }
 
 # gc_drop_database drops one orphaned database. It never terminates sessions:
@@ -442,6 +459,28 @@ SQL
   fi
   return 0
 }
+
+# Serialize local collection with ensure/run, which may have no database
+# connection yet. A moved worktree still uses the same lock when its identity
+# is unchanged. The subshell releases the lock on every exit path.
+gc_drop_orphan_locked() (
+  local db="$1" slug="$2" registration="$3" path="$4"
+  local lock_file lock_fd reg idle locked
+  lock_file="$(worktree_db_lock_file "$slug")" || return 2
+  { exec {lock_fd}>>"$lock_file"; } 2>/dev/null || return 2
+  flock -n "$lock_fd" 2>/dev/null || return 2
+
+  reg="$(gc_read_registration "$db")" || return 2
+  idle="${reg##*$'\t'}"
+  [ "${reg%$'\t'*}" = "$registration" ] || return 2
+  [ "$idle" -ge "$TEST_DB_GC_MIN_IDLE_SECONDS" ] || return 2
+  [ "$(registered_worktree_state "$path")" = missing ] || return 2
+  locked="$(locked_worktree_paths)" || return 2
+  if grep -Fxq -- "$path" <<<"$locked"; then
+    return 2
+  fi
+  gc_drop_database "$db"
+)
 
 # cmd_gc drops test databases whose registered worktree no longer exists.
 # With --auto (used by ensure/run) it skips when another gc is running and
@@ -480,33 +519,26 @@ SELECT datname FROM pg_database WHERE datname ~ :'re' ORDER BY datname;
 SQL
 )" || return 1
 
-  local db reg path idle state rc reason path_slug
+  local db reg registration path idle state rc
   while IFS= read -r db; do
     [ -n "$db" ] || continue
     if [ "$db" = "$current_db" ]; then
       continue
     fi
-    reg="$(gc_registration "$db")"
-    path="${reg%%$'\t'*}"
-    idle="${reg#*$'\t'}"
-    if [ -z "$reg" ] || [ -z "$path" ] || [[ ! "$idle" =~ ^-?[0-9]+$ ]]; then
-      [ "$log_keep" -eq 0 ] || echo "$prefix $db has no _test_meta - leaving alone" >&2
+    if ! reg="$(gc_read_registration "$db")"; then
+      [ "$log_keep" -eq 0 ] || echo "$prefix $db has no valid registration - leaving alone" >&2
       continue
     fi
+    registration="${reg%$'\t'*}"
+    path="${registration%%$'\t'*}"
+    idle="${reg##*$'\t'}"
     state="$(registered_worktree_state "$path")"
-    reason="worktree $path gone"
     case "$state" in
       present)
-        # The path holds a worktree, but maybe not the one this database
-        # belongs to: the name carries the slug of its worktree. The name of
-        # an instance never matches.
-        path_slug="$(worktree_slug_for_path "$path" 2>/dev/null)" || continue
-        if [ -z "$path_slug" ] || [ "${db#"$prefix_re"}" = "$path_slug" ] \
-            || [ "$idle" -lt "$TEST_DB_GC_REPLACED_IDLE_SECONDS" ]; then
-          continue
-        fi
-        reason="unused for a week and not the usual database of $path"
-        ;;
+        # A run can hold its instance lock while compiling without a database
+        # connection. A stale registration alone cannot prove it is unused.
+        # Keep every database at a live worktree, including named instances.
+        continue ;;
       invalid)
         [ "$log_keep" -eq 0 ] || echo "$prefix $db: $path exists but is not a Git worktree - leaving alone" >&2
         continue ;;
@@ -523,10 +555,10 @@ SQL
       continue
     fi
     rc=0
-    gc_drop_database "$db" || rc=$?
+    gc_drop_orphan_locked "$db" "${db#"$prefix_re"}" "$registration" "$path" || rc=$?
     case "$rc" in
-      0) echo "$prefix dropped $db ($reason)" >&2 ;;
-      2) [ "$log_keep" -eq 0 ] || echo "$prefix $db is in use - leaving alone" >&2 ;;
+      0) echo "$prefix dropped $db (worktree $path gone)" >&2 ;;
+      2) [ "$log_keep" -eq 0 ] || echo "$prefix $db is in use or no longer collectible - leaving alone" >&2 ;;
       *) echo "$prefix could not drop $db" >&2; failures=$((failures + 1)) ;;
     esac
   done <<< "$dbs"
