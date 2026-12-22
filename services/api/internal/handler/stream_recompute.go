@@ -6,14 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 )
 
@@ -393,15 +397,44 @@ type streamDerivedResult struct {
 	StartedAt time.Time
 }
 
-// recomputeAerobicDecoupling derives the aerobic decoupling from the stored
-// streams. Without a stream the value stays. The caller holds the activity's
-// post-process lock.
-func (h *Handler) recomputeAerobicDecoupling(ctx context.Context, activityID string) error {
-	points, _, err := h.DB.GetEffectiveStreamPoints(ctx, activityID)
+// recomputePointTotals derives from the stored streams what the activity itself
+// stores: the aerobic decoupling and, for a recording with a second power
+// channel, the power totals of the activity and its laps. Without a stream the
+// values stay. The caller holds the activity's post-process lock.
+func (h *Handler) recomputePointTotals(ctx context.Context, act *model.Activity) error {
+	points, meta, err := h.DB.GetEffectiveStreamPoints(ctx, act.ID)
 	if err != nil || len(points) == 0 {
 		return err
 	}
-	return h.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(points)})
+	fields := map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(points)}
+	if activityutil.HasDeveloperPower(points) {
+		if totals, ok := pmc.PowerTotalsOf(points); ok {
+			fields["avg_power_w"], fields["max_power_w"], fields["normalized_power_w"] = totals.AvgW, totals.MaxW, nilIfZero(totals.NormalizedW)
+			fields["min_power_w"] = nilIfZero(totals.MinW)
+			fields["variability_index"] = nil
+			maps.Copy(fields, enrichment.PowerRatioFields(totals.AvgW, totals.NormalizedW, derefFloat(act.AvgHeartRate)))
+		}
+		if err := h.recomputeLapPower(ctx, act.ID, points, meta.Sources.RecordingKind); err != nil {
+			return err
+		}
+	}
+	return h.DB.UpdateEnrichmentFields(ctx, act.ID, fields)
+}
+
+// recomputeLapPower derives the power of the laps from the whole stored
+// recording: trims and splits keep all laps. shown, the points of the activity
+// itself, decide which power applies.
+func (h *Handler) recomputeLapPower(ctx context.Context, activityID string, shown []model.StreamPoint, kind model.RecordingKind) error {
+	points, err := h.DB.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		return err
+	}
+	window := editor.Window{From: &shown[0].Time, To: &shown[len(shown)-1].Time}
+	window.FillPower(points, kind)
+	return h.DB.UpdateLapPower(ctx, activityID, func(start, end time.Time) (avg, highest, normalized *int) {
+		lap := pmc.LapPower(points, start, end)
+		return positiveWatts(lap.AvgW), positiveWatts(float64(lap.MaxW)), positiveWatts(lap.NormalizedW)
+	})
 }
 
 // recomputeStreamDerived recomputes the results derived from an activity's
@@ -489,14 +522,14 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		}
 	}
 
+	if err := h.recomputePointTotals(ctx, act); err != nil {
+		errs = append(errs, fmt.Errorf("totals of the points: %w", err))
+	}
 	if err := h.recomputeBestEffortsAndRunningForm(ctx, userID, activityID, act.SportType, true, true); err != nil {
 		errs = append(errs, err)
 	}
 	if _, err := h.recomputeActivityTSS(ctx, userID, activityID); err != nil {
 		errs = append(errs, fmt.Errorf("training load: %w", err))
-	}
-	if err := h.recomputeAerobicDecoupling(ctx, activityID); err != nil {
-		errs = append(errs, fmt.Errorf("aerobic decoupling: %w", err))
 	}
 	res.StartedAt = act.StartedAt
 	return res, errors.Join(errs...)

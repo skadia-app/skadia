@@ -7,6 +7,7 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -92,17 +93,17 @@ func applySuuntoSessionMetrics(data *model.ActivityData, session *mesgdef.Sessio
 				continue
 			}
 			if v, ok := df["estimated_vo2_max"]; ok && data.SuuntoVO2max == nil {
-				if f, ok := devValueToFloat64(v); ok {
+				if f, ok := activityutil.DeveloperFieldNumber(v); ok {
 					data.SuuntoVO2max = &f
 				}
 			}
 			if v, ok := df["peak_epoc"]; ok && data.SuuntoPeakEPOC == nil {
-				if f, ok := devValueToFloat64(v); ok {
+				if f, ok := activityutil.DeveloperFieldNumber(v); ok {
 					data.SuuntoPeakEPOC = &f
 				}
 			}
 			if v, ok := df["recovery_time"]; ok && data.SuuntoRecoveryTimeH == nil {
-				if f, ok := devValueToFloat64(v); ok {
+				if f, ok := activityutil.DeveloperFieldNumber(v); ok {
 					f = normalizeRecoveryTimeHours(f, recoveryUnit)
 					data.SuuntoRecoveryTimeH = &f
 				}

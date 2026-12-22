@@ -3,7 +3,27 @@ package model
 import (
 	"slices"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
+
+// RecordingKind is what the power rule has to know about a recording besides
+// its points (activityutil.FillPower).
+type RecordingKind struct {
+	// Merged marks an activity merged from several recordings.
+	Merged bool
+	// OnFoot marks a sport on foot, where a foot pod wins over the watch.
+	OnFoot bool
+}
+
+// NewRecordingKind returns the kind of an activity with the given sport.
+func NewRecordingKind(merged bool, sportType string) RecordingKind {
+	return RecordingKind{Merged: merged, OnFoot: sport.OnFoot(sportType)}
+}
+
+// DeveloperPowerField is the developer field that holds the power of a foot pod
+// or of another additional sensor.
+const DeveloperPowerField = "Power"
 
 // BestEffortPoint provides the minimal fields needed for best-effort computation.
 // Implemented by both StreamPoint (full) and StreamPointLight (lightweight).
@@ -158,11 +178,13 @@ func (p StreamPoint) BEGpsAccuracyM() *int16 { return p.GpsAccuracyM }
 // Integration complete: Compute* functions use the BestEffortPoint generic
 // interface, and RecalcAll passes []StreamPointLight directly.
 type StreamPointLight struct {
-	Time         time.Time
-	DistanceM    *float64
-	AltitudeM    *float64
-	PowerW       *int16
-	GpsAccuracyM *int16
+	Time      time.Time
+	DistanceM *float64
+	AltitudeM *float64
+	PowerW    *int16
+	// DeveloperPowerW is the developer field DeveloperPowerField.
+	DeveloperPowerW *float64
+	GpsAccuracyM    *int16
 }
 
 // BestEffortPoint methods on StreamPointLight.
@@ -305,8 +327,7 @@ type EffectiveStreamSources struct {
 	// ElevationDEM marks stored altitude rewritten from the elevation
 	// model (activities.elevation_source = 'dem').
 	ElevationDEM bool
-	// Merged marks an activity merged from several recordings.
-	Merged bool
+	RecordingKind
 	// MirrorStale marks a distance_source mirror that says computed while
 	// no applicable distance decision backs it; the file distance applies.
 	MirrorStale bool

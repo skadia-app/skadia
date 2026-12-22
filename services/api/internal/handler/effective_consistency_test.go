@@ -265,7 +265,7 @@ func TestEffectiveConsumersAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	dedup := pmc.DeduplicateStreamsByTimestamp(effPts)
-	power, _ := pmc.ExtractPowerStream(effPts, ecRunSport, moving)
+	power, _ := pmc.ExtractPowerStream(effPts, moving)
 	wantTSS := pmc.ComputeTSS(ecRunSport, 0, moving, nil, nil, c.DistanceM,
 		power, pmc.ExtractHRStream(dedup),
 		pmc.ExtractSpeedStream(dedup), pmc.ExtractGradeStream(dedup), pmc.ExtractGAPStream(dedup), th)

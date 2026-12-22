@@ -49,6 +49,16 @@ func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	return err
 }
 
+// QueueDerivedRecompute marks the activities ids of the user for the
+// stream-only recompute as part of a batch run.
+func (db *DB) QueueDerivedRecompute(ctx context.Context, userID string, ids []string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		_, err := enqueueDerivedRecomputeOfTx(ctx, tx, true,
+			`SELECT id FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2`, ids, userID)
+		return err
+	})
+}
+
 // enqueueDerivedRecomputeOfTx is enqueueDerivedRecomputeTx for the activities
 // whose ids the query sel returns (sel takes args), and returns their number.
 // It locks the activity rows like enqueueValueRecheckTx.

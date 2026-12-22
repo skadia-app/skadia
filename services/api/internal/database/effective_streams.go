@@ -81,11 +81,19 @@ func MergedActivitySQL(alias string) string {
 	return `(COALESCE(` + alias + `.source, '') = 'fusion')`
 }
 
-// IsMergedActivity reports whether an activity was merged from several
-// recordings (MergedActivitySQL). It does not check ownership.
-func (db *DB) IsMergedActivity(ctx context.Context, activityID string) (merged bool, err error) {
-	err = db.Pool.QueryRow(ctx, `SELECT `+MergedActivitySQL("a")+` FROM activities a WHERE a.id = $1`, activityID).Scan(&merged)
-	return merged, err
+// GetRecordingKind returns the recording kind of an activity. It does not check
+// ownership.
+func (db *DB) GetRecordingKind(ctx context.Context, activityID string) (model.RecordingKind, error) {
+	return LoadRecordingKind(ctx, db.Pool, activityID)
+}
+
+// LoadRecordingKind is GetRecordingKind on q.
+func LoadRecordingKind(ctx context.Context, q Querier, activityID string) (model.RecordingKind, error) {
+	var merged bool
+	var sportType string
+	err := q.QueryRow(ctx, `SELECT `+MergedActivitySQL("a")+`, COALESCE(a.sport_type, '') FROM activities a WHERE a.id = $1`,
+		activityID).Scan(&merged, &sportType)
+	return model.NewRecordingKind(merged, sportType), err
 }
 
 // effectiveStreamSourcesSelectSQL and effectiveStreamSourcesJoinSQL are the
@@ -93,7 +101,7 @@ func (db *DB) IsMergedActivity(ctx context.Context, activityID string) (merged b
 // (scanned by effectiveStreamSourceRow). Callers append columns after the
 // select list and joins after the join list.
 var (
-	effectiveStreamSourcesSelectSQL = `SELECT a.id::text, a.started_at, a.ended_at, a.distance_source, a.elevation_source, ` + MergedActivitySQL("a") + `,
+	effectiveStreamSourcesSelectSQL = `SELECT a.id::text, a.started_at, a.ended_at, a.distance_source, a.elevation_source, ` + MergedActivitySQL("a") + `, COALESCE(a.sport_type, ''),
 		       d.source, d.applied_value, d.algorithm_version, d.reason_code,
 		       t.point_count`
 	effectiveStreamSourcesJoinSQL = `
@@ -106,6 +114,7 @@ var (
 // effectiveStreamSourcesSelectSQL.
 type effectiveStreamSourceRow struct {
 	s                            model.EffectiveStreamSources
+	sportType                    string
 	distMirror, elevMirror       *string
 	decSource, reason            *string
 	algorithmVersion, pointCount *int
@@ -113,13 +122,14 @@ type effectiveStreamSourceRow struct {
 
 // dest returns the scan destinations of effectiveStreamSourcesSelectSQL.
 func (r *effectiveStreamSourceRow) dest() []any {
-	return []any{&r.s.ActivityID, &r.s.StartedAt, &r.s.EndedAt, &r.distMirror, &r.elevMirror, &r.s.Merged,
+	return []any{&r.s.ActivityID, &r.s.StartedAt, &r.s.EndedAt, &r.distMirror, &r.elevMirror, &r.s.Merged, &r.sportType,
 		&r.decSource, &r.s.DistanceAppliedM, &r.algorithmVersion, &r.reason, &r.pointCount}
 }
 
 // sources resolves the scanned columns to the effective stream sources.
 func (r *effectiveStreamSourceRow) sources() model.EffectiveStreamSources {
 	s := r.s
+	s.RecordingKind = model.NewRecordingKind(s.Merged, r.sportType)
 	s.DistanceSource = string(valuecheck.SourceFile)
 	if strOrEmpty(r.distMirror) == "computed" {
 		src := valuecheck.Source(strOrEmpty(r.decSource))
@@ -212,15 +222,19 @@ const (
 	effectiveAllOrderSQL = `
 		ORDER BY time ASC, distance_m ASC NULLS LAST`
 
+	// DeveloperPowerSQL is the numeric developer field model.DeveloperPowerField.
+	DeveloperPowerSQL = `CASE WHEN jsonb_typeof(developer_fields->'` + model.DeveloperPowerField + `') = 'number'
+		THEN (developer_fields->>'` + model.DeveloperPowerField + `')::float8 END`
+
 	// Column sets. A derived load reads what the derivation needs besides
 	// the loader's own columns; a file-only load reads the columns of its
 	// raw counterpart.
 	effectiveFullCols     = `SELECT ` + streamPointColumnsSQL
-	effectiveLightCols    = `SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m, lat, lng`
-	effectiveLightRawCols = `SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m`
+	effectiveLightCols    = `SELECT time, distance_m, altitude_m, power_w, ` + DeveloperPowerSQL + `, gps_accuracy_m, lat, lng`
+	effectiveLightRawCols = `SELECT time, distance_m, altitude_m, power_w, ` + DeveloperPowerSQL + `, gps_accuracy_m`
 	effectivePMCCols      = `SELECT ` + pmcColumnsSQL + `, lat, lng, altitude_m, distance_m, gps_accuracy_m`
 	effectivePMCRawCols   = `SELECT ` + pmcColumnsSQL + `, distance_m`
-	effectiveGPSCols      = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, altitude_m, distance_m, gps_accuracy_m`
+	effectiveGPSCols      = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, ` + DeveloperPowerSQL + `, altitude_m, distance_m, gps_accuracy_m`
 
 	// derivationInputColumnsSQL are the fields the derivation and the value
 	// check read (GetEffectiveStreams hands the same ones to the
@@ -496,7 +510,9 @@ func getEffectiveStreamsWithLoad(ctx context.Context, q Querier, activityID stri
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective streams: %w", err)
 	}
-	activityutil.FillPower(streams, func(p *model.StreamResponse) (time.Time, **int16) { return p.Time, &p.PowerW }, src.Merged)
+	activityutil.FillPower(streams, src.RecordingKind,
+		func(p *model.StreamResponse) (time.Time, **int16) { return p.Time, &p.PowerW },
+		func(p *model.StreamResponse) *float64 { return activityutil.DeveloperPower(p.DeveloperFields) })
 	activityutil.ClearIdleCadence(streams, func(p *model.StreamResponse) **int16 { return &p.Cadence })
 	switch {
 	case unwindowed:
@@ -594,7 +610,7 @@ func (db *DB) GetEffectiveStreamPointsFor(ctx context.Context, src model.Effecti
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points: %w", err)
 	}
-	activityutil.FillStreamPower(pts, src.Merged)
+	activityutil.FillStreamPower(pts, src.RecordingKind)
 	switch {
 	case unwindowed:
 		return pts, unwindowedMeta(src), nil
@@ -621,16 +637,18 @@ func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
 	unwindowed, err := queryEffectiveRows(ctx, db.bestEffortExecutor(ctx), effectiveLightLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
 		var p model.StreamPoint
-		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM, &p.Lat, &p.Lng); err != nil {
+		var developerPower *float64
+		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &developerPower, &p.GpsAccuracyM, &p.Lat, &p.Lng); err != nil {
 			return fmt.Errorf("scan effective stream point lightweight: %w", err)
 		}
+		activityutil.SetDeveloperPower(&p, developerPower)
 		pts = append(pts, p)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get effective stream points lightweight: %w", err)
 	}
-	activityutil.FillStreamPower(pts, src.Merged)
+	activityutil.FillStreamPower(pts, src.RecordingKind)
 	if !unwindowed {
 		d, err := deriveEffectiveWindow(ctx, db.bestEffortExecutor(ctx), src, pts, false)
 		if err != nil {
@@ -653,7 +671,7 @@ func (db *DB) getWindowStreamPointsLightweight(ctx context.Context, src model.Ef
 	out := make([]model.StreamPointLight, 0, src.PointCountHint)
 	_, err := queryEffectiveRows(ctx, db.bestEffortExecutor(ctx), effectiveLightRawLoad, src, func() { out = out[:0] }, func(rows pgx.Rows) error {
 		var p model.StreamPointLight
-		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM); err != nil {
+		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.DeveloperPowerW, &p.GpsAccuracyM); err != nil {
 			return fmt.Errorf("scan effective stream point lightweight: %w", err)
 		}
 		out = append(out, p)
@@ -662,7 +680,9 @@ func (db *DB) getWindowStreamPointsLightweight(ctx context.Context, src model.Ef
 	if err != nil {
 		return nil, fmt.Errorf("get effective stream points lightweight: %w", err)
 	}
-	activityutil.FillPower(out, func(p *model.StreamPointLight) (time.Time, **int16) { return p.Time, &p.PowerW }, src.Merged)
+	activityutil.FillPower(out, src.RecordingKind,
+		func(p *model.StreamPointLight) (time.Time, **int16) { return p.Time, &p.PowerW },
+		func(p *model.StreamPointLight) *float64 { return p.DeveloperPowerW })
 	return out, nil
 }
 
@@ -678,16 +698,18 @@ func (db *DB) GetEffectiveGPSStream(ctx context.Context, activityID string) ([]G
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
 	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveGPSLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
 		var p model.StreamPoint
-		if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMS, &p.HeartRate, &p.PowerW, &p.AltitudeM, &p.DistanceM, &p.GpsAccuracyM); err != nil {
+		var developerPower *float64
+		if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMS, &p.HeartRate, &p.PowerW, &developerPower, &p.AltitudeM, &p.DistanceM, &p.GpsAccuracyM); err != nil {
 			return fmt.Errorf("scan effective GPS stream point: %w", err)
 		}
+		activityutil.SetDeveloperPower(&p, developerPower)
 		pts = append(pts, p)
 		return nil
 	})
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective GPS stream: %w", err)
 	}
-	activityutil.FillStreamPower(pts, src.Merged)
+	activityutil.FillStreamPower(pts, src.RecordingKind)
 	var meta EffectiveStreamMeta
 	switch {
 	case unwindowed:
@@ -804,7 +826,7 @@ func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.Effecti
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points for training load: %w", err)
 	}
-	activityutil.FillStreamPower(pts, src.Merged)
+	activityutil.FillStreamPower(pts, src.RecordingKind)
 	if !derived {
 		sortSameSecondByDistance(pts)
 		for i := range pts {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -488,7 +489,8 @@ func TestExtractPowerStream(t *testing.T) {
 					points[i].DeveloperFields = map[string]any{"Power": r.developer}
 				}
 			}
-			if got, _ := ExtractPowerStream(points, c.sport, 0); !slices.Equal(got, c.want) {
+			activityutil.FillStreamPower(points, model.RecordingKind{OnFoot: c.sport == running})
+			if got, _ := ExtractPowerStream(points, 0); !slices.Equal(got, c.want) {
 				t.Errorf("got %v, want %v", got, c.want)
 			}
 		})
@@ -531,7 +533,9 @@ func TestExtractPowerStream_SensorFails(t *testing.T) {
 		"neither covers enough":               {600, 300, running, 3600, 600, false},
 		"developer field for a failed device": {300, 3600, cycling, 3600, 3600, true},
 	} {
-		power, covers := ExtractPowerStream(recording(until(c.device), until(c.developer)), c.sport, c.moving)
+		points := recording(until(c.device), until(c.developer))
+		activityutil.FillStreamPower(points, model.RecordingKind{OnFoot: c.sport == running})
+		power, covers := ExtractPowerStream(points, c.moving)
 		// The last sample holds for up to 10 s.
 		if got := len(power); got < c.seconds || got > c.seconds+10 || covers != c.covers {
 			t.Errorf("%s: %d seconds of power, covers %v, want %d, %v", name, got, covers, c.seconds, c.covers)

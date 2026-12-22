@@ -369,7 +369,7 @@ func countStreamChannels(ctx context.Context, q Querier, activityID string) (int
 		SELECT
 			(CASE WHEN COUNT(*) FILTER (WHERE heart_rate IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE cadence > 0) > 0 THEN 1 ELSE 0 END) +
-			(CASE WHEN COUNT(*) FILTER (WHERE power_w > 0) > 0 THEN 1 ELSE 0 END) +
+			(CASE WHEN COUNT(*) FILTER (WHERE power_w > 0 OR `+DeveloperPowerSQL+` > 0) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE temperature_c IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE altitude_m IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE speed_ms IS NOT NULL) > 0 THEN 1 ELSE 0 END)

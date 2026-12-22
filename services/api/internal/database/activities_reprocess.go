@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // ReprocessOriginal identifies the bytes and session resolved before parsing.
@@ -41,8 +43,7 @@ type ReprocessInfo struct {
 	// PlatformLinked marks activities a connected service knows by ID. Their
 	// sport can hold details the file lacks.
 	PlatformLinked bool
-	// Merged marks an activity merged from several recordings.
-	Merged bool
+	model.RecordingKind
 }
 
 // GetActivityReprocessInfo loads the fields needed to re-parse an activity from S3 or ShadowFS.
@@ -131,6 +132,7 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 	if err != nil {
 		return nil, fmt.Errorf("get reprocess info: %w", err)
 	}
+	info.RecordingKind = model.NewRecordingKind(info.Merged, info.SportType)
 	return &info, nil
 }
 

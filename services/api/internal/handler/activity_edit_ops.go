@@ -54,7 +54,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -464,7 +463,7 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	if parsed {
 		trimWindow = trimWindow.Within(bounds)
 	}
-	activityutil.FillStreamPower(streams, activity.merged)
+	trimWindow.FillPower(streams, activity.kind)
 	points := trimWindow.Filter(streams)
 	totals, err := windowTotals(points, activity.sportType, activity.subType)
 	if err != nil {
@@ -515,7 +514,7 @@ type editActivity struct {
 	endedAt            *time.Time
 	title              *string
 	sportType, subType string
-	merged             bool // merged from several recordings
+	kind               model.RecordingKind
 }
 
 // loadEditActivityTx reads the edited activity in tx
@@ -526,13 +525,14 @@ func loadEditActivityTx(ctx context.Context, q database.Querier, activityID stri
 		SELECT user_id::text, started_at, ended_at, title, COALESCE(sport_type, ''), COALESCE(sub_type, ''),
 		       `+database.MergedActivitySQL("activities")+`
 		FROM activities WHERE id = $1`, activityID).
-		Scan(&a.userID, &a.startedAt, &a.endedAt, &a.title, &a.sportType, &a.subType, &a.merged)
+		Scan(&a.userID, &a.startedAt, &a.endedAt, &a.title, &a.sportType, &a.subType, &a.kind.Merged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, database.ErrActivityNotFound
 	}
 	if err != nil {
 		return a, fmt.Errorf("load activity: %w", err)
 	}
+	a.kind = model.NewRecordingKind(a.kind.Merged, a.sportType)
 	return a, nil
 }
 
@@ -840,12 +840,15 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	window1, window2 := editor.Window{From: current.From, To: &s.splitAt}, editor.Window{From: &s.splitAt, To: current.To}
 	p.part1, p.part2 = window1.Filter(streams), window2.Filter(streams)
 	// The parts keep the stored power: part 2 is stored as it is.
-	filled := slices.Clone(streams)
-	activityutil.FillStreamPower(filled, act.merged)
-	if p.metrics1, err = windowTotals(window1.Filter(filled), act.sportType, act.subType); err != nil {
+	filled := func(window editor.Window) []model.StreamPoint {
+		points := slices.Clone(streams)
+		window.FillPower(points, act.kind)
+		return window.Filter(points)
+	}
+	if p.metrics1, err = windowTotals(filled(window1), act.sportType, act.subType); err != nil {
 		return p, &splitRejection{http.StatusUnprocessableEntity, "split point too close to activity start (fewer than 2 stream points in part 1)"}
 	}
-	if p.metrics2, err = windowTotals(window2.Filter(filled), act.sportType, act.subType); err != nil {
+	if p.metrics2, err = windowTotals(filled(window2), act.sportType, act.subType); err != nil {
 		return p, &splitRejection{http.StatusUnprocessableEntity, "split point too close to activity end (fewer than 2 stream points in part 2)"}
 	}
 	p.events = basis.Events

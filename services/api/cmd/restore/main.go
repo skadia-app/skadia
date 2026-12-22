@@ -25,6 +25,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
@@ -632,6 +633,7 @@ func restoreOne(
 	if err != nil {
 		return "", "", fmt.Errorf("parse %s: %w", format, err)
 	}
+	pmc.ApplyDeveloperPower(actData, model.NewRecordingKind(false, actData.SportType))
 
 	// Duplikat-Check (Tier-1).
 	match, err := importer.CheckTier1(ctx, db, userID, fileBytes, actData, 0, 0, 0)

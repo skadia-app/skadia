@@ -115,8 +115,9 @@ export function buildChartData(streams: StreamPoint[]) {
     runningSmoothness.push(s.running_smoothness_pct ?? NaN)
   }
 
-  // A sensor that never rises above 0 W measured nothing.
-  if (!strydPower.some(v => v > 0)) strydPower.fill(NaN)
+  // A sensor that never rises above 0 W measured nothing. If the foot pod
+  // supplies the power of the activity, a second line would only repeat it.
+  if (!strydPower.some((v, i) => v > 0 && Math.round(v) !== power[i])) strydPower.fill(NaN)
 
   const rawMax = finiteMinMax(distanceKm)?.max ?? 1
   const maxDist = Math.ceil(rawMax * 10) / 10

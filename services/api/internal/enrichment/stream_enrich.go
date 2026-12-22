@@ -28,6 +28,8 @@ type EnrichmentStreamPoint struct {
 	HeartRate *int
 	PowerW    *float64
 	Cadence   *float64
+	// DeveloperPowerW is the developer field model.DeveloperPowerField.
+	DeveloperPowerW *float64
 }
 
 // getEnrichmentStream loads all stream fields in a single query with no NULL
@@ -35,7 +37,7 @@ type EnrichmentStreamPoint struct {
 func getEnrichmentStream(ctx context.Context, db *database.DB, activityID string) ([]EnrichmentStreamPoint, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT time, lat, lng, altitude_m, speed_ms, distance_m,
-		       heart_rate, power_w, cadence
+		       heart_rate, power_w, cadence, `+database.DeveloperPowerSQL+`
 		FROM activity_streams
 		WHERE activity_id = $1
 		ORDER BY time ASC
@@ -50,7 +52,7 @@ func getEnrichmentStream(ctx context.Context, db *database.DB, activityID string
 		var p EnrichmentStreamPoint
 		if err := rows.Scan(
 			&p.Time, &p.Lat, &p.Lng, &p.AltitudeM, &p.SpeedMs, &p.DistanceM,
-			&p.HeartRate, &p.PowerW, &p.Cadence,
+			&p.HeartRate, &p.PowerW, &p.Cadence, &p.DeveloperPowerW,
 		); err != nil {
 			return nil, fmt.Errorf("getEnrichmentStream: scan: %w", err)
 		}
@@ -86,7 +88,9 @@ func effectiveEnrichmentStream(ctx context.Context, db *database.DB, activityID 
 	if !src.Derives() {
 		// raw also serves modules that read the stored values.
 		pts := slices.Clone(windowEnrichmentStream(raw, src))
-		activityutil.FillPower(pts, func(p *EnrichmentStreamPoint) (time.Time, **float64) { return p.Time, &p.PowerW }, src.Merged)
+		activityutil.FillPower(pts, src.RecordingKind,
+			func(p *EnrichmentStreamPoint) (time.Time, **float64) { return p.Time, &p.PowerW },
+			func(p *EnrichmentStreamPoint) *float64 { return p.DeveloperPowerW })
 		return pts, nil
 	}
 	pts, meta, err := db.GetEffectiveStreamPointsFor(ctx, src)

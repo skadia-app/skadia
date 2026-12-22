@@ -1,7 +1,11 @@
 package sport
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -641,6 +645,41 @@ func TestMovingThresholdPlaceholderSportsAreLowestLandThreshold(t *testing.T) {
 		got := MovingThreshold(st)
 		if got != MovingThreshold("walking") || got <= 0 {
 			t.Errorf("MovingThreshold(%s) = %v, want walking threshold %v", st, got, MovingThreshold("walking"))
+		}
+	}
+}
+
+// The ML service and the migration that queues recordings with a foot pod
+// carry their own copies of the list.
+func TestOnFoot(t *testing.T) {
+	for sportType := range registry {
+		want := SegmentGroup(sportType) == "foot" && sportType != "wheelchair_push"
+		if OnFoot(sportType) != want {
+			t.Errorf("OnFoot(%q) = %v, want %v", sportType, !want, want)
+		}
+	}
+	for pattern, list := range map[string]*regexp.Regexp{
+		"../../../ml/analytics/feature_store.py":              regexp.MustCompile(`(?s)ON_FOOT_SPORTS = \[(.*?)\]`),
+		"../migrate/migrations/*_queue_foot_pod_power.up.sql": regexp.MustCompile(`(?s)sport_type IN \((.*?)\)`),
+	} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) != 1 {
+			t.Fatalf("%s: %v, %v", pattern, files, err)
+		}
+		text, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := list.FindSubmatch(text)
+		if found == nil {
+			t.Fatalf("%s: no list", files[0])
+		}
+		var got []string
+		for _, m := range regexp.MustCompile(`['"](\w+)['"]`).FindAllSubmatch(found[1], -1) {
+			got = append(got, string(m[1]))
+		}
+		if !slices.Equal(got, onFoot) {
+			t.Errorf("%s: %v, want %v", files[0], got, onFoot)
 		}
 	}
 }

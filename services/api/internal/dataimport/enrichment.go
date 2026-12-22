@@ -3,16 +3,23 @@ package dataimport
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // triggerEnrichment inserts background jobs that process imported activity data.
 // Five jobs are queued: data_import_enrichment (activityCount total), then
 // heatmap_rebuild, pmc_recalc, best_efforts_recalc, and segment_matching
-// (each with total=1).
-func triggerEnrichment(ctx context.Context, pool *pgxpool.Pool, userID string, activityCount int) error {
+// (each with total=1). The imported FIT recordings are also queued for the
+// recompute of their stored results: an archive of an earlier version holds
+// totals that do not follow the current rules.
+func triggerEnrichment(ctx context.Context, pool *pgxpool.Pool, userID string, activityCount int, idMap *IDMap) error {
 	type jobSpec struct {
 		jobType string
 		total   int64
@@ -35,5 +42,17 @@ func triggerEnrichment(ctx context.Context, pool *pgxpool.Pool, userID string, a
 			return fmt.Errorf("triggerEnrichment: insert %s: %w", j.jobType, err)
 		}
 	}
-	return nil
+
+	rows, err := pool.Query(ctx, `SELECT id::text FROM activities
+		WHERE user_id = $1 AND id = ANY($2::uuid[]) AND COALESCE(original_file_format, 'fit') = 'fit'`,
+		userID, slices.Collect(maps.Keys(idMap.NewIDSet())))
+	if err != nil {
+		return fmt.Errorf("triggerEnrichment: list imported recordings: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("triggerEnrichment: list imported recordings: %w", err)
+	}
+	db := &database.DB{Pool: pool}
+	return db.QueueDerivedRecompute(ctx, userID, ids)
 }
