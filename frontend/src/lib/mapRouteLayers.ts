@@ -9,7 +9,8 @@
 // Deliberate order:
 //   Casing < Routed < Offroad < Approach < Hit-Area < Calculating-Glow <
 //   Calculating < CP-Circle < VF-Unknown < Scale-Base < Range-Highlight <
-//   Summit-Markers < Highlight-Overlay (yellow) < WP-Circle < WP-Label
+//   Summit-Markers < Highlight-Overlay (yellow) < WP-Name < WP-Circle <
+//   WP-Label
 // Waypoint markers and labels stay at the very top (symbol layers A/B), with
 // lines and polygon overlays below them. These IDs duplicate constants from
 // useRouteEditor.ts and MapPage.tsx intentionally: the strings are stable, and
@@ -31,6 +32,7 @@ const ROUTE_LAYERS_BOTTOM_TO_TOP = [
   'route-highlight-layer',
   'route-summit-markers-layer',
   'route-planner-highlight',
+  'route-planner-waypoints-name',
   'route-planner-waypoints',
   'route-planner-waypoints-label',
 ] as const
