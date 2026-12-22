@@ -1,6 +1,7 @@
 package garmin
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -86,26 +87,18 @@ func localInstant(wall time.Time, loc *time.Location) time.Time {
 	return t.UTC()
 }
 
-func exportDay(raw json.RawMessage) string {
+// exportDay returns the day of a field that holds a date or a time. An instant
+// counts for its day in loc. The time of a calendar field is local already and
+// takes time.UTC.
+func exportDay(raw json.RawMessage, loc *time.Location) string {
 	text := exportTimeText(raw)
 	if d, err := time.Parse(time.DateOnly, text); err == nil {
 		return d.Format(time.DateOnly)
 	}
-	if d, err := parseGarminTime(text); err == nil {
-		return d.Format(time.DateOnly)
+	if at, err := parseGarminTime(text); err == nil {
+		return at.In(loc).Format(time.DateOnly)
 	}
 	return ""
-}
-
-// exportInstantDay is exportDay for a field that holds an instant.
-func exportInstantDay(raw json.RawMessage, loc *time.Location) string {
-	text := exportTimeText(raw)
-	if _, err := time.Parse(time.DateOnly, text); err != nil {
-		if at, err := parseGarminTime(text); err == nil {
-			return at.In(loc).Format(time.DateOnly)
-		}
-	}
-	return exportDay(raw)
 }
 
 func observationTime(absolute, local json.RawMessage, loc *time.Location) time.Time {
@@ -122,11 +115,8 @@ type exportMeasurement struct {
 	legacy  time.Time
 }
 
-func weightMeasurement(timestamp, date json.RawMessage, source string, loc *time.Location) (exportMeasurement, error) {
-	raw := exportTimeText(timestamp)
-	if raw == "" {
-		raw = exportTimeText(date)
-	}
+func (w *garminWeight) measurement(loc *time.Location) (exportMeasurement, error) {
+	raw := cmp.Or(exportTimeText(w.TimestampGMT), exportTimeText(w.Date))
 	day, err := time.Parse(time.DateOnly, raw)
 	if err != nil {
 		t, err := parseGarminTime(raw)
@@ -135,7 +125,7 @@ func weightMeasurement(timestamp, date json.RawMessage, source string, loc *time
 		}
 		// Only legacy manual entries use an unzoned midnight placeholder.
 		// Midnight on a scale, an epoch instant, or a zoned timestamp is exact.
-		if !strings.EqualFold(source, "MANUAL") || !strings.Contains(raw, "T00:00:00") || strings.ContainsAny(raw[10:], "Z+-") || t.Nanosecond() != 0 {
+		if !strings.EqualFold(w.SourceType, "MANUAL") || !strings.Contains(raw, "T00:00:00") || strings.ContainsAny(raw[10:], "Z+-") || t.Nanosecond() != 0 {
 			return exportMeasurement{instant: t, key: "instant:" + t.Format(time.RFC3339Nano)}, nil
 		}
 		day = t

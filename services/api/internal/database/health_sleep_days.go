@@ -25,6 +25,7 @@ type storedSleep struct {
 	end    time.Time
 	source string // source of the sleep times
 	rank   int    // see health_source_rank
+	fixed  bool   // a person has confirmed the sleep times
 	legacy bool   // stored before sources were recorded
 }
 
@@ -47,24 +48,28 @@ func (s storedSleep) misplaced() bool {
 }
 
 const storedSleepQuery = `SELECT to_char(h.calendar_date,'YYYY-MM-DD') AS day,
-       to_char(h.sleep_end_utc AT TIME ZONE COALESCE(NULLIF(u.timezone,''),'UTC'),'YYYY-MM-DD') AS wake,
-       h.sleep_start_utc AS start, h.sleep_end_utc AS end, w.meta->>'source' AS source,
-       health_source_rank('sleep_start_utc', w.meta) AS rank, w.meta ? 'legacy' AS legacy
-  FROM health_sleep h JOIN users u ON u.id = h.user_id
- CROSS JOIN LATERAL (SELECT COALESCE(h.metric_meta->'sleep_start_utc',
-       jsonb_build_object('source', h.source_type, 'legacy', true)) AS meta) w
+       to_char(h.sleep_end_utc AT TIME ZONE $4,'YYYY-MM-DD') AS wake,
+       h.sleep_start_utc AS start, h.sleep_end_utc AS end, w.origin->>'source' AS source,
+       health_source_rank('sleep_start_utc', w.origin) AS rank,
+       health_is_confirmed('sleep_start_utc', w.origin) AS fixed, w.origin ? 'legacy' AS legacy
+  FROM health_sleep h
+ CROSS JOIN LATERAL (SELECT health_field_origin(h.metric_meta, 'sleep_start_utc', h.source_type) AS origin) w
  WHERE h.user_id = $1 AND h.calendar_date BETWEEN $2::date - $3::int AND $2::date + $3::int
  ORDER BY h.calendar_date FOR UPDATE OF h`
 
 // storedSleeps returns the rows of a day and of so many days around it.
 func storedSleeps(ctx context.Context, tx pgx.Tx, userID, day string, around int) ([]storedSleep, error) {
-	rows, err := tx.Query(ctx, storedSleepQuery, userID, day, around)
+	zone, err := ReadAccountTimeZone(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, storedSleepQuery, userID, day, around, zone)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedSleep, error) {
 		var s storedSleep
-		err := row.Scan(&s.day, &s.wake, &s.start, &s.end, &s.source, &s.rank, &s.legacy)
+		err := row.Scan(&s.day, &s.wake, &s.start, &s.end, &s.source, &s.rank, &s.fixed, &s.legacy)
 		return s, err
 	})
 }
@@ -157,7 +162,7 @@ func makeRoomForSleep(ctx context.Context, tx pgx.Tx, userID, day, source string
 		}
 	default:
 		// Confirmed times stay. Weaker entries give way value by value.
-		return stored.rank < 60, nil
+		return !stored.fixed, nil
 	}
 	return true, clearSleep(ctx, tx, userID, day)
 }
@@ -171,8 +176,7 @@ func moveSleep(ctx context.Context, tx pgx.Tx, userID, from, to string) error {
 		return err
 	}
 	var night []byte
-	err = tx.QueryRow(ctx, `DELETE FROM health_sleep AS h WHERE user_id=$1 AND calendar_date=$2 RETURNING
-        to_jsonb(h) || CASE WHEN metric_meta IS NULL THEN '{"metric_meta":{"all":{"legacy":true}}}'::jsonb ELSE '{}' END`,
+	err = tx.QueryRow(ctx, `DELETE FROM health_sleep AS h WHERE user_id=$1 AND calendar_date=$2 RETURNING to_jsonb(h)`+withOrigin,
 		userID, from).Scan(&night)
 	if err != nil {
 		return err
@@ -189,7 +193,7 @@ func clearSleep(ctx context.Context, tx pgx.Tx, userID, day string) error {
                 'sleep_start_utc', h.sleep_start_utc, 'sleep_end_utc', h.sleep_end_utc, 'source_type', 'mobile',
                 'metric_meta', COALESCE(jsonb_object_agg(k, v), '{}') || '{"sleep_start_utc":{"source":"mobile","placeholder":true}}')
             FROM jsonb_each(COALESCE(h.metric_meta, '{}')) AS known(k,v)
-            WHERE jsonb_typeof(v) = 'object' AND health_source_rank(k, v) = 60)))
+            WHERE jsonb_typeof(v) = 'object' AND health_is_confirmed(k, v))))
         WHERE user_id=$1 AND calendar_date=$2`, userID, day)
 	return err
 }

@@ -186,11 +186,11 @@ func TestHealthUpgrade(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO health_weight_entries(user_id,measured_at_utc,source_type,weight_g) VALUES($1,$2,'garmin',70000),($1,$3,'manual',70000)`, uid, at, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpsertHealthWeightEntry(ctx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at.Add(time.Hour), LegacyAt: at, Origin: model.HealthOrigin{MeasurementKey: "day-1"}, WeightG: 70000, SourceType: "garmin"}); err != ErrHealthConflict {
+	if err := db.UpsertHealthWeightEntry(ctx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at.Add(time.Hour), Origin: model.HealthOrigin{MeasurementKey: "day-1", LegacyAt: at}, WeightG: 70000, SourceType: "garmin"}); err != ErrHealthConflict {
 		t.Fatalf("manual collision: %v", err)
 	}
 	for _, hour := range []int{12, 11, 11} {
-		if err := db.UpsertHealthWeightEntry(ctx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at.Add(time.Duration(hour) * time.Hour), LegacyAt: at, Origin: model.HealthOrigin{MeasurementKey: "day-1"}, WeightG: 70000, SourceType: "garmin"}); err != nil {
+		if err := db.UpsertHealthWeightEntry(ctx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at.Add(time.Duration(hour) * time.Hour), Origin: model.HealthOrigin{MeasurementKey: "day-1", LegacyAt: at}, WeightG: 70000, SourceType: "garmin"}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +56,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 
 	const source = "mobile"
 	var measured time.Time
-	origin := &model.HealthOrigin{DateOnly: true}
+	origin := model.HealthOrigin{DateOnly: true}
 	if req.Type == "hrv" || req.Type == "weight" || req.Type == "blood_pressure" {
 		instant, err := time.Parse(time.RFC3339, req.Date)
 		if err == nil && req.Type != "hrv" {
@@ -79,6 +80,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var saveErr error
+	var notStored []string // values that lost to a better source
 	var hasPulse bool
 
 	switch req.Type {
@@ -98,7 +100,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			timeOfDay = *d.TimeOfDay
 		}
 		snap := &model.HealthHRVSnapshot{
-			Origin:        *origin,
+			Origin:        origin,
 			UserID:        userID,
 			MeasuredAtUTC: measured,
 			RmssdMS:       d.RmssdMS,
@@ -107,7 +109,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			SourceType:    source,
 		}
 		saveErr = h.DB.UpsertHealthHRVSnapshot(r.Context(), snap)
-		origin = &snap.Origin
+		notStored = snap.Origin.NotStored
 
 	case "sleep":
 		var d struct {
@@ -156,7 +158,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			SourceType:    source,
 		}
 		saveErr = h.DB.UpsertMobileSleep(r.Context(), sleep)
-		origin = &sleep.Origin
+		notStored = sleep.Origin.NotStored
 
 	case "blood_pressure":
 		var d struct {
@@ -175,14 +177,14 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 		bp := &model.HealthBloodPressure{
 			UserID:        userID,
 			MeasuredAtUTC: measured,
-			Origin:        *origin,
+			Origin:        origin,
 			Systolic:      &d.Systolic,
 			Diastolic:     &d.Diastolic,
 			Pulse:         d.Pulse,
 			SourceType:    source,
 		}
 		saveErr = h.DB.UpsertHealthBloodPressure(r.Context(), bp)
-		origin = &bp.Origin
+		notStored = bp.Origin.NotStored
 		hasPulse = d.Pulse != nil
 
 	case "weight":
@@ -204,7 +206,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 		entry := &model.HealthWeightEntry{
 			UserID:        userID,
 			MeasuredAtUTC: measured,
-			Origin:        *origin,
+			Origin:        origin,
 			WeightG:       d.WeightG,
 			BMI:           d.BMI,
 			BodyFatPct:    d.BodyFatPct,
@@ -213,7 +215,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			SourceType:    source,
 		}
 		saveErr = h.DB.UpsertHealthWeightEntry(r.Context(), entry)
-		origin = &entry.Origin
+		notStored = entry.Origin.NotStored
 
 	case "resting_hr":
 		var d struct {
@@ -230,7 +232,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			SourceType:       source,
 		}
 		saveErr = h.DB.UpsertHealthDailySummary(r.Context(), summary)
-		origin = &summary.Origin
+		notStored = summary.Origin.NotStored
 
 	default:
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "unknown health data type: "+req.Type, r.URL.Path)
@@ -254,25 +256,27 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: origin.NotStored})
+	httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: notStored})
 }
 
-// defaultRange returns from/to query params, defaulting to the last 30 days.
-// When useTimestamp is true the defaults are formatted as RFC3339; otherwise as YYYY-MM-DD.
-func defaultRange(r *http.Request, useTimestamp bool) (from, to string) {
+// defaultRange returns from/to query params, defaulting to the last month up
+// to the present day of the account. When useTimestamp is true the defaults
+// are formatted as RFC3339; otherwise as YYYY-MM-DD.
+func (h *Handler) defaultRange(r *http.Request, userID string, useTimestamp bool) (from, to string, err error) {
 	from = r.URL.Query().Get("from")
 	to = r.URL.Query().Get("to")
-	format := "2006-01-02"
+	if from != "" && to != "" {
+		return from, to, nil
+	}
+	now, err := h.DB.AccountNow(r.Context(), userID)
+	if err != nil {
+		return "", "", err
+	}
+	format := time.DateOnly
 	if useTimestamp {
 		format = time.RFC3339
 	}
-	if from == "" {
-		from = time.Now().AddDate(0, -1, 0).Format(format)
-	}
-	if to == "" {
-		to = time.Now().Format(format)
-	}
-	return from, to
+	return cmp.Or(from, now.AddDate(0, -1, 0).Format(format)), cmp.Or(to, now.Format(format)), nil
 }
 
 // healthListHandler creates a handler that fetches a typed health list with date range filtering.
@@ -287,8 +291,11 @@ func healthListHandler[T any](
 		if !ok {
 			return
 		}
-		from, to := defaultRange(r, useTimestamp)
-		items, err := fetch(r.Context(), userID, from, to)
+		var items []T
+		from, to, err := h.defaultRange(r, userID, useTimestamp)
+		if err == nil {
+			items, err = fetch(r.Context(), userID, from, to)
+		}
 		if err != nil {
 			slog.Error("get "+label+" failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get "+label, r.URL.Path)
@@ -338,11 +345,6 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 
 	measuredAt := parseOrNow(create.MeasuredAtUTC)
 
-	sourceType := "manual"
-	if create.Override {
-		sourceType = "manual_override"
-	}
-
 	entry := &model.HealthWeightEntry{
 		UserID:             userID,
 		MeasuredAtUTC:      measuredAt,
@@ -363,19 +365,25 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 		SkeletalMusclePct:  create.SkeletalMusclePct,
 		LeanBodyMassG:      create.LeanBodyMassG,
 		TotalBodyWaterL:    create.TotalBodyWaterL,
-		SourceType:         sourceType,
+		SourceType:         model.ManualSource(create.Override),
 	}
 
 	if err := h.DB.UpsertHealthWeightEntry(r.Context(), entry); err != nil {
-		if errors.Is(err, database.ErrHealthConflict) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", err.Error(), r.URL.Path)
-			return
-		}
-		slog.Error("create health weight entry failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save weight entry", r.URL.Path)
+		writeHealthEntryError(w, r, "weight entry", err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, entry)
+}
+
+// writeHealthEntryError answers a failed manual entry. A conflict means that
+// another source holds the value and the client may ask to replace it.
+func writeHealthEntryError(w http.ResponseWriter, r *http.Request, what string, err error) {
+	if errors.Is(err, database.ErrHealthConflict) {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", err.Error(), r.URL.Path)
+		return
+	}
+	slog.Error("create "+what+" failed", "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save "+what, r.URL.Path)
 }
 
 // bloodPressureCreate is the request body for POST /health/blood-pressure.
@@ -426,19 +434,11 @@ func (h *Handler) createHealthBloodPressureInner(w http.ResponseWriter, r *http.
 		Systolic:      &req.Systolic,
 		Diastolic:     &req.Diastolic,
 		Pulse:         req.Pulse,
-		SourceType:    "manual",
+		SourceType:    model.ManualSource(req.Override),
 	}
 
-	if req.Override {
-		entry.SourceType = "manual_override"
-	}
 	if err := h.DB.UpsertHealthBloodPressure(r.Context(), entry); err != nil {
-		if errors.Is(err, database.ErrHealthConflict) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", err.Error(), r.URL.Path)
-			return
-		}
-		slog.Error("create blood pressure entry failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save blood pressure entry", r.URL.Path)
+		writeHealthEntryError(w, r, "blood pressure entry", err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, entry)

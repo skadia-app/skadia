@@ -9,13 +9,29 @@ type HealthOrigin struct {
 	ExportState      string    // latest data day of the platform export, YYYY-MM-DD
 	ExportFile       string    // position in the export, for records without a time
 	ExportRecord     int
-	FITOffsetSeconds *int   // UTC offset recorded in the device file
-	DateOnly         bool   // the source names a date, not a time
-	MeasurementKey   string // recognizes the same measurement in another export
+	FITOffsetSeconds *int      // UTC offset recorded in the device file
+	DateOnly         bool      // the source names a date, not a time
+	MeasurementKey   string    // recognizes the same measurement in another export
+	LegacyAt         time.Time // where earlier versions stored a measurement with that key
+	Provisional      []string  // fields whose day was still running when the export was made
 
 	// NotStored lists the fields that lost to a better source. Set on return
 	// from a write.
 	NotStored []string
+}
+
+// ManualSource is the source of a health value entered by a person. With
+// override it replaces a value that another source has provided.
+func ManualSource(override bool) string {
+	if override {
+		return "manual_override"
+	}
+	return "manual"
+}
+
+// IsManualSource reports whether a person entered the value, see ManualSource.
+func IsManualSource(source string) bool {
+	return source == ManualSource(false) || source == ManualSource(true)
 }
 
 // HealthDailySummary aggregates daily activity and wellness metrics.
@@ -119,7 +135,6 @@ type HealthHRVEntry struct {
 // HealthWeightEntry is a single body composition measurement.
 type HealthWeightEntry struct {
 	Origin             HealthOrigin `json:"-"`
-	LegacyAt           time.Time    `json:"-"`
 	UserID             string       `json:"user_id"`
 	MeasuredAtUTC      time.Time    `json:"measured_at_utc"`
 	WeightG            int          `json:"weight_g"`
@@ -227,7 +242,6 @@ type HealthSpO2Snapshot struct {
 // HealthBloodPressure is a single blood pressure measurement.
 type HealthBloodPressure struct {
 	Origin        HealthOrigin `json:"-"`
-	LegacyAt      time.Time    `json:"-"`
 	UserID        string       `json:"user_id"`
 	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
 	Systolic      *int         `json:"systolic"`

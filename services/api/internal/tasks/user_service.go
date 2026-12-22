@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/timezone"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // User-facing service of the engine (§10.3): the tasks a user may schedule,
@@ -79,24 +79,18 @@ func userSchedulable(def *Definition) bool {
 	return def.Scope == ScopeUser && def.UserSchedulable && def.Locality == Cluster
 }
 
-type queryRower interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
-// userNow returns the database clock and the user's zone (users.timezone,
-// UTC when it is unset or unknown).
-func userNow(ctx context.Context, q queryRower, userID string) (time.Time, string, error) {
-	var now time.Time
-	var zone *string
-	err := q.QueryRow(ctx, `SELECT now(), (SELECT timezone FROM users WHERE id = $1::uuid)`, userID).Scan(&now, &zone)
+// userNow returns the database clock and the user's zone, see
+// database.ReadAccountTimeZone.
+func userNow(ctx context.Context, q database.Querier, userID string) (time.Time, string, error) {
+	zone, err := database.ReadAccountTimeZone(ctx, q, userID)
 	if err != nil {
 		return time.Time{}, "", err
 	}
-	if zone == nil {
-		return now, "UTC", nil
+	var now time.Time
+	if err := q.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return time.Time{}, "", err
 	}
-	name, _ := timezone.Resolve(*zone)
-	return now, name, nil
+	return now, zone, nil
 }
 
 // ListUserTasks returns the tasks users may schedule (GET /tasks).

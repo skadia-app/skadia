@@ -140,18 +140,61 @@ type garminUDSRecord struct {
 
 // garminSleepRecord matches *_sleepData.json items.
 type garminSleepRecord struct {
-	CalendarDate           string          `json:"calendarDate"`
-	SleepStartTimestampGMT string          `json:"sleepStartTimestampGMT"`
-	SleepEndTimestampGMT   string          `json:"sleepEndTimestampGMT"`
-	DeepSleepSeconds       *int            `json:"deepSleepSeconds"`
-	LightSleepSeconds      *int            `json:"lightSleepSeconds"`
-	RemSleepSeconds        *int            `json:"remSleepSeconds"`
-	AwakeSleepSeconds      *int            `json:"awakeSleepSeconds"`
-	AverageRespiration     *float64        `json:"averageRespiration"`
-	AwakeCount             *int            `json:"awakeCount"`
-	AvgSleepStress         *float64        `json:"avgSleepStress"`
-	RestlessMomentCount    *int            `json:"restlessMomentCount"`
-	SleepScores            json.RawMessage `json:"sleepScores"`
+	CalendarDate           string            `json:"calendarDate"`
+	SleepStartTimestampGMT string            `json:"sleepStartTimestampGMT"`
+	SleepEndTimestampGMT   string            `json:"sleepEndTimestampGMT"`
+	DeepSleepSeconds       *int              `json:"deepSleepSeconds"`
+	LightSleepSeconds      *int              `json:"lightSleepSeconds"`
+	RemSleepSeconds        *int              `json:"remSleepSeconds"`
+	AwakeSleepSeconds      *int              `json:"awakeSleepSeconds"`
+	AverageRespiration     *float64          `json:"averageRespiration"`
+	AwakeCount             *int              `json:"awakeCount"`
+	AvgSleepStress         *float64          `json:"avgSleepStress"`
+	RestlessMomentCount    *int              `json:"restlessMomentCount"`
+	SleepScores            garminSleepScores `json:"sleepScores"`
+}
+
+// garminSleepScores holds the scores of a night. Scores in an unknown form are
+// left out and do not discard the night.
+type garminSleepScores struct {
+	OverallScore           *int   `json:"overallScore"`
+	QualityScore           *int   `json:"qualityScore"`
+	DurationScore          *int   `json:"durationScore"`
+	DeepScore              *int   `json:"deepScore"`
+	RemScore               *int   `json:"remScore"`
+	LightScore             *int16 `json:"lightScore"`
+	AwakeTimeScore         *int16 `json:"awakeTimeScore"`
+	AwakeningsCountScore   *int16 `json:"awakeningsCountScore"`
+	CombinedAwakeScore     *int16 `json:"combinedAwakeScore"`
+	RestfulnessScore       *int16 `json:"restfulnessScore"`
+	SleepRestlessnessScore *int16 `json:"sleepRestlessnessScore"`
+	InterruptionsScore     *int16 `json:"interruptionsScore"`
+	RecoveryScore          *int16 `json:"recoveryScore"`
+}
+
+func (scores *garminSleepScores) UnmarshalJSON(raw []byte) error {
+	type plain garminSleepScores
+	var parsed plain
+	if json.Unmarshal(raw, &parsed) == nil {
+		*scores = garminSleepScores(parsed)
+	}
+	return nil
+}
+
+func (scores garminSleepScores) apply(sleep *model.HealthSleep) {
+	sleep.ScoreOverall = scores.OverallScore
+	sleep.ScoreQuality = scores.QualityScore
+	sleep.ScoreDuration = scores.DurationScore
+	sleep.ScoreDeep = scores.DeepScore
+	sleep.ScoreRem = scores.RemScore
+	sleep.ScoreLight = scores.LightScore
+	sleep.ScoreAwakeTime = scores.AwakeTimeScore
+	sleep.ScoreAwakenings = scores.AwakeningsCountScore
+	sleep.ScoreCombinedAwake = scores.CombinedAwakeScore
+	// The restfulness score has the scale of FIT message 346 field 10.
+	sleep.ScoreRestlessness = cmp.Or(scores.RestfulnessScore, scores.SleepRestlessnessScore)
+	sleep.ScoreInterruptions = scores.InterruptionsScore
+	sleep.ScoreRecovery = scores.RecoveryScore
 }
 
 // garminWellnessActivity matches *_wellnessActivities.json items (Health Snapshot feature).
@@ -168,14 +211,16 @@ type garminWellnessActivity struct {
 
 // garminBioMetrics matches *_userBioMetrics.json items.
 type garminBioMetrics struct {
-	Weight *struct {
-		Weight       float64         `json:"weight"`
-		BMI          float64         `json:"bmi"`
-		BodyFat      float64         `json:"bodyFat"`
-		TimestampGMT json.RawMessage `json:"timestampGMT"`
-		Date         json.RawMessage `json:"date"`
-		SourceType   string          `json:"sourceType"`
-	} `json:"weight"`
+	Weight *garminWeight `json:"weight"`
+}
+
+type garminWeight struct {
+	Weight       float64         `json:"weight"`
+	BMI          float64         `json:"bmi"`
+	BodyFat      float64         `json:"bodyFat"`
+	TimestampGMT json.RawMessage `json:"timestampGMT"`
+	Date         json.RawMessage `json:"date"`
+	SourceType   string          `json:"sourceType"`
 }
 
 // garminBloodPressure matches BloodPressureFile_*.json items.
@@ -312,25 +357,21 @@ func exportState(ctx context.Context, src ExportSource, now time.Time) string {
 		CalendarDate      json.RawMessage `json:"calendarDate"`
 		StartTimestampGMT json.RawMessage `json:"startTimestampGMT"`
 		AsOfDateGMT       json.RawMessage `json:"asOfDateGmt"`
-		Weight            *struct {
-			TimestampGMT json.RawMessage `json:"timestampGMT"`
-			Date         json.RawMessage `json:"date"`
-			SourceType   string          `json:"sourceType"`
-		} `json:"weight"`
-		MetaData *struct {
+		Weight            *garminWeight   `json:"weight"`
+		MetaData          *struct {
 			CalendarDate json.RawMessage `json:"calendarDate"`
 		} `json:"metaData"`
 	}
-	calendar := func(r record) string { return exportDay(r.CalendarDate) }
+	calendar := func(r record) string { return exportDay(r.CalendarDate, time.UTC) }
 	days := map[string]func(record) string{
 		udsGlob: calendar, sleepGlob: calendar, readinessGlob: calendar, loadGlob: calendar,
-		wellnessGlob: func(r record) string { return exportInstantDay(r.StartTimestampGMT, now.Location()) },
-		ageGlob:      func(r record) string { return exportInstantDay(r.AsOfDateGMT, now.Location()) },
+		wellnessGlob: func(r record) string { return exportDay(r.StartTimestampGMT, now.Location()) },
+		ageGlob:      func(r record) string { return exportDay(r.AsOfDateGMT, now.Location()) },
 		weightGlob: func(r record) string {
 			if r.Weight == nil {
 				return ""
 			}
-			m, err := weightMeasurement(r.Weight.TimestampGMT, r.Weight.Date, r.Weight.SourceType, now.Location())
+			m, err := r.Weight.measurement(now.Location())
 			if err != nil {
 				return ""
 			}
@@ -340,7 +381,7 @@ func exportState(ctx context.Context, src ExportSource, now time.Time) string {
 			if r.MetaData == nil {
 				return ""
 			}
-			return exportDay(r.MetaData.CalendarDate)
+			return exportDay(r.MetaData.CalendarDate, time.UTC)
 		},
 	}
 	today, latest := now.Format(time.DateOnly), ""
@@ -401,8 +442,12 @@ func validBPM(v *int) *int {
 func (rec *garminUDSRecord) summary(userID, state string) *model.HealthDailySummary {
 	bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
 	hydrationML, hydrationGoalML := parseHydration(rec.Hydration)
+	origin := model.HealthOrigin{ExportState: state}
+	if state != "" && rec.CalendarDate >= state {
+		origin.Provisional = []string{"resting_heart_rate", "resting_heart_rate_7d_avg"}
+	}
 	return &model.HealthDailySummary{
-		Origin:                model.HealthOrigin{ExportState: state},
+		Origin:                origin,
 		UserID:                userID,
 		CalendarDate:          rec.CalendarDate,
 		TotalSteps:            rec.TotalSteps,
@@ -576,74 +621,23 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, st
 			continue
 		}
 
-		// Parse sleep scores (including sub-scores matching HealthSleep.Score*).
-		var scoreOverall, scoreQuality, scoreDuration, scoreDeep, scoreRem *int
-		var scoreLight, scoreAwakeTime, scoreAwakenings, scoreCombinedAwake, scoreRestlessness, scoreInterruptions, scoreRecovery *int16
-		if len(rec.SleepScores) > 0 && string(rec.SleepScores) != "null" {
-			var scores struct {
-				OverallScore           *int   `json:"overallScore"`
-				QualityScore           *int   `json:"qualityScore"`
-				DurationScore          *int   `json:"durationScore"`
-				DeepScore              *int   `json:"deepScore"`
-				RemScore               *int   `json:"remScore"`
-				LightScore             *int16 `json:"lightScore"`
-				AwakeTimeScore         *int16 `json:"awakeTimeScore"`
-				AwakeningsCountScore   *int16 `json:"awakeningsCountScore"`
-				CombinedAwakeScore     *int16 `json:"combinedAwakeScore"`
-				RestfulnessScore       *int16 `json:"restfulnessScore"`
-				SleepRestlessnessScore *int16 `json:"sleepRestlessnessScore"`
-				InterruptionsScore     *int16 `json:"interruptionsScore"`
-				RecoveryScore          *int16 `json:"recoveryScore"`
-			}
-			if err := json.Unmarshal(rec.SleepScores, &scores); err == nil {
-				scoreOverall = scores.OverallScore
-				scoreQuality = scores.QualityScore
-				scoreDuration = scores.DurationScore
-				scoreDeep = scores.DeepScore
-				scoreRem = scores.RemScore
-				scoreLight = scores.LightScore
-				scoreAwakeTime = scores.AwakeTimeScore
-				scoreAwakenings = scores.AwakeningsCountScore
-				scoreCombinedAwake = scores.CombinedAwakeScore
-				// Garmin's restfulness score maps to score_restlessness (same scale as FIT msg 346 field 10).
-				if scores.RestfulnessScore != nil {
-					scoreRestlessness = scores.RestfulnessScore
-				} else {
-					scoreRestlessness = scores.SleepRestlessnessScore
-				}
-				scoreInterruptions = scores.InterruptionsScore
-				scoreRecovery = scores.RecoveryScore
-			}
-		}
-
 		sleep := &model.HealthSleep{
-			Origin:             model.HealthOrigin{ExportState: state},
-			UserID:             params.UserID,
-			CalendarDate:       rec.CalendarDate,
-			SleepStartUTC:      &startUTC,
-			SleepEndUTC:        &endUTC,
-			DeepSeconds:        rec.DeepSleepSeconds,
-			LightSeconds:       rec.LightSleepSeconds,
-			RemSeconds:         rec.RemSleepSeconds,
-			AwakeSeconds:       rec.AwakeSleepSeconds,
-			RespirationAvg:     rec.AverageRespiration,
-			AwakeCount:         rec.AwakeCount,
-			AvgSleepStress:     rec.AvgSleepStress,
-			RestlessMoments:    rec.RestlessMomentCount,
-			ScoreOverall:       scoreOverall,
-			ScoreQuality:       scoreQuality,
-			ScoreDuration:      scoreDuration,
-			ScoreDeep:          scoreDeep,
-			ScoreRem:           scoreRem,
-			ScoreLight:         scoreLight,
-			ScoreAwakeTime:     scoreAwakeTime,
-			ScoreAwakenings:    scoreAwakenings,
-			ScoreCombinedAwake: scoreCombinedAwake,
-			ScoreRestlessness:  scoreRestlessness,
-			ScoreInterruptions: scoreInterruptions,
-			ScoreRecovery:      scoreRecovery,
-			SourceType:         "garmin",
+			Origin:          model.HealthOrigin{ExportState: state},
+			UserID:          params.UserID,
+			CalendarDate:    rec.CalendarDate,
+			SleepStartUTC:   &startUTC,
+			SleepEndUTC:     &endUTC,
+			DeepSeconds:     rec.DeepSleepSeconds,
+			LightSeconds:    rec.LightSleepSeconds,
+			RemSeconds:      rec.RemSleepSeconds,
+			AwakeSeconds:    rec.AwakeSleepSeconds,
+			RespirationAvg:  rec.AverageRespiration,
+			AwakeCount:      rec.AwakeCount,
+			AvgSleepStress:  rec.AvgSleepStress,
+			RestlessMoments: rec.RestlessMomentCount,
+			SourceType:      "garmin",
 		}
+		rec.SleepScores.apply(sleep)
 
 		nights = append(nights, night{pos, sleep})
 	}
@@ -787,16 +781,15 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, s
 			continue
 		}
 
-		measurement, err := weightMeasurement(rec.Weight.TimestampGMT, rec.Weight.Date, rec.Weight.SourceType, loc)
+		measurement, err := rec.Weight.measurement(loc)
 		if err != nil {
 			pos.report(result, "weight", "measured_at", "invalid timestamp format")
 			continue
 		}
 		entry := &model.HealthWeightEntry{
-			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key},
+			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key, LegacyAt: measurement.legacy},
 			UserID:        params.UserID,
 			MeasuredAtUTC: measurement.instant,
-			LegacyAt:      measurement.legacy,
 			WeightG:       int(rec.Weight.Weight), // Already in grams.
 			SourceType:    "garmin",
 		}
@@ -835,10 +828,9 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 		sys := rec.BloodPressure.Systolic
 		dia := rec.BloodPressure.Diastolic
 		bp := &model.HealthBloodPressure{
-			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key},
+			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key, LegacyAt: measurement.legacy},
 			UserID:        params.UserID,
 			MeasuredAtUTC: measuredAt,
-			LegacyAt:      measurement.legacy,
 			Systolic:      &sys,
 			Diastolic:     &dia,
 			SourceType:    "garmin",
@@ -861,7 +853,7 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 	// across files and separate imports. Count unique days for progress.
 	days := make(map[string]bool)
 	for pos, rec := range records {
-		calDate := exportDay(rec.CalendarDate)
+		calDate := exportDay(rec.CalendarDate, time.UTC)
 		if calDate == "" || (rec.Score == nil && rec.Level == nil && rec.SleepScore == nil &&
 			rec.RecoveryTime == nil && rec.AcwrFactorPercent == nil && rec.HRVFactorPercent == nil &&
 			rec.SleepHistoryFactorPercent == nil && rec.StressHistoryFactorPercent == nil &&
@@ -900,7 +892,7 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 
 	days := make(map[string]bool)
 	for pos, rec := range records {
-		calDate := exportDay(rec.CalendarDate)
+		calDate := exportDay(rec.CalendarDate, time.UTC)
 		if calDate == "" || (rec.DailyTrainingLoadAcute == nil && rec.DailyTrainingLoadChronic == nil &&
 			rec.AcwrPercent == nil && rec.AcwrStatus == nil) {
 			continue

@@ -25,7 +25,7 @@ func (db *DB) UpsertHealthDailySummary(ctx context.Context, s *model.HealthDaily
 		s.ActiveSeconds, s.HighlyActiveSeconds, s.RestingHeartRate, s.RestingHeartRate7dAvg,
 		s.MinHeartRate, s.MaxHeartRate,
 		s.TotalCalories, s.ActiveCalories, s.BmrCalories, s.StressAvg, s.BodyBatteryMin, s.BodyBatteryMax,
-		s.HydrationML, s.HydrationGoalML, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, s.CalendarDate, &s.Origin))
+		s.HydrationML, s.HydrationGoalML, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
 const healthDailySummarySelect = `
@@ -110,7 +110,7 @@ func (db *DB) UpsertHealthSleepTx(ctx context.Context, tx pgx.Tx, s *model.Healt
 		s.RespirationAvg, s.AwakeCount, s.RestlessMoments, s.AvgSleepStress,
 		s.SourceType, s.ExtraData,
 		s.ScoreLight, s.ScoreAwakeTime, s.ScoreAwakenings, s.ScoreCombinedAwake,
-		s.ScoreRestlessness, s.ScoreInterruptions, s.ScoreRecovery, healthMetadata(s.SourceType, s.CalendarDate, &s.Origin))
+		s.ScoreRestlessness, s.ScoreInterruptions, s.ScoreRecovery, healthMetadata(s.SourceType, &s.Origin))
 }
 
 func (db *DB) GetHealthSleep(ctx context.Context, userID, from, to string) ([]model.HealthSleep, error) {
@@ -208,7 +208,7 @@ func (db *DB) UpsertHealthHRVSnapshotTx(ctx context.Context, tx pgx.Tx, s *model
 func writeHRVSnapshot(ctx context.Context, tx healthWriter, s *model.HealthHRVSnapshot) error {
 	return writeHealth(ctx, tx, hrvSnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.RmssdMS, s.SdrrMS,
 		s.AvgHeartRateBPM, s.SpO2Pct, s.RespirationBRPM, s.StressLevel, s.Title,
-		s.TimeOfDay, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, "", &s.Origin))
+		s.TimeOfDay, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
 // Treat date-only bounds as whole account days. Explicit instants retain
@@ -254,16 +254,14 @@ func (db *DB) UpsertHealthWeightEntry(ctx context.Context, s *model.HealthWeight
 }
 
 func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model.HealthWeightEntry) error {
-	if key := s.Origin.MeasurementKey; key != "" && s.SourceType == "garmin" {
-		if err := reconcileMeasurement(ctx, tx, "health_weight_entries", "weight_g=$5", s.UserID, key, s.MeasuredAtUTC, s.LegacyAt, s.WeightG); err != nil {
-			return err
-		}
+	if err := reconcileMeasurement(ctx, tx, weightEntryStatement, s.UserID, s.SourceType, s.MeasuredAtUTC, s.Origin, "weight_g=$5", s.WeightG); err != nil {
+		return err
 	}
 	return writeHealth(ctx, tx, weightEntryStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.WeightG, s.BMI, s.BodyFatPct, s.MuscleMassG, s.BoneMassG,
 		s.SourceType, s.ExtraData,
 		s.PercentHydration, s.VisceralFatMassG, s.BasalMet, s.ActiveMet,
 		s.PhysiqueRating, s.MetabolicAge, s.VisceralFatRating,
-		s.SubcutaneousFatPct, s.ProteinPct, s.SkeletalMusclePct, s.LeanBodyMassG, s.TotalBodyWaterL, healthMetadata(s.SourceType, "", &s.Origin))
+		s.SubcutaneousFatPct, s.ProteinPct, s.SkeletalMusclePct, s.LeanBodyMassG, s.TotalBodyWaterL, healthMetadata(s.SourceType, &s.Origin))
 }
 
 // weightBMI is the stored BMI if it was recorded together with the weight.
@@ -353,7 +351,7 @@ var readinessScoreStatement = newHealthStatement("health_readiness_scores", `use
 func (db *DB) UpsertHealthReadinessScore(ctx context.Context, s *model.HealthReadinessScore) error {
 	return writeHealth(ctx, db.Pool, readinessScoreStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.Score, s.Level, s.SleepScore, s.HRVWeeklyAvgMS, s.RecoveryTimeMin,
 		s.AcwrPct, s.HRVFactorPct, s.SleepHistoryFactorPct, s.StressHistoryFactorPct,
-		s.RecoveryTimeFactorPct, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, s.CalendarDate, &s.Origin))
+		s.RecoveryTimeFactorPct, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
 func (db *DB) GetHealthReadiness(ctx context.Context, userID, from, to string) ([]model.HealthReadinessScore, error) {
@@ -419,7 +417,7 @@ func (db *DB) GetLatestHealthReadiness(ctx context.Context, userID string) (*mod
 var trainingLoadStatement = newHealthStatement("health_training_load", `user_id, calendar_date, atl_acute, ctl_chronic, acwr_pct, acwr_status, source_type, extra_data`)
 
 func (db *DB) UpsertHealthTrainingLoad(ctx context.Context, s *model.HealthTrainingLoad) error {
-	return writeHealth(ctx, db.Pool, trainingLoadStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.ATLAcute, s.CTLChronic, s.AcwrPct, s.AcwrStatus, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, s.CalendarDate, &s.Origin))
+	return writeHealth(ctx, db.Pool, trainingLoadStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.ATLAcute, s.CTLChronic, s.AcwrPct, s.AcwrStatus, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
 func (db *DB) GetHealthTrainingLoad(ctx context.Context, userID, from, to string) ([]model.HealthTrainingLoad, error) {
@@ -481,7 +479,7 @@ func (db *DB) GetLatestHealthTrainingLoad(ctx context.Context, userID string) (*
 var stressSnapshotStatement = newHealthStatement("health_stress_snapshots", `user_id, measured_at_utc, stress_level, source_type, extra_data`)
 
 func (db *DB) UpsertHealthStressSnapshot(ctx context.Context, s *model.HealthStressSnapshot) error {
-	return writeHealth(ctx, db.Pool, stressSnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.StressLevel, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, "", &s.Origin))
+	return writeHealth(ctx, db.Pool, stressSnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.StressLevel, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
 func (db *DB) GetHealthStress(ctx context.Context, userID, from, to string) ([]model.HealthStressSnapshot, error) {
@@ -535,7 +533,7 @@ func (db *DB) GetLatestHealthStress(ctx context.Context, userID string) (*model.
 var spO2SnapshotStatement = newHealthStatement("health_spo2_snapshots", `user_id, measured_at_utc, spo2_pct, source_type, extra_data, confidence`)
 
 func (db *DB) UpsertHealthSpO2Snapshot(ctx context.Context, s *model.HealthSpO2Snapshot) error {
-	return writeHealth(ctx, db.Pool, spO2SnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.SpO2Pct, s.SourceType, s.ExtraData, s.Confidence, healthMetadata(s.SourceType, "", &s.Origin))
+	return writeHealth(ctx, db.Pool, spO2SnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.SpO2Pct, s.SourceType, s.ExtraData, s.Confidence, healthMetadata(s.SourceType, &s.Origin))
 }
 
 func (db *DB) GetHealthSpO2(ctx context.Context, userID, from, to string) ([]model.HealthSpO2Snapshot, error) {
@@ -593,12 +591,11 @@ func (db *DB) UpsertHealthBloodPressure(ctx context.Context, s *model.HealthBloo
 }
 
 func (db *DB) UpsertHealthBloodPressureTx(ctx context.Context, tx pgx.Tx, s *model.HealthBloodPressure) error {
-	if key := s.Origin.MeasurementKey; key != "" && s.SourceType == "garmin" {
-		if err := reconcileMeasurement(ctx, tx, "health_blood_pressure", "systolic=$5 AND diastolic=$6 AND pulse IS NOT DISTINCT FROM $7", s.UserID, key, s.MeasuredAtUTC, s.LegacyAt, s.Systolic, s.Diastolic, s.Pulse); err != nil {
-			return err
-		}
+	if err := reconcileMeasurement(ctx, tx, bloodPressureStatement, s.UserID, s.SourceType, s.MeasuredAtUTC, s.Origin,
+		"systolic=$5 AND diastolic=$6 AND pulse IS NOT DISTINCT FROM $7", s.Systolic, s.Diastolic, s.Pulse); err != nil {
+		return err
 	}
-	return writeHealth(ctx, tx, bloodPressureStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.Systolic, s.Diastolic, s.Pulse, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, "", &s.Origin))
+	return writeHealth(ctx, tx, bloodPressureStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.Systolic, s.Diastolic, s.Pulse, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
 func (db *DB) GetHealthBloodPressure(ctx context.Context, userID, from, to string) ([]model.HealthBloodPressure, error) {
@@ -659,7 +656,7 @@ func (db *DB) GetLatestHealthBloodPressure(ctx context.Context, userID string) (
 var fitnessAgeStatement = newHealthStatement("health_fitness_age", `user_id, calendar_date, fitness_age, source_type, extra_data`)
 
 func (db *DB) UpsertHealthFitnessAge(ctx context.Context, s *model.HealthFitnessAge) error {
-	return writeHealth(ctx, db.Pool, fitnessAgeStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.FitnessAge, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, s.CalendarDate, &s.Origin))
+	return writeHealth(ctx, db.Pool, fitnessAgeStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.FitnessAge, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
 func (db *DB) GetHealthFitnessAge(ctx context.Context, userID, from, to string) ([]model.HealthFitnessAge, error) {
