@@ -26,14 +26,10 @@ const LookupsFile = "lookups.dat"
 
 const lookupVersionPrefix = "---lookupversion:"
 
-// segmentHeaderBytes is the part of a segment file that carries its format
-// version: the first index entry, whose top 16 bits are the version.
-const segmentHeaderBytes = 8
-
-// maxPlausibleSegmentVersion bounds the format versions taken as such. A
-// larger value (an error page served with status 200, for example) means
-// the body is no segment file at all.
-const maxPlausibleSegmentVersion = 255
+// The index contains 25 cumulative end positions. The first entry also
+// carries the signed major lookup version in its upper 16 bits.
+const segmentHeaderBytes = 25 * 8
+const segmentPositionMask uint64 = (1 << 48) - 1
 
 // errNotASegment is the error of a body whose header carries no plausible
 // format version.
@@ -94,8 +90,16 @@ func readSegmentHeader(r io.Reader) ([]byte, int, error) {
 		return nil, 0, fmt.Errorf("read segment header: %w", err)
 	}
 	v := segmentHeaderVersion(header)
-	if v <= 0 || v > maxPlausibleSegmentVersion {
+	if v <= 0 || v > math.MaxInt16 {
 		return nil, 0, fmt.Errorf("%w (header version %d)", errNotASegment, v)
+	}
+	previous := uint64(segmentHeaderBytes)
+	for i := 0; i < segmentHeaderBytes; i += 8 {
+		end := binary.BigEndian.Uint64(header[i:i+8]) & segmentPositionMask
+		if end < previous {
+			return nil, 0, fmt.Errorf("%w (invalid index position)", errNotASegment)
+		}
+		previous = end
 	}
 	return header, v, nil
 }
@@ -107,8 +111,33 @@ func SegmentFileVersion(path string) (int, error) {
 		return 0, err
 	}
 	defer f.Close()
-	_, v, err := readSegmentHeader(f)
-	return v, err
+	header, v, err := readSegmentHeader(f)
+	if err != nil {
+		return 0, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if err := checkSegmentLength(header, info.Size()); err != nil {
+		return 0, err
+	}
+	return v, nil
+}
+
+// checkSegmentLength checks that the index does not point beyond the file.
+// An optional footer needs at least 112 bytes. Cell contents and footer
+// checksums are not validated here.
+func checkSegmentLength(header []byte, size int64) error {
+	end := binary.BigEndian.Uint64(header[segmentHeaderBytes-8:]) & segmentPositionMask
+	if size < 0 || end > uint64(size) {
+		return fmt.Errorf("%w (index exceeds file length)", errNotASegment)
+	}
+	remaining := size - int64(end)
+	if remaining > 0 && remaining < 112 {
+		return fmt.Errorf("%w (incomplete footer)", errNotASegment)
+	}
+	return nil
 }
 
 // CheckSegmentFile returns nil when the segment file at path carries format

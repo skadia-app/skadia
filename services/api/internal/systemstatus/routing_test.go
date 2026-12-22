@@ -91,3 +91,14 @@ func TestBRouterStatusReportsSegmentFormatMismatch(t *testing.T) {
 		t.Fatalf("status = %+v", got)
 	}
 }
+
+func TestBRouterCheckFailurePrecedesMissingFiles(t *testing.T) {
+	got := BRouterStatusFromSnapshot(BRouterSnapshot{Reachable: true, SegmentCount: 0, SegmentCheckFailed: true})
+	if got.ReasonCode != "brouter_segment_check_failed" {
+		t.Fatalf("%+v", got)
+	}
+	got = BRouterStatusFromSnapshot(BRouterSnapshot{Reachable: true, SegmentCount: 0, SegmentCheckSkipped: true})
+	if got.State != StatusUnknown || got.ReasonCode != "brouter_segments_not_checked" {
+		t.Fatalf("%+v", got)
+	}
+}

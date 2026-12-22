@@ -280,8 +280,14 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 			}
 			rec.unchanged++
 		case osm.CellNoData:
-			if wasPresent {
-				// Upstream no longer has the cell; the file there is kept.
+			if o.Bytes > 0 {
+				// The downloader verified a retained local file. Adopt it when no
+				// present row exists; an outdated row cannot prove file presence.
+				if !wasPresent {
+					rec.wrote = true
+					size := o.Bytes
+					rec.arts = append(rec.arts, Artifact{Kind: KindBRouterSegment, Cell: o.Tile, State: ArtifactPresent, Origin: &origin, BuiltAt: &now, SizeBytes: &size})
+				}
 				slog.Warn("geodata: upstream has no segment for a present cell; keeping it", "cell", o.Tile)
 				continue
 			}
@@ -291,7 +297,7 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 				continue // not tried to the end
 			}
 			rec.fail(o.Tile, o.Err)
-			if wasPresent {
+			if wasPresent && !o.ExistingInvalid && !o.KnownMissing {
 				// The present file stays; a refused or failed download
 				// does not remove it (one the router cannot read is named
 				// by the step error and the BRouter status).
@@ -301,7 +307,12 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 			if verr, ok := errors.AsType[*osm.SegmentVersionError](o.Err); ok {
 				code, params = CodeSegmentFormatMismatch, map[string]any{"got": verr.Got, "want": verr.Want}
 			}
-			rec.arts = append(rec.arts, failedSegment(o.Tile, origin, code, params, o.Err, now))
+			failed := failedSegment(o.Tile, origin, code, params, o.Err, now)
+			if o.ExistingInvalid {
+				size := o.Bytes
+				failed.SizeBytes = &size
+			}
+			rec.arts = append(rec.arts, failed)
 		}
 	}
 	return s.recordSegments(ctx, rec, runErr)
@@ -335,8 +346,9 @@ type segmentRecord struct {
 	firstErr  error
 	// mismatched counts the failed cells whose segment has another format
 	// version than lookups.dat; versionErr is the first of them.
-	mismatched int
-	versionErr *osm.SegmentVersionError
+	mismatched    int
+	versionErr    *osm.SegmentVersionError
+	mixedVersions bool
 }
 
 func (r *segmentRecord) fail(cell string, err error) {
@@ -348,6 +360,8 @@ func (r *segmentRecord) fail(cell string, err error) {
 		r.mismatched++
 		if r.versionErr == nil {
 			r.versionErr = verr
+		} else if verr.Got != r.versionErr.Got || verr.Want != r.versionErr.Want {
+			r.mixedVersions = true
 		}
 	}
 }
@@ -379,9 +393,15 @@ func (s *steps) recordSegments(ctx context.Context, rec segmentRecord, runErr er
 		// Every failure is a segment the router could not read: name the
 		// cause, retrying does not help.
 		params := map[string]any{"kind": string(KindBRouterSegment), "failed": len(rec.failed),
-			"cells": rec.failed[:min(len(rec.failed), maxFailedCellsListed)],
-			"got":   rec.versionErr.Got, "want": rec.versionErr.Want}
+			"cells": rec.failed[:min(len(rec.failed), maxFailedCellsListed)]}
+		if !rec.mixedVersions {
+			params["got"], params["want"] = rec.versionErr.Got, rec.versionErr.Want
+		}
+		params["mixed_versions"] = rec.mixedVersions
 		msg := fmt.Sprintf("%d of %d cells refused: %v", len(rec.failed), rec.requested, rec.versionErr)
+		if rec.mixedVersions {
+			msg = fmt.Sprintf("%d of %d cells refused: incompatible segment format versions", len(rec.failed), rec.requested)
+		}
 		return res, &StepError{Code: CodeSegmentFormatMismatch, Params: params, Message: msg, Err: rec.versionErr}
 	case len(rec.failed) > 0:
 		params := map[string]any{"kind": string(KindBRouterSegment), "failed": len(rec.failed),

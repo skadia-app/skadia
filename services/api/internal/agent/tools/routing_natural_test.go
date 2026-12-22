@@ -213,7 +213,7 @@ func TestGetRoutingCoverageReportsIncompatibleBRouterSegments(t *testing.T) {
 		canPlan bool
 	}{{10, true}, {11, false}} {
 		segmentsDir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), osmtest.SegmentBody(tc.version, 64, 0), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), osmtest.SegmentBody(tc.version, 200, 0), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("BROUTER_SEGMENTS_DIR", segmentsDir)

@@ -21,7 +21,7 @@ func brouterVersionDirs(t *testing.T, lookup int, segments ...int) (profiles, se
 	t.Helper()
 	profiles, segs = osmtest.ProfilesDir(t, lookup), t.TempDir()
 	for i, v := range segments {
-		if err := os.WriteFile(filepath.Join(segs, "E"+strconv.Itoa(5*i)+"_N45.rd5"), osmtest.SegmentBody(v, 64, 0), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(segs, "E"+strconv.Itoa(5*i)+"_N45.rd5"), osmtest.SegmentBody(v, 200, 0), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,7 +86,7 @@ func TestBRouterSegmentFormatMismatchIsReported(t *testing.T) {
 	if _, seg := healthzBRouterSegments(t, h); seg["status"] != "ok" {
 		t.Fatalf("healthz before change: %v", seg)
 	}
-	if err := os.WriteFile(filepath.Join(segs, "E0_N45.rd5"), osmtest.SegmentBody(11, 64, 0), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(segs, "E0_N45.rd5"), osmtest.SegmentBody(11, 200, 0), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, seg := healthzBRouterSegments(t, h); seg["status"] != "ok" {
@@ -103,5 +103,41 @@ func TestBRouterSegmentFormatMismatchIsReported(t *testing.T) {
 	h.Config.BRouterURL = ""
 	if _, seg := healthzBRouterSegments(t, h); seg["status"] != "not configured" {
 		t.Errorf("healthz unconfigured: %v", seg)
+	}
+}
+
+func TestBRouterSegmentStatusDistinguishesMissingAndUnchecked(t *testing.T) {
+	caps := capabilities.Capabilities{Features: map[string]capabilities.FeatureState{capabilities.KeyBRouter: {Configured: true, Available: true}}}
+	for _, tc := range []struct{ name, health, reason string }{
+		{"empty", "missing", "brouter_segments_missing"},
+		{"absent", "missing", "brouter_segments_missing"},
+		{"not a directory", "check failed", "brouter_segment_check_failed"},
+		{"no profiles", "not checked", "brouter_segments_not_checked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profiles, segs := brouterVersionDirs(t, 10)
+			switch tc.name {
+			case "absent":
+				segs = filepath.Join(segs, "absent")
+			case "not a directory":
+				segs = filepath.Join(profiles, "lookups.dat")
+			case "no profiles":
+				profiles = filepath.Join(profiles, "absent")
+			}
+			h := &Handler{Config: &HandlerConfig{BRouterURL: "http://brouter:17777", BRouterProfilesDir: profiles, BRouterSegmentsDir: segs}}
+			_, seg := healthzBRouterSegments(t, h)
+			if seg["status"] != tc.health {
+				t.Fatalf("health=%v", seg)
+			}
+			got := h.collectBRouterComponent(context.Background(), caps)
+			if got.ReasonCode != tc.reason {
+				t.Fatalf("admin=%+v", got)
+			}
+			for key := range seg {
+				if key != "status" && key != "lookup_version" && key != "incompatible" {
+					t.Fatalf("unexpected public detail %s", key)
+				}
+			}
+		})
 	}
 }

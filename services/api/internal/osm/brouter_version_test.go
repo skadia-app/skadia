@@ -1,7 +1,10 @@
 package osm
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,5 +83,44 @@ func TestCheckSegmentVersions(t *testing.T) {
 	notADir := filepath.Join(segs, "E5_N45.rd5")
 	if _, err := CheckSegmentVersions(notADir, profiles); err == nil {
 		t.Error("unreadable segment directory: no error")
+	}
+}
+
+func TestSegmentHeaderBounds(t *testing.T) {
+	for _, version := range []int{1, 10, 256, 32767} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			b := osmtest.SegmentBody(version, 200, 0)
+			// The second index word can carry an independent minor version.
+			binary.BigEndian.PutUint16(b[8:10], 42)
+			_, got, err := readSegmentHeader(bytes.NewReader(b))
+			if err != nil || got != version {
+				t.Fatalf("version=%d, error=%v", got, err)
+			}
+		})
+	}
+	for _, size := range []int{0, 8, 64, 100, 199} {
+		if _, _, err := readSegmentHeader(bytes.NewReader(osmtest.SegmentBody(10, 200, 0)[:size])); err == nil {
+			t.Errorf("accepted %d-byte header", size)
+		}
+	}
+	for _, version := range []int{0, 32768, 65535} {
+		if _, _, err := readSegmentHeader(bytes.NewReader(osmtest.SegmentBody(version, 200, 0))); err == nil {
+			t.Errorf("accepted version %d", version)
+		}
+	}
+	for name, pos := range map[string]uint64{"before index": 199, "decreasing": 201} {
+		b := osmtest.SegmentBody(10, 300, 0)
+		binary.BigEndian.PutUint64(b[8:16], pos)
+		if _, _, err := readSegmentHeader(bytes.NewReader(b)); err == nil {
+			t.Errorf("accepted %s offset", name)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "E0_N0.rd5")
+	b := osmtest.SegmentBody(10, 300, 0)[:250]
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSegmentFile(path, 10); err == nil {
+		t.Fatal("accepted index extending beyond file")
 	}
 }

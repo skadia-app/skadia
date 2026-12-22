@@ -300,6 +300,10 @@ func (h *Handler) Healthz(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			status["status"] = "degraded"
 			segHealth["status"] = "check failed"
+		case rep.Segments == 0:
+			status["status"] = "degraded"
+			segHealth["status"] = "missing"
+			segHealth["lookup_version"] = rep.LookupVersion
 		case len(rep.Incompatible) > 0:
 			status["status"] = "degraded"
 			segHealth["status"] = "incompatible"

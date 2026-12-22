@@ -77,12 +77,18 @@ type SegmentOutcome struct {
 	Tile    string
 	Outcome CellOutcome
 	// Bytes is the size of the file written (downloaded) or found (skipped,
-	// not modified).
+	// not modified, or retained after an upstream 404/410).
 	Bytes int64
 	// Validator is the server's validator of the file: of the response for
 	// CellDownloaded, the confirmed one for CellNotModified (zero when the
 	// server sent none).
 	Validator httpfetch.Validator
+	// ExistingInvalid means a retained local file failed validation. It is
+	// false after a successful replacement and never means an absent cell.
+	ExistingInvalid bool
+	// KnownMissing is set only when Stat confirms that the local file is
+	// absent. A failure before inspecting files must not imply absence.
+	KnownMissing bool
 	// Err is set for CellFailed.
 	Err error
 }
@@ -135,7 +141,7 @@ const minSegmentBytesWithoutLength = 1024
 // file the router cannot read is downloaded again without a condition, also
 // when it would be skipped; when a file of another version comes or the
 // download fails, it stays and the cell fails, and when the server has no
-// file for the cell, it stays as with every present file (CellNoData).
+// file for the cell, it stays but remains CellFailed rather than CellNoData.
 //
 // The returned error is set only when the run as a whole stopped: the lookup
 // version cannot be read, the output directory cannot be created, or ctx
@@ -207,25 +213,29 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, looku
 	out := SegmentOutcome{Tile: tileID}
 	outPath := filepath.Join(outputDir, tileID+".rd5")
 	var cond httpfetch.Validator
-	if info, err := os.Stat(outPath); err == nil && info.Size() > 0 && !opts.Replace {
+	var existingErr error
+	info, statErr := os.Stat(outPath)
+	switch {
+	case statErr == nil:
 		out.Bytes = info.Size()
-		v, check := opts.Check[tileID]
-		switch {
-		case CheckSegmentFile(outPath, lookupVersion) != nil:
-			// The router cannot read the present file (another format
-			// version, copied in or fetched before the check existed, or
-			// no segment at all): download it without a condition. A
-			// matching file replaces it; otherwise it stays and the cell
-			// fails.
-		case !check:
-			out.Outcome = CellSkipped
-			return out
-		default:
+		existingErr = CheckSegmentFile(outPath, lookupVersion)
+		out.ExistingInvalid = existingErr != nil
+		if !opts.Replace && existingErr == nil {
+			v, check := opts.Check[tileID]
+			if !check {
+				out.Outcome = CellSkipped
+				return out
+			}
 			if v.IsZero() {
 				v.LastModified = info.ModTime().UTC().Format(http.TimeFormat)
 			}
 			cond = v
 		}
+	case errors.Is(statErr, os.ErrNotExist):
+		out.KnownMissing = true
+	default:
+		out.Outcome, out.Err = CellFailed, statErr
+		return out
 	}
 	url := fmt.Sprintf("%s/%s.rd5", opts.BaseURL, tileID)
 	var lastErr error
@@ -247,10 +257,15 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, looku
 				return out
 			}
 			out.Outcome, out.Bytes, out.Validator = CellDownloaded, n, v
+			out.ExistingInvalid = false
 			return out
 		}
 		if httpfetch.IsNotFound(err) {
-			out.Outcome, out.Bytes = CellNoData, 0
+			if existingErr != nil {
+				out.Outcome, out.Err = CellFailed, existingErr
+			} else {
+				out.Outcome = CellNoData
+			}
 			return out
 		}
 		lastErr = err
@@ -285,6 +300,11 @@ func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, out
 	if err != nil {
 		return 0, v, false, fmt.Errorf("%w: %s", err, url)
 	}
+	if resp.ContentLength >= 0 {
+		if err := checkSegmentLength(header, resp.ContentLength); err != nil {
+			return 0, v, false, err
+		}
+	}
 	if version != lookupVersion {
 		return 0, v, false, &SegmentVersionError{Got: version, Want: lookupVersion}
 	}
@@ -312,6 +332,10 @@ func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, out
 	if resp.ContentLength < 0 && written < minSegmentBytesWithoutLength {
 		os.Remove(tmpPath)
 		return 0, v, false, fmt.Errorf("download too small (%d bytes) and no length announced: %s", written, url)
+	}
+	if err := checkSegmentLength(header, written); err != nil {
+		os.Remove(tmpPath)
+		return 0, v, false, err
 	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
 		os.Remove(tmpPath)

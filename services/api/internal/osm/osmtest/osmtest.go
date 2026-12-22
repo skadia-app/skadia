@@ -24,11 +24,16 @@ func ProfilesDir(t testing.TB, v int) string {
 	return dir
 }
 
-// SegmentBody returns n bytes (at least the 8-byte header) of a segment file
-// of format version v: the version in the top 16 bits of the first
-// big-endian index entry, the rest filled with fill.
+// SegmentBody returns a file with a complete 25-entry index and synthetic
+// cell content. It validates the header contract, not routing payloads.
 func SegmentBody(v, n int, fill byte) []byte {
-	b := bytes.Repeat([]byte{fill}, max(n, 8))
-	binary.BigEndian.PutUint64(b[:8], uint64(v)<<48|4096)
+	b := bytes.Repeat([]byte{fill}, max(n, 200))
+	for i := range 25 {
+		end := uint64(len(b))
+		if i == 0 {
+			end |= uint64(v) << 48
+		}
+		binary.BigEndian.PutUint64(b[i*8:(i+1)*8], end)
+	}
 	return b
 }

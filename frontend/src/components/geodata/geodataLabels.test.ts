@@ -67,7 +67,11 @@ describe('areaErrorText', () => {
     for (const lng of ['de', 'en']) {
       await i18n.changeLanguage(lng)
       for (const code of codes) {
-        const text = areaErrorText({ code, params: { failed: 3, volume: 'dem', got: 11, want: 10 }, step: 'osm_import' })
+        const text = areaErrorText({
+          code,
+          params: { failed: 3, volume: 'dem', got: 11, want: 10 },
+          step: 'osm_import',
+        })
         expect(text, `${lng}: ${code}`).not.toMatch(/Unbekannter Fehler|Unknown error|\{\{/)
         expect(text).not.toContain(code)
       }
@@ -75,6 +79,9 @@ describe('areaErrorText', () => {
     expect(areaErrorText({ code: 'cells_failed', params: { failed: 1 } })).toContain('1 cell')
     expect(areaErrorText({ code: 'segment_format_mismatch', params: { failed: 2, got: 11, want: 10 } })).toContain(
       '2 routing segments have a different format (version 11)',
+    )
+    expect(areaErrorText({ code: 'segment_format_mismatch', params: { failed: 2, mixed_versions: true } })).toContain(
+      '2 routing segments have incompatible formats',
     )
     expect(areaErrorText({ code: 'volume_not_configured', params: { volume: 'dem' } })).toContain('elevation')
   })

@@ -91,7 +91,7 @@ func TestLongRouteWithEnoughViaPointsIsAccepted(t *testing.T) {
 // read.
 func TestAnalyzeRoutePointsAggregatesIncompatibleSegments(t *testing.T) {
 	segmentsDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), osmtest.SegmentBody(11, 64, 0), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), osmtest.SegmentBody(11, 200, 0), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("BROUTER_SEGMENTS_DIR", segmentsDir)

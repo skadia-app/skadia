@@ -189,6 +189,8 @@ func (h *Handler) collectBRouterComponent(_ context.Context, caps capabilities.C
 			if err == nil {
 				snap.SegmentCount = rep.Segments // the files the router reads
 			}
+		} else if state == brouterNotMounted {
+			snap.SegmentCheckSkipped = true
 		}
 	}
 	return systemstatus.BRouterStatusFromSnapshot(snap)

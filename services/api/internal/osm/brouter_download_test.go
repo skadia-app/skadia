@@ -1,13 +1,16 @@
 package osm
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -71,7 +74,9 @@ func TestBRouterTileIDs_Deduplication(t *testing.T) {
 // oldSegment is the body of a present segment of the current version that
 // names its tile.
 func oldSegment(id string) []byte {
-	return append(osmtest.SegmentBody(testLookupVersion, 8, 0), "old-"+id...)
+	body := osmtest.SegmentBody(testLookupVersion, 300, 0)
+	copy(body[200:], "old-"+id)
+	return body
 }
 
 func segmentTestServer(t *testing.T, h http.HandlerFunc) (*httptest.Server, *httpfetch.Client) {
@@ -109,7 +114,7 @@ func TestDownloadSegmentsPerCellOutcomes(t *testing.T) {
 		}
 	})
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "E0_N45.rd5"), osmtest.SegmentBody(testLookupVersion, 100, 'x'), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "E0_N45.rd5"), osmtest.SegmentBody(testLookupVersion, 300, 'x'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -154,7 +159,7 @@ func TestDownloadSegmentsPerCellOutcomes(t *testing.T) {
 func TestDownloadSegmentsTooSmallWithoutLength(t *testing.T) {
 	srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		// Chunked response: no Content-Length.
-		_, _ = w.Write(osmtest.SegmentBody(testLookupVersion, 100, 't'))
+		_, _ = w.Write(osmtest.SegmentBody(testLookupVersion, 300, 't'))
 		w.(http.Flusher).Flush()
 	})
 	outcomes, err := DownloadSegments(context.Background(), []string{"E5_N45"}, t.TempDir(), SegmentDownloadOptions{
@@ -164,8 +169,8 @@ func TestDownloadSegmentsTooSmallWithoutLength(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outcomes[0].Outcome != CellFailed {
-		t.Fatalf("outcome = %+v, want failed", outcomes[0])
+	if outcomes[0].Outcome != CellFailed || !strings.Contains(outcomes[0].Err.Error(), "download too small") {
+		t.Fatalf("outcome = %+v, want size failure", outcomes[0])
 	}
 }
 
@@ -492,5 +497,214 @@ func TestDownloadSegmentsReplacesUnreadablePresentFiles(t *testing.T) {
 		if v, err := SegmentFileVersion(filepath.Join(dir, id+".rd5")); err != nil || v != testLookupVersion {
 			t.Errorf("%s not repaired: version %d, %v", id, v, err)
 		}
+	}
+}
+
+func TestDownloadSegmentsShortIndexKeepsValidFile(t *testing.T) {
+	for _, size := range []int{8, 64, 100, 199} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			body := osmtest.SegmentBody(10, 200, 0)[:size]
+			var requests atomic.Int32
+			srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); _, _ = w.Write(body) })
+			dir := t.TempDir()
+			path := filepath.Join(dir, "E0_N0.rd5")
+			old := osmtest.SegmentBody(10, 300, 'x')
+			if err := os.WriteFile(path, old, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := DownloadSegments(context.Background(), []string{"E0_N0"}, dir, SegmentDownloadOptions{ProfilesDir: osmtest.ProfilesDir(t, 10), BaseURL: srv.URL, Client: client, Replace: true, RetryDelay: time.Millisecond})
+			if err != nil || out[0].Outcome != CellFailed || requests.Load() != 2 {
+				t.Fatalf("%+v %v requests=%d", out, err, requests.Load())
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(after, old) {
+				t.Fatal("valid file replaced", err)
+			}
+			if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("temporary file left", err)
+			}
+		})
+	}
+}
+
+func TestDownloadSegmentsGoneRetainsLocalState(t *testing.T) {
+	for _, status := range []int{404, 410} {
+		for _, replace := range []bool{false, true} {
+			for _, kind := range []string{"wrong", "short", "empty", "valid", "missing"} {
+				t.Run(fmt.Sprintf("%d/%t/%s", status, replace, kind), func(t *testing.T) {
+					var body []byte
+					switch kind {
+					case "wrong":
+						body = osmtest.SegmentBody(11, 300, 0)
+					case "short":
+						body = osmtest.SegmentBody(10, 200, 0)[:100]
+					case "empty":
+						body = []byte{}
+					case "valid":
+						body = osmtest.SegmentBody(10, 300, 0)
+					}
+					dir := t.TempDir()
+					path := filepath.Join(dir, "E0_N0.rd5")
+					if kind != "missing" {
+						if err := os.WriteFile(path, body, 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+					out, err := DownloadSegments(context.Background(), []string{"E0_N0"}, dir, SegmentDownloadOptions{ProfilesDir: osmtest.ProfilesDir(t, 10), BaseURL: srv.URL, Client: client, Replace: replace, Check: map[string]httpfetch.Validator{"E0_N0": {}}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					invalid := kind != "valid" && kind != "missing"
+					want := CellNoData
+					if invalid {
+						want = CellFailed
+					}
+					if out[0].Outcome != want || out[0].ExistingInvalid != invalid {
+						t.Fatalf("%+v", out[0])
+					}
+					if invalid && out[0].Err == nil {
+						t.Fatal("missing local validation cause")
+					}
+					if kind != "missing" {
+						after, err := os.ReadFile(path)
+						if err != nil || !bytes.Equal(after, body) || out[0].Bytes != int64(len(body)) {
+							t.Fatalf("retained bytes %d, outcome %+v, error %v", len(after), out[0], err)
+						}
+					}
+					if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
+						t.Fatal("temporary file left", err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestDownloadSegmentsIndexCannotExceedBody(t *testing.T) {
+	body := osmtest.SegmentBody(10, 300, 0)[:250]
+	srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+	dir := t.TempDir()
+	out, err := DownloadSegments(context.Background(), []string{"E0_N0"}, dir, SegmentDownloadOptions{ProfilesDir: osmtest.ProfilesDir(t, 10), BaseURL: srv.URL, Client: client, Attempts: 1})
+	if err != nil || out[0].Outcome != CellFailed {
+		t.Fatalf("%+v %v", out, err)
+	}
+	for _, name := range []string{"E0_N0.rd5", "E0_N0.rd5.tmp"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("file left", name, err)
+		}
+	}
+}
+
+func TestDownloadSegmentsAcceptsSignedVersionRange(t *testing.T) {
+	for _, version := range []int{256, 32767} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			body := osmtest.SegmentBody(version, 200, 0)
+			srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
+			out, err := DownloadSegments(context.Background(), []string{"E0_N0"}, t.TempDir(), SegmentDownloadOptions{ProfilesDir: osmtest.ProfilesDir(t, version), BaseURL: srv.URL, Client: client})
+			if err != nil || out[0].Outcome != CellDownloaded || out[0].Bytes != 200 {
+				t.Fatalf("%+v %v", out, err)
+			}
+		})
+	}
+}
+
+func TestDownloadSegmentsUnknownLengthChecksFinalIndex(t *testing.T) {
+	body := osmtest.SegmentBody(10, 1500, 0)[:1200]
+	srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) { w.(http.Flusher).Flush(); _, _ = w.Write(body) })
+	dir := t.TempDir()
+	out, err := DownloadSegments(context.Background(), []string{"E0_N0"}, dir, SegmentDownloadOptions{ProfilesDir: osmtest.ProfilesDir(t, 10), BaseURL: srv.URL, Client: client, Attempts: 1})
+	if err != nil || out[0].Outcome != CellFailed || !strings.Contains(out[0].Err.Error(), "index exceeds file length") {
+		t.Fatalf("%+v %v", out, err)
+	}
+	for _, name := range []string{"E0_N0.rd5", "E0_N0.rd5.tmp"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("file left", name, err)
+		}
+	}
+}
+
+func TestDownloadSegmentsFooterBounds(t *testing.T) {
+	for _, remaining := range []int{0, 1, 111, 112, 113} {
+		t.Run(fmt.Sprint(remaining), func(t *testing.T) {
+			body := append(osmtest.SegmentBody(10, 200, 0), make([]byte, remaining)...)
+			var requests atomic.Int32
+			srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); _, _ = w.Write(body) })
+			dir := t.TempDir()
+			path := filepath.Join(dir, "E0_N0.rd5")
+			old := osmtest.SegmentBody(10, 300, 'x')
+			if err := os.WriteFile(path, old, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := DownloadSegments(context.Background(), []string{"E0_N0"}, dir, SegmentDownloadOptions{ProfilesDir: osmtest.ProfilesDir(t, 10), BaseURL: srv.URL, Client: client, Replace: true, RetryDelay: time.Millisecond})
+			if err != nil {
+				t.Fatal(err)
+			}
+			valid := remaining == 0 || remaining >= 112
+			want := CellFailed
+			wantBody := old
+			attempts := int32(2)
+			if valid {
+				want = CellDownloaded
+				wantBody = body
+				attempts = 1
+			}
+			if out[0].Outcome != want || requests.Load() != attempts {
+				t.Fatalf("%+v requests=%d", out, requests.Load())
+			}
+			if !valid {
+				if _, ok := errors.AsType[*SegmentVersionError](out[0].Err); ok {
+					t.Fatal("partial footer misclassified as version mismatch")
+				}
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(after, wantBody) {
+				t.Fatal("unexpected destination content", err)
+			}
+			if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("temporary file left", err)
+			}
+			// The same bounds apply to already installed files.
+			if err := os.WriteFile(path, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckSegmentFile(path, 10); (err == nil) != valid {
+				t.Fatalf("installed file error=%v valid=%t", err, valid)
+			}
+		})
+	}
+}
+
+func TestDownloadSegmentsKnownMissingOnReplacementFailure(t *testing.T) {
+	for _, status := range []int{200, 500} {
+		for _, present := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/%t", status, present), func(t *testing.T) {
+				dir := t.TempDir()
+				if present {
+					if err := os.WriteFile(filepath.Join(dir, "E0_N0.rd5"), osmtest.SegmentBody(10, 200, 0), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+					_, _ = w.Write(osmtest.SegmentBody(11, 200, 0))
+				})
+				out, err := DownloadSegments(context.Background(), []string{"E0_N0"}, dir, SegmentDownloadOptions{ProfilesDir: osmtest.ProfilesDir(t, 10), BaseURL: srv.URL, Client: client, Replace: true, Attempts: 1})
+				if err != nil || out[0].Outcome != CellFailed || out[0].KnownMissing == present || out[0].ExistingInvalid {
+					t.Fatalf("%+v %v", out, err)
+				}
+			})
+		}
+	}
+}
+
+func TestDownloadSegmentCellStatFailureDoesNotInventFileState(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := downloadSegmentCell(context.Background(), SegmentDownloadOptions{}, 10, "E0_N0", blocker)
+	if out.Outcome != CellFailed || out.Err == nil || errors.Is(out.Err, os.ErrNotExist) || out.ExistingInvalid || out.KnownMissing || out.Bytes != 0 {
+		t.Fatalf("unknown local state: %+v", out)
 	}
 }

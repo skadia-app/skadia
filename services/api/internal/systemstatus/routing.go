@@ -22,7 +22,8 @@ type BRouterSnapshot struct {
 	SegmentCount  int
 	SegmentAgeSec int64
 	// SegmentCheckFailed: lookups.dat or the segment directory cannot be read.
-	SegmentCheckFailed bool
+	SegmentCheckFailed  bool
+	SegmentCheckSkipped bool
 	// LookupVersion is the lookup version of lookups.dat.
 	LookupVersion int
 	// IncompatibleSegments counts the segments whose format version differs
@@ -91,12 +92,15 @@ func BRouterStatusFromSnapshot(s BRouterSnapshot) ComponentStatus {
 		return st
 	}
 	switch {
-	case s.SegmentCount == 0:
-		st.State = StatusDegraded
-		st.ReasonCode = "brouter_segments_missing"
 	case s.SegmentCheckFailed:
 		st.State = StatusDegraded
 		st.ReasonCode = "brouter_segment_check_failed"
+	case s.SegmentCheckSkipped:
+		st.State = StatusUnknown
+		st.ReasonCode = "brouter_segments_not_checked"
+	case s.SegmentCount == 0:
+		st.State = StatusDegraded
+		st.ReasonCode = "brouter_segments_missing"
 	case s.IncompatibleSegments > 0:
 		st.State = StatusDegraded
 		st.ReasonCode = "brouter_segments_incompatible"
