@@ -44,6 +44,7 @@ function userLayer(defaultOpacity: number): UserMapLayer {
     default_opacity: defaultOpacity,
     enabled: true,
     sort_order: 0,
+    proxy_through_backend: false,
     created_at: '',
     updated_at: '',
   }

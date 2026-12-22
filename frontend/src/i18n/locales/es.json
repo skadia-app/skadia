@@ -293,15 +293,17 @@
     },
     "proxy": {
       "label": "Cargar a través de Skadia",
-      "hint": "Para servidores que solo ofrecen http, están en la red doméstica o no permiten que el navegador cargue datos. El proveedor ve entonces la dirección de tu servidor Skadia; sus condiciones de uso también se aplican en este caso. Los servidores de la red doméstica o con http deben figurar en la variable de entorno {{variable}}."
+      "hint": "Para servidores que solo ofrecen http, están en la red doméstica o no permiten que el navegador cargue datos. El proveedor ve entonces la dirección de tu servidor Skadia; sus condiciones de uso también se aplican en este caso. Los servidores de la red doméstica o con http deben figurar en la variable de entorno {{variable}}.",
+      "hintOwn": "Para servidores que solo ofrecen http, están en la red doméstica o no permiten que el navegador cargue datos. Las condiciones de uso del proveedor también se aplican en este caso. Un administrador debe añadir antes el servidor a la variable de entorno {{variable}}."
     },
     "saveErrors": {
       "host_resolution_failed": "No se ha encontrado el servidor de mapas. Comprueba la dirección o vuelve a intentarlo más tarde.",
       "name_too_long": "El nombre es demasiado largo (200 caracteres como máximo)",
       "attribution_too_long": "La atribución es demasiado larga (500 caracteres como máximo)",
       "invalid_zoom_range": "Los niveles de zoom deben ser números enteros de 0 a 24 y el mínimo no puede superar al máximo. Las direcciones quadkey empiezan en el nivel de zoom 1, por lo que el zoom máximo debe ser al menos 1.",
-      "proxy_target_not_allowed": "Skadia no puede cargar datos de este servidor. Añádelo a la variable de entorno MAP_PROXY_ALLOWED_ENDPOINTS y reinicia Skadia",
-      "proxy_target_blocked": "Skadia nunca carga datos de su propio equipo, de sus propios contenedores ni de direcciones técnicas como 169.254.169.254. Usa la dirección del servidor en la red doméstica"
+      "proxy_target_not_allowed": "Skadia no puede cargar datos de este servidor. Un administrador debe añadirlo a la variable de entorno MAP_PROXY_ALLOWED_ENDPOINTS y reiniciar Skadia",
+      "proxy_target_blocked": "Skadia nunca carga datos de su propio equipo, de sus propios contenedores ni de direcciones técnicas como 169.254.169.254. Usa la dirección del servidor en la red doméstica",
+      "private_address_blocked": "Las direcciones privadas no están permitidas"
     },
     "tileSize": {
       "label": "Tamaño de las teselas",
@@ -458,8 +460,7 @@
       "created": "Capa creada",
       "updated": "Capa guardada",
       "deleted": "Capa eliminada",
-      "sortSaved": "Orden guardado",
-      "privateAddress": "Las direcciones privadas no están permitidas"
+      "sortSaved": "Orden guardado"
     },
     "systemVisibility": {
       "title": "Visibilidad de las capas del sistema",
@@ -7055,6 +7056,7 @@
       "privacy": {
         "title": "Avisos de privacidad",
         "line1": "Las teselas se cargan directamente desde tu navegador desde el servidor de teselas configurado. Ese servidor puede ver tu dirección IP y las coordenadas de las áreas de mapa consultadas.",
+        "line1Proxied": "El servidor Skadia carga las teselas desde el servidor de teselas configurado. Ese servidor ve la dirección IP del servidor Skadia en lugar de la tuya, pero sigue viendo las coordenadas de las áreas de mapa consultadas.",
         "line2": "Añade solo servidores en los que confíes."
       },
       "deleteConfirm": {
@@ -7065,7 +7067,6 @@
         "created": "Capa añadida",
         "updated": "Capa guardada",
         "deleted": "Capa eliminada",
-        "privateIp": "Las direcciones privadas no están permitidas",
         "duplicate": "El nombre ya está en uso",
         "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
         "limitReached": "Límite alcanzado ({{used}} de {{max}})",

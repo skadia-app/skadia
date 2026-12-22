@@ -25,7 +25,7 @@ describe('map layer templates', () => {
     const form = mapLayerTemplateForm(template, i18n.t)
 
     it('can be saved as it is', () => {
-      expect(tileTemplateError(form.url_template)).toBeNull()
+      expect(tileTemplateError(form.url_template, false)).toBeNull()
       expect(translateTileTemplate(form.url_template)).toEqual({ template: form.url_template })
       expect(zoomLimitsInvalid(form, null)).toBe(false)
       expect(formArea(form).problem).toBeNull()

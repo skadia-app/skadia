@@ -293,15 +293,17 @@
     },
     "proxy": {
       "label": "Charger via Skadia",
-      "hint": "Pour les serveurs qui ne proposent que http, qui se trouvent sur le réseau domestique ou qui n'autorisent pas le chargement par le navigateur. Le fournisseur voit alors l'adresse de ton serveur Skadia ; ses conditions d'utilisation s'appliquent aussi dans ce cas. Les serveurs du réseau domestique ou en http doivent figurer dans la variable d'environnement {{variable}}."
+      "hint": "Pour les serveurs qui ne proposent que http, qui se trouvent sur le réseau domestique ou qui n'autorisent pas le chargement par le navigateur. Le fournisseur voit alors l'adresse de ton serveur Skadia ; ses conditions d'utilisation s'appliquent aussi dans ce cas. Les serveurs du réseau domestique ou en http doivent figurer dans la variable d'environnement {{variable}}.",
+      "hintOwn": "Pour les serveurs qui ne proposent que http, qui se trouvent sur le réseau domestique ou qui n'autorisent pas le chargement par le navigateur. Les conditions d'utilisation du fournisseur s'appliquent aussi dans ce cas. Un administrateur doit d'abord ajouter le serveur à la variable d'environnement {{variable}}."
     },
     "saveErrors": {
       "host_resolution_failed": "Le serveur de cartes est introuvable. Vérifie l’adresse ou réessaie plus tard.",
       "name_too_long": "Le nom est trop long (200 caractères au maximum)",
       "attribution_too_long": "L'attribution est trop longue (500 caractères au maximum)",
       "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1.",
-      "proxy_target_not_allowed": "Skadia n'est pas autorisé à charger depuis ce serveur. Ajoute-le à la variable d'environnement MAP_PROXY_ALLOWED_ENDPOINTS et redémarre Skadia",
-      "proxy_target_blocked": "Skadia ne charge jamais depuis son propre ordinateur, ses propres conteneurs ou des adresses techniques comme 169.254.169.254. Utilise l'adresse du serveur sur le réseau domestique"
+      "proxy_target_not_allowed": "Skadia n'est pas autorisé à charger depuis ce serveur. Un administrateur doit l'ajouter à la variable d'environnement MAP_PROXY_ALLOWED_ENDPOINTS et redémarrer Skadia",
+      "proxy_target_blocked": "Skadia ne charge jamais depuis son propre ordinateur, ses propres conteneurs ou des adresses techniques comme 169.254.169.254. Utilise l'adresse du serveur sur le réseau domestique",
+      "private_address_blocked": "Les adresses privées ne sont pas autorisées"
     },
     "tileSize": {
       "label": "Taille des tuiles",
@@ -458,8 +460,7 @@
       "created": "Layer créé",
       "updated": "Layer enregistré",
       "deleted": "Layer supprimé",
-      "sortSaved": "Ordre enregistré",
-      "privateAddress": "Les adresses privées ne sont pas autorisées"
+      "sortSaved": "Ordre enregistré"
     },
     "systemVisibility": {
       "title": "Visibilité des layers système",
@@ -7055,6 +7056,7 @@
       "privacy": {
         "title": "Remarques sur la confidentialité",
         "line1": "Ton navigateur charge les tuiles directement depuis le serveur de tuiles configuré. Ce serveur peut voir ton adresse IP et les coordonnées des zones consultées.",
+        "line1Proxied": "Le serveur Skadia charge les tuiles depuis le serveur de tuiles configuré. Ce serveur voit l'adresse IP du serveur Skadia au lieu de la tienne, mais toujours les coordonnées des zones consultées.",
         "line2": "N’ajoute que des serveurs auxquels tu fais confiance."
       },
       "deleteConfirm": {
@@ -7065,7 +7067,6 @@
         "created": "Couche ajoutée",
         "updated": "Couche enregistrée",
         "deleted": "Couche supprimée",
-        "privateIp": "Les adresses privées ne sont pas autorisées",
         "duplicate": "Nom déjà utilisé",
         "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
         "limitReached": "Limite atteinte ({{used}} sur {{max}})",

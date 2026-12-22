@@ -60,13 +60,14 @@ const own: UserMapLayer = {
   role: 'base',
   source_kind: 'raster_tiles',
   url_template: 'https://tiles.example.test/v1/{z}/{x}/{y}.png',
+  proxy_through_backend: false,
   default_opacity: 100,
   enabled: true,
   sort_order: 0,
   created_at: '',
   updated_at: '',
 }
-const instance: MapLayer = { ...own, scope: 'instance', key: 'instance', is_system: true, proxy_through_backend: false }
+const instance: MapLayer = { ...own, scope: 'instance', key: 'instance', is_system: true }
 const track = JSON.stringify({
   type: 'LineString',
   coordinates: [

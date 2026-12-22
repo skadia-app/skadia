@@ -293,15 +293,17 @@
     },
     "proxy": {
       "label": "Load through Skadia",
-      "hint": "For servers that offer only http, run in the home network or do not allow the browser to load from them. The provider then sees the address of your Skadia server; its terms of use apply to this as well. Servers in the home network or with http must be listed in the environment variable {{variable}}."
+      "hint": "For servers that offer only http, run in the home network or do not allow the browser to load from them. The provider then sees the address of your Skadia server; its terms of use apply to this as well. Servers in the home network or with http must be listed in the environment variable {{variable}}.",
+      "hintOwn": "For servers that offer only http, run in the home network or do not allow the browser to load from them. The provider's terms of use apply to this as well. An administrator has to add the server to the environment variable {{variable}} first."
     },
     "saveErrors": {
       "host_resolution_failed": "The map server could not be found. Check the address or try again later.",
       "name_too_long": "The name is too long (at most 200 characters)",
       "attribution_too_long": "The attribution is too long (at most 500 characters)",
       "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1.",
-      "proxy_target_not_allowed": "Skadia may not load from this server. Add it to the environment variable MAP_PROXY_ALLOWED_ENDPOINTS and restart Skadia",
-      "proxy_target_blocked": "Skadia never loads from its own computer, its own containers or technical addresses such as 169.254.169.254. Use the address of the server in the home network"
+      "proxy_target_not_allowed": "Skadia may not load from this server. An administrator has to add it to the environment variable MAP_PROXY_ALLOWED_ENDPOINTS and restart Skadia",
+      "proxy_target_blocked": "Skadia never loads from its own computer, its own containers or technical addresses such as 169.254.169.254. Use the address of the server in the home network",
+      "private_address_blocked": "Private addresses are not allowed"
     },
     "tileSize": {
       "label": "Tile size",
@@ -458,8 +460,7 @@
       "created": "Layer created",
       "updated": "Layer saved",
       "deleted": "Layer deleted",
-      "sortSaved": "Order saved",
-      "privateAddress": "Private addresses are not allowed"
+      "sortSaved": "Order saved"
     },
     "systemVisibility": {
       "title": "System layer visibility",
@@ -7055,6 +7056,7 @@
       "privacy": {
         "title": "Privacy notice",
         "line1": "Tiles are loaded directly by your browser from the configured tile server. That server can see your IP address and the coordinates of viewed map areas.",
+        "line1Proxied": "The Skadia server loads tiles from the configured tile server. That server sees the IP address of the Skadia server instead of yours, but still the coordinates of viewed map areas.",
         "line2": "Only add servers you trust."
       },
       "deleteConfirm": {
@@ -7065,7 +7067,6 @@
         "created": "Layer added",
         "updated": "Layer saved",
         "deleted": "Layer deleted",
-        "privateIp": "Private addresses are not allowed",
         "duplicate": "Name already in use",
         "fieldImmutable": "These fields cannot be changed after creation",
         "limitReached": "Limit reached ({{used}} of {{max}})",

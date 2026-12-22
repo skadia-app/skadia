@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next'
 import { ApiError } from '@/api/client'
 import type { MapLayer, MapLayerRole, MapLayerSourceKind, UserMapLayer } from '@/api/mapLayers'
 import { AREA_FIELDS, type AreaField, parseArea } from '@/lib/mapLayerArea'
-import { layerTileSize } from '@/lib/mapLayerSource'
+import { layerTileSize, layerTileTemplate } from '@/lib/mapLayerSource'
 import { addressErrorCode, lowestTileZoom, MAX_ZOOM_LIMIT, TILE_SIZE, translateTileTemplate } from '@/lib/tileTemplate'
 
 /** What the forms for maps of the installation and for own maps have in common. */
@@ -19,6 +19,8 @@ export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSo
   tile_size: number
   default_opacity_pct: string
   labels_peaks: boolean
+  /** Only raster tiles can be loaded through the Skadia server. */
+  proxy_through_backend: boolean
 }
 
 export function emptyLayerForm(role: MapLayerRole): MapLayerForm<'raster_tiles'> {
@@ -38,6 +40,7 @@ export function emptyLayerForm(role: MapLayerRole): MapLayerForm<'raster_tiles'>
     bounds_north: '',
     default_opacity_pct: '100',
     labels_peaks: false,
+    proxy_through_backend: false,
   }
 }
 
@@ -56,7 +59,9 @@ type FormLayer = Pick<
   | 'default_opacity'
   | 'labels_peaks'
   | AreaField
->
+> &
+  // A template is a map the browser loads.
+  Partial<Pick<MapLayer, 'proxy_through_backend'>>
 
 export function layerToForm<Layer extends FormLayer>(layer: Layer): MapLayerForm<Layer['source_kind']> {
   return {
@@ -75,6 +80,7 @@ export function layerToForm<Layer extends FormLayer>(layer: Layer): MapLayerForm
     bounds_north: layer.bounds_north?.toString() ?? '',
     default_opacity_pct: String(layer.default_opacity ?? 100),
     labels_peaks: layer.labels_peaks ?? false,
+    proxy_through_backend: layer.proxy_through_backend ?? false,
   }
 }
 
@@ -104,6 +110,7 @@ const SAVE_ERROR_CODES = [
   'proxy_target_not_allowed',
   'proxy_target_blocked',
   'host_resolution_failed',
+  'private_address_blocked',
 ] as const
 
 /** True while the address that belongs to the kind of source is missing. */
@@ -112,9 +119,12 @@ export function addressMissing(form: MapLayerForm): boolean {
   return form.source_kind === 'vector_style' && form.style_url.trim() === ''
 }
 
-/** Explains the code with which the API refused a layer, null for codes without a text. */
-export function layerSaveErrorText(code: string, t: TFunction): string | null {
-  const addressError = addressErrorCode(code)
+/** Explains the code with which the API refused the values of a form, null for codes without a text. */
+export function layerSaveErrorText(code: string, form: MapLayerForm, t: TFunction): string | null {
+  // The browser never loads from the home network, but the Skadia server may.
+  const throughServer =
+    code === 'private_address_blocked' && form.source_kind === 'raster_tiles' && !form.proxy_through_backend
+  const addressError = addressErrorCode(throughServer ? 'proxy_required' : code)
   if (addressError) return t(`mapLayers.addressErrors.${addressError}`)
   if (code === 'invalid_bounds') return t('mapLayers.area.invalid')
   const known = SAVE_ERROR_CODES.find(candidate => candidate === code)
@@ -170,6 +180,7 @@ export function layerFormValues<SourceKind extends MapLayerSourceKind>(
     bounds_north: north,
     default_opacity: Number(form.default_opacity_pct),
     labels_peaks: form.labels_peaks,
+    proxy_through_backend: raster && form.proxy_through_backend,
   }
 }
 
@@ -195,4 +206,13 @@ export function changedValues<Values extends Record<AreaField, number | null>>(
     for (const field of AREA_FIELDS) changes[field] = values[field]
   }
   return changes
+}
+
+/**
+ * Where the tiles of a stored layer that the Skadia server loads can be tested.
+ * The server knows only the stored layer, so null while the form changes it.
+ */
+export function testableProxiedTiles(layer: MapLayer, changes: object): string | null {
+  if (!layer.proxy_through_backend || !layer.enabled || Object.keys(changes).length > 0) return null
+  return layerTileTemplate(layer) ?? null
 }

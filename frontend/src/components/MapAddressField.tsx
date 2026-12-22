@@ -168,7 +168,7 @@ interface MapAddressUpdate {
 interface MapAddressFieldProps {
   id: string
   label: string
-  form: MapLayerForm & Pick<TileSourceChoice, 'proxy_through_backend'>
+  form: MapLayerForm
   /** The layer as it is stored; null or undefined for a new one. */
   stored?: TileSourceChoice | null
   /**
@@ -207,7 +207,7 @@ export default function MapAddressField({
   const address = form.url_template
   const storedAddress = stored?.url_template
   const values = layerFormValues(form, storedAddress)
-  const proxied = form.proxy_through_backend ?? false
+  const proxied = form.proxy_through_backend
   const tiles: TestedTiles = {
     minZoom: values.min_zoom,
     maxZoom: values.max_zoom,
@@ -220,7 +220,7 @@ export default function MapAddressField({
   const error = changedTileTemplateError(form, stored)
   const empty = address.trim() === ''
   // Undoing the choice can make the stored address one that cannot be saved.
-  const choiceChanged = stored?.proxy_through_backend !== undefined && stored.proxy_through_backend !== proxied
+  const choiceChanged = stored != null && stored.proxy_through_backend !== proxied
   // Clicking the test button also leaves the field, which translates the address.
   const usable = empty || error !== null ? null : (values.url_template ?? null)
   const tested = proxied ? proxiedTiles : usable

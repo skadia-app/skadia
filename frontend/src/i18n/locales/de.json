@@ -293,15 +293,17 @@
     },
     "proxy": {
       "label": "Über Skadia laden",
-      "hint": "Für Server, die nur http anbieten, im Heimnetz stehen oder keinen Abruf durch den Browser erlauben. Der Anbieter sieht dann die Adresse deines Skadia-Servers; seine Nutzungsbedingungen gelten auch dafür. Server im Heimnetz oder mit http müssen in der Umgebungsvariable {{variable}} stehen."
+      "hint": "Für Server, die nur http anbieten, im Heimnetz stehen oder keinen Abruf durch den Browser erlauben. Der Anbieter sieht dann die Adresse deines Skadia-Servers; seine Nutzungsbedingungen gelten auch dafür. Server im Heimnetz oder mit http müssen in der Umgebungsvariable {{variable}} stehen.",
+      "hintOwn": "Für Server, die nur http anbieten, im Heimnetz stehen oder keinen Abruf durch den Browser erlauben. Die Nutzungsbedingungen des Anbieters gelten auch dafür. Ein Administrator muss den Server vorher in der Umgebungsvariable {{variable}} freigeben."
     },
     "saveErrors": {
       "host_resolution_failed": "Der Kartenserver konnte nicht gefunden werden. Prüfe die Adresse oder versuche es später erneut.",
       "name_too_long": "Der Name ist zu lang (höchstens 200 Zeichen)",
       "attribution_too_long": "Die Attribution ist zu lang (höchstens 500 Zeichen)",
       "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein.",
-      "proxy_target_not_allowed": "Skadia darf von diesem Server nicht laden. Trage ihn in die Umgebungsvariable MAP_PROXY_ALLOWED_ENDPOINTS ein und starte Skadia neu",
-      "proxy_target_blocked": "Skadia lädt nie vom eigenen Rechner, aus den eigenen Containern oder von technischen Adressen wie 169.254.169.254. Verwende die Adresse des Servers im Heimnetz"
+      "proxy_target_not_allowed": "Skadia darf von diesem Server nicht laden. Ein Administrator muss ihn in die Umgebungsvariable MAP_PROXY_ALLOWED_ENDPOINTS eintragen und Skadia neu starten",
+      "proxy_target_blocked": "Skadia lädt nie vom eigenen Rechner, aus den eigenen Containern oder von technischen Adressen wie 169.254.169.254. Verwende die Adresse des Servers im Heimnetz",
+      "private_address_blocked": "Private Adressen sind nicht erlaubt"
     },
     "tileSize": {
       "label": "Kachelgröße",
@@ -458,8 +460,7 @@
       "created": "Layer erstellt",
       "updated": "Layer gespeichert",
       "deleted": "Layer gelöscht",
-      "sortSaved": "Reihenfolge gespeichert",
-      "privateAddress": "Private Adressen sind nicht erlaubt"
+      "sortSaved": "Reihenfolge gespeichert"
     },
     "systemVisibility": {
       "title": "System-Layer-Sichtbarkeit",
@@ -7055,6 +7056,7 @@
       "privacy": {
         "title": "Hinweise zum Datenschutz",
         "line1": "Kacheln werden direkt von deinem Browser beim eingetragenen Kachelserver geladen. Dieser sieht dabei deine IP-Adresse und die Koordinaten der besuchten Kartenausschnitte.",
+        "line1Proxied": "Kacheln lädt der Skadia-Server beim eingetragenen Kachelserver. Dieser sieht die IP-Adresse des Skadia-Servers statt deiner, aber weiterhin die Koordinaten der besuchten Kartenausschnitte.",
         "line2": "Trage daher nur Server ein, denen du vertraust."
       },
       "deleteConfirm": {
@@ -7065,7 +7067,6 @@
         "created": "Layer hinzugefügt",
         "updated": "Layer gespeichert",
         "deleted": "Layer gelöscht",
-        "privateIp": "Private Adressen sind nicht erlaubt",
         "duplicate": "Name bereits vergeben",
         "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
         "limitReached": "Limit erreicht ({{used}} von {{max}})",
