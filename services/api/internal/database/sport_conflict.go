@@ -10,7 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 type SportConflictResolution struct {
@@ -122,59 +125,214 @@ func resolveSportConflictTx(ctx context.Context, tx pgx.Tx, activityID, userID s
 	return result, recheckUsers, nil
 }
 
-// QueueSportConflict asks the user about an activity's sport: it adds the
-// question to the import queue and flags the activity in one transaction. An
-// activity has at most one pending question, and what the same platform
-// reported is not asked again once the user has answered.
-func (db *DB) QueueSportConflict(ctx context.Context, userID, activityID string, metadata map[string]any) error {
+// SportCorrection is the sport an activity keeps although its recording names
+// another one.
+type SportCorrection struct {
+	SportType  string
+	SubType    string
+	IsElectric bool
+	IsIndoor   bool
+	IsVirtual  bool
+	// The sport of the recording, the reference for later edits. If empty,
+	// the stored reference stays.
+	ParsedSportType string
+	ParsedSubType   string
+	// Recording is the parsed original of the activity. If set, the moving
+	// time follows the sport.
+	Recording *model.ActivityData
+}
+
+// ReportSportConflict adds the question which sport an activity has to the
+// import queue, flags the activity and applies the correction, if any, in one
+// transaction. It reports whether a correction was written.
+//
+// An activity has at most one pending question. A correction brings its own
+// question and replaces an older one. What the same service reported is
+// neither asked nor applied again once the user has answered, and a sport the
+// user has chosen stays. A corrected sport counts as chosen, so later imports,
+// rules and reprocessing keep it; until the user answers, only another
+// correction can replace it.
+func (db *DB) ReportSportConflict(ctx context.Context, userID, activityID string, metadata map[string]any, correction *SportCorrection) (bool, error) {
+	metadata = maps.Clone(metadata)
+	if correction != nil {
+		metadata[correctedKey] = true
+	}
 	raw, err := json.Marshal(metadata)
 	if err != nil {
-		return fmt.Errorf("queue sport conflict: %w", err)
+		return false, fmt.Errorf("report sport conflict: %w", err)
 	}
-	platform := maps.Clone(metadata)
-	maps.DeleteFunc(platform, func(key string, _ any) bool { return !strings.HasPrefix(key, "platform_") })
-	reported, err := json.Marshal(platform)
-	if err != nil {
-		return fmt.Errorf("queue sport conflict: %w", err)
-	}
-	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		// Parallel imports wait here and then see each other's question.
-		var pending, manual bool
-		if err := tx.QueryRow(ctx,
-			`SELECT sport_conflict_pending, sport_type_is_manual FROM activities WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-			activityID, userID).Scan(&pending, &manual); err != nil {
-			return err
-		}
-		if manual {
-			return nil
+	return db.settleReportedSport(ctx, userID, activityID, metadata, correction, true, func(tx pgx.Tx) error {
+		if correction != nil {
+			if err := deletePendingSportQuestion(ctx, tx, userID, activityID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO import_queue (user_id, queue_type, original_filename, content_type, metadata)
 			SELECT $1::uuid, 'sport_conflict', '', '', $3::jsonb
-			WHERE NOT EXISTS (
-				SELECT 1 FROM import_queue
-				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict' AND status = 'pending'
-				  AND metadata->>'activity_id' = $2::text)
-			  AND NOT EXISTS (
-				SELECT 1 FROM import_queue
-				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict' AND status <> 'pending'
-				  AND metadata->>'activity_id' = $2::text AND metadata @> $4::jsonb)`,
-			userID, activityID, raw, reported); err != nil {
+			WHERE NOT EXISTS (SELECT 1 FROM import_queue WHERE `+pendingSportQuestionSQL+`)`,
+			userID, activityID, raw); err != nil {
 			return err
 		}
-		if pending {
-			return nil
+		_, err := tx.Exec(ctx, `UPDATE activities SET sport_conflict_pending = true
+			WHERE id = $1 AND user_id = $2 AND NOT sport_conflict_pending`, activityID, userID)
+		return err
+	})
+}
+
+// SettleReportedSport gives an activity a sport that needs no question,
+// because the service and the recording do not contradict each other. It
+// withdraws an open correction and drops the pending question. As with
+// ReportSportConflict, what the user has settled stays. It reports whether the
+// sport was written.
+func (db *DB) SettleReportedSport(ctx context.Context, userID, activityID string, metadata map[string]any, agreed *SportCorrection) (bool, error) {
+	return db.settleReportedSport(ctx, userID, activityID, metadata, agreed, false, func(tx pgx.Tx) error {
+		return deletePendingSportQuestion(ctx, tx, userID, activityID)
+	})
+}
+
+// settleReportedSport updates the question about an activity's sport with
+// question and writes the sport, if any, in one transaction, unless the user
+// has settled what the service reports. open tells whether the question stays
+// open. It reports whether the sport was written, also together with an error
+// if only the work after the commit failed.
+func (db *DB) settleReportedSport(ctx context.Context, userID, activityID string, metadata map[string]any, sport *SportCorrection, open bool, question func(pgx.Tx) error) (bool, error) {
+	platform := maps.Clone(metadata)
+	maps.DeleteFunc(platform, func(key string, _ any) bool { return !strings.HasPrefix(key, "platform_") })
+	reported, err := json.Marshal(platform)
+	if err != nil {
+		return false, fmt.Errorf("settle reported sport: %w", err)
+	}
+	written := false
+	var recheckUsers []string
+	var totals TotalsChange
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if sport != nil {
+			if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+				return err
+			}
+			if sport.Recording != nil {
+				// Lock order of the totals: streams, decisions, activity.
+				if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
+					return err
+				}
+				if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
+					return err
+				}
+			}
 		}
-		_, err := tx.Exec(ctx, `
-			UPDATE activities SET sport_conflict_pending = true
-			WHERE id = $2::text::uuid AND user_id = $1::uuid AND EXISTS (
-				SELECT 1 FROM import_queue
-				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict' AND status = 'pending'
-				  AND metadata->>'activity_id' = $2::text)`, userID, activityID)
+		settled, err := lockSportQuestionTx(ctx, tx, userID, activityID, reported, sport != nil)
+		if err != nil || settled {
+			return err
+		}
+		if err := question(tx); err != nil || sport == nil {
+			return err
+		}
+		written = true
+		if recheckUsers, err = correctSportTx(ctx, tx, userID, activityID, sport, open); err != nil {
+			return err
+		}
+		totals, err = db.correctMovingTimeTx(ctx, tx, userID, activityID, sport)
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("queue sport conflict: %w", err)
+		return false, fmt.Errorf("settle reported sport: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	if err := db.AfterTotalsChange(ctx, totals); err != nil {
+		return written, fmt.Errorf("settle reported sport: %w", err)
+	}
+	return written, nil
+}
+
+// correctMovingTimeTx applies the sport to the moving time of the recording.
+// An edited activity covers only a part of it and stays as it is.
+func (db *DB) correctMovingTimeTx(ctx context.Context, tx pgx.Tx, userID, activityID string, sport *SportCorrection) (TotalsChange, error) {
+	if sport.Recording == nil {
+		return TotalsChange{}, nil
+	}
+	edits, err := ListActivityWindowEditsTx(ctx, tx, activityID, userID)
+	if err != nil || len(edits) != 0 {
+		return TotalsChange{}, err
+	}
+	recording := *sport.Recording
+	activityutil.RecomputeMovingTimeForSport(&recording, sport.SportType, sport.SubType)
+	file := FileTotalsFromData(&recording)
+	file.Only = []valuecheck.Metric{valuecheck.MetricMovingTime}
+	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+}
+
+// openSportQuestionSQL selects the sport questions nobody has answered yet.
+const openSportQuestionSQL = `queue_type = 'sport_conflict' AND status = 'pending'`
+
+// pendingSportQuestionSQL selects the open question of user $1 about the sport
+// of activity $2.
+const pendingSportQuestionSQL = `user_id = $1::uuid AND ` + openSportQuestionSQL + `
+	AND metadata->>'activity_id' = $2::uuid::text`
+
+func deletePendingSportQuestion(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM import_queue
+		WHERE `+pendingSportQuestionSQL, userID, activityID)
+	return err
+}
+
+// CopySportQuestionTx asks the open question about the sport of an activity
+// for its copy as well.
+func CopySportQuestionTx(ctx context.Context, tx pgx.Tx, userID, activityID, copyID string) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO import_queue (user_id, queue_type, original_filename, content_type, metadata)
+		SELECT user_id, queue_type, original_filename, content_type, jsonb_set(metadata, '{activity_id}', to_jsonb($3::uuid::text))
+		FROM import_queue
+		WHERE `+pendingSportQuestionSQL, userID, activityID, copyID)
+	if err != nil {
+		return fmt.Errorf("copy sport question: %w", err)
 	}
 	return nil
+}
+
+// correctedKey marks a question whose activity already has the reported
+// sport. Without it, a manual sport next to an open question is the user's.
+const correctedKey = "corrected"
+
+// lockSportQuestionTx locks the activity and reports whether the user has
+// settled what is reported. Parallel imports wait here and then see each
+// other's question.
+func lockSportQuestionTx(ctx context.Context, tx pgx.Tx, userID, activityID string, reported []byte, corrects bool) (settled bool, err error) {
+	var manual, pending bool
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(sport_type_is_manual, false), sport_conflict_pending
+		FROM activities WHERE user_id = $1 AND id = $2 FOR UPDATE`,
+		userID, activityID).Scan(&manual, &pending); err != nil {
+		return false, err
+	}
+	if manual && !corrects {
+		return true, nil
+	}
+	var corrected, answered bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM import_queue
+			WHERE `+pendingSportQuestionSQL+` AND metadata @> '{"`+correctedKey+`": true}'), EXISTS (
+			SELECT 1 FROM import_queue
+			WHERE user_id = $1 AND queue_type = 'sport_conflict' AND status <> 'pending'
+			  AND metadata->>'activity_id' = $2::uuid::text AND metadata @> $3::jsonb)`,
+		userID, activityID, reported).Scan(&corrected, &answered)
+	return answered || manual && (!pending || !corrected), err
+}
+
+// correctSportTx needs the activity row lock. An open correction counts as
+// chosen, a settled sport leaves neither choice nor question. The heatmap
+// exclusion is never lifted, because the user can have set it as well.
+func correctSportTx(ctx context.Context, tx pgx.Tx, userID, activityID string, c *SportCorrection, open bool) ([]string, error) {
+	return watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
+		_, err := tx.Exec(ctx, `UPDATE activities SET
+			parsed_sub_type = CASE WHEN $8 <> '' THEN NULLIF($9,'') WHEN parsed_sport_type IS NULL THEN sub_type ELSE parsed_sub_type END,
+			parsed_sport_type = COALESCE(NULLIF($8,''), parsed_sport_type, sport_type),
+			sport_type=$3, sub_type=NULLIF($4,''), is_electric=$5, is_indoor=$6, is_virtual=$7,
+			exclude_from_heatmap = exclude_from_heatmap OR $7,
+			sport_type_is_manual=$10, sport_conflict_pending=$10
+			WHERE id=$1 AND user_id=$2`,
+			activityID, userID, c.SportType, c.SubType, c.IsElectric, c.IsIndoor, c.IsVirtual, c.ParsedSportType, c.ParsedSubType, open)
+		return err
+	})
 }

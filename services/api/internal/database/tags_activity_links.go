@@ -136,7 +136,7 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 			COALESCE(a.exclude_lift_subtraction, false),
 			a.title,
 			COALESCE(a.title_is_manual, false),
-			a.description,
+			NULLIF(a.description, ''),
 			COALESCE(a.tags, '{}'),
 			(SELECT aga.gear_id::text
 			 FROM activity_gear_assignments aga

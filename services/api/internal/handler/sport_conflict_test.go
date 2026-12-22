@@ -82,7 +82,7 @@ func TestResolveSportConflictUppercaseIDClosesQuestionAndRepeats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.DB.QueueSportConflict(t.Context(), userID, act.ID, map[string]any{"activity_id": act.ID, "platform_source": "garmin", "platform_sport": "running"}); err != nil {
+	if _, err := h.DB.ReportSportConflict(t.Context(), userID, act.ID, map[string]any{"activity_id": act.ID, "platform_source": "garmin", "platform_sport": "running"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	id := strings.ToUpper(act.ID)

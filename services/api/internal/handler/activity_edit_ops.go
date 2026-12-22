@@ -931,7 +931,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	_, err = tx.Exec(ctx, `
 		INSERT INTO activities (
 			id, user_id,
-			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
+			sport_type, sub_type, parsed_sport_type, parsed_sub_type, sport_type_is_manual, sport_conflict_pending,
 			fit_sport_id, fit_sub_sport_id,
 			title, description,
 			is_indoor, is_electric, is_virtual, is_manual_entry,
@@ -951,7 +951,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		)
 		SELECT
 			$2, user_id,
-			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
+			sport_type, sub_type, parsed_sport_type, parsed_sub_type, sport_type_is_manual, sport_conflict_pending,
 			fit_sport_id, fit_sub_sport_id,
 			$3, description,
 			is_indoor, is_electric, is_virtual, is_manual_entry,
@@ -988,6 +988,9 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	)
 	if err != nil {
 		return ch1, ch2, fmt.Errorf("create split activity: %w", err)
+	}
+	if err := database.CopySportQuestionTx(ctx, tx, s.userID, s.activityID, s.newID); err != nil {
+		return ch1, ch2, err
 	}
 
 	// Mirror the source activity's primary gear assignment onto the new

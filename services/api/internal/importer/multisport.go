@@ -22,6 +22,7 @@ import (
 type MultisportResult struct {
 	ParentID      string
 	ParentCreated bool
+	Completed     bool // finished the first import of this recording, which had been interrupted
 	Status        string
 	Children      []*ActivityResult
 }
@@ -65,12 +66,12 @@ func (s *Service) enrichRecordingPart(ctx context.Context, userID, activityID st
 	if stored == nil || stored.UserID != userID || (parentID != nil && (stored.ParentID == nil || *stored.ParentID != *parentID)) {
 		return nil, fmt.Errorf("activity changed during import")
 	}
-	enriched, err := s.enrichStoredActivity(ctx, stored, data, meta.PreserveExistingSport)
+	changed, err := s.settleAndEnrich(ctx, userID, stored, data, meta)
 	if err != nil {
 		return nil, err
 	}
 	result := &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
-	if enriched {
+	if changed {
 		result.Status = "enriched"
 	}
 	return s.finishMetadataImport(ctx, userID, result, meta, data)
@@ -93,6 +94,9 @@ func (s *Service) ProcessMultisport(
 	filename string,
 	meta ImportMetadata,
 ) (*MultisportResult, error) {
+	if len(meta.LegSports) != 0 && len(meta.LegSports) != len(sessions) {
+		return nil, fmt.Errorf("multisport import has %d reported sports for %d sessions", len(meta.LegSports), len(sessions))
+	}
 	if len(sessions) < 2 || fileHash == "" {
 		return nil, fmt.Errorf("multisport import requires a file hash and at least two sessions")
 	}
@@ -126,6 +130,9 @@ func (s *Service) ProcessMultisport(
 	}
 	if meta.RecordingTitle != "" {
 		key.Title = &meta.RecordingTitle
+	}
+	if meta.RecordingDescription != "" {
+		key.Description = &meta.RecordingDescription
 	}
 	if sessions[0].Source != "" {
 		key.Source = &sessions[0].Source
@@ -168,8 +175,33 @@ func (s *Service) ProcessMultisport(
 		return nil, fmt.Errorf("a different recording is awaiting completion")
 	}
 	if !result.ParentCreated {
-		if err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key); err != nil {
+		// An interrupted import, possibly of another service, is completed with
+		// any strategy.
+		mayFill := resuming || meta.ConflictStrategy != StrategySkip
+		storedHash := fileHash
+		if parent.FileHash != nil {
+			storedHash = *parent.FileHash
+		}
+		var commutes []string
+		for i, leg := range sessions {
+			if mayFill && leg.IsCommute {
+				commutes = append(commutes, MultisportSessionHash(storedHash, i))
+			}
+		}
+		changed, err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key, commutes...)
+		if err != nil {
 			return nil, fmt.Errorf("link recording identifiers: %w", err)
+		}
+		if mayFill && describes(meta, parent) {
+			filled, err := s.fillMissingDescription(ctx, parent, meta.RecordingDescription)
+			if err != nil {
+				return nil, err
+			}
+			changed = changed || filled
+		}
+		if changed {
+			result.Status = "enriched"
+			s.reconcileStoredActivity(ctx, parent)
 		}
 	}
 	// storeOriginal stores the file once it is certain that it is needed.
@@ -219,7 +251,9 @@ func (s *Service) ProcessMultisport(
 			if err != nil {
 				return nil, fmt.Errorf("enrich merged recording: %w", err)
 			}
-			result.Status = activity.Status
+			if activity.Status != "skipped" {
+				result.Status = activity.Status
+			}
 			return result, nil
 		}
 		if err := storeOriginal(); err != nil {
@@ -255,6 +289,7 @@ func (s *Service) ProcessMultisport(
 			meta.ConflictStrategy = StrategyReplaceAll
 		}
 		result.Status = "enriched"
+		result.Completed = !different
 	}
 	if different && meta.ConflictStrategy == StrategySkip {
 		return result, nil
@@ -354,10 +389,20 @@ func (s *Service) ProcessMultisport(
 	}
 	for i, data := range sessions {
 		data.FileHash = oldHashes[i]
+		if len(meta.LegSports) != 0 {
+			childMeta.PlatformSport = meta.LegSports[i]
+		}
 		var child *ActivityResult
 		storedLeg := existing[oldHashes[i]]
 		if resuming && storedLeg != nil && storedLeg.ImportPendingHash == nil {
 			child = &ActivityResult{ActivityID: storedLeg.ID, Status: "skipped", Stored: storedLeg}
+			if childMeta.PlatformSport != nil && meta.ConflictStrategy != StrategySkip {
+				// Another service may have completed the leg.
+				child, err = s.enrichRecordingPart(childCtx, userID, storedLeg.ID, &parent.ID, data, childMeta)
+				if err != nil {
+					return nil, fmt.Errorf("complete multisport leg %d: %w", i+1, err)
+				}
+			}
 		} else if different && !replace {
 			// A richer export may fill missing fields, but trading only some
 			// legs for another file would break the one-original invariant.

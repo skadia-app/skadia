@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -17,9 +19,9 @@ func pendingSportQuestion(t *testing.T, db *DB, userID string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueueSportConflict(t.Context(), userID, activity.ID, map[string]any{
+	if _, err := db.ReportSportConflict(t.Context(), userID, activity.ID, map[string]any{
 		"activity_id": activity.ID, "platform_source": "garmin", "platform_sport": "running",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return activity.ID
@@ -113,9 +115,9 @@ func TestManualSportEditResolvesQueueBeforeCommit(t *testing.T) {
 		t.Fatalf("pending=%v questions=%d", pending, questions)
 	}
 	for _, source := range []string{"garmin", "komoot", "strava"} {
-		if err := db.QueueSportConflict(t.Context(), user, id, map[string]any{
+		if _, err := db.ReportSportConflict(t.Context(), user, id, map[string]any{
 			"activity_id": id, "platform_source": source, "platform_sport": "cycling",
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -208,6 +210,37 @@ func TestSportAnswerWithoutSportKeepsCurrentSubtype(t *testing.T) {
 			}
 			if pending, questions := sportQuestionState(t, db.Pool, user, id); pending || questions != 0 {
 				t.Fatalf("pending=%v questions=%d", pending, questions)
+			}
+		})
+	}
+}
+
+func TestEditAnswersSportQuestionWithRecordedSport(t *testing.T) {
+	db, user := activitiesParentTestDB(t)
+	recorded := &model.ActivityUpdate{SportType: new("cycling"), SubType: new("road")}
+	for name, edit := range map[string]func(id string) error{
+		"activity": func(id string) error {
+			_, err := db.UpdateActivity(t.Context(), id, user, recorded)
+			return err
+		},
+		"metadata": func(id string) error {
+			return pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+				_, err := db.UpdateActivityMetadataTx(t.Context(), tx, id, user, recorded)
+				return err
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := pendingSportQuestion(t, db, user)
+			// The first edit answers the question, the second one repeats the answer.
+			for range 2 {
+				if err := edit(id); err != nil {
+					t.Fatal(err)
+				}
+				activity, err := db.GetActivity(t.Context(), id)
+				if err != nil || !activity.SportTypeIsManual || activity.SportConflictPending {
+					t.Fatalf("chosen %v, pending %v, error %v", activity.SportTypeIsManual, activity.SportConflictPending, err)
+				}
 			}
 		})
 	}

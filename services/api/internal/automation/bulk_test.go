@@ -14,7 +14,7 @@ func TestRuleApplicationRefreshesStaleInputs(t *testing.T) {
 	db, ctx := openAutomationTestDB(t)
 	owner := insertAutomationTestUser(t, db, ctx)
 	var id string
-	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,title,visibility,started_at) VALUES($1,'cycling','Initial','private',now()) RETURNING id`, owner).Scan(&id); err != nil {
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,title,description,visibility,started_at) VALUES($1,'cycling','Initial','','private',now()) RETURNING id`, owner).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{Name: "Only running", TriggerEvent: "on_manual_apply",

@@ -99,7 +99,8 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 // setActivitySport applies a partial sport edit to the current tuple. Both
 // edit paths compare with the parsed tuple, but only the full edit accepts
 // explicit modifier overrides in addition to those implied by the sport.
-func setActivitySport(b *setBuilder, update *model.ActivityUpdate, currentSport string, currentSub, parsedSport, parsedSub *string) (sport.ModifierPatch, error) {
+// questioned and chosen are the state before the edit.
+func setActivitySport(b *setBuilder, update *model.ActivityUpdate, currentSport string, currentSub, parsedSport, parsedSub *string, questioned, chosen bool) (sport.ModifierPatch, error) {
 	rawSport := derefOr(update.SportType, currentSport)
 	rawSub := derefOr(update.SubType, derefOr(currentSub, ""))
 	tuple, patch, err := sport.NormalizeSelectableSportTuple(rawSport, rawSub)
@@ -112,7 +113,10 @@ func setActivitySport(b *setBuilder, update *model.ActivityUpdate, currentSport 
 	} else {
 		b.Set("sub_type", tuple.SubType)
 	}
-	manual := tuple.SportType != derefOr(parsedSport, "") || tuple.SubType != derefOr(parsedSub, "")
+	// An edit answers an open question, even with the recorded sport. Sending
+	// the same sport again does not take the choice back.
+	repeated := tuple.SportType == currentSport && tuple.SubType == derefOr(currentSub, "")
+	manual := questioned || chosen && repeated || tuple.SportType != derefOr(parsedSport, "") || tuple.SubType != derefOr(parsedSub, "")
 	b.SetExpr(fmt.Sprintf("sport_type_is_manual = %t", manual))
 	if patch.IsIndoor == nil && sport.IsIndoor(tuple.SportType, tuple.SubType) {
 		patch.IsIndoor = new(true)
@@ -130,12 +134,14 @@ func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, p
 		b.SetExpr("title_is_manual = true")
 	}
 	if update.ClearDescription != nil && *update.ClearDescription {
-		b.SetExpr("description = NULL")
+		// Unlike NULL, an empty text keeps imports from bringing one back. Both
+		// are read as a missing description.
+		b.SetExpr("description = ''")
 	} else if update.Description != nil {
 		b.Set("description", *update.Description)
 	}
 	if update.SportType != nil || update.SubType != nil {
-		patch, err := setActivitySport(b, update, before.SportType, before.SubType, parsedSport, parsedSub)
+		patch, err := setActivitySport(b, update, before.SportType, before.SubType, parsedSport, parsedSub, before.SportConflictPending, before.SportTypeIsManual)
 		if err != nil {
 			return nil, err
 		}
@@ -328,17 +334,18 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 	if update.SportType != nil || update.SubType != nil {
 		var currentSportType string
 		var currentSubType, parsedSportType, parsedSubType *string
+		var questioned, chosen bool
 		if err := tx.QueryRow(ctx,
-			`SELECT id::text, sport_type, sub_type, parsed_sport_type, parsed_sub_type FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
+			`SELECT id::text, sport_type, sub_type, parsed_sport_type, parsed_sub_type, sport_conflict_pending, COALESCE(sport_type_is_manual, false) FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
 			id, userID,
-		).Scan(&id, &currentSportType, &currentSubType, &parsedSportType, &parsedSubType); err != nil {
+		).Scan(&id, &currentSportType, &currentSubType, &parsedSportType, &parsedSubType, &questioned, &chosen); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, ErrActivityNotFound
 			}
 			return nil, fmt.Errorf("update activity metadata: read sport: %w", err)
 		}
 
-		patch, err := setActivitySport(b, update, currentSportType, currentSubType, parsedSportType, parsedSubType)
+		patch, err := setActivitySport(b, update, currentSportType, currentSubType, parsedSportType, parsedSubType, questioned, chosen)
 		if err != nil {
 			return nil, err
 		}

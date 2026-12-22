@@ -61,7 +61,7 @@ type activityRuleInput struct {
 const activityRuleMapSQL = `
 		SELECT
 			a.id, a.user_id,
-			a.sport_type, a.sub_type, a.source, a.intensity, a.title, a.description,
+			a.sport_type, a.sub_type, a.source, a.intensity, a.title, NULLIF(a.description, ''),
 			COALESCE(a.is_indoor, false), a.is_electric, a.is_virtual, a.has_gps, a.visibility, COALESCE(a.hide_map, false), COALESCE(a.is_round_trip, false),
 			a.elapsed_time_s, a.moving_time_s,
 			a.time_of_day,

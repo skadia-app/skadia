@@ -23,7 +23,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	err := q.QueryRow(ctx, `
 		SELECT
-			a.id, a.user_id, a.file_hash, a.import_pending_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, a.description,
+			a.id, a.user_id, a.file_hash, a.import_pending_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, NULLIF(a.description, ''),
 			a.sport_type, a.sub_type, a.fit_sport_id, a.fit_sub_sport_id, a.is_electric,
 			a.is_virtual, a.is_commute, a.exclude_from_heatmap, a.exclude_from_stats,
 			a.started_at, a.ended_at, a.elapsed_time_s, a.timer_time_s, a.moving_time_s,
@@ -60,7 +60,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 			COALESCE(a.distance_source, 'device'),
 			a.parent_id,
 			a.garmin_activity_id, a.strava_activity_id, a.komoot_tour_id,
-		a.sport_conflict_pending,
+		a.sport_conflict_pending, a.parsed_sport_type, a.parsed_sub_type,
 		iq.metadata AS sport_conflict_meta,
 		a.recording_device_id,
 		COALESCE(rd.custom_name, rd.product_name) AS recording_device_name,
@@ -168,7 +168,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 		&a.DistanceSource,
 		&a.ParentID,
 		&a.GarminActivityID, &a.StravaActivityID, &a.KomootTourID,
-		&a.SportConflictPending,
+		&a.SportConflictPending, &a.ParsedSportType, &a.ParsedSubType,
 		&sportConflictMeta,
 		&a.RecordingDeviceID,
 		&a.RecordingDeviceName,
@@ -239,9 +239,13 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 		a.DataVisibility = map[string]any{}
 	}
 	if sportConflictMeta != nil && a.SportConflictPending {
-		var meta model.SportConflictMeta
+		var meta struct {
+			model.SportConflictMeta
+			Corrected bool `json:"corrected"`
+		}
 		if json.Unmarshal(sportConflictMeta, &meta) == nil && meta.FileSport != "" {
-			a.SportConflictMeta = &meta
+			a.SportConflictMeta = &meta.SportConflictMeta
+			a.SportConflictMeta.Corrected = meta.Corrected
 		}
 	}
 	return &a, nil

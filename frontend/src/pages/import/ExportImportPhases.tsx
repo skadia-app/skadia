@@ -8,6 +8,14 @@ interface StepIndicatorProps {
   phase: WizardPhase
 }
 
+// Narrow screens only have room for the name of the current step.
+function stepLabelClass(offset: number): string {
+  if (offset === 0) return 'text-neutral-900 dark:text-neutral-100'
+  return offset < 0
+    ? 'max-sm:sr-only text-neutral-600 dark:text-neutral-400'
+    : 'max-sm:sr-only text-neutral-400 dark:text-neutral-500'
+}
+
 export function StepIndicator({ phase }: StepIndicatorProps) {
   const { t } = useTranslation()
   const steps: { id: WizardPhase; label: string; num: number }[] = [
@@ -22,7 +30,11 @@ export function StepIndicator({ phase }: StepIndicatorProps) {
         const isActive = step.id === phase
         const isDone = idx < currentIdx
         return (
-          <div key={step.id} className="flex items-center flex-1 last:flex-none">
+          <div
+            key={step.id}
+            aria-current={isActive ? 'step' : undefined}
+            className="flex items-center flex-1 last:flex-none"
+          >
             <div className="flex items-center gap-2">
               <div
                 className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 transition-colors ${
@@ -41,15 +53,7 @@ export function StepIndicator({ phase }: StepIndicatorProps) {
                   step.num
                 )}
               </div>
-              <span
-                className={`text-sm font-medium whitespace-nowrap ${
-                  isActive
-                    ? 'text-neutral-900 dark:text-neutral-100'
-                    : isDone
-                      ? 'text-neutral-600 dark:text-neutral-400'
-                      : 'text-neutral-400 dark:text-neutral-500'
-                }`}
-              >
+              <span className={`text-sm font-medium whitespace-nowrap ${stepLabelClass(idx - currentIdx)}`}>
                 {step.label}
               </span>
             </div>
