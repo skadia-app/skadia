@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -197,6 +198,47 @@ func TestHealthConfirmedEntry(t *testing.T) {
 			t.Errorf("step %d: %+v %v, want %d", i, row, err, step.want)
 		}
 	}
+}
+
+// A weight without a BMI of its own shows the one that follows from the height.
+func TestHealthWeightBMI(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	at := time.Date(2026, 3, 1, 6, 0, 0, 0, time.UTC)
+	write := func(entry model.HealthWeightEntry) {
+		t.Helper()
+		entry.UserID, entry.MeasuredAtUTC, entry.WeightG = uid, at, cmp.Or(entry.WeightG, 70000)
+		if err := db.UpsertHealthWeightEntry(t.Context(), &entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want float64) {
+		t.Helper()
+		latest, err := db.GetLatestHealthWeight(t.Context(), uid)
+		if err != nil || latest.BMI == nil || *latest.BMI != want {
+			t.Errorf("latest: %+v %v, want %g", latest, err, want)
+		}
+		all, err := db.GetHealthWeight(t.Context(), uid, "2026-03-01", "2026-03-01")
+		if err != nil || len(all) != 1 || all[0].BMI == nil || *all[0].BMI != want {
+			t.Errorf("list: %+v %v, want %g", all, err, want)
+		}
+	}
+	write(model.HealthWeightEntry{SourceType: "manual"})
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE users SET height_cm=180 WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	check(21.6)
+	write(model.HealthWeightEntry{SourceType: "garmin", BMI: new(21.53)})
+	check(21.53)
+	write(model.HealthWeightEntry{SourceType: "manual"}) // the same weight again
+	check(21.53)
+	// The imported BMI does not belong to a corrected weight.
+	write(model.HealthWeightEntry{SourceType: "manual_override", WeightG: 90000})
+	check(27.8)
+	write(model.HealthWeightEntry{SourceType: "manual_override", WeightG: 80000, BMI: new(24.6)})
+	check(24.6)
+	write(model.HealthWeightEntry{SourceType: "manual_override", WeightG: 90000})
+	check(27.8)
 }
 
 func TestHealthNightValuesOrder(t *testing.T) {

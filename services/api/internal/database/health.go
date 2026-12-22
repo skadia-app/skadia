@@ -326,9 +326,16 @@ func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model
 		s.SubcutaneousFatPct, s.ProteinPct, s.SkeletalMusclePct, s.LeanBodyMassG, s.TotalBodyWaterL, healthMetadata(s.SourceType, "", &s.Origin))
 }
 
+// weightBMI is the stored BMI if it was recorded together with the weight.
+// Otherwise it follows from the weight and the height in the profile, for
+// example after a person has corrected an imported weight.
+const weightBMI = `COALESCE(CASE WHEN (metric_meta->'bmi'->>'source', metric_meta->'bmi'->>'at')
+		         IS NOT DISTINCT FROM (metric_meta->'weight_g'->>'source', metric_meta->'weight_g'->>'at') THEN bmi END, (SELECT round(weight_g * 10.0 / (u.height_cm * u.height_cm), 1)::float8
+		         FROM users u WHERE u.id = user_id AND u.height_cm > 0))`
+
 func (db *DB) GetHealthWeight(ctx context.Context, userID, from, to string) ([]model.HealthWeightEntry, error) {
 	rows, err := db.Pool.Query(ctx, measurementBounds+`
-		SELECT user_id, measured_at_utc, weight_g, bmi, body_fat_pct, muscle_mass_g, bone_mass_g,
+		SELECT user_id, measured_at_utc, weight_g, `+weightBMI+`, body_fat_pct, muscle_mass_g, bone_mass_g,
 		       source_type, extra_data,
 		       percent_hydration, visceral_fat_mass_g, basal_met, active_met,
 		       physique_rating, metabolic_age, visceral_fat_rating,
@@ -364,7 +371,7 @@ func (db *DB) GetHealthWeight(ctx context.Context, userID, from, to string) ([]m
 
 func (db *DB) GetLatestHealthWeight(ctx context.Context, userID string) (*model.HealthWeightEntry, error) {
 	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, measured_at_utc, weight_g, bmi, body_fat_pct, muscle_mass_g, bone_mass_g,
+		SELECT user_id, measured_at_utc, weight_g, `+weightBMI+`, body_fat_pct, muscle_mass_g, bone_mass_g,
 		       source_type, extra_data,
 		       percent_hydration, visceral_fat_mass_g, basal_met, active_met,
 		       physique_rating, metabolic_age, visceral_fat_rating,
