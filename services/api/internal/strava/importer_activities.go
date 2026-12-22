@@ -160,10 +160,12 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			tracker.Skipped(ctx, "sport_type_error", nil)
 			continue
 		}
+		tags := stravaTags(row, hdr)
+		electricFromTag := sportFields.applyElectricTag(tags)
 		sportType, subType := sportFields.SportType, sportFields.SubType
 		isElectric := sportFields.IsElectric
 		isVirtual := sportFields.IsVirtual
-		isCommute := isStravaCommute(row, commuteCols, stravaTags(row, hdr))
+		isCommute := isStravaCommute(row, commuteCols, tags)
 
 		// Distances: column 17 is metres
 		distanceM, _ := parseGermanFloat(hdrVal(row, hdr, "Distanz"))
@@ -411,6 +413,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					}
 					fileSnapshot := importer.SportSnapshotOf(parsedData)
 
+					// Recordings rarely name the motor. A tag that does is no
+					// contradiction, unlike an activity type.
+					compared := platformSnapshot
+					if electricFromTag {
+						compared.IsElectric = fileSnapshot.IsElectric
+					}
+
 					conflict := false
 					if csvGroup == "generic" && fileGroup == "generic" {
 						// Both unknown → queue
@@ -424,7 +433,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						if parsedData != nil {
 							data.SubType = parsedData.SubType
 						}
-					} else if platformSnapshot.Sport == fileSnapshot.Sport && platformSnapshot.DetailsDiffer(fileSnapshot) {
+					} else if platformSnapshot.Sport == fileSnapshot.Sport && compared.DetailsDiffer(fileSnapshot) {
 						conflict = true
 					}
 					// csvGroup == "generic" && fileGroup != "generic" → file already wins (from merge)
@@ -432,6 +441,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					// Same group → merge result stands
 
 					if conflict {
+						applyOffroadTag(platformSnapshot.Sport, &platformSnapshot.SubType, tags)
 						conflictPlatformSnapshot = platformSnapshot
 						conflictFileSnapshot = fileSnapshot
 						data.SportConflictPending = true
@@ -456,6 +466,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			data.FileHash = hashStr + "-missing"
 			// Do not set FileFormat since we don't know it
 		}
+
+		// The tag is coarser than a recording and only fills what is still open.
+		applyOffroadTag(data.SportType, &data.SubType, tags)
 
 		// File upload is deferred until after ProcessActivity confirms a "created" status.
 		// This prevents orphaned files in ShadowFS for duplicates/skipped activities.
@@ -912,6 +925,31 @@ type normalizedStravaSport struct {
 	IsElectric bool
 	IsIndoor   bool
 	IsVirtual  bool
+}
+
+// applyElectricTag adds the motor an activity type such as "Ride" leaves out.
+// It reports whether only the tag names it.
+func (s *normalizedStravaSport) applyElectricTag(tags []string) bool {
+	if !slices.Contains(tags, "e_riding") {
+		return false
+	}
+	if sport.IsUnspecified(s.SportType) {
+		s.SportType, s.SubType = "cycling", ""
+	}
+	if s.SportType != "cycling" || s.IsElectric {
+		return false
+	}
+	s.IsElectric = true
+	return true
+}
+
+// applyOffroadTag makes a ride a mountain bike ride when neither its activity
+// type nor its recording names a kind of cycling.
+func applyOffroadTag(sportType string, subType *string, tags []string) {
+	if sportType == "cycling" && sport.CanonicalSubTypeID(*subType) == "" && slices.Contains(tags, "offroad") &&
+		(slices.Contains(tags, "riding") || slices.Contains(tags, "e_riding")) {
+		*subType = "mountain"
+	}
 }
 
 func normalizeStravaSportFields(stravaSport string, row ...int) (normalizedStravaSport, error) {
