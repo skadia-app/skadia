@@ -218,6 +218,36 @@ func writeHRVSnapshot(ctx context.Context, tx healthWriter, s *model.HealthHRVSn
 		s.TimeOfDay, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, "", &s.Origin))
 }
 
+// Treat date-only bounds as whole account days. Explicit instants retain
+// their inclusive boundary. A microsecond is the database timestamp precision.
+const healthBounds = `
+ WITH account AS (
+   SELECT COALESCE(NULLIF(timezone,''),'UTC') AS tz FROM users WHERE id=$1
+ ), bounds AS (
+   SELECT tz,
+    CASE WHEN length($2::text)=10 THEN $2::text::date::timestamp AT TIME ZONE tz
+         ELSE $2::text::timestamptz END AS first_at,
+    CASE WHEN length($3::text)=10 THEN (($3::text::date+1)::timestamp AT TIME ZONE tz) - interval '1 microsecond'
+         ELSE $3::text::timestamptz END AS last_at
+   FROM account
+ )
+`
+
+// Date-only bounds describe measurement days. Keep an indexable UTC
+// prefilter even when the recorded and account offsets are opposite.
+const measurementBounds = healthBounds + `
+ , window_bounds AS (
+   SELECT *,
+     CASE WHEN length($2::text)=10 THEN ($2::text::date::timestamp AT TIME ZONE 'UTC') - interval '14 hours' ELSE first_at END AS scan_start,
+     CASE WHEN length($3::text)=10 THEN (($3::text::date+1)::timestamp AT TIME ZONE 'UTC') + interval '14 hours' - interval '1 microsecond' ELSE last_at END AS scan_end
+   FROM bounds
+ )`
+
+const measurementFilter = `
+ WHERE user_id = $1 AND measured_at_utc BETWEEN scan_start AND scan_end
+ AND CASE WHEN length($2::text)=10 THEN local_day >= $2::text::date ELSE true END
+ AND CASE WHEN length($3::text)=10 THEN local_day <= $3::text::date ELSE true END`
+
 // GetHealthHRV returns HRV snapshots for the given time range.
 //
 // Data source strategy:
@@ -336,16 +366,17 @@ func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model
 }
 
 func (db *DB) GetHealthWeight(ctx context.Context, userID, from, to string) ([]model.HealthWeightEntry, error) {
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := db.Pool.Query(ctx, measurementBounds+`
 		SELECT user_id, measured_at_utc, weight_g, bmi, body_fat_pct, muscle_mass_g, bone_mass_g,
 		       source_type, extra_data,
 		       percent_hydration, visceral_fat_mass_g, basal_met, active_met,
 		       physique_rating, metabolic_age, visceral_fat_rating,
 		       subcutaneous_fat_pct, protein_pct, skeletal_muscle_pct, lean_body_mass_g, total_body_water_l,
 		       created_at
-		FROM health_weight_entries
-		WHERE user_id = $1 AND measured_at_utc BETWEEN $2::timestamptz AND $3::timestamptz
-		ORDER BY measured_at_utc ASC
+		FROM health_weight_entries CROSS JOIN window_bounds
+        CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d
+        `+measurementFilter+`
+        ORDER BY measured_at_utc ASC
 	`, userID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("get health weight: %w", err)
@@ -542,10 +573,10 @@ func (db *DB) UpsertHealthStressSnapshot(ctx context.Context, s *model.HealthStr
 }
 
 func (db *DB) GetHealthStress(ctx context.Context, userID, from, to string) ([]model.HealthStressSnapshot, error) {
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := db.Pool.Query(ctx, healthBounds+`
 		SELECT user_id, measured_at_utc, stress_level, source_type, extra_data, created_at
-		FROM health_stress_snapshots
-		WHERE user_id = $1 AND measured_at_utc BETWEEN $2::timestamptz AND $3::timestamptz
+		FROM health_stress_snapshots CROSS JOIN bounds
+		WHERE user_id = $1 AND measured_at_utc BETWEEN first_at AND last_at
 		ORDER BY measured_at_utc ASC
 	`, userID, from, to)
 	if err != nil {
@@ -592,10 +623,10 @@ func (db *DB) UpsertHealthSpO2Snapshot(ctx context.Context, s *model.HealthSpO2S
 }
 
 func (db *DB) GetHealthSpO2(ctx context.Context, userID, from, to string) ([]model.HealthSpO2Snapshot, error) {
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := db.Pool.Query(ctx, healthBounds+`
 		SELECT user_id, measured_at_utc, spo2_pct, source_type, extra_data, confidence, created_at
-		FROM health_spo2_snapshots
-		WHERE user_id = $1 AND measured_at_utc BETWEEN $2::timestamptz AND $3::timestamptz
+		FROM health_spo2_snapshots CROSS JOIN bounds
+		WHERE user_id = $1 AND measured_at_utc BETWEEN first_at AND last_at
 		ORDER BY measured_at_utc ASC
 	`, userID, from, to)
 	if err != nil {
@@ -651,11 +682,12 @@ func (db *DB) UpsertHealthBloodPressureTx(ctx context.Context, tx pgx.Tx, s *mod
 }
 
 func (db *DB) GetHealthBloodPressure(ctx context.Context, userID, from, to string) ([]model.HealthBloodPressure, error) {
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := db.Pool.Query(ctx, measurementBounds+`
 		SELECT user_id, measured_at_utc, systolic, diastolic, pulse, source_type, extra_data, created_at
-		FROM health_blood_pressure
-		WHERE user_id = $1 AND measured_at_utc BETWEEN $2::timestamptz AND $3::timestamptz
-		ORDER BY measured_at_utc ASC
+		FROM health_blood_pressure CROSS JOIN window_bounds
+        CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d
+        `+measurementFilter+`
+        ORDER BY measured_at_utc ASC
 	`, userID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("get health blood pressure: %w", err)

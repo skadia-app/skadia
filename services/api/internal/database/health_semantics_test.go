@@ -320,6 +320,27 @@ func TestHealthUpgradeMixedSources(t *testing.T) {
 	}
 }
 
+func TestHealthCalendarOppositeOffsets(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	uid := insertHealthTestUser(t, db, "Pacific/Kiritimati")
+	day := "2026-05-01"
+	for _, src := range []string{"mobile", "manual"} {
+		noon := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+		if src == "mobile" {
+			noon = noon.Add(-12 * time.Hour)
+		}
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO health_weight_entries(user_id,measured_at_utc,source_type,weight_g)
+ VALUES ($1,$2,$3,68000)`, uid, noon, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	weights, err := db.GetHealthWeight(ctx, uid, day, day)
+	if err != nil || len(weights) != 2 {
+		t.Errorf("legacy UTC dates: %+v %v", weights, err)
+	}
+}
+
 func TestHealthUpgradePreservesUnconfirmedDailyPulse(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	uid := insertHealthTestUser(t, db, "UTC")
