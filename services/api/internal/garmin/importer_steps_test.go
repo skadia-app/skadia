@@ -15,6 +15,83 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
+func TestStepsImporter_SleepSubScores(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.New().String()
+	username := "sleep_sub_" + userID[:8]
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, display_name, timezone) VALUES ($1, $2, $3, 'Sleep Sub', 'UTC')`,
+		userID, username, username+"@example.test"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM health_sleep WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("clean up health_sleep: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID); err != nil {
+			t.Errorf("clean up users: %v", err)
+		}
+	})
+
+	dir := t.TempDir()
+	wellDir := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Wellness")
+	if err := os.MkdirAll(wellDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	payload := `[{
+		"calendarDate": "2026-06-15",
+		"sleepStartTimestampGMT": "2026-06-14T22:00:00.0",
+		"sleepEndTimestampGMT": "2026-06-15T06:00:00.0",
+		"sleepScores": {
+			"overallScore": 84,
+			"qualityScore": 80,
+			"durationScore": 88,
+			"deepScore": 76,
+			"remScore": 82,
+			"lightScore": 79,
+			"awakeTimeScore": 91,
+			"awakeningsCountScore": 85,
+			"combinedAwakeScore": 88,
+			"restfulnessScore": 77,
+			"interruptionsScore": 90,
+			"recoveryScore": 83
+		}
+	}]`
+	if err := os.WriteFile(filepath.Join(wellDir, "2026-06-01_sleepData.json"), []byte(payload), 0o644); err != nil {
+		t.Fatalf("write sleepData: %v", err)
+	}
+
+	imp := &StepsImporter{}
+	res := &ImportResult{}
+	if got := imp.importSleep(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res); got != 1 {
+		t.Fatalf("imported = %d, want 1 (errors=%v)", got, res.Errors)
+	}
+
+	rows, err := db.GetHealthSleep(ctx, userID, "2026-06-15", "2026-06-15")
+	if err != nil {
+		t.Fatalf("GetHealthSleep: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	s := rows[0]
+	check16 := func(name string, got *int16, want int16) {
+		if got == nil || *got != want {
+			t.Errorf("%s = %v, want %d", name, got, want)
+		}
+	}
+	check16("ScoreLight", s.ScoreLight, 79)
+	check16("ScoreAwakeTime", s.ScoreAwakeTime, 91)
+	check16("ScoreAwakenings", s.ScoreAwakenings, 85)
+	check16("ScoreCombinedAwake", s.ScoreCombinedAwake, 88)
+	check16("ScoreRestlessness", s.ScoreRestlessness, 77)
+	check16("ScoreInterruptions", s.ScoreInterruptions, 90)
+	check16("ScoreRecovery", s.ScoreRecovery, 83)
+}
+
 func TestStepsImporter_WeightAndBloodPressureDates(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}

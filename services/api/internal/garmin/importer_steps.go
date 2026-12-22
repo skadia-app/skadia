@@ -518,15 +518,24 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, st
 			continue
 		}
 
-		// Parse sleep scores
+		// Parse sleep scores (including sub-scores matching HealthSleep.Score*).
 		var scoreOverall, scoreQuality, scoreDuration, scoreDeep, scoreRem *int
+		var scoreLight, scoreAwakeTime, scoreAwakenings, scoreCombinedAwake, scoreRestlessness, scoreInterruptions, scoreRecovery *int16
 		if len(rec.SleepScores) > 0 && string(rec.SleepScores) != "null" {
 			var scores struct {
-				OverallScore  *int `json:"overallScore"`
-				QualityScore  *int `json:"qualityScore"`
-				DurationScore *int `json:"durationScore"`
-				DeepScore     *int `json:"deepScore"`
-				RemScore      *int `json:"remScore"`
+				OverallScore           *int   `json:"overallScore"`
+				QualityScore           *int   `json:"qualityScore"`
+				DurationScore          *int   `json:"durationScore"`
+				DeepScore              *int   `json:"deepScore"`
+				RemScore               *int   `json:"remScore"`
+				LightScore             *int16 `json:"lightScore"`
+				AwakeTimeScore         *int16 `json:"awakeTimeScore"`
+				AwakeningsCountScore   *int16 `json:"awakeningsCountScore"`
+				CombinedAwakeScore     *int16 `json:"combinedAwakeScore"`
+				RestfulnessScore       *int16 `json:"restfulnessScore"`
+				SleepRestlessnessScore *int16 `json:"sleepRestlessnessScore"`
+				InterruptionsScore     *int16 `json:"interruptionsScore"`
+				RecoveryScore          *int16 `json:"recoveryScore"`
 			}
 			if err := json.Unmarshal(rec.SleepScores, &scores); err == nil {
 				scoreOverall = scores.OverallScore
@@ -534,29 +543,48 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, st
 				scoreDuration = scores.DurationScore
 				scoreDeep = scores.DeepScore
 				scoreRem = scores.RemScore
+				scoreLight = scores.LightScore
+				scoreAwakeTime = scores.AwakeTimeScore
+				scoreAwakenings = scores.AwakeningsCountScore
+				scoreCombinedAwake = scores.CombinedAwakeScore
+				// Garmin's restfulness score maps to score_restlessness (same scale as FIT msg 346 field 10).
+				if scores.RestfulnessScore != nil {
+					scoreRestlessness = scores.RestfulnessScore
+				} else {
+					scoreRestlessness = scores.SleepRestlessnessScore
+				}
+				scoreInterruptions = scores.InterruptionsScore
+				scoreRecovery = scores.RecoveryScore
 			}
 		}
 
 		sleep := &model.HealthSleep{
-			Origin:          model.HealthOrigin{ExportState: state},
-			UserID:          params.UserID,
-			CalendarDate:    rec.CalendarDate,
-			SleepStartUTC:   &startUTC,
-			SleepEndUTC:     &endUTC,
-			DeepSeconds:     rec.DeepSleepSeconds,
-			LightSeconds:    rec.LightSleepSeconds,
-			RemSeconds:      rec.RemSleepSeconds,
-			AwakeSeconds:    rec.AwakeSleepSeconds,
-			RespirationAvg:  rec.AverageRespiration,
-			AwakeCount:      rec.AwakeCount,
-			AvgSleepStress:  rec.AvgSleepStress,
-			RestlessMoments: rec.RestlessMomentCount,
-			ScoreOverall:    scoreOverall,
-			ScoreQuality:    scoreQuality,
-			ScoreDuration:   scoreDuration,
-			ScoreDeep:       scoreDeep,
-			ScoreRem:        scoreRem,
-			SourceType:      "garmin",
+			Origin:             model.HealthOrigin{ExportState: state},
+			UserID:             params.UserID,
+			CalendarDate:       rec.CalendarDate,
+			SleepStartUTC:      &startUTC,
+			SleepEndUTC:        &endUTC,
+			DeepSeconds:        rec.DeepSleepSeconds,
+			LightSeconds:       rec.LightSleepSeconds,
+			RemSeconds:         rec.RemSleepSeconds,
+			AwakeSeconds:       rec.AwakeSleepSeconds,
+			RespirationAvg:     rec.AverageRespiration,
+			AwakeCount:         rec.AwakeCount,
+			AvgSleepStress:     rec.AvgSleepStress,
+			RestlessMoments:    rec.RestlessMomentCount,
+			ScoreOverall:       scoreOverall,
+			ScoreQuality:       scoreQuality,
+			ScoreDuration:      scoreDuration,
+			ScoreDeep:          scoreDeep,
+			ScoreRem:           scoreRem,
+			ScoreLight:         scoreLight,
+			ScoreAwakeTime:     scoreAwakeTime,
+			ScoreAwakenings:    scoreAwakenings,
+			ScoreCombinedAwake: scoreCombinedAwake,
+			ScoreRestlessness:  scoreRestlessness,
+			ScoreInterruptions: scoreInterruptions,
+			ScoreRecovery:      scoreRecovery,
+			SourceType:         "garmin",
 		}
 
 		if err := params.DB.UpsertHealthSleep(ctx, sleep); err != nil {
