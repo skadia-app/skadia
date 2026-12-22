@@ -138,9 +138,12 @@ func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 	}
 	if aspect == "resting_hr" || aspect == "all" {
 		restingHR, err := queryRowsFromPoolForUser(ctx, pool, userID, `
-			SELECT calendar_date AS date, resting_heart_rate AS resting_hr_bpm
+			SELECT calendar_date AS date, resting_heart_rate AS resting_hr_bpm,
+			       CASE WHEN resting_heart_rate IS NOT NULL THEN health_value_origin(metric_meta, 'resting_heart_rate') END AS resting_hr_origin,
+			       resting_heart_rate_7d_avg AS platform_7d_avg_bpm
 			FROM health_daily_summary
-			WHERE user_id = $1::uuid AND calendar_date >= $2 AND resting_heart_rate IS NOT NULL
+			WHERE user_id = $1::uuid AND calendar_date >= $2
+			  AND (resting_heart_rate IS NOT NULL OR resting_heart_rate_7d_avg IS NOT NULL)
 			ORDER BY calendar_date`, userID, since)
 		if err != nil {
 			return nil, err

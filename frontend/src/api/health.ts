@@ -11,6 +11,8 @@ export interface HealthDailySummary {
   active_seconds: number | null
   highly_active_seconds: number | null
   resting_heart_rate: number | null
+  resting_heart_rate_origin?: 'measured' | 'unknown'
+  resting_heart_rate_7d_avg?: number
   min_heart_rate: number | null
   max_heart_rate: number | null
   total_calories: number | null

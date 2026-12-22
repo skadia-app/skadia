@@ -12,6 +12,8 @@ domain_knowledge: |
   - HRV trend: 7-day mean vs. 90-day baseline → recovery trend
   - HRV CV (coefficient of variation): 3-5% = well adapted, >10% = acute fatigue
   - Sleep score: <60 poor, 60-80 ok, >80 good
+  - resting_hr_bpm is the value of the day, platform_7d_avg_bpm the platform's 7-day mean; never mix them in one trend
+  - resting_hr_origin "unknown" = older value that may be a 7-day mean
   - Rising resting heart rate = possible overload or illness
   - Garmin HRV status: balanced, low, unbalanced
 tools:

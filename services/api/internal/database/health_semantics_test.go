@@ -477,7 +477,7 @@ func TestHealthUpgradePreservesUnconfirmedDailyPulse(t *testing.T) {
 			t.Fatal(err)
 		}
 		row, err := db.GetLatestHealthDailySummary(ctx, uid)
-		if err != nil || row == nil || row.RestingHeartRate == nil || *row.RestingHeartRate != 52 {
+		if err != nil || row == nil || row.RestingHeartRate == nil || *row.RestingHeartRate != 52 || *row.RestingHeartRateOrigin != "unknown" {
 			t.Fatalf("%s changed an unconfirmed daily value: %+v %v", src, row, err)
 		}
 	}
@@ -503,7 +503,7 @@ func TestHealthLegacyMeanWithDailyReading(t *testing.T) {
 			}
 		}
 		row, err := db.GetLatestHealthDailySummary(ctx, uid)
-		if err != nil || row == nil || row.RestingHeartRate == nil || *row.RestingHeartRate != 49 || row.RestingHeartRate7dAvg == nil || *row.RestingHeartRate7dAvg != 54 {
+		if err != nil || row == nil || row.RestingHeartRate == nil || *row.RestingHeartRate != 49 || row.RestingHeartRate7dAvg == nil || *row.RestingHeartRate7dAvg != 54 || *row.RestingHeartRateOrigin != "measured" {
 			t.Errorf("%v lost daily or reference pulse: %+v %v", sources, row, err)
 		}
 	}
