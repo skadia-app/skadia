@@ -492,7 +492,7 @@
     "problems": {
       "invalid_address": "Questo non è un indirizzo web valido.",
       "unreachable": "Il servizio non è raggiungibile o non consente l’accesso diretto dal browser. Skadia usa sempre https.",
-      "timeout": "Il servizio non ha risposto entro 20 secondi.",
+      "timeout": "Il servizio non ha risposto entro 60 secondi.",
       "too_large": "La risposta del servizio è troppo grande (più di 10 MB).",
       "no_service": "A questo indirizzo non risponde alcun servizio cartografico che Skadia possa leggere (WMS o WMTS). Per alcuni servizi con WMTS serve l’indirizzo del file WMTSCapabilities.xml.",
       "no_layers": "Il servizio non offre layer.",

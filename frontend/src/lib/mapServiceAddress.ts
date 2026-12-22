@@ -62,10 +62,24 @@ function secureAddress(entered: string, base?: string): URL | null {
   return url
 }
 
+const partValue = (part: string | undefined): string | undefined => part && [...new URLSearchParams(part).values()][0]
+
+const requestPart = (url: URL, name: string) => queryParts(url).find(part => partName(part) === name)
+
 /** Value of a parameter of an entered request. */
-function requestParameter(url: URL, name: string): string | undefined {
-  const part = queryParts(url).find(candidate => partName(candidate) === name)
-  return part && [...new URLSearchParams(part).values()][0]
+const requestParameter = (url: URL, name: string): string | undefined => partValue(requestPart(url, name))
+
+/** The names of the layers that an address for images asks for, among those the service offers. */
+export function requestedLayers(address: string, offered: readonly string[]): string[] {
+  const url = webAddress(address)
+  const names = (url && requestPart(url, 'layers'))?.replace(/^[^=]*=?/, '') ?? ''
+  return (
+    names
+      .split(',')
+      .flatMap(part => partValue(`name=${part}`) || [])
+      // An escaped comma belongs to a name, but some programs also escape those between the names.
+      .flatMap(name => (offered.includes(name) ? [name] : name.split(',')))
+  )
 }
 
 /**
