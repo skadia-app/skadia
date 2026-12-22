@@ -426,3 +426,73 @@ func TestRollbackKeepsSegmentAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionCountsFollowSegmentAccess(t *testing.T) {
+	db, ownerID := routeSubTypeTestDB(t)
+	ctx := t.Context()
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, ownerID)
+	})
+	scope := createTargetObjectAccessScope(t, db, ownerID, insertObjectAccessTestUser(t, db))
+	line, err := db.CreateSegment(ctx, ownerID, objectAccessSegmentCreate("collection line", "private", nil))
+	if err != nil {
+		t.Fatalf("CreateSegment: %v", err)
+	}
+	publication := publishSearchTestCourse(t, db, ownerID, "collection course", "collection-counts")
+	collection := createTargetCollectionFixture(t, db, ownerID, "counts", "public", nil)
+	addTargetCollectionMemberFixture(t, db, ownerID, collection.ID, "course", line.ID, "trail")
+	addTargetCollectionMemberFixture(t, db, ownerID, collection.ID, "route_publication", publication.ID, "variant")
+
+	assertPublic := func(step string, want int) {
+		t.Helper()
+		summaries, err := db.ListTargetCollections(ctx, model.ListTargetCollectionsParams{UserID: ownerID, Limit: 20})
+		if err != nil {
+			t.Fatalf("ListTargetCollections: %v", err)
+		}
+		if got := findTargetCollectionSummary(t, summaries, collection.ID).PublicMemberCount; got != want {
+			t.Errorf("%s: public members = %d, want %d", step, got, want)
+		}
+		detail, err := db.GetTargetCollection(ctx, "", collection.ID, nil, true)
+		if err != nil {
+			t.Fatalf("GetTargetCollection: %v", err)
+		}
+		if len(detail.Members) != want {
+			t.Errorf("%s: listed members = %d, want %d", step, len(detail.Members), want)
+		}
+	}
+	setAccess := func(segmentID, visibility string) {
+		t.Helper()
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		defer tx.Rollback(ctx) //nolint:errcheck
+		if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, nil); err != nil {
+			t.Fatalf("setSegmentAccessTx: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+	}
+
+	assertPublic("private segments", 0)
+	if ok, err := db.PublishSegment(ctx, line.ID, ownerID, false); err != nil || !ok {
+		t.Fatalf("PublishSegment = %t, %v", ok, err)
+	}
+	assertPublic("course published", 1)
+	setAccess(publication.CourseSegmentID, "public")
+	assertPublic("route publication published", 2)
+	if _, err := db.UpdateSegment(ctx, line.ID, ownerID, false, &model.SegmentUpdate{Visibility: new("shared"), AccessScopeID: &scope.ID}); err != nil {
+		t.Fatalf("UpdateSegment: %v", err)
+	}
+	assertPublic("course shared", 1)
+	setAccess(publication.CourseSegmentID, "private")
+	assertPublic("route publication withdrawn", 0)
+
+	setAccess(line.ID, "public")
+	assertPublic("course public again", 1)
+	if err := db.DeleteSegment(ctx, ownerID, line.ID, false); err != nil {
+		t.Fatalf("DeleteSegment: %v", err)
+	}
+	assertPublic("course deleted", 0)
+}
