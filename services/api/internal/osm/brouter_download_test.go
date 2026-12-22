@@ -71,6 +71,14 @@ func TestBRouterTileIDs_Deduplication(t *testing.T) {
 	}
 }
 
+// noDownloadTemps fails when a temporary file of a download is left in dir.
+func noDownloadTemps(t *testing.T, dir string) {
+	t.Helper()
+	if left, err := filepath.Glob(filepath.Join(dir, "*.tmp")); err != nil || len(left) > 0 {
+		t.Errorf("temporary files left: %v, %v", left, err)
+	}
+}
+
 // oldSegment is the body of a present segment of the current version that
 // names its tile.
 func oldSegment(id string) []byte {
@@ -149,11 +157,12 @@ func TestDownloadSegmentsPerCellOutcomes(t *testing.T) {
 	if progressCalls.Load() != int32(len(tiles)) {
 		t.Errorf("progress calls = %d", progressCalls.Load())
 	}
-	for _, name := range []string{"E10_N45.rd5", "E15_N45.rd5", "E25_N45.rd5", "E25_N45.rd5.tmp"} {
+	for _, name := range []string{"E10_N45.rd5", "E15_N45.rd5", "E25_N45.rd5"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s exists", name)
 		}
 	}
+	noDownloadTemps(t, dir)
 }
 
 func TestDownloadSegmentsTooSmallWithoutLength(t *testing.T) {
@@ -349,11 +358,10 @@ func TestDownloadSegmentsRefusesOtherFormatVersion(t *testing.T) {
 	if outcomes[2].Outcome != CellDownloaded {
 		t.Errorf("E15_N45: outcome %s (err %v), want downloaded", outcomes[2].Outcome, outcomes[2].Err)
 	}
-	for _, name := range []string{"E5_N45.rd5", "E5_N45.rd5.tmp", "E10_N45.rd5.tmp"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s exists", name)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "E5_N45.rd5")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("E5_N45.rd5 exists")
 	}
+	noDownloadTemps(t, dir)
 	if b, err := os.ReadFile(filepath.Join(dir, "E10_N45.rd5")); err != nil || string(b) != string(present) {
 		t.Errorf("present E10_N45 replaced or lost: %v", err)
 	}
@@ -520,9 +528,7 @@ func TestDownloadSegmentsShortIndexKeepsValidFile(t *testing.T) {
 			if err != nil || !bytes.Equal(after, old) {
 				t.Fatal("valid file replaced", err)
 			}
-			if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("temporary file left", err)
-			}
+			noDownloadTemps(t, dir)
 		})
 	}
 }
@@ -572,9 +578,7 @@ func TestDownloadSegmentsGoneRetainsLocalState(t *testing.T) {
 							t.Fatalf("retained bytes %d, outcome %+v, error %v", len(after), out[0], err)
 						}
 					}
-					if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
-						t.Fatal("temporary file left", err)
-					}
+					noDownloadTemps(t, dir)
 				})
 			}
 		}
@@ -589,11 +593,10 @@ func TestDownloadSegmentsIndexCannotExceedBody(t *testing.T) {
 	if err != nil || out[0].Outcome != CellFailed {
 		t.Fatalf("%+v %v", out, err)
 	}
-	for _, name := range []string{"E0_N0.rd5", "E0_N0.rd5.tmp"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("file left", name, err)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "E0_N0.rd5")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("file left", err)
 	}
+	noDownloadTemps(t, dir)
 }
 
 func TestDownloadSegmentsAcceptsSignedVersionRange(t *testing.T) {
@@ -617,11 +620,10 @@ func TestDownloadSegmentsUnknownLengthChecksFinalIndex(t *testing.T) {
 	if err != nil || out[0].Outcome != CellFailed || !strings.Contains(out[0].Err.Error(), "index exceeds file length") {
 		t.Fatalf("%+v %v", out, err)
 	}
-	for _, name := range []string{"E0_N0.rd5", "E0_N0.rd5.tmp"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("file left", name, err)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "E0_N0.rd5")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("file left", err)
 	}
+	noDownloadTemps(t, dir)
 }
 
 func TestDownloadSegmentsFooterBounds(t *testing.T) {
@@ -661,9 +663,7 @@ func TestDownloadSegmentsFooterBounds(t *testing.T) {
 			if err != nil || !bytes.Equal(after, wantBody) {
 				t.Fatal("unexpected destination content", err)
 			}
-			if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("temporary file left", err)
-			}
+			noDownloadTemps(t, dir)
 			// The same bounds apply to already installed files.
 			if err := os.WriteFile(path, body, 0o600); err != nil {
 				t.Fatal(err)

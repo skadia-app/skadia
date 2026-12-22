@@ -104,8 +104,11 @@ func TestCleanup_CellFilesEveryLayer(t *testing.T) {
 		t.Fatalf("tile files = %v", got)
 	}
 	c, _ = ParseCell(KindBRouterSegment, "W80_S10")
+	writeFile(t, filepath.Join(root, "W80_S10.123.rd5.tmp"), "interrupted")
+	writeFile(t, filepath.Join(root, "W80_S15.123.rd5.tmp"), "of another cell")
 	got, _ = cellFiles(root, c)
-	if !slices.Equal(got, []string{filepath.Join(root, "W80_S10.rd5"), filepath.Join(root, "W80_S10.rd5.tmp")}) {
+	if !slices.Equal(got, []string{filepath.Join(root, "W80_S10.rd5"), filepath.Join(root, "W80_S10.rd5.tmp"),
+		filepath.Join(root, "W80_S10.123.rd5.tmp")}) {
 		t.Fatalf("segment files = %v", got)
 	}
 

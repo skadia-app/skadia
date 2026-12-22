@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -200,6 +201,42 @@ func TestSetAsideSegmentLeavesUnreadableFiles(t *testing.T) {
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatalf("dangling link left: %v", err)
 	}
+}
+
+// Two downloads of the same tile at once leave a whole file the router, which
+// runs as another user, can read.
+func TestDownloadSameSegmentTwiceAtOnce(t *testing.T) {
+	body := osmtest.SegmentBody(testLookupVersion, 1<<20, 'n')
+	var both sync.WaitGroup
+	both.Add(2)
+	srv, client := segmentTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body[:1<<19])
+		w.(http.Flusher).Flush()
+		both.Done()
+		both.Wait()
+		_, _ = w.Write(body[1<<19:])
+	})
+	dir := t.TempDir()
+	profiles := osmtest.ProfilesDir(t, testLookupVersion)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			out, err := DownloadSegments(t.Context(), []string{"E5_N45"}, dir,
+				SegmentDownloadOptions{ProfilesDir: profiles, BaseURL: srv.URL, Client: client, Attempts: 1})
+			if err != nil || out[0].Outcome != CellDownloaded {
+				t.Errorf("%+v, %v", out, err)
+			}
+		})
+	}
+	wg.Wait()
+	path := filepath.Join(dir, "E5_N45.rd5")
+	if got, err := os.ReadFile(path); err != nil || !slices.Equal(got, body) {
+		t.Fatalf("damaged file: %d bytes, %v", len(got), err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Fatalf("mode %v, %v", fi.Mode(), err)
+	}
+	noDownloadTemps(t, dir)
 }
 
 func TestRemoveRollback(t *testing.T) {

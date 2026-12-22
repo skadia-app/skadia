@@ -352,12 +352,17 @@ func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, out
 		return 0, v, false, &SegmentVersionError{Got: version, Want: lookupVersion}
 	}
 
-	tmpPath := outPath + ".tmp"
-	f, err := os.Create(tmpPath)
+	// A name of its own: the brouter-segments command may download the same
+	// tile while a geodata run does.
+	f, err := os.CreateTemp(filepath.Dir(outPath), strings.TrimSuffix(filepath.Base(outPath), ".rd5")+".*.rd5.tmp")
 	if err != nil {
 		return 0, v, false, err
 	}
-	written, err = io.Copy(f, io.MultiReader(bytes.NewReader(header), resp.Body))
+	tmpPath := f.Name()
+	// The router runs as another user than the API.
+	if err = f.Chmod(0o644); err == nil {
+		written, err = io.Copy(f, io.MultiReader(bytes.NewReader(header), resp.Body))
+	}
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr
