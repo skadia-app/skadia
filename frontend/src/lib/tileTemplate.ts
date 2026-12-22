@@ -42,6 +42,9 @@ export function tileServers(template: string): string[] {
 /** Half the circumference of the Web Mercator world in metres. */
 const HALF_WORLD = 20037508.342789244
 
+/** Metres of the projection that one pixel covers at zoom 0. */
+export const metresPerPixel = (tileSize: number): number => (2 * HALF_WORLD) / tileSize
+
 /** Extent of a tile in EPSG:3857: west, south, east, north. */
 function tileExtent({ z, x, y }: TileCoordinate): string {
   const size = (2 * HALF_WORLD) / 2 ** z
@@ -131,7 +134,7 @@ export function hasTileZoomRange(
 }
 
 /** Largest zoom tiles are loaded at when the layer sets no limit. */
-const DEFAULT_MAX_ZOOM = 22
+export const DEFAULT_MAX_ZOOM = 22
 
 /** The zoom within the limits of a layer that is closest to `zoom`. */
 export function clampTileZoom(
@@ -223,10 +226,13 @@ function checkAddressing(placeholders: string[]): TileTemplateErrorCode | null {
 const WEB_MERCATOR =
   /^(?:EPSG:|ESRI:|urn:ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]+\/)?(?:3857|900913|102100|102113)$/i
 
+/** True for the projection of the map, under any of its names. */
+export const isWebMercator = (projection: string): boolean => WEB_MERCATOR.test(projection)
+
 /** Rejects a map service that is asked for another projection than the map uses. */
 function hasOtherProjection(address: URL): boolean {
   return [...address.searchParams].some(
-    ([name, value]) => /^(?:crs|srs|bboxsr|imagesr)$/i.test(name) && !WEB_MERCATOR.test(value),
+    ([name, value]) => /^(?:crs|srs|bboxsr|imagesr)$/i.test(name) && !isWebMercator(value),
   )
 }
 

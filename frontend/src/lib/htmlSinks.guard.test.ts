@@ -23,7 +23,7 @@ import { describe, expect, it } from 'vitest'
 //   3. `innerHTML` is only assigned static string literals.
 //   4. No `dangerouslySetInnerHTML`, `outerHTML` assignment,
 //      `insertAdjacentHTML`, `document.write`, `createContextualFragment`,
-//      `srcdoc` or `parseFromString`.
+//      `srcdoc` or `parseFromString`, except for reading XML.
 //
 // Values are escaped where they are interpolated into the markup, not
 // earlier, so the scan can see it. String tooltip templates (`'{b}: {d}%'`)
@@ -557,7 +557,7 @@ function checkReturnedText(text: string, [start, end]: [number, number], file: s
 // ── Rules 3 and 4 ───────────────────────────────────────────────────────────
 
 const FORBIDDEN =
-  /dangerouslySetInnerHTML|\.outerHTML\s*=(?!=)|insertAdjacentHTML|document\.write|createContextualFragment|\bsrcdoc\b|parseFromString/g
+  /dangerouslySetInnerHTML|\.outerHTML\s*=(?!=)|insertAdjacentHTML|document\.write|createContextualFragment|\bsrcdoc\b|parseFromString(?!\([\w.()]+, 'application\/xml'\))/g
 
 function checkInnerHtml(text: string, file: string, out: Violation[]): void {
   for (const m of text.matchAll(/\.innerHTML\s*\+?=(?!=)/g)) {
@@ -740,6 +740,9 @@ describe('HTML sink guard: scanner', () => {
   it('flags other HTML parsing APIs', () => {
     expect(scan('el.insertAdjacentHTML("beforeend", s)')).toHaveLength(1)
     expect(scan('<div dangerouslySetInnerHTML={{ __html: s }} />')).toHaveLength(1)
+    expect(scan("new DOMParser().parseFromString(s, 'text/html')")).toHaveLength(1)
+    expect(scan('new DOMParser().parseFromString(s, type)')).toHaveLength(1)
+    expect(scan("new DOMParser().parseFromString(s.trim(), 'application/xml')")).toEqual([])
   })
 })
 

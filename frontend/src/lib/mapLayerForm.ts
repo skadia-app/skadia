@@ -34,6 +34,15 @@ export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSo
   auth_secret: string | null
 }
 
+/** Most characters the name of a layer can have. */
+export const NAME_MAX_LENGTH = 200
+
+/** Most characters the attribution of a layer can have, including its markup. */
+export const ATTRIBUTION_MAX_LENGTH = 500
+
+/** What the API adds to every link of an attribution before it checks the length. */
+export const ATTRIBUTION_LINK_ADDITION = ' rel="nofollow"'
+
 /** Most characters a key can have. */
 export const SECRET_MAX_LENGTH = 1024
 
