@@ -168,7 +168,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 	var maxEle, minEle float64
 	var maxSpeed float64
 	var totalHR float64
-	var hrCount int
+	var hrCount, maxHR int
 	var hasPrevGPS bool
 	var prevLat, prevLon float64
 	var prevGPSTime time.Time
@@ -226,6 +226,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 		if sp.HeartRate != nil {
 			totalHR += float64(*sp.HeartRate)
 			hrCount++
+			maxHR = max(maxHR, int(*sp.HeartRate))
 		}
 	}
 
@@ -267,6 +268,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 
 	if hrCount > 0 {
 		data.AvgHeartRate = totalHR / float64(hrCount)
+		data.MaxHeartRate = maxHR
 	}
 
 	data.Streams = streams
