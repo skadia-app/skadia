@@ -161,6 +161,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/fusion_streams.go:copyTargetStreamsInto:sql":                                    {consumerRaw, "builds the fused stream"},
 	"internal/handler/fusion_streams.go:fusionMergeGPSFromSource:sql":                                 {consumerRaw, "builds the fused stream"},
 	"internal/handler/fusion_streams.go:fusionMergeStreamColumn:sql":                                  {consumerRaw, "builds the fused stream"},
+	"internal/handler/fusion_streams.go:fusionMergeStreamPower:sql":                                   {consumerRaw, "builds the fused stream"},
 	"internal/handler/fusion_streams.go:insertUnifiedTimelineInto:sql":                                {consumerRaw, "builds the fused stream"},
 	"internal/handler/fusion_postcommit.go:recomputeFusionEfforts:GetEffectiveStreamPoints":           {consumerEffective, "best efforts after fusion"},
 	"internal/handler/stream_recompute.go:recomputePointTotals:GetEffectiveStreamPoints":              {consumerEffective, "aerobic decoupling and power totals after a change or a merge"},

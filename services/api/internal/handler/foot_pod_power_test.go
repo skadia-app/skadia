@@ -2,18 +2,21 @@ package handler
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/muktihari/fit/encoder"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -105,6 +108,58 @@ func TestStreamRecompute_FootPodPower(t *testing.T) {
 				if l := stored[i]; *l.AvgPowerW != want || *l.MaxPowerW != want || *l.NormalizedPowerW != want {
 					t.Errorf("lap %d = %d, %d, %d W, want %d", i, *l.AvgPowerW, *l.MaxPowerW, *l.NormalizedPowerW, want)
 				}
+			}
+		})
+	}
+}
+
+// Whoever picks a recording as the source of the power gets both of its
+// channels.
+func TestFusionMergeStreamPower(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	at := time.Now().UTC().Truncate(time.Second).Add(time.Minute) // within the source activities
+	const none = -1
+	for name, c := range map[string]struct {
+		watch, pod int
+		want       string
+	}{
+		"foot pod only": {none, 200, "<nil> 200"},
+		"both channels": {310, 200, "310 200"},
+		"watch only":    {310, none, "310 <nil>"},
+		"no power":      {none, none, "<nil> <nil>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sourceID := insertMinimalActivity(t, db, insertTestUser(t, pool))
+			insertStreams(t, db, sourceID, footPodPoints(at, 1, constantWatts(c.watch), constantWatts(c.pod)))
+			var watch *int16
+			var pod *float64
+			if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+				temp, err := createTempMergedStreams(t.Context(), tx)
+				if err != nil {
+					return err
+				}
+				if err := insertUnifiedTimelineInto(t.Context(), tx, temp, uuid.NewString(), []string{sourceID}); err != nil {
+					return err
+				}
+				if err := fusionMergeStreamColumn(t.Context(), tx, temp, sourceID, "power_w"); err != nil {
+					return err
+				}
+				return tx.QueryRow(t.Context(), `SELECT power_w, `+database.DeveloperPowerSQL+` FROM `+temp).Scan(&watch, &pod)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got := "<nil>"
+			if watch != nil {
+				got = fmt.Sprint(*watch)
+			}
+			if pod == nil {
+				got += " <nil>"
+			} else {
+				got += fmt.Sprintf(" %v", *pod)
+			}
+			if got != c.want {
+				t.Errorf("power = %s, want %s", got, c.want)
 			}
 		})
 	}
