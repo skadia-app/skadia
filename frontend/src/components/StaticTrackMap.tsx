@@ -56,8 +56,6 @@ interface MapData {
   /** Edge length of a drawn tile; larger than the image when it is enlarged. */
   tileSize: number
   trackPoints: string
-  attrX: number
-  attrY: number
   VW: number
   VH: number
 }
@@ -173,72 +171,63 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       tiles,
       tileSize,
       trackPoints,
-      attrX: vbLeft + VW - 3,
-      attrY: vbTop + VH - 4,
       VW,
       VH,
     }
   }, [geojsonStr, minZoom, maxZoom, imageSize, area])
 
   if (!data) return null
-  const { viewBox, vbLeft, vbTop, tiles, tileSize, trackPoints, attrX, attrY, VW, VH } = data
+  const { viewBox, vbLeft, vbTop, tiles, tileSize, trackPoints, VW, VH } = data
 
   return (
-    <div className={cn('overflow-hidden bg-neutral-100 dark:bg-neutral-800', className)}>
-      <svg viewBox={viewBox} className="w-full h-full block" aria-hidden="true">
-        {rasterTemplate && tiles.length > 0 ? (
-          <>
-            {tiles.map(t => (
-              <image
-                key={`${t.tx}-${t.ty}`}
-                href={fillTileTemplate(rasterTemplate, { z: t.z, x: t.tx, y: t.ty }, imageSize) ?? undefined}
-                x={t.x}
-                y={t.y}
-                width={tileSize}
-                height={tileSize}
-                preserveAspectRatio="none"
-              />
-            ))}
-            <rect x={vbLeft} y={vbTop} width={VW} height={VH} fill="rgba(0,0,0,0.18)" />
-          </>
-        ) : null}
+    <div>
+      <div className={cn('overflow-hidden bg-neutral-100 dark:bg-neutral-800', className)}>
+        <svg viewBox={viewBox} className="w-full h-full block" aria-hidden="true">
+          {rasterTemplate && tiles.length > 0 ? (
+            <>
+              {tiles.map(t => (
+                <image
+                  key={`${t.tx}-${t.ty}`}
+                  href={fillTileTemplate(rasterTemplate, { z: t.z, x: t.tx, y: t.ty }, imageSize) ?? undefined}
+                  x={t.x}
+                  y={t.y}
+                  width={tileSize}
+                  height={tileSize}
+                  preserveAspectRatio="none"
+                />
+              ))}
+              <rect x={vbLeft} y={vbTop} width={VW} height={VH} fill="rgba(0,0,0,0.18)" />
+            </>
+          ) : null}
 
-        <polyline
-          points={trackPoints}
-          fill="none"
-          stroke={color}
-          strokeWidth="8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity="0.35"
-        />
+          <polyline
+            points={trackPoints}
+            fill="none"
+            stroke={color}
+            strokeWidth="8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.35"
+          />
 
-        <polyline
-          points={trackPoints}
-          fill="none"
-          stroke={color}
-          strokeWidth="3.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity="0.95"
-        />
-
-        {attributionText && tiles.length > 0 ? (
-          <text
-            x={attrX}
-            y={attrY}
-            textAnchor="end"
-            fontSize="9"
-            fill="rgba(255,255,255,0.85)"
-            stroke="rgba(0,0,0,0.6)"
-            strokeWidth="2.5"
-            paintOrder="stroke"
-            style={{ fontFamily: 'sans-serif' }}
-          >
-            {attributionText}
-          </text>
-        ) : null}
-      </svg>
+          <polyline
+            points={trackPoints}
+            fill="none"
+            stroke={color}
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.95"
+          />
+        </svg>
+      </div>
+      {/* Below the drawing: in it, text does not wrap, and on top of a small
+          preview a long attribution would hide the track. */}
+      {attributionText && tiles.length > 0 ? (
+        <p className="mt-1 text-[9px] leading-tight break-words text-neutral-500 dark:text-neutral-400">
+          {attributionText}
+        </p>
+      ) : null}
     </div>
   )
 }

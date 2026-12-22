@@ -39,6 +39,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Your own map overlays keep their place in the layer list when the map is opened again.
 - The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
+- The track preview in the photo gallery shows the map attribution below the map, so a long one is no longer cut off.
 - Personal exports preserve separate originals with the same filename and keep each file's companion metadata with it. Restore accepts the new layout and unambiguous older native archive layouts.
 - Offline map tiles no longer return intermittent `503` errors when concurrent requests evict a cached archive before its reader acquires it.
 - Maps that are already open show a changed tile address, zoom range or attribution of their base map without reloading the page. Position and unsaved edits are kept.
