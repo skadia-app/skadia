@@ -1506,7 +1506,7 @@ test_api_writable_runtime_paths_repair_legacy_podman_subuid_owner() {
     cat > "$tmp/bin/chmod" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "$*" = "0755 data/ml" ]; then
+if [ "$*" = "0755 ./data/ml" ]; then
     exit 1
 fi
 exec /usr/bin/chmod "$@"
@@ -1515,12 +1515,9 @@ SH
 
     run_setup "$tmp"
 
-    grep -q 'unshare chown 0:0 data/ml' "$tmp/commands.log" \
-        || fail "setup did not repair legacy subuid ownership for data/ml"
-    grep -q 'unshare chmod 0755 data/ml' "$tmp/commands.log" \
-        || fail "setup did not restore the data/ml mode after ownership repair"
-    grep -q 'unshare chown 999:999' "$tmp/commands.log" \
-        && fail "setup must not recreate legacy subuid ownership"
+    assert_command_log_contains "unshare chown 0:0 ./data/ml" "$tmp/commands.log"
+    assert_command_log_contains "unshare chmod 0755 ./data/ml" "$tmp/commands.log"
+    assert_command_log_not_contains "unshare chown 999:999" "$tmp/commands.log"
 }
 
 test_database_tuning_uses_env_not_compose_command_override() {
@@ -2587,114 +2584,65 @@ test_setup_warns_when_legacy_litellm_config_exists() {
     assert_contains "--remove-orphans" "$tmp/out"
 }
 
-test_kubernetes_target_exits_before_compose_state_mutation
-test_env_file_is_created_private
-test_secure_temp_helper_contract_exists
-test_secure_env_writer_uses_target_directory_tempfiles
-test_quiet_mode_rejects_insecure_existing_env
-test_env_writers_use_shared_secret_safe_helper
-test_compose_local_is_not_vite_dev
-test_compose_seeds_brouter_profiles_without_setup_wizard
-test_fresh_env_example_interactive_setup_prompts_for_install_decisions
-test_development_mode_uses_vite_urls_without_enabling_dev_auth
-test_core_profile_writes_core_compose_file_and_summary
-test_existing_deployment_profile_is_not_overwritten
-test_core_profile_does_not_create_full_or_garage_dirs
-test_full_local_garage_creates_garage_dirs
-test_custom_data_root_does_not_create_project_data_root
-test_empty_data_root_is_rejected
-test_repo_root_data_root_is_rejected
-test_parent_traversal_data_root_is_rejected
-test_data_root_symlink_to_repo_root_is_rejected
-test_explicit_docker_runtime_is_first_class
-test_docker_runtime_uses_existing_unix_socket_context
-test_explicit_podman_runtime_sets_podman_socket
-test_auto_runtime_preserves_existing_podman_choice_when_docker_is_available
-test_core_strips_setup_managed_optional_profiles
-test_full_backfills_legacy_profile_states
-test_external_s3_full_backfills_full_local_data_without_garage_profile
-test_core_rejects_existing_s3_storage_in_quiet_mode
-test_compose_server_defaults_to_local_storage_when_storage_unset
-test_local_garage_generates_real_s3_credentials_and_profile
-test_external_s3_does_not_enable_local_garage_profile
-test_external_s3_quiet_requires_required_settings
-test_storage_backend_s3_without_endpoint_is_external_not_garage
-test_external_s3_removes_stale_garage_profile
-test_external_s3_rejects_stale_garage_endpoint
-test_local_storage_clears_stale_s3_provider_and_profile
-test_reconfigure_storage_backend_change_prints_offline_migration_steps
-test_reconfigure_legacy_missing_storage_defaults_to_local_for_migration_warning
-test_compose_server_requires_non_localhost_domain_in_quiet_mode
-test_compose_server_requires_explicit_domain_in_quiet_mode
-test_local_garage_appends_s3_to_existing_profiles
-test_unsafe_database_filesystem_fails_by_default
-test_unsafe_database_filesystem_allows_explicit_override
-test_btrfs_existing_db_files_without_prior_nocow_fail_even_if_chattr_succeeds
-test_btrfs_nocow_failure_hints_use_absolute_data_root_paths
-test_smoke_rejects_non_smoke_project_name_before_down
-test_smoke_overrides_data_related_host_paths
-test_smoke_does_not_inherit_external_storage_or_profile_env
-test_smoke_fails_when_api_port_is_not_published
-test_smoke_uses_unique_project_name_and_checks_ready_endpoints
-test_external_s3_accepts_file_secret_vars
-test_static_install_defaults_are_compose_safe
-test_template_readonly_url_does_not_contain_placeholder_password
-test_setup_does_not_source_dotenv_when_rendering_garage_config
-test_hook_activation_supports_git_worktrees
-test_generated_postgres_password_updates_direct_database_url
-test_existing_postgres_cluster_does_not_rotate_placeholder_password
-test_generated_readonly_password_updates_direct_readonly_database_url
-test_tiles_db_password_generated_on_upgrade_and_kept_afterwards
-test_api_writable_runtime_paths_keep_host_owner_for_keep_id
-test_database_tuning_uses_env_not_compose_command_override
-test_env_updates_preserve_secret_metacharacters
-test_build_metadata_written_from_git_stub
-test_timescale_compression_is_admin_managed_not_setup_managed
-test_setup_step_numbers_are_unique_and_ordered
-test_windows_git_bash_setup_handles_ntfs_crlf_and_container_user
-test_windows_git_bash_allows_refs_and_rejects_fat32_and_exfat
-test_linux_rejects_exfat_vfat_and_refs
-test_martin_waits_for_healthy_api_in_compose
-test_compose_tile_server_only_on_internal_tiles_network
-test_compose_tile_server_uses_tiles_role
-test_setup_ram_aware_postgres_memory_tiers_for_full_and_core
-test_setup_preserves_existing_custom_postgres_memory_settings
-test_interactive_port_collision_offers_fallback_and_updates_urls
-test_quiet_port_collision_warns_without_changing_port
-test_rerun_preserves_custom_app_port_in_compose_local_urls
-test_windows_netstat_port_check_is_locale_independent
-test_aborted_first_run_reasks_install_decisions
-test_quiet_fresh_setup_marks_complete_without_optional_services
-test_interactive_admin_requires_email_and_valid_credentials
-test_existing_bootstrap_user_without_email_warns
-test_existing_install_explains_earlier_bootstrap_login
-test_invalid_bootstrap_password_is_reported
-test_env_value_and_admin_validation_helpers
-test_compose_server_upgrade_infers_lan_http
-test_quiet_tls_mode_from_environment
-test_external_proxy_prompts_on_fresh_example_env
-test_quiet_garage_init_failure_exits_nonzero
-test_open_registration_without_smtp_offers_approval_mode
-test_quiet_open_registration_without_smtp_warns
-test_compose_server_lan_http_mode_uses_plain_http_proxy
-test_compose_server_external_proxy_mode_disables_bundled_proxy
-test_compose_server_rejects_unknown_tls_mode
-test_compose_override_requires_opt_in_and_is_added_to_compose_file
-test_secure_env_set_does_not_duplicate_commented_keys
-test_secure_env_set_collapses_duplicates_and_keeps_crlf
-test_compose_wrapper_uses_configured_runtime_and_path_guard
-test_compose_wrapper_auto_runtime_matches_setup_order
-test_compose_wrapper_parses_subcommand
-test_compose_wrapper_reports_missing_runtime
-test_compose_wrapper_refuses_to_start_without_env
-test_compose_wrapper_refreshes_build_metadata_with_private_env
-test_compose_wrapper_creates_missing_offline_map_dir
-test_quiet_local_garage_runs_init_only_with_flag
-test_interactive_local_garage_offers_init
-test_external_s3_interactive_prompts_for_settings
-test_garage_selection_defaults_offline_map_bucket
-test_ml_prompt_no_longer_claims_s3_requirement
-test_setup_warns_when_legacy_litellm_config_exists
-test_proxy_static_config_takes_acme_email_from_env
+# Runs one test and prints its output unless it passes, also when the run is
+# interrupted while the test is still going.
+run_test() {
+    current_test="$1"
+    trap '[ -e "$run_dir/$current_test.passed" ] || { echo "--- $current_test did not pass:"; cat "$run_dir/$current_test.log"; } >&3' EXIT
+    export TMPDIR="$run_dir/$1"
+    "$1"
+    touch "$run_dir/$1.passed"
+}
 
-echo "setup internal tests passed"
+# Ends the tests that are still going when the run is interrupted, and removes
+# the directories of all tests.
+end_run() {
+    local pid
+    for pid in $(jobs -rp); do
+        kill -TERM -- "-$pid" 2>/dev/null || true
+    done
+    wait
+    rm -rf "$run_dir"
+}
+
+# Runs the given tests, each in its own process and four at a time
+# (SKADIA_SETUP_TEST_JOBS overrides the number). Every test builds its own
+# fixture directory, so the order does not matter. A failed test does not
+# stop the others.
+run_tests() {
+    local limit="${SKADIA_SETUP_TEST_JOBS:-4}"
+    local name failed=0
+    [[ "$limit" =~ ^[1-9][0-9]*$ ]] || fail "SKADIA_SETUP_TEST_JOBS is not a positive number: $limit"
+    run_dir="$(mktemp -d)"
+    trap end_run EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # With job control each test leads its own process group, so end_run also
+    # reaches the processes a test has started.
+    set -m
+    for name in "$@"; do
+        while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do
+            wait -n || true
+        done
+        mkdir "$run_dir/$name"
+        run_test "$name" 3>&2 </dev/null >"$run_dir/$name.log" 2>&1 &
+    done
+    wait
+    for name in "$@"; do
+        [ -e "$run_dir/$name.passed" ] || failed=$((failed + 1))
+    done
+    [ "$failed" -eq 0 ] || fail "$failed of $# setup internal tests"
+}
+
+# Every test_* function above is a test. Arguments select single tests by name.
+mapfile -t tests < <(compgen -A function test_)
+[ "${#tests[@]}" -gt 0 ] || fail "no setup internal tests found"
+if [ "$#" -gt 0 ]; then
+    for name in "$@"; do
+        [[ " ${tests[*]} " == *" $name "* ]] || fail "no such setup internal test: $name"
+    done
+    mapfile -t tests < <(printf '%s\n' "$@" | sort -u)
+fi
+run_tests "${tests[@]}"
+
+echo "setup internal tests passed (${#tests[@]})"
