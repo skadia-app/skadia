@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildExistingSegmentSportPatch, buildNewSegmentSportPatch } from './segmentSave'
+import {
+  buildExistingSegmentSportPatch,
+  buildNewSegmentSportPatch,
+  changedFields,
+  segmentAccessPatch,
+  segmentMetaPatch,
+} from './segmentSave'
 
 describe('segment sport save helpers', () => {
   it('expands new water all selection to explicit predicates', () => {
@@ -60,5 +66,44 @@ describe('segment sport save helpers', () => {
       touched: false,
     })
     expect(patch.allowed_predicates).toContainEqual({ sport: 'snowshoeing' })
+  })
+})
+
+describe('changed segment fields', () => {
+  it('keeps only fields with a new value', () => {
+    expect(changedFields({ name: 'A', description: 'x' }, { name: 'A', description: '' })).toEqual({ description: '' })
+  })
+
+  it('clears the access scope when a segment is no longer shared', () => {
+    const shared = { visibility: 'shared' as const, access_scope_id: 'scope-1' }
+    expect(segmentAccessPatch(shared, 'shared', 'scope-1')).toEqual({})
+    expect(segmentAccessPatch(shared, 'shared', 'scope-2')).toEqual({
+      visibility: 'shared',
+      access_scope_id: 'scope-2',
+    })
+    expect(segmentAccessPatch(shared, 'private', 'scope-1')).toEqual({ visibility: 'private', access_scope_id: null })
+    expect(segmentAccessPatch({ visibility: 'public' }, 'public', null)).toEqual({})
+  })
+
+  it('drops details of another segment type and keeps unknown ones', () => {
+    const none = { sac_scale: null, mtb_scale: null, surface: null, difficulty_color: null }
+    const meta = { surface: 'gravel', difficulty_color: 'red', note: 'kept' }
+    const edited = { ...none, surface: 'gravel', difficulty_color: 'red' }
+    expect(segmentMetaPatch('trail', 'trail', meta, edited)).toEqual({})
+    expect(segmentMetaPatch('wintersport', 'trail', meta, edited)).toEqual({
+      segment_type_meta: { difficulty_color: 'red', note: 'kept' },
+    })
+    expect(segmentMetaPatch('trail', 'trail', { surface: 'gravel' }, none)).toEqual({ segment_type_meta: {} })
+  })
+
+  it.each(['standard', 'trail', 'lap'] as const)('keeps and changes the surface of a %s segment', segType => {
+    const edited = { sac_scale: null, mtb_scale: null, surface: 'gravel', difficulty_color: null }
+    expect(segmentMetaPatch(segType, segType, { surface: 'gravel' }, edited)).toEqual({})
+    expect(segmentMetaPatch(segType, segType, {}, edited)).toEqual({ segment_type_meta: { surface: 'gravel' } })
+  })
+
+  it('leaves details alone that the unchanged type does not offer', () => {
+    const edited = { sac_scale: 'T2', mtb_scale: null, surface: null, difficulty_color: null }
+    expect(segmentMetaPatch('standard', 'standard', { sac_scale: 'T2' }, edited)).toEqual({})
   })
 })

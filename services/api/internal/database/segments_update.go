@@ -2,8 +2,10 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -13,55 +15,51 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
+// UpdateSegment changes metadata and access of a segment. Fields that already
+// have the requested value are no change. What decides about matching needs
+// NewVersion; name, description, terrain and access do not. Making a segment
+// public goes through PublishSegmentAndSeedRecalculationRun. The result is nil
+// when the segment does not exist or may not be edited.
 func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (*model.Segment, error) {
-	if segmentUpdateTouchesVersionedFields(update) && !update.NewVersion {
-		return nil, fmt.Errorf("%w: segment matching, eligibility, privacy, and leaderboard metadata must use the versioned segment workflow", ErrSegmentValidation)
-	}
-
-	changes := segmentMetadataChanges(update)
-	if len(changes.set) == 0 && !update.NewVersion {
-		return db.GetSegment(ctx, segmentID, userID, isAdmin, false)
-	}
-
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin segment update tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	if update.Visibility != nil || update.AccessScopeID != nil {
-		visibility, accessScopeID, ok, err := resolveSegmentAccessUpdateTx(ctx, tx, segmentID, userID, isAdmin, update)
-		if err != nil || !ok {
-			return nil, err
-		}
-		if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID); err != nil {
-			return nil, err
-		}
+	current, err := lockSegmentForUpdateTx(ctx, tx, segmentID, userID, isAdmin)
+	if err != nil || current == nil {
+		return nil, err
 	}
-	if len(update.AllowedPredicates) > 0 || update.SegmentType != nil {
-		ok, err := changes.applyPredicatesTx(ctx, tx, segmentID, userID, isAdmin, update)
-		if err != nil || !ok {
-			return nil, err
-		}
+	changes := segmentMetadataChanges(update)
+	versioned, err := changes.addVersionedFields(current, update)
+	if err != nil {
+		return nil, err
+	}
+	if versioned && !update.NewVersion {
+		return nil, fmt.Errorf("%w: changes to segment type, type details, allowed sports and direction require new_version", ErrSegmentValidation)
+	}
+	if err := current.applyAccessUpdateTx(ctx, tx, segmentID, update); err != nil {
+		return nil, err
 	}
 	if len(changes.set) > 0 {
-		ok, err := changes.updateTx(ctx, tx, segmentID, userID, isAdmin)
-		if err != nil || !ok {
+		if err := changes.updateTx(ctx, tx, segmentID); err != nil {
 			return nil, err
 		}
 	}
-
 	if update.NewVersion {
 		if err := db.createNewSegmentVersionTx(ctx, tx, segmentID); err != nil {
 			return nil, err
 		}
-	} else {
+	} else if len(changes.set) > 0 {
 		if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
 			return nil, err
 		}
 	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return nil, err
+	if update.NewVersion || len(changes.set) > 0 {
+		if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit segment update tx: %w", err)
@@ -70,42 +68,67 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	return db.GetSegment(ctx, segmentID, userID, isAdmin, false)
 }
 
-// resolveSegmentAccessUpdateTx locks the segment and returns the access it has
-// after the update. A false result means the segment was unavailable.
-func resolveSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (string, *string, bool, error) {
-	var ownerUserID, currentVisibility string
-	var currentAccessScopeID *string
-	var err error
-	if isAdmin {
-		err = tx.QueryRow(ctx, `SELECT created_by, visibility, access_scope_id FROM segments WHERE id = $1 FOR UPDATE`, segmentID).
-			Scan(&ownerUserID, &currentVisibility, &currentAccessScopeID)
-	} else {
-		err = tx.QueryRow(ctx, `SELECT created_by, visibility, access_scope_id FROM segments WHERE id = $1 AND created_by = $2 FOR UPDATE`, segmentID, userID).
-			Scan(&ownerUserID, &currentVisibility, &currentAccessScopeID)
-	}
+// segmentUpdateState is the stored state an update is compared with.
+type segmentUpdateState struct {
+	ownerID       string
+	visibility    string
+	accessScopeID *string
+	segmentType   string
+	typeMeta      []byte
+	predicates    []sport.Predicate
+	bidirectional bool
+}
+
+// lockSegmentForUpdateTx locks the segment row. It returns nil when the
+// segment does not exist or userID may not edit it.
+func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool) (*segmentUpdateState, error) {
+	var state segmentUpdateState
+	var predicates []byte
+	err := tx.QueryRow(ctx, `
+		SELECT created_by, COALESCE(visibility, 'public'), access_scope_id, segment_type, segment_type_meta, allowed_predicates, bidirectional
+		FROM segments
+		WHERE id = $1 AND ($3 OR created_by = $2)
+		FOR UPDATE
+	`, segmentID, userID, isAdmin).Scan(&state.ownerID, &state.visibility, &state.accessScopeID,
+		&state.segmentType, &state.typeMeta, &predicates, &state.bidirectional)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", nil, false, fmt.Errorf("get segment access state for update: %w", err)
+		return nil, fmt.Errorf("load segment for update: %w", err)
 	}
-	effectiveVisibility := currentVisibility
+	if state.predicates, err = decodeSegmentPredicates(predicates); err != nil {
+		return nil, fmt.Errorf("decode segment predicates for update: %w", err)
+	}
+	return &state, nil
+}
+
+func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID string, update *model.SegmentUpdate) error {
+	visibility, accessScopeID := s.visibility, s.accessScopeID
 	if update.Visibility != nil {
-		effectiveVisibility = strings.TrimSpace(*update.Visibility)
+		visibility = strings.TrimSpace(*update.Visibility)
 	}
-	effectiveAccessScopeID := currentAccessScopeID
 	if update.AccessScopeID != nil {
-		effectiveAccessScopeID = update.AccessScopeID
+		accessScopeID = update.AccessScopeID
+	} else if visibility != "shared" {
+		// Leaving shared visibility clears the stored scope. An explicitly
+		// supplied value is validated, including an empty string.
+		accessScopeID = nil
 	}
-	if effectiveVisibility != "shared" && update.AccessScopeID == nil {
-		// Leaving shared visibility clears the stored scope. Validate any
-		// explicitly supplied value, including an empty string.
-		effectiveAccessScopeID = nil
+	if visibility == s.visibility && equalStringPtr(accessScopeID, s.accessScopeID) {
+		return nil
 	}
-	if err := validateSegmentAccessScopeForOwner(ctx, tx, effectiveVisibility, effectiveAccessScopeID, ownerUserID); err != nil {
-		return "", nil, false, err
+	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, accessScopeID, s.ownerID); err != nil {
+		return err
 	}
-	return effectiveVisibility, effectiveAccessScopeID, true, nil
+	if visibility == "public" {
+		return fmt.Errorf("%w: publish the segment to make it public", ErrSegmentValidation)
+	}
+	return setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
+}
+
+func equalStringPtr(a, b *string) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
 }
 
 type segmentChanges struct {
@@ -117,6 +140,7 @@ func (c *segmentChanges) assign(column string, value any) {
 	c.set = append(c.set, column+" = "+c.args.bind(value))
 }
 
+// segmentMetadataChanges collects the fields that need no new version.
 func segmentMetadataChanges(update *model.SegmentUpdate) segmentChanges {
 	var changes segmentChanges
 	if update.Name != nil {
@@ -124,12 +148,6 @@ func segmentMetadataChanges(update *model.SegmentUpdate) segmentChanges {
 	}
 	if update.Description != nil {
 		changes.assign("description", *update.Description)
-	}
-	if update.SegmentType != nil {
-		changes.assign("segment_type", *update.SegmentType)
-	}
-	if update.SegmentTypeMeta != nil {
-		changes.assign("segment_type_meta", *update.SegmentTypeMeta)
 	}
 	if update.TerrainType != nil {
 		changes.assign("terrain_type", *update.TerrainType)
@@ -140,116 +158,83 @@ func segmentMetadataChanges(update *model.SegmentUpdate) segmentChanges {
 	if update.ElevationKind != nil {
 		changes.assign("elevation_kind", *update.ElevationKind)
 	}
-	if update.Bidirectional != nil {
-		changes.assign("bidirectional", *update.Bidirectional)
-	}
 	return changes
 }
 
-// applyPredicatesTx distinguishes omission on a type change from an explicit
-// JSON null. A false result means the segment was unavailable for update.
-func (c *segmentChanges) applyPredicatesTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (bool, error) {
-	var segmentType string
+// addVersionedFields collects the fields that decide about matching and
+// reports whether one of them differs from the stored state.
+func (c *segmentChanges) addVersionedFields(current *segmentUpdateState, update *model.SegmentUpdate) (bool, error) {
+	before := len(c.set)
+	typeChanged := update.SegmentType != nil && *update.SegmentType != current.segmentType
+	if typeChanged {
+		c.assign("segment_type", *update.SegmentType)
+	}
+	if update.SegmentTypeMeta != nil && !sameSegmentTypeMeta(*update.SegmentTypeMeta, current.typeMeta) {
+		c.assign("segment_type_meta", *update.SegmentTypeMeta)
+	}
+	if update.Bidirectional != nil && *update.Bidirectional != current.bidirectional {
+		c.assign("bidirectional", *update.Bidirectional)
+	}
+	if typeChanged || len(update.AllowedPredicates) > 0 {
+		if err := c.addPredicates(current, update); err != nil {
+			return false, err
+		}
+	}
+	return len(c.set) > before, nil
+}
+
+// addPredicates distinguishes omission on a type change from an explicit JSON
+// null.
+func (c *segmentChanges) addPredicates(current *segmentUpdateState, update *model.SegmentUpdate) error {
+	segmentType := current.segmentType
 	if update.SegmentType != nil {
 		segmentType = *update.SegmentType
-	} else {
-		current, ok, err := segmentTypeForUpdateTx(ctx, tx, segmentID, userID, isAdmin)
-		if err != nil || !ok {
-			return false, err
-		}
-		segmentType = current
 	}
 	var predicates []sport.Predicate
+	var err error
 	if len(update.AllowedPredicates) == 0 {
-		existing, ok, err := segmentPredicatesForUpdateTx(ctx, tx, segmentID, userID, isAdmin)
-		if err != nil || !ok {
-			return false, err
-		}
-		if existing != nil || !segmentTypeUsesDerivedDefaultPredicates(segmentType) {
-			return true, validateSegmentTypeChangePredicates(segmentType, existing)
+		if current.predicates != nil || !segmentTypeUsesDerivedDefaultPredicates(segmentType) {
+			return validateSegmentTypeChangePredicates(segmentType, current.predicates)
 		}
 		predicates, err = defaultSegmentPredicatesForType(segmentType)
-		if err != nil {
-			return false, err
-		}
 	} else {
-		requested, shouldSet, err := segmentPredicatesForUpdate(segmentType, update.AllowedPredicates)
-		if err != nil || !shouldSet {
-			return true, err
-		}
-		predicates = requested
+		predicates, _, err = segmentPredicatesForUpdate(segmentType, update.AllowedPredicates)
+	}
+	if err != nil {
+		return err
+	}
+	if reflect.DeepEqual(predicates, current.predicates) {
+		return nil
 	}
 	raw, err := marshalSegmentPredicates(predicates)
 	if err != nil {
-		return false, fmt.Errorf("marshal segment predicates: %w", err)
+		return fmt.Errorf("marshal segment predicates: %w", err)
 	}
 	if predicates != nil {
 		c.assign("sport_group", segmentSportGroupFromPredicates(predicates))
 	}
 	c.assign("allowed_predicates", raw)
-	return true, nil
+	return nil
 }
 
-func (c segmentChanges) updateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool) (bool, error) {
+func (c segmentChanges) updateTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
 	query := "UPDATE segments SET " + strings.Join(c.set, ", ") + " WHERE id = " + c.args.bind(segmentID)
-	if !isAdmin {
-		query += " AND created_by = " + c.args.bind(userID)
+	if _, err := tx.Exec(ctx, query, c.args...); err != nil {
+		return fmt.Errorf("update segment: %w", err)
 	}
-	tag, err := tx.Exec(ctx, query, c.args...)
-	if err != nil {
-		return false, fmt.Errorf("update segment: %w", err)
-	}
-	return tag.RowsAffected() != 0, nil
+	return nil
 }
 
-func segmentUpdateTouchesVersionedFields(update *model.SegmentUpdate) bool {
-	if update == nil {
+// sameSegmentTypeMeta compares two objects by value; null and {} are the same.
+func sameSegmentTypeMeta(a, b []byte) bool {
+	var left, right map[string]any
+	if len(a) > 0 && json.Unmarshal(a, &left) != nil {
 		return false
 	}
-	return update.SegmentType != nil ||
-		update.SegmentTypeMeta != nil ||
-		update.Visibility != nil ||
-		update.AccessScopeID != nil ||
-		len(update.AllowedPredicates) > 0 ||
-		update.Bidirectional != nil
-}
-
-func segmentTypeForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool) (string, bool, error) {
-	var segmentType string
-	var err error
-	if isAdmin {
-		err = tx.QueryRow(ctx, `SELECT segment_type FROM segments WHERE id = $1 FOR UPDATE`, segmentID).Scan(&segmentType)
-	} else {
-		err = tx.QueryRow(ctx, `SELECT segment_type FROM segments WHERE id = $1 AND created_by = $2 FOR UPDATE`, segmentID, userID).Scan(&segmentType)
+	if len(b) > 0 && json.Unmarshal(b, &right) != nil {
+		return false
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("get segment type for update: %w", err)
-	}
-	return segmentType, true, nil
-}
-
-func segmentPredicatesForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool) ([]sport.Predicate, bool, error) {
-	var raw []byte
-	var err error
-	if isAdmin {
-		err = tx.QueryRow(ctx, `SELECT allowed_predicates FROM segments WHERE id = $1 FOR UPDATE`, segmentID).Scan(&raw)
-	} else {
-		err = tx.QueryRow(ctx, `SELECT allowed_predicates FROM segments WHERE id = $1 AND created_by = $2 FOR UPDATE`, segmentID, userID).Scan(&raw)
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("get segment predicates for update: %w", err)
-	}
-	preds, err := decodeSegmentPredicates(raw)
-	if err != nil {
-		return nil, false, fmt.Errorf("decode segment predicates for update: %w", err)
-	}
-	return preds, true, nil
+	return len(left) == 0 && len(right) == 0 || reflect.DeepEqual(left, right)
 }
 
 // createNewSegmentVersion copies the latest segment_version into a new version row.
