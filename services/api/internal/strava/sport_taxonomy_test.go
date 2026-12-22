@@ -286,3 +286,32 @@ func TestMergeActivityDataKeepsUserCorrectedDifferentFamily(t *testing.T) {
 		t.Fatalf("SportType = %q, want swimming", base.SportType)
 	}
 }
+
+func TestApplyTags(t *testing.T) {
+	for _, tc := range []struct {
+		activityType, tags string
+		want               normalizedStravaSport
+	}{
+		{"Ride", "", normalizedStravaSport{SportType: "cycling"}},
+		{"Radfahrt", "riding", normalizedStravaSport{SportType: "cycling"}},
+		{"Radfahrt", "offroad|riding", normalizedStravaSport{SportType: "cycling", SubType: "mountain"}},
+		{"Radfahrt", "commute | E_Riding", normalizedStravaSport{SportType: "cycling", IsElectric: true}},
+		{"Ride", "offroad|e_riding", normalizedStravaSport{SportType: "cycling", SubType: "mountain", IsElectric: true}},
+		{"Gravel Ride", "offroad|riding", normalizedStravaSport{SportType: "cycling", SubType: "gravel_cycling"}},
+		{"Sonstiges", "e_riding", normalizedStravaSport{SportType: "cycling", IsElectric: true}},
+		{"Wandern", "offroad", normalizedStravaSport{SportType: "hiking"}},
+	} {
+		t.Run(tc.activityType+" "+tc.tags, func(t *testing.T) {
+			got, err := normalizeStravaSportFields(tc.activityType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tags := stravaTags([]string{tc.tags}, map[string]int{"Tag": 0})
+			got.applyElectricTag(tags)
+			applyOffroadTag(got.SportType, &got.SubType, tags)
+			if got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

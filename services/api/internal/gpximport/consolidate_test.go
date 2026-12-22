@@ -54,6 +54,9 @@ func TestParseGPX_ConsolidatesSameSecondBeforeStatsAndFiltersNullIsland(t *testi
 	if len(data.Streams) != 4 {
 		t.Fatalf("streams len = %d, want 4", len(data.Streams))
 	}
+	if data.MaxHeartRate != 175 {
+		t.Errorf("maximum heart rate = %d, want 175", data.MaxHeartRate)
+	}
 	// 3 valid GPS track points (t+1s (0,0) filtered out)
 	if len(data.TrackPoints) != 3 {
 		t.Fatalf("track points len = %d, want 3", len(data.TrackPoints))

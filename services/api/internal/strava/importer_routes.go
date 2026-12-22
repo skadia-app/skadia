@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
+	"path"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -64,6 +69,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 	}
 
 	result := &ImportResult{}
+	if err := adoptNamedRoutes(ctx, p, rows[1:], colIdx); err != nil {
+		return nil, fmt.Errorf("routes: %w", err)
+	}
 	total := len(rows) - 1
 
 	for idx, row := range rows[1:] {
@@ -77,9 +85,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 			continue
 		}
 
-		name := stravaCSVField(row, colIdx, "route name", "routenname", "name")
-		routeID := stravaCSVField(row, colIdx, "route id", "routenid", "id")
-		gpxFile := stravaCSVField(row, colIdx, "filename", "routendateiname", "gpx filename")
+		name := stravaCSVField(row, colIdx, routeNameColumns...)
+		routeID := stravaCSVField(row, colIdx, routeIDColumns...)
+		gpxFile := stravaCSVField(row, colIdx, routeFileColumns...)
 		csvSport := stravaCSVField(row, colIdx, "sport type", "sportart", "type", "activity type")
 		sportType, subType, isElectric := stravaRouteTypeToSport(csvSport)
 
@@ -91,13 +99,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 		tracker := p.DB.NewImportTracker(ctx, p.UserID, "strava", "", nil, batchIDPtr, model.ImportTypeRoute)
 		tracker.Processing(ctx)
 
-		gpxPath := gpxFile
-		if !strings.HasPrefix(gpxPath, "routes/") {
-			gpxPath = "routes/" + gpxPath
-		}
-		if !strings.HasSuffix(strings.ToLower(gpxPath), ".gpx") {
-			gpxPath += ".gpx"
-		}
+		gpxPath := stravaRoutePath(gpxFile)
 		gpxBytes, err := p.Source.ReadFile(gpxPath)
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
@@ -117,11 +119,12 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 			continue
 		}
 
-		sourceID := routeID
-		if sourceID == "" {
-			sourceID = name
+		if sportType == "unknown" {
+			sportType, subType, isElectric = stravaRouteGPXTypeToSport(importer.GPXType(gpxBytes))
 		}
+
 		const platform = "strava"
+		sourceID := stravaRouteSourceID(routeID, gpxPath)
 
 		dup, err := importer.CheckRouteDuplicate(
 			ctx, p.DB, p.UserID,
@@ -176,26 +179,130 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 	return result, nil
 }
 
-// stravaCSVField looks up a field value by trying multiple lowercased header name candidates.
+var (
+	routeNameColumns = []string{"route name", "routenname", "name"}
+	routeIDColumns   = []string{"route id", "routenid", "id"}
+	routeFileColumns = []string{"filename", "routendateiname", "route filename", "gpx filename"}
+)
+
+// stravaCSVField returns the first value found under the lowercased header names.
 func stravaCSVField(row []string, colIdx map[string]int, candidates ...string) string {
 	for _, c := range candidates {
-		if idx, ok := colIdx[c]; ok && idx < len(row) {
-			return strings.TrimSpace(row[idx])
+		if value := hdrVal(row, colIdx, c); value != "" {
+			return value
 		}
 	}
 	return ""
 }
 
+func stravaRoutePath(file string) string {
+	if !strings.HasPrefix(file, "routes/") {
+		file = "routes/" + file
+	}
+	if !strings.HasSuffix(strings.ToLower(file), ".gpx") {
+		file += ".gpx"
+	}
+	return file
+}
+
+// adoptNamedRoutes gives routes that earlier versions identified by their name
+// the identifier of the export. Another route can have taken over the name, so
+// the course decides first. The name decides only about routes whose course is
+// not in the export, because it has been edited on Strava, and only for a route
+// in the same area.
+func adoptNamedRoutes(ctx context.Context, p ImportParams, rows [][]string, colIdx map[string]int) error {
+	const platform = "strava"
+	type exported struct{ name, file, sourceID, geojson string }
+	routes := make([]exported, 0, len(rows))
+	nameRows := make(map[string]int, len(rows))
+	for _, row := range rows {
+		name := stravaCSVField(row, colIdx, routeNameColumns...)
+		file := stravaCSVField(row, colIdx, routeFileColumns...)
+		if name == "" || file == "" {
+			continue
+		}
+		file = stravaRoutePath(file)
+		id := stravaRouteSourceID(stravaCSVField(row, colIdx, routeIDColumns...), file)
+		routes = append(routes, exported{name: name, file: file, sourceID: id})
+		nameRows[name]++
+	}
+	for _, route := range routes {
+		delete(nameRows, route.sourceID) // a name that looks like an identifier
+	}
+	named, err := p.DB.RouteSourcesAmong(ctx, p.UserID, platform, slices.Collect(maps.Keys(nameRows)))
+	if err != nil {
+		return err
+	}
+	open := len(named)
+	adopt := func(route exported, names []string, sameCourse bool) {
+		renamed, err := p.DB.RenameRouteSource(ctx, p.UserID, platform, names, route.sourceID, route.geojson, sameCourse)
+		if err != nil {
+			// The route may be imported a second time, but none gets lost.
+			slog.Warn("strava routes: cannot update earlier route", "reason", importutil.LogReason(err))
+		} else if renamed {
+			open--
+		}
+	}
+	var byName []exported
+	for _, route := range routes {
+		if open == 0 || ctx.Err() != nil {
+			return nil
+		}
+		content, err := p.Source.ReadFile(route.file)
+		if err != nil {
+			continue // reported by the import of the route
+		}
+		if route.geojson, _, _, _, err = importer.GPXToGeoJSON(content); err != nil || route.geojson == "" {
+			continue
+		}
+		adopt(route, named, true)
+		if nameRows[route.name] == 1 && slices.Contains(named, route.name) {
+			byName = append(byName, route)
+		}
+	}
+	for _, route := range byName {
+		adopt(route, []string{route.name}, false)
+	}
+	return nil
+}
+
+// stravaRouteSourceID identifies a route by its ID column or by its file, which
+// is named after the ID. A name can change and several routes can share it.
+func stravaRouteSourceID(routeID, gpxPath string) string {
+	if routeID != "" {
+		return routeID
+	}
+	base := path.Base(gpxPath)
+	return strings.TrimSuffix(base, path.Ext(base))
+}
+
 // stravaRouteTypeToSport maps Strava CSV sport/type values to Skadia route sport tuples.
 func stravaRouteTypeToSport(t string) (string, *string, bool) {
-	result, err := sporttax.ResolveSport(sporttax.ResolveInput{
-		Source:   sporttax.SourceStravaRoute,
-		RawSport: strings.ToLower(strings.TrimSpace(t)),
-	})
-	if err != nil || !result.Resolved {
+	return routeSport(t, sporttax.SourceStravaRoute)
+}
+
+// stravaRouteGPXTypeToSport maps the type of a route file. A number is left
+// out, as its meaning depends on the program that wrote it.
+func stravaRouteGPXTypeToSport(t string) (string, *string, bool) {
+	if _, err := strconv.Atoi(t); err == nil {
 		return "unknown", nil, false
 	}
-	sportType, subType := sporttax.RouteImportTuple(result.Tuple, "unknown")
-	modifiers := sporttax.ApplyModifierPatch(sporttax.ModifierValues{}, result.Patch)
-	return sportType, subType, modifiers.IsElectric
+	return routeSport(t, sporttax.SourceGPXFile, sporttax.SourceStravaRoute)
+}
+
+// routeSport uses the first source that knows the type.
+func routeSport(t string, sources ...sporttax.Source) (string, *string, bool) {
+	for _, source := range sources {
+		result, err := sporttax.ResolveSport(sporttax.ResolveInput{
+			Source:   source,
+			RawSport: strings.ToLower(strings.TrimSpace(t)),
+		})
+		if err != nil || !result.Resolved {
+			continue
+		}
+		sportType, subType := sporttax.RouteImportTuple(result.Tuple, "unknown")
+		modifiers := sporttax.ApplyModifierPatch(sporttax.ModifierValues{}, result.Patch)
+		return sportType, subType, modifiers.IsElectric
+	}
+	return "unknown", nil, false
 }

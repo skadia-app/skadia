@@ -4020,6 +4020,7 @@
       "quota": "Quota de stockage dépassé. Libère de l’espace et réessaie.",
       "maintenance": "Le stockage est en maintenance. Réessaie plus tard.",
       "unsupportedFormat": "Format de fichier non pris en charge",
+      "unsupportedLanguage": "Skadia ne peut pas lire la langue de cet export. Rien n’a été importé. Règle la langue des e-mails de ton compte Strava sur l’allemand ou l’anglais, demande un nouvel export, puis réessaie.",
       "missingTrack": "Données du tracé manquantes",
       "photoLimit": "Limite de photos atteinte pour cette activité",
       "timestamp": "Format de date et d’heure non valide",
@@ -4318,7 +4319,14 @@
       "strava": {
         "dirLabel": "Répertoire d'export Strava",
         "dirHint": "Indique le chemin absolu vers l’export Strava décompressé ou téléverse directement le fichier ZIP d’export.",
-        "dirPlaceholder": "/chemin/vers/export/strava"
+        "dirPlaceholder": "/chemin/vers/export/strava",
+        "language": {
+          "notice": "Skadia lit les exports Strava en allemand et en anglais. La langue des fichiers dépend de la langue des e-mails de ton compte Strava, pas de celle du site. Règle-la avant de demander l’export.",
+          "settingsLink": "Ouvrir les réglages des e-mails sur Strava",
+          "unsupportedTitle": "Langue de l’export non prise en charge",
+          "unsupportedBody": "Cet export n’est ni en allemand ni en anglais. Skadia ne peut donc pas reprendre des informations comme les titres, les calories, la température et la charge d’entraînement. Rien n’a été importé.",
+          "unsupportedSteps": "Règle la langue des e-mails de ton compte Strava sur l’allemand ou l’anglais, demande un nouvel export, puis réessaie avec celui-ci."
+        }
       }
     }
   },

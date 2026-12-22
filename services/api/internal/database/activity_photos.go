@@ -228,6 +228,19 @@ func (db *DB) ActivityPhotoExistsBySizeAndHash(ctx context.Context, userID strin
 	return exists, err
 }
 
+// PhotoStoredOrQueued reports whether the user has the photo on an activity or
+// is still to choose one for it in the import queue.
+func (db *DB) PhotoStoredOrQueued(ctx context.Context, userID string, size int64, hash string) (bool, error) {
+	var known bool
+	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_photos
+  WHERE user_id=$1 AND file_size_bytes=$2 AND file_hash=$3 AND activity_id IS NOT NULL)
+ OR EXISTS(SELECT 1 FROM import_queue q
+  JOIN user_files f ON f.user_id=q.user_id AND f.id::text=q.metadata->>'file_store_id'
+  WHERE q.user_id=$1 AND q.queue_type='image_no_match' AND q.status='pending'
+    AND f.size_bytes=$2 AND f.file_hash=$3)`, userID, size, hash).Scan(&known)
+	return known, err
+}
+
 // PhotoFeedRow ist ein internes Scan-Ziel für ListPhotoFeed.
 type PhotoFeedRow struct {
 	Photo             model.ActivityPhoto

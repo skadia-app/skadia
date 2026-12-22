@@ -34,7 +34,7 @@ func knownReason(s string) bool {
 	case "canceled", "timeout", "file not found", "permission denied", "unexpected end of file",
 		"invalid JSON", "unexpected JSON format", "network request failed", "network error", "rate limited",
 		"file access failed", "file too large", "invalid archive", "invalid path", "invalid format",
-		"privacy zones not recognized", "database error", "storage quota exceeded", "storage maintenance active", "unsupported format",
+		"privacy zones not recognized", "database error", "storage quota exceeded", "storage maintenance active", "unsupported format", "unsupported export language",
 		"missing track data", "activity photo limit exceeded", "invalid timestamp format",
 		"some records failed", "interrupted", "document processing failed", fallback:
 		return true
