@@ -34,6 +34,16 @@ func IsManualSource(source string) bool {
 	return source == ManualSource(false) || source == ManualSource(true)
 }
 
+// earliestMeasurement allows every real measurement and refuses mistyped years
+// such as 0026.
+var earliestMeasurement = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// ValidMeasurementTime reports whether a person can have measured something at
+// this time. The clock of the device may be up to an hour ahead.
+func ValidMeasurementTime(at time.Time) bool {
+	return !at.Before(earliestMeasurement) && !at.After(time.Now().Add(time.Hour))
+}
+
 // HealthDailySummary aggregates daily activity and wellness metrics.
 type HealthDailySummary struct {
 	Origin              HealthOrigin `json:"-"`
