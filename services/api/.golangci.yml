@@ -16,6 +16,7 @@ linters:
   default: none
   enable:
     - errcheck
+    - forbidigo
     - govet
     - ineffassign
     - modernize
@@ -29,6 +30,19 @@ linters:
         # it returns pgx.ErrTxClosed; after a failure the first error is the
         # one returned.
         - (github.com/jackc/pgx/v5.Tx).Rollback
+    forbidigo:
+      analyze-types: true
+      # Example functions are tests too.
+      exclude-godoc-examples: false
+      forbid:
+        # With -trimpath several worktrees can share compiled packages in the
+        # Go build cache, but the source path in the binary is no longer a
+        # file path: tests that look for fixtures there fail, or skip them
+        # without a message. CI builds without the flag and would not notice.
+        # Uses that do not open files: //nolint:forbidigo // <reason>
+        - pattern: ^runtime\.Callers?$
+          pkg: ^runtime$
+          msg: compiled source paths do not exist with -trimpath; in tests use a path relative to the package directory, elsewhere embed the file or configure its path
 
   exclusions:
     # Unchecked Close, Flush, os.Remove(All), print functions and Setenv.
