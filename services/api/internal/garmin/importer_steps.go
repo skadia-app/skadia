@@ -77,16 +77,6 @@ func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
 	return available, total, nil
 }
 
-// parseGarminTime parses Garmin's timestamp strings (with optional fractional seconds).
-func parseGarminTime(s string) (time.Time, error) {
-	for _, f := range []string{"2006-01-02T15:04:05.0", "2006-01-02T15:04:05", "2006-01-02T15:04:05.999"} {
-		if t, err := time.Parse(f, s); err == nil {
-			return t.UTC(), nil
-		}
-	}
-	return time.Time{}, errors.New("invalid timestamp format")
-}
-
 // parseBodyBattery extracts min/max values from Garmin's bodyBattery JSON field.
 //
 // Garmin exports use the bodyBatteryStatList format (since ~2023):
@@ -296,25 +286,91 @@ func (pos healthPosition) add(result *ImportResult, category, field, reason, log
 	result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d record %d%s: %s", category, pos.file, pos.record, field, reason))
 }
 
+// exportState returns the latest data day in all health files of the export. A
+// newer export replaces the values of an older one, whatever the import order.
+// Days after the import are planning data and do not count. Instants count for
+// their day in the zone of now, so that a day still running stays the last one.
+func exportState(ctx context.Context, src ExportSource, now time.Time) string {
+	type record struct {
+		CalendarDate      json.RawMessage `json:"calendarDate"`
+		StartTimestampGMT json.RawMessage `json:"startTimestampGMT"`
+		AsOfDateGMT       json.RawMessage `json:"asOfDateGmt"`
+		Weight            *struct {
+			TimestampGMT json.RawMessage `json:"timestampGMT"`
+			Date         json.RawMessage `json:"date"`
+			SourceType   string          `json:"sourceType"`
+		} `json:"weight"`
+		MetaData *struct {
+			CalendarDate json.RawMessage `json:"calendarDate"`
+		} `json:"metaData"`
+	}
+	calendar := func(r record) string { return exportDay(r.CalendarDate) }
+	days := map[string]func(record) string{
+		udsGlob: calendar, sleepGlob: calendar, readinessGlob: calendar, loadGlob: calendar,
+		wellnessGlob: func(r record) string { return exportInstantDay(r.StartTimestampGMT, now.Location()) },
+		ageGlob:      func(r record) string { return exportInstantDay(r.AsOfDateGMT, now.Location()) },
+		weightGlob: func(r record) string {
+			if r.Weight == nil {
+				return ""
+			}
+			m, err := weightMeasurement(r.Weight.TimestampGMT, r.Weight.Date, r.Weight.SourceType, now.Location())
+			if err != nil {
+				return ""
+			}
+			return m.instant.In(now.Location()).Format(time.DateOnly)
+		},
+		pressureGlob: func(r record) string {
+			if r.MetaData == nil {
+				return ""
+			}
+			return exportDay(r.MetaData.CalendarDate)
+		},
+	}
+	today, latest := now.Format(time.DateOnly), ""
+	for glob, dayOf := range days {
+		files, err := exportFiles(src, glob)
+		if err != nil {
+			continue // The import of this file type reports it.
+		}
+		for _, file := range files {
+			var rows []json.RawMessage
+			if ctx.Err() != nil || src.ReadJSON(file, &rows) != nil {
+				continue
+			}
+			for _, raw := range rows {
+				var r record
+				if json.Unmarshal(raw, &r) != nil {
+					continue
+				}
+				if day := dayOf(r); day <= today && day > latest {
+					latest = day
+				}
+			}
+		}
+	}
+	return latest
+}
+
 func (s *StepsImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
 	result := &ImportResult{}
+	state := exportState(ctx, params.Source, time.Now().In(loadUserLocation(ctx, params.DB, params.UserID)))
 
-	result.Imported += s.importUDS(ctx, params, result)
-	result.Imported += s.importSleep(ctx, params, result)
-	result.Imported += s.importHRV(ctx, params, result)
-	result.Imported += s.importWeight(ctx, params, result)
-	result.Imported += s.importBloodPressure(ctx, params, result)
-	result.Imported += s.importTrainingReadiness(ctx, params, result)
-	result.Imported += s.importTrainingLoad(ctx, params, result)
-	result.Imported += s.importFitnessAge(ctx, params, result)
-	result.Imported += s.importHydration(ctx, params, result)
+	result.Imported += s.importUDS(ctx, params, state, result)
+	result.Imported += s.importSleep(ctx, params, state, result)
+	result.Imported += s.importHRV(ctx, params, state, result)
+	result.Imported += s.importWeight(ctx, params, state, result)
+	result.Imported += s.importBloodPressure(ctx, params, state, result)
+	result.Imported += s.importTrainingReadiness(ctx, params, state, result)
+	result.Imported += s.importTrainingLoad(ctx, params, state, result)
+	result.Imported += s.importFitnessAge(ctx, params, state, result)
+	result.Imported += s.importHydration(ctx, params, state, result)
 
 	// Monitoring FIT files (HRV, Ruhepuls) sind jetzt im separaten MonitoringFITImporter.
 
 	return result, ctx.Err()
 }
 
-func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	files, err := exportFiles(params.Source, udsGlob)
 	if err != nil {
 		result.Errors = append(result.Errors, "health uds: "+importutil.SafeErrorReason(err))
@@ -383,6 +439,7 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 			bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
 
 			summary := &model.HealthDailySummary{
+				Origin:              model.HealthOrigin{ExportState: state},
 				UserID:              params.UserID,
 				CalendarDate:        rec.CalendarDate,
 				TotalSteps:          rec.TotalSteps,
@@ -424,7 +481,7 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 	return total
 }
 
-func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminSleepRecord](ctx, params.Source, sleepGlob, "sleep", result)
 	total := 0
 	for pos, rec := range records {
@@ -463,6 +520,7 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 		}
 
 		sleep := &model.HealthSleep{
+			Origin:          model.HealthOrigin{ExportState: state},
 			UserID:          params.UserID,
 			CalendarDate:    rec.CalendarDate,
 			SleepStartUTC:   &startUTC,
@@ -493,7 +551,7 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 	return total
 }
 
-func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminWellnessActivity](ctx, params.Source, wellnessGlob, "hrv", result)
 	total := 0
 	for pos, rec := range records {
@@ -545,6 +603,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 		// Store health snapshot (all fields from Garmin Health Snapshot feature).
 		if rmssd != nil || heartRate != nil {
 			snap := &model.HealthHRVSnapshot{
+				Origin:          model.HealthOrigin{ExportState: state},
 				UserID:          params.UserID,
 				MeasuredAtUTC:   measuredAt,
 				RmssdMS:         rmssd,
@@ -568,6 +627,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 		if stressLevel != nil {
 			stressF := float64(*stressLevel)
 			ss := &model.HealthStressSnapshot{
+				Origin:        model.HealthOrigin{ExportState: state},
 				UserID:        params.UserID,
 				MeasuredAtUTC: measuredAt,
 				StressLevel:   &stressF,
@@ -582,6 +642,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 		if spo2 != nil {
 			spo2F := float64(*spo2)
 			sp := &model.HealthSpO2Snapshot{
+				Origin:        model.HealthOrigin{ExportState: state},
 				UserID:        params.UserID,
 				MeasuredAtUTC: measuredAt,
 				SpO2Pct:       &spo2F,
@@ -596,7 +657,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 	return total
 }
 
-func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminBioMetrics](ctx, params.Source, weightGlob, "weight", result)
 	total := 0
 	for pos, rec := range records {
@@ -611,6 +672,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, r
 		}
 
 		entry := &model.HealthWeightEntry{
+			Origin:        model.HealthOrigin{ExportState: state},
 			UserID:        params.UserID,
 			MeasuredAtUTC: measuredAt,
 			WeightG:       int(rec.Weight.Weight), // Garmin liefert bereits Gramm
@@ -635,7 +697,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, r
 	return total
 }
 
-func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminBloodPressure](ctx, params.Source, pressureGlob, "blood_pressure", result)
 	total := 0
 	for pos, rec := range records {
@@ -652,6 +714,7 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 		sys := rec.BloodPressure.Systolic
 		dia := rec.BloodPressure.Diastolic
 		bp := &model.HealthBloodPressure{
+			Origin:        model.HealthOrigin{ExportState: state},
 			UserID:        params.UserID,
 			MeasuredAtUTC: measuredAt,
 			Systolic:      &sys,
@@ -669,7 +732,7 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 	return total
 }
 
-func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminTrainingReadiness](ctx, params.Source, readinessGlob, "readiness", result)
 	total := 0
 	for pos, rec := range records {
@@ -678,6 +741,7 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 		}
 
 		r := &model.HealthReadinessScore{
+			Origin:                 model.HealthOrigin{ExportState: state},
 			UserID:                 params.UserID,
 			CalendarDate:           rec.CalendarDate,
 			Score:                  rec.Score,
@@ -703,7 +767,7 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 	return total
 }
 
-func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminTrainingLoad](ctx, params.Source, loadGlob, "training_load", result)
 	total := 0
 	for pos, rec := range records {
@@ -714,6 +778,7 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 		calDate := time.UnixMilli(rec.CalendarDate).UTC().Format("2006-01-02")
 
 		load := &model.HealthTrainingLoad{
+			Origin:       model.HealthOrigin{ExportState: state},
 			UserID:       params.UserID,
 			CalendarDate: calDate,
 			ATLAcute:     rec.DailyTrainingLoadAcute,
@@ -733,7 +798,7 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 	return total
 }
 
-func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminFitnessAge](ctx, params.Source, ageGlob, "fitness_age", result)
 	total := 0
 	for pos, rec := range records {
@@ -747,6 +812,7 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 		}
 		age := rec.CurrentBioAge
 		fa := &model.HealthFitnessAge{
+			Origin:       model.HealthOrigin{ExportState: state},
 			UserID:       params.UserID,
 			CalendarDate: calDate,
 			FitnessAge:   &age,
@@ -762,7 +828,7 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 	return total
 }
 
-func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams, result *ImportResult) int {
+func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	// Per-day valueInML entries are aggregated and saved to health_daily_summary.hydration_ml.
 	// Only entries with valueInML > 0 (actual intake, not sweat-loss) are counted.
 	records := readJSONFiles[garminHydrationLog](ctx, params.Source, "DI-Connect-Aggregator/HydrationLogFile_*.json", "hydration", result)
@@ -789,6 +855,7 @@ func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams
 		day := hydrationByDate[calDate]
 		pos, ml := day.first, day.ml
 		summary := &model.HealthDailySummary{
+			Origin:       model.HealthOrigin{ExportState: state},
 			UserID:       params.UserID,
 			CalendarDate: calDate,
 			HydrationML:  &ml,
