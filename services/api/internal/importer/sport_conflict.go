@@ -46,6 +46,26 @@ func StoredSport(a *model.Activity) (SportSnapshot, string) {
 	return stored, ""
 }
 
+// linkedServices returns the connected services that know a stored activity.
+func linkedServices(a *model.Activity) []string {
+	var services []string
+	if a.GarminActivityID != nil {
+		services = append(services, "garmin")
+	}
+	if a.StravaActivityID != nil {
+		services = append(services, "strava")
+	}
+	if a.KomootTourID != nil {
+		services = append(services, "komoot")
+	}
+	return services
+}
+
+// IsSpecific reports whether the snapshot names a single known sport.
+func (s SportSnapshot) IsSpecific() bool {
+	return !sport.IsUnspecified(s.Sport) && s.Sport != "multisport"
+}
+
 // DetailsDiffer reports whether two sources that agree on the sport name
 // different specific subtypes or modifiers. A missing subtype is no difference.
 func (s SportSnapshot) DetailsDiffer(other SportSnapshot) bool {
@@ -71,10 +91,25 @@ type SportConflict struct {
 	File           SportSnapshot
 }
 
+func fileSide(q *model.SportConflictMeta) SportSnapshot {
+	return SportSnapshot{
+		Sport: q.FileSport, SubType: q.FileSubType,
+		IsElectric: q.FileIsElectric, IsIndoor: q.FileIsIndoor, IsVirtual: q.FileIsVirtual,
+	}
+}
+
+func platformSide(q *model.SportConflictMeta) SportSnapshot {
+	return SportSnapshot{
+		Sport: q.PlatformSport, SubType: q.PlatformSubType,
+		IsElectric: q.PlatformIsElectric, IsIndoor: q.PlatformIsIndoor, IsVirtual: q.PlatformIsVirtual,
+	}
+}
+
 // QueueSportConflict adds the conflict to the user's import queue unless one is
 // already pending for the activity.
 func QueueSportConflict(ctx context.Context, db *database.DB, userID, activityID string, c SportConflict) error {
-	return db.QueueSportConflict(ctx, userID, activityID, c.metadata(activityID))
+	_, err := db.ReportSportConflict(ctx, userID, activityID, c.metadata(activityID), nil)
+	return err
 }
 
 func (c SportConflict) metadata(activityID string) map[string]any {

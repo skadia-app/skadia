@@ -226,10 +226,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				}
 				meta.GarminActivityID = parentGarminID
 				legIDs := matchGarminLegs(summaries.childrenByParent[parentGarminID], sessions)
-				legSports := make([]*platformSport, len(sessions))
+				meta.LegSports = make([]*importer.PlatformSport, len(sessions))
 				legGearDeclared := false
 				for i, leg := range sessions {
-					legSports[i] = applyPlatformSport(leg, summaries.activityType[legIDs[i]])
+					meta.LegSports[i] = reportedSport(summaries.activityType[legIDs[i]])
+					meta.LegSports[i].Apply(leg)
 					leg.ImportGearIDs, leg.ImportGearUnavailable = importGear(legIDs[i])
 					legGearDeclared = legGearDeclared || len(gearAssignments[legIDs[i]]) != 0
 				}
@@ -269,11 +270,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					continue
 				}
 				links.claim(parentGarminID, msResult.ParentID)
-				for i, child := range msResult.Children {
-					if err := legSports[i].queueConflict(ctx, params, child, format); err != nil {
-						result.Errors = append(result.Errors, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(err)))
-					}
-				}
 				if msResult.Status == "skipped" {
 					result.Skipped++
 					tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
@@ -323,7 +319,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			PreserveExistingSport: true,
 		}
 		meta.GarminActivityID = garminID
-		sportReport := applyPlatformSport(data, summaries.activityType[garminID])
+		meta.PlatformSport = reportedSport(summaries.activityType[garminID])
+		meta.PlatformSport.Apply(data)
 		if data.SportType != "multisport" {
 			data.ImportGearIDs, data.ImportGearUnavailable = importGear(garminID)
 		}
@@ -338,12 +335,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		// A single-file duplicate can be an existing multisport discipline,
 		// recording container or fusion result. The importer leaves those
-		// unchanged; do not attach a new summary or ask about its sport later.
+		// unchanged; do not attach a new summary later.
 		if !actResult.ProtectedRecording {
 			links.claim(garminID, actResult.ActivityID)
-			if err := sportReport.queueConflict(ctx, params, actResult, format); err != nil {
-				result.Errors = append(result.Errors, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(err)))
-			}
 		}
 
 		if actResult.Status == "skipped" {

@@ -308,10 +308,6 @@ func resolveImportQueueByActivity(ctx context.Context, q Querier, userID, activi
 	_, err := q.Exec(ctx, `
 		UPDATE import_queue
 		SET status = 'resolved', resolved_at = NOW()
-		WHERE user_id = $1
-		  AND queue_type = 'sport_conflict'
-		  AND status = 'pending'
-		  AND metadata->>'activity_id' = $2
-	`, userID, activityID)
+		WHERE `+pendingSportQuestionSQL, userID, activityID)
 	return err
 }

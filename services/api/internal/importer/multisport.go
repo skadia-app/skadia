@@ -65,12 +65,12 @@ func (s *Service) enrichRecordingPart(ctx context.Context, userID, activityID st
 	if stored == nil || stored.UserID != userID || (parentID != nil && (stored.ParentID == nil || *stored.ParentID != *parentID)) {
 		return nil, fmt.Errorf("activity changed during import")
 	}
-	enriched, err := s.enrichStoredActivity(ctx, stored, data, meta.PreserveExistingSport)
+	changed, err := s.settleAndEnrich(ctx, userID, stored, data, meta)
 	if err != nil {
 		return nil, err
 	}
 	result := &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
-	if enriched {
+	if changed {
 		result.Status = "enriched"
 	}
 	return s.finishMetadataImport(ctx, userID, result, meta, data)
@@ -93,6 +93,9 @@ func (s *Service) ProcessMultisport(
 	filename string,
 	meta ImportMetadata,
 ) (*MultisportResult, error) {
+	if len(meta.LegSports) != 0 && len(meta.LegSports) != len(sessions) {
+		return nil, fmt.Errorf("multisport import has %d reported sports for %d sessions", len(meta.LegSports), len(sessions))
+	}
 	if len(sessions) < 2 || fileHash == "" {
 		return nil, fmt.Errorf("multisport import requires a file hash and at least two sessions")
 	}
@@ -354,10 +357,20 @@ func (s *Service) ProcessMultisport(
 	}
 	for i, data := range sessions {
 		data.FileHash = oldHashes[i]
+		if len(meta.LegSports) != 0 {
+			childMeta.PlatformSport = meta.LegSports[i]
+		}
 		var child *ActivityResult
 		storedLeg := existing[oldHashes[i]]
 		if resuming && storedLeg != nil && storedLeg.ImportPendingHash == nil {
 			child = &ActivityResult{ActivityID: storedLeg.ID, Status: "skipped", Stored: storedLeg}
+			if childMeta.PlatformSport != nil && meta.ConflictStrategy != StrategySkip {
+				// Another service may have completed the leg.
+				child, err = s.enrichRecordingPart(childCtx, userID, storedLeg.ID, &parent.ID, data, childMeta)
+				if err != nil {
+					return nil, fmt.Errorf("complete multisport leg %d: %w", i+1, err)
+				}
+			}
 		} else if different && !replace {
 			// A richer export may fill missing fields, but trading only some
 			// legs for another file would break the one-original invariant.
