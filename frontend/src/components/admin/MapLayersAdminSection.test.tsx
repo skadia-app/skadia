@@ -175,6 +175,24 @@ describe('MapLayersAdminSection', () => {
     expect(deleteBtn).not.toBeDisabled()
   })
 
+  it('fills a new layer from a template', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(screen.getByLabelText('Aus Vorlage (optional)'), { target: { value: 'bavariaRockfall' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(mockCreateMapLayer).toHaveBeenCalledOnce())
+    expect(mockCreateMapLayer.mock.calls[0][0]).toMatchObject({
+      name: 'Steinschlag und Felssturz Bayern (Gefahrenhinweis)',
+      role: 'overlay',
+      source_kind: 'raster_tiles',
+      min_zoom: 11,
+      tile_size: 512,
+      default_opacity: 60,
+      enabled: true,
+    })
+  })
+
   it('Add-Modal-Submit calls createMapLayer with correct body', async () => {
     render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
     await waitFor(() => expect(screen.getByText('OSM Standard')).toBeInTheDocument())

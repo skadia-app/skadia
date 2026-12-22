@@ -10,6 +10,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import MapAddressField from '@/components/MapAddressField'
+import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
@@ -297,6 +298,8 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
           <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">{LABELS.privacyLine1}</p>
           <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">{LABELS.privacyLine3}</p>
         </div>
+
+        {layer === null && <MapTemplateField id="user-layer-modal-template" form={form} onChange={patch} />}
 
         {/* Name */}
         <div className="space-y-1">

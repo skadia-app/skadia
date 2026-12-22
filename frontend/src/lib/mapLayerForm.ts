@@ -41,7 +41,24 @@ export function emptyLayerForm(role: MapLayerRole): MapLayerForm<'raster_tiles'>
   }
 }
 
-export function layerToForm<Layer extends MapLayer | UserMapLayer>(layer: Layer): MapLayerForm<Layer['source_kind']> {
+/** What a layer needs to be shown in a form. */
+type FormLayer = Pick<
+  MapLayer,
+  | 'name'
+  | 'role'
+  | 'source_kind'
+  | 'url_template'
+  | 'style_url'
+  | 'attribution'
+  | 'min_zoom'
+  | 'max_zoom'
+  | 'tile_size'
+  | 'default_opacity'
+  | 'labels_peaks'
+  | AreaField
+>
+
+export function layerToForm<Layer extends FormLayer>(layer: Layer): MapLayerForm<Layer['source_kind']> {
   return {
     name: layer.name,
     role: layer.role,

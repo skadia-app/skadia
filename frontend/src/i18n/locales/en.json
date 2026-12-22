@@ -338,7 +338,7 @@
       "testRunning": "Loading a tile…",
       "testImageAlt": "Loaded tile",
       "testImage": "The address returns an image (zoom {{z}}, column {{x}}, row {{y}}). The test uses the section the main map showed last.",
-      "testImageArea": "The address returns an image (zoom {{z}}, column {{x}}, row {{y}}). The test uses the middle of the map area.",
+      "testImageArea": "The address returns an image (zoom {{z}}, column {{x}}, row {{y}}). The test uses the middle of the map area. The image is empty if the map shows nothing there.",
       "testNoTile": "The server has no tile for this section at zoom {{z}} (status {{status}}). Check the largest zoom or move the main map to the area this map covers. You can save anyway.",
       "testNoTileArea": "The server has no tile in the middle of the map area at zoom {{z}} (status {{status}}). Check the area and the zoom levels. You can save anyway.",
       "testServerError": "The server cannot answer the request right now (status {{status}}). Try again later.",
@@ -351,6 +351,54 @@
       "helpTitle": "Which addresses work?",
       "helpTiles": "Tile server: {z}, {x} and {y} stand for zoom, column and row, {-y} for a row counted from the bottom, {quadkey} for a tile key. Skadia translates addresses from other map programs when you paste them, as far as possible.",
       "helpWms": "Map service (WMS): enter the name of the layer after LAYERS, for example:"
+    }
+  },
+  "mapLayerTemplates": {
+    "label": "From a template (optional)",
+    "choose": "Choose a template…",
+    "group": "{{region}}: {{topic}}",
+    "hint": "A template fills in the fields for an official map. You can change everything afterwards.",
+    "license": "License:",
+    "source": "Data source",
+    "checked": "checked on {{date}}",
+    "regions": {
+      "bavaria": "Bavaria"
+    },
+    "topics": {
+      "base": "Base maps",
+      "relief": "Relief",
+      "routes": "Routes",
+      "nature": "Protected areas",
+      "hazards": "Natural hazards"
+    },
+    "httpsOnly": "This service only delivers maps to pages with HTTPS. You opened Skadia without HTTPS, so this map stays empty.",
+    "notes": {
+      "nature": {
+        "full": "The boundaries are not legally binding. The responsible nature conservation authority can give binding information.",
+        "short": "Boundaries not legally binding."
+      },
+      "hazards": {
+        "full": "This map does not replace a current hazard bulletin or your own judgment on site. There can be danger even where it shows nothing.",
+        "short": "Does not replace a current hazard bulletin. Empty areas can be dangerous too."
+      }
+    },
+    "names": {
+      "bavariaAerial": "Bavaria: aerial image",
+      "bavariaTopographic": "Bavaria: topographic map",
+      "bavariaWebMap": "Bavaria: web map",
+      "bavariaReliefHillshade": "Bavaria: relief (hillshade)",
+      "bavariaReliefCombined": "Bavaria: relief (combined)",
+      "bavariaHiking": "Bavaria: hiking routes",
+      "bavariaCycling": "Bavaria: cycling routes",
+      "bavariaMountainbike": "Bavaria: Mountainbike routes",
+      "bavariaNatureReserves": "Bavaria: nature reserves",
+      "bavariaLandscapeAreas": "Bavaria: landscape protection areas",
+      "bavariaHabitats": "Bavaria: Habitats Directive sites",
+      "bavariaBirds": "Bavaria: bird protection areas",
+      "bavariaNationalParks": "Bavaria: national parks",
+      "bavariaAvalanches": "Bavaria: avalanche register",
+      "bavariaRockfall": "Bavaria: rockfall (hazard indication)",
+      "bavariaLandslides": "Bavaria: landslides (hazard indication)"
     }
   },
   "mapLayersAdmin": {
