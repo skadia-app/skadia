@@ -52,8 +52,9 @@ func TestCheckSegmentVersions(t *testing.T) {
 		"E5_N45.rd5":      osmtest.SegmentBody(testLookupVersion, 300, 'a'),
 		"E10_N45.rd5":     osmtest.SegmentBody(testLookupVersion+1, 300, 'b'),
 		"W5_N40.rd5":      osmtest.SegmentBody(testLookupVersion-1, 300, 'c'),
-		"E15_N45.rd5":     {0, 10},                   // truncated header
-		"E25_N45.rd5":     []byte("<!DOCTYPE html>"), // no segment
+		"E15_N45.rd5":     {0, 10},                                            // truncated header
+		"E25_N45.rd5":     []byte("<!DOCTYPE html>"),                          // no segment
+		"E5_N45.old.rd5":  osmtest.SegmentBody(testLookupVersion-1, 300, 'e'), // no tile
 		"E20_N45.rd5.tmp": osmtest.SegmentBody(testLookupVersion+1, 300, 'd'),
 		"notes.txt":       []byte("x"),
 	}
@@ -62,7 +63,7 @@ func TestCheckSegmentVersions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(segs, "old.rd5"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(segs, "E30_N45.rd5"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := CheckSegmentVersions(segs, profiles)

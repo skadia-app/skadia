@@ -1358,6 +1358,7 @@
       "geodataReconcile": "Appliquer les zones de géodonnées",
       "geodataRefresh": "Mettre à jour les géodonnées",
       "geodataRebuildDerived": "Reconstruire les données dérivées",
+      "geodataSegmentFormat": "Remplacer les segments de routage illisibles",
       "geodataChangeArea": "Modification de zone planifiée",
       "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées",
       "geodataOfflineMap": "Carte hors ligne",
@@ -11062,6 +11063,10 @@
         "label": "Reconstruire les données dérivées chaque mois",
         "description": "Marque pour reconstruction les zones dont les données de routage et d’environnement sont obsolètes : selon le planning seulement lorsque Données est réglé sur « Mensuellement », toujours en cas de lancement manuel. « Appliquer les zones » s’en charge."
       },
+      "geodata_segment_format": {
+        "label": "Remplacer les segments de routage illisibles",
+        "description": "Télécharge ou génère à nouveau les segments de routage que le routeur ne peut plus lire après une mise à jour. Les fichiers remplacés sont conservés 30 jours pour permettre un retour à la version précédente."
+      },
       "geodata_change_area": {
         "label": "Modification de zone planifiée",
         "description": "Modifie ou supprime une zone le jour pour lequel la modification a été planifiée dans l'onglet Données. Elle est ensuite appliquée par « Appliquer les zones »."
@@ -11397,6 +11402,8 @@
       "plannedChangeRefusedUnknown": "Le serveur l'a refusée sans donner de raison connue.",
       "areas_failedLandmarksToo_one": "{{count}} zone sur {{total}} a échoué, ainsi que le calcul des repères ; les raisons figurent sous Données.",
       "areas_failedLandmarksToo_other": "{{count}} zones sur {{total}} ont échoué, ainsi que le calcul des repères ; les raisons figurent sous Données.",
+      "segments_not_replaced_one": "{{count}} segment de routage illisible n’a pas pu être remplacé ; BRouter n’y calcule aucun itinéraire. La prochaine exécution réessaiera. Vérifie l’espace disque libre et les détails. Si le problème persiste, change entre « Télécharger » et « Construire sur ce serveur » dans Standard du serveur, ou retire le routage BRouter de la zone.",
+      "segments_not_replaced_other": "{{count}} segments de routage illisibles n’ont pas pu être remplacés ; BRouter n’y calcule aucun itinéraire. La prochaine exécution réessaiera. Vérifie l’espace disque libre et les détails. Si le problème persiste, change entre « Télécharger » et « Construire sur ce serveur » dans Standard du serveur, ou retire le routage BRouter de la zone.",
       "offline_cells_failed_one": "{{count}} cellule sur {{total}} de la carte hors ligne a échoué ; la carte hors ligne sous Données en indique la raison.",
       "offline_cells_failed_other": "{{count}} cellules sur {{total}} de la carte hors ligne ont échoué ; la carte hors ligne sous Données en indique les raisons."
     },

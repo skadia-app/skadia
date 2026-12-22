@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
@@ -135,6 +136,24 @@ func startGeodataAdoption(cfg *config.Config, db *database.DB, taskCfg tasks.Con
 	} else {
 		warnGeodataAdoption(context.Background(), db.Pool, taskCfg.RunsTasks, taskCfg.Volumes)
 	}
+}
+
+// startSegmentFormat replaces BRouter segments the router cannot read, which
+// an update that changes the lookup version leaves behind. It needs the
+// started task engine; the run waits for the adoption by itself.
+func startSegmentFormat(taskCfg tasks.Config, geo geodataRuntime) {
+	if !adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
+		return
+	}
+	shutdown.Go("geodata-segment-format", func(ctx context.Context) {
+		requestSegmentFormat(ctx, segmentFormatRuns{
+			due: geo.formatter.Due, state: geo.formatter.RunState,
+			request: func(ctx context.Context) error {
+				_, err := tasks.RequestRun(ctx, geodata.SegmentFormatKey, tasks.Manual)
+				return err
+			},
+		}, segmentFormatAttempts)
+	})
 }
 
 func seedRoutingProfiles(ctx context.Context, cfg *config.Config, h *handler.Handler) {

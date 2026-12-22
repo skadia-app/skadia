@@ -228,7 +228,7 @@ func runServer() {
 		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.changer, geo.offline, geo.gate)
+	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.formatter, geo.changer, geo.offline, geo.gate)
 	// The bulk recompute users start, plan or let follow map updates.
 	tasks.Register(h.RecomputeTaskDefinition())
 	startGeodataAdoption(cfg, db, taskCfg, geo)
@@ -249,6 +249,7 @@ func runServer() {
 		slog.Error("failed to start the task engine", "error", err)
 		exitStartup(1)
 	}
+	startSegmentFormat(taskCfg, geo)
 	stopWatchers := startBackgroundJobs(ctx, cfg, h, authHandler)
 	defer stopWatchers()
 

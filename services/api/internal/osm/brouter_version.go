@@ -35,6 +35,14 @@ const segmentPositionMask uint64 = (1 << 48) - 1
 // format version.
 var errNotASegment = errors.New("not a segment file")
 
+// IsDamagedSegment reports whether err, returned by SegmentFileVersion or
+// CheckSegmentFile, means that the content of the file is no whole segment.
+// Every other error (I/O, permission) says nothing about the content: the
+// file may be fine.
+func IsDamagedSegment(err error) bool {
+	return errors.Is(err, errNotASegment) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // SegmentVersionError reports a segment file whose format version differs
 // from the lookup version of lookups.dat.
 type SegmentVersionError struct {
@@ -158,7 +166,8 @@ func CheckSegmentFile(path string, want int) error {
 type SegmentVersionReport struct {
 	// LookupVersion is the lookup version of lookups.dat.
 	LookupVersion int
-	// Segments is the number of segment files checked.
+	// Segments is the number of segment files checked. A file whose name is
+	// not one of a tile is none: the router never opens it.
 	Segments int
 	// Incompatible names the tiles (file name without ".rd5") whose format
 	// version differs from LookupVersion or whose header cannot be read
@@ -189,7 +198,7 @@ func CheckSegmentVersions(segmentsDir, profilesDir string) (SegmentVersionReport
 		return rep, err
 	}
 	for _, e := range entries {
-		tile, ok := strings.CutSuffix(e.Name(), ".rd5")
+		tile, ok := segmentFileTile(e.Name())
 		if !ok || e.IsDir() {
 			continue
 		}

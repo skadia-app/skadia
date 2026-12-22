@@ -193,7 +193,7 @@ func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResul
 	case err != nil:
 		return SegmentCellResult{}, fmt.Errorf("stat built segment: %w", err)
 	}
-	if err := os.Rename(built, filepath.Join(b.SegmentsDir, b.Cell+".rd5")); err != nil {
+	if err := installSegmentFile(built, filepath.Join(b.SegmentsDir, b.Cell+".rd5")); err != nil {
 		return SegmentCellResult{}, fmt.Errorf("move built segment: %w", err)
 	}
 	slog.Info("brouter: segment built", "cell", b.Cell, "sources", len(b.Sources), "bytes", fi.Size())

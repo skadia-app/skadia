@@ -5,6 +5,8 @@ import (
 	"math"
 	"regexp"
 	"strconv"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
 // CellKind is a kind of file on the geodata grids (geo_artifacts.kind).
@@ -106,7 +108,6 @@ func hemi(v int, pos, neg rune) (rune, int) {
 var (
 	demCellRe = regexp.MustCompile(`^([NS])(\d{2})([EW])(\d{3})$`)
 	tileRe    = regexp.MustCompile(`^(-?\d{1,2})_(-?\d{1,3})$`)
-	segmentRe = regexp.MustCompile(`^([EW])(\d{1,3})_([NS])(\d{1,2})$`)
 )
 
 // ParseCell parses a cell id of the given kind. Only the canonical form ID
@@ -130,12 +131,10 @@ func ParseCell(kind CellKind, id string) (Cell, error) {
 		c.Lat, _ = strconv.Atoi(m[1])
 		c.Lon, _ = strconv.Atoi(m[2])
 	case KindBRouterSegment:
-		m := segmentRe.FindStringSubmatch(id)
-		if m == nil {
+		var ok bool
+		if c.Lon, c.Lat, ok = osm.ParseBRouterTileID(id); !ok {
 			return Cell{}, fmt.Errorf("invalid %s id %q", kind, id)
 		}
-		c.Lon = signed(m[1] == "W", m[2])
-		c.Lat = signed(m[3] == "S", m[4])
 	case KindRoutingLandmarks:
 		if id != LandmarksCell {
 			return Cell{}, fmt.Errorf("invalid %s id %q", kind, id)
