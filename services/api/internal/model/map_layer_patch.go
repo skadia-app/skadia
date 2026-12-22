@@ -96,5 +96,5 @@ func (p *MapLayerPatch) edit(layer *MapLayerFields) error {
 			layer.URLTemplate = nil
 		}
 	}
-	return nil
+	return layer.dropTileSettings()
 }

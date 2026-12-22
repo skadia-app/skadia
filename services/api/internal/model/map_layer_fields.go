@@ -15,18 +15,27 @@ import (
 // MapLayerPatch a change. A field added here needs an entry in mapLayerFields;
 // the database, the API and the import take their field names from there.
 type MapLayerFields struct {
-	Role           string  `json:"role"` // "base" | "overlay"
-	Name           string  `json:"name"`
-	SourceKind     string  `json:"source_kind"` // "raster_tiles" | "vector_style" | "protomaps_offline"
-	URLTemplate    *string `json:"url_template,omitempty"`
-	StyleURL       *string `json:"style_url,omitempty"`
-	Attribution    *string `json:"attribution,omitempty"`
-	MinZoom        *int16  `json:"min_zoom,omitempty"`
-	MaxZoom        *int16  `json:"max_zoom,omitempty"`
-	DefaultOpacity int16   `json:"default_opacity"`
-	Enabled        bool    `json:"enabled"`
-	SortOrder      int32   `json:"sort_order"`
-	LabelsPeaks    bool    `json:"labels_peaks"` // base map draws its own summit names; evaluated for role "base" only
+	Role        string  `json:"role"` // "base" | "overlay"
+	Name        string  `json:"name"`
+	SourceKind  string  `json:"source_kind"` // "raster_tiles" | "vector_style" | "protomaps_offline"
+	URLTemplate *string `json:"url_template,omitempty"`
+	StyleURL    *string `json:"style_url,omitempty"`
+	Attribution *string `json:"attribution,omitempty"`
+	MinZoom     *int16  `json:"min_zoom,omitempty"`
+	MaxZoom     *int16  `json:"max_zoom,omitempty"`
+	// The tile size and the area are kept for raster tiles only.
+	TileSize int16 `json:"tile_size"` // edge length of a tile image in pixels: 256 or 512
+	// The area the layer covers in degrees, outside of which no tiles are
+	// loaded: all four or none. An area cannot cross the date line.
+	BoundsWest  *float64 `json:"bounds_west,omitempty"`
+	BoundsSouth *float64 `json:"bounds_south,omitempty"`
+	BoundsEast  *float64 `json:"bounds_east,omitempty"`
+	BoundsNorth *float64 `json:"bounds_north,omitempty"`
+
+	DefaultOpacity int16 `json:"default_opacity"`
+	Enabled        bool  `json:"enabled"`
+	SortOrder      int32 `json:"sort_order"`
+	LabelsPeaks    bool  `json:"labels_peaks"` // base map draws its own summit names; evaluated for role "base" only
 }
 
 // MapLayerScope tells whose layer is checked: a few rules differ.
@@ -39,8 +48,8 @@ const (
 
 // newMapLayerDefaults are the settings of a new layer that does not name them.
 var newMapLayerDefaults = map[MapLayerScope]MapLayerFields{
-	InstanceMapLayer: {},
-	OwnMapLayer:      {Role: "overlay", SourceKind: "raster_tiles", Enabled: true},
+	InstanceMapLayer: {TileSize: 256},
+	OwnMapLayer:      {Role: "overlay", SourceKind: "raster_tiles", TileSize: 256, Enabled: true},
 }
 
 // NewMapLayerFields returns the settings of a new layer from values, a decoded
@@ -49,6 +58,9 @@ var newMapLayerDefaults = map[MapLayerScope]MapLayerFields{
 func NewMapLayerFields(scope MapLayerScope, values map[string]any, validator LayerAddressValidator) (MapLayerFields, error) {
 	f := newMapLayerDefaults[scope]
 	if err := f.apply(values); err != nil {
+		return f, err
+	}
+	if err := f.dropTileSettings(); err != nil {
 		return f, err
 	}
 	if err := f.checkRules(scope, nil); err != nil {
@@ -62,6 +74,8 @@ const (
 	mapLayerAttributionMaxLen = 500
 	mapLayerMaxZoom           = 24
 	mapLayerSortOrderLimit    = 2_000_000_000
+	mapLayerMaxLongitude      = 180
+	mapLayerMaxLatitude       = 85.0511 // edge of the Web Mercator map
 )
 
 // MapLayerFieldError rejects the value of a map layer field. Code is stable:
@@ -148,6 +162,15 @@ var (
 			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return validZoomLimit(f.MaxZoom) },
 		},
 		{
+			name: "tile_size", code: "invalid_tile_size", rule: "must be 256 or 512",
+			ref:   func(f *MapLayerFields) any { return &f.TileSize },
+			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return f.TileSize == 256 || f.TileSize == 512 },
+		},
+		boundsField("bounds_west", mapLayerMaxLongitude, func(f *MapLayerFields) **float64 { return &f.BoundsWest }),
+		boundsField("bounds_south", mapLayerMaxLatitude, func(f *MapLayerFields) **float64 { return &f.BoundsSouth }),
+		boundsField("bounds_east", mapLayerMaxLongitude, func(f *MapLayerFields) **float64 { return &f.BoundsEast }),
+		boundsField("bounds_north", mapLayerMaxLatitude, func(f *MapLayerFields) **float64 { return &f.BoundsNorth }),
+		{
 			name: "default_opacity", code: "invalid_opacity", rule: "must be an integer between 0 and 100",
 			ref:   func(f *MapLayerFields) any { return &f.DefaultOpacity },
 			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return f.DefaultOpacity >= 0 && f.DefaultOpacity <= 100 },
@@ -170,6 +193,22 @@ var (
 		},
 	}
 )
+
+// mapLayerBoundsFields name the area of a layer. They are set together.
+var mapLayerBoundsFields = []string{"bounds_west", "bounds_south", "bounds_east", "bounds_north"}
+
+const invalidBoundsCode = "invalid_bounds"
+
+func boundsField(name string, limit float64, ref func(*MapLayerFields) **float64) mapLayerField {
+	return mapLayerField{
+		name: name, code: invalidBoundsCode, rule: fmt.Sprintf("must be a number between %g and %g", -limit, limit),
+		ref: func(f *MapLayerFields) any { return ref(f) },
+		valid: func(f *MapLayerFields, _ MapLayerScope) bool {
+			value := *ref(f)
+			return value == nil || *value >= -limit && *value <= limit
+		},
+	}
+}
 
 func validZoomLimit(zoom *int16) bool { return zoom == nil || *zoom >= 0 && *zoom <= mapLayerMaxZoom }
 
@@ -234,8 +273,17 @@ func (f *MapLayerFields) WriteTo(row map[string]any) {
 // apply sets the fields that occur in values, a decoded JSON object, and leaves
 // the others. null clears an optional field and is rejected for the others.
 // Texts are stored without surrounding spaces and an empty optional one as
-// null; an attribution is sanitized. Other keys of values are ignored.
+// null; an attribution is sanitized. The sides of the area are accepted only
+// together: a single one would be combined with sides the sender may not know.
+// Other keys of values are ignored.
 func (f *MapLayerFields) apply(values map[string]any) error {
+	missing := slices.DeleteFunc(slices.Clone(mapLayerBoundsFields), func(name string) bool {
+		_, present := values[name]
+		return present
+	})
+	if len(missing) > 0 && len(missing) < len(mapLayerBoundsFields) {
+		return incompleteBounds(missing[0])
+	}
 	before := *f
 	for _, field := range mapLayerFields {
 		value, present := values[field.name]
@@ -249,6 +297,26 @@ func (f *MapLayerFields) apply(values map[string]any) error {
 			field.normalize(f, &before)
 		}
 	}
+	return nil
+}
+
+// dropTileSettings resets the settings that only raster tiles have, so that they
+// do not come back when the layer gets another kind of source. Values that no
+// layer can have are rejected all the same.
+func (f *MapLayerFields) dropTileSettings() error {
+	if f.SourceKind == "raster_tiles" {
+		return nil
+	}
+	for _, field := range mapLayerFields {
+		if (field.name == "tile_size" || slices.Contains(mapLayerBoundsFields, field.name)) && !field.valid(f, InstanceMapLayer) {
+			return field.invalid()
+		}
+	}
+	if err := checkMapLayerBounds(f, InstanceMapLayer); err != nil {
+		return err
+	}
+	f.TileSize = newMapLayerDefaults[InstanceMapLayer].TileSize
+	f.BoundsWest, f.BoundsSouth, f.BoundsEast, f.BoundsNorth = nil, nil, nil, nil
 	return nil
 }
 
@@ -333,6 +401,31 @@ var mapLayerRules = []mapLayerRule{
 		}
 		return nil
 	}},
+	{mapLayerBoundsFields, checkMapLayerBounds},
+}
+
+func incompleteBounds(missing string) error {
+	return &MapLayerFieldError{missing, invalidBoundsCode,
+		errors.New("bounds_west, bounds_south, bounds_east and bounds_north must be set together")}
+}
+
+// checkMapLayerBounds mirrors the DB CHECK on the area.
+func checkMapLayerBounds(f *MapLayerFields, _ MapLayerScope) error {
+	sides := []*float64{f.BoundsWest, f.BoundsSouth, f.BoundsEast, f.BoundsNorth}
+	switch missing := slices.Index(sides, nil); {
+	case missing < 0:
+	case slices.ContainsFunc(sides, func(side *float64) bool { return side != nil }):
+		return incompleteBounds(mapLayerBoundsFields[missing])
+	default:
+		return nil
+	}
+	switch {
+	case *f.BoundsWest >= *f.BoundsEast:
+		return &MapLayerFieldError{"bounds_west", invalidBoundsCode, errors.New("bounds_west must be < bounds_east")}
+	case *f.BoundsSouth >= *f.BoundsNorth:
+		return &MapLayerFieldError{"bounds_south", invalidBoundsCode, errors.New("bounds_south must be < bounds_north")}
+	}
+	return nil
 }
 
 // checkRules checks a whole layer without network access. With changed == nil,
