@@ -30,7 +30,7 @@ var (
 	// /api/v1/ relative path nor a parseable https URL.
 	ErrStyleURLInvalid = errors.New("style_url must be an https URL or a /api/v1/ relative path")
 	// ErrBlockedHostname is returned when blockPrivateIPs=true and the hostname
-	// is in the blocked-hostname list (e.g. localhost, postgres, internal service names).
+	// is one of the local machine or of a container of the installation.
 	ErrBlockedHostname = errors.New("tile-URL hostname is blocked")
 	// ErrHostResolutionFailed is returned when DNS resolution fails for a
 	// hostname during the SSRF check. The original net.DNSError (or other
@@ -46,26 +46,6 @@ var (
 	// empty.
 	ErrHTTPSRequired = errors.New("map layer URL must use https")
 )
-
-// blockedHostnames is an exact-match list of hostnames that must never be the
-// target of a user-submitted tile URL. Includes loopback aliases and well-known
-// container service names that resolve inside the deployment network. Kept
-// in-source (not env-driven) so the security boundary is auditable.
-var blockedHostnames = map[string]struct{}{
-	"localhost":             {},
-	"localhost.localdomain": {},
-	"ip6-localhost":         {},
-	"ip6-loopback":          {},
-	// Container service names that exist on the project's compose network.
-	"postgres": {},
-	"api":      {},
-	"nats":     {},
-	"garage":   {},
-	"martin":   {},
-	"brouter":  {},
-	"litellm":  {},
-	"ml":       {},
-}
 
 // hostnameLookupTimeout bounds DNS resolution at validation time. SSRF mitigation
 // reduces (but does not eliminate) DNS-rebind risk: the hostname is resolved here,
@@ -273,8 +253,8 @@ func checkIPBlocked(ip net.IP) error {
 
 // blockPrivateHostLiteral applies the checks of blockPrivateHost that need no
 // DNS lookup, on the host as browsers read it (browserHost): blocked IP
-// addresses in any notation, localhost and names below it, and the
-// blockedHostnames list.
+// addresses in any notation, names of the local machine and names of the
+// containers of the installation.
 func blockPrivateHostLiteral(host string) error {
 	name, ip, err := browserHost(host)
 	switch {
@@ -282,10 +262,7 @@ func blockPrivateHostLiteral(host string) error {
 		return err
 	case ip != nil:
 		return checkIPBlocked(ip)
-	case isLocalhostName(name):
-		return ErrBlockedHostname
-	}
-	if _, blocked := blockedHostnames[name]; blocked {
+	case outbound.IsInternalName(name):
 		return ErrBlockedHostname
 	}
 	return nil
@@ -305,7 +282,8 @@ func lookupName(host string) string {
 // blockPrivateHost is the SSRF gatekeeper used by both validators when
 // blockPrivateIPs=true. It rejects:
 //  1. IP literals in mapLayerBlocked.
-//  2. Hostnames in the exact-match blockedHostnames list (covers DNS-lying cases).
+//  2. Names of the local machine and of the containers of the installation
+//     (covers DNS-lying cases).
 //  3. Hostnames that resolve via DNS to any blocked address (any A/AAAA record).
 //
 // DNS rebinding caveat: validation-time and fetch-time resolutions may differ.

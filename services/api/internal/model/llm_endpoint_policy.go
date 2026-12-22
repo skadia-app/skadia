@@ -61,31 +61,6 @@ var (
 		"host.containers.internal:8000":  {},
 		"host.containers.internal:8080":  {},
 	}
-
-	// skadiaInternalServices lists all non-LLM compose service names that must
-	// never be targeted by LLM endpoints, even when LLM_ALLOWED_ENDPOINTS is set.
-	skadiaInternalServices = map[string]struct{}{
-		"postgres":             {},
-		"garage":               {},
-		"nats":                 {},
-		"nats-box":             {},
-		"api":                  {},
-		"brouter-profile-init": {},
-		"martin":               {},
-		"brouter":              {},
-		"ml":                   {},
-		"proxy":                {},
-		"traefik-acme":         {},
-		"tiles":                {},
-		"litellm":              {},
-	}
-
-	loopbackHostnames = map[string]struct{}{
-		"localhost":             {},
-		"localhost.localdomain": {},
-		"ip6-localhost":         {},
-		"ip6-loopback":          {},
-	}
 )
 
 const (
@@ -271,7 +246,7 @@ func validateAllowlistHostname(rawEntry, host string) error {
 	if strings.ContainsAny(host, " \t\r\n/\\*@:") {
 		return fmt.Errorf("LLM_ALLOWED_ENDPOINTS entry %q contains invalid hostname characters", rawEntry)
 	}
-	if _, isLoopback := loopbackHostnames[host]; isLoopback {
+	if outbound.IsLoopbackName(host) {
 		return fmt.Errorf("LLM_ALLOWED_ENDPOINTS entry %q: use host.containers.internal:<port> instead of loopback host %q", rawEntry, host)
 	}
 	if isSkadiaInternalServiceHost(host) {
@@ -302,27 +277,26 @@ func NormalizeLLMHostname(host string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 }
 
+// isBlockedLLMService reports the services of the installation that are no model
+// server. They can never be an LLM endpoint, whatever the allowlist says.
+func isBlockedLLMService(name string) bool {
+	service := outbound.Service(name)
+	return service != "" && service != "ollama"
+}
+
 func isSkadiaInternalServiceHost(host string) bool {
 	host = NormalizeLLMHostname(host)
 	if host == "" {
 		return false
 	}
-	if _, blocked := skadiaInternalServices[host]; blocked {
+	if isBlockedLLMService(host) {
 		return true
 	}
-	// Strip compose container wrapper: skadia-<service>-<replica> or skadia-<service>
-	if rest, ok := strings.CutPrefix(host, "skadia-"); ok {
-		for svc := range skadiaInternalServices {
-			if rest == svc || strings.HasPrefix(rest, svc+"-") {
-				return true
-			}
-		}
-	}
 	// Strip internal DNS suffixes for known Skadia service labels.
-	for _, suffix := range []string{".dns.podman", ".svc.cluster.local", ".internal"} {
+	for _, suffix := range []string{".svc.cluster.local", ".internal"} {
 		if base, ok := strings.CutSuffix(host, suffix); ok {
 			firstLabel, _, _ := strings.Cut(base, ".")
-			if _, blocked := skadiaInternalServices[firstLabel]; blocked {
+			if isBlockedLLMService(firstLabel) {
 				return true
 			}
 		}
@@ -419,7 +393,7 @@ func (p *LLMEndpointPolicy) CheckStatic(host, effectivePort string, hasExplicitP
 	if isSkadiaInternalServiceHost(host) {
 		return fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
 	}
-	if _, isLoopback := loopbackHostnames[host]; isLoopback {
+	if outbound.IsLoopbackName(host) {
 		return fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
 	}
 
@@ -470,7 +444,7 @@ func (p *LLMEndpointPolicy) CheckHost(host string, port uint16) error {
 	if isSkadiaInternalServiceHost(host) {
 		return fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
 	}
-	if _, isLoopback := loopbackHostnames[host]; isLoopback {
+	if outbound.IsLoopbackName(host) {
 		return fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
 	}
 	if isBuiltinLocalLLMHost(host) && !isBuiltinLocalEndpoint(host, port) {
