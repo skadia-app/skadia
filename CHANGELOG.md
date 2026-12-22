@@ -61,6 +61,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - `GET /api/v1/health/hrv` returns every reading, also those without RMSSD, and a separate entry for each seven-day average. That average moved from `rmssd_ms` to `weekly_avg_ms`. The new fields `calendar_date`, `series_kind` and `is_day_value` tell the entries apart.
 - Every page and the chat assistant show the same sleep duration: the time asleep without the time awake, and for nights without sleep stages the time from falling asleep to waking. Nights without a duration or score no longer lower the averages of the chat assistant. `GET /api/v1/health/sleep` and `GET /api/v1/health/overview` contain the new field `sleep_seconds`.
 - Health lists such as `GET /api/v1/health/weight` contain the whole present day of your account if the request has no `to`. Before, they ended at the second of the request.
+- The chat assistant no longer stores health values for a day in the future or before 1900.
 - One date range applies to all charts of the health tab. Charts without data take one line, sleep is shown as hours and minutes, and days are written in your language.
 - Daily health summaries have the new fields `resting_heart_rate_7d_avg` and `resting_heart_rate_origin`. On days without a measured resting heart rate, the training load uses the seven-day average before the value of the profile.
 

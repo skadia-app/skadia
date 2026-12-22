@@ -403,3 +403,17 @@ func TestGetHealthSleepAverages(t *testing.T) {
 		t.Errorf("sleep of a night with only a score = %v, want none", last["total_sleep_s"])
 	}
 }
+
+func TestRecordHealthMetricRefusesImpossibleTimes(t *testing.T) {
+	// Refused before the first access to the database.
+	for args, want := range map[string]string{
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2999-01-02T07:00:00Z","value_ms":50}`: "INVALID_RECORDED_AT",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"0026-01-02T07:00:00Z","value_ms":50}`: "INVALID_RECORDED_AT",
+		`{"metric_kind":"weight_kg","date_iso":"2999-01-02","kg":70}`:                        "INVALID_DATE",
+		`{"metric_kind":"sleep_hours","date_iso":"0026-01-02","total_minutes":420}`:          "INVALID_DATE",
+	} {
+		if _, err := executeRecordHealthMetric(t.Context(), &WriteExecutionDeps{}, "user", json.RawMessage(args)); err == nil || err.Error() != want {
+			t.Errorf("%s: error %v, want %s", args, err, want)
+		}
+	}
+}

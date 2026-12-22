@@ -44,6 +44,12 @@ func ValidMeasurementTime(at time.Time) bool {
 	return !at.Before(earliestMeasurement) && !at.After(time.Now().Add(time.Hour))
 }
 
+// ValidMeasurementDay is ValidMeasurementTime for a calendar day, given as its
+// midnight in UTC. It accepts the present day of every time zone.
+func ValidMeasurementDay(day time.Time) bool {
+	return !day.Before(earliestMeasurement) && !day.After(time.Now().Add(14*time.Hour))
+}
+
 // HealthDailySummary aggregates daily activity and wellness metrics.
 type HealthDailySummary struct {
 	Origin              HealthOrigin `json:"-"`
