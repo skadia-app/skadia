@@ -448,6 +448,14 @@
       "bavariaLandslides": "Baviera: frane (indicazione di pericolo)"
     }
   },
+  "searchList": {
+    "noMatch": "Nessun risultato per la ricerca.",
+    "more_one": "{{count}} altra voce. Restringi l’elenco con la ricerca.",
+    "more_other": "Altre {{count}} voci. Restringi l’elenco con la ricerca."
+  },
+  "mapSource": {
+    "applied": "I campi sono compilati. Verifica con «{{test}}» che il servizio fornisca immagini e confronta l’attribuzione con le informazioni del fornitore."
+  },
   "mapService": {
     "title": "Sfoglia un servizio cartografico (WMS o WMTS, facoltativo)",
     "hint": "Inserisci l’indirizzo di un servizio cartografico e scegli i layer. Il tuo browser interroga direttamente il servizio. Se risponde con WMS e vuoi WMTS, aggiungi ?SERVICE=WMTS all’indirizzo, oppure &SERVICE=WMTS se contiene già un ?.",
@@ -461,16 +469,12 @@
     "access": "Restrizioni:",
     "noTerms": "Il servizio non indica condizioni d’uso. Verificale presso il fornitore.",
     "search": "Cerca layer",
-    "noMatch": "Nessun layer corrisponde alla ricerca.",
-    "more_one": "{{count}} altro layer. Restringi l’elenco con la ricerca.",
-    "more_other": "Altri {{count}} layer. Restringi l’elenco con la ricerca.",
     "layers": "Layer",
     "limit_one": "Questo servizio consente solo {{count}} layer per mappa.",
     "limit_other": "Questo servizio consente al massimo {{count}} layer per mappa.",
     "style": "Stile per «{{title}}»",
     "defaultStyle": "Predefinito del servizio",
     "apply": "Compila i campi",
-    "applied": "I campi sono compilati. Verifica con «{{test}}» che il servizio fornisca immagini e confronta l’attribuzione con le informazioni del fornitore.",
     "layerProblems": {
       "projection": "Non utilizzabile: il servizio non offre questo layer nella proiezione della mappa (EPSG:3857).",
       "scale": "Non utilizzabile: il servizio non disegna questo layer a nessun livello di zoom della mappa.",

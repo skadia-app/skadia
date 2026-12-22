@@ -171,12 +171,12 @@ describe('MapServiceField', () => {
     const list = screen.getByRole('list', { hidden: true })
     const shown = () => within(list).queryAllByRole('checkbox', { hidden: true })
     expect(shown()).toHaveLength(100)
-    expect(screen.getByText(/^51 weitere Ebenen/)).toBeInTheDocument()
+    expect(screen.getByText(/^51 weitere Einträge/)).toBeInTheDocument()
     const search = screen.getByLabelText('Ebenen suchen')
     fireEvent.change(search, { target: { value: 'KARTE  rel' } })
     expect(shown()).toHaveLength(1)
     fireEvent.change(search, { target: { value: 'xyz' } })
-    expect(screen.getByText('Keine Ebene passt zur Suche.')).toBeInTheDocument()
+    expect(screen.getByText('Nichts passt zur Suche.')).toBeInTheDocument()
   })
 
   it.each([

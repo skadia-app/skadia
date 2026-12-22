@@ -448,6 +448,14 @@
       "bavariaLandslides": "Baviera: deslizamientos (indicación de peligro)"
     }
   },
+  "searchList": {
+    "noMatch": "Nada coincide con la búsqueda.",
+    "more_one": "{{count}} entrada más. Acota la lista con la búsqueda.",
+    "more_other": "{{count}} entradas más. Acota la lista con la búsqueda."
+  },
+  "mapSource": {
+    "applied": "Los campos están rellenados. Comprueba con «{{test}}» si el servicio entrega imágenes y compara la atribución con la información del proveedor."
+  },
   "mapService": {
     "title": "Explorar un servicio de mapas (WMS o WMTS, opcional)",
     "hint": "Introduce la dirección de un servicio de mapas y elige capas. Tu navegador consulta el servicio directamente. Si responde con WMS y quieres WMTS, añade ?SERVICE=WMTS a la dirección, o &SERVICE=WMTS si ya contiene un ?.",
@@ -461,16 +469,12 @@
     "access": "Restricciones:",
     "noTerms": "El servicio no indica condiciones de uso. Compruébalas con el proveedor.",
     "search": "Buscar capas",
-    "noMatch": "Ninguna capa coincide con la búsqueda.",
-    "more_one": "{{count}} capa más. Acota la lista con la búsqueda.",
-    "more_other": "{{count}} capas más. Acota la lista con la búsqueda.",
     "layers": "Capas",
     "limit_one": "Este servicio solo permite {{count}} capa por mapa.",
     "limit_other": "Este servicio permite como máximo {{count}} capas por mapa.",
     "style": "Estilo de «{{title}}»",
     "defaultStyle": "Predeterminado del servicio",
     "apply": "Rellenar campos",
-    "applied": "Los campos están rellenados. Comprueba con «{{test}}» si el servicio entrega imágenes y compara la atribución con la información del proveedor.",
     "layerProblems": {
       "projection": "No utilizable: el servicio no ofrece esta capa en la proyección del mapa (EPSG:3857).",
       "scale": "No utilizable: el servicio no dibuja esta capa en ningún nivel de zoom del mapa.",

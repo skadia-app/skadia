@@ -448,6 +448,14 @@
       "bavariaLandslides": "Rutschungen Bayern (Gefahrenhinweis)"
     }
   },
+  "searchList": {
+    "noMatch": "Nichts passt zur Suche.",
+    "more_one": "{{count}} weiterer Eintrag. Grenze die Liste mit der Suche ein.",
+    "more_other": "{{count}} weitere Einträge. Grenze die Liste mit der Suche ein."
+  },
+  "mapSource": {
+    "applied": "Die Felder sind ausgefüllt. Prüfe mit „{{test}}“, ob der Dienst Bilder liefert, und vergleiche die Attribution mit den Angaben des Anbieters."
+  },
   "mapService": {
     "title": "Kartendienst durchsuchen (WMS oder WMTS, optional)",
     "hint": "Gib die Adresse eines Kartendienstes ein und wähle Ebenen daraus. Dein Browser fragt den Dienst dafür direkt ab. Antwortet er mit WMS und du möchtest WMTS, hänge ?SERVICE=WMTS an die Adresse an, oder &SERVICE=WMTS, wenn sie schon ein ? enthält.",
@@ -461,16 +469,12 @@
     "access": "Einschränkungen:",
     "noTerms": "Der Dienst nennt keine Nutzungsbedingungen. Prüfe sie beim Anbieter.",
     "search": "Ebenen suchen",
-    "noMatch": "Keine Ebene passt zur Suche.",
-    "more_one": "{{count}} weitere Ebene. Grenze die Liste mit der Suche ein.",
-    "more_other": "{{count}} weitere Ebenen. Grenze die Liste mit der Suche ein.",
     "layers": "Ebenen",
     "limit_one": "Dieser Dienst erlaubt nur {{count}} Ebene je Karte.",
     "limit_other": "Dieser Dienst erlaubt höchstens {{count}} Ebenen je Karte.",
     "style": "Stil für „{{title}}“",
     "defaultStyle": "Standard des Dienstes",
     "apply": "Felder ausfüllen",
-    "applied": "Die Felder sind ausgefüllt. Prüfe mit „{{test}}“, ob der Dienst Bilder liefert, und vergleiche die Attribution mit den Angaben des Anbieters.",
     "layerProblems": {
       "projection": "Nicht nutzbar: Der Dienst bietet diese Ebene nicht in der Projektion der Karte an (EPSG:3857).",
       "scale": "Nicht nutzbar: Der Dienst zeichnet diese Ebene bei keiner Zoomstufe der Karte.",

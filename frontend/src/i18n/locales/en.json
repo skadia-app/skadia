@@ -448,6 +448,14 @@
       "bavariaLandslides": "Bavaria: landslides (hazard indication)"
     }
   },
+  "searchList": {
+    "noMatch": "Nothing matches the search.",
+    "more_one": "{{count}} more entry. Use the search to narrow the list.",
+    "more_other": "{{count}} more entries. Use the search to narrow the list."
+  },
+  "mapSource": {
+    "applied": "The fields are filled in. Use “{{test}}” to check whether the service delivers images, and compare the attribution with the information from the provider."
+  },
   "mapService": {
     "title": "Browse a map service (WMS or WMTS, optional)",
     "hint": "Enter the address of a map service and choose layers from it. Your browser asks the service directly. If it answers with WMS and you want WMTS, add ?SERVICE=WMTS to the address, or &SERVICE=WMTS if it already has a ?.",
@@ -461,16 +469,12 @@
     "access": "Restrictions:",
     "noTerms": "The service does not name any terms of use. Check them with the provider.",
     "search": "Search layers",
-    "noMatch": "No layer matches the search.",
-    "more_one": "{{count}} more layer. Use the search to narrow the list.",
-    "more_other": "{{count}} more layers. Use the search to narrow the list.",
     "layers": "Layers",
     "limit_one": "This service allows only {{count}} layer per map.",
     "limit_other": "This service allows at most {{count}} layers per map.",
     "style": "Style for “{{title}}”",
     "defaultStyle": "Default of the service",
     "apply": "Fill in fields",
-    "applied": "The fields are filled in. Use “{{test}}” to check whether the service delivers images, and compare the attribution with the information from the provider.",
     "layerProblems": {
       "projection": "Not usable: the service does not offer this layer in the projection of the map (EPSG:3857).",
       "scale": "Not usable: the service does not draw this layer at any zoom level of the map.",
