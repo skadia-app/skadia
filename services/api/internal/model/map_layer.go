@@ -13,11 +13,10 @@ type MapLayer struct {
 	ID  int64  `json:"id"`
 	Key string `json:"key"`
 	MapLayerFields
-	IsSystem            bool      `json:"is_system"` // shipped with Skadia: protected fields, cannot be deleted
-	ProxyThroughBackend bool      `json:"proxy_through_backend"`
-	RequiresCapability  *string   `json:"requires_capability,omitempty"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	IsSystem           bool      `json:"is_system"` // shipped with Skadia: protected fields, cannot be deleted
+	RequiresCapability *string   `json:"requires_capability,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 // ImmutableChanges returns the fields that differ from before although they
@@ -59,7 +58,7 @@ type UserMapLayer struct {
 // systemLayerImmutableFields may not be changed when is_system=true, enforced in
 // database.UpdateMapLayer. An update never writes key and is_system.
 var systemLayerImmutableFields = append([]string{
-	"source_kind", "url_template", "style_url", "requires_capability", "tile_size",
+	"source_kind", "url_template", "style_url", "requires_capability", "tile_size", "proxy_through_backend",
 }, mapLayerBoundsFields...)
 
 // HasTile reports whether the tile exists and lies within the zoom range and

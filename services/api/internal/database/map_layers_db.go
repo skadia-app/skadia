@@ -55,11 +55,11 @@ func mapLayerFieldValues(first int) string {
 	return strings.Join(values, ", ")
 }
 
-var mapLayerColumns = `id, key, is_system, proxy_through_backend, requires_capability, created_at, updated_at, ` + mapLayerFieldColumns
+var mapLayerColumns = `id, key, is_system, requires_capability, created_at, updated_at, ` + mapLayerFieldColumns
 
 func scanMapLayer(row pgx.CollectableRow) (m model.MapLayer, err error) {
 	err = row.Scan(append([]any{
-		&m.ID, &m.Key, &m.IsSystem, &m.ProxyThroughBackend, &m.RequiresCapability, &m.CreatedAt, &m.UpdatedAt,
+		&m.ID, &m.Key, &m.IsSystem, &m.RequiresCapability, &m.CreatedAt, &m.UpdatedAt,
 	}, m.Refs()...)...)
 	return m, err
 }
@@ -90,10 +90,10 @@ func (db *DB) GetMapLayer(ctx context.Context, id int64) (model.MapLayer, error)
 // On success, m.ID / m.CreatedAt / m.UpdatedAt are populated from RETURNING.
 func (db *DB) InsertMapLayer(ctx context.Context, m *model.MapLayer) error {
 	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO map_layers (key, is_system, proxy_through_backend, requires_capability, `+mapLayerFieldColumns+`)
-		VALUES ($1, $2, $3, $4, `+mapLayerFieldValues(5)+`)
+		INSERT INTO map_layers (key, is_system, requires_capability, `+mapLayerFieldColumns+`)
+		VALUES ($1, $2, $3, `+mapLayerFieldValues(4)+`)
 		RETURNING id, created_at, updated_at
-	`, append([]any{m.Key, m.IsSystem, m.ProxyThroughBackend, m.RequiresCapability}, m.Refs()...)...,
+	`, append([]any{m.Key, m.IsSystem, m.RequiresCapability}, m.Refs()...)...,
 	).Scan(&m.ID, &m.CreatedAt, &m.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err, "map_layers_key_key") {

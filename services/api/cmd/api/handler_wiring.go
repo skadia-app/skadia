@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/mapproxy"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -92,6 +93,15 @@ func newShadowFSConfig(cfg *config.Config) *shadowfs.ShadowFSConfig {
 		slog.Info("shadow file system configured")
 	}
 	return shadowFSCfg
+}
+
+func wireMapProxy(h *handler.Handler, cfg *config.Config) error {
+	allowlist, err := mapproxy.ParseAllowedEndpoints(cfg.MapProxyAllowedEndpoints)
+	if err != nil {
+		return err
+	}
+	h.MapProxy = mapproxy.New(mapproxy.Config{Allowlist: allowlist})
+	return nil
 }
 
 func wireImporter(h *handler.Handler, cfg *config.Config, settingsStore *settings.SettingsStore) {

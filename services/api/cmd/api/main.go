@@ -191,6 +191,10 @@ func runServer() {
 		Config:                  handlerCfg,
 	}
 	h.ActivitySync = h.NewActivityReconciler()
+	if err := wireMapProxy(h, cfg); err != nil {
+		slog.Error("invalid MAP_PROXY_ALLOWED_ENDPOINTS — server cannot start", "error", err)
+		exitStartup(1)
+	}
 	wireImporter(h, cfg, settingsStore)
 	wireAgent(h, cfg)
 

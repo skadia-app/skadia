@@ -148,10 +148,10 @@ func TestPatchMapLayer_UnchangedStoredHTTPAddress(t *testing.T) {
 
 	rr = httptest.NewRecorder()
 	req := patchMapLayerRequest(id, map[string]any{"url_template": "http://203.0.113.11/{z}/{x}/{y}.png"}, asAdmin)
-	req.Header.Set("X-If-Match-Updated-At", time.Now().Format(time.RFC3339Nano))
+	req.Header.Set("X-If-Match-Updated-At", mapLayerUpdatedAt(t, h, id))
 	h.PatchMapLayer(rr, req)
-	if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != "https_required" {
-		t.Errorf("changed url_template: expected 422 https_required, got %d: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != "proxy_required" {
+		t.Errorf("changed url_template: expected 422 proxy_required, got %d: %s", rr.Code, rr.Body.String())
 	}
 
 	rr = httptest.NewRecorder()
