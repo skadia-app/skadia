@@ -23,7 +23,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	err := q.QueryRow(ctx, `
 		SELECT
-			a.id, a.user_id, a.file_hash, a.import_pending_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, a.description,
+			a.id, a.user_id, a.file_hash, a.import_pending_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, NULLIF(a.description, ''),
 			a.sport_type, a.sub_type, a.fit_sport_id, a.fit_sub_sport_id, a.is_electric,
 			a.is_virtual, a.is_commute, a.exclude_from_heatmap, a.exclude_from_stats,
 			a.started_at, a.ended_at, a.elapsed_time_s, a.timer_time_s, a.moving_time_s,

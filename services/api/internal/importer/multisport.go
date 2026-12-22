@@ -130,6 +130,9 @@ func (s *Service) ProcessMultisport(
 	if meta.RecordingTitle != "" {
 		key.Title = &meta.RecordingTitle
 	}
+	if meta.RecordingDescription != "" {
+		key.Description = &meta.RecordingDescription
+	}
 	if sessions[0].Source != "" {
 		key.Source = &sessions[0].Source
 	}
@@ -171,8 +174,33 @@ func (s *Service) ProcessMultisport(
 		return nil, fmt.Errorf("a different recording is awaiting completion")
 	}
 	if !result.ParentCreated {
-		if err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key); err != nil {
+		// An interrupted import, possibly of another service, is completed with
+		// any strategy.
+		mayFill := resuming || meta.ConflictStrategy != StrategySkip
+		storedHash := fileHash
+		if parent.FileHash != nil {
+			storedHash = *parent.FileHash
+		}
+		var commutes []string
+		for i, leg := range sessions {
+			if mayFill && leg.IsCommute {
+				commutes = append(commutes, MultisportSessionHash(storedHash, i))
+			}
+		}
+		changed, err := s.DB.BackfillRecordingIDs(ctx, parent.ID, key, commutes...)
+		if err != nil {
 			return nil, fmt.Errorf("link recording identifiers: %w", err)
+		}
+		if mayFill && describes(meta, parent) {
+			filled, err := s.fillMissingDescription(ctx, parent, meta.RecordingDescription)
+			if err != nil {
+				return nil, err
+			}
+			changed = changed || filled
+		}
+		if changed {
+			result.Status = "enriched"
+			s.reconcileStoredActivity(ctx, parent)
 		}
 	}
 	// storeOriginal stores the file once it is certain that it is needed.
@@ -222,7 +250,9 @@ func (s *Service) ProcessMultisport(
 			if err != nil {
 				return nil, fmt.Errorf("enrich merged recording: %w", err)
 			}
-			result.Status = activity.Status
+			if activity.Status != "skipped" {
+				result.Status = activity.Status
+			}
 			return result, nil
 		}
 		if err := storeOriginal(); err != nil {

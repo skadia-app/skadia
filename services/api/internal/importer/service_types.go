@@ -12,10 +12,12 @@ type ImportMetadata struct {
 	GarminActivityID int64
 	StravaActivityID int64
 	KomootTourID     int64
-	RecordingTitle   string           // Optional title of the whole multisport recording.
-	SourcePlatform   string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
-	ParentID         string           // non-empty for multisport child activities
-	ConflictStrategy ConflictStrategy // "enrich_missing" | "replace_all" | "skip" — empty = enrich_missing
+	RecordingTitle   string // Optional title of the whole multisport recording.
+	// RecordingDescription is the optional text of the whole multisport recording.
+	RecordingDescription string
+	SourcePlatform       string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
+	ParentID             string           // non-empty for multisport child activities
+	ConflictStrategy     ConflictStrategy // "enrich_missing" | "replace_all" | "skip" — empty = enrich_missing
 	// ImportGearIDs are resolved for this owner and applied to the multisport parent
 	// under the parent lock when no per-leg gear is assigned.
 	ImportGearIDs []string
