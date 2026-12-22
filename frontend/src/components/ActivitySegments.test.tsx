@@ -16,8 +16,8 @@ vi.mock('react-router-dom', () => ({
 }))
 
 vi.mock('@/components/SegmentEditorModal', () => ({
-  default: ({ onSuccess }: { onSuccess: (segmentId?: string) => void }) => (
-    <button type="button" onClick={() => onSuccess('segment-1')}>
+  default: ({ onSuccess }: { onSuccess: (created: { id: string }) => void }) => (
+    <button type="button" onClick={() => onSuccess({ id: 'segment-1' })}>
       Mock segment save
     </button>
   ),

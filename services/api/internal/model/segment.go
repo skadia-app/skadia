@@ -350,7 +350,8 @@ type ListSegmentsParams struct {
 	Name            string
 	BBox            string
 	LiftsOnlyRidden bool
-	CompletedOnly   bool
+	CompletedOnly   bool // only segments UserID has ridden; wins over RiddenOrOwn
+	RiddenOrOwn     bool // segments UserID has ridden or created; a lift imported from map data does not count as created
 	IncludeGeoJSON  bool
 	Cursor          string // base64(created_at|id)
 	Limit           int    // 0 = kein Limit
