@@ -4319,7 +4319,14 @@
       "strava": {
         "dirLabel": "Directorio de exportación Strava",
         "dirHint": "Introduce la ruta absoluta a la exportación Strava descomprimida, o sube directamente el ZIP de exportación.",
-        "dirPlaceholder": "/ruta/a/export/strava"
+        "dirPlaceholder": "/ruta/a/export/strava",
+        "language": {
+          "notice": "Skadia lee exportaciones de Strava en alemán y en inglés. El idioma de los archivos depende del idioma de los correos de tu cuenta de Strava, no del idioma del sitio web. Configúralo antes de solicitar la exportación.",
+          "settingsLink": "Abrir los ajustes de correo en Strava",
+          "unsupportedTitle": "Idioma de la exportación no compatible",
+          "unsupportedBody": "Esta exportación no está ni en alemán ni en inglés. Por eso Skadia no puede importar datos como títulos, calorías, temperatura y carga de entrenamiento. No se ha importado nada.",
+          "unsupportedSteps": "Cambia el idioma de los correos de tu cuenta de Strava a alemán o inglés, solicita una nueva exportación y vuelve a intentarlo con ella."
+        }
       }
     }
   },

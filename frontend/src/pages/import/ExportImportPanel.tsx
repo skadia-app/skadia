@@ -9,6 +9,7 @@ import { exportImportApi, type ExportImportJob, type ExportImportSource } from '
 import { saveImportJob } from './importJobStorage'
 import { importReasonLabel, importRequestReason, isImportUploadBusy } from '@/lib/importDiagnostics'
 import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
+import { StravaLanguageModal, StravaLanguageNotice } from './StravaExportLanguage'
 
 import { useImportJobLog } from './ImportJobLog'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
@@ -43,6 +44,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'scanning'>('idle')
   const [scanning, setScanning] = useState(false)
   const [scanError, setScanError] = useState<string | null>(null)
+  const [languageRejected, setLanguageRejected] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   // Wizard state
@@ -113,6 +115,12 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
     return () => lifetime.abort()
   }, [job])
 
+  function reportScanError(error: unknown) {
+    const reason = importRequestReason(error)
+    setScanError(importReasonLabel(reason, t))
+    setLanguageRejected(platform === 'strava' && reason === 'unsupported export language')
+  }
+
   async function handleAnalyse() {
     const path = sourcePath.trim()
     if (!path) return
@@ -124,7 +132,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setScanResult(result)
       // Phase stays "scan"; the user reviews results and continues explicitly.
     } catch (e) {
-      setScanError(importReasonLabel(importRequestReason(e), t))
+      reportScanError(e)
     } finally {
       setScanning(false)
     }
@@ -146,7 +154,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setImportOptions(prev => ({ ...prev, categories: cats }))
       setPhase('config')
     } catch (e) {
-      setScanError(importReasonLabel(importRequestReason(e), t))
+      reportScanError(e)
     } finally {
       setUploadStatus('idle')
     }
@@ -234,6 +242,8 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
               {pathImportEnabled ? t(labels.hint) : t('importsPage.uploadExportHint')}
             </p>
           </div>
+
+          {platform === 'strava' && phase === 'scan' && !scanResult && <StravaLanguageNotice />}
 
           {/* Path input — only shown when server has IMPORT_ALLOWED_DIRS configured */}
           {pathImportEnabled && (
@@ -399,6 +409,8 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
           </button>
         )}
       </section>
+
+      {languageRejected && <StravaLanguageModal onClose={() => setLanguageRejected(false)} />}
     </div>
   )
 }

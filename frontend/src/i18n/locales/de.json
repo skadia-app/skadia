@@ -4319,7 +4319,14 @@
       "strava": {
         "dirLabel": "Strava-Export-Verzeichnis",
         "dirHint": "Gib den absoluten Pfad zum entpackten Strava-Export an, oder lade die Export-ZIP direkt hoch.",
-        "dirPlaceholder": "/pfad/zum/strava/export"
+        "dirPlaceholder": "/pfad/zum/strava/export",
+        "language": {
+          "notice": "Skadia liest Strava-Exporte auf Deutsch und Englisch. Die Sprache der Dateien richtet sich nach der E-Mail-Sprache deines Strava-Kontos, nicht nach der Sprache der Website. Stelle sie passend ein, bevor du den Export anforderst.",
+          "settingsLink": "E-Mail-Einstellungen bei Strava öffnen",
+          "unsupportedTitle": "Sprache des Exports nicht unterstützt",
+          "unsupportedBody": "Dieser Export ist weder auf Deutsch noch auf Englisch. Skadia kann Angaben wie Titel, Kalorien, Temperatur und Trainingsbelastung deshalb nicht übernehmen. Es wurde nichts importiert.",
+          "unsupportedSteps": "Stelle die E-Mail-Sprache deines Strava-Kontos auf Deutsch oder Englisch, fordere einen neuen Export an und versuche es damit erneut."
+        }
       }
     }
   },
