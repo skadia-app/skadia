@@ -151,6 +151,8 @@ func TestMigration_ActivityDetailStream_RoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(t.Context())
+			_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+			detailStreamMigrationExec(t, tx, zoneProfileDown)
 			_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 			detailStreamMigrationExec(t, tx, measurementDown)
 			detailStreamMigrationExec(t, tx, down)
@@ -204,6 +206,8 @@ func TestMigration_ActivityDetailStream_RejectsStreamPolicies(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+			detailStreamMigrationExec(t, tx, zoneProfileDown)
 			_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 			detailStreamMigrationExec(t, tx, measurementDown)
 			detailStreamMigrationExec(t, tx, down)

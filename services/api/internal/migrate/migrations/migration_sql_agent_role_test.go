@@ -348,6 +348,10 @@ func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 		t.Fatalf("wait for the replay of another test run: %v", err)
 	}
 	// Remove later views that use the installation role helper.
+	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+	if _, err := tx.Exec(ctx, zoneProfileDown); err != nil {
+		t.Fatalf("apply activity zone profile down: %v", err)
+	}
 	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 	if _, err := tx.Exec(ctx, measurementDown); err != nil {
 		t.Fatalf("apply activity measurement reads down: %v", err)

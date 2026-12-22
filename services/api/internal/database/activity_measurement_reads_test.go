@@ -130,6 +130,30 @@ func measurementAssertSharedChunk(t *testing.T, f *testdb.CompressedFixture, fir
 	}
 }
 
+func measurementAssertDerivedReads(t *testing.T, db *DB, account, id string, index int) {
+	t.Helper()
+	marker := float64(index + 1)
+	dive, err := db.GetOwnedActivityDiveInfo(t.Context(), account, id)
+	if err != nil || dive.Po2Error != nil {
+		t.Fatalf("compressed dive read: err=%v optional=%v", err, dive.Po2Error)
+	}
+	if p := dive.Po2Stats; p == nil || p.MinPo2 != 0.5+marker || p.MaxPo2 != 1.5+marker ||
+		p.MinPo2Depth == nil || *p.MinPo2Depth != 30+marker || p.MaxPo2Depth == nil || *p.MaxPo2Depth != 10+marker {
+		t.Fatalf("compressed pO2 extrema must retain each sample's depth: %+v", p)
+	}
+	zones, err := db.GetOwnedActivityZoneDistributionInputs(t.Context(), account, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The reader deliberately leaves sample order unspecified and preserves
+	// zero heart rates for the existing zone calculation to ignore.
+	slices.Sort(zones.HeartRates)
+	wantRates := []int16{0, 110 + 10*int16(index), 150 + 10*int16(index)}
+	if len(zones.FITZones) != 0 || zones.MaxHR != 200-20*index || !slices.Equal(zones.HeartRates, wantRates) {
+		t.Fatalf("compressed HR fallback=%+v, want no FIT zones, max HR %d and samples %v", zones, 200-20*index, wantRates)
+	}
+}
+
 func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 	testdb.RequireSafeDSN(t)
 	ctx := t.Context()
@@ -141,9 +165,20 @@ func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 	f.AddActivity(t, ctx, f.ForeignID, start.Add(14*24*time.Hour), 4)
 	for i, id := range []string{first, second} {
 		marker := float64(i + 1)
+		// Both positive extrema and HR samples lie outside the display window.
+		// Write the contrasting account values before compressing the chunk.
 		measurementExec(t, f.Pool, `UPDATE public.activity_streams SET speed_ms=$2::double precision, glucose_mg_dl=100+$2::double precision,
-			developer_fields=CASE WHEN time=$4::timestamptz THEN jsonb_build_object($3::text,$2::double precision) END
+			developer_fields=CASE WHEN time=$4::timestamptz THEN jsonb_build_object($3::text,$2::double precision) END,
+			po2=CASE WHEN time=$4::timestamptz THEN 0.5+$2::double precision
+				WHEN time=$4::timestamptz+interval '3 seconds' THEN 1.5+$2::double precision
+				WHEN time=$4::timestamptz+interval '1 second' THEN 0 END,
+			depth_m=CASE WHEN time=$4::timestamptz THEN 30+$2::double precision ELSE 10+$2::double precision END,
+			heart_rate=CASE WHEN time=$4::timestamptz THEN (100+10*$2::double precision)::smallint
+				WHEN time=$4::timestamptz+interval '3 seconds' THEN (140+10*$2::double precision)::smallint
+				WHEN time=$4::timestamptz+interval '1 second' THEN 0 END
 			WHERE activity_id=$1`, id, marker, fmt.Sprintf("measurement_%d", i+1), start)
+		account := []string{f.OwnerID, f.ForeignID}[i]
+		measurementExec(t, f.Pool, `UPDATE public.users SET max_hr_bpm=$2 WHERE id=$1`, account, 200-20*i)
 		measurementExec(t, f.Pool, `UPDATE public.activities SET started_at=$2, ended_at=$3 WHERE id=$1`, id, start.Add(time.Second), start.Add(2*time.Second))
 		measurementSetRange(t, f.Pool, id, start, start.Add(3*time.Second), true)
 	}
@@ -203,6 +238,17 @@ func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 				key := fmt.Sprintf("measurement_%d", i+1)
 				if err != nil || !reflect.DeepEqual(fields, []DeveloperFieldInfo{{FieldKey: key, FieldName: key}}) {
 					t.Fatalf("own fields=%+v err=%v", fields, err)
+				}
+				t.Run("dive_and_zone_fallback", func(t *testing.T) {
+					measurementAssertDerivedReads(t, db, tc.account, tc.id, i)
+				})
+				for _, id := range []string{tc.other, uuid.NewString()} {
+					if _, err := db.GetOwnedActivityDiveInfo(t.Context(), tc.account, id); !errors.Is(err, ErrActivityNotFound) {
+						t.Fatalf("other or missing activity dive error=%v", err)
+					}
+					if _, err := db.GetOwnedActivityZoneDistributionInputs(t.Context(), tc.account, id); !errors.Is(err, ErrActivityNotFound) {
+						t.Fatalf("other or missing activity zones error=%v", err)
+					}
 				}
 				if _, _, err := db.GetOwnedActivityStreams(t.Context(), tc.account, tc.other, "stored"); !errors.Is(err, ErrActivityNotFound) {
 					t.Fatalf("other account activity error=%v", err)

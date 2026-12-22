@@ -15,31 +15,35 @@ import (
 // When lapID is set, zones for that lap are returned.
 // When segmentLapID is set, zones for that segment lap are returned.
 func (db *DB) GetTimeInZones(ctx context.Context, activityID string, lapID *string, segmentLapID *string) ([]model.TimeInZone, error) {
+	return getTimeInZones(ctx, db.Pool, activityID, lapID, segmentLapID)
+}
+
+func getTimeInZones(ctx context.Context, q dbQueryer, activityID string, lapID *string, segmentLapID *string) ([]model.TimeInZone, error) {
 	var (
 		rows pgx.Rows
 		err  error
 	)
 	switch {
 	case lapID != nil:
-		rows, err = db.Pool.Query(ctx,
+		rows, err = q.Query(ctx,
 			`SELECT zone_type, zone_index, zone_high, seconds, lap_id, segment_lap_id
-			 FROM activity_time_in_zone
+			 FROM public.activity_time_in_zone
 			 WHERE activity_id = $1 AND lap_id = $2
 			 ORDER BY zone_type, zone_index`,
 			activityID, *lapID,
 		)
 	case segmentLapID != nil:
-		rows, err = db.Pool.Query(ctx,
+		rows, err = q.Query(ctx,
 			`SELECT zone_type, zone_index, zone_high, seconds, lap_id, segment_lap_id
-			 FROM activity_time_in_zone
+			 FROM public.activity_time_in_zone
 			 WHERE activity_id = $1 AND segment_lap_id = $2
 			 ORDER BY zone_type, zone_index`,
 			activityID, *segmentLapID,
 		)
 	default:
-		rows, err = db.Pool.Query(ctx,
+		rows, err = q.Query(ctx,
 			`SELECT zone_type, zone_index, zone_high, seconds, lap_id, segment_lap_id
-			 FROM activity_time_in_zone
+			 FROM public.activity_time_in_zone
 			 WHERE activity_id = $1 AND lap_id IS NULL AND segment_lap_id IS NULL
 			 ORDER BY zone_type, zone_index`,
 			activityID,
@@ -155,7 +159,7 @@ func (db *DB) GetPowerStreamsForPeriod(ctx context.Context, userID string, from,
 }
 
 // GetActivityStreams loads all stream points for an activity as StreamPoint slices.
-// This is an alias for GetStreamPoints for use in export/zone handlers.
+// This is an alias for GetStreamPoints.
 func (db *DB) GetActivityStreams(ctx context.Context, activityID string) ([]model.StreamPoint, error) {
 	return db.GetStreamPoints(ctx, activityID)
 }

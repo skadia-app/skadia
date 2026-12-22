@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -22,36 +24,39 @@ func (h *Handler) GetActivityDiveInfo(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	settings, err := h.DB.GetDiveSettings(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get dive settings failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get dive settings", r.URL.Path)
+	result, err := h.DB.GetOwnedActivityDiveInfo(r.Context(), userID, activityID)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
-	gases, err := h.DB.GetDiveGases(r.Context(), activityID)
 	if err != nil {
-		slog.Error("get dive gases failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get dive gases", r.URL.Path)
+		detail := "failed to load activity"
+		switch {
+		case errors.Is(err, database.ErrDiveSettingsRead):
+			detail = "failed to get dive settings"
+		case errors.Is(err, database.ErrDiveGasesRead):
+			detail = "failed to get dive gases"
+		}
+		slog.Error(detail, "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
 		return
 	}
+
+	if result.Po2Error != nil {
+		slog.Warn("get dive po2 stats failed", "activity_id", activityID, "error", result.Po2Error)
+	}
+	gases := result.Gases
 	if gases == nil {
 		gases = []model.DiveGas{}
 	}
-
-	po2Stats, err := h.DB.GetDivePo2Stats(r.Context(), activityID)
-	if err != nil {
-		slog.Warn("get dive po2 stats failed", "activity_id", activityID, "error", err)
-		po2Stats = nil // non-fatal: pO₂ data may not exist
-	}
-
 	httputil.WriteJSON(w, http.StatusOK, DiveInfo{
-		Settings: settings,
+		Settings: result.Settings,
 		Gases:    gases,
-		Po2Stats: po2Stats,
+		Po2Stats: result.Po2Stats,
 	})
 }

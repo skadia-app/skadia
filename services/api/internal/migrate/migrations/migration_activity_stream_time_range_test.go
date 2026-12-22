@@ -80,6 +80,10 @@ func TestMigration_ActivityStreamTimeRange_NoBackfill(t *testing.T) {
 		return n
 	}
 	// Remove the later views before dropping their stream range columns.
+	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+	if _, err := tx.Exec(ctx, zoneProfileDown); err != nil {
+		t.Fatalf("apply activity zone profile down: %v", err)
+	}
 	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 	if _, err := tx.Exec(ctx, measurementDown); err != nil {
 		t.Fatalf("apply activity measurement reads down: %v", err)

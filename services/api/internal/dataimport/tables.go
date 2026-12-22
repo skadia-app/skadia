@@ -584,6 +584,7 @@ var profileAllowList = []string{
 	"date_format", "week_start", "default_sport_type",
 	"height_cm", "weight_kg", "birth_year", "gender",
 	"max_hr", "resting_hr", "ftp", "run_ftp",
+	"birth_date", "max_hr_bpm", "max_hr_detected_bpm",
 }
 
 // jsonbRemapFields lists the JSONB *column names* (top-level row columns) that

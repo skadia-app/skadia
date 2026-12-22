@@ -1457,6 +1457,10 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 		t.Run(mode.name, func(t *testing.T) {
 			// ── 1. Seed source user with rich tag/rule/activity/preferences state ──
 			srcUserID := createTagRestoreTestUser(t, pool)
+			if _, err := pool.Exec(ctx, `UPDATE users SET birth_date='1986-04-12'::date,
+				max_hr_bpm=181, max_hr_detected_bpm=193 WHERE id=$1`, srcUserID); err != nil {
+				t.Fatal(err)
+			}
 			if err := automation.EnsureSystemArtifacts(ctx, db, srcUserID); err != nil {
 				t.Fatalf("source EnsureSystemArtifacts: %v", err)
 			}
@@ -1743,9 +1747,34 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				t.Fatalf("open exported artifact source (%s): %v", mode.name, err)
 			}
 			defer importSource.Close()
+			profileStream, err := importSource.OpenDataStream("data/profile.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var exportedProfile []map[string]any
+			decodeErr := json.NewDecoder(profileStream).Decode(&exportedProfile)
+			closeErr := profileStream.Close()
+			if decodeErr != nil || closeErr != nil || len(exportedProfile) != 1 {
+				t.Fatalf("exported profile: rows=%d decode=%v close=%v", len(exportedProfile), decodeErr, closeErr)
+			}
+			if row := exportedProfile[0]; row["birth_date"] != "1986-04-12T00:00:00Z" || row["max_hr_bpm"] != float64(181) || row["max_hr_detected_bpm"] != float64(193) {
+				t.Fatal("export did not retain the canonical zone profile fields")
+			}
 
 			// ── 3. Restore into a fresh target user account via restricted role ──
 			targetUserID := createTagRestoreTestUser(t, pool)
+			if _, err := pool.Exec(ctx, `UPDATE users SET password_hash='synthetic-target-credential',is_admin=true WHERE id=$1`, targetUserID); err != nil {
+				t.Fatal(err)
+			}
+			identity := func() string {
+				t.Helper()
+				var value string
+				if err := pool.QueryRow(ctx, `SELECT jsonb_build_array(id,email,username,password_hash,is_admin)::text FROM users WHERE id=$1`, targetUserID).Scan(&value); err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			originalIdentity := identity()
 			if err := automation.EnsureSystemArtifacts(ctx, db, targetUserID); err != nil {
 				t.Fatalf("target EnsureSystemArtifacts: %v", err)
 			}
@@ -1780,6 +1809,16 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 			restrictedPool := openRestrictedTagRestorePool(t, pool)
 			restrictedDB := &database.DB{Pool: restrictedPool}
 			runTagRestoreImport(t, restrictedPool, targetUserID, importSource, nil)
+			profile, err := db.GetUserProfile(ctx, targetUserID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if profile.BirthDate == nil || profile.BirthDate.Format(time.DateOnly) != "1986-04-12" || profile.MaxHrBpm == nil || *profile.MaxHrBpm != 181 || profile.MaxHrDetectedBpm == nil || *profile.MaxHrDetectedBpm != 193 || profile.EffectiveMaxHR() != 181 {
+				t.Fatal("restored zone profile differs from exported profile or manual precedence")
+			}
+			if identity() != originalIdentity {
+				t.Fatal("restore changed the target identity, credentials or administrator role")
+			}
 
 			// Verify FORCE-RLS chat_user_preferences restored cleanly under the
 			// restricted NOSUPERUSER NOBYPASSRLS role while chat_write_trust stayed excluded.

@@ -138,6 +138,10 @@ func TestMigration_ValuePlausibilityLegacySources_Up(t *testing.T) {
 	ctx, tx := beginValueDecisionsTx(t)
 
 	// Remove the later views before dropping the stored stream revision.
+	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+	if _, err := tx.Exec(ctx, zoneProfileDown); err != nil {
+		t.Fatalf("apply activity zone profile down: %v", err)
+	}
 	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 	if _, err := tx.Exec(ctx, measurementDown); err != nil {
 		t.Fatalf("apply activity measurement reads down: %v", err)
@@ -383,6 +387,10 @@ func TestMigration_ValuePlausibilityLegacySources_DownUp(t *testing.T) {
 	}
 
 	// Remove the later views before dropping the stored stream revision.
+	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+	if _, err := tx.Exec(ctx, zoneProfileDown); err != nil {
+		t.Fatalf("apply activity zone profile down: %v", err)
+	}
 	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 	if _, err := tx.Exec(ctx, measurementDown); err != nil {
 		t.Fatalf("apply activity measurement reads down: %v", err)
