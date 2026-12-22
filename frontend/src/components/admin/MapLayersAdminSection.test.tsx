@@ -258,6 +258,30 @@ describe('MapLayersAdminSection', () => {
     expect(ifMatch).toBe(USER_LAYER.updated_at)
   })
 
+  it('clears an emptied attribution and zoom limit', async () => {
+    mockFetchAdminMapLayers.mockResolvedValue({
+      layers: [{ ...USER_LAYER, attribution: 'Example', min_zoom: 3, max_zoom: 12 }],
+      system_visibility: {},
+    })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    fireEvent.change(await screen.findByLabelText('Attribution'), { target: { value: '' } })
+    fireEvent.input(screen.getByLabelText('Max. Zoom'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchMapLayer).toHaveBeenCalledOnce())
+    expect(mockPatchMapLayer.mock.calls[0][1]).toEqual({ attribution: null, max_zoom: null })
+  })
+
+  it('explains that a built-in layer keeps its address', async () => {
+    mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'system_layer_field_immutable' }))
+    mockFetchAdminMapLayers.mockResolvedValue({ layers: [USER_LAYER], system_visibility: {} })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    fireEvent.change(await screen.findByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/lassen sich nach dem Anlegen nicht mehr ändern/)).toBeInTheDocument()
+  })
+
   it('412 response shows outdated toast and invalidates query', async () => {
     mockPatchMapLayer.mockRejectedValue(new ApiError(412, 'Precondition Failed'))
 
@@ -279,7 +303,7 @@ describe('MapLayersAdminSection', () => {
     fireEvent.click(saveBtn)
 
     await waitFor(() => {
-      expect(screen.getByText(/Veraltet/i)).toBeInTheDocument()
+      expect(screen.getByText(/inzwischen geändert/)).toBeInTheDocument()
     })
   })
   it('422 https_required explains that the address needs https', async () => {
@@ -349,5 +373,155 @@ describe('MapLayersAdminSection', () => {
     expect(badges[0].closest('li')?.textContent).toContain('Mein Overlay')
     // Screen readers get the explanation with the badge, not only as a tooltip.
     expect(badges[0].querySelector('.sr-only')).toHaveTextContent('https://')
+  })
+
+  it('requires a nonblank external style address before saving', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Vector map' } })
+    const source = screen
+      .getAllByRole('combobox')
+      .find(element => element.querySelector('option[value="vector_style"]'))!
+    fireEvent.change(source, { target: { value: 'vector_style' } })
+    const address = screen.getByLabelText('Style-URL (externe Vektorkarte)')
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    expect(address).toBeRequired()
+    expect(address).toHaveAccessibleDescription('URL darf nicht leer sein.')
+    expect(save).toBeDisabled()
+    fireEvent.change(address, { target: { value: '   ' } })
+    fireEvent.click(save)
+    expect(mockCreateMapLayer).not.toHaveBeenCalled()
+    fireEvent.change(address, { target: { value: 'https://maps.example.org/style.json' } })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(mockCreateMapLayer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source_kind: 'vector_style',
+          style_url: 'https://maps.example.org/style.json',
+        }),
+      ),
+    )
+  })
+
+  it.each([false, true])(
+    'preserves hidden vector attribution and zoom values when renaming (temporary source change: %s)',
+    async switchSource => {
+      mockFetchAdminMapLayers.mockResolvedValue({
+        layers: [
+          {
+            ...USER_LAYER,
+            source_kind: 'vector_style',
+            url_template: undefined,
+            style_url: 'https://maps.example.org/style.json',
+            attribution: 'Stored credit',
+            min_zoom: 18,
+            max_zoom: 3,
+          },
+        ],
+        system_visibility: {},
+      })
+      render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+      if (switchSource) {
+        const source = screen
+          .getAllByRole('combobox')
+          .find(element => element.querySelector('option[value="vector_style"]'))!
+        fireEvent.change(source, { target: { value: 'raster_tiles' } })
+        fireEvent.input(screen.getByLabelText('Min. Zoom'), { target: { value: '19' } })
+        fireEvent.input(screen.getByLabelText('Max. Zoom'), { target: { value: '2' } })
+        fireEvent.change(screen.getByLabelText('Attribution'), { target: { value: 'x'.repeat(501) } })
+        fireEvent.change(source, { target: { value: 'vector_style' } })
+      }
+      expect(screen.queryByLabelText('Attribution')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Min. Zoom')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Max. Zoom')).not.toBeInTheDocument()
+      const address = screen.getByLabelText('Style-URL (externe Vektorkarte)')
+      fireEvent.change(address, { target: { value: '' } })
+      expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      expect(mockPatchMapLayer).not.toHaveBeenCalled()
+      fireEvent.change(address, { target: { value: 'https://maps.example.org/style.json' } })
+      fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Renamed' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(mockPatchMapLayer).toHaveBeenCalledWith(USER_LAYER.id, { name: 'Renamed' }, undefined))
+    },
+  )
+
+  it('keeps offline attribution and zoom fields but omits an external style address', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Offline map' } })
+    const source = screen
+      .getAllByRole('combobox')
+      .find(element => element.querySelector('option[value="protomaps_offline"]'))!
+    fireEvent.change(source, { target: { value: 'vector_style' } })
+    fireEvent.change(screen.getByLabelText('Style-URL (externe Vektorkarte)'), {
+      target: { value: 'https://maps.example.org/style.json' },
+    })
+    fireEvent.change(source, { target: { value: 'protomaps_offline' } })
+    expect(screen.queryByLabelText('Style-URL (externe Vektorkarte)')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Min. Zoom')).toBeInTheDocument()
+    expect(screen.getByLabelText('Max. Zoom')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Attribution'), { target: { value: 'Offline credit' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mockCreateMapLayer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source_kind: 'protomaps_offline',
+          attribution: 'Offline credit',
+          style_url: undefined,
+        }),
+      ),
+    )
+  })
+
+  it('shows the localized host resolution failure instead of the server message', async () => {
+    mockCreateMapLayer.mockRejectedValue(
+      new ApiError(422, 'internal resolver detail', {
+        error: 'host_resolution_failed',
+        message: 'internal resolver detail',
+      }),
+    )
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Map' } })
+    fireEvent.change(screen.getByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(
+      await screen.findByText(
+        'Der Kartenserver konnte nicht gefunden werden. Prüfe die Adresse oder versuche es später erneut.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('internal resolver detail')).not.toBeInTheDocument()
+  })
+
+  it('does not send edited raster metadata when creating an external vector style', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Vector map' } })
+    fireEvent.input(screen.getByLabelText('Min. Zoom'), { target: { value: '18' } })
+    fireEvent.input(screen.getByLabelText('Max. Zoom'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('Attribution'), { target: { value: 'x'.repeat(501) } })
+    const source = screen
+      .getAllByRole('combobox')
+      .find(element => element.querySelector('option[value="vector_style"]'))!
+    fireEvent.change(source, { target: { value: 'vector_style' } })
+    fireEvent.change(screen.getByLabelText('Style-URL (externe Vektorkarte)'), {
+      target: { value: 'https://maps.example.org/style.json' },
+    })
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(mockCreateMapLayer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source_kind: 'vector_style',
+          attribution: null,
+          min_zoom: null,
+          max_zoom: null,
+        }),
+      ),
+    )
   })
 })

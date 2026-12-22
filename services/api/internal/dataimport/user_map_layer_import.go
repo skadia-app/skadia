@@ -13,12 +13,11 @@ import (
 )
 
 // checkUserMapLayerImportRow applies the checks the map layer API runs on a
-// new layer to an imported user_map_layers row: the tile and style addresses
-// must pass the checks of model.ValidateURLTemplate / model.ValidateStyleURL
-// (https only, no private or internal hosts), here through the import's
-// address checker, and the attribution is sanitized the same way. It returns
-// a skip reason when the row must not be imported, and warnings to report
-// once the row is inserted; the row is changed in place.
+// new layer to an imported user_map_layers row: all rules of
+// model.MapLayerFields and the servers of its address (https only, no private
+// or internal hosts), here through the import's address checker. The values are
+// replaced in place by the ones the API stores. It returns a skip reason when the
+// row must not be imported, and warnings to report once the row is inserted.
 //
 // An address whose host cannot be resolved during the import (a host that no
 // longer exists, or no DNS on the importing server) is imported with a
@@ -28,30 +27,18 @@ import (
 // layer; skipping would lose layers only because the import ran offline.
 // The warning names only the field: the lookup error may name the resolver.
 func checkUserMapLayerImportRow(row map[string]any, addresses *model.LayerAddressChecker) (skip string, warnings []string) {
-	check := func(field string, validate func(string) error) string {
-		v, ok := row[field].(string)
-		if !ok || v == "" {
-			return ""
+	layer, err := model.NewMapLayerFields(model.OwnMapLayer, row, addresses)
+	if err != nil {
+		field := "layer"
+		if invalid, ok := errors.AsType[*model.MapLayerFieldError](err); ok {
+			field = invalid.Field
 		}
-		err := validate(v)
-		switch {
-		case err == nil:
-		case errors.Is(err, model.ErrHostResolutionFailed):
-			warnings = append(warnings, fmt.Sprintf("imported, but the address could not be checked (%s)", field))
-		default:
-			return fmt.Sprintf("invalid %s: %v", field, err)
+		if !errors.Is(err, model.ErrHostResolutionFailed) {
+			return fmt.Sprintf("invalid %s: %v", field, err), nil
 		}
-		return ""
+		warnings = append(warnings, fmt.Sprintf("imported, but the address could not be checked (%s)", field))
 	}
-	if reason := check("url_template", addresses.URLTemplate); reason != "" {
-		return reason, nil
-	}
-	if reason := check("style_url", addresses.StyleURL); reason != "" {
-		return reason, nil
-	}
-	if v, ok := row["attribution"].(string); ok {
-		row["attribution"] = model.SanitizeAttribution(v)
-	}
+	layer.WriteTo(row)
 	return "", warnings
 }
 

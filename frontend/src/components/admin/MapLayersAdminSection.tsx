@@ -20,8 +20,19 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import MapAddressField from '@/components/MapAddressField'
+import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
-import { changedTileTemplateError, isTileTemplateErrorCode, type TileTemplateErrorCode } from '@/lib/tileTemplate'
+import {
+  changedValues,
+  emptyLayerForm,
+  layerFormValues,
+  newLayerFormValues,
+  layerSaveErrorText,
+  layerToForm,
+  type MapLayerForm,
+  zoomLimitsInvalid,
+} from '@/lib/mapLayerForm'
+import { changedTileTemplateError } from '@/lib/tileTemplate'
 
 function mapLayerLabels(t: TFunction) {
   return {
@@ -50,10 +61,10 @@ function mapLayerLabels(t: TFunction) {
     toastDeleted: t('mapLayersAdmin.toasts.deleted'),
     toastSortSaved: t('mapLayersAdmin.toasts.sortSaved'),
     toastError: t('common.viewLoadError'),
-    toastOutdated: t('mapLayersAdmin.toasts.outdated'),
+    toastOutdated: t('mapLayers.changedMeanwhile'),
     toastFieldImmutable: t('mapLayersAdmin.toasts.fieldImmutable'),
     toastPrivateAddress: t('mapLayersAdmin.toasts.privateAddress'),
-    addressError: (code: TileTemplateErrorCode) => t(`mapLayers.addressErrors.${code}`),
+    saveError: (code: string) => layerSaveErrorText(code, t),
     fieldName: t('mapLayersAdmin.fields.name'),
     fieldRole: t('mapLayersAdmin.fields.role'),
     fieldRoleBase: t('mapLayersAdmin.fields.roleBase'),
@@ -64,9 +75,8 @@ function mapLayerLabels(t: TFunction) {
     sourceKindProtomapsOffline: t('mapLayersAdmin.sourceKinds.protomapsOffline'),
     fieldUrlTemplate: t('mapLayersAdmin.fields.urlTemplate'),
     fieldStyleUrl: t('mapLayersAdmin.fields.styleUrl'),
+    fieldUrlEmptyHint: t('components.userCustomLayers.validation.urlRequired'),
     fieldAttribution: t('mapLayersAdmin.fields.attribution'),
-    fieldMinZoom: t('mapLayersAdmin.fields.minZoom'),
-    fieldMaxZoom: t('mapLayersAdmin.fields.maxZoom'),
     fieldDefaultOpacity: t('mapLayersAdmin.fields.defaultOpacity'),
     fieldEnabled: t('mapLayersAdmin.fields.enabled'),
     fieldRequiresCap: t('mapLayersAdmin.fields.requiresCapability'),
@@ -84,84 +94,24 @@ type MapLayerLabels = ReturnType<typeof mapLayerLabels>
 
 // ── Layer form state ──────────────────────────────────────────────────────────
 
-interface LayerFormState {
-  name: string
-  role: MapLayerRole
-  source_kind: MapLayerSourceKind
-  url_template: string
-  style_url: string
-  attribution: string
-  min_zoom: string
-  max_zoom: string
-  default_opacity_pct: string // 0–100, converted on submit
+interface AdminLayerForm extends MapLayerForm {
   enabled: boolean
   requires_capability: string // empty = none
-  labels_peaks: boolean
 }
 
-function emptyForm(): LayerFormState {
-  return {
-    name: '',
-    role: 'base',
-    source_kind: 'raster_tiles',
-    url_template: '',
-    style_url: '',
-    attribution: '',
-    min_zoom: '0',
-    max_zoom: '22',
-    default_opacity_pct: '100',
-    enabled: true,
-    requires_capability: '',
-    labels_peaks: false,
-  }
-}
+const emptyForm = (): AdminLayerForm => ({ ...emptyLayerForm('base'), enabled: true, requires_capability: '' })
 
-function layerToForm(l: MapLayer): LayerFormState {
-  return {
-    name: l.name,
-    role: l.role,
-    source_kind: l.source_kind,
-    url_template: l.url_template ?? '',
-    style_url: l.style_url ?? '',
-    attribution: l.attribution ?? '',
-    min_zoom: l.min_zoom != null ? String(l.min_zoom) : '',
-    max_zoom: l.max_zoom != null ? String(l.max_zoom) : '',
-    default_opacity_pct: String(l.default_opacity ?? 100),
-    enabled: l.enabled,
-    requires_capability: l.requires_capability ?? '',
-    labels_peaks: l.labels_peaks ?? false,
-  }
-}
+const adminLayerToForm = (layer: MapLayer): AdminLayerForm => ({
+  ...layerToForm(layer),
+  enabled: layer.enabled,
+  requires_capability: layer.requires_capability ?? '',
+})
 
-function formToBody(f: LayerFormState): Partial<MapLayer> {
-  const urlTemplate = f.url_template.trim()
-  const styleUrl = f.style_url.trim()
-  const body: Partial<MapLayer> = {
-    name: f.name,
-    role: f.role,
-    source_kind: f.source_kind,
-    attribution: f.attribution || undefined,
-    min_zoom: f.min_zoom !== '' ? Number(f.min_zoom) : undefined,
-    max_zoom: f.max_zoom !== '' ? Number(f.max_zoom) : undefined,
-    default_opacity: Number(f.default_opacity_pct),
-    enabled: f.enabled,
-    requires_capability: f.requires_capability || undefined,
-    labels_peaks: f.labels_peaks,
-  }
-  if (f.source_kind === 'raster_tiles') {
-    body.url_template = urlTemplate || undefined
-    body.style_url = undefined
-  } else {
-    body.style_url = f.source_kind === 'vector_style' ? styleUrl || undefined : undefined
-    body.url_template = undefined
-  }
-  if (f.source_kind === 'vector_style') {
-    delete body.attribution
-    delete body.min_zoom
-    delete body.max_zoom
-  }
-  return body
-}
+const formToBody = (form: AdminLayerForm, storedLayer?: MapLayer) => ({
+  ...(storedLayer ? layerFormValues(form, storedLayer.url_template) : newLayerFormValues(form)),
+  enabled: form.enabled,
+  requires_capability: form.requires_capability || null,
+})
 
 // ── Layer modal ───────────────────────────────────────────────────────────────
 
@@ -176,45 +126,34 @@ interface LayerModalProps {
 function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerModalProps) {
   const { addToast } = useToast()
   const qc = useQueryClient()
-  const [form, setForm] = useState<LayerFormState>(() => (layer ? layerToForm(layer) : emptyForm()))
+  const [form, setForm] = useState<AdminLayerForm>(() => (layer ? adminLayerToForm(layer) : emptyForm()))
 
-  function patch(update: Partial<LayerFormState>) {
+  function patch(update: Partial<AdminLayerForm>) {
     setForm(prev => ({ ...prev, ...update }))
   }
 
   const saveMut = useMutation({
     mutationFn: async () => {
       if (layer) {
-        // Build a diff-only patch: compare form values against the original
-        // layer and send only changed fields. key, source_kind, and role are
-        // immutable server-side — always strip them from PATCH bodies.
-        const full = formToBody(form)
-        const original = layerToForm(layer)
-        const patch: Partial<MapLayer> = {}
-
-        if (form.name !== original.name) patch.name = full.name
-        if (form.source_kind !== 'vector_style' && form.attribution !== original.attribution)
-          patch.attribution = full.attribution
-        if (form.source_kind !== 'vector_style' && form.min_zoom !== original.min_zoom) patch.min_zoom = full.min_zoom
-        if (form.source_kind !== 'vector_style' && form.max_zoom !== original.max_zoom) patch.max_zoom = full.max_zoom
-        if (form.default_opacity_pct !== original.default_opacity_pct) patch.default_opacity = full.default_opacity
-        if (form.enabled !== original.enabled) patch.enabled = full.enabled
-        if (form.requires_capability !== original.requires_capability)
-          patch.requires_capability = full.requires_capability
-        if (form.labels_peaks !== original.labels_peaks) patch.labels_peaks = full.labels_peaks
-
-        // URL fields require the If-Match header on change
-        const urlChanged =
-          form.url_template.trim() !== (layer.url_template ?? '') || form.style_url.trim() !== (layer.style_url ?? '')
-        if (urlChanged) {
-          patch.url_template = full.url_template
-          patch.style_url = full.style_url
+        // source_kind and role of a stored layer cannot be changed.
+        const {
+          role: _role,
+          source_kind: _kind,
+          ...changes
+        } = changedValues(formToBody(form, layer), formToBody(adminLayerToForm(layer), layer))
+        // A style owns these fields, even after a temporary source selection.
+        if (layer.source_kind === 'vector_style' && form.source_kind === 'vector_style') {
+          delete changes.attribution
+          delete changes.min_zoom
+          delete changes.max_zoom
         }
+        // A changed address requires the If-Match header.
+        const urlChanged = 'url_template' in changes || 'style_url' in changes
 
         // Only send the request when there is actually something to change.
         // An empty PATCH body would either 200 no-op or 400 depending on backend.
-        if (Object.keys(patch).length > 0) {
-          await patchMapLayer(layer.id, patch, urlChanged ? layer.updated_at : undefined)
+        if (Object.keys(changes).length > 0) {
+          await patchMapLayer(layer.id, changes, urlChanged ? layer.updated_at : undefined)
         }
       } else {
         await createMapLayer(formToBody(form))
@@ -238,7 +177,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           onClose()
           return
         }
-        if (code === 'field_immutable') {
+        if (code === 'system_layer_field_immutable') {
           addToast({ type: 'error', title: labels.toastFieldImmutable, duration: 0 })
           return
         }
@@ -246,8 +185,9 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           addToast({ type: 'error', title: labels.toastPrivateAddress, duration: 0 })
           return
         }
-        if (isTileTemplateErrorCode(code)) {
-          addToast({ type: 'error', title: labels.addressError(code), duration: 0 })
+        const saveError = labels.saveError(code)
+        if (saveError) {
+          addToast({ type: 'error', title: saveError, duration: 0 })
           return
         }
         addToast({ type: 'error', title: labels.toastError, message: err.body, duration: 0 })
@@ -255,18 +195,17 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
       }
       // Fallback: string-match for non-ApiError throws (network errors etc.)
       const msg = err instanceof Error ? err.message : String(err)
-      if (msg.includes('field_immutable')) {
-        addToast({ type: 'error', title: labels.toastFieldImmutable, duration: 0 })
-        return
-      }
       addToast({ type: 'error', title: labels.toastError, message: msg, duration: 0 })
     },
   })
 
   const isVectorSource = form.source_kind !== 'raster_tiles'
-  const addressInvalid =
-    !isVectorSource &&
-    (form.url_template.trim() === '' || changedTileTemplateError(form.url_template, layer?.url_template) !== null)
+  const isVectorStyle = form.source_kind === 'vector_style'
+  const zoomInvalid = !isVectorStyle && zoomLimitsInvalid(form, layer)
+  const addressInvalid = isVectorStyle
+    ? form.style_url.trim() === ''
+    : !isVectorSource &&
+      (form.url_template.trim() === '' || changedTileTemplateError(form.url_template, layer?.url_template) !== null)
 
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-lg">
@@ -341,30 +280,45 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             maxZoom={form.max_zoom}
             onChange={patch}
           />
-        ) : form.source_kind === 'vector_style' ? (
+        ) : isVectorStyle ? (
           <div className="space-y-1">
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            <label
+              htmlFor="layer-modal-style-url"
+              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+            >
               {labels.fieldStyleUrl}
             </label>
             <input
+              id="layer-modal-style-url"
               type="url"
               required
+              aria-invalid={addressInvalid}
+              aria-describedby={addressInvalid ? 'layer-modal-style-url-required' : undefined}
               value={form.style_url}
               onChange={e => patch({ style_url: e.target.value })}
               placeholder="https://example.com/style.json"
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
             />
+            {addressInvalid && (
+              <p id="layer-modal-style-url-required" className="text-xs text-red-500 dark:text-red-400">
+                {labels.fieldUrlEmptyHint}
+              </p>
+            )}
           </div>
         ) : null}
 
-        {form.source_kind !== 'vector_style' && (
+        {/* A vector style supplies its own attribution and zoom range. */}
+        {!isVectorStyle && (
           <>
-            {/* Attribution */}
             <div className="space-y-1">
-              <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              <label
+                htmlFor="layer-modal-attribution"
+                className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+              >
                 {labels.fieldAttribution}
               </label>
               <textarea
+                id="layer-modal-attribution"
                 value={form.attribution}
                 onChange={e => patch({ attribution: e.target.value })}
                 rows={2}
@@ -372,35 +326,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
               />
             </div>
 
-            {/* Zoom range */}
-            <div className="flex gap-3">
-              <div className="flex-1 space-y-1">
-                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                  {labels.fieldMinZoom}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={24}
-                  value={form.min_zoom}
-                  onChange={e => patch({ min_zoom: e.target.value })}
-                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-                />
-              </div>
-              <div className="flex-1 space-y-1">
-                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                  {labels.fieldMaxZoom}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={24}
-                  value={form.max_zoom}
-                  onChange={e => patch({ max_zoom: e.target.value })}
-                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-                />
-              </div>
-            </div>
+            <MapZoomFields id="layer-modal" form={form} invalid={zoomInvalid} onChange={patch} />
           </>
         )}
 
@@ -475,12 +401,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           <button
             type="button"
             onClick={() => saveMut.mutate()}
-            disabled={
-              saveMut.isPending ||
-              !form.name.trim() ||
-              (form.source_kind === 'vector_style' && !form.style_url.trim()) ||
-              addressInvalid
-            }
+            disabled={saveMut.isPending || !form.name.trim() || addressInvalid || zoomInvalid}
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {saveMut.isPending ? labels.modalSaving : labels.modalSave}

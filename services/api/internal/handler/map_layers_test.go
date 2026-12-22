@@ -28,6 +28,16 @@ func newMapLayerHandler(t *testing.T) *Handler {
 	return &Handler{DB: &database.DB{Pool: pool}}
 }
 
+// makeTestVectorLayer turns a layer of insertTestMapLayer into a vector style.
+func makeTestVectorLayer(t *testing.T, h *Handler, id int64) {
+	t.Helper()
+	if _, err := h.DB.Pool.Exec(context.Background(),
+		`UPDATE map_layers SET source_kind = 'vector_style', url_template = NULL, style_url = $1 WHERE id = $2`,
+		handlerTestVectorStyleURL, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // insertTestMapLayer inserts a non-system raster layer directly via SQL and
 // schedules cleanup. Bypasses the handler so tests can PATCH otherwise-immutable
 // fields (url_template, style_url, etc.) without triggering ErrSystemLayerImmutable.
@@ -293,6 +303,7 @@ func TestPatchMapLayer_OpacityFractional_Rejected(t *testing.T) {
 func TestPatchMapLayer_StyleURLTooLong(t *testing.T) {
 	h := newMapLayerHandler(t)
 	id := insertTestMapLayer(t, h, "style-long-"+strconv.FormatInt(time.Now().UnixNano(), 36), "Style Long")
+	makeTestVectorLayer(t, h, id)
 
 	long := "https://example.com/" + strings.Repeat("x", 2050) + "/style.json"
 	body := map[string]any{"style_url": long}
@@ -321,6 +332,7 @@ func TestPatchMapLayer_StyleURLTooLong(t *testing.T) {
 func TestPatchMapLayer_StyleURLBadScheme(t *testing.T) {
 	h := newMapLayerHandler(t)
 	id := insertTestMapLayer(t, h, "style-scheme-"+strconv.FormatInt(time.Now().UnixNano(), 36), "Style Scheme")
+	makeTestVectorLayer(t, h, id)
 
 	body := map[string]any{"style_url": "ftp://example.com/style.json"}
 	b, _ := json.Marshal(body)
@@ -345,9 +357,12 @@ func TestMapLayerAdmin_PlainHTTPRejected(t *testing.T) {
 	id := insertTestMapLayer(t, h, "plain-http-"+strconv.FormatInt(time.Now().UnixNano(), 36), "Plain HTTP")
 
 	for _, body := range []map[string]any{
-		{"style_url": "http://tiles.example.org/styles/basic.json"},
 		{"url_template": "http://tiles.example.org/{z}/{x}/{y}.png"},
+		{"style_url": "http://tiles.example.org/styles/basic.json"},
 	} {
+		if _, style := body["style_url"]; style {
+			makeTestVectorLayer(t, h, id)
+		}
 		b, _ := json.Marshal(body)
 		req := httptest.NewRequest(http.MethodPatch, "/admin/map-layers/"+strconv.FormatInt(id, 10), bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")

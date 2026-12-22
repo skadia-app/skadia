@@ -102,27 +102,29 @@ var (
 // references (e.g. own backend endpoints) belong on relative /api/v1/ paths,
 // not on absolute internal-IP/hostname URLs. blockPrivateIPs=false remains
 // available for tests / dry-run paths only.
-func ValidateURLTemplate(tpl string, blockPrivateIPs bool) error {
-	check := noHostCheck
-	if blockPrivateIPs {
-		ctx, cancel := context.WithTimeout(context.Background(), addressLookupTimeout)
-		defer cancel()
-		check = resolvingHostCheck(ctx, nil)
+func ValidateURLTemplate(ctx context.Context, tpl string, blockPrivateIPs bool) error {
+	if !blockPrivateIPs {
+		return validateURLTemplate(tpl, noHostCheck)
 	}
-	return validateURLTemplate(tpl, check, true)
+	return validateNewURLTemplate(ctx, tpl, nil)
 }
 
-// ValidateStoredURLTemplate is only for a url_template that a layer already
-// stores and that is sent back unchanged. Rules that were added later must not
-// keep the other fields of such a layer from being edited: it may still have
-// the older form (see olderTileTemplateHosts) and a plain http address. The host
-// is checked without a DNS lookup (private IP literals and blocked hostnames
-// only), so an edit does not depend on the stored host still resolving.
-func ValidateStoredURLTemplate(tpl string) error {
-	if hosts, err := olderTileTemplateHosts(tpl, false); err == nil && checkHosts(hosts, blockPrivateHostLiteral) == nil {
-		return nil
-	}
-	return validateURLTemplate(tpl, blockPrivateHostLiteral, false)
+func validateNewURLTemplate(ctx context.Context, tpl string, lookup HostLookup) error {
+	ctx, cancel := context.WithTimeout(ctx, addressLookupTimeout)
+	defer cancel()
+	return validateURLTemplate(tpl, resolvingHostCheck(ctx, lookup))
+}
+
+// NewLayerAddress validates the address of a new layer or a changed address
+// with the lookups bound to Context.
+type NewLayerAddress struct{ Context context.Context }
+
+func (a NewLayerAddress) URLTemplate(tpl string) error {
+	return ValidateURLTemplate(a.Context, tpl, true)
+}
+
+func (a NewLayerAddress) StyleURL(style string) error {
+	return ValidateStyleURL(a.Context, style, true)
 }
 
 // validateImportedURLTemplate is for a url_template from an export, which may
@@ -131,9 +133,9 @@ func validateImportedURLTemplate(tpl string, check hostCheck) error {
 	if strings.Contains(urlAuthority(tpl), "@") {
 		return errTileTemplateCredentials()
 	}
-	hosts, err := tileTemplateHosts(tpl, true)
+	hosts, err := tileTemplateHosts(tpl)
 	if err != nil {
-		olderHosts, olderErr := olderTileTemplateHosts(tpl, true)
+		olderHosts, olderErr := olderTileTemplateHosts(tpl)
 		if olderErr != nil {
 			return err
 		}
@@ -143,7 +145,7 @@ func validateImportedURLTemplate(tpl string, check hostCheck) error {
 }
 
 // hostCheck checks the host of an absolute layer URL: noHostCheck (tests and
-// dry runs only), blockPrivateHostLiteral (no lookup) or a resolvingHostCheck.
+// dry runs only), a resolvingHostCheck or the one of a LayerAddressChecker.
 type hostCheck func(host string) error
 
 func noHostCheck(string) error { return nil }
@@ -154,8 +156,8 @@ func resolvingHostCheck(ctx context.Context, lookup HostLookup) hostCheck {
 	return func(host string) error { return blockPrivateHost(ctx, host, lookup) }
 }
 
-func validateURLTemplate(tpl string, check hostCheck, requireHTTPS bool) error {
-	hosts, err := tileTemplateHosts(tpl, requireHTTPS)
+func validateURLTemplate(tpl string, check hostCheck) error {
+	hosts, err := tileTemplateHosts(tpl)
 	if err != nil {
 		return err
 	}
@@ -190,8 +192,8 @@ var (
 // every server the first {switch:...} names, the only one the web interface
 // expands. {z}, {x} and {y} in the host name are filled with 1, so other hosts
 // they lead to are not seen and only the browser may load such an address. For
-// stored and imported addresses only.
-func olderTileTemplateHosts(tpl string, requireHTTPS bool) ([]string, error) {
+// imported addresses only.
+func olderTileTemplateHosts(tpl string) ([]string, error) {
 	if len(tpl) > tileTemplateMaxLen {
 		return nil, errors.New("url_template too long")
 	}
@@ -215,7 +217,7 @@ func olderTileTemplateHosts(tpl string, requireHTTPS bool) ([]string, error) {
 	}
 	var hosts []string
 	for _, address := range addresses {
-		u, err := parseLayerURL(reSwitch.ReplaceAllString(address, "a"), requireHTTPS)
+		u, err := parseLayerURL(reSwitch.ReplaceAllString(address, "a"))
 		if err != nil {
 			return nil, err
 		}
@@ -234,15 +236,15 @@ var (
 )
 
 // parseLayerURL parses an absolute layer address without placeholders.
-func parseLayerURL(address string, requireHTTPS bool) (*url.URL, error) {
+func parseLayerURL(address string) (*url.URL, error) {
 	u, err := url.Parse(address)
 	if err != nil {
 		return nil, errAddressInvalid
 	}
-	if u.Scheme == "http" && requireHTTPS {
+	if u.Scheme == "http" {
 		return nil, ErrHTTPSRequired
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
+	if u.Scheme != "https" {
 		return nil, errAddressStart
 	}
 	// Without a host here, browsers take one from what follows
@@ -368,21 +370,15 @@ func blockResolvedHost(ctx context.Context, host string, lookup HostLookup) erro
 //     RFC1918 / loopback / link-local / ULA ranges are rejected (SSRF defense).
 //
 // The 2048-char limit mirrors the DB CHECK constraint.
-func ValidateStyleURL(s string, blockPrivateIPs bool) error {
+func ValidateStyleURL(ctx context.Context, s string, blockPrivateIPs bool) error {
 	check := noHostCheck
 	if blockPrivateIPs {
-		check = resolvingHostCheck(context.Background(), nil)
+		check = resolvingHostCheck(ctx, nil)
 	}
-	return validateStyleURL(s, check, true)
+	return validateStyleURL(s, check)
 }
 
-// ValidateStoredStyleURL is the style_url counterpart of
-// ValidateStoredURLTemplate: no https requirement and no DNS lookup.
-func ValidateStoredStyleURL(s string) error {
-	return validateStyleURL(s, blockPrivateHostLiteral, false)
-}
-
-func validateStyleURL(s string, hosts hostCheck, requireHTTPS bool) error {
+func validateStyleURL(s string, hosts hostCheck) error {
 	// Strip accidental leading/trailing whitespace before any check so a URL
 	// pasted with surrounding spaces is accepted rather than producing a cryptic
 	// parse error.
@@ -405,10 +401,10 @@ func validateStyleURL(s string, hosts hostCheck, requireHTTPS bool) error {
 	if err != nil {
 		return fmt.Errorf("style_url %w", errAddressInvalid)
 	}
-	if u.Scheme == "http" && requireHTTPS {
+	if u.Scheme == "http" {
 		return fmt.Errorf("style_url: %w", ErrHTTPSRequired)
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
+	if u.Scheme != "https" {
 		return ErrStyleURLInvalid
 	}
 	if u.Hostname() == "" {

@@ -1,0 +1,504 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+const testTemplate = "https://tiles.example.org/{z}/{x}/{y}.png"
+
+func rasterFields() MapLayerFields {
+	return MapLayerFields{
+		Role: "overlay", Name: "Contours", SourceKind: "raster_tiles", URLTemplate: new(testTemplate),
+		Attribution: new("Example"), MinZoom: new(int16(4)), MaxZoom: new(int16(12)), DefaultOpacity: 80, Enabled: true,
+	}
+}
+
+func fieldErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if invalid, ok := errors.AsType[*MapLayerFieldError](err); ok {
+		return invalid.Code
+	}
+	return "no field error: " + err.Error()
+}
+
+func storedRaster() (MapLayerFields, error) { return rasterFields(), nil }
+
+// addressRecorder answers every address check with err.
+type addressRecorder struct {
+	err     error
+	checked []string
+}
+
+func (r *addressRecorder) URLTemplate(tpl string) error {
+	r.checked = append(r.checked, tpl)
+	return r.err
+}
+func (r *addressRecorder) StyleURL(style string) error { return r.URLTemplate(style) }
+
+func TestMapLayerFields_Apply(t *testing.T) {
+	stored := rasterFields()
+	layer := stored
+	err := layer.apply(map[string]any{
+		"name": "  Summits ", "attribution": `<b>By</b> <script>x</script>Example`,
+		"min_zoom": nil, "max_zoom": float64(9), "enabled": false, "sort_order": float64(-5), "unknown": true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := rasterFields()
+	want.Name, want.Attribution, want.MinZoom, want.MaxZoom = "Summits", new("By Example"), nil, new(int16(9))
+	want.Enabled, want.SortOrder = false, -5
+	if !reflect.DeepEqual(layer, want) {
+		t.Errorf("got %+v, want %+v", layer, want)
+	}
+	// The copy it was made from keeps its values: both shared the pointers.
+	if !reflect.DeepEqual(stored, rasterFields()) {
+		t.Errorf("the stored layer changed: %+v", stored)
+	}
+}
+
+func TestMapLayerFields_Apply_EmptyTextsBecomeNull(t *testing.T) {
+	layer := rasterFields()
+	if err := layer.apply(map[string]any{"attribution": "  ", "url_template": "", "style_url": " "}); err != nil {
+		t.Fatal(err)
+	}
+	if layer.Attribution != nil || layer.URLTemplate != nil || layer.StyleURL != nil {
+		t.Errorf("got %+v", layer)
+	}
+}
+
+// Addresses are stored without surrounding spaces, but spaces alone are no
+// change of an address stored with them.
+func TestMapLayerFields_Apply_TrimsAddresses(t *testing.T) {
+	layer := rasterFields()
+	if err := layer.apply(map[string]any{"url_template": " https://other.example.org/{z}/{x}/{y}.png "}); err != nil {
+		t.Fatal(err)
+	}
+	if *layer.URLTemplate != "https://other.example.org/{z}/{x}/{y}.png" {
+		t.Errorf("stored %q", *layer.URLTemplate)
+	}
+	spaced := rasterFields()
+	spaced.URLTemplate = new(" " + testTemplate)
+	layer = spaced
+	if err := layer.apply(map[string]any{"url_template": testTemplate + " "}); err != nil {
+		t.Fatal(err)
+	}
+	if changed := layer.changedSince(spaced); len(changed) != 0 {
+		t.Errorf("changed %v", changed)
+	}
+}
+
+func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
+	codes := map[string]string{
+		"role": "invalid_role", "name": "invalid_name", "source_kind": "invalid_source_kind",
+		"url_template": "invalid_url", "style_url": "invalid_style_url", "attribution": "invalid_attribution",
+		"min_zoom": "invalid_zoom_range", "max_zoom": "invalid_zoom_range", "default_opacity": "invalid_opacity",
+		"enabled": "invalid_enabled", "sort_order": "invalid_sort_order", "labels_peaks": "invalid_labels_peaks",
+	}
+	if len(codes) != len(mapLayerFields) {
+		t.Fatalf("%d fields tested, there are %d", len(codes), len(mapLayerFields))
+	}
+	optional := []string{"url_template", "style_url", "attribution", "min_zoom", "max_zoom"}
+	for field, code := range codes {
+		wrong := []any{map[string]any{}, []any{"x"}}
+		if !slices.Contains(optional, field) {
+			wrong = append(wrong, nil)
+		}
+		switch field {
+		case "enabled", "labels_peaks":
+			wrong = append(wrong, "true", float64(1))
+		case "min_zoom", "max_zoom", "default_opacity", "sort_order":
+			wrong = append(wrong, "4", true, 4.5, 1e30)
+		default:
+			wrong = append(wrong, true, float64(1))
+		}
+		for _, value := range wrong {
+			layer := rasterFields()
+			if got := fieldErrorCode(layer.apply(map[string]any{field: value})); got != code {
+				t.Errorf("%s = %v: code %q, want %q", field, value, got, code)
+			}
+		}
+	}
+}
+
+func TestMapLayerFieldsCheckRules(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit  func(*MapLayerFields)
+		scope MapLayerScope
+		code  string
+	}{
+		"valid raster": {func(*MapLayerFields) {}, OwnMapLayer, ""},
+		"valid style": {func(f *MapLayerFields) {
+			f.SourceKind, f.URLTemplate, f.StyleURL = "vector_style", nil, new("https://tiles.example.org/style.json")
+		}, OwnMapLayer, ""},
+		"offline map of the instance": {func(f *MapLayerFields) { f.SourceKind, f.URLTemplate = "protomaps_offline", nil }, InstanceMapLayer, ""},
+		"offline map of a user":       {func(f *MapLayerFields) { f.SourceKind, f.URLTemplate = "protomaps_offline", nil }, OwnMapLayer, "invalid_source_kind"},
+		"offline map with an address": {func(f *MapLayerFields) { f.SourceKind = "protomaps_offline" }, InstanceMapLayer, "url_source_kind_mismatch"},
+		"unknown kind":                {func(f *MapLayerFields) { f.SourceKind = "other" }, InstanceMapLayer, "invalid_source_kind"},
+		"raster without address":      {func(f *MapLayerFields) { f.URLTemplate = nil }, OwnMapLayer, "url_source_kind_mismatch"},
+		"raster with a style":         {func(f *MapLayerFields) { f.StyleURL = new("/api/v1/style.json") }, OwnMapLayer, "url_source_kind_mismatch"},
+		"role":                        {func(f *MapLayerFields) { f.Role = "top" }, OwnMapLayer, "invalid_role"},
+		"no name":                     {func(f *MapLayerFields) { f.Name = "" }, OwnMapLayer, "name_required"},
+		"200 characters":              {func(f *MapLayerFields) { f.Name = strings.Repeat("ü", 200) }, OwnMapLayer, ""},
+		"201 characters":              {func(f *MapLayerFields) { f.Name = strings.Repeat("ü", 201) }, OwnMapLayer, "name_too_long"},
+		"attribution fits":            {func(f *MapLayerFields) { f.Attribution = new(strings.Repeat("ü", 500)) }, OwnMapLayer, ""},
+		"attribution too long":        {func(f *MapLayerFields) { f.Attribution = new(strings.Repeat("ü", 501)) }, OwnMapLayer, "attribution_too_long"},
+		"zoom below 0":                {func(f *MapLayerFields) { f.MinZoom = new(int16(-1)) }, OwnMapLayer, "invalid_zoom_range"},
+		"zoom above 24":               {func(f *MapLayerFields) { f.MaxZoom = new(int16(25)) }, OwnMapLayer, "invalid_zoom_range"},
+		"zoom limits swapped":         {func(f *MapLayerFields) { f.MinZoom = new(int16(13)) }, OwnMapLayer, "invalid_zoom_range"},
+		"equal zoom limits":           {func(f *MapLayerFields) { f.MinZoom = new(int16(12)) }, OwnMapLayer, ""},
+		"one zoom limit":              {func(f *MapLayerFields) { f.MinZoom, f.MaxZoom = new(int16(20)), nil }, OwnMapLayer, ""},
+		"opacity":                     {func(f *MapLayerFields) { f.DefaultOpacity = 101 }, OwnMapLayer, "invalid_opacity"},
+		"sort order":                  {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
+	} {
+		layer := rasterFields()
+		tc.edit(&layer)
+		if got := fieldErrorCode(layer.checkRules(tc.scope, nil)); got != tc.code {
+			t.Errorf("%s: code %q, want %q", name, got, tc.code)
+		}
+	}
+}
+
+// A layer stored before a rule existed can be edited, but the fields of the
+// rule cannot be changed to other values that break it.
+func TestMapLayerFieldsCheckRules_OnlyForChangedFields(t *testing.T) {
+	layer := rasterFields()
+	layer.MinZoom = new(int16(15))
+	for changed, code := range map[string]string{
+		"name": "", "enabled": "", "min_zoom": "invalid_zoom_range", "max_zoom": "invalid_zoom_range",
+	} {
+		if got := fieldErrorCode(layer.checkRules(OwnMapLayer, []string{changed})); got != code {
+			t.Errorf("%s changed: code %q, want %q", changed, got, code)
+		}
+	}
+	if err := layer.checkRules(OwnMapLayer, []string{}); err != nil {
+		t.Errorf("nothing changed: %v", err)
+	}
+}
+
+func TestMapLayerFieldsCheckAddresses_ErrorCodes(t *testing.T) {
+	for _, tc := range []struct {
+		err             error
+		template, style string
+	}{
+		{nil, "", ""},
+		{&TileTemplateError{TileTemplateTooLong, "too long"}, TileTemplateTooLong, TileTemplateTooLong},
+		{ErrPrivateIPBlocked, "private_address_blocked", "private_address_blocked"},
+		{ErrIPv6ULABlocked, "private_address_blocked", "private_address_blocked"},
+		{ErrBlockedHostname, "private_address_blocked", "private_address_blocked"},
+		{fmt.Errorf("wrapped: %w", ErrHostResolutionFailed), "host_resolution_failed", "host_resolution_failed"},
+		{ErrHTTPSRequired, "https_required", "https_required"},
+		{ErrStyleURLTooLong, "style_url_too_long", "style_url_too_long"},
+		{ErrInvalidHost, "invalid_url", "invalid_style_url"},
+	} {
+		raster := rasterFields()
+		if got := fieldErrorCode(raster.checkAddresses(&addressRecorder{err: tc.err})); got != tc.template {
+			t.Errorf("url_template, %v: code %q, want %q", tc.err, got, tc.template)
+		}
+		vector := MapLayerFields{SourceKind: "vector_style", StyleURL: new("https://tiles.example.org/style.json")}
+		if got := fieldErrorCode(vector.checkAddresses(&addressRecorder{err: tc.err})); got != tc.style {
+			t.Errorf("style_url, %v: code %q, want %q", tc.err, got, tc.style)
+		}
+	}
+}
+
+func TestMapLayerPatch_ChecksOnlyAChangedAddress(t *testing.T) {
+	unreachable := &addressRecorder{err: ErrHostResolutionFailed}
+	patch, err := PrepareMapLayerPatch(OwnMapLayer,
+		map[string]any{"name": "Renamed", "url_template": " " + testTemplate, "source_kind": "raster_tiles"}, storedRaster, unreachable)
+	if err != nil || len(unreachable.checked) != 0 || patch.ChangesAddress() {
+		t.Fatalf("unchanged address: %v, checked %v", err, unreachable.checked)
+	}
+	_, err = PrepareMapLayerPatch(OwnMapLayer,
+		map[string]any{"url_template": "https://other.example.org/{z}/{x}/{y}.png"}, storedRaster, unreachable)
+	if got := fieldErrorCode(err); got != "host_resolution_failed" {
+		t.Errorf("changed address: code %q", got)
+	}
+}
+
+// Without an address the layer is read only once, under the lock.
+func TestMapLayerPatch_ReadsOnlyForAnAddress(t *testing.T) {
+	failing := func() (MapLayerFields, error) { return MapLayerFields{}, errors.New("read") }
+	if _, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{"enabled": false}, failing, &addressRecorder{}); err != nil {
+		t.Error(err)
+	}
+	if _, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{"style_url": nil}, failing, &addressRecorder{}); err == nil {
+		t.Error("address without reading the layer")
+	}
+}
+
+func TestNewMapLayerFields_Defaults(t *testing.T) {
+	values := map[string]any{"name": "Contours", "url_template": testTemplate}
+	own, err := NewMapLayerFields(OwnMapLayer, values, &addressRecorder{})
+	if err != nil || own.Role != "overlay" || own.SourceKind != "raster_tiles" || !own.Enabled {
+		t.Errorf("own layer: %+v, %v", own, err)
+	}
+	_, err = NewMapLayerFields(InstanceMapLayer, values, &addressRecorder{})
+	if got := fieldErrorCode(err); got != "invalid_role" {
+		t.Errorf("instance layer without a role: code %q", got)
+	}
+	own, err = NewMapLayerFields(OwnMapLayer, values, &addressRecorder{err: ErrHostResolutionFailed})
+	if got := fieldErrorCode(err); got != "host_resolution_failed" || own.URLTemplate == nil {
+		t.Errorf("unresolvable server: code %q, %+v", got, own)
+	}
+}
+
+func TestMapLayerFieldsWriteTo(t *testing.T) {
+	layer := rasterFields()
+	layer.Attribution = nil
+	row := map[string]any{"name": " Contours ", "min_zoom": 4.0, "attribution": "", "id": 7}
+	layer.WriteTo(row)
+	if want := map[string]any{"name": "Contours", "min_zoom": int16(4), "attribution": nil, "id": 7}; !reflect.DeepEqual(row, want) {
+		t.Errorf("got %#v", row)
+	}
+}
+
+// Every field of the struct is in the table under its JSON name.
+func TestMapLayerFields_TableIsComplete(t *testing.T) {
+	var names []string
+	for field := range reflect.TypeFor[MapLayerFields]().Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		names = append(names, name)
+	}
+	if !slices.Equal(names, MapLayerFieldNames()) {
+		t.Errorf("struct %v, table %v", names, MapLayerFieldNames())
+	}
+	layer := rasterFields()
+	value := reflect.ValueOf(&layer).Elem()
+	for i, ref := range layer.Refs() {
+		if ref != value.Field(i).Addr().Interface() {
+			t.Errorf("%s points to another field", names[i])
+		}
+	}
+}
+
+// A patch that breaks a rule is refused without a lookup, also when the rule
+// holds again by the time the layer is locked.
+func TestMapLayerPatch_NoLookupForAnInvalidPatch(t *testing.T) {
+	addresses := &addressRecorder{}
+	patch, err := PrepareMapLayerPatch(OwnMapLayer,
+		map[string]any{"url_template": "https://other.example.org/{z}/{x}/{y}.png", "max_zoom": float64(2)}, storedRaster, addresses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := rasterFields()
+	if got := fieldErrorCode(patch.Apply(&locked)); got != "invalid_zoom_range" {
+		t.Errorf("code %q", got)
+	}
+	locked = rasterFields()
+	locked.MinZoom = new(int16(1))
+	if err := patch.Apply(&locked); !errors.Is(err, ErrMapLayerChanged) {
+		t.Errorf("rule holds again: %v", err)
+	}
+	if len(addresses.checked) != 0 {
+		t.Errorf("checked %v", addresses.checked)
+	}
+}
+
+func TestCheckMapLayerField(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		ok    bool
+	}{
+		{"default_opacity", float64(40), true},
+		{"default_opacity", float64(140), false},
+		{"default_opacity", "40", false},
+		{"opacity", float64(40), false},
+	} {
+		if err := CheckMapLayerField(tc.name, tc.value); (err == nil) != tc.ok {
+			t.Errorf("%s = %v: %v", tc.name, tc.value, err)
+		}
+	}
+}
+
+func TestMapLayerPatch_ChecksTheLockedLayer(t *testing.T) {
+	patch, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{"min_zoom": float64(10)}, storedRaster, &addressRecorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := rasterFields()
+	locked.MaxZoom = new(int16(8))
+	if got := fieldErrorCode(patch.Apply(&locked)); got != "invalid_zoom_range" {
+		t.Errorf("code %q", got)
+	}
+}
+
+func TestMapLayerPatch_AddressChangedMeanwhile(t *testing.T) {
+	const other, third = "https://other.example.org/{z}/{x}/{y}.png", "https://third.example.org/{z}/{x}/{y}.png"
+	for name, tc := range map[string]struct {
+		values  map[string]any
+		address string
+		want    error
+	}{
+		"address and changed row":      {map[string]any{"url_template": other}, third, ErrMapLayerChanged},
+		"old address and changed row":  {map[string]any{"url_template": testTemplate, "name": "Renamed"}, third, ErrMapLayerChanged},
+		"other field and changed row":  {map[string]any{"name": "Renamed"}, third, nil},
+		"address and unchanged row":    {map[string]any{"url_template": other}, testTemplate, nil},
+		"same address, unchanged row":  {map[string]any{"url_template": testTemplate}, testTemplate, nil},
+		"both changed to same address": {map[string]any{"url_template": other}, other, ErrMapLayerChanged},
+	} {
+		patch, err := PrepareMapLayerPatch(OwnMapLayer, tc.values, storedRaster, &addressRecorder{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		locked := rasterFields()
+		locked.URLTemplate = new(tc.address)
+		if err := patch.Apply(&locked); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
+func TestMapLayerPatch_SwitchesTheKindOfSource(t *testing.T) {
+	const style = "https://tiles.example.org/style.json"
+	addresses := &addressRecorder{}
+	values := map[string]any{"source_kind": "vector_style", "style_url": style}
+	patch, err := PrepareMapLayerPatch(OwnMapLayer, values, storedRaster, addresses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := rasterFields()
+	if err := patch.Apply(&layer); err != nil {
+		t.Fatal(err)
+	}
+	if layer.URLTemplate != nil || layer.StyleURL == nil || *layer.StyleURL != style || !patch.ChangesAddress() ||
+		!slices.Equal(addresses.checked, []string{style}) {
+		t.Errorf("got %+v, checked %v", layer, addresses.checked)
+	}
+
+	maps.DeleteFunc(values, func(field string, _ any) bool { return field == "style_url" })
+	patch, err = PrepareMapLayerPatch(OwnMapLayer, values, storedRaster, addresses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer = rasterFields()
+	if got := fieldErrorCode(patch.Apply(&layer)); got != "url_source_kind_mismatch" {
+		t.Errorf("without an address: code %q", got)
+	}
+}
+
+func TestMapLayerImmutableChanges(t *testing.T) {
+	before := MapLayer{MapLayerFields: rasterFields()}
+	after := before
+	after.Name, after.URLTemplate, after.RequiresCapability = "Renamed", new("https://other.example.org/{z}/{x}/{y}.png"), new("x")
+	if got := after.ImmutableChanges(&before); !slices.Equal(got, []string{"url_template", "requires_capability"}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+// The lookups of all servers of one address share one limit.
+func TestValidateNewURLTemplate_LimitsTheTimeOfAllLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		servers := make([]string, 0, 12)
+		for i := range 12 {
+			servers = append(servers, fmt.Sprintf("t%d", i))
+		}
+		started := time.Now()
+		err := validateNewURLTemplate(t.Context(), "https://{switch:"+strings.Join(servers, ",")+"}.example.org/{z}/{x}/{y}.png",
+			func(ctx context.Context, _ string) ([]net.IPAddr, error) {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(900 * time.Millisecond):
+					return []net.IPAddr{{IP: net.ParseIP("203.0.113.8")}}, nil
+				}
+			})
+		if took := time.Since(started); !errors.Is(err, ErrHostResolutionFailed) || took != addressLookupTimeout {
+			t.Errorf("got %v after %s", err, took)
+		}
+	})
+}
+
+func TestMapLayerFields_QuadkeyZoomRange(t *testing.T) {
+	for _, scope := range []MapLayerScope{OwnMapLayer, InstanceMapLayer} {
+		for _, min := range []*int16{nil, new(int16(0))} {
+			f := rasterFields()
+			f.URLTemplate = new("https://tiles.example.org/{quadkey}.png")
+			f.MinZoom, f.MaxZoom = min, new(int16(0))
+			if got := fieldErrorCode(f.checkRules(scope, nil)); got != "invalid_zoom_range" {
+				t.Errorf("scope %v min %v: got %q", scope, min, got)
+			}
+			for _, field := range []string{"source_kind", "url_template", "min_zoom", "max_zoom"} {
+				if got := fieldErrorCode(f.checkRules(scope, []string{field})); got != "invalid_zoom_range" {
+					t.Errorf("changed %s: got %q", field, got)
+				}
+			}
+			if err := f.checkRules(scope, []string{"name", "enabled", "sort_order"}); err != nil {
+				t.Errorf("unrelated legacy edit: %v", err)
+			}
+			f.MaxZoom = new(int16(1))
+			if err := f.checkRules(scope, nil); err != nil {
+				t.Errorf("quadkey range including zoom 1: %v", err)
+			}
+			f.URLTemplate, f.MaxZoom = new(testTemplate), new(int16(0))
+			if err := f.checkRules(scope, nil); err != nil {
+				t.Errorf("ordinary zoom zero: %v", err)
+			}
+		}
+	}
+}
+
+func TestMapLayerPatch_QuadkeyRangeAfterAddressChange(t *testing.T) {
+	stored := rasterFields()
+	stored.MinZoom, stored.MaxZoom = new(int16(0)), new(int16(0))
+	read := func() (MapLayerFields, error) { return stored, nil }
+	patch, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{
+		"url_template": "https://tiles.example.org/{quadkey}.png",
+	}, read, &addressRecorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := stored
+	if got := fieldErrorCode(patch.Apply(&locked)); got != "invalid_zoom_range" {
+		t.Errorf("address-only change: got %q", got)
+	}
+}
+
+func TestMapLayerPatch_UnchangedReversedRangeWithXYZAddressChange(t *testing.T) {
+	stored := rasterFields()
+	stored.MinZoom, stored.MaxZoom = new(int16(12)), new(int16(5))
+	patch, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{
+		"url_template": "https://other.example.org/{z}/{x}/{y}.png",
+	}, func() (MapLayerFields, error) { return stored, nil }, &addressRecorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := stored
+	if err := patch.Apply(&locked); err != nil {
+		t.Errorf("unchanged old range during XYZ address edit: %v", err)
+	}
+	if *locked.MinZoom != 12 || *locked.MaxZoom != 5 {
+		t.Errorf("stored range changed: %v", locked)
+	}
+}
+
+func TestMapLayerPatch_UnchangedHistoricalZoomWithXYZAddressChange(t *testing.T) {
+	stored := rasterFields()
+	stored.MinZoom, stored.MaxZoom = new(int16(0)), new(int16(-1))
+	patch, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{
+		"url_template": "https://other.example.org/{z}/{x}/{y}.png",
+	}, func() (MapLayerFields, error) { return stored, nil }, &addressRecorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := stored
+	if err := patch.Apply(&locked); err != nil {
+		t.Errorf("unchanged historical range during XYZ address edit: %v", err)
+	}
+	if *locked.MinZoom != 0 || *locked.MaxZoom != -1 {
+		t.Errorf("stored range changed: %v", locked)
+	}
+}

@@ -113,7 +113,7 @@ func TestMigration_MapLayersOpenFreeMapDark_AndHTTPSLayers(t *testing.T) {
 				validate = model.ValidateURLTemplate
 			}
 			// No DNS lookups in tests: the private-address check is off.
-			if err := validate(*raw, false); err != nil {
+			if err := validate(t.Context(), *raw, false); err != nil {
 				t.Errorf("system map layer %q %s %q fails validation: %v", key, field, *raw, err)
 			}
 			for _, expanded := range expandSwitchURLs(*raw) {

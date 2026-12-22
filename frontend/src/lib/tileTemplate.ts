@@ -155,8 +155,14 @@ const TILE_TEMPLATE_ERROR_CODES = [
 /** Why a tile address cannot be saved; the API uses the same codes. */
 export type TileTemplateErrorCode = (typeof TILE_TEMPLATE_ERROR_CODES)[number]
 
-export function isTileTemplateErrorCode(code: string): code is TileTemplateErrorCode {
-  return (TILE_TEMPLATE_ERROR_CODES as readonly string[]).includes(code)
+const STYLE_ERROR_CODES: Record<string, TileTemplateErrorCode> = {
+  invalid_style_url: 'invalid_url',
+  style_url_too_long: 'url_template_too_long',
+}
+
+/** The code whose text explains why the API refused a tile or style address, null for other codes. */
+export function addressErrorCode(code: string): TileTemplateErrorCode | null {
+  return TILE_TEMPLATE_ERROR_CODES.find(known => known === code) ?? STYLE_ERROR_CODES[code] ?? null
 }
 
 const isSwitch = (placeholder: string) => placeholder.startsWith('{switch:')
@@ -263,7 +269,7 @@ const OTHER_NOTATIONS: readonly [string, string][] = [
 const KIND_PREFIX = /^\s*(?:tms|wms)(?:\[(?:(\d{1,2})[,-])?(\d{1,2})\])?:(?=https?:\/\/)/i
 
 /** Largest zoom limit a layer can have. */
-const MAX_ZOOM_LIMIT = 24
+export const MAX_ZOOM_LIMIT = 24
 
 /** Curly brackets as an address copied from a browser contains them. */
 const ESCAPED_BRACKETS = /%7B([^{}%]+)%7D/gi

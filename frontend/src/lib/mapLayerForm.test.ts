@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest'
+import {
+  changedValues,
+  emptyLayerForm,
+  layerFormValues,
+  layerToForm,
+  layerSaveErrorText,
+  newLayerFormValues,
+  zoomLimitsInvalid,
+} from './mapLayerForm'
+import { createInstance } from 'i18next'
+import deLocale from '@/i18n/locales/de.json'
+import enLocale from '@/i18n/locales/en.json'
+import frLocale from '@/i18n/locales/fr.json'
+import itLocale from '@/i18n/locales/it.json'
+import esLocale from '@/i18n/locales/es.json'
+import type { UserMapLayer } from '@/api/mapLayers'
+
+const layer: UserMapLayer = {
+  id: 1,
+  name: 'Contours',
+  role: 'overlay',
+  source_kind: 'raster_tiles',
+  url_template: ' https://tiles.example.org/{z}/{x}/{y}.png',
+  min_zoom: 0,
+  default_opacity: 0,
+  enabled: true,
+  sort_order: 0,
+  created_at: '2025-01-01T00:00:00Z',
+  updated_at: '2025-01-01T00:00:00Z',
+}
+const changes = (update: Partial<ReturnType<typeof layerToForm<UserMapLayer>>>) =>
+  changedValues(layerFormValues({ ...layerToForm(layer), ...update }), layerFormValues(layerToForm(layer)))
+
+describe('mapLayerForm', () => {
+  it('keeps 0 and shows a missing limit as empty', () => {
+    expect(layerToForm(layer)).toMatchObject({ min_zoom: '0', max_zoom: '', default_opacity_pct: '0' })
+  })
+
+  it('sends only what changed', () => {
+    expect(changes({})).toEqual({})
+    expect(changes({ name: 'Summits', url_template: 'https://tiles.example.org/{z}/{x}/{y}.png' })).toEqual({
+      name: 'Summits',
+    })
+    expect(changes({ min_zoom: '', max_zoom: '14' })).toEqual({ min_zoom: null, max_zoom: 14 })
+  })
+
+  it('sends the address that belongs to a new kind of source', () => {
+    const style = 'https://tiles.example.org/style.json'
+    expect(changes({ source_kind: 'vector_style', style_url: ` ${style}` })).toEqual({
+      source_kind: 'vector_style',
+      style_url: style,
+      url_template: undefined,
+    })
+  })
+
+  it('translates an entered address but not the stored one', () => {
+    const other = 'https://tiles.example.org/{zoom}/{x}/{y}.png'
+    const form = { ...emptyLayerForm('base'), url_template: `tms[3,18]:${other}` }
+    expect(layerFormValues(form)).toMatchObject({
+      url_template: 'https://tiles.example.org/{z}/{x}/{y}.png',
+      min_zoom: 3,
+      max_zoom: 18,
+    })
+    expect(layerFormValues({ ...form, url_template: other }, other).url_template).toBe(other)
+  })
+
+  it('leaves out an address that was never entered', () => {
+    expect(layerFormValues(emptyLayerForm('base'))).toMatchObject({ url_template: undefined, attribution: null })
+  })
+  it('does not send an external style address for offline maps', () => {
+    expect(
+      layerFormValues({
+        ...emptyLayerForm('base'),
+        source_kind: 'protomaps_offline',
+        style_url: 'https://maps.example.org/style.json',
+      }).style_url,
+    ).toBeUndefined()
+  })
+
+  it('preserves hidden vector metadata on unrelated edits', () => {
+    const stored = {
+      ...layer,
+      source_kind: 'vector_style' as const,
+      url_template: undefined,
+      style_url: 'https://maps.example.org/style.json',
+      attribution: 'Stored credit',
+      min_zoom: 18,
+      max_zoom: 3,
+    }
+    const form = layerToForm(stored)
+    expect(changedValues(layerFormValues({ ...form, name: 'Renamed' }), layerFormValues(form))).toEqual({
+      name: 'Renamed',
+    })
+  })
+
+  it.each(Object.entries({ de: deLocale, en: enLocale, fr: frLocale, it: itLocale, es: esLocale }))(
+    'translates host lookup failure in %s',
+    async (language, resource) => {
+      const translator = createInstance()
+      await translator.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: resource } } })
+      const message = layerSaveErrorText('host_resolution_failed', translator.t.bind(translator))
+      expect(message).toBe(resource.mapLayers.saveErrors.host_resolution_failed)
+      expect(message).not.toBe('mapLayers.saveErrors.host_resolution_failed')
+      expect(message?.length).toBeGreaterThan(20)
+    },
+  )
+
+  it('resets irrelevant metadata for new vector styles without changing stored edits', () => {
+    const form = {
+      ...emptyLayerForm('base'),
+      source_kind: 'vector_style' as const,
+      style_url: 'https://maps.example.org/style.json',
+      attribution: 'x'.repeat(501),
+      min_zoom: '18',
+      max_zoom: '3',
+    }
+    expect(newLayerFormValues(form)).toMatchObject({ attribution: null, min_zoom: null, max_zoom: null })
+    expect(layerFormValues(form)).toMatchObject({ attribution: form.attribution, min_zoom: 18, max_zoom: 3 })
+    expect(newLayerFormValues({ ...form, source_kind: 'protomaps_offline' })).toMatchObject({
+      attribution: form.attribution,
+      min_zoom: 18,
+      max_zoom: 3,
+    })
+  })
+})
+
+describe('zoomLimitsInvalid', () => {
+  const quadkey = 'https://tiles.example.org/{quadkey}.png'
+
+  it('validates the submitted range, including translated limits', () => {
+    const form = { ...emptyLayerForm('base'), url_template: quadkey, min_zoom: '0', max_zoom: '0' }
+    expect(zoomLimitsInvalid(form, null)).toBe(true)
+    expect(zoomLimitsInvalid({ ...form, max_zoom: '1' }, null)).toBe(false)
+    expect(zoomLimitsInvalid({ ...form, min_zoom: '', max_zoom: '' }, null)).toBe(false)
+    expect(zoomLimitsInvalid({ ...form, url_template: `tms[0]:${quadkey}`, max_zoom: '22' }, null)).toBe(true)
+    expect(zoomLimitsInvalid({ ...form, url_template: layer.url_template! }, null)).toBe(false)
+  })
+
+  it('keeps an unchanged old reversed range editable when an XYZ address changes', () => {
+    const stored = { ...layer, min_zoom: 12, max_zoom: 5 }
+    const form = { ...layerToForm(stored), url_template: 'https://other.example.org/{z}/{x}/{y}.png' }
+    expect(zoomLimitsInvalid(form, stored)).toBe(false)
+    expect(zoomLimitsInvalid({ ...form, max_zoom: '4' }, stored)).toBe(true)
+  })
+
+  it('keeps an unchanged historical out-of-range value when an XYZ address changes', () => {
+    const stored = { ...layer, min_zoom: 0, max_zoom: -1 }
+    const form = { ...layerToForm(stored), url_template: 'https://other.example.org/{z}/{x}/{y}.png' }
+    expect(zoomLimitsInvalid(form, stored)).toBe(false)
+    expect(zoomLimitsInvalid({ ...form, max_zoom: '-2' }, stored)).toBe(true)
+    expect(zoomLimitsInvalid({ ...form, url_template: quadkey }, stored)).toBe(true)
+  })
+
+  it('preserves unrelated legacy edits but checks address changes', () => {
+    const stored = { ...layer, url_template: quadkey, min_zoom: 0, max_zoom: 0 }
+    expect(zoomLimitsInvalid({ ...layerToForm(stored), name: 'Renamed' }, stored)).toBe(false)
+    expect(zoomLimitsInvalid({ ...layerToForm(stored), url_template: `${quadkey}?style=topo` }, stored)).toBe(true)
+    const xyz = { ...stored, url_template: layer.url_template }
+    expect(zoomLimitsInvalid({ ...layerToForm(xyz), url_template: quadkey }, xyz)).toBe(true)
+  })
+})

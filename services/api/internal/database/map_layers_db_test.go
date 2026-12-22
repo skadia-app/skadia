@@ -8,12 +8,13 @@ package database
 
 import (
 	"context"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -123,8 +124,11 @@ func TestUpdateMapLayer_ImmutableField(t *testing.T) {
 	}
 
 	// Patching a protected field on a system layer must return ErrSystemLayerImmutable.
-	err = db.UpdateMapLayer(ctx, sysID, map[string]any{"url_template": "https://x.com/{z}/{x}/{y}.png"}, nil)
-	if !isErrIs(err, ErrSystemLayerImmutable) {
+	err = db.UpdateMapLayer(ctx, sysID, nil, func(m *model.MapLayer) error {
+		m.URLTemplate = new("https://tiles.example.org/{z}/{x}/{y}.png")
+		return nil
+	})
+	if !errors.Is(err, ErrSystemLayerImmutable) {
 		t.Errorf("expected ErrSystemLayerImmutable, got %v", err)
 	}
 }
@@ -141,15 +145,19 @@ func TestUpdateMapLayer_StaleIfMatch(t *testing.T) {
 		db.Pool.Exec(context.Background(), "DELETE FROM map_layers WHERE id = $1", m.ID) //nolint:errcheck
 	})
 
+	rename := func(m *model.MapLayer) error {
+		m.Name = "New Name"
+		return nil
+	}
 	// Use a past timestamp — must return ErrStaleUpdate.
 	past := m.UpdatedAt.Add(-1 * time.Second)
-	err := db.UpdateMapLayer(ctx, m.ID, map[string]any{"name": "New Name"}, &past)
-	if !isErrIs(err, ErrStaleUpdate) {
+	err := db.UpdateMapLayer(ctx, m.ID, &past, rename)
+	if !errors.Is(err, ErrStaleUpdate) {
 		t.Errorf("expected ErrStaleUpdate, got %v", err)
 	}
 
 	// Correct timestamp — must succeed.
-	err = db.UpdateMapLayer(ctx, m.ID, map[string]any{"name": "New Name"}, &m.UpdatedAt)
+	err = db.UpdateMapLayer(ctx, m.ID, &m.UpdatedAt, rename)
 	if err != nil {
 		t.Errorf("UpdateMapLayer with correct ifMatch: %v", err)
 	}
@@ -166,7 +174,7 @@ func TestDeleteMapLayer_SystemLayer(t *testing.T) {
 	}
 
 	err = db.DeleteMapLayer(ctx, sysID)
-	if !isErrIs(err, ErrSystemLayerImmutable) {
+	if !errors.Is(err, ErrSystemLayerImmutable) {
 		t.Errorf("expected ErrSystemLayerImmutable, got %v", err)
 	}
 }
@@ -404,7 +412,7 @@ func TestInsertUserMapLayer_LimitReached(t *testing.T) {
 		SourceKind:  "raster_tiles",
 		URLTemplate: &tpl2,
 	}
-	if err := db.InsertUserMapLayer(ctx, m2, 1); !isErrIs(err, ErrLimitReached) {
+	if err := db.InsertUserMapLayer(ctx, m2, 1); !errors.Is(err, ErrLimitReached) {
 		t.Errorf("expected ErrLimitReached, got %v", err)
 	}
 }
@@ -434,7 +442,7 @@ func TestInsertUserMapLayer_DuplicateName(t *testing.T) {
 		SourceKind:  "raster_tiles",
 		URLTemplate: &tplB,
 	}
-	if err := db.InsertUserMapLayer(ctx, m2, 100); !isErrIs(err, ErrDuplicateName) {
+	if err := db.InsertUserMapLayer(ctx, m2, 100); !errors.Is(err, ErrDuplicateName) {
 		t.Errorf("expected ErrDuplicateName, got %v", err)
 	}
 }
@@ -479,9 +487,4 @@ func TestDeleteUser_CascadesUserMapLayers(t *testing.T) {
 	if count != 0 {
 		t.Errorf("expected 0 layers after user deletion, got %d", count)
 	}
-}
-
-// isErrIs is a local alias to make table-driven comparisons readable.
-func isErrIs(err, target error) bool {
-	return err != nil && err.Error() == target.Error()
 }

@@ -79,7 +79,7 @@ var (
 // tileTemplateHosts checks the form of a new or changed url_template and
 // returns the host of every server it can load from. The hosts themselves are
 // not checked.
-func tileTemplateHosts(tpl string, requireHTTPS bool) ([]string, error) {
+func tileTemplateHosts(tpl string) ([]string, error) {
 	tpl = strings.TrimSpace(tpl)
 	if utf8.RuneCountInString(tpl) > tileTemplateMaxLen {
 		return nil, &TileTemplateError{TileTemplateTooLong, fmt.Sprintf("too long (max %d)", tileTemplateMaxLen)}
@@ -107,7 +107,7 @@ func tileTemplateHosts(tpl string, requireHTTPS bool) ([]string, error) {
 	if strings.Contains(authority, "@") {
 		return nil, errTileTemplateCredentials()
 	}
-	if requireHTTPS && strings.HasPrefix(strings.ToLower(tpl), "http:") {
+	if strings.HasPrefix(strings.ToLower(tpl), "http:") {
 		return nil, fmt.Errorf("url_template: %w", ErrHTTPSRequired)
 	}
 	if !validAddressCharacters(tpl) {
@@ -117,7 +117,7 @@ func tileTemplateHosts(tpl string, requireHTTPS bool) ([]string, error) {
 	var hosts []string
 	for _, server := range servers {
 		address := fillTileTemplateSample(tpl, server)
-		u, err := parseLayerURL(address, requireHTTPS)
+		u, err := parseLayerURL(address)
 		if err != nil {
 			return nil, fmt.Errorf("url_template: %w", err)
 		}

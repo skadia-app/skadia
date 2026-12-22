@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -13,15 +14,24 @@ import (
 
 // Sentinel errors for the map-layer DB layer. Callers MUST use errors.Is.
 var (
-	ErrSystemLayerImmutable  = errors.New("system layer immutable")
-	ErrDuplicateName         = errors.New("duplicate name")
-	ErrLimitReached          = errors.New("limit reached")
-	ErrStaleUpdate           = errors.New("stale updated_at")
-	ErrURLSourceKindMismatch = errors.New("url_template/style_url inconsistent with source_kind")
+	ErrSystemLayerImmutable = errors.New("system layer immutable")
+	ErrDuplicateName        = errors.New("duplicate name")
+	ErrLimitReached         = errors.New("limit reached")
+	ErrStaleUpdate          = errors.New("stale updated_at")
 	// ErrBulkSortItemNotFound is returned by BulkSort* when an item ID does not
 	// match any row owned by the caller. The transaction is rolled back before return.
 	ErrBulkSortItemNotFound = errors.New("bulk sort item not found")
 )
+
+// SystemLayerImmutableError is an ErrSystemLayerImmutable that names the fields
+// an update tried to change.
+type SystemLayerImmutableError struct{ Fields []string }
+
+func (e *SystemLayerImmutableError) Error() string {
+	return ErrSystemLayerImmutable.Error() + ": " + strings.Join(e.Fields, ", ")
+}
+
+func (e *SystemLayerImmutableError) Is(target error) bool { return target == ErrSystemLayerImmutable }
 
 // SortItem is a (id, sort_order) tuple used by BulkSort* functions.
 type SortItem struct {
@@ -31,15 +41,34 @@ type SortItem struct {
 
 // ─── map_layers ──────────────────────────────────────────────────────────────
 
+// mapLayerFieldColumns are the columns both tables have for the settings of a
+// layer, in the order of model.MapLayerFields.Refs.
+var mapLayerFieldColumns = strings.Join(model.MapLayerFieldNames(), ", ")
+
+// mapLayerFieldValues lists the parameters for mapLayerFieldColumns, starting
+// with $first.
+func mapLayerFieldValues(first int) string {
+	values := make([]string, len(model.MapLayerFieldNames()))
+	for i := range values {
+		values[i] = fmt.Sprintf("$%d", first+i)
+	}
+	return strings.Join(values, ", ")
+}
+
+var mapLayerColumns = `id, key, is_system, proxy_through_backend, requires_capability, created_at, updated_at, ` + mapLayerFieldColumns
+
+func scanMapLayer(row pgx.CollectableRow) (m model.MapLayer, err error) {
+	err = row.Scan(append([]any{
+		&m.ID, &m.Key, &m.IsSystem, &m.ProxyThroughBackend, &m.RequiresCapability, &m.CreatedAt, &m.UpdatedAt,
+	}, m.Refs()...)...)
+	return m, err
+}
+
 // ListMapLayers returns rows from map_layers ordered by (role, sort_order, id).
 // When includeDisabled is false, only rows with enabled=true are returned —
 // use false for the public authenticated endpoint, true for the admin endpoint.
 func (db *DB) ListMapLayers(ctx context.Context, includeDisabled bool) ([]model.MapLayer, error) {
-	query := `
-		SELECT id, key, role, name, source_kind, url_template, style_url, attribution,
-		       min_zoom, max_zoom, default_opacity, is_system, enabled, sort_order,
-		       proxy_through_backend, requires_capability, labels_peaks, created_at, updated_at
-		FROM map_layers`
+	query := `SELECT ` + mapLayerColumns + ` FROM map_layers`
 	if !includeDisabled {
 		query += " WHERE enabled = true"
 	}
@@ -48,20 +77,12 @@ func (db *DB) ListMapLayers(ctx context.Context, includeDisabled bool) ([]model.
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	return scanMapLayers(rows)
+	return collectLayers(rows, scanMapLayer)
 }
 
-// MapLayerURLs returns the url_template and style_url a map layer stores now
-// (nil when unset). Returns ErrNotFound when the id does not exist.
-func (db *DB) MapLayerURLs(ctx context.Context, id int64) (urlTemplate, styleURL *string, err error) {
-	err = db.Pool.QueryRow(ctx,
-		`SELECT url_template, style_url FROM map_layers WHERE id = $1`, id,
-	).Scan(&urlTemplate, &styleURL)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, ErrNotFound
-	}
-	return urlTemplate, styleURL, err
+// GetMapLayer returns one map layer, or ErrNotFound.
+func (db *DB) GetMapLayer(ctx context.Context, id int64) (model.MapLayer, error) {
+	return queryLayer(ctx, db.Pool, scanMapLayer, `SELECT `+mapLayerColumns+` FROM map_layers WHERE id = $1`, id)
 }
 
 // InsertMapLayer inserts an admin-created layer. The caller controls is_system:
@@ -69,92 +90,58 @@ func (db *DB) MapLayerURLs(ctx context.Context, id int64) (urlTemplate, styleURL
 // On success, m.ID / m.CreatedAt / m.UpdatedAt are populated from RETURNING.
 func (db *DB) InsertMapLayer(ctx context.Context, m *model.MapLayer) error {
 	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO map_layers (key, role, name, source_kind, url_template, style_url, attribution,
-		                        min_zoom, max_zoom, default_opacity, is_system, enabled, sort_order,
-		                        proxy_through_backend, requires_capability, labels_peaks)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+		INSERT INTO map_layers (key, is_system, proxy_through_backend, requires_capability, `+mapLayerFieldColumns+`)
+		VALUES ($1, $2, $3, $4, `+mapLayerFieldValues(5)+`)
 		RETURNING id, created_at, updated_at
-	`,
-		m.Key, m.Role, m.Name, m.SourceKind, m.URLTemplate, m.StyleURL, m.Attribution,
-		m.MinZoom, m.MaxZoom, m.DefaultOpacity, m.IsSystem,
-		m.Enabled, m.SortOrder, m.ProxyThroughBackend, m.RequiresCapability, m.LabelsPeaks,
+	`, append([]any{m.Key, m.IsSystem, m.ProxyThroughBackend, m.RequiresCapability}, m.Refs()...)...,
 	).Scan(&m.ID, &m.CreatedAt, &m.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err, "map_layers_key_key") {
 			return ErrDuplicateName
-		}
-		if isCheckViolation(err, "map_layers_url_consistency") {
-			return ErrURLSourceKindMismatch
 		}
 		return err
 	}
 	return nil
 }
 
-// UpdateMapLayer applies a field-mask PATCH to one row inside a transaction.
+// UpdateMapLayer locks the row, lets change edit the layer and stores the result.
+// change sees the layer as it is now and must check the edited one. ID, key and
+// the flags set by the server are not stored. An unchanged layer is not written.
 //
-// Concurrency: the row is locked with SELECT … FOR UPDATE before reading so
-// that a concurrent PATCH cannot interleave between read and write.
-//
-// If ifMatchUpdatedAt is set and the current row's updated_at differs → ErrStaleUpdate.
-// If the row has is_system=true and any key in patch is in model.SystemLayerImmutableFields
-// → ErrSystemLayerImmutable.
-// If the row does not exist → ErrNotFound.
-func (db *DB) UpdateMapLayer(ctx context.Context, id int64, patch map[string]any, ifMatchUpdatedAt *time.Time) error {
-	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	var isSystem bool
-	var currentUpdatedAt time.Time
-	err = tx.QueryRow(ctx,
-		`SELECT is_system, updated_at FROM map_layers WHERE id = $1 FOR UPDATE`, id,
-	).Scan(&isSystem, &currentUpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-
-	if isSystem {
-		for field := range patch {
-			if _, blocked := model.SystemLayerImmutableFields[field]; blocked {
-				return ErrSystemLayerImmutable
-			}
+// Returns, in this order, ErrNotFound, a SystemLayerImmutableError when change
+// edited a protected field of a system layer before it returned, ErrStaleUpdate when
+// ifMatchUpdatedAt is set and the row has another updated_at, and the error of
+// change as it is.
+func (db *DB) UpdateMapLayer(ctx context.Context, id int64, ifMatchUpdatedAt *time.Time, change func(*model.MapLayer) error) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		before, err := queryLayer(ctx, tx, scanMapLayer,
+			`SELECT `+mapLayerColumns+` FROM map_layers WHERE id = $1 FOR UPDATE`, id)
+		if err != nil {
+			return err
 		}
-	}
-
-	if ifMatchUpdatedAt != nil && !currentUpdatedAt.Equal(*ifMatchUpdatedAt) {
-		return ErrStaleUpdate
-	}
-
-	setClauses := make([]string, 0, len(patch))
-	args := make([]any, 0, len(patch)+1)
-	i := 1
-	for k, v := range patch {
-		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", mapLayerPgIdent(k), i))
-		args = append(args, v)
-		i++
-	}
-	if len(setClauses) == 0 {
-		return tx.Commit(ctx)
-	}
-	args = append(args, id)
-	query := fmt.Sprintf("UPDATE map_layers SET %s WHERE id = $%d",
-		strings.Join(setClauses, ", "), i)
-	if _, err := tx.Exec(ctx, query, args...); err != nil {
-		if isUniqueViolation(err, "map_layers_key_key") {
-			return ErrDuplicateName
+		m := before
+		invalid := change(&m)
+		if fields := m.ImmutableChanges(&before); before.IsSystem && len(fields) > 0 {
+			return &SystemLayerImmutableError{Fields: fields}
 		}
-		if isCheckViolation(err, "map_layers_url_consistency") {
-			return ErrURLSourceKindMismatch
+		// Before the rules: values that fit the version the caller knows may
+		// break them only because of what somebody else has changed.
+		if ifMatchUpdatedAt != nil && !before.UpdatedAt.Equal(*ifMatchUpdatedAt) {
+			return ErrStaleUpdate
 		}
+		if invalid != nil {
+			return invalid
+		}
+		if reflect.DeepEqual(m, before) {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE map_layers
+			SET (requires_capability, `+mapLayerFieldColumns+`) = ($2, `+mapLayerFieldValues(3)+`)
+			WHERE id = $1`,
+			append([]any{id, m.RequiresCapability}, m.Refs()...)...)
 		return err
-	}
-	return tx.Commit(ctx)
+	})
 }
 
 // DeleteMapLayer deletes a non-system layer. Returns ErrSystemLayerImmutable for
@@ -294,13 +281,18 @@ func (db *DB) UpdateSystemLayerVisibility(ctx context.Context, key string, patch
 
 // ─── user_map_layers ─────────────────────────────────────────────────────────
 
+var userMapLayerColumns = `id, user_id, created_at, updated_at, ` + mapLayerFieldColumns
+
+func scanUserMapLayer(row pgx.CollectableRow) (m model.UserMapLayer, err error) {
+	err = row.Scan(append([]any{&m.ID, &m.UserID, &m.CreatedAt, &m.UpdatedAt}, m.Refs()...)...)
+	return m, err
+}
+
 // ListUserMapLayers returns all layers owned by userID, sorted by (sort_order, id).
 // userID is a UUID string matching the users.id column.
 func (db *DB) ListUserMapLayers(ctx context.Context, userID string) ([]model.UserMapLayer, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, user_id, role, name, source_kind, url_template, style_url,
-		       attribution, min_zoom, max_zoom,
-		       default_opacity, enabled, sort_order, labels_peaks, created_at, updated_at
+		SELECT `+userMapLayerColumns+`
 		FROM user_map_layers
 		WHERE user_id = $1
 		ORDER BY sort_order, id
@@ -308,21 +300,14 @@ func (db *DB) ListUserMapLayers(ctx context.Context, userID string) ([]model.Use
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	return scanUserMapLayers(rows)
+	return collectLayers(rows, scanUserMapLayer)
 }
 
-// UserMapLayerURLs returns the url_template and style_url of a layer owned by
-// userID (nil when unset). Returns ErrNotFound when no row matches
-// (non-existent or belongs to a different user).
-func (db *DB) UserMapLayerURLs(ctx context.Context, userID string, id int64) (urlTemplate, styleURL *string, err error) {
-	err = db.Pool.QueryRow(ctx,
-		`SELECT url_template, style_url FROM user_map_layers WHERE user_id = $1 AND id = $2`, userID, id,
-	).Scan(&urlTemplate, &styleURL)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, ErrNotFound
-	}
-	return urlTemplate, styleURL, err
+// GetUserMapLayer returns a layer owned by userID, or ErrNotFound when no row
+// matches (non-existent or belongs to a different user).
+func (db *DB) GetUserMapLayer(ctx context.Context, userID string, id int64) (model.UserMapLayer, error) {
+	return queryLayer(ctx, db.Pool, scanUserMapLayer,
+		`SELECT `+userMapLayerColumns+` FROM user_map_layers WHERE user_id = $1 AND id = $2`, userID, id)
 }
 
 // InsertUserMapLayer enforces the per-user limit (checked inside the transaction)
@@ -347,15 +332,10 @@ func (db *DB) InsertUserMapLayer(ctx context.Context, m *model.UserMapLayer, lim
 	}
 
 	err = tx.QueryRow(ctx, `
-		INSERT INTO user_map_layers (user_id, role, name, source_kind, url_template, style_url,
-		                             attribution, min_zoom, max_zoom,
-		                             default_opacity, enabled, sort_order, labels_peaks)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		INSERT INTO user_map_layers (user_id, `+mapLayerFieldColumns+`)
+		VALUES ($1, `+mapLayerFieldValues(2)+`)
 		RETURNING id, created_at, updated_at
-	`,
-		m.UserID, m.Role, m.Name, m.SourceKind, m.URLTemplate, m.StyleURL,
-		m.Attribution, m.MinZoom, m.MaxZoom,
-		m.DefaultOpacity, m.Enabled, m.SortOrder, m.LabelsPeaks,
+	`, append([]any{m.UserID}, m.Refs()...)...,
 	).Scan(&m.ID, &m.CreatedAt, &m.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err, "user_map_layers_user_name") {
@@ -366,38 +346,34 @@ func (db *DB) InsertUserMapLayer(ctx context.Context, m *model.UserMapLayer, lim
 	return tx.Commit(ctx)
 }
 
-// UpdateUserMapLayer PATCHes a row owned by userID (user-isolation: WHERE user_id=$1 AND id=$2).
-// The patch map accepts the fields whitelisted by userMapLayerPgIdent. The caller must validate/sanitize before calling.
-// Returns ErrNotFound when no row matches (non-existent or belongs to a different user).
-func (db *DB) UpdateUserMapLayer(ctx context.Context, userID string, id int64, patch map[string]any) error {
-	setClauses := make([]string, 0, len(patch))
-	args := make([]any, 0, len(patch)+2)
-	i := 1
-	for k, v := range patch {
-		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", userMapLayerPgIdent(k), i))
-		args = append(args, v)
-		i++
-	}
-	if len(setClauses) == 0 {
-		return nil
-	}
-	args = append(args, userID, id)
-	query := fmt.Sprintf("UPDATE user_map_layers SET %s WHERE user_id = $%d AND id = $%d",
-		strings.Join(setClauses, ", "), i, i+1)
-	tag, err := db.Pool.Exec(ctx, query, args...)
-	if err != nil {
+// UpdateUserMapLayer is UpdateMapLayer for a layer owned by userID
+// (user-isolation: WHERE user_id=$1 AND id=$2). Returns ErrNotFound when no row
+// matches (non-existent or belongs to a different user) and ErrDuplicateName on
+// a case-insensitive name collision within the same user.
+func (db *DB) UpdateUserMapLayer(ctx context.Context, userID string, id int64, change func(*model.UserMapLayer) error) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		before, err := queryLayer(ctx, tx, scanUserMapLayer,
+			`SELECT `+userMapLayerColumns+` FROM user_map_layers WHERE user_id = $1 AND id = $2 FOR UPDATE`, userID, id)
+		if err != nil {
+			return err
+		}
+		m := before
+		if err := change(&m); err != nil {
+			return err
+		}
+		if reflect.DeepEqual(m, before) {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE user_map_layers
+			SET (`+mapLayerFieldColumns+`) = (`+mapLayerFieldValues(3)+`)
+			WHERE user_id = $1 AND id = $2`,
+			append([]any{userID, id}, m.Refs()...)...)
 		if isUniqueViolation(err, "user_map_layers_user_name") {
 			return ErrDuplicateName
 		}
-		if isCheckViolation(err, "user_map_layers_url_consistency") {
-			return ErrURLSourceKindMismatch
-		}
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
 }
 
 // DeleteUserMapLayer deletes a layer owned by userID (user-isolation: WHERE user_id=$1 AND id=$2).
@@ -455,67 +431,28 @@ func (db *DB) BulkSortUserMapLayers(ctx context.Context, userID string, items []
 
 // ─── scan helpers ────────────────────────────────────────────────────────────
 
-func scanMapLayers(rows pgx.Rows) ([]model.MapLayer, error) {
-	var out []model.MapLayer
-	for rows.Next() {
-		var m model.MapLayer
-		if err := rows.Scan(
-			&m.ID, &m.Key, &m.Role, &m.Name, &m.SourceKind,
-			&m.URLTemplate, &m.StyleURL, &m.Attribution,
-			&m.MinZoom, &m.MaxZoom, &m.DefaultOpacity,
-			&m.IsSystem, &m.Enabled, &m.SortOrder,
-			&m.ProxyThroughBackend, &m.RequiresCapability, &m.LabelsPeaks,
-			&m.CreatedAt, &m.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+// collectLayers reads all rows. It returns nil for none, which the API passes on
+// as null.
+func collectLayers[T any](rows pgx.Rows, scan pgx.RowToFunc[T]) ([]T, error) {
+	var none []T
+	return pgx.AppendRows(none, rows, scan)
 }
 
-func scanUserMapLayers(rows pgx.Rows) ([]model.UserMapLayer, error) {
-	var out []model.UserMapLayer
-	for rows.Next() {
-		var m model.UserMapLayer
-		if err := rows.Scan(
-			&m.ID, &m.UserID, &m.Role, &m.Name, &m.SourceKind,
-			&m.URLTemplate, &m.StyleURL, &m.Attribution,
-			&m.MinZoom, &m.MaxZoom, &m.DefaultOpacity, &m.Enabled, &m.SortOrder,
-			&m.LabelsPeaks, &m.CreatedAt, &m.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
+// queryLayer reads one row, or returns ErrNotFound.
+func queryLayer[T any](ctx context.Context, q dbQueryer, scan pgx.RowToFunc[T], sql string, args ...any) (T, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		var zero T
+		return zero, err
 	}
-	return out, rows.Err()
+	layer, err := pgx.CollectExactlyOneRow(rows, scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return layer, ErrNotFound
+	}
+	return layer, err
 }
 
-// ─── SQL-injection defense: column whitelists ─────────────────────────────────
-
-// mapLayerPgIdent whitelists columns PATCHable on map_layers.
-// key and source_kind are intentionally absent — they are immutable after creation
-// and rejected by the handler before reaching this function.
-// Panics on unknown fields — callers must validate before calling.
-func mapLayerPgIdent(field string) string {
-	allowed := map[string]string{
-		"name":                "name",
-		"enabled":             "enabled",
-		"sort_order":          "sort_order",
-		"default_opacity":     "default_opacity",
-		"attribution":         "attribution",
-		"url_template":        "url_template",
-		"style_url":           "style_url",
-		"min_zoom":            "min_zoom",
-		"max_zoom":            "max_zoom",
-		"requires_capability": "requires_capability",
-		"labels_peaks":        "labels_peaks",
-	}
-	if col, ok := allowed[field]; ok {
-		return col
-	}
-	panic("unknown map_layers patch field: " + field)
-}
+// ─── SQL-injection defense: column whitelist ─────────────────────────────────
 
 // sysVisibilityPgIdent whitelists columns PATCHable on system_layer_visibility.
 func sysVisibilityPgIdent(field string) string {
@@ -529,28 +466,4 @@ func sysVisibilityPgIdent(field string) string {
 		return col
 	}
 	panic("unknown system_layer_visibility patch field: " + field)
-}
-
-// userMapLayerPgIdent whitelists columns PATCHable on user_map_layers.
-// Unlike system map_layers, user layers allow patching role, source_kind, url_template,
-// and style_url because the resource is exclusively owned by the requesting user.
-func userMapLayerPgIdent(field string) string {
-	allowed := map[string]string{
-		"name":            "name",
-		"role":            "role",
-		"source_kind":     "source_kind",
-		"url_template":    "url_template",
-		"style_url":       "style_url",
-		"attribution":     "attribution",
-		"min_zoom":        "min_zoom",
-		"max_zoom":        "max_zoom",
-		"default_opacity": "default_opacity",
-		"enabled":         "enabled",
-		"sort_order":      "sort_order",
-		"labels_peaks":    "labels_peaks",
-	}
-	if col, ok := allowed[field]; ok {
-		return col
-	}
-	panic("unknown user_map_layers patch field: " + field)
 }

@@ -245,6 +245,75 @@ describe('UserCustomLayersSection', () => {
     expect(save).toBeEnabled()
   })
 
+  it('clears an emptied attribution and zoom limit', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([
+      { ...makeLayer(1, 'Mine'), attribution: 'Example', min_zoom: 3, max_zoom: 12 },
+    ])
+    mockPatchUserMapLayer.mockResolvedValue(undefined)
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Bearbeiten/ }))
+    fireEvent.change(await screen.findByLabelText('Attribution'), { target: { value: '' } })
+    fireEvent.input(screen.getByLabelText('Max. Zoom'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchUserMapLayer).toHaveBeenCalledOnce())
+    expect(mockPatchUserMapLayer.mock.calls[0][1]).toEqual({ attribution: null, max_zoom: null })
+  })
+
+  it('does not save zoom limits that no layer can have', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([{ ...makeLayer(1, 'Mine'), min_zoom: 13, max_zoom: 12 }])
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Bearbeiten/ }))
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    const min = screen.getByLabelText('Min. Zoom')
+    // Limits stored that way do not keep the rest of the layer from being edited.
+    expect(save).toBeEnabled()
+    fireEvent.input(min, { target: { value: '14' } })
+    expect(min).toHaveAttribute('aria-invalid', 'true')
+    expect(min).toHaveAccessibleDescription(/ganze Zahlen von 0 bis 24/)
+    expect(save).toBeDisabled()
+    fireEvent.input(min, { target: { value: '3' } })
+    expect(min).toHaveAttribute('aria-invalid', 'false')
+    expect(save).toBeEnabled()
+
+    // The browser reports an unfinished "-" as empty, like the emptied field
+    // before and after it.
+    const unfinished = (badInput: boolean) =>
+      Object.defineProperty(min, 'validity', { value: { badInput }, configurable: true })
+    fireEvent.input(min, { target: { value: '' } })
+    expect(save).toBeEnabled()
+    unfinished(true)
+    fireEvent.input(min)
+    expect(save).toBeDisabled()
+    unfinished(false)
+    fireEvent.input(min)
+    expect(save).toBeEnabled()
+  })
+
+  it.each([
+    ['name_too_long', 'Der Name ist zu lang (höchstens 200 Zeichen)'],
+    ['attribution_too_long', 'Die Attribution ist zu lang (höchstens 500 Zeichen)'],
+  ])('explains %s', async (error, text) => {
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
+    mockPatchUserMapLayer.mockRejectedValue(new ApiError(422, '', { error }))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Bearbeiten/ }))
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
+  it('closes the form and reloads when the layer was changed meanwhile', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
+    mockPatchUserMapLayer.mockRejectedValue(new ApiError(412, '', { error: 'stale' }))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Bearbeiten/ }))
+    fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/inzwischen geändert/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Speichern' })).not.toBeInTheDocument()
+    await waitFor(() => expect(mockFetchUserMapLayers).toHaveBeenCalledTimes(2))
+  })
+
   it('keeps a stored address of the older form editable', async () => {
     mockFetchUserMapLayers.mockResolvedValue([
       { ...makeLayer(1, 'Older layer'), url_template: 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png' },
@@ -270,5 +339,80 @@ describe('UserCustomLayersSection', () => {
     expect(badges[0]).toHaveAttribute('title', expect.stringContaining('https://'))
     // Screen readers get the explanation with the badge, not only as a tooltip.
     expect(badges[0].querySelector('.sr-only')).toHaveTextContent('Ändere die Adresse auf https://')
+  })
+
+  it.each([false, true])(
+    'keeps stored vector attribution and zoom values when changing the name (temporary source change: %s)',
+    async switchSource => {
+      mockFetchUserMapLayers.mockResolvedValue([
+        {
+          ...makeLayer(1, 'Vector map'),
+          source_kind: 'vector_style',
+          url_template: undefined,
+          style_url: 'https://maps.example.org/style.json',
+          attribution: 'Stored credit',
+          min_zoom: 18,
+          max_zoom: 3,
+        },
+      ])
+      render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+      expect(screen.getByLabelText('Style-URL')).toBeRequired()
+      if (switchSource) {
+        const source = screen
+          .getAllByRole('combobox')
+          .find(element => element.querySelector('option[value="vector_style"]'))!
+        fireEvent.change(source, { target: { value: 'raster_tiles' } })
+        fireEvent.input(screen.getByLabelText('Min. Zoom'), { target: { value: '19' } })
+        fireEvent.input(screen.getByLabelText('Max. Zoom'), { target: { value: '2' } })
+        fireEvent.change(screen.getByLabelText('Attribution'), { target: { value: 'x'.repeat(501) } })
+        fireEvent.change(source, { target: { value: 'vector_style' } })
+      }
+      expect(screen.queryByLabelText('Attribution')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Min. Zoom')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Max. Zoom')).not.toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Style-URL'), { target: { value: 'https://maps.example.org/style.json' } })
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } })
+      expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(mockPatchUserMapLayer).toHaveBeenCalledWith(1, { name: 'Renamed' }))
+    },
+  )
+
+  it('still offers attribution and zoom controls for raster layers', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Raster map')])
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    expect(screen.getByLabelText('Attribution')).toBeInTheDocument()
+    expect(screen.getByLabelText('Min. Zoom')).toBeInTheDocument()
+    expect(screen.getByLabelText('Max. Zoom')).toBeInTheDocument()
+  })
+
+  it('does not send edited raster metadata when creating an external vector style', async () => {
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Vector map' } })
+    fireEvent.input(screen.getByLabelText('Min. Zoom'), { target: { value: '18' } })
+    fireEvent.input(screen.getByLabelText('Max. Zoom'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('Attribution'), { target: { value: 'x'.repeat(501) } })
+    const source = screen
+      .getAllByRole('combobox')
+      .find(element => element.querySelector('option[value="vector_style"]'))!
+    fireEvent.change(source, { target: { value: 'vector_style' } })
+    fireEvent.change(screen.getByLabelText('Style-URL'), {
+      target: { value: 'https://maps.example.org/style.json' },
+    })
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledTimes(1))
+    expect(mockCreateUserMapLayer.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        source_kind: 'vector_style',
+        attribution: null,
+        min_zoom: null,
+        max_zoom: null,
+      }),
+    )
   })
 })
