@@ -1,11 +1,10 @@
 name: Go analysis
 
 # Static analysis of the Go service with pinned tools: golangci-lint
-# (errcheck, govet, ineffassign, modernize, staticcheck, unused; see
-# services/api/.golangci.yml) and go fix over the whole service, govulncheck
-# (known vulnerabilities reachable from the code) and a check that go.mod
-# and go.sum match the code. The nightly run catches vulnerabilities that
-# are published without any change in the repository.
+# (linters: see services/api/.golangci.yml) and go fix over the whole
+# service, govulncheck (known vulnerabilities reachable from the code) and a
+# check that go.mod and go.sum match the code. The nightly run catches
+# vulnerabilities that are published without any change in the repository.
 #
 # Two jobs: govulncheck, the only check of the nightly run, and one job for
 # all other checks, which share its checkout, toolchain and cache. Each of
