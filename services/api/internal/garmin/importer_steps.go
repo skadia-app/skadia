@@ -30,21 +30,51 @@ func (s *StepsImporter) Description() string {
 }
 func (s *StepsImporter) Priority() int { return 40 }
 
-func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
-	files, _ := src.FindFiles("DI_CONNECT/DI-Connect-Aggregator/UDSFile_*.json")
-	if len(files) == 0 {
-		return false, 0, nil
-	}
-	// Count actual JSON records instead of using a fixed heuristic.
-	total := 0
-	for _, f := range files {
-		var records []struct{}
-		if err := src.ReadJSON(f, &records); err != nil {
-			continue
+const (
+	udsGlob       = "DI-Connect-Aggregator/UDSFile_*.json"
+	sleepGlob     = "DI-Connect-Wellness/*_sleepData.json"
+	wellnessGlob  = "DI-Connect-Wellness/*_wellnessActivities.json"
+	weightGlob    = "DI-Connect-Wellness/*_userBioMetrics.json"
+	pressureGlob  = "DI-Connect-Wellness/BloodPressureFile_*.json"
+	readinessGlob = "DI-Connect-Metrics/TrainingReadinessDTO_*.json"
+	loadGlob      = "DI-Connect-Metrics/MetricsAcuteTrainingLoad_*.json"
+	ageGlob       = "DI-Connect-Wellness/*_fitnessAgeData.json"
+	uploadsGlob   = "DI-Connect-Uploaded-Files/UploadedFiles_*.zip"
+)
+
+// Accept both the enclosing DI_CONNECT directory and its extracted contents.
+// Use the same search for detection and import so partial archives work too.
+func exportFiles(src ExportSource, pattern string) ([]string, error) {
+	var all []string
+	for _, prefix := range []string{"DI_CONNECT/", ""} {
+		files, err := src.FindFiles(prefix + pattern)
+		if err != nil {
+			return nil, err
 		}
-		total += len(records)
+		all = append(all, files...)
 	}
-	return true, total, nil
+	return all, nil
+}
+
+func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
+	available, total := false, 0
+	for _, pattern := range []string{
+		udsGlob, sleepGlob, wellnessGlob, weightGlob, pressureGlob,
+		readinessGlob, loadGlob, ageGlob,
+	} {
+		files, err := exportFiles(src, pattern)
+		if err != nil {
+			return false, 0, err
+		}
+		for _, file := range files {
+			available = true
+			var records []json.RawMessage
+			if src.ReadJSON(file, &records) == nil {
+				total += len(records)
+			}
+		}
+	}
+	return available, total, nil
 }
 
 // parseGarminTime parses Garmin's timestamp strings (with optional fractional seconds).
@@ -204,7 +234,11 @@ type healthPosition struct {
 // Yield one file at a time and retain one-based source positions for diagnostics.
 func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category string, result *ImportResult) iter.Seq2[healthPosition, T] {
 	return func(yield func(healthPosition, T) bool) {
-		files, _ := src.FindFiles(glob)
+		files, err := exportFiles(src, glob)
+		if err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("health %s: %s", category, importutil.SafeErrorReason(err)))
+			return
+		}
 		for fileIdx, f := range files {
 			if ctx.Err() != nil {
 				return
@@ -260,7 +294,11 @@ func (s *StepsImporter) Import(ctx context.Context, params ImportParams) (*Impor
 }
 
 func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, result *ImportResult) int {
-	files, _ := params.Source.FindFiles("DI_CONNECT/DI-Connect-Aggregator/UDSFile_*.json")
+	files, err := exportFiles(params.Source, udsGlob)
+	if err != nil {
+		result.Errors = append(result.Errors, "health uds: "+importutil.SafeErrorReason(err))
+		return 0
+	}
 	total := 0
 
 	var batchIDPtr *string
@@ -363,8 +401,7 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 }
 
 func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminSleepRecord](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_sleepData.json", "sleep", result)
+	records := readJSONFiles[garminSleepRecord](ctx, params.Source, sleepGlob, "sleep", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.SleepStartTimestampGMT == "" {
@@ -433,8 +470,7 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 }
 
 func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminWellnessActivity](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_wellnessActivities.json", "hrv", result)
+	records := readJSONFiles[garminWellnessActivity](ctx, params.Source, wellnessGlob, "hrv", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.WellnessActivityType != "HEALTH_MONITORING" {
@@ -537,8 +573,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 }
 
 func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminBioMetrics](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_userBioMetrics.json", "weight", result)
+	records := readJSONFiles[garminBioMetrics](ctx, params.Source, weightGlob, "weight", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.Weight == nil || rec.Weight.Weight <= 0 {
@@ -577,8 +612,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, r
 }
 
 func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminBloodPressure](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/BloodPressureFile_*.json", "blood_pressure", result)
+	records := readJSONFiles[garminBloodPressure](ctx, params.Source, pressureGlob, "blood_pressure", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.BloodPressure == nil || rec.MetaData == nil {
@@ -612,8 +646,7 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 }
 
 func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminTrainingReadiness](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Metrics/TrainingReadinessDTO_*.json", "readiness", result)
+	records := readJSONFiles[garminTrainingReadiness](ctx, params.Source, readinessGlob, "readiness", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.CalendarDate == "" {
@@ -647,8 +680,7 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 }
 
 func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminTrainingLoad](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_*.json", "training_load", result)
+	records := readJSONFiles[garminTrainingLoad](ctx, params.Source, loadGlob, "training_load", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.CalendarDate == 0 {
@@ -678,8 +710,7 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 }
 
 func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminFitnessAge](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_fitnessAgeData.json", "fitness_age", result)
+	records := readJSONFiles[garminFitnessAge](ctx, params.Source, ageGlob, "fitness_age", result)
 	total := 0
 	for pos, rec := range records {
 		if rec.AsOfDateGmt == "" || rec.CurrentBioAge <= 0 {
@@ -710,8 +741,7 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams, result *ImportResult) int {
 	// Per-day valueInML entries are aggregated and saved to health_daily_summary.hydration_ml.
 	// Only entries with valueInML > 0 (actual intake, not sweat-loss) are counted.
-	records := readJSONFiles[garminHydrationLog](ctx, params.Source,
-		"DI_CONNECT/DI-Connect-Aggregator/HydrationLogFile_*.json", "hydration", result)
+	records := readJSONFiles[garminHydrationLog](ctx, params.Source, "DI-Connect-Aggregator/HydrationLogFile_*.json", "hydration", result)
 
 	type dayTotal struct {
 		first healthPosition

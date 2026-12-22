@@ -79,7 +79,7 @@ func runMonitoringFITs(ctx context.Context, params ImportParams, total int) *mon
 	if ctx.Err() != nil {
 		return run
 	}
-	zips, err := params.Source.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
+	zips, err := exportFiles(params.Source, uploadsGlob)
 	if err != nil {
 		run.errs = []string{importutil.SafeErrorReason(err)}
 		return run
@@ -779,9 +779,11 @@ func hrvStatusString(s typedef.HrvStatus) string {
 type MonitoringFITImporter struct{}
 
 func (m *MonitoringFITImporter) Name() string { return "monitoring" }
+
 func (m *MonitoringFITImporter) Description() string {
 	return "Monitoring-Daten (HRV, Ruhepuls, SpO2) aus Garmin-Sensor-FITs"
 }
+
 func (m *MonitoringFITImporter) Priority() int { return 45 }
 
 func (m *MonitoringFITImporter) Detect(src ExportSource) (bool, int, error) {
@@ -792,7 +794,7 @@ func (m *MonitoringFITImporter) detect(ctx context.Context, src ExportSource) (b
 	if err := ctx.Err(); err != nil {
 		return false, 0, err
 	}
-	zips, err := src.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
+	zips, err := exportFiles(src, uploadsGlob)
 	if err != nil {
 		return false, 0, err
 	}
