@@ -138,7 +138,7 @@ describe('HRVAnalysis — baseline range', () => {
   it('stacks the height of the range on its lower edge', async () => {
     mockFetchHRVAnalysis.mockResolvedValue({
       ...makeHRVResponse(),
-      points: [{ date: '2026-05-01', rmssd: 52 }],
+      points: [{ date: '2026-05-01', rmssd: 52, day_rmssd: null }],
     })
     renderWithProviders()
 
@@ -151,5 +151,36 @@ describe('HRVAnalysis — baseline range', () => {
     expect(height.data).toEqual([20])
     expect(height.areaStyle).toBeDefined()
     expect(height.stack).toBe(lower.stack)
+  })
+})
+
+describe('HRVAnalysis — values of the day', () => {
+  type Series = { name: string; type: string; data: unknown[] }
+  const series = (name: string) =>
+    (buildOption.current as () => { series: Series[] })().series.find(s => s.name === name)
+
+  it('shows them beside the weekly mean', async () => {
+    mockFetchHRVAnalysis.mockResolvedValue({
+      ...makeHRVResponse(),
+      points: [
+        { date: '2026-05-01', rmssd: 52, day_rmssd: 47 },
+        { date: '2026-05-02', rmssd: null, day_rmssd: 61 },
+      ],
+    })
+    renderWithProviders()
+    await waitFor(() => expect(series('Tageswert (RMSSD)')?.data).toEqual([47, 61]))
+    expect(series('HRV-Wochenmittel der Plattform')?.data).toEqual([52, null])
+  })
+
+  it('leaves out the baseline without a weekly mean', async () => {
+    mockFetchHRVAnalysis.mockResolvedValue({
+      ...makeHRVResponse(),
+      baseline_mean: 0,
+      points: [{ date: '2026-05-01', rmssd: null, day_rmssd: 47 }],
+    })
+    renderWithProviders()
+    await waitFor(() => expect(series('Tageswert (RMSSD)')?.data).toEqual([47]))
+    expect(series('_baseline-mean')?.data).toEqual([])
+    expect(screen.queryByText(/Basislinie/)).not.toBeInTheDocument()
   })
 })

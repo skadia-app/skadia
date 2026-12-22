@@ -73,7 +73,10 @@ export interface PersonalRecord {
 
 export interface HRVPoint {
   date: string
+  /** Weekly mean. */
   rmssd: number | null
+  /** Value of the day itself. */
+  day_rmssd: number | null
 }
 
 export interface HRVAnalysis {

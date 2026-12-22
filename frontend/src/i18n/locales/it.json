@@ -9440,7 +9440,7 @@
     },
     "hrvAnalysis": {
       "title": "Analisi HRV",
-      "subtitle": "Media settimanale della piattaforma con rilevamento anomalie",
+      "subtitle": "Valori giornalieri e media settimanale della piattaforma con rilevamento anomalie",
       "anomaly": "Anomalia",
       "anomalyCount_one": "{{count}} anomalia",
       "anomalyCount_other": "{{count}} anomalie",
