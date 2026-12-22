@@ -186,10 +186,11 @@ func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, c
 }
 
 // refreshRecalculatedSegment refreshes the ranks and observations of a run's
-// segment once the run is finished, and now and then before that. They cover
-// all efforts of the segment, so refreshing them after every activity would
-// make long runs slower and slower. No later run makes up for a missed last
-// refresh, so it also takes place while the process is stopping.
+// segment once the run is finished, and now and then before that. Ranks cover
+// all efforts; observation rebuilding is limited to the newest 1000 active
+// efforts, so older efforts may still lack observations. Batching avoids
+// repeated segment-wide work after every activity. The final refresh also
+// takes place while the process is stopping.
 func (h *Handler) refreshRecalculatedSegment(ctx context.Context, claim database.SegmentRecalculationActivityClaim) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()

@@ -106,7 +106,21 @@ func syntheticSegmentFIT(t *testing.T, sport typedef.Sport, points ...[2]float64
 func TestSegmentImport(t *testing.T) {
 	db, userID := garminCoursesTestDB(t)
 	_, otherID := garminCoursesTestDB(t)
+	_, unrelatedUserID := garminCoursesTestDB(t)
 	ctx := context.Background()
+	unrelated, err := db.CreateSegment(ctx, unrelatedUserID, &model.SegmentCreate{
+		Name: "Existing course", SportGroup: "bike", SegmentType: "standard",
+		TerrainType: "standard", ClimbType: "standard", Visibility: "private",
+		GeoJSONTrack: `{"type":"LineString","coordinates":[[20,10],[20.01,10.01]]}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, unrelated.ID); err != nil {
+			t.Error(err)
+		}
+	})
 	reversed := func(points [][2]float64) [][2]float64 {
 		points = slices.Clone(points)
 		slices.Reverse(points)
@@ -117,6 +131,7 @@ func TestSegmentImport(t *testing.T) {
 	upAndDown := append(slices.Clone(climb), reversed(climb)[1:]...)
 	twoLaps := append(slices.Clone(loop), loop[1:]...)
 	bike := func(points [][2]float64) []byte { return syntheticSegmentFIT(t, typedef.SportCycling, points...) }
+	var fixtureIDs []string
 	existing := func(user, visibility string, bidirectional bool, points [][2]float64) {
 		t.Helper()
 		coords := make([]string, len(points))
@@ -140,9 +155,11 @@ func TestSegmentImport(t *testing.T) {
 			}
 			segment.AccessScopeID = &scope.ID
 		}
-		if _, err := db.CreateSegment(ctx, user, segment); err != nil {
+		created, err := db.CreateSegment(ctx, user, segment)
+		if err != nil {
 			t.Fatal(err)
 		}
+		fixtureIDs = append(fixtureIDs, created.ID)
 		if revoke {
 			if err := db.RevokeObjectAccessScope(ctx, *segment.AccessScopeID, user); err != nil {
 				t.Fatal(err)
@@ -153,8 +170,23 @@ func TestSegmentImport(t *testing.T) {
 	// next run as well.
 	deleteSegments := func() {
 		t.Helper()
-		if _, err := db.Pool.Exec(ctx, `DELETE FROM segments WHERE created_by = ANY($1) OR name = 'Existing course'`, []string{userID, otherID}); err != nil {
+		// Imported IDs are discovered only in the two fresh fixture accounts.
+		var importedIDs []string
+		if err := db.Pool.QueryRow(ctx, `SELECT COALESCE(array_agg(id::text), ARRAY[]::text[]) FROM segments WHERE created_by = ANY($1)`, []string{userID, otherID}).Scan(&importedIDs); err != nil {
 			t.Error(err)
+			return
+		}
+		fixtureIDs = append(fixtureIDs, importedIDs...)
+		if _, err := db.Pool.Exec(ctx, `DELETE FROM segments WHERE id = ANY($1::uuid[])`, fixtureIDs); err != nil {
+			t.Error(err)
+			return
+		}
+		fixtureIDs = nil
+		var unrelatedExists bool
+		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM segments WHERE id = $1)`, unrelated.ID).Scan(&unrelatedExists); err != nil {
+			t.Error(err)
+		} else if !unrelatedExists {
+			t.Error("fixture cleanup removed another account's same-named segment")
 		}
 	}
 	t.Cleanup(deleteSegments)
