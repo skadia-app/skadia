@@ -8,9 +8,10 @@
 // every template.
 import type { TFunction } from 'i18next'
 import type { UserMapLayer } from '@/api/mapLayers'
-import { escapeHtml } from '@/lib/html'
-import type { AreaField, MapArea } from '@/lib/mapLayerArea'
+import { escapeHtml, htmlLink } from '@/lib/html'
+import { type AreaField, areaFields, type MapArea } from '@/lib/mapLayerArea'
 import { layerToForm, type MapLayerForm } from '@/lib/mapLayerForm'
+import { wmsTileTemplate } from '@/lib/wmsAddress'
 
 type TemplateLayer = Required<
   Pick<
@@ -45,12 +46,7 @@ export interface MapLayerTemplate {
 const CC_BY = { name: 'CC BY 4.0', url: 'https://creativecommons.org/licenses/by/4.0/' }
 
 /** Attribution with the rights holder linked to its page and the license to its text. */
-const attribution = (holder: string, page: string) =>
-  `<a href="${page}">${escapeHtml(holder)}</a>, <a href="${CC_BY.url}">${escapeHtml(CC_BY.name)}</a>`
-
-function area([west, south, east, north]: MapArea): Record<AreaField, number> {
-  return { bounds_west: west, bounds_south: south, bounds_east: east, bounds_north: north }
-}
+const attribution = (holder: string, page: string) => `${htmlLink(holder, page)}, ${htmlLink(CC_BY.name, CC_BY.url)}`
 
 /**
  * A map service (WMS) as an overlay with transparent background and tiles of
@@ -63,9 +59,7 @@ function wmsOverlay(
 ) {
   return {
     role: 'overlay' as const,
-    url_template:
-      `${service}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${layers.join(',')}&STYLES=&CRS=EPSG:3857` +
-      '&BBOX={bbox-epsg-3857}&WIDTH={width}&HEIGHT={height}&FORMAT=image/png&TRANSPARENT=TRUE',
+    url_template: wmsTileTemplate(service, { layers, transparent: true }),
     max_zoom: 17,
     tile_size: 512,
     default_opacity: 100,
@@ -99,7 +93,7 @@ function surveyBaseMap(
       tile_size: 256,
       default_opacity: 100,
       labels_peaks: labelsPeaks,
-      ...area([8.945, 47.248, 13.909, 50.58]),
+      ...areaFields([8.945, 47.248, 13.909, 50.58]),
     },
     license: CC_BY,
     source: surveyProduct(product),
@@ -123,7 +117,7 @@ function surveyOverlay(
       // The services draw nothing or only parts at smaller scales.
       ...wmsOverlay(`https://geoservices.bayern.de/od/wms/${service}`, layers, { min_zoom: 7, ...options }),
       attribution: attribution('Bayerische Vermessungsverwaltung – www.geodaten.bayern.de', SURVEY_HOME),
-      ...area([8.891, 46.98, 14.194, 50.716]),
+      ...areaFields([8.891, 46.98, 14.194, 50.716]),
     },
     license: CC_BY,
     source: surveyProduct(product),
@@ -151,7 +145,7 @@ function environmentOverlay(
         'Datenquelle: Bayerisches Landesamt für Umwelt, www.lfu.bayern.de',
         'https://www.lfu.bayern.de',
       ),
-      ...area(bounds),
+      ...areaFields(bounds),
     },
     license: CC_BY,
     httpsOnly: true,
