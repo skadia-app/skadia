@@ -91,6 +91,7 @@ function renderPanel(overrides: Partial<RoutePlannerPanelProps> = {}) {
     onProfileChange: vi.fn(),
     onRemoveWaypoint: vi.fn(),
     onReorderWaypoints: vi.fn(),
+    onRetryFailedLegs: vi.fn(),
     onMakeSegmentOffroad: vi.fn(),
     onToggleHeatmap: vi.fn(),
     onClearRoute: vi.fn(),
@@ -186,6 +187,7 @@ describe('RoutePlannerPanel capability gates', () => {
   it('shows why a segment could not be routed and offers to draw it offroad', () => {
     const onMakeSegmentOffroad = vi.fn()
     const onClearError = vi.fn()
+    const onRetryFailedLegs = vi.fn()
     renderPanel({
       waypoints: [
         { id: 'a', latlng: [0, 0], type: 'start' },
@@ -204,11 +206,14 @@ describe('RoutePlannerPanel capability gates', () => {
       },
       onMakeSegmentOffroad,
       onClearError,
+      onRetryFailedLegs,
     })
 
     expect(screen.getByRole('alert')).toHaveTextContent('Keine Route gefunden')
     fireEvent.click(screen.getByRole('button', { name: 'Offroad-Segment anlegen' }))
     expect(onMakeSegmentOffroad).toHaveBeenCalledWith({ from: 'a', to: 'b' })
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(onRetryFailedLegs).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
     expect(onClearError).toHaveBeenCalled()
   })

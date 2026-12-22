@@ -78,6 +78,14 @@ export function withDismissedFailures(s: RoutePlannerState): RoutePlannerState {
   return { ...s, failedLegs: Object.fromEntries(dismissed), calculationError: null }
 }
 
+/** Calculates the legs again whose failure is shown. */
+export function withRetriedLegs(s: RoutePlannerState): RoutePlannerState {
+  return withPendingLegs(
+    s,
+    Object.keys(s.failedLegs).filter(key => !s.failedLegs[key].dismissed),
+  )
+}
+
 /** Lets legs be calculated, in the same change of the state that makes it necessary. */
 export function withPendingLegs(s: RoutePlannerState, keys: string[], lineStale = false): RoutePlannerState {
   if (keys.length === 0) return s

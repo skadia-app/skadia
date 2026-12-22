@@ -272,6 +272,7 @@ export interface RoutePlannerPanelProps {
   // Error state
   calculationError?: RouteCalculationError | null
   onClearError?: () => void
+  onRetryFailedLegs: () => void
   // Optional: existing route being edited
   editingRoute?: PlannedRoute | null
   editingRouteId?: string | null
@@ -308,6 +309,7 @@ export default function RoutePlannerPanel({
   onClose,
   calculationError,
   onClearError,
+  onRetryFailedLegs,
   editingRoute,
   isSaving = false,
   canSave,
@@ -867,6 +869,7 @@ export default function RoutePlannerPanel({
               error={calculationError}
               waypoints={waypoints}
               onMakeSegmentOffroad={onMakeSegmentOffroad}
+              onRetry={onRetryFailedLegs}
               onDismiss={onClearError}
               badRouterAvailable={badRouterAvailable}
             />
