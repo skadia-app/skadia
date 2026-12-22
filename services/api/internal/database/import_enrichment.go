@@ -81,3 +81,18 @@ func (db *DB) EnrichImportedActivity(ctx context.Context, userID, id string, dat
 	data.MovingTimeS, data.TotalsOrigins = snapshot.MovingTimeS, snapshot.TotalsOrigins
 	return submitted, db.AfterTotalsChange(ctx, change)
 }
+
+// FillImportedDescription adds the text of a connected service to an activity
+// that never had a description. An empty one has been cleared by the user. It
+// reports whether the activity has changed.
+func (db *DB) FillImportedDescription(ctx context.Context, userID, id, description string) (bool, error) {
+	if description == "" {
+		return false, nil
+	}
+	tag, err := db.Pool.Exec(ctx, `UPDATE activities SET description = $3
+		WHERE id = $1 AND user_id = $2 AND description IS NULL`, id, userID, description)
+	if err != nil {
+		return false, fmt.Errorf("fill imported description: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}

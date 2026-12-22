@@ -207,23 +207,39 @@ func TestReplacedRecordingKeepsClearedCommute(t *testing.T) {
 // ahead of UTC.
 func rideFIT(t *testing.T, start time.Time, sub typedef.SubSport) []byte {
 	t.Helper()
+	return recordingFIT(t, start, typedef.SportCycling, sub)
+}
+
+func recordingFIT(t *testing.T, start time.Time, recorded typedef.Sport, sub typedef.SubSport) []byte {
+	t.Helper()
+	return slowingFIT(t, start, recorded, sub, 5000)
+}
+
+// slowingFIT covers 50 m in the first half and lastCm centimetres in the
+// second one, 15 seconds each.
+func slowingFIT(t *testing.T, start time.Time, recorded typedef.Sport, sub typedef.SubSport, lastCm uint32) []byte {
+	t.Helper()
 	fileID := mesgdef.NewFileId(nil)
 	fileID.Type = typedef.FileActivity
 	fileID.TimeCreated = start
 	msgs := []proto.Message{fileID.ToMesg(nil)}
-	for s := range 3 {
+	for s, distance := range []uint32{0, 5000, 5000 + lastCm} {
 		r := mesgdef.NewRecord(nil)
 		r.Timestamp = start.Add(time.Duration(s) * 15 * time.Second)
-		r.Distance = uint32(s * 5000)
+		r.Distance = distance
+		r.Speed = 3333 // mm/s
+		if s == 2 {
+			r.Speed = uint16(lastCm * 10 / 15)
+		}
 		r.HeartRate = uint8(120 + s)
 		msgs = append(msgs, r.ToMesg(nil))
 	}
 	end := start.Add(30 * time.Second)
 	session := mesgdef.NewSession(nil)
-	session.Sport, session.SubSport = typedef.SportCycling, sub
+	session.Sport, session.SubSport = recorded, sub
 	session.StartTime, session.Timestamp = start, end
 	session.TotalElapsedTime, session.TotalTimerTime = 30000, 30000
-	session.TotalDistance = 10000
+	session.TotalDistance = 5000 + lastCm
 	session.MaxHeartRate = 122
 	activity := mesgdef.NewActivity(nil)
 	activity.Timestamp, activity.LocalTimestamp = end, end.Add(2*time.Hour)
@@ -256,7 +272,7 @@ func TestRecordingBeforeCoarseRowDetails(t *testing.T) {
 		{"downhill recording", "offroad|riding", typedef.SubSportDownhill, "downhill", false, "none"},
 		{"motor only in the tag", "e_riding", typedef.SubSportGeneric, "", true, "none"},
 		{"motor in both", "e_riding", typedef.SubSportEBikeFitness, "", true, "none"},
-		{"question about something else", "offroad|riding", typedef.SubSportVirtualActivity, "mountain", false, "mountain"},
+		{"virtual recording", "offroad|riding", typedef.SubSportVirtualActivity, "mountain", false, "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			userID := insertStravaTestUser(t, db)

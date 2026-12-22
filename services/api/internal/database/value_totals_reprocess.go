@@ -195,8 +195,11 @@ func (db *DB) ReplayParserMetrics(ctx context.Context, id string, info *Reproces
 		if err != nil {
 			return err
 		}
+		// The sport can have been chosen since info was read.
+		info.SportTypeIsManual, info.SportType, info.SubType = current.SportTypeIsManual, current.SportType, current.SubType
+		info.IsElectric, info.IsIndoor, info.IsVirtual = current.IsElectric, current.IsIndoor, current.IsVirtual
 		change, err = db.writeParserMetricsTx(ctx, tx, id, data, parserMetricsOptions{
-			includeSportAndModifiers: rewriteSport,
+			includeSportAndModifiers: rewriteSport && !current.SportTypeIsManual,
 			keepFusionOrigin:         keepOrigin,
 		})
 		return err

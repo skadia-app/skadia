@@ -30,12 +30,12 @@ func insertMultisportParent(ctx context.Context, q rowQuerier, act *model.Activi
 			id, user_id, sport_type, sub_type, title, started_at, file_hash,
 			is_indoor, is_electric, is_virtual, exclude_from_heatmap, has_gps,
 			visibility, enrichment_status, garmin_activity_id, strava_activity_id, komoot_tour_id,
-			source, import_pending_hash, rule_unavailable_sources
+			source, import_pending_hash, rule_unavailable_sources, description
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12, $13, $14, $16, $17, $18)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12, $13, $14, $16, $17, $18, $19)`,
 		act.ID, act.UserID, act.SportType, act.SubType, act.Title, act.StartedAt, act.FileHash,
 		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS, act.GarminActivityID, act.StravaActivityID, act.KomootTourID,
-		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash, ImportRuleSources())
+		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash, ImportRuleSources(), act.Description)
 	return err
 }
 
@@ -113,26 +113,45 @@ func (db *DB) FindMultisportRecording(ctx context.Context, key *model.Activity) 
 
 // BackfillRecordingIDs keeps identifiers already attached to a legacy leg
 // and lets uniqueness violations from unrelated activities reach the caller.
-func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Activity) error {
+// commutes are the file hashes of the legs that Strava marks as commutes. As
+// with SetActivityStravaID, only the first link flags them and the recording.
+// It reports whether that has changed an activity.
+func (db *DB) BackfillRecordingIDs(ctx context.Context, id string, key *model.Activity, commutes ...string) (bool, error) {
 	if key.GarminActivityID == nil && key.StravaActivityID == nil && key.KomootTourID == nil {
-		return nil
+		return false, nil
 	}
-	tag, err := db.Pool.Exec(ctx, `
-		UPDATE activities a SET
-		    garmin_activity_id = COALESCE(a.garmin_activity_id, CASE WHEN NOT EXISTS (
-		        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.garmin_activity_id = $3) THEN $3 END),
-		    strava_activity_id = COALESCE(a.strava_activity_id, CASE WHEN NOT EXISTS (
-		        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.strava_activity_id = $4) THEN $4 END),
-		    komoot_tour_id = COALESCE(a.komoot_tour_id, CASE WHEN NOT EXISTS (
-		        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.komoot_tour_id = $5) THEN $5 END)
-		WHERE a.user_id = $1 AND a.id = $2`, key.UserID, id, key.GarminActivityID, key.StravaActivityID, key.KomootTourID)
-	if err != nil {
+	flagged := false
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if len(commutes) != 0 {
+			// The flag also assigns its system tag.
+			if err := LockUserTagAutomationLifecycleTx(ctx, tx, key.UserID); err != nil {
+				return err
+			}
+		}
+		var linked bool
+		err := tx.QueryRow(ctx, `
+			UPDATE activities a SET
+			    garmin_activity_id = COALESCE(a.garmin_activity_id, CASE WHEN NOT EXISTS (
+			        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.garmin_activity_id = $3) THEN $3 END),
+			    strava_activity_id = COALESCE(a.strava_activity_id, CASE WHEN NOT EXISTS (
+			        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.strava_activity_id = $4) THEN $4 END),
+			    komoot_tour_id = COALESCE(a.komoot_tour_id, CASE WHEN NOT EXISTS (
+			        SELECT 1 FROM activities c WHERE c.user_id = a.user_id AND c.parent_id = a.id AND c.komoot_tour_id = $5) THEN $5 END)
+			FROM (SELECT id, strava_activity_id FROM activities WHERE user_id = $1 AND id = $2 FOR UPDATE) before
+			WHERE a.id = before.id
+			RETURNING before.strava_activity_id IS NULL AND a.strava_activity_id IS NOT NULL`,
+			key.UserID, id, key.GarminActivityID, key.StravaActivityID, key.KomootTourID).Scan(&linked)
+		if err != nil || !linked || len(commutes) == 0 {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE activities SET is_commute = true
+			WHERE user_id = $1 AND (id = $2 OR parent_id = $2 AND file_hash = ANY($3)) AND NOT is_commute`,
+			key.UserID, id, commutes)
+		flagged = tag.RowsAffected() > 0
 		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return pgx.ErrNoRows
-	}
-	return nil
+	})
+	return flagged, err
 }
 
 // BeginMultisportReplacement records the incoming file and all outstanding

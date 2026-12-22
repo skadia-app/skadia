@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importmetrics"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -146,54 +145,36 @@ func TestActivityDataFromKomootTourParseFallbackRecordsUnmappedSportOnce(t *test
 	}
 }
 
-func TestApplyKomootSportMappingAdoptsSameParentSubtype(t *testing.T) {
+func TestReportedSportAdoptsSameParentSubtype(t *testing.T) {
 	data := &model.ActivityData{SportType: "cycling"}
 	mapping := SportMapping{SportType: "cycling", SubType: "mountain"}
 
-	applyKomootSportMapping(data, mapping)
+	reportedSport(mapping).Apply(data)
 
 	if data.SportType != "cycling" || data.SubType != "mountain" {
 		t.Fatalf("activity tuple = %s/%s, want cycling/mountain", data.SportType, data.SubType)
 	}
 }
 
-func TestApplyKomootSportMappingKeepsSpecificFileSubtype(t *testing.T) {
+func TestReportedSportKeepsSpecificFileSubtype(t *testing.T) {
 	data := &model.ActivityData{SportType: "cycling", SubType: "gravel_cycling"}
 	mapping := SportMapping{SportType: "cycling", SubType: "mountain"}
 
-	applyKomootSportMapping(data, mapping)
+	reportedSport(mapping).Apply(data)
 
 	if data.SubType != "gravel_cycling" {
 		t.Fatalf("SubType = %q, want existing gravel_cycling", data.SubType)
 	}
 }
 
-func TestApplyKomootSportMappingPromotesModifierSignals(t *testing.T) {
+func TestReportedSportPromotesModifierSignals(t *testing.T) {
 	data := &model.ActivityData{SportType: "cycling"}
 	mapping := SportMapping{SportType: "cycling", IsElectric: true, IsIndoor: true, IsVirtual: true}
 
-	applyKomootSportMapping(data, mapping)
+	reportedSport(mapping).Apply(data)
 
 	if !data.IsElectric || !data.IsIndoor || !data.IsVirtual {
 		t.Fatalf("modifiers = electric:%v indoor:%v virtual:%v, want all true", data.IsElectric, data.IsIndoor, data.IsVirtual)
-	}
-}
-
-func TestKomootSportConflictDetectsSpecificSubtypeMismatch(t *testing.T) {
-	platform := importer.SportSnapshot{Sport: "cycling", SubType: "mountain"}
-	file := importer.SportSnapshot{Sport: "cycling", SubType: "road"}
-
-	if !komootSportConflictSnapshotsConflict(platform, file) {
-		t.Fatal("expected Komoot platform MTB vs file road cycling to queue a sport conflict")
-	}
-}
-
-func TestKomootSportConflictIgnoresBroadFileSubtype(t *testing.T) {
-	platform := importer.SportSnapshot{Sport: "cycling", SubType: "mountain"}
-	file := importer.SportSnapshot{Sport: "cycling"}
-
-	if komootSportConflictSnapshotsConflict(platform, file) {
-		t.Fatal("broad file cycling should accept the platform subtype without conflict")
 	}
 }
 

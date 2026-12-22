@@ -245,3 +245,60 @@ func TestReprocessSportFlowUsesManualSport(t *testing.T) {
 		t.Errorf(".meta sport = %q, want running", meta.SportType)
 	}
 }
+
+// chosenWhileParsing gives the activity another sport once its original has
+// been read.
+type chosenWhileParsing struct {
+	sportFlowShadowFS
+	choose func()
+}
+
+func (c chosenWhileParsing) Get(ctx context.Context, userID, fileID string) (io.ReadCloser, error) {
+	rc, err := c.sportFlowShadowFS.Get(ctx, userID, fileID)
+	c.choose()
+	return rc, err
+}
+
+func TestReprocessKeepsSportChosenMeanwhile(t *testing.T) {
+	f := newSportFlowFixture(t)
+	id := f.activity(t, buildReprocessSportTestGPX("cycling"), sportFlowActivity{sportType: "cycling", parsedSportType: "cycling"})
+	f.h.ShadowFS = chosenWhileParsing{f.fs, func() {
+		if _, err := f.pool.Exec(t.Context(), `UPDATE activities SET sport_type = 'hiking', sport_type_is_manual = true WHERE id = $1`, id); err != nil {
+			t.Error(err)
+		}
+	}}
+	f.reprocess(t, id, "metrics", "sport_type")
+	var sportType, reference string
+	if err := f.pool.QueryRow(t.Context(), `SELECT sport_type, parsed_sport_type FROM activities WHERE id = $1`, id).Scan(&sportType, &reference); err != nil {
+		t.Fatal(err)
+	}
+	if sportType != "hiking" || reference != "cycling" {
+		t.Fatalf("sport %s, reference %s, want hiking and cycling", sportType, reference)
+	}
+}
+
+// The sport can also be chosen after the last check, while the metrics wait for
+// the activity. The remaining steps then use the chosen one.
+func TestReprocessUsesSportChosenBeforeTheMetrics(t *testing.T) {
+	f := newSportFlowFixture(t)
+	id := f.activity(t, buildReprocessSportTestGPX("cycling"), sportFlowActivity{sportType: "cycling", parsedSportType: "cycling"})
+	run := activityRecompute{h: f.h, activityID: id, userID: f.userID,
+		scope: buildRecomputeScopeFlags(map[string]bool{"metrics": true, "sport_type": true})}
+	original, err := f.h.loadRecomputeOriginal(t.Context(), id, f.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.checkOriginal(t.Context(), original.info); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `UPDATE activities SET sport_type = 'hiking', sport_type_is_manual = true WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	final, err := run.rewriteFromOriginal(t.Context(), original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.SportType != "hiking" {
+		t.Fatalf("the remaining steps use %s, want hiking", final.SportType)
+	}
+}

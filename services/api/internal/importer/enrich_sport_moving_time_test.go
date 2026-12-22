@@ -111,3 +111,36 @@ func TestEnrichedSportDetailsReachDerivedData(t *testing.T) {
 		t.Errorf("refreshed files of %v, want %s", refreshed, first.ActivityID)
 	}
 }
+
+// A correction is stored before the recording is replaced, so its derived data
+// has to follow even if the replacement fails.
+func TestFailedReplacementStillAppliesTheCorrectedSport(t *testing.T) {
+	e := newIVEnv(t)
+	var refreshed []string
+	e.svc.ActivityFileRefresher = func(_ context.Context, _, activityID, _ string) { refreshed = append(refreshed, activityID) }
+	ride := func(name string) *model.ActivityData {
+		return &model.ActivityData{
+			FileFormat: "gpx", FileHash: "corrected-sport", OriginalName: name, SportType: "cycling",
+			StartedAt: ivStart, EndedAt: ivStart.Add(10 * time.Minute), ElapsedTimeS: 600,
+		}
+	}
+	stored, err := e.db.InsertActivity(e.ctx, e.user, ride("ride.gpx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported := &PlatformSport{Source: "strava", Reported: SportSnapshot{Sport: "hiking"}, Corrects: true}
+	again := ride("not storable\x00.gpx")
+	reported.Apply(again)
+	if _, err := e.svc.ProcessActivity(e.ctx, e.user, again, nil, ImportMetadata{
+		SourcePlatform: "strava", ConflictStrategy: StrategyReplaceAll, PreserveExistingSport: true, PlatformSport: reported,
+	}); err == nil {
+		t.Fatal("the replacement did not fail")
+	}
+	got, err := e.db.GetActivity(e.ctx, stored.ID)
+	if err != nil || got.SportType != "hiking" {
+		t.Fatalf("sport %v, error %v, want hiking", got, err)
+	}
+	if !slices.Equal(refreshed, []string{stored.ID}) {
+		t.Errorf("refreshed files of %v, want %s", refreshed, stored.ID)
+	}
+}

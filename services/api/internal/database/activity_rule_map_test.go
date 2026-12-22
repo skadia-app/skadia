@@ -506,3 +506,26 @@ func TestRuleProjectionDistinguishesMissingGearAndEmptySensors(t *testing.T) {
 		}
 	}
 }
+
+func TestClearedDescriptionIsMissingForRules(t *testing.T) {
+	db, user := activitiesParentTestDB(t)
+	activity, err := db.InsertActivity(t.Context(), user, &model.ActivityData{
+		SportType: "cycling", StartedAt: time.Date(2025, 8, 10, 7, 0, 0, 0, time.UTC), Description: "Synthetic text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpdateActivity(t.Context(), activity.ID, user, &model.ActivityUpdate{ClearDescription: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := db.GetActivityAsMap(t.Context(), activity.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if description, known := values["description"]; !known || description != nil {
+		t.Fatalf("description = %#v, want none", description)
+	}
+	if filled, err := db.FillImportedDescription(t.Context(), user, activity.ID, "Synthetic text"); err != nil || filled {
+		t.Fatalf("cleared description filled = %v, error %v", filled, err)
+	}
+}

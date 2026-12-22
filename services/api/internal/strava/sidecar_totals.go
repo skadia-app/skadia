@@ -1,6 +1,7 @@
 package strava
 
 import (
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
 
@@ -10,7 +11,7 @@ import (
 // appear twice and were merged when the row was stored, so they are skipped.
 // Values already present in the sidecar are never changed.
 func RecoverSidecarTotalsFromSourceFields(mf *sidecar.ManualActivityFile) {
-	if mf == nil || mf.FileFormat != "strava_csv" || len(mf.SourceFields) == 0 {
+	if mf == nil || mf.FileFormat != importutil.SidecarFormatStravaCSV || len(mf.SourceFields) == 0 {
 		return
 	}
 	num := func(header string) float64 {

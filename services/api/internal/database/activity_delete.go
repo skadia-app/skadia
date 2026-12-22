@@ -145,18 +145,8 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 		placeholders[i] = fmt.Sprintf("$%d", i+2)
 	}
 	// Clean up sport conflict queue entries for the deleted activities
-	cleanArgs := make([]any, 0, len(ids)+1)
-	cleanArgs = append(cleanArgs, userID)
-	cleanPlaceholders := make([]string, len(ids))
-	for i, id := range ids {
-		cleanArgs = append(cleanArgs, id)
-		cleanPlaceholders[i] = fmt.Sprintf("metadata->>'activity_id' = $%d", i+2)
-	}
-	cleanQuery := fmt.Sprintf(
-		`UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
-		 WHERE user_id = $1 AND queue_type = 'sport_conflict' AND status = 'pending'
-		 AND (%s)`,
-		strings.Join(cleanPlaceholders, " OR "))
+	const cleanQuery = `UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
+		WHERE user_id = $1 AND ` + openSportQuestionSQL + ` AND metadata->>'activity_id' = ANY($2::text[])`
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
@@ -169,7 +159,7 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	}
 	// Resolving the conflict queue belongs to the same transaction as the
 	// deletion. A failed delete must leave the pending work intact.
-	if _, err := tx.Exec(ctx, cleanQuery, cleanArgs...); err != nil {
+	if _, err := tx.Exec(ctx, cleanQuery, userID, ids); err != nil {
 		return 0, fmt.Errorf("delete activities: resolve conflict queue: %w", err)
 	}
 
