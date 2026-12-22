@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
 import { type OverlayTimeState, useTimeChoice } from '@/hooks/useTimeChoice'
 import { neighbours, type TimeStep, timeFormatter } from '@/lib/wmsTime'
+import OverlayLegend from './OverlayLegend'
 import OverlayTimeSlider from './OverlayTimeSlider'
 import { Spinner } from './ui/Spinner'
 
@@ -127,7 +128,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, ...state }
   const contentId = useId()
   const format = useMemo(() => timeFormatter(i18n.language), [i18n.language])
   const choice = useTimeChoice(state, open)
-  const { section, steps, named, playing } = choice
+  const { service, section, steps, named, playing } = choice
   return (
     <div
       className={`pointer-events-auto max-w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-xs text-neutral-600 dark:text-neutral-300 ${open ? 'w-80' : ''}`}
@@ -176,6 +177,11 @@ export default function OverlayTime({ open, onToggle, slow, outdated, ...state }
                 onPause={choice.stop}
                 format={format}
               />
+            )}
+            {(service.data?.legends.length ?? 0) > 0 && (
+              <div className="mt-1 px-1">
+                <OverlayLegend layer={layer} />
+              </div>
             )}
           </>
         )}

@@ -972,6 +972,13 @@
         "outdated": "Pas encore d’état plus récent. Dernier chargement : {{time}}.",
         "noData": "Aucune donnée pour cette date (vérifié au centre de la carte).",
         "failed": "Le service ne fournit pas la carte pour cette date pour le moment."
+      },
+      "legend": {
+        "show": "Légende",
+        "of": "Légende pour {{name}}",
+        "loading": "Chargement de la légende…",
+        "none": "Le service ne propose pas de légende.",
+        "unreachable": "La légende ne peut pas être chargée pour le moment."
       }
     },
     "customMapPanel": {
