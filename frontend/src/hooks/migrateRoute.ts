@@ -13,6 +13,7 @@ import type { PlannedRoute, RouteSegment, RouteElevationPoint } from '@/api/rout
 import { legacyToRouteProfile } from '@/api/routes'
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { withSampledElevations } from './routePlanner/geometry'
 import { routeLengthM, segmentCoordinates } from './routePlanner/routeAxis'
 
 // ─── Segment composite key ────────────────────────────────────────────────────
@@ -217,7 +218,9 @@ export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]>
   // Merge: original segments array, with filled replacements from both stages.
   return route.segments.map(seg => {
     const key = segKey(seg)
-    return stageFilledMap.get(key) ?? demFilledMap.get(key) ?? seg
+    const filled = stageFilledMap.get(key) ?? demFilledMap.get(key) ?? seg
+    const sampled = filled !== seg && seg.mode === 'offroad' && filled.elevation_profile
+    return sampled ? withSampledElevations(seg, sampled) : filled
   })
 }
 

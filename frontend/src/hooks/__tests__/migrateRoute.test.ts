@@ -281,6 +281,19 @@ describe('migrateRoute — Stage 3 (DEM concat-hop)', () => {
     expect(result[0].elevation_profile![0].ele_m).toBe(800)
   })
 
+  it('gives a drawn segment the climb of its new elevations', async () => {
+    getElevationAtVerticesChunkedMock.mockResolvedValue([
+      { dist_m: 0, ele_m: 800 },
+      { dist_m: 5000, ele_m: 950 },
+      { dist_m: 10000, ele_m: 900 },
+    ])
+    const drawn: RouteSegment = { ...makeSegment2D('w1', 'w2'), mode: 'offroad', elevation_gain: 0, elevation_loss: 0 }
+
+    const [filled] = await migrateRoute(makeRoute({ segments: [drawn] }))
+
+    expect(filled).toMatchObject({ elevation_gain: 150, elevation_loss: 50 })
+  })
+
   it('samples the approaches of a segment too', async () => {
     getElevationAtVerticesChunkedMock.mockImplementation(async (sampled: GeoJSON.LineString) =>
       sampled.coordinates.map((_, i) => ({ dist_m: i * 1000, ele_m: 800 })),
