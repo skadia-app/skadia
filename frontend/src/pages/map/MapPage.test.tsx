@@ -68,6 +68,7 @@ function makeMap() {
       layers.clear()
     }),
     getLayer: (id: string) => layers.has(id),
+    getLayersOrder: () => [...layers.keys()],
     addLayer: ({ id }: { id: string }) => layers.add(id),
     removeLayer: (id: string) => layers.delete(id),
     moveLayer: vi.fn(),

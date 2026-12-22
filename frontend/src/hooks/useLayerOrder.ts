@@ -170,26 +170,22 @@ export function useLayerOrder() {
     })
   }, [])
 
-  // Fix 1: zone-aware applyOrder — below-zone entries placed before belowAnchorId,
-  // above-zone entries pushed to the top of the stack.
-  // Guard: skip below-zone loop when belowAnchorId is undefined (vector tiles not yet loaded)
-  // to avoid moveLayer(id, undefined) which would silently move layers to the top.
+  // Zone-aware: below-zone entries are placed before the layer that `findAnchor`
+  // returns, above-zone entries pushed to the top of the stack. Without an anchor
+  // there is nothing the below-zone entries could cover, and they are only put in
+  // order. One of them cannot be the anchor, or the others would sink below it.
   const applyOrder = useCallback(
-    (map: maplibregl.Map, belowAnchorId?: string) => {
+    (map: maplibregl.Map, findAnchor?: (belowIds: ReadonlySet<string>) => string | undefined) => {
       const aboveEntries = [...entries].filter(e => e.zone === 'above').reverse()
 
-      if (belowAnchorId) {
-        const belowEntries = [...entries].filter(e => e.zone === 'below').reverse()
-        for (const entry of belowEntries) {
-          for (const id of entry.maplibreIds) {
-            if (map.getLayer(id)) {
-              try {
-                map.moveLayer(id, belowAnchorId)
-              } catch {
-                /* best-effort */
-              }
-            }
-          }
+      const belowEntries = [...entries].filter(e => e.zone === 'below').reverse()
+      const belowIds = new Set(belowEntries.flatMap(entry => entry.maplibreIds.filter(id => map.getLayer(id))))
+      const anchor = findAnchor?.(belowIds)
+      for (const id of belowIds) {
+        try {
+          map.moveLayer(id, anchor)
+        } catch {
+          /* best-effort */
         }
       }
 

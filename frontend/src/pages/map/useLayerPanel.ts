@@ -16,6 +16,7 @@ import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
 import type { LayerPanelProps } from '@/components/LayerPanel'
 import type { MapOverlayState } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
+import type * as maplibregl from '@/lib/maplibre'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 
 const defaultOverlayState: MapOverlayState = {
@@ -135,12 +136,13 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
       })
     }
   }, [mapRef, styleVersion, overlayLayers, sysOverlayEnabled, sysOverlayOpacity])
+  const restoreOrder = useCallback((map: maplibregl.Map) => void reconcileMapLayerOrder(map, applyOrderRef.current), [])
   const coverageTilesAvailable = featureAvailable(caps, 'coverage_tiles')
   const {
     coverageState,
     updateComposite,
     toggleLayer: toggleCoverageLayer,
-  } = useCoverageOverlays(mapRef.current, styleVersion, coverageTilesAvailable)
+  } = useCoverageOverlays(mapRef.current, styleVersion, coverageTilesAvailable, restoreOrder)
 
   useEffect(() => {
     if (styleVersion === 0 || !coverageTilesAvailable) return

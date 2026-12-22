@@ -35,6 +35,7 @@ function mapFixture() {
   const canvas = document.createElement('canvas')
   const map = {
     getLayer: (id: string) => layers.has(id),
+    getLayersOrder: () => [...layers],
     addLayer: vi.fn(({ id }: { id: string }) => layers.add(id)),
     setLayoutProperty: vi.fn(),
     moveLayer: vi.fn(),

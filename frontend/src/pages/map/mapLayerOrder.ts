@@ -29,7 +29,7 @@ const INTERACTIVE_OVERLAY_LAYERS_ABOVE_TRACKS = [
 ] as const
 
 export function reconcileMapLayerOrder(map: maplibregl.Map, applyOrder: ApplyOrder) {
-  applyOrder(map, findFirstVectorOverlayLayer(map))
+  applyOrder(map, background => findFirstVectorOverlayLayer(map, background))
   for (const id of INTERACTIVE_OVERLAY_LAYERS_ABOVE_TRACKS) {
     if (map.getLayer(id)) {
       try {
