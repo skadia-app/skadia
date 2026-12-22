@@ -2,10 +2,12 @@ package database
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -275,5 +277,101 @@ func TestHRVDaysReadonlyRole(t *testing.T) {
 	}
 	if allowed {
 		t.Error("free SQL of the assistant may read the HRV days")
+	}
+}
+
+func TestRecentHRVByDay(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "Pacific/Kiritimati")
+	loc, err := time.LoadLocation("Pacific/Kiritimati")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(loc)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	at := func(days int) string { return today.AddDate(0, 0, days).Format(time.RFC3339) }
+	for _, r := range []hrvReading{
+		{at: at(0), source: "garmin", rmssd: 41},
+		{at: at(-2), source: "garmin", rmssd: 42},
+		{at: at(-3), source: "garmin", rmssd: 43},
+	} {
+		r.write(t, db, uid)
+	}
+	got, err := db.RecentHRVByDay(t.Context(), uid, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{today.Format(time.DateOnly): 41, today.AddDate(0, 0, -2).Format(time.DateOnly): 42}
+	if !maps.Equal(got, want) {
+		t.Errorf("RecentHRVByDay = %v, want %v", got, want)
+	}
+}
+
+func TestHealthContextHRVBeforeStart(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	previous := hrvReading{at: "2026-06-14T06:00:00Z", source: "garmin", rmssd: 44}
+	morning := hrvReading{at: "2026-06-15T06:00:00Z", source: "garmin", rmssd: 50}
+	later := hrvReading{at: "2026-06-15T12:00:00Z", source: "garmin_fit", rmssd: 70}
+	for name, tc := range map[string]struct {
+		readings []hrvReading
+		want     string
+	}{
+		"day of the activity":     {[]hrvReading{previous, morning, later}, "50 2026-06-15T06:00:00Z"},
+		"previous day":            {[]hrvReading{previous, later}, "44 2026-06-14T06:00:00Z"},
+		"nothing older than that": {[]hrvReading{{at: "2026-06-13T06:00:00Z", source: "garmin", rmssd: 40}, later}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			uid := insertHealthTestUser(t, db, "UTC")
+			for _, r := range tc.readings {
+				r.write(t, db, uid)
+			}
+			hc, err := db.GetHealthContextForActivity(t.Context(), uid, uuid.New().String(), hrvTime(t, "2026-06-15T10:00:00Z"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if hc != nil && hc.HrvRmssd != nil {
+				got = fmt.Sprintf("%g %s", *hc.HrvRmssd, *hc.HrvMeasuredAt)
+			}
+			if got != tc.want {
+				t.Errorf("HRV = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Every reader shows the same value for a night of single values only.
+func TestHRVNightValuesInEveryReader(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	writeHRVNight(t, db, uid, today.Format(time.RFC3339), 3, time.Minute, 50, today.Format(time.DateOnly))
+	day := today.Format(time.DateOnly)
+
+	got := map[string]*float64{}
+	entries, err := db.GetHealthHRV(t.Context(), uid, day, day)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("series: %+v %v", entries, err)
+	}
+	got["series"] = entries[0].RmssdMS
+	overview, err := db.GetHealthOverview(t.Context(), uid)
+	if err != nil || overview.LatestHRV == nil {
+		t.Fatalf("overview: %+v %v", overview, err)
+	}
+	got["overview"] = overview.LatestHRV.RmssdMS
+	activity, err := db.GetHealthContextForActivity(t.Context(), uid, uuid.NewString(), today.Add(23*time.Hour))
+	if err != nil || activity == nil {
+		t.Fatalf("activity: %+v %v", activity, err)
+	}
+	got["activity"] = activity.HrvRmssd
+	recent, err := db.RecentHRVByDay(t.Context(), uid, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got["evaluations"] = new(recent[day])
+	for reader, value := range got {
+		if value == nil || *value != 51 {
+			t.Errorf("%s: %v, want 51", reader, value)
+		}
 	}
 }

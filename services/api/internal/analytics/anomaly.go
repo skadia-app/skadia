@@ -52,17 +52,7 @@ var anomalyMetrics = []metricQuery{
 			ORDER BY measured_at_utc::date
 		`,
 	},
-	{
-		name: "hrv_rmssd",
-		query: `
-			SELECT measured_at_utc::date AS date, rmssd_ms AS value
-			FROM health_snapshots
-			WHERE user_id = $1
-			  AND measured_at_utc > NOW() - interval '90 days'
-			  AND rmssd_ms IS NOT NULL
-			ORDER BY measured_at_utc::date
-		`,
-	},
+	{name: "hrv_rmssd"}, // the shared value of the day, see database.HRVDays
 	{
 		name: "sleep_score",
 		query: `
@@ -99,7 +89,13 @@ func DetectAnomalies(ctx context.Context, db *database.DB, userID string) error 
 	sevRank := map[string]int{"low": 0, "medium": 1, "high": 2}
 
 	for _, mq := range anomalyMetrics {
-		daily, err := fetchDailyValues(ctx, db, mq.query, userID)
+		var daily map[string]float64
+		var err error
+		if mq.query == "" {
+			daily, err = db.RecentHRVByDay(ctx, userID, 90)
+		} else {
+			daily, err = fetchDailyValues(ctx, db, mq.query, userID)
+		}
 		if err != nil || len(daily) < minDataPoints {
 			continue
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -812,16 +813,23 @@ func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityI
 	`, userID, []string{activityDate, prevDate})
 	_ = row.Scan(&hc.SleepDurationMin, &hc.SleepScore, &hc.DeepSleepMin, &hc.RemSleepMin)
 
-	// HRV: most recent night measurement before the activity start.
-	row = db.Pool.QueryRow(ctx, `
-		SELECT rmssd_ms, ts::text
-		FROM health_hrv_night_values
-		WHERE user_id = $1
-		  AND ts < $2
-		ORDER BY ts DESC
-		LIMIT 1
-	`, userID, activityStartedAt)
-	_ = row.Scan(&hc.HrvRmssd, &hc.HrvMeasuredAt)
+	// HRV: value of the day from readings before the activity start, else of
+	// the previous day.
+	zone, err := db.AccountTimeZone(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	days, err := HRVDays(ctx, db.Pool, userID, prevDate, activityDate, zone, &activityStartedAt)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range slices.Backward(days) {
+		if d.RmssdMS != nil {
+			hc.HrvRmssd = d.RmssdMS
+			hc.HrvMeasuredAt = new(d.MeasuredAtUTC.UTC().Format(time.RFC3339))
+			break
+		}
+	}
 
 	// Resting HR from daily summary on activity date.
 	row = db.Pool.QueryRow(ctx, `

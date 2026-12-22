@@ -46,39 +46,20 @@ async def _load_user_timezone(conn, user_id: str) -> str:
 
 
 async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
-    """Today's RMSSD, normalized against 60-day baseline (Z-score → 0..100)."""
-    # Prefer the latest snapshot on the user's local day. Convert each
-    # midnight separately so the range also covers 23- and 25-hour days.
+    """Today's HRV value, normalized against a 60-day baseline (Z-score → 0..100).
+
+    health_hrv_days decides which reading counts for a day, for every reader.
+    """
     today_row = await conn.fetchrow(
         """
         SELECT rmssd_ms,
                EXTRACT(EPOCH FROM (NOW() - measured_at_utc)) / 3600.0 AS age_h
-          FROM health_snapshots
-         WHERE user_id = $1::uuid
-           AND rmssd_ms IS NOT NULL
-           AND measured_at_utc >= date_trunc('day', NOW(), $2)
-           AND measured_at_utc < (((NOW() AT TIME ZONE $2)::date + 1)::timestamp AT TIME ZONE $2)
-         ORDER BY measured_at_utc DESC
-         LIMIT 1
+          FROM health_hrv_days($1::uuid, (NOW() AT TIME ZONE $2)::date, (NOW() AT TIME ZONE $2)::date, $2)
+         WHERE rmssd_ms IS NOT NULL
         """,
         user_id,
         user_tz,
     )
-    if today_row is None:
-        today_row = await conn.fetchrow(
-            """
-            SELECT rmssd_ms,
-                   EXTRACT(EPOCH FROM (NOW() - ts)) / 3600.0 AS age_h
-              FROM health_hrv_night_values
-             WHERE user_id = $1::uuid
-               AND ts >= date_trunc('day', NOW(), $2)
-               AND ts < (((NOW() AT TIME ZONE $2)::date + 1)::timestamp AT TIME ZONE $2)
-             ORDER BY ts DESC
-             LIMIT 1
-            """,
-            user_id,
-            user_tz,
-        )
 
     if today_row is None or today_row["age_h"] is None:
         return FactorInput(
@@ -101,36 +82,13 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
     rmssd_today = float(today_row["rmssd_ms"])
     stale_h = float(today_row["age_h"])
 
-    # 60-day baseline — union health_hrv_night_values + health_snapshots so that
-    # mobile-import users (snapshots-only) get a baseline too. Day+source dedup:
-    # one row per (local-date, source_type) — prevents source-double-counting
-    # when both tables ingest the same night via different importers.
+    # The 60 days before today, one value per day.
     baseline = await conn.fetchrow(
         """
-        WITH src AS (
-            SELECT (ts AT TIME ZONE $2)::date AS day,
-                   source_type,
-                   AVG(rmssd_ms) AS rmssd
-              FROM health_hrv_night_values
-             WHERE user_id = $1::uuid
-               AND ts >= (((NOW() AT TIME ZONE $2)::date - 60)::timestamp AT TIME ZONE $2)
-               AND ts < date_trunc('day', NOW(), $2)
-             GROUP BY day, source_type
-            UNION ALL
-            SELECT (measured_at_utc AT TIME ZONE $2)::date AS day,
-                   source_type,
-                   AVG(rmssd_ms) AS rmssd
-              FROM health_snapshots
-             WHERE user_id = $1::uuid
-               AND rmssd_ms IS NOT NULL
-               AND measured_at_utc >= (((NOW() AT TIME ZONE $2)::date - 60)::timestamp AT TIME ZONE $2)
-               AND measured_at_utc < date_trunc('day', NOW(), $2)
-             GROUP BY day, source_type
-        )
-        SELECT AVG(rmssd) AS mean,
-               STDDEV_SAMP(rmssd) AS sd,
-               COUNT(*) AS n
-          FROM src
+        SELECT AVG(rmssd_ms) AS mean,
+               STDDEV_SAMP(rmssd_ms) AS sd,
+               COUNT(rmssd_ms) AS n
+          FROM health_hrv_days($1::uuid, (NOW() AT TIME ZONE $2)::date - 60, (NOW() AT TIME ZONE $2)::date - 1, $2)
         """,
         user_id,
         user_tz,
@@ -396,23 +354,10 @@ async def _load_sample_entropy(conn, user_id: str, user_tz: str) -> tuple[float 
 
 
 async def _hrv_baseline_days_geq(conn, user_id: str, days: int, user_tz: str) -> bool:
-    # Counts distinct local calendar days across the same union as the HRV
-    # baseline mean/sd query so mobile-import users with snapshots-only data
-    # qualify for `confidence='high'`.
     row = await conn.fetchrow(
         """
-        SELECT COUNT(*) AS n FROM (
-            SELECT (ts AT TIME ZONE $3)::date AS day
-              FROM health_hrv_night_values
-             WHERE user_id = $1::uuid
-               AND ts >= (((NOW() AT TIME ZONE $3)::date - $2::int)::timestamp AT TIME ZONE $3)
-            UNION
-            SELECT (measured_at_utc AT TIME ZONE $3)::date AS day
-              FROM health_snapshots
-             WHERE user_id = $1::uuid
-               AND rmssd_ms IS NOT NULL
-               AND measured_at_utc >= (((NOW() AT TIME ZONE $3)::date - $2::int)::timestamp AT TIME ZONE $3)
-        ) d
+        SELECT COUNT(rmssd_ms) AS n
+          FROM health_hrv_days($1::uuid, (NOW() AT TIME ZONE $3)::date - $2::int, (NOW() AT TIME ZONE $3)::date, $3)
         """,
         user_id,
         days,
