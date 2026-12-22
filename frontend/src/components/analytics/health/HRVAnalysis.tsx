@@ -67,8 +67,9 @@ export default function HRVAnalysisChart() {
     const mean = data.baseline_mean
     const std = data.baseline_std
 
-    const upperBand = dates.map(() => mean + std)
-    const lowerBand = dates.map(() => mean - std)
+    // The band is stacked: its lower edge, then its height.
+    const lowerEdge = dates.map(() => mean - std)
+    const bandHeight = dates.map(() => 2 * std)
 
     const anomalyDates = new Set(data.anomalies ?? [])
     const markPointData = points
@@ -139,26 +140,26 @@ export default function HRVAnalysisChart() {
       dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
       series: [
         {
-          name: baselineLabel,
-          type: 'line',
-          data: upperBand,
-          showSymbol: false,
-          lineStyle: { opacity: 0 },
-          areaStyle: { color: 'rgba(156,163,175,0.0)', origin: 'auto' },
-          stack: 'baseline-band',
-          z: 0,
-        },
-        {
           name: '_baseline-lower',
           type: 'line',
-          data: lowerBand,
+          data: lowerEdge,
           showSymbol: false,
           lineStyle: { opacity: 0 },
-          areaStyle: { color: 'rgba(156,163,175,0.2)', origin: 'auto' },
           stack: 'baseline-band',
           z: 0,
           tooltip: { show: false },
           legendHoverLink: false,
+        },
+        {
+          name: baselineLabel,
+          type: 'line',
+          data: bandHeight,
+          showSymbol: false,
+          lineStyle: { opacity: 0 },
+          itemStyle: { color: '#9ca3af' },
+          areaStyle: { color: 'rgba(156,163,175,0.2)' },
+          stack: 'baseline-band',
+          z: 0,
         },
         {
           name: weeklyLabel,

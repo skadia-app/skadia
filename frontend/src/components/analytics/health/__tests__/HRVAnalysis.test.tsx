@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -35,8 +35,13 @@ vi.mock('echarts/components', () => ({
 }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
+const buildOption = vi.hoisted(() => ({ current: null as null | (() => unknown) }))
+
 vi.mock('@/hooks/useECharts', () => ({
-  useECharts: () => useRef<HTMLDivElement>(null),
+  useECharts: (build: () => unknown) => {
+    buildOption.current = build
+    return useRef<HTMLDivElement>(null)
+  },
 }))
 
 // ── Changepoints mock ─────────────────────────────────────────────────────────
@@ -123,5 +128,25 @@ describe('HRVAnalysis — pure-aggregate filter isolation', () => {
     // If it still called useAnalyticsFilters it would throw (no provider).
     // This test passes if render does not throw.
     expect(() => renderWithProviders('/analytics/health')).not.toThrow()
+  })
+})
+
+describe('HRVAnalysis — baseline range', () => {
+  it('stacks the height of the range on its lower edge', async () => {
+    mockFetchHRVAnalysis.mockResolvedValue({
+      ...makeHRVResponse(),
+      points: [{ date: '2026-05-01', rmssd: 52 }],
+    })
+    renderWithProviders()
+
+    type Series = { name: string; stack?: string; data: unknown[]; areaStyle?: unknown }
+    const stacked = () => (buildOption.current as () => { series: Series[] })().series.filter(s => s.stack)
+    await waitFor(() => expect(stacked()).toHaveLength(2))
+    const [lower, height] = stacked()
+    expect(lower.data).toEqual([40])
+    expect(lower.areaStyle).toBeUndefined()
+    expect(height.data).toEqual([20])
+    expect(height.areaStyle).toBeDefined()
+    expect(height.stack).toBe(lower.stack)
   })
 })
