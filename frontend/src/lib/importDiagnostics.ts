@@ -47,6 +47,7 @@ const problemReasons = new Map([
   ['import_invalid_path', 'invalid path'],
   ['import_invalid_archive', 'invalid archive'],
   ['import_file_too_large', 'file too large'],
+  ['import_unsupported_language', 'unsupported export language'],
 ])
 
 export function isImportUploadBusy(error: unknown): boolean {

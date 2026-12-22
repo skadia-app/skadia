@@ -74,3 +74,55 @@ describe('uploaded export start retry', () => {
     expect(source.start).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('export language', () => {
+  const rejected = () => new ApiError(422, '', { code: 'import_unsupported_language' })
+  const modalTitle = 'importsPage.sources.strava.language.unsupportedTitle'
+
+  function renderPanel(platform: 'garmin' | 'strava', pathImportEnabled = false) {
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ExportImportPanel platform={platform} pathImportEnabled={pathImportEnabled} capsLoading={false} />
+      </QueryClientProvider>,
+    )
+  }
+
+  beforeEach(() => vi.clearAllMocks())
+  afterEach(() => {
+    cleanup()
+    localStorage.clear()
+  })
+
+  it('names the readable languages before a Strava import only', () => {
+    renderPanel('strava')
+    expect(screen.getByText('importsPage.sources.strava.language.notice')).toBeTruthy()
+    expect(screen.getByRole('link').getAttribute('href')).toBe('https://www.strava.com/settings/email')
+    cleanup()
+    renderPanel('garmin')
+    expect(screen.queryByText('importsPage.sources.strava.language.notice')).toBeNull()
+  })
+
+  it('explains a rejected upload in a dialog', async () => {
+    source.uploadZip.mockRejectedValue(rejected())
+    const view = renderPanel('strava')
+    const input = view.container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['fixture'], 'export.zip', { type: 'application/zip' })] } })
+    expect(await screen.findByRole('dialog', { name: modalTitle })).toBeTruthy()
+    fireEvent.click(screen.getByText('common.close'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText('importsPage.diagnostics.unsupportedLanguage')).toBeTruthy()
+    expect(screen.queryByText('Start selected import')).toBeNull()
+  })
+
+  it('explains a rejected directory in a dialog, but no other scan error', async () => {
+    source.scan.mockRejectedValueOnce(new ApiError(400, '', { code: 'import_source_unavailable' }))
+    source.scan.mockRejectedValueOnce(rejected())
+    renderPanel('strava', true)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '/synthetic-export' } })
+    fireEvent.click(screen.getByText('importsPage.analyze'))
+    await screen.findByText('importsPage.diagnostics.sourceUnavailable')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByText('importsPage.analyze'))
+    expect(await screen.findByRole('dialog', { name: modalTitle })).toBeTruthy()
+  })
+})
