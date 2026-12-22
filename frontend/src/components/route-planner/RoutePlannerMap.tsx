@@ -4,6 +4,7 @@ import type { StyleSpecification } from 'maplibre-gl'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
 import { keepControlsAboveAttribution } from '@/lib/mapAttribution'
+import { onCameraMoved } from '@/lib/mapCamera'
 import { createViewportWriter, type StoredViewport } from '@/lib/mapViewport'
 
 export interface RoutePlannerMapHandle {
@@ -135,23 +136,9 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
     })
 
     const saveViewport = createViewportWriter()
-    const initialCameraCenter = map.getCenter()
-    let lastLng = initialCameraCenter.lng
-    let lastLat = initialCameraCenter.lat
-    let lastZoom = map.getZoom()
-    function scheduleViewportSave() {
-      const c = map.getCenter()
-      const zoom = map.getZoom()
-      // Resize and style changes also emit moveend without changing the camera.
-      if (c.lng === lastLng && c.lat === lastLat && zoom === lastZoom) return
-      lastLng = c.lng
-      lastLat = c.lat
-      lastZoom = zoom
-      const snapshot = getViewportSnapshot()
-      saveViewport({ ...snapshot, center: [c.lng, c.lat], zoom })
-    }
-    map.on('moveend', scheduleViewportSave)
-    map.on('zoomend', scheduleViewportSave)
+    onCameraMoved(map, ({ lng, lat, zoom }) => {
+      saveViewport({ ...getViewportSnapshot(), center: [lng, lat], zoom })
+    })
 
     map.on('sourcedataloading', e => {
       if (e.sourceId === 'heatmap') onTilesLoadingChange(true)
