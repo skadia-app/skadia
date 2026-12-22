@@ -1,5 +1,5 @@
 // Admin section for managing system map_layers (CRUD + bulk sort via up/down buttons).
-import { useState, useCallback } from 'react'
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -21,6 +21,7 @@ import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
+import MapLayerList from '@/components/MapLayerList'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
 import VectorOverlayHint from '@/components/VectorOverlayHint'
@@ -45,6 +46,7 @@ import {
   testableProxiedTiles,
   zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
+import { lastPosition } from '@/lib/mapLayerPositions'
 import { changedTileTemplateError } from '@/lib/tileTemplate'
 
 function mapLayerLabels(t: TFunction) {
@@ -54,8 +56,6 @@ function mapLayerLabels(t: TFunction) {
     addButton: t('mapLayersAdmin.addButton'),
     editButton: t('mapLayersAdmin.editButton'),
     deleteButton: t('mapLayersAdmin.deleteButton'),
-    upButton: t('mapLayersAdmin.upButton'),
-    downButton: t('mapLayersAdmin.downButton'),
     systemBadge: t('mapLayersAdmin.systemBadge'),
     disabledBadge: t('mapLayersAdmin.disabledBadge'),
     httpsBadge: t('mapLayersAdmin.httpsBadge'),
@@ -160,11 +160,13 @@ interface LayerModalProps {
   layer: MapLayer | null // null = create mode
   capabilityKeys: string[]
   labels: MapLayerLabels
+  /** Where a new layer is listed. */
+  position: number
   onClose: () => void
   onSaved: () => void
 }
 
-function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerModalProps) {
+function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved }: LayerModalProps) {
   const { addToast } = useToast()
   const qc = useQueryClient()
   const [form, setForm] = useState<AdminLayerForm>(() => (layer ? adminLayerToForm(layer) : emptyForm()))
@@ -186,7 +188,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           await patchMapLayer(layer.id, changes, sourceChanged ? layer.updated_at : undefined)
         }
       } else {
-        await createMapLayer(formToBody(form))
+        await createMapLayer({ ...formToBody(form), sort_order: position })
       }
     },
     onSuccess: () => {
@@ -502,9 +504,6 @@ export function MapLayersAdminSection() {
   const [modalLayer, setModalLayer] = useState<MapLayer | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<MapLayer | null>(null)
 
-  // Sorted copy for display
-  const sorted = [...layers].sort((a, b) => a.sort_order - b.sort_order)
-
   const capabilityKeys = caps
     ? Array.from(
         new Set([...Object.keys(caps.features ?? {}), ...Object.keys(caps).filter(k => typeof caps[k] === 'boolean')]),
@@ -530,32 +529,17 @@ export function MapLayersAdminSection() {
     mutationFn: bulkSortMapLayers,
     onSuccess: () => {
       addToast({ type: 'success', title: labels.toastSortSaved })
-      qc.invalidateQueries({ queryKey: ['map-layers'] })
-      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
+      // The next move starts from the list this one has led to.
+      return Promise.all([
+        qc.invalidateQueries({ queryKey: ['map-layers'] }),
+        qc.invalidateQueries({ queryKey: ['admin-map-layers'] }),
+      ])
     },
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err)
       addToast({ type: 'error', title: labels.toastError, message: msg, duration: 0 })
     },
   })
-
-  const moveLayer = useCallback(
-    (idx: number, direction: -1 | 1) => {
-      const next = [...sorted]
-      const swapIdx = idx + direction
-      if (swapIdx < 0 || swapIdx >= next.length) return
-      // Swap sort orders
-      const aOrder = next[idx].sort_order
-      const bOrder = next[swapIdx].sort_order
-      next[idx] = { ...next[idx], sort_order: bOrder }
-      next[swapIdx] = { ...next[swapIdx], sort_order: aOrder }
-      sortMut.mutate([
-        { id: next[idx].id, sort_order: bOrder },
-        { id: next[swapIdx].id, sort_order: aOrder },
-      ])
-    },
-    [sorted, sortMut],
-  )
 
   function capSatisfied(l: MapLayer): boolean {
     if (!l.requires_capability) return true
@@ -592,36 +576,11 @@ export function MapLayersAdminSection() {
       </div>
 
       {/* Layer list */}
-      <ul className="space-y-2">
-        {sorted.map((layer, idx) => {
+      <MapLayerList layers={layers} isSorting={sortMut.isPending} onSort={positions => sortMut.mutate(positions)}>
+        {layer => {
           const satisfied = capSatisfied(layer)
           return (
-            <li
-              key={layer.id}
-              className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-2"
-            >
-              {/* Sort buttons */}
-              <div className="flex flex-col gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={idx === 0 || sortMut.isPending}
-                  onClick={() => moveLayer(idx, -1)}
-                  aria-label={labels.upButton}
-                  className="p-0.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  ▲
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === sorted.length - 1 || sortMut.isPending}
-                  onClick={() => moveLayer(idx, 1)}
-                  aria-label={labels.downButton}
-                  className="p-0.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  ▼
-                </button>
-              </div>
-
+            <>
               {/* Layer info */}
               <div className="flex-1 min-w-0 space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -688,10 +647,10 @@ export function MapLayersAdminSection() {
                   {labels.deleteButton}
                 </button>
               </div>
-            </li>
+            </>
           )
-        })}
-      </ul>
+        }}
+      </MapLayerList>
 
       {/* Edit / Create modal */}
       {showModal && (
@@ -699,6 +658,7 @@ export function MapLayersAdminSection() {
           layer={modalLayer}
           capabilityKeys={capabilityKeys}
           labels={labels}
+          position={lastPosition(layers)}
           onClose={() => setShowModal(false)}
           onSaved={() => setShowModal(false)}
         />

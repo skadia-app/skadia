@@ -401,6 +401,10 @@
       "helpTiles": "Kachelserver: {z}, {x} und {y} stehen für Zoom, Spalte und Zeile, {-y} für eine von unten gezählte Zeile, {quadkey} für einen Kachelschlüssel. Adressen aus anderen Kartenprogrammen übersetzt Skadia beim Einfügen, soweit möglich.",
       "helpWms": "Kartendienst (WMS): Trage bei LAYERS den Namen der Ebene ein, zum Beispiel:",
       "helpTime": "Overlays eines Kartendienstes mit Zeiten, zum Beispiel ein Regenradar: Mit TIME={time} in der Adresse lässt sich auf der Hauptkarte die Zeit wählen."
+    },
+    "order": {
+      "up": "{{name}} nach oben",
+      "down": "{{name}} nach unten"
     }
   },
   "mapLayerTemplates": {
@@ -554,8 +558,6 @@
     "addButton": "Layer hinzufügen",
     "editButton": "Bearbeiten",
     "deleteButton": "Löschen",
-    "upButton": "Nach oben",
-    "downButton": "Nach unten",
     "systemBadge": "System",
     "disabledBadge": "Deaktiviert",
     "httpsBadge": "Braucht https-Adresse",
@@ -7136,8 +7138,6 @@
       "limitDisplay": "{{used}} / {{max}} verwendet",
       "addButton": "Layer hinzufügen",
       "editButton": "Bearbeiten",
-      "moveUp": "Nach oben",
-      "moveDown": "Nach unten",
       "limitReachedHint": "Limit erreicht - vorhandene Layer löschen, um Platz zu schaffen.",
       "toggleActive": "{{name}} - Aktiv",
       "loading": "Lade Layer...",
