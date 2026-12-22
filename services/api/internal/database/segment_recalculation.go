@@ -528,6 +528,19 @@ func CompleteSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, clai
 	return nil
 }
 
+// ReleaseSegmentRecalculationActivity returns a claimed activity to its run, so
+// that the next worker does not have to wait until the claim expires.
+func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE segment_recalculation_run_activities
+		SET status = 'queued', claim_token = NULL, claimed_at = NULL, claimed_until = NULL, claimed_by = NULL
+		WHERE run_id = $1 AND activity_id = $2 AND claim_token = $3::uuid AND status = 'running'`,
+		claim.RunID, claim.ActivityID, claim.ClaimToken); err != nil {
+		return fmt.Errorf("release segment recalculation activity: %w", err)
+	}
+	return nil
+}
+
 func (db *DB) SkipObsoleteSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {

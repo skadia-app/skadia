@@ -303,6 +303,43 @@ func TestSegmentRecalculationRunClaimsOnlyQueuedOrStaleRunning(t *testing.T) {
 	}
 }
 
+func TestReleasedSegmentRecalculationActivityIsClaimedAgain(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := context.Background()
+	clearPendingSegmentRecalculationRuns(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Release Claim")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 5, 9, 0, 0, 0, time.UTC))
+	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+
+	claim := func() *SegmentRecalculationActivityClaim {
+		t.Helper()
+		c, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Hour)
+		if err != nil {
+			t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
+		}
+		return c
+	}
+	first := claim()
+	if first == nil || claim() != nil {
+		t.Fatalf("first claim = %#v, want the activity claimed once", first)
+	}
+	if err := db.ReleaseSegmentRecalculationActivity(ctx, *first); err != nil {
+		t.Fatal(err)
+	}
+	second := claim()
+	if second == nil || second.ActivityID != activityID {
+		t.Fatalf("claim after release = %#v, want %s", second, activityID)
+	}
+	// A late release of the first claim must not take the second one away.
+	if err := db.ReleaseSegmentRecalculationActivity(ctx, *first); err != nil {
+		t.Fatal(err)
+	}
+	if again := claim(); again != nil {
+		t.Fatalf("claim after a stale release = %#v, want none", again)
+	}
+}
+
 func TestSegmentRecalculationRunsOfImportsWaitForOthers(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
