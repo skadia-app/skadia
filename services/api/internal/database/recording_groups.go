@@ -964,7 +964,9 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 		     has_edits = CASE
 		       WHEN $2 IS NULL AND $4 IS NULL AND $5 IS NULL AND $6 IS NULL THEN a.has_edits
 		       ELSE TRUE
-		     END
+		     END,
+		     sport_conflict_pending = a.sport_conflict_pending
+		       AND $2 IS NULL AND $4 IS NULL AND $5 IS NULL AND $6 IS NULL
 		 FROM recording_group_members rgm
 		 JOIN recording_groups rg ON rg.id = rgm.group_id
 		 WHERE rgm.group_id = $1
@@ -976,6 +978,17 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 	)
 	if err != nil {
 		return fmt.Errorf("set recording group member sport type: %w", err)
+	}
+	if tuple != (RecordingGroupSportTuple{}) {
+		// As with a single activity, any choice answers what is still open.
+		if _, err := tx.Exec(ctx,
+			`UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
+			 WHERE `+openSportQuestionSQL+` AND (user_id, metadata->>'activity_id') IN (
+			   SELECT a.user_id, a.id::text FROM recording_group_members rgm
+			   JOIN activities a ON a.id = rgm.activity_id
+			   WHERE rgm.group_id = $1 AND NOT a.sport_conflict_pending)`, groupID); err != nil {
+			return fmt.Errorf("resolve sport questions of recording group: %w", err)
+		}
 	}
 	if tuple.SportType != "" || tuple.IsIndoor != nil || tuple.IsVirtual != nil {
 		if _, err := enqueueGroupValueRecheckTx(ctx, tx, groupID); err != nil {

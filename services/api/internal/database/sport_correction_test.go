@@ -60,3 +60,51 @@ func TestCorrectionReplacesTheOpenQuestion(t *testing.T) {
 		t.Fatalf("sport=%s", sportType)
 	}
 }
+
+func TestGroupSportAnswersMemberQuestions(t *testing.T) {
+	db, user := activitiesParentTestDB(t)
+	first, second, other := pendingSportQuestion(t, db, user), pendingSportQuestion(t, db, user), pendingSportQuestion(t, db, user)
+	group, err := db.CreateRecordingGroup(t.Context(), user, []string{first, second}, first, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		tuple     RecordingGroupSportTuple
+		questions int
+	}{
+		{RecordingGroupSportTuple{}, 1},
+		{RecordingGroupSportTuple{SportType: "hiking"}, 0},
+	} {
+		if err := db.SetRecordingGroupSportType(t.Context(), group.ID, step.tuple); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{first, second} {
+			if pending, questions := sportQuestionState(t, db.Pool, user, id); pending != (step.questions > 0) || questions != step.questions {
+				t.Fatalf("member after %+v: pending=%v questions=%d", step.tuple, pending, questions)
+			}
+		}
+	}
+	if pending, questions := sportQuestionState(t, db.Pool, user, other); !pending || questions != 1 {
+		t.Fatalf("activity outside the group: pending=%v questions=%d", pending, questions)
+	}
+}
+
+func TestGroupModifierAnswersMemberQuestionsAsForOneActivity(t *testing.T) {
+	db, user := activitiesParentTestDB(t)
+	single, first, second := pendingSportQuestion(t, db, user), pendingSportQuestion(t, db, user), pendingSportQuestion(t, db, user)
+	group, err := db.CreateRecordingGroup(t.Context(), user, []string{first, second}, first, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpdateActivity(t.Context(), single, user, &model.ActivityUpdate{IsIndoor: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetRecordingGroupSportType(t.Context(), group.ID, RecordingGroupSportTuple{IsIndoor: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{single, first, second} {
+		if pending, questions := sportQuestionState(t, db.Pool, user, id); pending || questions != 0 {
+			t.Fatalf("pending=%v questions=%d", pending, questions)
+		}
+	}
+}
