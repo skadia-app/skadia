@@ -299,6 +299,21 @@
       "attribution_too_long": "La atribución es demasiado larga (500 caracteres como máximo)",
       "invalid_zoom_range": "Los niveles de zoom deben ser números enteros de 0 a 24 y el mínimo no puede superar al máximo. Las direcciones quadkey empiezan en el nivel de zoom 1, por lo que el zoom máximo debe ser al menos 1."
     },
+    "tileSize": {
+      "label": "Tamaño de las teselas",
+      "pixels": "{{size}} píxeles",
+      "hint": "La mayoría de los servidores entregan teselas de 256 píxeles. Elige 512 si el servidor las entrega más grandes o si un servicio de mapas dibuja los textos demasiado pequeños."
+    },
+    "area": {
+      "label": "Zona del mapa (opcional)",
+      "hint": "En grados. Fuera de ella Skadia no carga teselas. Deja todos los campos vacíos si el mapa lo cubre todo.",
+      "bounds_west": "Oeste (longitud)",
+      "bounds_south": "Sur (latitud)",
+      "bounds_east": "Este (longitud)",
+      "bounds_north": "Norte (latitud)",
+      "incomplete": "Rellena los cuatro campos o déjalos todos vacíos.",
+      "invalid": "La zona no es válida. El oeste debe ser menor que el este y el sur menor que el norte. Las longitudes van de -180 a 180 y las latitudes de -85,0511 a 85,0511."
+    },
     "changedMeanwhile": "La capa se ha modificado mientras tanto. Ábrela de nuevo y repite el cambio.",
     "labelsPeaks": {
       "label": "El mapa base muestra los nombres de las cumbres",
@@ -324,7 +339,9 @@
       "testRunning": "Cargando una tesela…",
       "testImageAlt": "Tesela cargada",
       "testImage": "La dirección devuelve una imagen (zoom {{z}}, columna {{x}}, fila {{y}}). La prueba usa la zona que el mapa principal mostró por última vez.",
+      "testImageArea": "La dirección devuelve una imagen (zoom {{z}}, columna {{x}}, fila {{y}}). La prueba usa el centro de la zona del mapa.",
       "testNoTile": "El servidor no tiene ninguna tesela para esta zona con zoom {{z}} (estado {{status}}). Comprueba el zoom máximo o mueve el mapa principal a la región que cubre este mapa. Puedes guardar de todos modos.",
+      "testNoTileArea": "El servidor no tiene ninguna tesela en el centro de la zona del mapa con zoom {{z}} (estado {{status}}). Comprueba la zona y los niveles de zoom. Puedes guardar de todos modos.",
       "testServerError": "El servidor no puede responder a la solicitud en este momento (estado {{status}}). Vuelve a intentarlo más tarde.",
       "testRefused": "El servidor rechaza la solicitud (estado {{status}}).",
       "testNoImage": "El servidor responde, pero no con una imagen ({{contentType}}).",

@@ -10,11 +10,13 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import MapAddressField from '@/components/MapAddressField'
+import MapTileFields from '@/components/MapTileFields'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
   changedValues,
   emptyLayerForm,
+  formArea,
   layerFormValues,
   newLayerFormValues,
   layerSaveErrorText,
@@ -244,7 +246,13 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
   const activeUrlEmpty = isVectorSource ? !form.style_url.trim() : !form.url_template.trim()
   const addressInvalid = !isVectorSource && changedTileTemplateError(form.url_template, layer?.url_template) !== null
   const zoomInvalid = !isVectorSource && zoomLimitsInvalid(form, layer)
-  const canSubmit = !isPending && form.name.trim().length > 0 && !activeUrlEmpty && !addressInvalid && !zoomInvalid
+  const canSubmit =
+    !isPending &&
+    form.name.trim().length > 0 &&
+    !activeUrlEmpty &&
+    !addressInvalid &&
+    !zoomInvalid &&
+    formArea(form).problem === null
 
   function handleSave() {
     const stored = layer?.url_template
@@ -371,10 +379,8 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
           <MapAddressField
             id="user-layer-modal-url-template"
             label={LABELS.fieldUrlTemplate}
-            address={form.url_template}
+            form={form}
             storedAddress={layer?.url_template}
-            minZoom={form.min_zoom}
-            maxZoom={form.max_zoom}
             onChange={patch}
           />
         ) : (
@@ -422,6 +428,8 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
             <MapZoomFields id="user-layer-modal" form={form} invalid={zoomInvalid} onChange={patch} />
           </>
         )}
+
+        {!isVectorSource && <MapTileFields id="user-layer-modal" form={form} onChange={patch} />}
 
         {/* Opacity */}
         <div className="space-y-1">

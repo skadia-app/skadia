@@ -10,7 +10,10 @@ export interface TileCoordinate {
   y: number
 }
 
-/** Edge length of a tile in pixels. */
+/**
+ * Edge length in pixels of the tiles most servers send, and of the grid that
+ * zoom levels of this module count in.
+ */
 export const TILE_SIZE = 256
 
 const ROW_FROM_BOTTOM = '{-y}'
@@ -49,30 +52,31 @@ function quadkey({ z, x, y }: TileCoordinate): string {
 }
 
 /** Value of each supported placeholder for one tile. */
-const PLACEHOLDER_VALUES = new Map<string, (tile: TileCoordinate) => string>([
+const PLACEHOLDER_VALUES = new Map<string, (tile: TileCoordinate, tileSize: number) => string>([
   ['{z}', tile => String(tile.z)],
   ['{x}', tile => String(tile.x)],
   ['{y}', tile => String(tile.y)],
   [ROW_FROM_BOTTOM, tile => String(2 ** tile.z - 1 - tile.y)],
   ['{quadkey}', quadkey],
   [EXTENT, tileExtent],
-  ['{width}', () => String(TILE_SIZE)],
-  ['{height}', () => String(TILE_SIZE)],
+  ['{width}', (_, tileSize) => String(tileSize)],
+  ['{height}', (_, tileSize) => String(tileSize)],
   // Standard resolution.
   ['{ratio}', () => ''],
 ])
 
 /**
  * Fills a template with one tile. Neighbouring tiles are spread over the
- * servers of a `{switch:…}`. Returns null when the template contains a
- * placeholder that is not supported.
+ * servers of a `{switch:…}`. `tileSize` is the edge length of the image to
+ * request. Returns null when the template contains a placeholder that is not
+ * supported.
  */
-export function fillTileTemplate(template: string, tile: TileCoordinate): string | null {
+export function fillTileTemplate(template: string, tile: TileCoordinate, tileSize: number): string | null {
   const servers = expandSwitch(template)
   let supported = true
   const url = servers[Math.abs(tile.x + tile.y) % servers.length].replace(PLACEHOLDER, match => {
     const value = PLACEHOLDER_VALUES.get(match)
-    if (value) return value(tile)
+    if (value) return value(tile, tileSize)
     supported = false
     return match
   })
@@ -125,13 +129,13 @@ export function clampTileZoom(
 }
 
 /** Addresses and row order of a template as the map library takes them. */
-export function mapTileAddresses(template: string): { tiles: string[]; scheme: 'xyz' | 'tms' } {
+export function mapTileAddresses(template: string, tileSize: number): { tiles: string[]; scheme: 'xyz' | 'tms' } {
   return {
     tiles: expandSwitch(template).map(address =>
       address
         .replaceAll(ROW_FROM_BOTTOM, '{y}')
-        .replaceAll('{width}', String(TILE_SIZE))
-        .replaceAll('{height}', String(TILE_SIZE)),
+        .replaceAll('{width}', String(tileSize))
+        .replaceAll('{height}', String(tileSize)),
     ),
     scheme: tileAddressingPart(template).includes(ROW_FROM_BOTTOM) ? 'tms' : 'xyz',
   }
@@ -220,7 +224,7 @@ function checkAddress(template: string): TileTemplateErrorCode | null {
   if (host.includes('@')) return 'credentials_in_url'
   if (scheme.toLowerCase() === 'http') return 'https_required'
   if (AMBIGUOUS_CHARACTERS.test(template)) return 'invalid_url'
-  const samples = expandSwitch(template).map(server => fillTileTemplate(server, { z: 1, x: 0, y: 0 }) ?? '')
+  const samples = expandSwitch(template).map(server => fillTileTemplate(server, { z: 1, x: 0, y: 0 }, TILE_SIZE) ?? '')
   if (!samples.every(sample => HOST.test(sample) && URL.canParse(sample))) return 'invalid_url'
   return usesTileExtent(template) && samples.some(sample => hasOtherProjection(new URL(sample)))
     ? 'unsupported_projection'

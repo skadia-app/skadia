@@ -3,7 +3,8 @@
 // carry no Skadia token, so addresses of the Skadia server itself are refused.
 import { loadViewport, INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
 import { NO_TILE_STATUSES } from '@/lib/offlineFallbackProbe'
-import { clampTileZoom, fillTileTemplate, type TileCoordinate } from '@/lib/tileTemplate'
+import { type MapArea, tileInMiddle } from '@/lib/mapLayerArea'
+import { clampTileZoom, fillTileTemplate, TILE_SIZE, type TileCoordinate } from '@/lib/tileTemplate'
 import { tileAt } from '@/lib/webMercator'
 
 const TIMEOUT_MS = 15_000
@@ -21,14 +22,25 @@ export type TileTestResult = { tile: TileCoordinate } & (
   | { kind: 'unreachable' }
 )
 
-/** Tile in the middle of the section the main map showed last. */
-export function testTileFor(template: string, minZoom: number | null, maxZoom: number | null): TileCoordinate | null {
+/** What the form says about the tiles of the address to test. */
+export interface TestedTiles {
+  minZoom: number | null
+  maxZoom: number | null
+  tileSize: number
+  area: MapArea | null
+}
+
+/** Tile in the middle of the area, or of the section the main map showed last. */
+export function testTileFor(
+  template: string,
+  { minZoom, maxZoom, tileSize, area }: TestedTiles,
+): TileCoordinate | null {
+  if (area) return tileInMiddle(area, template, minZoom, maxZoom)
   const viewport = loadViewport()
-  // Tiles of 256 pixels are loaded one level below the zoom of the map.
-  const shown = Math.round(viewport?.zoom ?? INITIAL_MAP_ZOOM) + 1
-  const zoom = clampTileZoom(shown, template, minZoom, maxZoom)
-  if (zoom === null) return null
-  return tileAt(viewport?.center ?? INITIAL_MAP_CENTER, zoom)
+  // The zoom of the map counts in tiles of 512 pixels, the one of smaller tiles is one higher.
+  const shown = Math.round(viewport?.zoom ?? INITIAL_MAP_ZOOM) + (tileSize === TILE_SIZE ? 1 : 0)
+  const z = clampTileZoom(shown, template, minZoom, maxZoom)
+  return z === null ? null : tileAt(viewport?.center ?? INITIAL_MAP_CENTER, z)
 }
 
 function failedStatus(status: number): 'no_tile' | 'server_error' | 'refused' {
@@ -80,9 +92,10 @@ async function drawableImage(body: Blob, signal: AbortSignal): Promise<Blob | nu
 export async function testTileAddress(
   template: string,
   tile: TileCoordinate,
+  tileSize: number,
   signal: AbortSignal,
 ): Promise<TileTestResult | null> {
-  const url = fillTileTemplate(template.trim(), tile)
+  const url = fillTileTemplate(template.trim(), tile, tileSize)
   if (url === null) return { kind: 'unreachable', tile }
   const request = new AbortController()
   const stop = () => request.abort()

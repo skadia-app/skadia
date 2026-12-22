@@ -2,27 +2,46 @@ import { useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoredViewport } from '@/lib/mapViewport'
+import { emptyLayerForm, type MapLayerForm } from '@/lib/mapLayerForm'
 import MapAddressField, { ADDRESS_ERROR_DELAY_MS } from './MapAddressField'
 
-const viewportMock = vi.hoisted(() => ({ load: vi.fn() }))
+const viewportMock = vi.hoisted(() => ({ load: vi.fn(), ready: vi.fn(), userId: 'preview-account' }))
 vi.mock('@/lib/mapViewport', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/mapViewport')>()),
   loadViewport: viewportMock.load,
 }))
 
+vi.mock('@/hooks/useAccountMapViewport', () => ({ useAccountMapViewport: viewportMock.ready }))
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
+  useCurrentUserId: () => viewportMock.userId,
+}))
+
 const TILES = 'https://tiles.example.org/{z}/{x}/{y}.png'
 
-function Form({ address = '', stored, min = '0', max = '22' }: Record<string, string | undefined>) {
-  const [form, setForm] = useState({ url_template: address, min_zoom: min, max_zoom: max })
+interface FormProps {
+  address?: string
+  stored?: string
+  min?: string
+  max?: string
+  tiles?: Partial<MapLayerForm>
+}
+
+function Form({ address = '', stored, min = '0', max = '22', tiles }: FormProps) {
+  const [form, setForm] = useState({
+    ...emptyLayerForm('base'),
+    url_template: address,
+    min_zoom: min,
+    max_zoom: max,
+    ...tiles,
+  })
   return (
     <>
       <MapAddressField
         id="address"
         label="Adresse"
-        address={form.url_template}
+        form={form}
         storedAddress={stored}
-        minZoom={form.min_zoom}
-        maxZoom={form.max_zoom}
         onChange={update => setForm(previous => ({ ...previous, ...update }))}
       />
       <output>{`${form.min_zoom}-${form.max_zoom}`}</output>
@@ -41,6 +60,7 @@ describe('MapAddressField', () => {
 
   beforeEach(() => {
     viewportMock.load.mockReset().mockReturnValue(null)
+    viewportMock.ready.mockReset().mockReturnValue(true)
     decodeMock.mockReset().mockResolvedValue({ close: vi.fn() })
     vi.stubGlobal('createImageBitmap', decodeMock)
     fetchMock.mockReset()
@@ -138,6 +158,59 @@ describe('MapAddressField', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  const AREA = { bounds_west: '10', bounds_south: '47', bounds_east: '12', bounds_north: '48' }
+  it.each([
+    // One level lower than tiles of 256 pixels.
+    { tiles: { tile_size: 512 }, address: TILES, url: 'https://tiles.example.org/8/135/86.png' },
+    { tiles: AREA, address: TILES, url: 'https://tiles.example.org/8/135/89.png' },
+    {
+      tiles: { ...AREA, tile_size: 512 },
+      address: 'https://maps.example.org/{bbox-epsg-3857}/{width}x{height}',
+      url: expect.stringMatching(/\/512x512$/),
+    },
+    // An unfinished area does not count yet.
+    { tiles: { ...AREA, bounds_north: '' }, address: TILES, url: 'https://tiles.example.org/9/270/173.png' },
+  ])('tests the tile $url', async ({ tiles, address, url }) => {
+    viewportMock.load.mockReturnValue({ center: [10, 50], zoom: 8.2, viewMode: 'tracks', baseStyle: 'osm' })
+    fetchMock.mockResolvedValue(new Response(null, { status: 404 }))
+    render(<Form address={address} tiles={tiles} />)
+    fireEvent.click(testButton())
+    const inArea = 'bounds_north' in tiles && tiles.bounds_north !== ''
+    expect(await screen.findByText(inArea ? /in der Mitte des Kartengebiets/ : /für diesen Ausschnitt/)).toBeVisible()
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(url, expect.anything())
+  })
+
+  it('tests an explicit area without waiting for or reading the account camera', async () => {
+    viewportMock.ready.mockImplementation((userId: string | undefined) => userId === undefined)
+    fetchMock.mockResolvedValue(new Response(null, { status: 404 }))
+    render(<Form address={TILES} tiles={AREA} />)
+    expect(viewportMock.ready).toHaveBeenLastCalledWith(undefined)
+    expect(testButton()).toBeEnabled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    fireEvent.click(testButton())
+    expect(await screen.findByText(/in der Mitte des Kartengebiets/)).toBeVisible()
+    expect(viewportMock.load).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://tiles.example.org/8/135/89.png', expect.anything())
+  })
+
+  it.each([{}, { ...AREA, bounds_north: '' }])('waits for the account camera without a complete area', tiles => {
+    viewportMock.ready.mockReturnValue(false)
+    render(<Form address={TILES} tiles={tiles} />)
+    expect(viewportMock.ready).toHaveBeenLastCalledWith('preview-account')
+    expect(testButton()).toBeDisabled()
+    fireEvent.click(testButton())
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(viewportMock.load).not.toHaveBeenCalled()
+  })
+
+  it('keeps an invalid quadkey zoom range disabled with an explicit area', () => {
+    render(<Form address="https://tiles.example.org/{quadkey}.png" min="0" max="0" tiles={AREA} />)
+    expect(testButton()).toBeDisabled()
+    fireEvent.click(testButton())
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(viewportMock.load).not.toHaveBeenCalled()
   })
 
   it.each([370, -350])('tests the visible world copy at longitude %i', async longitude => {

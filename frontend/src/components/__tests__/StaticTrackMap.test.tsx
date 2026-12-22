@@ -100,6 +100,37 @@ describe('StaticTrackMap', () => {
     expect(container.textContent).toBe('')
   })
 
+  it('takes tiles of 512 pixels from one zoom lower and draws them twice as large', () => {
+    const small = drawLayer({})
+    const large = drawLayer({ tile_size: 512 })
+    const zoomOf = (address: string) => Number(address.match(/\/(\d+)\/\d+\/\d+\.png$/)![1])
+    expect(zoomOf(large.addresses[0])).toBe(zoomOf(small.addresses[0]) - 1)
+    expect(large.images[0].getAttribute('width')).toBe('512')
+    // Same place: each large tile lies on the grid of the lower zoom.
+    large.images.forEach((image, i) => {
+      const [, x, y] = large.addresses[i].match(/\/(\d+)\/(\d+)\.png$/)!.map(Number)
+      expect([Number(image.getAttribute('x')), Number(image.getAttribute('y'))]).toEqual([x * 512, y * 512])
+    })
+    const [wms] = drawLayer({
+      url_template: 'https://m.example.test/{bbox-epsg-3857}/{width}',
+      tile_size: 512,
+    }).addresses
+    expect(wms).toMatch(/\/512$/)
+  })
+
+  it('requests only tiles that touch the area of the layer', () => {
+    const north = { bounds_west: 5, bounds_east: 7, bounds_north: 50 }
+    const all = drawLayer({}).addresses
+    const some = drawLayer({ ...north, bounds_south: 49.64 }).addresses
+    expect(some.length).toBeGreaterThan(0)
+    expect(some.length).toBeLessThan(all.length)
+    expect(all).toEqual(expect.arrayContaining(some))
+
+    const outside = drawLayer({ ...north, bounds_south: 49.9 })
+    expect(outside.addresses).toHaveLength(0)
+    expect(outside.container.textContent).toBe('')
+  })
+
   it('counts rows from the bottom for {-y}', () => {
     const { images, addresses } = drawLayer({ url_template: 'https://maps.example.test/{z}/{x}/{-y}' })
     expect(images.length).toBeGreaterThan(0)

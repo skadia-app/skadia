@@ -10,6 +10,7 @@ import {
   getOwnOriginProbeStatus,
   isExpectedProbeContentType,
   isExternalBaseLayer,
+  MAP_SERVICE_PROBE_TIMEOUT_MS,
   probeExternalBaseLayer,
   resetOfflineFallbackProbeForTests,
   resolveExternalProbeTarget,
@@ -95,6 +96,110 @@ describe('offlineFallbackProbe', () => {
       url_template: 'https://skadia.example/local-tiles/{z}/{x}/{y}.png',
     })
     expect(resolveExternalProbeTarget(sameOriginRaster, 'https://skadia.example')).toBeNull()
+  })
+
+  it('checks a tile in the middle of the area, also for a map service', () => {
+    const area = { bounds_west: 10, bounds_south: 47, bounds_east: 12, bounds_north: 48 }
+    const probed = (overrides: Partial<MapLayer>) =>
+      resolveExternalProbeTarget(
+        makeLayer({ url_template: 'https://tile.example.test/{z}/{x}/{y}.png', ...area, ...overrides }),
+        'https://skadia.example',
+      )?.url
+    // Tiles of zoom 8 are 1.4 degrees wide, the ones of zoom 7 2.8.
+    expect(probed({})).toBe('https://tile.example.test/8/135/89.png')
+    expect(probed({ max_zoom: 5 })).toBe('https://tile.example.test/5/16/11.png')
+    expect(probed({ min_zoom: 10 })).toBe('https://tile.example.test/10/543/358.png')
+    expect(
+      probed({ url_template: 'https://wms.example.test/{bbox-epsg-3857}/{width}', tile_size: 512, max_zoom: 0 }),
+    ).toMatch(/^https:\/\/wms\.example\.test\/-20037508.*\/512$/)
+  })
+
+  it('recognizes a map service image or XML description, also a slow or missing image', async () => {
+    const probe = (host: string) =>
+      probeExternalBaseLayer(
+        makeLayer({
+          url_template: `https://${host}.example.test/wms?bbox={bbox-epsg-3857}`,
+          bounds_west: 10,
+          bounds_south: 47,
+          bounds_east: 12,
+          bounds_north: 48,
+        }),
+        'https://skadia.example',
+      )
+    const answer = (status: number, type: string) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('', { status, headers: { 'content-type': type } })),
+      )
+    answer(200, 'text/xml')
+    await expect(probe('error-description')).resolves.toBe('reachable')
+    answer(400, 'application/xml')
+    await expect(probe('wrong-scale')).resolves.toBe('reachable')
+    answer(200, 'text/html; charset=utf-8')
+    await expect(probe('login-page')).resolves.toBe('unreachable')
+    answer(403, 'text/xml')
+    await expect(probe('refused')).resolves.toBe('unreachable')
+    answer(503, 'text/xml')
+    await expect(probe('down')).resolves.toBe('unreachable')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    )
+    await expect(probe('no-connection')).resolves.toBe('unreachable')
+
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, { signal }: RequestInit) =>
+          new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason))),
+      ),
+    )
+    const slow = probe('slow')
+    const settled = vi.fn()
+    void slow.then(settled)
+    await vi.advanceTimersByTimeAsync(MAP_SERVICE_PROBE_TIMEOUT_MS - 1)
+    expect(settled).not.toHaveBeenCalled()
+    // Then the check of the own server hangs too.
+    await vi.advanceTimersByTimeAsync(1 + EXTERNAL_BASE_PROBE_TIMEOUT_MS)
+    expect(settled).toHaveBeenCalledWith('unreachable')
+  })
+
+  it.each([
+    [429, 'image/png', 'unreachable'],
+    [429, 'application/xml', 'unreachable'],
+    [200, 'text/plain', 'unreachable'],
+    [200, 'application/json', 'unreachable'],
+    [404, 'text/html', 'unreachable'],
+    [405, 'application/xml', 'unreachable'],
+    [200, 'image/png', 'reachable'],
+    [400, 'application/vnd.ogc.se_xml; charset=UTF-8', 'reachable'],
+    [204, '', 'reachable'],
+    [404, 'image/png', 'reachable'],
+  ] as const)('classifies a WMS response %s / %s as %s', async (status, type, expected) => {
+    const layer = makeLayer({
+      url_template: 'https://wms.example.test/service?bbox={bbox-epsg-3857}',
+      bounds_west: 10,
+      bounds_south: 47,
+      bounds_east: 12,
+      bounds_north: 48,
+    })
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.startsWith('https://skadia.example/')) {
+        return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(status === 204 ? null : '', { status, headers: type ? { 'content-type': type } : {} })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await probeExternalBaseLayer(layer, 'https://skadia.example')).toBe(expected)
+    const target = resolveExternalProbeTarget(layer, 'https://skadia.example')!
+    expect(getExternalBaseProbeStatus(target.url)).toBe(expected)
+    if (expected === 'unreachable') {
+      expect(getOwnOriginProbeStatus()).toBe('reachable')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } else {
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
   })
 
   it('validates content types strictly and rejects captive-portal HTML', () => {

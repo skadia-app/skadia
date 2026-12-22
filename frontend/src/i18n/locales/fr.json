@@ -299,6 +299,21 @@
       "attribution_too_long": "L'attribution est trop longue (500 caractères au maximum)",
       "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1."
     },
+    "tileSize": {
+      "label": "Taille des tuiles",
+      "pixels": "{{size}} pixels",
+      "hint": "La plupart des serveurs fournissent des tuiles de 256 pixels. Choisis 512 si le serveur en fournit de plus grandes ou si un service cartographique dessine des textes trop petits."
+    },
+    "area": {
+      "label": "Zone de la carte (facultatif)",
+      "hint": "En degrés. Skadia ne charge aucune tuile en dehors. Laisse tous les champs vides si la carte couvre tout.",
+      "bounds_west": "Ouest (longitude)",
+      "bounds_south": "Sud (latitude)",
+      "bounds_east": "Est (longitude)",
+      "bounds_north": "Nord (latitude)",
+      "incomplete": "Remplis les quatre champs ou laisse-les tous vides.",
+      "invalid": "La zone n'est pas valide. L'ouest doit être inférieur à l'est et le sud inférieur au nord. Les longitudes vont de -180 à 180, les latitudes de -85,0511 à 85,0511."
+    },
     "changedMeanwhile": "Le layer a été modifié entre-temps. Ouvre-le à nouveau et refais ta modification.",
     "labelsPeaks": {
       "label": "La carte de base affiche les noms des sommets",
@@ -324,7 +339,9 @@
       "testRunning": "Chargement d'une tuile…",
       "testImageAlt": "Tuile chargée",
       "testImage": "L'adresse renvoie une image (zoom {{z}}, colonne {{x}}, ligne {{y}}). Le test utilise la zone affichée en dernier sur la carte principale.",
+      "testImageArea": "L'adresse renvoie une image (zoom {{z}}, colonne {{x}}, ligne {{y}}). Le test utilise le milieu de la zone de la carte.",
       "testNoTile": "Le serveur n'a pas de tuile pour cette zone au zoom {{z}} (statut {{status}}). Vérifie le zoom maximal ou déplace la carte principale vers la région couverte. Tu peux enregistrer quand même.",
+      "testNoTileArea": "Le serveur n'a pas de tuile au milieu de la zone de la carte au zoom {{z}} (statut {{status}}). Vérifie la zone et les niveaux de zoom. Tu peux enregistrer quand même.",
       "testServerError": "Le serveur ne peut pas répondre à la requête pour le moment (statut {{status}}). Réessaie plus tard.",
       "testRefused": "Le serveur refuse la requête (statut {{status}}).",
       "testNoImage": "Le serveur répond, mais pas avec une image ({{contentType}}).",
