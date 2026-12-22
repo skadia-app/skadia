@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 )
 
 // prepareRow transforms a raw export row into a values map ready for INSERT:
@@ -159,6 +160,10 @@ func (e *Engine) prepareRow(
 		out["auto_confirm_identity"] = nil
 	default:
 		prepareTargetImportRow(spec.Name, out, idMap, userID)
+	}
+
+	if _, ok := out["metric_meta"]; ok && isHealthTable(spec.Name) {
+		out["metric_meta"] = healthProvenance(out, time.Now())
 	}
 
 	return out
