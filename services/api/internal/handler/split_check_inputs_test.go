@@ -113,3 +113,29 @@ func TestSplitActivity_Part2CopiesRecordingFlagsAndSensors(t *testing.T) {
 		t.Fatalf("part 2 sensors = %d, want the 2 of the activity", sensors)
 	}
 }
+
+// Part 2 shows no more than the activity it was cut from.
+func TestSplitActivity_Part2KeepsMapAndPrivacySettings(t *testing.T) {
+	e := newWTEnv(t)
+	id := e.activity()
+	if _, err := e.pool.Exec(e.ctx, `
+		UPDATE activities SET visibility = 'public', hide_map = true, data_visibility = '{"heart_rate": false}',
+		       exclude_from_heatmap = true, exclude_from_stats = true
+		WHERE id = $1`, id); err != nil {
+		t.Fatalf("set privacy settings: %v", err)
+	}
+
+	part2 := e.splitPart2(id)
+
+	for _, act := range []string{id, part2} {
+		var got string
+		if err := e.pool.QueryRow(e.ctx, `
+			SELECT jsonb_build_array(visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_stats)::text
+			FROM activities WHERE id = $1`, act).Scan(&got); err != nil {
+			t.Fatalf("read activity %s: %v", act, err)
+		}
+		if want := `["public", true, {"heart_rate": false}, true, true]`; got != want {
+			t.Errorf("activity %s settings = %s, want %s", act, got, want)
+		}
+	}
+}
