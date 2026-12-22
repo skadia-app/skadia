@@ -478,6 +478,9 @@ describe('getFailure', () => {
         expect(i18n.exists('geodata.errors.landmarks_failed', { lng, count }), `${lng} landmarks ${count}`).toBe(true)
       }
       for (const count of [1, 2]) {
+        expect(i18n.exists('geodata.errors.segments_not_replaced', { lng, count }), `${lng} segments ${count}`).toBe(
+          true,
+        )
         expect(i18n.exists('geodata.errors.areas_failedLandmarksToo', { lng, count }), `${lng} ${count}`).toBe(true)
       }
       expect(i18n.exists('tasks.messages.failedWithoutReason', { lng })).toBe(true)

@@ -1358,6 +1358,7 @@
       "geodataReconcile": "Geodaten-Gebiete anwenden",
       "geodataRefresh": "Geodaten aktualisieren",
       "geodataRebuildDerived": "Abgeleitete Daten neu bauen",
+      "geodataSegmentFormat": "Unlesbare Routing-Segmente ersetzen",
       "geodataChangeArea": "Geplante Gebietsänderung",
       "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren",
       "geodataOfflineMap": "Offline-Karte",
@@ -11062,6 +11063,10 @@
         "label": "Abgeleitete Daten monatlich neu bauen",
         "description": "Markiert Gebiete mit veralteten Routing- und Umgebungsdaten zum Neubau: nach Zeitplan nur, wenn unter Daten „Monatlich“ eingestellt ist, beim Start von Hand immer. Angewendet wird das von „Gebiete anwenden“."
       },
+      "geodata_segment_format": {
+        "label": "Unlesbare Routing-Segmente ersetzen",
+        "description": "Lädt oder baut Routing-Segmente neu, die der Router nach einem Update nicht mehr lesen kann. Die ersetzten Dateien bleiben 30 Tage für eine Rückkehr zur vorherigen Version erhalten."
+      },
       "geodata_change_area": {
         "label": "Geplante Gebietsänderung",
         "description": "Ändert oder entfernt ein Gebiet an dem Tag, für den die Änderung im Tab Daten geplant wurde. Angewendet wird sie danach von „Gebiete anwenden“."
@@ -11397,6 +11402,8 @@
       "plannedChangeRefusedUnknown": "Der Server hat sie abgelehnt, ohne einen bekannten Grund zu nennen.",
       "areas_failedLandmarksToo_one": "{{count}} von {{total}} Gebieten ist fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.",
       "areas_failedLandmarksToo_other": "{{count}} von {{total}} Gebieten sind fehlgeschlagen, dazu das Berechnen der Landmarken; die Gründe stehen unter Daten.",
+      "segments_not_replaced_one": "{{count}} unlesbares Routing-Segment konnte nicht ersetzt werden, BRouter berechnet dort keine Routen. Der nächste Lauf versucht es erneut. Prüfe den freien Speicherplatz und die Details. Bleibt es dabei, stelle unter Server-Standard zwischen „Herunterladen“ und „Auf diesem Server bauen“ um oder entferne das BRouter-Routing aus dem Gebiet.",
+      "segments_not_replaced_other": "{{count}} unlesbare Routing-Segmente konnten nicht ersetzt werden, BRouter berechnet dort keine Routen. Der nächste Lauf versucht es erneut. Prüfe den freien Speicherplatz und die Details. Bleibt es dabei, stelle unter Server-Standard zwischen „Herunterladen“ und „Auf diesem Server bauen“ um oder entferne das BRouter-Routing aus dem Gebiet.",
       "offline_cells_failed_one": "{{count}} von {{total}} Zellen der Offline-Karte ist fehlgeschlagen; den Grund zeigt die Offline-Karte unter Daten.",
       "offline_cells_failed_other": "{{count}} von {{total}} Zellen der Offline-Karte sind fehlgeschlagen; die Gründe zeigt die Offline-Karte unter Daten."
     },
