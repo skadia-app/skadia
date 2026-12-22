@@ -45,6 +45,18 @@ case "$*" in
     if [[ "$SHARD" == "${FAKE_FAILING_SHARD:-}" ]]; then
       exit 1
     fi
+    if [[ "${FAKE_PARALLEL_BARRIER:-0}" == 1 ]]; then
+      touch "$FAKE_DB_STATE/$SHARD.started"
+      other="${SHARD%-*}-$((3 - ${SHARD##*-}))"
+      for ((attempt = 0; attempt < 500; attempt++)); do
+        [[ ! -f "$FAKE_DB_STATE/$other.started" ]] || break
+        sleep 0.01
+      done
+      [[ -f "$FAKE_DB_STATE/$other.started" ]] || {
+        echo "go stub: the other test worker never started" >&2
+        exit 1
+      }
+    fi
     sleep 0.3
     echo "$SHARD on $TEST_DATABASE_URL: go $*" >> "$FAKE_GO_TEST_LOG"
     ;;
@@ -207,13 +219,41 @@ matrix_names() {
 run_test_step() {
   local dir="$TEST_ROOT/step"
   rm -rf "$dir"
-  mkdir -p "$dir/scripts" "$dir/services/api"
+  mkdir -p "$dir/scripts" "$dir/services/api" "$dir/db-state"
   cp "$SCRIPT_UNDER_TEST" "$dir/scripts/go-test-shard.sh"
   cat > "$dir/scripts/test_db.sh" <<'EOF'
 #!/usr/bin/env bash
-[[ "$1 $2" == "run --" ]] || exit 1
-shift 2
-TEST_DATABASE_URL="database $SKADIA_TEST_DB_INSTANCE" exec "$@"
+set -euo pipefail
+instance="$SKADIA_TEST_DB_INSTANCE"
+case "$1" in
+  ensure)
+    [[ "$#" -eq 1 ]] || exit 1
+    echo "start $instance" >> "$FAKE_DB_STATE/provision.log"
+    if [[ "$instance" == *-2 ]]; then
+      [[ -f "$FAKE_DB_STATE/${instance%-*}-1.done" ]] || exit 1
+    fi
+    if [[ "$instance" == "${FAKE_FAILING_ENSURE:-}" || "${FAKE_FAILING_ENSURE:-}" == all ]]; then
+      echo "failed $instance" >> "$FAKE_DB_STATE/provision.log"
+      touch "$FAKE_DB_STATE/$instance.done"
+      exit 1
+    fi
+    touch "$FAKE_DB_STATE/$instance.ready"
+    echo "ready $instance" >> "$FAKE_DB_STATE/provision.log"
+    touch "$FAKE_DB_STATE/$instance.done"
+    ;;
+  run)
+    echo "$instance" >> "$FAKE_DB_STATE/run.log"
+    [[ "$2" == -- ]] || exit 1
+    # Both preparation attempts must be finished, and this instance must
+    # be ready. Running a failed instance would implicitly retry it.
+    [[ -f "$FAKE_DB_STATE/${instance%-*}-1.done" ]] || exit 1
+    [[ -f "$FAKE_DB_STATE/${instance%-*}-2.done" ]] || exit 1
+    [[ -f "$FAKE_DB_STATE/$instance.ready" ]] || exit 1
+    shift 2
+    TEST_DATABASE_URL="database $instance" exec "$@"
+    ;;
+  *) exit 1 ;;
+esac
 EOF
   chmod +x "$dir/scripts/test_db.sh"
   awk '
@@ -223,8 +263,10 @@ EOF
   ' "$REPO_ROOT/.github/workflows/tests.yml" > "$dir/step.sh"
   [[ -s "$dir/step.sh" ]] || fail "no step 'Run Go tests' in tests.yml"
   : > "$dir/log"
+  : > "$dir/db-state/run.log"
   (cd "$dir" && PATH="$FAKE_BIN:$PATH" FAKE_GO_MODULE="$MODULE" FAKE_GO_PACKAGES="$PACKAGES" \
-    FAKE_GO_TEST_LOG="$dir/log" GITHUB_ACTIONS="" GROUP="$1" RUNNER_TEMP="$dir" bash -e "$dir/step.sh")
+    FAKE_GO_TEST_LOG="$dir/log" FAKE_DB_STATE="$dir/db-state" \
+    GITHUB_ACTIONS="" GROUP="$1" RUNNER_TEMP="$dir" bash -e "$dir/step.sh")
 }
 
 # A shard missing from the workflows would silently drop its tests. The test
@@ -246,6 +288,55 @@ test_workflows_run_every_shard() {
   assert_eq "$TEST_SHARDS" "${shards% }" "shards of tests.yml"
   assert_eq "$RACE_SHARDS" "$(matrix_names "$REPO_ROOT/.github/workflows/go-race.yml" shard)" \
     "shards of go-race.yml"
+}
+
+# Run the actual workflow step: schema preparation is ordered, while a
+# rendezvous in the two go stubs proves that test workers still overlap.
+test_step_prepares_databases_before_parallel_tests() {
+  FAKE_PARALLEL_BARRIER=1 run_test_step database >/dev/null || fail "ordered preparation and parallel test workers"
+  assert_eq "start database-1
+ready database-1
+start database-2
+ready database-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "ordered database preparation"
+  assert_eq 2 "$(wc -l < "$TEST_ROOT/step/log")" "both parallel workers finished"
+}
+
+# A failed schema replay fails the job but the healthy shard still runs.
+# The failed instance is not handed to run, which would retry its replay.
+test_step_runs_healthy_shard_after_either_prepare_fails() {
+  local failing other rc expected
+  for failing in database-1 database-2; do
+    other="database-$((3 - ${failing##*-}))"
+    rc=0
+    FAKE_FAILING_ENSURE="$failing" run_test_step database >/dev/null || rc=$?
+    [[ "$rc" -ne 0 ]] || fail "the test step passes although $failing preparation failed"
+    assert_eq "$other" "$(cat "$TEST_ROOT/step/db-state/run.log")" "only the healthy shard is handed to run"
+    assert_eq "$other" "$(cut -d' ' -f1 "$TEST_ROOT/step/log")" "the healthy shard finishes after a failed preparation"
+    if [[ "$failing" == database-1 ]]; then
+      expected="start database-1
+failed database-1
+start database-2
+ready database-2"
+    else
+      expected="start database-1
+ready database-1
+start database-2
+failed database-2"
+    fi
+    assert_eq "$expected" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "both preparations are attempted once in order"
+  done
+}
+
+test_step_runs_no_shard_when_both_preparations_fail() {
+  local rc=0
+  FAKE_FAILING_ENSURE=all run_test_step database >/dev/null || rc=$?
+  [[ "$rc" -ne 0 ]] || fail "the test step passes although both preparations failed"
+  assert_eq 0 "$(wc -l < "$TEST_ROOT/step/db-state/run.log")" "no failed instance is handed to run"
+  assert_eq 0 "$(wc -l < "$TEST_ROOT/step/log")" "no tests run with an unprepared database"
+  assert_eq "start database-1
+failed database-1
+start database-2
+failed database-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "both failed preparations are attempted once"
 }
 
 # A failed shard fails the job, whichever of the two it is, and the other one

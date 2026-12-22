@@ -294,6 +294,18 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           set -o pipefail
+          # Historical migrations touch cluster-wide roles. Finish both
+          # initial schema replays before either shard starts testing.
+          # A failed replay must not stop the healthy shard from running.
+          status=0
+          ready_shards=()
+          for shard in "$GROUP-1" "$GROUP-2"; do
+            if SKADIA_TEST_DB_INSTANCE="$shard" ./scripts/test_db.sh ensure; then
+              ready_shards+=("$shard")
+            else
+              status=1
+            fi
+          done
           run_shard() {
             SHARD="$1" SKADIA_TEST_DB_INSTANCE="$1" ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF' 2>&1 | sed -u "s/^/[$1] /"
           list="$(scripts/go-test-shard.sh "$SHARD")"
@@ -314,13 +326,14 @@ jobs:
           go test -p 1 -count=1 "${cover[@]}" "${select[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
           EOF
           }
-          run_shard "$GROUP-1" &
-          first=$!
-          run_shard "$GROUP-2" &
-          second=$!
-          status=0
-          wait "$first" || status=1
-          wait "$second" || status=1
+          pids=()
+          for shard in "${ready_shards[@]}"; do
+            run_shard "$shard" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
           exit "$status"
 
       - name: Verify account reads across a normal API restart

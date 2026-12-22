@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -516,6 +517,11 @@ func TestInsertSegmentEffortRequiresActiveEquivalenceMembership(t *testing.T) {
 func insertVersioningTestSegment(t *testing.T, db *DB, userID, name string) (string, string) {
 	t.Helper()
 	segmentID := uuid.NewString()
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segmentID); err != nil {
+			t.Errorf("delete versioning segment fixture: %v", err)
+		}
+	})
 	insertCandidateSegment(t, db, userID, segmentID, name, "bike", "standard", "")
 	var versionID string
 	if err := db.Pool.QueryRow(context.Background(), `
@@ -572,13 +578,25 @@ func activeTestLeaderboardEquivalenceGroup(t *testing.T, db *DB, segmentID, vers
 }
 
 func TestImportSegmentComparesActiveVersion(t *testing.T) {
-	const currentTrack = `{"type":"LineString","coordinates":[[8,49],[8.01,49.01]]}`
-	const laterTrack = `{"type":"LineString","coordinates":[[8,49],[8.03,49.03]]}`
-	for _, versionState := range []string{"rolled back", "scheduled future"} {
+	for i, versionState := range []string{"rolled back", "scheduled future"} {
 		t.Run(versionState, func(t *testing.T) {
+			// Keep both courses away from other public segment fixtures.
+			lon := 31 + float64(i)
+			currentTrack := fmt.Sprintf(`{"type":"LineString","coordinates":[[%g,-15],[%g,-14.99]]}`, lon, lon+0.01)
+			laterTrack := fmt.Sprintf(`{"type":"LineString","coordinates":[[%g,-15],[%g,-14.97]]}`, lon, lon+0.03)
 			db, userID := segmentPRTestDB(t)
 			ctx := context.Background()
 			segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Versioned import course")
+			if _, err := db.Pool.Exec(ctx, `
+				UPDATE segment_versions
+				SET track = geometry.track,
+				    start_point = ST_StartPoint(geometry.track),
+				    end_point = ST_EndPoint(geometry.track)
+				FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) AS track) geometry
+				WHERE id = $1
+			`, versionID, currentTrack); err != nil {
+				t.Fatalf("set isolated current course: %v", err)
+			}
 			fixtureIDs := []string{segmentID}
 			t.Cleanup(func() {
 				if _, err := db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = ANY($1::uuid[])`, fixtureIDs); err != nil {
