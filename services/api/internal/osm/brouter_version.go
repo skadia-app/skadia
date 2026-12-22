@@ -158,7 +158,8 @@ func CheckSegmentFile(path string, want int) error {
 type SegmentVersionReport struct {
 	// LookupVersion is the lookup version of lookups.dat.
 	LookupVersion int
-	// Segments is the number of segment files checked.
+	// Segments is the number of segment files checked. A file whose name is
+	// not one of a tile is none: the router never opens it.
 	Segments int
 	// Incompatible names the tiles (file name without ".rd5") whose format
 	// version differs from LookupVersion or whose header cannot be read
@@ -189,7 +190,7 @@ func CheckSegmentVersions(segmentsDir, profilesDir string) (SegmentVersionReport
 		return rep, err
 	}
 	for _, e := range entries {
-		tile, ok := strings.CutSuffix(e.Name(), ".rd5")
+		tile, ok := segmentFileTile(e.Name())
 		if !ok || e.IsDir() {
 			continue
 		}

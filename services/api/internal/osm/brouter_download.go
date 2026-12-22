@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -55,6 +58,41 @@ func formatBRouterTileID(lon, lat int) string {
 		lat = -lat
 	}
 	return fmt.Sprintf("%s%d_%s%d", lonPrefix, lon, latPrefix, lat)
+}
+
+var brouterTileRe = regexp.MustCompile(`^([EW])(\d{1,3})_([NS])(\d{1,2})$`)
+
+// ParseBRouterTileID returns the south-west corner of the tile id. Only the
+// names formatBRouterTileID gives the tiles of the 5° grid are accepted (no
+// "W0_N45", "E05_N45" or "E7_N45").
+func ParseBRouterTileID(id string) (lon, lat int, ok bool) {
+	m := brouterTileRe.FindStringSubmatch(id)
+	if m == nil {
+		return 0, 0, false
+	}
+	lon, _ = strconv.Atoi(m[2]) // digits only: cannot fail
+	lat, _ = strconv.Atoi(m[4])
+	if m[1] == "W" {
+		lon = -lon
+	}
+	if m[3] == "S" {
+		lat = -lat
+	}
+	if lon < -180 || lon > 175 || lat < -90 || lat > 85 || lon%5 != 0 || lat%5 != 0 || formatBRouterTileID(lon, lat) != id {
+		return 0, 0, false
+	}
+	return lon, lat, true
+}
+
+// segmentFileTile returns the tile of a segment file name. The router opens
+// no other names, so a file that only ends in .rd5 is not a segment.
+func segmentFileTile(name string) (string, bool) {
+	tile, ok := strings.CutSuffix(name, ".rd5")
+	if !ok {
+		return "", false
+	}
+	_, _, ok = ParseBRouterTileID(tile)
+	return tile, ok
 }
 
 // CellOutcome is the result of one grid cell in a downloader run.

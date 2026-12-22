@@ -708,3 +708,16 @@ func TestDownloadSegmentCellStatFailureDoesNotInventFileState(t *testing.T) {
 		t.Fatalf("unknown local state: %+v", out)
 	}
 }
+
+func TestParseBRouterTileID(t *testing.T) {
+	for id, want := range map[string][2]int{"E5_N45": {5, 45}, "W75_S5": {-75, -5}, "E0_N0": {0, 0}, "W180_S90": {-180, -90}, "E175_N85": {175, 85}} {
+		if lon, lat, ok := ParseBRouterTileID(id); !ok || [2]int{lon, lat} != want {
+			t.Errorf("%s: %d, %d, %v", id, lon, lat, ok)
+		}
+	}
+	for _, id := range []string{"", "E5_N45.backup", "E05_N45", "W0_N45", "E7_N45", "E180_N0", "E5_N90", "e5_n45", "E005N45"} {
+		if _, _, ok := ParseBRouterTileID(id); ok {
+			t.Errorf("%q accepted", id)
+		}
+	}
+}
