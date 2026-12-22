@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchInsightsCorrelations } from '@/api/analytics'
-import type { CorrelationInsight } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
 
@@ -13,11 +12,7 @@ function correlationColor(r: number): string {
   return '#3b82f6'
 }
 
-function correlationLabel(
-  r: number,
-  direction: CorrelationInsight['direction'],
-  t: ReturnType<typeof useTranslation>['t'],
-): string {
+function correlationLabel(r: number, t: ReturnType<typeof useTranslation>['t']): string {
   const abs = Math.abs(r)
   const strength =
     abs >= 0.7
@@ -25,11 +20,10 @@ function correlationLabel(
       : abs >= 0.4
         ? t('analyticsHealthInsights.correlations.strength.moderate')
         : t('analyticsHealthInsights.correlations.strength.weak')
-  if (direction === 'neutral') return t('analyticsHealthInsights.correlations.labelNeutral', { strength })
   return t('analyticsHealthInsights.correlations.labelDirected', {
     strength,
     direction:
-      direction === 'positive'
+      r >= 0
         ? t('analyticsHealthInsights.correlations.direction.positive')
         : t('analyticsHealthInsights.correlations.direction.negative'),
   })
@@ -41,6 +35,7 @@ export const FACTOR_LABEL_KEYS: Record<string, string> = {
   atl: 'analyticsHealthInsights.factorNames.atl',
   tsb: 'analyticsHealthInsights.factorNames.tsb',
   hrv: 'analyticsHealthInsights.factorNames.hrv',
+  hrv_rmssd: 'analyticsHealthInsights.factorNames.hrv',
   heart_rate: 'analyticsHealthInsights.factorNames.heartRate',
   pace: 'analyticsHealthInsights.factorNames.pace',
   distance: 'analyticsHealthInsights.factorNames.distance',
@@ -136,7 +131,7 @@ export default function CorrelationsPanel() {
     )
   }
 
-  const correlations = Array.isArray(data) ? data : []
+  const correlations = data?.correlations ?? []
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
@@ -165,35 +160,36 @@ export default function CorrelationsPanel() {
         <>
           {/* Header: scale labels */}
           <div className="flex items-center gap-1 text-xs text-neutral-400 px-1">
-            <div className="flex-1 text-right">-1</div>
+            <div className="flex-1">-1</div>
             <div className="w-px" />
-            <div className="flex-1 text-left pl-1">+1</div>
+            <div className="flex-1 text-right">+1</div>
           </div>
 
           <div className="space-y-3">
             {correlations.map((corr, i) => (
-              <div key={i} className="space-y-1">
+              <div key={`${corr.feature_a}|${corr.feature_b}`} className="space-y-1">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-neutral-600 dark:text-neutral-300 font-medium truncate max-w-[45%]">
-                    {formatFactorName(corr.factor_a, t)}
+                    {formatFactorName(corr.feature_a, t)}
                   </span>
                   <span className="text-neutral-400 flex-shrink-0">&#8596;</span>
                   <span className="text-neutral-600 dark:text-neutral-300 font-medium truncate max-w-[45%] text-right">
-                    {formatFactorName(corr.factor_b, t)}
+                    {formatFactorName(corr.feature_b, t)}
+                    {corr.lag_days > 0 &&
+                      `, ${t('analyticsHealthInsights.correlations.daysLater', { count: corr.lag_days })}`}
                   </span>
                 </div>
 
-                <CorrelationBar r={corr.correlation} />
+                <CorrelationBar r={corr.r_pearson} />
 
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-neutral-500" style={{ color: correlationColor(corr.correlation) }}>
-                    r = {corr.correlation.toFixed(2)} &middot; {correlationLabel(corr.correlation, corr.direction, t)}
+                  <span className="text-neutral-500" style={{ color: correlationColor(corr.r_pearson) }}>
+                    r = {corr.r_pearson.toFixed(2)} &middot; {correlationLabel(corr.r_pearson, t)}
+                  </span>
+                  <span className="text-neutral-400">
+                    {t('analyticsHealthInsights.correlations.comparedDays', { count: corr.n })}
                   </span>
                 </div>
-
-                {corr.explanation && (
-                  <p className="text-xs text-neutral-400 dark:text-neutral-500 italic">{corr.explanation}</p>
-                )}
 
                 {i < correlations.length - 1 && (
                   <div className="border-t border-neutral-100 dark:border-neutral-800 mt-2" />

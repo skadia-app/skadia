@@ -1,10 +1,12 @@
 package analytics
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -15,7 +17,6 @@ const (
 	correlationsCacheKey = "correlations"
 	minPairs             = 10
 	maxLagDays           = 7
-	topN                 = 20
 	correlationDays      = 180
 )
 
@@ -55,7 +56,7 @@ var correlationPairs = []metricPair{
 // ComputeCorrelations berechnet Pearson + Spearman zwischen Metriken mit Lag-Analyse
 // (0–7 Tage) und schreibt das Ergebnis in analytics_cache (key: "correlations").
 //
-// Nutzt die Top-20 Paare (sortiert nach |r_pearson|).
+// Each pair of metrics appears once, with its strongest day offset.
 // A metric that cannot be read only leaves out its own pairs.
 //
 // Graceful skip pro Metrik-Paar: weniger als 10 überlappende Tage → überspringen.
@@ -133,18 +134,9 @@ func ComputeCorrelations(ctx context.Context, db *database.DB, userID string) er
 		}
 	}
 
-	// Sort by abs_r descending, take top-N
-	sort.Slice(allCorrelations, func(i, j int) bool {
-		return allCorrelations[i].AbsR > allCorrelations[j].AbsR
-	})
-	totalEvaluated := len(allCorrelations)
-	if len(allCorrelations) > topN {
-		allCorrelations = allCorrelations[:topN]
-	}
-
 	result := CorrelationsResult{
-		Correlations:        allCorrelations,
-		TotalPairsEvaluated: totalEvaluated,
+		Correlations:        strongestPerPair(allCorrelations),
+		TotalPairsEvaluated: len(allCorrelations),
 	}
 
 	data, err := json.Marshal(result)
@@ -152,6 +144,20 @@ func ComputeCorrelations(ctx context.Context, db *database.DB, userID string) er
 		return err
 	}
 	return errors.Join(failed, db.UpsertAnalyticsCache(ctx, userID, correlationsCacheKey, data))
+}
+
+// strongestPerPair keeps the day offset with the strongest correlation of each
+// pair of metrics, the smaller offset on a tie, and sorts the pairs by it.
+func strongestPerPair(all []CorrelationEntry) []CorrelationEntry {
+	sorted := slices.Clone(all)
+	slices.SortStableFunc(sorted, func(a, b CorrelationEntry) int { return cmp.Compare(b.AbsR, a.AbsR) })
+	seen := map[metricPair]bool{}
+	return slices.DeleteFunc(sorted, func(c CorrelationEntry) bool {
+		pair := metricPair{c.FeatureA, c.FeatureB}
+		known := seen[pair]
+		seen[pair] = true
+		return known
+	})
 }
 
 // --- Statistical functions ---

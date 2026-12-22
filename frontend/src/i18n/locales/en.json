@@ -9606,7 +9606,6 @@
     "correlations": {
       "title": "Correlations",
       "noData": "No correlation data available",
-      "labelNeutral": "{{strength}} (neutral)",
       "labelDirected": "{{strength}} {{direction}}",
       "strength": {
         "strong": "strong",
@@ -9616,7 +9615,11 @@
       "direction": {
         "positive": "positive",
         "negative": "negative"
-      }
+      },
+      "daysLater_one": "{{count}} day later",
+      "daysLater_other": "{{count}} days later",
+      "comparedDays_one": "{{count}} day compared",
+      "comparedDays_other": "{{count}} days compared"
     },
     "projection": {
       "title": "Goal projections",
@@ -9674,7 +9677,9 @@
         "rampRateRisk": "Critical load ramp",
         "recoveryDeficit": "Recovery deficit",
         "unknown": "Unknown warning"
-      }
+      },
+      "unusualValue": "On {{date}}: {{value}}. The usual range is {{low}} to {{high}}.",
+      "showAll": "Show all {{count}}"
     }
   },
   "analyticsTrainingStats": {
