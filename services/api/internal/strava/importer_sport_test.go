@@ -733,3 +733,17 @@ func TestMergedRecordingGetsRowMetadata(t *testing.T) {
 		t.Fatalf("description %v, commute %v, sport %s", a.Description, a.IsCommute, a.SportType)
 	}
 }
+
+func TestResumedRecordingCountsAsImported(t *testing.T) {
+	i := newSportImport(t)
+	file := multisportFIT(t, sportImportStart, 1)
+	i.fs = failingOnce{i.fs, new(bool)}
+	if r := i.strava(file, enrich, "Triathlon"); r.Imported != 0 || len(r.Errors) != 1 {
+		t.Fatalf("import = %+v, want a storage error", r)
+	}
+	for n, imported := range []int{1, 0} {
+		if r := i.strava(file, enrich, "Triathlon"); r.Imported != imported || r.Skipped != 1-imported || len(r.Errors) != 0 {
+			t.Fatalf("retry %d = %+v, want %d imported", n+1, r, imported)
+		}
+	}
+}

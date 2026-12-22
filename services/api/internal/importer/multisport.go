@@ -22,6 +22,7 @@ import (
 type MultisportResult struct {
 	ParentID      string
 	ParentCreated bool
+	Completed     bool // finished the first import of this recording, which had been interrupted
 	Status        string
 	Children      []*ActivityResult
 }
@@ -288,6 +289,7 @@ func (s *Service) ProcessMultisport(
 			meta.ConflictStrategy = StrategyReplaceAll
 		}
 		result.Status = "enriched"
+		result.Completed = !different
 	}
 	if different && meta.ConflictStrategy == StrategySkip {
 		return result, nil
