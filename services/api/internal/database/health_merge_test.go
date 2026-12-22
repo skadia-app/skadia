@@ -232,6 +232,9 @@ func TestHealthWeightBMI(t *testing.T) {
 	check(21.53)
 	write(model.HealthWeightEntry{SourceType: "manual"}) // the same weight again
 	check(21.53)
+	// Another source confirms the weight without sending a BMI.
+	write(model.HealthWeightEntry{SourceType: "garmin", Origin: model.HealthOrigin{ExportState: "2026-06-01"}})
+	check(21.53)
 	// The imported BMI does not belong to a corrected weight.
 	write(model.HealthWeightEntry{SourceType: "manual_override", WeightG: 90000})
 	check(27.8)
@@ -278,6 +281,32 @@ func TestMonitoringOxygenPair(t *testing.T) {
 		rows, err := db.GetMonitoringSamples(t.Context(), uid, at, at)
 		if err != nil || len(rows) != 1 || *rows[0].SpO2Pct != 96 || rows[0].SpO2Confidence == nil || *rows[0].SpO2Confidence != 1 {
 			t.Errorf("order %v: %+v %v", order, rows, err)
+		}
+	}
+}
+
+// Without a height in the profile the stored BMI still follows a corrected
+// weight, also if both were stored before sources were recorded.
+func TestHealthWeightBMIWithoutHeight(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	at := time.Date(2026, 3, 1, 6, 0, 0, 0, time.UTC)
+	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO health_weight_entries (user_id, measured_at_utc, weight_g, bmi, source_type)
+		VALUES ($1, $2, 80000, 26, 'garmin')`, uid, at); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		state string
+		grams int
+		want  float64
+	}{{"2026-05-01", 80000, 26}, {"2026-06-01", 70000, 22.8}, {"2026-07-01", 80000, 26}} {
+		if err := db.UpsertHealthWeightEntry(t.Context(), &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at,
+			WeightG: step.grams, SourceType: "garmin", Origin: model.HealthOrigin{ExportState: step.state}}); err != nil {
+			t.Fatal(err)
+		}
+		row, err := db.GetLatestHealthWeight(t.Context(), uid)
+		if err != nil || row.WeightG != step.grams || row.BMI == nil || *row.BMI != step.want {
+			t.Errorf("%s: %+v %v, want BMI %g", step.state, row, err, step.want)
 		}
 	}
 }
