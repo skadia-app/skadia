@@ -16,14 +16,20 @@ export function buildRasterSource(layer: MapLayer): RasterSourceSpecification {
   }
 }
 
-/** Every layer field that ends up in the map source. */
-const SOURCE_FIELDS = ['source_kind', 'url_template', 'style_url', 'attribution', 'min_zoom', 'max_zoom'] as const
+/** The layer fields that end up in the map style, per kind of source. */
+const SOURCE_FIELDS: Record<string, readonly (keyof MapLayer)[] | undefined> = {
+  raster_tiles: ['url_template', 'attribution', 'min_zoom', 'max_zoom'],
+  vector_style: ['style_url'],
+  protomaps_offline: ['attribution'],
+} satisfies Record<MapLayer['source_kind'], readonly (keyof MapLayer)[]>
 
 /**
  * Identifies what a layer draws: it changes exactly when an open map has to
  * load the source again. Name, order, opacity and timestamps are not part of
- * it. A missing field and null are the same.
+ * it. A missing field and null are the same. A newer server may send a kind
+ * this version does not know; such a layer is not drawn.
  */
 export function renderFingerprint(layer: MapLayer): string {
-  return JSON.stringify(SOURCE_FIELDS.map(field => layer[field] ?? null))
+  const fields = SOURCE_FIELDS[layer.source_kind] ?? []
+  return JSON.stringify([layer.source_kind, ...fields.map(field => layer[field] ?? null)])
 }

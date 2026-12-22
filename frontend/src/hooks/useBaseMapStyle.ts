@@ -11,6 +11,7 @@ import {
   type UseMapLayersResult,
 } from '@/hooks/useMapLayers'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { renderFingerprint } from '@/lib/mapLayerSource'
 import { buildLayerStyle, normalizeBasemapLang, type Capabilities } from '@/lib/mapStyles'
 import {
   consumeOfflineFallbackToast,
@@ -42,7 +43,11 @@ export interface UseBaseMapStyleResult {
   layer: MapLayer | null
   /** Built MapLibre style object or style URL string, or null while loading. */
   style: StyleSpecification | string | null
-  /** Stable identifier for the resolved style; changes whenever the map should call setStyle(). */
+  /**
+   * Opaque identifier of the resolved style; changes whenever the map should
+   * call setStyle(), also when only the address of the layer changed. Use
+   * `layer.key` to compare or store a selection.
+   */
   styleKey: string | null
   /** Available base layers (after optional filterBaseLayers). */
   baseLayers: MapLayer[]
@@ -57,6 +62,11 @@ export interface UseBaseMapStyleResult {
 export interface UseBaseMapStyleMergedResult extends UseBaseMapStyleResult {
   systemBase: MapLayer[]
   systemOverlay: MapLayer[]
+}
+
+/** Identifies a layer together with what it draws; not a layer key. */
+function renderKey(layer: MapLayer): string {
+  return `${layer.key}:${renderFingerprint(layer)}`
 }
 
 function useResolveBaseMapStyle(
@@ -169,23 +179,20 @@ function useResolveBaseMapStyle(
   // probed keeps the previous layer instead of returning null: a null style
   // would make consumers tear down and rebuild their map (losing camera and
   // edit state). Only the initial style waits for the probe.
-  // Tracked by key: layer objects are recreated whenever the catalog query
-  // returns a new array, so identity would never settle.
-  const [lastLayerKey, setLastLayerKey] = useState<string | null>(null)
-  if (resolvedLayer && resolvedLayer.key !== lastLayerKey) {
-    setLastLayerKey(resolvedLayer.key)
+  // The layer itself is remembered, not its key: when only its address was
+  // changed, the catalog already holds the new, unchecked version.
+  const [lastLayer, setLastLayer] = useState<MapLayer | null>(null)
+  if (resolvedLayer && (!lastLayer || renderKey(resolvedLayer) !== renderKey(lastLayer))) {
+    setLastLayer(resolvedLayer)
   }
-  const heldLayer =
-    !resolvedLayer && probePending && !catalogLoading && lastLayerKey !== null
-      ? (baseLayers.find(l => l.key === lastLayerKey) ?? null)
-      : null
+  const heldLayer = !resolvedLayer && probePending && !catalogLoading ? lastLayer : null
   const layer = resolvedLayer ?? heldLayer
   const isLoading = catalogLoading || (probePending && heldLayer === null)
 
   const styleKey = layer
     ? layer.source_kind === 'protomaps_offline'
-      ? `${layer.key}:${flavor}:${lang}`
-      : layer.key
+      ? `${renderKey(layer)}:${flavor}:${lang}`
+      : renderKey(layer)
     : null
 
   const style = useMemo<StyleSpecification | string | null>(() => {

@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MapLayer } from '@/api/mapLayers'
 import { MAP_DEFAULTS_STORAGE_KEY } from '@/lib/mapDefaults'
+import { renderFingerprint } from '@/lib/mapLayerSource'
 import {
   EXTERNAL_BASE_RECHECK_INTERVAL_MS,
   EXTERNAL_BASE_REPROBE_INTERVAL_MS,
@@ -64,6 +65,9 @@ function makeLayer(key: string, overrides: Partial<MapLayer> = {}): MapLayer {
   }
 }
 
+/** Key of a layer plus everything its map source is built from. */
+const styleKeyOf = (layer: MapLayer) => `${layer.key}:${renderFingerprint(layer)}`
+
 describe('useBaseMapStyle', () => {
   const osmLayer = makeLayer('osm', { id: 1 })
   const topoLayer = makeLayer('topo', { id: 2 })
@@ -118,7 +122,7 @@ describe('useBaseMapStyle', () => {
     const { result } = renderHook(() => useBaseMapStyle())
     expect(result.current.isLoading).toBe(false)
     expect(result.current.layer?.key).toBe('topo')
-    expect(result.current.styleKey).toBe('topo')
+    expect(result.current.styleKey).toBe(styleKeyOf(topoLayer))
     expect(result.current.style).not.toBeNull()
   })
 
@@ -137,7 +141,7 @@ describe('useBaseMapStyle', () => {
 
     const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
     expect(result.current.layer?.key).toBe('osm')
-    expect(result.current.styleKey).toBe('osm')
+    expect(result.current.styleKey).toBe(styleKeyOf(osmLayer))
   })
 
   it('falls back to base[0] without mutating localStorage when the stored key is absent', () => {
@@ -190,7 +194,7 @@ describe('useBaseMapStyle', () => {
     rerender()
     expect(result.current.isLoading).toBe(false)
     expect(result.current.layer?.key).toBe('topo')
-    expect(result.current.styleKey).toBe('topo')
+    expect(result.current.styleKey).toBe(styleKeyOf(topoLayer))
   })
 
   it('includes theme flavor and normalized language in styleKey for protomaps_offline', () => {
@@ -212,15 +216,15 @@ describe('useBaseMapStyle', () => {
     useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
 
     const { result, rerender } = renderHook(() => useBaseMapStyle({ selectedKey: 'offline' }))
-    expect(result.current.styleKey).toBe('offline:light:de')
+    expect(result.current.styleKey).toBe(`${styleKeyOf(offlineLayer)}:light:de`)
 
     mockThemeState.theme = 'dark'
     rerender()
-    expect(result.current.styleKey).toBe('offline:dark:de')
+    expect(result.current.styleKey).toBe(`${styleKeyOf(offlineLayer)}:dark:de`)
 
     mockI18nState.language = 'fr-FR'
     rerender()
-    expect(result.current.styleKey).toBe('offline:dark:fr')
+    expect(result.current.styleKey).toBe(`${styleKeyOf(offlineLayer)}:dark:fr`)
   })
 
   it('keeps the external layer when reachable and emits no fallback toast', async () => {
@@ -460,6 +464,73 @@ describe('useBaseMapStyle', () => {
     pending.release?.()
     await waitFor(() => {
       expect(result.current.layer?.key).toBe('other')
+    })
+  })
+  describe('when the active layer is edited', () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+
+    function provide(...base: MapLayer[]) {
+      useMapLayersMock.mockReturnValue({
+        isLoading: false,
+        capabilitiesLoading: false,
+        base,
+        overlay: [],
+        disabled: [],
+        raw: base,
+        systemVisibility: {},
+      })
+      useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+    }
+
+    it('changes the style key with the address but not with name, order or opacity', () => {
+      provide(osmLayer)
+      const { result, rerender } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      const before = result.current.styleKey
+
+      provide({ ...osmLayer, name: 'Renamed', sort_order: 9, default_opacity: 50, updated_at: '2030-01-01T00:00:00Z' })
+      rerender()
+      expect(result.current.layer?.name).toBe('Renamed')
+      expect(result.current.styleKey).toBe(before)
+
+      provide({ ...osmLayer, url_template: 'https://tiles.example.test/v2/{z}/{x}/{y}.png' })
+      rerender()
+      expect(result.current.styleKey).not.toBe(before)
+      expect(JSON.stringify(result.current.style)).toContain('/v2/')
+    })
+
+    it('keeps the previous address until the host of the new one was checked', async () => {
+      const pending: { release: (() => void) | null } = { release: null }
+      const image = () => new Response('', { status: 200, headers: { 'content-type': 'image/png' } })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) =>
+          new URL(url).host === 'moved.example.test'
+            ? new Promise<Response>(resolve => {
+                pending.release = () => resolve(image())
+              })
+            : Promise.resolve(image()),
+        ),
+      )
+      provide(osmLayer, offlineLayer)
+      const { result, rerender } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      await waitFor(() => expect(result.current.styleKey).toBe(styleKeyOf(osmLayer)))
+
+      const moved = { ...osmLayer, url_template: 'https://moved.example.test/{z}/{x}/{y}.png' }
+      provide(moved, offlineLayer)
+      rerender()
+      await waitFor(() => expect(pending.release).not.toBeNull())
+      expect(result.current.styleKey).toBe(styleKeyOf(osmLayer))
+      expect(JSON.stringify(result.current.style)).not.toContain('moved.example.test')
+      expect(result.current.isLoading).toBe(false)
+
+      pending.release?.()
+      await waitFor(() => expect(result.current.styleKey).toBe(styleKeyOf(moved)))
+      expect(JSON.stringify(result.current.style)).toContain('moved.example.test')
     })
   })
 })

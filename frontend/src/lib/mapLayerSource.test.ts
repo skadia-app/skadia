@@ -41,7 +41,6 @@ describe('renderFingerprint', () => {
   it.each<Partial<MapLayer>>([
     { source_kind: 'vector_style' },
     { url_template: 'https://other.example.org/{z}/{x}/{y}.png' },
-    { style_url: 'https://other.example.org/style.json' },
     { attribution: 'Other source' },
     { min_zoom: 0 },
     { max_zoom: 12 },
@@ -57,6 +56,21 @@ describe('renderFingerprint', () => {
     { updated_at: '2030-01-01T00:00:00Z' },
   ])('ignores %o', change => {
     expect(renderFingerprint({ ...layer, ...change })).toBe(renderFingerprint(layer))
+  })
+
+  it('covers only what a vector style and the offline map take from the layer', () => {
+    const style: MapLayer = { ...layer, source_kind: 'vector_style', style_url: 'https://maps.example.org/style.json' }
+    expect(renderFingerprint({ ...style, attribution: 'Other source', max_zoom: 12 })).toBe(renderFingerprint(style))
+    expect(renderFingerprint({ ...style, style_url: '/api/v1/other.json' })).not.toBe(renderFingerprint(style))
+
+    const offline: MapLayer = { ...layer, source_kind: 'protomaps_offline' }
+    expect(renderFingerprint({ ...offline, max_zoom: 12 })).toBe(renderFingerprint(offline))
+    expect(renderFingerprint({ ...offline, attribution: 'Other source' })).not.toBe(renderFingerprint(offline))
+  })
+
+  it('accepts a kind of a newer server', () => {
+    const newer = { ...layer, source_kind: 'other' } as unknown as MapLayer
+    expect(renderFingerprint(newer)).not.toBe(renderFingerprint(layer))
   })
 
   it('treats null and a missing field alike', () => {
