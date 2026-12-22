@@ -1016,11 +1016,18 @@ type HealthContext struct {
 
 // GetHealthContextForActivity returns health context (sleep, HRV, resting HR)
 // from the night/morning before the given activity start time.
-func (db *DB) GetHealthContextForActivity(ctx context.Context, userID string, activityStartedAt time.Time) (*HealthContext, error) {
+func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityID string, activityStartedAt time.Time) (*HealthContext, error) {
 	hc := &HealthContext{}
 
-	activityDate := activityStartedAt.Format("2006-01-02")
-	prevDate := activityStartedAt.AddDate(0, 0, -1).Format("2006-01-02")
+	activityDate, err := db.ActivityDay(ctx, userID, activityID, activityStartedAt)
+	if err != nil {
+		return nil, err
+	}
+	day, err := time.Parse(time.DateOnly, activityDate)
+	if err != nil {
+		return nil, err
+	}
+	prevDate := day.AddDate(0, 0, -1).Format(time.DateOnly)
 
 	// Sleep: prefer the sleep record on activityDate, fall back to previous night.
 	// Duration = (sleep_end_utc - sleep_start_utc) in minutes.
