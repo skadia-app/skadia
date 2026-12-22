@@ -119,9 +119,7 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 		return nil, err
 	}
 
-	var s model.Segment
-	var scannedPredicatesJSON []byte
-	err = tx.QueryRow(ctx, `
+	s, err := scanCreatedSegment(tx.QueryRow(ctx, `
 			INSERT INTO segments (
 				created_by, name, description, sport_group, segment_type,
 				segment_type_meta, source_activity_id, terrain_type, climb_type,
@@ -134,27 +132,10 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 				'flat', $6, $7, $8,
 				false, 'checkpoint_sequence'
 			)
-		RETURNING id, created_by, name, description, sport_group,
-		          allowed_predicates, segment_type, segment_type_meta,
-		          source_activity_id, osm_lift_id, distance_m, elevation_gain_m,
-		          effort_count, athlete_count, visibility, access_scope_id,
-		          route_hash, created_at, terrain_type, climb_type,
-		          elevation_kind, bidirectional, course_kind
-		`, userID, input.Name, input.Description, sportGroup, input.SourceActivityID,
-		visibility, input.AccessScopeID, allowedPredicatesJSON).Scan(
-		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
-		&scannedPredicatesJSON, &s.SegmentType, &s.SegmentTypeMeta,
-		&s.SourceActivityID, &s.OsmLiftID, &s.DistanceM, &s.ElevationGainM,
-		&s.EffortCount, &s.AthleteCount, &s.Visibility, &s.AccessScopeID,
-		&s.RouteHash, &s.CreatedAt, &s.TerrainType, &s.ClimbType,
-		&s.ElevationKind, &s.Bidirectional, &s.CourseKind,
-	)
+		RETURNING `+createdSegmentColumns, userID, input.Name, input.Description, sportGroup, input.SourceActivityID,
+		visibility, input.AccessScopeID, allowedPredicatesJSON))
 	if err != nil {
 		return nil, fmt.Errorf("insert checkpoint segment: %w", err)
-	}
-	s.AllowedPredicates, err = decodeSegmentPredicates(scannedPredicatesJSON)
-	if err != nil {
-		return nil, fmt.Errorf("decode checkpoint segment predicates: %w", err)
 	}
 
 	var versionID string
@@ -216,7 +197,7 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 	}
 	s.Controls = controls
 	s.ControlSummary = checkpointControlSummary(controls)
-	return &s, nil
+	return s, nil
 }
 
 func (db *DB) GetCheckpointControls(ctx context.Context, segmentVersionID string) ([]model.CheckpointControl, error) {
