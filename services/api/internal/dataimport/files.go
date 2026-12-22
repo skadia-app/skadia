@@ -6,25 +6,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 // userFileRecord is the JSON shape of each entry in data/user_files.json.
 type userFileRecord struct {
-	ID          string  `json:"id"`
-	FileType    string  `json:"file_type"`
-	ContentType string  `json:"content_type"`
-	FileName    string  `json:"file_name"`
-	SizeBytes   int64   `json:"size_bytes"`
-	FileHash    *string `json:"file_hash"`
-	ParentType  *string `json:"parent_type"`
-	ParentID    *string `json:"parent_id"`
-	HasSidecar  bool    `json:"has_sidecar"`
-	Status      string  `json:"status"`
+	ID             string  `json:"id"`
+	UserID         string  `json:"user_id"`
+	StorageBackend string  `json:"storage_backend"`
+	StoragePath    string  `json:"storage_path"`
+	FileType       string  `json:"file_type"`
+	ContentType    string  `json:"content_type"`
+	FileName       string  `json:"file_name"`
+	SizeBytes      int64   `json:"size_bytes"`
+	FileHash       *string `json:"file_hash"`
+	ParentType     *string `json:"parent_type"`
+	ParentID       *string `json:"parent_id"`
+	HasSidecar     bool    `json:"has_sidecar"`
+	Status         string  `json:"status"`
 }
 
 type shadowFSPutStreamer interface {
@@ -34,6 +40,9 @@ type shadowFSPutStreamer interface {
 // loadUserFilesIndex reads data/user_files.json from source and returns an
 // ID-keyed map of all records.
 func loadUserFilesIndex(source Source) (map[string]userFileRecord, error) {
+	if err := validateAttachmentMetadata(source); err != nil {
+		return nil, err
+	}
 	rc, err := source.OpenDataStream("data/user_files.json")
 	if err != nil {
 		// Missing file index is not fatal — export may simply have no files.
@@ -50,11 +59,20 @@ func loadUserFilesIndex(source Source) (map[string]userFileRecord, error) {
 		return nil, fmt.Errorf("dataimport: user_files.json is not a JSON array")
 	}
 	index := make(map[string]userFileRecord)
+	seenIDs := make(map[string]bool)
 	for dec.More() {
 		var rec userFileRecord
 		if err := dec.Decode(&rec); err != nil {
 			return nil, fmt.Errorf("dataimport: decode user_files.json row: %w", err)
 		}
+		identity := rec.ID
+		if id, err := uuid.Parse(rec.ID); err == nil {
+			identity = id.String()
+		}
+		if seenIDs[identity] {
+			return nil, fmt.Errorf("dataimport: duplicate user_files identity")
+		}
+		seenIDs[identity] = true
 		index[rec.ID] = rec
 	}
 	if _, err := dec.Token(); err != nil {
@@ -184,7 +202,7 @@ func firstNonBlankActivityFileText(values ...string) string {
 // updates the IDMap with the new ShadowFS-assigned file ID.
 func (e *Engine) importFileByID(
 	ctx context.Context,
-	source Source,
+	resolver *attachmentResolver,
 	idMap *IDMap,
 	userID, oldFileID string,
 	fileIndex map[string]userFileRecord,
@@ -198,8 +216,8 @@ func (e *Engine) importFileByID(
 		return nil
 	}
 
-	filePath := findFilePath(source, rec)
-	if filePath == "" {
+	fileRC, filePath, err := resolver.Open(rec)
+	if errors.Is(err, fs.ErrNotExist) {
 		slog.WarnContext(ctx, "dataimport: file blob not found in source, skipping",
 			"old_file_id", oldFileID,
 			"file_type", rec.FileType,
@@ -210,7 +228,6 @@ func (e *Engine) importFileByID(
 		return nil
 	}
 
-	fileRC, err := source.OpenFile(filePath)
 	if err != nil {
 		return fmt.Errorf("dataimport: open file %q: %w", filePath, err)
 	}
@@ -233,15 +250,15 @@ func (e *Engine) importFileByID(
 	}
 
 	entry := shadowfs.FileEntry{
-		UserID:      userID,
-		FileType:    rec.FileType,
-		ContentType: rec.ContentType,
-		FileName:    rec.FileName,
-		SizeBytes:   rec.SizeBytes,
-		FileHash:    fileHash,
-		ParentType:  parentType,
-		ParentID:    parentID,
-		HasSidecar:  rec.HasSidecar,
+		UserID:         userID,
+		FileType:       rec.FileType,
+		ContentType:    rec.ContentType,
+		FileName:       rec.FileName,
+		SizeBytes:      rec.SizeBytes,
+		FileHash:       fileHash,
+		ParentType:     parentType,
+		ParentID:       parentID,
+		DistinctUpload: rec.FileType != "edit",
 	}
 	if isActivityFileRecord(rec) {
 		if input, ok := activityTags[oldFileID]; ok {
@@ -281,7 +298,7 @@ func (e *Engine) importFileByID(
 	if rec.HasSidecar {
 		// Finding 14: use the actual resolved filePath for the companion, not a reconstructed path.
 		metaPath := filePath + ".meta"
-		if err := e.importCompanion(ctx, source, userID, fileRecord.ID, metaPath); err != nil {
+		if err := e.importCompanionFrom(ctx, func(name string) (io.ReadCloser, error) { return resolver.openCompanion(rec, name) }, userID, fileRecord.ID, metaPath); err != nil {
 			return fmt.Errorf("dataimport: importCompanion for file %q: %w", fileRecord.ID, err)
 		}
 	}
@@ -296,13 +313,17 @@ func (e *Engine) importCompanion(
 	source Source,
 	userID, newFileID, metaPath string,
 ) error {
-	rc, err := source.OpenFile(metaPath)
-	if err != nil {
-		// Companion not present in export — non-fatal.
-		slog.DebugContext(ctx, "dataimport: companion file not found, skipping",
-			"meta_path", metaPath,
-			"new_file_id", newFileID)
+	err := e.importCompanionFrom(ctx, source.OpenFile, userID, newFileID, metaPath)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
+	}
+	return err
+}
+
+func (e *Engine) importCompanionFrom(ctx context.Context, open func(string) (io.ReadCloser, error), userID, newFileID, metaPath string) error {
+	rc, err := open(metaPath)
+	if err != nil {
+		return fmt.Errorf("dataimport: companion unavailable: %w", err)
 	}
 	defer rc.Close()
 
@@ -316,42 +337,6 @@ func (e *Engine) importCompanion(
 	}
 
 	return nil
-}
-
-// findFilePath resolves the path for a file blob within the export source.
-// For archived records: tries files/_versions/<file_type>/<filename> first.
-// Primary pattern: files/<file_type>/<filename>
-// Fallback: linear scan of ListFiles() for any path ending in /<filename>.
-func findFilePath(source Source, rec userFileRecord) string {
-	// Finding 13: archived files live under files/_versions/.
-	if rec.Status == "archived" {
-		versioned := fmt.Sprintf("files/_versions/%s/%s", rec.FileType, rec.FileName)
-		if rc, err := source.OpenFile(versioned); err == nil {
-			rc.Close()
-			return versioned
-		}
-	}
-
-	primary := fmt.Sprintf("files/%s/%s", rec.FileType, rec.FileName)
-	if rc, err := source.OpenFile(primary); err == nil {
-		rc.Close()
-		return primary
-	}
-
-	// Fallback: scan all paths for a matching filename suffix.
-	paths, err := source.ListFiles()
-	if err != nil {
-		return ""
-	}
-
-	suffix := "/" + rec.FileName
-	for _, p := range paths {
-		if strings.HasPrefix(p, "files/") && strings.HasSuffix(p, suffix) {
-			return p
-		}
-	}
-
-	return ""
 }
 
 func isActivityFileRecord(rec userFileRecord) bool {
@@ -396,6 +381,12 @@ func (e *Engine) importAllFiles(
 		return nil, err
 	}
 
+	resolver, err := newAttachmentResolver(source, fileIndex)
+	if err != nil {
+		return nil, err
+	}
+	defer resolver.Close()
+
 	total := 0
 	for _, rec := range fileIndex {
 		if rec.FileType != "edit" {
@@ -410,7 +401,7 @@ func (e *Engine) importAllFiles(
 			continue
 		}
 
-		if err := e.importFileByID(ctx, source, idMap, userID, oldFileID, fileIndex, activityTags, result); err != nil {
+		if err := e.importFileByID(ctx, resolver, idMap, userID, oldFileID, fileIndex, activityTags, result); err != nil {
 			if errors.Is(err, shadowfs.ErrQuotaExceeded) {
 				return fileIndex, fmt.Errorf("phase 0 file %s (%s): %w", oldFileID, rec.FileName, err)
 			}
@@ -445,6 +436,11 @@ func (e *Engine) importEditSidecars(
 	fileIndex map[string]userFileRecord,
 	result *ImportResult,
 ) error {
+	resolver, err := newAttachmentResolver(source, fileIndex)
+	if err != nil {
+		return err
+	}
+	defer resolver.Close()
 	for oldFileID, rec := range fileIndex {
 		if rec.FileType != "edit" {
 			continue
@@ -456,7 +452,7 @@ func (e *Engine) importEditSidecars(
 		// importFileByID handles ParentID remapping via idMap.GetIfExists — no
 		// pre-remap needed here. The activity is in IDMap after Phase 5, so
 		// importFileByID will find actOldID → actNewID correctly.
-		if err := e.importFileByID(ctx, source, idMap, userID, oldFileID, fileIndex, nil, result); err != nil {
+		if err := e.importFileByID(ctx, resolver, idMap, userID, oldFileID, fileIndex, nil, result); err != nil {
 			result.Warnings = append(result.Warnings,
 				fmt.Sprintf("Edit sidecar %s: %v", oldFileID, err))
 		}

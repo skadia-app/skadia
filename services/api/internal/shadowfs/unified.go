@@ -901,15 +901,10 @@ func (u *UnifiedShadowFS) StreamExportFiles(ctx context.Context, userID string, 
 			continue
 		}
 
-		// Normalize zip paths — use path.Base to strip any directory components from
-		// rec.FileName and prevent zip-slip traversal (Fix 11).
-		zipPath := rec.FileType + "/" + path.Base(rec.FileName)
-		if rec.Status == "archived" {
-			zipPath = "_versions/" + zipPath
-		}
-		if strings.Contains(zipPath, "..") || strings.HasPrefix(zipPath, "/") {
-			slog.Warn("shadowfs: skip suspicious path in zip", "file_id", rec.ID)
-			failedPaths = append(failedPaths, zipPath)
+		zipPath, pathErr := ExportAttachmentPath(rec.ID, rec.FileType, rec.FileName, rec.Status)
+		if pathErr != nil {
+			slog.Warn("shadowfs: skip invalid export attachment", "file_id", rec.ID)
+			failedPaths = append(failedPaths, "files/"+path.Base(rec.ID))
 			continue
 		}
 
@@ -951,7 +946,10 @@ func (u *UnifiedShadowFS) StreamExportFiles(ctx context.Context, userID string, 
 		if (rec.FileType == "activity" || rec.FileType == "media") && rec.HasSidecar {
 			companionPath := rec.StoragePath + ".meta"
 			crc, cErr := be.Read(ctx, companionPath, u.bucketOpts(rec.FileType))
-			if cErr == nil {
+			if cErr != nil {
+				slog.Warn("shadowfs: read .meta companion failed", "file_id", rec.ID, "reason", importdiag.LogReason(cErr))
+				failedPaths = append(failedPaths, zipPath+".meta")
+			} else {
 				cwErr := sink.AddExportFile(ctx, ExportFile{
 					ZIPPath:   zipPath + ".meta",
 					FileName:  path.Base(zipPath) + ".meta",

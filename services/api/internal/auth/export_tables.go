@@ -21,6 +21,7 @@ type gdprExportTableSpec struct {
 func gdprExportTables() []gdprExportTableSpec {
 	userTargetObjectWhere := "owner_user_id = $1 OR created_by = $1"
 	userTargetCollectionMemberWhere := "added_by = $1 OR collection_id IN (SELECT id FROM target_collections WHERE owner_user_id = $1 OR created_by = $1) OR (member_kind = 'place' AND member_id IN (SELECT id FROM target_places WHERE owner_user_id = $1 OR created_by = $1)) OR (member_kind = 'region' AND member_id IN (SELECT id FROM target_regions WHERE owner_user_id = $1 OR created_by = $1)) OR (member_kind = 'collection' AND member_id IN (SELECT id FROM target_collections WHERE owner_user_id = $1 OR created_by = $1)) OR (member_kind = 'course' AND member_id IN (SELECT id FROM segments WHERE created_by = $1)) OR (member_kind = 'route_publication' AND member_id IN (SELECT id FROM route_course_publications WHERE actor_user_id = $1))"
+	const bestEffortWhere = "user_id = $1 AND activity_id IN (SELECT id FROM public.activities WHERE user_id = $1)"
 	userTargetOverlayWhere := "user_id = $1 OR activity_id IN (SELECT id FROM activities WHERE user_id = $1)"
 	userTargetReportWhere := "author_user_id = $1 OR source_activity_id IN (SELECT id FROM activities WHERE user_id = $1)"
 	return []gdprExportTableSpec{
@@ -82,8 +83,8 @@ func gdprExportTables() []gdprExportTableSpec {
 		{"data/llm_user_config.json", "llm_user_config", "user_id = $1"},
 		{"data/recording_groups.json", "recording_groups", "user_id = $1"},
 		{"data/recording_group_members.json", "recording_group_members", "group_id IN (SELECT id FROM recording_groups WHERE user_id = $1)"},
-		{"data/best_efforts.json", "best_efforts", "user_id = $1 ORDER BY achieved_at DESC"},
-		{"data/best_effort_exclusions.json", "best_effort_exclusions", "user_id = $1"},
+		{"data/best_efforts.json", "best_efforts", bestEffortWhere + " ORDER BY achieved_at DESC"},
+		{"data/best_effort_exclusions.json", "best_effort_exclusions", bestEffortWhere},
 		{"data/activity_developer_apps.json", "activity_developer_apps", "activity_id IN (SELECT id FROM activities WHERE user_id = $1)"},
 		{"data/routing_profiles.json", "routing_profiles", "user_id = $1"},
 		{"data/activity_fusion_memberships.json", "activity_fusion_memberships", "merged_id IN (SELECT id FROM activities WHERE user_id = $1) AND source_id IN (SELECT id FROM activities WHERE user_id = $1)"},

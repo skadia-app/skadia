@@ -307,7 +307,7 @@ func TestUnifiedShadowFSStreamExportFilesDoesNotApplySingleZipCap(t *testing.T) 
 	if len(failed) != 0 {
 		t.Fatalf("failed paths = %#v", failed)
 	}
-	if len(sink.paths) != 1 || sink.paths[0] != "activity/restore.fit" {
+	if len(sink.paths) != 1 || sink.paths[0] != "files/activity/"+rec.ID+"/restore.fit" {
 		t.Fatalf("streamed paths = %#v", sink.paths)
 	}
 }
@@ -348,4 +348,107 @@ func (s *discardExportFileSink) AddExportFile(_ context.Context, file ExportFile
 	}
 	s.paths = append(s.paths, file.ZIPPath)
 	return nil
+}
+
+func TestUnifiedExportUsesCanonicalOriginalAndCompanionPaths(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	base := t.TempDir()
+	fs := NewUnifiedShadowFS(pool, NewLocalBackend(base), nil, "local", base, NewSchemaRenderer(), nil, 1, 0, "", "", "")
+	userID := createPutStreamTestUser(t)
+	firstEntry := putStreamActivityEntry(userID, []byte("archived original"))
+	firstEntry.FileName = "earlier.fit"
+	first, err := fs.PutStream(ctx, firstEntry, bytes.NewReader([]byte("archived original")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := fs.PutStream(ctx, putStreamActivityEntry(userID, []byte("active original")), bytes.NewReader([]byte("active original")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.Archive(ctx, userID, first.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first.ID, second.ID} {
+		if err := fs.PutCompanion(ctx, userID, id, ".meta", []byte(`{"source":"synthetic"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	failed, err := fs.StreamExportFiles(ctx, userID, NewZipExportFileSink(zw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(failed) != 0 {
+		t.Fatalf("failed paths = %v", failed)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"files/_versions/activity/" + first.ID + "/earlier.fit": "archived original", "files/_versions/activity/" + first.ID + "/earlier.fit.meta": `{"source":"synthetic"}`, "files/activity/" + second.ID + "/restore.fit": "active original", "files/activity/" + second.ID + "/restore.fit.meta": `{"source":"synthetic"}`}
+	for _, file := range zr.File {
+		rc, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, ok := want[file.Name]
+		if !ok || string(data) != value {
+			t.Fatalf("entry %q = %q", file.Name, data)
+		}
+		delete(want, file.Name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing canonical entries: %v", want)
+	}
+	// The same naming is used for reported failures, including a companion.
+	sink := &failingCanonicalExportSink{path: "files/activity/" + second.ID + "/restore.fit.meta"}
+	failed, err = fs.StreamExportFiles(ctx, userID, sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failed) != 1 || failed[0] != sink.path {
+		t.Fatalf("failed paths = %v, want %s", failed, sink.path)
+	}
+
+	// A declared companion that cannot be read is reported without losing its original.
+	if err := NewLocalBackend(base).Delete(ctx, second.StoragePath+".meta", nil); err != nil {
+		t.Fatal(err)
+	}
+	collected := &discardExportFileSink{}
+	failed, err = fs.StreamExportFiles(ctx, userID, collected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failed) != 1 || failed[0] != sink.path {
+		t.Fatalf("missing companion paths = %v", failed)
+	}
+	originalFound := false
+	for _, name := range collected.paths {
+		if name == "files/activity/"+second.ID+"/restore.fit" {
+			originalFound = true
+		}
+	}
+	if !originalFound {
+		t.Fatal("missing companion suppressed its original")
+	}
+}
+
+type failingCanonicalExportSink struct{ path string }
+
+func (s *failingCanonicalExportSink) AddExportFile(_ context.Context, file ExportFile, data io.Reader) error {
+	if file.ZIPPath == s.path {
+		return errors.New("synthetic companion write failure")
+	}
+	_, err := io.Copy(io.Discard, data)
+	return err
 }

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -38,41 +39,29 @@ func (h *Handler) GetActivityBestEfforts(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	bestEfforts, err := h.DB.GetBestEffortsForActivity(r.Context(), activityID, userID)
+	result, err := h.DB.GetOwnedActivityBestEffortDetail(r.Context(), userID, activityID)
 	if err != nil {
-		slog.Error("get best efforts for activity failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get best efforts", r.URL.Path)
+		detail := "failed to get best efforts"
+		if errors.Is(err, database.ErrBestEffortNearMissRead) {
+			detail = "failed to get near misses"
+		}
+		slog.Error(detail, "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
 		return
 	}
-
-	nearMisses, err := h.DB.GetNearMisses(r.Context(), activityID, userID)
-	if err != nil {
-		slog.Error("get near misses failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get near misses", r.URL.Path)
-		return
+	if result.PercentileError != nil {
+		slog.Warn("get effort percentiles failed", "activity_id", activityID, "error", result.PercentileError)
 	}
-
-	// Merge percentiles into each best effort entry. A missing key means the
-	// category has fewer than 5 eligible efforts; Percentile stays nil.
-	if len(bestEfforts) > 0 {
-		percentiles, err := h.DB.GetEffortPercentiles(r.Context(), activityID, userID)
-		if err != nil {
-			// Non-fatal: percentiles are informational; log and continue.
-			slog.Warn("get effort percentiles failed", "activity_id", activityID, "error", err)
-		} else {
-			for i := range bestEfforts {
-				key := database.EffortPercentileKey(bestEfforts[i].Category, bestEfforts[i].SportGroup)
-				if pct, ok := percentiles[key]; ok {
-					p := pct
-					bestEfforts[i].Percentile = &p
-				}
-			}
+	// No percentile is returned for a category with fewer than five eligible efforts.
+	for i := range result.Ranked {
+		key := database.EffortPercentileKey(result.Ranked[i].Category, result.Ranked[i].SportGroup)
+		if pct, ok := result.Percentiles[key]; ok {
+			result.Ranked[i].Percentile = &pct
 		}
 	}
-
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"best_efforts": bestEfforts,
-		"near_misses":  nearMisses,
+		"best_efforts": result.Ranked,
+		"near_misses":  result.NearMisses,
 	})
 }
 
@@ -165,6 +154,10 @@ func (h *Handler) AddBestEffortExclusion(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.DB.UpsertBestEffortExclusion(r.Context(), userID, body.ActivityID, body.Category); err != nil {
+		if errors.Is(err, database.ErrActivityNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+			return
+		}
 		slog.Error("upsert best effort exclusion failed", "user_id", userID, "activity_id", body.ActivityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add exclusion", r.URL.Path)
 		return

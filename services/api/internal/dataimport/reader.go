@@ -39,7 +39,7 @@ type Source interface {
 	Columns() (map[string][]string, error)
 	// EstimatedFileBytes returns the best-effort total on-disk size of the
 	// export source (compressed ZIP size for ZipSource, sum of all part ZIPs
-	// for MultiPartSource, sum of files/ entries for DirSource).
+	// for MultiPartSource, sum of recognized attachment trees for DirSource).
 	// Returns 0 if the size cannot be determined.
 	EstimatedFileBytes() int64
 	// Close releases all resources held by the source.
@@ -405,21 +405,27 @@ func (s *DirSource) Columns() (map[string][]string, error) {
 	return s.colMap, s.colErr
 }
 
-// EstimatedFileBytes returns the total size of all regular files under the
-// files/ sub-directory (the attached-file tree). Returns 0 on any error.
+// EstimatedFileBytes includes both canonical attachments and the known native
+// legacy trees. Counting both layouts is conservative when both are present.
 func (s *DirSource) EstimatedFileBytes() int64 {
 	var total int64
-	filesDir := filepath.Join(s.root, "files")
-	_ = filepath.WalkDir(filesDir, func(_ string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	roots := append([]string{"files", "_versions"}, legacyAttachmentTypes[:]...)
+	for _, root := range roots {
+		base := filepath.Join(s.root, root)
+		_ = filepath.WalkDir(base, func(name string, d os.DirEntry, err error) error {
+			if err == nil && root == "_versions" && d.IsDir() && filepath.Dir(name) == base && !legacyAttachmentType(d.Name()) {
+				return filepath.SkipDir
+			}
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			info, err := d.Info()
+			if err == nil && info.Mode().IsRegular() {
+				total += info.Size()
+			}
 			return nil
-		}
-		info, err := d.Info()
-		if err == nil {
-			total += info.Size()
-		}
-		return nil
-	})
+		})
+	}
 	return total
 }
 

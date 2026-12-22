@@ -434,3 +434,68 @@ func TestPhase0MissingFileBlob(t *testing.T) {
 	}
 	_ = result
 }
+
+func TestDataImportLegacyPhysicalAttachmentsVerifyOriginalHash(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		mismatched   bool
+	}{
+		{"active", "active", false}, {"archived", "archived", false}, {"mismatched_hash", "active", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pool := testDB(t)
+			target := createTestUser(t, pool)
+			sourceID, fileID := uuid.NewString(), uuid.NewString()
+			body := []byte("legacy physical original")
+			sum := sha256.Sum256(body)
+			hash := hex.EncodeToString(sum[:])
+			if tc.mismatched {
+				sum = sha256.Sum256([]byte("different original"))
+				hash = hex.EncodeToString(sum[:])
+			}
+			relative := "activities/2026/physical.fit"
+			if tc.status == "archived" {
+				relative = "activities/2026/_archive/physical_v1.fit"
+			}
+			rec := userFileRecord{ID: fileID, UserID: sourceID, StorageBackend: "local", StoragePath: sourceID + "/" + relative, FileType: "activity", FileName: "display.fit", FileHash: &hash, SizeBytes: int64(len(body)), Status: tc.status, HasSidecar: true}
+			path := buildExportZip(t, zipBuildOpts{sourceUserID: sourceID, extraFiles: map[string][]byte{
+				"data/user_files.json": mustMarshalJSON(t, []userFileRecord{rec}), "files/" + relative: body, "files/" + relative + ".meta": []byte(`{"legacy":true}`),
+			}})
+			src := openZipSource(t, path)
+			base := t.TempDir()
+			store := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(base), nil, "local", base, shadowfs.NewSchemaRenderer(), nil, 1, 0, "", "", "")
+			eng := &Engine{DB: pool, ShadowFS: store}
+			result, err := eng.RunImport(ctx, ImportInput{Source: src, TargetUserID: target})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.mismatched {
+				if result.FilesImported != 0 || len(result.Warnings) == 0 {
+					t.Fatalf("mismatched original accepted: %+v", result)
+				}
+				assertRowCount(t, pool, "user_files", target, 0)
+				return
+			}
+			if result.FilesImported != 1 {
+				t.Fatalf("FilesImported = %d; warnings=%v", result.FilesImported, result.Warnings)
+			}
+			var restoredID, status string
+			var hasSidecar bool
+			if err := pool.QueryRow(ctx, `SELECT id,status,has_sidecar FROM user_files WHERE user_id=$1 AND file_hash=$2`, target, hash).Scan(&restoredID, &status, &hasSidecar); err != nil {
+				t.Fatal(err)
+			}
+			if restoredID == fileID || status != tc.status || !hasSidecar {
+				t.Fatal("restored identity, status or companion flag differs")
+			}
+			rc, err := store.Get(ctx, target, restoredID)
+			if got := readAttachmentTest(t, rc, err); got != string(body) {
+				t.Fatal("restored original differs")
+			}
+			meta, err := store.GetCompanion(ctx, target, restoredID, ".meta")
+			if err != nil || string(meta) != `{"legacy":true}` {
+				t.Fatalf("companion = %q, err=%v", meta, err)
+			}
+		})
+	}
+}
