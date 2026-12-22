@@ -64,7 +64,7 @@ func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool
 		return fmt.Errorf("acquire postprocess lock: %w", lockErr)
 	}
 	defer unlockPostProcess()
-	if err := run.checkOriginal(ctx, original.info.ReprocessOriginal); err != nil {
+	if err := run.checkOriginal(ctx, original.info); err != nil {
 		return err
 	}
 	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, flags.pendingRuleSources()...); err != nil {
@@ -116,17 +116,22 @@ func (h *Handler) refreshRecomputeTitle(ctx context.Context, userID, activityID 
 	return nil
 }
 
-func (r *activityRecompute) checkOriginal(ctx context.Context, original database.ReprocessOriginal) error {
+// checkOriginal also refreshes the stored sport in info. It can have been
+// corrected or chosen while the original was parsed.
+func (r *activityRecompute) checkOriginal(ctx context.Context, info *database.ReprocessInfo) error {
 	current, err := r.h.DB.GetActivityReprocessInfo(ctx, r.activityID)
 	if err != nil {
 		return fmt.Errorf("recheck original: %w", err)
 	}
-	if current == nil || current.UserID != r.userID || current.ReprocessOriginal != original {
+	if current == nil || current.UserID != r.userID || current.ReprocessOriginal != info.ReprocessOriginal {
 		return errReprocessChanged
 	}
 	if current.ImportPending {
 		return errReprocessPending
 	}
+	// The format was resolved from the bytes.
+	current.FileFormat = info.FileFormat
+	*info = *current
 	return nil
 }
 
@@ -189,6 +194,10 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 	}
 	if err := r.updateMetrics(ctx, original, rewriteSport); err != nil {
 		return nil, err
+	}
+	if rewriteSport && info.SportTypeIsManual {
+		// Chosen while the metrics were waiting for the activity.
+		rewriteSport, sportType, subType = false, info.SportType, info.SubType
 	}
 
 	if r.scope.doDetails {
