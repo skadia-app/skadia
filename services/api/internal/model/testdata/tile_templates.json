@@ -308,6 +308,7 @@
     },
     { "name": "plain http", "template": "http://tiles.example.org/{z}/{x}/{y}.png", "code": "https_required" },
     { "name": "other scheme", "template": "ftp://tiles.example.org/{z}/{x}/{y}.png", "code": "invalid_url" },
+    { "name": "port 0", "template": "https://tiles.example.org:0/{z}/{x}/{y}.png", "code": "invalid_url" },
     { "name": "no host", "template": "https:///{z}/{x}/{y}.png", "code": "invalid_url" },
     { "name": "no scheme", "template": "tiles.example.org/{z}/{x}/{y}.png", "code": "invalid_url" }
   ]

@@ -602,3 +602,36 @@ func TestMapLayerPatch_UnchangedHistoricalZoomWithXYZAddressChange(t *testing.T)
 		t.Errorf("stored range changed: %v", locked)
 	}
 }
+
+func TestMapLayerFieldsHasTile(t *testing.T) {
+	regional := rasterFields()
+	regional.MinZoom, regional.MaxZoom = new(int16(5)), new(int16(12))
+	setBounds(&regional, 0, 0, 45, 40.97989806962013) // columns 4 to 4, row 3 at zoom 3
+	quadkey := MapLayerFields{URLTemplate: new("https://tiles.example.org/{quadkey}.png")}
+	for name, tc := range map[string]struct {
+		layer MapLayerFields
+		tile  TileCoordinate
+		want  bool
+	}{
+		"world":                       {MapLayerFields{}, TileCoordinate{0, 0, 0}, true},
+		"last tile":                   {MapLayerFields{}, TileCoordinate{3, 7, 7}, true},
+		"column behind the last":      {MapLayerFields{}, TileCoordinate{3, 8, 0}, false},
+		"row behind the last":         {MapLayerFields{}, TileCoordinate{3, 0, 8}, false},
+		"negative column":             {MapLayerFields{}, TileCoordinate{3, -1, 0}, false},
+		"zoom above every layer":      {MapLayerFields{}, TileCoordinate{25, 0, 0}, false},
+		"zoom below the layer":        {regional, TileCoordinate{4, 8, 7}, false},
+		"zoom above the layer":        {regional, TileCoordinate{13, 4096, 4000}, false},
+		"inside the area":             {regional, TileCoordinate{5, 17, 13}, true},
+		"touches the area":            {regional, TileCoordinate{5, 20, 13}, true},
+		"east of the area":            {regional, TileCoordinate{5, 21, 13}, false},
+		"west of the area":            {regional, TileCoordinate{5, 14, 13}, false},
+		"north of the area":           {regional, TileCoordinate{5, 17, 10}, false},
+		"south of the area":           {regional, TileCoordinate{5, 17, 17}, false},
+		"zoom 0 has no quadkey":       {quadkey, TileCoordinate{0, 0, 0}, false},
+		"zoom 1 of a quadkey address": {quadkey, TileCoordinate{1, 0, 0}, true},
+	} {
+		if got := tc.layer.HasTile(tc.tile); got != tc.want {
+			t.Errorf("%s: %+v: got %t", name, tc.tile, got)
+		}
+	}
+}

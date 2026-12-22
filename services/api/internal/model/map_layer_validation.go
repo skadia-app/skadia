@@ -113,15 +113,15 @@ func validateImportedURLTemplate(tpl string, check hostCheck) error {
 	if strings.Contains(urlAuthority(tpl), "@") {
 		return errTileTemplateCredentials()
 	}
-	hosts, err := tileTemplateHosts(tpl)
-	if err != nil {
-		olderHosts, olderErr := olderTileTemplateHosts(tpl)
-		if olderErr != nil {
-			return err
-		}
-		hosts = olderHosts
+	err := validateURLTemplate(tpl, noHostCheck)
+	if err == nil {
+		return validateURLTemplate(tpl, check)
 	}
-	return checkHosts(hosts, check)
+	olderHosts, olderErr := olderTileTemplateHosts(tpl)
+	if olderErr != nil {
+		return err
+	}
+	return checkAll(olderHosts, check)
 }
 
 // hostCheck checks the host of an absolute layer URL: noHostCheck (tests and
@@ -137,19 +137,19 @@ func resolvingHostCheck(ctx context.Context, lookup HostLookup) hostCheck {
 }
 
 func validateURLTemplate(tpl string, check hostCheck) error {
-	hosts, err := tileTemplateHosts(tpl)
+	servers, err := tileTemplateServers(tpl, false)
 	if err != nil {
 		return err
 	}
-	return checkHosts(hosts, check)
+	return checkAll(servers, func(server TileServer) error { return check(server.Host) })
 }
 
-// checkHosts checks every host. A blocked one decides, also when another one
+// checkAll checks every server. A blocked one decides, also when another one
 // cannot be resolved: an import keeps layers whose host does not resolve.
-func checkHosts(hosts []string, check hostCheck) error {
+func checkAll[Server any](servers []Server, check func(Server) error) error {
 	var unresolved error
-	for _, host := range hosts {
-		switch err := check(host); {
+	for _, server := range servers {
+		switch err := check(server); {
 		case err == nil:
 		case errors.Is(err, ErrHostResolutionFailed):
 			unresolved = err
@@ -167,7 +167,7 @@ var (
 )
 
 // olderTileTemplateHosts checks a url_template by the rules that applied before
-// tileTemplateHosts: {z}, {x} and {y} required, any number of {switch:...}, no
+// tileTemplateServers: {z}, {x} and {y} required, any number of {switch:...}, no
 // other placeholder, and no rule about where they stand. It returns the host of
 // every server the first {switch:...} names, the only one the web interface
 // expands. {z}, {x} and {y} in the host name are filled with 1, so other hosts
