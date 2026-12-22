@@ -5147,6 +5147,13 @@
     "goal": "Ziel: {{value}}",
     "score": "Score: {{value}}",
     "sevenDayAverage": "7-Tage Ø",
+    "hrvDayValue": "Tageswert (RMSSD)",
+    "hrvOtherReadings": "Weitere Messungen",
+    "hrvKinds": {
+      "snapshot": "Messung (RMSSD)",
+      "nightAverage": "Nachtmittel (RMSSD)",
+      "weeklyAverage": "HRV-Wochenmittel der Plattform"
+    },
     "weight": "Gewicht",
     "bodyFat": "Körperfett",
     "atlShortTerm": "ATL (kurzfristig)",
@@ -8597,6 +8604,7 @@
     }
   },
   "calendar": {
+    "hrvWeeklyShort": "Ø 7 T",
     "title": "Kalender",
     "healthData": "Gesundheitsdaten",
     "week": "Woche",
@@ -9501,7 +9509,7 @@
     },
     "hrvAnalysis": {
       "title": "HRV-Analyse",
-      "subtitle": "RMSSD-Trend mit Anomalie-Erkennung",
+      "subtitle": "Wochenmittel der Plattform mit Anomalie-Erkennung",
       "anomaly": "Anomalie",
       "anomalyCount_one": "{{count}} Anomalie",
       "anomalyCount_other": "{{count}} Anomalien",
@@ -9514,7 +9522,7 @@
     },
     "hrvCorrelation": {
       "title": "HRV-Korrelation",
-      "subtitle": "HRV vs. Trainingsstress (TSS Vortag)",
+      "subtitle": "HRV-Wochenmittel vs. Trainingsstress (TSS Vortag)",
       "xAxis": "TSS (Vortag)",
       "dataPoints_one": "{{count}} Datenpunkt",
       "dataPoints_other": "{{count}} Datenpunkte",
@@ -9545,7 +9553,7 @@
       "noData": "Keine Gesundheitsmetriken verfügbar",
       "metrics": {
         "rhr": "Ruhepuls",
-        "hrvRmssd": "HRV (RMSSD)",
+        "hrvRmssd": "HRV-Wochenmittel",
         "sleepDuration": "Schlafdauer",
         "sleepScore": "Schlafqualität",
         "weight": "Gewicht",

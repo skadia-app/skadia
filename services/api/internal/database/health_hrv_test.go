@@ -171,6 +171,77 @@ func TestHRVDateOnlyBeforeAnInstant(t *testing.T) {
 	}
 }
 
+func seriesText(t *testing.T, db *DB, uid, from, to string) string {
+	t.Helper()
+	entries, err := db.GetHealthHRV(t.Context(), uid, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		line := fmt.Sprintf("%s %s %s", e.CalendarDate, e.MeasuredAtUTC.UTC().Format("02T15:04"), e.SeriesKind)
+		if e.RmssdMS != nil {
+			line += fmt.Sprintf(" %g", *e.RmssdMS)
+		}
+		if e.WeeklyAvgMS != nil {
+			line += fmt.Sprintf(" weekly %g", *e.WeeklyAvgMS)
+		}
+		if e.IsDayValue {
+			line += " day"
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// The weekly mean is a series of its own next to all single readings.
+func TestHRVSeries(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "Etc/GMT+5")
+	for day, mean := range map[string]float64{"2026-06-14": 55, "2026-06-15": 56, "2026-06-16": 57} {
+		if err := db.UpsertHealthReadinessScore(t.Context(), &model.HealthReadinessScore{UserID: uid, CalendarDate: day, SourceType: "garmin", HRVWeeklyAvgMS: &mean}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 23:30 on June 15 in the account zone.
+	hrvReading{at: "2026-06-16T04:30:00Z", source: "garmin", rmssd: 51}.write(t, db, uid)
+	hrvReading{at: "2026-06-16T04:00:00Z", source: "garmin"}.write(t, db, uid)
+	writeHRVNight(t, db, uid, "2026-06-16T06:00:00Z", 1, time.Hour, 50, "2026-06-16")
+
+	all := "2026-06-14 14T00:00 weekly_avg weekly 55\n" +
+		"2026-06-15 15T00:00 weekly_avg weekly 56\n" +
+		"2026-06-16 16T00:00 weekly_avg weekly 57\n" +
+		"2026-06-15 16T04:00 snapshot\n" +
+		"2026-06-15 16T04:30 snapshot 51 day\n" +
+		"2026-06-16 16T06:00 night_avg 50 day"
+	if got := seriesText(t, db, uid, "2026-06-14", "2026-06-16"); got != all {
+		t.Errorf("days:\n%s\nwant\n%s", got, all)
+	}
+	if got, want := seriesText(t, db, uid, "2026-06-15", "2026-06-15"), "2026-06-15 15T00:00 weekly_avg weekly 56\n2026-06-15 16T04:00 snapshot\n2026-06-15 16T04:30 snapshot 51 day"; got != want {
+		t.Errorf("one day:\n%s\nwant\n%s", got, want)
+	}
+	// Instants are exact.
+	if got, want := seriesText(t, db, uid, "2026-06-16T00:00:01Z", "2026-06-16T04:30:00Z"), "2026-06-15 16T04:00 snapshot\n2026-06-15 16T04:30 snapshot 51 day"; got != want {
+		t.Errorf("instants:\n%s\nwant\n%s", got, want)
+	}
+
+	latest, err := db.GetLatestHealthHRV(t.Context(), uid)
+	if err != nil || latest == nil || latest.CalendarDate != "2026-06-16" || latest.SeriesKind != model.HRVNightAvg || *latest.RmssdMS != 50 {
+		t.Errorf("latest value of the same day: %+v %v", latest, err)
+	}
+	if err := db.UpsertHealthReadinessScore(t.Context(), &model.HealthReadinessScore{UserID: uid, CalendarDate: "2026-07-01", SourceType: "garmin", HRVWeeklyAvgMS: new(60.0)}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err = db.GetLatestHealthHRV(t.Context(), uid)
+	if err != nil || latest == nil || latest.CalendarDate != "2026-07-01" || *latest.WeeklyAvgMS != 60 || latest.RmssdMS != nil {
+		t.Errorf("latest weekly mean: %+v %v", latest, err)
+	}
+	empty := insertHealthTestUser(t, db, "UTC")
+	if latest, err := db.GetLatestHealthHRV(t.Context(), empty); err != nil || latest != nil {
+		t.Errorf("without data: %+v %v", latest, err)
+	}
+}
+
 // The read-only role sees the days of the account set for the transaction only.
 func TestHRVDaysReadonlyRole(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}

@@ -1,14 +1,19 @@
 name: health
 description: "HRV, sleep, resting heart rate, readiness, Body Battery, SpO2"
 schema_excerpt: |
-  health_snapshots: user_id, measured_at_utc, rmssd_ms REAL, sdrr_ms REAL,
-    weekly_avg REAL, baseline_low REAL, baseline_high REAL, status TEXT
-  health_sleep: user_id, date, total_sleep_s INT, deep_sleep_s INT,
-    light_sleep_s INT, rem_sleep_s INT, awake_s INT, score SMALLINT
-  health_weight_entries: user_id, date, weight_kg REAL, body_fat_pct REAL
+  health_snapshots: user_id, measured_at_utc TIMESTAMPTZ, rmssd_ms REAL, sdrr_ms REAL,
+    time_of_day TEXT, source_type TEXT, extra_data JSONB (weekly_avg_ms, hrv_status,
+    baseline_balanced_lower_ms, baseline_balanced_upper_ms)
+  health_sleep: user_id, calendar_date DATE, deep_seconds INT, light_seconds INT,
+    rem_seconds INT, awake_seconds INT, score_overall INT
+  health_weight_entries: user_id, measured_at_utc TIMESTAMPTZ, weight_g INT, body_fat_pct REAL
+  health_daily_summary: user_id, calendar_date DATE, resting_heart_rate INT,
+    resting_heart_rate_7d_avg INT, total_steps INT, stress_avg REAL
   user_daily_features: user_id, date, feature_key TEXT, value_num REAL, value_json JSONB
 domain_knowledge: |
   - HRV (RMSSD) in ms: <20 poor, 20-40 moderate, 40-60 good, >60 excellent
+  - get_health_status returns one HRV value per day (is_day_value); use it for trends. Other readings of the same day are extra detail
+  - platform_weekly_avgs is the platform's own weekly mean, never mix it with rmssd_ms
   - HRV trend: 7-day mean vs. 90-day baseline → recovery trend
   - HRV CV (coefficient of variation): 3-5% = well adapted, >10% = acute fatigue
   - Sleep score: <60 poor, 60-80 ok, >80 good

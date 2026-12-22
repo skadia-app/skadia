@@ -37,6 +37,7 @@ export default function HRVAnalysisChart() {
   const { t, i18n } = useTranslation()
   const [range, setRange] = useState<DateRange | null>(null)
   const changepoints = useChangepoints('hrv_rmssd', 180)
+  const weeklyLabel = t('healthCharts.hrvKinds.weeklyAverage')
   const baselineLabel = t('analyticsHealthInsights.hrvAnalysis.baselineBand')
   const locale = i18n.language || FALLBACK_LANGUAGE
   const formatOneDecimal = (value: number) =>
@@ -85,7 +86,7 @@ export default function HRVAnalysisChart() {
       backgroundColor: 'transparent',
       grid: { left: 52, right: 20, top: 44, bottom: 40 },
       legend: {
-        data: ['RMSSD', baselineLabel],
+        data: [weeklyLabel, baselineLabel],
         top: 8,
         textStyle: { fontSize: 10, color: '#9ca3af' },
         itemHeight: 8,
@@ -160,7 +161,7 @@ export default function HRVAnalysisChart() {
           legendHoverLink: false,
         },
         {
-          name: 'RMSSD',
+          name: weeklyLabel,
           type: 'scatter',
           data: rmssdValues,
           symbolSize: 5,
@@ -198,7 +199,7 @@ export default function HRVAnalysisChart() {
         },
       ],
     }
-  }, [data, changepoints, baselineLabel, formatOneDecimal, t])
+  }, [data, changepoints, weeklyLabel, baselineLabel, formatOneDecimal, t])
 
   const anomalyCount = data?.anomalies?.length ?? 0
 

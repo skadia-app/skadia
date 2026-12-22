@@ -5147,6 +5147,13 @@
     "goal": "Goal: {{value}}",
     "score": "Score: {{value}}",
     "sevenDayAverage": "7-day avg",
+    "hrvDayValue": "Value of the day (RMSSD)",
+    "hrvOtherReadings": "Other readings",
+    "hrvKinds": {
+      "snapshot": "Reading (RMSSD)",
+      "nightAverage": "Night average (RMSSD)",
+      "weeklyAverage": "Platform weekly HRV average"
+    },
     "weight": "Weight",
     "bodyFat": "Body fat",
     "atlShortTerm": "ATL (short-term)",
@@ -8597,6 +8604,7 @@
     }
   },
   "calendar": {
+    "hrvWeeklyShort": "7d avg",
     "title": "Calendar",
     "healthData": "Health data",
     "week": "Week",
@@ -9501,7 +9509,7 @@
     },
     "hrvAnalysis": {
       "title": "HRV analysis",
-      "subtitle": "RMSSD trend with anomaly detection",
+      "subtitle": "Platform weekly average with anomaly detection",
       "anomaly": "Anomaly",
       "anomalyCount_one": "{{count}} anomaly",
       "anomalyCount_other": "{{count}} anomalies",
@@ -9514,7 +9522,7 @@
     },
     "hrvCorrelation": {
       "title": "HRV correlation",
-      "subtitle": "HRV vs. training stress (previous-day TSS)",
+      "subtitle": "Weekly HRV average vs. training stress (previous-day TSS)",
       "xAxis": "TSS (previous day)",
       "dataPoints_one": "{{count}} data point",
       "dataPoints_other": "{{count}} data points",
@@ -9545,7 +9553,7 @@
       "noData": "No health metrics available",
       "metrics": {
         "rhr": "Resting heart rate",
-        "hrvRmssd": "HRV (RMSSD)",
+        "hrvRmssd": "Weekly HRV average",
         "sleepDuration": "Sleep duration",
         "sleepScore": "Sleep quality",
         "weight": "Weight",

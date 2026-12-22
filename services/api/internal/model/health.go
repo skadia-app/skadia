@@ -84,8 +84,6 @@ type HealthSleep struct {
 // Contains HRV, heart rate, SpO2, respiration, and stress from a 2-minute measurement.
 type HealthHRVSnapshot struct {
 	Origin          HealthOrigin `json:"-"`
-	CalendarDate    string       `json:"calendar_date,omitempty"`
-	SeriesKind      string       `json:"series_kind,omitempty"`
 	UserID          string       `json:"user_id"`
 	MeasuredAtUTC   time.Time    `json:"measured_at_utc"`
 	RmssdMS         *float64     `json:"rmssd_ms"`
@@ -98,7 +96,24 @@ type HealthHRVSnapshot struct {
 	TimeOfDay       *string      `json:"time_of_day"`
 	SourceType      string       `json:"source_type"`
 	ExtraData       *string      `json:"extra_data,omitempty"`
-	CreatedAt       time.Time    `json:"created_at"`
+	CreatedAt       time.Time    `json:"created_at,omitzero"`
+}
+
+// Kinds of entries in the HRV series.
+const (
+	HRVSnapshot  = "snapshot"   // a single reading or the night mean of the device
+	HRVNightAvg  = "night_avg"  // mean of the 5-minute values of a night
+	HRVWeeklyAvg = "weekly_avg" // the platform's weekly mean, in WeeklyAvgMS
+)
+
+// HealthHRVEntry is an entry of the HRV series. IsDayValue marks the value
+// that counts for its calendar day.
+type HealthHRVEntry struct {
+	HealthHRVSnapshot
+	CalendarDate string   `json:"calendar_date"`
+	SeriesKind   string   `json:"series_kind"`
+	WeeklyAvgMS  *float64 `json:"weekly_avg_ms,omitempty"`
+	IsDayValue   bool     `json:"is_day_value"`
 }
 
 // HealthWeightEntry is a single body composition measurement.
@@ -288,7 +303,7 @@ type TrainingZone struct {
 type HealthOverview struct {
 	LatestDailySummary  *HealthDailySummary   `json:"latest_daily_summary"`
 	LatestSleep         *HealthSleep          `json:"latest_sleep"`
-	LatestHRV           *HealthHRVSnapshot    `json:"latest_hrv"`
+	LatestHRV           *HealthHRVEntry       `json:"latest_hrv"`
 	LatestWeight        *HealthWeightEntry    `json:"latest_weight"`
 	LatestReadiness     *HealthReadinessScore `json:"latest_readiness"`
 	LatestTrainingLoad  *HealthTrainingLoad   `json:"latest_training_load"`

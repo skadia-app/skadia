@@ -33,79 +33,6 @@ func insertHealthTestUser(t *testing.T, db *DB, timezone string) string {
 	return uid
 }
 
-func TestGetHealthHRV_DoesNotMixSnapshotsAndWeeklyAvg(t *testing.T) {
-	pool := testdb.Open(t)
-	db := &DB{Pool: pool}
-	ctx := context.Background()
-	uid := insertHealthTestUser(t, db, "Europe/Berlin")
-
-	// Seed readiness 7-day rolling mean on two consecutive days.
-	avg1 := 55.0
-	avg2 := 56.0
-	for _, item := range []struct {
-		date string
-		avg  float64
-	}{
-		{"2026-06-15", avg1},
-		{"2026-06-16", avg2},
-	} {
-		v := item.avg
-		if err := db.UpsertHealthReadinessScore(ctx, &model.HealthReadinessScore{
-			UserID:         uid,
-			CalendarDate:   item.date,
-			HRVWeeklyAvgMS: &v,
-			SourceType:     "garmin",
-		}); err != nil {
-			t.Fatalf("seed readiness %s: %v", item.date, err)
-		}
-	}
-
-	// Case 1: no real snapshots yet → whole-series fallback labelled 'weekly_avg',
-	// anchored to the user's timezone (Europe/Berlin = UTC+02:00 in June).
-	fallback, err := db.GetHealthHRV(ctx, uid, "2026-06-14T22:00:00Z", "2026-06-16T21:59:59Z")
-	if err != nil {
-		t.Fatalf("GetHealthHRV fallback: %v", err)
-	}
-	if len(fallback) != 2 {
-		t.Fatalf("fallback len = %d, want 2", len(fallback))
-	}
-	for i, s := range fallback {
-		if s.TimeOfDay == nil || *s.TimeOfDay != "weekly_avg" {
-			t.Errorf("fallback[%d].TimeOfDay = %v, want weekly_avg", i, s.TimeOfDay)
-		}
-	}
-	// 2026-06-15 00:00 CEST == 2026-06-14 22:00 UTC.
-	wantFirst := time.Date(2026, 6, 14, 22, 0, 0, 0, time.UTC)
-	if !fallback[0].MeasuredAtUTC.Equal(wantFirst) {
-		t.Errorf("fallback[0].MeasuredAtUTC = %s, want %s (midnight Europe/Berlin)", fallback[0].MeasuredAtUTC, wantFirst)
-	}
-
-	// Case 2: once a real HRV snapshot exists on 2026-06-15, GetHealthHRV must NOT
-	// splice 2026-06-16's 7-day rolling mean into the series.
-	rmssd := 68.5
-	tod := "morning"
-	if err := db.UpsertHealthHRVSnapshot(ctx, &model.HealthHRVSnapshot{
-		UserID:        uid,
-		MeasuredAtUTC: time.Date(2026, 6, 15, 5, 0, 0, 0, time.UTC),
-		RmssdMS:       &rmssd,
-		TimeOfDay:     &tod,
-		SourceType:    "garmin_fit",
-	}); err != nil {
-		t.Fatalf("seed snapshot: %v", err)
-	}
-
-	snaps, err := db.GetHealthHRV(ctx, uid, "2026-06-14T22:00:00Z", "2026-06-16T21:59:59Z")
-	if err != nil {
-		t.Fatalf("GetHealthHRV with snapshot: %v", err)
-	}
-	if len(snaps) != 1 {
-		t.Fatalf("got %d rows, want 1 (must not splice weekly_avg into snapshot series): %+v", len(snaps), snaps)
-	}
-	if snaps[0].RmssdMS == nil || *snaps[0].RmssdMS != 68.5 {
-		t.Errorf("snaps[0].RmssdMS = %v, want 68.5", snaps[0].RmssdMS)
-	}
-}
-
 func TestHealthUpsert_SourcePriorityProtectsValues(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
@@ -287,44 +214,6 @@ func TestHealthUpgrade(t *testing.T) {
 	nights, err := db.GetHealthSleep(ctx, uid, "2025-01-01", "2025-01-03")
 	if err != nil || len(nights) != 2 || nights[0].CalendarDate != "2025-01-02" || nights[1].ScoreDeep == nil || *nights[1].ScoreDeep != 79 {
 		t.Errorf("sleep %+v %v", nights, err)
-	}
-}
-
-func TestHealthHRVLocalBounds(t *testing.T) {
-	db := &DB{Pool: testdb.Open(t)}
-	ctx := t.Context()
-	uid := insertHealthTestUser(t, db, "Etc/GMT+5")
-	day := "2025-01-01"
-	at := time.Date(2025, 1, 2, 4, 30, 0, 0, time.UTC)
-	if err := db.UpsertHealthReadinessScore(ctx, &model.HealthReadinessScore{UserID: uid, CalendarDate: day, SourceType: "garmin", HRVWeeklyAvgMS: new(62.0)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.UpsertHealthHRVSnapshot(ctx, &model.HealthHRVSnapshot{UserID: uid, MeasuredAtUTC: at, SourceType: "garmin", AvgHeartRateBPM: new(int16(70))}); err != nil {
-		t.Fatal(err)
-	}
-	check := func(from, to, kind string) {
-		t.Helper()
-		r, err := db.GetHealthHRV(ctx, uid, from, to)
-		if err != nil || len(r) != 1 || r[0].CalendarDate != day || r[0].SeriesKind != kind {
-			t.Errorf("%s: %+v %v", kind, r, err)
-		}
-	}
-	check(day, day, "weekly_avg")
-	check("2025-01-01T05:00:00Z", "2025-01-02T04:59:59Z", "weekly_avg")
-	if err := db.UpsertHealthHRVSnapshot(ctx, &model.HealthHRVSnapshot{UserID: uid, MeasuredAtUTC: at, SourceType: "garmin", RmssdMS: new(51.0)}); err != nil {
-		t.Fatal(err)
-	}
-	check(day, day, "snapshot")
-	check(at.Format(time.RFC3339), at.Format(time.RFC3339), "snapshot")
-	if err := db.UpsertHealthHRVSnapshot(ctx, &model.HealthHRVSnapshot{UserID: uid, MeasuredAtUTC: at, SourceType: "garmin_fit", Origin: model.HealthOrigin{FITOffsetSeconds: new(7200)}, RmssdMS: new(57.0)}); err != nil {
-		t.Fatal(err)
-	}
-	check(day, day, "weekly_avg")
-	day = "2025-01-02"
-	check(day, day, "snapshot")
-	latest, err := db.GetLatestHealthHRV(ctx, uid)
-	if err != nil || latest == nil || latest.CalendarDate != "2025-01-02" {
-		t.Fatalf("recorded day: %+v %v", latest, err)
 	}
 }
 

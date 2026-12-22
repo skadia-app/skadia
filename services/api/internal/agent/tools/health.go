@@ -8,7 +8,11 @@ import (
 	"math"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type getHealthStatusArgs struct {
@@ -69,7 +73,13 @@ func executeGetHealthStatus(ctx context.Context, deps *Deps, userID string, raw 
 	if err != nil {
 		return nil, err
 	}
-	return getHealthStatus(ctx, pool, userID, args)
+	zone := "UTC"
+	if deps.DB != nil && deps.DB.Pool != nil {
+		if zone, err = deps.DB.AccountTimeZone(ctx, userID); err != nil {
+			return nil, err
+		}
+	}
+	return getHealthStatus(ctx, pool, userID, zone, args)
 }
 
 func executeGetTrainingLoad(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -96,13 +106,13 @@ func executeGetAnalytics(ctx context.Context, deps *Deps, userID string, raw jso
 	return getAnalytics(ctx, pool, userID, args)
 }
 
-func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, args getHealthStatusArgs) (map[string]any, error) {
+func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID, zone string, args getHealthStatusArgs) (map[string]any, error) {
 	aspect := args.aspect()
 	since := sinceDate(time.Now().UTC(), args.days())
 	result := make(map[string]any)
 
 	if aspect == "hrv" || aspect == "all" {
-		hrv, err := getHealthHRV(ctx, pool, userID, since)
+		hrv, err := getHealthHRV(ctx, pool, userID, zone, since)
 		if err != nil {
 			return nil, err
 		}
@@ -154,43 +164,59 @@ func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 	return result, nil
 }
 
-func getHealthHRV(ctx context.Context, pool *pgxpool.Pool, userID string, since time.Time) (map[string]any, error) {
-	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `
-		SELECT measured_at_utc::date AS date, rmssd_ms, sdrr_ms, extra_data
-		FROM health_snapshots
-		WHERE user_id = $1::uuid AND measured_at_utc >= $2
-		ORDER BY measured_at_utc`, userID, since)
+// getHealthHRV returns every single reading and night mean, the platform's
+// weekly means as a series of their own, and the mean over the days with a value.
+func getHealthHRV(ctx context.Context, pool *pgxpool.Pool, userID, zone string, since time.Time) (map[string]any, error) {
+	var entries []model.HealthHRVEntry
+	err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) (err error) {
+		// The account can already be one day ahead of UTC.
+		until := time.Now().UTC().AddDate(0, 0, 1)
+		entries, err = database.ReadHealthHRV(ctx, tx, userID, zone, since.Format(time.DateOnly), until.Format(time.DateOnly))
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	data := make([]map[string]any, 0, len(rows))
-	var rmssdTotal float64
-	for _, row := range rows {
-		entry := map[string]any{
-			"date":     dateString(row["date"]),
-			"rmssd_ms": row["rmssd_ms"],
-			"sdrr_ms":  row["sdrr_ms"],
+	data, weekly := []map[string]any{}, []map[string]any{}
+	var latest, average any
+	var total float64
+	var days int
+	for _, e := range entries {
+		if e.SeriesKind == model.HRVWeeklyAvg {
+			weekly = append(weekly, map[string]any{"date": e.CalendarDate, "weekly_avg_ms": *e.WeeklyAvgMS})
+			continue
 		}
-		if extra, ok := decodeJSONMap(row["extra_data"]); ok {
-			for _, key := range []string{"weekly_avg", "baseline_low", "baseline_high", "status"} {
-				if value, exists := extra[key]; exists {
-					entry[key] = value
+		entry := map[string]any{
+			"date":         e.CalendarDate,
+			"kind":         e.SeriesKind,
+			"is_day_value": e.IsDayValue,
+			"rmssd_ms":     e.RmssdMS,
+			"sdrr_ms":      e.SdrrMS,
+		}
+		if e.ExtraData != nil {
+			if extra, ok := decodeJSONMap(*e.ExtraData); ok {
+				for _, key := range []string{"baseline_low_upper_ms", "baseline_balanced_lower_ms", "baseline_balanced_upper_ms", "hrv_status"} {
+					if value, exists := extra[key]; exists {
+						entry[key] = value
+					}
 				}
 			}
 		}
-		rmssdTotal += numberValue(row["rmssd_ms"])
 		data = append(data, entry)
+		if e.IsDayValue {
+			latest = entry
+			total += *e.RmssdMS
+			days++
+		}
 	}
-	var latest any
-	var avgRMSSD any
-	if len(data) > 0 {
-		latest = data[len(data)-1]
-		avgRMSSD = math.Round((rmssdTotal/float64(len(data)))*10) / 10
+	if days > 0 {
+		average = math.Round(total/float64(days)*10) / 10
 	}
 	return map[string]any{
-		"data":      data,
-		"latest":    latest,
-		"avg_rmssd": avgRMSSD,
+		"data":                 data,
+		"latest":               latest,
+		"avg_rmssd":            average,
+		"platform_weekly_avgs": weekly,
 	}, nil
 }
 

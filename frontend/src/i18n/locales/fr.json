@@ -5147,6 +5147,13 @@
     "goal": "Objectif : {{value}}",
     "score": "Score : {{value}}",
     "sevenDayAverage": "Moyenne 7 jours",
+    "hrvDayValue": "Valeur du jour (RMSSD)",
+    "hrvOtherReadings": "Autres mesures",
+    "hrvKinds": {
+      "snapshot": "Mesure (RMSSD)",
+      "nightAverage": "Moyenne de la nuit (RMSSD)",
+      "weeklyAverage": "Moyenne HRV hebdomadaire de la plateforme"
+    },
     "weight": "Poids",
     "bodyFat": "Masse grasse",
     "atlShortTerm": "ATL (court terme)",
@@ -8597,6 +8604,7 @@
     }
   },
   "calendar": {
+    "hrvWeeklyShort": "moy. 7 j",
     "title": "Calendrier",
     "healthData": "Données de santé",
     "week": "Semaine",
@@ -9501,7 +9509,7 @@
     },
     "hrvAnalysis": {
       "title": "Analyse HRV",
-      "subtitle": "Tendance RMSSD avec détection d’anomalies",
+      "subtitle": "Moyenne hebdomadaire de la plateforme avec détection d’anomalies",
       "anomaly": "Anomalie",
       "anomalyCount_one": "{{count}} anomalie",
       "anomalyCount_other": "{{count}} anomalies",
@@ -9514,7 +9522,7 @@
     },
     "hrvCorrelation": {
       "title": "Corrélation HRV",
-      "subtitle": "HRV vs. Training Stress (TSS de la veille)",
+      "subtitle": "Moyenne HRV hebdomadaire vs. Training Stress (TSS de la veille)",
       "xAxis": "TSS (veille)",
       "dataPoints_one": "{{count}} point de données",
       "dataPoints_other": "{{count}} points de données",
@@ -9545,7 +9553,7 @@
       "noData": "Aucune métrique de santé disponible",
       "metrics": {
         "rhr": "Fréquence cardiaque au repos",
-        "hrvRmssd": "HRV (RMSSD)",
+        "hrvRmssd": "Moyenne HRV hebdomadaire",
         "sleepDuration": "Durée de sommeil",
         "sleepScore": "Qualité du sommeil",
         "weight": "Poids",

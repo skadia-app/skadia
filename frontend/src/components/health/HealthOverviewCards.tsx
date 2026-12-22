@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { HealthOverview } from '@/api/health'
 import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
+import { readHrvEntry } from '@/lib/healthHrv'
 import { formatWeight } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
@@ -66,7 +67,8 @@ function CardHeader({ label, day }: { label: string; day?: string | null }) {
 export default function HealthOverviewCards({ data }: Props) {
   const { t, i18n } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
-  const { latest_daily_summary, latest_sleep, latest_hrv: hrv, latest_weight, latest_readiness } = data
+  const { latest_daily_summary, latest_sleep, latest_weight, latest_readiness } = data
+  const hrv = data.latest_hrv ? readHrvEntry(data.latest_hrv) : null
 
   // Steps
   const steps = latest_daily_summary?.total_steps
@@ -79,7 +81,7 @@ export default function HealthOverviewCards({ data }: Props) {
   const sleepScore = latest_sleep?.score_overall
 
   // HRV
-  const rmssd = hrv?.rmssd_ms
+  const hrvValue = hrv?.value
 
   // Weight
   const weightKg = latest_weight ? latest_weight.weight_g / 1000 : null
@@ -125,12 +127,13 @@ export default function HealthOverviewCards({ data }: Props) {
 
       {/* HRV */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-        <CardHeader label="HRV" day={hrv?.calendar_date} />
+        <CardHeader label="HRV" day={hrv?.day} />
         <div className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-          {rmssd != null ? `${Math.round(rmssd)} ms` : '—'}
+          {hrvValue != null ? `${Math.round(hrvValue)} ms` : '—'}
         </div>
-        {hrv?.time_of_day && <div className="text-xs text-neutral-400 mt-0.5">RMSSD · {hrv.time_of_day}</div>}
-        {rmssd == null && <div className="text-xs text-neutral-400 mt-0.5">{t('healthOverview.noMeasurement')}</div>}
+        <div className="text-xs text-neutral-400 mt-0.5">
+          {hrv && hrvValue != null ? t(hrv.labelKey) : t('healthOverview.noMeasurement')}
+        </div>
       </div>
 
       {/* Weight */}

@@ -49,15 +49,20 @@ export interface HealthSleep {
   created_at: string
 }
 
-export interface HealthHRVSnapshot {
+export interface HealthHRVEntry {
   calendar_date: string
+  /** weekly_avg is the platform's weekly mean and has no rmssd_ms. */
+  series_kind: 'snapshot' | 'night_avg' | 'weekly_avg'
+  weekly_avg_ms?: number
+  /** True for the entry that counts as the value of its calendar day. */
+  is_day_value: boolean
   user_id: string
   measured_at_utc: string
   rmssd_ms: number | null
   sdrr_ms: number | null
-  time_of_day: string | null // MORNING/AFTERNOON/EVENING/NIGHT
+  time_of_day: string | null // morning/afternoon/evening/night
   source_type: string
-  created_at: string
+  created_at?: string
 }
 
 export interface HealthWeightEntry {
@@ -113,7 +118,7 @@ export interface HealthTrainingLoad {
 export interface HealthOverview {
   latest_daily_summary?: HealthDailySummary | null
   latest_sleep?: HealthSleep | null
-  latest_hrv?: HealthHRVSnapshot | null
+  latest_hrv?: HealthHRVEntry | null
   latest_weight?: HealthWeightEntry | null
   latest_readiness?: HealthReadinessScore | null
 }
@@ -144,9 +149,9 @@ export async function fetchHealthSleep(from: string, to: string): Promise<Health
   }
 }
 
-export async function fetchHealthHRV(from: string, to: string): Promise<HealthHRVSnapshot[]> {
+export async function fetchHealthHRV(from: string, to: string): Promise<HealthHRVEntry[]> {
   try {
-    return await apiClient<HealthHRVSnapshot[]>(`/health/hrv?from=${from}&to=${to}`)
+    return await apiClient<HealthHRVEntry[]>(`/health/hrv?from=${from}&to=${to}`)
   } catch {
     return []
   }
