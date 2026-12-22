@@ -39,6 +39,7 @@ type GearModifierValues = Partial<Record<SportModifierKey, boolean>>
 const GEAR_DEFAULT_MODIFIER_KEYS = [...GearApplicableModifierKeys] as SportModifierKey[]
 const GEAR_DEFAULT_HIDDEN_DUPLICATE_SPORTS = new Set(['hang_gliding', 'sky_diving'])
 const GEAR_MODIFIER_ATTRIBUTE_KEY = 'bike.modifier'
+const LOCAL_ID_PREFIX = 'local-'
 
 interface GearPredicateRow {
   id: string
@@ -150,7 +151,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       setComponents(prev => prev.map(c => (c.id === existingId ? { ...c, ...data } : c)))
     } else {
       // Generate a local placeholder id until backend assigns a real one.
-      const localId = `local-${Date.now()}`
+      const localId = `${LOCAL_ID_PREFIX}${Date.now()}`
       const component: GearComponent = {
         ...data,
         id: localId,
@@ -249,7 +250,8 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       attributes: payloadAttributes,
       modifiers: payloadModifiers,
       weight_g: weightG ? parseInt(weightG, 10) : null,
-      components: hasSlots ? components : undefined,
+      // The server assigns the IDs of components added in this form.
+      components: hasSlots ? components.map(c => (c.id.startsWith(LOCAL_ID_PREFIX) ? { ...c, id: '' } : c)) : undefined,
     })
   }
 

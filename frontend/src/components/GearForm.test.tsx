@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -298,6 +298,17 @@ describe('GearForm — slot integration', () => {
     const saved = onSave.mock.calls[0][0] as Gear
     // components is undefined when type has no slots
     expect(saved.components).toBeUndefined()
+  })
+
+  it('submits a component added in the form without an ID', () => {
+    const onSave = vi.fn()
+    render(<GearForm gear={gearFixture({ type: 'bike.road', components: [] })} onSave={onSave} onCancel={() => {}} />)
+    fireEvent.click(screen.getAllByTestId(/^slot-/)[0])
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    const saved = onSave.mock.calls[0][0] as Gear
+    expect(saved.components?.map(c => c.id)).toEqual([''])
   })
 
   it('persists drag-and-drop reorder of free components in form state', () => {
