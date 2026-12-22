@@ -53,7 +53,6 @@ MANUAL_MAJOR_SERVICES = ["garage"]
 # Image tags such as v2.6.0, pg18 or 2.15-alpine.
 TAG_RE = re.compile(r"(pg|v)?(\d+(?:\.\d+)*)((?:-[a-z][a-z0-9]*)*)")
 SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,80}$")
-SAFE_SPEC_RE = re.compile(r"^[0-9A-Za-z<>=!~.,* ]{0,120}$")
 MAJOR_UPDATE = "version-update:semver-major"
 UPDATE_TYPES = {
     MAJOR_UPDATE: 0,
@@ -109,9 +108,9 @@ def satisfies(version, spec):
     return True
 
 
-def safe(value, pattern=SAFE_VERSION_RE):
+def safe(value):
     """Refuse upstream strings that could inject markup into the issue."""
-    if not isinstance(value, str) or not pattern.fullmatch(value):
+    if not isinstance(value, str) or not SAFE_VERSION_RE.fullmatch(value):
         raise WatchError(f"unexpected characters in upstream value {value!r:.100}")
     return value
 
@@ -170,8 +169,8 @@ class Item:
     # every Go release (security fixes), a new major of a Go module or data
     # service, a new version line of a copied or CI image, a new Node.js major or
     # a change of its LTS status, a new Python minor or a change in which minors
-    # the ML image could use, and a different usable torch version. The table
-    # always shows the current available version.
+    # the ML image could use, and a newer torch build within the allowed range.
+    # The table always shows the current available version.
     signal: str = ""
 
     def entry(self):

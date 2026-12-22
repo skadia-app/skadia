@@ -86,7 +86,6 @@ class ModuleBoundaryTests(TestCase):
                 "ML Python version",
                 "torch image pin",
                 "ignored Python packages",
-                "granite-tsfm",
                 "Dependabot ignore rules",
                 "data service majors",
                 "COPY --from images",

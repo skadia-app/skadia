@@ -10,7 +10,6 @@ from .image_checks import (
     check_workflow_images,
 )
 from .ml_checks import (
-    check_granite,
     check_ml_python,
     check_python_ignores,
     check_torch_pin,
@@ -75,7 +74,6 @@ CHECKS = [
     ("ML Python version", check_ml_python),
     ("torch image pin", check_torch_pin),
     ("ignored Python packages", check_python_ignores),
-    ("granite-tsfm", check_granite),
     ("Dependabot ignore rules", check_ignore_rules),
     ("data service majors", check_compose_majors),
     ("COPY --from images", check_copied_images),

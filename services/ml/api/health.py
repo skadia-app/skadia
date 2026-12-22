@@ -10,7 +10,7 @@ router = APIRouter(prefix="/ml", tags=["health"])
 
 @router.get("/models")
 async def list_models():
-    """Aggregate model status: LLM availability + TSFM models."""
+    """Aggregate model status: LLM availability and runtime information."""
     try:
         from config import get_llm_role_statuses
 
@@ -18,18 +18,8 @@ async def list_models():
     except Exception:
         llm_roles = {}
 
-    tsfm_status = {}
-    try:
-        from models.tsfm import available_models
-
-        tsfm_status = available_models()
-    except Exception:
-        # TSFM status is optional; return empty dict if TSFM dependencies are unavailable.
-        pass
-
     return {
         "llm": {"roles": llm_roles},
-        "tsfm": tsfm_status,
         "python": platform.python_version(),
         "mode": os.getenv("ML_MODE", "local"),
     }

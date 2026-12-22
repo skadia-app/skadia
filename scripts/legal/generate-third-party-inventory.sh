@@ -209,7 +209,6 @@ LICENSE_OVERRIDES = {
     "Pillow": "MIT-CMU",
     "pillow-heif": "BSD-3-Clause; package metadata also lists bundled-license files",
     "pillow-jxl-plugin": "GPL-3.0-only",
-    "chronos-forecasting": "Apache-2.0",
 }
 
 def license_from_info(name: str, info: dict) -> str:
@@ -243,16 +242,6 @@ for raw in requirements.read_text().splitlines():
         continue
     name = normalize_name(line)
     version = exact_version(line)
-    if name == "granite-tsfm":
-        pinned_sha = line.rsplit("@", 1)[1].strip() if "@" in line else ""
-        print("\t".join([
-            name,
-            line,
-            pinned_sha,
-            "Apache-2.0",
-            "GitHub source LICENSE at pinned commit",
-        ]))
-        continue
     lic, source = fetch_pypi(name, version)
     if not version:
         source += "; requirement is not fully pinned"
@@ -302,10 +291,7 @@ rows = [
     ("Protomaps basemap assets", "Self-hosted offline basemap glyphs (Noto Sans) and v4 sprites", "frontend/basemap-assets.manifest.json; frontend/scripts/fetch-basemap-assets.mjs; THIRD_PARTY_NOTICES.md", "Fetched and checksum-verified at build time; glyphs are SIL OFL 1.1 (OFL.txt shipped alongside glyphs), sprites are MIT-licensed (derived from tangrams/icons)."),
     ("Copernicus GLO-30 DEM", "Elevation data for DEM import and BRouter/HGT conversion", "scripts/dem-download-glo30.sh; scripts/dem-download-all-regions.sh", "Downloaded runtime data is not committed; source is Copernicus GLO-30 via AWS Open Data mirror."),
     ("Nominatim / Photon", "Optional external geocoding fallback", "services/api/internal/migrate/migrations/000300_reverse_geocode_cache_and_fallback_settings.up.sql", "Only used when configured; operators must comply with provider terms and rate limits."),
-    ("Model amazon/chronos-t5-small", "Time series forecasting in the ML service", "services/ml/models/tsfm.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
     ("Model google/siglip2-so400m-patch14-384", "Image embeddings in the ML service", "services/ml/models/clip.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
-    ("Model ibm-granite/granite-timeseries-tspulse-r1", "Time series anomaly scores in the ML service", "services/ml/models/tsfm.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
-    ("Model ibm-granite/granite-timeseries-ttm-r2", "Time series forecasting in the ML service", "services/ml/models/tsfm.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
     ("OpenFreeMap", "Hosted vector basemap styles (dark), tiles, sprites, and fonts", "services/api/internal/migrate/migrations/000390_map_layers_openfreemap_dark.up.sql; services/api/internal/middleware/security.go", "Keyless external style and tile service; preserves OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution."),
 ]
 for row in rows:

@@ -72,14 +72,14 @@ updates:
       # requirements here `update-types` has no effect; use `versions`.
       # `sentence-transformers` is NOT in current services/ml/requirements.txt
       # (verified 2026-04-29) — re-add to this list if it returns.
-      # Pinned granite-tsfm (v0.3.12) declares `torch>=2.10,<2.12` and
-      # services/ml/Dockerfile pins `ARG TORCH_PACKAGE=torch==2.10.0+cpu`.
+      # services/ml/Dockerfile pins `ARG TORCH_PACKAGE=torch==2.10.0+cpu`. Newer
+      # builds need a manual check on CPUs without AVX2 before the pin moves.
       - dependency-name: torch
         versions: [">=2.11"]
       - dependency-name: transformers
         versions: [">=6"]
-      # Pinned granite-tsfm (v0.3.12) declares `scikit-learn<1.8` in pyproject.toml;
-      # bumping past 1.7 breaks the ML container pip resolution.
+      # Activity clusters can change with a new release and no test compares
+      # them numerically; check the results by hand before raising the limit.
       - dependency-name: scikit-learn
         versions: [">=1.8"]
 
