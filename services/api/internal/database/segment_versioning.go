@@ -1142,6 +1142,9 @@ func loadExistingSegmentVersionRevisionTx(ctx context.Context, tx pgx.Tx, segmen
 	return &revision, nil
 }
 
+// restoreSegmentSnapshotTx restores what decides about matching. Who may see
+// the segment is not part of it: visibility stays as it is now, also in the
+// versions.
 func restoreSegmentSnapshotTx(ctx context.Context, tx pgx.Tx, snapshot SegmentVersionSnapshot) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE segments
@@ -1150,15 +1153,14 @@ func restoreSegmentSnapshotTx(ctx context.Context, tx pgx.Tx, snapshot SegmentVe
 		    sport_group = $4,
 		    allowed_predicates = $5,
 		    bidirectional = $6,
-		    visibility = $7,
-		    elevation_kind = $8,
-		    terrain_type = $9,
-		    climb_type = $10,
-		    segment_type_meta = $11
+		    elevation_kind = $7,
+		    terrain_type = $8,
+		    climb_type = $9,
+		    segment_type_meta = $10
 		WHERE id = $1
 	`, snapshot.Segment.ID, snapshot.Segment.SegmentType, snapshot.Segment.CourseKind, snapshot.Segment.SportGroup,
 		nullableRawJSON(snapshot.Segment.AllowedPredicates), snapshot.Segment.Bidirectional,
-		snapshot.Segment.Visibility, snapshot.Segment.ElevationKind, snapshot.Segment.TerrainType,
+		snapshot.Segment.ElevationKind, snapshot.Segment.TerrainType,
 		snapshot.Segment.ClimbType, nullableRawJSON(snapshot.Segment.SegmentTypeMeta))
 	if err != nil {
 		return fmt.Errorf("restore segment metadata: %w", err)
@@ -1183,17 +1185,16 @@ func restoreSegmentSnapshotTx(ctx context.Context, tx pgx.Tx, snapshot SegmentVe
 			    eligibility_allowed_predicates = $10,
 			    eligibility_allowed_predicates_set = $11,
 			    eligibility_bidirectional = $12,
-			    eligibility_visibility = $13,
-			    eligibility_elevation_kind = $14,
-			    matching_contract_key = $15,
-			    matching_contract_version = $16
+			    eligibility_elevation_kind = $13,
+			    matching_contract_key = $14,
+			    matching_contract_version = $15
 			WHERE id = $1
 		`, version.ID, version.ValidFromAt, version.ValidUntilAt, version.ValidityBasis,
 			version.TrackGeoJSON, version.StartPointGeoJSON, version.EndPointGeoJSON,
 			version.EligibilitySegmentType, version.EligibilitySportGroup,
 			nullableRawJSON(version.EligibilityAllowedPredicates),
 			version.EligibilityAllowedPredicatesSet, version.EligibilityBidirectional,
-			version.EligibilityVisibility, version.EligibilityElevationKind,
+			version.EligibilityElevationKind,
 			version.MatchingContractKey, version.MatchingContractVersion); err != nil {
 			return fmt.Errorf("restore segment version %s: %w", version.ID, err)
 		}
