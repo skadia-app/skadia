@@ -190,3 +190,53 @@ func TestTrainingDaysWithUnknownStoredZones(t *testing.T) {
 		})
 	}
 }
+
+// The batch recalculates the curve after its activities. If another
+// recalculation holds the lock then, no activity is at fault: every row keeps
+// its attempts and the job pauses.
+func TestStreamRecompute_BusyCurveAtBatchEnd(t *testing.T) {
+	e := newTrainingDayEnv(t)
+	if n, err := e.h.DB.SetActivityTimezones(t.Context(), e.uid, map[string]string{
+		e.moving: "Asia/Tokyo", e.fixed: "Asia/Tokyo"}); n != 2 || err != nil {
+		t.Fatalf("change zones: %d, %v", n, err)
+	}
+	unlock, err := e.h.PMC.LockRecalc(t.Context(), e.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	e.h.PMC.LockWait = 50 * time.Millisecond
+
+	claim := func(worker string) *database.LeaseJob {
+		job, err := e.h.DB.ClaimUserLeaseJob(t.Context(), worker, e.uid, []string{database.JobTypeStreamRecompute}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	job := claim("test-worker/busy")
+	if job == nil {
+		t.Fatal("no job for the moved activities")
+	}
+	if err := e.h.runStreamRecomputeJob(t.Context(), job, "test-worker/busy", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if err := e.h.DB.Pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM activity_derived_recompute_queue
+		WHERE user_id = $1 AND attempts = 0 AND last_error IS NULL`, e.uid).Scan(&kept); err != nil || kept != 2 {
+		t.Fatalf("%d rows without a failed attempt, %v; want 2", kept, err)
+	}
+	if claim("test-worker/early") != nil {
+		t.Fatal("the job can be claimed without a pause")
+	}
+
+	unlock()
+	if _, err := e.h.DB.Pool.Exec(t.Context(), `
+		UPDATE background_jobs SET lease_until = NOW() - interval '1 second' WHERE user_id = $1`, e.uid); err != nil {
+		t.Fatal(err)
+	}
+	drainQueuedRecompute(t, t.Context(), e.h, e.uid)
+	e.checkQueued(t)
+	e.checkDays(t, 0, 125)
+}
