@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -180,6 +182,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 
 // buildMediaActivityMap reads activities.csv and returns a map from media UUID
 // (filename stem, e.g. "e0e0e0e0-0007-4000-8000-000000000007") to Skadia activity ID.
+// Media claimed by rows of different activities is left out.
 func buildMediaActivityMap(ctx context.Context, params ImportParams) map[string]string {
 	m := make(map[string]string)
 	if params.DB == nil {
@@ -215,9 +218,10 @@ func buildMediaActivityMap(ctx context.Context, params ImportParams) map[string]
 			continue
 		}
 
+		// Without an imported activity the row still claims its media.
 		actID, err := params.DB.GetActivityIDByStravaID(ctx, params.UserID, stravaID)
-		if err != nil || actID == "" {
-			continue
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("strava media: activity lookup failed", "reason", importutil.LogReason(err))
 		}
 
 		for path := range strings.SplitSeq(mediaCell, "|") {
@@ -225,9 +229,14 @@ func buildMediaActivityMap(ctx context.Context, params ImportParams) map[string]
 			if path == "" {
 				continue
 			}
-			m[mediaUUID(path)] = actID
+			owner, media := actID, mediaUUID(path)
+			if other, claimed := m[media]; claimed && other != actID {
+				owner = ""
+			}
+			m[media] = owner
 		}
 	}
+	maps.DeleteFunc(m, func(_, owner string) bool { return owner == "" })
 	return m
 }
 
