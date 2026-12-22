@@ -231,7 +231,22 @@ type healthPosition struct {
 	file, record int
 }
 
-// Yield one file at a time and retain one-based source positions for diagnostics.
+// readRawRecords reads one export file as raw array elements, so a malformed
+// record cannot discard unrelated measurements in the same file. A failure is
+// reported in result.
+func readRawRecords(src ExportSource, fileIdx int, file, category string, result *ImportResult) ([]json.RawMessage, error) {
+	var rows []json.RawMessage
+	if err := src.ReadJSON(file, &rows); err != nil {
+		reason := importutil.SafeErrorReason(err)
+		slog.Warn("garmin health: cannot read file", "module", "health", "category", category, "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
+		result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d (json): %s", category, fileIdx+1, reason))
+		return nil, errors.New(reason)
+	}
+	return rows, nil
+}
+
+// readJSONFiles yields the records of all files that match glob, one file at a
+// time, with one-based source positions for diagnostics.
 func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category string, result *ImportResult) iter.Seq2[healthPosition, T] {
 	return func(yield func(healthPosition, T) bool) {
 		files, err := exportFiles(src, glob)
@@ -243,15 +258,21 @@ func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category 
 			if ctx.Err() != nil {
 				return
 			}
-			var records []T
-			if err := src.ReadJSON(f, &records); err != nil {
-				reason := importutil.SafeErrorReason(err)
-				slog.Warn("garmin health: cannot read file", "module", "health", "category", category, "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d (json): %s", category, fileIdx+1, reason))
+			rows, err := readRawRecords(src, fileIdx, f, category, result)
+			if err != nil {
 				continue
 			}
-			for i, record := range records {
-				if ctx.Err() != nil || !yield(healthPosition{fileIdx + 1, i + 1}, record) {
+			for i, raw := range rows {
+				if ctx.Err() != nil {
+					return
+				}
+				pos := healthPosition{fileIdx + 1, i + 1}
+				var record T
+				if err := json.Unmarshal(raw, &record); err != nil {
+					pos.fail(result, category, err)
+					continue
+				}
+				if !yield(pos, record) {
 					return
 				}
 			}
@@ -313,23 +334,26 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 		tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", "", nil, batchIDPtr, model.ImportTypeMonitoring)
 		tracker.Processing(ctx)
 
-		var records []garminUDSRecord
-		if err := params.Source.ReadJSON(f, &records); err != nil {
-			reason := importutil.SafeErrorReason(err)
-			slog.Warn("garmin health: cannot read UDS file", "module", "health", "category", "uds", "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("health uds file %d (json): %s", fileIdx+1, reason))
-			tracker.Error(ctx, errors.New(reason))
+		rows, err := readRawRecords(params.Source, fileIdx, f, "uds", result)
+		if err != nil {
+			tracker.Error(ctx, err)
 			continue
 		}
 
 		fileImported := 0
 		var failure error
-		for recIdx, rec := range records {
+		for recIdx, raw := range rows {
 			if err := ctx.Err(); err != nil {
 				failure = err
 				break
 			}
 			pos := healthPosition{fileIdx + 1, recIdx + 1}
+			var rec garminUDSRecord
+			if err := json.Unmarshal(raw, &rec); err != nil {
+				failure = err
+				pos.fail(result, "uds", err)
+				continue
+			}
 			if rec.CalendarDate == "" {
 				failure = errors.New("invalid format")
 				pos.fail(result, "uds", failure)
