@@ -24,6 +24,7 @@ const reasonKeys = new Map([
   ['storage quota exceeded', 'quota'],
   ['storage maintenance active', 'maintenance'],
   ['unsupported format', 'unsupportedFormat'],
+  ['unsupported export language', 'unsupportedLanguage'],
   ['missing track data', 'missingTrack'],
   ['activity photo limit exceeded', 'photoLimit'],
   ['invalid timestamp format', 'timestamp'],

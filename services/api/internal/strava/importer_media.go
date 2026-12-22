@@ -65,7 +65,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			params.OnProgress(i+1, total, fmt.Sprintf("media: %d/%d", i+1, total))
 		}
 
-		relPath := colVal(row, hdr["Medien-Dateiname"])
+		relPath := hdrVal(row, hdr, "Medien-Dateiname")
 		if relPath == "" {
 			result.Skipped++
 			continue

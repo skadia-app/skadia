@@ -77,9 +77,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 			continue
 		}
 
-		name := stravaCSVField(row, colIdx, "route name", "routenname", "name")
+		name := stravaCSVField(row, colIdx, routeNameColumns...)
 		routeID := stravaCSVField(row, colIdx, "route id", "routenid", "id")
-		gpxFile := stravaCSVField(row, colIdx, "filename", "routendateiname", "gpx filename")
+		gpxFile := stravaCSVField(row, colIdx, routeFileColumns...)
 		csvSport := stravaCSVField(row, colIdx, "sport type", "sportart", "type", "activity type")
 		sportType, subType, isElectric := stravaRouteTypeToSport(csvSport)
 
@@ -175,6 +175,11 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 
 	return result, nil
 }
+
+var (
+	routeNameColumns = []string{"route name", "routenname", "name"}
+	routeFileColumns = []string{"filename", "routendateiname", "route filename", "gpx filename"}
+)
 
 // stravaCSVField looks up a field value by trying multiple lowercased header name candidates.
 func stravaCSVField(row []string, colIdx map[string]int, candidates ...string) string {

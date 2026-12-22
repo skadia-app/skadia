@@ -4020,6 +4020,7 @@
       "quota": "Quota di archiviazione superata. Libera spazio e riprova.",
       "maintenance": "Lo spazio di archiviazione è in manutenzione. Riprova più tardi.",
       "unsupportedFormat": "Formato di file non supportato",
+      "unsupportedLanguage": "Skadia non riesce a leggere la lingua di questa esportazione. Non è stato importato nulla. Imposta la lingua delle e-mail del tuo account Strava su tedesco o inglese, richiedi una nuova esportazione e riprova.",
       "missingTrack": "Dati del tracciato mancanti",
       "photoLimit": "Limite di foto raggiunto per questa attività",
       "timestamp": "Formato di data e ora non valido",
