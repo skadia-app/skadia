@@ -310,13 +310,13 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 		requiredTiles = osm.BRouterTileIDs([]osm.Region{{MinLon: bbox.MinLng, MinLat: bbox.MinLat, MaxLon: bbox.MaxLng, MaxLat: bbox.MaxLat}})
 	}
 	demCells := demCellsForBBox(bbox)
-	segmentsDir, presentTiles, missingTiles := brouterSegmentPresence(deps, requiredTiles)
+	segments := brouterSegmentPresence(deps, requiredTiles)
 	demDir, presentDEMCells, missingDEMCells := demCellPresence(deps, demCells)
 	graphTileIDs, graphTileListTruncated := graphTileIDsForBBox(bbox)
 	routingTilesDir, presentGraphTiles, missingGraphTiles := badRouterTilePresence(deps, graphTileIDs)
 	coverageBaseDir, presentLayers, missingLayers := coverageLayerPresence(deps, graphTileIDs)
 	canResolve := bbox != nil && len(regions) > 0 && importedRegionVerified
-	canPlan := bbox != nil && len(requiredTiles) > 0 && len(missingTiles) == 0
+	canPlan := bbox != nil && len(requiredTiles) > 0 && len(segments.missing) == 0 && len(segments.incompatible) == 0
 	badRouterAvailable := len(graphTileIDs) > 0 && len(missingGraphTiles) == 0 && !graphTileListTruncated
 	canSuggestGoal := deps != nil && deps.RouteGoalSuggester != nil && badRouterAvailable
 	profileStatus := routingCoverageProfileStatus(ctx, deps, userID, args.ProfileKey)
@@ -336,9 +336,12 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 		canSuggestGoal = false
 		blockingReason = "invalid_or_incompatible_profile"
 		nextAdminAction = "call list_routing_profiles and choose a compatible profile_key"
-	} else if intent == "direct" && len(missingTiles) > 0 {
+	} else if intent == "direct" && len(segments.missing) > 0 {
 		blockingReason = "missing_brouter_segments"
 		nextAdminAction = "download or build the missing BRouter rd5 segment files"
+	} else if intent == "direct" && len(segments.incompatible) > 0 {
+		blockingReason = "incompatible_brouter_segments"
+		nextAdminAction = "replace the BRouter rd5 segment files whose format version does not match lookups.dat, for example by building them on this server"
 	} else if intent == "goal" && deps != nil && deps.RouteGoalSuggester == nil {
 		blockingReason = "route_suggester_unavailable"
 		nextAdminAction = "start the API with routing graph support before asking for goal route suggestions"
@@ -358,7 +361,7 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 		"bbox":              bbox,
 		"regions":           regions,
 		"place_search":      map[string]any{"available": canResolve, "source": "imported_osm", "verified": importedRegionVerified},
-		"brouter":           map[string]any{"available": canPlan, "service_status": "configured_by_default_or_env", "segments_dir": segmentsDir, "required_rd5_tiles": requiredTiles, "present_rd5_tiles": presentTiles, "missing_rd5_tiles": missingTiles},
+		"brouter":           map[string]any{"available": canPlan, "service_status": "configured_by_default_or_env", "segments_dir": segments.dir, "required_rd5_tiles": requiredTiles, "present_rd5_tiles": segments.present, "missing_rd5_tiles": segments.missing, "incompatible_rd5_tiles": segments.incompatible, "verification": segments.verification},
 		"badrouter":         map[string]any{"available": badRouterAvailable, "tiles_dir": routingTilesDir, "required_tiles": graphTileLabels(graphTileIDs), "present_tiles": presentGraphTiles, "missing_tiles": missingGraphTiles, "tile_count": len(graphTileIDs), "tile_list_truncated": graphTileListTruncated, "verification": "file_presence_only"},
 		"dem":               map[string]any{"dem_data_dir": demDir, "required_hgt_cells": demCells, "present_hgt_cells": presentDEMCells, "missing_hgt_cells": missingDEMCells, "status": demCoverageStatus(demCells, missingDEMCells)},
 		"surface_highway":   map[string]any{"available": "unknown", "status": "depends on imported OSM way tags and route graph coverage"},
@@ -951,19 +954,45 @@ func demCellsForBBox(bbox *routeBBox) []string {
 	return out
 }
 
-func brouterSegmentPresence(deps *Deps, tiles []string) (string, []string, []string) {
-	dir := configuredDir(depsValue(deps, "brouter_segments"), "BROUTER_SEGMENTS_DIR", "/data/brouter/segments")
-	present := []string{}
-	missing := []string{}
-	for _, tile := range tiles {
-		path := filepath.Join(dir, tile+".rd5")
-		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
-			present = append(present, tile)
-			continue
-		}
-		missing = append(missing, tile)
+// segmentPresence is the state of the BRouter segments a route needs.
+type segmentPresence struct {
+	dir     string
+	present []string
+	missing []string
+	// incompatible are present files the router cannot read: their format
+	// version differs from lookups.dat or their header is unreadable.
+	incompatible []string
+	// verification is "format_version" when the files were checked against
+	// lookups.dat, "file_presence_only" when lookups.dat was not readable.
+	verification string
+}
+
+func brouterSegmentPresence(deps *Deps, tiles []string) segmentPresence {
+	p := segmentPresence{
+		dir:          configuredDir(depsValue(deps, "brouter_segments"), "BROUTER_SEGMENTS_DIR", "/data/brouter/segments"),
+		present:      []string{},
+		missing:      []string{},
+		incompatible: []string{},
+		verification: "format_version",
 	}
-	return dir, present, missing
+	profiles := configuredDir(depsValue(deps, "brouter_profiles"), "BROUTER_PROFILES_DIR", "/data/brouter/profiles")
+	lookupVersion, lookupErr := osm.ReadLookupVersion(profiles)
+	if lookupErr != nil {
+		p.verification = "file_presence_only"
+	}
+	for _, tile := range tiles {
+		path := filepath.Join(p.dir, tile+".rd5")
+		info, err := os.Stat(path)
+		switch {
+		case err != nil || info.Size() == 0:
+			p.missing = append(p.missing, tile)
+		case lookupErr == nil && osm.CheckSegmentFile(path, lookupVersion) != nil:
+			p.incompatible = append(p.incompatible, tile)
+		default:
+			p.present = append(p.present, tile)
+		}
+	}
+	return p
 }
 
 func demCellPresence(deps *Deps, cells []string) (string, []string, []string) {
@@ -1043,6 +1072,8 @@ func depsValue(deps *Deps, name string) string {
 	switch name {
 	case "brouter_segments":
 		return deps.BRouterSegmentsDir
+	case "brouter_profiles":
+		return deps.BRouterProfilesDir
 	case "dem":
 		return deps.DEMDataDir
 	default:

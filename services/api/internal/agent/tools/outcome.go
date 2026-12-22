@@ -120,7 +120,7 @@ func routeBlockHints(tool string, data map[string]any) map[string]any {
 	reason, _ := data["blocking_reason"].(string)
 	switch reason {
 	case "invalid_or_expired_resolver_ref", "no_points_or_bbox", "invalid_or_incompatible_profile",
-		"missing_brouter_segments", "route_suggester_unavailable", "missing_badrouter_tiles", "max_direct_leg_exceeded":
+		"missing_brouter_segments", "incompatible_brouter_segments", "route_suggester_unavailable", "missing_badrouter_tiles", "max_direct_leg_exceeded":
 	default:
 		reason = ""
 	}

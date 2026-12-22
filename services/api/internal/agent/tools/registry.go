@@ -183,6 +183,7 @@ type Deps struct {
 	MLBaseURL          string
 	BRouterURL         string
 	BRouterSegmentsDir string
+	BRouterProfilesDir string
 	DEMDataDir         string
 	RoutingGraphPath   string
 	RoutingTilesDir    string
