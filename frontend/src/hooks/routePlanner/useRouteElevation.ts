@@ -9,6 +9,7 @@ function syncProfile(
   state: RoutePlannerState,
   next: RouteElevationPoint[] | null,
   source: RoutePlannerState['profileSource'],
+  hasAllProfiles: boolean,
 ): RoutePlannerState {
   const prev = state.effectiveProfile
   if (prev === next) return state
@@ -24,21 +25,24 @@ function syncProfile(
       return state
 
     // A shorter fallback must never truncate a full segment profile. Saved
-    // routes also keep their profile while only some segments have been routed.
+    // routes also keep their profile while some segments have none, until a
+    // segment is drawn: its old elevations are part of that profile.
     const replacingSegments = state.profileSource === 'segments' && source === 'dem-fallback'
-    if (prev.length > next.length && (state.editingRouteId !== null || replacingSegments)) return state
+    if (!hasAllProfiles && prev.length > next.length && (state.editingRouteId !== null || replacingSegments))
+      return state
   }
   return { ...state, effectiveProfile: next, profileSource: source }
 }
 
 export function useRouteElevation({ state, updateState }: ReturnType<typeof usePlannerState>) {
   const { segments, waypoints, editingRouteId } = state
-  const { coordinates, profile, distance } = useMemo(() => {
+  const { coordinates, profile, distance, hasAllProfiles } = useMemo(() => {
     const ordered = segmentsInWaypointOrder(segments, waypoints)
     return {
       coordinates: ordered.flatMap(segmentCoordinates),
       profile: joinProfiles(placeSegments(ordered)),
       distance: routeLengthM(segments),
+      hasAllProfiles: segments.every(segment => segment.elevation_profile?.length),
     }
   }, [segments, waypoints])
 
@@ -59,8 +63,8 @@ export function useRouteElevation({ state, updateState }: ReturnType<typeof useP
   useEffect(() => {
     const next = profile ?? (data ? legacyToRouteProfile(data.profile, distance) : null)
     const source = profile ? 'segments' : data ? 'dem-fallback' : 'none'
-    updateState(s => syncProfile(s, next, source))
-  }, [segments, waypoints, profile, data, distance, updateState])
+    updateState(s => syncProfile(s, next, source, hasAllProfiles))
+  }, [segments, waypoints, profile, data, distance, hasAllProfiles, updateState])
 
   return { elevationProfile: state.effectiveProfile, elevationProfileLoading: needsFallback && isLoading }
 }

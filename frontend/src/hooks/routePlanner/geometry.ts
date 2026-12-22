@@ -72,16 +72,27 @@ export function buildSegmentFromFeature(
   }
 }
 
-/** Rebuild geometry for an offroad segment from its control points. */
+/**
+ * Rebuild geometry for an offroad segment from its control points. Lengths and
+ * approaches of an earlier routed line are dropped. The elevation samples are
+ * stretched to the new length until the new line has been sampled.
+ */
 export function rebuildOffroadGeometry(seg: RouteSegment): RouteSegment {
   const cps = seg.control_points ?? []
   const lineCoords = seg.smooth ? catmullRom(cps) : [...cps]
   // Convert to GeoJSON [lng, lat] for geometry
   const geoCoords = lineCoords.map(([lat, lng]) => [lng, lat] as [number, number])
+  const distanceM = polylineDistanceM(lineCoords)
+  const profileEndM = seg.elevation_profile?.at(-1)?.dist_m
+  const stretch = profileEndM ? distanceM / profileEndM : 1
   return {
     ...seg,
     geometry: geoCoords.length >= 2 ? { type: 'LineString', coordinates: geoCoords } : undefined,
-    distance_m: polylineDistanceM(lineCoords),
+    distance_m: distanceM,
+    total_distance_m: undefined,
+    approach_from: undefined,
+    approach_to: undefined,
+    elevation_profile: seg.elevation_profile?.map(p => ({ ...p, dist_m: p.dist_m * stretch })),
     elevation_estimated: true,
   }
 }
@@ -99,6 +110,12 @@ export function climbAndDescent(elevations: (number | null | undefined)[]): [num
     last = elevation
   }
   return [up, down]
+}
+
+/** A drawn segment with the elevations of its line. No router provides its climb. */
+export function withSampledElevations(segment: RouteSegment, profile: RouteElevationPoint[] | null): RouteSegment {
+  const [gain, loss] = climbAndDescent(profile?.map(p => p.ele_m) ?? [])
+  return { ...segment, elevation_profile: profile, elevation_gain: gain, elevation_loss: loss }
 }
 
 export function segmentTotals(segments: RouteSegment[]): {
