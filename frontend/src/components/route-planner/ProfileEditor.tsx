@@ -15,6 +15,7 @@ import { routeSportOptions } from '@/lib/sportTaxonomy'
 import { getRouteModifierLabels } from '@/lib/routeModifierLabels'
 import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useSliderValue } from './useSliderValue'
 
 // ─── Highway cost slider definitions ──────────────────────────────────────
 
@@ -112,9 +113,10 @@ function SliderField({
   onCancelEdit,
 }: SliderFieldProps) {
   const { t } = useTranslation()
-  const display = step < 1 ? value.toFixed(2) : String(Math.round(value))
+  const slider = useSliderValue(value, onChange)
+  const display = step < 1 ? slider.value.toFixed(2) : String(Math.round(slider.value))
   const isEditing = editingField === fieldKey
-  const isOverMax = value > max
+  const isOverMax = slider.value > max
 
   return (
     <div className="space-y-1">
@@ -153,8 +155,8 @@ function SliderField({
         min={min}
         max={max}
         step={step}
-        value={Math.min(value, max)}
-        onChange={e => onChange(parseFloat(e.target.value))}
+        value={Math.min(slider.value, max)}
+        {...slider.handlers}
         className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[var(--color-accent-DEFAULT,#F97316)] bg-neutral-200 dark:bg-neutral-700"
       />
       {hint && <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>}
@@ -265,13 +267,14 @@ function HighwayCostSlider({
   onCancelEdit,
 }: HighwayCostSliderProps) {
   const { t } = useTranslation()
+  const slider = useSliderValue(value, onChange)
   const blocked = defaultValue === null
-  const displayVal = value.toFixed(1)
+  const displayVal = slider.value.toFixed(1)
   const defaultDisplay = defaultValue !== null ? defaultValue.toFixed(1) : t('routePlanner.profileEditor.blocked')
   const isEditing = editingField === fieldKey
   const hwMin = 0.5
   const hwMax = 10
-  const isOverMax = value > hwMax
+  const isOverMax = slider.value > hwMax
 
   return (
     <div className={`space-y-1 ${blocked ? 'opacity-40' : ''}`}>
@@ -330,9 +333,9 @@ function HighwayCostSlider({
         min={hwMin}
         max={hwMax}
         step={0.5}
-        value={blocked ? hwMin : Math.min(value, hwMax)}
+        value={blocked ? hwMin : Math.min(slider.value, hwMax)}
         disabled={blocked}
-        onChange={e => onChange(parseFloat(e.target.value))}
+        {...slider.handlers}
         title={t('routePlanner.profileEditor.defaultValue', { value: defaultDisplay })}
         className={`w-full h-1.5 rounded-full appearance-none ${
           blocked
@@ -408,15 +411,17 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
   // Inline editing state
   const [editingField, setEditingField] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
+  const [initialEditValue, setInitialEditValue] = useState('')
 
   function handleStartEdit(key: string, currentValue: number) {
     setEditingField(key)
     setEditValue(String(currentValue))
+    setInitialEditValue(String(currentValue))
   }
 
   function handleCommitEdit(key: string, min: number) {
     const parsed = parseFloat(editValue)
-    if (!isNaN(parsed)) {
+    if (!isNaN(parsed) && editValue !== initialEditValue) {
       updateField(key as keyof ProfileConfig, Math.max(min, parsed))
     }
     setEditingField(null)
