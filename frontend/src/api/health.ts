@@ -91,51 +91,7 @@ export interface HealthBloodPressureEntry {
   created_at: string
 }
 
-export interface HealthReadinessScore {
-  user_id: string
-  calendar_date: string
-  score: number | null
-  level: string | null // LOW/MODERATE/HIGH
-  sleep_score: number | null
-  hrv_weekly_avg_ms: number | null
-  recovery_time_min: number | null
-  acwr_pct: number | null
-  hrv_factor_pct: number | null
-  sleep_history_factor_pct: number | null
-  stress_history_factor_pct: number | null
-  recovery_time_factor_pct: number | null
-  source_type: string
-  created_at: string
-}
-
-export interface HealthTrainingLoad {
-  user_id: string
-  calendar_date: string
-  atl_acute: number | null
-  ctl_chronic: number | null
-  acwr_pct: number | null
-  acwr_status: string | null // LOW/BALANCED/HIGH/OVERREACHING
-  source_type: string
-  created_at: string
-}
-
-export interface HealthOverview {
-  latest_daily_summary?: HealthDailySummary | null
-  latest_sleep?: HealthSleep | null
-  latest_hrv?: HealthHRVEntry | null
-  latest_weight?: HealthWeightEntry | null
-  latest_readiness?: HealthReadinessScore | null
-}
-
 // ── API Functions ─────────────────────────────────────────────────────────────
-
-export async function fetchHealthOverview(): Promise<HealthOverview> {
-  try {
-    return await apiClient<HealthOverview>('/health/overview')
-  } catch {
-    return {}
-  }
-}
 
 export async function fetchHealthDailySummary(from: string, to: string): Promise<HealthDailySummary[]> {
   try {
@@ -156,30 +112,6 @@ export async function fetchHealthSleep(from: string, to: string): Promise<Health
 export async function fetchHealthHRV(from: string, to: string): Promise<HealthHRVEntry[]> {
   try {
     return await apiClient<HealthHRVEntry[]>(`/health/hrv?from=${from}&to=${to}`)
-  } catch {
-    return []
-  }
-}
-
-export async function fetchHealthWeight(from: string, to: string): Promise<HealthWeightEntry[]> {
-  try {
-    return await apiClient<HealthWeightEntry[]>(`/health/weight?from=${from}&to=${to}`)
-  } catch {
-    return []
-  }
-}
-
-export async function fetchHealthReadiness(from: string, to: string): Promise<HealthReadinessScore[]> {
-  try {
-    return await apiClient<HealthReadinessScore[]>(`/health/readiness?from=${from}&to=${to}`)
-  } catch {
-    return []
-  }
-}
-
-export async function fetchHealthTrainingLoad(from: string, to: string): Promise<HealthTrainingLoad[]> {
-  try {
-    return await apiClient<HealthTrainingLoad[]>(`/health/training-load?from=${from}&to=${to}`)
   } catch {
     return []
   }

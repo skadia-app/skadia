@@ -168,7 +168,7 @@ describe('UserProvider preferences', () => {
     expect((await screen.findByTestId('timezone')).textContent).toBe('UTC')
 
     // Cached days of other pages belong to the previous zone.
-    queryClient.setQueryData(['health-overview'], {})
+    queryClient.setQueryData(['health', 'overview'], {})
     queryClient.setQueryData(['calendar-pmc', '2026-01-01', '2026-01-31'], [])
 
     await userEvent.click(screen.getByRole('button', { name: 'Berlin' }))
@@ -176,7 +176,7 @@ describe('UserProvider preferences', () => {
     await waitFor(() => {
       expect(authMock.updateMe.mock.calls[0]?.[0]).toEqual({ timezone: 'Europe/Berlin' })
       expect(screen.getByTestId('timezone').textContent).toBe('Europe/Berlin')
-      expect(queryClient.getQueryState(['health-overview'])?.isInvalidated).toBe(true)
+      expect(queryClient.getQueryState(['health', 'overview'])?.isInvalidated).toBe(true)
       expect(queryClient.getQueryState(['calendar-pmc', '2026-01-01', '2026-01-31'])?.isInvalidated).toBe(true)
     })
     expect(authMock.getMe).toHaveBeenCalledTimes(1)

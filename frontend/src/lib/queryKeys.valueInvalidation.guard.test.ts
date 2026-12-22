@@ -201,12 +201,9 @@ const UNAFFECTED: Record<string, string[]> = {
     'health',
     'healthContext',
     'health-daily',
-    'health-daily-summary',
     'health-hrv',
     'health-overview',
-    'health-readiness',
     'health-sleep',
-    'health-training-load',
     'health-weight',
   ],
   'gear lists, components and documents that show names, status and service state only': [

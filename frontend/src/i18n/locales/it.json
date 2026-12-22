@@ -4918,16 +4918,8 @@
     "noActivities": "Ancora nessuna attività"
   },
   "healthDashboard": {
-    "title": "Salute",
-    "measurement": "Misurazione",
-    "bloodPressureAnalyticsHint": "I dati della pressione sono mostrati in Analytics.",
     "charts": {
-      "steps": "Passi",
-      "sleep": "Sonno",
-      "hrv": "HRV — variabilità della frequenza cardiaca",
-      "weight": "Peso",
-      "bloodPressure": "Pressione",
-      "trainingLoad": "Carico di allenamento"
+      "sleep": "Sonno"
     }
   },
   "healthContextCards": {
@@ -4936,34 +4928,6 @@
       "minutes": "{{minutes}} min"
     },
     "stageTooltip": "{{stage}}: {{duration}}"
-  },
-  "healthOverview": {
-    "steps": "Passi",
-    "goal": "Obiettivo: {{value}}",
-    "sleep": "Sonno",
-    "score": "Score: {{value}}",
-    "noMeasurement": "Nessuna misurazione",
-    "weight": "Peso",
-    "readiness": "Prontezza"
-  },
-  "healthReadiness": {
-    "today": "Prontezza oggi",
-    "outOf100": "su 100",
-    "recoveryHours": "Tempo di recupero: {{hours}}h",
-    "levels": {
-      "LOW": "Basso",
-      "MODERATE": "Moderato",
-      "HIGH": "Alto",
-      "unknown": "Sconosciuto"
-    },
-    "factors": {
-      "hrvWeeklyAvg": "HRV (media sett.)",
-      "sleepScore": "Sleep score",
-      "hrvFactor": "Fattore HRV",
-      "sleepHistory": "Storico sonno",
-      "stressHistory": "Storico stress",
-      "recoveryTime": "Tempo di recupero"
-    }
   },
   "analyticsReadiness": {
     "title": "Prontezza",
@@ -5143,38 +5107,17 @@
     }
   },
   "healthCharts": {
-    "stepsCount": "{{count}} passi",
-    "goal": "Obiettivo: {{value}}",
-    "score": "Score: {{value}}",
-    "sevenDayAverage": "Media 7 giorni",
     "hrvDayValue": "Valore del giorno (RMSSD)",
-    "hrvOtherReadings": "Altre misurazioni",
     "hrvKinds": {
       "snapshot": "Misurazione (RMSSD)",
       "nightAverage": "Media della notte (RMSSD)",
       "weeklyAverage": "Media HRV settimanale della piattaforma"
     },
-    "weight": "Peso",
-    "bodyFat": "Grasso corporeo",
-    "atlShortTerm": "ATL (breve termine)",
-    "ctlLongTerm": "CTL (lungo termine)",
     "sleepStages": {
       "deep": "Sonno profondo",
       "light": "Sonno leggero",
-      "rem": "REM",
-      "awake": "Sveglio"
-    },
-    "acwrStatus": {
-      "BALANCED": "Bilanciato",
-      "HIGH": "Alto",
-      "OVERREACHING": "Sovraccarico",
-      "LOW": "Basso"
-    },
-    "noStepsData": "Nessun dato passi disponibile",
-    "noSleepData": "Nessun dato sonno disponibile",
-    "noHrvData": "Nessun dato HRV disponibile",
-    "noWeightData": "Nessun dato peso disponibile",
-    "noTrainingLoadData": "Nessun dato carico di allenamento disponibile"
+      "rem": "REM"
+    }
   },
   "healthDialogs": {
     "conflictTitle": "Sostituire i valori esistenti?",
