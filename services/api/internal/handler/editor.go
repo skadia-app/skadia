@@ -14,8 +14,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -614,7 +616,8 @@ func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string,
 }
 
 // applySidecarEdits reads the activity streams, applies edits from the sidecar,
-// writes modified streams back to DB, and recalculates affected metrics.
+// writes modified streams back to DB, and recalculates affected metrics. It
+// takes the activity's post-process lock.
 func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID string, sidecar *editor.EditSidecar) error {
 	// Build a sidecar with only smoothing edits: trim and crop entries are
 	// recorded as a trim before the recompute (applyEditDraft)
@@ -636,11 +639,19 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 		return nil
 	}
 
+	// A background recompute of the same activity must not store results of the
+	// streams before the edit.
+	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		return fmt.Errorf("acquire activity lock: %w", err)
+	}
+	defer unlock()
+
 	// The track has no timestamps. Read the original anchors under the same
 	// lock as the stream updates, track splice and privacy masking so a
 	// concurrent reprocess cannot change which vertices the edits apply to.
 	var gpsChanged, haveStreams bool
-	err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		streams, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
 		if err != nil {
 			return fmt.Errorf("load streams: %w", err)
@@ -762,9 +773,9 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, tx pgx.Tx, activity
 }
 
 // recalcActivityMetricsFromStreams reloads streams from DB and recalculates
-// distance, speed, max_speed, avg_hr, max_hr for the activity, over the
-// window its trims and splits leave (the stored streams keep the whole
-// recording).
+// distance, speed, max_speed, avg_hr, max_hr and aerobic decoupling for the
+// activity, over the window its trims and splits leave (the stored streams
+// keep the whole recording).
 func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activityID, userID string) error {
 	points, err := h.DB.GetStreamPoints(ctx, activityID)
 	if err != nil {
@@ -774,6 +785,11 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 	if err != nil {
 		return fmt.Errorf("resolve edit window: %w", err)
 	}
+	merged, err := h.DB.IsMergedActivity(ctx, activityID)
+	if err != nil {
+		return fmt.Errorf("check for merged activity: %w", err)
+	}
+	activityutil.FillStreamPower(points, merged)
 	points = window.Filter(points)
 	if len(points) == 0 {
 		return nil
@@ -799,15 +815,12 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 		}
 	}
 
-	fields := map[string]any{}
+	fields := map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(points)}
 	if metrics.AvgHR != nil {
 		fields["avg_heart_rate"] = int(*metrics.AvgHR)
 	}
 	if metrics.MaxHR != nil {
 		fields["max_heart_rate"] = *metrics.MaxHR
-	}
-	if len(fields) == 0 {
-		return nil
 	}
 	return h.DB.UpdateEnrichmentFields(ctx, activityID, fields)
 }

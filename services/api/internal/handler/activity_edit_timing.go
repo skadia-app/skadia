@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 )
 
 // An edit can precede the first replay of an old recording. Recover its
@@ -178,7 +179,10 @@ func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, use
 	if original != nil {
 		if w := original.Window(); window.Contains(w.Start) && window.Contains(w.End) {
 			ch, err := h.DB.RestoreTrimOriginalTx(ctx, tx, activityID, original)
-			return true, ch, err
+			if err != nil {
+				return false, none, err
+			}
+			return true, ch, h.storeAerobicDecouplingTx(ctx, tx, activityID, info.Merged, window.Within(w))
 		}
 	}
 	// The current row only knows the trimmed range, but keeps all events.
@@ -194,6 +198,21 @@ func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, use
 	return true, ch, err
 }
 
+// storeAerobicDecouplingTx derives the aerobic decoupling of a window whose
+// other values were restored: the trim record does not hold it.
+func (h *Handler) storeAerobicDecouplingTx(ctx context.Context, tx pgx.Tx, activityID string, merged bool, window editor.Window) error {
+	streams, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
+	if err != nil {
+		return err
+	}
+	activityutil.FillStreamPower(streams, merged)
+	if _, err := tx.Exec(ctx, `UPDATE activities SET aerobic_decoupling = $2 WHERE id = $1`,
+		activityID, enrichment.AerobicDecoupling(window.Filter(streams))); err != nil {
+		return fmt.Errorf("update aerobic decoupling: %w", err)
+	}
+	return nil
+}
+
 // restoreWindowTx widens an activity to window again, using the retained
 // stream points. timing holds what is known about the recording; its zero
 // window leaves an open bound at the first or last point.
@@ -206,7 +225,7 @@ func (h *Handler) restoreWindowTx(ctx context.Context, tx pgx.Tx, activityID str
 	activityutil.FillStreamPower(streams, info.Merged)
 	window = window.Within(timing.Window)
 	points := window.Filter(streams)
-	totals, err := editor.WindowMetrics(points, info.SportType, info.SubType)
+	totals, err := windowTotals(points, info.SportType, info.SubType)
 	if err != nil {
 		return none, err
 	}
