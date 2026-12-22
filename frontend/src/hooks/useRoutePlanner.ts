@@ -1,11 +1,9 @@
 import { useCallback, useState } from 'react'
-import type { PlannedRoute } from '@/api/routes'
-import type { ProfileConfig } from '@/lib/routingProfiles'
 import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
-import { useProfileDefaults } from './routePlanner/useProfileDefaults'
+import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useRouteLoading } from './routePlanner/useRouteLoading'
 import { useRouteSaving } from './routePlanner/useRouteSaving'
@@ -23,23 +21,6 @@ export {
 } from './routePlanner/routingErrors'
 export type { SegmentKey } from './routePlanner/state'
 export { deserializeRouteStats, mergeSegmentStatsForState, type RouteStats } from './routePlanner/stats'
-
-/** Profile actions are available once defaults have loaded. */
-export type RoutePlannerProfileState =
-  | { status: 'loading' }
-  | {
-      status: 'ready'
-      config: ProfileConfig
-      /** Convenience: `config.profile` string (e.g. "hiking") */
-      name: string
-      setConfig: (cfg: ProfileConfig) => void
-      setAndRecalculate: (cfg: ProfileConfig) => Promise<void>
-      recalculate: () => Promise<void>
-      saveRoute: (overrides?: Partial<PlannedRoute>) => void
-      saveRouteAsync: (overrides: Partial<PlannedRoute>) => Promise<PlannedRoute>
-      isSaving: boolean
-      saveError: Error | null
-    }
 
 type Scale = 'sac' | 'mtb' | 'vf'
 
@@ -61,11 +42,11 @@ export function useRoutePlanner() {
   }, [])
 
   const scheduleFill = useOffroadElevation(planner)
-  const routing = useRouting(planner, capabilities.data, resetScalePin, scheduleFill)
+  const routing = useRouting(planner, capabilities, resetScalePin, scheduleFill)
   const waypoints = useWaypointEditing(planner, routing)
   const offroad = useOffroadEditing(planner, routing.calculateSegment, scheduleFill)
-  const resolveProfile = useProfileDefaults(planner, capabilities, routing.recalculateAll)
-  const loading = useRouteLoading(planner, resolveProfile, resetScalePin)
+  useAvailableEngine(planner, capabilities, routing.recalculateAll)
+  const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
   const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute)
   const elevation = useRouteElevation(planner)
 
@@ -109,19 +90,6 @@ export function useRoutePlanner() {
     updateState(s => ({ ...s, calculationError: null }))
   }, [updateState])
 
-  const profileState: RoutePlannerProfileState =
-    state.profileConfig === null
-      ? { status: 'loading' }
-      : {
-          status: 'ready',
-          config: state.profileConfig,
-          name: state.profileConfig.profile,
-          setConfig: routing.setProfile,
-          setAndRecalculate: routing.setProfileAndRecalculate,
-          recalculate: routing.recalculateAll,
-          ...saving,
-        }
-
   return {
     waypoints: state.waypoints,
     segments: state.segments,
@@ -154,7 +122,13 @@ export function useRoutePlanner() {
     capabilities: capabilities.data ?? null,
     capabilitiesLoading: capabilities.isLoading,
     ...elevation,
-    profile: profileState,
+    profile: {
+      config: state.profileConfig,
+      name: state.profileConfig.profile,
+      setAndRecalculate: routing.setProfileAndRecalculate,
+      recalculate: routing.recalculateAll,
+      ...saving,
+    },
     scalePin,
     scaleHover,
     scaleEffective: scalePin ?? scaleHover,

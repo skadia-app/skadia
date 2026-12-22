@@ -4,8 +4,7 @@ import {
   useRoutePlanner,
   createCurrentStateFixture,
   okRoute,
-  readyProfile,
-  createNullProfileFixture,
+  createPlannerFixture,
   getElevationAtVerticesChunkedMock,
   computeInternalRouteMock,
   makeProfileSeg,
@@ -15,28 +14,18 @@ import {
 import type { PlannedRoute } from '@/api/routes'
 
 describe('useRoutePlanner saving without an initial profile', () => {
-  const { reset, wrapper } = createNullProfileFixture()
+  const { reset, wrapper } = createPlannerFixture()
 
   beforeEach(async () => {
     await reset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    // Loading a route can leave a one-shot mount response unconsumed.
-    vi.mocked(fetchProfileDefaults).mockReset()
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
   })
 
   it('forceMigrateAndSave saves a loaded pre-T0 route with schema version 1', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
     const { updateRoute } = await import('@/api/routes')
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     const route: PlannedRoute = {
@@ -124,7 +113,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     let saving!: Promise<PlannedRoute>
     await act(async () => {
       result.current.loadRouteDraft(draft)
-      saving = readyProfile(result).saveRouteAsync({})
+      saving = result.current.profile.saveRouteAsync({})
     })
     act(() => {
       if (action === 'clear') result.current.clear()
@@ -202,7 +191,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     let saving!: Promise<PlannedRoute>
     await act(async () => {
       result.current.loadRoute({ ...route, segments: [], geometry_geojson: JSON.stringify(route.segments[0].geometry) })
-      saving = readyProfile(result).saveRouteAsync({})
+      saving = result.current.profile.saveRouteAsync({})
     })
     await act(async () => finishLine())
     expect(result.current.lazyFillPendingSave).toBe(true)
@@ -212,7 +201,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     })
     expect(result.current.lazyFillPendingSave).toBe(true)
     await act(async () => {
-      await readyProfile(result).saveRouteAsync({})
+      await result.current.profile.saveRouteAsync({})
     })
     expect(result.current.lazyFillPendingSave).toBe(false)
   })
@@ -242,7 +231,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     let saving!: Promise<PlannedRoute>
     await act(async () => {
       result.current.loadRoute(route)
-      saving = readyProfile(result).saveRouteAsync({})
+      saving = result.current.profile.saveRouteAsync({})
     })
     act(() => {
       result.current.loadRoute({ ...route, segments: [], geometry_geojson: JSON.stringify(route.segments[0].geometry) })
@@ -332,7 +321,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     const { result } = await renderReady()
     await act(async () => {
       result.current.loadRoute(route)
-      await readyProfile(result).saveRouteAsync({})
+      await result.current.profile.saveRouteAsync({})
     })
 
     expect(result.current.routeStats?.coordinates).toEqual([a, b, c])
@@ -349,7 +338,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     vi.mocked(updateRoute).mockClear()
     const route = makeTestRoute()
     const { result } = await renderReady()
-    const profile = readyProfile(result)
+    const profile = result.current.profile
 
     await act(async () => {
       result.current.loadRoute(route)

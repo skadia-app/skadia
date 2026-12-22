@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from 'react'
 import type { PlannedRoute, RouteWaypoint, RouteSegment, RouteElevationPoint } from '@/api/routes'
 import type { ProfileConfig } from '@/lib/routingProfiles'
+import { DEFAULT_ROUTING_PROFILE, readStoredProfile } from './profileNames'
 import type { RouteCalculationError, RoutingEngine } from './routingErrors'
 import type { RouteStats } from './stats'
 
@@ -10,7 +11,8 @@ export type SegmentKey = { from: string; to: string }
 export interface RoutePlannerState {
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]
-  profileConfig: ProfileConfig | null
+  /** Built-in profile with the values the user has changed. The server adds the others. */
+  profileConfig: ProfileConfig
   sportType: string
   subType: string | null
   isElectric: boolean
@@ -40,7 +42,7 @@ export interface RoutePlannerState {
 export const INITIAL_STATE: RoutePlannerState = {
   waypoints: [],
   segments: [],
-  profileConfig: null,
+  profileConfig: { profile: DEFAULT_ROUTING_PROFILE },
   sportType: 'hiking',
   subType: null,
   isElectric: false,
@@ -68,7 +70,10 @@ export const INITIAL_STATE: RoutePlannerState = {
 // Actions can run back to back before React renders. Apply each transition
 // synchronously so the next action sees it even when React batches the renders.
 export function usePlannerState() {
-  const [state, setState] = useState(INITIAL_STATE)
+  const [state, setState] = useState<RoutePlannerState>(() => ({
+    ...INITIAL_STATE,
+    profileConfig: { profile: readStoredProfile() },
+  }))
   const latest = useRef(state)
   const getState = useCallback(() => latest.current, [])
   const updateState = useCallback((update: (s: RoutePlannerState) => RoutePlannerState) => {

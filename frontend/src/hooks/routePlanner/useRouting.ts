@@ -1,17 +1,14 @@
 import { useCallback } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import {
-  computeInternalRoute,
-  computeRoute,
-  type Capabilities,
-  type RouteSegment,
-  type RouteWaypoint,
-} from '@/api/routes'
+import { computeInternalRoute, computeRoute, type RouteSegment, type RouteWaypoint } from '@/api/routes'
+import type { useCapabilities } from '@/hooks/useCapabilities'
+import { loadedProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
 import { featureAvailable, featureReason } from '@/lib/deploymentCapabilities'
-import type { ProfileConfig } from '@/lib/routingProfiles'
+import { sameProfile, type ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
 import { buildSegmentFromFeature, legEnds, segmentsInWaypointOrder } from './geometry'
-import { writeStoredProfile } from './useProfileDefaults'
+import { writeStoredProfile } from './profileNames'
 import {
   errorWithoutSegments,
   isSegment,
@@ -22,6 +19,7 @@ import {
   type RoutingFailure,
 } from './routingErrors'
 import type { PlannerActions, RoutePlannerState } from './state'
+import { routersKnown } from './useAvailableEngine'
 import { extractRouteStatsFromFeature, mergeSegmentStatsForState, segmentKey, type RouteStats } from './stats'
 
 interface SegmentCalculationOptions {
@@ -92,12 +90,15 @@ function beginRecalculation(s: RoutePlannerState, geometry: 'keep' | 'clear'): R
 
 export function useRouting(
   { getState, updateState }: PlannerActions,
-  capabilities: Capabilities | undefined,
+  capabilitiesQuery: ReturnType<typeof useCapabilities>,
   resetScalePin: () => void,
   scheduleFill: (segment: RouteSegment) => void,
 ) {
   const { t } = useTranslation()
   const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const capabilities = capabilitiesQuery.data
+  const canRoute = routersKnown(capabilitiesQuery)
 
   const unavailable = useCallback(
     (engine: RoutingEngine, action: 'calculate' | 'switch') => {
@@ -131,7 +132,7 @@ export function useRouting(
       // Waypoints can be removed or reordered while requests are pending. Then
       // neither a new request nor a late answer for the old leg has any effect.
       const isLeg = () => legEnds(getState().waypoints, from.id, to.id) !== null
-      if (!profileConfig || !isLeg()) return
+      if (!canRoute || !isLeg()) return
       if (unavailable(engine, 'calculate')) {
         updateState(s => ({ ...s, isCalculating: false, calculationError: { kind: 'unavailable' } }))
         return
@@ -174,7 +175,7 @@ export function useRouting(
         fail({ status: 'error', pointIndices: [] })
       }
     },
-    [unavailable, getState, updateState, scheduleFill],
+    [canRoute, unavailable, getState, updateState, scheduleFill],
   )
 
   const calculateSegment = useCallback(
@@ -193,18 +194,12 @@ export function useRouting(
     [getState, requestSegment],
   )
 
-  const setProfile = useCallback(
-    (profileConfig: ProfileConfig) => {
-      updateState(s => ({ ...s, profileConfig }))
-      writeStoredProfile(profileConfig.profile)
-    },
-    [updateState],
-  )
-
   // An explicit recalculate resets the scale selection. A profile change
   // preserves it. Both leave the old line visible while requests are pending.
   const recalculate = useCallback(
     async (config?: ProfileConfig) => {
+      const current = getState().profileConfig
+      if (config && sameProfile(config, current, loadedProfileDefaults(queryClient, current.profile))) return
       if (!config) resetScalePin()
       updateState(s => ({
         ...beginRecalculation(s, 'keep'),
@@ -212,22 +207,18 @@ export function useRouting(
         dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
       }))
       if (config) writeStoredProfile(config.profile)
-      const { profileConfig, waypoints } = getState()
-      if (profileConfig && waypoints.length >= 2) await routeWaypoints(waypoints)
+      const { waypoints } = getState()
+      if (waypoints.length >= 2) await routeWaypoints(waypoints)
       updateState(s => ({ ...s, isCalculating: false }))
     },
-    [getState, updateState, resetScalePin, routeWaypoints],
+    [getState, updateState, queryClient, resetScalePin, routeWaypoints],
   )
 
   const recalculateAll = useCallback(() => recalculate(), [recalculate])
 
   const recomputeForEngine = useCallback(
     async (engine: RoutingEngine) => {
-      const { profileConfig, waypoints } = getState()
-      if (!profileConfig) {
-        updateState(s => ({ ...s, isCalculating: false }))
-        return
-      }
+      const { waypoints } = getState()
       if (waypoints.length >= 2) await routeWaypoints(waypoints)
       updateState(s => ({
         ...s,
@@ -258,7 +249,7 @@ export function useRouting(
   const setBrouterProfile = useCallback(
     async (profile: string) => {
       const s = getState()
-      const active = s.routingEngine === 'brouter' && s.waypoints.length >= 2 && s.profileConfig !== null
+      const active = s.routingEngine === 'brouter' && s.waypoints.length >= 2
       updateState(prev => ({
         ...(active ? beginRecalculation(prev, 'clear') : prev),
         brouterProfile: profile,
@@ -273,7 +264,6 @@ export function useRouting(
     calculateSegment,
     routeWaypoints,
     recalculateAll,
-    setProfile,
     setProfileAndRecalculate: recalculate,
     setRoutingEngine,
     setBrouterProfile,

@@ -17,16 +17,6 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     localStorage.removeItem('skadia-routing-profile')
     localStorage.removeItem('skadia-routing-profile')
 
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockReset()
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
     computeInternalRouteMock.mockReset()
   })
 
@@ -64,12 +54,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
   })
 
   it('loadSuggestion setzt routeStats mit forest_pct + sac_ranges (Quelle 2)', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     act(() => {
@@ -93,12 +80,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
   })
 
   it('loadSuggestion uebernimmt Sub-Segmente fuer Wegearten und Oberflaechen', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     act(() => {
@@ -148,12 +132,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
   })
 
   it('routeStats wird null nach recalculateAll (Quelle 4 — reset)', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     // Set routeStats via loadSuggestion
@@ -164,20 +145,15 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
 
     // recalculateAll ohne Waypoints → Segments werden gecleart, routeStats = null
     await act(async () => {
-      if (result.current.profile.status === 'ready') {
-        await result.current.profile.recalculate()
-      }
+      await result.current.profile.recalculate()
     })
     expect(result.current.routeStats).toBeNull()
   })
 
   it('routeStats wird null nach clear()', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     act(() => {
@@ -192,12 +168,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
   })
 
   it('routeStats wird null nach setRoutingEngine (BRouter-Switch, Quelle 4)', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     act(() => {
@@ -212,12 +185,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
   })
 
   it('loadSuggestion markiert die geladene Vorschlagsroute als BadRouter-Geometrie', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     await act(async () => {
@@ -243,17 +213,6 @@ describe('useRoutePlanner routeStats Quelle 1 — addWaypoint via computeInterna
     addToastMock.mockClear()
     localStorage.removeItem('skadia-routing-profile')
     computeInternalRouteMock.mockClear()
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    // Make profileConfig available immediately so addWaypoint triggers _calculateSegment
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
   })
 
   const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -299,7 +258,7 @@ describe('useRoutePlanner routeStats Quelle 1 — addWaypoint via computeInterna
 
     // Wait for profileConfig to be hydrated (Quelle-1 path requires it)
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     // Add two waypoints — second addWaypoint triggers _calculateSegment

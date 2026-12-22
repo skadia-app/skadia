@@ -6,10 +6,8 @@ import type { RouteWaypoint, RouteSegment, PlannedRoute } from '@/api/routes'
 import { useToast } from '@/lib/toast'
 import { useModal } from '@/lib/modal'
 import type { ProfileConfig } from '@/lib/routingProfiles'
-import { getProfileDefaults, cacheServerDefaults } from '@/lib/routingProfiles'
-import { getProfileDefaults as fetchProfileDefaults } from '@/api/routes'
-import { isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
-import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
+import { effectiveProfile, withProfileValue } from '@/lib/routingProfiles'
+import { useRoutingProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
 import { segmentLengthM } from '@/hooks/routePlanner/routeAxis'
 import { fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -219,7 +217,7 @@ export function buildCreateProfilePayload(
   currentBadRouterEntry?: RoutingProfileEntry,
 ) {
   const config = { ...profileConfig } as Record<string, unknown>
-  const baseProfile = (profileConfig.profile ?? currentBadRouterEntry?.base_profile ?? 'hiking') as string
+  const baseProfile = profileConfig.profile
   const predicates = profileConfig.predicates?.length ? profileConfig.predicates : currentBadRouterEntry?.predicates
   const modifierFilters = profileConfig.modifier_filters ?? currentBadRouterEntry?.modifier_filters ?? {}
 
@@ -245,7 +243,7 @@ export interface RoutePlannerPanelProps {
   // Current planning state (controlled from parent / MapPage)
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]
-  profileConfig: ProfileConfig | null
+  profileConfig: ProfileConfig
   showHeatmap: boolean
   // Routing engine
   routingEngine: 'badrouter' | 'brouter'
@@ -343,7 +341,10 @@ export default function RoutePlannerPanel({
       : BROUTER_PROFILES_FALLBACK.map(p => ({ value: p.value, label: t(p.labelKey) }))
 
   // Current BadRouter profile entry from API (for defaults reset and delete)
-  const currentBadRouterEntry = badRouterProfiles.find(p => p.name === profileConfig?.profile)
+  const currentBadRouterEntry = badRouterProfiles.find(p => p.name === profileConfig.profile)
+
+  const { data: profileDefaults } = useRoutingProfileDefaults(profileConfig.profile, badRouterAvailable)
+  const snapThreshold = effectiveProfile(profileConfig, profileDefaults).snap_threshold_m!
 
   // Mutations
   const createMutation = useMutation({
@@ -381,84 +382,16 @@ export default function RoutePlannerPanel({
   })
 
   function handleSaveProfile() {
-    if (!badRouterAvailable) return
     const name = saveProfileName.trim()
-    if (!name || !profileConfig) return
-    createMutation.mutate(buildCreateProfilePayload(name, profileConfig, currentBadRouterEntry))
+    if (!badRouterAvailable || !name || !profileDefaults) return
+    // A saved profile holds all values, so later changes of the defaults do not affect it.
+    const config = effectiveProfile(profileConfig, profileDefaults)
+    createMutation.mutate(buildCreateProfilePayload(name, config, currentBadRouterEntry))
   }
 
-  async function handleResetToDefault() {
+  function handleSelectProfile(p: { base_profile: string; config?: Record<string, unknown> | null }) {
     if (!badRouterAvailable) return
-    if (!profileConfig) return
-    const profileName = profileConfig.profile ?? 'hiking'
-    const entry = badRouterProfiles.find(p => p.name === profileName && p.source === 'system')
-    if (entry?.config) {
-      const apiConfig = entry.config as Partial<ProfileConfig>
-      onProfileChange({ profile: profileName, ...apiConfig } as ProfileConfig)
-      return
-    }
-    try {
-      const resp = await fetchProfileDefaults(profileName)
-      cacheServerDefaults(profileName, resp)
-      const fresh = getProfileDefaults(profileName)
-      if (fresh) onProfileChange(fresh)
-    } catch (err) {
-      if (isFeatureUnavailableError(err)) {
-        void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
-        addToast({
-          type: 'info',
-          title: t('routePlanner.hook.badRouterUnavailable'),
-          message: t('routePlanner.panel.profileLoadFailedMessage', { profile: profileName }),
-          duration: 5000,
-        })
-        return
-      }
-      addToast({
-        type: 'error',
-        title: t('routePlanner.panel.resetFailed'),
-        message: t('routePlanner.panel.profileLoadFailedMessage', { profile: profileName }),
-        duration: 0,
-      })
-    }
-  }
-
-  async function handleSelectProfile(p: { base_profile: string; config?: Record<string, unknown> | null }) {
-    if (!badRouterAvailable) return
-    if (p.config) {
-      onProfileChange({
-        profile: p.base_profile,
-        ...p.config,
-      } as ProfileConfig)
-      return
-    }
-    const cached = getProfileDefaults(p.base_profile)
-    if (cached) {
-      onProfileChange(cached)
-      return
-    }
-    try {
-      const resp = await fetchProfileDefaults(p.base_profile)
-      cacheServerDefaults(p.base_profile, resp)
-      const fresh = getProfileDefaults(p.base_profile)
-      if (fresh) onProfileChange(fresh)
-    } catch (err) {
-      if (isFeatureUnavailableError(err)) {
-        void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
-        addToast({
-          type: 'info',
-          title: t('routePlanner.hook.badRouterUnavailable'),
-          message: t('routePlanner.panel.profileLoadFailedMessage', { profile: p.base_profile }),
-          duration: 5000,
-        })
-        return
-      }
-      addToast({
-        type: 'error',
-        title: t('routePlanner.panel.profileLoadFailed'),
-        message: t('routePlanner.panel.profileLoadFailedMessage', { profile: p.base_profile }),
-        duration: 0,
-      })
-    }
+    onProfileChange({ profile: p.base_profile, ...p.config })
   }
 
   async function handleExportProfile(id: string, name: string) {
@@ -682,7 +615,7 @@ export default function RoutePlannerPanel({
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => handleResetToDefault()}>
+                    <DropdownMenuItem onClick={() => onProfileChange({ profile: profileConfig.profile })}>
                       <svg className="w-3.5 h-3.5 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
                         <path
                           fillRule="evenodd"
@@ -693,6 +626,7 @@ export default function RoutePlannerPanel({
                       {t('routePlanner.panel.resetToDefault')}
                     </DropdownMenuItem>
                     <DropdownMenuItem
+                      disabled={!profileDefaults}
                       onClick={() => {
                         setSaveProfileName('')
                         setShowSaveDialog(true)
@@ -743,12 +677,10 @@ export default function RoutePlannerPanel({
                       .map(p => (
                         <div key={p.id} className="flex items-center gap-1.5">
                           <button
-                            onClick={() => {
-                              void handleSelectProfile(p)
-                            }}
+                            onClick={() => handleSelectProfile(p)}
                             className={`flex-1 text-left px-2 py-1 rounded text-xs transition-colors cursor-pointer truncate ${
-                              profileConfig?.profile === p.base_profile &&
-                              !badRouterProfiles.find(s => s.source === 'system' && s.name === profileConfig?.profile)
+                              profileConfig.profile === p.base_profile &&
+                              !badRouterProfiles.find(s => s.source === 'system' && s.name === profileConfig.profile)
                                 ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT font-medium'
                                 : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
                             }`}
@@ -812,17 +744,7 @@ export default function RoutePlannerPanel({
                 </div>
               )}
 
-              {profileConfig === null ? (
-                <div className="px-3 py-6 text-center text-xs text-neutral-400">
-                  <svg className="w-4 h-4 animate-spin mx-auto mb-2" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                  </svg>
-                  {t('routePlanner.panel.loadingProfileDefaults')}
-                </div>
-              ) : (
-                <ProfileEditor config={profileConfig} onChange={onProfileChange} />
-              )}
+              <ProfileEditor config={profileConfig} onChange={onProfileChange} />
 
               {/* Save-as dialog (inline, below profile tabs) */}
               {showSaveDialog && (
@@ -845,7 +767,7 @@ export default function RoutePlannerPanel({
                     />
                     <button
                       onClick={handleSaveProfile}
-                      disabled={!saveProfileName.trim() || createMutation.isPending}
+                      disabled={!saveProfileName.trim() || !profileDefaults || createMutation.isPending}
                       className="px-2.5 py-1.5 rounded-md bg-accent-DEFAULT text-white text-xs font-medium hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
                     >
                       OK
@@ -860,37 +782,39 @@ export default function RoutePlannerPanel({
                 </div>
               )}
               {/* Offroad snap threshold (BadRouter only) */}
-              {profileConfig && (
-                <div className="px-3 py-2 border-t border-neutral-100 dark:border-neutral-800">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-neutral-700 dark:text-neutral-300">
-                        {t('routePlanner.panel.offroadThreshold')}
-                      </span>
-                      <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400 tabular-nums">
-                        {formatDistanceCompact(profileConfig.snap_threshold_m ?? 100)}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={10}
-                      max={500}
-                      step={10}
-                      value={profileConfig.snap_threshold_m ?? 100}
-                      onChange={e =>
-                        onProfileChange({
-                          ...profileConfig,
-                          snap_threshold_m: parseInt(e.target.value, 10),
-                        })
-                      }
-                      className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[var(--color-accent-DEFAULT,#F97316)] bg-neutral-200 dark:bg-neutral-700"
-                    />
-                    <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">
-                      {t('routePlanner.panel.offroadThresholdDescription')}
-                    </p>
+              <div className="px-3 py-2 border-t border-neutral-100 dark:border-neutral-800">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-neutral-700 dark:text-neutral-300">
+                      {t('routePlanner.panel.offroadThreshold')}
+                    </span>
+                    <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400 tabular-nums">
+                      {formatDistanceCompact(snapThreshold)}
+                    </span>
                   </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={500}
+                    step={10}
+                    value={snapThreshold}
+                    onChange={e =>
+                      onProfileChange(
+                        withProfileValue(
+                          profileConfig,
+                          'snap_threshold_m',
+                          parseInt(e.target.value, 10),
+                          profileDefaults,
+                        ),
+                      )
+                    }
+                    className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[var(--color-accent-DEFAULT,#F97316)] bg-neutral-200 dark:bg-neutral-700"
+                  />
+                  <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">
+                    {t('routePlanner.panel.offroadThresholdDescription')}
+                  </p>
                 </div>
-              )}
+              </div>
             </>
           ) : (
             <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800">

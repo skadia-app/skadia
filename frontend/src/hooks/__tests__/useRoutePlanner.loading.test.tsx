@@ -2,8 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import {
   useRoutePlanner,
-  createNullProfileFixture,
-  addToastMock,
+  createPlannerFixture,
   computeInternalRouteMock,
   makeTestRoute,
   makeProfileSeg,
@@ -11,19 +10,11 @@ import {
 } from './useRoutePlanner.test-support'
 import { makeFakeSuggestion } from '@/test-utils/routeFixtures'
 
-describe('useRoutePlanner loading without an initial profile', () => {
-  const { reset, wrapper } = createNullProfileFixture()
+describe('useRoutePlanner loading', () => {
+  const { reset, wrapper } = createPlannerFixture()
 
   beforeEach(async () => {
     await reset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    // Loading a route can leave a one-shot mount response unconsumed.
-    vi.mocked(fetchProfileDefaults).mockReset()
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
   })
 
   it('samples missing elevations along the approaches too', async () => {
@@ -64,14 +55,10 @@ describe('useRoutePlanner loading without an initial profile', () => {
   })
 
   it('loadSuggestion setzt 2 Waypoints + 1 Segment mit voller Geometrie', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    const hikingProfile = { profile: 'hiking', uphill_cost: 7 } as any
-    vi.mocked(getProfileDefaults).mockReturnValue(hikingProfile)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     const fakeSuggestion = makeFakeSuggestion({
@@ -113,13 +100,10 @@ describe('useRoutePlanner loading without an initial profile', () => {
   })
 
   it('loadRouteDraft uebernimmt volle Segment-Geometrie ohne gespeicherte Route zu binden', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     const coords = [
@@ -164,8 +148,6 @@ describe('useRoutePlanner loading without an initial profile', () => {
   })
 
   it('loadRoute rekonstruiert alte GeoJSON-only Routen fuer den Planer', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
     computeInternalRouteMock.mockResolvedValueOnce({
       type: 'FeatureCollection',
       features: [
@@ -199,7 +181,7 @@ describe('useRoutePlanner loading without an initial profile', () => {
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     const coords = [
@@ -254,12 +236,9 @@ describe('useRoutePlanner loading without an initial profile', () => {
   })
 
   it('loadSuggestion setzt scalePin auf null zurück (I3-Invariant)', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     act(() => {
@@ -274,12 +253,9 @@ describe('useRoutePlanner loading without an initial profile', () => {
   })
 
   it('recalculateAll setzt scalePin auf null zurück', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     act(() => {
@@ -288,21 +264,15 @@ describe('useRoutePlanner loading without an initial profile', () => {
     expect(result.current.scalePin).toBe('mtb')
 
     await act(async () => {
-      if (result.current.profile.status === 'ready') {
-        await result.current.profile.recalculate()
-      }
+      await result.current.profile.recalculate()
     })
     expect(result.current.scalePin).toBeNull()
   })
 
   it('loadRoute (cache-hit) setzt scalePin auf null zurück', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    const hikingProfile = { profile: 'hiking', uphill_cost: 7 } as any
-    vi.mocked(getProfileDefaults).mockReturnValue(hikingProfile)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
+      expect(result.current.capabilities).not.toBeNull()
     })
 
     act(() => {
@@ -329,12 +299,6 @@ describe('useRoutePlanner loading without an initial profile', () => {
   })
 
   it('loadRoute (cache-miss) setzt scalePin auf null zurück', async () => {
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'hiking', uphill_cost: 7 } as any)
-
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
     act(() => {
@@ -358,51 +322,5 @@ describe('useRoutePlanner loading without an initial profile', () => {
       } as any)
     })
     expect(result.current.scalePin).toBeNull()
-  })
-
-  it('loadRoute leitet heutige Defaults fuer Legacy-Profil outdoor aus der Sportart ab', async () => {
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockImplementation((profile: string) => ({ profile, uphill_cost: 7 }) as any)
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'mtb', uphill_cost: 5 } as any)
-
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => {
-      expect(result.current.profile.status).toBe('ready')
-    })
-
-    vi.mocked(fetchProfileDefaults).mockClear()
-    vi.mocked(cacheServerDefaults).mockClear()
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-
-    act(() => {
-      result.current.loadRoute({
-        id: 'legacy-outdoor-route',
-        profile: 'outdoor',
-        sport_type: 'cycling',
-        sub_type: 'mountain',
-        waypoints: [],
-        segments: [],
-        total_distance_m: 0,
-        total_elevation_gain: 0,
-        total_elevation_loss: 0,
-        name: 'Legacy Outdoor Route',
-        route_schema_version: 1,
-        created_at: '',
-        updated_at: '',
-      } as any)
-    })
-
-    await waitFor(() => {
-      expect(fetchProfileDefaults).toHaveBeenCalledWith('mtb')
-    })
-    expect(fetchProfileDefaults).not.toHaveBeenCalledWith('outdoor')
-    expect(cacheServerDefaults).toHaveBeenCalledWith('mtb', expect.objectContaining({ profile: 'mtb' }))
-    expect(addToastMock).not.toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Profil-Defaults konnten nicht geladen werden',
-      }),
-    )
   })
 })

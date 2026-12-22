@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
@@ -27,24 +28,19 @@ vi.mock('@/api/routes', () => ({
   }),
 }))
 
-vi.mock('@/lib/routingProfiles', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/routingProfiles')>('@/lib/routingProfiles')
-  return {
-    ...actual,
-    getProfileDefaults: vi.fn().mockReturnValue({ profile: 'hiking' }),
-    cacheServerDefaults: vi.fn(),
-  }
-})
-
 describe('ProfileEditor highway labels', () => {
   it('renders highway cost labels from the locale catalog', async () => {
     await i18n.changeLanguage('de')
 
-    render(<ProfileEditor config={{ profile: 'hiking' }} onChange={vi.fn()} />)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProfileEditor config={{ profile: 'hiking' }} onChange={vi.fn()} />
+      </QueryClientProvider>,
+    )
 
     fireEvent.click(await screen.findByRole('button', { name: /Wegekosten/i }))
 
-    expect(screen.getByText('Pfad')).toBeInTheDocument()
+    expect(await screen.findByText('Pfad')).toBeInTheDocument()
     expect(screen.getByText('Wirtschaftsweg (Basis)')).toBeInTheDocument()
     expect(screen.queryByText('Path')).not.toBeInTheDocument()
     expect(screen.queryByText('Track (base)')).not.toBeInTheDocument()
