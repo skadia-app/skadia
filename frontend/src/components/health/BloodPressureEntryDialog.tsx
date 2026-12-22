@@ -89,7 +89,7 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
   const category = canPreview ? classifyBloodPressure(systolic, diastolic) : null
 
   const mutation = useHealthEntryMutation(createBloodPressure, () => {
-    queryClient.invalidateQueries({ queryKey: ['health', 'blood-pressure'] })
+    queryClient.invalidateQueries({ queryKey: ['health'] })
     addToast({ type: 'success', title: t('healthDialogs.bloodPressure.saved') })
     onClose()
   })

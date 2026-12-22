@@ -77,8 +77,7 @@ export default function WeightEntryDialog({ onClose }: Props) {
   const canSubmit = isWeightValid
 
   const mutation = useHealthEntryMutation(createWeightEntry, () => {
-    queryClient.invalidateQueries({ queryKey: ['health-weight'] })
-    queryClient.invalidateQueries({ queryKey: ['health-overview'] })
+    queryClient.invalidateQueries({ queryKey: ['health'] })
     addToast({ type: 'success', title: t('healthDialogs.weight.saved') })
     onClose()
   })
