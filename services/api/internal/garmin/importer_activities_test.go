@@ -23,7 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
-func TestLoadActivityIDMapShards(t *testing.T) {
+func TestLoadActivitySummaryIndexShards(t *testing.T) {
 	dir := t.TempDir()
 	fitness := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Fitness")
 	if err := os.MkdirAll(fitness, 0755); err != nil {
@@ -50,7 +50,8 @@ func TestLoadActivityIDMapShards(t *testing.T) {
 	}
 	want := map[int64]int64{1700000000: 101, 1700000001: 0, 1700000002: 0, 1700000004: 0}
 	src := NewDirSource(dir)
-	got, complete := loadActivityIDMap(src, &ImportResult{})
+	index := loadActivitySummaryIndex(src, &ImportResult{})
+	got, complete := index.byStartTime, index.complete
 	if !complete || !reflect.DeepEqual(got, want) {
 		t.Fatalf("map = %v, complete = %v; want %v, true", got, complete, want)
 	}
@@ -65,19 +66,21 @@ func TestLoadActivityIDMapShards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fitness, "c_summarizedActivities.json"), []byte("not json"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, complete = loadActivityIDMap(src, &ImportResult{})
+	index = loadActivitySummaryIndex(src, &ImportResult{})
+	got, complete = index.byStartTime, index.complete
 	if complete || !reflect.DeepEqual(got, want) {
 		t.Fatalf("partial map = %v, complete = %v; want %v, false", got, complete, want)
 	}
 }
 
-func TestLoadActivityIDMapMissing(t *testing.T) {
-	got, complete := loadActivityIDMap(NewDirSource(t.TempDir()), &ImportResult{})
-	if got != nil || !complete {
-		t.Fatalf("map = %v, complete = %v; want nil, true", got, complete)
+func TestLoadActivitySummaryIndexMissing(t *testing.T) {
+	index := loadActivitySummaryIndex(NewDirSource(t.TempDir()), &ImportResult{})
+	got := index.byStartTime
+	if len(got) != 0 || !index.complete {
+		t.Fatalf("map = %v, complete = %v; want none, true", got, index.complete)
 	}
 	if resolved := resolveGarminActivityID(got, time.Unix(1700000000, 0)); resolved != 0 {
-		t.Errorf("nil map resolved to %d", resolved)
+		t.Errorf("empty map resolved to %d", resolved)
 	}
 }
 
@@ -95,7 +98,7 @@ func writeGarminSummarizedFixture(t *testing.T, content string) *DirSource {
 	return NewDirSource(dir)
 }
 
-func TestLoadActivityIDMapExcludesChildrenAndResolvesNearestWithin60s(t *testing.T) {
+func TestLoadActivitySummaryIndexExcludesChildrenAndResolvesNearestWithin60s(t *testing.T) {
 	baseTS := int64(1720000000)
 	src := writeGarminSummarizedFixture(t, `[{
 		"summarizedActivitiesExport": [
@@ -110,10 +113,11 @@ func TestLoadActivityIDMapExcludesChildrenAndResolvesNearestWithin60s(t *testing
 		]
 	}]`)
 
-	idMap, ok := loadActivityIDMap(src, &ImportResult{})
-	if !ok {
-		t.Fatal("loadActivityIDMap ok = false, want true")
+	index := loadActivitySummaryIndex(src, &ImportResult{})
+	if !index.complete {
+		t.Fatal("complete = false, want true")
 	}
+	idMap := index.byStartTime
 
 	// Multisport parent must not collide with its child leg sharing the same start second.
 	if got := resolveGarminActivityID(idMap, time.Unix(baseTS, 0)); got != 910001 {

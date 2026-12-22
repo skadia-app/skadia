@@ -156,7 +156,7 @@ func (s *Service) ProcessMultisport(
 		merged[0].ImportGearIDs = meta.ImportGearIDs
 		merged[0].ImportGearUnavailable = meta.ImportGearUnavailable
 		if !resuming && meta.ConflictStrategy != StrategyReplaceAll {
-			count, err := EnrichActivity(ctx, s.DB, parent.ID, parent, merged[0])
+			count, err := enrichActivity(ctx, s.DB, parent.ID, parent, merged[0], meta.PreserveExistingSport)
 			if err != nil {
 				return nil, fmt.Errorf("enrich merged recording: %w", err)
 			}
@@ -275,13 +275,18 @@ func (s *Service) ProcessMultisport(
 		}
 	}
 	childCtx := database.WithDeferredParentMetrics(ctx, parent.ID)
-	childMeta := ImportMetadata{ParentID: parent.ID, SourcePlatform: meta.SourcePlatform, ConflictStrategy: meta.ConflictStrategy}
+	childMeta := ImportMetadata{
+		ParentID:              parent.ID,
+		SourcePlatform:        meta.SourcePlatform,
+		ConflictStrategy:      meta.ConflictStrategy,
+		PreserveExistingSport: meta.PreserveExistingSport,
+	}
 	for i, data := range sessions {
 		data.FileHash = oldHashes[i]
 		var child *ActivityResult
 		storedLeg := existing[oldHashes[i]]
 		if resuming && storedLeg != nil && storedLeg.ImportPendingHash == nil {
-			child = &ActivityResult{ActivityID: storedLeg.ID, Status: "skipped"}
+			child = &ActivityResult{ActivityID: storedLeg.ID, Status: "skipped", Stored: storedLeg}
 		} else if different && !replace {
 			// A richer export may fill missing fields, but trading only some
 			// legs for another file would break the one-original invariant.
@@ -292,11 +297,11 @@ func (s *Service) ProcessMultisport(
 			if stored == nil || stored.UserID != userID || stored.ParentID == nil || *stored.ParentID != parent.ID {
 				return nil, fmt.Errorf("multisport leg %d changed during import", i+1)
 			}
-			count, err := EnrichActivity(childCtx, s.DB, stored.ID, stored, data)
+			count, err := enrichActivity(childCtx, s.DB, stored.ID, stored, data, meta.PreserveExistingSport)
 			if err != nil {
 				return nil, fmt.Errorf("enrich multisport leg %d: %w", i+1, err)
 			}
-			child = &ActivityResult{ActivityID: stored.ID, Status: "skipped"}
+			child = &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
 			if count > 0 {
 				child.Status = "enriched"
 			}

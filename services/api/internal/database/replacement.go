@@ -13,7 +13,11 @@ import (
 // governed totals together. It uses the reprocess conversion for every metric,
 // including the distinction between absent and explicitly measured zeroes.
 // The caller holds the post-process lock and has registered the previous gear.
-func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, data *model.ActivityData, replacedFile bool) error {
+// When preserveSport is true, the stored sport tuple and sport modifiers are
+// preserved even if sport_type_is_manual is false. The parsed reference then
+// stays as well, so that details a service added to the new data do not reach
+// the activity when it is reprocessed.
+func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, data *model.ActivityData, replacedFile, preserveSport bool) error {
 	file := FileTotalsFromData(data)
 	if data.FileFormat != "" {
 		// A stored original retains its format until the new one is linked.
@@ -25,15 +29,30 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 		if _, err := loadValueRowsForUpdate(ctx, tx, id); err != nil {
 			return err
 		}
-		// Preserve a manual sport tuple and its modifiers, and the existing
-		// commute decision even when replacing the effective sport.
+		// Preserve a manual sport tuple and its modifiers (or any existing sport
+		// when the caller requests preservation), and the existing commute
+		// decision even when replacing the effective sport.
 		snapshot := *data
 		var manual bool
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(sport_type_is_manual, false), is_commute
-			FROM activities WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID).Scan(&manual, &snapshot.IsCommute); err != nil {
+		var storedSport, storedSubType, parsedSport, parsedSubType *string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(sport_type_is_manual, false), is_commute,
+				sport_type, sub_type, parsed_sport_type, parsed_sub_type
+			FROM activities WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID).Scan(&manual, &snapshot.IsCommute,
+			&storedSport, &storedSubType, &parsedSport, &parsedSubType); err != nil {
 			return err
 		}
-		query, args := buildActivityMetricsUpdateSQL(id, &snapshot, !manual)
+		if parsedSport == nil && !manual {
+			parsedSport, parsedSubType = storedSport, storedSubType
+		}
+		if preserveSport && parsedSport != nil {
+			// With the sport kept, the tuple only updates the reference.
+			snapshot.SportType, snapshot.SubType = *parsedSport, ""
+			if parsedSubType != nil {
+				snapshot.SubType = *parsedSubType
+			}
+		}
+		keepSport := manual || preserveSport
+		query, args := buildActivityMetricsUpdateSQL(id, &snapshot, !keepSport)
 		if _, err := tx.Exec(ctx, query, args...); err != nil {
 			return fmt.Errorf("replace parser metrics: %w", err)
 		}
@@ -43,7 +62,7 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 			exclude_from_heatmap=CASE WHEN $3 THEN exclude_from_heatmap ELSE is_virtual END,
 			rule_unavailable_sources=ARRAY(SELECT DISTINCT k FROM
 				unnest(rule_unavailable_sources || $4::text[]) k ORDER BY k)
-			WHERE id=$1 AND user_id=$2`, id, userID, manual, ImportRuleSources()); err != nil {
+			WHERE id=$1 AND user_id=$2`, id, userID, keepSport, ImportRuleSources()); err != nil {
 			return fmt.Errorf("invalidate replacement inputs: %w", err)
 		}
 		if err := setReplacedFileIdentity(ctx, tx, id, data.FileHash, data.FileFormat, data.OriginalName); err != nil {

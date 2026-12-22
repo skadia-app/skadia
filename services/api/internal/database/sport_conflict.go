@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type SportConflictResolution struct {
@@ -83,24 +87,53 @@ func (db *DB) ResolveSportConflict(ctx context.Context, activityID, userID strin
 }
 
 // QueueSportConflict asks the user about an activity's sport: it adds the
-// question to the import queue and flags the activity in one statement. An
-// activity has at most one pending question.
+// question to the import queue and flags the activity in one transaction. An
+// activity has at most one pending question, and what the same platform
+// reported is not asked again once the user has answered.
 func (db *DB) QueueSportConflict(ctx context.Context, userID, activityID string, metadata map[string]any) error {
 	raw, err := json.Marshal(metadata)
 	if err != nil {
 		return fmt.Errorf("queue sport conflict: %w", err)
 	}
-	_, err = db.Pool.Exec(ctx, `
-		WITH queued AS (
+	platform := maps.Clone(metadata)
+	maps.DeleteFunc(platform, func(key string, _ any) bool { return !strings.HasPrefix(key, "platform_") })
+	reported, err := json.Marshal(platform)
+	if err != nil {
+		return fmt.Errorf("queue sport conflict: %w", err)
+	}
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// Parallel imports wait here and then see each other's question.
+		var pending bool
+		if err := tx.QueryRow(ctx,
+			`SELECT sport_conflict_pending FROM activities WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+			activityID, userID).Scan(&pending); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO import_queue (user_id, queue_type, original_filename, content_type, metadata)
 			SELECT $1::uuid, 'sport_conflict', '', '', $3::jsonb
 			WHERE NOT EXISTS (
 				SELECT 1 FROM import_queue
-				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict'
-				  AND metadata->>'activity_id' = $2::text AND status = 'pending'
-			))
-		UPDATE activities SET sport_conflict_pending = true
-		WHERE id = $2::text::uuid AND user_id = $1::uuid AND NOT sport_conflict_pending`, userID, activityID, raw)
+				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict' AND status = 'pending'
+				  AND metadata->>'activity_id' = $2::text)
+			  AND NOT EXISTS (
+				SELECT 1 FROM import_queue
+				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict' AND status <> 'pending'
+				  AND metadata->>'activity_id' = $2::text AND metadata @> $4::jsonb)`,
+			userID, activityID, raw, reported); err != nil {
+			return err
+		}
+		if pending {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE activities SET sport_conflict_pending = true
+			WHERE id = $2::text::uuid AND user_id = $1::uuid AND EXISTS (
+				SELECT 1 FROM import_queue
+				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict' AND status = 'pending'
+				  AND metadata->>'activity_id' = $2::text)`, userID, activityID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("queue sport conflict: %w", err)
 	}

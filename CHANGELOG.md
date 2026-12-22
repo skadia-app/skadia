@@ -13,6 +13,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A map layer with raster tiles can be limited to the area it covers, so no tiles are requested outside of it, and can use tiles of 512 pixels. The API fields are `tile_size` and `bounds_west`, `bounds_south`, `bounds_east` and `bounds_north`; the four sides are set or cleared together. Exports and imports keep them.
 - Activity details show the device timer separately from duration and moving time when the recording provides an exact value. A stopped timer can read zero. An unknown timer stays hidden.
 - Garmin imports link all recorded gear to an activity with a single sport, such as a bike and shoes. The item that fits the sport best becomes the main gear, and every item counts the activity once in its usage. Main gear you chose yourself stays.
+- Garmin activity imports use the activity type from Garmin Connect to fill in a missing subtype, such as mountain biking, and the electric, indoor and virtual settings of new activities. Virtual activities are left out of the heatmap. If the recording and Garmin Connect name different sports or subtypes, the import queue asks which one is right. Existing activities keep their sport unless they have none, and the queue only asks about real contradictions, never about a sport you chose yourself.
 
 ### Changed
 
@@ -57,6 +58,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Strava imports check privacy zones before importing activities. An unreadable or ambiguous zone file, including one that lists the same address with different areas, stops the import. Existing zones with the same name stay unchanged.
 - Garmin and Strava export jobs show localized errors with the affected item number where available. Export, hot folder, upload and URL history entries omit source names. Strava imports also report gear files they cannot read.
 - Garmin course imports find courses in the current and older export layouts, keep distinct courses that share a name when course IDs are missing, recognize road cycling courses and store named course waypoints, also from FIT files. GPX exports contain them, but the route planner does not show them yet. Courses you imported earlier do not receive waypoints afterwards.
+- A sport question you have answered does not come back when you import the same Garmin, Strava or Komoot activity again.
 - Importing a route with elevation data again recognizes the identical route right away.
 - Garmin activity imports find the Garmin Connect ID of multisport recordings and of files whose start time differs slightly from the export summary.
 - Garmin imports of multisport activities respect the date filter, link the recorded gear to each leg and no longer store another copy of files that were already imported.

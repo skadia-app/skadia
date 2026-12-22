@@ -3,6 +3,8 @@ package importer
 import (
 	"context"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // ImportMetadata carries platform-specific identifiers from the platform importer.
@@ -23,15 +25,21 @@ type ImportMetadata struct {
 	// StoreOriginal, when set and fileID is empty, is invoked by ProcessMultisport
 	// only after duplicate and conflict checks confirm the original must be stored.
 	StoreOriginal func(ctx context.Context) (string, error)
+	// PreserveExistingSport prevents duplicate enrichment or replacement from
+	// modifying an already-stored activity's sport tuple or sport modifiers
+	// (even when sport_type_is_manual is false). The importer queues a sport
+	// conflict instead of overriding another platform's sport.
+	PreserveExistingSport bool
 }
 
 // ActivityResult is returned by ProcessActivity.
 type ActivityResult struct {
 	ActivityID            string
-	Status                string   // "created" | "enriched" | "replaced" | "skipped"
-	PlatformIDsBackfilled []string // e.g. ["strava_activity_id"]
-	ResumeStorage         bool     // The original failed to link on the first attempt.
-	PostProcessRequired   bool     // true when imported child data must be written for this result
+	Status                string          // "created" | "enriched" | "replaced" | "skipped"
+	PlatformIDsBackfilled []string        // e.g. ["strava_activity_id"]
+	ResumeStorage         bool            // The original failed to link on the first attempt.
+	PostProcessRequired   bool            // true when imported child data must be written for this result
+	Stored                *model.Activity // the activity as it was before this import, nil for a new one
 }
 
 func (r *ActivityResult) ShouldPostProcess() bool {

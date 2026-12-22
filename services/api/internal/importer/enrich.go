@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // buildEnrichFields erstellt die Map der zu aktualisierenden Felder für EnrichActivity.
@@ -69,7 +71,7 @@ func duplicateSportUpdateFields(existing *model.Activity, newData *model.Activit
 		existingSubType = *existing.SubType
 	}
 
-	if existing.SportType == "" || existing.SportType == "generic" || existing.SportType == "unknown" {
+	if sport.IsUnspecified(existing.SportType) {
 		fields["sport_type"] = newData.SportType
 		fields["sub_type"] = nilIfEmptySportField(newData.SubType)
 		fields["parsed_sport_type"] = newData.SportType
@@ -123,6 +125,12 @@ func isDifferentFile(existing *model.Activity, newData *model.ActivityData) bool
 // (FillMissingOnly); the plausibility check then re-evaluates the activity.
 // Gibt die Anzahl übermittelter Felder zurück (nicht alle werden notwendigerweise geschrieben).
 func EnrichActivity(ctx context.Context, db *database.DB, existingID string, existing *model.Activity, newData *model.ActivityData) (int, error) {
+	return enrichActivity(ctx, db, existingID, existing, newData, false)
+}
+
+// enrichActivity is EnrichActivity; preserveSport keeps a specific stored
+// sport and its modifiers.
+func enrichActivity(ctx context.Context, db *database.DB, existingID string, existing *model.Activity, newData *model.ActivityData, preserveSport bool) (int, error) {
 	if newData == nil {
 		return 0, nil
 	}
@@ -130,6 +138,14 @@ func EnrichActivity(ctx context.Context, db *database.DB, existingID string, exi
 	directFields := duplicateSportUpdateFields(existing, newData)
 	for col := range directFields {
 		delete(fields, col)
+	}
+	if preserveSport && !sport.IsUnspecified(existing.SportType) {
+		directFields = nil
+	}
+	_, sportChanges := directFields["sport_type"]
+	_, subTypeChanges := directFields["sub_type"]
+	if !sportChanges && !subTypeChanges && existing.SportType != "" {
+		recomputeMovingTimeForStoredSport(existing, newData)
 	}
 	if len(fields) > 0 {
 		if err := db.UpdateEnrichmentFieldsSafe(ctx, existingID, fields); err != nil {
@@ -172,17 +188,31 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if existing == nil {
 		return fmt.Errorf("activity no longer exists")
 	}
-	return s.replaceActivityLocked(ctx, existing, newData)
+	return s.replaceActivityLocked(ctx, existing, newData, false)
 }
 
-func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Activity, data *model.ActivityData) error {
+// recomputeMovingTimeForStoredSport makes the moving time of new data follow
+// the sport the activity keeps.
+func recomputeMovingTimeForStoredSport(existing *model.Activity, data *model.ActivityData) {
+	var subType string
+	if existing.SubType != nil {
+		subType = *existing.SubType
+	}
+	activityutil.RecomputeMovingTimeForSport(data, existing.SportType, subType)
+}
+
+func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Activity, data *model.ActivityData, preserveSport bool) error {
+	preserveSport = preserveSport && !sport.IsUnspecified(existing.SportType)
+	if preserveSport || existing.SportTypeIsManual {
+		recomputeMovingTimeForStoredSport(existing, data)
+	}
 	// Register before changing even the elapsed time. Writing the pending
 	// file identity opens a bounded handoff until PostProcess takes the
 	// activity lock, assigns the imported gear and completes the refresh.
 	if err := s.DB.BeginRuleGearImport(ctx, existing.UserID, existing.ID, ""); err != nil {
 		return fmt.Errorf("begin replacement gear import: %w", err)
 	}
-	if err := s.DB.ReplaceActivityMetrics(ctx, existing.UserID, existing.ID, data, isDifferentFile(existing, data)); err != nil {
+	if err := s.DB.ReplaceActivityMetrics(ctx, existing.UserID, existing.ID, data, isDifferentFile(existing, data), preserveSport); err != nil {
 		s.abortGearImport(ctx, existing.UserID, existing.ID)
 		return err
 	}

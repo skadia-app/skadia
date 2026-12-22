@@ -52,6 +52,15 @@ func hasConcreteSubType(subType string) bool {
 	return CanonicalSubTypeID(subType) != ""
 }
 
+// IsUnspecified reports whether a sport type names no specific sport.
+func IsUnspecified(sportType string) bool {
+	switch CanonicalSportTypeID(sportType) {
+	case "", GenericSportType, UnknownSportType:
+		return true
+	}
+	return false
+}
+
 func ApplyModifierPatch(values ModifierValues, patch ModifierPatch) ModifierValues {
 	for _, key := range SportModifierKeysWithCapability("modifier_patch") {
 		value := modifierPatchValue(patch, key)

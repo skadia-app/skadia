@@ -28,13 +28,34 @@ func SportSnapshotOf(data *model.ActivityData) SportSnapshot {
 	}
 }
 
+// StoredSport returns the sport of a stored activity and the service or file
+// format it came from, empty if unknown.
+func StoredSport(a *model.Activity) (SportSnapshot, string) {
+	stored := SportSnapshot{Sport: a.SportType, IsElectric: a.IsElectric, IsIndoor: a.IsIndoor, IsVirtual: a.IsVirtual}
+	if a.SubType != nil {
+		stored.SubType = *a.SubType
+	}
+	switch {
+	case a.StravaActivityID != nil:
+		return stored, "strava"
+	case a.KomootTourID != nil:
+		return stored, "komoot"
+	case a.OriginalFileFormat != nil:
+		return stored, *a.OriginalFileFormat
+	}
+	return stored, ""
+}
+
 // DetailsDiffer reports whether two sources that agree on the sport name
 // different specific subtypes or modifiers. A missing subtype is no difference.
 func (s SportSnapshot) DetailsDiffer(other SportSnapshot) bool {
-	if s.HasSubType() && other.HasSubType() && s.SubType != other.SubType {
-		return true
-	}
-	return s.IsElectric != other.IsElectric || s.IsIndoor != other.IsIndoor || s.IsVirtual != other.IsVirtual
+	return s.SubTypesDiffer(other) || s.IsElectric != other.IsElectric || s.IsIndoor != other.IsIndoor || s.IsVirtual != other.IsVirtual
+}
+
+// SubTypesDiffer reports whether both sources name a specific subtype and the
+// two are not the same.
+func (s SportSnapshot) SubTypesDiffer(other SportSnapshot) bool {
+	return s.HasSubType() && other.HasSubType() && s.SubType != other.SubType
 }
 
 // HasSubType reports whether the subtype says more than the sport.
