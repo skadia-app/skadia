@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -63,8 +62,9 @@ func enteredByHand(source string) bool {
 // Construct statements once from fixed column lists. The database merges
 // values and their provenance together while holding the conflict lock.
 type healthStatement struct {
-	upsert  string
-	partial string
+	upsert   string
+	partial  string
+	assigned string // all columns but the key
 }
 
 func newHealthStatement(table, columns string) healthStatement {
@@ -94,6 +94,7 @@ func newHealthStatement(table, columns string) healthStatement {
 	}
 	list := strings.Join(fields, ", ")
 	return healthStatement{
+		assigned: assignments,
 		// The empty branch of the UNION gives the parameters the types of the
 		// columns. A new row passes the same rule with an empty stored record.
 		upsert: fmt.Sprintf(`WITH input AS (SELECT %[2]s FROM %[1]s WHERE false UNION ALL SELECT %[3]s)
@@ -151,6 +152,9 @@ func (db *DB) UpsertMobileSleep(ctx context.Context, s *model.HealthSleep) error
 		return db.UpsertHealthSleep(ctx, s)
 	}
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockSleep(ctx, tx, s.UserID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO health_sleep
 		    (user_id,calendar_date,sleep_start_utc,sleep_end_utc,source_type,metric_meta)
 		    VALUES ($1,$2,$2::date::timestamp AT TIME ZONE 'UTC',$2::date::timestamp AT TIME ZONE 'UTC',
@@ -179,76 +183,6 @@ func writePartialSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) err
 		return err
 	}
 	return writeHealth(ctx, tx, sleepStatement.partial, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, patch)
-}
-
-func prepareSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) (bool, error) {
-	if s.SleepStartUTC == nil || s.SleepEndUTC == nil {
-		// A partial assessment can supplement a known night, never redefine
-		// its endpoints or manufacture a window at midnight.
-		err := writePartialSleep(ctx, tx, s)
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = ErrIncompleteSleep
-		}
-		return false, err
-	}
-	if !s.SleepEndUTC.After(*s.SleepStartUTC) {
-		return false, ErrIncompleteSleep
-	}
-	if s.SourceType != "garmin_fit" && s.SourceType != "garmin" {
-		return true, nil
-	}
-	// Displace a chain of legacy start-day entries from newest to oldest.
-	// Their files may arrive later or never. Keep the entire row and use the
-	// account zone until the matching FIT supplies its actual wake date.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "sleep:"+s.UserID); err != nil {
-		return false, err
-	}
-	type move struct{ from, to string }
-	var moves []move
-	day := s.CalendarDate
-	for {
-		var wake, source string
-		var later, earlier, legacy, placeholder bool
-		err := tx.QueryRow(ctx, `SELECT to_char(sleep_end_utc AT TIME ZONE COALESCE(NULLIF(u.timezone,''),'UTC'),'YYYY-MM-DD'),
- h.source_type,sleep_start_utc >= $3, sleep_end_utc <= $4, metric_meta IS NULL,
- COALESCE(metric_meta->'sleep_start_utc' ? 'placeholder' OR metric_meta->'sleep_end_utc' ? 'placeholder', false)
- OR (h.source_type='mobile' AND sleep_start_utc=sleep_end_utc)
- FROM health_sleep h JOIN users u ON u.id=h.user_id
- WHERE h.user_id=$1 AND h.calendar_date=$2 FOR UPDATE OF h`, s.UserID, day, s.SleepEndUTC, s.SleepStartUTC).Scan(&wake, &source, &later, &earlier, &legacy, &placeholder)
-		if errors.Is(err, pgx.ErrNoRows) {
-			break
-		}
-		if err != nil {
-			return false, err
-		}
-		if day == s.CalendarDate && placeholder {
-			break
-		}
-		if day == s.CalendarDate && earlier {
-			return false, ErrHealthConflict
-		}
-		if day == s.CalendarDate && !later {
-			break
-		}
-		if source != "garmin_fit" || !legacy || wake <= day {
-			return false, ErrHealthConflict
-		}
-		moves = append(moves, move{day, wake})
-		day = wake
-	}
-	for _, m := range slices.Backward(moves) {
-		if _, err := tx.Exec(ctx, `UPDATE health_sleep SET calendar_date=$3 WHERE user_id=$1 AND calendar_date=$2`, s.UserID, m.from, m.to); err != nil {
-			return false, err
-		}
-	}
-	if s.SourceType == "garmin_fit" {
-		if err := moveHealthRecord(ctx, tx, sleepStatement, "health_sleep", "calendar_date",
-			"source_type='garmin_fit' AND sleep_start_utc=$3 AND sleep_end_utc=$4",
-			s.UserID, s.CalendarDate, s.SleepStartUTC, s.SleepEndUTC); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
 }
 
 // Reconcile only an identified import or a matching legacy device value.
