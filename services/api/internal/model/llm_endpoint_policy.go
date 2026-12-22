@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // ErrLLMEndpointBlocked is returned whenever an LLM endpoint violates SSRF or
@@ -84,84 +86,19 @@ var (
 		"ip6-localhost":         {},
 		"ip6-loopback":          {},
 	}
-
-	hardBlockedPrefixes = mustParsePrefixes(
-		"0.0.0.0/8",
-		"::/128",
-		"100.100.100.200/32",
-		"169.254.169.254/32",
-		"169.254.170.2/32",
-		"fd00:ec2::254/128",
-		"224.0.0.0/4",
-		"ff00::/8",
-		"255.255.255.255/32",
-		"240.0.0.0/4",
-	)
-
-	allowlistForbiddenPrefixes = mustParsePrefixes(
-		"0.0.0.0/8",
-		"::/128",
-		"127.0.0.0/8",
-		"::1/128",
-		"169.254.0.0/16",
-		"fe80::/10",
-		"fd00:ec2::254/128",
-		"224.0.0.0/4",
-		"ff00::/8",
-		"255.255.255.255/32",
-		"240.0.0.0/4",
-	)
-
-	exactForbiddenAllowlistIPs = []netip.Addr{
-		netip.MustParseAddr("100.100.100.200"),
-	}
-
-	restrictedByDefaultPrefixes = mustParsePrefixes(
-		"0.0.0.0/8",
-		"::/128",
-		"127.0.0.0/8",
-		"::1/128",
-		"10.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"100.64.0.0/10",
-		"169.254.0.0/16",
-		"fe80::/10",
-		"fc00::/7",
-		"fec0::/10",
-		"192.0.0.0/24",
-		"198.18.0.0/15",
-		"224.0.0.0/4",
-		"ff00::/8",
-		"240.0.0.0/4",
-		"255.255.255.255/32",
-		"64:ff9b::/96",
-		"64:ff9b:1::/48",
-		"2002::/16",
-		"2001::/32",
-		"::/96",
-		"::ffff:0:0:0/96",
-	)
-
-	prefixLoopbackV4  = netip.MustParsePrefix("127.0.0.0/8")
-	prefixLoopbackV6  = netip.MustParsePrefix("::1/128")
-	prefixLinkLocalV4 = netip.MustParsePrefix("169.254.0.0/16")
-	prefixLinkLocalV6 = netip.MustParsePrefix("fe80::/10")
-	prefixNAT64Well   = netip.MustParsePrefix("64:ff9b::/96")
-	prefixNAT64Local  = netip.MustParsePrefix("64:ff9b:1::/48")
-	prefix6to4        = netip.MustParsePrefix("2002::/16")
-	prefixTeredo      = netip.MustParsePrefix("2001::/32")
-	prefixIPv4Compat  = netip.MustParsePrefix("::/96")
-	prefixSIIT        = netip.MustParsePrefix("::ffff:0:0:0/96")
 )
 
-func mustParsePrefixes(raw ...string) []netip.Prefix {
-	out := make([]netip.Prefix, 0, len(raw))
-	for _, s := range raw {
-		out = append(out, netip.MustParsePrefix(s))
-	}
-	return out
-}
+const (
+	// llmHardBlocked can never be reached, whatever the allowlist says.
+	llmHardBlocked = outbound.Invalid | outbound.Unspecified | outbound.Metadata |
+		outbound.Multicast | outbound.FutureUse
+	// llmOpen can be reached without an allowlist entry.
+	llmOpen = outbound.Public | outbound.Documentation | outbound.Reserved
+	// llmNeverAllowlisted cannot be part of an allowlist entry. Metadata
+	// services are handled in validateAllowlistPrefix.
+	llmNeverAllowlisted = outbound.Unspecified | outbound.Loopback | outbound.LinkLocal |
+		outbound.Multicast | outbound.FutureUse
+)
 
 func currentLocalInterfaceIPs() map[netip.Addr]struct{} {
 	ips := make(map[netip.Addr]struct{})
@@ -316,17 +253,13 @@ func validateAllowlistPrefix(rawEntry string, prefix netip.Prefix) error {
 	if prefix.Bits() == 0 {
 		return fmt.Errorf("LLM_ALLOWED_ENDPOINTS entry %q must not use a /0 wildcard prefix", rawEntry)
 	}
-	for _, forbidden := range allowlistForbiddenPrefixes {
-		if prefix.Overlaps(forbidden) {
-			return fmt.Errorf("LLM_ALLOWED_ENDPOINTS entry %q overlaps forbidden IP range %s", rawEntry, forbidden)
-		}
+	if forbidden, ok := llmNeverAllowlisted.Overlap(prefix); ok {
+		return fmt.Errorf("LLM_ALLOWED_ENDPOINTS entry %q overlaps forbidden IP range %s", rawEntry, forbidden)
 	}
-	if prefix.IsSingleIP() {
-		for _, ip := range exactForbiddenAllowlistIPs {
-			if prefix.Addr() == ip {
-				return fmt.Errorf("LLM_ALLOWED_ENDPOINTS entry %q targets forbidden metadata IP %s", rawEntry, ip)
-			}
-		}
+	// An IPv4 range may contain a metadata address, because one lies in the
+	// middle of the shared range; it stays blocked on connecting.
+	if forbidden, ok := outbound.Metadata.Overlap(prefix); ok && (prefix.IsSingleIP() || prefix.Addr().Is6()) {
+		return fmt.Errorf("LLM_ALLOWED_ENDPOINTS entry %q targets forbidden metadata IP %s", rawEntry, forbidden.Addr())
 	}
 	return nil
 }
@@ -397,105 +330,31 @@ func isSkadiaInternalServiceHost(host string) bool {
 	return false
 }
 
-// ParseAndUnmapLLMIP parses an IP literal safely (rejecting zone IDs and
-// unmapping IPv4-mapped IPv6 including hex forms such as ::ffff:a9fe:a9fe).
-func ParseAndUnmapLLMIP(raw string) (netip.Addr, bool) {
-	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
-	if err != nil || addr.Zone() != "" {
-		return netip.Addr{}, false
-	}
-	return addr.Unmap(), true
-}
-
-func extractEmbeddedIPv4(addr netip.Addr) []netip.Addr {
-	if !addr.Is6() {
-		return nil
-	}
-	b := addr.As16()
-	var out []netip.Addr
-	switch {
-	case prefixNAT64Well.Contains(addr) || prefixNAT64Local.Contains(addr) || prefixIPv4Compat.Contains(addr) || prefixSIIT.Contains(addr):
-		out = append(out, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
-	case prefix6to4.Contains(addr):
-		out = append(out, netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
-	case prefixTeredo.Contains(addr):
-		out = append(out,
-			netip.AddrFrom4([4]byte{b[4], b[5], b[6], b[7]}),
-			netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]}),
-		)
-	}
-	return out
-}
-
 func isLoopbackLLMIP(addr netip.Addr) bool {
-	if prefixLoopbackV4.Contains(addr) || prefixLoopbackV6.Contains(addr) {
-		return true
-	}
-	return slices.ContainsFunc(extractEmbeddedIPv4(addr), prefixLoopbackV4.Contains)
+	return outbound.Loopback.MayReach(addr)
 }
 
 func isLinkLocalLLMIP(addr netip.Addr) bool {
-	if prefixLinkLocalV4.Contains(addr) || prefixLinkLocalV6.Contains(addr) {
-		return true
-	}
-	return slices.ContainsFunc(extractEmbeddedIPv4(addr), prefixLinkLocalV4.Contains)
+	return outbound.LinkLocal.MayReach(addr)
 }
 
 // IsHardBlockedLLMIP returns true for addresses that must never be reached by
 // LLM HTTP clients even when LLM_ALLOWED_ENDPOINTS is configured.
 func IsHardBlockedLLMIP(addr netip.Addr) bool {
-	if !addr.IsValid() || addr.Zone() != "" {
-		return true
-	}
-	addr = addr.Unmap()
-	for _, p := range hardBlockedPrefixes {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	for _, emb := range extractEmbeddedIPv4(addr) {
-		for _, p := range hardBlockedPrefixes {
-			if p.Contains(emb) {
-				return true
-			}
-		}
-	}
-	return false
+	return llmHardBlocked.MayReach(addr)
 }
 
 // IsRestrictedByDefaultLLMIP returns true for any private, loopback, link-local,
 // CGNAT, transition, or hard-blocked IP address.
 func IsRestrictedByDefaultLLMIP(addr netip.Addr) bool {
-	if !addr.IsValid() || addr.Zone() != "" {
-		return true
-	}
-	addr = addr.Unmap()
-	if IsHardBlockedLLMIP(addr) {
-		return true
-	}
-	for _, p := range restrictedByDefaultPrefixes {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	for _, emb := range extractEmbeddedIPv4(addr) {
-		for _, p := range restrictedByDefaultPrefixes {
-			if p.Contains(emb) {
-				return true
-			}
-		}
-	}
-	return false
+	return !llmOpen.Contain(addr)
 }
 
 // IsBlockedLLMIPString is a fail-closed helper for checking raw IP strings
 // against the default SSRF block policy.
 func IsBlockedLLMIPString(raw string) bool {
-	addr, ok := ParseAndUnmapLLMIP(raw)
-	if !ok {
-		return true
-	}
-	return IsRestrictedByDefaultLLMIP(addr)
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	return err != nil || IsRestrictedByDefaultLLMIP(addr)
 }
 
 func (p *LLMEndpointPolicy) isOwnContainerIP(addr netip.Addr) bool {
@@ -603,9 +462,54 @@ func (p *LLMEndpointPolicy) CheckStatic(host, effectivePort string, hasExplicitP
 	return nil
 }
 
-// EvaluateDial resolves host (using lookupFn), validates every resolved IP
-// against the unified SSRF policy, and returns the first verified IP literal
-// to dial directly (preventing DNS rebinding).
+// CheckHost checks what is known before host is resolved: internal services
+// and loopback names are never allowed, and the built-in local hosts only on
+// their ports or with an allowlist entry.
+func (p *LLMEndpointPolicy) CheckHost(host string, port uint16) error {
+	host = NormalizeLLMHostname(host)
+	if isSkadiaInternalServiceHost(host) {
+		return fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
+	}
+	if _, isLoopback := loopbackHostnames[host]; isLoopback {
+		return fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
+	}
+	if isBuiltinLocalLLMHost(host) && !isBuiltinLocalEndpoint(host, port) {
+		if _, allowed := p.allowsHostPort(host, port); !allowed {
+			return fmt.Errorf("%w: LLM api_base address %s:%d is not allowed", ErrLLMEndpointBlocked, host, port)
+		}
+	}
+	return nil
+}
+
+// CheckAddr checks one address host resolves to.
+func (p *LLMEndpointPolicy) CheckAddr(host string, port uint16, addr netip.Addr) error {
+	host = NormalizeLLMHostname(host)
+	if IsHardBlockedLLMIP(addr) || p.isOwnContainerIP(addr) {
+		return fmt.Errorf("%w: resolves to blocked IP %s", ErrLLMEndpointBlocked, addr)
+	}
+	rule, allowed := p.allowsHostPort(host, port)
+	builtin := isBuiltinLocalLLMHost(host)
+	if !allowed && !builtin {
+		if IsRestrictedByDefaultLLMIP(addr) && !p.AllowsIPPort(addr, port) {
+			return fmt.Errorf("%w: resolves to blocked private IP %s", ErrLLMEndpointBlocked, addr)
+		}
+		return nil
+	}
+	// Note: rootless Podman resolves host.containers.internal to 169.254.1.2
+	// (link-local, non-metadata). Allow that for host.containers.internal only.
+	if isLoopbackLLMIP(addr) || (isLinkLocalLLMIP(addr) && host != "host.containers.internal") {
+		return fmt.Errorf("%w: resolves to blocked local IP %s", ErrLLMEndpointBlocked, addr)
+	}
+	// The built-in local hosts are trusted by name; a pinned range does not
+	// restrict them.
+	if !builtin && rule.pinnedCIDR != nil && !rule.pinnedCIDR.Contains(addr.Unmap()) {
+		return fmt.Errorf("%w: resolved IP %s is outside pinned CIDR %s", ErrLLMEndpointBlocked, addr, rule.pinnedCIDR)
+	}
+	return nil
+}
+
+// EvaluateDial resolves host with lookupFn and returns the first address
+// to connect to if the policy allows host and every address it resolves to.
 func (p *LLMEndpointPolicy) EvaluateDial(
 	ctx context.Context,
 	host, port string,
@@ -619,104 +523,26 @@ func (p *LLMEndpointPolicy) EvaluateDial(
 	if err != nil {
 		return "", fmt.Errorf("LLM api_base port invalid: %w", err)
 	}
-	if isSkadiaInternalServiceHost(host) {
-		return "", fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
+	if err := p.CheckHost(host, portNum); err != nil {
+		return "", err
 	}
-	if _, isLoopback := loopbackHostnames[host]; isLoopback {
-		return "", fmt.Errorf("%w: host %q", ErrLLMEndpointBlocked, host)
+	addrs, err := outbound.Resolve(ctx, lookupFn, host, func(addr netip.Addr) error {
+		return p.CheckAddr(host, portNum, addr)
+	})
+	if err != nil {
+		return "", err
 	}
-	if lookupFn == nil {
-		lookupFn = net.DefaultResolver.LookupHost
-	}
+	return addrs[0].Unmap().String(), nil
+}
 
-	// Case 1: Built-in local container/host hostnames (ollama, host.containers.internal).
-	if isBuiltinLocalLLMHost(host) {
-		_, explicitlyAllowed := p.allowsHostPort(host, portNum)
-		if !isBuiltinLocalEndpoint(host, portNum) && !explicitlyAllowed {
-			return "", fmt.Errorf("%w: LLM api_base address %s is not allowed", ErrLLMEndpointBlocked, net.JoinHostPort(host, port))
-		}
-		ips, err := lookupFn(ctx, host)
-		if err != nil {
-			return "", fmt.Errorf("LLM DNS resolution failed: %w", err)
-		}
-		if len(ips) == 0 {
-			return "", fmt.Errorf("LLM DNS resolution returned no addresses")
-		}
-		var first netip.Addr
-		for _, ipStr := range ips {
-			addr, ok := ParseAndUnmapLLMIP(ipStr)
-			if !ok || IsHardBlockedLLMIP(addr) || p.isOwnContainerIP(addr) || isLoopbackLLMIP(addr) {
-				return "", fmt.Errorf("%w: resolves to blocked IP %s", ErrLLMEndpointBlocked, ipStr)
-			}
-			// Note: rootless Podman resolves host.containers.internal to 169.254.1.2
-			// (link-local, non-metadata). Allow that for host.containers.internal only.
-			if host != "host.containers.internal" && isLinkLocalLLMIP(addr) {
-				return "", fmt.Errorf("%w: resolves to blocked link-local IP %s", ErrLLMEndpointBlocked, ipStr)
-			}
-			if !first.IsValid() {
-				first = addr
-			}
-		}
-		return first.String(), nil
+// Dialer returns a dialer that connects only to endpoints the policy allows.
+func (p *LLMEndpointPolicy) Dialer() *outbound.Dialer {
+	return &outbound.Dialer{
+		CheckHost: p.CheckHost,
+		CheckAddr: func(_ context.Context, host string, port uint16, addr netip.Addr) error {
+			return p.CheckAddr(host, port, addr)
+		},
+		Lookup:  p.lookup,
+		Timeout: 30 * time.Second,
 	}
-
-	// Case 2: Explicit allowlisted hostname from LLM_ALLOWED_ENDPOINTS.
-	if rule, ok := p.allowsHostPort(host, portNum); ok {
-		ips, err := lookupFn(ctx, host)
-		if err != nil {
-			return "", fmt.Errorf("LLM DNS resolution failed: %w", err)
-		}
-		if len(ips) == 0 {
-			return "", fmt.Errorf("LLM DNS resolution returned no addresses")
-		}
-		var first netip.Addr
-		for _, ipStr := range ips {
-			addr, ok := ParseAndUnmapLLMIP(ipStr)
-			if !ok || IsHardBlockedLLMIP(addr) || p.isOwnContainerIP(addr) {
-				return "", fmt.Errorf("%w: resolves to blocked IP %s", ErrLLMEndpointBlocked, ipStr)
-			}
-			if isLoopbackLLMIP(addr) || isLinkLocalLLMIP(addr) {
-				return "", fmt.Errorf("%w: resolves to blocked local IP %s", ErrLLMEndpointBlocked, ipStr)
-			}
-			if rule.pinnedCIDR != nil && !rule.pinnedCIDR.Contains(addr) {
-				return "", fmt.Errorf("%w: resolved IP %s is outside pinned CIDR %s", ErrLLMEndpointBlocked, addr, rule.pinnedCIDR)
-			}
-			if !first.IsValid() {
-				first = addr
-			}
-		}
-		return first.String(), nil
-	}
-
-	// Case 3: Literal IP or arbitrary hostname.
-	var rawIPs []string
-	if addr, err := netip.ParseAddr(host); err == nil {
-		if addr.Zone() != "" {
-			return "", fmt.Errorf("%w: IP %q must not include a zone ID", ErrLLMEndpointBlocked, host)
-		}
-		rawIPs = []string{addr.Unmap().String()}
-	} else {
-		rawIPs, err = lookupFn(ctx, host)
-		if err != nil {
-			return "", fmt.Errorf("LLM DNS resolution failed: %w", err)
-		}
-		if len(rawIPs) == 0 {
-			return "", fmt.Errorf("LLM DNS resolution returned no addresses")
-		}
-	}
-
-	var first netip.Addr
-	for _, ipStr := range rawIPs {
-		addr, ok := ParseAndUnmapLLMIP(ipStr)
-		if !ok || IsHardBlockedLLMIP(addr) || p.isOwnContainerIP(addr) {
-			return "", fmt.Errorf("%w: resolves to blocked IP %s", ErrLLMEndpointBlocked, ipStr)
-		}
-		if IsRestrictedByDefaultLLMIP(addr) && !p.AllowsIPPort(addr, portNum) {
-			return "", fmt.Errorf("%w: resolves to blocked private IP %s", ErrLLMEndpointBlocked, addr)
-		}
-		if !first.IsValid() {
-			first = addr
-		}
-	}
-	return first.String(), nil
 }

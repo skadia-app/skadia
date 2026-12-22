@@ -65,7 +65,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Deleting a parent component clears its children’s parent links. Deleting its gear removes components on that item; linked children on other gear remain.
 - Restoring a data export keeps the link between a gear component and its parent component, whatever their order in the export.
 - Saving a gear item together with components added in the edit form no longer fails with a server error.
-- Webhooks and downloads from a file link reach a server with several addresses even if the first address does not answer.
+- Webhooks, downloads from a file link and language model endpoints reach a server with several addresses even if the first address does not answer.
 - Activity duration now includes pauses from start to finish, including long breaks between recorded sections. Trimming, splitting, merging and recalculating activities use the same time boundaries. Generated FIT and TCX files keep the full duration.
 - Operating hours of gear and components now count the device timer, or moving time when no timer was recorded, instead of the duration with its pauses. Totals can therefore drop the next time an item is updated, which also affects cost per hour and automation rules. Service reminders based on operating hours can appear later.
 - Deleting a leg of a multisport activity updates the totals of the whole activity. Recalculating a manually entered multisport activity keeps its values.

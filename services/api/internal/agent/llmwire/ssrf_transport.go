@@ -19,11 +19,7 @@ func NewSSRFProtectedHTTPClientWithPolicy(timeout time.Duration, policy *model.L
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-		Transport: &http.Transport{
-			DialContext:         ssrfProtectedDialContextWithPolicy(policy, nil),
-			IdleConnTimeout:     30 * time.Second,
-			TLSHandshakeTimeout: 10 * time.Second,
-		},
+		Transport: ssrfProtectedTransport(policy, nil),
 	}
 }
 
@@ -43,37 +39,29 @@ func NewSSRFProtectedHTTPClient(timeout time.Duration, allowlist []string) *http
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-		Transport: &http.Transport{
-			DialContext:         ssrfProtectedDialContextWithPolicy(nil, allowed),
-			IdleConnTimeout:     30 * time.Second,
-			TLSHandshakeTimeout: 10 * time.Second,
-		},
+		Transport: ssrfProtectedTransport(nil, allowed),
 	}
 }
 
-func ssrfProtectedDialContextWithPolicy(
-	policy *model.LLMEndpointPolicy,
-	explicitTestAllowlist map[string]bool,
-) func(context.Context, string, string) (net.Conn, error) {
-	var dialer net.Dialer
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
+func ssrfProtectedTransport(policy *model.LLMEndpointPolicy, explicitTestAllowlist map[string]bool) *http.Transport {
+	transport := policy.Dialer().Transport()
+	transport.IdleConnTimeout = 30 * time.Second
+	checked := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if len(explicitTestAllowlist) > 0 {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
 			normHost := model.NormalizeLLMHostname(host)
 			key := net.JoinHostPort(normHost, strings.TrimSpace(port))
 			if explicitTestAllowlist[key] || explicitTestAllowlist[normHost+":"+strings.TrimSpace(port)] {
-				return dialer.DialContext(ctx, network, addr)
+				return new(net.Dialer).DialContext(ctx, network, addr)
 			}
 		}
-		dialIP, err := policy.EvaluateDial(ctx, host, port, net.DefaultResolver.LookupHost)
-		if err != nil {
-			return nil, err
-		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(dialIP, port))
+		return checked(ctx, network, addr)
 	}
+	return transport
 }
 
 func isBlockedLLMIP(ipStr string) bool {

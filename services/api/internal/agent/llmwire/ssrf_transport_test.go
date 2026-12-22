@@ -1,11 +1,15 @@
 package llmwire
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestIsBlockedLLMIP(t *testing.T) {
@@ -81,5 +85,31 @@ func TestSSRFProtectedHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	}
 	if targetCalled {
 		t.Fatal("redirect target was called despite CheckRedirect guard")
+	}
+}
+
+// The client connects only where the configured policy allows it.
+func TestSSRFProtectedHTTPClientAppliesThePolicy(t *testing.T) {
+	// A benchmark address is restricted by default, and hardly any server has one.
+	for _, tc := range []struct {
+		allowed string
+		blocked bool
+	}{
+		{"", true},
+		{"llm.example:8000", false},
+	} {
+		policy, err := model.ParseLLMEndpointAllowlist(tc.allowed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := NewSSRFProtectedHTTPClientWithPolicy(20*time.Millisecond, policy.WithLookupHost(
+			func(context.Context, string) ([]string, error) { return []string{"198.18.0.1"}, nil }))
+		resp, err := client.Get("http://llm.example:8000/v1/models")
+		if err == nil {
+			resp.Body.Close()
+		}
+		if errors.Is(err, model.ErrLLMEndpointBlocked) != tc.blocked {
+			t.Errorf("allowed %q: err = %v, want blocked = %v", tc.allowed, err, tc.blocked)
+		}
 	}
 }
