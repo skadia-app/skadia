@@ -396,9 +396,13 @@ func applyRoutePatch(route *model.PlannedRoute, fields map[string]json.RawMessag
 			target = &route.Profile
 		case "geometry_geojson":
 			target = &route.GeometryGeoJSON
+		// Decoding into the old list would keep fields of its entries that the
+		// new entry at the same position does not have, such as a name.
 		case "waypoints":
+			route.Waypoints = nil
 			target = &route.Waypoints
 		case "segments":
+			route.Segments = nil
 			target = &route.Segments
 		case "total_distance_m":
 			target = &route.TotalDistanceM

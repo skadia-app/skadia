@@ -393,3 +393,29 @@ func TestUpdateRoute_RoutingEngineSetAndPreserve_Integration(t *testing.T) {
 		t.Errorf("RoutingEngine should be NULL after explicit null PATCH; got %q", *got.RoutingEngine)
 	}
 }
+
+func TestApplyRoutePatch_ListEntriesDoNotInheritFields(t *testing.T) {
+	name := "Test spring"
+	r := &model.PlannedRoute{
+		Waypoints: []model.RouteWaypoint{{ID: "a"}, {ID: "spring", POIName: &name}, {ID: "b"}},
+		Segments: []model.RouteSegment{{
+			FromWaypoint:     "a",
+			ToWaypoint:       "spring",
+			ApproachFrom:     [][]float64{{11, 47}, {11.1, 47}},
+			ElevationProfile: json.RawMessage(`[{"dist_m":0,"ele_m":500}]`),
+		}, {FromWaypoint: "spring", ToWaypoint: "b"}},
+	}
+	fields := map[string]json.RawMessage{
+		"waypoints": json.RawMessage(`[{"id":"a"},{"id":"b"}]`),
+		"segments":  json.RawMessage(`[{"from_waypoint":"a","to_waypoint":"b"}]`),
+	}
+	if err := applyRoutePatch(r, fields); err != nil {
+		t.Fatalf("applyRoutePatch: %v", err)
+	}
+	if len(r.Waypoints) != 2 || r.Waypoints[1].ID != "b" || r.Waypoints[1].POIName != nil {
+		t.Errorf("waypoints = %+v, want a and b without a name", r.Waypoints)
+	}
+	if len(r.Segments) != 1 || r.Segments[0].ApproachFrom != nil || r.Segments[0].ElevationProfile != nil {
+		t.Errorf("segments = %+v, want one without approach and profile", r.Segments)
+	}
+}
