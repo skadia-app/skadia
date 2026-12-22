@@ -38,6 +38,7 @@ func TestFusionRelatedTablesCopyAllColumns(t *testing.T) {
 		"activity_geo_tags",
 		"activity_privacy_sections",
 		"activity_tag_removals",
+		"activity_gear_removals",
 		"activity_developer_apps",
 		"best_effort_exclusions",
 	}

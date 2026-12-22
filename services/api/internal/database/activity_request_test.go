@@ -32,6 +32,7 @@ var requestInserts = map[string]string{
 	"activity_events":                  "(activity_id,timestamp,event,event_type) VALUES (@activity,now(),1,1)",
 	"activity_fusion_memberships":      "(merged_id,source_id,field_key,user_id) VALUES (@activity,@source,'gps',@account)",
 	"activity_gear_assignments":        "(activity_id,user_id,gear_id) VALUES (@activity,@account,@gear)",
+	"activity_gear_removals":           "(activity_id,gear_id) VALUES (@activity,@gear)",
 	"activity_geo_tags":                "(activity_id,category,name) VALUES (@activity,'place','test')",
 	"activity_hr_data":                 "(activity_id,timestamp) VALUES (@activity,now())",
 	"activity_intervals":               "(activity_id,segment_num,start_time,end_time,duration_s,intensity) VALUES (@activity,1,now(),now(),1,'rest')",
@@ -72,6 +73,7 @@ var requestReferences = map[string]map[string]string{
 	"activity_tags":               {"tag_id": "tag"},
 	"activity_privacy_sections":   {"privacy_zone_id": "zone"},
 	"activity_gear_assignments":   {"gear_id": "gear"},
+	"activity_gear_removals":      {"gear_id": "gear"},
 }
 
 func TestActivityRequestRules(t *testing.T) {
@@ -155,6 +157,8 @@ func requestFixture(t *testing.T, tx pgx.Tx, table string) pgx.NamedArgs {
 		flushRequestGroupSync(t, tx)
 	case "activity_gear_assignments":
 		insert("UPDATE activities SET rule_unavailable_sources=ARRAY['processing'] WHERE id=@activity")
+		insert("INSERT INTO gear (id,user_id,name,type,scope) VALUES (@gear,@account,'Test Bike','bike','bike')")
+	case "activity_gear_removals":
 		insert("INSERT INTO gear (id,user_id,name,type,scope) VALUES (@gear,@account,'Test Bike','bike','bike')")
 	case "activity_tags", "activity_tag_removals":
 		insert("INSERT INTO tags (id,user_id,name) VALUES (@tag,@account,'example')")

@@ -234,6 +234,9 @@ func applyPrimaryGearEdit(ctx context.Context, tx pgx.Tx, id, userID string, raw
 		}
 		if oldID != "" {
 			impacted = []string{oldID}
+			if err := recordGearRemovalsTx(ctx, tx, userID, []string{id}, impacted); err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		var err error

@@ -1131,9 +1131,18 @@ func TestImportedGearJoinsProtectedPrimary(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// A single recorded item is what the choice replaced.
-			run(imported)
-			assertGearRoles(t, db, user, id, map[string]string{chosen: "primary"})
+			// Repeated or missing IDs still resolve to one recorded item,
+			// which the protected primary replaced rather than supplemented.
+			for _, candidateIDs := range [][]string{
+				{imported},
+				{imported, imported},
+				{imported, uuid.NewString()},
+				{imported, imported, uuid.NewString()},
+			} {
+				run(candidateIDs...)
+				assertGearRoles(t, db, user, id, map[string]string{chosen: "primary"})
+				assertGearActivities(t, db, map[string]int{chosen: 1, imported: 0, shoes: 0})
+			}
 			for range 2 {
 				run(imported, shoes)
 				assertGearRoles(t, db, user, id, map[string]string{chosen: "primary", imported: "additional", shoes: "worn"})

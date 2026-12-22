@@ -75,6 +75,7 @@ var activityStores = map[string]struct {
 	"activity_splits":                      {derivedFromFile, "splits recorded by the device; read with the decisions applied (GetEffectiveSplits)"},
 	"activity_stops":                       {derivedByQueue, "stop detection (RunStreamEnrichment)"},
 	"activity_streams":                     {valueCheckInput, "the stream; its writers re-check or rewrite through the transitions"},
+	"activity_gear_removals":               {notDerived, "user gear removals"},
 	"activity_tag_removals":                {notDerived, "user tag removals"},
 	"activity_tags":                        {valueCheckInput, "tag links; a removed modifier tag clears its flag"},
 	"activity_time_in_zone":                {derivedFromFile, "time in heart rate and power zones; neither is a governed value"},

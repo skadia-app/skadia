@@ -65,6 +65,47 @@ func TestFusionRelatedTablesRespectMetadataSource(t *testing.T) {
 	}
 }
 
+// A merged activity takes over the gear removed from its sources, except for
+// items it has itself.
+func TestFusionKeepsRemovedGearOfSources(t *testing.T) {
+	ctx := t.Context()
+	pool := fusionTestPool(t)
+	user := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	first := insertMinimalActivity(t, h.DB, user)
+	second := insertMinimalActivity(t, h.DB, user)
+	merged := insertMinimalActivity(t, h.DB, user)
+	other := insertMinimalActivity(t, h.DB, user)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `
+		WITH items AS (INSERT INTO gear (user_id, name, type, scope)
+			VALUES ($1, 'assigned', 'bike', 'bike'), ($1, 'removed', 'bike', 'bike') RETURNING id, name),
+		assigned AS (INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source)
+			SELECT $1, activity, id, 'primary', 'fusion' FROM items, unnest(ARRAY[$4, $5]::uuid[]) activity WHERE name = 'assigned')
+		INSERT INTO activity_gear_removals (activity_id, gear_id)
+		SELECT $2::uuid, id FROM items UNION ALL SELECT $3::uuid, id FROM items WHERE name = 'removed'
+		UNION ALL SELECT $5::uuid, id FROM items WHERE name = 'assigned'`,
+		user, first, second, merged, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyRelatedTablesUnion(ctx, tx, merged, []string{first, second}, first, user); err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	var sources int
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT g.name FROM activity_gear_removals r JOIN gear g ON g.id = r.gear_id WHERE r.activity_id = $1),
+		(SELECT count(*) FROM activity_gear_removals WHERE activity_id = ANY($2::uuid[]))`, merged, []string{first, second, other}).Scan(&kept, &sources); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept, []string{"removed"}) || sources != 4 {
+		t.Fatalf("merged removals %v, other removals %d", kept, sources)
+	}
+}
+
 // TestHasOwnUUIDPK_MatchesRealSchema verifies that the relatedTableHasOwnUUIDPK switch
 // agrees with the live database schema for every Phase 4b related table.
 func TestHasOwnUUIDPK_MatchesRealSchema(t *testing.T) {
@@ -77,6 +118,7 @@ func TestHasOwnUUIDPK_MatchesRealSchema(t *testing.T) {
 		"activity_geo_tags",
 		"activity_privacy_sections",
 		"activity_tag_removals",
+		"activity_gear_removals",
 		"activity_developer_apps",
 		"best_effort_exclusions",
 	}

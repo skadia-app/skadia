@@ -430,6 +430,15 @@ func allTables() []tableSpec {
 			IgnoreConflicts: true,
 		},
 		{
+			Name:            "activity_gear_removals",
+			Phase:           6,
+			PKField:         "",
+			UserCol:         "none",
+			FKFields:        []string{"activity_id", "gear_id"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true,
+		},
+		{
 			Name:     "activity_edits",
 			Phase:    6,
 			PKField:  "id",
@@ -662,8 +671,9 @@ func isFileRefColumn(table, col string) bool {
 // optionalRefColumns; a row whose target is unknown is skipped with a
 // warning (as file_attachments rows without their file are).
 var requiredRefColumns = map[string][]string{
-	"device_value_rules":    {"device_id"},
-	"activity_tag_removals": {"activity_id", "tag_id"},
+	"device_value_rules":     {"device_id"},
+	"activity_tag_removals":  {"activity_id", "tag_id"},
+	"activity_gear_removals": {"activity_id", "gear_id"},
 }
 
 // isRequiredRefColumn reports whether col on table is a required reference.

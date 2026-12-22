@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -27,14 +28,14 @@ func SetUserPrimaryGearTx(ctx context.Context, db interface {
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		// Take the activity locks in a separate statement. Under READ COMMITTED
 		// the subsequent write sees assignments committed while we waited.
-		tag, err := tx.Exec(ctx, `SELECT id FROM activities WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, activityIDs)
+		count, pending, err := lockActivitiesForGearChange(ctx, tx, userID, activityIDs)
 		if err != nil {
-			return fmt.Errorf("lock activities for primary gear: %w", err)
+			return err
 		}
-		if tag.RowsAffected() != int64(len(activityIDs)) {
+		if count != len(activityIDs) {
 			return ErrNotFound
 		}
-		impacted, err = setLockedUserPrimaryGear(ctx, tx, userID, gearID, activityIDs)
+		impacted, err = setLockedUserPrimaryGear(ctx, tx, userID, gearID, activityIDs, pending)
 		return err
 	})
 	if err != nil {
@@ -43,24 +44,46 @@ func SetUserPrimaryGearTx(ctx context.Context, db interface {
 	return impacted, nil
 }
 
-func setLockedUserPrimaryGear(ctx context.Context, q pgx.Tx, userID, gearID string, activityIDs []string) ([]string, error) {
-	var owned bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2)`, gearID, userID).Scan(&owned); err != nil {
+func setLockedUserPrimaryGear(ctx context.Context, q pgx.Tx, userID, gearID string, activityIDs, pendingGearIDs []string) ([]string, error) {
+	// The writes below lock the target and, through foreign keys, the replaced
+	// items; the assignment trigger locks gear pending on the activities. Usage
+	// refreshes lock gear in ID order, so take all locks that way.
+	rows, err := q.Query(ctx, `SELECT DISTINCT gear_id::text FROM activity_gear_assignments
+		WHERE user_id=$1 AND activity_id=ANY($2::uuid[]) AND role_key='primary'`, userID, activityIDs)
+	if err != nil {
 		return nil, err
 	}
-	if !owned {
+	affected, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("load replaced primary gear: %w", err)
+	}
+	owned, err := lockGear(ctx, q, userID, append(affected, gearID), pendingGearIDs...)
+	if err != nil {
+		return nil, fmt.Errorf("lock primary gear: %w", err)
+	}
+	if !slices.ContainsFunc(owned, func(id string) bool { return strings.EqualFold(id, gearID) }) {
 		return nil, ErrNotFound
+	}
+	if err := forgetGearRemovalsTx(ctx, q, userID, gearID, activityIDs); err != nil {
+		return nil, err
 	}
 	merged, err := mergeDuplicateTargetsTx(ctx, q, userID, gearID, activityIDs)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `DELETE FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=ANY($2::uuid[]) AND role_key='primary' AND gear_id<>$3 RETURNING gear_id::text`, userID, activityIDs, gearID)
+	rows, err = q.Query(ctx, `DELETE FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=ANY($2::uuid[]) AND role_key='primary' AND gear_id<>$3 RETURNING activity_id::text, gear_id::text`, userID, activityIDs, gearID)
 	if err != nil {
 		return nil, err
 	}
-	previous, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	var replacedOn, previous []string
+	var activityID, previousID string
+	if _, err := pgx.ForEachRow(rows, []any{&activityID, &previousID}, func() error {
+		replacedOn, previous = append(replacedOn, activityID), append(previous, previousID)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := recordGearRemovalsTx(ctx, q, userID, replacedOn, previous); err != nil {
 		return nil, err
 	}
 	var changed bool
