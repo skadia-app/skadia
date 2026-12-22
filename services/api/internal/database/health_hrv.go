@@ -43,6 +43,31 @@ func HRVDays(ctx context.Context, q healthReader, userID string, from, to any, z
 	return days, nil
 }
 
+// RecentHRVByDay returns the HRV value of each of the last days that has one,
+// up to today in the account zone.
+func (db *DB) RecentHRVByDay(ctx context.Context, userID string, days int) (map[string]float64, error) {
+	zone, err := db.AccountTimeZone(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	today := time.Now().In(loc)
+	found, err := HRVDays(ctx, db.Pool, userID, today.AddDate(0, 0, 1-days).Format(time.DateOnly), today.Format(time.DateOnly), zone, nil)
+	if err != nil {
+		return nil, err
+	}
+	values := make(map[string]float64, len(found))
+	for _, d := range found {
+		if d.RmssdMS != nil {
+			values[d.Day.Format(time.DateOnly)] = *d.RmssdMS
+		}
+	}
+	return values, nil
+}
+
 // GetHealthHRV returns the HRV series of the user, see ReadHealthHRV.
 func (db *DB) GetHealthHRV(ctx context.Context, userID, from, to string) ([]model.HealthHRVEntry, error) {
 	zone, err := db.AccountTimeZone(ctx, userID)

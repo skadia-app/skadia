@@ -57,7 +57,7 @@ var correlationPairs = []metricPair{
 // Graceful skip pro Metrik-Paar: weniger als 10 überlappende Tage → überspringen.
 func ComputeCorrelations(ctx context.Context, db *database.DB, userID string) error {
 	// Fetch all needed time series (180 days)
-	hrv, err := fetchSeriesHRV(ctx, db, userID)
+	hrv, err := db.RecentHRVByDay(ctx, userID, 180)
 	if err != nil {
 		hrv = map[string]float64{}
 	}
@@ -171,16 +171,6 @@ func ComputeCorrelations(ctx context.Context, db *database.DB, userID string) er
 }
 
 // --- Series fetchers ---
-
-func fetchSeriesHRV(ctx context.Context, db *database.DB, userID string) (map[string]float64, error) {
-	return fetchSeriesSQL(ctx, db, userID, `
-		SELECT measured_at_utc::date AS date, AVG(rmssd_ms) AS value
-		FROM health_snapshots
-		WHERE user_id = $1 AND measured_at_utc > NOW() - interval '180 days'
-		  AND rmssd_ms IS NOT NULL
-		GROUP BY 1 ORDER BY 1
-	`)
-}
 
 func fetchSeriesTSS(ctx context.Context, db *database.DB, userID string) (map[string]float64, error) {
 	return fetchSeriesSQL(ctx, db, userID, `
