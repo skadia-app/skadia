@@ -118,6 +118,7 @@ export interface MeData {
   registration_source?: string
   locale: SupportedLanguage
   units: UnitSystem
+  timezone?: string
 }
 
 export async function getMe(): Promise<MeData> {
@@ -498,6 +499,7 @@ export interface UpdateMeData {
   display_name?: string
   locale?: SupportedLanguage
   units?: UnitSystem
+  timezone?: string
 }
 
 export async function updateMe(data: UpdateMeData): Promise<MeData> {

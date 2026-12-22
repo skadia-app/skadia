@@ -57,6 +57,11 @@ func (t *Thresholds) DefaultFields() []string {
 func EffectiveThresholds(ctx context.Context, db *database.DB, userID string,
 	sport, subSport int16, activityDate time.Time) (*Thresholds, error) {
 
+	return activityThresholds(ctx, db, userID, "", sport, subSport, activityDate)
+}
+
+func activityThresholds(ctx context.Context, db *database.DB, userID, activityID string,
+	sport, subSport int16, startedAt time.Time) (*Thresholds, error) {
 	t := &Thresholds{
 		Sources: make(map[string]string),
 	}
@@ -76,11 +81,14 @@ func EffectiveThresholds(ctx context.Context, db *database.DB, userID string,
 		applyZones(t, zones, fmt.Sprintf("training_zones:%d/generic", sport))
 	}
 
-	// Resting HR special: daily value from health_daily_summary
+	// Resting HR special: daily value from health_daily_summary.
 	if t.RestingHR == 0 {
-		dateStr := activityDate.Format("2006-01-02")
+		dateStr, err := db.ActivityDay(ctx, userID, activityID, startedAt)
+		if err != nil {
+			return nil, err
+		}
 		summaries, err := db.GetHealthDailySummaries(ctx, userID, dateStr, dateStr)
-		if err == nil && len(summaries) > 0 && summaries[0].RestingHeartRate != nil {
+		if err == nil && len(summaries) > 0 && summaries[0].RestingHeartRate != nil && *summaries[0].RestingHeartRate > 0 {
 			t.RestingHR = *summaries[0].RestingHeartRate
 			t.Sources["resting_hr"] = "health_daily_summary:" + dateStr
 		}

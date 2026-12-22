@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -244,7 +246,7 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 		publish("light", enrichment.RefreshImportLight(ctx, h.DB, id, &data))
 		if !data.IsVirtual && (data.StartLat != 0 || data.StartLng != 0) {
 			if zone := enrichment.DetermineTimezone(data.StartLat, data.StartLng); zone != "" {
-				failures = errors.Join(failures, h.DB.SetActivityTimezone(ctx, id, zone))
+				failures = errors.Join(failures, h.DB.SetActivityTimezone(ctx, userID, id, zone))
 			}
 		}
 		publish("geo", enrichment.RefreshImportLocations(ctx, h.DB, userID, id, &data, h.Stage1Deps))
@@ -360,65 +362,45 @@ func (h *Handler) BackfillTimezones(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.DB.Pool.Query(ctx,
-		`SELECT id, ST_Y(start_location::geometry), ST_X(start_location::geometry)
-         FROM activities
-         WHERE user_id = $1
-           AND has_gps = TRUE
-           AND start_location IS NOT NULL
-           AND (timezone IS NULL OR timezone ~ '^[+-][0-9]{2}:[0-9]{2}')`,
+	// GPS activities by their start, indoor activities by their location tag.
+	rows, err := h.DB.Pool.Query(ctx, `
+		SELECT id::text, ST_Y(start_location::geometry), ST_X(start_location::geometry)
+		FROM activities
+		WHERE user_id = $1
+		  AND has_gps = TRUE
+		  AND start_location IS NOT NULL
+		  AND (timezone IS NULL OR timezone ~ '^[+-][0-9]{2}:[0-9]{2}')
+		UNION ALL
+		SELECT id::text, location_lat, location_lng
+		FROM activities
+		WHERE user_id = $1
+		  AND has_gps = FALSE AND is_virtual = FALSE
+		  AND (timezone IS NULL OR timezone ~ '^[+-][0-9]{2}:[0-9]{2}')
+		  AND location_lat IS NOT NULL AND location_lng IS NOT NULL`,
 		userID)
-	if err != nil {
-		slog.Error("backfill timezones: query failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-		return
-	}
-	defer rows.Close()
-
-	var updated int
-	for rows.Next() {
+	zones := map[string]string{}
+	if err == nil {
 		var id string
 		var lat, lng float64
-		if err := rows.Scan(&id, &lat, &lng); err != nil {
-			continue
-		}
-		tz := enrichment.DetermineTimezone(lat, lng)
-		if tz == "" {
-			continue
-		}
-		if err := h.DB.SetActivityTimezone(ctx, id, tz); err != nil {
-			slog.Warn("backfill timezones: set failed", "activity_id", id, "error", err)
-			continue
-		}
-		updated++
+		_, err = pgx.ForEachRow(rows, []any{&id, &lat, &lng}, func() error {
+			if tz := enrichment.DetermineTimezone(lat, lng); tz != "" {
+				zones[id] = tz
+			}
+			return nil
+		})
 	}
-
-	// Pass 2: Indoor activities with location tags — no timezone or only fixed offset
-	rows2, err := h.DB.Pool.Query(ctx,
-		`SELECT a.id, a.location_lat, a.location_lng
-		 FROM activities a
-		 WHERE a.user_id = $1
-		   AND a.has_gps = FALSE AND a.is_virtual = FALSE
-		   AND (a.timezone IS NULL OR a.timezone ~ '^[+-][0-9]{2}:[0-9]{2}')
-		   AND a.location_lat IS NOT NULL AND a.location_lng IS NOT NULL`,
-		userID)
-	if err == nil {
-		defer rows2.Close()
-		for rows2.Next() {
-			var id string
-			var lat, lng float64
-			if err := rows2.Scan(&id, &lat, &lng); err != nil {
-				continue
-			}
-			tz := enrichment.DetermineTimezone(lat, lng)
-			if tz != "" {
-				if err := h.DB.SetActivityTimezone(ctx, id, tz); err != nil {
-					slog.Warn("enrichment: set activity timezone failed", "error", err, "activity_id", id)
-					continue
-				}
-				updated++
-			}
-		}
+	if err != nil {
+		slog.Error("backfill timezones: query failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activities", r.URL.Path)
+		return
+	}
+	updated, err := h.DB.SetActivityTimezones(ctx, userID, zones)
+	if errors.Is(err, database.ErrUnknownTimeZone) {
+		slog.Warn("backfill timezones: some zones are unknown to the database", "user_id", userID, "error", err)
+	} else if err != nil {
+		slog.Error("backfill timezones: update failed", "user_id", userID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to set time zones", r.URL.Path)
+		return
 	}
 
 	slog.Info("timezone backfill complete", "user_id", userID, "updated", updated)

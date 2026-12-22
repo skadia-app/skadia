@@ -809,7 +809,7 @@ func (h *Handler) refreshLocationActivity(ctx context.Context, userID, tagID, id
 				return err
 			}
 			if tz := enrichment.DetermineTimezone(data.StartLat, data.StartLng); tz != "" {
-				return h.DB.SetActivityTimezone(ctx, id, tz)
+				return h.DB.SetActivityTimezone(ctx, userID, id, tz)
 			}
 			return nil
 		})

@@ -13,6 +13,37 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
+// storedTrainingLoadFilter selects the activities, aliased as a, that have a
+// training load. The load can depend on the activity's day (daily resting heart
+// rate), also for activities that do not count in the curve.
+const storedTrainingLoadFilter = `a.computed_tss IS NOT NULL
+		  AND NOT (a.rule_unavailable_sources && ARRAY['load','totals'])`
+
+// trainingLoadFilter selects the activities, aliased as a, whose load counts in
+// the training load curve.
+const trainingLoadFilter = storedTrainingLoadFilter + `
+		  AND a.computed_tss > 0
+		  AND NOT a.exclude_from_stats
+		  AND ` + visibleActivityFilter
+
+// ActivityDay returns the calendar day (YYYY-MM-DD) of startedAt in the
+// activity's recorded zone, else in the account zone. An empty activityID
+// selects the account zone. The training load curve uses the same rule.
+func (db *DB) ActivityDay(ctx context.Context, userID, activityID string, startedAt time.Time) (string, error) {
+	var day string
+	err := db.withUnknownZones(ctx, userID, func(broken []string) error {
+		return db.Pool.QueryRow(ctx, `
+			SELECT `+activityLoadDaySQL("$3::timestamptz", "$4::text[]")+`::text
+			FROM users u LEFT JOIN activities a
+			  ON a.user_id = u.id AND a.id = NULLIF($2::text, '')::uuid
+			WHERE u.id = $1`, userID, activityID, startedAt, broken).Scan(&day)
+	})
+	if err != nil {
+		return "", fmt.Errorf("resolve activity day: %w", err)
+	}
+	return day, nil
+}
+
 // UpdateActivityTSS saves computed TSS metrics for a single activity.
 // Parameters correspond to pmc.TSSResult fields; kept as primitives to avoid
 // a circular import between the database and pmc packages.
@@ -152,20 +183,27 @@ func DeterminePMCSportGroup(sportType string) string {
 // GetDailyTSSBySport aggregates pre-computed TSS values per day and PMC sport group.
 // Returns map[dateStr]map[sportGroup]totalTSS.
 func (db *DB) GetDailyTSSBySport(ctx context.Context, userID string, from, to time.Time) (map[string]map[string]float64, error) {
+	var days map[string]map[string]float64
+	err := db.withUnknownZones(ctx, userID, func(broken []string) error {
+		var err error
+		days, err = db.dailyTSSBySport(ctx, userID, from, to, broken)
+		return err
+	})
+	return days, err
+}
+
+func (db *DB) dailyTSSBySport(ctx context.Context, userID string, from, to time.Time, broken []string) (map[string]map[string]float64, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT date_trunc('day', a.started_at AT TIME ZONE u.timezone)::date AS day,
+		SELECT `+activityLoadDaySQL("a.started_at", "$4::text[]")+` AS day,
 		       a.sport_type,
 		       COALESCE(SUM(a.computed_tss), 0) AS tss
 		FROM activities a
 		JOIN users u ON u.id = a.user_id
 		WHERE a.user_id = $1
 		  AND a.started_at >= $2 AND a.started_at < $3
-		  AND a.computed_tss IS NOT NULL AND a.computed_tss > 0
-		  AND NOT (a.rule_unavailable_sources && ARRAY['load','totals'])
-		  AND NOT a.exclude_from_stats
-		  AND `+visibleActivityFilter+`
+		  AND `+trainingLoadFilter+`
 		GROUP BY 1, 2
-	`, userID, from, to)
+	`, userID, from, to, broken)
 	if err != nil {
 		return nil, fmt.Errorf("get daily tss by sport: %w", err)
 	}

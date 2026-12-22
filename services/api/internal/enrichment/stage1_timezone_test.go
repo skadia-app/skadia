@@ -26,6 +26,7 @@ func TestStage1FallbackTimezone(t *testing.T) {
 		{name: "positive bound is inclusive", utc: activityUTC, local: activityUTC.Add(14 * time.Hour), quarters: -2, want: "+14:00"},
 		{name: "offset beyond bound falls back to device", utc: activityUTC, local: activityUTC.Add(14*time.Hour + time.Second), quarters: -2, want: "-00:30"},
 		{name: "missing paired UTC clock falls back to device", local: activityUTC, quarters: 23, want: "+05:45"},
+		{name: "device offset beyond bound", quarters: 57, want: ""},
 		{name: "no recorded offset", utc: activityUTC, want: ""},
 	}
 	for _, tt := range tests {

@@ -3,19 +3,23 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // runPhase1 reads data/profile.json and applies allow-listed fields to users.
-func (e *Engine) runPhase1(ctx context.Context, input ImportInput, manifest *Manifest) (*restoredMapViewport, error) {
+func (e *Engine) runPhase1(ctx context.Context, input ImportInput, manifest *Manifest, result *ImportResult) (*restoredMapViewport, error) {
 	rc, err := input.Source.OpenDataStream("data/profile.json")
 	if err != nil {
 		// Profile file is optional.
@@ -59,6 +63,18 @@ func (e *Engine) runPhase1(ctx context.Context, input ImportInput, manifest *Man
 				return nil, fmt.Errorf("encode map viewport in profile")
 			}
 			profile["map_viewport"] = normalized
+		}
+	}
+
+	// An unknown zone would break every query that groups by local day.
+	if zone, present := profile["timezone"]; present {
+		name, _ := zone.(string)
+		if err := database.CheckTimeZone(ctx, e.DB, name); errors.Is(err, database.ErrUnknownTimeZone) {
+			slog.Warn("profile import: unknown time zone left out", "user_id", input.TargetUserID)
+			result.Warnings = append(result.Warnings, "the account time zone in the export is unknown — the current time zone was kept")
+			delete(profile, "timezone")
+		} else if err != nil {
+			return nil, fmt.Errorf("check profile time zone: %w", err)
 		}
 	}
 

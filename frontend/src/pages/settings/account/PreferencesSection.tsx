@@ -1,17 +1,31 @@
-import { useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import CountryFlag from '@/components/CountryFlag'
 import { SettingsSection as Section } from '@/components/ui/SettingsSection'
 import { getLanguageAccessibleName, LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
+import { browserTimeZone, canonicalTimeZone, supportedTimeZones } from '@/lib/taskSchedule'
+import { useToast } from '@/lib/toast'
 import type { UnitSystem } from '@/lib/units'
 import { useUser } from '@/providers/UserProvider'
+import { getAccountErrorMessage } from './accountErrorMessage'
 
 export default function PreferencesSection() {
   const { t } = useTranslation()
-  const { locale, setLocale, units, setUnits } = useUser()
+  const { addToast } = useToast()
+  const { locale, setLocale, units, setUnits, timezone, setTimezone } = useUser()
   const [savingLocale, setSavingLocale] = useState<SupportedLanguage | null>(null)
   const [savingUnits, setSavingUnits] = useState<UnitSystem | null>(null)
+  const [savingTimezone, setSavingTimezone] = useState(false)
+  const [timezoneDraft, setTimezoneDraft] = useState<string | null>(null)
+  const timezoneId = useId()
+  const currentTimezone = timezone || 'UTC'
+  const selectedTimezone = timezoneDraft ?? currentTimezone
+  const detectedTimezone = useMemo(() => browserTimeZone(), [])
+  const zones = useMemo(() => {
+    const all = supportedTimeZones()
+    return all.includes(currentTimezone) ? all : [currentTimezone, ...all]
+  }, [currentTimezone])
   const unitOptions: UnitSystem[] = ['metric', 'imperial']
   const unitDetailKeys = ['distanceElevation', 'weight', 'temperature', 'speed', 'pace']
 
@@ -32,6 +46,27 @@ export default function PreferencesSection() {
       await setUnits(nextUnits)
     } finally {
       setSavingUnits(null)
+    }
+  }
+
+  const handleTimezoneChange = async (nextTimezone: string) => {
+    if (!nextTimezone || nextTimezone === currentTimezone || savingTimezone) return
+    setSavingTimezone(true)
+    // The list shows the zone being saved, also when the browser button chose it.
+    setTimezoneDraft(nextTimezone)
+    try {
+      await setTimezone(nextTimezone)
+      // Keep another zone the user selected while this one was being saved.
+      setTimezoneDraft(draft => (draft === nextTimezone ? null : draft))
+      addToast({ type: 'success', title: t('account.preferences.timezoneSaved') })
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: getAccountErrorMessage(err),
+        duration: 0,
+      })
+    } finally {
+      setSavingTimezone(false)
     }
   }
 
@@ -110,6 +145,50 @@ export default function PreferencesSection() {
             )
           })}
         </div>
+      </div>
+
+      <div className="space-y-2">
+        <label htmlFor={timezoneId} className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          {t('account.preferences.timezoneLabel')}
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            id={timezoneId}
+            value={selectedTimezone}
+            aria-busy={savingTimezone}
+            onChange={e => setTimezoneDraft(e.target.value)}
+            className="min-w-56 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-1.5 text-sm text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
+          >
+            {zones.map(z => (
+              <option key={z} value={z}>
+                {z}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={savingTimezone || selectedTimezone === currentTimezone}
+            onClick={() => {
+              void handleTimezoneChange(selectedTimezone)
+            }}
+            className="rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {t('account.preferences.saveTimezone')}
+          </button>
+          {canonicalTimeZone(detectedTimezone) !== canonicalTimeZone(currentTimezone) && (
+            <button
+              type="button"
+              disabled={savingTimezone}
+              onClick={() => {
+                void handleTimezoneChange(detectedTimezone)
+              }}
+              className="rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {t('account.preferences.useBrowserTimezone', { timezone: detectedTimezone })}
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('account.preferences.timezoneHint')}</p>
       </div>
     </Section>
   )

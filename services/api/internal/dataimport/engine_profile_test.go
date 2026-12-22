@@ -2,6 +2,7 @@ package dataimport
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,31 @@ func TestProfileAllowList(t *testing.T) {
 	}
 	if gotDisplayName != "Imported Name" {
 		t.Errorf("display_name should be imported: want %q, got %q", "Imported Name", gotDisplayName)
+	}
+}
+
+func TestProfileImportLeavesOutUnknownTimeZone(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	zipPath := buildExportZip(t, zipBuildOpts{
+		profile: map[string]any{"timezone": "Mars/Base", "display_name": "Imported Name"},
+	})
+	result, err := newEngine(pool).RunImport(t.Context(), ImportInput{
+		Source: openZipSource(t, zipPath), TargetUserID: userID,
+	})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "time zone") }) {
+		t.Errorf("no warning about the time zone: %q", result.Warnings)
+	}
+	var zone, name string
+	if err := pool.QueryRow(t.Context(),
+		"SELECT timezone, display_name FROM users WHERE id = $1", userID).Scan(&zone, &name); err != nil {
+		t.Fatal(err)
+	}
+	if zone != "UTC" || name != "Imported Name" {
+		t.Fatalf("zone %q, name %q; want the zone kept and the name imported", zone, name)
 	}
 }
 

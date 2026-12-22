@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/muktihari/fit/decoder"
@@ -14,9 +13,9 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // loadUserTimezone loads the timezone string for a user from the database.
@@ -160,12 +159,7 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		return writes.err
 	}
 
-	tzName := loadUserTimezone(ctx, db, userID)
-	loc, err := time.LoadLocation(tzName)
-	if err != nil {
-		slog.Warn("processSleepFIT: unknown timezone, falling back to UTC", "reason", importutil.LogReason(err))
-		loc = time.UTC
-	}
+	_, loc := timezone.Resolve(loadUserTimezone(ctx, db, userID))
 
 	// calendar_date = sleep start in local time
 	calDate := parsed.SleepStartUTC.In(loc).Format("2006-01-02")

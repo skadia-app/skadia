@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // User-facing service of the engine (§10.3): the tasks a user may schedule,
@@ -95,10 +95,8 @@ func userNow(ctx context.Context, q queryRower, userID string) (time.Time, strin
 	if zone == nil {
 		return now, "UTC", nil
 	}
-	if _, err := settings.LoadZone(*zone); err != nil {
-		return now, "UTC", nil
-	}
-	return now, *zone, nil
+	name, _ := timezone.Resolve(*zone)
+	return now, name, nil
 }
 
 // ListUserTasks returns the tasks users may schedule (GET /tasks).

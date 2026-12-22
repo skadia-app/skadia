@@ -154,6 +154,15 @@ export function isValidTimeZone(zone: string): boolean {
   }
 }
 
+/** The browser's own name for a zone, so that aliases of one zone compare equal. */
+export function canonicalTimeZone(zone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone
+  } catch {
+    return zone
+  }
+}
+
 /** The browser's time zone, UTC when it has none the scheduler knows. */
 export function browserTimeZone(): string {
   try {

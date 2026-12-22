@@ -3,6 +3,7 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -503,5 +504,37 @@ func TestRuleRestoreGearReadiness(t *testing.T) {
 				check("skipped")
 			}
 		})
+	}
+}
+
+// One activity with an unknown zone would break every query over local days.
+func TestActivityImportClearsUnknownTimeZone(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	src := uuid.NewString()
+	var rows []map[string]any
+	for _, zone := range []any{"Asia/Tokyo", "+05:30", nil, "Mars/Base", "Mars/Base"} {
+		rows = append(rows, map[string]any{"id": uuid.NewString(), "user_id": src, "title": "Ride",
+			"sport_type": "cycling", "started_at": "2024-05-01T10:00:00Z", "timezone": zone})
+	}
+	result, err := newEngine(pool).RunImport(t.Context(), ImportInput{TargetUserID: userID,
+		Source: openZipSource(t, buildExportZip(t, zipBuildOpts{
+			columns:    map[string][]string{"activities": {"id", "user_id", "title", "sport_type", "started_at", "timezone"}},
+			activities: rows,
+		}))})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	var zones []string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT array_agg(COALESCE(timezone, '-') ORDER BY COALESCE(timezone, '-') COLLATE "C")
+		FROM activities WHERE user_id = $1`, userID).Scan(&zones); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"+05:30", "-", "-", "-", "Asia/Tokyo"}; !slices.Equal(zones, want) {
+		t.Errorf("zones = %v, want %v", zones, want)
+	}
+	if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.HasPrefix(w, "2 activities have an unknown time zone") }) {
+		t.Errorf("no warning about the time zones: %q", result.Warnings)
 	}
 }
