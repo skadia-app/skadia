@@ -177,3 +177,24 @@ func TestActivityWithoutFileIsNotIndoor(t *testing.T) {
 		t.Fatalf("indoor: ride=%v yoga=%v, want false and true", ride, yoga)
 	}
 }
+
+func TestStravaMaxHeartRate(t *testing.T) {
+	for _, tc := range []struct {
+		row              []string
+		preferred, other int
+	}{
+		{[]string{"150", "160"}, 160, 150},
+		{[]string{"150", ""}, 0, 150},
+		{[]string{"", "0", "170"}, 0, 170},
+		{[]string{"150"}, 150, 0},
+		{nil, 0, 0},
+	} {
+		cols := make([]int, len(tc.row))
+		for i := range cols {
+			cols[i] = i
+		}
+		if preferred, other := stravaMaxHeartRates(tc.row, cols); preferred != tc.preferred || other != tc.other {
+			t.Errorf("stravaMaxHeartRates(%q) = %d, %d, want %d, %d", tc.row, preferred, other, tc.preferred, tc.other)
+		}
+	}
+}
