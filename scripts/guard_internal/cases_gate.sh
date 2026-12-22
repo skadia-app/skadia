@@ -268,6 +268,41 @@ done
 for value in 0 -3 003 +3 3.0 3e1 true false null '' '@-' '@../gate-key' '3=4' 9223372036854775808; do
     gate_deny "typed positive integers" api -XPOST "$stacks" "${stack_pair[@]}" --field="pull_requests[]=$value"
 done
+# Appending to an existing stack shares the typed field checks, with one entry
+# sufficient. It never inherits a repository from an unregistered checkout.
+stack_add="$stacks/1/add"
+gate_read api "$stack_add"
+gate_deny "route or method" api "$stack_add" "${stack_pair[@]}"
+for method in PATCH PUT DELETE OPTIONS; do
+    gate_deny "route or method" api -X"$method" "$stack_add" "${stack_pair[@]}"
+done
+gate_deny "one method" api -XPOST -XPOST "$stack_add" "${stack_pair[@]}"
+for id in 0 01 -1 1.0 9223372036854775808; do
+    gate_deny "route or method" api -XPOST "$stacks/$id/add" "${stack_pair[@]}"
+done
+for path in "$stack_add/" "$stack_add?x=1" "$stacks/1/remove"; do
+    gate_deny "route or method" api -XPOST "$path" "${stack_pair[@]}"
+done
+for repo in zz-other/zz-gated zz-owner/zz-other; do
+    gate_deny "registered repository" api -XPOST "repos/$repo/stacks/1/add" "${stack_pair[@]}"
+done
+GH_HOST=example.invalid gate_deny "unsupported stack host" api -XPOST "$stack_add" "${stack_pair[@]}"
+gate_deny "at least one" api -XPOST "$stack_add"
+gate_deny "duplicate pull request" api -XPOST "$stack_add" "${stack_pair[@]}" -F 'pull_requests[]=101'
+gate_deny "unsupported stack option" api -XPOST "$stack_add" "${stack_pair[@]}" -H 'Accept: application/json'
+gate_deny "unsupported stack option" api -XPOST "$stack_add" "${stack_pair[@]}" --hostname example.invalid
+gate_deny "unsupported stack option" api -XPOST "$stack_add" "${stack_pair[@]}" --jq '.id'
+gate_deny "option --input" api -XPOST "$stack_add" --input -
+gate_deny "typed positive integers" api -XPOST "$stack_add" -f 'pull_requests[]=103'
+for name in 'pull_requests' 'pull_requests[0]' 'labels[]' 'title'; do
+    gate_deny "field name" api -XPOST "$stack_add" -F "$name=103"
+done
+for value in 0 -3 003 +3 3.0 3e1 true false null '' '@-' '@../gate-key' '3=4' 9223372036854775808; do
+    gate_deny "typed positive integers" api -XPOST "$stack_add" --field="pull_requests[]=$value"
+done
+gr "$TMP/gh-registry-marked" "$GSP" api -XPOST 'repos/zz-owner/zz-self/stacks/1/add' -F 'pull_requests[]=101'
+refuses "stack addition: an origin without registration is not enough"
+expect_out "registered repository" "stack addition: no origin fallback"
 for branch in '' '{branch}' ':branch' 'feature/../zz' 'feature//zz' 'feature/zz/' 'feature%2Fzz' 'feature?x' 'feature#x'; do
     gate_deny "route or method" api -XDELETE "$heads/$branch"
 done
@@ -305,6 +340,40 @@ gate_write api --method POST "$stacks" "${stack_pair[@]}"
 gate_write api -XPOST "$stacks" --field='pull_requests[]=103' "${stack_pair[@]}"
 gg "$GR" "$TMP/in.none" api -XPOST "$stacks" -F 'pull_requests[]=101' -F "pull_requests[]=$gate_number"
 blocks "api: second pull request in a stack" private-word "argument 7"
+# Record the host seen by the client, not only the parser's decision.
+stack_original_client=$FAKE_GH
+export STACK_ORIGINAL_CLIENT=$FAKE_GH
+FAKE_GH="$TMP/stack-host-client"
+cat > "$FAKE_GH" <<'EOF'
+#!/bin/sh
+printf '%s' "${GH_HOST-unset}" > "$FAKE_GH_LOG.host"
+exec "$STACK_ORIGINAL_CLIENT" "$@"
+EOF
+chmod +x "$FAKE_GH"
+stack_client_host() {
+    if [ "$(cat "$FAKE_GH_LOG.host")" = "$1" ]; then ok; else bad "stack client host: expected $1"; fi
+}
+unset GH_HOST
+gate_write api -XPOST "$stack_add" -F 'pull_requests[]=101'
+stack_client_host github.com
+gate_write api --method POST "$stack_add" --field='pull_requests[]=103' "${stack_pair[@]}"
+stack_client_host github.com
+GH_HOST=github.com gate_write api -XPOST "$stack_add" -F 'pull_requests[]=101'
+stack_client_host github.com
+gate_write api -XPOST "$stacks" "${stack_pair[@]}"
+stack_client_host unset
+GH_HOST=example.invalid gate_write api -XPOST "$stacks" "${stack_pair[@]}"
+stack_client_host example.invalid
+gate_read api "$stack_add"
+stack_client_host unset
+GH_HOST=example.invalid gate_read api "$stack_add"
+stack_client_host example.invalid
+stack_min=1 GH_HOST=example.invalid gate_write pr comment 1 --body plain
+stack_client_host example.invalid
+FAKE_GH=$stack_original_client
+unset STACK_ORIGINAL_CLIENT
+gg "$GR" "$TMP/in.none" api -XPOST "$stack_add" -F 'pull_requests[]=101' -F "pull_requests[]=$gate_number"
+blocks "api: second pull request appended to a stack" private-word "argument 7"
 gate_write api -XDELETE "$heads/zz/topic"
 gate_write api -XDELETE "$heads/topic/graphql"
 gate_write api -XPATCH "$pull" -f 'body=@../gate-key-term'
