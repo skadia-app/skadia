@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/importmetrics"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -221,7 +222,9 @@ func TestMergeActivityDataPropagatesParsedModifiers(t *testing.T) {
 		IsVirtual:  true,
 	}
 
+	reported := reportedSport(base)
 	mergeActivityData(base, parsed)
+	reported.Apply(base)
 
 	if base.SubType != "indoor_cycling" {
 		t.Fatalf("SubType = %q, want indoor_cycling", base.SubType)
@@ -247,7 +250,9 @@ func TestMergeActivityDataKeepsStravaElectricEvidence(t *testing.T) {
 		SubType:   "road",
 	}
 
+	reported := reportedSport(base)
 	mergeActivityData(base, parsed)
+	reported.Apply(base)
 
 	if base.SubType != "road" {
 		t.Fatalf("SubType = %q, want road from parsed file", base.SubType)
@@ -265,7 +270,9 @@ func TestMergeActivityDataUsesTaxonomyBroadFallbackRefinements(t *testing.T) {
 		SportType: "kayaking",
 	}
 
+	reported := reportedSport(base)
 	mergeActivityData(base, parsed)
+	reported.Apply(base)
 
 	if base.SportType != "kayaking" {
 		t.Fatalf("SportType = %q, want kayaking", base.SportType)
@@ -280,10 +287,31 @@ func TestMergeActivityDataKeepsUserCorrectedDifferentFamily(t *testing.T) {
 		SportType: "diving",
 	}
 
+	reported := reportedSport(base)
 	mergeActivityData(base, parsed)
+	reported.Apply(base)
 
 	if base.SportType != "swimming" {
 		t.Fatalf("SportType = %q, want swimming", base.SportType)
+	}
+}
+
+func TestReportedSportSetsTheMovingTime(t *testing.T) {
+	start := time.Date(2025, 8, 10, 7, 0, 0, 0, time.UTC)
+	recording := func() *model.ActivityData {
+		d := &model.ActivityData{SportType: "unknown", FileFormat: "gpx", StartedAt: start, ElapsedTimeS: 60, MovingTimeS: 60}
+		for s := range 61 {
+			// About 0.33 m/s, too slow for a ride.
+			d.Streams = append(d.Streams, model.StreamPoint{Time: start.Add(time.Duration(s) * time.Second), Lat: new(49 + float64(s)*3e-6), Lng: new(8.0)})
+		}
+		return d
+	}
+	base := &model.ActivityData{SportType: "cycling", FileFormat: "gpx", StartedAt: start}
+	reported := reportedSport(base)
+	mergeActivityData(base, recording())
+	reported.Apply(base)
+	if base.SportType != "cycling" || base.MovingTimeS >= 60 {
+		t.Fatalf("sport %s with %d s moving, want a ride with less than 60 s", base.SportType, base.MovingTimeS)
 	}
 }
 
