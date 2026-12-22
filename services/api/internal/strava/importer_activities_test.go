@@ -151,3 +151,29 @@ func TestMergeActivityDataKeepsDeviceClock(t *testing.T) {
 		t.Fatalf("local=%v utc=%v quarters=%d", base.LocalTimestamp, base.LocalTimestampUTC, base.DeviceTzOffsetQuarters)
 	}
 }
+
+func TestActivityWithoutFileIsNotIndoor(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	userID := insertStravaTestUser(t, db)
+	storageDir := t.TempDir()
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	svc := importer.NewService(db, fs, nil)
+	defer svc.Close()
+	src := memorySource{files: map[string][][]string{"activities.csv": {
+		{"Activity ID", "Activity Date", "Activity Type", "Elapsed Time"},
+		{"501", "Aug 10, 2025, 7:00:00 AM", "Ride", "1800"},
+		{"502", "Aug 11, 2025, 7:00:00 AM", "Yoga", "1800"},
+	}}}
+	result, err := (&ActivitiesImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: userID, ImportService: svc, ShadowFS: fs})
+	if err != nil || len(result.Errors) != 0 || result.Imported != 2 {
+		t.Fatalf("import = %+v, error %v", result, err)
+	}
+	var ride, yoga bool
+	if err := db.Pool.QueryRow(t.Context(), `SELECT bool_or(is_indoor) FILTER (WHERE strava_activity_id = 501),
+		bool_or(is_indoor) FILTER (WHERE strava_activity_id = 502) FROM activities WHERE user_id = $1`, userID).Scan(&ride, &yoga); err != nil {
+		t.Fatal(err)
+	}
+	if ride || !yoga {
+		t.Fatalf("indoor: ride=%v yoga=%v, want false and true", ride, yoga)
+	}
+}
