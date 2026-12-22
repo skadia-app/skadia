@@ -2,6 +2,8 @@ package strava
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -523,6 +525,17 @@ func TestFailedCorrectionIsRepeated(t *testing.T) {
 	}
 }
 
+func TestOtherActivityWithTheSameRecordingKeepsTheSport(t *testing.T) {
+	i := newSportImport(t)
+	file := recordingFIT(t, sportImportStart, typedef.SportGeneric, typedef.SubSportGeneric)
+	i.strava(file, enrich, "Hike")
+	if _, err := i.db.Pool.Exec(t.Context(), `UPDATE activities SET strava_activity_id = 999 WHERE user_id = $1`, i.user); err != nil {
+		t.Fatal(err)
+	}
+	i.strava(file, enrich, "Run")
+	i.check("other activity", "hiking", "hiking", "")
+}
+
 func TestInterruptedImportStillAsksAboutTheSport(t *testing.T) {
 	i := newSportImport(t)
 	ride := rideFIT(t, sportImportStart, typedef.SubSportGeneric)
@@ -542,4 +555,181 @@ func TestInterruptedImportStillAsksAboutTheSport(t *testing.T) {
 		t.Fatalf("retry = %+v", r)
 	}
 	i.check("retry", "hiking", "cycling", "strava hiking/cycling")
+}
+
+func TestStoredActivityGetsDescriptionAndCommute(t *testing.T) {
+	ride := rideFIT(t, sportImportStart, typedef.SubSportGeneric)
+	state := func(i *sportImport) (string, bool) {
+		a := i.activity()
+		if a.Description == nil {
+			return "", a.IsCommute
+		}
+		return *a.Description, a.IsCommute
+	}
+	for _, strategy := range []importer.ConflictStrategy{enrich, replace} {
+		i := newSportImport(t)
+		i.other(ride, enrich, "cycling")
+		i.strava(ride, strategy, "Ride")
+		if text, commute := state(i); text != "Synthetic text" || !commute {
+			t.Fatalf("%s: description %q, commute %v", strategy, text, commute)
+		}
+		// Changes made afterwards stay.
+		if _, err := i.db.Pool.Exec(t.Context(), `UPDATE activities SET description = 'Own text', is_commute = false WHERE user_id = $1`, i.user); err != nil {
+			t.Fatal(err)
+		}
+		i.strava(ride, strategy, "Ride")
+		if text, commute := state(i); text != "Own text" || commute {
+			t.Fatalf("%s again: description %q, commute %v", strategy, text, commute)
+		}
+		// So does a description that has been cleared.
+		if _, err := i.db.UpdateActivity(t.Context(), i.activity().ID, i.user, &model.ActivityUpdate{ClearDescription: new(true)}); err != nil {
+			t.Fatal(err)
+		}
+		i.strava(ride, strategy, "Ride")
+		if text, _ := state(i); text != "" {
+			t.Fatalf("%s brought the cleared description back: %q", strategy, text)
+		}
+	}
+}
+
+func TestInterruptedImportOfAnotherServiceGetsRowMetadata(t *testing.T) {
+	ride := rideFIT(t, sportImportStart, typedef.SubSportGeneric)
+	for _, strategy := range []importer.ConflictStrategy{importer.StrategySkip, enrich, replace} {
+		i := newSportImport(t)
+		i.other(ride, enrich, "cycling")
+		if _, err := i.db.Pool.Exec(t.Context(), `UPDATE activities SET import_pending_hash = file_hash WHERE user_id = $1`, i.user); err != nil {
+			t.Fatal(err)
+		}
+		if r := i.strava(ride, strategy, "Ride"); len(r.Errors) != 0 {
+			t.Fatalf("%s: %+v", strategy, r)
+		}
+		a := i.activity()
+		if a.ImportPendingHash != nil || a.StravaActivityID == nil || !a.IsCommute || a.Description == nil || *a.Description != "Synthetic text" {
+			t.Fatalf("%s: pending %v, Strava ID %v, commute %v, description %v", strategy, a.ImportPendingHash, a.StravaActivityID, a.IsCommute, a.Description)
+		}
+	}
+}
+
+func TestStravaLinkAndCommutesAreStoredTogether(t *testing.T) {
+	i := newSportImport(t)
+	i.strava(multisportFIT(t, sportImportStart, 1), enrich, "Triathlon")
+	var id, leg, legHash string
+	if err := i.db.Pool.QueryRow(t.Context(), `WITH cleared AS (
+			UPDATE activities SET strava_activity_id = NULL, is_commute = false WHERE user_id = $1 RETURNING id, parent_id, file_hash)
+		SELECT parent_id::text, id::text, file_hash FROM cleared WHERE parent_id IS NOT NULL LIMIT 1`, i.user).Scan(&id, &leg, &legHash); err != nil {
+		t.Fatal(err)
+	}
+	stravaID := int64(777)
+	link := func(ctx context.Context) (bool, error) {
+		return i.db.BackfillRecordingIDs(ctx, id, &model.Activity{UserID: i.user, StravaActivityID: &stravaID}, legHash)
+	}
+	state := func() (linked bool, commutes int) {
+		t.Helper()
+		if err := i.db.Pool.QueryRow(t.Context(), `SELECT bool_or(strava_activity_id IS NOT NULL), count(*) FILTER (WHERE is_commute)
+			FROM activities WHERE user_id = $1`, i.user).Scan(&linked, &commutes); err != nil {
+			t.Fatal(err)
+		}
+		return linked, commutes
+	}
+	// The import ends while it waits for the leg.
+	tx, err := i.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM activities WHERE id = $1 FOR UPDATE`, leg); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := link(ctx); err == nil {
+		t.Fatal("the locked leg was flagged")
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if linked, commutes := state(); linked || commutes != 0 {
+		t.Fatalf("linked = %v with %d commutes, want neither", linked, commutes)
+	}
+	for _, want := range []bool{true, false} {
+		if flagged, err := link(t.Context()); err != nil || flagged != want {
+			t.Fatalf("flagged = %v, error %v, want %v", flagged, err, want)
+		}
+	}
+	if linked, commutes := state(); !linked || commutes != 2 {
+		t.Fatalf("linked = %v with %d commutes, want the recording and one leg", linked, commutes)
+	}
+}
+
+func TestStoredRecordingGetsRowMetadata(t *testing.T) {
+	file := multisportFIT(t, sportImportStart, 1)
+	i := newSportImport(t)
+	svc := importer.NewService(i.db, i.fs, nil)
+	defer svc.Close()
+	importOther := func(meta importer.ImportMetadata) *importer.MultisportResult {
+		t.Helper()
+		sessions, err := fitimport.ParseMultiSessionFIT(file, "synthetic.fit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.Sum256(file)
+		result, err := svc.ProcessMultisport(t.Context(), i.user, sessions, file, hex.EncodeToString(hash[:]), "", "fit", "synthetic.fit", meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	importOther(importer.ImportMetadata{SourcePlatform: "webui"})
+	state := func() (described, commutes int) {
+		t.Helper()
+		if err := i.db.Pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE description = 'Synthetic text' AND parent_id IS NULL),
+			count(*) FILTER (WHERE is_commute) FROM activities WHERE user_id = $1`, i.user).Scan(&described, &commutes); err != nil {
+			t.Fatal(err)
+		}
+		return described, commutes
+	}
+	i.strava(file, importer.StrategySkip, "Triathlon")
+	if described, commutes := state(); described != 0 || commutes != 0 {
+		t.Fatalf("skipped recording changed: %d descriptions, %d commutes", described, commutes)
+	}
+	if _, err := i.db.Pool.Exec(t.Context(), `UPDATE activities SET strava_activity_id = NULL WHERE user_id = $1`, i.user); err != nil {
+		t.Fatal(err)
+	}
+	i.strava(file, enrich, "Triathlon")
+	if described, commutes := state(); described != 1 || commutes != 3 {
+		t.Fatalf("%d descriptions, %d commutes; want the recording described and all three activities flagged", described, commutes)
+	}
+	if _, err := i.db.Pool.Exec(t.Context(), `UPDATE activities SET is_commute = false WHERE user_id = $1`, i.user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := i.db.Pool.Exec(t.Context(), `UPDATE activities SET description = '' WHERE user_id = $1 AND parent_id IS NULL`, i.user); err != nil {
+		t.Fatal(err)
+	}
+	i.strava(file, enrich, "Triathlon")
+	if described, commutes := state(); described != 0 || commutes != 0 {
+		t.Fatalf("a repeated import brought back what was cleared: %d descriptions, %d commutes", described, commutes)
+	}
+}
+
+func TestMergedRecordingGetsRowMetadata(t *testing.T) {
+	file := multisportFIT(t, sportImportStart, 1)
+	hash := sha256.Sum256(file)
+	i := newSportImport(t)
+	// Older versions stored a recording with several sports as one activity.
+	if _, err := i.db.InsertActivity(t.Context(), i.user, &model.ActivityData{
+		SportType: "cycling", StartedAt: sportImportStart, FileHash: hex.EncodeToString(hash[:]),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	i.strava(file, importer.StrategySkip, "Triathlon")
+	if a := i.activity(); a.Description != nil || a.IsCommute {
+		t.Fatalf("skipped recording changed: %+v", a)
+	}
+	if _, err := i.db.Pool.Exec(t.Context(), `UPDATE activities SET strava_activity_id = NULL WHERE user_id = $1`, i.user); err != nil {
+		t.Fatal(err)
+	}
+	i.strava(file, enrich, "Triathlon")
+	if a := i.activity(); a.Description == nil || *a.Description != "Synthetic text" || !a.IsCommute || a.SportType != "cycling" {
+		t.Fatalf("description %v, commute %v, sport %s", a.Description, a.IsCommute, a.SportType)
+	}
 }

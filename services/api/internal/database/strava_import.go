@@ -166,13 +166,25 @@ func privacyZoneExistsByName(ctx context.Context, q rowQuerier, userID, name str
 	return exists, nil
 }
 
-// SetActivityStravaID sets the strava_activity_id on an existing activity.
-func (db *DB) SetActivityStravaID(ctx context.Context, activityID string, stravaID int64) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE activities SET strava_activity_id = COALESCE(strava_activity_id, $2) WHERE id = $1`,
-		activityID, stravaID,
-	)
-	return err
+// SetActivityStravaID links an existing activity to Strava unless it already
+// is. Only this first link takes over the commute flag, in the same
+// transaction: later, an unset flag can be a choice of the user.
+func (db *DB) SetActivityStravaID(ctx context.Context, userID, activityID string, stravaID int64, commute bool) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		commuteSQL := ""
+		if commute {
+			commuteSQL = ", is_commute = true"
+			// The flag also assigns its system tag.
+			if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE activities SET strava_activity_id = $3`+commuteSQL+`
+			WHERE id = $1 AND user_id = $2 AND strava_activity_id IS NULL`,
+			activityID, userID, stravaID)
+		return err
+	})
 }
 
 // ActivityExistsByStravaID returns true if the user already has an activity with this Strava ID.

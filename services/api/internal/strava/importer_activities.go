@@ -332,6 +332,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					// share the file. Then each row stands for one leg.
 					if fileRows[filename] == 1 {
 						importMeta.RecordingTitle = activityName
+						importMeta.RecordingDescription = description
 						for _, leg := range sessions {
 							leg.IsCommute = leg.IsCommute || isCommute
 						}

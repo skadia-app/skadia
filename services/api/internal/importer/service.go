@@ -943,7 +943,7 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	}
 
 	// Set platform IDs on the new activity (best-effort)
-	s.backfillPlatformIDs(ctx, inserted.ID, meta) //nolint:errcheck
+	s.backfillPlatformIDs(ctx, userID, inserted.ID, meta, false) //nolint:errcheck
 
 	// A failure leaves the import pending, so a retry settles the sport.
 	if _, err := s.settleSport(ctx, userID, inserted.ID, nil, data, meta, false); err != nil {
@@ -1005,6 +1005,11 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return result, nil
 		}
 	}
+	sameActivity := describes(meta, existing)
+	if !sameActivity {
+		// Another activity of the service has the same recording.
+		meta.PlatformSport = nil
+	}
 	// The platform setters use COALESCE. An already known identifier is
 	// not a metadata change and must not turn a skip into a gear update.
 	if existing.GarminActivityID != nil {
@@ -1027,7 +1032,13 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			}
 			data.ImportPendingHash = *pending
 			result.Status, result.PostProcessRequired = "enriched", true
-			result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, id, meta)
+			result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute)
+			if sameActivity {
+				// Another service can have started the import.
+				if _, err := s.fillMissingDescription(ctx, existing, data.Description); err != nil {
+					return nil, err
+				}
+			}
 			if _, err := s.settleSport(ctx, userID, id, existing, data, meta, false); err != nil {
 				return nil, err
 			}
@@ -1044,9 +1055,19 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("replace activity %s: %w", id, database.ErrEmptyStreamReplacement)
 		}
 	}
-	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, id, meta)
+	keeps := meta.ConflictStrategy == StrategySkip
+	result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, userID, id, meta, data.IsCommute && !keeps)
 	if len(result.PlatformIDsBackfilled) > 0 {
 		result.Status = "enriched"
+	}
+	if sameActivity && !keeps {
+		filled, err := s.fillMissingDescription(ctx, existing, data.Description)
+		if err != nil {
+			return nil, err
+		}
+		if filled {
+			result.Status = "enriched"
+		}
 	}
 	switch meta.ConflictStrategy {
 	case StrategySkip:
@@ -1083,6 +1104,21 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	}
 	result.PostProcessRequired = true
 	return result, nil
+}
+
+// fillMissingDescription spares most repeated imports the query, as they bring
+// nothing new.
+func (s *Service) fillMissingDescription(ctx context.Context, stored *model.Activity, description string) (bool, error) {
+	if stored.Description != nil {
+		return false, nil
+	}
+	return s.DB.FillImportedDescription(ctx, stored.UserID, stored.ID, description)
+}
+
+// describes reports whether the imported text belongs to the stored activity.
+// Another activity of the service can share the recording.
+func describes(meta ImportMetadata, stored *model.Activity) bool {
+	return stored.StravaActivityID == nil || meta.StravaActivityID == 0 || *stored.StravaActivityID == meta.StravaActivityID
 }
 
 // finishMetadataImport runs under the duplicate's activity lock. A Garmin
@@ -1162,8 +1198,9 @@ func normalizeImportedActivitySport(data *model.ActivityData) error {
 
 // backfillPlatformIDs sets Garmin/Strava/Komoot IDs on an activity using
 // COALESCE semantics (existing values are never overwritten by the DB functions).
+// commute is set if Strava marks the activity as a commute.
 // Returns the list of column names that were successfully written.
-func (s *Service) backfillPlatformIDs(ctx context.Context, activityID string, meta ImportMetadata) ([]string, error) {
+func (s *Service) backfillPlatformIDs(ctx context.Context, userID, activityID string, meta ImportMetadata, commute bool) ([]string, error) {
 	var backfilled []string
 	if meta.GarminActivityID > 0 {
 		if err := s.DB.SetActivityGarminID(ctx, activityID, meta.GarminActivityID); err != nil {
@@ -1173,7 +1210,7 @@ func (s *Service) backfillPlatformIDs(ctx context.Context, activityID string, me
 		}
 	}
 	if meta.StravaActivityID > 0 {
-		if err := s.DB.SetActivityStravaID(ctx, activityID, meta.StravaActivityID); err != nil {
+		if err := s.DB.SetActivityStravaID(ctx, userID, activityID, meta.StravaActivityID, commute); err != nil {
 			slog.Warn("backfill strava_activity_id failed", "activity", activityID, "reason", importdiag.LogReason(err))
 		} else {
 			backfilled = append(backfilled, "strava_activity_id")

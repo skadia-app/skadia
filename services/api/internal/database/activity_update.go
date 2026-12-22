@@ -134,7 +134,9 @@ func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, p
 		b.SetExpr("title_is_manual = true")
 	}
 	if update.ClearDescription != nil && *update.ClearDescription {
-		b.SetExpr("description = NULL")
+		// Unlike NULL, an empty text keeps imports from bringing one back. Both
+		// are read as a missing description.
+		b.SetExpr("description = ''")
 	} else if update.Description != nil {
 		b.Set("description", *update.Description)
 	}
