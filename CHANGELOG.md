@@ -27,6 +27,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The system status and `/healthz` show routing segments that BRouter cannot read because their format does not match `lookups.dat`. `/healthz` has a new `brouter_segments` entry and then reports `degraded`; each server process checks at most once a minute.
 - Strava imports recognise mountain bike and electric bike rides that a recent export lists as plain rides, and take over descriptions. Activities you already have get a missing description, and the commute flag when the import first links them to Strava. A description you clear stays empty from now on.
 - You can enter weight, body values, blood pressure and resting heart rate on every page with the plus sign next to the upload button. Enter saves the values. The time is now unless you change it.
+- Every point in `GET /api/v1/analytics/hrv` has the new field `day_rmssd`. The response now also contains days that only have such a value; `rmssd` is `null` there. `GET /api/v1/analytics/health-metrics` contains the daily values as `hrv_day`.
 - `POST /api/v1/health/resting-heart-rate` stores a resting heart rate you measured yourself. It counts for the day of `measured_at` in the account time zone and answers `409 Conflict` like the other health entries if it would replace a protected value. These requests now answer `400` for an invalid measurement time instead of using the present time, and for a time in the future or before 1900.
 
 ### Changed
