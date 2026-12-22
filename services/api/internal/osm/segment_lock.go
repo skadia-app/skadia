@@ -14,7 +14,9 @@ import (
 
 // Several writers may change the segment of a tile at the same time: the
 // geodata jobs (which exclude each other through their resource class), the
-// brouter-segments command, which works without the database. Every change of a segment file (install, set
+// brouter-segments command, which works without the database, and
+// scripts/brouter-build-segments.sh, which takes the same lock with flock(1)
+// to move a segment into place. Every change of a segment file (install, set
 // aside, remove) takes the lock of its tile, so that one writer's check and
 // its change are not split by another writer. Downloads and builds run
 // outside the lock; before their file is installed, the writer checks under
