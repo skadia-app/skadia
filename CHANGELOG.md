@@ -153,6 +153,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When a request to a geocoding service fails, the server log no longer repeats the full address with its parameters.
 - Uploaded exports now use the shared ownership rules for the signed-in account.
 - The second part of a split activity now takes over the hidden map, the visibility of individual values and the exclusions from heatmap and statistics from the original. Parts split earlier keep their settings, so check them if you had limited the original.
+- An activity you excluded from the heatmap stays excluded when its recording is imported again, a multisport activity is recalculated, you choose the sport for several recordings of the same activity or for a merged recording, or you switch “virtual” on and off while editing. If you mark a virtual activity as not virtual, it returns to the heatmap. If a new import turns a virtual activity into a real one, it stays excluded until you lift the exclusion yourself.
 
 ---
 

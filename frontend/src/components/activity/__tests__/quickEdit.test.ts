@@ -142,25 +142,29 @@ describe('activity quick edit helpers', () => {
     expect(patch.data_visibility).toEqual({ heart_rate: true, power: false })
   })
 
-  it('keeps virtual activities heatmap-excluded in the draft', () => {
-    const initial = activityQuickEditDraftFromActivity({
-      ...baseActivity,
-      is_virtual: true,
-      exclude_from_heatmap: false,
+  it('keeps virtual activities excluded from the heatmap', () => {
+    const virtual = { ...baseActivity, is_virtual: true, exclude_from_heatmap: true }
+    const initial = activityQuickEditDraftFromActivity(virtual)
+    expect(buildActivityQuickEditPatch(virtual, initial)).toEqual({})
+
+    const outdoor = quickEditTagDraftAfterModifier(initial, 'isVirtual', false)
+    expect(buildActivityQuickEditPatch(virtual, outdoor)).toEqual({ is_virtual: false, exclude_from_heatmap: false })
+    expect(buildActivityQuickEditPatch(virtual, { ...outdoor, excludeFromHeatmap: true })).toEqual({
+      is_virtual: false,
+      exclude_from_heatmap: true,
     })
-    expect(initial.excludeFromHeatmap).toBe(true)
 
-    const virtual = quickEditTagDraftAfterModifier(
-      draft({ modifiers: { isVirtual: false }, excludeFromHeatmap: false, tags: [] }),
-      'isVirtual',
-      true,
-    )
-    expect(quickEditModifierSelected(virtual, 'is_virtual')).toBe(true)
-    expect(virtual.excludeFromHeatmap).toBe(true)
+    const real = { ...baseActivity, is_virtual: false, exclude_from_heatmap: false }
+    const marked = quickEditTagDraftAfterModifier(activityQuickEditDraftFromActivity(real), 'isVirtual', true)
+    expect(buildActivityQuickEditPatch(real, marked)).toEqual({ is_virtual: true, exclude_from_heatmap: true })
+  })
 
-    const outdoor = quickEditTagDraftAfterModifier(virtual, 'isVirtual', false)
-    expect(quickEditModifierSelected(outdoor, 'is_virtual')).toBe(false)
-    expect(outdoor.excludeFromHeatmap).toBe(false)
+  it('restores the chosen heatmap exclusion when virtual is switched on and off', () => {
+    const excluded = { ...baseActivity, is_virtual: false, exclude_from_heatmap: true }
+    const on = quickEditTagDraftAfterModifier(activityQuickEditDraftFromActivity(excluded), 'isVirtual', true)
+    const off = quickEditTagDraftAfterModifier(on, 'isVirtual', false)
+    expect(off.excludeFromHeatmap).toBe(true)
+    expect(buildActivityQuickEditPatch(excluded, off)).toEqual({})
   })
 
   it('diffs only normal tag assignments so coupled modifier tags stay trigger-owned', () => {

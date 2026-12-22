@@ -512,7 +512,7 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 		    is_electric = $4,
 		    is_indoor = $5,
 		    is_virtual = $6,
-		    exclude_from_heatmap = CASE WHEN $6 THEN TRUE ELSE FALSE END,
+		    exclude_from_heatmap = `+database.HeatmapExclusionSQL("", "$6::boolean")+`,
 		    sport_type_is_manual = TRUE,
 		    sport_conflict_pending = FALSE,
 		    has_edits = TRUE
