@@ -39,8 +39,10 @@ type Handler struct {
 	WatcherManager *shadowfs.WatcherManager
 	ShadowFS       shadowfs.ShadowFS   // unified storage (nil = legacy ShadowFS only)
 	ArtifactStore  gdprartifacts.Store // GDPR short-lived export/import artifacts
-	secret         []byte              // decoded JWT secret
-	shutdownCtx    context.Context     // server lifecycle context for background goroutines
+	// MapLayerProxyTarget decides which servers imported map layers may use, see dataimport.Engine.
+	MapLayerProxyTarget model.ProxyTargetCheck
+	secret              []byte          // decoded JWT secret
+	shutdownCtx         context.Context // server lifecycle context for background goroutines
 }
 
 // NewHandler creates an auth handler. shutdownCtx should be the server's

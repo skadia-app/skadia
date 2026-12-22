@@ -127,11 +127,12 @@ func (e *Engine) importTable(
 	rowIndex := 0
 	totalRows := 0
 	var recorderRefs map[string]bool
-	// Map layer addresses are checked with one checker per import, so each
-	// host is looked up once and a missing DNS does not delay every row.
+	// Map layer addresses are checked with one checker per import, so all
+	// lookups together are limited and a missing DNS does not delay every row.
 	var layerAddresses *model.LayerAddressChecker
 	if spec.Name == "user_map_layers" {
 		layerAddresses = model.NewLayerAddressChecker(ctx, e.lookupLayerHost)
+		layerAddresses.ProxyTarget = e.MapLayerProxyTarget
 	}
 	for dec.More() {
 		var rawRow map[string]any

@@ -102,15 +102,17 @@ func validateNewURLTemplate(ctx context.Context, tpl string, lookup HostLookup) 
 	return validateURLTemplate(tpl, resolvingHostCheck(ctx, lookup))
 }
 
+// ProxyTargetCheck decides whether the Skadia server may load tiles from a
+// server. It returns ErrProxyTargetNotAllowed, ErrProxyTargetBlocked or
+// ErrHostResolutionFailed. Without one, no layer can be loaded through the
+// Skadia server.
+type ProxyTargetCheck func(ctx context.Context, server TileServer) error
+
 // NewLayerAddress validates the address of a new layer or a changed address
 // with the lookups bound to Context.
-//
-// ProxyTarget decides whether the Skadia server may load tiles from a server.
-// Without it, no layer can be loaded through the Skadia server. It returns
-// ErrProxyTargetNotAllowed, ErrProxyTargetBlocked or ErrHostResolutionFailed.
 type NewLayerAddress struct {
 	Context     context.Context
-	ProxyTarget func(ctx context.Context, server TileServer) error
+	ProxyTarget ProxyTargetCheck
 }
 
 func (a NewLayerAddress) URLTemplate(tpl string) error {
@@ -121,16 +123,20 @@ func (a NewLayerAddress) URLTemplate(tpl string) error {
 // Skadia server. It may use http and lead to an internal server, if the
 // operator has opened that server.
 func (a NewLayerAddress) ProxiedURLTemplate(tpl string) error {
+	ctx, cancel := context.WithTimeout(a.Context, addressLookupTimeout)
+	defer cancel()
+	return validateProxiedURLTemplate(ctx, tpl, a.ProxyTarget)
+}
+
+func validateProxiedURLTemplate(ctx context.Context, tpl string, allowed ProxyTargetCheck) error {
 	servers, err := tileTemplateServers(tpl, true)
 	if err != nil {
 		return err
 	}
-	if a.ProxyTarget == nil {
+	if allowed == nil {
 		return ErrProxyTargetNotAllowed
 	}
-	ctx, cancel := context.WithTimeout(a.Context, addressLookupTimeout)
-	defer cancel()
-	return checkAll(servers, func(server TileServer) error { return a.ProxyTarget(ctx, server) })
+	return checkAll(servers, func(server TileServer) error { return allowed(ctx, server) })
 }
 
 func (a NewLayerAddress) StyleURL(style string) error {

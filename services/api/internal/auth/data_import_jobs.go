@@ -79,6 +79,8 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 		DB:            h.DB.Pool,
 		SettingsStore: h.Settings,
 		Config:        engineCfg,
+
+		MapLayerProxyTarget: h.MapLayerProxyTarget,
 	}
 	if h.ShadowFS != nil {
 		engine.ShadowFS = h.ShadowFS

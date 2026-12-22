@@ -221,18 +221,18 @@ func TestMapLayerFieldsCheckRules(t *testing.T) {
 		"south and north swapped":     {func(f *MapLayerFields) { setBounds(f, 10, 48, 12, 47) }, OwnMapLayer, "invalid_bounds"},
 		"one side missing":            {func(f *MapLayerFields) { setBounds(f, 10, 47, 12, 48); f.BoundsNorth = nil }, OwnMapLayer, "invalid_bounds"},
 		"through the server":          {func(f *MapLayerFields) { f.ProxyThroughBackend = true }, InstanceMapLayer, ""},
-		"own through the server":      {func(f *MapLayerFields) { f.ProxyThroughBackend = true }, OwnMapLayer, "proxy_target_not_allowed"},
+		"own through the server":      {func(f *MapLayerFields) { f.ProxyThroughBackend = true }, OwnMapLayer, ""},
 		"style through the server": {func(f *MapLayerFields) {
 			f.SourceKind, f.StyleURL, f.URLTemplate, f.ProxyThroughBackend = "vector_style", f.URLTemplate, nil, true
 		}, InstanceMapLayer, "proxy_requires_raster"},
-		"http through the server":                         {func(f *MapLayerFields) { proxied(f, "http://192.168.1.50:8080/{z}/{x}/{y}.png") }, InstanceMapLayer, ""},
-		"http":                                            {func(f *MapLayerFields) { f.URLTemplate = new("http://tiles.example.org/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
-		"private address":                                 {func(f *MapLayerFields) { f.URLTemplate = new("https://192.168.1.50/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
-		"private address among the servers":               {func(f *MapLayerFields) { f.URLTemplate = new("https://{switch:9,10}.0.0.1/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
-		"private address in another notation":             {func(f *MapLayerFields) { f.URLTemplate = new("https://0xC0A80132/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
-		"loopback address, never allowed":                 {func(f *MapLayerFields) { f.URLTemplate = new("https://127.0.0.1/{z}/{x}/{y}.png") }, InstanceMapLayer, ""},
-		"own with http, left to the check of the address": {func(f *MapLayerFields) { f.URLTemplate = new("http://tiles.example.org/{z}/{x}/{y}.png") }, OwnMapLayer, ""},
-		"sort order":                                      {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
+		"http through the server":             {func(f *MapLayerFields) { proxied(f, "http://192.168.1.50:8080/{z}/{x}/{y}.png") }, InstanceMapLayer, ""},
+		"http":                                {func(f *MapLayerFields) { f.URLTemplate = new("http://tiles.example.org/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"private address":                     {func(f *MapLayerFields) { f.URLTemplate = new("https://192.168.1.50/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"private address among the servers":   {func(f *MapLayerFields) { f.URLTemplate = new("https://{switch:9,10}.0.0.1/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"private address in another notation": {func(f *MapLayerFields) { f.URLTemplate = new("https://0xC0A80132/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"loopback address, never allowed":     {func(f *MapLayerFields) { f.URLTemplate = new("https://127.0.0.1/{z}/{x}/{y}.png") }, InstanceMapLayer, ""},
+		"own with http":                       {func(f *MapLayerFields) { f.URLTemplate = new("http://tiles.example.org/{z}/{x}/{y}.png") }, OwnMapLayer, "proxy_required"},
+		"sort order":                          {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
 	} {
 		layer := rasterFields()
 		tc.edit(&layer)

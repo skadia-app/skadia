@@ -34,6 +34,34 @@ func (h *Handler) GetMapLayerTile(w http.ResponseWriter, r *http.Request) {
 	h.serveMapLayerTile(w, r, uid, storedTileLayer{model.InstanceMapLayer, id, &layer.MapLayerFields}, err)
 }
 
+// GetUserMapLayerTile is GetMapLayerTile for a layer of the signed-in user.
+//
+// GET /api/v1/map-layers/user/{id}/tiles/{z}/{x}/{y}
+func (h *Handler) GetUserMapLayerTile(w http.ResponseWriter, r *http.Request) {
+	uid, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		writeTileNotFound(w, r)
+		return
+	}
+	layer, err := h.DB.GetUserMapLayer(r.Context(), uid, id)
+	// A browser that several people use must not show one the tiles of another.
+	w.Header().Add("Vary", "Authorization")
+	h.serveMapLayerTile(w, r, uid, storedTileLayer{model.OwnMapLayer, id, &layer.MapLayerFields}, err)
+}
+
+// mapLayerTileVersion returns the tile_version of a layer that is loaded
+// through the Skadia server, and nothing for others.
+func (h *Handler) mapLayerTileVersion(scope model.MapLayerScope, id int64, layer *model.MapLayerFields) string {
+	if !layer.ProxyThroughBackend || h.MapProxy == nil {
+		return ""
+	}
+	return h.MapProxy.Version(scope, id, layer)
+}
+
 // storedTileLayer is a layer whose tiles are asked for.
 type storedTileLayer struct {
 	scope model.MapLayerScope

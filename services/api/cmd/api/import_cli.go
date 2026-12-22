@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -34,6 +35,11 @@ func runImportCLI(args []string) int {
 	}
 	defer db.Close()
 
+	mapProxy, err := newMapProxy(cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "import: %v\n", err)
+		return 1
+	}
 	settingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
 	sfs := newStorageBackends(cfg).store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
 
@@ -53,6 +59,7 @@ func runImportCLI(args []string) int {
 			LibraryBasePath: cfg.LibraryBasePath,
 			MaxStorageBytes: cfg.MaxUserStorageBytes,
 		},
+		MapLayerProxyTarget: mapProxy.TargetCheck(model.OwnMapLayer),
 	}
 
 	vr, err := engine.ValidateAccount(ctx, *targetUser)
