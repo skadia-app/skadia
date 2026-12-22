@@ -119,6 +119,18 @@ func testImportedSegmentMatching(t *testing.T, importFile func(t *testing.T, h *
 		}
 	}
 	if status != "completed" || efforts != 1 {
-		t.Errorf("run %q, efforts = %d, want the stored ride matched", status, efforts)
+		t.Fatalf("run %q, efforts = %d, want the stored ride matched", status, efforts)
+	}
+	// The worker refreshes the ranks after the run has ended.
+	ranked := false
+	for deadline := time.Now().Add(20 * time.Second); !ranked && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if err := h.DB.Pool.QueryRow(ctx, `
+			SELECT COALESCE(bool_and(e.personal_rank = 1), false) FROM segment_efforts e JOIN segments s ON s.id = e.segment_id
+			WHERE s.created_by = $1 AND e.superseded_at IS NULL`, userID).Scan(&ranked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !ranked {
+		t.Error("the matched ride has no rank")
 	}
 }

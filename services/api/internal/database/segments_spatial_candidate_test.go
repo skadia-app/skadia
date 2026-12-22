@@ -64,6 +64,19 @@ func TestSpatialCandidateSegmentsExcludeSpecializedEmptyPredicates(t *testing.T)
 	if _, ok := seen[emptyWinterID]; ok {
 		t.Fatalf("wintersport empty-predicate segment matched running candidates: %#v", candidates)
 	}
+
+	otherID := uuid.NewString()
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, otherID)
+	})
+	insertCandidateSegment(t, db, userID, otherID, "Other Running", "foot", "standard", "")
+	only, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, candidateBucketKey(t, "running", ""), activityDate, otherID)
+	if err != nil {
+		t.Fatalf("GetSpatialCandidateSegments for one segment: %v", err)
+	}
+	if len(only) != 1 || only[0].SegmentID != otherID {
+		t.Fatalf("candidates for one segment = %#v, want only %s", only, otherID)
+	}
 }
 
 func TestSpatialCandidateSegmentsUsesUnboundedVersionValidity(t *testing.T) {

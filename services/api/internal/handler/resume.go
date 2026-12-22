@@ -193,12 +193,17 @@ func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
 		if claim == nil {
 			return
 		}
-		if err := h.recomputeSegmentEffortsForActivityInRun(ctx, *claim); err != nil {
+		err = h.recomputeSegmentEffortsForActivityInRun(ctx, *claim)
+		if err != nil {
 			h.endFailedSegmentRecalculation(ctx, *claim, err)
-			if ctx.Err() != nil {
-				return
-			}
 		}
+		switch {
+		case errors.Is(err, database.ErrSegmentRecalculationObsolete):
+			continue
+		case err != nil && ctx.Err() != nil:
+			return
+		}
+		h.refreshRecalculatedSegment(ctx, *claim)
 	}
 }
 

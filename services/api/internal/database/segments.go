@@ -116,7 +116,7 @@ type CheckpointCandidateSegment struct {
 // eligibility projection. The activity's grown box is computed once and
 // probes the segment track index; the exact geodesic check runs only on
 // segments whose box overlaps it.
-func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time) ([]CandidateSegment, error) {
+func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time, onlySegmentIDs ...string) ([]CandidateSegment, error) {
 	query := `
 		WITH near AS MATERIALIZED (
 			SELECT g.track_full, g.box, ` + segmentNearWrappedBoxSQL("g.box") + ` AS wrapped_box
@@ -129,6 +129,7 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 			SELECT DISTINCT v.segment_id
 			FROM near JOIN segment_versions v
 			  ON ` + segmentNearBoxesSQL("v.track", "near.box", "near.wrapped_box") + `
+			WHERE $5::uuid[] IS NULL OR v.segment_id = ANY($5)
 		)
 		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
 		       s.segment_type, COALESCE(s.segment_type_meta, '{}'),
@@ -149,7 +150,7 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 		  AND sv.track IS NOT NULL
 		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
 		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)`
-	rows, err := db.Pool.Query(ctx, query, activityID, userID, activityTraitBucketKey, activityDate)
+	rows, err := db.Pool.Query(ctx, query, activityID, userID, activityTraitBucketKey, activityDate, onlySegmentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("get spatial candidate segments: %w", err)
 	}
@@ -184,7 +185,7 @@ func ApplyCandidateEligibilityToEffort(e *model.SegmentEffort, candidate Candida
 	e.InLeaderboard = candidate.RankAllowed
 }
 
-func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time) ([]CheckpointCandidateSegment, error) {
+func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time, onlySegmentIDs ...string) ([]CheckpointCandidateSegment, error) {
 	query := `
 		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
 		       s.segment_type, COALESCE(s.segment_type_meta, '{}'),
@@ -202,6 +203,7 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 		 AND cep.match_allowed = true
 		JOIN activity_tracks at ON at.activity_id = $1
 		WHERE s.course_kind = 'checkpoint_sequence'
+		  AND ($5::uuid[] IS NULL OR s.id = ANY($5))
 		  AND ` + visibleSegmentExportSQL("s", "$2") + `
 		  AND at.track_full IS NOT NULL
 		  AND NOT EXISTS (
@@ -224,7 +226,7 @@ func (db *DB) GetCheckpointCandidateSegments(ctx context.Context, activityID, us
 		            )
 		        )
 		  )`
-	rows, err := db.Pool.Query(ctx, query, activityID, userID, activityTraitBucketKey, activityDate)
+	rows, err := db.Pool.Query(ctx, query, activityID, userID, activityTraitBucketKey, activityDate, onlySegmentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("get checkpoint candidate segments: %w", err)
 	}

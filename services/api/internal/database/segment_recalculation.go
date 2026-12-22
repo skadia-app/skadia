@@ -528,6 +528,21 @@ func CompleteSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, clai
 	return nil
 }
 
+// segmentRecalculationRefreshEvery is the number of processed activities after
+// which an unfinished run refreshes what depends on all efforts of the segment.
+const segmentRecalculationRefreshEvery = 100
+
+// SegmentRecalculationRefreshDue reports whether the run has just finished or
+// reached the next intermediate refresh. Failed activities count as well, so
+// that no count occurs twice.
+func (db *DB) SegmentRecalculationRefreshDue(ctx context.Context, runID string) (bool, error) {
+	var due bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT status NOT IN ('queued', 'running') OR (processed_activities + failed_activities) % $2 = 0
+		FROM segment_recalculation_runs WHERE id = $1`, runID, segmentRecalculationRefreshEvery).Scan(&due)
+	return due, err
+}
+
 // ReleaseSegmentRecalculationActivity returns a claimed activity to its run, so
 // that the next worker does not have to wait until the claim expires.
 func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {

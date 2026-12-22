@@ -370,6 +370,41 @@ func TestSegmentRecalculationRunsOfImportsWaitForOthers(t *testing.T) {
 	}
 }
 
+func TestSegmentRecalculationRefreshDue(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := context.Background()
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Refresh Due")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+
+	for _, tc := range []struct {
+		status            string
+		processed, failed int
+		want              bool
+	}{
+		{"running", 1, 0, false},
+		{"running", 0, 1, false},
+		{"running", segmentRecalculationRefreshEvery, 0, true},
+		{"running", segmentRecalculationRefreshEvery - 1, 1, true},
+		{"running", segmentRecalculationRefreshEvery, 1, false},
+		{"completed", segmentRecalculationRefreshEvery + 1, 0, true},
+		{"failed", 0, 1, true},
+	} {
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE segment_recalculation_runs
+			SET status = $2, processed_activities = $3, failed_activities = $4, total_activities = $3::int + $4::int
+			WHERE id = $1`, runID, tc.status, tc.processed, tc.failed); err != nil {
+			t.Fatalf("set run progress: %v", err)
+		}
+		due, err := db.SegmentRecalculationRefreshDue(ctx, runID)
+		if err != nil {
+			t.Fatalf("SegmentRecalculationRefreshDue: %v", err)
+		}
+		if due != tc.want {
+			t.Errorf("%s after %d processed and %d failed activities: due = %v, want %v", tc.status, tc.processed, tc.failed, due, tc.want)
+		}
+	}
+}
+
 func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
