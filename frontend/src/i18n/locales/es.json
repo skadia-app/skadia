@@ -4918,16 +4918,8 @@
     "noActivities": "Aún no hay actividades"
   },
   "healthDashboard": {
-    "title": "Salud",
-    "measurement": "Medición",
-    "bloodPressureAnalyticsHint": "Los datos de presión arterial se muestran en Analytics.",
     "charts": {
-      "steps": "Pasos",
-      "sleep": "Sueño",
-      "hrv": "HRV — variabilidad de la frecuencia cardiaca",
-      "weight": "Peso",
-      "bloodPressure": "Presión arterial",
-      "trainingLoad": "Carga de entrenamiento"
+      "sleep": "Sueño"
     }
   },
   "healthContextCards": {
@@ -4936,34 +4928,6 @@
       "minutes": "{{minutes}} min"
     },
     "stageTooltip": "{{stage}}: {{duration}}"
-  },
-  "healthOverview": {
-    "steps": "Pasos",
-    "goal": "Objetivo: {{value}}",
-    "sleep": "Sueño",
-    "score": "Score: {{value}}",
-    "noMeasurement": "Sin medición",
-    "weight": "Peso",
-    "readiness": "Readiness"
-  },
-  "healthReadiness": {
-    "today": "Readiness hoy",
-    "outOf100": "de 100",
-    "recoveryHours": "Tiempo de recuperación: {{hours}}h",
-    "levels": {
-      "LOW": "Bajo",
-      "MODERATE": "Moderado",
-      "HIGH": "Alto",
-      "unknown": "Desconocido"
-    },
-    "factors": {
-      "hrvWeeklyAvg": "HRV (media semanal)",
-      "sleepScore": "Sleep score",
-      "hrvFactor": "Factor HRV",
-      "sleepHistory": "Historial de sueño",
-      "stressHistory": "Historial de estrés",
-      "recoveryTime": "Tiempo de recuperación"
-    }
   },
   "analyticsReadiness": {
     "title": "Readiness",
@@ -5143,38 +5107,17 @@
     }
   },
   "healthCharts": {
-    "stepsCount": "{{count}} pasos",
-    "goal": "Objetivo: {{value}}",
-    "score": "Score: {{value}}",
-    "sevenDayAverage": "Media 7 días",
     "hrvDayValue": "Valor del día (RMSSD)",
-    "hrvOtherReadings": "Otras mediciones",
     "hrvKinds": {
       "snapshot": "Medición (RMSSD)",
       "nightAverage": "Media de la noche (RMSSD)",
       "weeklyAverage": "Media semanal de HRV de la plataforma"
     },
-    "weight": "Peso",
-    "bodyFat": "Grasa corporal",
-    "atlShortTerm": "ATL (corto plazo)",
-    "ctlLongTerm": "CTL (largo plazo)",
     "sleepStages": {
       "deep": "Sueño profundo",
       "light": "Sueño ligero",
-      "rem": "REM",
-      "awake": "Despierto"
-    },
-    "acwrStatus": {
-      "BALANCED": "Equilibrado",
-      "HIGH": "Alto",
-      "OVERREACHING": "Sobrecarga",
-      "LOW": "Bajo"
-    },
-    "noStepsData": "No hay datos de pasos disponibles",
-    "noSleepData": "No hay datos de sueño disponibles",
-    "noHrvData": "No hay datos HRV disponibles",
-    "noWeightData": "No hay datos de peso disponibles",
-    "noTrainingLoadData": "No hay datos de carga de entrenamiento disponibles"
+      "rem": "REM"
+    }
   },
   "healthDialogs": {
     "conflictTitle": "¿Reemplazar los valores existentes?",

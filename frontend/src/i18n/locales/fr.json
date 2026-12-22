@@ -4918,16 +4918,8 @@
     "noActivities": "Aucune activité pour le moment"
   },
   "healthDashboard": {
-    "title": "Santé",
-    "measurement": "Mesure",
-    "bloodPressureAnalyticsHint": "Les données de tension artérielle sont affichées dans Analytics.",
     "charts": {
-      "steps": "Pas",
-      "sleep": "Sommeil",
-      "hrv": "HRV — variabilité de la fréquence cardiaque",
-      "weight": "Poids",
-      "bloodPressure": "Tension artérielle",
-      "trainingLoad": "Charge d'entraînement"
+      "sleep": "Sommeil"
     }
   },
   "healthContextCards": {
@@ -4936,34 +4928,6 @@
       "minutes": "{{minutes}} min"
     },
     "stageTooltip": "{{stage}} : {{duration}}"
-  },
-  "healthOverview": {
-    "steps": "Pas",
-    "goal": "Objectif : {{value}}",
-    "sleep": "Sommeil",
-    "score": "Score : {{value}}",
-    "noMeasurement": "Aucune mesure",
-    "weight": "Poids",
-    "readiness": "Préparation"
-  },
-  "healthReadiness": {
-    "today": "Préparation aujourd'hui",
-    "outOf100": "sur 100",
-    "recoveryHours": "Temps de récupération : {{hours}}h",
-    "levels": {
-      "LOW": "Bas",
-      "MODERATE": "Modéré",
-      "HIGH": "Élevé",
-      "unknown": "Inconnu"
-    },
-    "factors": {
-      "hrvWeeklyAvg": "HRV (moyenne hebdo)",
-      "sleepScore": "Sleep score",
-      "hrvFactor": "Facteur HRV",
-      "sleepHistory": "Historique sommeil",
-      "stressHistory": "Historique stress",
-      "recoveryTime": "Temps de récupération"
-    }
   },
   "analyticsReadiness": {
     "title": "Préparation",
@@ -5143,38 +5107,17 @@
     }
   },
   "healthCharts": {
-    "stepsCount": "{{count}} pas",
-    "goal": "Objectif : {{value}}",
-    "score": "Score : {{value}}",
-    "sevenDayAverage": "Moyenne 7 jours",
     "hrvDayValue": "Valeur du jour (RMSSD)",
-    "hrvOtherReadings": "Autres mesures",
     "hrvKinds": {
       "snapshot": "Mesure (RMSSD)",
       "nightAverage": "Moyenne de la nuit (RMSSD)",
       "weeklyAverage": "Moyenne HRV hebdomadaire de la plateforme"
     },
-    "weight": "Poids",
-    "bodyFat": "Masse grasse",
-    "atlShortTerm": "ATL (court terme)",
-    "ctlLongTerm": "CTL (long terme)",
     "sleepStages": {
       "deep": "Sommeil profond",
       "light": "Sommeil léger",
-      "rem": "REM",
-      "awake": "Éveillé"
-    },
-    "acwrStatus": {
-      "BALANCED": "Équilibré",
-      "HIGH": "Élevé",
-      "OVERREACHING": "Surcharge",
-      "LOW": "Bas"
-    },
-    "noStepsData": "Aucune donnée de pas disponible",
-    "noSleepData": "Aucune donnée de sommeil disponible",
-    "noHrvData": "Aucune donnée HRV disponible",
-    "noWeightData": "Aucune donnée de poids disponible",
-    "noTrainingLoadData": "Aucune donnée de charge d'entraînement disponible"
+      "rem": "REM"
+    }
   },
   "healthDialogs": {
     "conflictTitle": "Remplacer les valeurs existantes ?",

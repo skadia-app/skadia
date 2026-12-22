@@ -4918,16 +4918,8 @@
     "noActivities": "No activities yet"
   },
   "healthDashboard": {
-    "title": "Health",
-    "measurement": "Measurement",
-    "bloodPressureAnalyticsHint": "Blood-pressure data is shown in Analytics.",
     "charts": {
-      "steps": "Steps",
-      "sleep": "Sleep",
-      "hrv": "HRV — heart rate variability",
-      "weight": "Weight",
-      "bloodPressure": "Blood pressure",
-      "trainingLoad": "Training load"
+      "sleep": "Sleep"
     }
   },
   "healthContextCards": {
@@ -4936,34 +4928,6 @@
       "minutes": "{{minutes}} min"
     },
     "stageTooltip": "{{stage}}: {{duration}}"
-  },
-  "healthOverview": {
-    "steps": "Steps",
-    "goal": "Goal: {{value}}",
-    "sleep": "Sleep",
-    "score": "Score: {{value}}",
-    "noMeasurement": "No measurement",
-    "weight": "Weight",
-    "readiness": "Readiness"
-  },
-  "healthReadiness": {
-    "today": "Readiness today",
-    "outOf100": "of 100",
-    "recoveryHours": "Recovery time: {{hours}}h",
-    "levels": {
-      "LOW": "Low",
-      "MODERATE": "Moderate",
-      "HIGH": "High",
-      "unknown": "Unknown"
-    },
-    "factors": {
-      "hrvWeeklyAvg": "HRV (weekly avg)",
-      "sleepScore": "Sleep score",
-      "hrvFactor": "HRV factor",
-      "sleepHistory": "Sleep history",
-      "stressHistory": "Stress history",
-      "recoveryTime": "Recovery time"
-    }
   },
   "analyticsReadiness": {
     "title": "Readiness",
@@ -5143,38 +5107,17 @@
     }
   },
   "healthCharts": {
-    "stepsCount": "{{count}} steps",
-    "goal": "Goal: {{value}}",
-    "score": "Score: {{value}}",
-    "sevenDayAverage": "7-day avg",
     "hrvDayValue": "Value of the day (RMSSD)",
-    "hrvOtherReadings": "Other readings",
     "hrvKinds": {
       "snapshot": "Reading (RMSSD)",
       "nightAverage": "Night average (RMSSD)",
       "weeklyAverage": "Platform weekly HRV average"
     },
-    "weight": "Weight",
-    "bodyFat": "Body fat",
-    "atlShortTerm": "ATL (short-term)",
-    "ctlLongTerm": "CTL (long-term)",
     "sleepStages": {
       "deep": "Deep sleep",
       "light": "Light sleep",
-      "rem": "REM",
-      "awake": "Awake"
-    },
-    "acwrStatus": {
-      "BALANCED": "Balanced",
-      "HIGH": "High",
-      "OVERREACHING": "Overreaching",
-      "LOW": "Low"
-    },
-    "noStepsData": "No step-counter data available",
-    "noSleepData": "No sleep data available",
-    "noHrvData": "No HRV data available",
-    "noWeightData": "No weight data available",
-    "noTrainingLoadData": "No training-load data available"
+      "rem": "REM"
+    }
   },
   "healthDialogs": {
     "conflictTitle": "Replace existing values?",

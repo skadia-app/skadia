@@ -26,16 +26,3 @@ export function hrvEntryByDay(entries: HealthHRVEntry[]): Map<string, HealthHRVE
   }
   return byDay
 }
-
-const dayNumber = (day: string) => Date.parse(day) / 86_400_000
-
-/** Mean of the values within the seven calendar days that end on each day. */
-export function sevenDayAverages(days: string[], valueByDay: Map<string, number>): (number | null)[] {
-  const measured = [...valueByDay].map(([day, value]) => ({ at: dayNumber(day), value }))
-  return days.map(day => {
-    const at = dayNumber(day)
-    const recent = measured.filter(m => m.at <= at && m.at > at - 7)
-    if (recent.length === 0) return null
-    return Math.round((recent.reduce((sum, m) => sum + m.value, 0) / recent.length) * 10) / 10
-  })
-}

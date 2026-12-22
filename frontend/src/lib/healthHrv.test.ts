@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HealthHRVEntry } from '@/api/health'
-import { hrvEntryByDay, readHrvEntry, sevenDayAverages } from './healthHrv'
+import { hrvEntryByDay, readHrvEntry } from './healthHrv'
 
 const hrvEntry = (over: Partial<HealthHRVEntry>): HealthHRVEntry => ({
   user_id: 'example',
@@ -33,19 +33,5 @@ describe('HRV entries', () => {
       expect(hrvEntryByDay(entries).get('2026-06-16')).toBe(day)
     }
     expect(hrvEntryByDay([later, weekly]).get('2026-06-16')).toBe(weekly)
-  })
-
-  it('averages calendar days, not the last seven values', () => {
-    const values = new Map([
-      ['2026-06-01', 10],
-      ['2026-06-02', 20],
-      ['2026-06-08', 60],
-    ])
-    expect(sevenDayAverages(['2026-06-01', '2026-06-02', '2026-06-08', '2026-06-20'], values)).toEqual([
-      10,
-      15,
-      40,
-      null,
-    ])
   })
 })
