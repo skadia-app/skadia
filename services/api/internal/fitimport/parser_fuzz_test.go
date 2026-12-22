@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -66,37 +65,25 @@ import (
 // (build tag: largeinput), which is run explicitly rather than via go test ./...
 const fuzzMaxInputBytes = 16 * 1024 * 1024
 
-// fitSeedCorpusDir resolves the seed-corpus directory relative to THIS
-// source file, not the test runner's current working directory. Standard
-// `go test` runs each package in its own dir (so `../garmin/testdata/`
-// works), but IDE test-explorers and some CI harnesses chdir to the
-// module root before running, which would silently miss the corpus and
-// cause the fuzz target to skip. Anchoring via runtime.Caller fixes both.
-func fitSeedCorpusDir(tb testing.TB) string {
-	tb.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		tb.Fatal("runtime.Caller(0) failed — cannot resolve seed corpus path")
-	}
-	pkgDir := filepath.Dir(thisFile)
-	return filepath.Join(pkgDir, "..", "garmin", "testdata")
-}
-
-// loadFITSeedCorpus returns the bytes of every .fit fixture that exists in
-// the garmin testdata directory. Returns nil if the directory is empty.
+// loadFITSeedCorpus returns the bytes of every .fit fixture in the garmin
+// testdata directory. The path is relative to this package's directory, in
+// which `go test` runs the tests. A runner that starts them elsewhere finds no
+// fixture; that fails here instead of silently fuzzing without the corpus.
 func loadFITSeedCorpus(tb testing.TB) [][]byte {
 	tb.Helper()
-	dir := fitSeedCorpusDir(tb)
+	dir := filepath.Join("..", "garmin", "testdata")
 	seeds, err := filepath.Glob(filepath.Join(dir, "*.fit"))
 	if err != nil {
 		tb.Fatalf("glob seed corpus at %s: %v", dir, err)
+	}
+	if len(seeds) == 0 {
+		tb.Fatalf("no seed corpus at %s", dir)
 	}
 	var out [][]byte
 	for _, seed := range seeds {
 		data, err := os.ReadFile(seed)
 		if err != nil {
-			tb.Logf("skip seed %s: %v", seed, err)
-			continue
+			tb.Fatalf("read seed %s: %v", seed, err)
 		}
 		out = append(out, data)
 	}

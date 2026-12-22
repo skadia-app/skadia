@@ -3,8 +3,6 @@ package migrations_test
 import (
 	"context"
 	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -34,11 +32,7 @@ func TestMigration_ResetAutoWaivedLLMEvalStatus(t *testing.T) {
 		t.Fatalf("seed llm_system_config: %v", err)
 	}
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	sqlBytes, err := os.ReadFile(filepath.Join(filepath.Dir(file), "000410_reset_auto_waived_llm_eval_status.up.sql"))
+	sqlBytes, err := os.ReadFile("000410_reset_auto_waived_llm_eval_status.up.sql")
 	if err != nil {
 		t.Fatalf("read migration up sql: %v", err)
 	}

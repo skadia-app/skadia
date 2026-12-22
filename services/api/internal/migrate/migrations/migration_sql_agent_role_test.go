@@ -7,8 +7,10 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
@@ -304,15 +306,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 		t.Fatalf("begin roundtrip tx: %v", err)
 	}
 	defer rtTx.Rollback(ctx)
-	// Remove later views that use the installation role helper.
-	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
-	if _, err := rtTx.Exec(ctx, measurementDown); err != nil {
-		t.Fatalf("apply activity measurement reads down: %v", err)
-	}
-	// Replay this historical migration against its original role grants.
-	if _, err := rtTx.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
-		t.Fatalf("restore historical role grants: %v", err)
-	}
+	restoreHistoricalRoleGrants(ctx, t, rtTx)
 
 	if _, err := rtTx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("exec down migration: %v", err)
@@ -332,6 +326,34 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 	}
 	if !fnExists {
 		t.Fatal("skadia_current_user_can_view_access_scope missing after re-applying up migration")
+	}
+}
+
+// restoreHistoricalRoleGrants puts the original role grants back, so that tx
+// can replay a migration from before the installation-specific roles.
+//
+// The original roles belong to the whole database server, not to one test
+// database. Two test runs that replay such a migration at the same time in
+// their own databases would deadlock on them. The row lock lets the second
+// run wait here, before it holds anything the first one needs. All replays
+// lock the same role, on behalf of all original roles, and they lock its row
+// because an advisory lock would only count within one database.
+func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	// A replay takes seconds; a longer wait means that another run is stuck.
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var role string
+	if err := tx.QueryRow(lockCtx, `SELECT rolname FROM pg_authid WHERE rolname = 'skadia_sql_agent' FOR UPDATE`).Scan(&role); err != nil {
+		t.Fatalf("wait for the replay of another test run: %v", err)
+	}
+	// Remove later views that use the installation role helper.
+	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+	if _, err := tx.Exec(ctx, measurementDown); err != nil {
+		t.Fatalf("apply activity measurement reads down: %v", err)
+	}
+	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
+		t.Fatalf("restore historical role grants: %v", err)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,9 +16,9 @@ import (
 // update flag: go test ./internal/fitimport/ -run TestUpdateSupportedDevices -update
 var update = flag.Bool("update", false, "update SUPPORTED_DEVICES.md")
 
+// repoRoot returns the path to the repository root, relative to this package.
 func repoRoot() string {
-	_, filename, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(filename), "..", "..", "..", "..")
+	return filepath.Join("..", "..", "..", "..")
 }
 
 // ---------------------------------------------------------------------------
