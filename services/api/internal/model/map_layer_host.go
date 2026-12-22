@@ -189,9 +189,3 @@ func parseBrowserIPv4(host string) (net.IP, bool) {
 	}
 	return net.IPv4(byte(addr>>24), byte(addr>>16), byte(addr>>8), byte(addr)), true
 }
-
-// isLocalhostName reports names that browsers and resolvers send to the
-// local machine: localhost and every name below it.
-func isLocalhostName(name string) bool {
-	return name == "localhost" || strings.HasSuffix(name, ".localhost")
-}
