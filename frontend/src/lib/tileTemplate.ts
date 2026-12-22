@@ -18,6 +18,7 @@ export const TILE_SIZE = 256
 
 const ROW_FROM_BOTTOM = '{-y}'
 const EXTENT = '{bbox-epsg-3857}'
+const SECRET = '{secret}'
 const PLACEHOLDER = /\{[^}]*\}/g
 const SWITCH = /\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}/
 const MAX_SERVERS = 20
@@ -29,6 +30,13 @@ export function expandSwitch(template: string): string[] {
   if (!m) return [template]
   const tokens = m[1].split(',')
   return tokens.map(t => template.replace(m[0], t))
+}
+
+/** Scheme, host and port of every server of a template, none for one that is not an address. */
+export function tileServers(template: string): string[] {
+  return expandSwitch(template)
+    .filter(address => URL.canParse(address))
+    .map(address => new URL(address).origin)
 }
 
 /** Half the circumference of the Web Mercator world in metres. */
@@ -63,6 +71,9 @@ const PLACEHOLDER_VALUES = new Map<string, (tile: TileCoordinate, tileSize: numb
   ['{height}', (_, tileSize) => String(tileSize)],
   // Standard resolution.
   ['{ratio}', () => ''],
+  // Only the Skadia server knows the key and fills it in. This stands for it when
+  // an address is checked.
+  [SECRET, () => 'key'],
 ])
 
 /**
@@ -86,6 +97,11 @@ export function fillTileTemplate(template: string, tile: TileCoordinate, tileSiz
 /** Path and query as transmitted, without a host or a fragment. */
 function tileAddressingPart(template: string): string {
   return template.split('#', 1)[0].replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*/i, '')
+}
+
+/** True when the key of the layer is sent in the address, so not after a `#`. */
+export function hasSecretPlaceholder(template: string): boolean {
+  return template.split('#', 1)[0].includes(SECRET)
 }
 
 /** True for a map service address (WMS) that takes the extent of the tile. */
@@ -146,6 +162,7 @@ const TILE_TEMPLATE_ERROR_CODES = [
   'unsupported_placeholder',
   'invalid_switch',
   'multiple_switches',
+  'multiple_secrets',
   'tile_address_missing',
   'tile_address_ambiguous',
   'size_without_bbox',
@@ -154,6 +171,7 @@ const TILE_TEMPLATE_ERROR_CODES = [
   'unsupported_projection',
   'https_required',
   'proxy_required',
+  'secret_requires_proxy',
   'invalid_url',
 ] as const
 
@@ -174,9 +192,11 @@ const isSwitch = (placeholder: string) => placeholder.startsWith('{switch:')
 
 function checkPlaceholders(placeholders: string[], template: string): TileTemplateErrorCode | null {
   let switches = 0
+  let secrets = 0
   for (const placeholder of placeholders) {
     if (!isSwitch(placeholder)) {
       if (!PLACEHOLDER_VALUES.has(placeholder)) return 'unsupported_placeholder'
+      if (placeholder === SECRET && ++secrets > 1) return 'multiple_secrets'
       continue
     }
     if (++switches > 1) return 'multiple_switches'
@@ -228,9 +248,10 @@ function checkAddress(template: string, proxied: boolean): TileTemplateErrorCode
   if (AMBIGUOUS_CHARACTERS.test(template)) return 'invalid_url'
   const samples = expandSwitch(template).map(server => fillTileTemplate(server, { z: 1, x: 0, y: 0 }, TILE_SIZE) ?? '')
   if (!samples.every(sample => HOST.test(sample) && URL.canParse(sample))) return 'invalid_url'
-  return usesTileExtent(template) && samples.some(sample => hasOtherProjection(new URL(sample)))
-    ? 'unsupported_projection'
-    : null
+  if (usesTileExtent(template) && samples.some(sample => hasOtherProjection(new URL(sample)))) {
+    return 'unsupported_projection'
+  }
+  return hasSecretPlaceholder(template) && !proxied ? 'secret_requires_proxy' : null
 }
 
 /**

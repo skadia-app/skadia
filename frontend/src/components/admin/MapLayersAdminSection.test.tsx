@@ -750,10 +750,50 @@ describe('MapLayersAdminSection', () => {
       expect(testButton()).toBeDisabled()
     })
 
+    it('sends a key only to the version of the layer the form shows', async () => {
+      await edit(PROXIED_LAYER)
+      fireEvent.change(screen.getByLabelText('Header für den Schlüssel (optional)'), {
+        target: { value: 'Authorization' },
+      })
+      expect(save()).toBeDisabled()
+      fireEvent.change(screen.getByLabelText('Schlüssel'), { target: { value: 'Bearer 1' } })
+      fireEvent.click(save())
+      await waitFor(() =>
+        expect(mockPatchMapLayer).toHaveBeenCalledExactlyOnceWith(
+          USER_LAYER.id,
+          { auth_header: 'Authorization', auth_secret: 'Bearer 1', url_template: PLAIN_ADDRESS },
+          USER_LAYER.updated_at,
+        ),
+      )
+    })
+
+    it('deletes the key and turns the map off, in the version the form shows', async () => {
+      await edit({ ...PROXIED_LAYER, auth_header: 'Authorization', has_secret: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Schlüssel löschen' }))
+      fireEvent.click(save())
+      await waitFor(() =>
+        expect(mockPatchMapLayer).toHaveBeenCalledExactlyOnceWith(
+          USER_LAYER.id,
+          { auth_secret: null, enabled: false },
+          USER_LAYER.updated_at,
+        ),
+      )
+    })
+
+    it('can be saved without the key while the map is off', async () => {
+      await edit(PROXIED_LAYER)
+      fireEvent.change(screen.getByLabelText('Header für den Schlüssel (optional)'), {
+        target: { value: 'X-Api-Key' },
+      })
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Aktiviert' }))
+      expect(save()).toBeEnabled()
+    })
+
     it('is fixed for a shipped map', async () => {
       await edit(SYSTEM_LAYER)
       expect(choice()).toBeDisabled()
       expect(choice()).toHaveAccessibleDescription(/gehört zu Skadia/)
+      expect(screen.queryByLabelText('Header für den Schlüssel (optional)')).toBeNull()
     })
 
     it('explains a server that is not allowed', async () => {

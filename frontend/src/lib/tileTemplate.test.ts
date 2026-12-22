@@ -18,6 +18,8 @@ import {
 const cases: {
   valid: { name: string; template: string; tiles: (TileCoordinate & { url: string })[] }[]
   invalid: { name: string; template: string; code: string }[]
+  /** Addresses the Skadia server loads; the code is empty for valid ones. */
+  proxied: { name: string; template: string; code: string }[]
 } = JSON.parse(readFileSync('../services/api/internal/model/testdata/tile_templates.json', 'utf8'))
 
 describe('expandSwitch', () => {
@@ -41,6 +43,17 @@ describe('tileTemplateError', () => {
   it.each(cases.invalid)('rejects $name', ({ template, code }) => {
     // The API has this code for style addresses, where the Skadia server cannot help.
     expect(tileTemplateError(template, false)).toBe(code === 'https_required' ? 'proxy_required' : code)
+  })
+
+  it.each(cases.proxied)('checks $name for the Skadia server', ({ template, code }) => {
+    expect(tileTemplateError(template, true)).toBe(code || null)
+  })
+
+  it('has no key for the browser', () => {
+    const address = 'https://tiles.example.org/{z}/{x}/{y}.png?key={secret}'
+    expect(tileTemplateError(address, false)).toBe('secret_requires_proxy')
+    expect(tileTemplateError(address.replace('https', 'http'), false)).toBe('proxy_required')
+    expect(translateTileTemplate(address.replace('{secret}', '%7Bsecret%7D')).template).toBe(address)
   })
 
   it('limits the length and ignores surrounding spaces', () => {

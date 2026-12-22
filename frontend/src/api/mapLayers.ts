@@ -39,6 +39,10 @@ export interface MapLayer {
   proxy_through_backend: boolean
   /** Changes with everything the tiles depend on. Only for layers the Skadia server loads. */
   tile_version?: string
+  /** Name of the header that carries the key for the map server. Only in the list for administrators. */
+  auth_header?: string
+  /** True when a key for the map server is stored. The key itself is never sent to the browser. */
+  has_secret?: boolean
   requires_capability?: string
   /**
    * True when this base map writes summit names itself; Skadia then labels its
@@ -93,6 +97,8 @@ export interface UserMapLayer {
   proxy_through_backend: boolean
   /** See MapLayer. */
   tile_version?: string
+  auth_header?: string
+  has_secret?: boolean
   /**
    * True when this base map writes summit names itself; Skadia then labels its
    * summit markers only where needed. Missing means false. Evaluated only for
@@ -112,10 +118,14 @@ type ClearableField =
   | 'bounds_east'
   | 'bounds_north'
   | 'requires_capability'
+  | 'auth_header'
 
 /** Values to save. null clears an optional field, a missing one stays as it is. */
-type LayerChanges<Layer> = Partial<Omit<Layer, ClearableField>> & {
+type LayerChanges<Layer> = Partial<Omit<Layer, ClearableField | 'has_secret'>> & {
   [Field in ClearableField & keyof Layer]?: Layer[Field] | null
+} & {
+  /** A new key for the map server; null deletes the stored one. */
+  auth_secret?: string | null
 }
 export type MapLayerChanges = LayerChanges<Omit<MapLayer, 'scope'>>
 export type UserMapLayerChanges = LayerChanges<UserMapLayer>
@@ -168,7 +178,8 @@ export async function createMapLayer(body: MapLayerChanges): Promise<Omit<MapLay
  * Patch an admin-managed map layer.
  *
  * @param ifMatchUpdatedAt RFC3339Nano timestamp of the layer's current updated_at;
- *   required when patching url_template, style_url or proxy_through_backend (server returns 428 otherwise).
+ *   required when patching url_template, style_url, proxy_through_backend, auth_header or auth_secret
+ *   (server returns 428 otherwise).
  *   Uses X-If-Match-Updated-At to avoid RFC 7232 quoting issues with raw If-Match.
  */
 export async function patchMapLayer(id: number, body: MapLayerChanges, ifMatchUpdatedAt?: string): Promise<void> {

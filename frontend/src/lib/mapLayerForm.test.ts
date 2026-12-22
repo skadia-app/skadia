@@ -8,6 +8,8 @@ import {
   layerToForm,
   layerSaveErrorText,
   newLayerFormValues,
+  secretProblem,
+  usesSecret,
   zoomLimitsInvalid,
 } from './mapLayerForm'
 import { createInstance } from 'i18next'
@@ -53,6 +55,69 @@ describe('mapLayerForm', () => {
     expect(changes({ proxy_through_backend: true, source_kind: 'vector_style' })).not.toHaveProperty(
       'proxy_through_backend',
     )
+  })
+
+  describe('with a key for the map server', () => {
+    const withKey = { ...layer, proxy_through_backend: true, auth_header: 'X-Api-Key', has_secret: true }
+    const form = layerToForm(withKey)
+    const keyChanges = (update: Partial<typeof form>) =>
+      changedValues(
+        layerFormValues({ ...form, ...update }, withKey.url_template),
+        layerFormValues(form, withKey.url_template),
+      )
+    const inAddress = 'https://tiles.example.org/{z}/{x}/{y}.png?key={secret}'
+
+    it('never shows the stored key and keeps it when the field stays empty', () => {
+      expect(form).toMatchObject({ auth_header: 'X-Api-Key', auth_secret: '' })
+      expect(keyChanges({ name: 'Summits' })).toEqual({ name: 'Summits' })
+      expect(keyChanges({ auth_header: 'Authorization ' })).toEqual({ auth_header: 'Authorization' })
+    })
+
+    it('sends a new key with the address it is meant for', () => {
+      expect(keyChanges({ auth_secret: 'Bearer 1 ' })).toEqual({
+        auth_secret: 'Bearer 1 ',
+        url_template: 'https://tiles.example.org/{z}/{x}/{y}.png',
+      })
+    })
+
+    it('turns the map off when the key is deleted', () => {
+      expect(keyChanges({ auth_secret: null })).toEqual({ auth_secret: null, enabled: false })
+    })
+
+    it('sends no key that nothing uses', () => {
+      expect(keyChanges({ auth_header: '', auth_secret: 'k' })).toEqual({ auth_header: null })
+      expect(keyChanges({ auth_header: '', auth_secret: null })).toEqual({ auth_header: null })
+      expect(keyChanges({ proxy_through_backend: false, auth_secret: 'k' })).toEqual({
+        proxy_through_backend: false,
+        auth_header: null,
+      })
+    })
+
+    it('knows when a key is missing or has two places', () => {
+      const plain = { ...form, auth_header: '' }
+      expect(usesSecret(plain)).toBe(false)
+      expect(usesSecret({ ...plain, url_template: inAddress })).toBe(true)
+      expect(usesSecret({ ...plain, url_template: inAddress.replace('?', '#') })).toBe(false)
+      expect(usesSecret({ ...form, source_kind: 'vector_style' })).toBe(false)
+      // A stored address stays as it is, a new one is translated.
+      const escaped = inAddress.replace('{secret}', '%7Bsecret%7D')
+      expect(usesSecret({ ...plain, url_template: escaped })).toBe(true)
+      expect(usesSecret({ ...plain, url_template: escaped }, escaped)).toBe(false)
+      expect(
+        secretProblem({ ...plain, url_template: escaped }, { url_template: escaped, has_secret: false }, true),
+      ).toBeNull()
+      expect(secretProblem(plain, null, true)).toBeNull()
+      expect(secretProblem(form, null, true)).toBe('secret_missing')
+      expect(secretProblem(form, null, false)).toBeNull()
+      expect(secretProblem(form, withKey, true)).toBeNull()
+      expect(secretProblem({ ...form, auth_secret: 'k' }, null, true)).toBeNull()
+      expect(secretProblem({ ...form, auth_secret: `Bearer ${'k'.repeat(1017)}` }, null, true)).toBeNull()
+      for (const auth_secret of [' k', 'k ', ' ', 'schlüssel', 'k'.repeat(1025)]) {
+        expect(secretProblem({ ...form, auth_secret }, withKey, false)).toBe('invalid_secret')
+      }
+      expect(secretProblem({ ...form, auth_secret: null }, withKey, true)).toBeNull()
+      expect(secretProblem({ ...form, url_template: inAddress }, withKey, true)).toBe('auth_ambiguous')
+    })
   })
 
   it('sends the sides of the area together and clears them together', () => {

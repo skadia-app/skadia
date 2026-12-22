@@ -296,6 +296,25 @@
       "hint": "Pour les serveurs qui ne proposent que http, qui se trouvent sur le réseau domestique ou qui n'autorisent pas le chargement par le navigateur. Le fournisseur voit alors l'adresse de ton serveur Skadia ; ses conditions d'utilisation s'appliquent aussi dans ce cas. Les serveurs du réseau domestique ou en http doivent figurer dans la variable d'environnement {{variable}}.",
       "hintOwn": "Pour les serveurs qui ne proposent que http, qui se trouvent sur le réseau domestique ou qui n'autorisent pas le chargement par le navigateur. Les conditions d'utilisation du fournisseur s'appliquent aussi dans ce cas. Un administrateur doit d'abord ajouter le serveur à la variable d'environnement {{variable}}."
     },
+    "secret": {
+      "header": "En-tête pour la clé (facultatif)",
+      "headerHint": "Nécessaire seulement si le serveur de cartes demande une clé. S'il l'attend dans un en-tête, saisis le nom de celui-ci, par exemple Authorization. S'il l'attend dans l'adresse, écris-y {secret} à sa place.",
+      "key": "Clé",
+      "stored": "Enregistrée",
+      "keepHint": "Laisse le champ vide pour conserver la clé enregistrée.",
+      "keyHint": "Skadia enregistre la clé chiffrée, ne l'affiche plus jamais et ne l'envoie qu'au serveur de cette adresse.",
+      "bearerHint": "Elle est envoyée exactement comme tu la saisis. Si le fournisseur demande « Bearer » suivi d'une espace devant, ajoute-le aussi dans le champ.",
+      "addressHint": "Saisis-la telle que le fournisseur l'indique, pas à partir d'une adresse complète avec des caractères comme %2B. Skadia la convertit pour l'adresse.",
+      "plainHttpHint": "Ce serveur est contacté sans chiffrement (http). Toute personne sur le réseau intermédiaire peut lire la clé.",
+      "remove": "Supprimer la clé",
+      "undoRemove": "Conserver la clé",
+      "removeHint": "L'enregistrement supprime la clé et désactive la carte.",
+      "dropHint": "L'enregistrement supprime la clé enregistrée, car la carte ne l'utilise plus ainsi.",
+      "offHint": "La carte est désactivée. Elle ne peut être activée qu'avec une clé.",
+      "proxyOffTitle": "Abandonner la clé ?",
+      "proxyOffMessage": "Seul Skadia peut envoyer la clé de cette carte. Si le navigateur charge la carte, l'enregistrement supprime la clé et son en-tête.",
+      "proxyOffConfirm": "Abandonner"
+    },
     "saveErrors": {
       "host_resolution_failed": "Le serveur de cartes est introuvable. Vérifie l’adresse ou réessaie plus tard.",
       "name_too_long": "Le nom est trop long (200 caractères au maximum)",
@@ -303,7 +322,14 @@
       "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1.",
       "proxy_target_not_allowed": "Skadia n'est pas autorisé à charger depuis ce serveur. Un administrateur doit l'ajouter à la variable d'environnement MAP_PROXY_ALLOWED_ENDPOINTS et redémarrer Skadia",
       "proxy_target_blocked": "Skadia ne charge jamais depuis son propre ordinateur, ses propres conteneurs ou des adresses techniques comme 169.254.169.254. Utilise l'adresse du serveur sur le réseau domestique",
-      "private_address_blocked": "Les adresses privées ne sont pas autorisées"
+      "private_address_blocked": "Les adresses privées ne sont pas autorisées",
+      "auth_header_not_allowed": "Skadia ne peut pas utiliser cet en-tête. Saisis le nom indiqué par le fournisseur pour la clé, par exemple Authorization",
+      "auth_ambiguous": "La clé ne peut se trouver qu'à un seul endroit : vide le champ de l'en-tête ou retire {secret} de l'adresse",
+      "invalid_secret": "La clé peut contenir au plus 1024 caractères, sans lettres accentuées, sans retours à la ligne et sans espaces au début ou à la fin",
+      "secret_missing": "Saisis la clé. Sans elle, la carte ne peut pas être activée",
+      "secret_not_used": "La carte n'utilise pas de clé. Indique l'en-tête qui la transmet ou écris {secret} dans l'adresse",
+      "secret_required_for_new_host": "La clé enregistrée ne vaut que pour le serveur précédent. Saisis la clé pour la nouvelle adresse",
+      "encryption_not_configured": "Skadia ne peut pas enregistrer la clé de façon sûre. Un administrateur doit définir la variable d'environnement SETTINGS_ENCRYPTION_KEY et redémarrer Skadia"
     },
     "tileSize": {
       "label": "Taille des tuiles",
@@ -328,9 +354,10 @@
     },
     "addressErrors": {
       "url_template_too_long": "L'adresse est trop longue (2048 caractères au maximum)",
-      "unsupported_placeholder": "L'adresse contient une variable inconnue. Sont autorisées {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} et {switch:a,b,c}",
+      "unsupported_placeholder": "L'adresse contient une variable inconnue. Sont autorisées {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} et {switch:a,b,c}",
       "invalid_switch": "La liste de serveurs n'est pas valide. Écris-la sous la forme {switch:a,b,c}, avec 20 noms au maximum composés de minuscules et de chiffres",
       "multiple_switches": "L'adresse ne peut contenir qu'une seule liste de serveurs {switch:a,b,c}",
+      "multiple_secrets": "L'adresse ne peut contenir {secret} qu'une seule fois",
       "tile_address_missing": "L'adresse n'indique pas quelle tuile charger : {z}, {x} et {y} (ou {-y}), {quadkey} ou {bbox-epsg-3857}",
       "tile_address_ambiguous": "L'adresse désigne la tuile de plusieurs façons. N'en utilise qu'une : {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} ou {bbox-epsg-3857}",
       "size_without_bbox": "{width} et {height} ne fonctionnent qu'avec {bbox-epsg-3857}",
@@ -339,6 +366,7 @@
       "unsupported_projection": "Le service cartographique doit utiliser la projection EPSG:3857. Indique-la dans l'adresse (CRS, SRS, bboxSR et imageSR)",
       "https_required": "L'adresse doit commencer par https://",
       "proxy_required": "Le navigateur ne peut pas charger cette adresse. Active « Charger via Skadia » ou utilise une adresse publique en https://",
+      "secret_requires_proxy": "Seul Skadia peut insérer la clé {secret}. Active « Charger via Skadia » ou retire {secret} de l'adresse",
       "invalid_url": "L'adresse n'est pas valide"
     },
     "address": {
@@ -359,6 +387,8 @@
       "testNoAnswer": "Le serveur de cartes ne répond pas à Skadia. Vérifie l'adresse et que le serveur fonctionne.",
       "testBusy": "Skadia charge trop de tuiles pour le moment. Réessaie dans un instant.",
       "testCertificate": "Le serveur de cartes n'a pas de certificat valide. Sur le réseau domestique, tu peux utiliser une adresse en http:// à la place.",
+      "testSecretMissing": "Il manque à la carte la clé pour son serveur. Saisis-la et enregistre.",
+      "testSecretUnreadable": "Skadia ne peut plus lire la clé enregistrée, car SETTINGS_ENCRYPTION_KEY a changé. Saisis-la à nouveau.",
       "testSkadiaUnreachable": "Skadia est injoignable pour le moment ou répond trop lentement. Réessaie.",
       "testNoHttps": "Le serveur de cartes ne propose pas https. Utilise une adresse en http://.",
       "testRedirect": "Le serveur de cartes redirige vers une autre adresse. Saisis directement l'adresse cible.",

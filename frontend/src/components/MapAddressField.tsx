@@ -53,6 +53,10 @@ function failureText(result: Exclude<TileTestResult, { kind: 'image' }>, hasArea
       return t('mapLayers.saveErrors.proxy_target_not_allowed')
     case 'blocked':
       return t('mapLayers.saveErrors.proxy_target_blocked')
+    case 'secret_missing':
+      return t('mapLayers.address.testSecretMissing')
+    case 'secret_unreadable':
+      return t('mapLayers.address.testSecretUnreadable')
     case 'skadia_unreachable':
       return t('mapLayers.address.testSkadiaUnreachable')
   }

@@ -296,6 +296,25 @@
       "hint": "For servers that offer only http, run in the home network or do not allow the browser to load from them. The provider then sees the address of your Skadia server; its terms of use apply to this as well. Servers in the home network or with http must be listed in the environment variable {{variable}}.",
       "hintOwn": "For servers that offer only http, run in the home network or do not allow the browser to load from them. The provider's terms of use apply to this as well. An administrator has to add the server to the environment variable {{variable}} first."
     },
+    "secret": {
+      "header": "Header for the key (optional)",
+      "headerHint": "Only needed if the map server asks for a key. If it expects the key in a header, enter the name of the header, for example Authorization. If it expects the key in the address, write {secret} in its place there.",
+      "key": "Key",
+      "stored": "Saved",
+      "keepHint": "Leave the field empty to keep the saved key.",
+      "keyHint": "Skadia stores the key encrypted, never shows it again and sends it only to the server of this address.",
+      "bearerHint": "It is sent exactly as you enter it. If the provider asks for \"Bearer \" in front, that belongs in the field too.",
+      "addressHint": "Enter it as the provider states it, not from a finished address with characters like %2B. Skadia converts it for the address.",
+      "plainHttpHint": "This server is contacted without encryption (http). Anyone on the network in between can read the key.",
+      "remove": "Delete key",
+      "undoRemove": "Keep key",
+      "removeHint": "Saving deletes the key and turns the map off.",
+      "dropHint": "Saving deletes the saved key, because the map no longer uses it like this.",
+      "offHint": "The map is turned off. It can only be turned on with a key.",
+      "proxyOffTitle": "Discard the key?",
+      "proxyOffMessage": "Only Skadia can send the key of this map. If the browser loads the map, saving deletes the key and its header.",
+      "proxyOffConfirm": "Discard"
+    },
     "saveErrors": {
       "host_resolution_failed": "The map server could not be found. Check the address or try again later.",
       "name_too_long": "The name is too long (at most 200 characters)",
@@ -303,7 +322,14 @@
       "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1.",
       "proxy_target_not_allowed": "Skadia may not load from this server. An administrator has to add it to the environment variable MAP_PROXY_ALLOWED_ENDPOINTS and restart Skadia",
       "proxy_target_blocked": "Skadia never loads from its own computer, its own containers or technical addresses such as 169.254.169.254. Use the address of the server in the home network",
-      "private_address_blocked": "Private addresses are not allowed"
+      "private_address_blocked": "Private addresses are not allowed",
+      "auth_header_not_allowed": "Skadia cannot use this header. Enter the name the provider gives for the key, for example Authorization",
+      "auth_ambiguous": "The key can only be in one place: clear the field for the header or remove {secret} from the address",
+      "invalid_secret": "The key can have at most 1024 characters, no accented letters or line breaks, and no spaces at the start or end",
+      "secret_missing": "Enter the key. The map cannot be turned on without it",
+      "secret_not_used": "The map does not use a key. Name the header that carries it, or write {secret} in the address",
+      "secret_required_for_new_host": "The saved key is only meant for the previous server. Enter the key for the new address",
+      "encryption_not_configured": "Skadia cannot store the key securely. An administrator has to set the environment variable SETTINGS_ENCRYPTION_KEY and restart Skadia"
     },
     "tileSize": {
       "label": "Tile size",
@@ -328,9 +354,10 @@
     },
     "addressErrors": {
       "url_template_too_long": "The address is too long (at most 2048 characters)",
-      "unsupported_placeholder": "The address contains an unknown placeholder. Allowed are {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} and {switch:a,b,c}",
+      "unsupported_placeholder": "The address contains an unknown placeholder. Allowed are {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} and {switch:a,b,c}",
       "invalid_switch": "The server list is invalid. Write it as {switch:a,b,c}, with at most 20 names made of lower-case letters and digits",
       "multiple_switches": "The address may contain only one server list {switch:a,b,c}",
+      "multiple_secrets": "The address may contain {secret} only once",
       "tile_address_missing": "The address does not say which tile to load: {z}, {x} and {y} (or {-y}), {quadkey} or {bbox-epsg-3857}",
       "tile_address_ambiguous": "The address names the tile in more than one way. Use only one: {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} or {bbox-epsg-3857}",
       "size_without_bbox": "{width} and {height} only work together with {bbox-epsg-3857}",
@@ -339,6 +366,7 @@
       "unsupported_projection": "The map service has to use the projection EPSG:3857. Set it in the address (CRS, SRS, bboxSR and imageSR)",
       "https_required": "The address must start with https://",
       "proxy_required": "The browser cannot load this address. Turn on \"Load through Skadia\" or use a public address with https://",
+      "secret_requires_proxy": "Only Skadia can fill in the key {secret}. Turn on \"Load through Skadia\" or remove {secret} from the address",
       "invalid_url": "The address is invalid"
     },
     "address": {
@@ -359,6 +387,8 @@
       "testNoAnswer": "The map server does not answer Skadia. Check the address and whether the server is running.",
       "testBusy": "Skadia is loading too many tiles right now. Try again in a moment.",
       "testCertificate": "The map server has no valid certificate. In the home network, you can use an address with http:// instead.",
+      "testSecretMissing": "The map has no key for its server. Enter it and save.",
+      "testSecretUnreadable": "Skadia can no longer read the saved key because SETTINGS_ENCRYPTION_KEY has changed. Enter it again.",
       "testSkadiaUnreachable": "Skadia cannot be reached right now or answers too slowly. Try again.",
       "testNoHttps": "The map server does not offer https. Use an address with http://.",
       "testRedirect": "The map server redirects to another address. Enter the target address directly.",
