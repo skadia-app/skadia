@@ -97,7 +97,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 	hdr := CSVHeader(rows[0])
 	distance2Idx := findNthColMulti(rows[0], 2, "Distanz", "Distance")
-	maxHR2Idx := findNthColMulti(rows[0], 2, "Max. Herzfrequenz", "Max Heart Rate")
+	maxHRCols := findCols(rows[0], "Max. Herzfrequenz", "Max Heart Rate")
 	commuteCols := findCols(rows[0], "Pendeln", "Commute")
 	fileRows := make(map[string]int, len(rows))
 	for _, row := range rows[1:] {
@@ -191,16 +191,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		maxSpeedMS, _ := parseGermanFloat(hdrVal(row, hdr, "Höchstgeschw."))
 		avgSpeedMS, _ := parseGermanFloat(hdrVal(row, hdr, "Durchschnittliche Geschwindigkeit"))
 
-		// Heart rate — two "Max. Herzfrequenz"/"Max Heart Rate" columns: col 7 and col 30
-		// Use the second occurrence (col 30) which is numeric bpm.
 		avgHR, _ := parseNumber(hdrVal(row, hdr, "Durchschnittliche Herzfrequenz"))
-		maxHR, _ := parseInt(hdrVal(row, hdr, "Max. Herzfrequenz"))
-		// Prefer the second Max. HR occurrence (col 30) if col 7 is the same
-		if maxHR2Idx >= 0 {
-			if v, ok := parseInt(colVal(row, maxHR2Idx)); ok && v > 0 {
-				maxHR = v
-			}
-		}
+		maxHR, otherMaxHR := stravaMaxHeartRates(row, maxHRCols)
 
 		// Power: intentionally not read from CSV — Strava often estimates power
 		// even without a power meter. Values are taken from the activity file only.
@@ -476,7 +468,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			// Do not set FileFormat since we don't know it
 		}
 
-		// The tag is coarser than a recording and only fills what is still open.
+		// The coarsest and least reliable details fill what is still open.
+		if data.MaxHeartRate == 0 {
+			data.MaxHeartRate = otherMaxHR
+		}
 		applyOffroadTag(data.SportType, &data.SubType, tags)
 
 		// File upload is deferred until after ProcessActivity confirms a "created" status.
@@ -618,6 +613,20 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		"errors", len(result.Errors),
 	)
 	return result, nil
+}
+
+// stravaMaxHeartRates returns the value of the second of the repeated columns
+// and that of the last other column with one. Either is 0 when missing.
+func stravaMaxHeartRates(row []string, cols []int) (preferred, other int) {
+	for i, col := range cols {
+		hr, _ := parseInt(colVal(row, col))
+		if i == min(1, len(cols)-1) {
+			preferred = max(0, hr)
+		} else if hr > 0 {
+			other = hr
+		}
+	}
+	return preferred, other
 }
 
 // stravaTags returns the lower-case tokens of the "Tag" column, such as
