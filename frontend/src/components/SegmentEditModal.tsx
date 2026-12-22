@@ -261,7 +261,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
     <ModalShell
       onClose={handleClose}
       maxWidth="max-w-md"
-      className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-4"
+      className="mx-3 max-h-[90dvh] overflow-y-auto bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-4"
     >
       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('segmentEdit.title')}</h2>
 
