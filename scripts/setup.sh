@@ -2758,9 +2758,9 @@ if $STORAGE_MIGRATION_REQUIRED; then
     fi
     echo "    $_next_step. Keep API stopped:       ./scripts/compose.sh stop api ml"
     _next_step=$((_next_step + 1))
-    echo "    $_next_step. Run storage dry-run:    ./scripts/compose.sh run --rm api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
+    echo "    $_next_step. Run storage dry-run:    ./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET --dry-run"
     _next_step=$((_next_step + 1))
-    echo "    $_next_step. Run storage migration: ./scripts/compose.sh run --rm api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
+    echo "    $_next_step. Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=$STORAGE_MIGRATION_TARGET"
     _next_step=$((_next_step + 1))
     echo "    $_next_step. Start services:         ./scripts/compose.sh up -d --build --remove-orphans"
     _next_step=$((_next_step + 1))

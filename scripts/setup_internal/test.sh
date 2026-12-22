@@ -1030,8 +1030,8 @@ ENV
     assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
     assert_contains "Storage backend changed from local to s3." "$tmp/out"
     assert_contains "setup.sh updated .env only; it did not migrate existing files." "$tmp/out"
-    assert_contains "Run storage dry-run:    ./scripts/compose.sh run --rm api migrate-storage -target=s3 --dry-run" "$tmp/out"
-    assert_contains "Run storage migration: ./scripts/compose.sh run --rm api migrate-storage -target=s3" "$tmp/out"
+    assert_contains "Run storage dry-run:    ./scripts/compose.sh run --rm api /api migrate-storage -target=s3 --dry-run" "$tmp/out"
+    assert_contains "Run storage migration: ./scripts/compose.sh run --rm api /api migrate-storage -target=s3" "$tmp/out"
     assert_contains "Start services:         ./scripts/compose.sh up -d --build --remove-orphans" "$tmp/out"
 }
 
