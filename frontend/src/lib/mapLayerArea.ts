@@ -19,6 +19,11 @@ export function layerArea(layer: Pick<MapLayer, AreaField>): MapArea | null {
   return west == null || south == null || east == null || north == null ? null : [west, south, east, north]
 }
 
+/** An area as the fields of a layer. */
+export function areaFields([west, south, east, north]: MapArea): Record<AreaField, number> {
+  return { bounds_west: west, bounds_south: south, bounds_east: east, bounds_north: north }
+}
+
 export type AreaProblem = 'incomplete' | 'invalid'
 
 /** Reads the four fields of a form, in the order of AREA_FIELDS. All empty means no area. */
