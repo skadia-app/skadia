@@ -1,6 +1,8 @@
 package database
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -19,6 +21,116 @@ func permutations(n int) [][]int {
 		}
 	}
 	return out
+}
+
+// Every order and repetition of the same observations must give the same
+// values and the same recorded sources.
+func TestMergeHealthMetricsOrder(t *testing.T) {
+	pool := testdb.Open(t)
+	merge := func(stored, incoming string) string {
+		t.Helper()
+		var out string
+		if err := pool.QueryRow(t.Context(), `SELECT merge_health_metrics($1::jsonb, $2::jsonb)::text`, stored, incoming).Scan(&out); err != nil {
+			t.Fatalf("merge %s into %s: %v", incoming, stored, err)
+		}
+		return out
+	}
+	obs := func(source, values, meta string) string {
+		return fmt.Sprintf(`{"source_type":%q,%s,"metric_meta":{%s}}`, source, values, meta)
+	}
+	rhr := func(source string, v int, meta string) string {
+		return obs(source, fmt.Sprintf(`"resting_heart_rate":%d`, v), `"resting_heart_rate":{`+meta+`}`)
+	}
+	for _, tc := range []struct {
+		name, stored string
+		in           []string
+		want         map[string]any // field → value, nil for empty
+	}{
+		{"daily reading and weekly mean", `{}`, []string{
+			rhr("garmin", 52, `"export":"2026-05-02"`),
+			rhr("garmin_fit", 58, `"at":100`), rhr("garmin_fit", 49, `"at":200`),
+			obs("garmin", `"resting_heart_rate_7d_avg":54`, ``),
+		}, map[string]any{"resting_heart_rate": 52.0, "resting_heart_rate_7d_avg": 54.0, "source_type": "garmin"}},
+		{"provisional export value yields to the device", `{}`, []string{
+			rhr("garmin", 52, `"export":"2026-05-01","provisional":true`), rhr("garmin_fit", 48, `"at":200`),
+		}, map[string]any{"resting_heart_rate": 48.0, "source_type": "garmin_fit"}},
+		{"next export replaces the provisional value", `{}`, []string{
+			rhr("garmin", 52, `"export":"2026-05-01","provisional":true`), rhr("garmin_fit", 48, `"at":200`),
+			rhr("garmin", 47, `"export":"2026-05-09"`),
+		}, map[string]any{"resting_heart_rate": 47.0}},
+		{"legacy value yields to a reading, not to the mean", `{"source_type":"garmin","resting_heart_rate":54,"total_steps":10}`, []string{
+			obs("garmin", `"resting_heart_rate_7d_avg":54`, ``), rhr("garmin_fit", 51, `"at":5`),
+		}, map[string]any{"resting_heart_rate": 51.0, "resting_heart_rate_7d_avg": 54.0, "total_steps": 10.0}},
+		{"legacy value stays without a reading", `{"source_type":"garmin_fit","resting_heart_rate":54}`, []string{
+			obs("garmin", `"resting_heart_rate_7d_avg":54`, ``),
+		}, map[string]any{"resting_heart_rate": 54.0}},
+		{"newer export lowers a value", `{}`, []string{
+			obs("garmin", `"weight_g":70500`, `"weight_g":{"export":"2026-05-01"}`),
+			obs("garmin", `"weight_g":70100`, `"weight_g":{"export":"2026-06-01"}`),
+			obs("garmin_fit", `"weight_g":70900`, ``),
+		}, map[string]any{"weight_g": 70100.0}},
+		{"confirmed entry outlasts every import", `{}`, []string{
+			obs("manual_override", `"weight_g":70000`, `"weight_g":{"at":1}`),
+			obs("garmin", `"weight_g":71000`, `"weight_g":{"export":"2026-06-01"}`), obs("garmin_fit", `"weight_g":72000,"bmi":22.5`, ``),
+		}, map[string]any{"weight_g": 70000.0, "bmi": 22.5, "source_type": "manual_override"}},
+		{"later record of a day wins across files", `{}`, []string{
+			obs("garmin", `"atl_acute":300`, `"atl_acute":{"at":10,"export":"2026-06-01"}`),
+			obs("garmin", `"atl_acute":250`, `"atl_acute":{"at":20,"export":"2026-05-01"}`),
+			obs("garmin", `"atl_acute":400`, `"atl_acute":{"at":15,"export":"2026-06-01"}`),
+		}, map[string]any{"atl_acute": 250.0}},
+		{"last position wins without a timestamp", `{}`, []string{
+			obs("garmin", `"atl_acute":300`, `"atl_acute":{"pos":["A.json",9]}`),
+			obs("garmin", `"atl_acute":250`, `"atl_acute":{"pos":["A.json",10]}`),
+			obs("garmin", `"atl_acute":200`, `"atl_acute":{"pos":["B.json",1]}`),
+		}, map[string]any{"atl_acute": 200.0}},
+		{"oxygen value without confidence clears the old one", `{}`, []string{
+			obs("garmin_fit", `"spo2_pct":88,"confidence":3`, ``), obs("garmin_fit", `"spo2_pct":96,"confidence":null`, ``),
+		}, map[string]any{"spo2_pct": 96.0, "confidence": nil}},
+		{"blood pressure is one reading", `{}`, []string{
+			obs("garmin", `"systolic":120,"diastolic":80`, `"systolic":{"export":"2026-05-01"}`),
+			obs("garmin", `"systolic":118,"diastolic":85`, `"systolic":{"export":"2026-06-01"}`),
+			obs("mobile", `"pulse":61`, `"pulse":{"at":1}`),
+		}, map[string]any{"systolic": 118.0, "diastolic": 85.0, "pulse": 61.0}},
+		{"sleep end alone never changes a window", `{}`, []string{
+			obs("garmin", `"sleep_start_utc":"2026-05-01T21:00:00+00:00","sleep_end_utc":"2026-05-02T05:00:00+00:00"`, ``),
+			obs("garmin_fit", `"sleep_end_utc":"2026-05-02T06:00:00+00:00","score_overall":80`, ``),
+			obs("mobile", `"sleep_start_utc":"2026-05-02T00:00:00+00:00","sleep_end_utc":"2026-05-02T00:00:00+00:00"`, `"sleep_start_utc":{"placeholder":true,"at":1}`),
+		}, map[string]any{"sleep_start_utc": "2026-05-01T21:00:00+00:00", "sleep_end_utc": "2026-05-02T05:00:00+00:00", "score_overall": 80.0}},
+		{"equal sources take the higher value", `{}`, []string{
+			obs("garmin", `"score":61,"level":"LOW"`, ``), obs("garmin", `"score":59,"level":"MODERATE"`, ``),
+		}, map[string]any{"score": 61.0, "level": "MODERATE"}},
+		{"row facts survive", `{}`, []string{
+			obs("garmin_fit", `"weight_g":70000`, `"fit_offset":7200`), obs("garmin", `"weight_g":70100`, `"key":"instant:x"`),
+			obs("garmin_fit", `"weight_g":70000`, `"fit_offset":3600`),
+		}, map[string]any{"weight_g": 70100.0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := ""
+			for _, order := range permutations(len(tc.in)) {
+				row := tc.stored
+				for range 2 {
+					for _, i := range order {
+						row = merge(row, tc.in[i])
+					}
+				}
+				if first == "" {
+					first = row
+				}
+				if row != first {
+					t.Fatalf("order %v:\n%s\nwant\n%s", order, row, first)
+				}
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(first), &got); err != nil {
+				t.Fatal(err)
+			}
+			for field, want := range tc.want {
+				if got[field] != want {
+					t.Errorf("%s = %v, want %v (%s)", field, got[field], want, first)
+				}
+			}
+		})
+	}
 }
 
 func TestMonitoringOxygenPair(t *testing.T) {
