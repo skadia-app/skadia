@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -195,6 +196,50 @@ func TestUpdateRoute_IfMatchHappyPath_BumpsVersion_Integration(t *testing.T) {
 	}
 	if got.Name != "updated" {
 		t.Errorf("body name = %q, want %q", got.Name, "updated")
+	}
+}
+
+// The planner takes over the schema version of the response after saving.
+func TestSaveRoute_ResponseCarriesSchemaVersion_Integration(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	userID := insertTestUser(t, pool)
+
+	const segments = `"segments":[{"from_waypoint":"a","to_waypoint":"b","mode":"routed","distance_m":100}]`
+	const profile = `"elevation_profile":[{"dist_m":0,"ele_m":500},{"dist_m":100,"ele_m":510}]`
+	decode := func(w *httptest.ResponseRecorder, wantStatus int) model.PlannedRoute {
+		t.Helper()
+		if w.Code != wantStatus {
+			t.Fatalf("status = %d, want %d, body = %s", w.Code, wantStatus, w.Body.String())
+		}
+		var route model.PlannedRoute
+		if err := json.Unmarshal(w.Body.Bytes(), &route); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		return route
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/routes", strings.NewReader(
+		`{"name":"created","sport_type":"hiking","profile":"hiking","waypoints":[],`+segments+`,`+profile+`,`+
+			`"geometry_geojson":"{\"type\":\"LineString\",\"coordinates\":[[11,47],[11.001,47]]}"}`))
+	w := httptest.NewRecorder()
+	h.CreateRoute(w, req.WithContext(withUserAndAdmin(req.Context(), userID, false)))
+	if got := decode(w, http.StatusCreated).RouteSchemaVersion; got != 1 {
+		t.Errorf("schema version after create = %d, want 1", got)
+	}
+
+	routeID := insertTestRoute(t, h, userID)
+	for _, step := range []struct {
+		body string
+		want int16
+	}{
+		{`{` + segments + `,` + profile + `}`, 1},
+		{`{"segments":[]}`, 0},
+	} {
+		w := patchRouteRequestWithIfMatch(t, h, userID, routeID, []byte(step.body), "")
+		if got := decode(w, http.StatusOK).RouteSchemaVersion; got != step.want {
+			t.Errorf("schema version after PATCH %s = %d, want %d", step.body, got, step.want)
+		}
 	}
 }
 
