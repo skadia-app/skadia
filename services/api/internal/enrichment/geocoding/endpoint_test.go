@@ -273,10 +273,13 @@ func TestEndpointTransport_NextAddressWithinTheDefaultTimeout(t *testing.T) {
 				return nil, ctx.Err()
 			})
 		_, err := client.Get("http://geo.example/reverse")
+		// The transport is still dialing in its own goroutine. Wait makes its
+		// writes to tried visible here.
+		synctest.Wait()
 		if err == nil || len(tried) != 2 || tried[1] >= client.Timeout {
 			t.Errorf("err = %v, tried after %v", err, tried)
 		}
-		// The transport goes on connecting after the client has given up.
+		// Let the dial run into its own timeout, so that no goroutine is left.
 		time.Sleep(10 * time.Second)
 	})
 }
