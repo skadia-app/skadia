@@ -95,7 +95,8 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 			return nil, err
 		}
 	}
-	addr, err := Resolve(ctx, d.Lookup, host, func(addr netip.Addr) error {
+	// Keep an absolute DNS name absolute; only policy comparisons use host.
+	addr, err := Resolve(ctx, d.Lookup, rawHost, func(addr netip.Addr) error {
 		return d.CheckAddr(ctx, host, port, addr)
 	})
 	if err != nil {

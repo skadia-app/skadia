@@ -99,12 +99,15 @@ func TestClassOf_Invalid(t *testing.T) {
 
 func TestEmbeddedIPv4(t *testing.T) {
 	for ip, want := range map[string][]string{
-		"64:ff9b::a00:5":        {"10.0.0.5"},
-		"64:ff9b:1::a00:5":      {"10.0.0.5"},
-		"64:ff9b:1:fffe::a00:5": {"10.0.0.5"},
-		"::ffff:0:a00:5":        {"10.0.0.5"},
-		"::a00:5":               {"10.0.0.5"},
-		"2002:a00:5::1":         {"10.0.0.5"},
+		"64:ff9b::a00:5":         {"10.0.0.5"},
+		"64:ff9b::2d21:a":        {"45.33.0.10"},
+		"64:ff9b:1::2d21:a":      nil,
+		"64:ff9b:1:fffe::2d21:a": nil,
+		"64:ff9b:1::a00:5":       nil,
+		"64:ff9b:1:fffe::a00:5":  nil,
+		"::ffff:0:a00:5":         {"10.0.0.5"},
+		"::a00:5":                {"10.0.0.5"},
+		"2002:a00:5::1":          {"10.0.0.5"},
 		// Server first, then the client, which is stored inverted.
 		"2001:0:2d21:a::f5ff:fffa": {"45.33.0.10", "10.0.0.5"},
 		// The gateway's prefix length decides where the address sits.
@@ -200,6 +203,23 @@ func TestClassOf_RangeEdges(t *testing.T) {
 		}{{first.Prev(), tc.before}, {first, tc.class}, {last, tc.class}, {last.Next(), tc.after}} {
 			if got := ClassOf(edge.addr); got != edge.want {
 				t.Errorf("%s-%s: ClassOf(%s) = %b, want %b", tc.first, tc.last, edge.addr, got, edge.want)
+			}
+		}
+	}
+}
+
+// A local-use NAT64 address cannot identify its network's translation prefix.
+// A public-looking suffix therefore cannot prove that a refused range is safe.
+func TestMayReach_LocalNAT64RequiresTranslationPrefix(t *testing.T) {
+	for _, ip := range []string{
+		"64:ff9b:1::2d21:a",
+		"64:ff9b:1:fffe::2d21:a",
+		"64:ff9b:1:a00:0:500::",
+	} {
+		addr := netip.MustParseAddr(ip)
+		for _, refused := range []Classes{Loopback, Private, Metadata, LinkLocal} {
+			if !refused.MayReach(addr) {
+				t.Errorf("%s: MayReach(%b) = false without a translation prefix", ip, refused)
 			}
 		}
 	}

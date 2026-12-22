@@ -147,10 +147,8 @@ func (c Classes) Overlap(prefix netip.Prefix) (netip.Prefix, bool) {
 //
 // Where the IPv4 address sits in a local-use NAT64 address depends on the
 // prefix length of the gateway (RFC 6052 §2.2), which the address does not
-// tell. It is read as a /96 prefix if the 32 bits before the last ones are
-// zero; the other lengths could then only mean an address like 10.5.0.0,
-// which is rarely a host.
-// Otherwise it returns none.
+// tell. Without that configuration, local-use NAT64 addresses always return
+// none, even when their last 32 bits look like an IPv4 address.
 func EmbeddedIPv4(addr netip.Addr) []netip.Addr {
 	class := ClassOf(addr)
 	if class != Transition && class != Teredo {
@@ -163,7 +161,7 @@ func EmbeddedIPv4(addr netip.Addr) []netip.Addr {
 		return []netip.Addr{netip.AddrFrom4([4]byte(b[4:8])), client}
 	case prefix6to4.Contains(addr):
 		return []netip.Addr{netip.AddrFrom4([4]byte(b[2:6]))}
-	case prefixNAT64Local.Contains(addr) && [4]byte(b[8:12]) != [4]byte{}:
+	case prefixNAT64Local.Contains(addr):
 		return nil
 	default:
 		return []netip.Addr{netip.AddrFrom4([4]byte(b[12:16]))}

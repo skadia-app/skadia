@@ -415,9 +415,8 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 }
 
 // importURLBlocked holds the classes a file must not be fetched from.
-// Transition addresses count as the IPv4 address inside them, so that
-// instances behind NAT64 can still fetch files. No real server has a
-// documentation or benchmark address, so these need no rule.
+// Transition addresses with a known layout count as their IPv4 address.
+// Documentation and benchmark ranges retain their existing treatment.
 const importURLBlocked = ^(outbound.Public | outbound.Documentation | outbound.Benchmark)
 
 var errImportURLInternal = errors.New("connection to internal address blocked")

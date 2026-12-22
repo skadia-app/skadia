@@ -52,7 +52,7 @@ func TestDialer_ConnectsToFirstCheckedAddress(t *testing.T) {
 	if _, err := d.DialContext(t.Context(), "tcp", "Files.Example.:443"); !errors.Is(err, errDialed) {
 		t.Fatal(err)
 	}
-	if want := []string{"files.example"}; !slices.Equal(d.lookups, want) {
+	if want := []string{"Files.Example."}; !slices.Equal(d.lookups, want) {
 		t.Errorf("lookups = %v, want %v", d.lookups, want)
 	}
 	if want := []string{"files.example:2a00:1450::1", "files.example:45.33.0.10"}; !slices.Equal(d.checked, want) {
@@ -158,5 +158,40 @@ func TestDialer_TransportIgnoresTheProxy(t *testing.T) {
 	}
 	if want := []string{"files.example"}; !slices.Equal(d.lookups, want) || d.Transport().Proxy != nil {
 		t.Errorf("lookups = %v, want %v and no proxy", d.lookups, want)
+	}
+}
+
+func TestDialer_PreservesLookupName(t *testing.T) {
+	for _, name := range []string{"Files.Example.", "Files.Example"} {
+		t.Run(name, func(t *testing.T) {
+			d := newTestDialer()
+			var lookups, hostChecks int
+			d.CheckHost = func(host string, _ uint16) error {
+				hostChecks++
+				if host != "files.example" {
+					t.Errorf("policy host = %q, want files.example", host)
+				}
+				return nil
+			}
+			d.Lookup = func(_ context.Context, host string) ([]string, error) {
+				lookups++
+				if host != name {
+					return nil, errors.New("test: resolver received a different name")
+				}
+				return []string{"45.33.0.10"}, nil
+			}
+			if _, err := d.DialContext(t.Context(), "tcp", net.JoinHostPort(name, "443")); !errors.Is(err, errDialed) {
+				t.Fatal(err)
+			}
+			if lookups != 1 || hostChecks != 1 {
+				t.Errorf("lookups = %d, host checks = %d, want one each", lookups, hostChecks)
+			}
+			if want := []string{"files.example:45.33.0.10"}; !slices.Equal(d.checked, want) {
+				t.Errorf("checked = %v, want %v", d.checked, want)
+			}
+			if want := []string{"45.33.0.10:443"}; !slices.Equal(d.dialed, want) {
+				t.Errorf("dialed = %v, want %v", d.dialed, want)
+			}
+		})
 	}
 }
