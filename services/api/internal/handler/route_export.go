@@ -105,9 +105,12 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 	profile := parsePersistedProfile(route.ElevationProfile)
 
 	if hasSegmentGeometry {
-		// Per-segment trkseg path.
+		// Per-segment trkseg path. The profile covers the whole route, so each
+		// segment starts where the previous one ended.
+		var segStartM float64
 		for i := range route.Segments {
 			seg := &route.Segments[i]
+			geometryStartM, lengthM := segmentProfileRange(seg)
 			fmt.Fprint(w, `    <trkseg>
 `)
 			if seg.Geometry != nil {
@@ -122,7 +125,7 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 				// elevation source and must retain skadia:ele_estimated semantics.
 				coords := seg.Geometry.Coordinates
 				if profile != nil && !isOffroad && len(coords) > 0 {
-					coords = overrideCoord2FromProfile(coords, profile)
+					coords = overrideCoord2FromProfile(coords, profile, segStartM+geometryStartM)
 				}
 				for _, coord := range coords {
 					if len(coord) < 2 {
@@ -150,6 +153,7 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 			}
 			fmt.Fprint(w, `    </trkseg>
 `)
+			segStartM += lengthM
 		}
 	} else {
 		// Legacy fallback: single trkseg from GeometryGeoJSON.
@@ -163,7 +167,7 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 				// segments exist in the legacy single-trkseg path).
 				coords := ls.Coordinates
 				if profile != nil && len(coords) > 0 {
-					coords = overrideCoord2FromProfile(coords, profile)
+					coords = overrideCoord2FromProfile(coords, profile, 0)
 				}
 				for _, coord := range coords {
 					if len(coord) < 2 {
@@ -204,9 +208,48 @@ func parsePersistedProfile(raw json.RawMessage) []routing.ElevationPoint {
 	return pts
 }
 
+// segmentProfileRange returns where the geometry of a segment starts within the
+// segment's part of the route profile, and how long that part is. Only a profile
+// of the segment itself can include the approaches before and after the geometry.
+// The planner builds the route profile by the same rule.
+func segmentProfileRange(seg *model.RouteSegment) (startM, lengthM float64) {
+	own := parsePersistedProfile(seg.ElevationProfile)
+	if own == nil {
+		return 0, seg.DistanceM
+	}
+	var geometryM float64
+	if seg.Geometry != nil {
+		geometryM = lineLengthM(seg.Geometry.Coordinates)
+	}
+	lengthM = own[len(own)-1].DistM
+	beforeM := lineLengthM(seg.ApproachFrom)
+	if lengthM >= geometryM+(beforeM+lineLengthM(seg.ApproachTo))/2 {
+		startM = beforeM
+	}
+	return startM, lengthM
+}
+
+// lineLengthM returns the Haversine length of a line of [lon, lat] points.
+func lineLengthM(coords [][]float64) float64 {
+	var length float64
+	for i := 1; i < len(coords); i++ {
+		length += coordDistanceM(coords[i-1], coords[i])
+	}
+	return length
+}
+
+// coordDistanceM returns the Haversine distance of two GeoJSON [lon, lat] points.
+func coordDistanceM(a, b []float64) float64 {
+	if len(a) < 2 || len(b) < 2 {
+		return 0
+	}
+	return geo.DistanceHaversine(a[1], a[0], b[1], b[0])
+}
+
 // overrideCoord2FromProfile returns a copy of coords where each element's
 // coord[2] (elevation) is replaced by a value linearly interpolated from
-// profile at the cumulative Haversine distance of that point.
+// profile at the cumulative Haversine distance of that point. startM is the
+// position of the first point in the profile.
 //
 // Spec Rev 2.3 §6.3 Option A. Works on [][]float64 (GeoJSON coordinate
 // format: [lon, lat, ele]) rather than the routing-internal LatLonEle slice,
@@ -214,23 +257,18 @@ func parsePersistedProfile(raw json.RawMessage) []routing.ElevationPoint {
 // handler layer without touching routing internals.
 //
 // The original coords slice is never mutated; callers receive a fresh slice.
-func overrideCoord2FromProfile(coords [][]float64, profile []routing.ElevationPoint) [][]float64 {
+func overrideCoord2FromProfile(coords [][]float64, profile []routing.ElevationPoint, startM float64) [][]float64 {
 	if len(coords) == 0 || len(profile) == 0 {
 		return coords
 	}
 	out := make([][]float64, len(coords))
-	var distAccum float64
+	distAccum := startM
 	for i, c := range coords {
 		// Defensive copy: ensure at least 3 elements so coord[2] is always valid.
 		nc := make([]float64, 3)
 		copy(nc, c)
 		if i > 0 {
-			// GeoJSON order: c[0]=lon, c[1]=lat.
-			// geo.DistanceHaversine expects (lat, lon).
-			distAccum += geo.DistanceHaversine(
-				coords[i-1][1], coords[i-1][0], // prev: lat, lon
-				c[1], c[0], // curr: lat, lon
-			)
+			distAccum += coordDistanceM(coords[i-1], c)
 		}
 		nc[2] = routing.InterpolateProfileEleAt(profile, distAccum)
 		out[i] = nc

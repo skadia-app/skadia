@@ -283,7 +283,8 @@ func TestExportRouteGPX_OffroadKeepsEstimatedFlag(t *testing.T) {
 // TestExportRouteGPX_MultiLegRoute_NoAdditiveDrift verifies that for a multi-
 // segment routed route, each GPX trackpoint elevation is within 1m of the
 // direct profile interpolation at that point's cumulative distance.
-// This guards against additive drift from double-apply of profile.
+// This guards against additive drift from double-apply of profile and against
+// segments that start at the beginning of the profile again.
 func TestExportRouteGPX_MultiLegRoute_NoAdditiveDrift(t *testing.T) {
 	// Simple profile: 0→100m over 300m distance.
 	profile := []routing.ElevationPoint{
@@ -297,7 +298,7 @@ func TestExportRouteGPX_MultiLegRoute_NoAdditiveDrift(t *testing.T) {
 		ElevationProfile: profileJSON(profile),
 		Segments: []model.RouteSegment{
 			{
-				Mode: "routed", FromWaypoint: "a", ToWaypoint: "b",
+				Mode: "routed", FromWaypoint: "a", ToWaypoint: "b", DistanceM: 150,
 				Geometry: &model.GeoJSONLineString{
 					Type: "LineString",
 					// ~0m and ~150m north (each ~0.00135° ≈ 150m)
@@ -308,7 +309,7 @@ func TestExportRouteGPX_MultiLegRoute_NoAdditiveDrift(t *testing.T) {
 				},
 			},
 			{
-				Mode: "routed", FromWaypoint: "b", ToWaypoint: "c",
+				Mode: "routed", FromWaypoint: "b", ToWaypoint: "c", DistanceM: 150,
 				Geometry: &model.GeoJSONLineString{
 					Type: "LineString",
 					// Continues from ~150m to ~300m
@@ -325,22 +326,67 @@ func TestExportRouteGPX_MultiLegRoute_NoAdditiveDrift(t *testing.T) {
 	writeRouteGPX(&buf, route)
 	gpx := buf.String()
 
-	eles := extractEleValues(gpx)
-	if len(eles) < 4 {
-		t.Fatalf("expected 4 <ele> values for 4 coords, got %d\nGPX:\n%s", len(eles), gpx)
+	assertEles(t, extractEleValues(gpx), []float64{100, 150, 150, 200})
+}
+
+// TestExportRouteGPX_ApproachesShiftProfile verifies that the geometry starts
+// after the approach only where the segment's own profile includes it.
+func TestExportRouteGPX_ApproachesShiftProfile(t *testing.T) {
+	// 0.0009° of latitude is about 100 m. Elevation rises 1 m per metre.
+	line := func(fromM, toM float64) [][]float64 {
+		return [][]float64{{8.0, 47 + fromM*0.000009, 0}, {8.0, 47 + toM*0.000009, 0}}
 	}
-	// First ele should be close to profile start (100m).
-	if math.Abs(eles[0]-100) > 1.0 {
-		t.Errorf("ele[0]: want ~100, got %.1f", eles[0])
+	ownProfile := func(lengthM float64) json.RawMessage {
+		return profileJSON([]routing.ElevationPoint{{DistM: 0}, {DistM: lengthM}})
 	}
-	// All eles must be between 100 and 200 (within profile range).
-	for i, e := range eles {
-		if e < 99 || e > 201 {
-			t.Errorf("ele[%d]: out of profile range [100,200], got %.1f", i, e)
+	route := &model.PlannedRoute{
+		Name: "Approaches",
+		ElevationProfile: profileJSON([]routing.ElevationPoint{
+			{DistM: 0, EleM: new(float64(1000))},
+			{DistM: 600, EleM: new(float64(1600))},
+		}),
+		Segments: []model.RouteSegment{
+			{
+				Mode: "routed", FromWaypoint: "a", ToWaypoint: "b",
+				ApproachFrom:     line(0, 100),
+				Geometry:         &model.GeoJSONLineString{Type: "LineString", Coordinates: line(100, 200)},
+				ApproachTo:       line(200, 300),
+				ElevationProfile: ownProfile(300),
+			},
+			{
+				// Profiles added to older routes cover the geometry alone.
+				Mode: "routed", FromWaypoint: "b", ToWaypoint: "c",
+				ApproachFrom:     line(200, 300),
+				Geometry:         &model.GeoJSONLineString{Type: "LineString", Coordinates: line(300, 400)},
+				ElevationProfile: ownProfile(100),
+			},
+			{
+				// Without a profile the segment takes up its distance.
+				Mode: "routed", FromWaypoint: "c", ToWaypoint: "d", DistanceM: 100,
+				ApproachFrom: line(300, 400),
+				Geometry:     &model.GeoJSONLineString{Type: "LineString", Coordinates: line(400, 500)},
+			},
+			{
+				Mode: "routed", FromWaypoint: "d", ToWaypoint: "e",
+				Geometry: &model.GeoJSONLineString{Type: "LineString", Coordinates: line(500, 600)},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	writeRouteGPX(&buf, route)
+
+	assertEles(t, extractEleValues(buf.String()), []float64{1100, 1200, 1300, 1400, 1400, 1500, 1500, 1600})
+}
+
+func assertEles(t *testing.T, got, want []float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %d <ele> values %v, want %v", len(got), got, want)
+	}
+	for i := range want {
+		if math.Abs(got[i]-want[i]) > 1.0 {
+			t.Errorf("ele[%d] = %.1f, want about %.1f", i, got[i], want[i])
 		}
-	}
-	// Verify monotonic trend (no drift back below start).
-	if eles[len(eles)-1] <= eles[0] {
-		t.Errorf("elevation should increase from %.1f to %.1f", eles[0], eles[len(eles)-1])
 	}
 }

@@ -13,6 +13,15 @@ export function haversineM(lat1: number, lng1: number, lat2: number, lng2: numbe
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+/** Distance in metres from the start of a line to each of its [lng, lat] points. */
+export function cumulativeDistancesM(coords: GeoJSON.Position[]): number[] {
+  const out = new Array<number>(coords.length).fill(0)
+  for (let i = 1; i < coords.length; i++) {
+    out[i] = out[i - 1] + haversineM(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0])
+  }
+  return out
+}
+
 export function findNearbyLocationTag(lat: number, lng: number, tags: Tag[], thresholdM: number): Tag | null {
   let nearest: Tag | null = null
   let nearestDist = Infinity

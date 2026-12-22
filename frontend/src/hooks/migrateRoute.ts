@@ -6,8 +6,8 @@
  * strictly read-only (Spec §5.4). The next explicit user save will persist the
  * filled profiles and set route_schema_version=1 on the backend.
  *
- * Entry point for callers: migrateRouteCached (session-cached wrapper).
- * Direct migrateRoute is exported for testing only.
+ * Opening a saved route uses migrateRouteCached (session-cached wrapper).
+ * Edited segments need migrateRoute: the cache only knows the saved ones.
  */
 import type { PlannedRoute, RouteSegment, RouteElevationPoint } from '@/api/routes'
 import { legacyToRouteProfile } from '@/api/routes'
@@ -191,8 +191,8 @@ function tryFillSegmentFromLocalSources(
  * Returns a new array with those segments replaced (remaining segments
  * are returned as-is — reference-equal to the input). Pure/side-effect-free.
  *
- * Callers should use migrateRouteCached to avoid re-running DEM hops on
- * every tab-switch for the same route.
+ * For the unchanged segments of a saved route, use migrateRouteCached to avoid
+ * re-running DEM hops on every tab-switch.
  */
 export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]> {
   const segsNeedingFill = route.segments.filter(s => !s.elevation_profile || s.elevation_profile.length === 0)

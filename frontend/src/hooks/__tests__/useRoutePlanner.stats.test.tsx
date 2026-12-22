@@ -48,14 +48,22 @@ describe('mergeSegmentStatsForState', () => {
     // T1 range unverändert (coordOffset für seg1 = 0)
     expect(result!.sac_ranges!['T1']).toEqual([{ from: 0, to: 3 }])
 
-    // T2 range shifted by 9 (10 - 1 = offset after seg1)
-    // coordOffset for seg2 = 10 (seg1 coords)
-    // from: 0 + 9 = 9 — wait: offset when seg2 starts = 10 (seg1 length)
-    // But shift happens BEFORE coordOffset is incremented for seg2.
-    // At start of loop i=1: coordOffset = 10 (after seg1 added 10 coords).
-    // But dedup: for i>0, seg2 first coord is skipped, so seg2 effectively starts
-    // at merged index 10 (= coordOffset after seg1). Range {from:0, to:2} + 10 = {from:10, to:12}.
-    expect(result!.sac_ranges!['T2']).toEqual([{ from: 10, to: 12 }])
+    // Index 0 of seg2 is the junction, the last coordinate of seg1 (index 9).
+    expect(result!.sac_ranges!['T2']).toEqual([{ from: 9, to: 11 }])
+  })
+
+  it('keeps the ranges when the first segment has no line', () => {
+    const coords = [
+      [10, 47],
+      [10.001, 47],
+    ]
+    const missing = { ...makeSegment('a', 'b', 500, []), geometry: undefined }
+    const stats = makeStats({ forest_ranges: [{ from: 0, to: 1 }], coordinates: coords })
+
+    const result = mergeSegmentStatsForState([missing, makeSegment('b', 'c', 500, coords)], { 'b:c': stats })!
+
+    expect(result.coordinates).toEqual(coords)
+    expect(result.forest_ranges).toEqual([{ from: 0, to: 1 }])
   })
 
   it('two segments: Summit osm_id=42 in both → nur 1x im Ergebnis (Dedup)', () => {
@@ -150,11 +158,10 @@ describe('mergeSegmentStatsForState', () => {
     // Merged coords: 5 (seg1) + 4 (seg2 without first) = 9
     expect(result!.coordinates.length).toBe(9)
 
-    // Seg1 ranges: coordOffset=0 at start → unchanged {from:0, to:2}
-    // Seg2 ranges: coordOffset=5 at start of seg2 iteration → {from:0+5, to:2+5} = {from:5, to:7}
+    // Index 0 of seg2 is the junction, the last coordinate of seg1 (index 4).
     expect(result!.forest_ranges).toEqual([
       { from: 0, to: 2 },
-      { from: 5, to: 7 },
+      { from: 4, to: 6 },
     ])
   })
 })

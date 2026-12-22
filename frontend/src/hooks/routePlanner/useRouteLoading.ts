@@ -8,11 +8,18 @@ import {
   type RouteSuggestion,
   type RouteWaypoint,
 } from '@/api/routes'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
 import { migrateRouteCached, needsMigration } from '../migrateRoute'
-import { buildCombinedProfileFromSegments, buildSegmentFromFeature, extractElevationProfile } from './geometry'
+import {
+  appendCoordinates,
+  buildCombinedProfileFromSegments,
+  buildSegmentFromFeature,
+  extractElevationProfile,
+} from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
+import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { routingCalculationError, routingFailureOf, type RoutingFailure } from './routingErrors'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
@@ -53,16 +60,23 @@ function withLoadedRoute(
   }
 }
 
+/** The saved line with the vertices at which its interior waypoints split it. */
+function joinedLegs(route: PlannedRoute): { line: GeoJSON.LineString; cuts: number[] } {
+  const coordinates: GeoJSON.Position[] = []
+  const ends = route.segments.map(segment => {
+    appendCoordinates(coordinates, segment)
+    return coordinates.length - 1
+  })
+  return { line: { type: 'LineString', coordinates }, cuts: ends.slice(0, -1) }
+}
+
 // Legacy routes may have only a saved line. Sample it as vias while retaining
 // the original line until the built-in router returns usable geometry.
-async function hydrateSavedLine(
-  route: PlannedRoute,
-  line: GeoJSON.LineString,
-  config: ProfileConfig,
-): Promise<Partial<RoutePlannerState>> {
+async function hydrateSavedLine(route: PlannedRoute, config: ProfileConfig): Promise<Partial<RoutePlannerState>> {
   const from = route.waypoints[0]
   const to = route.waypoints[route.waypoints.length - 1]
-  const via = sampleViaPointsFromGeometry(line)
+  const { line, cuts } = joinedLegs(route)
+  const via = sampleViaPointsFromGeometry(line, undefined, cuts)
   const points = [from.latlng, ...via, to.latlng]
   const fail = (failure: RoutingFailure): Partial<RoutePlannerState> => ({
     calculationError: routingCalculationError(failure, 'badrouter', 'saved_route', from, to, points),
@@ -74,9 +88,19 @@ async function hydrateSavedLine(
     if (failure) return fail(failure)
     const feature = result.features[0]
     const segment = buildSegmentFromFeature(from, to, feature)
-    const effectiveProfile = buildCombinedProfileFromSegments([segment], route.waypoints)
+    const cumulative = cumulativeDistancesM(line.coordinates)
+    const lengthM = cumulative[cumulative.length - 1] || 1
+    const newCuts = placeOnRecalculatedLine(
+      segment.geometry!.coordinates,
+      route.waypoints.slice(1, -1),
+      cuts.map(vertex => cumulative[vertex] / lengthM),
+    )
+    // A line with fewer vertices than waypoints cannot carry them. Keep the saved one.
+    if (!newCuts) return fail({ status: 'error', pointIndices: [] })
+    const segments = newCuts.length > 0 ? splitAtWaypoints(segment, route.waypoints, newCuts) : [segment]
+    const effectiveProfile = buildCombinedProfileFromSegments(segments, route.waypoints)
     return {
-      segments: [segment],
+      segments,
       routeStats: extractRouteStatsFromFeature(feature),
       ...(effectiveProfile && { effectiveProfile }),
       routeSchemaVersion: 1,
@@ -104,8 +128,8 @@ export function useRouteLoading(
       updateState(s => withLoadedRoute(s, route, saved, cached ?? (skipFetch ? { profile } : s.profileConfig)))
       if (!saved) return
 
-      const savedLine = incoming.segments.length === 0 && !skipFetch ? route.segments[0]?.geometry : undefined
-      if (!savedLine && !needsMigration(route)) return
+      const hasSavedLine = incoming.segments.length === 0 && !skipFetch && route.segments.length > 0
+      if (!hasSavedLine && !needsMigration(route)) return
 
       // Only the owning request can finish the pending load. Editing the
       // segments invalidates its result but still lets it finish its own work.
@@ -122,8 +146,8 @@ export function useRouteLoading(
 
       // Migration fills missing profiles in memory. Only a newly routed
       // saved line sets the pending-save hint.
-      if (savedLine) {
-        void hydrateSavedLine(route, savedLine, cached ?? { profile }).then(finish)
+      if (hasSavedLine) {
+        void hydrateSavedLine(route, cached ?? { profile }).then(finish)
       } else {
         void migrateRouteCached(route).then(
           segments => finish({ segments }),

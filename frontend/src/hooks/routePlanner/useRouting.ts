@@ -10,7 +10,7 @@ import {
 import { featureAvailable, featureReason } from '@/lib/deploymentCapabilities'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
-import { buildSegmentFromFeature, segmentsInWaypointOrder } from './geometry'
+import { buildSegmentFromFeature, legEnds, segmentsInWaypointOrder } from './geometry'
 import { writeStoredProfile } from './useProfileDefaults'
 import {
   errorWithoutSegments,
@@ -128,7 +128,10 @@ export function useRouting(
       }: Pick<RoutePlannerState, 'profileConfig' | 'routingEngine' | 'brouterProfile'>,
       options: SegmentCalculationOptions = {},
     ) => {
-      if (!profileConfig) return
+      // Waypoints can be removed or reordered while requests are pending. Then
+      // neither a new request nor a late answer for the old leg has any effect.
+      const isLeg = () => legEnds(getState().waypoints, from.id, to.id) !== null
+      if (!profileConfig || !isLeg()) return
       if (unavailable(engine, 'calculate')) {
         updateState(s => ({ ...s, isCalculating: false, calculationError: { kind: 'unavailable' } }))
         return
@@ -143,7 +146,9 @@ export function useRouting(
             : null,
       }))
       const points = [from.latlng, to.latlng]
+      const discard = () => updateState(s => ({ ...s, isCalculating: false }))
       const fail = (failure: RoutingFailure) => {
+        if (!isLeg()) return discard()
         const error = routingCalculationError(failure, engine, 'segment', from, to, points)
         updateState(s => ({
           ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
@@ -158,6 +163,7 @@ export function useRouting(
             : await computeInternalRoute(from.latlng, to.latlng, profileConfig)
         const failure = routingFailureOf(result)
         if (failure) return fail(failure)
+        if (!isLeg()) return discard()
 
         const feature = result.features[0]
         const segment = buildSegmentFromFeature(from, to, feature)
@@ -168,7 +174,7 @@ export function useRouting(
         fail({ status: 'error', pointIndices: [] })
       }
     },
-    [unavailable, updateState, scheduleFill],
+    [unavailable, getState, updateState, scheduleFill],
   )
 
   const calculateSegment = useCallback(
