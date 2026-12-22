@@ -237,7 +237,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
 
   // Determine which URL field is active and whether it's filled.
   const isVectorSource = form.source_kind === 'vector_style'
-  const addressInvalid = !isVectorSource && changedTileTemplateError(form.url_template, layer?.url_template) !== null
+  const addressInvalid = !isVectorSource && changedTileTemplateError(form, layer) !== null
   const zoomInvalid = !isVectorSource && zoomLimitsInvalid(form, layer)
   const canSubmit =
     !isPending &&
@@ -375,7 +375,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
             id="user-layer-modal-url-template"
             label={LABELS.fieldUrlTemplate}
             form={form}
-            storedAddress={layer?.url_template}
+            stored={layer}
             onChange={patch}
           />
         ) : (

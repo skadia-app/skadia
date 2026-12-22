@@ -291,11 +291,17 @@
       "min": "Zoom mín.",
       "max": "Zoom máx."
     },
+    "proxy": {
+      "label": "Cargar a través de Skadia",
+      "hint": "Para servidores que solo ofrecen http, están en la red doméstica o no permiten que el navegador cargue datos. El proveedor ve entonces la dirección de tu servidor Skadia; sus condiciones de uso también se aplican en este caso. Los servidores de la red doméstica o con http deben figurar en la variable de entorno {{variable}}."
+    },
     "saveErrors": {
       "host_resolution_failed": "No se ha encontrado el servidor de mapas. Comprueba la dirección o vuelve a intentarlo más tarde.",
       "name_too_long": "El nombre es demasiado largo (200 caracteres como máximo)",
       "attribution_too_long": "La atribución es demasiado larga (500 caracteres como máximo)",
-      "invalid_zoom_range": "Los niveles de zoom deben ser números enteros de 0 a 24 y el mínimo no puede superar al máximo. Las direcciones quadkey empiezan en el nivel de zoom 1, por lo que el zoom máximo debe ser al menos 1."
+      "invalid_zoom_range": "Los niveles de zoom deben ser números enteros de 0 a 24 y el mínimo no puede superar al máximo. Las direcciones quadkey empiezan en el nivel de zoom 1, por lo que el zoom máximo debe ser al menos 1.",
+      "proxy_target_not_allowed": "Skadia no puede cargar datos de este servidor. Añádelo a la variable de entorno MAP_PROXY_ALLOWED_ENDPOINTS y reinicia Skadia",
+      "proxy_target_blocked": "Skadia nunca carga datos de su propio equipo, de sus propios contenedores ni de direcciones técnicas como 169.254.169.254. Usa la dirección del servidor en la red doméstica"
     },
     "tileSize": {
       "label": "Tamaño de las teselas",
@@ -330,6 +336,7 @@
       "credentials_in_url": "La dirección no debe contener nombre de usuario ni contraseña",
       "unsupported_projection": "El servicio de mapas debe usar la proyección EPSG:3857. Indícala en la dirección (CRS, SRS, bboxSR e imageSR)",
       "https_required": "La dirección debe empezar por https://",
+      "proxy_required": "El navegador no puede cargar esta dirección. Activa «Cargar a través de Skadia» o usa una dirección pública con https://",
       "invalid_url": "La dirección no es válida"
     },
     "address": {
@@ -347,6 +354,14 @@
       "testNoImageUnknown": "El servidor responde, pero no con una imagen que el mapa pueda mostrar.",
       "testImageFormat": "El servidor devuelve un formato de imagen que el mapa no puede mostrar ({{contentType}}).",
       "testUnreachable": "No se puede acceder al servidor o este no permite que el navegador cargue datos directamente.",
+      "testNoAnswer": "El servidor de mapas no responde a Skadia. Comprueba la dirección y que el servidor esté en marcha.",
+      "testBusy": "Skadia está cargando demasiadas teselas en este momento. Inténtalo de nuevo enseguida.",
+      "testCertificate": "El servidor de mapas no tiene un certificado válido. En la red doméstica puedes usar en su lugar una dirección con http://.",
+      "testSkadiaUnreachable": "Skadia no está disponible en este momento o responde demasiado lento. Inténtalo de nuevo.",
+      "testNoHttps": "El servidor de mapas no ofrece https. Usa una dirección con http://.",
+      "testRedirect": "El servidor de mapas redirige a otra dirección. Introduce directamente la dirección de destino.",
+      "testTooLarge": "La tesela es demasiado grande (más de 5 MB).",
+      "testSaveFirst": "Skadia prueba el mapa guardado. Guárdalo primero y actívalo.",
       "serverHint": "{s} representa varios servidores. Escribe en su lugar sus nombres, por ejemplo {switch:a,b,c}",
       "helpTitle": "¿Qué direcciones funcionan?",
       "helpTiles": "Servidor de teselas: {z}, {x} e {y} representan el zoom, la columna y la fila; {-y}, una fila contada desde abajo; {quadkey}, una clave de tesela. Al pegar direcciones de otros programas de mapas, Skadia las traduce en la medida de lo posible.",

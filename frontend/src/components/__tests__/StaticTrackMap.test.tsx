@@ -107,6 +107,13 @@ describe('StaticTrackMap', () => {
     expect(container.textContent).toBe('')
   })
 
+  it('draws only the track when the Skadia server loads the tiles', () => {
+    // An image in a drawing cannot sign in.
+    const { container, addresses } = drawLayer({ proxy_through_backend: true, tile_version: 'abc' })
+    expect(addresses).toHaveLength(0)
+    expect(container.textContent).toBe('')
+  })
+
   it('takes tiles of 512 pixels from one zoom lower and draws them twice as large', () => {
     const small = drawLayer({})
     const large = drawLayer({ tile_size: 512 })

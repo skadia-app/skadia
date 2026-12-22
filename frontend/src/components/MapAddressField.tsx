@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
@@ -6,7 +6,12 @@ import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
 import { Spinner } from '@/components/ui/Spinner'
 import { formArea, layerFormValues, type MapLayerForm } from '@/lib/mapLayerForm'
 import { testTileAddress, testTileFor, type TestedTiles, type TileTestResult } from '@/lib/tileTest'
-import { changedTileTemplateError, hasTileZoomRange, translateTileTemplate } from '@/lib/tileTemplate'
+import {
+  changedTileTemplateError,
+  hasTileZoomRange,
+  type TileSourceChoice,
+  translateTileTemplate,
+} from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
 
 const WMS_EXAMPLE =
@@ -32,6 +37,24 @@ function failureText(result: Exclude<TileTestResult, { kind: 'image' }>, hasArea
     }
     case 'unreachable':
       return t('mapLayers.address.testUnreachable')
+    case 'no_answer':
+      return t('mapLayers.address.testNoAnswer')
+    case 'busy':
+      return t('mapLayers.address.testBusy')
+    case 'certificate':
+      return t('mapLayers.address.testCertificate')
+    case 'no_https':
+      return t('mapLayers.address.testNoHttps')
+    case 'redirect':
+      return t('mapLayers.address.testRedirect')
+    case 'too_large':
+      return t('mapLayers.address.testTooLarge')
+    case 'not_allowed':
+      return t('mapLayers.saveErrors.proxy_target_not_allowed')
+    case 'blocked':
+      return t('mapLayers.saveErrors.proxy_target_blocked')
+    case 'skadia_unreachable':
+      return t('mapLayers.address.testSkadiaUnreachable')
   }
 }
 
@@ -54,14 +77,17 @@ function TestImage({ image, alt }: { image: Blob; alt: string }) {
 }
 
 interface AddressTestProps {
-  address: string
+  /** Null while there is none that can be tested. */
+  address: string | null
   tiles: TestedTiles
-  disabled: boolean
+  /** Says why the test is not possible yet. */
+  hint?: string
 }
 
 /** Button that loads one tile and shows it, or why it did not load. Never blocks saving. */
-function AddressTest({ address, tiles, disabled }: AddressTestProps) {
+function AddressTest({ address, tiles, hint }: AddressTestProps) {
   const { t } = useTranslation()
+  const hintId = useId()
   // What a result belongs to: a changed address, zoom range, size or area
   // starts without one. The button stays the same element, because a click on it
   // first leaves the address field, which can change address and zoom range.
@@ -82,7 +108,7 @@ function AddressTest({ address, tiles, disabled }: AddressTestProps) {
   )
 
   async function run() {
-    if (running || disabled) return
+    if (running || address === null) return
     const tile = testTileFor(address, tiles)
     if (tile === null) return
     const controller = new AbortController()
@@ -98,7 +124,8 @@ function AddressTest({ address, tiles, disabled }: AddressTestProps) {
       <button
         type="button"
         onClick={() => void run()}
-        disabled={disabled || !hasTileZoomRange(address, tiles.minZoom, tiles.maxZoom)}
+        disabled={address === null || !hasTileZoomRange(address, tiles.minZoom, tiles.maxZoom)}
+        aria-describedby={hint ? hintId : undefined}
         // Stays focusable, so the keyboard position is kept during the test.
         aria-disabled={running}
         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -107,6 +134,11 @@ function AddressTest({ address, tiles, disabled }: AddressTestProps) {
         {t('mapLayers.address.test')}
       </button>
       <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">{t('mapLayers.address.testPrivacy')}</p>
+      {hint && (
+        <p id={hintId} className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          {hint}
+        </p>
+      )}
       <div role="status" className="mt-2 empty:mt-0 flex items-start gap-3 text-xs">
         {running && <p className="text-neutral-600 dark:text-neutral-300">{t('mapLayers.address.testRunning')}</p>}
         {result?.kind === 'image' && (
@@ -136,9 +168,14 @@ interface MapAddressUpdate {
 interface MapAddressFieldProps {
   id: string
   label: string
-  form: MapLayerForm
-  /** Address the layer already has; undefined for a new layer. */
-  storedAddress?: string | null
+  form: MapLayerForm & Pick<TileSourceChoice, 'proxy_through_backend'>
+  /** The layer as it is stored; null or undefined for a new one. */
+  stored?: TileSourceChoice | null
+  /**
+   * Address of the tiles when the Skadia server loads them. It has only the
+   * stored layer, so null while that is not what the form says.
+   */
+  proxiedTiles?: string | null
   /** Id of the text that says why this address cannot be changed. It can still be tested. */
   fixedHint?: string
   onChange: (update: MapAddressUpdate) => void
@@ -157,10 +194,20 @@ export const ADDRESS_ERROR_DELAY_MS = 700
  * Tile address of a map layer form: turns common other notations into the one
  * Skadia uses, explains an address that cannot be saved and tests it.
  */
-export default function MapAddressField({ id, label, form, storedAddress, fixedHint, onChange }: MapAddressFieldProps) {
+export default function MapAddressField({
+  id,
+  label,
+  form,
+  stored,
+  proxiedTiles = null,
+  fixedHint,
+  onChange,
+}: MapAddressFieldProps) {
   const { t } = useTranslation()
   const address = form.url_template
+  const storedAddress = stored?.url_template
   const values = layerFormValues(form, storedAddress)
+  const proxied = form.proxy_through_backend ?? false
   const tiles: TestedTiles = {
     minZoom: values.min_zoom,
     maxZoom: values.max_zoom,
@@ -170,10 +217,13 @@ export default function MapAddressField({ id, label, form, storedAddress, fixedH
   const userId = useCurrentUserId()
   // An explicit valid area selects its own tile without loading the account camera.
   const viewportReady = useAccountMapViewport(tiles.area !== null || userId === ANONYMOUS_USER_ID ? undefined : userId)
-  const error = changedTileTemplateError(address, storedAddress)
+  const error = changedTileTemplateError(form, stored)
   const empty = address.trim() === ''
+  // Undoing the choice can make the stored address one that cannot be saved.
+  const choiceChanged = stored?.proxy_through_backend !== undefined && stored.proxy_through_backend !== proxied
   // Clicking the test button also leaves the field, which translates the address.
-  const tested = values.url_template ?? ''
+  const usable = empty || error !== null ? null : (values.url_template ?? null)
+  const tested = proxied ? proxiedTiles : usable
   // The address the message is about. It follows the entered one after a pause
   // or when the field is left, so half an address is not reported as wrong.
   const [explained, setExplained] = useState<string | null>(null)
@@ -186,12 +236,13 @@ export default function MapAddressField({ id, label, form, storedAddress, fixedH
   }
 
   function problem(): string | null {
-    if (explained === null || (!empty && error === null)) return null
-    if (explained.trim() === '') return empty ? required : null
-    const code = changedTileTemplateError(explained, storedAddress)
+    const about = explained ?? (choiceChanged ? address : null)
+    if (about === null || (!empty && error === null)) return null
+    if (about.trim() === '') return empty ? required : null
+    const code = changedTileTemplateError({ ...form, url_template: about }, stored)
     if (code === null) return null
     // In other notations {s} is also the south of an extent.
-    const serverList = explained.includes('{s}') && !explained.includes('{w}')
+    const serverList = about.includes('{s}') && !about.includes('{w}')
     return serverList ? t('mapLayers.address.serverHint') : t(`mapLayers.addressErrors.${code}`)
   }
   const required = t('components.userCustomLayers.validation.urlRequired')
@@ -260,7 +311,11 @@ export default function MapAddressField({ id, label, form, storedAddress, fixedH
           <code className="block break-all text-neutral-700 dark:text-neutral-300">{WMS_EXAMPLE}</code>
         </div>
       </details>
-      <AddressTest address={tested} tiles={tiles} disabled={empty || error !== null || !viewportReady} />
+      <AddressTest
+        address={viewportReady ? tested : null}
+        tiles={tiles}
+        hint={proxied && tested === null ? t('mapLayers.address.testSaveFirst') : undefined}
+      />
     </div>
   )
 }
