@@ -47,12 +47,11 @@ async def detect_changepoints(
     elif metric == "resting_hr":
         rows = await pool.fetch(
             """
-            SELECT measured_at_utc::date AS date,
-                   (extra_data->>'resting_hr')::float AS value_num
-            FROM health_snapshots
-            WHERE user_id = $1 AND measured_at_utc::date >= $2
-              AND extra_data->>'resting_hr' IS NOT NULL
-            ORDER BY measured_at_utc::date
+            SELECT calendar_date AS date, resting_heart_rate AS value_num
+            FROM health_daily_summary
+            WHERE user_id = $1 AND calendar_date >= $2
+              AND resting_heart_rate IS NOT NULL
+            ORDER BY calendar_date
             """,
             user_id,
             since,
