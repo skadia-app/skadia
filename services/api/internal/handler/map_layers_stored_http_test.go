@@ -88,6 +88,15 @@ func TestPatchUserMapLayer_UnchangedStoredHTTPAddress(t *testing.T) {
 		t.Fatalf("unchanged style_url: expected 204, got %d: %s", rr.Code, rr.Body.String())
 	}
 
+	// Spaces around the address change nothing.
+	rr = httptest.NewRecorder()
+	h.PatchUserMapLayer(rr, patchMapLayerRequest(raster, map[string]any{
+		"url_template": " " + storedHTTPRasterTemplate + "\n",
+	}, asUser))
+	if rr.Code != http.StatusNoContent {
+		t.Errorf("unchanged url_template with spaces: expected 204, got %d: %s", rr.Code, rr.Body.String())
+	}
+
 	// A changed plain http address is still rejected.
 	rr = httptest.NewRecorder()
 	h.PatchUserMapLayer(rr, patchMapLayerRequest(raster, map[string]any{
@@ -167,6 +176,8 @@ func TestPatchMapLayers_UnchangedStoredAddressWithoutLookup(t *testing.T) {
 	for i, unresolvable := range []string{
 		"http://tiles.example.invalid/{z}/{x}/{y}.png",
 		"https://tiles.example.invalid/{z}/{x}/{y}.png",
+		// Valid when it was saved; a new address may have only one server list.
+		"https://{switch:a,b}.example.invalid/{switch:c,d}/{z}/{x}/{y}.png",
 	} {
 		var userLayer int64
 		if err := uh.DB.Pool.QueryRow(ctx, `

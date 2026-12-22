@@ -292,6 +292,20 @@
     "labelsPeaks": {
       "label": "La carte de base affiche les noms des sommets",
       "hint": "Coche cette case si cette carte de base affiche elle-même les noms des sommets. Skadia n’écrit alors les noms des sommets que là où c’est utile."
+    },
+    "addressErrors": {
+      "url_template_too_long": "L'adresse est trop longue (2048 caractères au maximum)",
+      "unsupported_placeholder": "L'adresse contient une variable inconnue. Sont autorisées {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} et {switch:a,b,c}",
+      "invalid_switch": "La liste de serveurs n'est pas valide. Écris-la sous la forme {switch:a,b,c}, avec 20 noms au maximum composés de minuscules et de chiffres",
+      "multiple_switches": "L'adresse ne peut contenir qu'une seule liste de serveurs {switch:a,b,c}",
+      "tile_address_missing": "L'adresse n'indique pas quelle tuile charger : {z}, {x} et {y} (ou {-y}), {quadkey} ou {bbox-epsg-3857}",
+      "tile_address_ambiguous": "L'adresse désigne la tuile de plusieurs façons. N'en utilise qu'une : {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} ou {bbox-epsg-3857}",
+      "size_without_bbox": "{width} et {height} ne fonctionnent qu'avec {bbox-epsg-3857}",
+      "placeholder_in_host": "La seule variable autorisée dans le nom du serveur est {switch:a,b,c}",
+      "credentials_in_url": "L'adresse ne doit contenir ni nom d'utilisateur ni mot de passe",
+      "unsupported_projection": "Le service cartographique doit utiliser la projection EPSG:3857. Indique-la dans l'adresse (CRS, SRS, bboxSR et imageSR)",
+      "https_required": "L'adresse doit commencer par https://",
+      "invalid_url": "L'adresse n'est pas valide"
     }
   },
   "mapLayersAdmin": {
@@ -339,8 +353,7 @@
       "sortSaved": "Ordre enregistré",
       "outdated": "Obsolète - recharge et réessaie.",
       "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
-      "privateAddress": "Les adresses privées ne sont pas autorisées",
-      "httpsRequired": "L'adresse doit commencer par https://"
+      "privateAddress": "Les adresses privées ne sont pas autorisées"
     },
     "systemVisibility": {
       "title": "Visibilité des layers système",
@@ -6884,7 +6897,6 @@
         "updated": "Couche enregistrée",
         "deleted": "Couche supprimée",
         "privateIp": "Les adresses privées ne sont pas autorisées",
-        "httpsRequired": "L'adresse doit commencer par https://",
         "duplicate": "Nom déjà utilisé",
         "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
         "limitReached": "Limite atteinte ({{used}} sur {{max}})",

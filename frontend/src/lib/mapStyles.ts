@@ -67,15 +67,15 @@ export function buildLayerStyle(
   const origin = resolveOrigin(options?.origin)
 
   switch (layer.source_kind) {
-    case 'raster_tiles':
+    case 'raster_tiles': {
+      const source = buildRasterSource(layer)
       return {
         version: 8,
         glyphs: basemapGlyphsUrl(origin),
-        sources: {
-          [layer.key]: buildRasterSource(layer),
-        },
-        layers: [{ id: layer.key, type: 'raster', source: layer.key }],
+        sources: source ? { [layer.key]: source } : {},
+        layers: source ? [{ id: layer.key, type: 'raster', source: layer.key }] : [],
       }
+    }
     case 'vector_style':
       // MapLibre accepts a URL string as a style; keeps its own glyph source.
       return layer.style_url!

@@ -90,8 +90,10 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
         if (map.getSource(l.key)) map.removeSource(l.key)
       }
       if (op.op === 'add' || op.op === 'replace') {
+        const source = buildRasterSource(l)
+        if (source === null) return
         if (!map.getSource(l.key)) {
-          map.addSource(l.key, buildRasterSource(l))
+          map.addSource(l.key, source)
         }
         if (!map.getLayer(l.key)) {
           map.addLayer(

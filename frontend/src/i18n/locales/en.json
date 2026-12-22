@@ -292,6 +292,20 @@
     "labelsPeaks": {
       "label": "Base map shows summit names",
       "hint": "Tick this if this base map shows summit names itself. Skadia then writes summit names only where needed."
+    },
+    "addressErrors": {
+      "url_template_too_long": "The address is too long (at most 2048 characters)",
+      "unsupported_placeholder": "The address contains an unknown placeholder. Allowed are {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} and {switch:a,b,c}",
+      "invalid_switch": "The server list is invalid. Write it as {switch:a,b,c}, with at most 20 names made of lower-case letters and digits",
+      "multiple_switches": "The address may contain only one server list {switch:a,b,c}",
+      "tile_address_missing": "The address does not say which tile to load: {z}, {x} and {y} (or {-y}), {quadkey} or {bbox-epsg-3857}",
+      "tile_address_ambiguous": "The address names the tile in more than one way. Use only one: {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} or {bbox-epsg-3857}",
+      "size_without_bbox": "{width} and {height} only work together with {bbox-epsg-3857}",
+      "placeholder_in_host": "The only placeholder allowed in the server name is {switch:a,b,c}",
+      "credentials_in_url": "The address must not contain a user name or password",
+      "unsupported_projection": "The map service has to use the projection EPSG:3857. Set it in the address (CRS, SRS, bboxSR and imageSR)",
+      "https_required": "The address must start with https://",
+      "invalid_url": "The address is invalid"
     }
   },
   "mapLayersAdmin": {
@@ -339,8 +353,7 @@
       "sortSaved": "Order saved",
       "outdated": "Outdated - reload and try again.",
       "fieldImmutable": "These fields cannot be changed after creation",
-      "privateAddress": "Private addresses are not allowed",
-      "httpsRequired": "The address must start with https://"
+      "privateAddress": "Private addresses are not allowed"
     },
     "systemVisibility": {
       "title": "System layer visibility",
@@ -6884,7 +6897,6 @@
         "updated": "Layer saved",
         "deleted": "Layer deleted",
         "privateIp": "Private addresses are not allowed",
-        "httpsRequired": "The address must start with https://",
         "duplicate": "Name already in use",
         "fieldImmutable": "These fields cannot be changed after creation",
         "limitReached": "Limit reached ({{used}} of {{max}})",

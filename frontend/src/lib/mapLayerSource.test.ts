@@ -28,12 +28,38 @@ describe('buildRasterSource', () => {
     })
   })
 
+  it('counts rows from the bottom for {-y}', () => {
+    expect(buildRasterSource({ ...layer, url_template: 'https://tiles.example.org/{z}/{x}/{-y}.png' })).toMatchObject({
+      tiles: ['https://tiles.example.org/{z}/{x}/{y}.png'],
+      scheme: 'tms',
+    })
+  })
+
   it('passes attribution and zoom limits on, including zoom 0', () => {
     expect(buildRasterSource({ ...layer, attribution: 'Sample data', min_zoom: 0, max_zoom: 17 })).toMatchObject({
       attribution: 'Sample data',
       minzoom: 0,
       maxzoom: 17,
     })
+  })
+})
+
+describe('buildRasterSource with a quadkey', () => {
+  it('does not construct a source for an empty range', () => {
+    expect(
+      buildRasterSource({ ...layer, url_template: 'https://tiles.example.org/{quadkey}.png', max_zoom: 0 }),
+    ).toBeNull()
+    expect(buildRasterSource({ ...layer, min_zoom: 5, max_zoom: 4 })).toBeNull()
+    expect(buildRasterSource({ ...layer, min_zoom: 0, max_zoom: 0 })).toMatchObject({ minzoom: 0, maxzoom: 0 })
+  })
+
+  const quadkeyLayer = { ...layer, url_template: 'https://tiles.example.org/{quadkey}.png' }
+  it.each([
+    [undefined, 1],
+    [0, 1],
+    [5, 5],
+  ])('starts at zoom 1 at the earliest (min_zoom %s)', (min_zoom, minzoom) => {
+    expect(buildRasterSource({ ...quadkeyLayer, min_zoom })).toMatchObject({ minzoom })
   })
 })
 

@@ -75,7 +75,13 @@ describe('offlineFallbackProbe', () => {
     const quadkeyLayer = makeLayer({
       url_template: 'https://tiles.example.test/{quadkey}.png',
     })
-    expect(resolveExternalProbeTarget(quadkeyLayer, 'https://skadia.example')).toBeNull()
+    // The quadkey of the whole world is empty.
+    expect(resolveExternalProbeTarget(quadkeyLayer, 'https://skadia.example')?.url).toBe(
+      'https://tiles.example.test/0.png',
+    )
+    expect(
+      resolveExternalProbeTarget(makeLayer({ url_template: 'https://{s}.example.test/{z}/{x}/{y}.png' })),
+    ).toBeNull()
 
     const offline = makeLayer({
       key: 'offline',
@@ -451,4 +457,12 @@ describe('offlineFallbackProbe', () => {
     expect(getExternalBaseProbeStatus('https://a.tile.example.test/first/0/0/0.png')).toBe('reachable')
     expect(getExternalBaseProbeStatus('https://a.tile.example.test/second/0/0/0.png')).toBe('unreachable')
   })
+})
+
+it('does not probe outside an explicit quadkey range, with or without an area', () => {
+  const quadkey = makeLayer({ url_template: 'https://tiles.example.org/{quadkey}.png', min_zoom: 0, max_zoom: 0 })
+  const area = { bounds_west: 10, bounds_south: 47, bounds_east: 12, bounds_north: 48 }
+  expect(resolveExternalProbeTarget(quadkey)).toBeNull()
+  expect(resolveExternalProbeTarget({ ...quadkey, ...area })).toBeNull()
+  expect(resolveExternalProbeTarget({ ...quadkey, max_zoom: 1 })?.url).toBe('https://tiles.example.org/0.png')
 })

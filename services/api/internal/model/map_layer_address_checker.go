@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"net"
+	"time"
 )
+
+// layerLookupBudget is the time one LayerAddressChecker may spend on lookups,
+// so slow answers cannot hold up a run over many layers.
+const layerLookupBudget = 30 * time.Second
 
 // errDNSUnavailable stands for the lookups a LayerAddressChecker skips
 // after DNS turned out to be unavailable.
-var errDNSUnavailable = errors.New("DNS unavailable")
+var errDNSUnavailable = errors.New("DNS unavailable or too slow")
 
 // LayerAddressChecker validates the addresses of many map layers in one run,
 // such as an account import, like ValidateURLTemplate and ValidateStyleURL
@@ -16,12 +21,14 @@ var errDNSUnavailable = errors.New("DNS unavailable")
 // and reuses the result. Once a lookup shows that DNS is unavailable (a
 // timeout or a server failure, not an unknown name), it looks up no further
 // hosts: they fail with ErrHostResolutionFailed right away, so a run without
-// DNS does not wait for every layer. Not safe for concurrent use.
+// DNS does not wait for every layer. The same applies once all lookups together
+// took layerLookupBudget. Not safe for concurrent use.
 type LayerAddressChecker struct {
 	ctx            context.Context
 	lookup         HostLookup
 	results        map[string]error
 	dnsUnavailable bool
+	lookupTime     time.Duration
 }
 
 // NewLayerAddressChecker returns a checker that resolves hosts with lookup
@@ -30,9 +37,10 @@ func NewLayerAddressChecker(ctx context.Context, lookup HostLookup) *LayerAddres
 	return &LayerAddressChecker{ctx: ctx, lookup: lookup, results: map[string]error{}}
 }
 
-// URLTemplate validates a url_template like ValidateURLTemplate(tpl, true).
+// URLTemplate validates a url_template like ValidateURLTemplate(tpl, true), but
+// also accepts the older form of a layer saved by an earlier version.
 func (c *LayerAddressChecker) URLTemplate(tpl string) error {
-	return validateURLTemplate(tpl, c.checkHost, true)
+	return validateImportedURLTemplate(tpl, c.checkHost)
 }
 
 // StyleURL validates a style_url like ValidateStyleURL(s, true).
@@ -55,8 +63,10 @@ func (c *LayerAddressChecker) checkHost(host string) error {
 	if c.dnsUnavailable {
 		err = &hostResolutionError{err: errDNSUnavailable}
 	} else {
+		started := time.Now()
 		err = blockResolvedHost(c.ctx, name, c.lookup)
-		c.dnsUnavailable = dnsUnavailable(err)
+		c.lookupTime += time.Since(started)
+		c.dnsUnavailable = dnsUnavailable(err) || c.lookupTime >= layerLookupBudget
 	}
 	c.results[name] = err
 	return err

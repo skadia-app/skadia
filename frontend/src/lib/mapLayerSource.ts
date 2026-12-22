@@ -2,16 +2,20 @@
 // versions of a layer draw the same source.
 import type { RasterSourceSpecification } from 'maplibre-gl'
 import type { MapLayer } from '@/api/mapLayers'
-import { expandSwitch } from '@/lib/tileTemplate'
+import { hasTileZoomRange, lowestTileZoom, mapTileAddresses, TILE_SIZE } from '@/lib/tileTemplate'
 
 /** Raster source of a layer with `source_kind: 'raster_tiles'`. */
-export function buildRasterSource(layer: MapLayer): RasterSourceSpecification {
+export function buildRasterSource(layer: MapLayer): RasterSourceSpecification | null {
+  if (!hasTileZoomRange(layer.url_template!, layer.min_zoom, layer.max_zoom)) return null
+  const { tiles, scheme } = mapTileAddresses(layer.url_template!)
+  const minzoom = lowestTileZoom(layer.url_template!, layer.min_zoom)
   return {
     type: 'raster',
-    tiles: expandSwitch(layer.url_template!),
-    tileSize: 256,
+    tiles,
+    ...(scheme !== 'xyz' && { scheme }),
+    tileSize: TILE_SIZE,
     attribution: layer.attribution ?? '',
-    ...(layer.min_zoom != null && { minzoom: layer.min_zoom }),
+    ...((layer.min_zoom != null || minzoom > 0) && { minzoom }),
     ...(layer.max_zoom != null && { maxzoom: layer.max_zoom }),
   }
 }
