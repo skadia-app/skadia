@@ -4,7 +4,7 @@
 
 import { useMemo } from 'react'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { expandSwitch } from '@/lib/mapStyles'
+import { fillTileTemplate } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
 
 const TILE_PX = 256
@@ -38,11 +38,6 @@ function attributionToPlainText(html: string): string {
     .replace(/&amp;/gi, '&')
     .replace(/\s+/g, ' ')
     .trim()
-}
-
-function resolveRasterTileUrl(templates: string[], z: number, tx: number, ty: number): string {
-  const template = templates[Math.abs(tx + ty) % templates.length]
-  return template.replace('{z}', String(z)).replace('{x}', String(tx)).replace('{y}', String(ty))
 }
 
 interface Props {
@@ -82,27 +77,28 @@ interface MapData {
  */
 export default function StaticTrackMap({ geojsonStr, color, className }: Props) {
   const { layer } = useBaseMapStyle()
-  const rasterTemplates = useMemo(() => {
+  const rasterTemplate = useMemo(() => {
     if (layer?.source_kind !== 'raster_tiles' || !layer.url_template) return null
-    const expanded = expandSwitch(layer.url_template)
+    const sampleUrl = fillTileTemplate(layer.url_template, { z: 0, x: 0, y: 0 })
+    if (sampleUrl === null) return null
     // SVG <image> elements cannot attach Authorization headers, so skip
     // same-origin authenticated tile proxy templates and render a neutral canvas.
     try {
       const origin = typeof window !== 'undefined' ? window.location.origin : ''
-      const parsed = new URL(expanded[0], origin || 'http://localhost')
+      const parsed = new URL(sampleUrl, origin || 'http://localhost')
       if (origin && parsed.origin === origin && parsed.pathname.startsWith('/api/v1/tiles/')) {
         return null
       }
     } catch {
       return null
     }
-    return expanded
+    return layer.url_template
   }, [layer?.source_kind, layer?.url_template])
 
   const attributionText = useMemo(() => {
-    if (!rasterTemplates || !layer?.attribution) return ''
+    if (!rasterTemplate || !layer?.attribution) return ''
     return attributionToPlainText(layer.attribution)
-  }, [rasterTemplates, layer?.attribution])
+  }, [rasterTemplate, layer?.attribution])
 
   const data = useMemo<MapData | null>(() => {
     let coords: [number, number][]
@@ -182,12 +178,12 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
   return (
     <div className={cn('overflow-hidden bg-neutral-100 dark:bg-neutral-800', className)}>
       <svg viewBox={viewBox} className="w-full h-full block" aria-hidden="true">
-        {rasterTemplates ? (
+        {rasterTemplate ? (
           <>
             {tiles.map(t => (
               <image
                 key={`${t.tx}-${t.ty}`}
-                href={resolveRasterTileUrl(rasterTemplates, t.z, t.tx, t.ty)}
+                href={fillTileTemplate(rasterTemplate, { z: t.z, x: t.tx, y: t.ty }) ?? undefined}
                 x={t.x}
                 y={t.y}
                 width={TILE_PX}

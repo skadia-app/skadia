@@ -1,5 +1,5 @@
 import type { MapLayer } from '@/api/mapLayers'
-import { expandSwitch } from '@/lib/mapStyles'
+import { fillTileTemplate } from '@/lib/tileTemplate'
 
 export type ExternalBaseProbeStatus = 'idle' | 'pending' | 'reachable' | 'unreachable'
 
@@ -40,17 +40,9 @@ export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: str
 
   if (layer.source_kind === 'raster_tiles') {
     if (!layer.url_template) return null
-    const template = expandSwitch(layer.url_template)[0]
     const z = Math.max(0, layer.min_zoom ?? 0)
-    const candidate = template
-      .replace(/\{z\}/gi, String(z))
-      .replace(/\{x\}/gi, '0')
-      .replace(/\{y\}/gi, '0')
-      .replace(/\{r(?:atio)?\}/gi, '')
-      .replace(/\{s\}/gi, 'a')
-    if (/\{[^}]+\}/.test(candidate)) {
-      return null
-    }
+    const candidate = fillTileTemplate(layer.url_template, { z, x: 0, y: 0 })
+    if (candidate === null) return null
     try {
       const parsed = new URL(candidate, origin || 'http://localhost')
       if (origin && parsed.origin === origin) return null

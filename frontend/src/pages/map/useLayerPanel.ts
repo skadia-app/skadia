@@ -1,7 +1,9 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { expandSwitch, opacityPercentToFloat } from '@/lib/mapStyles'
+import { buildRasterSource } from '@/lib/mapLayerSource'
+import { opacityPercentToFloat } from '@/lib/mapStyles'
+import { userLayerToMapLayer, userMapLayerKey } from '@/lib/userMapLayer'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { mapLayerStackDiff } from '@/lib/mapLayerStackDiff'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -87,14 +89,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
       }
       if (op.op === 'add' || op.op === 'replace') {
         if (!map.getSource(l.key)) {
-          map.addSource(l.key, {
-            type: 'raster',
-            tiles: expandSwitch(l.url_template!),
-            tileSize: 256,
-            attribution: l.attribution ?? '',
-            ...(l.min_zoom != null && { minzoom: l.min_zoom }),
-            ...(l.max_zoom != null && { maxzoom: l.max_zoom }),
-          })
+          map.addSource(l.key, buildRasterSource(l))
         }
         if (!map.getLayer(l.key)) {
           map.addLayer(
@@ -120,24 +115,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
     // they switch the whole map style (handled in the base-style selector, not the diff stack).
     const userOverlays: MapLayer[] = (userLayersData ?? [])
       .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
-      .map(ul => ({
-        id: ul.id,
-        key: `user-overlay-${ul.id}`,
-        role: 'overlay' as const,
-        name: ul.name,
-        source_kind: 'raster_tiles' as const,
-        url_template: ul.url_template,
-        attribution: ul.attribution,
-        min_zoom: ul.min_zoom,
-        max_zoom: ul.max_zoom,
-        default_opacity: ul.default_opacity,
-        is_system: false,
-        enabled: ul.enabled,
-        sort_order: ul.sort_order,
-        proxy_through_backend: false,
-        created_at: ul.created_at,
-        updated_at: ul.updated_at,
-      }))
+      .map(userLayerToMapLayer)
 
     const next = [...sysOverlays, ...userOverlays]
     // A style reload can remove the layers even when the catalog is unchanged.
@@ -269,7 +247,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
     const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
     // Add new (idempotent — addUserEntry is no-op if key exists)
     userOverlaysForPicker.forEach(ul => {
-      addUserEntry(`user-${ul.id}`, 'below', [`user-overlay-${ul.id}`])
+      addUserEntry(`user-${ul.id}`, 'below', [userMapLayerKey(ul)])
     })
     // Remove stale entries
     layerEntriesRef.current

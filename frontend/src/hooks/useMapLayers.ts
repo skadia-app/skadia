@@ -1,15 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import {
-  fetchAdminMapLayers,
-  fetchMapLayers,
-  fetchUserMapLayers,
-  type MapLayer,
-  type SystemLayerVisibility,
-  type UserMapLayer,
-} from '@/api/mapLayers'
+import { fetchAdminMapLayers, fetchMapLayers, type MapLayer, type SystemLayerVisibility } from '@/api/mapLayers'
 import { useCapabilities } from './useCapabilities'
-import { useCurrentUserId } from '@/providers/UserProvider'
+import { useUserMapLayers } from './useUserMapLayers'
 import { featureAvailable, validateCapabilityKey } from '@/lib/deploymentCapabilities'
+import { userLayerToMapLayer } from '@/lib/userMapLayer'
 
 // Module-level set so capability-warning fires once per session per missing key.
 const warnedCaps = new Set<string>()
@@ -95,41 +89,6 @@ export function useMapLayers(): UseMapLayersResult {
   return buildResult(data, isLoading, caps, capsLoading)
 }
 
-// ── User-layer merging helpers ────────────────────────────────────────────────
-
-/**
- * Maps a UserMapLayer to a MapLayer-compatible object so it can flow through
- * the same rendering pipeline as system layers.
- *
- * Keys follow the convention:
- *   base    → `user-base-${id}`
- *   overlay → `user-overlay-${id}`
- */
-function userLayerToMapLayer(ul: UserMapLayer): MapLayer {
-  return {
-    id: ul.id,
-    key: ul.role === 'base' ? `user-base-${ul.id}` : `user-overlay-${ul.id}`,
-    role: ul.role,
-    name: ul.name,
-    source_kind: ul.source_kind,
-    url_template: ul.url_template,
-    style_url: ul.style_url,
-    attribution: ul.attribution,
-    min_zoom: ul.min_zoom,
-    max_zoom: ul.max_zoom,
-    default_opacity: ul.default_opacity,
-    is_system: false,
-    enabled: ul.enabled,
-    sort_order: ul.sort_order,
-    proxy_through_backend: false,
-    // User layers have no capability gate.
-    requires_capability: undefined,
-    labels_peaks: ul.labels_peaks ?? false,
-    created_at: ul.created_at,
-    updated_at: ul.updated_at,
-  }
-}
-
 export interface UseMapLayersMergedResult extends UseMapLayersResult {
   /** System-only base layers (no user layers). Use in admin/non-MapPage contexts. */
   systemBase: MapLayer[]
@@ -149,16 +108,7 @@ export interface UseMapLayersMergedResult extends UseMapLayersResult {
  */
 export function useMapLayersMerged(): UseMapLayersMergedResult {
   const systemResult = useMapLayers()
-  const userId = useCurrentUserId()
-
-  const { data: userLayersRaw, isLoading: userLayersLoading } = useQuery<UserMapLayer[] | null, Error, UserMapLayer[]>({
-    queryKey: ['user-map-layers', userId],
-    queryFn: fetchUserMapLayers,
-    staleTime: 60_000,
-    select: d => d ?? [],
-  })
-
-  const userLayers = userLayersRaw ?? []
+  const { data: userLayers = [], isLoading: userLayersLoading } = useUserMapLayers()
 
   // Only include enabled user layers; for overlays restrict to raster_tiles.
   const userBase: MapLayer[] = userLayers
@@ -173,7 +123,7 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
 
   return {
     ...systemResult,
-    isLoading: systemResult.isLoading || (Boolean(userId) && userLayersLoading),
+    isLoading: systemResult.isLoading || userLayersLoading,
     base: [...systemResult.base, ...userBase],
     overlay: [...systemResult.overlay, ...userOverlay],
     systemBase: systemResult.base,
