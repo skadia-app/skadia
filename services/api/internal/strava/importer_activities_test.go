@@ -211,3 +211,12 @@ func TestStravaMaxHeartRate(t *testing.T) {
 		}
 	}
 }
+
+func TestParseStravaDateTime(t *testing.T) {
+	want := time.Date(2025, 8, 10, 17, 5, 9, 0, time.UTC)
+	for _, s := range []string{"Aug 10, 2025, 5:05:09 PM", "Aug 10, 2025, 17:05:09", "10 Aug 2025, 17:05:09", "10.08.2025, 17:05:09", "10.08.2025 17:05:09"} {
+		if got, err := parseStravaDateTime(s); err != nil || !got.Equal(want) {
+			t.Errorf("parseStravaDateTime(%q) = %v, %v, want %v", s, got, err, want)
+		}
+	}
+}
