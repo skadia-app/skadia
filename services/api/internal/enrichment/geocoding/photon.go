@@ -2,7 +2,6 @@ package geocoding
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -109,8 +108,8 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	}
 
 	var body photonResponse
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("photon decode: %w", err)
+	if err := decodeResponse(resp.Body, &body); err != nil {
+		return nil, fmt.Errorf("photon %w", err)
 	}
 	if len(body.Features) == 0 {
 		return nil, nil

@@ -105,7 +105,7 @@ func TestPhotonSearchFailures(t *testing.T) {
 	for name, handler := range map[string]http.HandlerFunc{
 		"status": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) },
 		"oversized": func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"features":[` + strings.Repeat(" ", maxPhotonSearchBody) + `]}`))
+			_, _ = w.Write([]byte(`{"features":[` + strings.Repeat(" ", maxResponseBody) + `]}`))
 		},
 		"invalid": func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{`)) },
 	} {

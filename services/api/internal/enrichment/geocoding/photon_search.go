@@ -2,9 +2,7 @@ package geocoding
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,12 +17,8 @@ import (
 // Photon instance.
 const DefaultPhotonSearchURL = "https://photon.komoot.io/api"
 
-const (
-	// photonSearchTimeout bounds one online search request.
-	photonSearchTimeout = 4 * time.Second
-	// maxPhotonSearchBody bounds the response read from the service.
-	maxPhotonSearchBody = 1 << 20
-)
+// photonSearchTimeout bounds one online search request.
+const photonSearchTimeout = 4 * time.Second
 
 // photonSearchLimiter is the process-wide rate limiter of the interactive
 // place search, separate from photonLimiter so background reverse geocoding
@@ -128,16 +122,9 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("photon search status %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxPhotonSearchBody+1))
-	if err != nil {
-		return nil, fmt.Errorf("photon search read: %w", err)
-	}
-	if len(body) > maxPhotonSearchBody {
-		return nil, fmt.Errorf("photon search response larger than %d bytes", maxPhotonSearchBody)
-	}
 	var parsed photonSearchResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("photon search decode: %w", err)
+	if err := decodeResponse(resp.Body, &parsed); err != nil {
+		return nil, fmt.Errorf("photon search %w", err)
 	}
 	results := make([]geosearch.Result, 0, len(parsed.Features))
 	for _, f := range parsed.Features {

@@ -2,7 +2,6 @@ package geocoding
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -116,8 +115,8 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 	}
 
 	var body nominatimResponse
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("nominatim decode: %w", err)
+	if err := decodeResponse(resp.Body, &body); err != nil {
+		return nil, fmt.Errorf("nominatim %w", err)
 	}
 
 	// Nominatim signals some failures (invalid coords, "Unable to geocode",
