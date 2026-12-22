@@ -1,7 +1,8 @@
 import type { RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { profileIdxAtDist } from '../profileToCoordMap'
-import { appendCoordinates, extractElevationProfile, profileFromOrderedSegments } from './geometry'
+import { appendCoordinates, climbAndDescent, extractElevationProfile } from './geometry'
+import { approachLengthsM, joinProfiles, placeSegments, routeLengthM, segmentLengthM } from './routeAxis'
 
 /** Vertices of a line where its interior waypoints split it into legs. */
 interface Placement {
@@ -114,17 +115,6 @@ function apportion(total: number, weights: number[], fallback: number[]): number
   return sum > 0 ? weights.map(w => (total * w) / sum) : fallback.map(share => total * share)
 }
 
-function climbAndDescent(elevations: number[]): [number, number] {
-  let up = 0
-  let down = 0
-  for (let i = 1; i < elevations.length; i++) {
-    const diff = elevations[i] - elevations[i - 1]
-    if (diff > 0) up += diff
-    else down -= diff
-  }
-  return [up, down]
-}
-
 // Sub-segment distances start at the network line, without the approach.
 function clipSubSegments(subs: RouteSubSegment[], from: number, to: number, fromM: number, toM: number) {
   return subs
@@ -149,16 +139,15 @@ export function splitAtWaypoints(segment: RouteSegment, waypoints: RouteWaypoint
   const lineM = cumulative[cumulative.length - 1]
   const legCount = bounds.length - 1
 
-  // The profile also covers the approaches, which only the outer legs have.
+  // Only the outer legs have approaches.
   const profile = extractElevationProfile(segment.elevation_profile)
-  const approachLengthM = (line: number[][] | undefined) => (line?.length ? cumulativeDistancesM(line).at(-1)! : 0)
-  const approachFromM = approachLengthM(segment.approach_from)
-  const axisEndM = profile?.at(-1)?.dist_m ?? segment.total_distance_m ?? segment.distance_m
-  const networkM = Math.max(0, axisEndM - approachFromM - approachLengthM(segment.approach_to))
+  const axisEndM = segmentLengthM(segment)
+  const { beforeM, afterM } = approachLengthsM(segment)
+  const networkM = Math.max(0, axisEndM - beforeM - afterM)
   const axisM = bounds.map((vertex, i) => {
     if (i === 0) return 0
     if (i === legCount) return axisEndM
-    return approachFromM + (lineM > 0 ? cumulative[vertex] / lineM : i / legCount) * networkM
+    return beforeM + (lineM > 0 ? cumulative[vertex] / lineM : i / legCount) * networkM
   })
   const networkAxisM = bounds.map(vertex => (lineM > 0 ? (cumulative[vertex] / lineM) * segment.distance_m : 0))
   const profileIdx = profile && axisM.map(distM => profileIdxAtDist(distM, profile))
@@ -171,7 +160,7 @@ export function splitAtWaypoints(segment: RouteSegment, waypoints: RouteWaypoint
       profile: legProfile?.map(p => ({ dist_m: p.dist_m - legProfile[0].dist_m, ele_m: p.ele_m })) ?? null,
       geometry,
       share: lineM > 0 ? (cumulative[bounds[i + 1]] - cumulative[bounds[i]]) / lineM : 1 / legCount,
-      climb: climbAndDescent(elevations.filter((e): e is number => Number.isFinite(e))),
+      climb: climbAndDescent(elevations),
     }
   })
   const shares = legs.map(leg => leg.share)
@@ -213,16 +202,14 @@ export function joinLegs(first: RouteSegment, second: RouteSegment): RouteSegmen
   if (cumulativeDistancesM([end, start])[1] > 1) return null
 
   const coordinates: GeoJSON.Position[] = []
-  for (const leg of legs) appendCoordinates(coordinates, leg)
+  for (const leg of legs) appendCoordinates(coordinates, leg.geometry?.coordinates)
   const junctionIdx = first.geometry!.coordinates.length - 1
   return {
     ...first,
     to_waypoint: second.to_waypoint,
     geometry: { type: 'LineString', coordinates },
     distance_m: first.distance_m + second.distance_m,
-    total_distance_m: legs.some(leg => leg.total_distance_m != null)
-      ? (first.total_distance_m ?? first.distance_m) + (second.total_distance_m ?? second.distance_m)
-      : undefined,
+    total_distance_m: legs.some(leg => leg.total_distance_m != null) ? routeLengthM(legs) : undefined,
     elevation_gain: first.elevation_gain + second.elevation_gain,
     elevation_loss: first.elevation_loss + second.elevation_loss,
     approach_to: second.approach_to,
@@ -236,6 +223,6 @@ export function joinLegs(first: RouteSegment, second: RouteSegment): RouteSegmen
         ...(sub.to_dist_m != null && { to_dist_m: sub.to_dist_m + first.distance_m }),
       })),
     ],
-    elevation_profile: legs.every(leg => leg.elevation_profile?.length) ? profileFromOrderedSegments(legs) : null,
+    elevation_profile: legs.every(leg => leg.elevation_profile?.length) ? joinProfiles(placeSegments(legs)) : null,
   }
 }

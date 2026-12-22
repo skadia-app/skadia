@@ -203,6 +203,19 @@ it('TestMigrationPathStillReachable', () => {
 // ─── migrateRoute: Stage 1 (coord-Z) ─────────────────────────────────────────
 
 describe('migrateRoute — Stage 1 (coord-Z fill)', () => {
+  it('leaves gaps over approaches without elevations', async () => {
+    const seg = makeSegment3D('w1', 'w2')
+    const coords = seg.geometry!.coordinates
+    seg.approach_from = [[10.9, 47], coords[0].slice(0, 2)]
+    seg.approach_to = [coords.at(-1)!.slice(0, 2), [11.2, 47.1]]
+
+    const [filled] = await migrateRoute(makeRoute({ segments: [seg] }))
+
+    expect(filled.elevation_profile!.map(p => p.ele_m)).toEqual([null, 500, 510, 520, null])
+    expect(filled.elevation_profile![0].dist_m).toBe(0)
+    expect(getElevationAtVerticesChunkedMock).not.toHaveBeenCalled()
+  })
+
   it('M2: segment with 3D coords and no profile → filled from inline-Z', async () => {
     const seg = makeSegment3D('w1', 'w2')
     const route = makeRoute({ segments: [seg] })
@@ -266,6 +279,36 @@ describe('migrateRoute — Stage 3 (DEM concat-hop)', () => {
     // First point is normalised to dist_m=0
     expect(result[0].elevation_profile![0].dist_m).toBe(0)
     expect(result[0].elevation_profile![0].ele_m).toBe(800)
+  })
+
+  it('gives a drawn segment the climb of its new elevations', async () => {
+    getElevationAtVerticesChunkedMock.mockResolvedValue([
+      { dist_m: 0, ele_m: 800 },
+      { dist_m: 5000, ele_m: 950 },
+      { dist_m: 10000, ele_m: 900 },
+    ])
+    const drawn: RouteSegment = { ...makeSegment2D('w1', 'w2'), mode: 'offroad', elevation_gain: 0, elevation_loss: 0 }
+
+    const [filled] = await migrateRoute(makeRoute({ segments: [drawn] }))
+
+    expect(filled).toMatchObject({ elevation_gain: 150, elevation_loss: 50 })
+  })
+
+  it('samples the approaches of a segment too', async () => {
+    getElevationAtVerticesChunkedMock.mockImplementation(async (sampled: GeoJSON.LineString) =>
+      sampled.coordinates.map((_, i) => ({ dist_m: i * 1000, ele_m: 800 })),
+    )
+    // Elevations of the line alone would end the profile before the segment does.
+    const seg = makeSegment2D('w1', 'w2')
+    const coords = seg.geometry!.coordinates
+    seg.approach_from = [[10.9, 47], coords[0].slice(0, 2)]
+    seg.approach_to = [coords.at(-1)!.slice(0, 2), [11.9, 47]]
+
+    const [filled] = await migrateRoute(makeRoute({ segments: [seg] }))
+
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
+    expect(getElevationAtVerticesChunkedMock.mock.lastCall![0].coordinates).toEqual([[10.9, 47], ...coords, [11.9, 47]])
+    expect(filled.elevation_profile).toHaveLength(coords.length + 2)
   })
 
   it('M5: DEM returns empty → segment profile stays undefined, no throw', async () => {
@@ -458,6 +501,46 @@ describe('migrateRoute — Stage-2 legacyToRouteProfile gate', () => {
 
     // DEM MUST have been called (Stage 2 was not applied)
     expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the saved route profile in the current format for a single segment', async () => {
+    const saved = [
+      { dist_m: 0, ele_m: 800 },
+      { dist_m: 6000, ele_m: null },
+      { dist_m: 12000, ele_m: 850 },
+    ]
+    const route = makeRoute({ segments: [makeSegment2D('w1', 'w2')], elevation_profile: saved })
+
+    const [filled] = await migrateRoute(route)
+
+    expect(filled.elevation_profile).toEqual(saved)
+    expect(getElevationAtVerticesChunkedMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is longer than the segment', [0, 10000, 20000]],
+    ['ends before the segment does', [0, 2000, 6000]],
+    ['is out of order', [6000, 0, 12000]],
+  ])('does not use a saved route profile that %s', async (_, distances) => {
+    const saved = distances.map(dist_m => ({ dist_m, ele_m: 800 }))
+
+    await migrateRoute(makeRoute({ segments: [makeSegment2D('w1', 'w2')], elevation_profile: saved }))
+
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
+  })
+
+  it('replaces saved profiles whose points have no distance', async () => {
+    const broken = [{ dist_m: null }, { dist_m: null }] as unknown as RouteSegment['elevation_profile']
+    const sampled = [0, 6000, 12000].map(dist_m => ({ dist_m, ele_m: 800 }))
+    getElevationAtVerticesChunkedMock.mockResolvedValue(sampled)
+    const route = makeRoute({
+      route_schema_version: 1,
+      segments: [makeSegment2D('w1', 'w2', 'routed', broken)],
+      elevation_profile: broken,
+    })
+
+    expect(needsMigration(route)).toBe(true)
+    expect((await migrateRoute(route))[0].elevation_profile).toEqual(sampled)
   })
 
   it('TestMigration_SingleSegment_LegacyTopLevel_Applied: Stage 2 triggers for single-segment routes', async () => {

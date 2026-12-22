@@ -56,7 +56,7 @@ export function routeStatsForLoadedRoute(route: PlannedRoute): RouteStats | null
   const stats = deserializeRouteStats(route.enrichment)
   if (!stats) return null
   const sorted = segmentsInWaypointOrder(route.segments, route.waypoints)
-  for (const segment of sorted) appendCoordinates(stats.coordinates, segment)
+  for (const segment of sorted) appendCoordinates(stats.coordinates, segment.geometry?.coordinates)
   return stats
 }
 
@@ -104,7 +104,7 @@ export function mergeSegmentStatsForState(
   for (const segment of segments) {
     // Index zero of a segment is the end of the line so far.
     const offset = Math.max(0, coordinates.length - 1)
-    appendCoordinates(coordinates, segment)
+    appendCoordinates(coordinates, segment.geometry?.coordinates)
 
     // Segments without enrichment still contribute to the denominator.
     totalDist += segment.distance_m

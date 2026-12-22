@@ -330,7 +330,7 @@ func TestExportRouteGPX_MultiLegRoute_NoAdditiveDrift(t *testing.T) {
 }
 
 // TestExportRouteGPX_ApproachesShiftProfile verifies that the geometry starts
-// after the approach only where the segment's own profile includes it.
+// after the approach only where the length of the segment includes it.
 func TestExportRouteGPX_ApproachesShiftProfile(t *testing.T) {
 	// 0.0009° of latitude is about 100 m. Elevation rises 1 m per metre.
 	line := func(fromM, toM float64) [][]float64 {
@@ -343,7 +343,7 @@ func TestExportRouteGPX_ApproachesShiftProfile(t *testing.T) {
 		Name: "Approaches",
 		ElevationProfile: profileJSON([]routing.ElevationPoint{
 			{DistM: 0, EleM: new(float64(1000))},
-			{DistM: 600, EleM: new(float64(1600))},
+			{DistM: 800, EleM: new(float64(1800))},
 		}),
 		Segments: []model.RouteSegment{
 			{
@@ -367,8 +367,14 @@ func TestExportRouteGPX_ApproachesShiftProfile(t *testing.T) {
 				Geometry:     &model.GeoJSONLineString{Type: "LineString", Coordinates: line(400, 500)},
 			},
 			{
-				Mode: "routed", FromWaypoint: "d", ToWaypoint: "e",
-				Geometry: &model.GeoJSONLineString{Type: "LineString", Coordinates: line(500, 600)},
+				// The total distance includes the approach.
+				Mode: "routed", FromWaypoint: "d", ToWaypoint: "e", DistanceM: 100, TotalDistanceM: new(float64(200)),
+				ApproachFrom: line(500, 600),
+				Geometry:     &model.GeoJSONLineString{Type: "LineString", Coordinates: line(600, 700)},
+			},
+			{
+				Mode: "routed", FromWaypoint: "e", ToWaypoint: "f",
+				Geometry: &model.GeoJSONLineString{Type: "LineString", Coordinates: line(700, 800)},
 			},
 		},
 	}
@@ -376,7 +382,91 @@ func TestExportRouteGPX_ApproachesShiftProfile(t *testing.T) {
 	var buf bytes.Buffer
 	writeRouteGPX(&buf, route)
 
-	assertEles(t, extractEleValues(buf.String()), []float64{1100, 1200, 1300, 1400, 1400, 1500, 1500, 1600})
+	assertEles(t, extractEleValues(buf.String()), []float64{1100, 1200, 1300, 1400, 1400, 1500, 1600, 1700, 1700, 1800})
+}
+
+// TestExportRouteGPX_TravelOrder verifies that segments stored in another order
+// are written in travel order, which the profile follows.
+func TestExportRouteGPX_TravelOrder(t *testing.T) {
+	segment := func(from, to string, fromM float64) model.RouteSegment {
+		return model.RouteSegment{
+			Mode: "routed", FromWaypoint: from, ToWaypoint: to, DistanceM: 100,
+			Geometry: &model.GeoJSONLineString{Type: "LineString", Coordinates: [][]float64{
+				{8.0, 47 + fromM*0.000009, 0}, {8.0, 47 + (fromM+100)*0.000009, 0},
+			}},
+		}
+	}
+	route := &model.PlannedRoute{
+		Name:      "Order",
+		Waypoints: []model.RouteWaypoint{{ID: "a"}, {ID: "b"}, {ID: "c"}},
+		Segments:  []model.RouteSegment{segment("b", "c", 100), segment("a", "b", 0)},
+		ElevationProfile: profileJSON([]routing.ElevationPoint{
+			{DistM: 0, EleM: new(float64(1000))},
+			{DistM: 200, EleM: new(float64(1200))},
+		}),
+	}
+
+	var buf bytes.Buffer
+	writeRouteGPX(&buf, route)
+
+	assertEles(t, extractEleValues(buf.String()), []float64{1000, 1100, 1100, 1200})
+}
+
+// TestSegmentsInWaypointOrder_RepeatedID verifies that segments keep their
+// stored order when an ID does not tell where they belong.
+func TestSegmentsInWaypointOrder_RepeatedID(t *testing.T) {
+	route := &model.PlannedRoute{
+		Waypoints: []model.RouteWaypoint{{ID: "a"}, {ID: "b"}, {ID: "a"}},
+		Segments:  []model.RouteSegment{{FromWaypoint: "a", ToWaypoint: "b"}, {FromWaypoint: "b", ToWaypoint: "a"}},
+	}
+
+	if got := segmentsInWaypointOrder(route); got[0].FromWaypoint != "a" || got[1].FromWaypoint != "b" {
+		t.Errorf("order changed: %v, %v", got[0].FromWaypoint, got[1].FromWaypoint)
+	}
+}
+
+// TestOverrideCoord2FromProfile_KeepsElevationInGaps verifies that a point next
+// to an approach without elevations keeps its own.
+func TestOverrideCoord2FromProfile_KeepsElevationInGaps(t *testing.T) {
+	coords := [][]float64{{8.0, 47, 500}, {8.0, 47.0009, 510}}
+	profile := []routing.ElevationPoint{
+		{DistM: 0, EleM: new(float64(600))}, {DistM: 99, EleM: new(float64(610))}, {DistM: 200},
+	}
+
+	got := overrideCoord2FromProfile(coords, profile, 0)
+
+	if got[0][2] != 600 || got[1][2] != 510 {
+		t.Errorf("elevations = %v, %v, want 600, 510", got[0][2], got[1][2])
+	}
+}
+
+func TestSegmentProfileRange_Length(t *testing.T) {
+	profileTo := func(endM float64) json.RawMessage {
+		return profileJSON([]routing.ElevationPoint{{DistM: 0}, {DistM: endM}})
+	}
+	tests := map[string]struct {
+		seg  model.RouteSegment
+		want float64
+	}{
+		"own profile":                   {model.RouteSegment{DistanceM: 1000, TotalDistanceM: new(float64(1500)), ElevationProfile: profileTo(1490)}, 1490},
+		"elevations missing at the end": {model.RouteSegment{DistanceM: 1000, TotalDistanceM: new(float64(1500)), ElevationProfile: profileTo(500)}, 1500},
+		"total ends early too":          {model.RouteSegment{DistanceM: 1000, TotalDistanceM: new(float64(500)), ElevationProfile: profileTo(500)}, 1000},
+		"last tenth has no elevations":  {model.RouteSegment{DistanceM: 10000, ElevationProfile: profileTo(9000)}, 10000},
+		"no profile and no total":       {model.RouteSegment{DistanceM: 1000}, 1000},
+		"short leg without elevations":  {model.RouteSegment{DistanceM: 40, ElevationProfile: profileTo(5)}, 40},
+		// The line is about 1000 m long.
+		"recorded distance exceeds the line": {model.RouteSegment{
+			DistanceM: 1100, ElevationProfile: profileTo(1000),
+			Geometry: &model.GeoJSONLineString{Type: "LineString", Coordinates: [][]float64{{8.0, 47}, {8.0, 47.009}}},
+		}, 1000},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, got := segmentProfileRange(&tt.seg); got != tt.want {
+				t.Errorf("length = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 func assertEles(t *testing.T, got, want []float64) {

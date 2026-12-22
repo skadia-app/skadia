@@ -3,24 +3,16 @@
  * combined-coordinate index. Prerequisite for Appendix-B hover sync
  * (plan Phase D.1.4 / Phase E hover brush).
  *
- * The mapping mirrors the exact same sort + junction-dedup logic as
- * buildCombinedProfileFromSegments so the two arrays are always in sync.
+ * Profile and distances come from the shared route axis (routeAxis.ts).
  */
 import type { RouteSegment, RouteWaypoint, RouteElevationPoint } from '@/api/routes'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { appendCoordinates, segmentsInWaypointOrder } from './routePlanner/geometry'
+import { joinProfiles, placeSegments, segmentCoordinates } from './routePlanner/routeAxis'
 
 /** Index i → coordIdx: the combined-coordinate index corresponding to
  *  combined-profile point i. Length equals the combined profile length. */
 export type ProfileToCoordMap = number[]
-
-function haversineM(a: [number, number], b: [number, number]): number {
-  const R = 6371000
-  const dLat = ((b[1] - a[1]) * Math.PI) / 180
-  const dLon = ((b[0] - a[0]) * Math.PI) / 180
-  const sinDLat = Math.sin(dLat / 2)
-  const sinDLon = Math.sin(dLon / 2)
-  const h = sinDLat * sinDLat + Math.cos((a[1] * Math.PI) / 180) * Math.cos((b[1] * Math.PI) / 180) * sinDLon * sinDLon
-  return 2 * R * Math.asin(Math.sqrt(h))
-}
 
 function nearestDistanceIndex(cumulative: number[], target: number): number {
   if (cumulative.length === 0) return -1
@@ -45,13 +37,8 @@ function nearestDistanceIndex(cumulative: number[], target: number): number {
 }
 
 /**
- * Builds the combined profile, the ProfileToCoordMap, and the combined
- * coordinate array in a single pass — all three use the same sort + dedup
- * logic so they are always aligned.
- *
- * Junction-dedup: for segment index > 0, the first profile point AND the
- * first coordinate are both skipped (they duplicate the last point of the
- * previous segment).
+ * Builds the joined profile, the coordinates it runs over including the
+ * approaches, and the coordinate index of every profile point.
  *
  * Returns null when no segment carries an elevation_profile (same contract
  * as buildCombinedProfileFromSegments — null means "no profile data yet").
@@ -64,76 +51,31 @@ export function buildProfileToCoordMap(
   map: ProfileToCoordMap
   coords: [number, number][]
 } | null {
-  // Sort by waypoint order (defensive, mirrors buildCombinedProfileFromSegments).
-  const wpOrder = new Map(waypoints.map((wp, i) => [wp.id, i]))
-  const sorted = [...segments].sort(
-    (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-  )
+  const placed = placeSegments(segmentsInWaypointOrder(segments, waypoints))
+  const profile = joinProfiles(placed)
+  if (!profile) return null
 
-  const profile: RouteElevationPoint[] = []
   const map: ProfileToCoordMap = []
   const coords: [number, number][] = []
+  for (const { segment, lengthM, coversApproaches } of placed) {
+    const segCoords = segmentCoordinates(segment) as [number, number][]
+    const cumulative = cumulativeDistancesM(segCoords)
+    // A profile without the approaches runs only over the line between them.
+    const lineStartIdx = Math.max(0, (segment.approach_from?.length ?? 0) - 1)
+    const lineEndIdx = lineStartIdx + (segment.geometry?.coordinates.length ?? 0) - 1
+    const fromM = coversApproaches ? 0 : (cumulative[lineStartIdx] ?? 0)
+    const toM = (coversApproaches ? cumulative.at(-1) : cumulative[lineEndIdx]) ?? fromM
 
-  let distAccum = 0
-  let hadAny = false
-  let globalCoordIdx = 0
+    const firstIdx = Math.max(0, coords.length - 1)
+    appendCoordinates(coords, segCoords)
 
-  for (const seg of sorted) {
-    const p = seg.elevation_profile
-    const networkCoords = (seg.geometry?.coordinates ?? []) as [number, number][]
-
-    // The per-segment elevation_profile is approach-inclusive (T0):
-    // [approach_from] + [network] + [approach_to], all densified by the
-    // backend's buildDenseApproach. The geometry on the segment is the
-    // network-only LineString — to align the coord array 1:1 with the
-    // profile (so the hover marker can track across the approaches), splice
-    // approach_from before and approach_to after.
-    const apprFrom = (seg.approach_from ?? []) as [number, number][]
-    const apprTo = (seg.approach_to ?? []) as [number, number][]
-    // Drop the boundary coord shared with the network (approach_from's last =
-    // network's first; approach_to's first = network's last) to avoid
-    // duplicates that would knock the 1:1 mapping out of sync.
-    const apprFromTrimmed = apprFrom.length >= 2 ? apprFrom.slice(0, -1) : apprFrom
-    const apprToTrimmed = apprTo.length >= 2 ? apprTo.slice(1) : apprTo
-    const segCoords: [number, number][] = [...apprFromTrimmed, ...networkCoords, ...apprToTrimmed]
-
-    // Accumulate coords (junction-dedup: skip first coord after the first segment).
-    const coordStartIdx = hadAny ? 1 : 0
-    for (let ci = coordStartIdx; ci < segCoords.length; ci++) {
-      coords.push(segCoords[ci])
+    // Line and profile differ in their number of points and slightly in length.
+    const scale = lengthM > 0 ? (toM - fromM) / lengthM : 0
+    const points = segment.elevation_profile ?? []
+    for (let i = map.length > 0 ? 1 : 0; i < points.length; i++) {
+      map.push(firstIdx + Math.max(0, nearestDistanceIndex(cumulative, fromM + points[i].dist_m * scale)))
     }
-
-    if (!p || p.length === 0) {
-      // No profile: advance distAccum (M5 coverage-gap / pre-T0 segment).
-      // Coords were already appended; advance coord counter accordingly.
-      const coordsAdded = segCoords.length - coordStartIdx
-      globalCoordIdx += coordsAdded
-      distAccum += seg.distance_m ?? 0
-      continue
-    }
-
-    // Profile points: junction-dedup mirrors buildCombinedProfileFromSegments.
-    const profileStartIdx = hadAny ? 1 : 0
-
-    // Profile point j maps to coord point j (at-vertices, 1-to-1 in T0 form).
-    // Lengths can differ in mixed-form routes (silently-migrated pre-T0 segments,
-    // synthetic prepended {dist_m:0}-points). Best-effort mapping: clamp the
-    // coord index to the available coord window so hover degrades gracefully
-    // (slight position offset) instead of disabling for the whole route.
-    const segCoordLast = segCoords.length - 1
-    for (let j = profileStartIdx; j < p.length; j++) {
-      profile.push({ dist_m: distAccum + p[j].dist_m, ele_m: p[j].ele_m })
-      const localIdx = Math.min(Math.max(0, j - profileStartIdx), Math.max(0, segCoordLast - coordStartIdx))
-      map.push(globalCoordIdx + localIdx)
-    }
-
-    const coordsAdded = segCoords.length - coordStartIdx
-    globalCoordIdx += coordsAdded
-    distAccum += p[p.length - 1].dist_m
-    hadAny = true
   }
-
-  if (profile.length === 0) return null
   return { profile, map, coords }
 }
 
@@ -154,12 +96,7 @@ export function buildFallbackProfileToCoordMap(
 } | null {
   if (!profile || profile.length === 0 || coords.length < 2) return null
 
-  const cumulative = new Array<number>(coords.length)
-  cumulative[0] = 0
-  for (let i = 1; i < coords.length; i++) {
-    cumulative[i] = cumulative[i - 1] + haversineM(coords[i - 1], coords[i])
-  }
-
+  const cumulative = cumulativeDistancesM(coords)
   const totalCoordDist = cumulative[cumulative.length - 1]
   const profileStart = profile[0]?.dist_m ?? 0
   const profileEnd = profile[profile.length - 1]?.dist_m ?? profileStart

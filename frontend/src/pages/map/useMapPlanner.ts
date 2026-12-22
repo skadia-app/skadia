@@ -4,6 +4,8 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlannerMap'
 import { getRoute, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
+import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
+import { segmentCoordinates } from '@/hooks/routePlanner/routeAxis'
 import {
   bboxForProfileDistRange,
   buildFallbackProfileToCoordMap,
@@ -105,22 +107,11 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   }, [planner])
 
   const plannerCombinedCoords = useMemo<[number, number][]>(() => {
-    const out: [number, number][] = []
-    const wpOrder = new Map(planner.waypoints.map((wp, idx) => [wp.id, idx]))
-    const sortedSegments = [...planner.segments].sort(
-      (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-    )
-    for (let segIdx = 0; segIdx < sortedSegments.length; segIdx++) {
-      const coords = sortedSegments[segIdx].geometry?.coordinates ?? []
-      const start = segIdx === 0 ? 0 : 1
-      for (let coordIdx = start; coordIdx < coords.length; coordIdx++) {
-        const coord = coords[coordIdx]
-        if (typeof coord[0] === 'number' && typeof coord[1] === 'number') {
-          out.push([coord[0], coord[1]])
-        }
-      }
+    const out: GeoJSON.Position[] = []
+    for (const segment of segmentsInWaypointOrder(planner.segments, planner.waypoints)) {
+      appendCoordinates(out, segmentCoordinates(segment))
     }
-    return out
+    return out as [number, number][]
   }, [planner.segments, planner.waypoints])
 
   const profileCoordMap = useMemo(

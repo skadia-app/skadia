@@ -4,6 +4,8 @@
  * Extracted from OffroadEditor.tsx for reuse in useRoutePlanner and useRouteEditor.
  */
 
+import { haversineM } from '@/lib/geoUtils'
+
 // ── Catmull-Rom Spline ──────────────────────────────────────────────────────
 
 /**
@@ -122,17 +124,6 @@ export function nearestPointOnPolyline(target: [number, number], points: [number
 
 // ── Polyline distance (Haversine) ───────────────────────────────────────────
 
-const EARTH_RADIUS_M = 6371000
-
-function haversineM(a: [number, number], b: [number, number]): number {
-  const dLat = ((b[0] - a[0]) * Math.PI) / 180
-  const dLng = ((b[1] - a[1]) * Math.PI) / 180
-  const sinDLat = Math.sin(dLat / 2)
-  const sinDLng = Math.sin(dLng / 2)
-  const h = sinDLat * sinDLat + Math.cos((a[0] * Math.PI) / 180) * Math.cos((b[0] * Math.PI) / 180) * sinDLng * sinDLng
-  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(h))
-}
-
 /**
  * Total Haversine distance along a polyline.
  * Points are [lat, lng] pairs.
@@ -140,7 +131,7 @@ function haversineM(a: [number, number], b: [number, number]): number {
 export function polylineDistanceM(points: [number, number][]): number {
   let total = 0
   for (let i = 1; i < points.length; i++) {
-    total += haversineM(points[i - 1], points[i])
+    total += haversineM(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1])
   }
   return total
 }

@@ -71,6 +71,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Removing a waypoint of an imported route in the route planner keeps the current line of the route, including a detour to a waypoint you have moved. A gap remains only if the line is already interrupted there, leads off the ways or is still being calculated.
 - Removing a waypoint in the route planner while the route next to it is being calculated no longer brings back a part of the old line.
 - Updating the elevation data of an old route saves the route as currently edited. Before, segments of removed waypoints could come back.
+- The route planner measures everything along one distance, also when a waypoint lies off the ways. The elevation chart marks drawn segments and names way types at the right place, and the marker on the map follows the chart. Before, all of them could be shifted by the approach or by the first part of a way. The distances between waypoints now include the approach and add up to the total.
+- Drawing a segment by hand in the route planner replaces its length, elevations, climb and way types, also in a saved route. Before, the route kept those of the calculated segment.
+- A saved route with a single segment that has no elevations of its own shows its saved elevation profile again when you open it in the route planner.
 - GPX downloads of planned routes with several segments contain the right elevations. Before, every segment started with the elevations of the route's start.
 - The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.

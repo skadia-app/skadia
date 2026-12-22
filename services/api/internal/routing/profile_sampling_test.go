@@ -40,7 +40,7 @@ func TestProfileSampleBoundariesAndGaps(t *testing.T) {
 			} else if math.Float64bits(got) != math.Float64bits(tc.want) {
 				t.Fatalf("elevation = %v, want %v", got, tc.want)
 			}
-			if _, valid := sampleProfileAt(tc.profile, tc.dist); valid != tc.valid {
+			if _, valid := SampleProfileAt(tc.profile, tc.dist); valid != tc.valid {
 				t.Fatalf("valid = %v, want %v", valid, tc.valid)
 			}
 		})
