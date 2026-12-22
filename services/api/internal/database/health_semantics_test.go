@@ -165,6 +165,59 @@ func TestHealthObservationOrder(t *testing.T) {
 	}
 }
 
+func TestHealthTransactionalConflicts(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	uid := insertHealthTestUser(t, db, "UTC")
+	day := "2025-01-03"
+	at := time.Date(2025, 1, 3, 7, 0, 0, 0, time.UTC)
+	if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: day, SleepStartUTC: new(at.Add(-8 * time.Hour)), SleepEndUTC: &at, DeepSeconds: new(7200), SourceType: "garmin_fit"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertHealthHRVSnapshot(ctx, &model.HealthHRVSnapshot{UserID: uid, MeasuredAtUTC: at, SourceType: "garmin_fit", RmssdMS: new(51.0)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertHealthWeightEntry(ctx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at, WeightG: 70000, SourceType: "garmin_fit"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{"manual", "manual_override"} {
+		for _, kind := range []string{"sleep", "weight", "hrv"} {
+			tx, err := db.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "sleep":
+				err = db.UpsertHealthSleepTx(ctx, tx, &model.HealthSleep{UserID: uid, CalendarDate: day, DeepSeconds: new(3600), SourceType: src})
+			case "weight":
+				err = db.UpsertHealthWeightEntryTx(ctx, tx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at, WeightG: 68000, SourceType: src})
+			case "hrv":
+				err = db.UpsertHealthHRVSnapshotTx(ctx, tx, &model.HealthHRVSnapshot{UserID: uid, MeasuredAtUTC: at, RmssdMS: new(45.0), SourceType: src})
+			}
+			if src == "manual" {
+				if e := tx.Rollback(ctx); e != nil {
+					t.Fatal(e)
+				}
+				if err != ErrHealthConflict {
+					t.Errorf("%s conflict: %v", kind, err)
+				}
+			} else if err != nil {
+				tx.Rollback(ctx)
+				t.Fatal(err)
+			} else if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	sleep, err := db.GetLatestHealthSleep(ctx, uid)
+	if err != nil || sleep == nil || *sleep.DeepSeconds != 3600 || !sleep.SleepEndUTC.Equal(at) {
+		t.Fatalf("sleep %+v %v", sleep, err)
+	}
+	if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: "2025-01-04", ScoreOverall: new(95), SourceType: "garmin_fit"}); err != ErrIncompleteSleep {
+		t.Fatalf("partial sleep insert: %v", err)
+	}
+}
+
 func TestHealthUpgradePreservesUnconfirmedDailyPulse(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	uid := insertHealthTestUser(t, db, "UTC")

@@ -47,33 +47,34 @@ type HealthDailySummary struct {
 
 // HealthSleep holds sleep stage breakdown and score for a night.
 type HealthSleep struct {
-	UserID             string     `json:"user_id"`
-	CalendarDate       string     `json:"calendar_date"` // YYYY-MM-DD
-	SleepStartUTC      *time.Time `json:"sleep_start_utc"`
-	SleepEndUTC        *time.Time `json:"sleep_end_utc"`
-	DeepSeconds        *int       `json:"deep_seconds"`
-	LightSeconds       *int       `json:"light_seconds"`
-	RemSeconds         *int       `json:"rem_seconds"`
-	AwakeSeconds       *int       `json:"awake_seconds"`
-	ScoreOverall       *int       `json:"score_overall"`
-	ScoreQuality       *int       `json:"score_quality"`
-	ScoreDuration      *int       `json:"score_duration"`
-	ScoreDeep          *int       `json:"score_deep"`
-	ScoreRem           *int       `json:"score_rem"`
-	RespirationAvg     *float64   `json:"respiration_avg"`
-	AwakeCount         *int       `json:"awake_count"`
-	RestlessMoments    *int       `json:"restless_moments"`
-	AvgSleepStress     *float64   `json:"avg_sleep_stress"`
-	ScoreLight         *int16     `json:"score_light,omitempty"`
-	ScoreAwakeTime     *int16     `json:"score_awake_time,omitempty"`
-	ScoreAwakenings    *int16     `json:"score_awakenings,omitempty"`
-	ScoreCombinedAwake *int16     `json:"score_combined_awake,omitempty"`
-	ScoreRestlessness  *int16     `json:"score_restlessness,omitempty"`
-	ScoreInterruptions *int16     `json:"score_interruptions,omitempty"`
-	ScoreRecovery      *int16     `json:"score_recovery,omitempty"`
-	SourceType         string     `json:"source_type"`
-	ExtraData          *string    `json:"extra_data,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
+	Origin             HealthOrigin `json:"-"`
+	UserID             string       `json:"user_id"`
+	CalendarDate       string       `json:"calendar_date"` // YYYY-MM-DD
+	SleepStartUTC      *time.Time   `json:"sleep_start_utc"`
+	SleepEndUTC        *time.Time   `json:"sleep_end_utc"`
+	DeepSeconds        *int         `json:"deep_seconds"`
+	LightSeconds       *int         `json:"light_seconds"`
+	RemSeconds         *int         `json:"rem_seconds"`
+	AwakeSeconds       *int         `json:"awake_seconds"`
+	ScoreOverall       *int         `json:"score_overall"`
+	ScoreQuality       *int         `json:"score_quality"`
+	ScoreDuration      *int         `json:"score_duration"`
+	ScoreDeep          *int         `json:"score_deep"`
+	ScoreRem           *int         `json:"score_rem"`
+	RespirationAvg     *float64     `json:"respiration_avg"`
+	AwakeCount         *int         `json:"awake_count"`
+	RestlessMoments    *int         `json:"restless_moments"`
+	AvgSleepStress     *float64     `json:"avg_sleep_stress"`
+	ScoreLight         *int16       `json:"score_light,omitempty"`
+	ScoreAwakeTime     *int16       `json:"score_awake_time,omitempty"`
+	ScoreAwakenings    *int16       `json:"score_awakenings,omitempty"`
+	ScoreCombinedAwake *int16       `json:"score_combined_awake,omitempty"`
+	ScoreRestlessness  *int16       `json:"score_restlessness,omitempty"` // Garmin restfulness score (msg 346 f10 / sleepScores.restfulnessScore; higher = more restful)
+	ScoreInterruptions *int16       `json:"score_interruptions,omitempty"`
+	ScoreRecovery      *int16       `json:"score_recovery,omitempty"`
+	SourceType         string       `json:"source_type"`
+	ExtraData          *string      `json:"extra_data,omitempty"`
+	CreatedAt          time.Time    `json:"created_at"`
 }
 
 // HealthHRVSnapshot is a single health snapshot measurement (Garmin Health Snapshot feature).

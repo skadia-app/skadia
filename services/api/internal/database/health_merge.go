@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -14,7 +15,8 @@ import (
 )
 
 var (
-	ErrHealthConflict = errors.New("existing health metric requires explicit override")
+	ErrIncompleteSleep = errors.New("sleep requires a complete window or an existing night")
+	ErrHealthConflict  = errors.New("existing health metric requires explicit override")
 )
 
 type healthWriter interface {
@@ -120,6 +122,151 @@ func writeHealth(ctx context.Context, q healthWriter, query, source string, orig
 	}
 	if source == "manual" || source == "manual_override" {
 		return json.Unmarshal(raw, record)
+	}
+	return nil
+}
+
+// healthPatch is the JSON form of a partial sleep record with its provenance.
+func healthPatch(s *model.HealthSleep) (map[string]any, error) {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	var patch map[string]any
+	if err := json.Unmarshal(raw, &patch); err != nil {
+		return nil, err
+	}
+	delete(patch, "sleep_start_utc")
+	delete(patch, "sleep_end_utc")
+	delete(patch, "created_at")
+	patch["metric_meta"] = healthMetadata(s.SourceType, s.CalendarDate, &s.Origin)
+	return patch, nil
+}
+
+func writePartialSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) error {
+	patch, err := healthPatch(s)
+	if err != nil {
+		return err
+	}
+	return writeHealth(ctx, tx, sleepStatement.partial, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, patch)
+}
+
+func prepareSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) (bool, error) {
+	if s.SleepStartUTC == nil || s.SleepEndUTC == nil {
+		// A partial assessment can supplement a known night, never redefine
+		// its endpoints or manufacture a window at midnight.
+		err := writePartialSleep(ctx, tx, s)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = ErrIncompleteSleep
+		}
+		return false, err
+	}
+	if !s.SleepEndUTC.After(*s.SleepStartUTC) {
+		return false, ErrIncompleteSleep
+	}
+	if s.SourceType != "garmin_fit" && s.SourceType != "garmin" {
+		return true, nil
+	}
+	// Displace a chain of legacy start-day entries from newest to oldest.
+	// Their files may arrive later or never. Keep the entire row and use the
+	// account zone until the matching FIT supplies its actual wake date.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "sleep:"+s.UserID); err != nil {
+		return false, err
+	}
+	type move struct{ from, to string }
+	var moves []move
+	day := s.CalendarDate
+	for {
+		var wake, source string
+		var later, earlier, legacy, placeholder bool
+		err := tx.QueryRow(ctx, `SELECT to_char(sleep_end_utc AT TIME ZONE COALESCE(NULLIF(u.timezone,''),'UTC'),'YYYY-MM-DD'),
+ h.source_type,sleep_start_utc >= $3, sleep_end_utc <= $4, metric_meta IS NULL,
+ COALESCE(metric_meta->'sleep_start_utc' ? 'placeholder' OR metric_meta->'sleep_end_utc' ? 'placeholder', false)
+ OR (h.source_type='mobile' AND sleep_start_utc=sleep_end_utc)
+ FROM health_sleep h JOIN users u ON u.id=h.user_id
+ WHERE h.user_id=$1 AND h.calendar_date=$2 FOR UPDATE OF h`, s.UserID, day, s.SleepEndUTC, s.SleepStartUTC).Scan(&wake, &source, &later, &earlier, &legacy, &placeholder)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return false, err
+		}
+		if day == s.CalendarDate && placeholder {
+			break
+		}
+		if day == s.CalendarDate && earlier {
+			return false, ErrHealthConflict
+		}
+		if day == s.CalendarDate && !later {
+			break
+		}
+		if source != "garmin_fit" || !legacy || wake <= day {
+			return false, ErrHealthConflict
+		}
+		moves = append(moves, move{day, wake})
+		day = wake
+	}
+	for _, m := range slices.Backward(moves) {
+		if _, err := tx.Exec(ctx, `UPDATE health_sleep SET calendar_date=$3 WHERE user_id=$1 AND calendar_date=$2`, s.UserID, m.from, m.to); err != nil {
+			return false, err
+		}
+	}
+	if s.SourceType == "garmin_fit" {
+		if err := moveHealthRecord(ctx, tx, sleepStatement, "health_sleep", "calendar_date",
+			"source_type='garmin_fit' AND sleep_start_utc=$3 AND sleep_end_utc=$4",
+			s.UserID, s.CalendarDate, s.SleepStartUTC, s.SleepEndUTC); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// The table, key column and predicate come exclusively from the fixed
+// statements above. Preserve complementary fields even when a previous
+// partial replay already created the destination. The caller owns the lock.
+func moveHealthRecord(ctx context.Context, tx pgx.Tx, statement healthStatement, table, column, match string, args ...any) error {
+	where := " WHERE user_id=$1 AND " + column + "<>$2 AND " + match
+	target := "SELECT 1 FROM " + table + " WHERE user_id=$1 AND " + column + "=$2"
+	_, err := tx.Exec(ctx, "UPDATE "+table+" SET "+column+"=$2"+where+" AND NOT EXISTS("+target+")", args...)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+		return ErrHealthConflict
+	}
+	if err != nil {
+		return err
+	}
+	// An already occupied key can contain a newer reading. Only supplement
+	// missing fields. Any conflict rolls the deletion back with the upsert.
+	rows, err := tx.Query(ctx, "DELETE FROM "+table+" AS prior"+where+` RETURNING to_jsonb(prior) ||
+        CASE WHEN metric_meta IS NULL THEN '{"metric_meta":{"all":{"legacy":true}}}'::jsonb ELSE '{}' END`, args...)
+	if err != nil {
+		return err
+	}
+	previous, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return err
+	}
+	if len(previous) == 0 {
+		return nil
+	}
+	var owner string
+	if err := tx.QueryRow(ctx, "SELECT source_type FROM "+table+" WHERE user_id=$1 AND "+column+"=$2 FOR UPDATE", args[0], args[1]).Scan(&owner); err != nil {
+		return err
+	}
+	if owner == "manual" || owner == "manual_override" {
+		return ErrHealthConflict
+	}
+	for _, raw := range previous {
+		var patch []byte
+		err = tx.QueryRow(ctx, `SELECT jsonb_object_agg(k,v) FROM `+table+` dest
+            CROSS JOIN jsonb_each($3::jsonb) AS item(k,v)
+            WHERE dest.user_id=$1 AND dest.`+column+`=$2
+              AND (k IN ('source_type','metric_meta') OR to_jsonb(dest)->>k IS NULL)`, args[0], args[1], raw).Scan(&patch)
+		if err != nil {
+			return err
+		}
+		if err := writeHealth(ctx, tx, statement.partial, "garmin", nil, nil, args[0], args[1], patch); err != nil {
+			return err
+		}
 	}
 	return nil
 }
