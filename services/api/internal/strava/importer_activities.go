@@ -219,9 +219,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		if activityName != "" {
 			data.Title = activityName
 		}
-		if description != "" {
-			slog.Debug("strava activities: activity description (not yet stored)", "length", len(description))
-		}
+		// The stored summary keeps the text only in its source fields. As its
+		// description it would overwrite later edits on every reprocessing.
+		data.Description = description
 
 		// Numeric fields from CSV
 		applyCSVTimes(data, row, hdr)

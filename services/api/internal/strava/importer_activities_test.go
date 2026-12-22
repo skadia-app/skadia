@@ -152,7 +152,7 @@ func TestMergeActivityDataKeepsDeviceClock(t *testing.T) {
 	}
 }
 
-func TestActivityWithoutFileIsNotIndoor(t *testing.T) {
+func TestActivityWithoutFile(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	userID := insertStravaTestUser(t, db)
 	storageDir := t.TempDir()
@@ -160,9 +160,9 @@ func TestActivityWithoutFileIsNotIndoor(t *testing.T) {
 	svc := importer.NewService(db, fs, nil)
 	defer svc.Close()
 	src := memorySource{files: map[string][][]string{"activities.csv": {
-		{"Activity ID", "Activity Date", "Activity Type", "Elapsed Time"},
-		{"501", "Aug 10, 2025, 7:00:00 AM", "Ride", "1800"},
-		{"502", "Aug 11, 2025, 7:00:00 AM", "Yoga", "1800"},
+		{"Activity ID", "Activity Date", "Activity Type", "Elapsed Time", "Activity Description"},
+		{"501", "Aug 10, 2025, 7:00:00 AM", "Ride", "1800", "Invented first line\nand a second one"},
+		{"502", "Aug 11, 2025, 7:00:00 AM", "Yoga", "1800", ""},
 	}}}
 	result, err := (&ActivitiesImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: userID, ImportService: svc, ShadowFS: fs})
 	if err != nil || len(result.Errors) != 0 || result.Imported != 2 {
@@ -176,6 +176,15 @@ func TestActivityWithoutFileIsNotIndoor(t *testing.T) {
 	var name string
 	if err := db.Pool.QueryRow(t.Context(), `SELECT original_filename FROM activities WHERE user_id = $1 AND strava_activity_id = 501`, userID).Scan(&name); err != nil || name != "strava_501.json" {
 		t.Fatalf("file name = %q, error %v, want strava_501.json", name, err)
+	}
+	var description string
+	var empty bool
+	if err := db.Pool.QueryRow(t.Context(), `SELECT max(description) FILTER (WHERE strava_activity_id = 501),
+		bool_or(description IS NULL) FILTER (WHERE strava_activity_id = 502) FROM activities WHERE user_id = $1`, userID).Scan(&description, &empty); err != nil {
+		t.Fatal(err)
+	}
+	if description != "Invented first line\nand a second one" || !empty {
+		t.Errorf("description = %q, second one empty = %v", description, empty)
 	}
 	if ride || !yoga {
 		t.Fatalf("indoor: ride=%v yoga=%v, want false and true", ride, yoga)
