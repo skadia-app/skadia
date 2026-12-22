@@ -1739,6 +1739,29 @@ func TestComponentParentValidation(t *testing.T) {
 	}
 }
 
+// Removing a parent keeps the components that named it.
+func TestUpdateGearRemovesParentComponent(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	ctx := t.Context()
+	gearID := insertTestGear(t, pool, userID, "Example bike", "bike", "bike")
+	parent, err := h.DB.CreateComponent(ctx, gearID, &model.GearComponentCreate{Name: "Parent", Type: "bike.fork"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := h.DB.CreateComponent(ctx, gearID, &model.GearComponentCreate{Name: "Child", Type: "bike.fork", ParentComponentID: &parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gear, err := h.DB.UpdateGear(ctx, gearID, &model.GearUpdate{Components: &[]model.GearComponentInput{
+		{ID: child.ID, Name: "Child", Type: "bike.fork"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gear.Components) != 1 || gear.Components[0].ID != child.ID || gear.Components[0].ParentComponentID != nil {
+		t.Fatalf("components = %+v, want the child without a parent", gear.Components)
+	}
+}
+
 // A swapped-in component keeps the item type chosen for it; an empty one
 // counts as not chosen.
 func TestSwapComponentStoresPresetItemType(t *testing.T) {

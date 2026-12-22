@@ -25,6 +25,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When training load refreshes overlap, a new refresh waits for the one already running. After merging activities or undoing a merge, Skadia makes one more attempt if that wait times out.
 - Merging duplicate gear reports an error when it fails and requests a list refresh. Accepted UUID spellings are normalized, and concurrent assignment changes return `409 Conflict` so the merge can be retried.
 - Adding or swapping a component, or saving it in the gear form, rejects an invalid parent. A replacement keeps its selected gear-type preset.
+- Deleting a parent component clears its children’s parent links. Deleting its gear removes components on that item; linked children on other gear remain.
 
 ### Security
 
