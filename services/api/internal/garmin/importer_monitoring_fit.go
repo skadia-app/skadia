@@ -51,8 +51,8 @@ type monitoringFITResult struct {
 	// From hrv_value (msg 371, SDK standard) or proprietary msg 281: 5-min night RMSSD.
 	HRVNightValues []model.HealthHRVNightValue
 
-	// From MonitoringHrData (msg 211): daily resting heart rate.
-	RestingHRByDate map[string]int // calendarDate -> resting_hr_bpm (7-day rolling avg)
+	// From MonitoringHrData (msg 211).
+	RestingHR restingHR
 
 	// From proprietary msg 369 (Training Readiness): daily readiness score and factors.
 	TrainingReadiness []*model.HealthReadinessScore
@@ -482,22 +482,20 @@ func ProcessMonitoringFIT(ctx context.Context, db *database.DB, fs shadowfs.Shad
 }
 
 func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	result := parseMonitorMainFIT(data, userID)
+	result := parseMonitorMainFIT(data, userID, loadUserLocation(ctx, db, userID))
 	if result == nil {
 		return errors.New("invalid format")
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
-	// Derive timestamp from parsed data (HRVSnapshots preferred, else RestingHRByDate).
+	// Derive timestamp from parsed data (HRVSnapshots preferred, else the resting heart rate).
 	fileTS := time.Now().UTC()
 	if len(result.HRVSnapshots) > 0 {
 		fileTS = result.HRVSnapshots[0].MeasuredAtUTC
 	} else {
-		for calDate := range result.RestingHRByDate {
-			if t, err := time.Parse("2006-01-02", calDate); err == nil {
-				fileTS = t
-				break
-			}
+		for _, reading := range result.RestingHR.Daily {
+			fileTS = reading.TS
+			break
 		}
 	}
 	var writes fitWrites
@@ -512,16 +510,7 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 	if len(result.HRVNightValues) > 0 {
 		writes.record(db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues))
 	}
-	for calDate, rhr := range result.RestingHRByDate {
-		rhrVal := rhr
-		summary := &model.HealthDailySummary{
-			UserID:           userID,
-			CalendarDate:     calDate,
-			RestingHeartRate: &rhrVal,
-			SourceType:       "garmin_fit",
-		}
-		writes.record(db.UpsertHealthDailySummary(ctx, summary))
-	}
+	result.RestingHR.store(ctx, db, userID, &writes)
 	return writes.err
 }
 
@@ -568,11 +557,11 @@ type hrvStatusExtra struct {
 // parseMonitorMainFIT decodes a Garmin monitoring FIT file (type 68) and extracts:
 //   - hrv_status_summary (msg 370) → HRVSnapshots
 //   - hrv_value (msg 371, SDK standard) → HRVNightValues (5-min RMSSD during sleep)
-//   - MonitoringHrData (msg 211) → RestingHRByDate
-func parseMonitorMainFIT(data []byte, userID string) *monitoringFITResult {
-	result := &monitoringFITResult{
-		RestingHRByDate: make(map[string]int),
-	}
+//   - MonitoringHrData (msg 211) → RestingHR
+//
+// Local days follow the offset in the file, else the account zone.
+func parseMonitorMainFIT(data []byte, userID string, account *time.Location) *monitoringFITResult {
+	result := &monitoringFITResult{}
 
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()
@@ -580,6 +569,7 @@ func parseMonitorMainFIT(data []byte, userID string) *monitoringFITResult {
 		return nil
 	}
 
+	offsets := collectFITOffsets(fit.Messages)
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
 		switch msg.Num {
@@ -639,22 +629,8 @@ func parseMonitorMainFIT(data []byte, userID string) *monitoringFITResult {
 				SourceType: "garmin_fit",
 			})
 
-		case 211: // MonitoringHrData: RestingHeartRate (7-day avg) + CurrentDayRestingHeartRate
-			mhr := mesgdef.NewMonitoringHrData(msg)
-			if mhr.Timestamp.IsZero() {
-				continue
-			}
-			// Prefer CurrentDayRestingHeartRate (today's RHR) if valid.
-			rhr := 0
-			if mhr.CurrentDayRestingHeartRate != 0xFF {
-				rhr = int(mhr.CurrentDayRestingHeartRate)
-			} else if mhr.RestingHeartRate != 0xFF {
-				rhr = int(mhr.RestingHeartRate)
-			}
-			if rhr > 0 && rhr < 250 {
-				calDate := mhr.Timestamp.UTC().Format("2006-01-02")
-				result.RestingHRByDate[calDate] = rhr
-			}
+		case typedef.MesgNumMonitoringHrData: // 211
+			result.RestingHR.add(msg, offsets, account)
 		}
 	}
 
@@ -668,9 +644,7 @@ func parseMonitorMainFIT(data []byte, userID string) *monitoringFITResult {
 //	field 253 = timestamp (uint32, FIT epoch)
 //	field 0   = RMSSD value (uint16, scale 128, ms)
 func parseHRVNightFIT(data []byte, userID string) *monitoringFITResult {
-	result := &monitoringFITResult{
-		RestingHRByDate: make(map[string]int),
-	}
+	result := &monitoringFITResult{}
 
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()

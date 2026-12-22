@@ -1,10 +1,36 @@
 package garmin
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
+
+func healthJSONUser(t *testing.T) ImportParams {
+	t.Helper()
+	pool := testdb.Open(t)
+	id := uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO users (id,username,email,display_name,timezone) VALUES ($1,$2,$3,'Health','America/New_York')`, id, "json_"+id[:8], id+"@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, table := range []string{"health_readiness_scores", "health_training_load", "health_daily_summary", "health_weight_entries", "health_blood_pressure", "health_sleep", "health_snapshots"} {
+			if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE user_id=$1", id); err != nil {
+				t.Errorf("cleanup %s: %v", table, err)
+			}
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, id); err != nil {
+			t.Error(err)
+		}
+	})
+	return ImportParams{DB: &database.DB{Pool: pool}, UserID: id}
+}
 
 func TestStepsImporter_DetectEachPartialArchive(t *testing.T) {
 	registry := NewRegistry()
