@@ -353,6 +353,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/import/health-data", userScope(ScopeHealthWrite))
 	add(http.MethodPost, "/api/v1/health/weight", userScope(ScopeHealthWrite))
 	add(http.MethodPost, "/api/v1/health/blood-pressure", userScope(ScopeHealthWrite))
+	add(http.MethodPost, "/api/v1/health/resting-heart-rate", userScope(ScopeHealthWrite))
 	add(http.MethodPut, "/api/v1/user/readiness-preferences", userScope(ScopeHealthWrite))
 
 	// ── gear:read ────────────────────────────────────────────────────────────

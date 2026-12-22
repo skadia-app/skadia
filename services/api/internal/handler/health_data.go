@@ -250,13 +250,22 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 	}
 
 	// Pulse measurements also feed the readiness score.
-	if h.AnalyticsInvalidator != nil && (hasPulse || req.Type == "hrv" || req.Type == "sleep" || req.Type == "resting_hr") {
-		if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-			slog.Warn("health ingest: analytics invalidate failed", "type", req.Type, "user_id", userID, "error", err)
-		}
+	if hasPulse || req.Type == "hrv" || req.Type == "sleep" || req.Type == "resting_hr" {
+		h.invalidateHealthAnalytics(userID, req.Type)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: notStored})
+}
+
+// invalidateHealthAnalytics has the scores that use a new health value
+// computed again. The value itself is already stored.
+func (h *Handler) invalidateHealthAnalytics(userID, kind string) {
+	if h.AnalyticsInvalidator == nil {
+		return
+	}
+	if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
+		slog.Warn("health value: analytics invalidate failed", "type", kind, "user_id", userID, "error", err)
+	}
 }
 
 // defaultRange returns from/to query params, defaulting to the last month up
@@ -343,7 +352,10 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	measuredAt := parseOrNow(create.MeasuredAtUTC)
+	measuredAt, ok := parseMeasuredAt(w, r, create.MeasuredAtUTC)
+	if !ok {
+		return
+	}
 
 	entry := &model.HealthWeightEntry{
 		UserID:             userID,
@@ -426,7 +438,10 @@ func (h *Handler) createHealthBloodPressureInner(w http.ResponseWriter, r *http.
 		return
 	}
 
-	measuredAt := parseOrNow(req.MeasuredAt)
+	measuredAt, ok := parseMeasuredAt(w, r, req.MeasuredAt)
+	if !ok {
+		return
+	}
 
 	entry := &model.HealthBloodPressure{
 		UserID:        userID,
@@ -442,6 +457,59 @@ func (h *Handler) createHealthBloodPressureInner(w http.ResponseWriter, r *http.
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, entry)
+}
+
+// restingHeartRateCreate is the request body for POST /health/resting-heart-rate.
+type restingHeartRateCreate struct {
+	Override         bool   `json:"override"`
+	MeasuredAt       string `json:"measured_at"` // RFC3339
+	RestingHeartRate int    `json:"resting_heart_rate"`
+}
+
+// CreateHealthRestingHeartRate stores the resting heart rate a person enters.
+// It counts for the day of the measurement in the account time zone.
+//
+// POST /health/resting-heart-rate
+func (h *Handler) CreateHealthRestingHeartRate(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	h.withJSONIdempotency(w, r, userID, routeHealthRestingHeartRate, func(w http.ResponseWriter, r *http.Request) {
+		h.createHealthRestingHeartRateInner(w, r, userID)
+	})
+}
+
+func (h *Handler) createHealthRestingHeartRateInner(w http.ResponseWriter, r *http.Request, userID string) {
+	req, ok := httputil.DecodeJSON[restingHeartRateCreate](w, r)
+	if !ok {
+		return
+	}
+	if req.RestingHeartRate < 20 || req.RestingHeartRate > 250 {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "resting_heart_rate must be 20-250", r.URL.Path)
+		return
+	}
+	measuredAt, ok := parseMeasuredAt(w, r, req.MeasuredAt)
+	if !ok {
+		return
+	}
+	day, err := h.DB.InAccountZone(r.Context(), userID, measuredAt)
+	if err != nil {
+		writeHealthEntryError(w, r, "resting heart rate", err)
+		return
+	}
+	summary := &model.HealthDailySummary{
+		UserID:           userID,
+		CalendarDate:     day.Format(time.DateOnly),
+		RestingHeartRate: &req.RestingHeartRate,
+		SourceType:       model.ManualSource(req.Override),
+	}
+	if err := h.DB.UpsertHealthDailySummary(r.Context(), summary); err != nil {
+		writeHealthEntryError(w, r, "resting heart rate", err)
+		return
+	}
+	h.invalidateHealthAnalytics(userID, "resting_hr")
+	httputil.WriteJSON(w, http.StatusCreated, summary)
 }
 
 func (h *Handler) GetHealthReadiness(w http.ResponseWriter, r *http.Request) {
@@ -463,14 +531,18 @@ func (h *Handler) GetHealthFitnessAge(w http.ResponseWriter, r *http.Request) {
 	healthListHandler(h, h.DB.GetHealthFitnessAge, false, "health fitness age")(w, r)
 }
 
-// parseOrNow parses s as RFC3339 and returns time.Now().UTC() on failure.
-// Use this when a timestamp field is optional but must default to the current wall-clock
-// time rather than a fixed epoch or midnight, so that same-day entries remain distinct.
-func parseOrNow(s string) time.Time {
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t.UTC()
+// parseMeasuredAt reads the time of a manual entry. An entry without a time
+// was measured now.
+func parseMeasuredAt(w http.ResponseWriter, r *http.Request, s string) (time.Time, bool) {
+	if s == "" {
+		return time.Now().UTC(), true
 	}
-	return time.Now().UTC()
+	at, err := time.Parse(time.RFC3339, s)
+	if err != nil || !model.ValidMeasurementTime(at) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid measurement time", r.URL.Path)
+		return time.Time{}, false
+	}
+	return at.UTC(), true
 }
 
 // GET /health/overview
