@@ -10,29 +10,6 @@ export async function getMLStatus(): Promise<MLStatus> {
   return apiClient<MLStatus>('/ml/status')
 }
 
-// ─── Nightly Jobs (admin) ─────────────────────────────────────────────────────
-
-export interface NightlyJobSettings {
-  enabled: boolean
-  time: string
-  description: string
-}
-
-export type NightlyJobKey = 'nightly_feature_engineering' | 'nightly_tsfm_analysis' | 'nightly_changepoint_detection'
-
-export type NightlyJobsSettings = Record<NightlyJobKey, NightlyJobSettings>
-
-export async function getMLSystemSettings(): Promise<NightlyJobsSettings> {
-  return apiClient<NightlyJobsSettings>('/admin/settings/ml')
-}
-
-export async function updateNightlyJob(key: NightlyJobKey, settings: NightlyJobSettings): Promise<void> {
-  await apiClient<void>(`/admin/settings/ml/${key}`, {
-    method: 'PUT',
-    body: settings,
-  })
-}
-
 // ─── Notification / User Settings ────────────────────────────────────────────
 
 export type NotifyKey = 'notify_enrichment' | 'notify_anomaly' | 'notify_gear' | 'notify_chat'

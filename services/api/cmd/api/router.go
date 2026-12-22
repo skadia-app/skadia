@@ -322,10 +322,6 @@ func mountAPIRoutes(
 				r.Post("/llm-config/models", h.PostLLMModels)
 				r.Post("/llm-config/test", h.TestLLMConnection)
 
-				// ML System Settings (nightly job toggles etc.)
-				r.Get("/settings/ml", h.GetMLSystemSettings)
-				r.Put("/settings/ml/{key}", h.PutMLSystemSetting)
-
 				// Best efforts batch operations
 				r.Post("/best-efforts/recalc-all", h.RecalcAllUsersBestEfforts)
 
