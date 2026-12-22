@@ -15,6 +15,7 @@ import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import type { Activity, StreamPoint } from '@/api/types'
+import { useTheme } from '@/lib/theme'
 import { formatDuration } from '@/lib/utils'
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -518,6 +519,7 @@ function ComparisonChart({
   unitFormatters: Pick<UnitFormatters, 'options'>
   language: SupportedLanguage
 }) {
+  const isDark = useTheme().theme === 'dark'
   const chartRef = useRef<HTMLDivElement>(null)
   const chartInstance = useRef<echarts.ECharts | null>(null)
 
@@ -538,7 +540,6 @@ function ComparisonChart({
   useEffect(() => {
     if (!chartInstance.current || processedStreams.length === 0) return
 
-    const isDark = document.documentElement.classList.contains('dark')
     const textColor = isDark ? '#a3a3a3' : '#737373'
     const gridColor = isDark ? '#404040' : '#e5e5e5'
     const speedUnit = chartSpeedUnit(primarySport, unitFormatters)
@@ -643,7 +644,19 @@ function ComparisonChart({
       },
       true,
     )
-  }, [activities, processedStreams, tab, xMode, tabDef, primarySport, speedMode, chartTabs, unitFormatters, language])
+  }, [
+    activities,
+    processedStreams,
+    tab,
+    xMode,
+    tabDef,
+    primarySport,
+    speedMode,
+    chartTabs,
+    unitFormatters,
+    language,
+    isDark,
+  ])
 
   return <div ref={chartRef} className="w-full h-80" />
 }

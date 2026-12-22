@@ -88,6 +88,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
 - The API returns the correct `route_schema_version` after creating or changing a route. After saving changes to an existing route, the route planner no longer treats it as one in an old format.
+- Open charts take on the new colors when you switch between light and dark.
 - Your own map overlays keep their place in the layer list when the map is opened again.
 - The layer list of the main map no longer opens partly outside the window when only a few base maps are offered or the window is narrow.
 - Map overlays below the activities stay below the tracks while a route is planned. In the views without activities and in Terra incognita they follow the order of the layer list.
