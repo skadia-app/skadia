@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { emptyLayerForm, type MapLayerForm } from '@/lib/mapLayerForm'
 import { wms130 } from '@/test/wmsService'
+import { tileGrid, tileLayer, tileTemplate, wmts } from '@/test/wmtsService'
 import MapServiceField from './MapServiceField'
 
 const layer = (name: string, content = '') =>
@@ -50,7 +51,7 @@ async function open(body = SERVICE) {
   render(<Form />)
   enter('https://maps.example.org/wms')
   fireEvent.click(loadButton())
-  await screen.findByText(/^Karten von Beispielland: \d+ Ebenen?$/)
+  await screen.findByText(/ von Beispielland: \d+ Ebenen?$/)
   return request
 }
 
@@ -143,6 +144,20 @@ describe('MapServiceField', () => {
     fireEvent.click(box(/Karte b/))
     expect(screen.getByText(/lassen sich nicht verbinden/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true })).toBeDisabled()
+  })
+
+  it('replaces the chosen layer when a map can have only one', async () => {
+    const template = tileTemplate('https://a.example/{TileMatrix}/{TileCol}/{TileRow}')
+    await open(
+      wmts(tileLayer({ name: 'a', content: template }) + tileLayer({ name: 'b', content: template }) + tileGrid()),
+    )
+    const radio = (name: RegExp) => screen.getByRole('radio', { name, hidden: true })
+    fireEvent.click(radio(/Karte a/))
+    fireEvent.click(radio(/Karte b/))
+    expect(radio(/Karte a/)).not.toBeChecked()
+    expect(radio(/Karte b/)).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true }))
+    expect(filled()).toMatchObject({ name: 'Karte b', url_template: 'https://a.example/{z}/{x}/{y}', max_zoom: '3' })
   })
 
   it('shows the terms of the provider as text', async () => {

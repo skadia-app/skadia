@@ -449,8 +449,8 @@
     }
   },
   "mapService": {
-    "title": "Explorar un servicio de mapas (WMS, opcional)",
-    "hint": "Introduce la dirección de un servicio de mapas y elige capas. Tu navegador consulta el servicio directamente.",
+    "title": "Explorar un servicio de mapas (WMS o WMTS, opcional)",
+    "hint": "Introduce la dirección de un servicio de mapas y elige capas. Tu navegador consulta el servicio directamente. Si responde con WMS y quieres WMTS, añade ?SERVICE=WMTS a la dirección, o &SERVICE=WMTS si ya contiene un ?.",
     "address": "Dirección del servicio",
     "load": "Mostrar capas",
     "loading": "Cargando capas …",
@@ -475,7 +475,10 @@
       "projection": "No utilizable: el servicio no ofrece esta capa en la proyección del mapa (EPSG:3857).",
       "scale": "No utilizable: el servicio no dibuja esta capa en ningún nivel de zoom del mapa.",
       "format": "No utilizable: el servicio no ofrece ningún formato de imagen que el navegador pueda mostrar.",
-      "size": "No utilizable: el servicio no entrega esta capa en teselas."
+      "size": "No utilizable: el servicio no entrega esta capa en teselas.",
+      "grid": "No utilizable: las teselas de esta capa siguen una cuadrícula distinta de la del mapa.",
+      "levelNames": "No utilizable: el servicio nombra sus niveles de zoom de forma que Skadia no puede formar una dirección (por ejemplo, 05 en lugar de 5).",
+      "parameters": "No utilizable: el servicio exige para esta capa valores que Skadia no conoce."
     },
     "manual": "Si conoces la dirección de una capa, puedes introducirla tú mismo más abajo.",
     "problems": {
@@ -483,7 +486,7 @@
       "unreachable": "No se puede acceder al servicio o no permite el acceso directo desde el navegador. Skadia siempre usa https.",
       "timeout": "El servicio no ha respondido en 20 segundos.",
       "too_large": "La respuesta del servicio es demasiado grande (más de 10 MB).",
-      "no_service": "En esta dirección no responde ningún servicio de mapas que Skadia pueda leer (WMS 1.1.1 o 1.3.0).",
+      "no_service": "En esta dirección no responde ningún servicio de mapas que Skadia pueda leer (WMS o WMTS). En algunos servicios con WMTS necesitas la dirección del archivo WMTSCapabilities.xml.",
       "no_layers": "El servicio no ofrece capas.",
       "refused": "El servicio rechaza la solicitud (estado {{status}}).",
       "service_error": "El servicio informa de un error: {{message}}"
