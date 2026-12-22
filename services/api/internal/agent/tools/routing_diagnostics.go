@@ -103,7 +103,7 @@ func executeAnalyzeRoutePoints(_ context.Context, deps *Deps, userID string, raw
 
 func routePointLegDiagnostics(deps *Deps, from, to routeResolverRef, bbox routeBBox, distance float64) map[string]any {
 	requiredTiles := osm.BRouterTileIDs([]osm.Region{{MinLon: bbox.MinLng, MinLat: bbox.MinLat, MaxLon: bbox.MaxLng, MaxLat: bbox.MaxLat}})
-	segmentsDir, presentTiles, missingTiles := brouterSegmentPresence(deps, requiredTiles)
+	segments := brouterSegmentPresence(deps, requiredTiles)
 	requiredDEM := demCellsForBBox(&bbox)
 	demDir, presentDEM, missingDEM := demCellPresence(deps, requiredDEM)
 	graphIDs, truncated := graphTileIDsForBBox(&bbox)
@@ -115,11 +115,12 @@ func routePointLegDiagnostics(deps *Deps, from, to routeResolverRef, bbox routeB
 		"to":                       routeLegPoint(to),
 		"straight_line_distance_m": distance,
 		"brouter": map[string]any{
-			"segments_dir":       segmentsDir,
-			"required_rd5_tiles": requiredTiles,
-			"present_rd5_tiles":  presentTiles,
-			"missing_rd5_tiles":  missingTiles,
-			"verification":       "file_presence_only",
+			"segments_dir":           segments.dir,
+			"required_rd5_tiles":     requiredTiles,
+			"present_rd5_tiles":      segments.present,
+			"missing_rd5_tiles":      segments.missing,
+			"incompatible_rd5_tiles": segments.incompatible,
+			"verification":           segments.verification,
 		},
 		"dem": map[string]any{
 			"dem_dir":            demDir,
@@ -170,32 +171,35 @@ func maxDirectRouteLegM() int {
 }
 
 type routeCoverageAggregate struct {
-	requiredRD5   map[string]bool
-	presentRD5    map[string]bool
-	missingRD5    map[string]bool
-	requiredDEM   map[string]bool
-	presentDEM    map[string]bool
-	missingDEM    map[string]bool
-	requiredGraph map[string]bool
-	presentGraph  map[string]bool
-	missingGraph  map[string]bool
-	presentLayers map[string]bool
-	missingLayers map[string]bool
+	requiredRD5 map[string]bool
+	presentRD5  map[string]bool
+	missingRD5  map[string]bool
+	// incompatibleRD5 are present segments the router cannot read.
+	incompatibleRD5 map[string]bool
+	requiredDEM     map[string]bool
+	presentDEM      map[string]bool
+	missingDEM      map[string]bool
+	requiredGraph   map[string]bool
+	presentGraph    map[string]bool
+	missingGraph    map[string]bool
+	presentLayers   map[string]bool
+	missingLayers   map[string]bool
 }
 
 func newRouteCoverageAggregate() *routeCoverageAggregate {
 	return &routeCoverageAggregate{
-		requiredRD5:   map[string]bool{},
-		presentRD5:    map[string]bool{},
-		missingRD5:    map[string]bool{},
-		requiredDEM:   map[string]bool{},
-		presentDEM:    map[string]bool{},
-		missingDEM:    map[string]bool{},
-		requiredGraph: map[string]bool{},
-		presentGraph:  map[string]bool{},
-		missingGraph:  map[string]bool{},
-		presentLayers: map[string]bool{},
-		missingLayers: map[string]bool{},
+		requiredRD5:     map[string]bool{},
+		presentRD5:      map[string]bool{},
+		missingRD5:      map[string]bool{},
+		incompatibleRD5: map[string]bool{},
+		requiredDEM:     map[string]bool{},
+		presentDEM:      map[string]bool{},
+		missingDEM:      map[string]bool{},
+		requiredGraph:   map[string]bool{},
+		presentGraph:    map[string]bool{},
+		missingGraph:    map[string]bool{},
+		presentLayers:   map[string]bool{},
+		missingLayers:   map[string]bool{},
 	}
 }
 
@@ -203,6 +207,7 @@ func (a *routeCoverageAggregate) add(leg map[string]any) {
 	addStrings(a.requiredRD5, leg["brouter"].(map[string]any)["required_rd5_tiles"])
 	addStrings(a.presentRD5, leg["brouter"].(map[string]any)["present_rd5_tiles"])
 	addStrings(a.missingRD5, leg["brouter"].(map[string]any)["missing_rd5_tiles"])
+	addStrings(a.incompatibleRD5, leg["brouter"].(map[string]any)["incompatible_rd5_tiles"])
 	addStrings(a.requiredDEM, leg["dem"].(map[string]any)["required_hgt_cells"])
 	addStrings(a.presentDEM, leg["dem"].(map[string]any)["present_hgt_cells"])
 	addStrings(a.missingDEM, leg["dem"].(map[string]any)["missing_hgt_cells"])
@@ -216,9 +221,10 @@ func (a *routeCoverageAggregate) add(leg map[string]any) {
 func (a *routeCoverageAggregate) result() map[string]any {
 	return map[string]any{
 		"brouter": map[string]any{
-			"required_rd5_tiles": sortedSetStrings(a.requiredRD5),
-			"present_rd5_tiles":  sortedSetStrings(a.presentRD5),
-			"missing_rd5_tiles":  sortedSetStrings(a.missingRD5),
+			"required_rd5_tiles":     sortedSetStrings(a.requiredRD5),
+			"present_rd5_tiles":      sortedSetStrings(a.presentRD5),
+			"missing_rd5_tiles":      sortedSetStrings(a.missingRD5),
+			"incompatible_rd5_tiles": sortedSetStrings(a.incompatibleRD5),
 		},
 		"dem": map[string]any{
 			"required_hgt_cells": sortedSetStrings(a.requiredDEM),

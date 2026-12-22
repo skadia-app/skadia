@@ -289,12 +289,39 @@ func (h *Handler) Healthz(w http.ResponseWriter, r *http.Request) {
 		demHealth["status"] = "not configured"
 	}
 
+	// BRouter segments: the router's port stays open while segments of
+	// another format version fail every route through them.
+	segHealth := map[string]any{"status": "not configured"}
+	switch rep, state, err := h.brouterSegmentVersions(); state {
+	case brouterNotMounted:
+		segHealth["status"] = "not checked"
+	case brouterSegmentsChecked:
+		switch {
+		case err != nil:
+			status["status"] = "degraded"
+			segHealth["status"] = "check failed"
+		case rep.Segments == 0:
+			status["status"] = "degraded"
+			segHealth["status"] = "missing"
+			segHealth["lookup_version"] = rep.LookupVersion
+		case len(rep.Incompatible) > 0:
+			status["status"] = "degraded"
+			segHealth["status"] = "incompatible"
+			segHealth["incompatible"] = len(rep.Incompatible)
+			segHealth["lookup_version"] = rep.LookupVersion
+		default:
+			segHealth["status"] = "ok"
+			segHealth["lookup_version"] = rep.LookupVersion
+		}
+	}
+
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"status": status["status"],
-		"db":     status["db"],
-		"nats":   status["nats"],
-		"s3":     status["s3"],
-		"dem":    demHealth,
+		"status":           status["status"],
+		"db":               status["db"],
+		"nats":             status["nats"],
+		"s3":               status["s3"],
+		"dem":              demHealth,
+		"brouter_segments": segHealth,
 	})
 }
 

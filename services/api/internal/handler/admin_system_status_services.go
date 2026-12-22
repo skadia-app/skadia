@@ -182,6 +182,16 @@ func (h *Handler) collectBRouterComponent(_ context.Context, caps capabilities.C
 		}
 		snap.ProfileCount = countFilesWithSuffix(h.Config.BRouterProfilesDir, ".brf", false)
 		snap.SegmentCount = countFilesWithSuffix(h.Config.BRouterSegmentsDir, ".rd5", true)
+		if rep, state, err := h.brouterSegmentVersions(); state == brouterSegmentsChecked {
+			snap.SegmentCheckFailed = err != nil
+			snap.LookupVersion = rep.LookupVersion
+			snap.IncompatibleSegments = len(rep.Incompatible)
+			if err == nil {
+				snap.SegmentCount = rep.Segments // the files the router reads
+			}
+		} else if state == brouterNotMounted {
+			snap.SegmentCheckSkipped = true
+		}
 	}
 	return systemstatus.BRouterStatusFromSnapshot(snap)
 }

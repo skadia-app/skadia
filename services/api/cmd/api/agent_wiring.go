@@ -49,6 +49,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		MLBaseURL:          cfg.MLServiceURL,
 		BRouterURL:         cfg.BRouterURL,
 		BRouterSegmentsDir: cfg.BRouterSegmentsDir,
+		BRouterProfilesDir: cfg.BRouterProfilesDir,
 		DEMDataDir:         cfg.DEMDataDir,
 		RoutingGraphPath:   cfg.RoutingGraphPath,
 		RoutingTilesDir:    filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "tiles"),

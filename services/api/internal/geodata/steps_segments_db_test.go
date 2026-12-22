@@ -3,13 +3,18 @@ package geodata
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -200,7 +205,7 @@ func TestSegments_FailedCheckKeepsPresentCell(t *testing.T) {
 	e.download = func([]string, osm.SegmentDownloadOptions) []osm.SegmentOutcome {
 		return []osm.SegmentOutcome{
 			{Tile: "E5_N45", Outcome: osm.CellFailed, Err: errors.New("busy")},
-			{Tile: "E10_N45", Outcome: osm.CellNoData},
+			{Tile: "E10_N45", Outcome: osm.CellNoData, Bytes: 3000},
 		}
 	}
 	// A refresh pass reaches the step only under with_updates.
@@ -213,6 +218,52 @@ func TestSegments_FailedCheckKeepsPresentCell(t *testing.T) {
 		if r.State != ArtifactPresent {
 			t.Fatalf("%s: %+v", id, r)
 		}
+	}
+}
+
+// Segments of another format version than lookups.dat are refused: the
+// step names the cause, a present cell keeps its row and file, an absent
+// one is recorded failed with the versions.
+func TestSegments_FormatMismatchIsNamed(t *testing.T) {
+	e := newSegEnv(t, BRouterModeDownload)
+	a := e.h.addArea("sg-format", FeatureRoutingBRouter)
+	a.BBox = segBBox
+	e.putSegment("E5_N45", ArtifactPresent, nil)
+	mismatch := &osm.SegmentVersionError{Got: 11, Want: 10}
+	e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		out := make([]osm.SegmentOutcome, len(tiles))
+		for i, id := range tiles {
+			out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellFailed, Err: mismatch}
+		}
+		return out
+	}
+	_, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.AppliedRev},
+		Policy: Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}})
+	se, ok := errors.AsType[*StepError](err)
+	if !ok || se.Code != CodeSegmentFormatMismatch || se.Params["got"] != 11 || se.Params["want"] != 10 || se.Params["failed"] != 2 {
+		t.Fatalf("err = %#v", err)
+	}
+	rows := e.segRows()
+	if r := rows["E5_N45"]; r.State != ArtifactPresent {
+		t.Fatalf("present cell: %+v", r)
+	}
+	if r := rows["E10_N45"]; r.State != ArtifactFailed || r.Error == nil || r.Error.Code != CodeSegmentFormatMismatch {
+		t.Fatalf("absent cell: %+v", r)
+	}
+
+	// Mixed with another failure the generic code stays.
+	e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		out := make([]osm.SegmentOutcome, len(tiles))
+		for i, id := range tiles {
+			out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellFailed, Err: mismatch}
+		}
+		out[0].Err = errors.New("busy")
+		return out
+	}
+	_, err = e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.AppliedRev},
+		Policy: Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}})
+	if stepCode(err) != CodeCellsFailed {
+		t.Fatalf("mixed: err = %v", err)
 	}
 }
 
@@ -262,6 +313,12 @@ func TestSegments_DownloadReplacesSegmentsBuiltHere(t *testing.T) {
 	}
 	if o := e.downloads[1]; !o.Replace || o.Check != nil {
 		t.Fatalf("replace call %+v", o)
+	}
+	// Both calls check the files against the router's lookups.dat.
+	for i, o := range e.downloads {
+		if o.ProfilesDir != filepath.Join(e.dirs.BRouter, "profiles") {
+			t.Fatalf("call %d: profiles dir %q", i, o.ProfilesDir)
+		}
 	}
 	r := e.segRows()["E10_N45"]
 	if r.State != ArtifactPresent || r.Origin == nil || *r.Origin != OriginDownload ||
@@ -602,5 +659,153 @@ func TestSegments_BuildUnavailableWithoutWork(t *testing.T) {
 	without := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild, SegmentBuildUnavailable: true}
 	if res, err := e.run(StepBRouterSegments, StepInput{Area: a, Policy: without}); err != nil || !res.NoWork {
 		t.Fatalf("current cells without the capability: %+v %v", res, err)
+	}
+}
+
+func TestSegments_GoneUpstreamPreservesActualLocalState(t *testing.T) {
+	for _, status := range []int{404, 410} {
+		for _, replace := range []bool{false, true} {
+			for _, kind := range []string{"invalid row", "invalid untracked", "valid row", "valid untracked", "missing", "missing row"} {
+				t.Run(fmt.Sprintf("%d/%t/%s", status, replace, kind), func(t *testing.T) {
+					e := newSegEnv(t, BRouterModeDownload)
+					a := e.h.addArea("segment-retained", FeatureRoutingBRouter)
+					a.BBox = BBox{MinLon: 1, MinLat: 1, MaxLon: 2, MaxLat: 2}
+					profiles := osmtest.ProfilesDir(t, 10)
+					path := filepath.Join(e.dirs.BRouter, "E0_N0.rd5")
+					var body []byte
+					if kind != "missing" && kind != "missing row" {
+						version := 10
+						if kind != "valid row" && kind != "valid untracked" {
+							version = 11
+						}
+						body = osmtest.SegmentBody(version, 300, 0)
+						if err := os.MkdirAll(e.dirs.BRouter, 0o700); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(path, body, 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if kind == "invalid row" || kind == "valid row" || kind == "missing row" {
+						e.putSegment("E0_N0", ArtifactPresent, nil)
+					}
+					srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+					defer srv.Close()
+					client := httpfetch.New(httpfetch.Options{AllowedHosts: []string{httpfetch.HostOf(srv.URL)}, TLSConfig: srv.Client().Transport.(*http.Transport).TLSClientConfig})
+					e.download = func(tiles []string, opts osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+						opts.ProfilesDir, opts.BaseURL, opts.Client = profiles, srv.URL, client
+						out, err := osm.DownloadSegments(context.Background(), tiles, e.dirs.BRouter, opts)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return out
+					}
+					op := OpRebuildOutdated
+					if replace {
+						op = OpRebuild
+					}
+					res, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev, Ops: []Op{op}}})
+					if (kind == "valid untracked" && !res.Wrote) || (kind == "valid row" && res.Wrote) {
+						t.Fatalf("adoption/unchanged write signal: %+v", res)
+					}
+					invalid := kind == "invalid row" || kind == "invalid untracked"
+					if (err != nil) != invalid {
+						t.Fatalf("error=%v invalid=%t", err, invalid)
+					}
+					row := e.segRows()["E0_N0"]
+					want := ArtifactEmpty
+					if kind == "valid row" || kind == "valid untracked" {
+						want = ArtifactPresent
+					}
+					if invalid {
+						want = ArtifactFailed
+					}
+					if row.State != want {
+						t.Fatalf("row=%+v want=%s", row, want)
+					}
+					if invalid && (row.Error == nil || row.Error.Code != CodeSegmentFormatMismatch || row.SizeBytes == nil || *row.SizeBytes != int64(len(body))) {
+						t.Fatalf("failed row=%+v", row)
+					}
+					if kind != "missing" && kind != "missing row" {
+						after, readErr := os.ReadFile(path)
+						if readErr != nil || string(after) != string(body) {
+							t.Fatal("retained file changed", readErr)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestSegments_MixedFormatVersionsDoNotClaimOneVersion(t *testing.T) {
+	e := newSegEnv(t, BRouterModeDownload)
+	a := e.h.addArea("segment-mixed", FeatureRoutingBRouter)
+	a.BBox = segBBox
+	e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		out := make([]osm.SegmentOutcome, len(tiles))
+		for i, id := range tiles {
+			out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellFailed, Err: &osm.SegmentVersionError{Got: 11 + i, Want: 10}}
+		}
+		return out
+	}
+	_, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev}})
+	se, ok := errors.AsType[*StepError](err)
+	if !ok || se.Code != CodeSegmentFormatMismatch || se.Params["mixed_versions"] != true || se.Params["failed"] != 2 {
+		t.Fatalf("error=%#v", err)
+	}
+	if _, ok := se.Params["got"]; ok {
+		t.Fatal("aggregate claims one received version")
+	}
+	for _, row := range e.segRows() {
+		if row.Error == nil || row.Error.Params["got"] == nil {
+			t.Fatalf("cell lost its actual version: %+v", row)
+		}
+	}
+}
+
+func TestSegments_FailedReplacementDistinguishesKnownMissing(t *testing.T) {
+	for _, kind := range []string{"missing", "valid", "unknown", "unreadable"} {
+		for _, versionFailure := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%t", kind, versionFailure), func(t *testing.T) {
+				e := newSegEnv(t, BRouterModeDownload)
+				a := e.h.addArea("segment-replacement", FeatureRoutingBRouter)
+				a.BBox = BBox{MinLon: 1, MinLat: 1, MaxLon: 2, MaxLat: 2}
+				e.putSegment("E0_N0", ArtifactPresent, nil)
+				failure := errors.New("upstream unavailable")
+				if versionFailure {
+					failure = &osm.SegmentVersionError{Got: 11, Want: 10}
+				}
+				if kind == "unreadable" {
+					failure = &os.PathError{Op: "stat", Path: "fixture.rd5", Err: syscall.ENOTDIR}
+				}
+				if kind == "unknown" {
+					e.callErr = func(osm.SegmentDownloadOptions) error { return failure }
+				} else {
+					e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+						var size int64
+						if kind == "valid" {
+							size = 3000
+						}
+						return []osm.SegmentOutcome{{Tile: tiles[0], Outcome: osm.CellFailed, Err: failure, KnownMissing: kind == "missing", Bytes: size}}
+					}
+				}
+				_, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev, Ops: []Op{OpRebuild}}})
+				if err == nil {
+					t.Fatal("replacement failure lost")
+				}
+				want := ArtifactPresent
+				if kind == "missing" {
+					want = ArtifactFailed
+				}
+				row := e.segRows()["E0_N0"]
+				if row.State != want {
+					t.Fatalf("row=%+v want=%s", row, want)
+				}
+				if kind != "missing" && (row.SizeBytes == nil || *row.SizeBytes != 3000) {
+					t.Fatalf("unverified failure replaced existing metadata: %+v", row)
+				}
+			})
+		}
 	}
 }

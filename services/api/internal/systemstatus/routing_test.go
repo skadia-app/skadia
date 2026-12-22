@@ -75,3 +75,30 @@ func TestPMTilesStatusDistinguishesMissingDirectory(t *testing.T) {
 		t.Fatalf("status = %+v", got)
 	}
 }
+
+func TestBRouterStatusReportsSegmentFormatMismatch(t *testing.T) {
+	got := BRouterStatusFromSnapshot(BRouterSnapshot{Reachable: true, SegmentCount: 4, LookupVersion: 10, IncompatibleSegments: 2})
+	if got.State != StatusDegraded || got.ReasonCode != "brouter_segments_incompatible" ||
+		got.Details["incompatible_segment_count"] != "2" || got.Details["lookup_version"] != "10" {
+		t.Fatalf("status = %+v", got)
+	}
+	got = BRouterStatusFromSnapshot(BRouterSnapshot{Reachable: true, SegmentCount: 4, SegmentCheckFailed: true})
+	if got.State != StatusDegraded || got.ReasonCode != "brouter_segment_check_failed" {
+		t.Fatalf("status = %+v", got)
+	}
+	got = BRouterStatusFromSnapshot(BRouterSnapshot{Reachable: true, SegmentCount: 4, LookupVersion: 10})
+	if got.State != StatusOK || got.ReasonCode != "" {
+		t.Fatalf("status = %+v", got)
+	}
+}
+
+func TestBRouterCheckFailurePrecedesMissingFiles(t *testing.T) {
+	got := BRouterStatusFromSnapshot(BRouterSnapshot{Reachable: true, SegmentCount: 0, SegmentCheckFailed: true})
+	if got.ReasonCode != "brouter_segment_check_failed" {
+		t.Fatalf("%+v", got)
+	}
+	got = BRouterStatusFromSnapshot(BRouterSnapshot{Reachable: true, SegmentCount: 0, SegmentCheckSkipped: true})
+	if got.State != StatusUnknown || got.ReasonCode != "brouter_segments_not_checked" {
+		t.Fatalf("%+v", got)
+	}
+}

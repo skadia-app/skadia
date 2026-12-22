@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
 func TestNaturalRoutingToolsMetadata(t *testing.T) {
@@ -201,6 +202,43 @@ func TestGetRoutingCoverageReportsMissingLocalRoutingData(t *testing.T) {
 	brouter := got["brouter"].(map[string]any)
 	if missing := brouter["missing_rd5_tiles"].([]string); len(missing) != 1 || missing[0] != "E10_N45" {
 		t.Fatalf("missing rd5 tiles = %#v, want E10_N45", missing)
+	}
+}
+
+// A present segment the router cannot read (another format version than
+// lookups.dat) blocks direct planning; a matching one does not.
+func TestGetRoutingCoverageReportsIncompatibleBRouterSegments(t *testing.T) {
+	for _, tc := range []struct {
+		version int
+		canPlan bool
+	}{{10, true}, {11, false}} {
+		segmentsDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), osmtest.SegmentBody(tc.version, 200, 0), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("BROUTER_SEGMENTS_DIR", segmentsDir)
+		t.Setenv("BROUTER_PROFILES_DIR", osmtest.ProfilesDir(t, 10))
+		t.Setenv("DEM_DATA_DIR", t.TempDir())
+
+		result, err := executeGetRoutingCoverage(context.Background(), nil, "", json.RawMessage(`{
+			"points": [{"lat": 48.0, "lng": 11.0}],
+			"intent": "direct"
+		}`))
+		if err != nil {
+			t.Fatalf("executeGetRoutingCoverage: %v", err)
+		}
+		got := result.(map[string]any)
+		brouter := got["brouter"].(map[string]any)
+		if got["can_plan_direct"] != tc.canPlan || brouter["verification"] != "format_version" {
+			t.Fatalf("version %d: %#v", tc.version, got)
+		}
+		incompatible := brouter["incompatible_rd5_tiles"].([]string)
+		if tc.canPlan && len(incompatible) != 0 {
+			t.Fatalf("version %d: incompatible %v", tc.version, incompatible)
+		}
+		if !tc.canPlan && (got["blocking_reason"] != "incompatible_brouter_segments" || len(incompatible) != 1 || incompatible[0] != "E10_N45") {
+			t.Fatalf("version %d: %#v", tc.version, got)
+		}
 	}
 }
 

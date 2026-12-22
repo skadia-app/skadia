@@ -14,6 +14,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Activity details show the device timer separately from duration and moving time when the recording provides an exact value. A stopped timer can read zero. An unknown timer stays hidden.
 - Garmin imports link all recorded gear to an activity with a single sport, such as a bike and shoes. The item that fits the sport best becomes the main gear, and every item counts the activity once in its usage. Main gear you chose yourself stays.
 - Garmin activity imports use the activity type from Garmin Connect to fill in a missing subtype, such as mountain biking, and the electric, indoor and virtual settings of new activities. Virtual activities are left out of the heatmap. If the recording and Garmin Connect name different sports or subtypes, the import queue asks which one is right. Existing activities keep their sport unless they have none, and the queue only asks about real contradictions, never about a sport you chose yourself.
+- The system status and `/healthz` show routing segments that BRouter cannot read because their format does not match `lookups.dat`. `/healthz` has a new `brouter_segments` entry and then reports `degraded`; each server process checks at most once a minute.
 
 ### Changed
 
@@ -69,6 +70,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Hot folder, upload and URL imports report file, storage and download failures. URL downloads return HTTP 502 for upstream failures and HTTP 413 for files over 100 MiB.
 - `POST /api/v1/upload/media` returns HTTP 413 instead of 400 for files that are too large. Uploading an export returns HTTP 503 when the server cannot reserve storage for it, instead of reporting an invalid archive.
 - Multipart restore uploads cannot start after expiry. Cleanup of expired uploads leaves started imports untouched and retains failed cleanup attempts for retry.
+- Routing segments whose format does not match the lookup file `lookups.dat` are no longer downloaded. Before, such a segment was stored and every route through it failed. A present segment of that kind is downloaded again and replaced as soon as a matching one is available; until then it stays and the area names the cause when it checks for updates.
+- The chat assistant no longer reports routing segments as available when BRouter cannot read them.
 
 ### Security
 
