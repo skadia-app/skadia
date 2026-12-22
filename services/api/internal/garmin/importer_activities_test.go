@@ -406,6 +406,88 @@ func TestActivitiesImporterMultisportDateFilterGearAndDeferredShadowFS(t *testin
 	}
 }
 
+func TestActivitiesImporterKeepsRecordingsOfTwoDevicesApart(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
+	const garminID = int64(930001)
+
+	importFiles := func(files map[string][]byte) *ImportResult {
+		t.Helper()
+		dir := t.TempDir()
+		writeZipFiles(t, filepath.Join(dir, "DI_CONNECT", "DI-Connect-Uploaded-Files", "UploadedFiles_0-_Part1.zip"), files)
+		summaryPath := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Fitness", "athlete_0_summarizedActivities.json")
+		if err := os.MkdirAll(filepath.Dir(summaryPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		summary := `[{"summarizedActivitiesExport":[{"activityId":` + formatInt64(garminID) + `,"startTimeGmt":` + formatInt64(start.UnixMilli()) + `}]}]`
+		if err := os.WriteFile(summaryPath, []byte(summary), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		svc := importer.NewService(db, nil, nil)
+		svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
+		t.Cleanup(svc.Close)
+		res, err := (&ActivitiesImporter{}).Import(ctx, ImportParams{Source: NewDirSource(dir), UserID: userID, DB: db, ImportService: svc})
+		if err != nil || len(res.Errors) != 0 {
+			t.Fatalf("import = %+v, %v", res, err)
+		}
+		return res
+	}
+	linked := func() (startedAt time.Time) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, `SELECT started_at FROM activities WHERE user_id = $1 AND garmin_activity_id = $2`, userID, garminID).Scan(&startedAt); err != nil {
+			t.Fatal(err)
+		}
+		return startedAt
+	}
+
+	nearby := encodeSyntheticSingleActivityFIT(t, start.Add(30*time.Second), typedef.SportCycling, typedef.SubSportGeneric)
+	exact := encodeSyntheticSingleActivityFIT(t, start, typedef.SportCycling, typedef.SubSportGeneric)
+	if res := importFiles(map[string][]byte{"a_1.fit": nearby, "b_2.fit": exact}); res.Imported != 2 {
+		t.Fatalf("imported = %d, want both recordings", res.Imported)
+	}
+	if got := linked(); !got.Equal(start) {
+		t.Errorf("ID linked to the recording from %v, want the exact match", got)
+	}
+
+	// A single recording nearby still gets the ID.
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM activities WHERE user_id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	importFiles(map[string][]byte{"a_1.fit": nearby})
+	if got := linked(); !got.Equal(start.Add(30 * time.Second)) {
+		t.Errorf("ID linked to the recording from %v, want the nearby one", got)
+	}
+	// The recording of the other device stays separate in a later export.
+	if res := importFiles(map[string][]byte{"a_1.fit": nearby, "b_2.fit": exact}); res.Imported != 1 || res.Skipped != 1 {
+		t.Errorf("later import = %+v, want the second recording added", res)
+	}
+}
+
+func TestMatchGarminLegsAssignsEachIDOnce(t *testing.T) {
+	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
+	legs := func(offsets ...int) (out []*model.ActivityData) {
+		for _, offset := range offsets {
+			out = append(out, &model.ActivityData{StartedAt: start.Add(time.Duration(offset) * time.Second)})
+		}
+		return out
+	}
+	ids := map[int64]int64{start.Unix(): 1, start.Unix() + 640: 3}
+	for _, tc := range []struct {
+		offsets []int
+		want    []int64
+	}{
+		{[]int{0, 640}, []int64{1, 3}},
+		{[]int{0, 600, 640}, []int64{1, 0, 3}}, // transition without an entry of its own
+		{[]int{2, 645}, []int64{1, 3}},
+		{[]int{0, 620, 660}, []int64{1, 0, 0}},
+	} {
+		if got := matchGarminLegs(ids, legs(tc.offsets...)); !slices.Equal(got, tc.want) {
+			t.Errorf("legs at %v = %v, want %v", tc.offsets, got, tc.want)
+		}
+	}
+}
+
 func formatInt64(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
@@ -527,5 +609,41 @@ func TestActivitiesImporterSkipsNonActivityFITsWithoutImportLogRows(t *testing.T
 	}
 	if logCount != 1 {
 		t.Fatalf("import_log count = %d, want 1 (no rows for non-activity FITs)", logCount)
+	}
+}
+
+func TestGarminActivityLinksGiveEachIDToOneRecording(t *testing.T) {
+	const id = int64(980001)
+	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
+	at := func(s int) time.Time { return start.Add(time.Duration(s) * time.Second) }
+	for name, tc := range map[string]struct {
+		holder   *time.Time
+		earlier  []int // recordings imported before in the same run
+		recorded int
+		wantID   int64
+		exact    bool
+	}{
+		"exact":                             {recorded: 0, wantID: id, exact: true},
+		"nearby":                            {recorded: 20, wantID: id},
+		"nearby after exact":                {earlier: []int{0}, recorded: 20},
+		"nearby after nearby":               {earlier: []int{20}, recorded: 30},
+		"same recording again":              {earlier: []int{20}, recorded: 20, wantID: id},
+		"nearby, held by another recording": {holder: new(at(0)), recorded: 20},
+		"exact, held by another recording":  {holder: new(at(20)), recorded: 0},
+		"held by the same recording":        {holder: new(at(20)), recorded: 20, wantID: id},
+		"held with a slightly other start":  {holder: new(at(5)), recorded: 0, wantID: id, exact: true},
+	} {
+		links := garminActivityLinks{summaries: map[int64]int64{start.Unix(): id}, exact: map[int64]bool{}, claims: map[int64]garminActivityClaim{}}
+		if tc.holder != nil {
+			links.holders = map[int64]time.Time{id: *tc.holder}
+		}
+		for _, s := range tc.earlier {
+			if got, exact := links.resolve(at(s)); !exact {
+				links.claim(got, at(s), "earlier")
+			}
+		}
+		if got, exact := links.resolve(at(tc.recorded)); got != tc.wantID || exact != tc.exact {
+			t.Errorf("%s: resolve = %d, %v, want %d, %v", name, got, exact, tc.wantID, tc.exact)
+		}
 	}
 }

@@ -163,6 +163,26 @@ func (db *DB) GetActivityIDByGarminID(ctx context.Context, userID string, garmin
 	return id, err
 }
 
+// GarminActivityStartTimes returns the start time of every activity with a
+// Garmin Connect ID.
+func (db *DB) GarminActivityStartTimes(ctx context.Context, userID string) (map[int64]time.Time, error) {
+	rows, err := db.Pool.Query(ctx,
+		`SELECT garmin_activity_id, started_at FROM activities WHERE user_id = $1 AND garmin_activity_id IS NOT NULL`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list garmin activity start times: %w", err)
+	}
+	starts := make(map[int64]time.Time)
+	var garminID int64
+	var startedAt time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&garminID, &startedAt}, func() error {
+		starts[garminID] = startedAt
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("list garmin activity start times: %w", err)
+	}
+	return starts, nil
+}
+
 // CountExistingGarminActivityIDs returns how many of the given Garmin activity IDs
 // are already stored for the user. It uses a single bulk query (ANY) for efficiency.
 func (db *DB) CountExistingGarminActivityIDs(ctx context.Context, userID string, garminIDs []int64) (int, error) {
