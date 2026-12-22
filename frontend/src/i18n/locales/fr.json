@@ -448,6 +448,14 @@
       "bavariaLandslides": "Bavière : glissements de terrain (indication de danger)"
     }
   },
+  "searchList": {
+    "noMatch": "Rien ne correspond à la recherche.",
+    "more_one": "{{count}} autre entrée. Affine la liste avec la recherche.",
+    "more_other": "{{count}} autres entrées. Affine la liste avec la recherche."
+  },
+  "mapSource": {
+    "applied": "Les champs sont remplis. Vérifie avec « {{test}} » que le service fournit des images et compare l’attribution avec les informations du fournisseur."
+  },
   "mapService": {
     "title": "Parcourir un service cartographique (WMS ou WMTS, facultatif)",
     "hint": "Saisis l’adresse d’un service cartographique et choisis des couches. Ton navigateur interroge le service directement. S’il répond en WMS et que tu veux WMTS, ajoute ?SERVICE=WMTS à l’adresse, ou &SERVICE=WMTS si elle contient déjà un ?.",
@@ -461,16 +469,12 @@
     "access": "Restrictions :",
     "noTerms": "Le service n’indique aucune condition d’utilisation. Vérifie-les auprès du fournisseur.",
     "search": "Rechercher des couches",
-    "noMatch": "Aucune couche ne correspond à la recherche.",
-    "more_one": "{{count}} autre couche. Affine la liste avec la recherche.",
-    "more_other": "{{count}} autres couches. Affine la liste avec la recherche.",
     "layers": "Couches",
     "limit_one": "Ce service n’autorise que {{count}} couche par carte.",
     "limit_other": "Ce service autorise au maximum {{count}} couches par carte.",
     "style": "Style de « {{title}} »",
     "defaultStyle": "Style par défaut du service",
     "apply": "Remplir les champs",
-    "applied": "Les champs sont remplis. Vérifie avec « {{test}} » que le service fournit des images et compare l’attribution avec les informations du fournisseur.",
     "layerProblems": {
       "projection": "Inutilisable : le service ne propose pas cette couche dans la projection de la carte (EPSG:3857).",
       "scale": "Inutilisable : le service ne dessine cette couche à aucun niveau de zoom de la carte.",
