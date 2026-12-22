@@ -131,7 +131,7 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 	// hard error that would abort the whole enrichment batch.
 	if body.Error != "" {
 		slog.Warn("geocoding: nominatim returned error body",
-			"error", body.Error,
+			"status", resp.StatusCode,
 			"lat", lat,
 			"lng", lng)
 		return nil, nil

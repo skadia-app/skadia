@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // maxResponseBody bounds what is read from a geocoding service. Answers for
@@ -14,7 +16,7 @@ const maxResponseBody = 1 << 20
 func decodeResponse(r io.Reader, v any) error {
 	body, err := io.ReadAll(io.LimitReader(r, maxResponseBody+1))
 	if err != nil {
-		return fmt.Errorf("read: %w", err)
+		return fmt.Errorf("read: %w", outbound.WithoutURL(err))
 	}
 	if len(body) > maxResponseBody {
 		return fmt.Errorf("response larger than %d bytes", maxResponseBody)

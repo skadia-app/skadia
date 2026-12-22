@@ -98,8 +98,8 @@ type GeoResult struct {
 // user_enrichment_settings.geocode_fallback_provider.
 //
 // The fallback is strictly opt-in; default is "off". All external requests go
-// out with 100 m coordinate rounding and, unless the user entered an endpoint of
-// their own, through a system-wide cache (reverse_geocode_cache). Nominatim
+// out with 100 m coordinate rounding and through a system-wide cache
+// (reverse_geocode_cache), separated by provider and endpoint. Nominatim
 // additionally goes through a global 1-req/s rate limiter.
 //
 // userID may be empty — the external fallback is simply skipped in that case.
