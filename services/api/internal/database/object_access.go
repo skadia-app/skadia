@@ -232,39 +232,22 @@ func (db *DB) RevokeObjectAccessGrants(ctx context.Context, scopeID, ownerUserID
 
 func (db *DB) demoteSharedObjectsForScopeTx(ctx context.Context, tx pgx.Tx, scopeID string) error {
 	rows, err := tx.Query(ctx, `
-		UPDATE segments
-		SET visibility = 'private',
-		    access_scope_id = NULL
+		SELECT id::text
+		FROM segments
 		WHERE visibility = 'shared'
 		  AND access_scope_id = $1
-		RETURNING id
+		ORDER BY id
+		FOR UPDATE
 	`, scopeID)
 	if err != nil {
-		return fmt.Errorf("demote shared segments for revoked scope: %w", err)
+		return fmt.Errorf("load shared segments of revoked scope: %w", err)
 	}
-	defer rows.Close()
-
-	var segmentIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		segmentIDs = append(segmentIDs, id)
+	segmentIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("load shared segments of revoked scope: %w", err)
 	}
-	if err := rows.Err(); err != nil {
+	if err := setSegmentAccessTx(ctx, tx, segmentIDs, "private", nil); err != nil {
 		return err
-	}
-	for _, segmentID := range segmentIDs {
-		if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
-			return err
-		}
-		if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-			return err
-		}
-		if err := syncPublishedCourseProjectionAccessTx(ctx, tx, segmentID); err != nil {
-			return err
-		}
 	}
 	placeIDs, err := demoteTargetObjectRowsForScopeTx(ctx, tx, "target_places", scopeID)
 	if err != nil {

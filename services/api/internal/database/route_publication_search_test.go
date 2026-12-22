@@ -108,9 +108,6 @@ func TestPublishedCourseVariantsRespectRelatedVisibility(t *testing.T) {
 	publicCourse := publishSearchTestCourse(t, db, ownerID, "public variant", "search-public-variant")
 	privateVariant := publishSearchTestCourse(t, db, ownerID, "private variant", "search-private-variant")
 	sportType := "test_search_variant_visibility_" + publicCourse.ID[:8]
-	if _, err := db.Pool.Exec(ctx, `UPDATE segments SET visibility = 'public' WHERE id = $1`, publicCourse.CourseSegmentID); err != nil {
-		t.Fatalf("make course public: %v", err)
-	}
 	if _, err := db.Pool.Exec(ctx, `
 		UPDATE route_course_profile_projection
 		SET sport_type = $2
@@ -120,14 +117,14 @@ func TestPublishedCourseVariantsRespectRelatedVisibility(t *testing.T) {
 	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("begin sync projection: %v", err)
+		t.Fatalf("begin course access: %v", err)
 	}
-	if err := syncPublishedCourseProjectionAccessTx(ctx, tx, publicCourse.CourseSegmentID); err != nil {
+	if err := setSegmentAccessTx(ctx, tx, []string{publicCourse.CourseSegmentID}, "public", nil); err != nil {
 		_ = tx.Rollback(ctx)
-		t.Fatalf("sync public projection: %v", err)
+		t.Fatalf("make course public: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		t.Fatalf("commit sync projection: %v", err)
+		t.Fatalf("commit course access: %v", err)
 	}
 	if _, err := db.CreateRouteCourseRelationship(ctx, publicCourse.ID, privateVariant.ID, ownerID, "variant_of", "search-private-variant-rel", "hash-private-variant-rel"); err != nil {
 		t.Fatalf("CreateRouteCourseRelationship: %v", err)
@@ -173,19 +170,16 @@ func TestPublishedCourseVisibilityModesAreSpecific(t *testing.T) {
 	ctx := context.Background()
 	privateCourse := publishSearchTestCourse(t, db, ownerID, "private course", "search-private-mode")
 	publicCourse := publishSearchTestCourse(t, db, ownerID, "public course", "search-public-mode")
-	if _, err := db.Pool.Exec(ctx, `UPDATE segments SET visibility = 'public' WHERE id = $1`, publicCourse.CourseSegmentID); err != nil {
-		t.Fatalf("make course public: %v", err)
-	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("begin sync projection: %v", err)
+		t.Fatalf("begin course access: %v", err)
 	}
-	if err := syncPublishedCourseProjectionAccessTx(ctx, tx, publicCourse.CourseSegmentID); err != nil {
+	if err := setSegmentAccessTx(ctx, tx, []string{publicCourse.CourseSegmentID}, "public", nil); err != nil {
 		_ = tx.Rollback(ctx)
-		t.Fatalf("sync public projection: %v", err)
+		t.Fatalf("make course public: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		t.Fatalf("commit sync projection: %v", err)
+		t.Fatalf("commit course access: %v", err)
 	}
 
 	got, err := db.ListPublishedRouteCourses(ctx, ownerID, 20, 0, PublishedCourseFilters{VisibilityMode: "owner_private"})
