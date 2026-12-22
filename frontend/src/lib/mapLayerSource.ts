@@ -7,7 +7,8 @@ import { getLayerTileBaseUrl } from '@/lib/mapRequestTransform'
 import { hasTileZoomRange, lowestTileZoom, mapTileAddresses, TILE_SIZE } from '@/lib/tileTemplate'
 
 /**
- * Id of the map source and the map layer of a raster layer. The scope keeps the
+ * Id of a map layer among the sources and layers of a map. A vector overlay
+ * starts the ids of its parts with it. The scope keeps the
  * maps of the instance and of the user apart, and both from the ids of Skadia's
  * own map layers.
  */

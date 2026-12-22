@@ -905,7 +905,28 @@
       "opacity": "Opacità",
       "collapseOptions": "Riduci opzioni",
       "expandOptions": "Espandi opzioni",
-      "baseMapOnly": "Solo mappa base",
+      "overlay": {
+        "loading": "Caricamento dello stile…",
+        "missing": "Non mostrati: {{parts}}.",
+        "hint": "Come overlay, Skadia mostra le superfici, le linee, i punti e le immagini dello stile, ma non le etichette, i simboli e i motivi.",
+        "parts": {
+          "background": "sfondo",
+          "labels": "etichette/simboli",
+          "patterns": "motivi",
+          "relief": "rilievo/3D",
+          "other_one": "{{count}} altro livello",
+          "other_other": "{{count}} altri livelli"
+        },
+        "problems": {
+          "unreachable": "Lo stile non è raggiungibile oppure il suo server non consente richieste dal browser.",
+          "timeout": "Lo stile non è stato caricato entro 20 secondi.",
+          "too_large": "Lo stile supera i 5 MB.",
+          "refused": "Il server rifiuta la richiesta dello stile.",
+          "no_style": "L’indirizzo non restituisce uno stile MapLibre.",
+          "too_many_layers": "Lo stile ha più di 300 livelli, troppi per un overlay.",
+          "nothing_left": "Lo stile non contiene nulla che si possa mostrare come overlay."
+        }
+      },
       "aboveActivities": "Sopra le attività",
       "belowActivities": "Sotto le attività",
       "summits": {

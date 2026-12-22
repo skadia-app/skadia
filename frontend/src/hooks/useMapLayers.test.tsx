@@ -192,7 +192,7 @@ describe('useMapLayersMerged', () => {
     const { result } = renderHook(() => useMapLayersMerged(), { wrapper })
     await waitFor(() => expect(result.current.userLayersLoaded && result.current.isLoaded).toBe(true))
     expect(result.current.base.map(l => l.key)).toEqual(['osm', 'user-base-1'])
-    expect(result.current.overlay.map(l => l.key)).toEqual(['hillshade', 'user-overlay-3'])
+    expect(result.current.overlay.map(l => l.key)).toEqual(['hillshade', 'user-overlay-3', 'user-overlay-4'])
   })
 
   it('offers the instance maps while own maps are still loading', async () => {

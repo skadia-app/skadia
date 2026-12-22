@@ -78,7 +78,7 @@ describe('useLayerOrder summit ids', () => {
     const present = new Set(['waters-layer', 'summits-layer', 'summits-visited-layer'])
     const moved: string[] = []
     const map = {
-      getLayer: vi.fn((id: string) => (present.has(id) ? { id } : undefined)),
+      getLayersOrder: () => [...present],
       moveLayer: vi.fn((id: string) => {
         moved.push(id)
       }),

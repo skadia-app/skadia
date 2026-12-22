@@ -1,12 +1,18 @@
 // frontend/src/hooks/useLayerOrder.ts
 import { useCallback, useState } from 'react'
 import type * as maplibregl from 'maplibre-gl'
+import { layersOfOverlay } from '@/lib/mapOverlay'
 
 export interface LayerEntry {
   key: string
   zone: 'above' | 'below'
+  /** Ids of map layers or of overlays, whose layers all move together. */
   maplibreIds: string[]
 }
+
+/** The layers of an entry that are on the map, in drawing order. */
+const layersOfEntry = (map: maplibregl.Map, { maplibreIds }: LayerEntry): string[] =>
+  maplibreIds.flatMap(id => layersOfOverlay(map, id))
 
 const LS_KEY = 'skadia-layer-order'
 
@@ -179,7 +185,7 @@ export function useLayerOrder() {
       const aboveEntries = [...entries].filter(e => e.zone === 'above').reverse()
 
       const belowEntries = [...entries].filter(e => e.zone === 'below').reverse()
-      const belowIds = new Set(belowEntries.flatMap(entry => entry.maplibreIds.filter(id => map.getLayer(id))))
+      const belowIds = new Set(belowEntries.flatMap(entry => layersOfEntry(map, entry)))
       const anchor = findAnchor?.(belowIds)
       for (const id of belowIds) {
         try {
@@ -190,13 +196,11 @@ export function useLayerOrder() {
       }
 
       for (const entry of aboveEntries) {
-        for (const id of entry.maplibreIds) {
-          if (map.getLayer(id)) {
-            try {
-              map.moveLayer(id)
-            } catch {
-              /* best-effort */
-            }
+        for (const id of layersOfEntry(map, entry)) {
+          try {
+            map.moveLayer(id)
+          } catch {
+            /* best-effort */
           }
         }
       }
