@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Mountain } from 'lucide-react'
-import { MapLayerRow } from '@/components/MapLayerGroups'
-import { MapLayerLabel } from '@/components/MapLayerLabel'
+import { MapLayerButtons } from '@/components/MapLayerGroups'
+import { MapCloseButton, MapToolbar } from '@/components/MapToolbar'
 import ColorPicker from '@/components/ColorPicker'
 import MapColorDropdown from '../activity/MapColorDropdown'
 import MapColorLegend from '../activity/MapColorLegend'
@@ -54,26 +54,9 @@ export function FullscreenMapControls({
   } = overlays
   return (
     <>
-      {/* Base-style tabs and heatmap */}
-      <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 flex-wrap">
-        <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
-          <MapLayerRow layers={base}>
-            {l => (
-              <button
-                key={l.key}
-                onClick={() => setBaseStyle(l.key)}
-                className={[
-                  'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                  baseStyle === l.key
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
-                ].join(' ')}
-              >
-                <MapLayerLabel layer={l} />
-              </button>
-            )}
-          </MapLayerRow>
-        </div>
+      {/* Base maps, heatmap and colour, beside the buttons for summits, photos and closing */}
+      <MapToolbar buttons={3}>
+        <MapLayerButtons layers={base} selectedKey={baseStyle} onSelect={setBaseStyle} />
         <div className="flex items-center gap-1 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md px-2 py-1">
           <button
             onClick={() => setShowHeatmap(v => !v)}
@@ -107,7 +90,7 @@ export function FullscreenMapControls({
             effectiveMode={metricColoring.effectiveMode}
           />
         )}
-      </div>
+      </MapToolbar>
 
       {/* Metric color legend */}
       {hasGps && metricColoring.scale && (
@@ -158,19 +141,7 @@ export function FullscreenMapControls({
         </button>
       )}
 
-      {/* Close button */}
-      <button
-        onClick={onClose}
-        className="absolute top-3 right-14 z-10 flex items-center justify-center w-9 h-9
-                     rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm
-                     text-neutral-700 dark:text-neutral-200 shadow-md cursor-pointer
-                     hover:bg-white dark:hover:bg-neutral-700 transition-colors"
-        title={t('components.mapFullscreen.closeEsc')}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
-          <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-        </svg>
-      </button>
+      <MapCloseButton title={t('components.mapFullscreen.closeEsc')} onClose={onClose} />
     </>
   )
 }

@@ -5,8 +5,7 @@ import { HelpCircle, Flame } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { escapeHtml } from '@/lib/html'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
-import { MapLayerRow } from '@/components/MapLayerGroups'
-import { MapLayerLabel } from '@/components/MapLayerLabel'
+import { MapLayerButtons } from '@/components/MapLayerGroups'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
 import { useCurrentUserId } from '@/providers/UserProvider'
@@ -855,26 +854,9 @@ export default function LiftInspectorMap({
       {/* Toolbar bottom-left — layer picker as inline pill-buttons + heatmap toggle
           as a sibling card. NavigationControl owns top-right (MapLibre default),
           legend sits top-left, controls bottom-left. */}
-      <div className="absolute bottom-3 left-3 z-10 flex items-center gap-1.5 flex-wrap pointer-events-auto">
+      <div className="absolute bottom-3 left-3 z-10 max-w-[calc(100%-1.5rem)] flex items-center gap-1.5 flex-wrap pointer-events-auto">
         {base.length > 1 && (
-          <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
-            <MapLayerRow layers={base}>
-              {l => (
-                <button
-                  key={l.key}
-                  onClick={() => setPickedLayerKey(l.key)}
-                  className={[
-                    'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                    selectedBaseKey === l.key
-                      ? 'bg-accent-DEFAULT text-white'
-                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
-                  ].join(' ')}
-                >
-                  <MapLayerLabel layer={l} />
-                </button>
-              )}
-            </MapLayerRow>
-          </div>
+          <MapLayerButtons layers={base} selectedKey={selectedBaseKey} onSelect={setPickedLayerKey} />
         )}
         <div className="flex items-center gap-1 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md px-2 py-1">
           <button

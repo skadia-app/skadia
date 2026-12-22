@@ -426,7 +426,7 @@ export default function PhotoGeoAssignmentOverlay({
             onDrop={handleMapDrop}
           >
             {/* Map style toggle */}
-            <div className="absolute top-2 left-2 z-10 flex rounded-lg overflow-hidden shadow-lg bg-neutral-900/90">
+            <div className="absolute top-2 left-2 z-10 max-w-[calc(100%-3.75rem)] flex flex-wrap rounded-lg overflow-hidden shadow-lg bg-neutral-900/90">
               <MapLayerRow layers={base}>
                 {l => (
                   <button

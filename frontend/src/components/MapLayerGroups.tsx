@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { MapLayer, MapLayerCategory } from '@/api/mapLayers'
+import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { groupByCategory } from '@/lib/mapLayerCategory'
 
 type GroupedLayer = Pick<MapLayer, 'category'>
@@ -27,6 +28,38 @@ export function MapLayerRow<Layer extends GroupedLayer>({ layers, children }: Ma
       </Fragment>
     )
   })
+}
+
+/** The choice of the base map on a map. It takes several lines where one is too long. */
+export function MapLayerButtons({
+  layers,
+  selectedKey,
+  onSelect,
+}: {
+  layers: readonly MapLayer[]
+  selectedKey: string
+  onSelect: (key: string) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
+      <MapLayerRow layers={layers}>
+        {layer => (
+          <button
+            key={layer.key}
+            type="button"
+            onClick={() => onSelect(layer.key)}
+            className={`px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              layer.key === selectedKey
+                ? 'bg-accent-DEFAULT text-white'
+                : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+            }`}
+          >
+            <MapLayerLabel layer={layer} />
+          </button>
+        )}
+      </MapLayerRow>
+    </div>
+  )
 }
 
 export function CategoryHeading({ id, category }: { id: string; category: MapLayerCategory }) {
