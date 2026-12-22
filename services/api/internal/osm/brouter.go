@@ -69,6 +69,10 @@ type SegmentCellResult struct {
 	// (cellHasRoutableWays). Nothing was written; an existing segment is
 	// left alone.
 	NoData bool
+	// Changed reports that another writer changed the segment during the
+	// build and left one the router can read, which stays; Bytes is its size
+	// and the build's result was dropped.
+	Changed bool
 }
 
 // mapCreatorSteps is the number of builder calls of a segment build.
@@ -97,7 +101,9 @@ func SegmentClipArgs(src, out string, b ExtractBBox) []string {
 // source is cut to b.Clip, the cuts are merged (one version per object), the
 // builder runs on the result in a working directory of its own inside
 // b.SegmentsDir, and only the target cell's segment is kept: it is renamed
-// into b.SegmentsDir, replacing an existing file atomically. The segments of
+// into b.SegmentsDir, replacing an existing file atomically, unless another
+// writer changed that file during the build: a segment the router can read
+// then stays (Changed), anything else is ErrSegmentChanged. The segments of
 // other cells the builder writes (the margin reaches into them) are
 // discarded. The working directory is removed when the call returns.
 //
@@ -118,6 +124,12 @@ func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResul
 	}
 	if err := os.MkdirAll(b.SegmentsDir, 0o755); err != nil {
 		return SegmentCellResult{}, fmt.Errorf("create segments dir: %w", err)
+	}
+	target := filepath.Join(b.SegmentsDir, b.Cell+".rd5")
+	// The result is installed only while the segment is still this one.
+	before, err := statSegment(target)
+	if err != nil {
+		return SegmentCellResult{}, fmt.Errorf("stat segment: %w", err)
 	}
 	work, err := os.MkdirTemp(b.SegmentsDir, SegmentBuildWorkPrefix+b.Cell+"-")
 	if err != nil {
@@ -193,7 +205,15 @@ func BuildSegmentCell(ctx context.Context, b SegmentCellBuild) (SegmentCellResul
 	case err != nil:
 		return SegmentCellResult{}, fmt.Errorf("stat built segment: %w", err)
 	}
-	if err := installSegmentFile(built, filepath.Join(b.SegmentsDir, b.Cell+".rd5")); err != nil {
+	if err := installSegmentFile(ctx, built, target, before); err != nil {
+		if errors.Is(err, ErrSegmentChanged) {
+			if v, verr := ReadLookupVersion(b.Paths.ProfilesDir); verr == nil {
+				if size, ok := readableSegment(target, v); ok {
+					slog.Info("brouter: segment changed by another writer during the build; it stays", "cell", b.Cell)
+					return SegmentCellResult{Bytes: size, Changed: true}, nil
+				}
+			}
+		}
 		return SegmentCellResult{}, fmt.Errorf("move built segment: %w", err)
 	}
 	slog.Info("brouter: segment built", "cell", b.Cell, "sources", len(b.Sources), "bytes", fi.Size())

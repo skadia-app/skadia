@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/fileutil"
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -418,7 +419,7 @@ func (c *Cleanup) cleanupCells(ctx context.Context, rep tasks.Reporter, flagged 
 			keep(f, err)
 			continue
 		}
-		n, err := deleteCellFiles(dir, cell)
+		n, err := deleteCellFiles(ctx, dir, cell)
 		freed += n
 		if err != nil {
 			keep(f, err)
@@ -509,8 +510,9 @@ func cellFiles(dir string, c Cell) ([]string, error) {
 // freed. Every path must stay inside dir (filepath.Rel), directories between
 // dir and the file must be real directories (no symbolic link leads out),
 // and only regular files are removed. Missing files are fine. Failures are
-// joined; the other files are still deleted.
-func deleteCellFiles(dir string, c Cell) (int64, error) {
+// joined; the other files are still deleted. A segment is removed under the
+// lock of its tile (osm.RemoveSegment).
+func deleteCellFiles(ctx context.Context, dir string, c Cell) (int64, error) {
 	paths, err := cellFiles(dir, c)
 	if err != nil {
 		return 0, err
@@ -521,6 +523,14 @@ func deleteCellFiles(dir string, c Cell) (int64, error) {
 		errs  []error
 	)
 	for _, p := range paths {
+		if c.Kind == KindBRouterSegment && filepath.Base(p) == c.ID()+".rd5" {
+			n, _, err := osm.RemoveSegment(ctx, base, c.ID(), 0)
+			freed += n
+			if err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
 		n, err := removeInside(base, p)
 		freed += n
 		if err != nil {

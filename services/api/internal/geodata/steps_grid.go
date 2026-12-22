@@ -275,7 +275,7 @@ func (k *skippedTiles) add(ids []uint32) {
 // finds them absent and records them empty instead of treating a stale file
 // as current. A skipped tile was not written by this run. Deletion uses the
 // path checks of the cleanup (deleteCellFiles).
-func (s *steps) removeSkipped(kind CellKind, ids []string, skipped *skippedTiles) error {
+func (s *steps) removeSkipped(ctx context.Context, kind CellKind, ids []string, skipped *skippedTiles) error {
 	skipped.mu.Lock()
 	tiles := slices.Clone(skipped.ids)
 	skipped.mu.Unlock()
@@ -300,7 +300,7 @@ func (s *steps) removeSkipped(kind CellKind, ids []string, skipped *skippedTiles
 			errs = append(errs, err)
 			continue
 		}
-		if _, err := deleteCellFiles(dir, c); err != nil {
+		if _, err := deleteCellFiles(ctx, dir, c); err != nil {
 			errs = append(errs, fmt.Errorf("remove stale %s %s: %w", kind, ids[i], err))
 		}
 	}
@@ -472,7 +472,7 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 	if err != nil {
 		return StepResult{}, &StepError{Code: CodeCoverageFailed, Message: err.Error(), Err: err}
 	}
-	if err := s.removeSkipped(KindCoverageTile, ids, &skipped); err != nil {
+	if err := s.removeSkipped(ctx, KindCoverageTile, ids, &skipped); err != nil {
 		return StepResult{}, err
 	}
 	after, recorded, err := s.recordCells(ctx, KindCoverageTile, ids)
@@ -570,7 +570,7 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 		res := StepResult{Wrote: s.tilesWrittenSince(ids, began)}
 		return res, &StepError{Code: CodeRoutingTilesFailed, Message: err.Error(), Err: err}
 	}
-	if err := s.removeSkipped(KindRoutingTile, ids, &skipped); err != nil {
+	if err := s.removeSkipped(ctx, KindRoutingTile, ids, &skipped); err != nil {
 		return StepResult{}, err
 	}
 	after, recorded, err := s.recordCells(ctx, KindRoutingTile, ids)

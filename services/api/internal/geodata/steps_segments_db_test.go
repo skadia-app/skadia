@@ -809,3 +809,58 @@ func TestSegments_FailedReplacementDistinguishesKnownMissing(t *testing.T) {
 		}
 	}
 }
+
+// A segment another writer changed during the download stays (the
+// downloader reports it as found on disk, Changed): the row records its
+// size, keeps the origin of the cell's row, so that a segment built here
+// stays one, and has no input version, so the next pass checks it again.
+func TestSegments_DownloadRecordsASegmentChangedMeanwhile(t *testing.T) {
+	e := newSegEnv(t, BRouterModeDownload)
+	a := e.h.addArea("sg-changed", FeatureRoutingBRouter)
+	a.BBox = segBBox
+	e.putBuiltSegment("E10_N45")
+	e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		out := make([]osm.SegmentOutcome, len(tiles))
+		for i, id := range tiles {
+			out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellSkipped, Changed: true, Bytes: 4200}
+		}
+		return out
+	}
+	res, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.DesiredRev}})
+	if err != nil || !res.Wrote || res.Stats.VolumeBytes[tasks.VolumeBRouter] != 4200+4200-2000 {
+		t.Fatalf("run: %+v %v", res, err)
+	}
+	rows := e.segRows()
+	for id, origin := range map[string]string{"E5_N45": OriginDownload, "E10_N45": OriginBuild} {
+		r := rows[id]
+		if r.State != ArtifactPresent || r.Origin == nil || *r.Origin != origin || r.InputVersion != nil ||
+			r.SizeBytes == nil || *r.SizeBytes != 4200 {
+			t.Fatalf("%s: %+v", id, r)
+		}
+	}
+}
+
+// A segment another writer changed during the build stays: the cell is
+// present with that file's size and no input version, so the next pass
+// builds it again.
+func TestSegments_BuildRecordsASegmentChangedMeanwhile(t *testing.T) {
+	e := newSegEnv(t, BRouterModeBuild)
+	a := e.importedArea("sg-bchanged", AreaKindCatalog, recBBox, []string{"sg-bchanged"}, FeatureOSMData, FeatureRoutingBRouter)
+	e.writeFile("sg-bchanged"+SourceFileSuffix, 4000)
+	e.build = func(b osm.SegmentCellBuild) (osm.SegmentCellResult, error) {
+		data := make([]byte, 4200) // the other writer's segment
+		if err := os.WriteFile(filepath.Join(b.SegmentsDir, b.Cell+".rd5"), data, 0o644); err != nil {
+			return osm.SegmentCellResult{}, err
+		}
+		return osm.SegmentCellResult{Bytes: int64(len(data)), Changed: true}, nil
+	}
+	res, err := e.run(StepBRouterSegments, StepInput{Area: a})
+	if err != nil || !res.Wrote || res.Stats.VolumeBytes[tasks.VolumeBRouter] != 4200 {
+		t.Fatalf("run: %+v %v", res, err)
+	}
+	r := e.segRows()["E10_N45"]
+	if r.State != ArtifactPresent || r.Origin == nil || *r.Origin != OriginBuild || r.InputVersion != nil ||
+		r.SizeBytes == nil || *r.SizeBytes != 4200 {
+		t.Fatalf("row %+v", r)
+	}
+}
