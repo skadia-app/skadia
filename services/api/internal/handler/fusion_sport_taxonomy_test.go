@@ -18,6 +18,9 @@ func TestApplyFusionSportSelectionPersistsTupleAndModifiers(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
 	activityID := insertMinimalActivity(t, db, userID)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_conflict_pending = true WHERE id = $1`, activityID); err != nil {
+		t.Fatal(err)
+	}
 
 	isElectric := true
 	isVirtual := true
@@ -31,12 +34,15 @@ func TestApplyFusionSportSelectionPersistsTupleAndModifiers(t *testing.T) {
 
 	var sportType string
 	var subType *string
-	var gotElectric, gotVirtual, gotHeatmap bool
+	var gotElectric, gotVirtual, gotHeatmap, pending bool
 	if err := pool.QueryRow(ctx, `
-		SELECT sport_type, sub_type, is_electric, is_virtual, exclude_from_heatmap
+		SELECT sport_type, sub_type, is_electric, is_virtual, exclude_from_heatmap, sport_conflict_pending
 		FROM activities WHERE id = $1`, activityID,
-	).Scan(&sportType, &subType, &gotElectric, &gotVirtual, &gotHeatmap); err != nil {
+	).Scan(&sportType, &subType, &gotElectric, &gotVirtual, &gotHeatmap, &pending); err != nil {
 		t.Fatalf("select activity: %v", err)
+	}
+	if pending {
+		t.Error("the choice left the question about the sport open")
 	}
 	if sportType != "cycling" || subType == nil || *subType != "mountain" {
 		t.Fatalf("tuple = %s/%v, want cycling/mountain", sportType, subType)

@@ -514,6 +514,7 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 		    is_virtual = $6,
 		    exclude_from_heatmap = CASE WHEN $6 THEN TRUE ELSE FALSE END,
 		    sport_type_is_manual = TRUE,
+		    sport_conflict_pending = FALSE,
 		    has_edits = TRUE
 		WHERE id = $1`,
 		mergedID, tuple.SportType, subType, isElectric, isIndoor, isVirtual,
