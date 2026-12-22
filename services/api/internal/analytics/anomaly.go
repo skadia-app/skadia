@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"sort"
 
@@ -13,6 +14,7 @@ const (
 	anomaliesCacheKey = "anomalies"
 	minDataPoints     = 14
 	windowDays        = 30
+	anomalyDays       = 90
 	zscoreThreshold   = 2.0 // absolute value; anomaly when |z| >= 2
 )
 
@@ -33,53 +35,13 @@ type AnomalyEntry struct {
 	Details         []AnomalyDetail `json:"details"`
 }
 
-// metricQuery describes a single metric's SQL query.
-type metricQuery struct {
-	name  string
-	query string
-}
-
-var anomalyMetrics = []metricQuery{
-	{
-		name: "resting_hr",
-		query: `
-			SELECT measured_at_utc::date AS date,
-			       (extra_data->>'resting_hr')::float AS value
-			FROM health_snapshots
-			WHERE user_id = $1
-			  AND measured_at_utc > NOW() - interval '90 days'
-			  AND extra_data->>'resting_hr' IS NOT NULL
-			ORDER BY measured_at_utc::date
-		`,
-	},
-	{name: "hrv_rmssd"}, // the shared value of the day, see database.HRVDays
-	{
-		name: "sleep_score",
-		query: `
-			SELECT calendar_date AS date, score_overall::float AS value
-			FROM health_sleep
-			WHERE user_id = $1
-			  AND calendar_date > CURRENT_DATE - 90
-			  AND score_overall IS NOT NULL
-			ORDER BY calendar_date
-		`,
-	},
-	{
-		name: "spo2",
-		query: `
-			SELECT measured_at_utc::date AS date, AVG(spo2_pct) AS value
-			FROM health_spo2
-			WHERE user_id = $1
-			  AND measured_at_utc > NOW() - interval '90 days'
-			GROUP BY 1
-			ORDER BY 1
-		`,
-	},
-}
+var anomalyMetrics = []string{"resting_hr", "hrv_rmssd", "sleep_score", "spo2"}
 
 // DetectAnomalies erkennt Anomalien via Rolling Z-Score über HRV, Resting HR,
 // Sleep und SpO2. Flaggt Werte mit |z| >= 2.0.
 // Schreibt das Ergebnis in analytics_cache (key: "anomalies").
+//
+// A metric that cannot be read does not keep the others from being checked.
 //
 // Graceful skip: weniger als 14 Datenpunkte pro Metrik → Metrik überspringen.
 func DetectAnomalies(ctx context.Context, db *database.DB, userID string) error {
@@ -88,15 +50,13 @@ func DetectAnomalies(ctx context.Context, db *database.DB, userID string) error 
 
 	sevRank := map[string]int{"low": 0, "medium": 1, "high": 2}
 
-	for _, mq := range anomalyMetrics {
-		var daily map[string]float64
-		var err error
-		if mq.query == "" {
-			daily, err = db.RecentHRVByDay(ctx, userID, 90)
-		} else {
-			daily, err = fetchDailyValues(ctx, db, mq.query, userID)
-		}
-		if err != nil || len(daily) < minDataPoints {
+	series, failed := fetchDailySeriesSet(ctx, db, userID, anomalyMetrics, anomalyDays)
+	if len(series) == 0 {
+		return failed
+	}
+	for _, metric := range anomalyMetrics {
+		daily := series[metric]
+		if len(daily) < minDataPoints {
 			continue
 		}
 
@@ -143,9 +103,9 @@ func DetectAnomalies(ctx context.Context, db *database.DB, userID string) error 
 				entry.Severity = severity
 			}
 
-			entry.AffectedMetrics = append(entry.AffectedMetrics, mq.name)
+			entry.AffectedMetrics = append(entry.AffectedMetrics, metric)
 			entry.Details = append(entry.Details, AnomalyDetail{
-				Metric:       mq.name,
+				Metric:       metric,
 				Value:        roundN(values[i], 2),
 				ZScore:       roundN(zscore, 3),
 				BaselineMean: roundN(baselineMean, 2),
@@ -167,29 +127,7 @@ func DetectAnomalies(ctx context.Context, db *database.DB, userID string) error 
 	if err != nil {
 		return err
 	}
-	return db.UpsertAnalyticsCache(ctx, userID, anomaliesCacheKey, data)
-}
-
-// fetchDailyValues führt eine Metrik-Abfrage aus und gibt eine date->value Map zurück.
-// Die Abfrage muss zwei Spalten zurückgeben: date (date/string) und value (float64).
-// Beim gleichen Datum gewinnt der letzte Wert (Deduplizierung).
-func fetchDailyValues(ctx context.Context, db *database.DB, query, userID string) (map[string]float64, error) {
-	rows, err := db.Pool.Query(ctx, query, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	daily := make(map[string]float64)
-	for rows.Next() {
-		var dateStr string
-		var val float64
-		if err := rows.Scan(&dateStr, &val); err != nil {
-			continue
-		}
-		daily[dateStr] = val
-	}
-	return daily, rows.Err()
+	return errors.Join(failed, db.UpsertAnalyticsCache(ctx, userID, anomaliesCacheKey, data))
 }
 
 // sortedKeys gibt die Keys einer map[string]float64 sortiert zurück.
