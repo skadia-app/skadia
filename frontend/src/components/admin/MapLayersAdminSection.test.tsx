@@ -1,6 +1,6 @@
 // Tests for MapLayersAdminSection
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
@@ -270,13 +270,73 @@ describe('MapLayersAdminSection', () => {
     expect(body.sort_order).toBe(3)
   })
 
-  it('saves another order of the layers', async () => {
+  it('saves another order and takes the next move from the list it has led to', async () => {
+    const [first, second] = [1, 2].map(id => ({
+      ...SYSTEM_LAYER,
+      id,
+      key: `map-${id}`,
+      name: `Map ${id}`,
+      sort_order: id,
+    }))
+    mockFetchAdminMapLayers.mockResolvedValue({ ...MOCK_RESPONSE, layers: [first, second] })
     render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
-    fireEvent.click(await screen.findByRole('button', { name: 'Mein Overlay nach oben' }))
-    await waitFor(() => expect(mockBulkSortMapLayers).toHaveBeenCalledOnce())
+    const button = await screen.findByRole('button', { name: 'Map 2 nach oben' })
+    let answer = (_: unknown) => {}
+    mockFetchAdminMapLayers.mockReturnValue(new Promise(resolve => (answer = resolve)))
+    fireEvent.click(button)
+    await waitFor(() => expect(mockFetchAdminMapLayers).toHaveBeenCalledTimes(2))
     expect(mockBulkSortMapLayers.mock.calls[0][0]).toEqual([
       { id: 2, sort_order: 1 },
       { id: 1, sort_order: 2 },
+    ])
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole('button', { name: 'Map 1 nach unten' }))
+    expect(mockBulkSortMapLayers).toHaveBeenCalledOnce()
+
+    answer({
+      ...MOCK_RESPONSE,
+      layers: [
+        { ...second, sort_order: 1 },
+        { ...first, sort_order: 2 },
+      ],
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Map 1 nach oben' })).toHaveAttribute('aria-disabled', 'false'),
+    )
+  })
+
+  it('moves base maps and overlays each among themselves', async () => {
+    const layer = (id: number, sort_order: number, extra: Partial<MapLayer>) => ({
+      ...SYSTEM_LAYER,
+      id,
+      key: `map-${id}`,
+      name: `Map ${id}`,
+      sort_order,
+      ...extra,
+    })
+    mockFetchAdminMapLayers.mockResolvedValue({
+      ...MOCK_RESPONSE,
+      layers: [
+        layer(1, 1, { category: 'topographic' }),
+        layer(2, 2, { category: 'topographic' }),
+        layer(3, 3, { category: 'topographic' }),
+        layer(4, 8, {}),
+        // Added before layers had a category or a position of their own.
+        layer(5, 0, { role: 'overlay' }),
+      ],
+    })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    const maps = within(await screen.findByRole('region', { name: 'Basiskarten' }))
+    expect(maps.getAllByRole('list').map(list => list.textContent?.match(/Map \d/g))).toEqual([
+      ['Map 1', 'Map 2', 'Map 3'],
+      ['Map 4'],
+    ])
+    expect(within(screen.getByRole('region', { name: 'Overlays' })).getByText('Map 5')).toBeInTheDocument()
+    fireEvent.click(maps.getByRole('button', { name: 'Map 3 nach oben' }))
+    await waitFor(() => expect(mockBulkSortMapLayers).toHaveBeenCalledOnce())
+    expect(mockBulkSortMapLayers.mock.calls[0][0]).toEqual([
+      { id: 3, sort_order: 2 },
+      { id: 2, sort_order: 3 },
     ])
   })
 
@@ -441,6 +501,18 @@ describe('MapLayersAdminSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Layer hinzufügen' }))
     expect(await screen.findByLabelText('Quelle')).toBeEnabled()
     expect(screen.getByLabelText('Überlagerung')).toBeEnabled()
+  })
+
+  it('changes the category of a shipped layer', async () => {
+    const shipped = { ...SYSTEM_LAYER, category: 'topographic' }
+    mockFetchAdminMapLayers.mockResolvedValue({ ...MOCK_RESPONSE, layers: [shipped] })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    expect(await screen.findByLabelText('Kategorie')).toHaveDisplayValue('Topografie')
+    fireEvent.change(screen.getByLabelText('Kategorie'), { target: { value: 'relief' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchMapLayer).toHaveBeenCalledOnce())
+    expect(mockPatchMapLayer.mock.calls[0].slice(0, 2)).toEqual([1, { category: 'relief' }])
   })
 
   it('deletes a layer only after a confirmation', async () => {

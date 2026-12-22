@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { BrowserRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { LayerPanel, type LayerPanelProps } from './LayerPanel'
-import type { UserMapLayer } from '@/api/mapLayers'
+import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import type { CoverageOverlayState } from '@/hooks/useCoverageOverlays'
 import type { MapOverlayState } from '@/lib/mapFilterState'
 import type { OverlayStatus } from '@/lib/vectorOverlay'
@@ -64,6 +64,7 @@ function renderPanel(
   onLiveOpacityPreview = vi.fn(),
   overrides: Partial<UserMapLayer> = {},
   overlayStatus: LayerPanelProps['overlayStatus'] = {},
+  systemOverlays: MapLayer[] = [],
 ) {
   return render(
     <BrowserRouter>
@@ -75,7 +76,7 @@ function renderPanel(
         coverageState={coverageState}
         onCoverageUpdate={vi.fn()}
         onCoverageToggleLayer={vi.fn()}
-        systemOverlays={[]}
+        systemOverlays={systemOverlays}
         systemOverlayEnabled={{}}
         systemOverlayOpacity={{}}
         onToggleSystemOverlay={vi.fn()}
@@ -240,5 +241,43 @@ describe('LayerPanel legend', () => {
     expect(legend()).not.toBeInTheDocument()
     expand()
     expect(legend()).toBeInTheDocument()
+  })
+})
+
+describe('LayerPanel overlays of the installation', () => {
+  const overlay = (id: number, name: string, category: MapLayer['category']): MapLayer => ({
+    ...userLayer(1),
+    id,
+    name,
+    category,
+    key: `overlay-${id}`,
+    scope: 'instance',
+    is_system: false,
+  })
+  const groups = () =>
+    screen.queryAllByRole('group').map(group => [
+      group.getAttribute('aria-labelledby') &&
+        document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent,
+      within(group)
+        .getAllByText(/^Overlay \d$/)
+        .map(name => name.textContent),
+    ])
+
+  it('lists them by category', () => {
+    renderPanel(80, vi.fn(), vi.fn(), {}, {}, [
+      overlay(1, 'Overlay 1', 'weather'),
+      overlay(2, 'Overlay 2', 'nature'),
+      overlay(3, 'Overlay 3', 'weather'),
+    ])
+    expect(groups()).toEqual([
+      ['Wetter', ['Overlay 1', 'Overlay 3']],
+      ['Natur', ['Overlay 2']],
+    ])
+  })
+
+  it('needs no heading for a single category', () => {
+    renderPanel(80, vi.fn(), vi.fn(), {}, {}, [overlay(1, 'Overlay 1', 'weather')])
+    expect(screen.getByText('Overlay 1')).toBeInTheDocument()
+    expect(groups()).toEqual([])
   })
 })

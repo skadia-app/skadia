@@ -7,6 +7,7 @@ import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { patchActivityPhotoLocation, isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { MapLayerRow } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { apiDownload } from '@/api/client'
@@ -425,20 +426,22 @@ export default function PhotoGeoAssignmentOverlay({
             onDrop={handleMapDrop}
           >
             {/* Map style toggle */}
-            <div className="absolute top-2 left-2 z-10 flex rounded-lg overflow-hidden shadow-lg">
-              {base.map(l => (
-                <button
-                  key={l.key}
-                  onClick={() => setBaseStyle(l.key)}
-                  className={`px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
-                    selectedKey === l.key
-                      ? 'bg-accent-DEFAULT text-white'
-                      : 'bg-neutral-900/90 text-neutral-300 hover:bg-neutral-800 hover:text-white'
-                  }`}
-                >
-                  <MapLayerLabel layer={l} />
-                </button>
-              ))}
+            <div className="absolute top-2 left-2 z-10 flex rounded-lg overflow-hidden shadow-lg bg-neutral-900/90">
+              <MapLayerRow layers={base}>
+                {l => (
+                  <button
+                    key={l.key}
+                    onClick={() => setBaseStyle(l.key)}
+                    className={`px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
+                      selectedKey === l.key
+                        ? 'bg-accent-DEFAULT text-white'
+                        : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
+                    }`}
+                  >
+                    <MapLayerLabel layer={l} />
+                  </button>
+                )}
+              </MapLayerRow>
             </div>
 
             {/* Drag hint */}

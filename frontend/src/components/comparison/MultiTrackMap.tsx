@@ -12,6 +12,7 @@ import { apiClient } from '@/api/client'
 import ColorPicker from '@/components/ColorPicker'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { MapLayerRow } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import {
@@ -235,20 +236,22 @@ export default function MultiTrackMap({
       {showStyleSwitcher && (
         <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 flex-wrap pointer-events-auto">
           <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
-            {base.map(l => (
-              <button
-                key={l.key}
-                onClick={() => setBaseStyle(l.key)}
-                className={[
-                  'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                  selectedKey === l.key
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
-                ].join(' ')}
-              >
-                <MapLayerLabel layer={l} />
-              </button>
-            ))}
+            <MapLayerRow layers={base}>
+              {l => (
+                <button
+                  key={l.key}
+                  onClick={() => setBaseStyle(l.key)}
+                  className={[
+                    'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                    selectedKey === l.key
+                      ? 'bg-accent-DEFAULT text-white'
+                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
+                  ].join(' ')}
+                >
+                  <MapLayerLabel layer={l} />
+                </button>
+              )}
+            </MapLayerRow>
           </div>
           {showHeatmapProp && (
             <div className="flex items-center gap-1 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md px-2 py-1">

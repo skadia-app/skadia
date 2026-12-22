@@ -11,11 +11,11 @@ import {
 } from '@/lib/mapLayerTemplates'
 import { formatDateOnly } from '@/lib/taskLabels'
 
-/** The templates of each region and topic, in the order of the catalog. */
+/** The templates of each region and category, in the order of the catalog. */
 function groups(templates: readonly MapLayerTemplate[]): MapLayerTemplate[][] {
   const found = new Map<string, MapLayerTemplate[]>()
   for (const template of templates) {
-    const key = `${template.region}/${template.topic}`
+    const key = `${template.region}/${template.category}`
     found.set(key, [...(found.get(key) ?? []), template])
   }
   return [...found.values()]
@@ -71,7 +71,7 @@ export default function MapTemplateField({ id, form, onChange }: MapTemplateFiel
             key={templates[0].id}
             label={t('mapLayerTemplates.group', {
               region: t(`mapLayerTemplates.regions.${templates[0].region}`),
-              topic: t(`mapLayerTemplates.topics.${templates[0].topic}`),
+              category: t(`mapLayers.categories.${templates[0].category}`),
             })}
           >
             {templates.map(({ id: templateId }) => (

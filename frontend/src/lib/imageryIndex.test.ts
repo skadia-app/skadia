@@ -49,6 +49,7 @@ describe('entries of the index', () => {
     const form = imageryForm(entry, SHOWN)
     expect(form).toMatchObject({
       name: 'Karte luftbild',
+      category: 'aerial',
       role: 'base',
       url_template: 'https://tiles.example.org/luftbild/{z}/{x}/{y}.jpg',
       attribution: '<a href="https://example.org/">Amt &amp; Söhne</a>',

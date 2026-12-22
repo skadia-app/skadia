@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Mountain } from 'lucide-react'
+import { MapLayerRow } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
 import ColorPicker from '@/components/ColorPicker'
 import MapColorDropdown from '../activity/MapColorDropdown'
@@ -56,20 +57,22 @@ export function FullscreenMapControls({
       {/* Base-style tabs and heatmap */}
       <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 flex-wrap">
         <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
-          {base.map(l => (
-            <button
-              key={l.key}
-              onClick={() => setBaseStyle(l.key)}
-              className={[
-                'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                baseStyle === l.key
-                  ? 'bg-accent-DEFAULT text-white'
-                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
-              ].join(' ')}
-            >
-              <MapLayerLabel layer={l} />
-            </button>
-          ))}
+          <MapLayerRow layers={base}>
+            {l => (
+              <button
+                key={l.key}
+                onClick={() => setBaseStyle(l.key)}
+                className={[
+                  'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                  baseStyle === l.key
+                    ? 'bg-accent-DEFAULT text-white'
+                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
+                ].join(' ')}
+              >
+                <MapLayerLabel layer={l} />
+              </button>
+            )}
+          </MapLayerRow>
         </div>
         <div className="flex items-center gap-1 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md px-2 py-1">
           <button

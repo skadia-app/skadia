@@ -9,6 +9,7 @@ import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
 import OverlayLegend from '@/components/OverlayLegend'
 import OverlayStatusNote from '@/components/OverlayStatusNote'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
+import { MapLayerSections } from '@/components/MapLayerGroups'
 import { mapLayerId } from '@/lib/mapLayerSource'
 import { hasOverlayService } from '@/lib/overlayService'
 import { userMapLayerId } from '@/lib/userMapLayer'
@@ -833,17 +834,19 @@ function BelowZone(
       {props.systemOverlays.length > 0 && (
         <>
           <div className="mt-1 mb-0.5 mx-2 border-t border-neutral-200 dark:border-neutral-700" />
-          {props.systemOverlays.map(layer => (
-            <InstanceOverlayRow
-              key={layer.key}
-              layer={layer}
-              status={props.overlayStatus[mapLayerId(layer)]}
-              enabled={props.systemOverlayEnabled[layer.key] ?? false}
-              opacity={props.systemOverlayOpacity[layer.key] ?? layer.default_opacity}
-              onToggle={props.onToggleSystemOverlay}
-              onSetOpacity={props.onSetSystemOverlayOpacity}
-            />
-          ))}
+          <MapLayerSections layers={props.systemOverlays} headingClassName="px-2 pt-1 pb-0.5">
+            {layer => (
+              <InstanceOverlayRow
+                key={layer.key}
+                layer={layer}
+                status={props.overlayStatus[mapLayerId(layer)]}
+                enabled={props.systemOverlayEnabled[layer.key] ?? false}
+                opacity={props.systemOverlayOpacity[layer.key] ?? layer.default_opacity}
+                onToggle={props.onToggleSystemOverlay}
+                onSetOpacity={props.onSetSystemOverlayOpacity}
+              />
+            )}
+          </MapLayerSections>
         </>
       )}
     </div>

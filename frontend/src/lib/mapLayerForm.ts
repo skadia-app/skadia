@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 import { ApiError } from '@/api/client'
-import type { MapLayer, MapLayerRole, MapLayerSourceKind, UserMapLayer } from '@/api/mapLayers'
+import type { MapLayer, MapLayerCategory, MapLayerRole, MapLayerSourceKind, UserMapLayer } from '@/api/mapLayers'
 import { AREA_FIELDS, type AreaField, parseArea } from '@/lib/mapLayerArea'
 import { layerTileSize, layerTileTemplate } from '@/lib/mapLayerSource'
 import {
@@ -17,6 +17,7 @@ import {
 export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSourceKind>
   extends Record<AreaField, string> {
   name: string
+  category: MapLayerCategory
   role: MapLayerRole
   source_kind: SourceKind
   url_template: string
@@ -50,6 +51,7 @@ export const SECRET_MAX_LENGTH = 1024
 export function emptyLayerForm(role: MapLayerRole): MapLayerForm<'raster_tiles'> {
   return {
     name: '',
+    category: 'other',
     role,
     source_kind: 'raster_tiles',
     url_template: '',
@@ -87,11 +89,12 @@ type FormLayer = Pick<
   | AreaField
 > &
   // A template is a map the browser loads.
-  Partial<Pick<MapLayer, 'proxy_through_backend' | 'auth_header'>>
+  Partial<Pick<MapLayer, 'category' | 'proxy_through_backend' | 'auth_header'>>
 
 export function layerToForm<Layer extends FormLayer>(layer: Layer): MapLayerForm<Layer['source_kind']> {
   return {
     name: layer.name,
+    category: layer.category ?? 'other',
     role: layer.role,
     source_kind: layer.source_kind,
     url_template: layer.url_template ?? '',
@@ -237,6 +240,7 @@ export function layerFormValues<SourceKind extends MapLayerSourceKind>(
   const [west, south, east, north] = formArea(form).area ?? [null, null, null, null]
   return {
     name: form.name,
+    category: form.category,
     role: form.role,
     source_kind: form.source_kind as SourceKind,
     // Only the address that belongs to the kind of source; the API clears the other.

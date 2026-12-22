@@ -9,7 +9,7 @@ import {
   type MapLayerForm,
   NAME_MAX_LENGTH,
 } from '@/lib/mapLayerForm'
-import type { MapLayerRole } from '@/api/mapLayers'
+import type { MapLayerCategory, MapLayerRole } from '@/api/mapLayers'
 
 /** Why the map cannot show a layer. */
 export type LayerProblem = 'projection' | 'scale' | 'format' | 'size' | 'grid' | 'levelNames' | 'parameters'
@@ -176,6 +176,7 @@ export const uniqueStyles = (styles: MapServiceLayer['styles']): MapServiceLayer
 interface RasterMap {
   /** Titles of the layers it shows. */
   titles: string[]
+  category?: MapLayerCategory
   role: MapLayerRole
   address: string
   provider: string | null
@@ -190,6 +191,7 @@ interface RasterMap {
 export function rasterForm(map: RasterMap): MapLayerForm<'raster_tiles'> {
   return layerToForm({
     name: layerName(map.titles),
+    category: map.category,
     role: map.role,
     source_kind: 'raster_tiles' as const,
     url_template: map.address,
