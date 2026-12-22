@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
+	exec(bestEffortDown)
 	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
 	exec(zoneProfileDown)
 	_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
@@ -91,6 +93,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
+			exec("later best effort request rules downgrade", bestEffortDown)
 			_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
 			exec("later gear removals downgrade", gearRemovalsDown)
 			var targets []string
@@ -199,6 +203,10 @@ func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testin
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
+			if _, err := tx.Exec(ctx, bestEffortDown); err != nil {
+				t.Fatal(err)
+			}
 			_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
 			if _, err := tx.Exec(ctx, gearRemovalsDown); err != nil {
 				t.Fatal(err)

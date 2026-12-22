@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -38,15 +39,10 @@ func withOptionalSavepoint(ctx context.Context, q dbQueryer, fn func(dbQueryer) 
 	}
 	var runErr error
 	if tx, ok := q.(pgx.Tx); ok {
-		sp, err := tx.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		if err := fn(sp); err != nil {
-			_ = sp.Rollback(ctx)
-			runErr = err
-		} else {
-			return sp.Commit(ctx)
+		var txErr error
+		runErr, txErr = runReadSavepoint(ctx, tx, func(sp pgx.Tx) error { return fn(sp) })
+		if txErr != nil {
+			return txErr
 		}
 	} else {
 		runErr = fn(q)
@@ -58,6 +54,31 @@ func withOptionalSavepoint(ctx context.Context, q dbQueryer, fn func(dbQueryer) 
 		return nil
 	}
 	return runErr
+}
+
+// runReadSavepoint separates an optional leaf error from failure to restore
+// the existing transaction. A canceled or broken transaction is never optional.
+func runReadSavepoint(ctx context.Context, tx pgx.Tx, read func(pgx.Tx) error) (readErr, txErr error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin read savepoint: %w", err)
+	}
+	if err := read(sp); err != nil {
+		if rollbackErr := sp.Rollback(ctx); rollbackErr != nil {
+			return nil, fmt.Errorf("roll back read savepoint: %w", errors.Join(err, rollbackErr))
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		return err, nil
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("release read savepoint: %w", err)
+	}
+	return nil, nil
 }
 
 func isOptionalMetadataIgnorableErr(err error) bool {
