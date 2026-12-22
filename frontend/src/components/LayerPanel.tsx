@@ -856,14 +856,13 @@ function BelowZone(
 
 // ---------- Panel ----------
 
-export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'right'; buttonRounded?: boolean }) {
+export function LayerPanel(props: LayerPanelProps & { buttonRounded?: boolean }) {
   const { t } = useTranslation()
   const [localOpen, setLocalOpen] = useState(false)
   const open = props.open !== undefined ? props.open : localOpen
   const setOpen = props.onOpenChange ?? setLocalOpen
   const titleId = useId()
   const dnd = useLayerDrag(props.onMoveTo)
-  const align = props.panelAlign ?? 'right'
   const buttonRounded = props.buttonRounded ?? false
 
   const anyActive =
@@ -875,13 +874,14 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
     props.systemOverlays.some(l => props.systemOverlayEnabled[l.key])
 
   return (
-    <div className={`relative flex flex-col gap-1 ${align === 'right' ? 'items-end' : 'items-start'}`}>
+    // The panel stays within the row of the caller, however short it is.
+    <div className="flex flex-col gap-1">
       {open && (
         <div
           id={`layer-panel-${titleId}`}
           role="region"
           aria-labelledby={titleId}
-          className={`absolute bottom-full mb-1 ${align === 'right' ? 'right-0' : 'left-0'} w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-xl overflow-hidden`}
+          className="absolute bottom-full mb-1 left-[max(0px,calc(100%-18rem))] w-[min(18rem,calc(100vw-2rem))] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-xl overflow-hidden"
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-200 dark:border-neutral-700">
             <span
@@ -947,10 +947,8 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
         aria-label={open ? t('map.layers.close') : t('map.layers.open')}
         aria-expanded={open}
         title={t('map.layers.title')}
-        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer flex-shrink-0 ${
-          buttonRounded
-            ? 'rounded-lg border border-neutral-300 dark:border-neutral-600 shadow-md backdrop-blur-sm'
-            : 'rounded-r-lg'
+        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer flex-shrink-0 backdrop-blur-sm ${
+          buttonRounded ? 'rounded-lg border border-neutral-300 dark:border-neutral-600 shadow-md' : 'rounded-r-lg'
         } ${
           open || anyActive
             ? 'bg-accent-DEFAULT text-white border-transparent'
