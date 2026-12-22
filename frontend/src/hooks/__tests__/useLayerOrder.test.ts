@@ -13,6 +13,18 @@ describe('useLayerOrder summit ids', () => {
     localStorage.clear()
   })
 
+  it('keeps the place of a saved user layer but takes over its new ids', () => {
+    const saved = (id: string) => ({ key: 'user-5', zone: 'above', maplibreIds: [id] })
+    localStorage.setItem(LS_KEY, JSON.stringify([saved('old-id')]))
+    const { result } = renderHook(() => useLayerOrder())
+    act(() => result.current.addUserEntry('user-5', 'below', ['new-id']))
+    expect(result.current.layerEntries[0]).toEqual(saved('new-id'))
+    expect(JSON.parse(localStorage.getItem(LS_KEY) ?? '[]')[0]).toEqual(saved('new-id'))
+    const before = result.current.layerEntries
+    act(() => result.current.addUserEntry('user-5', 'below', ['new-id']))
+    expect(result.current.layerEntries).toBe(before)
+  })
+
   it('picks up the visited summit layer in a saved order that knows only the unvisited one', () => {
     localStorage.setItem(
       LS_KEY,

@@ -1,11 +1,20 @@
-import { apiClient } from './client'
+import { ApiError, apiClient } from './client'
 
 export type MapLayerRole = 'base' | 'overlay'
 export type MapLayerSourceKind = 'raster_tiles' | 'vector_style' | 'protomaps_offline'
 
+/** Who provides a map: the installation, for everybody, or the user, for themselves. */
+type MapLayerScope = 'instance' | 'user'
+
 export interface MapLayer {
   id: number
+  /**
+   * Unique among the maps of the installation and among those of the user. New
+   * ones cannot share a key; an older map of the installation may.
+   */
   key: string
+  /** Set when the map is loaded; the API does not send it. */
+  scope: MapLayerScope
   role: MapLayerRole
   name: string
   source_kind: MapLayerSourceKind
@@ -22,6 +31,7 @@ export interface MapLayer {
   bounds_east?: number
   bounds_north?: number
   default_opacity: number
+  /** Shipped with Skadia: keeps its address and cannot be deleted. Says nothing about the owner. */
   is_system: boolean
   enabled: boolean
   sort_order: number
@@ -100,24 +110,32 @@ type ClearableField =
 type LayerChanges<Layer> = Partial<Omit<Layer, ClearableField>> & {
   [Field in ClearableField & keyof Layer]?: Layer[Field] | null
 }
-export type MapLayerChanges = LayerChanges<MapLayer>
+export type MapLayerChanges = LayerChanges<Omit<MapLayer, 'scope'>>
 export type UserMapLayerChanges = LayerChanges<UserMapLayer>
 
-// Public-authenticated: GET /api/v1/map-layers
-export async function fetchMapLayers(): Promise<{
+export interface MapLayerCatalog {
   layers: MapLayer[]
   system_visibility: Record<string, SystemLayerVisibility>
-}> {
-  return apiClient('/map-layers')
+}
+
+async function fetchCatalog(path: string): Promise<MapLayerCatalog> {
+  const catalog = await apiClient<{
+    // null when there are none
+    layers: Omit<MapLayer, 'scope'>[] | null
+    system_visibility: Record<string, SystemLayerVisibility>
+  }>(path)
+  return { ...catalog, layers: (catalog.layers ?? []).map(layer => ({ ...layer, scope: 'instance' })) }
+}
+
+// Public-authenticated: GET /api/v1/map-layers
+export async function fetchMapLayers(): Promise<MapLayerCatalog> {
+  return fetchCatalog('/map-layers')
 }
 
 // Admin-only: GET /api/v1/admin/map-layers — includes disabled layers so the
 // admin UI can re-enable them. Same response shape as fetchMapLayers.
-export async function fetchAdminMapLayers(): Promise<{
-  layers: MapLayer[]
-  system_visibility: Record<string, SystemLayerVisibility>
-}> {
-  return apiClient('/admin/map-layers')
+export async function fetchAdminMapLayers(): Promise<MapLayerCatalog> {
+  return fetchCatalog('/admin/map-layers')
 }
 
 // Public (no auth): GET /api/v1/system-layers/keys
@@ -125,8 +143,17 @@ export async function fetchSystemLayerKeys(): Promise<SystemLayerDescriptor[]> {
   return apiClient('/system-layers/keys')
 }
 
+/** Deletes a layer. One that is gone already, e.g. deleted in another tab, counts as deleted. */
+async function deleteLayer(path: string): Promise<void> {
+  try {
+    await apiClient(path, { method: 'DELETE' })
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 404)) throw err
+  }
+}
+
 // Admin CRUD — routes under /api/v1/admin/map-layers
-export async function createMapLayer(body: MapLayerChanges): Promise<MapLayer> {
+export async function createMapLayer(body: MapLayerChanges): Promise<Omit<MapLayer, 'scope'>> {
   return apiClient('/admin/map-layers', { method: 'POST', body })
 }
 
@@ -144,7 +171,7 @@ export async function patchMapLayer(id: number, body: MapLayerChanges, ifMatchUp
 }
 
 export async function deleteMapLayer(id: number): Promise<void> {
-  await apiClient(`/admin/map-layers/${id}`, { method: 'DELETE' })
+  await deleteLayer(`/admin/map-layers/${id}`)
 }
 
 export async function bulkSortMapLayers(items: { id: number; sort_order: number }[]): Promise<void> {
@@ -172,7 +199,7 @@ export async function patchUserMapLayer(id: number, body: UserMapLayerChanges): 
 }
 
 export async function deleteUserMapLayer(id: number): Promise<void> {
-  await apiClient(`/map-layers/user/${id}`, { method: 'DELETE' })
+  await deleteLayer(`/map-layers/user/${id}`)
 }
 
 export async function bulkSortUserMapLayers(items: { id: number; sort_order: number }[]): Promise<void> {

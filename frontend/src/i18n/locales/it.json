@@ -313,6 +313,7 @@
       "invalid": "La zona non è valida. L'ovest deve essere minore dell'est e il sud minore del nord. Le longitudini vanno da -180 a 180, le latitudini da -85,0511 a 85,0511."
     },
     "changedMeanwhile": "Il layer è stato modificato nel frattempo. Aprilo di nuovo e ripeti la modifica.",
+    "deletedMeanwhile": "Il layer è stato eliminato nel frattempo.",
     "labelsPeaks": {
       "label": "La mappa base mostra i nomi delle vette",
       "hint": "Seleziona questa opzione se questa mappa base mostra già i nomi delle vette. Skadia scrive allora i nomi delle vette solo dove servono."
@@ -372,7 +373,7 @@
     "deleteConfirmTitle": "Eliminare layer?",
     "deleteConfirmMsg": "Eliminare definitivamente \"{{name}}\"?",
     "deleteConfirmLabel": "Elimina",
-    "systemDeleteDisabled": "I layer di sistema non possono essere eliminati",
+    "systemDeleteDisabled": "I layer che fanno parte di Skadia non possono essere eliminati",
     "loading": "Caricamento layer...",
     "fields": {
       "name": "Nome",
@@ -386,14 +387,15 @@
       "defaultOpacity": "Opacità predefinita (%)",
       "enabled": "Attivo",
       "requiresCapability": "Richiede capacità",
-      "capabilityNone": "(nessuna)"
+      "capabilityNone": "(nessuna)",
+      "fixedAfterCreate": "Ruolo e fonte non possono più essere modificati dopo la creazione.",
+      "fixedShipped": "Questo layer fa parte di Skadia. Ruolo, fonte, indirizzo, dimensione dei riquadri, zona e capacità richiesta sono fissi."
     },
     "toasts": {
       "created": "Layer creato",
       "updated": "Layer salvato",
       "deleted": "Layer eliminato",
       "sortSaved": "Ordine salvato",
-      "fieldImmutable": "Questi campi non possono essere modificati dopo la creazione",
       "privateAddress": "Gli indirizzi privati non sono consentiti"
     },
     "systemVisibility": {

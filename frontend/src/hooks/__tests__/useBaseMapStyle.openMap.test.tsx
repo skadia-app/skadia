@@ -45,6 +45,7 @@ const layer: MapLayer = {
   source_kind: 'raster_tiles',
   url_template: 'https://tiles.example.test/v1/{z}/{x}/{y}.png',
   default_opacity: 100,
+  scope: 'instance',
   is_system: true,
   enabled: true,
   sort_order: 1,

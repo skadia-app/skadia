@@ -59,6 +59,7 @@ const SYSTEM_LAYER: MapLayer = {
   min_zoom: 0,
   max_zoom: 19,
   default_opacity: 1,
+  scope: 'instance',
   is_system: true,
   enabled: true,
   sort_order: 1,
@@ -76,6 +77,7 @@ const USER_LAYER: MapLayer = {
   source_kind: 'raster_tiles',
   url_template: 'https://overlay.example.com/{z}/{x}/{y}.png',
   default_opacity: 0.8,
+  scope: 'instance',
   is_system: false,
   enabled: true,
   sort_order: 2,
@@ -335,14 +337,66 @@ describe('MapLayersAdminSection', () => {
     })
   })
 
-  it('explains that a built-in layer keeps its address', async () => {
-    mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'system_layer_field_immutable' }))
+  it('keeps role and source of a layer, and the address of a shipped one', async () => {
+    const FIXED = ['URL-Vorlage (Tile-URL)', 'Benötigt Fähigkeit']
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    const [editShipped, editCreated] = await screen.findAllByRole('button', { name: 'Bearbeiten' })
+
+    fireEvent.click(editShipped)
+    expect(await screen.findByLabelText('Quelle')).toBeDisabled()
+    expect(screen.getByLabelText('Überlagerung')).toBeDisabled()
+    for (const label of FIXED) expect(screen.getByLabelText(label)).toBeDisabled()
+    expect(screen.getByLabelText('URL-Vorlage (Tile-URL)')).toHaveAccessibleDescription(/gehört zu Skadia/)
+    expect(screen.getByRole('button', { name: 'Adresse testen' })).toBeEnabled()
+    expect(screen.getByLabelText('Attribution')).toBeEnabled()
+    expect(screen.getByText(/gehört zu Skadia/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+
+    fireEvent.click(editCreated)
+    expect(await screen.findByLabelText('Quelle')).toBeDisabled()
+    expect(screen.getByLabelText('Basiskarte')).toBeDisabled()
+    for (const label of FIXED) expect(screen.getByLabelText(label)).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Layer hinzufügen' }))
+    expect(await screen.findByLabelText('Quelle')).toBeEnabled()
+    expect(screen.getByLabelText('Überlagerung')).toBeEnabled()
+  })
+
+  it('deletes a layer only after a confirmation', async () => {
     mockFetchAdminMapLayers.mockResolvedValue({ layers: [USER_LAYER], system_visibility: {} })
     render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
-    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
-    fireEvent.change(await screen.findByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Löschen' }))
+    expect(await screen.findByText(/"Mein Overlay" dauerhaft gelöscht/)).toBeVisible()
+    expect(mockDeleteMapLayer).not.toHaveBeenCalled()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Löschen' }).at(-1)!)
+    await waitFor(() => expect(mockDeleteMapLayer).toHaveBeenCalledWith(USER_LAYER.id))
+  })
+
+  it('closes the form of a layer that somebody else has deleted', async () => {
+    mockPatchMapLayer.mockRejectedValue(new ApiError(404, '', { error: 'not_found' }))
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[1])
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Other' } })
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    expect(await screen.findByText(/lassen sich nach dem Anlegen nicht mehr ändern/)).toBeInTheDocument()
+    expect(await screen.findByText(/inzwischen gelöscht/)).toBeInTheDocument()
+    expect(screen.queryByText('Layer bearbeiten')).not.toBeInTheDocument()
+  })
+
+  it('does not save a vector map without its style address', async () => {
+    const vector: MapLayer = {
+      ...USER_LAYER,
+      source_kind: 'vector_style',
+      url_template: undefined,
+      style_url: 'https://tiles.example.org/style.json',
+    }
+    mockFetchAdminMapLayers.mockResolvedValue({ layers: [vector], system_visibility: {} })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    const address = await screen.findByLabelText('Style-URL (externe Vektorkarte)')
+    fireEvent.change(address, { target: { value: ' ' } })
+    expect(address).toHaveAccessibleDescription(/leer/)
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
   })
 
   it('412 response shows outdated toast and invalidates query', async () => {

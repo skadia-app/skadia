@@ -14,9 +14,11 @@ import MapTileFields from '@/components/MapTileFields'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
+  addressMissing,
   changedValues,
   emptyLayerForm,
   formArea,
+  layerConflictText,
   layerFormValues,
   newLayerFormValues,
   layerSaveErrorText,
@@ -71,7 +73,7 @@ function useCustomLayerLabels() {
     toastError: t('common.error'),
     toast422PrivateIP: t('components.userCustomLayers.toasts.privateIp'),
     saveError: (code: string) => layerSaveErrorText(code, t),
-    toastOutdated: t('mapLayers.changedMeanwhile'),
+    conflict: (err: unknown) => layerConflictText(err, t),
     toast409Duplicate: t('components.userCustomLayers.toasts.duplicate'),
     toastFieldImmutable: t('components.userCustomLayers.toasts.fieldImmutable'),
     toast422LimitReached: (used: number, max: number) =>
@@ -107,15 +109,7 @@ interface MapLayerErrorBody {
 }
 
 function classifyError(err: unknown): {
-  kind:
-    | 'private_ip'
-    | 'refused'
-    | 'duplicate'
-    | 'limit_reached'
-    | 'rate_limit'
-    | 'field_immutable'
-    | 'outdated'
-    | 'generic'
+  kind: 'private_ip' | 'refused' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
   /** Error code of a layer the server refused. */
   code?: string
   retryAfter?: string
@@ -127,9 +121,6 @@ function classifyError(err: unknown): {
     const code = typeof body.error === 'string' ? body.error : ''
     if (err.status === 422 && code === 'private_address_blocked') {
       return { kind: 'private_ip' }
-    }
-    if (err.status === 412) {
-      return { kind: 'outdated' }
     }
     if (err.status === 409 || code === 'duplicate_name') {
       return { kind: 'duplicate' }
@@ -197,15 +188,17 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
   }
 
   function handleError(err: unknown) {
+    const conflict = layer && LABELS.conflict(err)
+    if (conflict) {
+      // The mutation reloads the list; the form still shows the old layer.
+      addToast({ type: 'error', title: conflict, duration: 0 })
+      onClose()
+      return
+    }
     const classification = classifyError(err)
     switch (classification.kind) {
       case 'private_ip':
         addToast({ type: 'error', title: LABELS.toast422PrivateIP, duration: 0 })
-        break
-      case 'outdated':
-        // The mutation reloads the list; the form still shows the old layer.
-        addToast({ type: 'error', title: LABELS.toastOutdated, duration: 0 })
-        onClose()
         break
       case 'duplicate':
         addToast({ type: 'error', title: LABELS.toast409Duplicate, duration: 0 })
@@ -243,13 +236,12 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
 
   // Determine which URL field is active and whether it's filled.
   const isVectorSource = form.source_kind === 'vector_style'
-  const activeUrlEmpty = isVectorSource ? !form.style_url.trim() : !form.url_template.trim()
   const addressInvalid = !isVectorSource && changedTileTemplateError(form.url_template, layer?.url_template) !== null
   const zoomInvalid = !isVectorSource && zoomLimitsInvalid(form, layer)
   const canSubmit =
     !isPending &&
     form.name.trim().length > 0 &&
-    !activeUrlEmpty &&
+    !addressMissing(form) &&
     !addressInvalid &&
     !zoomInvalid &&
     formArea(form).problem === null
@@ -400,7 +392,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
               placeholder={LABELS.fieldStyleUrlPlaceholder}
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
             />
-            {!form.style_url.trim() && (
+            {addressMissing(form) && (
               <p className="text-xs text-red-500 dark:text-red-400">{LABELS.fieldUrlEmptyHint}</p>
             )}
           </div>
@@ -531,8 +523,14 @@ export function UserCustomLayersSection() {
       { id: layer.id, body: { enabled } },
       {
         onError: (err: unknown) => {
+          const conflict = LABELS.conflict(err)
           const msg = err instanceof Error ? err.message : String(err)
-          addToast({ type: 'error', title: LABELS.toastError, message: msg, duration: 0 })
+          addToast({
+            type: 'error',
+            title: conflict ?? LABELS.toastError,
+            message: conflict === null ? msg : undefined,
+            duration: 0,
+          })
         },
       },
     )

@@ -30,6 +30,7 @@ function makeLayer(overrides: Partial<MapLayer>): MapLayer {
     url_template: 'https://tile.example.test/{z}/{x}/{y}.png',
     attribution: '&copy; <a href="https://example.test">Example</a>',
     default_opacity: 100,
+    scope: 'instance',
     is_system: true,
     enabled: true,
     sort_order: 1,

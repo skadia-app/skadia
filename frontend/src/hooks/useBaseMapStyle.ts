@@ -92,7 +92,7 @@ export function useBaseMapStyle(options?: UseBaseMapStyleOptions): UseBaseMapSty
     layersResult.isLoading ||
       layersResult.capabilitiesLoading ||
       capsLoading ||
-      (layersResult.userLayersLoading && isOwnBaseMapKey(requestedKey)),
+      (layersResult.userLayersLoading && isOwnBaseMapKey(requestedKey, layersResult.raw)),
   )
 
   const candidateLayer = useMemo<MapLayer | null>(() => {

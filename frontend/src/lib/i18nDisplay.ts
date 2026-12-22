@@ -215,7 +215,7 @@ const SHIPPED_MAP_LAYER_NAMES: ReadonlyMap<string, string> = new Map([
 
 /** Translates the name of a built-in map unless an administrator renamed it. */
 export function displayMapLayerName(layer: MapLayer, t: TFunction): string {
-  if (isOwnMapLayer(layer) || SHIPPED_MAP_LAYER_NAMES.get(layer.key) !== layer.name) return layer.name
+  if (!layer.is_system || SHIPPED_MAP_LAYER_NAMES.get(layer.key) !== layer.name) return layer.name
   return translatedOrFallback(t, `map.baseLayers.${layer.key}`, layer.name)
 }
 

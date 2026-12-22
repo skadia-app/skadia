@@ -23,7 +23,13 @@ export function HeatmapSettingsSection() {
   const [defaultBaseStyle, setDefaultBaseStyle] = useState<string>(loadDefaultBaseStyle)
 
   // Dynamic base styles from server — replaces the old parallel hardcoded list.
-  const { base: baseLayers, disabled: disabledLayers, isLoaded: layersLoaded, userLayersLoaded } = useMapLayersMerged()
+  const {
+    base: baseLayers,
+    disabled: disabledLayers,
+    raw,
+    isLoaded: layersLoaded,
+    userLayersLoaded,
+  } = useMapLayersMerged()
   const defaultIsAvailable = baseLayers.some(l => l.key === defaultBaseStyle)
   const defaultIsListed = defaultIsAvailable || disabledLayers.some(d => d.layer.key === defaultBaseStyle)
 
@@ -31,7 +37,7 @@ export function HeatmapSettingsSection() {
   // The default stays stored: the layer may only be switched off or belong to
   // another user of this browser. A list that is still loading or failed says
   // nothing about whether the layer exists.
-  const listLoaded = layersLoaded && (userLayersLoaded || !isOwnBaseMapKey(defaultBaseStyle))
+  const listLoaded = layersLoaded && (userLayersLoaded || !isOwnBaseMapKey(defaultBaseStyle, raw))
   const replacement = listLoaded && !defaultIsAvailable ? resolveBaseMapLayer(baseLayers, defaultBaseStyle) : null
 
   const { data: heatmapSettings } = useQuery({

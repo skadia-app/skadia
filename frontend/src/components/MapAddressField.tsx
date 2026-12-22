@@ -139,6 +139,8 @@ interface MapAddressFieldProps {
   form: MapLayerForm
   /** Address the layer already has; undefined for a new layer. */
   storedAddress?: string | null
+  /** Id of the text that says why this address cannot be changed. It can still be tested. */
+  fixedHint?: string
   onChange: (update: MapAddressUpdate) => void
 }
 
@@ -155,7 +157,7 @@ export const ADDRESS_ERROR_DELAY_MS = 700
  * Tile address of a map layer form: turns common other notations into the one
  * Skadia uses, explains an address that cannot be saved and tests it.
  */
-export default function MapAddressField({ id, label, form, storedAddress, onChange }: MapAddressFieldProps) {
+export default function MapAddressField({ id, label, form, storedAddress, fixedHint, onChange }: MapAddressFieldProps) {
   const { t } = useTranslation()
   const address = form.url_template
   const values = layerFormValues(form, storedAddress)
@@ -234,8 +236,9 @@ export default function MapAddressField({ id, label, form, storedAddress, onChan
           onBlur={leave}
           placeholder="https://example.com/{z}/{x}/{y}.png"
           aria-invalid={shownProblem !== null}
-          aria-describedby={`${id}-error`}
-          className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
+          disabled={fixedHint !== undefined}
+          aria-describedby={fixedHint ?? `${id}-error`}
+          className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
         />
         <p
           id={`${id}-error`}

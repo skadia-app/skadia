@@ -10,6 +10,7 @@ const L = (key: string, urlTemplate: string): MapLayer => ({
   source_kind: 'raster_tiles',
   url_template: urlTemplate,
   default_opacity: 100,
+  scope: 'instance',
   is_system: false,
   enabled: true,
   sort_order: 0,
@@ -36,6 +37,12 @@ describe('mapLayerStackDiff', () => {
     const ops = mapLayerStackDiff([a1], [a2])
     expect(ops).toHaveLength(1)
     expect(ops[0].op).toBe('replace')
+  })
+
+  it('keeps maps of the installation and of the user apart, even with the same key', () => {
+    const instance = L('a', 'https://t.example.org/{z}/{x}/{y}')
+    const own = { ...instance, scope: 'user' as const }
+    expect(mapLayerStackDiff([instance], [instance, own])).toEqual([{ op: 'add', layer: own }])
   })
 
   it('treats identical layers as no-op', () => {

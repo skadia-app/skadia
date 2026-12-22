@@ -11,7 +11,7 @@ type MapLayer struct {
 	ID  int64  `json:"id"`
 	Key string `json:"key"`
 	MapLayerFields
-	IsSystem            bool      `json:"is_system"`
+	IsSystem            bool      `json:"is_system"` // shipped with Skadia: protected fields, cannot be deleted
 	ProxyThroughBackend bool      `json:"proxy_through_backend"`
 	RequiresCapability  *string   `json:"requires_capability,omitempty"`
 	CreatedAt           time.Time `json:"created_at"`

@@ -9,7 +9,7 @@ import type { MapLayer } from '@/api/mapLayers'
 import type { Capabilities } from '@/api/routes'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { type BasemapSpriteFlavor, basemapGlyphsUrl, basemapSpriteUrl } from '@/lib/generatedBasemapAssets'
-import { buildRasterSource } from '@/lib/mapLayerSource'
+import { buildRasterSource, mapLayerId } from '@/lib/mapLayerSource'
 
 // Single source-of-truth: Capabilities is defined in routes.ts with an open
 // index signature so future backend capability keys compile without casting.
@@ -69,11 +69,12 @@ export function buildLayerStyle(
   switch (layer.source_kind) {
     case 'raster_tiles': {
       const source = buildRasterSource(layer)
+      const id = mapLayerId(layer)
       return {
         version: 8,
         glyphs: basemapGlyphsUrl(origin),
-        sources: source ? { [layer.key]: source } : {},
-        layers: source ? [{ id: layer.key, type: 'raster', source: layer.key }] : [],
+        sources: source ? { [id]: source } : {},
+        layers: source ? [{ id, type: 'raster', source: id }] : [],
       }
     }
     case 'vector_style':

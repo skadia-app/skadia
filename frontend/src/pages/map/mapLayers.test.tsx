@@ -175,55 +175,59 @@ describe('map page layers', () => {
     for (const args of map.on.mock.calls) expect(map.off).toHaveBeenCalledWith(...args)
   })
 
-  it('restores personal and system rasters with the selected visibility and opacity after a style change', () => {
+  it('restores rasters of the user and the installation with the selected visibility and opacity after a style change', () => {
     const { mapRef, map, client, layers, sources, wrapper } = mapFixture()
-    const system: MapLayer = {
+    // Created by an administrator, with a key like the one of the user's overlay.
+    const instance: MapLayer = {
       id: 1,
-      key: 'relief',
+      key: 'user-overlay-2',
       role: 'overlay',
       name: 'Relief',
       source_kind: 'raster_tiles',
       url_template: '/tiles/{z}/{x}/{y}',
       default_opacity: 80,
-      is_system: true,
+      scope: 'instance',
+      is_system: false,
       enabled: true,
       sort_order: 0,
       proxy_through_backend: false,
       created_at: '',
       updated_at: '',
     }
-    const catalog = [system]
+    const catalog = [instance]
     client.setQueryData(['capabilities'], {})
     client.setQueryData(['map-layers'], { layers: catalog, system_visibility: {} })
-    client.setQueryData(['user-map-layers', 'anon'], [{ ...system, id: 2, is_system: false }])
+    client.setQueryData(['user-map-layers', 'anon'], [{ ...instance, id: 2, name: 'Mine' }])
     const { result, rerender } = renderHook(version => useLayerPanel(mapRef, version), {
       wrapper,
       initialProps: 1,
     })
     act(() => {
-      result.current.panel.onToggleSystemOverlay('relief', true)
-      result.current.panel.onSetSystemOverlayOpacity('relief', 25)
+      result.current.panel.onToggleSystemOverlay('user-overlay-2', true)
+      result.current.panel.onSetSystemOverlayOpacity('user-overlay-2', 25)
     })
     expect(map.addSource).toHaveBeenCalledTimes(2)
+    expect(result.current.panel.systemOverlays.map(layer => layer.name)).toEqual(['Relief'])
+    expect(result.current.panel.userOverlays.map(layer => layer.name)).toEqual(['Mine'])
     layers.clear()
     sources.clear()
     rerender(2)
-    expect(layers.has('user-overlay-2')).toBe(true)
+    expect(layers.has('user-user-overlay-2')).toBe(true)
     expect(map.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'relief',
+        id: 'instance-user-overlay-2',
         layout: { visibility: 'visible' },
         paint: { 'raster-opacity': 0.25 },
       }),
       undefined,
     )
-    act(() => result.current.panel.onToggleSystemOverlay('relief', false))
+    act(() => result.current.panel.onToggleSystemOverlay('user-overlay-2', false))
     layers.clear()
     sources.clear()
     rerender(3)
     expect(map.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'relief',
+        id: 'instance-user-overlay-2',
         layout: { visibility: 'none' },
         paint: { 'raster-opacity': 0.25 },
       }),

@@ -196,6 +196,7 @@ describe('offline peaks filter', () => {
     name: 'Offline',
     source_kind: 'protomaps_offline',
     default_opacity: 100,
+    scope: 'instance',
     is_system: true,
     enabled: true,
     sort_order: 0,

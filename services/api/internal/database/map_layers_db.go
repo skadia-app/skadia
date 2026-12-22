@@ -85,8 +85,8 @@ func (db *DB) GetMapLayer(ctx context.Context, id int64) (model.MapLayer, error)
 	return queryLayer(ctx, db.Pool, scanMapLayer, `SELECT `+mapLayerColumns+` FROM map_layers WHERE id = $1`, id)
 }
 
-// InsertMapLayer inserts an admin-created layer. The caller controls is_system:
-// admin-created layers set it to true (they manage the system catalog).
+// InsertMapLayer inserts a layer of the instance. is_system marks the layers
+// Skadia ships; one created by an administrator does not set it.
 // On success, m.ID / m.CreatedAt / m.UpdatedAt are populated from RETURNING.
 func (db *DB) InsertMapLayer(ctx context.Context, m *model.MapLayer) error {
 	err := db.Pool.QueryRow(ctx, `

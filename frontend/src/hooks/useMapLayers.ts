@@ -4,6 +4,7 @@ import {
   fetchAdminMapLayers,
   fetchMapLayers,
   type MapLayer,
+  type MapLayerCatalog,
   type SystemLayerVisibility,
   type UserMapLayer,
 } from '@/api/mapLayers'
@@ -40,13 +41,8 @@ export interface UseMapLayersResult {
   capabilitiesLoading: boolean
 }
 
-interface MapLayersQueryResult {
-  layers: MapLayer[]
-  system_visibility: Record<string, SystemLayerVisibility>
-}
-
 function buildResult(
-  data: MapLayersQueryResult | undefined,
+  data: MapLayerCatalog | undefined,
   isLoading: boolean,
   isSuccess: boolean,
   caps: ReturnType<typeof useCapabilities>['data'],

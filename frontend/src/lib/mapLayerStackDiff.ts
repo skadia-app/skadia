@@ -1,5 +1,5 @@
 import type { MapLayer } from '@/api/mapLayers'
-import { renderFingerprint } from '@/lib/mapLayerSource'
+import { mapLayerId, renderFingerprint } from '@/lib/mapLayerSource'
 
 export interface StackDiffOp {
   op: 'add' | 'remove' | 'replace' | 'paint-update'
@@ -18,7 +18,7 @@ function needsRecreate(old: MapLayer, layer: MapLayer): boolean {
  * Compute the minimal set of MapLibre source/layer mutations needed to bring
  * an existing stack from `prev` to `next`.
  *
- * Identity is the layer key. Source, enabled and sort_order changes force a
+ * Identity is the id on the map. Source, enabled and sort_order changes force a
  * 'replace' (full source+layer recreate). A pure default_opacity change emits
  * 'paint-update' instead so the caller can call setPaintProperty without
  * re-fetching tiles — this matters for the user-overlay opacity slider where
@@ -27,11 +27,11 @@ function needsRecreate(old: MapLayer, layer: MapLayer): boolean {
  */
 export function mapLayerStackDiff(prev: MapLayer[], next: MapLayer[]): StackDiffOp[] {
   const ops: StackDiffOp[] = []
-  const prevByKey = new Map(prev.map(l => [l.key, l]))
-  const nextByKey = new Map(next.map(l => [l.key, l]))
+  const prevById = new Map(prev.map(l => [mapLayerId(l), l]))
+  const nextById = new Map(next.map(l => [mapLayerId(l), l]))
 
-  for (const [key, layer] of nextByKey) {
-    const old = prevByKey.get(key)
+  for (const [id, layer] of nextById) {
+    const old = prevById.get(id)
     if (!old) {
       ops.push({ op: 'add', layer })
       continue
@@ -45,8 +45,8 @@ export function mapLayerStackDiff(prev: MapLayer[], next: MapLayer[]): StackDiff
     }
   }
 
-  for (const [key, layer] of prevByKey) {
-    if (!nextByKey.has(key)) ops.push({ op: 'remove', layer })
+  for (const [id, layer] of prevById) {
+    if (!nextById.has(id)) ops.push({ op: 'remove', layer })
   }
 
   return ops

@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { ApiError } from '@/api/client'
 import type { MapLayer, MapLayerRole, MapLayerSourceKind, UserMapLayer } from '@/api/mapLayers'
 import { AREA_FIELDS, type AreaField, parseArea } from '@/lib/mapLayerArea'
 import { layerTileSize } from '@/lib/mapLayerSource'
@@ -86,6 +87,12 @@ const SAVE_ERROR_CODES = [
   'host_resolution_failed',
 ] as const
 
+/** True while the address that belongs to the kind of source is missing. */
+export function addressMissing(form: MapLayerForm): boolean {
+  if (form.source_kind === 'raster_tiles') return form.url_template.trim() === ''
+  return form.source_kind === 'vector_style' && form.style_url.trim() === ''
+}
+
 /** Explains the code with which the API refused a layer, null for codes without a text. */
 export function layerSaveErrorText(code: string, t: TFunction): string | null {
   const addressError = addressErrorCode(code)
@@ -93,6 +100,16 @@ export function layerSaveErrorText(code: string, t: TFunction): string | null {
   if (code === 'invalid_bounds') return t('mapLayers.area.invalid')
   const known = SAVE_ERROR_CODES.find(candidate => candidate === code)
   return known ? t(`mapLayers.saveErrors.${known}`) : null
+}
+
+/**
+ * Explains that somebody else has deleted or changed the layer meanwhile, so
+ * its form shows old values. Null for every other error.
+ */
+export function layerConflictText(err: unknown, t: TFunction): string | null {
+  if (!(err instanceof ApiError)) return null
+  if (err.status === 404) return t('mapLayers.deletedMeanwhile')
+  return err.status === 412 || err.status === 428 ? t('mapLayers.changedMeanwhile') : null
 }
 
 /** The area entered in a form. Only raster tiles have one. */

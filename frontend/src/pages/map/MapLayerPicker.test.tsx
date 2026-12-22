@@ -8,7 +8,8 @@ vi.mock('@/components/LayerPanel', () => ({ LayerPanel: () => null }))
 
 import { MapLayerPicker } from './MapLayerPicker'
 
-const layer = (key: string, name: string) => ({ id: 1, key, name, role: 'base', is_system: true }) as MapLayer
+const layer = (key: string, name: string) =>
+  ({ id: 1, key, name, role: 'base', scope: 'instance', is_system: true }) as MapLayer
 const [requested, offline] = [layer('sample', 'Sample'), layer('offline', 'Offline')]
 
 describe('MapLayerPicker', () => {

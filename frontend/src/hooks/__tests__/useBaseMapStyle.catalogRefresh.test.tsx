@@ -66,7 +66,7 @@ const own: UserMapLayer = {
   created_at: '',
   updated_at: '',
 }
-const instance: MapLayer = { ...own, key: 'instance', is_system: true, proxy_through_backend: false }
+const instance: MapLayer = { ...own, scope: 'instance', key: 'instance', is_system: true, proxy_through_backend: false }
 const track = JSON.stringify({
   type: 'LineString',
   coordinates: [
