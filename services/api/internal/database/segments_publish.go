@@ -29,9 +29,6 @@ func (db *DB) PublishSegment(ctx context.Context, segmentID, actorID string, isA
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
 		return false, err
 	}
-	if err := syncPublishedCourseProjectionAccessTx(ctx, tx, segmentID); err != nil {
-		return false, err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("commit publish segment tx: %w", err)
 	}
@@ -58,9 +55,6 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 		return false, "", 0, err
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return false, "", 0, err
-	}
-	if err := syncPublishedCourseProjectionAccessTx(ctx, tx, segmentID); err != nil {
 		return false, "", 0, err
 	}
 	if metadata == nil {
@@ -155,8 +149,8 @@ func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorI
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE segments SET visibility = 'public', access_scope_id = NULL WHERE id = $1`, segmentID); err != nil {
-		return false, "", "", fmt.Errorf("publish segment: %w", err)
+	if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, "public", nil); err != nil {
+		return false, "", "", err
 	}
 	return true, ownerID, name, nil
 }

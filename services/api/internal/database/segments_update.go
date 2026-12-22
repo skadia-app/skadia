@@ -30,8 +30,11 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	defer tx.Rollback(ctx)
 
 	if update.Visibility != nil || update.AccessScopeID != nil {
-		ok, err := validateSegmentAccessUpdateTx(ctx, tx, segmentID, userID, isAdmin, update)
+		visibility, accessScopeID, ok, err := resolveSegmentAccessUpdateTx(ctx, tx, segmentID, userID, isAdmin, update)
 		if err != nil || !ok {
+			return nil, err
+		}
+		if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID); err != nil {
 			return nil, err
 		}
 	}
@@ -60,9 +63,6 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
 		return nil, err
 	}
-	if err := syncPublishedCourseProjectionAccessTx(ctx, tx, segmentID); err != nil {
-		return nil, err
-	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit segment update tx: %w", err)
 	}
@@ -70,7 +70,9 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	return db.GetSegment(ctx, segmentID, userID, isAdmin, false)
 }
 
-func validateSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (bool, error) {
+// resolveSegmentAccessUpdateTx locks the segment and returns the access it has
+// after the update. A false result means the segment was unavailable.
+func resolveSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (string, *string, bool, error) {
 	var ownerUserID, currentVisibility string
 	var currentAccessScopeID *string
 	var err error
@@ -82,10 +84,10 @@ func validateSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, us
 			Scan(&ownerUserID, &currentVisibility, &currentAccessScopeID)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return "", nil, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("get segment access state for update: %w", err)
+		return "", nil, false, fmt.Errorf("get segment access state for update: %w", err)
 	}
 	effectiveVisibility := currentVisibility
 	if update.Visibility != nil {
@@ -101,9 +103,9 @@ func validateSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, us
 		effectiveAccessScopeID = nil
 	}
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, effectiveVisibility, effectiveAccessScopeID, ownerUserID); err != nil {
-		return false, err
+		return "", nil, false, err
 	}
-	return true, nil
+	return effectiveVisibility, effectiveAccessScopeID, true, nil
 }
 
 type segmentChanges struct {
@@ -140,17 +142,6 @@ func segmentMetadataChanges(update *model.SegmentUpdate) segmentChanges {
 	}
 	if update.Bidirectional != nil {
 		changes.assign("bidirectional", *update.Bidirectional)
-	}
-	// The handler routes publication through PublishSegment.
-	if update.Visibility != nil {
-		visibility := strings.TrimSpace(*update.Visibility)
-		changes.assign("visibility", visibility)
-		if visibility != "shared" {
-			changes.set = append(changes.set, "access_scope_id = NULL")
-		}
-	}
-	if update.AccessScopeID != nil {
-		changes.assign("access_scope_id", *update.AccessScopeID)
 	}
 	return changes
 }
