@@ -10,12 +10,14 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
@@ -247,6 +249,9 @@ func (h *Handler) ScanStravaExport(w http.ResponseWriter, r *http.Request) {
 		return 0, nil
 	})
 
+	if r.Context().Err() != nil {
+		return
+	}
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
@@ -291,11 +296,32 @@ func scanExistingStravaActivities(ctx context.Context, h *Handler, userID string
 	return h.DB.CountExistingStravaActivityIDs(ctx, userID, stravaIDs)
 }
 
-// scanExistingStravaMedia counts the files listed in media.csv that the user
-// already has as a photo. Only files with the size of a stored photo are read,
-// the rest cannot be copies. Read-only — no writes.
-func scanExistingStravaMedia(ctx context.Context, h *Handler, userID string, src *strava.DirSource) (int, error) {
+// Keep directory scans within the same 500 MiB eligibility limit as ZIP
+// extraction and Strava's bounded ReadFile path.
+const maxStravaScanMediaBytes int64 = 500 << 20
+
+type stravaMediaScanSource interface {
+	ReadCSV(string) ([][]string, error)
+	OpenContained(string) (*os.File, error)
+}
+
+type stravaMediaCandidate struct {
+	path string
+	size int64
+	row  int
+}
+
+// scanExistingStravaMedia counts CSV rows with an exact owned photo match.
+// First collect eligible candidate sizes, then hash only sizes present for this
+// account. Repeated CSV rows still count individually, as in the module count.
+func scanExistingStravaMedia(ctx context.Context, h *Handler, userID string, src stravaMediaScanSource) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	rows, err := src.ReadCSV("media.csv")
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	if err != nil || len(rows) < 2 {
 		return 0, nil
 	}
@@ -303,12 +329,14 @@ func scanExistingStravaMedia(ctx context.Context, h *Handler, userID string, src
 	if !ok {
 		return 0, nil
 	}
-	stored, err := h.DB.ActivityPhotoHashesBySize(ctx, userID)
-	if err != nil || len(stored) == 0 {
-		return 0, err
+	candidates := make([]stravaMediaCandidate, 0, len(rows)-1)
+	sizes := make([]int64, 0)
+	seenSizes := make(map[int64]struct{})
+	logReadError := func(row int, path string, err error) {
+		if !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("strava scan: cannot read media file", "row", row, "format", importutil.FileFormatFromName(path), "reason", importutil.LogReason(err))
+		}
 	}
-
-	existing := 0
 	for rowIdx, row := range rows[1:] {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -316,46 +344,125 @@ func scanExistingStravaMedia(ctx context.Context, h *Handler, userID string, src
 		if fileColIdx >= len(row) {
 			continue
 		}
-		relPath := strings.TrimSpace(row[fileColIdx])
-		if relPath == "" {
+		path := strings.TrimSpace(row[fileColIdx])
+		if path == "" {
 			continue
 		}
-		known, err := isStoredPhoto(src, relPath, stored)
+		f, err := src.OpenContained(path)
 		if err != nil {
-			// The export may list files it does not contain.
-			if !errors.Is(err, fs.ErrNotExist) {
-				slog.Warn("strava scan: cannot read media file", "row", rowIdx+1, "format", importutil.FileFormatFromName(relPath), "reason", importutil.LogReason(err))
-			}
+			logReadError(rowIdx+1, path, err)
 			continue
+		}
+		info, err := f.Stat()
+		f.Close()
+		if err != nil {
+			logReadError(rowIdx+1, path, err)
+			continue
+		}
+		if !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > maxStravaScanMediaBytes {
+			continue
+		}
+		candidates = append(candidates, stravaMediaCandidate{path, info.Size(), rowIdx + 1})
+		if _, ok := seenSizes[info.Size()]; !ok {
+			seenSizes[info.Size()] = struct{}{}
+			sizes = append(sizes, info.Size())
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	stored, err := h.DB.ActivityPhotoSizesAmong(ctx, userID, sizes)
+	if err != nil || len(stored) == 0 {
+		return 0, err
+	}
+	existing := 0
+	for _, candidate := range candidates {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if _, ok := stored[candidate.size]; !ok {
+			continue
+		}
+		hash, err := stravaMediaFileHash(ctx, src, candidate)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			logReadError(candidate.row, candidate.path, err)
+			continue
+		}
+		known, err := h.DB.ActivityPhotoExistsBySizeAndHash(ctx, userID, candidate.size, hash)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			return 0, err
 		}
 		if known {
 			existing++
 		}
 	}
-
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	return existing, nil
 }
 
-func isStoredPhoto(src *strava.DirSource, relPath string, stored map[int64]map[string]struct{}) (bool, error) {
-	f, err := src.OpenContained(relPath)
+func stravaMediaFileHash(ctx context.Context, src stravaMediaScanSource, candidate stravaMediaCandidate) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	f, err := src.OpenContained(candidate.path)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	hashes := stored[info.Size()]
-	if len(hashes) == 0 {
-		return false, nil
+	if !info.Mode().IsRegular() || info.Size() != candidate.size {
+		return "", io.ErrUnexpectedEOF
+	}
+	return hashStravaMedia(ctx, f, candidate.size)
+}
+
+type stravaMediaContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r stravaMediaContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
+func hashStravaMedia(ctx context.Context, reader io.Reader, size int64) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if size < 0 || size > maxStravaScanMediaBytes {
+		return "", importdiag.ErrFileTooLarge
 	}
 	digest := sha256.New()
-	if _, err := io.Copy(digest, io.LimitReader(f, info.Size())); err != nil {
-		return false, err
+	n, err := io.Copy(digest, io.LimitReader(stravaMediaContextReader{ctx, reader}, size+1))
+	// In particular, cancellation during the final read must not return a
+	// successful hash, even if the reader returned all bytes together with EOF.
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
-	_, known := hashes[hex.EncodeToString(digest.Sum(nil))]
-	return known, nil
+	if err != nil {
+		return "", err
+	}
+	if n != size {
+		return "", io.ErrUnexpectedEOF
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 // stravaCSVHeader builds a column-name → column-index map from a Strava CSV header row.
@@ -400,6 +507,9 @@ func (h *Handler) UploadStravaZIPScan(w http.ResponseWriter, r *http.Request) {
 		return 0, nil
 	})
 
+	if r.Context().Err() != nil {
+		return
+	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"source_path": tmpDir,
 		"scan_result": scanResult,
