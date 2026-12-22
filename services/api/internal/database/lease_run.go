@@ -110,6 +110,15 @@ func (r *LeaseRun) Yield() error {
 	return r.db.YieldLeaseJob(context.WithoutCancel(r.ctx), r.job.ID, r.workerID, r.state())
 }
 
+// RetryLater gives the job back without finishing it, because something the
+// job needs is busy. Nobody can claim it before backoff has passed, and it
+// does not count as a failure. The job row stays as last stored.
+func (r *LeaseRun) RetryLater(backoff time.Duration) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.db.RetryLeaseJobLater(context.WithoutCancel(r.ctx), r.job.ID, r.workerID, r.retries, backoff)
+}
+
 // Complete finishes the job (CompleteLeaseJob), also after the run's
 // context ended.
 func (r *LeaseRun) Complete(c LeaseJobCompletion) error {

@@ -517,6 +517,43 @@ func TestStreamRecompute_FailingStep(t *testing.T) {
 	}
 }
 
+// A busy training load curve is no fault of the activity: the row must outlast
+// any number of such runs, and the job pauses instead of trying again at once.
+func TestStreamRecompute_BusyCurveKeepsRow(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	e.srBare(2, true)
+	busy, calls := true, 0
+	srSetHook(t, func(string, string) error {
+		calls++
+		if busy {
+			return fmt.Errorf("recalculate PMC: %w", pmc.ErrRecalcLockTimeout)
+		}
+		return nil
+	})
+	for run := range 5 {
+		e.srRun()
+		if n := e.srCount(`SELECT count(*) FROM activity_derived_recompute_queue WHERE user_id = $1 AND attempts = 0`, e.userID); n != 2 {
+			t.Fatalf("run %d: row lost or counted as a failed attempt", run)
+		}
+		if calls != run+1 {
+			t.Fatalf("run %d: %d activities waited for the lock, want one per run", run, calls)
+		}
+		if e.srRunningJobs() != 1 {
+			t.Fatalf("run %d: no job for the kept rows", run)
+		}
+		if e.srClaim("test-worker/early") != nil {
+			t.Fatalf("run %d: the job can be claimed without a pause", run)
+		}
+		e.exec(`UPDATE background_jobs SET lease_until = NOW() - interval '1 second' WHERE user_id = $1`, e.userID)
+	}
+	busy = false
+	e.srDrain()
+	if n := e.srQueued(); n != 0 {
+		t.Fatalf("%d rows left", n)
+	}
+}
+
 // The recompute never re-evaluates the governed totals (lift detection is
 // off), so it cannot queue the activity again: stale totals stay stale.
 func TestStreamRecompute_NoFeedbackLoop(t *testing.T) {
