@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,6 +56,14 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	zoneDownPaths, err := filepath.Glob("migrations/*_activity_zone_profile.down.sql")
+	if err != nil || len(zoneDownPaths) != 1 {
+		t.Fatalf("find activity zone profile down migration: %v, %v", zoneDownPaths, err)
+	}
+	zoneProfileDown, err := os.ReadFile(zoneDownPaths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Replay just the preamble of the last legacy role migration on an
 	// existing schema. Earlier migrations may have performed the same step.
 	bootstrap, err := bootstrapRoleSQL("000411_sql_agent_role.up.sql", "GRANT skadia_sql_agent TO skadia_readonly;")
@@ -69,6 +78,9 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 		defer tx.Rollback(ctx)
 		// The recording source view depends on the role naming function.
 		// Unwind it once before replaying the installation roles migration.
+		if _, err := tx.Exec(ctx, string(zoneProfileDown)); err != nil {
+			t.Fatalf("roll back activity zone profile: %v", err)
+		}
 		if _, err := tx.Exec(ctx, string(measurementDown)); err != nil {
 			t.Fatalf("roll back activity measurement reads: %v", err)
 		}

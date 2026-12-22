@@ -82,51 +82,28 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify ownership.
-	activity, err := h.DB.GetActivity(r.Context(), id)
-	if err != nil {
-		slog.Error("get zone distribution: get activity failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+	data, err := h.DB.GetOwnedActivityZoneDistributionInputs(r.Context(), userID, id)
+	if handleActivityDetailReadError(w, r, err, "failed to get zone distribution") {
 		return
-	}
-	if activity == nil || activity.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-
-	// Try pre-computed zones first
-	zones, err := h.DB.GetTimeInZones(r.Context(), id, nil, nil)
-	if err != nil {
-		slog.Warn("get time in zones failed", "activity_id", id, "error", err)
 	}
 
 	var hrZones, powerZones []model.TimeInZone
-	hasFitZones := false
-	for _, z := range zones {
+	for _, z := range data.FITZones {
 		switch z.ZoneType {
 		case "hr":
 			hrZones = append(hrZones, z)
 		case "power":
 			powerZones = append(powerZones, z)
 		}
-		hasFitZones = true
 	}
-
-	// Fallback: compute HR zones from streams
-	if len(hrZones) == 0 {
-		profile, _ := h.DB.GetUserProfile(r.Context(), userID)
-		if profile != nil {
-			streams, err := h.DB.GetActivityStreams(r.Context(), id)
-			if err == nil && len(streams) > 0 {
-				hrZones = computeHRZones(streams, profile.EffectiveMaxHR())
-			}
-		}
+	if len(data.HeartRates) > 0 {
+		hrZones = computeHRZones(data.HeartRates, data.MaxHR)
 	}
 
 	resp := model.ZoneDistributionResponse{
 		HRZones:     hrZones,
 		PowerZones:  powerZones,
-		HasFitZones: hasFitZones,
+		HasFitZones: len(data.FITZones) > 0,
 	}
 	if resp.HRZones == nil {
 		resp.HRZones = []model.TimeInZone{}
@@ -137,18 +114,19 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// computeHRZones calculates 5-zone HR distribution from stream data.
-func computeHRZones(streams []model.StreamPoint, maxHR int) []model.TimeInZone {
+// computeHRZones calculates the 5-zone distribution from recorded HR samples.
+// Missing samples are filtered by the stream query.
+func computeHRZones(samples []int16, maxHR int) []model.TimeInZone {
 	if maxHR <= 0 {
 		return nil
 	}
 	zones := [5]int{} // seconds per zone
 	boundaries := [5]float64{0.60, 0.70, 0.80, 0.90, 1.01}
-	for _, s := range streams {
-		if s.HeartRate == nil || *s.HeartRate <= 0 {
+	for _, sample := range samples {
+		if sample <= 0 {
 			continue
 		}
-		ratio := float64(*s.HeartRate) / float64(maxHR)
+		ratio := float64(sample) / float64(maxHR)
 		for i, b := range boundaries {
 			if ratio < b {
 				zones[i]++

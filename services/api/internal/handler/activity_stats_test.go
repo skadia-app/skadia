@@ -4,8 +4,6 @@ import (
 	"net/url"
 	"testing"
 	"time"
-
-	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestActivitySportStatsRange(t *testing.T) {
@@ -46,17 +44,14 @@ func TestActivitySportStatsRange(t *testing.T) {
 	}
 }
 
-func TestActivityHRZonesPreserveBoundaryAndMissingSampleBehavior(t *testing.T) {
-	streams := []model.StreamPoint{{}}
-	for _, hr := range []int16{0, -1, 119, 120, 139, 140, 159, 160, 179, 180, 200, 202} {
-		streams = append(streams, model.StreamPoint{HeartRate: &hr})
-	}
+func TestActivityHRZonesPreserveBoundaryAndInvalidSampleBehavior(t *testing.T) {
+	samples := []int16{0, -1, 119, 120, 139, 140, 159, 160, 179, 180, 200, 202}
 	for _, maxHR := range []int{0, -1} {
-		if got := computeHRZones(streams, maxHR); got != nil {
+		if got := computeHRZones(samples, maxHR); got != nil {
 			t.Fatalf("maxHR %d: want nil, got %+v", maxHR, got)
 		}
 	}
-	got := computeHRZones(streams, 200)
+	got := computeHRZones(samples, 200)
 	wantSeconds := []int{1, 2, 2, 2, 2}
 	wantHigh := []float64{120, 140, 160, 180, 202}
 	if len(got) != len(wantSeconds) {

@@ -66,6 +66,8 @@ func TestMigration_ActivityMeasurementReads_RoundTrip(t *testing.T) {
 	}
 	defer tx.Rollback(t.Context())
 
+	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+	measurementMigrationExec(t, tx, zoneProfileDown)
 	measurementMigrationExec(t, tx, down)
 	var readonly string
 	if err := tx.QueryRow(t.Context(), "SELECT public.skadia_db_role('skadia_readonly')").Scan(&readonly); err != nil {
@@ -143,6 +145,8 @@ func TestMigration_ActivityMeasurementReads_NonSuperuserOwner(t *testing.T) {
 
 	// Keep every role, grant and schema change inside the stock fixture transaction.
 	// This tests the real migration SQL under CURRENT_USER, not pool/version bookkeeping.
+	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+	measurementMigrationExec(t, tx, zoneProfileDown)
 	measurementMigrationExec(t, tx, down)
 	var stream string
 	if err := tx.QueryRow(ctx, "SELECT public.skadia_db_role('skadia_stream')").Scan(&stream); err != nil {

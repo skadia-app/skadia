@@ -10,6 +10,56 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// ErrDiveSettingsRead distinguishes a required settings read from ownership
+// and transaction failures.
+var ErrDiveSettingsRead = errors.New("get dive settings")
+
+// ErrDiveGasesRead distinguishes a required gas read from ownership and
+// transaction failures.
+var ErrDiveGasesRead = errors.New("get dive gases")
+
+// ActivityDiveRead combines the required data and optional pO₂ statistics.
+// Po2Error reports an optional read failure recovered within the transaction.
+type ActivityDiveRead struct {
+	Settings *model.DiveSettings
+	Gases    []model.DiveGas
+	Po2Stats *model.DivePo2Stats
+	Po2Error error
+}
+
+// GetOwnedActivityDiveInfo reads the visible activity and its dive data in one
+// account-bound snapshot. The measurement scope includes only the recording
+// itself, never the recordings of a multisport activity's legs.
+func (db *DB) GetOwnedActivityDiveInfo(ctx context.Context, userID, activityID string) (ActivityDiveRead, error) {
+	var result ActivityDiveRead
+	err := db.withOwnedActivityMeasurementTx(ctx, userID, activityID, "self", func(tx pgx.Tx, rootID string) error {
+		var err error
+		result.Settings, err = getDiveSettings(ctx, tx, rootID)
+		if err != nil {
+			return err
+		}
+		result.Gases, err = getDiveGases(ctx, tx, rootID)
+		if err != nil {
+			return err
+		}
+
+		var stats *model.DivePo2Stats
+		result.Po2Error, err = optionalActivityMeasurementRead(ctx, tx, func(savepoint pgx.Tx) error {
+			var readErr error
+			stats, readErr = getDivePo2StatsFrom(ctx, savepoint, rootID, "FROM public.skadia_activity_measurement_stream")
+			return readErr
+		})
+		if err == nil && result.Po2Error == nil {
+			result.Po2Stats = stats
+		}
+		return err
+	})
+	if err != nil {
+		return ActivityDiveRead{}, err
+	}
+	return result, nil
+}
+
 // InsertDiveSettings inserts a DiveSettings record for the given activity.
 // On conflict (re-import) the existing row is left unchanged.
 func (db *DB) InsertDiveSettings(ctx context.Context, ds model.DiveSettings) error {
@@ -31,15 +81,15 @@ func (db *DB) InsertDiveSettings(ctx context.Context, ds model.DiveSettings) err
 	return err
 }
 
-// GetDiveSettings returns the dive settings for the given activity, or nil if none.
-func (db *DB) GetDiveSettings(ctx context.Context, activityID string) (*model.DiveSettings, error) {
-	row := db.Pool.QueryRow(ctx, `
+// getDiveSettings returns the stored settings, or nil when absent.
+func getDiveSettings(ctx context.Context, q Querier, activityID string) (*model.DiveSettings, error) {
+	row := q.QueryRow(ctx, `
 		SELECT activity_id, gf_low, gf_high, water_type, water_density,
 			deco_model, po2_warn, po2_critical, po2_deco,
 			safety_stop_enabled, safety_stop_time_s, repeat_dive_interval_s,
 			ccr_low_setpoint, ccr_low_setpoint_depth_m,
 			ccr_high_setpoint, ccr_high_setpoint_depth_m
-		FROM activity_dive_settings
+		FROM public.activity_dive_settings
 		WHERE activity_id = $1`, activityID)
 
 	var ds model.DiveSettings
@@ -54,7 +104,7 @@ func (db *DB) GetDiveSettings(ctx context.Context, activityID string) (*model.Di
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("get dive settings: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrDiveSettingsRead, err)
 	}
 	return &ds, nil
 }
@@ -77,23 +127,22 @@ func (db *DB) InsertDiveGases(ctx context.Context, gases []model.DiveGas) error 
 	return nil
 }
 
-// GetDivePo2Stats returns min/max pO₂ and the depth at those exact points.
-// Uses window functions to correlate pO₂ extremes with their depth reading.
-// The stream rows are bounded by the stored stream time range when that is
-// valid (loadActivityStreamRows).
-func (db *DB) GetDivePo2Stats(ctx context.Context, activityID string) (*model.DivePo2Stats, error) {
-	return getDivePo2Stats(ctx, db.Pool, activityID)
+func getDivePo2Stats(ctx context.Context, q Querier, activityID string) (*model.DivePo2Stats, error) {
+	return getDivePo2StatsFrom(ctx, q, activityID, "FROM activity_streams")
 }
 
-func getDivePo2Stats(ctx context.Context, q Querier, activityID string) (*model.DivePo2Stats, error) {
-	const head = `
+// getDivePo2StatsFrom pairs the positive extrema with depth from the same
+// rows. from is a fixed SQL fragment supplied by the caller. The stored
+// time range bounds the read without clipping it to the display window.
+func getDivePo2StatsFrom(ctx context.Context, q Querier, activityID, from string) (*model.DivePo2Stats, error) {
+	head := `
         WITH ranked AS (
             SELECT
                 po2,
                 depth_m,
                 ROW_NUMBER() OVER (ORDER BY po2 ASC)  AS rn_min,
                 ROW_NUMBER() OVER (ORDER BY po2 DESC) AS rn_max
-            FROM activity_streams
+            ` + from + `
             WHERE activity_id = $1
               AND po2 IS NOT NULL
               AND po2 > 0`
@@ -123,15 +172,15 @@ func getDivePo2Stats(ctx context.Context, q Querier, activityID string) (*model.
 	return &s, nil
 }
 
-// GetDiveGases returns all gas mixes for the given activity.
-func (db *DB) GetDiveGases(ctx context.Context, activityID string) ([]model.DiveGas, error) {
-	rows, err := db.Pool.Query(ctx, `
+// getDiveGases returns all stored gas mixes in their saved order.
+func getDiveGases(ctx context.Context, q Querier, activityID string) ([]model.DiveGas, error) {
+	rows, err := q.Query(ctx, `
 		SELECT activity_id, gas_index, helium_pct, oxygen_pct, status, mode
-		FROM activity_dive_gases
+		FROM public.activity_dive_gases
 		WHERE activity_id = $1
 		ORDER BY gas_index`, activityID)
 	if err != nil {
-		return nil, fmt.Errorf("get dive gases: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrDiveGasesRead, err)
 	}
 	defer rows.Close()
 
@@ -139,9 +188,12 @@ func (db *DB) GetDiveGases(ctx context.Context, activityID string) ([]model.Dive
 	for rows.Next() {
 		var g model.DiveGas
 		if err := rows.Scan(&g.ActivityID, &g.GasIndex, &g.HeliumPct, &g.OxygenPct, &g.Status, &g.Mode); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrDiveGasesRead, err)
 		}
 		gases = append(gases, g)
 	}
-	return gases, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDiveGasesRead, err)
+	}
+	return gases, nil
 }

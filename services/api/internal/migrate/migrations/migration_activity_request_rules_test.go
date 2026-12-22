@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+	exec(zoneProfileDown)
 	_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
 	exec(gearRemovalsDown) // A later table also uses the request policy.
 	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
@@ -104,6 +106,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				t.Fatalf("read request-policy targets: %d tables, %v", len(targets), err)
 			}
 
+			_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
+			exec("later activity zone profile downgrade", zoneProfileDown)
 			_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 			exec("later measurement reads downgrade", measurementDown)
 			_, titleSettingsDown := migrationSQLFilesByTopic(t, "activity_title_settings")
@@ -195,6 +199,29 @@ func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testin
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
+			if _, err := tx.Exec(ctx, gearRemovalsDown); err != nil {
+				t.Fatal(err)
+			}
+			// Establish the healthy original snapshot before corrupting it. Later
+			// migrations must not make this negative fixture fail for another reason.
+			var validSnapshot bool
+			if err := tx.QueryRow(ctx, `
+                SELECT (SELECT count(*) = 46 FROM public.skadia_previous_request_rls)
+                   AND NOT EXISTS (
+                       SELECT FROM public.skadia_previous_request_rls s
+                       FULL JOIN (
+                           SELECT c.relname
+                           FROM pg_catalog.pg_policy p
+                           JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
+                           WHERE c.relnamespace = 'public'::regnamespace
+                             AND p.polname = 'request_account'
+                             AND p.polroles = ARRAY[public.skadia_db_role('skadia_request')::regrole::oid]
+                       ) p ON p.relname = s.relation_name
+                       WHERE s.relation_name IS NULL OR p.relname IS NULL
+                   )`).Scan(&validSnapshot); err != nil || !validSnapshot {
+				t.Fatalf("expected the intact 46-table request policy snapshot: %v (%v)", validSnapshot, err)
+			}
 			if _, err := tx.Exec(ctx, tc.setup); err != nil {
 				t.Fatal(err)
 			}

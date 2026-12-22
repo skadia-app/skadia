@@ -92,13 +92,19 @@ func (db *DB) GetUserProfile(ctx context.Context, userID string) (*model.UserPro
 	if birthDate != nil {
 		d := model.DateOnly{Time: *birthDate}
 		p.BirthDate = &d
-		// Tanaka formula: 208 - 0.7 × age (computed in Go, not stored in DB)
-		age := time.Now().Year() - birthDate.Year()
-		formula := int(208.0 - 0.7*float64(age))
+		formula := maxHRFormulaForBirthYear(birthDate.Year())
 		p.MaxHrFormulaBpm = &formula
 	}
 	p.EffectiveMaxHr = p.EffectiveMaxHR()
 	return &p, nil
+}
+
+// maxHRFormulaForBirthYear estimates max HR from the local calendar year.
+// Tanaka formula: 208 - 0.7 × age. Keep whole-year age and truncation
+// identical in both profile readers.
+func maxHRFormulaForBirthYear(birthYear int) int {
+	age := time.Now().Year() - birthYear
+	return int(208.0 - 0.7*float64(age))
 }
 
 // UpdateUserProfile updates writable physiological profile fields.
