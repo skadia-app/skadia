@@ -132,6 +132,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Routing segments whose format does not match the lookup file `lookups.dat` are no longer downloaded. Before, such a segment was stored and every route through it failed. A present segment of that kind is downloaded again and replaced as soon as a matching one is available; until then it stays and the area names the cause when it checks for updates.
 - The chat assistant no longer reports routing segments as available when BRouter cannot read them.
 - `scripts/brouter-download-segments.sh` downloads segments again. It used file names the server does not have. It now runs in the API container, checks the format of each segment and replaces segments BRouter cannot read.
+- After you change the storage backend, `scripts/setup.sh` shows storage migration commands that work. The commands it showed before could not start the migration in the API container.
 
 ### Security
 
