@@ -68,7 +68,7 @@ func scanListedSegment(row pgx.Row) (model.Segment, error) {
 		&s.Visibility, &s.AccessScopeID, &s.EffectivePermissions, &s.RouteHash, &s.CreatedAt,
 		&s.TrackGeoJSON,
 		&s.TerrainType, &s.ClimbType, &s.ElevationKind,
-		&s.CourseKind, &controlSummaryJSON, &controlMapFeaturesJSON,
+		&s.Bidirectional, &s.CourseKind, &controlSummaryJSON, &controlMapFeaturesJSON,
 	)
 	if err != nil {
 		return model.Segment{}, fmt.Errorf("scan segment: %w", err)
@@ -183,11 +183,11 @@ SELECT s.id, s.created_by, s.name, s.description, s.sport_group,
 	if q.checkpoint {
 		selectCols += `
        s.terrain_type, s.climb_type, s.elevation_kind,
-       s.course_kind, cp.control_summary, COALESCE(cp.control_map_features, '[]'::jsonb)`
+       s.bidirectional, s.course_kind, cp.control_summary, COALESCE(cp.control_map_features, '[]'::jsonb)`
 	} else {
 		selectCols += `
        s.terrain_type, s.climb_type, s.elevation_kind,
-       s.course_kind, NULL::jsonb AS control_summary, '[]'::jsonb AS control_map_features`
+       s.bidirectional, s.course_kind, NULL::jsonb AS control_summary, '[]'::jsonb AS control_map_features`
 	}
 
 	// --- FROM + JOINs ---
