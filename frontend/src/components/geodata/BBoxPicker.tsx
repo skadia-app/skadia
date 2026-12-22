@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Maximize2, Minimize2, Square, SquareDashed } from 'lucide-react'
+import { parseDecimalInput } from '@/lib/decimalInput'
 import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
@@ -129,18 +130,6 @@ export function clampBBox(b: BBox, maxSqDeg: number): BBox | null {
     max_lon: Math.min(r.max_lon, roundTo(min_lon + nw, DRAW_DECIMALS)),
     max_lat: Math.min(r.max_lat, roundTo(min_lat + nh, DRAW_DECIMALS)),
   }
-}
-
-/**
- * Parses a coordinate typed in any UI language: comma or point as decimal
- * separator, optional leading minus (also U+2212), no grouping. Returns null
- * for anything else.
- */
-export function parseCoordinate(text: string): number | null {
-  const s = text.trim().replace(/^−/, '-')
-  if (!/^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s)) return null
-  const n = Number(s.replace(',', '.'))
-  return Number.isFinite(n) ? n : null
 }
 
 /** Formats a coordinate for the fields in the given locale, without grouping. */
@@ -335,7 +324,7 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
 
   const parsed = useMemo(() => {
     const out: Partial<Record<Field, number | null>> = {}
-    for (const f of FIELDS) out[f] = drafts[f].trim() === '' ? undefined : parseCoordinate(drafts[f])
+    for (const f of FIELDS) out[f] = drafts[f].trim() === '' ? undefined : parseDecimalInput(drafts[f])
     return out
   }, [drafts])
 
@@ -347,7 +336,7 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
   const onFieldChange = (field: Field, text: string) => {
     const next = { ...drafts, [field]: text }
     setDrafts(next)
-    const nums = FIELDS.map(f => (next[f].trim() === '' ? null : parseCoordinate(next[f])))
+    const nums = FIELDS.map(f => (next[f].trim() === '' ? null : parseDecimalInput(next[f])))
     if (nums.every((n): n is number => n !== null)) {
       const [w, s, e, n] = nums
       emit({ min_lon: w, min_lat: s, max_lon: e, max_lat: n })

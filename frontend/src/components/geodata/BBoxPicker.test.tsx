@@ -100,14 +100,7 @@ vi.mock('@/lib/maplibre', () => {
   return { Map: MapMock }
 })
 
-import BBoxPicker, {
-  type BBox,
-  bboxAreaSqDeg,
-  clampBBox,
-  formatCoordinate,
-  parseCoordinate,
-  validateBBox,
-} from './BBoxPicker'
+import BBoxPicker, { type BBox, bboxAreaSqDeg, clampBBox, formatCoordinate, validateBBox } from './BBoxPicker'
 
 const DOLO: BBox = { min_lon: 11.3, min_lat: 46.2, max_lon: 12.4, max_lat: 46.9 }
 
@@ -211,20 +204,6 @@ describe('clampBBox', () => {
 })
 
 describe('coordinate text', () => {
-  it('parses comma and point decimals and a typographic minus', () => {
-    expect(parseCoordinate('11,30')).toBe(11.3)
-    expect(parseCoordinate(' 11.3 ')).toBe(11.3)
-    expect(parseCoordinate('-5')).toBe(-5)
-    expect(parseCoordinate('−5,5')).toBe(-5.5)
-    expect(parseCoordinate(',5')).toBe(0.5)
-  })
-
-  it('rejects anything that is not a plain number', () => {
-    for (const s of ['', 'abc', '1,2,3', '1.000,5', '1e3', '--1', '11°']) {
-      expect(parseCoordinate(s)).toBeNull()
-    }
-  })
-
   it('formats per locale without grouping', () => {
     expect(formatCoordinate(11.3, 'de-DE')).toBe('11,3')
     expect(formatCoordinate(11.3, 'en-US')).toBe('11.3')
