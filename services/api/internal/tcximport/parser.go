@@ -35,7 +35,8 @@ func (f *xmlFlexInt) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// xmlFlexIntLarge is like xmlFlexInt but for int (Calories can exceed int16 range).
+// xmlFlexIntLarge is like xmlFlexInt but for int (calories and implausible power
+// can exceed the int16 range).
 type xmlFlexIntLarge int
 
 func (f *xmlFlexIntLarge) UnmarshalText(text []byte) error {
@@ -134,8 +135,8 @@ type tcxTPExt struct {
 }
 
 type tcxTPX struct {
-	Watts *xmlFlexInt `xml:"Watts"`
-	Speed *float64    `xml:"Speed"`
+	Watts *xmlFlexIntLarge `xml:"Watts"`
+	Speed *float64         `xml:"Speed"`
 }
 
 // timeBounds are the times a recording covers. Laps and points outside them
@@ -364,8 +365,8 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 					sp.Cadence = &v
 				}
 
-				if pt.Extension.TPX.Watts != nil {
-					v := int16(*pt.Extension.TPX.Watts)
+				if w := pt.Extension.TPX.Watts; w != nil && *w >= 0 && *w <= math.MaxInt16 {
+					v := int16(*w)
 					sp.PowerW = &v
 				}
 

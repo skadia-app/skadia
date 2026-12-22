@@ -39,6 +39,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- FIT imports keep samples of 0 W. They had been dropped, so freewheeling was missing from the recording. In activities imported earlier the samples return when the activity is recomputed from its original file.
+- A recording that contains nothing but 0 W is treated as one without a power meter.
 - Your own map overlays keep their place in the layer list when the map is opened again.
 - The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
 - The track preview in the photo gallery shows the map attribution below the map, so a long one is no longer cut off.
