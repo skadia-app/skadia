@@ -292,6 +292,20 @@
     "labelsPeaks": {
       "label": "La mappa base mostra i nomi delle vette",
       "hint": "Seleziona questa opzione se questa mappa base mostra già i nomi delle vette. Skadia scrive allora i nomi delle vette solo dove servono."
+    },
+    "addressErrors": {
+      "url_template_too_long": "L'indirizzo è troppo lungo (al massimo 2048 caratteri)",
+      "unsupported_placeholder": "L'indirizzo contiene un segnaposto sconosciuto. Sono ammessi {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} e {switch:a,b,c}",
+      "invalid_switch": "L'elenco dei server non è valido. Scrivilo come {switch:a,b,c}, con al massimo 20 nomi composti da lettere minuscole e cifre",
+      "multiple_switches": "L'indirizzo può contenere un solo elenco di server {switch:a,b,c}",
+      "tile_address_missing": "L'indirizzo non indica quale riquadro caricare: {z}, {x} e {y} (o {-y}), {quadkey} oppure {bbox-epsg-3857}",
+      "tile_address_ambiguous": "L'indirizzo indica il riquadro in più modi. Usane uno solo: {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} oppure {bbox-epsg-3857}",
+      "size_without_bbox": "{width} e {height} funzionano solo insieme a {bbox-epsg-3857}",
+      "placeholder_in_host": "L'unico segnaposto ammesso nel nome del server è {switch:a,b,c}",
+      "credentials_in_url": "L'indirizzo non deve contenere nome utente o password",
+      "unsupported_projection": "Il servizio cartografico deve usare la proiezione EPSG:3857. Impostala nell'indirizzo (CRS, SRS, bboxSR e imageSR)",
+      "https_required": "L'indirizzo deve iniziare con https://",
+      "invalid_url": "L'indirizzo non è valido"
     }
   },
   "mapLayersAdmin": {
@@ -339,8 +353,7 @@
       "sortSaved": "Ordine salvato",
       "outdated": "Obsoleto - ricarica e riprova.",
       "fieldImmutable": "Questi campi non possono essere modificati dopo la creazione",
-      "privateAddress": "Gli indirizzi privati non sono consentiti",
-      "httpsRequired": "L'indirizzo deve iniziare con https://"
+      "privateAddress": "Gli indirizzi privati non sono consentiti"
     },
     "systemVisibility": {
       "title": "Visibilità layer di sistema",
@@ -6884,7 +6897,6 @@
         "updated": "Layer salvato",
         "deleted": "Layer eliminato",
         "privateIp": "Gli indirizzi privati non sono consentiti",
-        "httpsRequired": "L'indirizzo deve iniziare con https://",
         "duplicate": "Nome già in uso",
         "fieldImmutable": "Questi campi non possono più essere modificati dopo la creazione",
         "limitReached": "Limite raggiunto ({{used}} di {{max}})",

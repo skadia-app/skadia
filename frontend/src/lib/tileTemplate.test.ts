@@ -1,52 +1,109 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { expandSwitch, fillTileTemplate } from './tileTemplate'
+import {
+  changedTileTemplateError,
+  clampTileZoom,
+  hasTileZoomRange,
+  lowestTileZoom,
+  usesTileExtent,
+  expandSwitch,
+  fillTileTemplate,
+  mapTileAddresses,
+  type TileCoordinate,
+  tileTemplateError,
+} from './tileTemplate'
+
+// Also read by the API tests, so both sides accept and reject the same addresses.
+const cases: {
+  valid: { name: string; template: string; tiles: (TileCoordinate & { url: string })[] }[]
+  invalid: { name: string; template: string; code: string }[]
+} = JSON.parse(readFileSync('../services/api/internal/model/testdata/tile_templates.json', 'utf8'))
 
 describe('expandSwitch', () => {
   it('returns single template when no switch', () => {
     expect(expandSwitch('https://t.example.org/{z}/{x}/{y}.png')).toEqual(['https://t.example.org/{z}/{x}/{y}.png'])
   })
-  it('expands a,b,c subdomains', () => {
-    const out = expandSwitch('https://{switch:a,b,c}.tile.example.org/{z}/{x}/{y}.png')
-    expect(out).toHaveLength(3)
-    expect(out[0]).toBe('https://a.tile.example.org/{z}/{x}/{y}.png')
-    expect(out[2]).toBe('https://c.tile.example.org/{z}/{x}/{y}.png')
+  it('expands every name, also longer ones', () => {
+    expect(expandSwitch('https://tiles.example.org/{switch:q1,q2,q3}/{z}/{x}/{y}.png')).toEqual([
+      'https://tiles.example.org/q1/{z}/{x}/{y}.png',
+      'https://tiles.example.org/q2/{z}/{x}/{y}.png',
+      'https://tiles.example.org/q3/{z}/{x}/{y}.png',
+    ])
   })
-  it('expands multi-char tokens (matches backend reSwitch regex)', () => {
-    // Backend reSwitch: [a-z0-9]+(?:,[a-z0-9]+)* — multi-char tokens must work
-    const out = expandSwitch('https://tiles.example.org/{switch:q1,q2,q3}/{z}/{x}/{y}.png')
-    expect(out).toHaveLength(3)
-    expect(out[0]).toBe('https://tiles.example.org/q1/{z}/{x}/{y}.png')
-    expect(out[1]).toBe('https://tiles.example.org/q2/{z}/{x}/{y}.png')
-    expect(out[2]).toBe('https://tiles.example.org/q3/{z}/{x}/{y}.png')
+})
+
+describe('tileTemplateError', () => {
+  it.each(cases.valid)('accepts $name', ({ template }) => {
+    expect(tileTemplateError(template)).toBeNull()
+  })
+
+  it.each(cases.invalid)('rejects $name', ({ template, code }) => {
+    expect(tileTemplateError(template)).toBe(code)
+  })
+
+  it('limits the length and ignores surrounding spaces', () => {
+    const address = 'https://tiles.example.org/{z}/{x}/{y}.png'
+    expect(tileTemplateError(` ${address} `)).toBeNull()
+    const fits = `${address}?${'🗺'.repeat(2048 - address.length - 1)}`
+    expect(tileTemplateError(` ${fits} `)).toBeNull()
+    expect(tileTemplateError(`${fits}a`)).toBe('url_template_too_long')
+  })
+
+  it('leaves the stored address and an empty field alone', () => {
+    const older = 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png'
+    expect(changedTileTemplateError(older, older)).toBeNull()
+    expect(changedTileTemplateError(older, 'https://tiles.example.org/{z}/{x}/{y}.png')).toBe('multiple_switches')
+    expect(changedTileTemplateError(' ', undefined)).toBeNull()
   })
 })
 
 describe('fillTileTemplate', () => {
-  const tile = { z: 3, x: 4, y: 2 }
-
-  it('fills zoom, column and row, also when a placeholder repeats', () => {
-    expect(fillTileTemplate('https://t.example.org/{z}/{x}/{y}.png?level={z}', tile)).toBe(
-      'https://t.example.org/3/4/2.png?level=3',
-    )
+  const tiles = cases.valid.flatMap(({ name, template, tiles }) => tiles.map(tile => ({ name, template, ...tile })))
+  it.each(tiles)('fills $name at $z/$x/$y', ({ template, url, ...tile }) => {
+    expect(fillTileTemplate(template, tile)).toBe(url)
   })
 
-  it('spreads tiles over the servers', () => {
-    const template = 'https://{switch:a,b}.example.org/{z}/{x}/{y}.png'
-    expect(fillTileTemplate(template, tile)).toBe('https://a.example.org/3/4/2.png')
-    expect(fillTileTemplate(template, { ...tile, x: 5 })).toBe('https://b.example.org/3/5/2.png')
+  it.each(['{r}', '{Y}', '{unknown}', '{constructor}'])('returns null for %s', placeholder => {
+    expect(fillTileTemplate(`https://t.example.org/{z}/{x}/${placeholder}`, { z: 3, x: 4, y: 2 })).toBeNull()
+  })
+})
+
+describe('mapTileAddresses', () => {
+  it('turns a row counted from the bottom into the row order of the source', () => {
+    expect(mapTileAddresses('https://{switch:a,b}.example.org/{z}/{x}/{-y}.png')).toEqual({
+      tiles: ['https://a.example.org/{z}/{x}/{y}.png', 'https://b.example.org/{z}/{x}/{y}.png'],
+      scheme: 'tms',
+    })
   })
 
-  it('accepts older forms for resolution and server', () => {
-    expect(fillTileTemplate('https://{s}.example.org/{Z}/{X}/{Y}{r}.png', tile)).toBe('https://a.example.org/3/4/2.png')
-    expect(fillTileTemplate('https://t.example.org/{z}/{x}/{y}{ratio}.png', tile)).toBe(
-      'https://t.example.org/3/4/2.png',
-    )
+  it('fills the size and leaves the other placeholders to the map', () => {
+    const template = 'https://maps.example.org/wms?bbox={bbox-epsg-3857}&width={width}&height={height}&{ratio}'
+    expect(mapTileAddresses(template)).toEqual({
+      tiles: ['https://maps.example.org/wms?bbox={bbox-epsg-3857}&width=256&height=256&{ratio}'],
+      scheme: 'xyz',
+    })
+  })
+})
+
+describe('tile zoom range', () => {
+  const quadkey = 'https://tiles.example.org/{quadkey}.png'
+  it.each([null, 0])('does not exceed maximum zero with minimum %s', min => {
+    expect(hasTileZoomRange(quadkey, min, 0)).toBe(false)
+    expect(clampTileZoom(5, quadkey, min, 0)).toBeNull()
+    expect(clampTileZoom(0, quadkey, min, 1)).toBe(1)
   })
 
-  it.each(['{-y}', '{quadkey}', '{bbox-epsg-3857}', '{unknown}', '{constructor}'])(
-    'returns null for the unsupported placeholder %s',
-    placeholder => {
-      expect(fillTileTemplate(`https://t.example.org/{z}/{x}/${placeholder}`, tile)).toBeNull()
-    },
-  )
+  it('preserves defaults, equal limits and ordinary zoom zero', () => {
+    expect(clampTileZoom(5, quadkey, 3, 3)).toBe(3)
+    expect(clampTileZoom(0, quadkey, null, null)).toBe(1)
+    expect(clampTileZoom(30, quadkey, null, null)).toBe(22)
+    expect(clampTileZoom(5, 'https://tiles.example.org/{z}/{x}/{y}', 0, 0)).toBe(0)
+  })
+
+  it('uses only transmitted addressing for rendering decisions', () => {
+    const grid = 'https://tiles.example.org/{z}/{x}/{y}.png'
+    expect(lowestTileZoom(`${grid}#{quadkey}`, 0)).toBe(0)
+    expect(usesTileExtent(`${grid}#{bbox-epsg-3857}`)).toBe(false)
+    expect(mapTileAddresses(`${grid}#{-y}`).scheme).toBe('xyz')
+  })
 })

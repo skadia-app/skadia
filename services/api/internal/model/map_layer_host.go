@@ -13,7 +13,8 @@ import (
 // ErrInvalidHost is returned for a layer URL host that browsers reject or
 // would read differently than a plain name: a host that ends in a number
 // but is no valid IPv4 address (such as 1.2.3.4.5 or 0x1g), an IPv6 literal
-// that does not parse, or a non-ASCII name without a valid ASCII form.
+// that does not parse, a name of dots only, a name with a character that no
+// host name can contain, or a non-ASCII name without a valid ASCII form.
 var ErrInvalidHost = errors.New("map layer URL host is not valid")
 
 // browserHostProfile maps a non-ASCII host name to its ASCII form the way
@@ -70,10 +71,17 @@ func browserHost(host string) (name string, ip net.IP, err error) {
 		return "", ip, nil
 	}
 	name = strings.TrimSuffix(host, ".")
-	if name == "" {
+	if strings.Trim(name, ".") == "" || strings.ContainsFunc(name, forbiddenInHost) {
 		return "", nil, ErrInvalidHost
 	}
 	return name, nil, nil
+}
+
+// forbiddenInHost reports the characters browsers reject in a host name (WHATWG
+// URL "forbidden domain code points"), which the mapping of a non-ASCII name can
+// produce: a no-break space becomes a space, a fullwidth slash a slash.
+func forbiddenInHost(r rune) bool {
+	return r <= ' ' || r == 0x7f || strings.ContainsRune("#/:<>?@[\\]^|%", r)
 }
 
 func isASCII(s string) bool {

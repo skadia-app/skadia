@@ -20,3 +20,4 @@
 - App-URL (Administrationseinstellungen): app URL = App-URL (die Adresse, unter der Skadia erreichbar ist), http address / https address = http-Adresse / https-Adresse, sign in = anmelden (Anmeldung).
 - App URL: session renewal = Sitzungserneuerung; HTTPS-only rule = HTTPS-Pflicht (HSTS).
 - About Skadia = Über Skadia, Project license = Projektlizenz, Source code for this version = Quellcode dieser Version, Third-party components = Drittanbieter, Component source = Herkunft.
+- Kartenlayer (Adressen): tile address / URL template = Adresse, URL-Vorlage; placeholder = Platzhalter ({z}, {-y}, {quadkey}); server list = Serverliste ({switch:a,b,c}); map service (WMS) = Kartendienst; projection = Projektion. WMS, TMS, XYZ, CRS und SRS bleiben unübersetzt.

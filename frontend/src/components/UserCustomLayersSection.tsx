@@ -9,7 +9,9 @@ import { type UserMapLayer } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
+import TileTemplateHint from '@/components/TileTemplateHint'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
+import { changedTileTemplateError, isTileTemplateErrorCode, type TileTemplateErrorCode } from '@/lib/tileTemplate'
 
 // ── i18n-ready labels ─────────────────────────────────────────────────────────
 
@@ -58,7 +60,7 @@ function useCustomLayerLabels() {
     toastDeleted: t('components.userCustomLayers.toasts.deleted'),
     toastError: t('common.error'),
     toast422PrivateIP: t('components.userCustomLayers.toasts.privateIp'),
-    toast422HttpsRequired: t('components.userCustomLayers.toasts.httpsRequired'),
+    addressError: (code: TileTemplateErrorCode) => t(`mapLayers.addressErrors.${code}`),
     toast409Duplicate: t('components.userCustomLayers.toasts.duplicate'),
     toastFieldImmutable: t('components.userCustomLayers.toasts.fieldImmutable'),
     toast422LimitReached: (used: number, max: number) =>
@@ -157,7 +159,8 @@ interface MapLayerErrorBody {
 }
 
 function classifyError(err: unknown): {
-  kind: 'private_ip' | 'https_required' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
+  kind: 'private_ip' | 'address' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
+  addressError?: TileTemplateErrorCode
   retryAfter?: string
   limit?: number
 } {
@@ -168,8 +171,8 @@ function classifyError(err: unknown): {
     if (err.status === 422 && code === 'private_address_blocked') {
       return { kind: 'private_ip' }
     }
-    if (err.status === 422 && code === 'https_required') {
-      return { kind: 'https_required' }
+    if (err.status === 422 && isTileTemplateErrorCode(code)) {
+      return { kind: 'address', addressError: code }
     }
     if (err.status === 409 || code === 'duplicate_name') {
       return { kind: 'duplicate' }
@@ -198,7 +201,7 @@ function classifyError(err: unknown): {
     return { kind: 'private_ip' }
   }
   if (msg.includes('422') && msg.includes('https_required')) {
-    return { kind: 'https_required' }
+    return { kind: 'address', addressError: 'https_required' }
   }
   if (msg.includes('409') || msg.includes('duplicate_name') || msg.includes('Name bereits')) {
     return { kind: 'duplicate' }
@@ -242,8 +245,8 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
       case 'private_ip':
         addToast({ type: 'error', title: LABELS.toast422PrivateIP, duration: 0 })
         break
-      case 'https_required':
-        addToast({ type: 'error', title: LABELS.toast422HttpsRequired, duration: 0 })
+      case 'address':
+        addToast({ type: 'error', title: LABELS.addressError(classification.addressError!), duration: 0 })
         break
       case 'duplicate':
         addToast({ type: 'error', title: LABELS.toast409Duplicate, duration: 0 })
@@ -276,7 +279,8 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
   // Determine which URL field is active and whether it's filled.
   const isVectorSource = form.source_kind === 'vector_style'
   const activeUrlEmpty = isVectorSource ? !form.style_url.trim() : !form.url_template.trim()
-  const canSubmit = !isPending && form.name.trim().length > 0 && !activeUrlEmpty
+  const addressInvalid = !isVectorSource && changedTileTemplateError(form.url_template, layer?.url_template) !== null
+  const canSubmit = !isPending && form.name.trim().length > 0 && !activeUrlEmpty && !addressInvalid
 
   function handleSave() {
     const body = formToBody(form)
@@ -410,11 +414,18 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
               value={form.url_template}
               onChange={e => patch({ url_template: e.target.value })}
               placeholder={LABELS.fieldUrlTemplatePlaceholder}
+              aria-invalid={addressInvalid}
+              aria-describedby="user-layer-modal-url-template-error"
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
             />
             {!form.url_template.trim() && (
               <p className="text-xs text-red-500 dark:text-red-400">{LABELS.fieldUrlEmptyHint}</p>
             )}
+            <TileTemplateHint
+              id="user-layer-modal-url-template-error"
+              address={form.url_template}
+              storedAddress={layer?.url_template}
+            />
           </div>
         ) : (
           <div className="space-y-1">

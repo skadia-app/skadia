@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,14 +73,12 @@ var blockedHostnames = map[string]struct{}{
 // address. Document this in any user-facing privacy notice.
 const hostnameLookupTimeout = 1 * time.Second
 
+// addressLookupTimeout bounds the lookups of all hosts of one address, which
+// may name several servers.
+const addressLookupTimeout = 3 * time.Second
+
 var (
-	// {z}, {x}, {y} are mandatory; {switch:a,b,c} optional.
-	rePlaceholderZ    = regexp.MustCompile(`\{z\}`)
-	rePlaceholderX    = regexp.MustCompile(`\{x\}`)
-	rePlaceholderY    = regexp.MustCompile(`\{y\}`)
-	reSwitch          = regexp.MustCompile(`\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}`)
-	rePlaceholder     = regexp.MustCompile(`\{[^}]+\}`)
-	knownPlaceholders = map[string]bool{"{z}": true, "{x}": true, "{y}": true}
+	reSwitch = regexp.MustCompile(`\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}`)
 
 	// attribution policy: only <a href="https?://"> + plain text; strip everything else.
 	// Tighter than bluemonday default: only http/https schemes (no mailto, no relative URLs).
@@ -94,9 +93,10 @@ var (
 	}()
 )
 
-// ValidateURLTemplate checks placeholder presence, scheme (https only; plain
-// http returns ErrHTTPSRequired), length, and optionally
-// blocks private/loopback IP literals (SSRF defense). Set blockPrivateIPs=true
+// ValidateURLTemplate checks a new or changed url_template: the form described
+// at TileTemplateError, the scheme (https only; plain http returns
+// ErrHTTPSRequired) and optionally the host of every server it names, blocking
+// private and loopback addresses (SSRF defense). Set blockPrivateIPs=true
 // for any URL persisted to the database — both user_map_layers AND admin-managed
 // map_layers — because system layers are served back to every user. Internal
 // references (e.g. own backend endpoints) belong on relative /api/v1/ paths,
@@ -105,20 +105,41 @@ var (
 func ValidateURLTemplate(tpl string, blockPrivateIPs bool) error {
 	check := noHostCheck
 	if blockPrivateIPs {
-		check = resolvingHostCheck(context.Background(), nil)
+		ctx, cancel := context.WithTimeout(context.Background(), addressLookupTimeout)
+		defer cancel()
+		check = resolvingHostCheck(ctx, nil)
 	}
 	return validateURLTemplate(tpl, check, true)
 }
 
 // ValidateStoredURLTemplate is only for a url_template that a layer already
-// stores and that is sent back unchanged: layers saved before https was
-// required keep their plain http address until it is changed. It applies the
-// syntax and scheme checks of ValidateURLTemplate without the https
-// requirement and checks the host without a DNS lookup (private IP literals
-// and blocked hostnames only), so an edit of other fields does not depend on
-// the stored host still resolving.
+// stores and that is sent back unchanged. Rules that were added later must not
+// keep the other fields of such a layer from being edited: it may still have
+// the older form (see olderTileTemplateHosts) and a plain http address. The host
+// is checked without a DNS lookup (private IP literals and blocked hostnames
+// only), so an edit does not depend on the stored host still resolving.
 func ValidateStoredURLTemplate(tpl string) error {
+	if hosts, err := olderTileTemplateHosts(tpl, false); err == nil && checkHosts(hosts, blockPrivateHostLiteral) == nil {
+		return nil
+	}
 	return validateURLTemplate(tpl, blockPrivateHostLiteral, false)
+}
+
+// validateImportedURLTemplate is for a url_template from an export, which may
+// have the older form too. A user name or password is never accepted.
+func validateImportedURLTemplate(tpl string, check hostCheck) error {
+	if strings.Contains(urlAuthority(tpl), "@") {
+		return errTileTemplateCredentials()
+	}
+	hosts, err := tileTemplateHosts(tpl, true)
+	if err != nil {
+		olderHosts, olderErr := olderTileTemplateHosts(tpl, true)
+		if olderErr != nil {
+			return err
+		}
+		hosts = olderHosts
+	}
+	return checkHosts(hosts, check)
 }
 
 // hostCheck checks the host of an absolute layer URL: noHostCheck (tests and
@@ -133,52 +154,103 @@ func resolvingHostCheck(ctx context.Context, lookup HostLookup) hostCheck {
 	return func(host string) error { return blockPrivateHost(ctx, host, lookup) }
 }
 
-func validateURLTemplate(tpl string, hosts hostCheck, requireHTTPS bool) error {
-	if len(tpl) > 2048 {
-		return errors.New("url_template too long (max 2048)")
-	}
-	if !rePlaceholderZ.MatchString(tpl) || !rePlaceholderX.MatchString(tpl) || !rePlaceholderY.MatchString(tpl) {
-		return errors.New("url_template must contain {z}, {x}, and {y}")
-	}
-	// Reject unknown placeholders other than the supported set.
-	for _, m := range rePlaceholder.FindAllString(tpl, -1) {
-		if knownPlaceholders[m] {
-			continue
-		}
-		if strings.HasPrefix(m, "{switch:") {
-			if !reSwitch.MatchString(m) {
-				return fmt.Errorf("invalid switch placeholder: %s", m)
-			}
-			continue
-		}
-		return fmt.Errorf("unsupported placeholder: %s (Phase 1 supports only {z},{x},{y},{switch:a,b,...})", m)
-	}
-	// Replace placeholders with valid characters before URL parsing.
-	probe := tpl
-	probe = rePlaceholderZ.ReplaceAllString(probe, "1")
-	probe = rePlaceholderX.ReplaceAllString(probe, "1")
-	probe = rePlaceholderY.ReplaceAllString(probe, "1")
-	probe = reSwitch.ReplaceAllString(probe, "a")
-	// Strip accidental leading/trailing whitespace before parsing so a URL
-	// pasted with a leading space does not produce a cryptic "first path
-	// segment cannot contain colon" error from net/url.
-	probe = strings.TrimSpace(probe)
-	u, err := url.Parse(probe)
+func validateURLTemplate(tpl string, check hostCheck, requireHTTPS bool) error {
+	hosts, err := tileTemplateHosts(tpl, requireHTTPS)
 	if err != nil {
-		return fmt.Errorf("url_template parse error: %w", err)
+		return err
+	}
+	return checkHosts(hosts, check)
+}
+
+// checkHosts checks every host. A blocked one decides, also when another one
+// cannot be resolved: an import keeps layers whose host does not resolve.
+func checkHosts(hosts []string, check hostCheck) error {
+	var unresolved error
+	for _, host := range hosts {
+		switch err := check(host); {
+		case err == nil:
+		case errors.Is(err, ErrHostResolutionFailed):
+			unresolved = err
+		default:
+			return err
+		}
+	}
+	return unresolved
+}
+
+var (
+	reOlderPlaceholder  = regexp.MustCompile(`\{[^}]+\}`)
+	olderPlaceholders   = map[string]bool{"{z}": true, "{x}": true, "{y}": true}
+	errOlderPlaceholder = errors.New("url_template must contain {z}, {x} and {y} and no unsupported placeholder")
+)
+
+// olderTileTemplateHosts checks a url_template by the rules that applied before
+// tileTemplateHosts: {z}, {x} and {y} required, any number of {switch:...}, no
+// other placeholder, and no rule about where they stand. It returns the host of
+// every server the first {switch:...} names, the only one the web interface
+// expands. {z}, {x} and {y} in the host name are filled with 1, so other hosts
+// they lead to are not seen and only the browser may load such an address. For
+// stored and imported addresses only.
+func olderTileTemplateHosts(tpl string, requireHTTPS bool) ([]string, error) {
+	if len(tpl) > tileTemplateMaxLen {
+		return nil, errors.New("url_template too long")
+	}
+	for placeholder := range olderPlaceholders {
+		if !strings.Contains(tpl, placeholder) {
+			return nil, errOlderPlaceholder
+		}
+	}
+	for _, m := range reOlderPlaceholder.FindAllString(tpl, -1) {
+		if !olderPlaceholders[m] && (!strings.HasPrefix(m, "{switch:") || !reSwitch.MatchString(m)) {
+			return nil, errOlderPlaceholder
+		}
+	}
+	filled := strings.TrimSpace(strings.NewReplacer("{z}", "1", "{x}", "1", "{y}", "1").Replace(tpl))
+	addresses := []string{filled}
+	if list := reSwitch.FindStringSubmatch(filled); list != nil {
+		addresses = nil
+		for server := range strings.SplitSeq(list[1], ",") {
+			addresses = append(addresses, strings.ReplaceAll(filled, list[0], server))
+		}
+	}
+	var hosts []string
+	for _, address := range addresses {
+		u, err := parseLayerURL(reSwitch.ReplaceAllString(address, "a"), requireHTTPS)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(hosts, u.Hostname()) {
+			hosts = append(hosts, u.Hostname())
+		}
+	}
+	return hosts, nil
+}
+
+// errAddressStart and errAddressInvalid are fixed texts: the message of the
+// URL parser repeats the address, which may contain a password or key.
+var (
+	errAddressStart   = errors.New("must start with https:// and a host name")
+	errAddressInvalid = errors.New("is not a valid address")
+)
+
+// parseLayerURL parses an absolute layer address without placeholders.
+func parseLayerURL(address string, requireHTTPS bool) (*url.URL, error) {
+	u, err := url.Parse(address)
+	if err != nil {
+		return nil, errAddressInvalid
 	}
 	if u.Scheme == "http" && requireHTTPS {
-		return fmt.Errorf("url_template: %w", ErrHTTPSRequired)
+		return nil, ErrHTTPSRequired
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		return fmt.Errorf("url_template scheme must be https, got %q", u.Scheme)
+		return nil, errAddressStart
 	}
 	// Without a host here, browsers take one from what follows
 	// (https:///10.0.0.1/... loads from 10.0.0.1), so it must be explicit.
 	if u.Hostname() == "" {
-		return fmt.Errorf("url_template: %w", ErrInvalidHost)
+		return nil, ErrInvalidHost
 	}
-	return hosts(u.Hostname())
+	return u, nil
 }
 
 // checkIPBlocked returns the appropriate sentinel error for a private/loopback/
@@ -325,13 +397,13 @@ func validateStyleURL(s string, hosts hostCheck, requireHTTPS bool) error {
 		// Same-origin relative path; must still parse cleanly so admins can't
 		// smuggle "/api/v1/..\\evil" or whitespace through.
 		if _, err := url.Parse(s); err != nil {
-			return fmt.Errorf("style_url parse error: %w", err)
+			return fmt.Errorf("style_url %w", errAddressInvalid)
 		}
 		return nil
 	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return fmt.Errorf("style_url parse error: %w", err)
+		return fmt.Errorf("style_url %w", errAddressInvalid)
 	}
 	if u.Scheme == "http" && requireHTTPS {
 		return fmt.Errorf("style_url: %w", ErrHTTPSRequired)

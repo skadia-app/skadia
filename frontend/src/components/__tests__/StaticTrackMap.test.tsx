@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { MapLayer } from '@/api/mapLayers'
+import { TILE_SIZE } from '@/lib/tileTemplate'
 
 const useBaseMapStyleMock = vi.fn()
 
@@ -89,14 +90,30 @@ describe('StaticTrackMap', () => {
     expect(Math.max(...images.map(i => edge(i, 'y') + edge(i, 'height')))).toBeGreaterThanOrEqual(box[1] + box[3])
   })
 
-  it.each<Partial<MapLayer>>([{ min_zoom: 16 }, { url_template: 'https://tile.example.test/{z}/{x}/{unknown}.png' }])(
-    'draws only the track when the layer has no usable tile (%o)',
-    overrides => {
-      const { container, addresses } = drawLayer(overrides)
-      expect(addresses).toHaveLength(0)
-      expect(container.textContent).toBe('')
-    },
-  )
+  it.each<Partial<MapLayer>>([
+    { min_zoom: 16 },
+    { url_template: 'https://tile.example.test/{quadkey}.png', min_zoom: 0, max_zoom: 0 },
+    { url_template: 'https://tile.example.test/{z}/{x}/{unknown}.png' },
+  ])('draws only the track when the layer has no usable tile (%o)', overrides => {
+    const { container, addresses } = drawLayer(overrides)
+    expect(addresses).toHaveLength(0)
+    expect(container.textContent).toBe('')
+  })
+
+  it('counts rows from the bottom for {-y}', () => {
+    const { images, addresses } = drawLayer({ url_template: 'https://maps.example.test/{z}/{x}/{-y}' })
+    expect(images.length).toBeGreaterThan(0)
+    images.forEach((image, i) => {
+      const [zoom, , rowFromBottom] = addresses[i].split('/').slice(-3).map(Number)
+      expect(rowFromBottom).toBe(2 ** zoom - 1 - Number(image.getAttribute('y')) / TILE_SIZE)
+    })
+  })
+
+  it('fills extent and size of a map service', () => {
+    const { addresses } = drawLayer({ url_template: 'https://maps.example.test/wms?bbox={bbox-epsg-3857}&w={width}' })
+    expect(addresses.length).toBeGreaterThan(0)
+    for (const address of addresses) expect(address).toMatch(/bbox=-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+&w=256$/)
+  })
 
   it('draws only the track on a neutral background without tile requests for vector/offline layers', () => {
     useBaseMapStyleMock.mockReturnValue({

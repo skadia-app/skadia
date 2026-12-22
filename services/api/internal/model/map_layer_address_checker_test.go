@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -77,4 +80,27 @@ func TestLayerAddressChecker_LooksUpOnceAndStopsWithoutDNS(t *testing.T) {
 	if err := c.URLTemplate("http://later.example.org/{z}/{x}/{y}.png"); !errors.Is(err, model.ErrHTTPSRequired) {
 		t.Errorf("plain http after a timeout: got %v", err)
 	}
+}
+
+// Lookups that succeed slowly must not hold up a run over many layers.
+func TestLayerAddressChecker_LimitsTheTimeOfAllLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lookups := 0
+		c := model.NewLayerAddressChecker(t.Context(), func(context.Context, string) ([]net.IPAddr, error) {
+			lookups++
+			time.Sleep(900 * time.Millisecond)
+			return []net.IPAddr{{IP: net.ParseIP("203.0.113.10")}}, nil
+		})
+		started := time.Now()
+		var err error
+		for i := range 200 {
+			err = c.URLTemplate("https://t" + strconv.Itoa(i) + ".example.org/{z}/{x}/{y}.png")
+		}
+		if !errors.Is(err, model.ErrHostResolutionFailed) {
+			t.Errorf("last layer: got %v", err)
+		}
+		if took := time.Since(started); lookups < 30 || took > 31*time.Second {
+			t.Errorf("%d lookups in %s", lookups, took)
+		}
+	})
 }

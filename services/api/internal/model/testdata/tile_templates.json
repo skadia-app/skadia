@@ -1,0 +1,314 @@
+{
+  "valid": [
+    {
+      "name": "grid in query with a literal fragment",
+      "template": "https://tiles.example.org/tile?z={z}&x={x}&y={y}#map",
+      "tiles": [{ "z": 1, "x": 1, "y": 0, "url": "https://tiles.example.org/tile?z=1&x=1&y=0#map" }]
+    },
+    {
+      "name": "fragment does not select addressing",
+      "template": "https://tiles.example.org/{z}/{x}/{y}.png#{quadkey}",
+      "tiles": [{ "z": 1, "x": 1, "y": 0, "url": "https://tiles.example.org/1/1/0.png#1" }]
+    },
+    {
+      "name": "column and row",
+      "template": "https://tiles.example.org/{z}/{x}/{y}.png",
+      "tiles": [{ "z": 3, "x": 4, "y": 2, "url": "https://tiles.example.org/3/4/2.png" }]
+    },
+    {
+      "name": "row before column, with port and query",
+      "template": "https://tiles.example.org:8443/{z}/{y}/{x}?style=topo&level={z}",
+      "tiles": [{ "z": 3, "x": 4, "y": 2, "url": "https://tiles.example.org:8443/3/2/4?style=topo&level=3" }]
+    },
+    {
+      "name": "row counted from the bottom",
+      "template": "https://tiles.example.org/{z}/{x}/{-y}.png",
+      "tiles": [
+        { "z": 0, "x": 0, "y": 0, "url": "https://tiles.example.org/0/0/0.png" },
+        { "z": 3, "x": 4, "y": 2, "url": "https://tiles.example.org/3/4/5.png" }
+      ]
+    },
+    {
+      "name": "quadkey",
+      "template": "https://tiles.example.org/a{quadkey}.jpeg",
+      "tiles": [
+        { "z": 1, "x": 1, "y": 0, "url": "https://tiles.example.org/a1.jpeg" },
+        { "z": 3, "x": 4, "y": 2, "url": "https://tiles.example.org/a120.jpeg" }
+      ]
+    },
+    {
+      "name": "map extent with size",
+      "template": "https://maps.example.org/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=relief&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH={width}&HEIGHT={height}&FORMAT=image/png",
+      "tiles": [
+        {
+          "z": 0,
+          "x": 0,
+          "y": 0,
+          "url": "https://maps.example.org/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=relief&STYLES=&CRS=EPSG:3857&BBOX=-20037508.342789244,-20037508.342789244,20037508.342789244,20037508.342789244&WIDTH=256&HEIGHT=256&FORMAT=image/png"
+        },
+        {
+          "z": 1,
+          "x": 1,
+          "y": 0,
+          "url": "https://maps.example.org/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=relief&STYLES=&CRS=EPSG:3857&BBOX=0,0,20037508.342789244,20037508.342789244&WIDTH=256&HEIGHT=256&FORMAT=image/png"
+        }
+      ]
+    },
+    {
+      "name": "map extent with a former projection code, escaped and in lower case",
+      "template": "https://maps.example.org/wms?srs=epsg%3A900913&bbox={bbox-epsg-3857}&width=256&height=256",
+      "tiles": [
+        {
+          "z": 0,
+          "x": 0,
+          "y": 0,
+          "url": "https://maps.example.org/wms?srs=epsg%3A900913&bbox=-20037508.342789244,-20037508.342789244,20037508.342789244,20037508.342789244&width=256&height=256"
+        }
+      ]
+    },
+    {
+      "name": "map extent without a projection",
+      "template": "https://maps.example.org/export?bbox={bbox-epsg-3857}&size={width},{height}",
+      "tiles": []
+    },
+    {
+      "name": "high resolution suffix",
+      "template": "https://tiles.example.org/{z}/{x}/{y}{ratio}.png",
+      "tiles": [{ "z": 3, "x": 4, "y": 2, "url": "https://tiles.example.org/3/4/2.png" }]
+    },
+    {
+      "name": "several servers",
+      "template": "https://{switch:a,b,c}.tiles.example.org/{z}/{x}/{y}.png",
+      "tiles": [
+        { "z": 3, "x": 4, "y": 2, "url": "https://a.tiles.example.org/3/4/2.png" },
+        { "z": 3, "x": 5, "y": 2, "url": "https://b.tiles.example.org/3/5/2.png" }
+      ]
+    },
+    {
+      "name": "several servers told apart in the path",
+      "template": "https://tiles.example.org/{switch:q1,q2}/{z}/{x}/{-y}.png",
+      "tiles": [{ "z": 3, "x": 5, "y": 2, "url": "https://tiles.example.org/q2/3/5/5.png" }]
+    },
+    {
+      "name": "projection as URN",
+      "template": "https://maps.example.org/wms?CRS=urn:ogc:def:crs:EPSG::3857&BBOX={bbox-epsg-3857}",
+      "tiles": []
+    },
+    {
+      "name": "projection as address of its code",
+      "template": "https://maps.example.org/wms?CRS=http%3A%2F%2Fwww.opengis.net%2Fdef%2Fcrs%2FEPSG%2F0%2F3857&BBOX={bbox-epsg-3857}",
+      "tiles": []
+    },
+    {
+      "name": "projection of an image export service",
+      "template": "https://maps.example.org/export?bboxSR=102100&imageSR=ESRI:102100&bbox={bbox-epsg-3857}",
+      "tiles": []
+    },
+    { "name": "umlaut in the host name", "template": "https://karten.bücher.example/{z}/{x}/{y}.png", "tiles": [] },
+    { "name": "escaped character", "template": "https://tiles.example.org/my%20map/{z}/{x}/{y}.png", "tiles": [] },
+    {
+      "name": "projection parameter of an address that is not a map extent",
+      "template": "https://tiles.example.org/{z}/{x}/{y}.png?crs=EPSG:25832",
+      "tiles": []
+    }
+  ],
+  "invalid": [
+    {
+      "name": "addressing only in a fragment",
+      "template": "https://tiles.example.org/tile#{z}/{x}/{y}",
+      "code": "tile_address_missing"
+    },
+    {
+      "name": "fragment cannot complete grid addressing",
+      "template": "https://tiles.example.org/{z}/{x}.png#{y}",
+      "code": "tile_address_missing"
+    },
+    { "name": "empty", "template": "", "code": "tile_address_missing" },
+    { "name": "no tile", "template": "https://tiles.example.org/map.png", "code": "tile_address_missing" },
+    { "name": "no zoom", "template": "https://tiles.example.org/{x}/{y}.png", "code": "tile_address_missing" },
+    { "name": "no column", "template": "https://tiles.example.org/{z}/{-y}.png", "code": "tile_address_missing" },
+    { "name": "no row", "template": "https://tiles.example.org/{z}/{x}.png", "code": "tile_address_missing" },
+    {
+      "name": "two row directions",
+      "template": "https://tiles.example.org/{z}/{x}/{y}/{-y}.png",
+      "code": "tile_address_ambiguous"
+    },
+    {
+      "name": "quadkey and zoom",
+      "template": "https://tiles.example.org/{z}/{quadkey}.png",
+      "code": "tile_address_ambiguous"
+    },
+    {
+      "name": "map extent and column",
+      "template": "https://maps.example.org/wms?bbox={bbox-epsg-3857}&x={x}",
+      "code": "tile_address_ambiguous"
+    },
+    {
+      "name": "size without a map extent",
+      "template": "https://tiles.example.org/{z}/{x}/{y}.png?width={width}",
+      "code": "size_without_bbox"
+    },
+    {
+      "name": "unknown placeholder",
+      "template": "https://tiles.example.org/{z}/{x}/{y}.png?key={apikey}",
+      "code": "unsupported_placeholder"
+    },
+    {
+      "name": "server placeholder without a list",
+      "template": "https://{s}.tiles.example.org/{z}/{x}/{y}.png",
+      "code": "unsupported_placeholder"
+    },
+    {
+      "name": "upper case placeholder",
+      "template": "https://tiles.example.org/{Z}/{x}/{y}.png",
+      "code": "unsupported_placeholder"
+    },
+    { "name": "empty placeholder", "template": "https://tiles.example.org/{z}/{x}/{y}{}.png", "code": "unsupported_placeholder" },
+    { "name": "unpaired bracket", "template": "https://tiles.example.org/{z}/{x}/{y}}.png", "code": "unsupported_placeholder" },
+    { "name": "empty server list", "template": "https://{switch:}.example.org/{z}/{x}/{y}.png", "code": "invalid_switch" },
+    {
+      "name": "server name with a dot",
+      "template": "https://{switch:a.b,c}.example.org/{z}/{x}/{y}.png",
+      "code": "invalid_switch"
+    },
+    {
+      "name": "nested server list",
+      "template": "https://{switch:{switch:a}.example.org/{z}/{x}/{y}.png",
+      "code": "invalid_switch"
+    },
+    {
+      "name": "too many servers",
+      "template": "https://t{switch:1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21}.example.org/{z}/{x}/{y}.png",
+      "code": "invalid_switch"
+    },
+    {
+      "name": "two server lists",
+      "template": "https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png",
+      "code": "multiple_switches"
+    },
+    {
+      "name": "placeholder in the host name",
+      "template": "https://t{x}.example.org/{z}/{x}/{y}.png",
+      "code": "placeholder_in_host"
+    },
+    {
+      "name": "placeholder in the port",
+      "template": "https://tiles.example.org:80{z}/{z}/{x}/{y}.png",
+      "code": "placeholder_in_host"
+    },
+    {
+      "name": "user name and password",
+      "template": "https://user:secret@tiles.example.org/{z}/{x}/{y}.png",
+      "code": "credentials_in_url"
+    },
+    {
+      "name": "user name only, before a server list",
+      "template": "https://user@{switch:a,b}.example.org/{z}/{x}/{y}.png",
+      "code": "credentials_in_url"
+    },
+    {
+      "name": "regional projection",
+      "template": "https://maps.example.org/wms?CRS=EPSG:25832&BBOX={bbox-epsg-3857}",
+      "code": "unsupported_projection"
+    },
+    {
+      "name": "geographic projection beside a supported one",
+      "template": "https://maps.example.org/wms?crs=EPSG:3857&SRS=EPSG%3A4326&BBOX={bbox-epsg-3857}",
+      "code": "unsupported_projection"
+    },
+    {
+      "name": "regional projection of an image export service",
+      "template": "https://maps.example.org/export?bboxSR=3857&imageSR=25832&bbox={bbox-epsg-3857}",
+      "code": "unsupported_projection"
+    },
+    {
+      "name": "regional projection as URN",
+      "template": "https://maps.example.org/wms?CRS=urn:ogc:def:crs:EPSG::25832&BBOX={bbox-epsg-3857}",
+      "code": "unsupported_projection"
+    },
+    {
+      "name": "plain http with an invalid port",
+      "template": "http://tiles.example.org:port/{z}/{x}/{y}.png",
+      "code": "https_required"
+    },
+    {
+      "name": "placeholder instead of the scheme",
+      "template": "{switch:https}://tiles.example.org/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "two slashes missing",
+      "template": "https:tiles.example.org/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "invalid port",
+      "template": "https://tiles.example.org:port/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "port out of range",
+      "template": "https://tiles.example.org:65536/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "backslash",
+      "template": "https://tiles.example.org\\/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "line break",
+      "template": "https://tiles.example.org/a\nb/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "percent sign that escapes nothing",
+      "template": "https://tiles.example.org/{z}/{x}/{y}.png?name=100%",
+      "code": "invalid_url"
+    },
+    {
+      "name": "escaped character in the host name",
+      "template": "https://tiles%2eexample.org/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "space in the host name",
+      "template": "https://tiles example.org/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "angle bracket in the host name",
+      "template": "https://<tiles>.example.org/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "dot as host name",
+      "template": "https://./{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "dots as host name",
+      "template": "https://.../{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "no-break space in the host name",
+      "template": "https://tiles\u00a0a.example.org/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "fullwidth slash in the host name",
+      "template": "https://tiles.example.org\uff0fa/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    {
+      "name": "invalid address among the servers",
+      "template": "https://10.0.0.{switch:1,256}/{z}/{x}/{y}.png",
+      "code": "invalid_url"
+    },
+    { "name": "plain http", "template": "http://tiles.example.org/{z}/{x}/{y}.png", "code": "https_required" },
+    { "name": "other scheme", "template": "ftp://tiles.example.org/{z}/{x}/{y}.png", "code": "invalid_url" },
+    { "name": "no host", "template": "https:///{z}/{x}/{y}.png", "code": "invalid_url" },
+    { "name": "no scheme", "template": "tiles.example.org/{z}/{x}/{y}.png", "code": "invalid_url" }
+  ]
+}

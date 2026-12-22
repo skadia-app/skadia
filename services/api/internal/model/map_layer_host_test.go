@@ -40,6 +40,14 @@ func TestBrowserHost(t *testing.T) {
 		{host: "1..1", err: ErrInvalidHost},
 		{host: "fe80::1%eth0", err: ErrInvalidHost},
 		{host: ".", err: ErrInvalidHost},
+		{host: "...", err: ErrInvalidHost},
+		// Characters that no host name can contain, also after the mapping.
+		{host: "tiles example.org", err: ErrInvalidHost},
+		{host: "tiles\u00a0a.example.org", err: ErrInvalidHost},
+		{host: "tiles\u3000a.example.org", err: ErrInvalidHost},
+		{host: "tiles.example.org\uff0fpath", err: ErrInvalidHost},
+		{host: "user\uff20example.org", err: ErrInvalidHost},
+		{host: "a..example.org", name: "a..example.org"},
 	}
 	for _, c := range cases {
 		name, ip, err := browserHost(c.host)

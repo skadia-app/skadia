@@ -1,5 +1,5 @@
 import type { MapLayer } from '@/api/mapLayers'
-import { fillTileTemplate } from '@/lib/tileTemplate'
+import { fillTileTemplate, hasTileZoomRange, lowestTileZoom, usesTileExtent } from '@/lib/tileTemplate'
 
 export type ExternalBaseProbeStatus = 'idle' | 'pending' | 'reachable' | 'unreachable'
 
@@ -26,9 +26,9 @@ function currentOrigin(override?: string): string {
 
 /**
  * Resolves the browser probe target for an external base layer.
- * Returns null for same-origin layers, offline layers, or templates with
- * unsupported placeholders (e.g. `{-y}`, `{quadkey}`, `{bbox-epsg-3857}`) so
- * those layers are not falsely forced into offline fallback.
+ * Returns null for same-origin and offline layers, for templates with
+ * unsupported placeholders, and for map services (WMS): many refuse the extent
+ * of the whole world, which would falsely force them into offline fallback.
  */
 export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: string): ExternalProbeTarget | null {
   const origin = currentOrigin(originOverride)
@@ -38,8 +38,13 @@ export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: str
   }
 
   if (layer.source_kind === 'raster_tiles') {
-    if (!layer.url_template) return null
-    const z = Math.max(0, layer.min_zoom ?? 0)
+    if (
+      !layer.url_template ||
+      !hasTileZoomRange(layer.url_template, layer.min_zoom, layer.max_zoom) ||
+      usesTileExtent(layer.url_template)
+    )
+      return null
+    const z = lowestTileZoom(layer.url_template, layer.min_zoom)
     const candidate = fillTileTemplate(layer.url_template, { z, x: 0, y: 0 })
     if (candidate === null) return null
     try {

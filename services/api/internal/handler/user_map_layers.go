@@ -40,6 +40,8 @@ func (h *Handler) CreateUserMapLayer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.UserID = uid // always set from context — never trust the body
+	trimAddress(m.URLTemplate)
+	trimAddress(m.StyleURL)
 	// Default enabled=true when the client omits the field (JSON false-zero
 	// is indistinguishable from an explicit false; the frontend create modal
 	// does not include an enabled toggle so we must not persist false here).
@@ -190,6 +192,8 @@ func (h *Handler) PatchUserMapLayer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	trimPatchedLayerURLs(patch)
 
 	// Validate role when present.
 	if v, ok := patch["role"].(string); ok {

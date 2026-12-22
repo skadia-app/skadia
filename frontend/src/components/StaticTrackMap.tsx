@@ -4,10 +4,8 @@
 
 import { useMemo } from 'react'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { fillTileTemplate } from '@/lib/tileTemplate'
+import { fillTileTemplate, lowestTileZoom, TILE_SIZE as TILE_PX } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
-
-const TILE_PX = 256
 
 /** Longitude -> world pixel X at zoom z */
 function lngToWorldX(lng: number, z: number): number {
@@ -108,7 +106,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
   // Outside its zoom range the layer has no tiles: a large track gets the
   // neutral background, a small one the enlarged tiles of the largest zoom, as
   // on the interactive maps.
-  const minZoom = layer?.min_zoom ?? 0
+  const minZoom = lowestTileZoom(rasterTemplate ?? '', layer?.min_zoom)
   const maxZoom = layer?.max_zoom ?? MAX_VIEW_ZOOM
 
   const data = useMemo<MapData | null>(() => {

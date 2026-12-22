@@ -97,6 +97,9 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 		// ".invalid" never resolves (RFC 2606): imported with a warning.
 		layer(6, "Synthetic Unresolvable", "raster_tiles", map[string]any{"url_template": "https://tiles.example.invalid/{z}/{x}/{y}.png"}),
 		layer(7, "Synthetic Blocked Name", "raster_tiles", map[string]any{"url_template": "https://localhost/{z}/{x}/{y}.png"}),
+		layer(8, "Synthetic Two Lists", "raster_tiles", map[string]any{"url_template": "https://203.0.113.10/{switch:a,b}/{switch:c,d}/{z}/{x}/{y}.png"}),
+		layer(9, "Synthetic Credentials", "raster_tiles", map[string]any{"url_template": "https://user:secret@203.0.113.10/{z}/{x}/{y}.png"}),
+		layer(10, "Synthetic Extent", "raster_tiles", map[string]any{"url_template": "https://203.0.113.10/wms?CRS=EPSG:3857&BBOX={bbox-epsg-3857}"}),
 	}
 	zipPath := buildExportZip(t, zipBuildOpts{
 		sourceUserID: sourceUserID,
@@ -131,8 +134,8 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 			t.Errorf("%s: attribution not sanitized: %q", name, attribution)
 		}
 	}
-	if strings.Join(names, ",") != "Synthetic Style,Synthetic Unresolvable,Synthetic Valid" {
-		t.Errorf("imported layers = %v, want Synthetic Style, Synthetic Unresolvable and Synthetic Valid", names)
+	if strings.Join(names, ",") != "Synthetic Extent,Synthetic Style,Synthetic Two Lists,Synthetic Unresolvable,Synthetic Valid" {
+		t.Errorf("imported layers = %v, want Synthetic Extent, Style, Two Lists, Unresolvable and Valid", names)
 	}
 
 	var warnings []string
@@ -141,8 +144,8 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 			warnings = append(warnings, w)
 		}
 	}
-	if len(warnings) != 5 {
-		t.Fatalf("user_map_layers warnings = %q, want 5", warnings)
+	if len(warnings) != 6 {
+		t.Fatalf("user_map_layers warnings = %q, want 6", warnings)
 	}
 	for i, want := range []string{
 		"row 1: skipped (invalid url_template",
@@ -150,6 +153,7 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 		"row 3: skipped (invalid style_url",
 		"row 5: imported, but the address could not be checked (url_template)",
 		"row 6: skipped (invalid url_template",
+		"row 8: skipped (invalid url_template",
 	} {
 		if !strings.Contains(warnings[i], want) {
 			t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i], want)
@@ -157,6 +161,9 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 	}
 	if !strings.Contains(warnings[0], "https") {
 		t.Errorf("plain http warning should name https: %q", warnings[0])
+	}
+	if strings.Contains(warnings[5], "secret") {
+		t.Errorf("warning repeats the password: %q", warnings[5])
 	}
 }
 

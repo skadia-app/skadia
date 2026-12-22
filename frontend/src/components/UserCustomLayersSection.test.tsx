@@ -190,7 +190,7 @@ describe('UserCustomLayersSection', () => {
 
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Internal' } })
     fireEvent.change(screen.getByLabelText(/URL/), {
-      target: { value: 'http://192.168.1.1/{z}/{x}/{y}.png' },
+      target: { value: 'https://192.168.1.1/{z}/{x}/{y}.png' },
     })
     const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
     fireEvent.click(saveBtn)
@@ -199,10 +199,10 @@ describe('UserCustomLayersSection', () => {
       expect(screen.getByText(/Private Adressen sind nicht erlaubt/)).toBeInTheDocument()
     })
   })
-  it('422 https_required explains that the address needs https', async () => {
+  it('explains an address the API refuses because of its form', async () => {
     mockFetchUserMapLayers.mockResolvedValue([])
     mockCreateUserMapLayer.mockRejectedValue(
-      new ApiError(422, '', { error: 'https_required', message: 'url_template: map layer URL must use https' }),
+      new ApiError(422, '', { error: 'unsupported_projection', message: 'url_template: CRS must be EPSG:3857' }),
     )
 
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
@@ -213,14 +213,43 @@ describe('UserCustomLayersSection', () => {
 
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Plain' } })
     fireEvent.change(screen.getByLabelText(/URL/), {
-      target: { value: 'http://tiles.example.org/{z}/{x}/{y}.png' },
+      target: { value: 'https://tiles.example.org/{z}/{x}/{y}.png' },
     })
     const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
     fireEvent.click(saveBtn)
 
     await waitFor(() => {
-      expect(screen.getByText('Die Adresse muss mit https:// beginnen')).toBeInTheDocument()
+      expect(screen.getByText(/muss die Projektion EPSG:3857 verwenden/)).toBeInTheDocument()
     })
+  })
+
+  it('explains an unusable address while it is entered and does not send it', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([])
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
+    await screen.findByText('Layer hinzufügen', { selector: 'h2' })
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Plain' } })
+    const address = screen.getByLabelText(/URL/)
+    const save = screen.getByRole('button', { name: 'Speichern' })
+
+    fireEvent.change(address, { target: { value: 'http://tiles.example.org/{z}/{x}/{y}.png' } })
+    expect(address).toHaveAccessibleDescription('Die Adresse muss mit https:// beginnen')
+    expect(address).toBeInvalid()
+    expect(save).toBeDisabled()
+
+    fireEvent.change(address, { target: { value: 'https://tiles.example.org/{z}/{x}/{-y}.png' } })
+    expect(address).toHaveAccessibleDescription('')
+    expect(save).toBeEnabled()
+  })
+
+  it('keeps a stored address of the older form editable', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([
+      { ...makeLayer(1, 'Older layer'), url_template: 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png' },
+    ])
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Bearbeiten/ }))
+    fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Renamed' } })
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
   })
 
   it('marks a stored layer with a plain http address', async () => {

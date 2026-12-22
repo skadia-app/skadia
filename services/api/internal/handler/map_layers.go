@@ -72,6 +72,8 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 	m.ProxyThroughBackend = false // not implemented in Phase 1
 	m.CreatedAt = time.Time{}
 	m.UpdatedAt = time.Time{}
+	trimAddress(m.URLTemplate)
+	trimAddress(m.StyleURL)
 
 	if err := validateMapLayerInput(&m); err != nil {
 		// Map specific sentinel errors / well-known prefixes to stable codes
@@ -198,6 +200,7 @@ func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 	if v, ok := patch["attribution"].(string); ok {
 		patch["attribution"] = model.SanitizeAttribution(v)
 	}
+	trimPatchedLayerURLs(patch)
 	// An address sent back unchanged is left out of the update instead of
 	// validated again.
 	if patchHasLayerURL(patch) {
@@ -397,6 +400,9 @@ func mapLayerErrBody(code, msg string) map[string]any {
 }
 
 func mapLayerAddressValidationErrorCode(err error, fallback string) string {
+	if form, ok := errors.AsType[*model.TileTemplateError](err); ok {
+		return form.Code
+	}
 	switch {
 	case errors.Is(err, model.ErrPrivateIPBlocked), errors.Is(err, model.ErrIPv6ULABlocked),
 		errors.Is(err, model.ErrBlockedHostname):
@@ -573,8 +579,25 @@ func patchHasLayerURL(patch map[string]any) bool {
 	return tpl || style
 }
 
+// trimAddress removes surrounding spaces, which the validation ignores, so an
+// address is stored as it was checked.
+func trimAddress(address *string) {
+	if address != nil {
+		*address = strings.TrimSpace(*address)
+	}
+}
+
+func trimPatchedLayerURLs(patch map[string]any) {
+	for _, field := range []string{"url_template", "style_url"} {
+		if address, ok := patch[field].(string); ok {
+			patch[field] = strings.TrimSpace(address)
+		}
+	}
+}
+
 // dropUnchangedStoredURLs removes url_template and style_url from a PATCH
-// when they repeat exactly the address the layer already stores. The layer
+// when they repeat the address the layer already stores, apart from
+// surrounding spaces. The patch must already be trimmed. The layer
 // dialogs send the address back with every edit; leaving an unchanged one
 // out of the update lets other fields change without validating it again:
 // a layer saved before https was required keeps its plain http address, and
@@ -585,11 +608,11 @@ func patchHasLayerURL(patch map[string]any) bool {
 // validation and needs https.
 func dropUnchangedStoredURLs(patch map[string]any, storedTemplate, storedStyle *string) {
 	if v, ok := patch["url_template"].(string); ok &&
-		storedTemplate != nil && *storedTemplate == v && model.ValidateStoredURLTemplate(v) == nil {
+		storedTemplate != nil && strings.TrimSpace(*storedTemplate) == v && model.ValidateStoredURLTemplate(v) == nil {
 		delete(patch, "url_template")
 	}
 	if v, ok := patch["style_url"].(string); ok &&
-		storedStyle != nil && *storedStyle == v && model.ValidateStoredStyleURL(v) == nil {
+		storedStyle != nil && strings.TrimSpace(*storedStyle) == v && model.ValidateStoredStyleURL(v) == nil {
 		delete(patch, "style_url")
 	}
 }

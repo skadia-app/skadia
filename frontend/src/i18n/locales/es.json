@@ -292,6 +292,20 @@
     "labelsPeaks": {
       "label": "El mapa base muestra los nombres de las cumbres",
       "hint": "Marca esta opción si este mapa base ya muestra los nombres de las cumbres. Skadia escribe entonces los nombres de las cumbres solo donde hacen falta."
+    },
+    "addressErrors": {
+      "url_template_too_long": "La dirección es demasiado larga (2048 caracteres como máximo)",
+      "unsupported_placeholder": "La dirección contiene un marcador desconocido. Se permiten {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} y {switch:a,b,c}",
+      "invalid_switch": "La lista de servidores no es válida. Escríbela como {switch:a,b,c}, con un máximo de 20 nombres formados por minúsculas y cifras",
+      "multiple_switches": "La dirección solo puede contener una lista de servidores {switch:a,b,c}",
+      "tile_address_missing": "La dirección no indica qué tesela cargar: {z}, {x} e {y} (o {-y}), {quadkey} o {bbox-epsg-3857}",
+      "tile_address_ambiguous": "La dirección indica la tesela de varias formas. Usa solo una: {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} o {bbox-epsg-3857}",
+      "size_without_bbox": "{width} y {height} solo funcionan junto con {bbox-epsg-3857}",
+      "placeholder_in_host": "El único marcador permitido en el nombre del servidor es {switch:a,b,c}",
+      "credentials_in_url": "La dirección no debe contener nombre de usuario ni contraseña",
+      "unsupported_projection": "El servicio de mapas debe usar la proyección EPSG:3857. Indícala en la dirección (CRS, SRS, bboxSR e imageSR)",
+      "https_required": "La dirección debe empezar por https://",
+      "invalid_url": "La dirección no es válida"
     }
   },
   "mapLayersAdmin": {
@@ -339,8 +353,7 @@
       "sortSaved": "Orden guardado",
       "outdated": "Los datos han cambiado. Recarga la página e inténtalo de nuevo.",
       "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
-      "privateAddress": "Las direcciones privadas no están permitidas",
-      "httpsRequired": "La dirección debe empezar por https://"
+      "privateAddress": "Las direcciones privadas no están permitidas"
     },
     "systemVisibility": {
       "title": "Visibilidad de las capas del sistema",
@@ -6884,7 +6897,6 @@
         "updated": "Capa guardada",
         "deleted": "Capa eliminada",
         "privateIp": "Las direcciones privadas no están permitidas",
-        "httpsRequired": "La dirección debe empezar por https://",
         "duplicate": "El nombre ya está en uso",
         "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
         "limitReached": "Límite alcanzado ({{used}} de {{max}})",

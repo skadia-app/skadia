@@ -292,6 +292,20 @@
     "labelsPeaks": {
       "label": "Basiskarte zeigt Gipfelnamen",
       "hint": "Kreuze das an, wenn diese Basiskarte die Namen von Gipfeln selbst anzeigt. Skadia schreibt Gipfelnamen dann nur dort, wo sie gebraucht werden."
+    },
+    "addressErrors": {
+      "url_template_too_long": "Die Adresse ist zu lang (höchstens 2048 Zeichen)",
+      "unsupported_placeholder": "Die Adresse enthält einen unbekannten Platzhalter. Erlaubt sind {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} und {switch:a,b,c}",
+      "invalid_switch": "Die Serverliste ist ungültig. Schreibe sie als {switch:a,b,c}, mit höchstens 20 Namen aus Kleinbuchstaben und Ziffern",
+      "multiple_switches": "Die Adresse darf nur eine Serverliste {switch:a,b,c} enthalten",
+      "tile_address_missing": "In der Adresse fehlt, welche Kachel geladen wird: {z}, {x} und {y} (oder {-y}), {quadkey} oder {bbox-epsg-3857}",
+      "tile_address_ambiguous": "Die Adresse nennt die Kachel auf mehrere Arten. Verwende nur eine: {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} oder {bbox-epsg-3857}",
+      "size_without_bbox": "{width} und {height} funktionieren nur zusammen mit {bbox-epsg-3857}",
+      "placeholder_in_host": "Im Servernamen ist als Platzhalter nur {switch:a,b,c} erlaubt",
+      "credentials_in_url": "Die Adresse darf keinen Benutzernamen und kein Passwort enthalten",
+      "unsupported_projection": "Der Kartendienst muss die Projektion EPSG:3857 verwenden. Stelle sie in der Adresse ein (CRS, SRS, bboxSR und imageSR)",
+      "https_required": "Die Adresse muss mit https:// beginnen",
+      "invalid_url": "Die Adresse ist ungültig"
     }
   },
   "mapLayersAdmin": {
@@ -339,8 +353,7 @@
       "sortSaved": "Reihenfolge gespeichert",
       "outdated": "Veraltet - bitte neu laden und erneut versuchen.",
       "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
-      "privateAddress": "Private Adressen sind nicht erlaubt",
-      "httpsRequired": "Die Adresse muss mit https:// beginnen"
+      "privateAddress": "Private Adressen sind nicht erlaubt"
     },
     "systemVisibility": {
       "title": "System-Layer-Sichtbarkeit",
@@ -6884,7 +6897,6 @@
         "updated": "Layer gespeichert",
         "deleted": "Layer gelöscht",
         "privateIp": "Private Adressen sind nicht erlaubt",
-        "httpsRequired": "Die Adresse muss mit https:// beginnen",
         "duplicate": "Name bereits vergeben",
         "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
         "limitReached": "Limit erreicht ({{used}} von {{max}})",

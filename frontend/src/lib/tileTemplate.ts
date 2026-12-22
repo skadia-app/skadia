@@ -1,5 +1,7 @@
 // The only place that knows the placeholders of a raster tile address.
-// Support for a further placeholder is added here and nowhere else.
+// Support for a further placeholder is added here and nowhere else in the web
+// interface. The API checks new addresses by the same rules with the same codes
+// (services/api/internal/model/tile_template.go).
 
 /** Tile column, row and zoom, counted from the north-west corner. */
 export interface TileCoordinate {
@@ -8,23 +10,56 @@ export interface TileCoordinate {
   y: number
 }
 
+/** Edge length of a tile in pixels. */
+export const TILE_SIZE = 256
+
+const ROW_FROM_BOTTOM = '{-y}'
+const EXTENT = '{bbox-epsg-3857}'
+const PLACEHOLDER = /\{[^}]*\}/g
+const SWITCH = /\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}/
+const MAX_SERVERS = 20
+const MAX_LENGTH = 2048
+
 /** Expand `{switch:a,b,c}` to a `tiles` array, returning N URLs. */
 export function expandSwitch(template: string): string[] {
-  const m = template.match(/\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}/)
+  const m = template.match(SWITCH)
   if (!m) return [template]
   const tokens = m[1].split(',')
   return tokens.map(t => template.replace(m[0], t))
 }
 
-/** Value of each supported placeholder for one tile, by lower-case name. */
+/** Half the circumference of the Web Mercator world in metres. */
+const HALF_WORLD = 20037508.342789244
+
+/** Extent of a tile in EPSG:3857: west, south, east, north. */
+function tileExtent({ z, x, y }: TileCoordinate): string {
+  const size = (2 * HALF_WORLD) / 2 ** z
+  const rowFromBottom = 2 ** z - 1 - y
+  return [x * size, rowFromBottom * size, (x + 1) * size, (rowFromBottom + 1) * size]
+    .map(value => value - HALF_WORLD)
+    .join(',')
+}
+
+function quadkey({ z, x, y }: TileCoordinate): string {
+  let key = ''
+  for (let level = z - 1; level >= 0; level--) {
+    key += ((x >> level) & 1) + 2 * ((y >> level) & 1)
+  }
+  return key
+}
+
+/** Value of each supported placeholder for one tile. */
 const PLACEHOLDER_VALUES = new Map<string, (tile: TileCoordinate) => string>([
-  ['z', tile => String(tile.z)],
-  ['x', tile => String(tile.x)],
-  ['y', tile => String(tile.y)],
-  // Standard resolution and the first server of older address forms.
-  ['r', () => ''],
-  ['ratio', () => ''],
-  ['s', () => 'a'],
+  ['{z}', tile => String(tile.z)],
+  ['{x}', tile => String(tile.x)],
+  ['{y}', tile => String(tile.y)],
+  [ROW_FROM_BOTTOM, tile => String(2 ** tile.z - 1 - tile.y)],
+  ['{quadkey}', quadkey],
+  [EXTENT, tileExtent],
+  ['{width}', () => String(TILE_SIZE)],
+  ['{height}', () => String(TILE_SIZE)],
+  // Standard resolution.
+  ['{ratio}', () => ''],
 ])
 
 /**
@@ -35,11 +70,179 @@ const PLACEHOLDER_VALUES = new Map<string, (tile: TileCoordinate) => string>([
 export function fillTileTemplate(template: string, tile: TileCoordinate): string | null {
   const servers = expandSwitch(template)
   let supported = true
-  const url = servers[Math.abs(tile.x + tile.y) % servers.length].replace(/\{([^}]+)\}/g, (match, name: string) => {
-    const value = PLACEHOLDER_VALUES.get(name.toLowerCase())
+  const url = servers[Math.abs(tile.x + tile.y) % servers.length].replace(PLACEHOLDER, match => {
+    const value = PLACEHOLDER_VALUES.get(match)
     if (value) return value(tile)
     supported = false
     return match
   })
   return supported ? url : null
+}
+
+/** Path and query as transmitted, without a host or a fragment. */
+function tileAddressingPart(template: string): string {
+  return template.split('#', 1)[0].replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?]*/i, '')
+}
+
+/** True for a map service address (WMS) that takes the extent of the tile. */
+export function usesTileExtent(template: string): boolean {
+  return tileAddressingPart(template).includes(EXTENT)
+}
+
+/**
+ * Smallest zoom a layer has tiles for. Zoom 0 has no quadkey; its address
+ * would be a file that does not exist.
+ */
+export function lowestTileZoom(template: string, minZoom: number | null | undefined): number {
+  return Math.max(tileAddressingPart(template).includes('{quadkey}') ? 1 : 0, minZoom ?? 0)
+}
+
+/** Whether the explicit range contains a zoom this template can request. */
+export function hasTileZoomRange(
+  template: string,
+  minZoom: number | null | undefined,
+  maxZoom: number | null | undefined,
+): boolean {
+  return (
+    (minZoom == null || (Number.isInteger(minZoom) && minZoom >= 0 && minZoom <= MAX_ZOOM_LIMIT)) &&
+    (maxZoom == null || (Number.isInteger(maxZoom) && maxZoom >= 0 && maxZoom <= MAX_ZOOM_LIMIT)) &&
+    (maxZoom == null || lowestTileZoom(template, minZoom) <= maxZoom)
+  )
+}
+
+/** Largest zoom tiles are loaded at when the layer sets no limit. */
+const DEFAULT_MAX_ZOOM = 22
+const MAX_ZOOM_LIMIT = 24
+
+/** The zoom within the limits of a layer that is closest to `zoom`. */
+export function clampTileZoom(
+  zoom: number,
+  template: string,
+  minZoom: number | null | undefined,
+  maxZoom: number | null | undefined,
+): number | null {
+  if (!hasTileZoomRange(template, minZoom, maxZoom)) return null
+  return Math.max(lowestTileZoom(template, minZoom), Math.min(maxZoom ?? DEFAULT_MAX_ZOOM, zoom))
+}
+
+/** Addresses and row order of a template as the map library takes them. */
+export function mapTileAddresses(template: string): { tiles: string[]; scheme: 'xyz' | 'tms' } {
+  return {
+    tiles: expandSwitch(template).map(address =>
+      address
+        .replaceAll(ROW_FROM_BOTTOM, '{y}')
+        .replaceAll('{width}', String(TILE_SIZE))
+        .replaceAll('{height}', String(TILE_SIZE)),
+    ),
+    scheme: tileAddressingPart(template).includes(ROW_FROM_BOTTOM) ? 'tms' : 'xyz',
+  }
+}
+
+const TILE_TEMPLATE_ERROR_CODES = [
+  'url_template_too_long',
+  'unsupported_placeholder',
+  'invalid_switch',
+  'multiple_switches',
+  'tile_address_missing',
+  'tile_address_ambiguous',
+  'size_without_bbox',
+  'placeholder_in_host',
+  'credentials_in_url',
+  'unsupported_projection',
+  'https_required',
+  'invalid_url',
+] as const
+
+/** Why a tile address cannot be saved; the API uses the same codes. */
+export type TileTemplateErrorCode = (typeof TILE_TEMPLATE_ERROR_CODES)[number]
+
+export function isTileTemplateErrorCode(code: string): code is TileTemplateErrorCode {
+  return (TILE_TEMPLATE_ERROR_CODES as readonly string[]).includes(code)
+}
+
+const isSwitch = (placeholder: string) => placeholder.startsWith('{switch:')
+
+function checkPlaceholders(placeholders: string[], template: string): TileTemplateErrorCode | null {
+  let switches = 0
+  for (const placeholder of placeholders) {
+    if (!isSwitch(placeholder)) {
+      if (!PLACEHOLDER_VALUES.has(placeholder)) return 'unsupported_placeholder'
+      continue
+    }
+    if (++switches > 1) return 'multiple_switches'
+    const list = placeholder.match(SWITCH)
+    if (list?.[0] !== placeholder || list[1].split(',').length > MAX_SERVERS) return 'invalid_switch'
+  }
+  return /[{}]/.test(template.replace(PLACEHOLDER, '')) ? 'unsupported_placeholder' : null
+}
+
+/** Requires exactly one way to name a tile: grid position, quadkey or extent. */
+function checkAddressing(placeholders: string[]): TileTemplateErrorCode | null {
+  const has = (placeholder: string) => placeholders.includes(placeholder)
+  const row = has('{y}')
+  const rowFromBottom = has(ROW_FROM_BOTTOM)
+  const grid = has('{z}') || has('{x}') || row || rowFromBottom
+  const ways = [grid, has('{quadkey}'), has(EXTENT)].filter(Boolean).length
+  if (ways > 1 || (row && rowFromBottom)) return 'tile_address_ambiguous'
+  if (ways === 0 || (grid && !(has('{z}') && has('{x}') && (row || rowFromBottom)))) return 'tile_address_missing'
+  return (has('{width}') || has('{height}')) && !has(EXTENT) ? 'size_without_bbox' : null
+}
+
+// Web Mercator under its current code and the ones it had before, also as URN
+// or address of the code.
+const WEB_MERCATOR =
+  /^(?:EPSG:|ESRI:|urn:ogc:def:crs:EPSG:[^:]*:|https?:\/\/www\.opengis\.net\/def\/crs\/EPSG\/[^/]+\/)?(?:3857|900913|102100|102113)$/i
+
+/** Rejects a map service that is asked for another projection than the map uses. */
+function hasOtherProjection(address: URL): boolean {
+  return [...address.searchParams].some(
+    ([name, value]) => /^(?:crs|srs|bboxsr|imagesr)$/i.test(name) && !WEB_MERCATOR.test(value),
+  )
+}
+
+// What browsers and the API read differently: a backslash, control characters
+// and a percent sign that escapes nothing.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it looks for
+const AMBIGUOUS_CHARACTERS = /[\\\x00-\x1f\x7f]|%(?![0-9a-f]{2})/i
+
+/** Host name and port, without characters that a host name cannot contain. */
+const HOST = /^https:\/\/(?:\[[0-9a-f:.]+\]|(?!\.+(?::|[/?#]|$))[^\s[\]:%<>^|"`/?#]+)(?::[0-9]*)?(?:[/?#]|$)/i
+
+function checkAddress(template: string): TileTemplateErrorCode | null {
+  const [, scheme, host] = template.match(/^(https?):\/\/(?=[^/])([^/\\?#]*)/i) ?? []
+  if (scheme === undefined) return 'invalid_url'
+  if (host.match(PLACEHOLDER)?.some(placeholder => !isSwitch(placeholder))) return 'placeholder_in_host'
+  if (host.includes('@')) return 'credentials_in_url'
+  if (scheme.toLowerCase() === 'http') return 'https_required'
+  if (AMBIGUOUS_CHARACTERS.test(template)) return 'invalid_url'
+  const samples = expandSwitch(template).map(server => fillTileTemplate(server, { z: 1, x: 0, y: 0 }) ?? '')
+  if (!samples.every(sample => HOST.test(sample) && URL.canParse(sample))) return 'invalid_url'
+  return usesTileExtent(template) && samples.some(sample => hasOtherProjection(new URL(sample)))
+    ? 'unsupported_projection'
+    : null
+}
+
+/**
+ * Checks the form of a new or changed tile address. Whether its server may be
+ * used is decided by the API.
+ */
+export function tileTemplateError(address: string): TileTemplateErrorCode | null {
+  const template = address.trim()
+  // Characters, not UTF-16 units, like the API and the database.
+  if ([...template].length > MAX_LENGTH) return 'url_template_too_long'
+  const placeholders = template.match(PLACEHOLDER) ?? []
+  const addressing = tileAddressingPart(template).match(PLACEHOLDER) ?? []
+  return checkPlaceholders(placeholders, template) ?? checkAddressing(addressing) ?? checkAddress(template)
+}
+
+/**
+ * Checks the address in a layer form. The address the layer already has stays
+ * valid even if a new one would not be. Null while nothing is entered.
+ */
+export function changedTileTemplateError(
+  address: string,
+  storedAddress: string | null | undefined,
+): TileTemplateErrorCode | null {
+  const entered = address.trim()
+  return entered === '' || entered === storedAddress?.trim() ? null : tileTemplateError(entered)
 }

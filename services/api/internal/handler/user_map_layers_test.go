@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,6 +226,48 @@ func TestMapLayerAddressValidationErrorCode_HostResolutionFailed(t *testing.T) {
 
 	if got := mapLayerAddressValidationErrorCode(err, "invalid_url"); got != "host_resolution_failed" {
 		t.Fatalf("expected host_resolution_failed, got %q", got)
+	}
+}
+
+// A template that names a tile in a way the map cannot use is rejected with a
+// code of its own on both endpoints.
+func TestMapLayers_TemplateFormHasOwnErrorCode(t *testing.T) {
+	uh := newUserMapLayerHandler(t)
+	ah := newMapLayerHandler(t)
+	uid := insertTestUser(t, uh.DB.Pool)
+	post := func(serve http.HandlerFunc, ctx context.Context, tpl string) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(map[string]any{"name": "Template form", "role": "overlay", "source_kind": "raster_tiles", "url_template": tpl})
+		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(b)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		serve(rr, req)
+		return rr
+	}
+	for tpl, want := range map[string]string{
+		"https://203.0.113.10/{z}/{x}/{y}/{-y}.png":                     model.TileTemplateAddressAmbiguous,
+		"https://203.0.113.10/wms?SRS=EPSG:25832&BBOX={bbox-epsg-3857}": model.TileTemplateUnsupportedProjection,
+		"https://user:secret@203.0.113.10/{z}/{x}/{y}.png":              model.TileTemplateCredentials,
+		"https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png": model.TileTemplateMultipleSwitches,
+	} {
+		for name, rr := range map[string]*httptest.ResponseRecorder{
+			"user":  post(uh.CreateUserMapLayer, context.WithValue(context.Background(), middleware.UserIDKey, uid), tpl),
+			"admin": post(ah.CreateMapLayer, withUserAndAdmin(context.Background(), "admin", true), tpl),
+		} {
+			if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != want {
+				t.Errorf("%s %s: expected 422 %s, got %d: %s", name, tpl, want, rr.Code, rr.Body.String())
+			}
+			if strings.Contains(rr.Body.String(), "secret") {
+				t.Errorf("%s %s: the answer repeats the password", name, tpl)
+			}
+		}
+	}
+
+	// Surrounding spaces are not stored.
+	const address = "https://203.0.113.10/{z}/{x}/{-y}.png"
+	rr := post(uh.CreateUserMapLayer, context.WithValue(context.Background(), middleware.UserIDKey, uid), " "+address+"\n")
+	var created model.UserMapLayer
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || created.URLTemplate == nil || *created.URLTemplate != address {
+		t.Errorf("address with spaces: got %d: %s", rr.Code, rr.Body.String())
 	}
 }
 

@@ -19,7 +19,9 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
+import TileTemplateHint from '@/components/TileTemplateHint'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
+import { changedTileTemplateError, isTileTemplateErrorCode, type TileTemplateErrorCode } from '@/lib/tileTemplate'
 
 function mapLayerLabels(t: TFunction) {
   return {
@@ -51,7 +53,7 @@ function mapLayerLabels(t: TFunction) {
     toastOutdated: t('mapLayersAdmin.toasts.outdated'),
     toastFieldImmutable: t('mapLayersAdmin.toasts.fieldImmutable'),
     toastPrivateAddress: t('mapLayersAdmin.toasts.privateAddress'),
-    toastHttpsRequired: t('mapLayersAdmin.toasts.httpsRequired'),
+    addressError: (code: TileTemplateErrorCode) => t(`mapLayers.addressErrors.${code}`),
     fieldName: t('mapLayersAdmin.fields.name'),
     fieldRole: t('mapLayersAdmin.fields.role'),
     fieldRoleBase: t('mapLayersAdmin.fields.roleBase'),
@@ -244,8 +246,8 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           addToast({ type: 'error', title: labels.toastPrivateAddress, duration: 0 })
           return
         }
-        if (code === 'https_required') {
-          addToast({ type: 'error', title: labels.toastHttpsRequired, duration: 0 })
+        if (isTileTemplateErrorCode(code)) {
+          addToast({ type: 'error', title: labels.addressError(code), duration: 0 })
           return
         }
         addToast({ type: 'error', title: labels.toastError, message: err.body, duration: 0 })
@@ -262,6 +264,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
   })
 
   const isVectorSource = form.source_kind !== 'raster_tiles'
+  const addressInvalid = !isVectorSource && changedTileTemplateError(form.url_template, layer?.url_template) !== null
 
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-lg">
@@ -336,7 +339,14 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
               value={form.url_template}
               onChange={e => patch({ url_template: e.target.value })}
               placeholder="https://tile.example.com/{z}/{x}/{y}.png"
+              aria-invalid={addressInvalid}
+              aria-describedby="layer-modal-url-template-error"
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
+            />
+            <TileTemplateHint
+              id="layer-modal-url-template-error"
+              address={form.url_template}
+              storedAddress={layer?.url_template}
             />
           </div>
         ) : form.source_kind === 'vector_style' ? (
@@ -474,7 +484,10 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             type="button"
             onClick={() => saveMut.mutate()}
             disabled={
-              saveMut.isPending || !form.name.trim() || (form.source_kind === 'vector_style' && !form.style_url.trim())
+              saveMut.isPending ||
+              !form.name.trim() ||
+              (form.source_kind === 'vector_style' && !form.style_url.trim()) ||
+              addressInvalid
             }
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
