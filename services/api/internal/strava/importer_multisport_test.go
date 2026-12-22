@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,9 +119,9 @@ func TestMultisportRecordingTakesRowMetadata(t *testing.T) {
 				Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip},
 			}
 			// The second import finds the recording and stores nothing.
-			for i, imported := range []int{2, 0} {
+			for i, imported := range []int{1, 0} {
 				result, err := (&ActivitiesImporter{}).Import(t.Context(), params)
-				if err != nil || len(result.Errors) != 0 || result.Imported != imported {
+				if err != nil || len(result.Errors) != 0 || result.Imported != imported || result.Imported+result.Skipped != strings.Count(tc.rows, "\n") {
 					t.Fatalf("import %d = %+v, error %v, want %d imported", i+1, result, err, imported)
 				}
 				if got := fs.recordings.Load(); got != 1 {
