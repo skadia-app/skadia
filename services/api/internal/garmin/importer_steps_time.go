@@ -135,3 +135,20 @@ func weightMeasurement(timestamp, date json.RawMessage, source string, loc *time
 	instant := localInstant(day.Add(12*time.Hour), loc)
 	return exportMeasurement{instant: instant, key: "date:" + day.Format(time.DateOnly), legacy: day}, nil
 }
+
+func pressureMeasurement(timestamp, calendar json.RawMessage, loc *time.Location) (exportMeasurement, error) {
+	raw := exportTimeText(calendar)
+	wall, wallErr := time.Parse("2006-01-02T15:04:05", raw)
+	if t, err := parseGarminTime(exportTimeText(timestamp)); err == nil {
+		m := exportMeasurement{instant: t, key: "instant:" + t.Format(time.RFC3339Nano)}
+		if wallErr == nil {
+			m.legacy = wall.Truncate(time.Second)
+		}
+		return m, nil
+	}
+	if wallErr != nil {
+		return exportMeasurement{}, wallErr
+	}
+	instant := localInstant(wall, loc)
+	return exportMeasurement{instant: instant, key: "wall:" + wall.Format(time.RFC3339Nano), legacy: wall.Truncate(time.Second)}, nil
+}

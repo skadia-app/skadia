@@ -163,10 +163,12 @@ type garminWellnessActivity struct {
 // garminBioMetrics matches *_userBioMetrics.json items.
 type garminBioMetrics struct {
 	Weight *struct {
-		Weight       float64 `json:"weight"`
-		BMI          float64 `json:"bmi"`
-		BodyFat      float64 `json:"bodyFat"`
-		TimestampGMT string  `json:"timestampGMT"`
+		Weight       float64         `json:"weight"`
+		BMI          float64         `json:"bmi"`
+		BodyFat      float64         `json:"bodyFat"`
+		TimestampGMT json.RawMessage `json:"timestampGMT"`
+		Date         json.RawMessage `json:"date"`
+		SourceType   string          `json:"sourceType"`
 	} `json:"weight"`
 }
 
@@ -177,7 +179,8 @@ type garminBloodPressure struct {
 		Diastolic int `json:"diastolic"`
 	} `json:"bloodPressure"`
 	MetaData *struct {
-		CalendarDate []int `json:"calendarDate"` // [year, month, day, hour, min, sec]
+		CalendarDate            json.RawMessage `json:"calendarDate"` // [year, month, day, hour, min, sec] in local time
+		MeasurementTimestampGMT json.RawMessage `json:"measurementTimestampGMT"`
 	} `json:"metaData"`
 }
 
@@ -659,23 +662,28 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, stat
 
 func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminBioMetrics](ctx, params.Source, weightGlob, "weight", result)
+	loc := loadUserLocation(ctx, params.DB, params.UserID)
 	total := 0
 	for pos, rec := range records {
 		if rec.Weight == nil || rec.Weight.Weight <= 0 {
 			continue
 		}
+		// Skip profile setting snapshots; only import actual weight measurements.
+		if strings.EqualFold(rec.Weight.SourceType, "USER_SETTING") {
+			continue
+		}
 
-		measuredAt, err := parseGarminTime(rec.Weight.TimestampGMT)
+		measurement, err := weightMeasurement(rec.Weight.TimestampGMT, rec.Weight.Date, rec.Weight.SourceType, loc)
 		if err != nil {
 			pos.report(result, "weight", "measured_at", "invalid timestamp format")
 			continue
 		}
-
 		entry := &model.HealthWeightEntry{
-			Origin:        model.HealthOrigin{ExportState: state},
+			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key},
 			UserID:        params.UserID,
-			MeasuredAtUTC: measuredAt,
-			WeightG:       int(rec.Weight.Weight), // Garmin liefert bereits Gramm
+			MeasuredAtUTC: measurement.instant,
+			LegacyAt:      measurement.legacy,
+			WeightG:       int(rec.Weight.Weight), // Already in grams.
 			SourceType:    "garmin",
 		}
 		if rec.Weight.BMI > 0 {
@@ -699,24 +707,25 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, s
 
 func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminBloodPressure](ctx, params.Source, pressureGlob, "blood_pressure", result)
+	loc := loadUserLocation(ctx, params.DB, params.UserID)
 	total := 0
 	for pos, rec := range records {
 		if rec.BloodPressure == nil || rec.MetaData == nil {
 			continue
 		}
-		cd := rec.MetaData.CalendarDate
-		if len(cd) < 6 {
+		measurement, err := pressureMeasurement(rec.MetaData.MeasurementTimestampGMT, rec.MetaData.CalendarDate, loc)
+		if err != nil {
+			pos.report(result, "blood_pressure", "measured_at", "invalid timestamp format")
 			continue
 		}
-
-		measuredAt := time.Date(cd[0], time.Month(cd[1]), cd[2], cd[3], cd[4], cd[5], 0, time.UTC)
-
+		measuredAt := measurement.instant
 		sys := rec.BloodPressure.Systolic
 		dia := rec.BloodPressure.Diastolic
 		bp := &model.HealthBloodPressure{
-			Origin:        model.HealthOrigin{ExportState: state},
+			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key},
 			UserID:        params.UserID,
 			MeasuredAtUTC: measuredAt,
+			LegacyAt:      measurement.legacy,
 			Systolic:      &sys,
 			Diastolic:     &dia,
 			SourceType:    "garmin",

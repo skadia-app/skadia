@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,94 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
+
+func TestStepsImporter_WeightAndBloodPressureDates(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.New().String()
+	username := "bp_wt_" + userID[:8]
+	// America/New_York is UTC-04:00 in June (west of UTC).
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, display_name, timezone) VALUES ($1, $2, $3, 'BP WT', 'America/New_York')`,
+		userID, username, username+"@example.test"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM health_weight_entries WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("clean up health_weight_entries: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM health_blood_pressure WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("clean up health_blood_pressure: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID); err != nil {
+			t.Errorf("clean up users: %v", err)
+		}
+	})
+
+	dir := t.TempDir()
+	wellDir := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Wellness")
+	if err := os.MkdirAll(wellDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	// Weight: one USER_SETTING entry (must skip), one date-only midnight entry, one exact scale reading.
+	bioPayload := `[
+		{"weight": {"weight": 72000, "timestampGMT": "2026-06-14T00:00:00.0", "sourceType": "USER_SETTING"}},
+		{"weight": {"weight": 71500, "timestampGMT": "2026-06-15T00:00:00.0", "sourceType": "MANUAL"}},
+		{"weight": {"weight": 71200, "timestampGMT": "2026-06-16T11:30:00.0", "sourceType": "INDEX_SCALE"}}
+	]`
+	if err := os.WriteFile(filepath.Join(wellDir, "100_userBioMetrics.json"), []byte(bioPayload), 0o644); err != nil {
+		t.Fatalf("write bioMetrics: %v", err)
+	}
+
+	// Blood pressure: calendarDate [2026, 6, 15, 8, 30, 0] in America/New_York (EDT = UTC-4) -> 2026-06-15T12:30:00Z.
+	bpPayload := `[{
+		"bloodPressure": {"systolic": 118, "diastolic": 76},
+		"metaData": {"calendarDate": [2026, 6, 15, 8, 30, 0]}
+	}]`
+	if err := os.WriteFile(filepath.Join(wellDir, "BloodPressureFile_2026.json"), []byte(bpPayload), 0o644); err != nil {
+		t.Fatalf("write bp: %v", err)
+	}
+
+	imp := &StepsImporter{}
+	res := &ImportResult{}
+	if got := imp.importWeight(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res); got != 2 {
+		t.Fatalf("importWeight = %d, want 2 (USER_SETTING skipped)", got)
+	}
+	if got := imp.importBloodPressure(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res); got != 1 {
+		t.Fatalf("importBloodPressure = %d, want 1", got)
+	}
+
+	ny, _ := time.LoadLocation("America/New_York")
+	weights, err := db.GetHealthWeight(ctx, userID, "2026-06-13T00:00:00Z", "2026-06-17T00:00:00Z")
+	if err != nil {
+		t.Fatalf("GetHealthWeight: %v", err)
+	}
+	if len(weights) != 2 {
+		t.Fatalf("got %d weight rows, want 2", len(weights))
+	}
+	// Date-only 2026-06-15 must stay on 2026-06-15 in America/New_York (not slip to 2026-06-14).
+	if gotDate := weights[0].MeasuredAtUTC.In(ny).Format("2006-01-02"); gotDate != "2026-06-15" {
+		t.Errorf("date-only weight local date = %s (utc=%s), want 2026-06-15", gotDate, weights[0].MeasuredAtUTC)
+	}
+	if !weights[1].MeasuredAtUTC.Equal(time.Date(2026, 6, 16, 11, 30, 0, 0, time.UTC)) {
+		t.Errorf("scale weight ts = %s, want 2026-06-16T11:30:00Z", weights[1].MeasuredAtUTC)
+	}
+
+	bps, err := db.GetHealthBloodPressure(ctx, userID, "2026-06-15T00:00:00Z", "2026-06-16T00:00:00Z")
+	if err != nil {
+		t.Fatalf("GetHealthBloodPressure: %v", err)
+	}
+	if len(bps) != 1 {
+		t.Fatalf("got %d bp rows, want 1", len(bps))
+	}
+	wantBP := time.Date(2026, 6, 15, 12, 30, 0, 0, time.UTC)
+	if !bps[0].MeasuredAtUTC.Equal(wantBP) {
+		t.Errorf("BP MeasuredAtUTC = %s, want %s (08:30 EDT)", bps[0].MeasuredAtUTC, wantBP)
+	}
+}
 
 func healthJSONUser(t *testing.T) ImportParams {
 	t.Helper()
@@ -57,6 +146,71 @@ func runJSONArchive(t *testing.T, p ImportParams, files map[string]string) []str
 		t.Fatal(err)
 	}
 	return errs
+}
+
+func TestStepsImporter_LegacyMeasurementsAndZoneChange(t *testing.T) {
+	p := healthJSONUser(t)
+	ctx := t.Context()
+	if _, err := p.DB.Pool.Exec(ctx, `INSERT INTO health_weight_entries(user_id,measured_at_utc,weight_g,source_type) VALUES
+ ($1,'2026-06-15 00:00:00Z',73100,'garmin'),($1,'2026-06-15 01:00:00Z',73100,'manual')`, p.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DB.Pool.Exec(ctx, `INSERT INTO health_blood_pressure(user_id,measured_at_utc,systolic,diastolic,source_type) VALUES
+ ($1,'2026-06-15 08:30:00Z',117,76,'garmin'),($1,'2026-06-15 09:00:00Z',117,76,'manual')`, p.UserID); err != nil {
+		t.Fatal(err)
+	}
+	for i, zone := range []string{"America/New_York", "Europe/Berlin"} {
+		if _, err := p.DB.Pool.Exec(ctx, `UPDATE users SET timezone=$2 WHERE id=$1`, p.UserID, zone); err != nil {
+			t.Fatal(err)
+		}
+		errs := runJSONArchive(t, p, map[string]string{"DI-Connect-Wellness/100_userBioMetrics.json": `[
+   {"weight":{"weight":73100,"timestampGMT":"2026-06-15T00:00:00.0","sourceType":"MANUAL"}},
+   {"weight":{"weight":72800,"timestampGMT":"2026-06-16T00:00:00.0","date":[2026,6,16],"sourceType":"INDEX_SCALE"}},
+   {"weight":{"weight":"invalid"}},
+   {"weight":{"weight":72900,"date":[2026,6,17]}}
+  ]`})
+		if len(errs) != 1 {
+			t.Fatalf("want one isolated invalid weight, got %v", errs)
+		}
+		errs = runJSONArchive(t, p, map[string]string{"DI_CONNECT/DI-Connect-Wellness/BloodPressureFile_A.json": `[
+    {"bloodPressure":{"systolic":117,"diastolic":76},"metaData":{"calendarDate":[2026,6,15,8,30,0]}}
+  ]`})
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		weights, err := p.DB.GetHealthWeight(ctx, p.UserID, "2026-06-14T00:00:00Z", "2026-06-18T00:00:00Z")
+		if err != nil || len(weights) != 4 || weights[0].SourceType != "manual" || !weights[1].MeasuredAtUTC.Equal(time.Date(2026, 6, 15, 12, 0, 0, 0, loc)) || !weights[2].MeasuredAtUTC.Equal(time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC)) || !weights[3].MeasuredAtUTC.Equal(time.Date(2026, 6, 17, 12, 0, 0, 0, loc)) {
+			t.Fatalf("weights %s: %+v %v", zone, weights, err)
+		}
+		pressures, err := p.DB.GetHealthBloodPressure(ctx, p.UserID, "2026-06-14T00:00:00Z", "2026-06-18T00:00:00Z")
+		if err != nil || len(pressures) != 2 || pressures[i].SourceType != "manual" || !pressures[1-i].MeasuredAtUTC.Equal(time.Date(2026, 6, 15, 8, 30, 0, 0, loc)) {
+			t.Fatalf("blood pressure %s: %+v %v", zone, pressures, err)
+		}
+	}
+}
+
+func TestStepsImporter_PressureCalendarValidation(t *testing.T) {
+	p := healthJSONUser(t)
+	errs := runJSONArchive(t, p, map[string]string{"DI_CONNECT/DI-Connect-Wellness/BloodPressureFile_A.json": `[
+ {"bloodPressure":{"systolic":110,"diastolic":76},"metaData":{"calendarDate":[2026,2,30,8,0,0]}},
+ {"bloodPressure":{"systolic":110,"diastolic":76},"metaData":{"calendarDate":[2026,3,8,2,30,0]}},
+ {"bloodPressure":{"systolic":110,"diastolic":76},"metaData":{"calendarDate":[2026,11,1,1,30,0]}},
+ {"bloodPressure":{"systolic":111,"diastolic":76},"metaData":{"measurementTimestampGMT":"2026-11-01T01:30:00-04:00","calendarDate":[2026,11,1,1,30,0]}},
+ {"bloodPressure":{"systolic":112,"diastolic":76},"metaData":{"measurementTimestampGMT":"2026-11-01T06:30:00Z"}}
+ ]`})
+	if len(errs) != 1 || !strings.Contains(errs[0], "invalid timestamp format") {
+		t.Fatalf("want an invalid date, got %v", errs)
+	}
+	// The fold resolves to the same instant as the explicit -04:00 reading. The
+	// higher value counts.
+	rows, err := p.DB.GetHealthBloodPressure(t.Context(), p.UserID, "2026-01-01T00:00:00Z", "2026-12-31T23:59:59Z")
+	if err != nil || len(rows) != 3 || !rows[0].MeasuredAtUTC.Equal(time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC)) || !rows[1].MeasuredAtUTC.Equal(time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)) || *rows[1].Systolic != 111 || !rows[2].MeasuredAtUTC.Equal(time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)) {
+		t.Fatalf("pressure: %+v %v", rows, err)
+	}
 }
 
 const (
