@@ -72,6 +72,8 @@ func TestVersion(t *testing.T) {
 		"tile size": func(f *model.MapLayerFields) { f.TileSize = 512 },
 		"min zoom":  func(f *model.MapLayerFields) { f.MinZoom = new(int16(4)) },
 		"max zoom":  func(f *model.MapLayerFields) { f.MaxZoom = new(int16(4)) },
+		"header":    func(f *model.MapLayerFields) { f.AuthHeader = new("X-Api-Key") },
+		"key":       func(f *model.MapLayerFields) { f.Secret.Encrypted = new("other") },
 		"area":      func(f *model.MapLayerFields) { f.BoundsNorth = new(48.0) },
 	} {
 		changed := *layer

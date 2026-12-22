@@ -31,6 +31,12 @@ type tileTemplateCases struct {
 		Template string `json:"template"`
 		Code     string `json:"code"`
 	} `json:"invalid"`
+	// Proxied are addresses the Skadia server loads; Code is empty for valid ones.
+	Proxied []struct {
+		Name     string `json:"name"`
+		Template string `json:"template"`
+		Code     string `json:"code"`
+	} `json:"proxied"`
 }
 
 func readTileTemplateCases(t *testing.T) tileTemplateCases {
@@ -43,7 +49,7 @@ func readTileTemplateCases(t *testing.T) tileTemplateCases {
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases.Valid) == 0 || len(cases.Invalid) == 0 {
+	if len(cases.Valid) == 0 || len(cases.Invalid) == 0 || len(cases.Proxied) == 0 {
 		t.Fatal("no cases read")
 	}
 	return cases
@@ -81,13 +87,27 @@ func TestValidateURLTemplate_SharedCases(t *testing.T) {
 	}
 }
 
+// An address is refused for the same reason when it is saved and when a tile is
+// loaded.
+func TestProxiedURLTemplate_SharedCases(t *testing.T) {
+	address := model.NewLayerAddress{Context: t.Context(), ProxyTarget: func(context.Context, model.TileServer) error { return nil }}
+	for _, tc := range readTileTemplateCases(t).Proxied {
+		_, _, loading := model.TileURL(tc.Template, model.TileCoordinate{Z: 1}, 256, "key")
+		for when, err := range map[string]error{"saving": address.ProxiedURLTemplate(tc.Template), "loading": loading} {
+			if code := tileTemplateCode(err); err == nil && tc.Code != "" || err != nil && code != tc.Code {
+				t.Errorf("%s, %s: got %v, want code %q", tc.Name, when, err, tc.Code)
+			}
+		}
+	}
+}
+
 // The Skadia server asks for the same address as the browser.
 func TestTileURL_SharedCases(t *testing.T) {
 	filled := 0
 	for _, tc := range readTileTemplateCases(t).Valid {
 		for _, tile := range tc.Tiles {
 			filled++
-			got, server, err := model.TileURL(tc.Template, model.TileCoordinate{Z: tile.Z, X: tile.X, Y: tile.Y}, 256)
+			got, server, err := model.TileURL(tc.Template, model.TileCoordinate{Z: tile.Z, X: tile.X, Y: tile.Y}, 256, "")
 			if err != nil {
 				t.Errorf("%s: %v", tc.Name, err)
 				continue
@@ -117,7 +137,7 @@ func TestTileURL(t *testing.T) {
 		{"map extent of a larger image", "https://maps.example.org/wms?BBOX={bbox-epsg-3857}&WIDTH={width}",
 			"https://maps.example.org/wms?BBOX=0,5009377.085697312,5009377.085697312,10018754.17139462&WIDTH=512", "https://maps.example.org:443"},
 	} {
-		got, server, err := model.TileURL(tc.template, tile, 512)
+		got, server, err := model.TileURL(tc.template, tile, 512, "")
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -131,7 +151,7 @@ func TestTileURL(t *testing.T) {
 		"https://{x}.example.org/{z}/{y}.png", "https://user:hunter2@tiles.example.org/{z}/{x}/{y}.png",
 		"https://tiles.example.org/{z}/{x}/{y}.png?{other}", "file:///{z}/{x}/{y}",
 	} {
-		if got, _, err := model.TileURL(template, tile, 256); err == nil {
+		if got, _, err := model.TileURL(template, tile, 256, ""); err == nil {
 			t.Errorf("%s: filled as %s", template, got)
 		}
 	}

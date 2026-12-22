@@ -29,19 +29,21 @@ import (
 const (
 	homeMapHost   = "maps.home.example" // in the private network and listed
 	secretMapHost = "nas.home.example"  // in the private network, not listed
+	otherMapHost  = "other.example.org" // public and listed
 )
 
 func newTestMapProxy(t *testing.T, upstream http.HandlerFunc) *mapproxy.Proxy {
 	t.Helper()
 	srv := httptest.NewServer(upstream)
 	t.Cleanup(srv.Close)
-	allowlist, err := mapproxy.ParseAllowedEndpoints(homeMapHost + ":80")
+	allowlist, err := mapproxy.ParseAllowedEndpoints(homeMapHost + ":80," + otherMapHost + ":80")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return mapproxy.New(mapproxy.Config{
-		Allowlist: allowlist,
-		Secret:    []byte("test"),
+		Allowlist:     allowlist,
+		Secret:        []byte("test"),
+		EncryptionKey: testSettingsKey,
 		Lookup: func(_ context.Context, host string) ([]string, error) {
 			switch host {
 			case homeMapHost, secretMapHost:

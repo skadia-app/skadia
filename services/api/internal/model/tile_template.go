@@ -30,6 +30,7 @@ const (
 	TileTemplateUnsupportedPlaceholder = "unsupported_placeholder"
 	TileTemplateInvalidSwitch          = "invalid_switch"
 	TileTemplateMultipleSwitches       = "multiple_switches"
+	TileTemplateMultipleSecrets        = "multiple_secrets"
 	TileTemplateAddressMissing         = "tile_address_missing"
 	TileTemplateAddressAmbiguous       = "tile_address_ambiguous"
 	TileTemplateSizeWithoutBBox        = "size_without_bbox"
@@ -134,7 +135,7 @@ func tileTemplateServers(tpl string, plainHTTP bool) ([]TileServer, error) {
 	}
 	var servers []TileServer
 	for _, name := range names {
-		u, server, err := parseTileAddress(fillTileTemplate(tpl, name, TileCoordinate{Z: 1}, 256))
+		u, server, err := parseTileAddress(fillTileTemplate(tpl, name, TileCoordinate{Z: 1}, 256, "key"))
 		if err != nil {
 			return nil, fmt.Errorf("url_template: %w", err)
 		}
@@ -192,14 +193,15 @@ func checkTileTemplate(tpl string, plainHTTP bool) (names []string, seen map[str
 // TileURL returns the address of one tile and the server it leads to.
 // Neighbouring tiles are spread over the servers of a {switch:...} the way the
 // web interface does it. The address has the form tileTemplateServers accepts,
-// also with plain http, and is escaped like browsers do it.
-func TileURL(tpl string, tile TileCoordinate, tileSize int) (*url.URL, TileServer, error) {
+// also with plain http, and is escaped like browsers do it. secret takes the
+// place of {secret}.
+func TileURL(tpl string, tile TileCoordinate, tileSize int, secret string) (*url.URL, TileServer, error) {
 	tpl = strings.TrimSpace(tpl)
 	names, _, err := checkTileTemplate(tpl, true)
 	if err != nil {
 		return nil, TileServer{}, err
 	}
-	u, server, err := parseTileAddress(fillTileTemplate(tpl, names[(tile.X+tile.Y)%len(names)], tile, tileSize))
+	u, server, err := parseTileAddress(fillTileTemplate(tpl, names[(tile.X+tile.Y)%len(names)], tile, tileSize, secret))
 	if err != nil {
 		return nil, TileServer{}, err
 	}
@@ -275,8 +277,12 @@ func scanTilePlaceholders(tpl string) (servers []string, seen map[string]bool, e
 	seen = map[string]bool{}
 	for _, m := range reTilePlaceholder.FindAllString(tpl, -1) {
 		if !strings.HasPrefix(m, "{switch:") {
-			if _, ok := tilePlaceholders[m]; !ok {
+			if _, ok := tilePlaceholders[m]; !ok && m != secretPlaceholder {
 				return nil, nil, &TileTemplateError{TileTemplateUnsupportedPlaceholder, "contains an unsupported placeholder"}
+			}
+			// A long key in many places would make a huge address.
+			if m == secretPlaceholder && seen[m] {
+				return nil, nil, &TileTemplateError{TileTemplateMultipleSecrets, "{secret} may occur only once"}
 			}
 			seen[m] = true
 			continue
@@ -372,8 +378,11 @@ func validAuthority(authority string) bool {
 	return err == nil
 }
 
-func fillTileTemplate(tpl, server string, tile TileCoordinate, tileSize int) string {
+func fillTileTemplate(tpl, server string, tile TileCoordinate, tileSize int, secret string) string {
 	return reTilePlaceholder.ReplaceAllStringFunc(tpl, func(m string) string {
+		if m == secretPlaceholder {
+			return escapeSecret(secret)
+		}
 		if value, ok := tilePlaceholders[m]; ok {
 			return value(tile, tileSize)
 		}

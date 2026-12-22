@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
@@ -450,5 +451,70 @@ func TestImportUserMapLayerThroughServer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An export contains no key. A layer that needs one waits switched off for it,
+// and one that somebody has written into the file is not stored.
+func TestImportUserMapLayerWithKey(t *testing.T) {
+	pool := testDB(t)
+	const (
+		listed = "http://192.168.1.50:8080/{z}/{x}/{y}.png"
+		public = "https://203.0.113.10/{z}/{x}/{y}.png"
+	)
+	userID, sourceUserID := createTestUser(t, pool), uuid.New().String()
+	var rows []map[string]any
+	for i, layer := range []map[string]any{
+		{"name": "Address", "url_template": listed + "?key={secret}"},
+		{"name": "Header", "url_template": listed, "auth_header": "X-Api-Key"},
+		{"name": "Without", "url_template": listed},
+		{"name": "Elsewhere", "url_template": public, "auth_header": "X-Api-Key"},
+		{"name": "Browser", "url_template": public + "?key={secret}", "proxy_through_backend": false},
+		{"name": "Forbidden", "url_template": listed, "auth_header": "Cookie"},
+	} {
+		row := map[string]any{
+			"id": i + 1, "user_id": sourceUserID, "role": "overlay", "source_kind": "raster_tiles", "enabled": true, "proxy_through_backend": true,
+			"auth_header": nil, "auth_secret_enc": "smuggled", "auth_secret_origins": []string{"http://192.168.1.50:8080"}, "auth_secret": "smuggled",
+		}
+		maps.Copy(row, layer)
+		rows = append(rows, row)
+	}
+	columns := slices.Collect(maps.Keys(rows[0]))
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID: sourceUserID,
+		columns:      map[string][]string{"user_map_layers": columns},
+		extraFiles:   map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+	})
+	eng := newEngine(pool)
+	eng.MapLayerProxyTarget = func(_ context.Context, server model.TileServer) error {
+		if server.Host == "192.168.1.50" {
+			return nil
+		}
+		return model.ErrProxyTargetNotAllowed
+	}
+	res, err := eng.RunImport(t.Context(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', name, enabled::text, auth_header, auth_secret_enc, auth_secret_origins::text), '; ' ORDER BY name)
+		FROM user_map_layers WHERE user_id = $1`, userID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Address false; Header false X-Api-Key; Without true"; got != want {
+		t.Errorf("imported %q, want %q", got, want)
+	}
+	all := strings.Join(res.Warnings, "\n")
+	for _, want := range []string{
+		"row 0: imported switched off", "row 1: imported switched off", "row 3: skipped (invalid url_template",
+		"row 4: skipped (invalid proxy_through_backend", "row 5: skipped (invalid auth_header",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("warnings %q miss %q", res.Warnings, want)
+		}
+	}
+	if strings.Contains(all, "row 2:") || strings.Contains(all, "smuggled") {
+		t.Errorf("warnings %q", res.Warnings)
 	}
 }

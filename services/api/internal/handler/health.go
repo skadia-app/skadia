@@ -149,6 +149,7 @@ type HandlerConfig struct {
 	SharedStorage               string
 	StorageMode                 string
 	LLMEncryptionKey            string
+	SettingsEncryptionKey       string
 	LLMContextWindow            int
 	LLMEndpointPolicy           *model.LLMEndpointPolicy
 	MLServiceURL                string        // e.g. http://ml:8000

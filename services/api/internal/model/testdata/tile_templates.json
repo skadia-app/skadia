@@ -311,5 +311,14 @@
     { "name": "port 0", "template": "https://tiles.example.org:0/{z}/{x}/{y}.png", "code": "invalid_url" },
     { "name": "no host", "template": "https:///{z}/{x}/{y}.png", "code": "invalid_url" },
     { "name": "no scheme", "template": "tiles.example.org/{z}/{x}/{y}.png", "code": "invalid_url" }
+  ],
+  "proxied": [
+    { "name": "key in the query", "template": "http://nas.example.org/{z}/{x}/{y}.png?key={secret}", "code": "" },
+    { "name": "key in the path", "template": "https://tiles.example.org/{secret}/{quadkey}", "code": "" },
+    { "name": "key instead of a host", "template": "https://{secret}.example.org/{z}/{x}/{y}.png", "code": "placeholder_in_host" },
+    { "name": "key as a password", "template": "https://user:{secret}@tiles.example.org/{z}/{x}/{y}.png", "code": "placeholder_in_host" },
+    { "name": "key without a tile", "template": "https://tiles.example.org/tile?key={secret}", "code": "tile_address_missing" },
+    { "name": "key twice", "template": "https://tiles.example.org/{secret}/{z}/{x}/{y}.png?key={secret}", "code": "multiple_secrets" },
+    { "name": "key in capitals", "template": "https://tiles.example.org/{z}/{x}/{y}.png?key={SECRET}", "code": "unsupported_placeholder" }
   ]
 }

@@ -48,6 +48,9 @@ type Config struct {
 	// Secret keys the version of the tiles, see Proxy.Version. All API
 	// processes need the same.
 	Secret []byte
+	// EncryptionKey decrypts the keys of the layers, see
+	// model.SealMapLayerSecret.
+	EncryptionKey string
 	// Lookup and Dial replace the resolver and the network, for tests.
 	Lookup outbound.LookupFunc
 	Dial   outbound.DialFunc
@@ -59,6 +62,7 @@ type Proxy struct {
 	allowlist  *outbound.Allowlist
 	lookup     outbound.LookupFunc
 	versionKey []byte
+	encryption string
 	users      *gate[string]
 	servers    *serverPool
 	failures   *failureLog
@@ -73,6 +77,7 @@ func New(cfg Config) *Proxy {
 		allowlist:  cfg.Allowlist,
 		lookup:     cfg.Lookup,
 		versionKey: versionKey(cfg.Secret),
+		encryption: cfg.EncryptionKey,
 		users:      newGate[string](maxTilesPerUser),
 		servers:    newServerPool(),
 		failures:   newFailureLog(),

@@ -9,9 +9,14 @@ import (
 // changed the address after it was checked.
 var ErrMapLayerChanged = errors.New("map layer address changed by another request")
 
-// mapLayerTargetFields decide which server a layer loads from, and who asks it.
-// That server is checked before the row is locked.
-var mapLayerTargetFields = []string{"source_kind", "url_template", "style_url", "proxy_through_backend"}
+var (
+	// mapLayerServerFields decide which server a layer loads from, and who asks
+	// it.
+	mapLayerServerFields = []string{"source_kind", "url_template", "style_url", "proxy_through_backend"}
+	// mapLayerTargetFields decide which server a layer loads from and what is
+	// sent to it. That server is checked before the row is locked.
+	mapLayerTargetFields = append([]string{"auth_header", mapLayerSecretField}, mapLayerServerFields...)
+)
 
 // MapLayerPatch is a partial update of a layer. PrepareMapLayerPatch checks the
 // server of a changed address, which can take seconds, before the row is
@@ -49,7 +54,9 @@ func PrepareMapLayerPatch(scope MapLayerScope, values map[string]any, read func(
 	changed := merged.changedSince(stored)
 	p.changesAddress = containsAny(changed, mapLayerTargetFields)
 	p.unchecked = p.changesAddress && merged.checkRules(scope, changed) != nil
-	if p.changesAddress && !p.unchecked {
+	// Removing the key works for a server that is gone, too.
+	sendsNothingNew := !containsAny(changed, mapLayerServerFields) && !merged.Secret.IsSet()
+	if p.changesAddress && !p.unchecked && !sendsNothingNew {
 		if err := merged.checkAddresses(validator); err != nil {
 			return nil, err
 		}
@@ -58,7 +65,7 @@ func PrepareMapLayerPatch(scope MapLayerScope, values map[string]any, read func(
 }
 
 // ChangesAddress reports whether the update changes the server the layer loads
-// from. It is false for an update that breaks a rule, which Apply refuses.
+// from or the key for it. It is false for an update that breaks a rule, which Apply refuses.
 func (p *MapLayerPatch) ChangesAddress() bool { return p.changesAddress && !p.unchecked }
 
 // Apply changes the locked layer and checks the result. It returns

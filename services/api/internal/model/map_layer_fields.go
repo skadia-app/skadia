@@ -16,7 +16,8 @@ import (
 // MapLayerFields are the settings that map layers of the instance and map
 // layers of a user have in common. NewMapLayerFields checks a new layer,
 // MapLayerPatch a change. A field added here needs an entry in mapLayerFields;
-// the database, the API and the import take their field names from there.
+// the database, the API and the import take their field names from there. Only
+// Secret has none, see MapLayerSecret.
 type MapLayerFields struct {
 	Role        string  `json:"role"` // "base" | "overlay"
 	Name        string  `json:"name"`
@@ -37,11 +38,16 @@ type MapLayerFields struct {
 
 	// The Skadia server loads the tiles and passes them on. Raster tiles only.
 	ProxyThroughBackend bool `json:"proxy_through_backend"`
+	// AuthHeader is the name of the header that carries Secret, nil if the
+	// address does or the server asks for no key.
+	AuthHeader *string `json:"auth_header,omitempty"`
 
 	DefaultOpacity int16 `json:"default_opacity"`
 	Enabled        bool  `json:"enabled"`
 	SortOrder      int32 `json:"sort_order"`
 	LabelsPeaks    bool  `json:"labels_peaks"` // base map draws its own summit names; evaluated for role "base" only
+
+	Secret MapLayerSecret `json:"has_secret"`
 }
 
 // MapLayerScope tells whose layer is checked: a few rules differ.
@@ -188,6 +194,17 @@ var (
 			ref: func(f *MapLayerFields) any { return &f.ProxyThroughBackend },
 		},
 		{
+			name: "auth_header", code: "auth_header_not_allowed",
+			rule: fmt.Sprintf("must be the name of a header of at most %d characters that Skadia does not set itself", mapLayerAuthHeaderMaxLen),
+			ref:  func(f *MapLayerFields) any { return &f.AuthHeader },
+			normalize: func(f, _ *MapLayerFields) {
+				if f.AuthHeader != nil {
+					f.AuthHeader = optionalText(*f.AuthHeader)
+				}
+			},
+			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return validAuthHeader(f.AuthHeader) },
+		},
+		{
 			name: "default_opacity", code: "invalid_opacity", rule: "must be an integer between 0 and 100",
 			ref:   func(f *MapLayerFields) any { return &f.DefaultOpacity },
 			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return f.DefaultOpacity >= 0 && f.DefaultOpacity <= 100 },
@@ -229,8 +246,8 @@ func boundsField(name string, limit float64, ref func(*MapLayerFields) **float64
 
 func validZoomLimit(zoom *int16) bool { return zoom == nil || *zoom >= 0 && *zoom <= mapLayerMaxZoom }
 
-// MapLayerFieldNames returns the names of all fields of MapLayerFields, in JSON
-// and in the database.
+// MapLayerFieldNames returns the names of all fields of MapLayerFields except
+// Secret, in JSON and in the database.
 func MapLayerFieldNames() []string {
 	names := make([]string, len(mapLayerFields))
 	for i, field := range mapLayerFields {
@@ -255,17 +272,23 @@ func CheckMapLayerField(name string, value any) error {
 	return fmt.Errorf("unknown map layer field %q", name)
 }
 
-// IsMapLayerField reports whether name is a field of MapLayerFields.
-func IsMapLayerField(name string) bool { return slices.Contains(MapLayerFieldNames(), name) }
+// IsMapLayerField reports whether the API takes name as a field of
+// MapLayerFields.
+func IsMapLayerField(name string) bool {
+	return name == mapLayerSecretField || slices.Contains(MapLayerFieldNames(), name)
+}
 
-// Refs returns pointers to all fields in the order of MapLayerFieldNames, to
-// read them from a database row or write them to it.
+// MapLayerColumns returns the database columns of MapLayerFields.
+func MapLayerColumns() []string { return append(MapLayerFieldNames(), MapLayerSecretColumns...) }
+
+// Refs returns pointers to all values in the order of MapLayerColumns, to read
+// them from a database row or write them to it.
 func (f *MapLayerFields) Refs() []any {
-	refs := make([]any, len(mapLayerFields))
+	refs := make([]any, len(mapLayerFields), len(mapLayerFields)+len(MapLayerSecretColumns))
 	for i, field := range mapLayerFields {
 		refs[i] = field.ref(f)
 	}
-	return refs
+	return append(refs, &f.Secret.Encrypted, &f.Secret.Origins)
 }
 
 // WriteTo replaces the values of row that belong to a field by the ones of the
@@ -314,7 +337,7 @@ func (f *MapLayerFields) apply(values map[string]any) error {
 			field.normalize(f, &before)
 		}
 	}
-	return nil
+	return f.applySecret(values)
 }
 
 // dropTileSettings resets the settings that only raster tiles have, so that they
@@ -384,6 +407,9 @@ func (f MapLayerFields) changedSince(before MapLayerFields) []string {
 		if !reflect.DeepEqual(field.ref(&f), field.ref(&before)) {
 			changed = append(changed, field.name)
 		}
+	}
+	if !reflect.DeepEqual(f.Secret, before.Secret) {
+		changed = append(changed, mapLayerSecretField)
 	}
 	return changed
 }
@@ -457,7 +483,7 @@ func (f *MapLayerFields) checkRules(scope MapLayerScope, changed []string) error
 			return field.invalid()
 		}
 	}
-	for _, rule := range mapLayerRules {
+	for _, rule := range slices.Concat(mapLayerRules, mapLayerSecretRules) {
 		if changed != nil && !containsAny(changed, rule.fields) {
 			continue
 		}
