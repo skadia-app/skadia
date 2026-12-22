@@ -313,6 +313,7 @@
       "invalid": "Das Gebiet ist ungültig. West muss kleiner als Ost sein und Süd kleiner als Nord. Erlaubt sind Längen von -180 bis 180 und Breiten von -85,0511 bis 85,0511."
     },
     "changedMeanwhile": "Der Layer wurde inzwischen geändert. Öffne ihn erneut und wiederhole deine Änderung.",
+    "deletedMeanwhile": "Der Layer wurde inzwischen gelöscht.",
     "labelsPeaks": {
       "label": "Basiskarte zeigt Gipfelnamen",
       "hint": "Kreuze das an, wenn diese Basiskarte die Namen von Gipfeln selbst anzeigt. Skadia schreibt Gipfelnamen dann nur dort, wo sie gebraucht werden."
@@ -372,7 +373,7 @@
     "deleteConfirmTitle": "Layer löschen?",
     "deleteConfirmMsg": "Soll \"{{name}}\" dauerhaft gelöscht werden?",
     "deleteConfirmLabel": "Löschen",
-    "systemDeleteDisabled": "System-Layer können nicht gelöscht werden",
+    "systemDeleteDisabled": "Layer, die zu Skadia gehören, können nicht gelöscht werden",
     "loading": "Lade Layer...",
     "fields": {
       "name": "Name",
@@ -386,14 +387,15 @@
       "defaultOpacity": "Standard-Deckkraft (%)",
       "enabled": "Aktiviert",
       "requiresCapability": "Benötigt Fähigkeit",
-      "capabilityNone": "(keine)"
+      "capabilityNone": "(keine)",
+      "fixedAfterCreate": "Rolle und Quelle lassen sich nach dem Anlegen nicht mehr ändern.",
+      "fixedShipped": "Dieser Layer gehört zu Skadia. Rolle, Quelle, Adresse, Kachelgröße, Gebiet und benötigte Fähigkeit sind fest."
     },
     "toasts": {
       "created": "Layer erstellt",
       "updated": "Layer gespeichert",
       "deleted": "Layer gelöscht",
       "sortSaved": "Reihenfolge gespeichert",
-      "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
       "privateAddress": "Private Adressen sind nicht erlaubt"
     },
     "systemVisibility": {

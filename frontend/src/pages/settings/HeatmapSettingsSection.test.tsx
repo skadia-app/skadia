@@ -28,6 +28,7 @@ const instanceMap = {
   role: 'base',
   name: 'Instance',
   source_kind: 'raster_tiles',
+  scope: 'instance',
   is_system: true,
   enabled: true,
   sort_order: 1,

@@ -117,11 +117,10 @@ func TestUpdateMapLayer_ImmutableField(t *testing.T) {
 	db := mapLayerTestDB(t)
 	ctx := context.Background()
 
-	// Find any system layer.
 	var sysID int64
-	err := db.Pool.QueryRow(ctx, `SELECT id FROM map_layers WHERE is_system = true LIMIT 1`).Scan(&sysID)
+	err := db.Pool.QueryRow(ctx, `SELECT id FROM map_layers WHERE key = 'osm' AND is_system`).Scan(&sysID)
 	if err != nil {
-		t.Skipf("no system layer in DB: %v", err)
+		t.Fatalf("shipped layer: %v", err)
 	}
 
 	// Patching a protected field on a system layer must return ErrSystemLayerImmutable.

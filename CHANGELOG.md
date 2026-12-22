@@ -10,6 +10,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - About Skadia provides project information, searchable third-party license notices and a text download. You can also read the notices at `/licenses` without signing in.
 - Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
+- Administrators can delete the map layers they created and change everything about them except role and source, for example a wrong address. Before, these layers were protected like the ones Skadia ships.
 - A map layer with raster tiles can be limited to the area it covers, so no tiles are requested outside of it, and can use tiles of 512 pixels. The API fields are `tile_size` and `bounds_west`, `bounds_south`, `bounds_east` and `bounds_north`; the four sides are set or cleared together. Exports and imports keep them.
 - Activity details show the device timer separately from duration and moving time when the recording provides an exact value. A stopped timer can read zero. An unknown timer stays hidden.
 - Garmin imports link all recorded gear to an activity with a single sport, such as a bike and shoes. The item that fits the sport best becomes the main gear, and every item counts the activity once in its usage. Main gear you chose yourself stays.
@@ -22,6 +23,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The main map and route planner now remember the last map view in the signed-in account instead of shared browser storage. The new session-only `GET` and `PUT /api/v1/settings/map-viewport` read or replace that account’s view; API keys cannot access it.
 - The API accepts a new or changed map layer address only with at most one server list `{switch:a,b,c}` of up to 20 names, no other placeholder in the host name and no user name or password. It answers `422` with a code for each of these cases instead of `invalid_url`. Stored addresses stay as they are. An account import skips map layers whose address contains a user name or password.
 - The API checks a new or changed map layer as a whole, for layers of the installation and your own alike. Zoom limits that would be swapped together with the stored ones return `422 invalid_zoom_range`, a cleared address `422 url_source_kind_mismatch`, and wrong value types a code for their field instead of being ignored or answered with `400`. An address that is sent back unchanged is not checked again. For your own layers, a new one sent with `"enabled": false` is stored switched off, and an empty role or kind of source is refused instead of read as the default. A style address of your own layer returns `invalid_style_url` instead of `invalid_url`, and a change of an address that another request has changed meanwhile returns `412 stale`. An account import skips map layers that break these rules and names the field.
+- The API reports `is_system` as `true` only for map layers shipped with Skadia, no longer for those an administrator created. A new layer cannot have a key that starts with `user-` (`422 reserved_key`).
 - Importing monitoring data from a Garmin export shows its progress and adds one entry per archive to the import history instead of one per file. Workouts, courses and segments keep their own entries.
 - `GET /api/v1/activities/{id}/track-summary` now returns `404 Not Found` instead of `403 Forbidden` for another account's activity, matching an unknown activity. These responses use `Cache-Control: no-store`, and requests for another account's activity no longer produce a warning log. Successful responses and their conditional caching are unchanged.
 - Dependency inventories are now available as a download from the Third-party inventory workflow or through the local generator. Generated lists are no longer checked into the repository.
@@ -30,6 +32,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Your own map overlays keep their place in the layer list when the map is opened again.
+- The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
 - Personal exports preserve separate originals with the same filename and keep each file's companion metadata with it. Restore accepts the new layout and unambiguous older native archive layouts.
 - Maps that are already open show a changed tile address, zoom range or attribution of their base map without reloading the page. Position and unsaved edits are kept.
 - Emptying the attribution or a zoom limit of a map layer is saved. Before, the old value came back. The forms also point out zoom levels that cannot be saved and explain why the server refused a layer.

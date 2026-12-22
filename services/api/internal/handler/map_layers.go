@@ -63,10 +63,17 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	m := model.MapLayer{IsSystem: true} // admin endpoint always creates system layers
+	// Not is_system: that marks the layers Skadia ships, which keep their address
+	// and cannot be deleted.
+	var m model.MapLayer
 	if raw, present := body["key"]; present && raw != nil {
 		if m.Key, ok = raw.(string); !ok {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+			return
+		}
+		if reservedMapLayerKey(m.Key) {
+			httputil.WriteJSON(w, http.StatusUnprocessableEntity,
+				mapLayerErrBody("reserved_key", "keys starting with 'user-' are reserved for the layers of users"))
 			return
 		}
 	}
@@ -177,7 +184,7 @@ func (h *Handler) DeleteMapLayer(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusNotFound, mapLayerErrBody("not_found", "map layer not found"))
 	case errors.Is(delErr, database.ErrSystemLayerImmutable):
 		httputil.WriteJSON(w, http.StatusConflict,
-			mapLayerErrBody("system_layer_immutable", "system layers cannot be deleted; toggle 'enabled' instead"))
+			mapLayerErrBody("system_layer_immutable", "layers shipped with Skadia cannot be deleted; toggle 'enabled' instead"))
 	case delErr != nil:
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 	default:
@@ -321,10 +328,15 @@ func writeMapLayerSaveError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// slugifyName converts a display name to a URL-safe key suitable for use as a
-// MapLibre source ID. Rules: fold to ASCII-only lowercase, collect [a-z0-9]
-// token runs, join with hyphens, cap at 32 runes. An empty input (or one that
-// has no ASCII alphanumeric chars) returns "layer".
+// reservedMapLayerKey reports whether the key, or the key with the suffix that
+// resolves a collision, starts like the ones the web interface gives the layers
+// of users ("user-base-5"). It keeps both in one namespace.
+func reservedMapLayerKey(key string) bool { return key == "user" || strings.HasPrefix(key, "user-") }
+
+// slugifyName converts a display name to a URL-safe key. Rules: fold to
+// ASCII-only lowercase, collect [a-z0-9] token runs, join with hyphens, cap at
+// 32 runes. An empty input (or one that has no ASCII alphanumeric chars)
+// returns "layer".
 func slugifyName(name string) string {
 	const maxRunes = 32
 	// Decompose Unicode and fold to ASCII-range equivalents. We iterate rune by
@@ -351,6 +363,9 @@ func slugifyName(name string) string {
 		return "layer"
 	}
 	slug := strings.Join(tokens, "-")
+	if reservedMapLayerKey(slug) {
+		slug = "map-" + slug
+	}
 	// Truncate to maxRunes. Cut at a hyphen boundary if possible so the result
 	// doesn't end in a partial token.
 	if utf8.RuneCountInString(slug) > maxRunes {

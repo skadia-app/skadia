@@ -313,6 +313,7 @@
       "invalid": "The area is not valid. West must be less than east and south less than north. Longitudes range from -180 to 180, latitudes from -85.0511 to 85.0511."
     },
     "changedMeanwhile": "The layer has been changed in the meantime. Open it again and repeat your change.",
+    "deletedMeanwhile": "The layer has been deleted in the meantime.",
     "labelsPeaks": {
       "label": "Base map shows summit names",
       "hint": "Tick this if this base map shows summit names itself. Skadia then writes summit names only where needed."
@@ -372,7 +373,7 @@
     "deleteConfirmTitle": "Delete layer?",
     "deleteConfirmMsg": "Delete \"{{name}}\" permanently?",
     "deleteConfirmLabel": "Delete",
-    "systemDeleteDisabled": "System layers cannot be deleted",
+    "systemDeleteDisabled": "Layers that are part of Skadia cannot be deleted",
     "loading": "Loading layers...",
     "fields": {
       "name": "Name",
@@ -386,14 +387,15 @@
       "defaultOpacity": "Default opacity (%)",
       "enabled": "Enabled",
       "requiresCapability": "Requires capability",
-      "capabilityNone": "(none)"
+      "capabilityNone": "(none)",
+      "fixedAfterCreate": "Role and source cannot be changed after creation.",
+      "fixedShipped": "This layer is part of Skadia. Its role, source, address, tile size, area and required capability are fixed."
     },
     "toasts": {
       "created": "Layer created",
       "updated": "Layer saved",
       "deleted": "Layer deleted",
       "sortSaved": "Order saved",
-      "fieldImmutable": "These fields cannot be changed after creation",
       "privateAddress": "Private addresses are not allowed"
     },
     "systemVisibility": {

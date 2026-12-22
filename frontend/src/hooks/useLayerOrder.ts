@@ -63,11 +63,15 @@ export function useLayerOrder() {
     })
   }, [])
 
-  // Add a user layer entry if not present
+  // Add a user layer entry if not present. A stored one keeps its place, but an
+  // older version may have saved other MapLibre ids with it.
   const addUserEntry = useCallback((key: string, zone: 'above' | 'below', maplibreIds: string[]) => {
     setEntries(prev => {
-      if (prev.some(e => e.key === key)) return prev
-      const next = [...prev, { key, zone, maplibreIds }]
+      const stored = prev.find(e => e.key === key)
+      if (stored && stored.maplibreIds.join() === maplibreIds.join()) return prev
+      const next = stored
+        ? prev.map(e => (e === stored ? { ...e, maplibreIds } : e))
+        : [...prev, { key, zone, maplibreIds }]
       persist(next)
       return next
     })

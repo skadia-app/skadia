@@ -5,6 +5,15 @@ import type { MapLayer } from '@/api/mapLayers'
 import { AREA_FIELDS, layerArea } from '@/lib/mapLayerArea'
 import { hasTileZoomRange, lowestTileZoom, mapTileAddresses, TILE_SIZE } from '@/lib/tileTemplate'
 
+/**
+ * Id of the map source and the map layer of a raster layer. The scope keeps the
+ * maps of the instance and of the user apart, and both from the ids of Skadia's
+ * own map layers.
+ */
+export function mapLayerId(layer: Pick<MapLayer, 'scope' | 'key'>): string {
+  return `${layer.scope}-${layer.key}`
+}
+
 /** Edge length of the tile images of a layer in pixels. */
 export function layerTileSize(layer: Pick<MapLayer, 'tile_size'>): number {
   return layer.tile_size ?? TILE_SIZE

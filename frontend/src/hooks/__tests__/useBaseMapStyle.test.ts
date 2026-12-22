@@ -53,6 +53,7 @@ function makeLayer(key: string, overrides: Partial<MapLayer> = {}): MapLayer {
     url_template: `https://tiles.example.test/${key}/{z}/{x}/{y}.png`,
     attribution: 'Test',
     default_opacity: 100,
+    scope: 'instance',
     is_system: true,
     enabled: true,
     sort_order: 1,
@@ -587,9 +588,12 @@ describe('useBaseMapStyle', () => {
   })
 
   describe('with own base maps', () => {
-    const ownLayer = makeLayer('user-base-5', { id: 1, is_system: false })
+    const ownLayer = makeLayer('user-base-5', { id: 1, scope: 'user', is_system: false })
 
-    function provide(base: MapLayer[], state: { isLoading?: boolean; userLayersLoading?: boolean } = {}) {
+    function provide(
+      base: MapLayer[],
+      state: { isLoading?: boolean; userLayersLoading?: boolean; raw?: MapLayer[] } = {},
+    ) {
       mapLayersMock.mockReturnValue({
         isLoading: false,
         capabilitiesLoading: false,
@@ -623,6 +627,14 @@ describe('useBaseMapStyle', () => {
       const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'topo' }))
       expect(result.current.isLoading).toBe(false)
       expect(result.current.layer?.key).toBe('topo')
+    })
+
+    it('does not wait for them when an older instance map has such a key', () => {
+      const older = makeLayer('user-base-5')
+      provide([osmLayer, older], { userLayersLoading: true, raw: [osmLayer, older] })
+      const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'user-base-5' }))
+      expect(result.current.isLoading).toBe(false)
+      expect(result.current.layer).toBe(older)
     })
 
     it('shows an instance map when the own maps fail and keeps the stored default', () => {

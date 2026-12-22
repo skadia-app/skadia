@@ -329,16 +329,27 @@ describe('UserCustomLayersSection', () => {
     })
   })
 
-  it('closes the form and reloads when the layer was changed meanwhile', async () => {
+  it.each([
+    ['changed', 412, /inzwischen geändert/],
+    ['deleted', 404, /inzwischen gelöscht/],
+  ])('closes the form and reloads when the layer was %s meanwhile', async (_name, status, text) => {
     mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
-    mockPatchUserMapLayer.mockRejectedValue(new ApiError(412, '', { error: 'stale' }))
+    mockPatchUserMapLayer.mockRejectedValue(new ApiError(status, '', {}))
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     fireEvent.click(await screen.findByRole('button', { name: /Bearbeiten/ }))
     fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Renamed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    expect(await screen.findByText(/inzwischen geändert/)).toBeInTheDocument()
+    expect(await screen.findByText(text)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Speichern' })).not.toBeInTheDocument()
     await waitFor(() => expect(mockFetchUserMapLayers).toHaveBeenCalledTimes(2))
+  })
+
+  it('says so when a layer that is switched off was deleted meanwhile', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
+    mockPatchUserMapLayer.mockRejectedValue(new ApiError(404, '', {}))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('checkbox'))
+    expect(await screen.findByText(/inzwischen gelöscht/)).toBeInTheDocument()
   })
 
   it('keeps a stored address of the older form editable', async () => {

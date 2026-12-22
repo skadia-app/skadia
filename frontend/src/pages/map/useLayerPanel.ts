@@ -1,9 +1,9 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { buildRasterSource } from '@/lib/mapLayerSource'
+import { buildRasterSource, mapLayerId } from '@/lib/mapLayerSource'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
-import { isOwnMapLayer, userMapLayerKey } from '@/lib/userMapLayer'
+import { isOwnMapLayer, userLayerToMapLayer } from '@/lib/userMapLayer'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { mapLayerStackDiff } from '@/lib/mapLayerStackDiff'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -74,11 +74,12 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     function applyStackOp(op: import('@/lib/mapLayerStackDiff').StackDiffOp) {
       if (!map) return
       const l = op.layer
+      const id = mapLayerId(l)
       const opacity = (isOwnMapLayer(l) ? undefined : sysOverlayOpacity[l.key]) ?? l.default_opacity ?? 100
       if (op.op === 'paint-update') {
-        if (map.getLayer(l.key)) {
+        if (map.getLayer(id)) {
           try {
-            map.setPaintProperty(l.key, 'raster-opacity', opacityPercentToFloat(opacity))
+            map.setPaintProperty(id, 'raster-opacity', opacityPercentToFloat(opacity))
           } catch {
             /* layer might be transient */
           }
@@ -86,21 +87,21 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
         return
       }
       if (op.op === 'remove' || op.op === 'replace') {
-        if (map.getLayer(l.key)) map.removeLayer(l.key)
-        if (map.getSource(l.key)) map.removeSource(l.key)
+        if (map.getLayer(id)) map.removeLayer(id)
+        if (map.getSource(id)) map.removeSource(id)
       }
       if (op.op === 'add' || op.op === 'replace') {
         const source = buildRasterSource(l)
         if (source === null) return
-        if (!map.getSource(l.key)) {
-          map.addSource(l.key, source)
+        if (!map.getSource(id)) {
+          map.addSource(id, source)
         }
-        if (!map.getLayer(l.key)) {
+        if (!map.getLayer(id)) {
           map.addLayer(
             {
-              id: l.key,
+              id,
               type: 'raster',
-              source: l.key,
+              source: id,
               layout: { visibility: !isOwnMapLayer(l) && !sysOverlayEnabled[l.key] ? 'none' : 'visible' },
               paint: { 'raster-opacity': opacityPercentToFloat(opacity) },
             },
@@ -114,7 +115,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     // the style of the base map.
     const next = overlayLayers.filter(l => l.source_kind === 'raster_tiles')
     // A style reload can remove the layers even when the catalog is unchanged.
-    const mounted = prevOverlayStackRef.current.filter(layer => map.getLayer(layer.key))
+    const mounted = prevOverlayStackRef.current.filter(layer => map.getLayer(mapLayerId(layer)))
     const ops = mapLayerStackDiff(mounted, next)
     for (const op of ops) {
       applyStackOp(op)
@@ -173,16 +174,18 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   const handleToggleSystemOverlay = useCallback((key: string, enabled: boolean) => {
     setSysOverlayEnabled(prev => ({ ...prev, [key]: enabled }))
     const map = mapRef.current
-    if (map && map.getLayer(key)) {
-      map.setLayoutProperty(key, 'visibility', enabled ? 'visible' : 'none')
+    const id = mapLayerId({ scope: 'instance', key })
+    if (map?.getLayer(id)) {
+      map.setLayoutProperty(id, 'visibility', enabled ? 'visible' : 'none')
     }
   }, [])
 
   const handleSetSystemOverlayOpacity = useCallback((key: string, opacity: number) => {
     setSysOverlayOpacity(prev => ({ ...prev, [key]: opacity }))
     const map = mapRef.current
-    if (map && map.getLayer(key)) {
-      map.setPaintProperty(key, 'raster-opacity', opacityPercentToFloat(opacity))
+    const id = mapLayerId({ scope: 'instance', key })
+    if (map?.getLayer(id)) {
+      map.setPaintProperty(id, 'raster-opacity', opacityPercentToFloat(opacity))
     }
   }, [])
 
@@ -239,16 +242,18 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   layerEntriesRef.current = layerEntries
 
   useEffect(() => {
+    // Before they are loaded, none is stale: their stored places would be lost.
+    if (!userLayersData) return
     const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
-    // Add new (idempotent — addUserEntry is no-op if key exists)
+    // Add new ones; existing ones keep their place.
     userOverlaysForPicker.forEach(ul => {
-      addUserEntry(`user-${ul.id}`, 'below', [userMapLayerKey(ul)])
+      addUserEntry(`user-${ul.id}`, 'below', [mapLayerId(userLayerToMapLayer(ul))])
     })
     // Remove stale entries
     layerEntriesRef.current
       .filter(e => e.key.startsWith('user-') && !activeKeys.has(e.key))
       .forEach(e => removeUserEntry(e.key))
-  }, [userOverlaysForPicker, addUserEntry, removeUserEntry])
+  }, [userLayersData, userOverlaysForPicker, addUserEntry, removeUserEntry])
 
   const panel: LayerPanelProps = {
     overlayState,

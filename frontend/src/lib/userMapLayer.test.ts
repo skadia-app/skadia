@@ -24,7 +24,7 @@ const own: UserMapLayer = {
 }
 
 describe('userLayerToMapLayer', () => {
-  it('keeps the source and marks the map as not provided by the instance', () => {
+  it('keeps the source and marks it as an own map', () => {
     expect(userLayerToMapLayer(own)).toMatchObject({
       key: 'user-base-7',
       url_template: own.url_template,
@@ -35,7 +35,7 @@ describe('userLayerToMapLayer', () => {
       bounds_west: 10,
       bounds_north: 48,
       default_opacity: 80,
-      is_system: false,
+      scope: 'user',
       labels_peaks: false,
     })
   })
@@ -49,8 +49,9 @@ describe('own maps', () => {
   it('recognises a converted map and its key', () => {
     const layer = userLayerToMapLayer(own)
     expect(isOwnMapLayer(layer)).toBe(true)
-    expect(isOwnMapLayer({ ...layer, is_system: true })).toBe(false)
-    expect(isOwnBaseMapKey(layer.key)).toBe(true)
-    expect(isOwnBaseMapKey('osm')).toBe(false)
+    expect(isOwnMapLayer({ ...layer, scope: 'instance' })).toBe(false)
+    expect(isOwnBaseMapKey(layer.key, [])).toBe(true)
+    expect(isOwnBaseMapKey(layer.key, [{ ...layer, scope: 'instance' }])).toBe(false)
+    expect(isOwnBaseMapKey('osm', [])).toBe(false)
   })
 })

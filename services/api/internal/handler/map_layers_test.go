@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -26,6 +27,21 @@ func newMapLayerHandler(t *testing.T) *Handler {
 	t.Helper()
 	pool := fusionTestPool(t) // defined in testhelpers_test.go
 	return &Handler{DB: &database.DB{Pool: pool}}
+}
+
+// serveMapLayer calls an admin handler. Without ifMatch it leaves out the header.
+func serveMapLayer(serve http.HandlerFunc, method string, id int64, ifMatch string, body map[string]any) *httptest.ResponseRecorder {
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(method, "/admin/map-layers", bytes.NewReader(raw))
+	if ifMatch != "" {
+		req.Header.Set("X-If-Match-Updated-At", ifMatch)
+	}
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", strconv.FormatInt(id, 10))
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
+	rr := httptest.NewRecorder()
+	serve(rr, req.WithContext(withUserAndAdmin(ctx, "admin", true)))
+	return rr
 }
 
 // makeTestVectorLayer turns a layer of insertTestMapLayer into a vector style.
@@ -94,9 +110,9 @@ func TestGetMapLayers_ReturnsSeededLayers(t *testing.T) {
 	}
 }
 
-// TestCreateMapLayer_AdminCreatesSystemLayer verifies that layers created via the
-// admin endpoint always have is_system=true, regardless of what the client sends.
-func TestCreateMapLayer_AdminCreatesSystemLayer(t *testing.T) {
+// TestCreateMapLayer_IsNotShipped verifies that a layer created by an
+// administrator is never marked as shipped with Skadia, whatever the client sends.
+func TestCreateMapLayer_IsNotShipped(t *testing.T) {
 	h := newMapLayerHandler(t)
 	tpl := handlerTestRasterURLTemplate
 	body := map[string]any{
@@ -105,7 +121,7 @@ func TestCreateMapLayer_AdminCreatesSystemLayer(t *testing.T) {
 		"name":         "Test Force",
 		"source_kind":  "raster_tiles",
 		"url_template": tpl,
-		"is_system":    false, // client tries to clear it — handler must override to true
+		"is_system":    true, // must be ignored
 		"enabled":      true,
 	}
 	b, _ := json.Marshal(body)
@@ -125,8 +141,8 @@ func TestCreateMapLayer_AdminCreatesSystemLayer(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &row); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if !row.IsSystem {
-		t.Error("is_system must be true for admin-created layers")
+	if row.IsSystem {
+		t.Error("is_system must be false for admin-created layers")
 	}
 	// Cleanup
 	h.DB.Pool.Exec(context.Background(), "DELETE FROM map_layers WHERE id = $1", row.ID) //nolint:errcheck
@@ -155,9 +171,9 @@ func TestPatchMapLayer_SystemLayer_ImmutableField(t *testing.T) {
 	h := newMapLayerHandler(t)
 	var sysID int64
 	err := h.DB.Pool.QueryRow(context.Background(),
-		`SELECT id, updated_at FROM map_layers WHERE is_system = true LIMIT 1`).Scan(&sysID, new(time.Time))
+		`SELECT id FROM map_layers WHERE key = 'osm' AND is_system`).Scan(&sysID)
 	if err != nil {
-		t.Skipf("no system layer: %v", err)
+		t.Fatalf("shipped layer: %v", err)
 	}
 
 	body := map[string]any{
@@ -175,8 +191,8 @@ func TestPatchMapLayer_SystemLayer_ImmutableField(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.PatchMapLayer(rr, req)
 
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Errorf("expected 422, got %d: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != "system_layer_field_immutable" {
+		t.Errorf("expected 422 system_layer_field_immutable, got %d: %s", rr.Code, rr.Body.String())
 	}
 }
 
@@ -579,6 +595,70 @@ func TestCreateMapLayer_KeySlugifiedFromName(t *testing.T) {
 	})
 	if row.Key != "openstreetmap-de" {
 		t.Errorf("expected key=openstreetmap-de, got %q", row.Key)
+	}
+}
+
+// TestMapLayerKeys_ReservedForUsers verifies that a layer of the instance cannot
+// get a key the web interface gives the layers of users.
+func TestMapLayerKeys_ReservedForUsers(t *testing.T) {
+	for name, want := range map[string]string{
+		"User overlay 5":               "map-user-overlay-5",
+		"USER":                         "map-user", // a collision would make it "user-2"
+		"User base map with long name": "map-user-base-map-with-long-name",
+		"Username map":                 "username-map",
+		"Trails for users":             "trails-for-users",
+	} {
+		if got := slugifyName(name); got != want {
+			t.Errorf("slugifyName(%q) = %q, want %q", name, got, want)
+		}
+	}
+
+	h := newMapLayerHandler(t)
+	for _, key := range []string{"user-overlay-5", "user"} {
+		rr := serveMapLayer(h.CreateMapLayer, http.MethodPost, 0, "", map[string]any{
+			"key": key, "role": "overlay", "name": "Reserved", "source_kind": "raster_tiles",
+			"url_template": handlerTestRasterURLTemplate, "enabled": true,
+		})
+		if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), `"reserved_key"`) {
+			t.Errorf("key %q: got %d: %s", key, rr.Code, rr.Body.String())
+		}
+	}
+}
+
+// TestAdminMapLayer_CorrectAndDelete verifies that a layer an administrator
+// created can be corrected and deleted by them.
+func TestAdminMapLayer_CorrectAndDelete(t *testing.T) {
+	h := newMapLayerHandler(t)
+	rr := serveMapLayer(h.CreateMapLayer, http.MethodPost, 0, "", map[string]any{
+		"role": "overlay", "name": "Correct " + strconv.FormatInt(time.Now().UnixNano(), 36),
+		"source_kind": "raster_tiles", "url_template": handlerTestRasterURLTemplate, "enabled": true,
+	})
+	var created struct {
+		ID        int64  `json:"id"`
+		UpdatedAt string `json:"updated_at"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || rr.Code != http.StatusCreated {
+		t.Fatalf("create: got %d: %s", rr.Code, rr.Body.String())
+	}
+	t.Cleanup(func() {
+		h.DB.Pool.Exec(context.Background(), "DELETE FROM map_layers WHERE id = $1", created.ID) //nolint:errcheck
+	})
+
+	rr = serveMapLayer(h.PatchMapLayer, http.MethodPatch, created.ID, created.UpdatedAt,
+		map[string]any{"url_template": handlerTestUpdatedRasterURLTemplate, "tile_size": 512})
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("correct: got %d: %s", rr.Code, rr.Body.String())
+	}
+	stored, err := h.DB.GetMapLayer(context.Background(), created.ID)
+	if err != nil || stored.URLTemplate == nil || *stored.URLTemplate != handlerTestUpdatedRasterURLTemplate || stored.TileSize != 512 {
+		t.Fatalf("after the correction: %+v (err=%v)", stored, err)
+	}
+
+	if rr = serveMapLayer(h.DeleteMapLayer, http.MethodDelete, created.ID, "", nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("delete: got %d: %s", rr.Code, rr.Body.String())
+	}
+	if _, err := h.DB.GetMapLayer(context.Background(), created.ID); !errors.Is(err, database.ErrNotFound) {
+		t.Errorf("layer still exists: err=%v", err)
 	}
 }
 

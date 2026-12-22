@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import { ModalProvider } from '@/lib/modal'
@@ -175,61 +175,95 @@ describe('map page layers', () => {
     for (const args of map.on.mock.calls) expect(map.off).toHaveBeenCalledWith(...args)
   })
 
-  it('restores personal and system rasters with the selected visibility and opacity after a style change', () => {
+  it('restores rasters of the user and the installation with the selected visibility and opacity after a style change', () => {
     const { mapRef, map, client, layers, sources, wrapper } = mapFixture()
-    const system: MapLayer = {
+    // Created by an administrator, with a key like the one of the user's overlay.
+    const instance: MapLayer = {
       id: 1,
-      key: 'relief',
+      key: 'user-overlay-2',
       role: 'overlay',
       name: 'Relief',
       source_kind: 'raster_tiles',
       url_template: '/tiles/{z}/{x}/{y}',
       default_opacity: 80,
-      is_system: true,
+      scope: 'instance',
+      is_system: false,
       enabled: true,
       sort_order: 0,
       proxy_through_backend: false,
       created_at: '',
       updated_at: '',
     }
-    const catalog = [system]
+    const catalog = [instance]
     client.setQueryData(['capabilities'], {})
     client.setQueryData(['map-layers'], { layers: catalog, system_visibility: {} })
-    client.setQueryData(['user-map-layers', 'anon'], [{ ...system, id: 2, is_system: false }])
+    client.setQueryData(['user-map-layers', 'anon'], [{ ...instance, id: 2, name: 'Mine' }])
     const { result, rerender } = renderHook(version => useLayerPanel(mapRef, version), {
       wrapper,
       initialProps: 1,
     })
     act(() => {
-      result.current.panel.onToggleSystemOverlay('relief', true)
-      result.current.panel.onSetSystemOverlayOpacity('relief', 25)
+      result.current.panel.onToggleSystemOverlay('user-overlay-2', true)
+      result.current.panel.onSetSystemOverlayOpacity('user-overlay-2', 25)
     })
     expect(map.addSource).toHaveBeenCalledTimes(2)
+    expect(result.current.panel.systemOverlays.map(layer => layer.name)).toEqual(['Relief'])
+    expect(result.current.panel.userOverlays.map(layer => layer.name)).toEqual(['Mine'])
     layers.clear()
     sources.clear()
     rerender(2)
-    expect(layers.has('user-overlay-2')).toBe(true)
+    expect(layers.has('user-user-overlay-2')).toBe(true)
     expect(map.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'relief',
+        id: 'instance-user-overlay-2',
         layout: { visibility: 'visible' },
         paint: { 'raster-opacity': 0.25 },
       }),
       undefined,
     )
-    act(() => result.current.panel.onToggleSystemOverlay('relief', false))
+    act(() => result.current.panel.onToggleSystemOverlay('user-overlay-2', false))
     layers.clear()
     sources.clear()
     rerender(3)
     expect(map.addLayer).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: 'relief',
+        id: 'instance-user-overlay-2',
         layout: { visibility: 'none' },
         paint: { 'raster-opacity': 0.25 },
       }),
       undefined,
     )
     expect(map.addSource).toHaveBeenCalledTimes(6)
+  })
+
+  it('keeps the stored place of an own overlay until the own layers are loaded', async () => {
+    const { mapRef, client, wrapper } = mapFixture()
+    const stored = (id: number) => ({ key: `user-${id}`, zone: 'above', maplibreIds: [`user-user-overlay-${id}`] })
+    localStorage.setItem('skadia-layer-order', JSON.stringify([stored(2), stored(3)]))
+    client.setQueryData(['capabilities'], {})
+    client.setQueryData(['map-layers'], { layers: [], system_visibility: {} })
+    // Public pages load no own layers; the test provides them later.
+    const { result } = renderHook(() => useLayerPanel(mapRef, 1), { wrapper })
+    const ownEntries = () => result.current.panel.layerEntries.filter(entry => entry.key.startsWith('user-'))
+    expect(ownEntries()).toEqual([stored(2), stored(3)])
+    act(() => {
+      client.setQueryData(
+        ['user-map-layers', 'anon'],
+        [
+          {
+            id: 2,
+            name: 'Mine',
+            role: 'overlay',
+            source_kind: 'raster_tiles',
+            url_template: 'https://tiles.example.org/{z}/{x}/{y}.png',
+            default_opacity: 100,
+            enabled: true,
+            sort_order: 0,
+          },
+        ],
+      )
+    })
+    await waitFor(() => expect(ownEntries()).toEqual([stored(2)]))
   })
 
   it('restores suggested routes and their highlight without resetting the camera on a style change', () => {

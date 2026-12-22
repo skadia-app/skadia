@@ -10,6 +10,7 @@ const layer: MapLayer = {
   source_kind: 'raster_tiles',
   url_template: 'https://{switch:a,b}.example.org/{z}/{x}/{y}.png',
   default_opacity: 100,
+  scope: 'instance',
   is_system: true,
   enabled: true,
   sort_order: 0,

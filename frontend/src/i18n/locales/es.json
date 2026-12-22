@@ -313,6 +313,7 @@
       "invalid": "La zona no es válida. El oeste debe ser menor que el este y el sur menor que el norte. Las longitudes van de -180 a 180 y las latitudes de -85,0511 a 85,0511."
     },
     "changedMeanwhile": "La capa se ha modificado mientras tanto. Ábrela de nuevo y repite el cambio.",
+    "deletedMeanwhile": "La capa se ha eliminado entretanto.",
     "labelsPeaks": {
       "label": "El mapa base muestra los nombres de las cumbres",
       "hint": "Marca esta opción si este mapa base ya muestra los nombres de las cumbres. Skadia escribe entonces los nombres de las cumbres solo donde hacen falta."
@@ -372,7 +373,7 @@
     "deleteConfirmTitle": "¿Eliminar capa?",
     "deleteConfirmMsg": "¿Eliminar \"{{name}}\" permanentemente?",
     "deleteConfirmLabel": "Eliminar",
-    "systemDeleteDisabled": "Las capas del sistema no se pueden eliminar",
+    "systemDeleteDisabled": "Las capas que forman parte de Skadia no se pueden eliminar",
     "loading": "Cargando capas...",
     "fields": {
       "name": "Nombre",
@@ -386,14 +387,15 @@
       "defaultOpacity": "Opacidad predeterminada (%)",
       "enabled": "Activado",
       "requiresCapability": "Requiere capacidad",
-      "capabilityNone": "(ninguna)"
+      "capabilityNone": "(ninguna)",
+      "fixedAfterCreate": "El rol y la fuente no se pueden cambiar después de crear la capa.",
+      "fixedShipped": "Esta capa forma parte de Skadia. Su rol, fuente, dirección, tamaño de las teselas, zona y capacidad requerida son fijos."
     },
     "toasts": {
       "created": "Capa creada",
       "updated": "Capa guardada",
       "deleted": "Capa eliminada",
       "sortSaved": "Orden guardado",
-      "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
       "privateAddress": "Las direcciones privadas no están permitidas"
     },
     "systemVisibility": {

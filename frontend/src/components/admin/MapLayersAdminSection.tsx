@@ -25,9 +25,11 @@ import { AREA_FIELDS } from '@/lib/mapLayerArea'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
+  addressMissing,
   changedValues,
   emptyLayerForm,
   formArea,
+  layerConflictText,
   layerFormValues,
   newLayerFormValues,
   layerSaveErrorText,
@@ -64,8 +66,7 @@ function mapLayerLabels(t: TFunction) {
     toastDeleted: t('mapLayersAdmin.toasts.deleted'),
     toastSortSaved: t('mapLayersAdmin.toasts.sortSaved'),
     toastError: t('common.viewLoadError'),
-    toastOutdated: t('mapLayers.changedMeanwhile'),
-    toastFieldImmutable: t('mapLayersAdmin.toasts.fieldImmutable'),
+    conflict: (err: unknown) => layerConflictText(err, t),
     toastPrivateAddress: t('mapLayersAdmin.toasts.privateAddress'),
     saveError: (code: string) => layerSaveErrorText(code, t),
     fieldName: t('mapLayersAdmin.fields.name'),
@@ -84,6 +85,8 @@ function mapLayerLabels(t: TFunction) {
     fieldEnabled: t('mapLayersAdmin.fields.enabled'),
     fieldRequiresCap: t('mapLayersAdmin.fields.requiresCapability'),
     fieldCapNone: t('mapLayersAdmin.fields.capabilityNone'),
+    fixedAfterCreate: t('mapLayersAdmin.fields.fixedAfterCreate'),
+    fixedShipped: t('mapLayersAdmin.fields.fixedShipped'),
     fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
     fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     loading: t('mapLayersAdmin.loading'),
@@ -178,15 +181,12 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
       if (err instanceof ApiError) {
         // Use structured JSON body for precise discrimination
         const code = typeof err.json?.error === 'string' ? err.json.error : ''
-        if (err.status === 412 || err.status === 428) {
-          addToast({ type: 'error', title: labels.toastOutdated, duration: 0 })
+        const conflict = layer && labels.conflict(err)
+        if (conflict) {
+          addToast({ type: 'error', title: conflict, duration: 0 })
           qc.invalidateQueries({ queryKey: ['map-layers'] })
           qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
           onClose()
-          return
-        }
-        if (code === 'system_layer_field_immutable') {
-          addToast({ type: 'error', title: labels.toastFieldImmutable, duration: 0 })
           return
         }
         if (code === 'private_address_blocked') {
@@ -207,16 +207,17 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
     },
   })
 
-  const isVectorSource = form.source_kind !== 'raster_tiles'
+  const isRaster = form.source_kind === 'raster_tiles'
   const isVectorStyle = form.source_kind === 'vector_style'
+  const shipped = layer?.is_system ?? false
   const zoomInvalid = !isVectorStyle && zoomLimitsInvalid(form, layer)
-  const addressInvalid = isVectorStyle
-    ? form.style_url.trim() === ''
-    : !isVectorSource &&
-      (form.url_template.trim() === '' || changedTileTemplateError(form.url_template, layer?.url_template) !== null)
+  const addressInvalid =
+    addressMissing(form) || (isRaster && changedTileTemplateError(form.url_template, layer?.url_template) !== null)
+  // Explains why fields of a shipped layer are disabled.
+  const fixedHint = shipped ? 'layer-modal-fixed' : undefined
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-lg">
+    <ModalShell onClose={onClose} maxWidth="max-w-lg" className="max-h-[90dvh] overflow-y-auto">
       <div className="p-5 space-y-4">
         <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
           {layer ? labels.modalEditTitle : labels.modalAddTitle}
@@ -240,7 +241,11 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
         </div>
 
         {/* Role */}
-        <fieldset className="space-y-1">
+        <fieldset
+          className="space-y-1 disabled:opacity-50"
+          disabled={layer !== null}
+          aria-describedby={layer ? 'layer-modal-fixed' : undefined}
+        >
           <legend className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{labels.fieldRole}</legend>
           <div className="flex gap-4">
             {(['base', 'overlay'] as MapLayerRole[]).map(r => (
@@ -263,30 +268,43 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
 
         {/* Source kind */}
         <div className="space-y-1">
-          <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          <label
+            htmlFor="layer-modal-source-kind"
+            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+          >
             {labels.fieldSourceKind}
           </label>
           <select
+            id="layer-modal-source-kind"
+            disabled={layer !== null}
+            aria-describedby={layer ? 'layer-modal-fixed' : undefined}
             value={form.source_kind}
             onChange={e => patch({ source_kind: e.target.value as MapLayerSourceKind })}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
+            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
           >
             <option value="raster_tiles">{labels.sourceKindRasterTiles}</option>
             <option value="vector_style">{labels.sourceKindVectorStyle}</option>
             <option value="protomaps_offline">{labels.sourceKindProtomapsOffline}</option>
           </select>
+          {layer && (
+            <p id="layer-modal-fixed" className="text-xs text-neutral-500 dark:text-neutral-400">
+              {shipped ? labels.fixedShipped : labels.fixedAfterCreate}
+            </p>
+          )}
         </div>
 
         {/* URL — conditional on source_kind */}
-        {!isVectorSource ? (
+        {isRaster && (
           <MapAddressField
             id="layer-modal-url-template"
             label={labels.fieldUrlTemplate}
             form={form}
             storedAddress={layer?.url_template}
+            fixedHint={fixedHint}
             onChange={patch}
           />
-        ) : isVectorStyle ? (
+        )}
+        {isVectorStyle && (
           <div className="space-y-1">
             <label
               htmlFor="layer-modal-style-url"
@@ -296,22 +314,21 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             </label>
             <input
               id="layer-modal-style-url"
+              disabled={shipped}
+              aria-describedby={fixedHint ?? 'layer-modal-style-url-empty'}
               type="url"
               required
-              aria-invalid={addressInvalid}
-              aria-describedby={addressInvalid ? 'layer-modal-style-url-required' : undefined}
+              aria-invalid={addressMissing(form)}
               value={form.style_url}
               onChange={e => patch({ style_url: e.target.value })}
               placeholder="https://example.com/style.json"
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
+              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
             />
-            {addressInvalid && (
-              <p id="layer-modal-style-url-required" className="text-xs text-red-500 dark:text-red-400">
-                {labels.fieldUrlEmptyHint}
-              </p>
-            )}
+            <p id="layer-modal-style-url-empty" role="status" className="text-xs text-red-500 dark:text-red-400">
+              {addressMissing(form) && labels.fieldUrlEmptyHint}
+            </p>
           </div>
-        ) : null}
+        )}
 
         {/* A vector style supplies its own attribution and zoom range. */}
         {!isVectorStyle && (
@@ -336,9 +353,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           </>
         )}
 
-        {form.source_kind === 'raster_tiles' && !layer?.is_system && (
-          <MapTileFields id="layer-modal" form={form} onChange={patch} />
-        )}
+        {isRaster && !shipped && <MapTileFields id="layer-modal" form={form} onChange={patch} />}
 
         {/* Default opacity */}
         <div className="space-y-1">
@@ -363,9 +378,11 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           </label>
           <select
             id="layer-modal-cap"
+            disabled={shipped}
+            aria-describedby={fixedHint}
             value={form.requires_capability}
             onChange={e => patch({ requires_capability: e.target.value })}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
+            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
           >
             <option value="">{labels.fieldCapNone}</option>
             {capabilityKeys.map(k => (
@@ -466,6 +483,7 @@ export function MapLayersAdminSection() {
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err)
       addToast({ type: 'error', title: labels.toastError, message: msg, duration: 0 })
+      setDeleteTarget(null)
     },
   })
 

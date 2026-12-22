@@ -12,6 +12,7 @@ const baseLayer = (overrides: Partial<MapLayer>): MapLayer => ({
   source_kind: 'raster_tiles',
   url_template: 'https://tile.example.org/{z}/{x}/{y}.png',
   default_opacity: 100,
+  scope: 'instance',
   is_system: true,
   enabled: true,
   sort_order: 0,
@@ -53,7 +54,12 @@ describe('buildLayerStyle', () => {
       {},
       { origin },
     ) as StyleSpecification
-    const source = style.sources.osm as { tiles: string[]; attribution: string; minzoom?: number; maxzoom?: number }
+    const source = style.sources['instance-osm'] as {
+      tiles: string[]
+      attribution: string
+      minzoom?: number
+      maxzoom?: number
+    }
     expect(source.tiles[0]).toContain('https://tile.example.org/')
     expect(source.attribution).toBe('&copy; OSM')
     expect(source.minzoom).toBe(1)
@@ -63,7 +69,7 @@ describe('buildLayerStyle', () => {
 
   it('omits minzoom/maxzoom when not set', () => {
     const style = buildLayerStyle(baseLayer({}), {}) as StyleSpecification
-    const source = style.sources.osm as { minzoom?: number; maxzoom?: number }
+    const source = style.sources['instance-osm'] as { minzoom?: number; maxzoom?: number }
     expect(source.minzoom).toBeUndefined()
     expect(source.maxzoom).toBeUndefined()
   })

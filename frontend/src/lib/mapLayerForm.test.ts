@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addressMissing,
   changedValues,
   emptyLayerForm,
   formArea,
@@ -88,6 +89,21 @@ describe('mapLayerForm', () => {
       max_zoom: 18,
     })
     expect(layerFormValues({ ...form, url_template: other }, other).url_template).toBe(other)
+  })
+
+  it('sends no style address for the offline map', () => {
+    const form = { ...emptyLayerForm('base'), style_url: 'https://tiles.example.org/style.json' }
+    expect(layerFormValues({ ...form, source_kind: 'protomaps_offline' as const }).style_url).toBeUndefined()
+  })
+
+  it.each([
+    ['raster_tiles', 'style_url', true],
+    ['raster_tiles', 'url_template', false],
+    ['vector_style', 'url_template', true],
+    ['vector_style', 'style_url', false],
+    ['protomaps_offline', 'name', false],
+  ] as const)('%s with only %s set misses its address: %s', (source_kind, field, missing) => {
+    expect(addressMissing({ ...emptyLayerForm('base'), source_kind, [field]: 'x' })).toBe(missing)
   })
 
   it('leaves out an address that was never entered', () => {
