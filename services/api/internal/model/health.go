@@ -20,29 +20,32 @@ type HealthOrigin struct {
 
 // HealthDailySummary aggregates daily activity and wellness metrics.
 type HealthDailySummary struct {
-	Origin                HealthOrigin `json:"-"`
-	UserID                string       `json:"user_id"`
-	CalendarDate          string       `json:"calendar_date"` // YYYY-MM-DD
-	TotalSteps            *int         `json:"total_steps"`
-	StepGoal              *int         `json:"step_goal"`
-	TotalDistanceM        *float64     `json:"total_distance_m"`
-	ActiveSeconds         *int         `json:"active_seconds"`
-	HighlyActiveSeconds   *int         `json:"highly_active_seconds"`
-	RestingHeartRate      *int         `json:"resting_heart_rate"`
-	RestingHeartRate7dAvg *int         `json:"resting_heart_rate_7d_avg,omitempty"`
-	MinHeartRate          *int         `json:"min_heart_rate"`
-	MaxHeartRate          *int         `json:"max_heart_rate"`
-	TotalCalories         *float64     `json:"total_calories"`
-	ActiveCalories        *float64     `json:"active_calories"`
-	BmrCalories           *float64     `json:"bmr_calories"`
-	StressAvg             *float64     `json:"stress_avg"`
-	BodyBatteryMin        *int         `json:"body_battery_min"`
-	BodyBatteryMax        *int         `json:"body_battery_max"`
-	HydrationML           *float64     `json:"hydration_ml"`
-	HydrationGoalML       *float64     `json:"hydration_goal_ml"`
-	SourceType            string       `json:"source_type"`
-	ExtraData             *string      `json:"extra_data,omitempty"`
-	CreatedAt             time.Time    `json:"created_at"`
+	Origin              HealthOrigin `json:"-"`
+	UserID              string       `json:"user_id"`
+	CalendarDate        string       `json:"calendar_date"` // YYYY-MM-DD
+	TotalSteps          *int         `json:"total_steps"`
+	StepGoal            *int         `json:"step_goal"`
+	TotalDistanceM      *float64     `json:"total_distance_m"`
+	ActiveSeconds       *int         `json:"active_seconds"`
+	HighlyActiveSeconds *int         `json:"highly_active_seconds"`
+	RestingHeartRate    *int         `json:"resting_heart_rate"`
+	// RestingHeartRateOrigin is "measured", or "unknown" for values stored
+	// before sources were recorded, which may be a seven-day mean.
+	RestingHeartRateOrigin *string   `json:"resting_heart_rate_origin,omitempty"`
+	RestingHeartRate7dAvg  *int      `json:"resting_heart_rate_7d_avg,omitempty"`
+	MinHeartRate           *int      `json:"min_heart_rate"`
+	MaxHeartRate           *int      `json:"max_heart_rate"`
+	TotalCalories          *float64  `json:"total_calories"`
+	ActiveCalories         *float64  `json:"active_calories"`
+	BmrCalories            *float64  `json:"bmr_calories"`
+	StressAvg              *float64  `json:"stress_avg"`
+	BodyBatteryMin         *int      `json:"body_battery_min"`
+	BodyBatteryMax         *int      `json:"body_battery_max"`
+	HydrationML            *float64  `json:"hydration_ml"`
+	HydrationGoalML        *float64  `json:"hydration_goal_ml"`
+	SourceType             string    `json:"source_type"`
+	ExtraData              *string   `json:"extra_data,omitempty"`
+	CreatedAt              time.Time `json:"created_at"`
 }
 
 // HealthSleep holds sleep stage breakdown and score for a night.

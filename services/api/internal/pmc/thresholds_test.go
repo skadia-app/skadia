@@ -12,7 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestEffectiveThresholds_RestingHRUsesDailyNot7dAvg(t *testing.T) {
+func TestEffectiveThresholds_RestingHR(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
 	ctx := context.Background()
@@ -68,8 +68,17 @@ func TestEffectiveThresholds_RestingHRUsesDailyNot7dAvg(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EffectiveThresholds day 2: %v", err)
 	}
-	if th2.RestingHR != 57 || th2.Sources["resting_hr"] != "user_profile" {
-		t.Errorf("day 2 RestingHR = %d (%s), want 57 (user_profile; 7d mean must not be used as daily RHR)", th2.RestingHR, th2.Sources["resting_hr"])
+	if th2.RestingHR != 53 || th2.Sources["resting_hr"] != "health_daily_summary_7d_avg:2026-06-16" {
+		t.Errorf("day 2 RestingHR = %d (%s), want 53 (health_daily_summary_7d_avg:2026-06-16)", th2.RestingHR, th2.Sources["resting_hr"])
+	}
+
+	// Without any value for the day the profile applies.
+	th3, err := EffectiveThresholds(ctx, db, userID, 1, 0, time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("EffectiveThresholds day 3: %v", err)
+	}
+	if th3.RestingHR != 57 || th3.Sources["resting_hr"] != "user_profile" {
+		t.Errorf("day 3 RestingHR = %d (%s), want 57 (user_profile)", th3.RestingHR, th3.Sources["resting_hr"])
 	}
 
 	// Without an activity zone, the same instant belongs to June 16 in the account.
@@ -78,7 +87,7 @@ func TestEffectiveThresholds_RestingHRUsesDailyNot7dAvg(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview, err := EffectiveThresholds(ctx, db, userID, 1, 0, start)
-	if err != nil || preview.RestingHR != 57 {
+	if err != nil || preview.RestingHR != 53 {
 		t.Fatalf("account-day preview = %+v, %v", preview, err)
 	}
 	var id string
@@ -90,7 +99,7 @@ func TestEffectiveThresholds_RestingHRUsesDailyNot7dAvg(t *testing.T) {
 	for _, tc := range []struct {
 		zone string
 		want int
-	}{{"", 57}, {"-03:00", 48}, {"UTC+02:00", 57}} {
+	}{{"", 53}, {"-03:00", 48}, {"UTC+02:00", 53}} {
 		if _, err := pool.Exec(ctx, `UPDATE activities SET timezone = NULLIF($2,'') WHERE id = $1`, id, tc.zone); err != nil {
 			t.Fatal(err)
 		}

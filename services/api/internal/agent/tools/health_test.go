@@ -256,3 +256,48 @@ func TestRecordHealthMetricExplicitOverride(t *testing.T) {
 		t.Fatalf("incorrect total: %+v", saved)
 	}
 }
+
+// clearToolTestRows empties a table for the user now and after the test.
+func clearToolTestRows(t *testing.T, pool *pgxpool.Pool, table, userID string) {
+	t.Helper()
+	remove := func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE user_id = $1", userID); err != nil {
+			t.Errorf("clear %s: %v", table, err)
+		}
+	}
+	remove()
+	t.Cleanup(remove)
+}
+
+func TestGetHealthStatusRestingHeartRate(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa205"
+	insertToolTestUser(t, pool, userID, "agent-health-rhr")
+	clearToolTestRows(t, pool, "health_daily_summary", userID)
+	now := time.Now().UTC()
+	today := now.Format(time.DateOnly)
+	yesterday := now.AddDate(0, 0, -1).Format(time.DateOnly)
+	before := now.AddDate(0, 0, -2).Format(time.DateOnly)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO health_daily_summary
+		(user_id, calendar_date, source_type, resting_heart_rate, resting_heart_rate_7d_avg, metric_meta) VALUES
+		($1, $2, 'garmin', 54, NULL, NULL),
+		($1, $3, 'garmin', 48, 53, '{"resting_heart_rate":{"source":"garmin"}}'),
+		($1, $4, 'garmin', NULL, 52, '{"resting_heart_rate_7d_avg":{"source":"garmin"}}')`,
+		userID, before, yesterday, today); err != nil {
+		t.Fatal(err)
+	}
+	status, err := getHealthStatus(t.Context(), pool, userID, getHealthStatusArgs{Aspect: "resting_hr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(status["resting_hr"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"date":"` + before + `","platform_7d_avg_bpm":null,"resting_hr_bpm":54,"resting_hr_origin":"unknown"},` +
+		`{"date":"` + yesterday + `","platform_7d_avg_bpm":53,"resting_hr_bpm":48,"resting_hr_origin":"measured"},` +
+		`{"date":"` + today + `","platform_7d_avg_bpm":52,"resting_hr_bpm":null,"resting_hr_origin":null}]`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

@@ -27,69 +27,61 @@ func (db *DB) UpsertHealthDailySummary(ctx context.Context, s *model.HealthDaily
 		s.HydrationML, s.HydrationGoalML, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, s.CalendarDate, &s.Origin))
 }
 
-func (db *DB) GetHealthDailySummaries(ctx context.Context, userID, from, to string) ([]model.HealthDailySummary, error) {
-	rows, err := db.Pool.Query(ctx, `
+const healthDailySummarySelect = `
 		SELECT user_id, calendar_date, total_steps, step_goal, total_distance_m,
-		       active_seconds, highly_active_seconds, resting_heart_rate, resting_heart_rate_7d_avg,
-		       min_heart_rate, max_heart_rate,
+		       active_seconds, highly_active_seconds, resting_heart_rate,
+		       CASE WHEN resting_heart_rate IS NOT NULL THEN health_value_origin(metric_meta, 'resting_heart_rate') END,
+		       resting_heart_rate_7d_avg, min_heart_rate, max_heart_rate,
 		       total_calories, active_calories, bmr_calories, stress_avg, body_battery_min, body_battery_max,
 		       hydration_ml, hydration_goal_ml, source_type, extra_data, created_at
 		FROM health_daily_summary
+`
+
+func scanHealthDailySummary(row pgx.CollectableRow) (model.HealthDailySummary, error) {
+	var s model.HealthDailySummary
+	var calDate time.Time
+	err := row.Scan(
+		&s.UserID, &calDate, &s.TotalSteps, &s.StepGoal, &s.TotalDistanceM,
+		&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.RestingHeartRateOrigin,
+		&s.RestingHeartRate7dAvg, &s.MinHeartRate, &s.MaxHeartRate,
+		&s.TotalCalories, &s.ActiveCalories, &s.BmrCalories, &s.StressAvg, &s.BodyBatteryMin, &s.BodyBatteryMax,
+		&s.HydrationML, &s.HydrationGoalML, &s.SourceType, &s.ExtraData, &s.CreatedAt,
+	)
+	s.CalendarDate = calDate.Format(time.DateOnly)
+	return s, err
+}
+
+func (db *DB) GetHealthDailySummaries(ctx context.Context, userID, from, to string) ([]model.HealthDailySummary, error) {
+	rows, err := db.Pool.Query(ctx, healthDailySummarySelect+`
 		WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date
 		ORDER BY calendar_date ASC
 	`, userID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("get health daily summaries: %w", err)
 	}
-	defer rows.Close()
-
-	var results []model.HealthDailySummary
-	for rows.Next() {
-		var s model.HealthDailySummary
-		var calDate time.Time
-		if err := rows.Scan(
-			&s.UserID, &calDate, &s.TotalSteps, &s.StepGoal, &s.TotalDistanceM,
-			&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.RestingHeartRate7dAvg,
-			&s.MinHeartRate, &s.MaxHeartRate,
-			&s.TotalCalories, &s.ActiveCalories, &s.BmrCalories, &s.StressAvg, &s.BodyBatteryMin, &s.BodyBatteryMax,
-			&s.HydrationML, &s.HydrationGoalML, &s.SourceType, &s.ExtraData, &s.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan health daily summary: %w", err)
-		}
-		s.CalendarDate = calDate.Format("2006-01-02")
-		results = append(results, s)
+	results, err := pgx.CollectRows(rows, scanHealthDailySummary)
+	if err != nil {
+		return nil, fmt.Errorf("get health daily summaries: %w", err)
 	}
-	return results, rows.Err()
+	return results, nil
 }
 
 func (db *DB) GetLatestHealthDailySummary(ctx context.Context, userID string) (*model.HealthDailySummary, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, calendar_date, total_steps, step_goal, total_distance_m,
-		       active_seconds, highly_active_seconds, resting_heart_rate, resting_heart_rate_7d_avg,
-		       min_heart_rate, max_heart_rate,
-		       total_calories, active_calories, bmr_calories, stress_avg, body_battery_min, body_battery_max,
-		       hydration_ml, hydration_goal_ml, source_type, extra_data, created_at
-		FROM health_daily_summary
+	rows, err := db.Pool.Query(ctx, healthDailySummarySelect+`
 		WHERE user_id = $1
 		ORDER BY calendar_date DESC
 		LIMIT 1
 	`, userID)
-	var s model.HealthDailySummary
-	var calDate time.Time
-	err := row.Scan(
-		&s.UserID, &calDate, &s.TotalSteps, &s.StepGoal, &s.TotalDistanceM,
-		&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.RestingHeartRate7dAvg,
-		&s.MinHeartRate, &s.MaxHeartRate,
-		&s.TotalCalories, &s.ActiveCalories, &s.BmrCalories, &s.StressAvg, &s.BodyBatteryMin, &s.BodyBatteryMax,
-		&s.HydrationML, &s.HydrationGoalML, &s.SourceType, &s.ExtraData, &s.CreatedAt,
-	)
+	if err != nil {
+		return nil, fmt.Errorf("get latest health daily summary: %w", err)
+	}
+	s, err := pgx.CollectExactlyOneRow(rows, scanHealthDailySummary)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get latest health daily summary: %w", err)
 	}
-	s.CalendarDate = calDate.Format("2006-01-02")
 	return &s, nil
 }
 
