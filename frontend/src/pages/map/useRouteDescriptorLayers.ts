@@ -13,7 +13,7 @@ import {
 } from '@/lib/summitLabels'
 import { SAC_COLORS, MTB_COLORS, HIGHLIGHT_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import type { UseBaseMapStyleMergedResult } from '@/hooks/useBaseMapStyle'
+import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { MapRef } from './mapRef'
 import type { StickyHighlightApi } from '@/hooks/useStickyHighlight'
 
@@ -36,7 +36,7 @@ const ROUTE_SUMMIT_ICON_PX = 18
 interface DescriptorLayerOptions {
   mapRef: MapRef
   styleVersion: number
-  catalog: UseBaseMapStyleMergedResult
+  catalog: UseBaseMapStyleResult
   planner: Pick<ReturnType<typeof useRoutePlanner>, 'routeStats' | 'scaleEffective'>
   highlight: StickyHighlightApi
   activeSuggestion?: RouteSuggestion

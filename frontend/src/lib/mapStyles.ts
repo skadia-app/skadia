@@ -9,6 +9,7 @@ import type { MapLayer } from '@/api/mapLayers'
 import type { Capabilities } from '@/api/routes'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { type BasemapSpriteFlavor, basemapGlyphsUrl, basemapSpriteUrl } from '@/lib/generatedBasemapAssets'
+import { buildRasterSource } from '@/lib/mapLayerSource'
 
 // Single source-of-truth: Capabilities is defined in routes.ts with an open
 // index signature so future backend capability keys compile without casting.
@@ -45,14 +46,6 @@ export function opacityPercentToFloat(n: number): number {
   return Math.max(0, Math.min(100, n)) / 100
 }
 
-/** Expand `{switch:a,b,c}` to a `tiles` array, returning N URLs. */
-export function expandSwitch(template: string): string[] {
-  const m = template.match(/\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}/)
-  if (!m) return [template]
-  const tokens = m[1].split(',')
-  return tokens.map(t => template.replace(m[0], t))
-}
-
 function resolveOrigin(override?: string): string {
   const raw = override ?? (typeof window !== 'undefined' ? window.location.origin : '')
   return raw.replace(/\/+$/, '')
@@ -79,14 +72,7 @@ export function buildLayerStyle(
         version: 8,
         glyphs: basemapGlyphsUrl(origin),
         sources: {
-          [layer.key]: {
-            type: 'raster',
-            tiles: expandSwitch(layer.url_template!),
-            tileSize: 256,
-            attribution: layer.attribution ?? '',
-            ...(layer.min_zoom != null && { minzoom: layer.min_zoom }),
-            ...(layer.max_zoom != null && { maxzoom: layer.max_zoom }),
-          },
+          [layer.key]: buildRasterSource(layer),
         },
         layers: [{ id: layer.key, type: 'raster', source: layer.key }],
       }

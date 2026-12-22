@@ -20,6 +20,8 @@ const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperi
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
+  ANONYMOUS_USER_ID: 'anon',
+  useCurrentUserId: () => 'anon',
 }))
 
 vi.mock('@/api/activities', () => ({

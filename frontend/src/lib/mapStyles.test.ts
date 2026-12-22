@@ -2,13 +2,7 @@ import type { StyleSpecification } from 'maplibre-gl'
 import { describe, expect, it } from 'vitest'
 import type { MapLayer } from '@/api/mapLayers'
 import { BASEMAP_ASSETS_VERSION, BASEMAP_SPRITE_VERSION } from '@/lib/generatedBasemapAssets'
-import {
-  DEFAULT_OFFLINE_ATTRIBUTION,
-  buildLayerStyle,
-  expandSwitch,
-  normalizeBasemapLang,
-  opacityPercentToFloat,
-} from './mapStyles'
+import { DEFAULT_OFFLINE_ATTRIBUTION, buildLayerStyle, normalizeBasemapLang, opacityPercentToFloat } from './mapStyles'
 
 const baseLayer = (overrides: Partial<MapLayer>): MapLayer => ({
   id: 1,
@@ -36,26 +30,6 @@ describe('opacityPercentToFloat', () => {
   it('clamps out-of-range values', () => {
     expect(opacityPercentToFloat(-5)).toBe(0)
     expect(opacityPercentToFloat(150)).toBe(1)
-  })
-})
-
-describe('expandSwitch', () => {
-  it('returns single template when no switch', () => {
-    expect(expandSwitch('https://t.example.org/{z}/{x}/{y}.png')).toEqual(['https://t.example.org/{z}/{x}/{y}.png'])
-  })
-  it('expands a,b,c subdomains', () => {
-    const out = expandSwitch('https://{switch:a,b,c}.tile.example.org/{z}/{x}/{y}.png')
-    expect(out).toHaveLength(3)
-    expect(out[0]).toBe('https://a.tile.example.org/{z}/{x}/{y}.png')
-    expect(out[2]).toBe('https://c.tile.example.org/{z}/{x}/{y}.png')
-  })
-  it('expands multi-char tokens (matches backend reSwitch regex)', () => {
-    // Backend reSwitch: [a-z0-9]+(?:,[a-z0-9]+)* — multi-char tokens must work
-    const out = expandSwitch('https://tiles.example.org/{switch:q1,q2,q3}/{z}/{x}/{y}.png')
-    expect(out).toHaveLength(3)
-    expect(out[0]).toBe('https://tiles.example.org/q1/{z}/{x}/{y}.png')
-    expect(out[1]).toBe('https://tiles.example.org/q2/{z}/{x}/{y}.png')
-    expect(out[2]).toBe('https://tiles.example.org/q3/{z}/{x}/{y}.png')
   })
 })
 

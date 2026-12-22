@@ -186,7 +186,7 @@ it('recovers the profile via the configured API and restores activity and geogra
   expect(new URL(map.getSource('heatmap')!.tiles![0]).searchParams.get('user_id')).toBe(profile.user_id)
   fireEvent.click(screen.getByText(i18n.t('map.viewModes.heatmap')))
   expect(map.addSource.mock.calls.filter(([id]) => id === 'heatmap')).toHaveLength(2)
-  fireEvent.click(screen.getByLabelText('second'))
+  fireEvent.click(screen.getByRole('button', { name: 'second' }))
   expect(map.setStyle).toHaveBeenCalledTimes(1)
   map.emit('style.load')
   expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 1, lat: 2 }, zoom: 8 })

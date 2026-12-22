@@ -1,15 +1,16 @@
+import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   fetchAdminMapLayers,
   fetchMapLayers,
-  fetchUserMapLayers,
   type MapLayer,
   type SystemLayerVisibility,
   type UserMapLayer,
 } from '@/api/mapLayers'
 import { useCapabilities } from './useCapabilities'
-import { useCurrentUserId } from '@/providers/UserProvider'
+import { useUserMapLayers } from './useUserMapLayers'
 import { featureAvailable, validateCapabilityKey } from '@/lib/deploymentCapabilities'
+import { userLayerToMapLayer } from '@/lib/userMapLayer'
 
 // Module-level set so capability-warning fires once per session per missing key.
 const warnedCaps = new Set<string>()
@@ -22,6 +23,8 @@ export interface DisabledLayer {
 
 export interface UseMapLayersResult {
   isLoading: boolean
+  /** True once the layers and the capabilities they depend on were loaded successfully. */
+  isLoaded: boolean
   /** role='base', enabled=true, capability-passing layers */
   base: MapLayer[]
   /** role='overlay', enabled=true, capability-passing layers */
@@ -45,6 +48,7 @@ interface MapLayersQueryResult {
 function buildResult(
   data: MapLayersQueryResult | undefined,
   isLoading: boolean,
+  isSuccess: boolean,
   caps: ReturnType<typeof useCapabilities>['data'],
   capsLoading: boolean,
 ): UseMapLayersResult {
@@ -74,6 +78,7 @@ function buildResult(
 
   return {
     isLoading: isLoading || capsLoading,
+    isLoaded: isSuccess && caps !== undefined,
     base: filtered.filter(l => l.role === 'base'),
     overlay: filtered.filter(l => l.role === 'overlay'),
     disabled,
@@ -86,62 +91,35 @@ function buildResult(
 export function useMapLayers(): UseMapLayersResult {
   const { data: caps, isLoading: capsLoading } = useCapabilities()
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isSuccess } = useQuery({
     queryKey: ['map-layers'],
     queryFn: fetchMapLayers,
     staleTime: 5 * 60_000,
+    refetchOnWindowFocus: 'always',
   })
 
-  return buildResult(data, isLoading, caps, capsLoading)
-}
-
-// ── User-layer merging helpers ────────────────────────────────────────────────
-
-/**
- * Maps a UserMapLayer to a MapLayer-compatible object so it can flow through
- * the same rendering pipeline as system layers.
- *
- * Keys follow the convention:
- *   base    → `user-base-${id}`
- *   overlay → `user-overlay-${id}`
- */
-function userLayerToMapLayer(ul: UserMapLayer): MapLayer {
-  return {
-    id: ul.id,
-    key: ul.role === 'base' ? `user-base-${ul.id}` : `user-overlay-${ul.id}`,
-    role: ul.role,
-    name: ul.name,
-    source_kind: ul.source_kind,
-    url_template: ul.url_template,
-    style_url: ul.style_url,
-    attribution: ul.attribution,
-    min_zoom: ul.min_zoom,
-    max_zoom: ul.max_zoom,
-    default_opacity: ul.default_opacity,
-    is_system: false,
-    enabled: ul.enabled,
-    sort_order: ul.sort_order,
-    proxy_through_backend: false,
-    // User layers have no capability gate.
-    requires_capability: undefined,
-    labels_peaks: ul.labels_peaks ?? false,
-    created_at: ul.created_at,
-    updated_at: ul.updated_at,
-  }
+  return useMemo(
+    () => buildResult(data, isLoading, isSuccess, caps, capsLoading),
+    [data, isLoading, isSuccess, caps, capsLoading],
+  )
 }
 
 export interface UseMapLayersMergedResult extends UseMapLayersResult {
-  /** System-only base layers (no user layers). Use in admin/non-MapPage contexts. */
-  systemBase: MapLayer[]
-  /** System-only overlay layers (no user layers). Use in admin/non-MapPage contexts. */
-  systemOverlay: MapLayer[]
+  /** True until the first request for the user's own maps succeeded or failed. */
+  userLayersLoading: boolean
+  /** True once the user's own maps were loaded successfully. */
+  userLayersLoaded: boolean
 }
+
+const NO_USER_LAYERS: UserMapLayer[] = []
 
 /**
  * Extends useMapLayers() with user-owned custom layers merged into `base` and
  * `overlay`. Sort order: system layers first (by sort_order), user layers after
- * (by their own sort_order). The original `systemBase` / `systemOverlay` fields
- * expose the system-only lists for consumers that need them.
+ * (by their own sort_order).
+ *
+ * `isLoading` and `isLoaded` describe the instance maps only: a slow or failing
+ * request for the user's own maps must not hold those back.
  *
  * Only raster_tiles user overlays are surfaced in `overlay` — vector_style user
  * layers with role='overlay' are excluded (MapLibre style-composition is out of
@@ -149,36 +127,23 @@ export interface UseMapLayersMergedResult extends UseMapLayersResult {
  */
 export function useMapLayersMerged(): UseMapLayersMergedResult {
   const systemResult = useMapLayers()
-  const userId = useCurrentUserId()
+  const { data: userLayers = NO_USER_LAYERS, isLoading, failureCount, isSuccess: userLayersLoaded } = useUserMapLayers()
+  // Stop waiting at the first failure; a successful retry still adds the maps.
+  const userLayersLoading = isLoading && failureCount === 0
 
-  const { data: userLayersRaw, isLoading: userLayersLoading } = useQuery<UserMapLayer[] | null, Error, UserMapLayer[]>({
-    queryKey: ['user-map-layers', userId],
-    queryFn: fetchUserMapLayers,
-    staleTime: 60_000,
-    select: d => d ?? [],
-  })
-
-  const userLayers = userLayersRaw ?? []
-
-  // Only include enabled user layers; for overlays restrict to raster_tiles.
-  const userBase: MapLayer[] = userLayers
-    .filter(ul => ul.enabled && ul.role === 'base')
-    .map(userLayerToMapLayer)
-    .sort((a, b) => a.sort_order - b.sort_order)
-
-  const userOverlay: MapLayer[] = userLayers
-    .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
-    .map(userLayerToMapLayer)
-    .sort((a, b) => a.sort_order - b.sort_order)
-
-  return {
-    ...systemResult,
-    isLoading: systemResult.isLoading || (Boolean(userId) && userLayersLoading),
-    base: [...systemResult.base, ...userBase],
-    overlay: [...systemResult.overlay, ...userOverlay],
-    systemBase: systemResult.base,
-    systemOverlay: systemResult.overlay,
-  }
+  return useMemo(() => {
+    const own = userLayers
+      .filter(ul => ul.enabled)
+      .map(userLayerToMapLayer)
+      .sort((a, b) => a.sort_order - b.sort_order)
+    return {
+      ...systemResult,
+      base: [...systemResult.base, ...own.filter(l => l.role === 'base')],
+      overlay: [...systemResult.overlay, ...own.filter(l => l.role === 'overlay' && l.source_kind === 'raster_tiles')],
+      userLayersLoading,
+      userLayersLoaded,
+    }
+  }, [systemResult, userLayers, userLayersLoading, userLayersLoaded])
 }
 
 /**
@@ -190,11 +155,15 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
 export function useAdminMapLayers(): UseMapLayersResult {
   const { data: caps, isLoading: capsLoading } = useCapabilities()
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isSuccess } = useQuery({
     queryKey: ['admin-map-layers'],
     queryFn: fetchAdminMapLayers,
     staleTime: 5 * 60_000,
+    refetchOnWindowFocus: 'always',
   })
 
-  return buildResult(data, isLoading, caps, capsLoading)
+  return useMemo(
+    () => buildResult(data, isLoading, isSuccess, caps, capsLoading),
+    [data, isLoading, isSuccess, caps, capsLoading],
+  )
 }

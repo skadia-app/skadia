@@ -96,10 +96,15 @@ export function useUser() {
   return ctx
 }
 
+/** Stands in for the user id while no user is known. */
+export const ANONYMOUS_USER_ID = 'anon'
+
 /**
  * Returns the current user's id, or `'anon'` when no UserProvider is mounted
- * (tests, public pages). Stable accessor for React-Query keys that need to
- * be user-scoped as defense-in-depth against cross-user cache leakage.
+ * (tests, public pages) or the profile could not be loaded. UserProvider
+ * renders its children only after the first profile request has finished.
+ * Stable accessor for React-Query keys that need to be user-scoped as
+ * defense-in-depth against cross-user cache leakage.
  *
  * The value is included in query-key tuples (e.g. `['user-map-layers', userId]`)
  * so cache reads from a stale user-id never collide with the new user's data,
@@ -107,5 +112,5 @@ export function useUser() {
  */
 export function useCurrentUserId(): string {
   const ctx = useContext(UserContext)
-  return ctx?.user?.user_id ?? 'anon'
+  return ctx?.user?.user_id ?? ANONYMOUS_USER_ID
 }

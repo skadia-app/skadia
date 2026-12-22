@@ -193,7 +193,7 @@ vi.mock('maplibre-gl', () => ({
 }))
 
 vi.mock('@/hooks/useMapLayers', () => ({
-  useMapLayers: vi.fn(() => ({ base: [{ key: 'default', type: 'raster', id: 1, name: 'Standard' }] })),
+  useMapLayersMerged: vi.fn(() => ({ base: [{ key: 'default', type: 'raster', id: 1, name: 'Standard' }] })),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -269,8 +269,8 @@ describe('LiftInspectorMap — map-layer initialization', () => {
   })
 
   it('initializes MapLibre when base layers arrive after the first render', async () => {
-    const { useMapLayers } = await import('@/hooks/useMapLayers')
-    const mockUseMapLayers = useMapLayers as ReturnType<typeof vi.fn>
+    const { useMapLayersMerged } = await import('@/hooks/useMapLayers')
+    const mockUseMapLayers = useMapLayersMerged as ReturnType<typeof vi.fn>
     mockUseMapLayers.mockReturnValue({ base: [] })
 
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
@@ -626,7 +626,7 @@ describe('LiftInspectorMap — legend overlay', () => {
 
 describe('LiftInspectorMap stored default base layer', () => {
   it('uses the stored defaultBaseStyle from skadia-map-defaults', async () => {
-    const { useMapLayers } = await import('@/hooks/useMapLayers')
+    const { useMapLayersMerged } = await import('@/hooks/useMapLayers')
     const { buildLayerStyle } = await import('@/lib/mapStyles')
     const topo = {
       id: 2,
@@ -650,14 +650,17 @@ describe('LiftInspectorMap stored default base layer', () => {
       sort_order: 1,
     }
     localStorage.setItem('skadia-map-defaults', JSON.stringify({ defaultBaseStyle: 'topo' }))
-    vi.mocked(useMapLayers).mockReturnValue({
+    vi.mocked(useMapLayersMerged).mockReturnValue({
       base: [osm, topo],
       overlay: [],
       disabled: [],
       raw: [osm, topo],
       systemVisibility: {},
       isLoading: false,
+      isLoaded: true,
       capabilitiesLoading: false,
+      userLayersLoading: false,
+      userLayersLoaded: true,
     })
     vi.mocked(buildLayerStyle).mockClear()
 
@@ -750,8 +753,8 @@ describe('LiftInspectorMap — layer picker', () => {
   })
 
   it('layer-picker shows one pill button per base layer when base.length > 1', async () => {
-    const { useMapLayers } = await import('@/hooks/useMapLayers')
-    const mockUseMapLayers = useMapLayers as ReturnType<typeof vi.fn>
+    const { useMapLayersMerged } = await import('@/hooks/useMapLayers')
+    const mockUseMapLayers = useMapLayersMerged as ReturnType<typeof vi.fn>
     mockUseMapLayers.mockReturnValue({
       base: [
         {
@@ -796,9 +799,46 @@ describe('LiftInspectorMap — layer picker', () => {
     expect(screen.getByRole('button', { name: 'Satellit' })).toBeTruthy()
   })
 
+  it('keeps the chosen map highlighted while the offline map replaces it', async () => {
+    const layer = { role: 'base', default_opacity: 1, is_system: true, enabled: true, proxy_through_backend: false }
+    const { useMapLayersMerged } = await import('@/hooks/useMapLayers')
+    vi.mocked(useMapLayersMerged).mockReturnValue({
+      base: [
+        {
+          ...layer,
+          id: 1,
+          key: 'osm',
+          name: 'Online',
+          source_kind: 'raster_tiles',
+          url_template: 'https://tiles.example.org/{z}/{x}/{y}.png',
+        },
+        { ...layer, id: 2, key: 'offline', name: 'Without network', source_kind: 'protomaps_offline' },
+      ],
+    } as ReturnType<typeof useMapLayersMerged>)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('https://tiles.example.org/')) throw new TypeError('Failed to fetch')
+        return new Response('{}')
+      }),
+    )
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    try {
+      render(
+        <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
+        { wrapper },
+      )
+      await screen.findByText(i18n.t('map.offlineFallback.title'))
+      expect(screen.getByRole('button', { name: 'Online' })).toHaveClass('bg-accent-DEFAULT')
+      expect(screen.getByRole('button', { name: 'Without network' })).not.toHaveClass('bg-accent-DEFAULT')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('layer-picker pills are NOT rendered when only one base layer exists', async () => {
-    const { useMapLayers } = await import('@/hooks/useMapLayers')
-    const mockUseMapLayers = useMapLayers as ReturnType<typeof vi.fn>
+    const { useMapLayersMerged } = await import('@/hooks/useMapLayers')
+    const mockUseMapLayers = useMapLayersMerged as ReturnType<typeof vi.fn>
     mockUseMapLayers.mockReturnValue({
       base: [
         {

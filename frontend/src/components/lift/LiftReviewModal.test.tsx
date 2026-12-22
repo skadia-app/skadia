@@ -89,7 +89,7 @@ vi.mock('@/api/activities', () => ({
 }))
 
 vi.mock('@/hooks/useMapLayers', () => ({
-  useMapLayers: vi.fn(() => ({ base: [{ key: 'default', type: 'raster' }] })),
+  useMapLayersMerged: vi.fn(() => ({ base: [{ key: 'default', source_kind: 'raster_tiles' }] })),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({

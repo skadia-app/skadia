@@ -3,7 +3,7 @@ import { renderHook, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUserMapLayers, useUserMapLayersMutations } from './useUserMapLayers'
-import { patchUserMapLayer } from '@/api/mapLayers'
+import { fetchUserMapLayers, patchUserMapLayer } from '@/api/mapLayers'
 
 // All mock implementations must live inside vi.mock factory (hoisting constraint).
 vi.mock('@/api/mapLayers', () => {
@@ -36,6 +36,12 @@ vi.mock('@/api/mapLayers', () => {
   }
 })
 
+const userId = vi.hoisted(() => ({ current: 'user-1' }))
+vi.mock('@/providers/UserProvider', () => ({
+  ANONYMOUS_USER_ID: 'anon',
+  useCurrentUserId: () => userId.current,
+}))
+
 const makeWrapper = () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -46,6 +52,7 @@ const makeWrapper = () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  userId.current = 'user-1'
 })
 
 afterEach(() => {
@@ -60,6 +67,15 @@ describe('useUserMapLayers', () => {
     expect(result.current.data).toHaveLength(1)
     expect(result.current.data![0].name).toBe('Mein Layer')
   })
+
+  it('sends no request while no user is known', async () => {
+    userId.current = 'anon'
+    const { Wrapper } = makeWrapper()
+    const { result } = renderHook(() => useUserMapLayers(), { wrapper: Wrapper })
+    await act(async () => {})
+    expect(fetchUserMapLayers).not.toHaveBeenCalled()
+    expect(result.current.isLoading).toBe(false)
+  })
 })
 
 describe('useUserMapLayersMutations', () => {
@@ -70,7 +86,7 @@ describe('useUserMapLayersMutations', () => {
     await act(async () => {
       await result.current.create.mutateAsync({ name: 'Neu' })
     })
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'anon'] })
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'user-1'] })
   })
 
   it('invalidates user-map-layers after remove', async () => {
@@ -80,7 +96,7 @@ describe('useUserMapLayersMutations', () => {
     await act(async () => {
       await result.current.remove.mutateAsync(1)
     })
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'anon'] })
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'user-1'] })
   })
 
   it('invalidates user-map-layers after update', async () => {
@@ -90,7 +106,7 @@ describe('useUserMapLayersMutations', () => {
     await act(async () => {
       await result.current.update.mutateAsync({ id: 1, body: { name: 'Geändert' } })
     })
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'anon'] })
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'user-1'] })
   })
 
   it('invalidates user-map-layers after sort', async () => {
@@ -100,14 +116,14 @@ describe('useUserMapLayersMutations', () => {
     await act(async () => {
       await result.current.sort.mutateAsync([{ id: 1, sort_order: 0 }])
     })
-    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'anon'] })
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['user-map-layers', 'user-1'] })
   })
 
   it('coalesces debounced optimistic update patches for slider bursts', async () => {
     vi.useFakeTimers()
     const { Wrapper, qc } = makeWrapper()
     qc.setQueryData(
-      ['user-map-layers', 'anon'],
+      ['user-map-layers', 'user-1'],
       [
         {
           id: 1,
@@ -133,7 +149,7 @@ describe('useUserMapLayersMutations', () => {
       current.updateOptimistic(1, { default_opacity: 60 }, { debounceMs: 250 })
     })
 
-    expect(qc.getQueryData<{ default_opacity: number }[]>(['user-map-layers', 'anon'])![0].default_opacity).toBe(60)
+    expect(qc.getQueryData<{ default_opacity: number }[]>(['user-map-layers', 'user-1'])![0].default_opacity).toBe(60)
     expect(patchUserMapLayer).not.toHaveBeenCalled()
 
     await act(async () => {

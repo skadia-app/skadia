@@ -100,16 +100,8 @@ export function useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords
     baseLayers: supportedBase,
     style: resolvedStyle,
     styleKey: resolvedStyleKey,
-    isLoading: baseStyleLoading,
+    selectedKey,
   } = useBaseMapStyle({ selectedKey: mapStyle })
-
-  // Sync styleKey to DB reality once loaded: if the persisted key is no longer
-  // in supportedBase (admin disabled it), fall back to supportedBase[0].
-  useEffect(() => {
-    if (!baseStyleLoading && supportedBase.length > 0 && !supportedBase.find(l => l.key === mapStyle)) {
-      setMapStyle(supportedBase[0].key)
-    }
-  }, [baseStyleLoading, supportedBase, mapStyle])
 
   const resolvedStyleRef = useRef(resolvedStyle)
   const resolvedStyleKeyRef = useRef(resolvedStyleKey)
@@ -331,7 +323,7 @@ export function useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords
     trackPointsRef,
     hasStyle,
     styleVersion,
-    mapStyle,
+    selectedKey,
     setMapStyle,
     supportedBase,
     heatmapOn,

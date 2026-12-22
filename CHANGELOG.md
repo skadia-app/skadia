@@ -12,12 +12,18 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Your own base maps now appear in every map, not only on the main map, and can be chosen as the default map in the settings. Each map picker marks them as your own.
 - `GET /api/v1/activities/{id}/track-summary` now returns `404 Not Found` instead of `403 Forbidden` for another account's activity, matching an unknown activity. These responses use `Cache-Control: no-store`, and requests for another account's activity no longer produce a warning log. Successful responses and their conditional caching are unchanged.
 - Dependency inventories are now available as a download from the Third-party inventory workflow or through the local generator. Generated lists are no longer checked into the repository.
 - Upgrades no longer stop because unrelated database roles belong to `pg_read_all_data` or `pg_write_all_data`. After the upgrade, non-owner roles without `BYPASSRLS` are subject to row-level security and may not see every enrichment error. API requests remain limited to the requesting account.
 
 ### Fixed
 
+- Maps that are already open show a changed tile address, zoom range or attribution of their base map without reloading the page. Position and unsaved edits are kept.
+- Regional base maps are no longer replaced by the offline map just because their server has no tile for the whole world.
+- Base maps whose server does not name the image type of its tiles are no longer replaced by the offline map.
+- The settings no longer replace the default map while it is switched off or cannot be loaded.
+- A built-in map that an administrator renamed shows its new name on the main map too.
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
 - Statistics count a merged activity once. Totals, yearly overview, active days, streaks, Eddington number, distributions, personal records and training load no longer include the original recordings behind it, and merging or undoing a merge schedules a training load chart refresh (#546). The same applies to the running form baseline, the maximum heart rate estimate and training clusters.
 - After a recording group is dissolved, the original recordings behind a merged activity no longer count again. Gear totals of groups dissolved before this version are corrected with the next change to the gear or its activities.

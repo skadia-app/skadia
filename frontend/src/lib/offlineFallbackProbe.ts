@@ -1,22 +1,21 @@
 import type { MapLayer } from '@/api/mapLayers'
-import { expandSwitch } from '@/lib/mapStyles'
+import { fillTileTemplate } from '@/lib/tileTemplate'
 
 export type ExternalBaseProbeStatus = 'idle' | 'pending' | 'reachable' | 'unreachable'
 
 export const EXTERNAL_BASE_PROBE_TIMEOUT_MS = 3000
-/** Delay before an unreachable host is probed again in the background. */
+/** Delay before an unreachable address is probed again in the background. */
 export const EXTERNAL_BASE_REPROBE_INTERVAL_MS = 60_000
-/** Minimum spacing between re-probes of one host, whatever triggers them. */
+/** Minimum spacing between re-probes of one address, whatever triggers them. */
 export const EXTERNAL_BASE_REPROBE_MIN_GAP_MS = 10_000
 /**
- * Interval at which a reachable host that a mounted map still uses is checked
+ * Interval at which a reachable address that a mounted map still uses is checked
  * again, so a connection lost mid-session moves maps to the offline layer.
  */
 export const EXTERNAL_BASE_RECHECK_INTERVAL_MS = 60_000
 
 export interface ExternalProbeTarget {
   url: string
-  origin: string
   kind: 'raster' | 'vector'
 }
 
@@ -40,21 +39,13 @@ export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: str
 
   if (layer.source_kind === 'raster_tiles') {
     if (!layer.url_template) return null
-    const template = expandSwitch(layer.url_template)[0]
     const z = Math.max(0, layer.min_zoom ?? 0)
-    const candidate = template
-      .replace(/\{z\}/gi, String(z))
-      .replace(/\{x\}/gi, '0')
-      .replace(/\{y\}/gi, '0')
-      .replace(/\{r(?:atio)?\}/gi, '')
-      .replace(/\{s\}/gi, 'a')
-    if (/\{[^}]+\}/.test(candidate)) {
-      return null
-    }
+    const candidate = fillTileTemplate(layer.url_template, { z, x: 0, y: 0 })
+    if (candidate === null) return null
     try {
       const parsed = new URL(candidate, origin || 'http://localhost')
       if (origin && parsed.origin === origin) return null
-      return { url: parsed.toString(), origin: parsed.origin, kind: 'raster' }
+      return { url: parsed.toString(), kind: 'raster' }
     } catch {
       return null
     }
@@ -65,7 +56,7 @@ export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: str
     try {
       const parsed = new URL(layer.style_url, origin || 'http://localhost')
       if (origin && parsed.origin === origin) return null
-      return { url: parsed.toString(), origin: parsed.origin, kind: 'vector' }
+      return { url: parsed.toString(), kind: 'vector' }
     } catch {
       return null
     }
@@ -79,33 +70,41 @@ export function isExternalBaseLayer(layer: MapLayer, originOverride?: string): b
   return resolveExternalProbeTarget(layer, originOverride) !== null
 }
 
+/** What tile servers send that do not name the image type. Maps show such tiles. */
+const UNNAMED_IMAGE_TYPES: ReadonlySet<string> = new Set(['', 'application/octet-stream', 'binary/octet-stream'])
+
 /**
  * Checks whether the response Content-Type matches the expected resource kind.
  * Rejects captive-portal HTML or plain-text responses even on HTTP 200.
  */
 export function isExpectedProbeContentType(kind: 'raster' | 'vector', contentType: string | null): boolean {
-  if (!contentType) return false
-  const mime = contentType.split(';')[0].trim().toLowerCase()
+  const mime = (contentType ?? '').split(';')[0].trim().toLowerCase()
   if (kind === 'raster') {
-    return mime.startsWith('image/')
+    return mime.startsWith('image/') || UNNAMED_IMAGE_TYPES.has(mime)
   }
   return mime === 'application/json' || mime.endsWith('+json')
 }
 
-interface HostProbeEntry {
+/**
+ * Answers of a tile server that has no tile at the checked position, as
+ * regional maps do for the whole-world tile. The server itself works.
+ */
+const NO_TILE_STATUSES: ReadonlySet<number> = new Set([204, 404, 410])
+
+interface ProbeEntry {
   status: ExternalBaseProbeStatus
   promise: Promise<'reachable' | 'unreachable'> | null
   target: ExternalProbeTarget
-  /** Time the last request for this host started (ms since epoch). */
+  /** Time the last request for this address started (ms since epoch). */
   lastAttemptAt: number
-  /** Consecutive failed rechecks while the host is still marked reachable. */
+  /** Consecutive failed rechecks while the address is still marked reachable. */
   failStreak: number
 }
 
 export type OwnOriginProbeStatus = 'idle' | 'reachable' | 'unreachable'
 
-const hostEntries = new Map<string, HostProbeEntry>()
-/** Number of mounted maps per host that currently use an external base layer. */
+const probeEntries = new Map<string, ProbeEntry>()
+/** Number of mounted maps per probe address that currently use it. */
 const watchCounts = new Map<string, number>()
 let tickTimer: ReturnType<typeof setInterval> | null = null
 let fallbackToastShown = false
@@ -120,14 +119,14 @@ function notify(): void {
   }
 }
 
-export function getExternalBaseProbeStatus(originKey?: string | null): ExternalBaseProbeStatus {
-  if (!originKey) return 'idle'
-  return hostEntries.get(originKey)?.status ?? 'idle'
+export function getExternalBaseProbeStatus(probeUrl?: string | null): ExternalBaseProbeStatus {
+  if (!probeUrl) return 'idle'
+  return probeEntries.get(probeUrl)?.status ?? 'idle'
 }
 
 /**
  * Reachability of the Skadia server itself, which serves the offline base
- * map. Checked only after an external host failed: when the internet is gone
+ * map. Checked only after an external address failed: when the internet is gone
  * and the server is remote, switching to the offline map would not help.
  */
 export function getOwnOriginProbeStatus(): OwnOriginProbeStatus {
@@ -144,7 +143,7 @@ export function subscribeExternalBaseProbe(listener: () => void): () => void {
 /**
  * Atomically marks the offline-fallback toast as shown. Returns true only for
  * the first caller so concurrent maps never emit duplicates; it is armed again
- * once an external host is reachable again.
+ * once an external address answers and no address in use is unreachable.
  */
 export function consumeOfflineFallbackToast(): boolean {
   if (fallbackToastShown) return false
@@ -163,6 +162,7 @@ async function fetchProbe(target: ExternalProbeTarget): Promise<'reachable' | 'u
       signal: controller.signal,
     })
     response.body?.cancel?.().catch(() => {})
+    if (target.kind === 'raster' && NO_TILE_STATUSES.has(response.status)) return 'reachable'
     return response.ok && isExpectedProbeContentType(target.kind, response.headers.get('content-type'))
       ? 'reachable'
       : 'unreachable'
@@ -206,20 +206,31 @@ function probeOwnOrigin(): Promise<OwnOriginProbeStatus> {
   return run
 }
 
-/** Failed rechecks in a row before a reachable host counts as unreachable. */
+/** Failed rechecks in a row before a reachable address counts as unreachable. */
 const REACHABLE_FAILURES_TO_FLIP = 2
 
 function browserReportsOffline(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false
 }
 
-function runProbe(entry: HostProbeEntry): Promise<'reachable' | 'unreachable'> {
+/**
+ * An address answered for the first time or again. It need not be the one that
+ * failed: the layer may have got another address since.
+ */
+function rearmFallbackToast(reachableUrl: string): void {
+  const otherFails = [...watchCounts.keys()].some(
+    url => url !== reachableUrl && probeEntries.get(url)?.status === 'unreachable',
+  )
+  if (!otherFails) fallbackToastShown = false
+}
+
+function runProbe(entry: ProbeEntry): Promise<'reachable' | 'unreachable'> {
   entry.lastAttemptAt = Date.now()
   const run = fetchProbe(entry.target).then(async result => {
-    if (hostEntries.get(entry.target.origin) !== entry || entry.promise !== run) return result
+    if (probeEntries.get(entry.target.url) !== entry || entry.promise !== run) return result
     if (result === 'reachable') {
       entry.failStreak = 0
-      if (entry.status === 'unreachable') fallbackToastShown = false
+      if (entry.status !== 'reachable') rearmFallbackToast(entry.target.url)
     } else if (entry.status === 'reachable') {
       // One lost request must not move every map: require a second failure
       // (rechecked after the minimum gap) unless the browser reports offline.
@@ -230,10 +241,10 @@ function runProbe(entry: HostProbeEntry): Promise<'reachable' | 'unreachable'> {
       }
     }
     if (result === 'unreachable') {
-      // Publish an unreachable host only together with the own server's
+      // Publish an unreachable address only together with the own server's
       // status, so maps never switch to an offline map that cannot load.
       await probeOwnOrigin()
-      if (hostEntries.get(entry.target.origin) !== entry || entry.promise !== run) return result
+      if (probeEntries.get(entry.target.url) !== entry || entry.promise !== run) return result
     }
     entry.promise = null
     const changed = entry.status !== result
@@ -246,11 +257,12 @@ function runProbe(entry: HostProbeEntry): Promise<'reachable' | 'unreachable'> {
 }
 
 /**
- * Runs a browser reachability check per external host. Concurrent callers
- * targeting the same host share the same in-flight promise, and a settled
- * result is reused. While a map watches the host (watchExternalBaseHost) it
- * is checked again in the background, so maps follow a connection that drops
- * or comes back.
+ * Runs a browser reachability check for the address of an external layer.
+ * Layers on one host are checked separately: one of them can fail (missing
+ * access, server error) while the others work. Concurrent callers with the same
+ * address share the in-flight promise, and a settled result is reused. While a
+ * map watches the address (watchExternalBaseProbe) it is checked again in the
+ * background, so maps follow a connection that drops or comes back.
  */
 export function probeExternalBaseLayer(layer: MapLayer, originOverride?: string): Promise<'reachable' | 'unreachable'> {
   const target = resolveExternalProbeTarget(layer, originOverride)
@@ -258,7 +270,7 @@ export function probeExternalBaseLayer(layer: MapLayer, originOverride?: string)
     return Promise.resolve('reachable')
   }
 
-  const existing = hostEntries.get(target.origin)
+  const existing = probeEntries.get(target.url)
   if (existing) {
     if (existing.promise) return existing.promise
     if (existing.status === 'reachable' || existing.status === 'unreachable') {
@@ -266,14 +278,14 @@ export function probeExternalBaseLayer(layer: MapLayer, originOverride?: string)
     }
   }
 
-  const entry: HostProbeEntry = { status: 'pending', promise: null, target, lastAttemptAt: 0, failStreak: 0 }
-  hostEntries.set(target.origin, entry)
+  const entry: ProbeEntry = { status: 'pending', promise: null, target, lastAttemptAt: 0, failStreak: 0 }
+  probeEntries.set(target.url, entry)
   notify()
   return runProbe(entry)
 }
 
-function probeHost(originKey: string, minGapMs: number): void {
-  const entry = hostEntries.get(originKey)
+function probeAgain(probeUrl: string, minGapMs: number): void {
+  const entry = probeEntries.get(probeUrl)
   if (!entry || entry.promise) return
   if (entry.status !== 'reachable' && entry.status !== 'unreachable') return
   if (Date.now() - entry.lastAttemptAt < minGapMs) return
@@ -281,18 +293,18 @@ function probeHost(originKey: string, minGapMs: number): void {
 }
 
 /**
- * Probes an unreachable host again when the user explicitly picks that
+ * Probes an unreachable address again when the user explicitly picks that
  * layer. Calls within EXTERNAL_BASE_REPROBE_MIN_GAP_MS of the last attempt
  * are ignored.
  */
-export function retryExternalBaseProbe(originKey: string | null | undefined): void {
-  if (!originKey) return
-  if (hostEntries.get(originKey)?.status !== 'unreachable') return
-  probeHost(originKey, EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
+export function retryExternalBaseProbe(probeUrl: string | null | undefined): void {
+  if (!probeUrl) return
+  if (probeEntries.get(probeUrl)?.status !== 'unreachable') return
+  probeAgain(probeUrl, EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
 }
 
-/** Delay until a watched host is due for its next check. */
-function dueAfterMs(entry: HostProbeEntry): number {
+/** Delay until a watched address is due for its next check. */
+function dueAfterMs(entry: ProbeEntry): number {
   if (entry.status === 'unreachable') return EXTERNAL_BASE_REPROBE_INTERVAL_MS
   if (entry.failStreak > 0) return EXTERNAL_BASE_REPROBE_MIN_GAP_MS
   return EXTERNAL_BASE_RECHECK_INTERVAL_MS
@@ -303,47 +315,47 @@ function pageHidden(): boolean {
 }
 
 /**
- * Checks every watched host whose last check is older than its interval.
+ * Checks every watched address whose last check is older than its interval.
  * Driven by the age of the last check, not by a timer phase, so mounting
  * and unmounting maps never postpones a check. Skipped while the page is
  * hidden; becoming visible runs it at once.
  */
-function checkWatchedHosts(): void {
+function checkWatchedAddresses(): void {
   if (pageHidden()) return
-  for (const origin of watchCounts.keys()) {
-    const entry = hostEntries.get(origin)
-    if (entry) probeHost(origin, dueAfterMs(entry))
+  for (const url of watchCounts.keys()) {
+    const entry = probeEntries.get(url)
+    if (entry) probeAgain(url, dueAfterMs(entry))
   }
   if (ownOriginStatus === 'unreachable' && Date.now() - ownOriginLastAttemptAt >= EXTERNAL_BASE_REPROBE_INTERVAL_MS) {
     void probeOwnOrigin()
   }
 }
 
-/** Tick of the background check; each host keeps its own interval. */
+/** Tick of the background check; each address keeps its own interval. */
 const WATCH_TICK_MS = 5_000
 
 /**
- * Registers a mounted map that uses an external base layer from this host.
- * While at least one map watches a host, a reachable host is checked again
- * every EXTERNAL_BASE_RECHECK_INTERVAL_MS and an unreachable one every
- * EXTERNAL_BASE_REPROBE_INTERVAL_MS (not while the page is hidden), and at
- * once when the browser reports going offline or online. Returns an
- * idempotent unwatch.
+ * Registers a mounted map that uses the external base layer with this probe
+ * address (ExternalProbeTarget.url). While at least one map watches it, a
+ * reachable address is checked again every EXTERNAL_BASE_RECHECK_INTERVAL_MS
+ * and an unreachable one every EXTERNAL_BASE_REPROBE_INTERVAL_MS (not while the
+ * page is hidden), and at once when the browser reports going offline or
+ * online. Returns an idempotent unwatch.
  */
-export function watchExternalBaseHost(originKey: string): () => void {
-  watchCounts.set(originKey, (watchCounts.get(originKey) ?? 0) + 1)
+export function watchExternalBaseProbe(probeUrl: string): () => void {
+  watchCounts.set(probeUrl, (watchCounts.get(probeUrl) ?? 0) + 1)
   if (tickTimer === null) {
-    tickTimer = setInterval(checkWatchedHosts, WATCH_TICK_MS)
+    tickTimer = setInterval(checkWatchedAddresses, WATCH_TICK_MS)
   }
   let active = true
   return () => {
     if (!active) return
     active = false
-    const remaining = (watchCounts.get(originKey) ?? 1) - 1
+    const remaining = (watchCounts.get(probeUrl) ?? 1) - 1
     if (remaining > 0) {
-      watchCounts.set(originKey, remaining)
+      watchCounts.set(probeUrl, remaining)
     } else {
-      watchCounts.delete(originKey)
+      watchCounts.delete(probeUrl)
     }
     if (watchCounts.size === 0 && tickTimer !== null) {
       clearInterval(tickTimer)
@@ -355,16 +367,19 @@ export function watchExternalBaseHost(originKey: string): () => void {
 function onBrowserOffline(): void {
   // A hidden page skips this; becoming visible runs the regular check.
   if (pageHidden()) return
-  for (const origin of watchCounts.keys()) {
-    if (hostEntries.get(origin)?.status === 'reachable') probeHost(origin, EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
+  for (const url of watchCounts.keys()) {
+    if (probeEntries.get(url)?.status === 'reachable') probeAgain(url, EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
   }
 }
 
 function onBrowserOnline(): void {
   // Coming back online skips the minimum gap so a short drop does not keep
-  // the offline map for a full interval.
-  for (const [origin, entry] of hostEntries) {
-    if (entry.status === 'unreachable') probeHost(origin, 0)
+  // the offline map for a full interval. An address that no map uses any more
+  // is forgotten instead; a map that needs it checks it again.
+  for (const [url, entry] of probeEntries) {
+    if (entry.status !== 'unreachable') continue
+    if (watchCounts.has(url)) probeAgain(url, 0)
+    else probeEntries.delete(url)
   }
   if (ownOriginStatus === 'unreachable') void probeOwnOrigin()
 }
@@ -374,12 +389,12 @@ if (typeof window !== 'undefined') {
   window.addEventListener('offline', onBrowserOffline)
 }
 if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', checkWatchedHosts)
+  document.addEventListener('visibilitychange', checkWatchedAddresses)
 }
 
 /** Resets session-level probe and toast state (test helper only). */
 export function resetOfflineFallbackProbeForTests(): void {
-  hostEntries.clear()
+  probeEntries.clear()
   watchCounts.clear()
   if (tickTimer !== null) {
     clearInterval(tickTimer)

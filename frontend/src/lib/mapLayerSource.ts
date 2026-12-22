@@ -1,0 +1,35 @@
+// Turns a raster map layer into the source a map draws, and tells whether two
+// versions of a layer draw the same source.
+import type { RasterSourceSpecification } from 'maplibre-gl'
+import type { MapLayer } from '@/api/mapLayers'
+import { expandSwitch } from '@/lib/tileTemplate'
+
+/** Raster source of a layer with `source_kind: 'raster_tiles'`. */
+export function buildRasterSource(layer: MapLayer): RasterSourceSpecification {
+  return {
+    type: 'raster',
+    tiles: expandSwitch(layer.url_template!),
+    tileSize: 256,
+    attribution: layer.attribution ?? '',
+    ...(layer.min_zoom != null && { minzoom: layer.min_zoom }),
+    ...(layer.max_zoom != null && { maxzoom: layer.max_zoom }),
+  }
+}
+
+/** The layer fields that end up in the map style, per kind of source. */
+const SOURCE_FIELDS: Record<string, readonly (keyof MapLayer)[] | undefined> = {
+  raster_tiles: ['url_template', 'attribution', 'min_zoom', 'max_zoom'],
+  vector_style: ['style_url'],
+  protomaps_offline: ['attribution'],
+} satisfies Record<MapLayer['source_kind'], readonly (keyof MapLayer)[]>
+
+/**
+ * Identifies what a layer draws: it changes exactly when an open map has to
+ * load the source again. Name, order, opacity and timestamps are not part of
+ * it. A missing field and null are the same. A newer server may send a kind
+ * this version does not know; such a layer is not drawn.
+ */
+export function renderFingerprint(layer: MapLayer): string {
+  const fields = SOURCE_FIELDS[layer.source_kind] ?? []
+  return JSON.stringify([layer.source_kind, ...fields.map(field => layer[field] ?? null)])
+}

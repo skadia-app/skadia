@@ -1,10 +1,18 @@
 import React from 'react'
 import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { describe, expect, it, vi } from 'vitest'
-import { useMapLayers } from './useMapLayers'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchUserMapLayers, type UserMapLayer } from '@/api/mapLayers'
+import { useMapLayers, useMapLayersMerged } from './useMapLayers'
+
+const userId = vi.hoisted(() => ({ current: 'user-1' }))
+vi.mock('@/providers/UserProvider', () => ({
+  ANONYMOUS_USER_ID: 'anon',
+  useCurrentUserId: () => userId.current,
+}))
 
 vi.mock('@/api/mapLayers', () => ({
+  fetchUserMapLayers: vi.fn(),
   fetchMapLayers: vi.fn().mockResolvedValue({
     layers: [
       {
@@ -150,5 +158,72 @@ describe('useMapLayers', () => {
     const { result } = renderHook(() => useMapLayers(), { wrapper })
     await waitFor(() => expect(result.current.raw).toHaveLength(3))
     expect(result.current.disabled).toHaveLength(0)
+  })
+})
+
+describe('useMapLayersMerged', () => {
+  const own: UserMapLayer = {
+    id: 1,
+    name: 'Own',
+    role: 'base',
+    source_kind: 'raster_tiles',
+    url_template: 'https://own.example.test/{z}/{x}/{y}.png',
+    default_opacity: 100,
+    enabled: true,
+    sort_order: 0,
+    created_at: '',
+    updated_at: '',
+  }
+
+  beforeEach(() => {
+    userId.current = 'user-1'
+    vi.mocked(fetchUserMapLayers).mockReset()
+    ;(useCapabilities as ReturnType<typeof vi.fn>).mockReturnValue({ data: {}, isLoading: false })
+  })
+
+  it('lists own maps after those of the instance and keeps the instance overlays apart', async () => {
+    vi.mocked(fetchUserMapLayers).mockResolvedValue([
+      own,
+      { ...own, id: 2, enabled: false },
+      { ...own, id: 3, role: 'overlay' },
+      { ...own, id: 4, role: 'overlay', source_kind: 'vector_style' },
+    ])
+    const { result } = renderHook(() => useMapLayersMerged(), { wrapper })
+    await waitFor(() => expect(result.current.userLayersLoaded && result.current.isLoaded).toBe(true))
+    expect(result.current.base.map(l => l.key)).toEqual(['osm', 'user-base-1'])
+    expect(result.current.overlay.map(l => l.key)).toEqual(['hillshade', 'user-overlay-3'])
+  })
+
+  it('offers the instance maps while own maps are still loading', async () => {
+    vi.mocked(fetchUserMapLayers).mockReturnValue(new Promise(() => {}))
+    const { result } = renderHook(() => useMapLayersMerged(), { wrapper })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.userLayersLoading).toBe(true)
+    expect(result.current.userLayersLoaded).toBe(false)
+    expect(result.current.base.map(l => l.key)).toEqual(['osm'])
+  })
+
+  it('stops waiting at the first failure although the request is retried', async () => {
+    vi.mocked(fetchUserMapLayers).mockRejectedValue(new Error('unavailable'))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 60_000 } } })
+    const { result } = renderHook(() => useMapLayersMerged(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    expect(result.current.userLayersLoading).toBe(true)
+    await waitFor(() => expect(result.current.userLayersLoading).toBe(false))
+    expect(fetchUserMapLayers).toHaveBeenCalledTimes(1)
+    expect(result.current.userLayersLoaded).toBe(false)
+  })
+
+  it('does not ask for own maps without a user', async () => {
+    userId.current = 'anon'
+    const { result } = renderHook(() => useMapLayersMerged(), { wrapper })
+    await waitFor(() => expect(result.current.isLoaded).toBe(true))
+    expect(fetchUserMapLayers).not.toHaveBeenCalled()
+    expect(result.current.userLayersLoading).toBe(false)
+    expect(result.current.userLayersLoaded).toBe(false)
   })
 })

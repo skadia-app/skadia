@@ -4,7 +4,7 @@
 
 import { useMemo } from 'react'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { expandSwitch } from '@/lib/mapStyles'
+import { fillTileTemplate } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
 
 const TILE_PX = 256
@@ -40,11 +40,6 @@ function attributionToPlainText(html: string): string {
     .trim()
 }
 
-function resolveRasterTileUrl(templates: string[], z: number, tx: number, ty: number): string {
-  const template = templates[Math.abs(tx + ty) % templates.length]
-  return template.replace('{z}', String(z)).replace('{x}', String(tx)).replace('{y}', String(ty))
-}
-
 interface Props {
   geojsonStr: string
   color: string
@@ -60,11 +55,16 @@ interface TileData {
   y: number
 }
 
+/** Largest zoom the preview draws at. */
+const MAX_VIEW_ZOOM = 17
+
 interface MapData {
   viewBox: string
   vbLeft: number
   vbTop: number
   tiles: TileData[]
+  /** Edge length of a drawn tile; larger than the image when it is enlarged. */
+  tileSize: number
   trackPoints: string
   attrX: number
   attrY: number
@@ -82,27 +82,34 @@ interface MapData {
  */
 export default function StaticTrackMap({ geojsonStr, color, className }: Props) {
   const { layer } = useBaseMapStyle()
-  const rasterTemplates = useMemo(() => {
+  const rasterTemplate = useMemo(() => {
     if (layer?.source_kind !== 'raster_tiles' || !layer.url_template) return null
-    const expanded = expandSwitch(layer.url_template)
+    const sampleUrl = fillTileTemplate(layer.url_template, { z: 0, x: 0, y: 0 })
+    if (sampleUrl === null) return null
     // SVG <image> elements cannot attach Authorization headers, so skip
     // same-origin authenticated tile proxy templates and render a neutral canvas.
     try {
       const origin = typeof window !== 'undefined' ? window.location.origin : ''
-      const parsed = new URL(expanded[0], origin || 'http://localhost')
+      const parsed = new URL(sampleUrl, origin || 'http://localhost')
       if (origin && parsed.origin === origin && parsed.pathname.startsWith('/api/v1/tiles/')) {
         return null
       }
     } catch {
       return null
     }
-    return expanded
+    return layer.url_template
   }, [layer?.source_kind, layer?.url_template])
 
   const attributionText = useMemo(() => {
-    if (!rasterTemplates || !layer?.attribution) return ''
+    if (!rasterTemplate || !layer?.attribution) return ''
     return attributionToPlainText(layer.attribution)
-  }, [rasterTemplates, layer?.attribution])
+  }, [rasterTemplate, layer?.attribution])
+
+  // Outside its zoom range the layer has no tiles: a large track gets the
+  // neutral background, a small one the enlarged tiles of the largest zoom, as
+  // on the interactive maps.
+  const minZoom = layer?.min_zoom ?? 0
+  const maxZoom = layer?.max_zoom ?? MAX_VIEW_ZOOM
 
   const data = useMemo<MapData | null>(() => {
     let coords: [number, number][]
@@ -130,7 +137,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     const VH = 300
 
     let zoom = 5
-    for (let z = 17; z >= 1; z--) {
+    for (let z = MAX_VIEW_ZOOM; z >= 1; z--) {
       const xSpan = lngToWorldX(maxLng, z) - lngToWorldX(minLng, z)
       const ySpan = latToWorldY(minLat, z) - latToWorldY(maxLat, z)
       if (xSpan <= VW * 0.72 && ySpan <= VH * 0.72) {
@@ -146,16 +153,18 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     const vbTop = trackCenterY - VH / 2
     const viewBox = `${vbLeft.toFixed(0)} ${vbTop.toFixed(0)} ${VW} ${VH}`
 
-    const maxTile = Math.pow(2, zoom) - 1
-    const leftTile = Math.max(0, Math.floor(vbLeft / TILE_PX))
-    const rightTile = Math.min(maxTile, Math.floor((vbLeft + VW) / TILE_PX))
-    const topTile = Math.max(0, Math.floor(vbTop / TILE_PX))
-    const bottomTile = Math.min(maxTile, Math.floor((vbTop + VH) / TILE_PX))
+    const tileZoom = Math.min(zoom, maxZoom)
+    const tileSize = TILE_PX * 2 ** (zoom - tileZoom)
+    const maxTile = 2 ** tileZoom - 1
+    const leftTile = Math.max(0, Math.floor(vbLeft / tileSize))
+    const rightTile = Math.min(maxTile, Math.floor((vbLeft + VW) / tileSize))
+    const topTile = Math.max(0, Math.floor(vbTop / tileSize))
+    const bottomTile = Math.min(maxTile, Math.floor((vbTop + VH) / tileSize))
 
     const tiles: TileData[] = []
-    for (let ty = topTile; ty <= bottomTile; ty++) {
+    for (let ty = topTile; tileZoom >= minZoom && ty <= bottomTile; ty++) {
       for (let tx = leftTile; tx <= rightTile; tx++) {
-        tiles.push({ z: zoom, tx, ty, x: tx * TILE_PX, y: ty * TILE_PX })
+        tiles.push({ z: tileZoom, tx, ty, x: tx * tileSize, y: ty * tileSize })
       }
     }
 
@@ -168,30 +177,31 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       vbLeft,
       vbTop,
       tiles,
+      tileSize,
       trackPoints,
       attrX: vbLeft + VW - 3,
       attrY: vbTop + VH - 4,
       VW,
       VH,
     }
-  }, [geojsonStr])
+  }, [geojsonStr, minZoom, maxZoom])
 
   if (!data) return null
-  const { viewBox, vbLeft, vbTop, tiles, trackPoints, attrX, attrY, VW, VH } = data
+  const { viewBox, vbLeft, vbTop, tiles, tileSize, trackPoints, attrX, attrY, VW, VH } = data
 
   return (
     <div className={cn('overflow-hidden bg-neutral-100 dark:bg-neutral-800', className)}>
       <svg viewBox={viewBox} className="w-full h-full block" aria-hidden="true">
-        {rasterTemplates ? (
+        {rasterTemplate && tiles.length > 0 ? (
           <>
             {tiles.map(t => (
               <image
                 key={`${t.tx}-${t.ty}`}
-                href={resolveRasterTileUrl(rasterTemplates, t.z, t.tx, t.ty)}
+                href={fillTileTemplate(rasterTemplate, { z: t.z, x: t.tx, y: t.ty }) ?? undefined}
                 x={t.x}
                 y={t.y}
-                width={TILE_PX}
-                height={TILE_PX}
+                width={tileSize}
+                height={tileSize}
                 preserveAspectRatio="none"
               />
             ))}
@@ -219,7 +229,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
           opacity="0.95"
         />
 
-        {attributionText ? (
+        {attributionText && tiles.length > 0 ? (
           <text
             x={attrX}
             y={attrY}

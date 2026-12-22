@@ -8,7 +8,7 @@ import {
   bulkSortUserMapLayers,
   type UserMapLayer,
 } from '@/api/mapLayers'
-import { useCurrentUserId } from '@/providers/UserProvider'
+import { ANONYMOUS_USER_ID, useCurrentUserId } from '@/providers/UserProvider'
 
 export function useUserMapLayers() {
   // user_id in the query key prevents cross-user cache hits if logout clear()
@@ -22,7 +22,10 @@ export function useUserMapLayers() {
   return useQuery<UserMapLayer[] | null, Error, UserMapLayer[]>({
     queryKey: ['user-map-layers', userId],
     queryFn: fetchUserMapLayers,
+    // Public pages have no user and no own maps.
+    enabled: userId !== ANONYMOUS_USER_ID,
     staleTime: 60_000,
+    refetchOnWindowFocus: 'always',
     select: data => data ?? [],
   })
 }

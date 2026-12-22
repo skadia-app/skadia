@@ -31,6 +31,11 @@ vi.mock('@/api/mapLayers', async () => {
   }
 })
 
+vi.mock('@/providers/UserProvider', () => ({
+  ANONYMOUS_USER_ID: 'anon',
+  useCurrentUserId: () => 'user-1',
+}))
+
 vi.mock('@/api/adminSettings', () => ({
   getAdminSettings: (...args: unknown[]) => mockGetAdminSettings(...args),
 }))

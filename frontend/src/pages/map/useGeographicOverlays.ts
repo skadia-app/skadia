@@ -23,14 +23,14 @@ import {
   summitTextField,
 } from '@/lib/summitLabels'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import type { UseBaseMapStyleMergedResult } from '@/hooks/useBaseMapStyle'
+import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { MapOverlayState } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 
 interface GeographicOverlayOptions {
   mapRef: MapRef
   styleVersion: number
-  catalog: UseBaseMapStyleMergedResult
+  catalog: UseBaseMapStyleResult
   currentUserId: string
   overlayState: MapOverlayState
   registerIds: ReturnType<typeof useLayerOrder>['registerIds']

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -53,12 +55,35 @@ func (db *DB) AcquireMultisportImportLock(ctx context.Context, userID string) (f
 	if err != nil {
 		return nil, err
 	}
-	closeConn := func() { _ = conn.Close(context.Background()) }
+	closeConn := func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			slog.Warn("multisport import connection close failed", "error", err)
+		}
+	}
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended('activity_postprocess:' || $1, 0))`, key); err != nil {
 		closeConn()
 		return nil, err
 	}
-	return closeConn, nil
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			defer closeConn()
+			// Confirm release before the next operation tries a shared lock.
+			// Closing a connection alone does not wait for server-side cleanup.
+			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var unlocked bool
+			err := conn.QueryRow(unlockCtx,
+				`SELECT pg_advisory_unlock(hashtextextended('activity_postprocess:' || $1, 0))`,
+				key).Scan(&unlocked)
+			if err != nil || !unlocked {
+				slog.Warn("multisport import advisory unlock failed; closing backend session",
+					"unlocked", unlocked, "error", err)
+			}
+		})
+	}, nil
 }
 
 // FindMultisportRecording resolves an original even if an older importer

@@ -14,12 +14,12 @@ import { useRouteEditor } from '@/components/route-planner/useRouteEditor'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
-import type { UseBaseMapStyleMergedResult } from '@/hooks/useBaseMapStyle'
+import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { MapRef } from './mapRef'
 import { useRouteDescriptorLayers } from './useRouteDescriptorLayers'
 import { useSuggestionLayers } from './useSuggestionLayers'
 
-export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: UseBaseMapStyleMergedResult) {
+export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: UseBaseMapStyleResult) {
   const { t } = useTranslation()
 
   const routePlannerMapRef = useRef<RoutePlannerMapHandle>(null)

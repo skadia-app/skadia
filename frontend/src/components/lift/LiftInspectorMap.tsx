@@ -5,6 +5,7 @@ import { HelpCircle, Flame } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { escapeHtml } from '@/lib/html'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
 import { useCurrentUserId } from '@/providers/UserProvider'
@@ -282,7 +283,7 @@ export default function LiftInspectorMap({
   const [pickedLayerKey, setPickedLayerKey] = useState<string | null>(null)
   const {
     baseLayers: base,
-    layer: baseLayer,
+    selectedKey: selectedBaseKey,
     style: resolvedStyle,
     styleKey: resolvedStyleKey,
   } = useBaseMapStyle({ selectedKey: pickedLayerKey })
@@ -545,7 +546,7 @@ export default function LiftInspectorMap({
   // "rebuild from scratch" that leaves isStyleLoaded() = false during the very
   // window where Effect 2 tries to add lift-line layers — which then silently
   // skips because the style isn't ready. So on the first render after the map
-  // exists we just snapshot the initial baseLayer.id and bail.
+  // exists we just snapshot the initial style key and bail.
   useEffect(() => {
     const m = mapRef.current
     if (!m || !resolvedStyle || !resolvedStyleKey) return
@@ -858,16 +859,16 @@ export default function LiftInspectorMap({
           <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
             {base.map(l => (
               <button
-                key={l.id}
+                key={l.key}
                 onClick={() => setPickedLayerKey(l.key)}
                 className={[
                   'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                  baseLayer?.id === l.id
+                  selectedBaseKey === l.key
                     ? 'bg-accent-DEFAULT text-white'
                     : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
                 ].join(' ')}
               >
-                {l.name}
+                <MapLayerLabel layer={l} />
               </button>
             ))}
           </div>

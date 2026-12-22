@@ -5459,6 +5459,8 @@
       "description": "Impostazioni per Heatmap e vista mappa.",
       "defaultStyle": "Stile mappa predefinito",
       "defaultStyleDescription": "Usato alla prima apertura. Durante la sessione viene salvato l'ultimo stile usato.",
+      "defaultStyleNotLoaded": "Mappa scelta (non caricata)",
+      "defaultStyleReplaced": "La mappa selezionata non è disponibile. Mappa alternativa selezionata: {{name}}",
       "missingCapability": "{{name}} (capacità mancante: {{capability}})",
       "heatmapTerra": "Heatmap & Terra Incognita",
       "terraRadius": "Terra Incognita — raggio visibilità",

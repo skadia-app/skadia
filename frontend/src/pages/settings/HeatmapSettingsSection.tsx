@@ -1,13 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
 import { getHeatmapSettings, updateHeatmapSettings } from '@/api/settings'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { loadDefaultBaseStyle, saveDefaultBaseStyle } from '@/lib/mapDefaults'
+import { useMapLayersMerged } from '@/hooks/useMapLayers'
+import { mapLayerPickerText } from '@/lib/i18nDisplay'
+import { loadDefaultBaseStyle, resolveBaseMapLayer, saveDefaultBaseStyle } from '@/lib/mapDefaults'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { isOwnBaseMapKey } from '@/lib/userMapLayer'
 
 export function HeatmapSettingsSection() {
   const { t } = useTranslation()
@@ -21,23 +23,16 @@ export function HeatmapSettingsSection() {
   const [defaultBaseStyle, setDefaultBaseStyle] = useState<string>(loadDefaultBaseStyle)
 
   // Dynamic base styles from server — replaces the old parallel hardcoded list.
-  const { base: baseLayers, disabled: disabledLayers, isLoading: layersLoading, capabilitiesLoading } = useMapLayers()
+  const { base: baseLayers, disabled: disabledLayers, isLoaded: layersLoaded, userLayersLoaded } = useMapLayersMerged()
+  const defaultIsAvailable = baseLayers.some(l => l.key === defaultBaseStyle)
+  const defaultIsListed = defaultIsAvailable || disabledLayers.some(d => d.layer.key === defaultBaseStyle)
 
-  // If the stored default refers to a layer that no longer exists (e.g. admin
-  // deleted/disabled it), fall back to the first available layer and persist that
-  // so the next reload doesn't trigger React's "value not in options" warning.
-  // Skip while loading (layers or capabilities) and never overwrite when the
-  // stored layer is only capability-blocked (present in disabledLayers).
-  useEffect(() => {
-    if (layersLoading || capabilitiesLoading) return
-    if (baseLayers.length === 0) return
-    if (!defaultBaseStyle) return
-    if (baseLayers.some(l => l.key === defaultBaseStyle)) return
-    if (disabledLayers.some(d => d.layer.key === defaultBaseStyle)) return
-    const fallback = baseLayers[0].key
-    setDefaultBaseStyle(fallback)
-    saveDefaultBaseStyle(fallback)
-  }, [baseLayers, disabledLayers, defaultBaseStyle, layersLoading, capabilitiesLoading])
+  // Without the stored default, every map uses the first layer (useBaseMapStyle).
+  // The default stays stored: the layer may only be switched off or belong to
+  // another user of this browser. A list that is still loading or failed says
+  // nothing about whether the layer exists.
+  const listLoaded = layersLoaded && (userLayersLoaded || !isOwnBaseMapKey(defaultBaseStyle))
+  const replacement = listLoaded && !defaultIsAvailable ? resolveBaseMapLayer(baseLayers, defaultBaseStyle) : null
 
   const { data: heatmapSettings } = useQuery({
     queryKey: ['heatmap-settings'],
@@ -105,19 +100,34 @@ export function HeatmapSettingsSection() {
           }}
           className="w-48 px-3 py-1.5 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
         >
+          {!defaultIsListed && (
+            <option value={defaultBaseStyle} disabled>
+              {replacement
+                ? t('settingsPage.map.defaultStyleReplaced', { name: mapLayerPickerText(replacement, t) })
+                : t('settingsPage.map.defaultStyleNotLoaded')}
+            </option>
+          )}
           {baseLayers.map(l => (
             <option key={l.key} value={l.key}>
-              {l.name}
+              {mapLayerPickerText(l, t)}
             </option>
           ))}
           {disabledLayers
             .filter(d => d.layer.role === 'base')
             .map(({ layer, missingCapability }) => (
               <option key={layer.key} value={layer.key} disabled>
-                {t('settingsPage.map.missingCapability', { name: layer.name, capability: missingCapability })}
+                {t('settingsPage.map.missingCapability', {
+                  name: mapLayerPickerText(layer, t),
+                  capability: missingCapability,
+                })}
               </option>
             ))}
         </select>
+        {defaultIsListed && replacement && (
+          <p role="status" className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+            {t('settingsPage.map.defaultStyleReplaced', { name: mapLayerPickerText(replacement, t) })}
+          </p>
+        )}
       </div>
 
       {/* ── Heatmap & Terra Incognita ── */}

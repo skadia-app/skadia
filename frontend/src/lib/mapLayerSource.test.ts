@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest'
+import type { MapLayer } from '@/api/mapLayers'
+import { buildRasterSource, renderFingerprint } from './mapLayerSource'
+
+const layer: MapLayer = {
+  id: 1,
+  key: 'sample',
+  role: 'base',
+  name: 'Sample',
+  source_kind: 'raster_tiles',
+  url_template: 'https://{switch:a,b}.example.org/{z}/{x}/{y}.png',
+  default_opacity: 100,
+  is_system: true,
+  enabled: true,
+  sort_order: 0,
+  proxy_through_backend: false,
+  created_at: '',
+  updated_at: '',
+}
+
+describe('buildRasterSource', () => {
+  it('lists every server and leaves out missing zoom limits', () => {
+    expect(buildRasterSource(layer)).toEqual({
+      type: 'raster',
+      tiles: ['https://a.example.org/{z}/{x}/{y}.png', 'https://b.example.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '',
+    })
+  })
+
+  it('passes attribution and zoom limits on, including zoom 0', () => {
+    expect(buildRasterSource({ ...layer, attribution: 'Sample data', min_zoom: 0, max_zoom: 17 })).toMatchObject({
+      attribution: 'Sample data',
+      minzoom: 0,
+      maxzoom: 17,
+    })
+  })
+})
+
+describe('renderFingerprint', () => {
+  it.each<Partial<MapLayer>>([
+    { source_kind: 'vector_style' },
+    { url_template: 'https://other.example.org/{z}/{x}/{y}.png' },
+    { attribution: 'Other source' },
+    { min_zoom: 0 },
+    { max_zoom: 12 },
+  ])('changes with %o', change => {
+    expect(renderFingerprint({ ...layer, ...change })).not.toBe(renderFingerprint(layer))
+  })
+
+  it.each<Partial<MapLayer>>([
+    { name: 'Renamed' },
+    { sort_order: 9 },
+    { default_opacity: 40 },
+    { enabled: false },
+    { updated_at: '2030-01-01T00:00:00Z' },
+  ])('ignores %o', change => {
+    expect(renderFingerprint({ ...layer, ...change })).toBe(renderFingerprint(layer))
+  })
+
+  it('covers only what a vector style and the offline map take from the layer', () => {
+    const style: MapLayer = { ...layer, source_kind: 'vector_style', style_url: 'https://maps.example.org/style.json' }
+    expect(renderFingerprint({ ...style, attribution: 'Other source', max_zoom: 12 })).toBe(renderFingerprint(style))
+    expect(renderFingerprint({ ...style, style_url: '/api/v1/other.json' })).not.toBe(renderFingerprint(style))
+
+    const offline: MapLayer = { ...layer, source_kind: 'protomaps_offline' }
+    expect(renderFingerprint({ ...offline, max_zoom: 12 })).toBe(renderFingerprint(offline))
+    expect(renderFingerprint({ ...offline, attribution: 'Other source' })).not.toBe(renderFingerprint(offline))
+  })
+
+  it('accepts a kind of a newer server', () => {
+    const newer = { ...layer, source_kind: 'other' } as unknown as MapLayer
+    expect(renderFingerprint(newer)).not.toBe(renderFingerprint(layer))
+  })
+
+  it('treats null and a missing field alike', () => {
+    const fromServer = { ...layer, attribution: null, min_zoom: null, style_url: null } as unknown as MapLayer
+    expect(renderFingerprint(fromServer)).toBe(renderFingerprint(layer))
+  })
+})

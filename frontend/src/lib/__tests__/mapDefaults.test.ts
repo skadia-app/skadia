@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import type { MapLayer } from '@/api/mapLayers'
 import {
   FALLBACK_DEFAULT_BASE_STYLE,
   MAP_DEFAULTS_STORAGE_KEY,
   loadDefaultBaseStyle,
+  resolveBaseMapLayer,
   saveDefaultBaseStyle,
 } from '@/lib/mapDefaults'
 
@@ -41,5 +43,16 @@ describe('mapDefaults', () => {
       defaultBaseStyle: 'offline',
     })
     expect(loadDefaultBaseStyle()).toBe('offline')
+  })
+})
+
+describe('resolveBaseMapLayer', () => {
+  const first = { key: 'first' } as MapLayer
+  const requested = { key: 'requested' } as MapLayer
+
+  it('uses the requested available map or the first eligible fallback', () => {
+    expect(resolveBaseMapLayer([first, requested], 'requested')).toBe(requested)
+    expect(resolveBaseMapLayer([first], 'requested')).toBe(first)
+    expect(resolveBaseMapLayer([], 'requested')).toBeNull()
   })
 })

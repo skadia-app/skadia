@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Mountain } from 'lucide-react'
+import { MapLayerLabel } from '@/components/MapLayerLabel'
 import ColorPicker from '@/components/ColorPicker'
 import MapColorDropdown from '../activity/MapColorDropdown'
 import MapColorLegend from '../activity/MapColorLegend'
@@ -66,7 +67,7 @@ export function FullscreenMapControls({
                   : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
               ].join(' ')}
             >
-              {l.name}
+              <MapLayerLabel layer={l} />
             </button>
           ))}
         </div>

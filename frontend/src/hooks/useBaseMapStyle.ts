@@ -3,14 +3,9 @@ import type { StyleSpecification } from 'maplibre-gl'
 import { useTranslation } from 'react-i18next'
 import type { MapLayer } from '@/api/mapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
-import {
-  useMapLayers,
-  useMapLayersMerged,
-  type DisabledLayer,
-  type UseMapLayersMergedResult,
-  type UseMapLayersResult,
-} from '@/hooks/useMapLayers'
-import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { useMapLayersMerged, type DisabledLayer } from '@/hooks/useMapLayers'
+import { loadDefaultBaseStyle, resolveBaseMapLayer } from '@/lib/mapDefaults'
+import { renderFingerprint } from '@/lib/mapLayerSource'
 import { buildLayerStyle, normalizeBasemapLang, type Capabilities } from '@/lib/mapStyles'
 import {
   consumeOfflineFallbackToast,
@@ -20,10 +15,11 @@ import {
   resolveExternalProbeTarget,
   retryExternalBaseProbe,
   subscribeExternalBaseProbe,
-  watchExternalBaseHost,
+  watchExternalBaseProbe,
 } from '@/lib/offlineFallbackProbe'
 import { useTheme } from '@/lib/theme'
 import { useOptionalToast } from '@/lib/toast'
+import { isOwnBaseMapKey } from '@/lib/userMapLayer'
 
 export interface UseBaseMapStyleOptions {
   /**
@@ -42,8 +38,18 @@ export interface UseBaseMapStyleResult {
   layer: MapLayer | null
   /** Built MapLibre style object or style URL string, or null while loading. */
   style: StyleSpecification | string | null
-  /** Stable identifier for the resolved style; changes whenever the map should call setStyle(). */
+  /**
+   * Opaque identifier of the resolved style; changes whenever the map should
+   * call setStyle(), also when only the address of the layer changed. Use
+   * `layer.key` to compare or store a selection.
+   */
   styleKey: string | null
+  /**
+   * Key to highlight in a layer picker: the requested layer, or the one used
+   * instead because it does not exist. Unlike `layer`, it does not follow the
+   * offline fallback.
+   */
+  selectedKey: string
   /** Available base layers (after optional filterBaseLayers). */
   baseLayers: MapLayer[]
   /** Capability-blocked enabled layers from the catalog. */
@@ -54,15 +60,18 @@ export interface UseBaseMapStyleResult {
   flavor: 'light' | 'dark'
 }
 
-export interface UseBaseMapStyleMergedResult extends UseBaseMapStyleResult {
-  systemBase: MapLayer[]
-  systemOverlay: MapLayer[]
+/** Identifies a layer together with what it draws; not a layer key. */
+function renderKey(layer: MapLayer): string {
+  return `${layer.key}:${renderFingerprint(layer)}`
 }
 
-function useResolveBaseMapStyle(
-  layersResult: UseMapLayersResult,
-  options?: UseBaseMapStyleOptions,
-): UseBaseMapStyleResult {
+/**
+ * Resolves the active base map and its MapLibre style from the maps of the
+ * instance and the user's own ones. Waits for the instance maps and
+ * capabilities, and for the user's own maps only when one of them is requested.
+ */
+export function useBaseMapStyle(options?: UseBaseMapStyleOptions): UseBaseMapStyleResult {
+  const layersResult = useMapLayersMerged()
   // Every map resolves its style here: keep the geodata version fresh while it is open.
   const { data: caps, isLoading: capsLoading } = useCapabilities({ whileMapOpen: true })
   const { theme } = useTheme()
@@ -76,15 +85,19 @@ function useResolveBaseMapStyle(
 
   const baseLayers = useMemo(() => (filterFn ? filterFn(rawBase) : rawBase), [filterFn, rawBase])
 
+  const requestedKey = options?.selectedKey ?? loadDefaultBaseStyle()
   // Wait for both map layers and capabilities before returning a style so maps
   // never initialize on the wrong layer during a cold-load race.
-  const catalogLoading = Boolean(layersResult.isLoading || layersResult.capabilitiesLoading || capsLoading)
-
-  const requestedKey = options?.selectedKey ?? loadDefaultBaseStyle()
+  const catalogLoading = Boolean(
+    layersResult.isLoading ||
+      layersResult.capabilitiesLoading ||
+      capsLoading ||
+      (layersResult.userLayersLoading && isOwnBaseMapKey(requestedKey)),
+  )
 
   const candidateLayer = useMemo<MapLayer | null>(() => {
     if (catalogLoading || baseLayers.length === 0) return null
-    return baseLayers.find(l => l.key === requestedKey) ?? baseLayers[0] ?? null
+    return resolveBaseMapLayer(baseLayers, requestedKey)
   }, [catalogLoading, baseLayers, requestedKey])
 
   const offlineLayer = useMemo<MapLayer | null>(
@@ -96,17 +109,17 @@ function useResolveBaseMapStyle(
     () => (candidateLayer ? resolveExternalProbeTarget(candidateLayer) : null),
     [candidateLayer],
   )
-  const probeOrigin = probeTarget?.origin ?? null
+  const probeUrl = probeTarget?.url ?? null
 
   const probeStatus = useSyncExternalStore(
     subscribeExternalBaseProbe,
-    () => getExternalBaseProbeStatus(probeOrigin),
-    () => getExternalBaseProbeStatus(probeOrigin),
+    () => getExternalBaseProbeStatus(probeUrl),
+    () => getExternalBaseProbeStatus(probeUrl),
   )
 
   // Only run the browser reachability probe when the chosen layer is external
   // AND an offline base map is available to fall back to.
-  const shouldProbe = Boolean(candidateLayer && offlineLayer && probeOrigin !== null)
+  const shouldProbe = Boolean(candidateLayer && offlineLayer && probeUrl !== null)
 
   useEffect(() => {
     if (!shouldProbe || !candidateLayer) return
@@ -115,22 +128,22 @@ function useResolveBaseMapStyle(
     }
   }, [shouldProbe, candidateLayer, probeStatus])
 
-  // While this map uses an external layer, keep checking its host so a
+  // While this map uses an external layer, keep checking its address so a
   // connection lost mid-session moves the map to the offline layer.
   useEffect(() => {
-    if (!shouldProbe || !probeOrigin) return
-    return watchExternalBaseHost(probeOrigin)
-  }, [shouldProbe, probeOrigin])
+    if (!shouldProbe || !probeUrl) return
+    return watchExternalBaseProbe(probeUrl)
+  }, [shouldProbe, probeUrl])
 
-  // Explicitly picking a layer whose host was unreachable checks the host
-  // again (rate-limited in the probe module) instead of keeping the session
+  // Explicitly picking an unreachable layer checks its address again
+  // (rate-limited in the probe module) instead of keeping the session
   // fallback forever.
   const explicitKey = options?.selectedKey ?? null
   useEffect(() => {
     if (explicitKey && shouldProbe && probeStatus === 'unreachable') {
-      retryExternalBaseProbe(probeOrigin)
+      retryExternalBaseProbe(probeUrl)
     }
-  }, [explicitKey, shouldProbe, probeStatus, probeOrigin])
+  }, [explicitKey, shouldProbe, probeStatus, probeUrl])
 
   // Wait for the probe before exposing an external style so MapLibre does not
   // fire external tile requests when offline.
@@ -165,27 +178,24 @@ function useResolveBaseMapStyle(
     return candidateLayer
   }, [catalogLoading, probePending, candidateLayer, isFallbackActive, offlineLayer])
 
-  // Once a map has a style, switching to a layer whose host is still being
-  // probed keeps the previous layer instead of returning null: a null style
-  // would make consumers tear down and rebuild their map (losing camera and
-  // edit state). Only the initial style waits for the probe.
-  // Tracked by key: layer objects are recreated whenever the catalog query
-  // returns a new array, so identity would never settle.
-  const [lastLayerKey, setLastLayerKey] = useState<string | null>(null)
-  if (resolvedLayer && resolvedLayer.key !== lastLayerKey) {
-    setLastLayerKey(resolvedLayer.key)
+  // Once a map has a style, it keeps the previous layer while the address of a
+  // newly selected layer is still being probed or the catalog loads again (the
+  // user became known): a null style would make consumers tear down and rebuild
+  // their map (losing camera and edit state). Only the initial style waits.
+  // The layer itself is remembered, not its key: when only its address was
+  // changed, the catalog already holds the new, unchecked version.
+  const [lastLayer, setLastLayer] = useState<MapLayer | null>(null)
+  if (resolvedLayer && (!lastLayer || renderKey(resolvedLayer) !== renderKey(lastLayer))) {
+    setLastLayer(resolvedLayer)
   }
-  const heldLayer =
-    !resolvedLayer && probePending && !catalogLoading && lastLayerKey !== null
-      ? (baseLayers.find(l => l.key === lastLayerKey) ?? null)
-      : null
-  const layer = resolvedLayer ?? heldLayer
-  const isLoading = catalogLoading || (probePending && heldLayer === null)
+  const waiting = catalogLoading || probePending
+  const layer = resolvedLayer ?? (waiting ? lastLayer : null)
+  const isLoading = waiting && layer === null
 
   const styleKey = layer
     ? layer.source_kind === 'protomaps_offline'
-      ? `${layer.key}:${flavor}:${lang}`
-      : layer.key
+      ? `${renderKey(layer)}:${flavor}:${lang}`
+      : renderKey(layer)
     : null
 
   const style = useMemo<StyleSpecification | string | null>(() => {
@@ -202,31 +212,10 @@ function useResolveBaseMapStyle(
     layer,
     style,
     styleKey,
+    selectedKey: candidateLayer?.key ?? requestedKey,
     baseLayers,
     disabledLayers,
     isFallbackActive,
     flavor,
-  }
-}
-
-/**
- * Resolves the active base map layer and MapLibre style from the system catalog,
- * waiting for both map layers and capabilities to load.
- */
-export function useBaseMapStyle(options?: UseBaseMapStyleOptions): UseBaseMapStyleResult {
-  const layersResult = useMapLayers()
-  return useResolveBaseMapStyle(layersResult, options)
-}
-
-/**
- * Merged variant (system + user-owned custom base layers) for MapPage.
- */
-export function useBaseMapStyleMerged(options?: UseBaseMapStyleOptions): UseBaseMapStyleMergedResult {
-  const layersResult: UseMapLayersMergedResult = useMapLayersMerged()
-  const resolved = useResolveBaseMapStyle(layersResult, options)
-  return {
-    ...resolved,
-    systemBase: layersResult.systemBase ?? [],
-    systemOverlay: layersResult.systemOverlay ?? [],
   }
 }

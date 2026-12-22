@@ -58,17 +58,10 @@ export default function MapFullscreen({
     baseLayers: base,
     style: resolvedStyle,
     styleKey: resolvedStyleKey,
-    isLoading: baseStyleLoading,
+    selectedKey,
     layer: resolvedBaseLayer,
     flavor: baseFlavor,
   } = useBaseMapStyle({ selectedKey: baseStyle })
-  // Sync baseStyle to DB reality once loaded: if the persisted key is no longer
-  // in base (admin disabled it), fall back to base[0].
-  useEffect(() => {
-    if (!baseStyleLoading && base.length > 0 && !base.find(l => l.key === baseStyle)) {
-      setBaseStyle(base[0].key)
-    }
-  }, [baseStyleLoading, base, baseStyle])
 
   // Build coordinates for map
   const coordinates = useMemo(
@@ -149,7 +142,7 @@ export default function MapFullscreen({
 
         <FullscreenMapControls
           base={base}
-          baseStyle={baseStyle}
+          baseStyle={selectedKey}
           setBaseStyle={setBaseStyle}
           overlays={overlays}
           metricColoring={metricColoring}

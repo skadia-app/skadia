@@ -15,7 +15,7 @@ vi.mock('@/hooks/useEscapeKey', () => ({
 }))
 
 vi.mock('@/hooks/useMapLayers', () => ({
-  useMapLayers: () => ({ base: [] }),
+  useMapLayersMerged: () => ({ base: [] }),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
