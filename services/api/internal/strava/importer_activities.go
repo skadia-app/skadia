@@ -217,9 +217,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		// TSS (from training load if available)
 		tss, _ := parseGermanFloat(hdrVal(row, hdr, "Trainingsbelastung"))
 
-		// Strava: filename=="" is a valuable signal (no GPS file = often indoor).
-		// Combine with taxonomy-based classification.
-		isIndoor := sportFields.IsIndoor || sport.IsIndoor(sportType, subType) || filename == ""
+		isIndoor := sportFields.IsIndoor || sport.IsIndoor(sportType, subType)
 
 		// Build base ActivityData (will be enriched if GPS file exists)
 		data := &model.ActivityData{
