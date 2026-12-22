@@ -381,8 +381,8 @@
     "hash": "6c011d74955d2c202e1af91c8616e92e0a2381dce628128553dd81b03c900f95"
   },
   "lucide-react": {
-    "version": "1.91.0",
-    "integrity": "sha512-v8ouIvdloBZ/EMVvyCNvQ9wipkMRlo0XKEotm8cQdquuZOwfhUdh8WFSdCJpejPrFGC6Pjv2PbFajRVH8oZ7Ug==",
+    "version": "1.92.0",
+    "integrity": "sha512-132BJrvYBJKRNpi7NKbtgc/Lop5ZUIHf4QgbAObkyl3BJm14dozoOuTwxqjOitOqmaPL826wo3705qgeJmbiDQ==",
     "license": "ISC",
     "reason": "Derived glyphs are enumerated in the aggregate license.",
     "parts": [
