@@ -43,6 +43,10 @@ func (c *LayerAddressChecker) URLTemplate(tpl string) error {
 	return validateImportedURLTemplate(tpl, c.checkHost)
 }
 
+// ProxiedURLTemplate refuses every address: an import takes over no layer that
+// is loaded through the Skadia server.
+func (c *LayerAddressChecker) ProxiedURLTemplate(string) error { return ErrProxyTargetNotAllowed }
+
 // StyleURL validates a style_url like ValidateStyleURL.
 func (c *LayerAddressChecker) StyleURL(s string) error {
 	return validateStyleURL(s, c.checkHost)

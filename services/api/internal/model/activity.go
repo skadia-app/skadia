@@ -486,6 +486,12 @@ type ProblemDetail struct {
 	// resource, the caller can subscribe to /api/jobs/<JobID> for progress
 	// without parsing Detail. Empty → omitted.
 	JobID string `json:"job_id,omitempty"`
+	// RetryAfter repeats the Retry-After header in seconds, for clients that
+	// see only the body of a failed request, such as the map library.
+	RetryAfter int `json:"retry_after,omitempty"`
+	// UpstreamStatus is the HTTP status another server answered with, when
+	// that is why the request failed.
+	UpstreamStatus int `json:"upstream_status,omitempty"`
 }
 
 // ActivityWithPath is a lightweight struct used for shadow FS rename operations.

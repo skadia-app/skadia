@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/mapproxy"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
@@ -88,6 +89,10 @@ type Handler struct {
 	// OfflineMap serves the basemap TileJSON and tiles; nil proxies the
 	// basemap to the tile server like every other source.
 	OfflineMap *offlinemap.Server
+
+	// MapProxy loads the tiles of map layers for the browser; nil: no layer
+	// can be loaded through the Skadia server.
+	MapProxy *mapproxy.Proxy
 
 	// Geodata serves the geodata areas (admin API and the user list); nil
 	// answers 503 on those routes.

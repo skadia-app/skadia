@@ -22,6 +22,13 @@ var (
 	// ErrPrivateIPBlocked is returned when blockPrivateIPs=true and the URL resolves
 	// to an address in mapLayerBlocked.
 	ErrPrivateIPBlocked = errors.New("tile-URL on private network address blocked")
+	// ErrProxyTargetNotAllowed is returned when the Skadia server must not load
+	// tiles from the server of an address.
+	ErrProxyTargetNotAllowed = errors.New("the Skadia server may not load this map: the operator has not opened its server")
+	// ErrProxyTargetBlocked is the ErrProxyTargetNotAllowed for a server that the
+	// operator cannot open either: the local machine, a container of the
+	// installation or a metadata service.
+	ErrProxyTargetBlocked = fmt.Errorf("%w and cannot do so", ErrProxyTargetNotAllowed)
 	// ErrStyleURLTooLong is returned when style_url exceeds 2048 chars (DB CHECK).
 	ErrStyleURLTooLong = errors.New("style_url too long (max 2048)")
 	// ErrStyleURLEmpty is returned when style_url is required but empty.
@@ -97,10 +104,33 @@ func validateNewURLTemplate(ctx context.Context, tpl string, lookup HostLookup) 
 
 // NewLayerAddress validates the address of a new layer or a changed address
 // with the lookups bound to Context.
-type NewLayerAddress struct{ Context context.Context }
+//
+// ProxyTarget decides whether the Skadia server may load tiles from a server.
+// Without it, no layer can be loaded through the Skadia server. It returns
+// ErrProxyTargetNotAllowed, ErrProxyTargetBlocked or ErrHostResolutionFailed.
+type NewLayerAddress struct {
+	Context     context.Context
+	ProxyTarget func(ctx context.Context, server TileServer) error
+}
 
 func (a NewLayerAddress) URLTemplate(tpl string) error {
 	return ValidateURLTemplate(a.Context, tpl, true)
+}
+
+// ProxiedURLTemplate checks the address of a layer that is loaded through the
+// Skadia server. It may use http and lead to an internal server, if the
+// operator has opened that server.
+func (a NewLayerAddress) ProxiedURLTemplate(tpl string) error {
+	servers, err := tileTemplateServers(tpl, true)
+	if err != nil {
+		return err
+	}
+	if a.ProxyTarget == nil {
+		return ErrProxyTargetNotAllowed
+	}
+	ctx, cancel := context.WithTimeout(a.Context, addressLookupTimeout)
+	defer cancel()
+	return checkAll(servers, func(server TileServer) error { return a.ProxyTarget(ctx, server) })
 }
 
 func (a NewLayerAddress) StyleURL(style string) error {
@@ -113,15 +143,15 @@ func validateImportedURLTemplate(tpl string, check hostCheck) error {
 	if strings.Contains(urlAuthority(tpl), "@") {
 		return errTileTemplateCredentials()
 	}
-	hosts, err := tileTemplateHosts(tpl)
-	if err != nil {
-		olderHosts, olderErr := olderTileTemplateHosts(tpl)
-		if olderErr != nil {
-			return err
-		}
-		hosts = olderHosts
+	err := validateURLTemplate(tpl, noHostCheck)
+	if err == nil {
+		return validateURLTemplate(tpl, check)
 	}
-	return checkHosts(hosts, check)
+	olderHosts, olderErr := olderTileTemplateHosts(tpl)
+	if olderErr != nil {
+		return err
+	}
+	return checkAll(olderHosts, check)
 }
 
 // hostCheck checks the host of an absolute layer URL: noHostCheck (tests and
@@ -137,19 +167,19 @@ func resolvingHostCheck(ctx context.Context, lookup HostLookup) hostCheck {
 }
 
 func validateURLTemplate(tpl string, check hostCheck) error {
-	hosts, err := tileTemplateHosts(tpl)
+	servers, err := tileTemplateServers(tpl, false)
 	if err != nil {
 		return err
 	}
-	return checkHosts(hosts, check)
+	return checkAll(servers, func(server TileServer) error { return check(server.Host) })
 }
 
-// checkHosts checks every host. A blocked one decides, also when another one
+// checkAll checks every server. A blocked one decides, also when another one
 // cannot be resolved: an import keeps layers whose host does not resolve.
-func checkHosts(hosts []string, check hostCheck) error {
+func checkAll[Server any](servers []Server, check func(Server) error) error {
 	var unresolved error
-	for _, host := range hosts {
-		switch err := check(host); {
+	for _, server := range servers {
+		switch err := check(server); {
 		case err == nil:
 		case errors.Is(err, ErrHostResolutionFailed):
 			unresolved = err
@@ -167,7 +197,7 @@ var (
 )
 
 // olderTileTemplateHosts checks a url_template by the rules that applied before
-// tileTemplateHosts: {z}, {x} and {y} required, any number of {switch:...}, no
+// tileTemplateServers: {z}, {x} and {y} required, any number of {switch:...}, no
 // other placeholder, and no rule about where they stand. It returns the host of
 // every server the first {switch:...} names, the only one the web interface
 // expands. {z}, {x} and {y} in the host name are filled with 1, so other hosts

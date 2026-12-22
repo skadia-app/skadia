@@ -39,7 +39,7 @@ func (h *Handler) CreateUserMapLayer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fields, err := model.NewMapLayerFields(model.OwnMapLayer, body, model.NewLayerAddress{Context: r.Context()})
+	fields, err := model.NewMapLayerFields(model.OwnMapLayer, body, h.newLayerAddress(r.Context(), model.OwnMapLayer))
 	if err != nil {
 		writeMapLayerSaveError(w, r, err)
 		return
@@ -86,7 +86,7 @@ func (h *Handler) PatchUserMapLayer(w http.ResponseWriter, r *http.Request) {
 	patch, err := model.PrepareMapLayerPatch(model.OwnMapLayer, body, func() (model.MapLayerFields, error) {
 		stored, err := h.DB.GetUserMapLayer(r.Context(), uid, id)
 		return stored.MapLayerFields, err
-	}, model.NewLayerAddress{Context: r.Context()})
+	}, h.newLayerAddress(r.Context(), model.OwnMapLayer))
 	if err != nil {
 		writeMapLayerSaveError(w, r, err)
 		return

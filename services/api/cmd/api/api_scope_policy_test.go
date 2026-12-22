@@ -239,6 +239,18 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 	}
 }
 
+// Tiles loaded through the server are for the maps of the web interface only.
+func TestAPIScopePolicy_MapLayerTilesAreSessionOnly(t *testing.T) {
+	policy, validRoutes := middleware.DefaultAPIScopePolicy(), middleware.CollectValidChiRoutes(buildLiveTestRouter(t, nil))
+	rk := middleware.RouteKey{Method: http.MethodGet, Pattern: middleware.NormalizeChiPattern("/api/v1/map-layers/{id}/tiles/{z}/{x}/{y}")}
+	if _, ok := validRoutes[rk]; !ok {
+		t.Errorf("route %s is not registered", rk.Pattern)
+	}
+	if _, ok := policy[rk]; ok {
+		t.Errorf("route %s must stay session only", rk.Pattern)
+	}
+}
+
 func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
@@ -281,7 +293,7 @@ func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 	uploadOnlyKey := createKey("upload-only", []string{middleware.ScopeActivitiesUpload})
 	routesReadKey := createKey("routes-read", []string{middleware.ScopeRoutesRead})
 
-	// 1. Every authenticated /api/v1/auth/* route and GET /metrics MUST reject admin:full API key with 403!
+	// 1. Every authenticated /api/v1/auth/* route, GET /metrics and map tiles MUST reject admin:full API key with 403!
 	authenticatedAuthRoutes := []struct {
 		method string
 		path   string
@@ -309,6 +321,7 @@ func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 		{http.MethodPost, "/api/v1/auth/data-import/00000000-0000-0000-0000-000000000001/cancel"},
 		{http.MethodGet, "/api/v1/auth/data-import/00000000-0000-0000-0000-000000000001"},
 		{http.MethodGet, "/metrics"},
+		{http.MethodGet, "/api/v1/map-layers/1/tiles/0/0/0"},
 	}
 
 	for _, rt := range authenticatedAuthRoutes {

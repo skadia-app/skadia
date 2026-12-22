@@ -214,8 +214,9 @@ function hasOtherProjection(address: URL): boolean {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it looks for
 const AMBIGUOUS_CHARACTERS = /[\\\x00-\x1f\x7f]|%(?![0-9a-f]{2})/i
 
-/** Host name and port, without characters that a host name cannot contain. */
-const HOST = /^https:\/\/(?:\[[0-9a-f:.]+\]|(?!\.+(?::|[/?#]|$))[^\s[\]:%<>^|"`/?#]+)(?::[0-9]*)?(?:[/?#]|$)/i
+/** Host name and port, without characters that a host name cannot contain and without port 0. */
+const HOST =
+  /^https:\/\/(?:\[[0-9a-f:.]+\]|(?!\.+(?::|[/?#]|$))[^\s[\]:%<>^|"`/?#]+)(?::(?!0+(?:[/?#]|$))[0-9]*)?(?:[/?#]|$)/i
 
 function checkAddress(template: string): TileTemplateErrorCode | null {
   const [, scheme, host] = template.match(/^(https?):\/\/(?=[^/])([^/\\?#]*)/i) ?? []
