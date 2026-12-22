@@ -39,6 +39,7 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		SharedStorage:           cfg.SharedStorage,
 		StorageMode:             cfg.StorageMode,
 		LLMEncryptionKey:        cfg.LLMEncryptionKey,
+		SettingsEncryptionKey:   cfg.SettingsEncryptionKey,
 		LLMContextWindow:        cfg.LLMContextWindow,
 		LLMEndpointPolicy:       cfg.LLMEndpointPolicy,
 		MLServiceURL:            cfg.MLServiceURL,
@@ -100,7 +101,9 @@ func newMapProxy(cfg *config.Config) (*mapproxy.Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return mapproxy.New(mapproxy.Config{Allowlist: allowlist, Secret: cfg.JWTSecretBytes}), nil
+	return mapproxy.New(mapproxy.Config{
+		Allowlist: allowlist, Secret: cfg.JWTSecretBytes, EncryptionKey: cfg.SettingsEncryptionKey,
+	}), nil
 }
 
 func wireMapProxy(h *handler.Handler, cfg *config.Config) (err error) {

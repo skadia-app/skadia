@@ -296,6 +296,25 @@
       "hint": "Für Server, die nur http anbieten, im Heimnetz stehen oder keinen Abruf durch den Browser erlauben. Der Anbieter sieht dann die Adresse deines Skadia-Servers; seine Nutzungsbedingungen gelten auch dafür. Server im Heimnetz oder mit http müssen in der Umgebungsvariable {{variable}} stehen.",
       "hintOwn": "Für Server, die nur http anbieten, im Heimnetz stehen oder keinen Abruf durch den Browser erlauben. Die Nutzungsbedingungen des Anbieters gelten auch dafür. Ein Administrator muss den Server vorher in der Umgebungsvariable {{variable}} freigeben."
     },
+    "secret": {
+      "header": "Header für den Schlüssel (optional)",
+      "headerHint": "Nur nötig, wenn der Kartenserver einen Schlüssel verlangt. Erwartet er ihn in einem Header, trage dessen Namen ein, zum Beispiel Authorization. Erwartet er ihn in der Adresse, schreibe dort {secret} an seine Stelle.",
+      "key": "Schlüssel",
+      "stored": "Gespeichert",
+      "keepHint": "Lass das Feld leer, um den gespeicherten Schlüssel zu behalten.",
+      "keyHint": "Skadia speichert den Schlüssel verschlüsselt, zeigt ihn nie wieder an und sendet ihn nur an den Server dieser Adresse.",
+      "bearerHint": "Er wird genau so gesendet, wie du ihn einträgst. Verlangt der Anbieter „Bearer “ davor, gehört das mit in das Feld.",
+      "addressHint": "Trage ihn so ein, wie der Anbieter ihn nennt, nicht aus einer fertigen Adresse mit Zeichen wie %2B. Skadia wandelt ihn für die Adresse um.",
+      "plainHttpHint": "Dieser Server wird ohne Verschlüsselung (http) angesprochen. Jeder im Netz dazwischen kann den Schlüssel mitlesen.",
+      "remove": "Schlüssel löschen",
+      "undoRemove": "Schlüssel behalten",
+      "removeHint": "Beim Speichern wird der Schlüssel gelöscht und die Karte ausgeschaltet.",
+      "dropHint": "Beim Speichern wird der gespeicherte Schlüssel gelöscht, weil die Karte ihn so nicht mehr verwendet.",
+      "offHint": "Die Karte ist ausgeschaltet. Einschalten lässt sie sich erst mit einem Schlüssel.",
+      "proxyOffTitle": "Schlüssel verwerfen?",
+      "proxyOffMessage": "Nur Skadia kann den Schlüssel dieser Karte senden. Lädt der Browser die Karte, werden der Schlüssel und sein Header beim Speichern gelöscht.",
+      "proxyOffConfirm": "Verwerfen"
+    },
     "saveErrors": {
       "host_resolution_failed": "Der Kartenserver konnte nicht gefunden werden. Prüfe die Adresse oder versuche es später erneut.",
       "name_too_long": "Der Name ist zu lang (höchstens 200 Zeichen)",
@@ -303,7 +322,14 @@
       "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein.",
       "proxy_target_not_allowed": "Skadia darf von diesem Server nicht laden. Ein Administrator muss ihn in die Umgebungsvariable MAP_PROXY_ALLOWED_ENDPOINTS eintragen und Skadia neu starten",
       "proxy_target_blocked": "Skadia lädt nie vom eigenen Rechner, aus den eigenen Containern oder von technischen Adressen wie 169.254.169.254. Verwende die Adresse des Servers im Heimnetz",
-      "private_address_blocked": "Private Adressen sind nicht erlaubt"
+      "private_address_blocked": "Private Adressen sind nicht erlaubt",
+      "auth_header_not_allowed": "Diesen Header kann Skadia nicht verwenden. Trage den Namen ein, den der Anbieter für den Schlüssel nennt, zum Beispiel Authorization",
+      "auth_ambiguous": "Der Schlüssel kann nur an einer Stelle stehen: Leere das Feld für den Header oder nimm {secret} aus der Adresse",
+      "invalid_secret": "Der Schlüssel darf höchstens 1024 Zeichen haben und keine Umlaute, keine Zeilenumbrüche und am Anfang und Ende keine Leerzeichen enthalten",
+      "secret_missing": "Trage den Schlüssel ein. Ohne ihn kann die Karte nicht eingeschaltet sein",
+      "secret_not_used": "Die Karte verwendet keinen Schlüssel. Nenne den Header, in dem er gesendet wird, oder schreibe {secret} in die Adresse",
+      "secret_required_for_new_host": "Der gespeicherte Schlüssel gilt nur für den bisherigen Server. Trage den Schlüssel für die neue Adresse ein",
+      "encryption_not_configured": "Skadia kann den Schlüssel nicht sicher speichern. Ein Administrator muss die Umgebungsvariable SETTINGS_ENCRYPTION_KEY setzen und Skadia neu starten"
     },
     "tileSize": {
       "label": "Kachelgröße",
@@ -328,9 +354,10 @@
     },
     "addressErrors": {
       "url_template_too_long": "Die Adresse ist zu lang (höchstens 2048 Zeichen)",
-      "unsupported_placeholder": "Die Adresse enthält einen unbekannten Platzhalter. Erlaubt sind {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} und {switch:a,b,c}",
+      "unsupported_placeholder": "Die Adresse enthält einen unbekannten Platzhalter. Erlaubt sind {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} und {switch:a,b,c}",
       "invalid_switch": "Die Serverliste ist ungültig. Schreibe sie als {switch:a,b,c}, mit höchstens 20 Namen aus Kleinbuchstaben und Ziffern",
       "multiple_switches": "Die Adresse darf nur eine Serverliste {switch:a,b,c} enthalten",
+      "multiple_secrets": "Die Adresse darf {secret} nur einmal enthalten",
       "tile_address_missing": "In der Adresse fehlt, welche Kachel geladen wird: {z}, {x} und {y} (oder {-y}), {quadkey} oder {bbox-epsg-3857}",
       "tile_address_ambiguous": "Die Adresse nennt die Kachel auf mehrere Arten. Verwende nur eine: {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} oder {bbox-epsg-3857}",
       "size_without_bbox": "{width} und {height} funktionieren nur zusammen mit {bbox-epsg-3857}",
@@ -339,6 +366,7 @@
       "unsupported_projection": "Der Kartendienst muss die Projektion EPSG:3857 verwenden. Stelle sie in der Adresse ein (CRS, SRS, bboxSR und imageSR)",
       "https_required": "Die Adresse muss mit https:// beginnen",
       "proxy_required": "Der Browser kann diese Adresse nicht laden. Schalte „Über Skadia laden“ ein oder verwende eine öffentliche Adresse mit https://",
+      "secret_requires_proxy": "Den Schlüssel {secret} kann nur Skadia einsetzen. Schalte „Über Skadia laden“ ein oder nimm {secret} aus der Adresse",
       "invalid_url": "Die Adresse ist ungültig"
     },
     "address": {
@@ -359,6 +387,8 @@
       "testNoAnswer": "Der Kartenserver antwortet Skadia nicht. Prüfe die Adresse und ob der Server läuft.",
       "testBusy": "Skadia lädt gerade zu viele Kacheln. Versuche es gleich noch einmal.",
       "testCertificate": "Der Kartenserver hat kein gültiges Zertifikat. Im Heimnetz kannst du stattdessen eine Adresse mit http:// verwenden.",
+      "testSecretMissing": "Der Karte fehlt der Schlüssel für ihren Server. Trage ihn ein und speichere.",
+      "testSecretUnreadable": "Skadia kann den gespeicherten Schlüssel nicht mehr lesen, weil SETTINGS_ENCRYPTION_KEY geändert wurde. Trage ihn neu ein.",
       "testSkadiaUnreachable": "Skadia ist gerade nicht erreichbar oder antwortet zu langsam. Versuche es noch einmal.",
       "testNoHttps": "Der Kartenserver bietet kein https an. Verwende eine Adresse mit http://.",
       "testRedirect": "Der Kartenserver leitet auf eine andere Adresse weiter. Trage die Zieladresse direkt ein.",

@@ -43,12 +43,12 @@ type SortItem struct {
 
 // mapLayerFieldColumns are the columns both tables have for the settings of a
 // layer, in the order of model.MapLayerFields.Refs.
-var mapLayerFieldColumns = strings.Join(model.MapLayerFieldNames(), ", ")
+var mapLayerFieldColumns = strings.Join(model.MapLayerColumns(), ", ")
 
 // mapLayerFieldValues lists the parameters for mapLayerFieldColumns, starting
 // with $first.
 func mapLayerFieldValues(first int) string {
-	values := make([]string, len(model.MapLayerFieldNames()))
+	values := make([]string, len(model.MapLayerColumns()))
 	for i := range values {
 		values[i] = fmt.Sprintf("$%d", first+i)
 	}

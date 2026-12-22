@@ -21,6 +21,7 @@ import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import MapAddressField from '@/components/MapAddressField'
 import MapProxyField from '@/components/MapProxyField'
+import MapSecretField from '@/components/MapSecretField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import { AREA_FIELDS } from '@/lib/mapLayerArea'
@@ -37,6 +38,7 @@ import {
   layerSaveErrorText,
   layerToForm,
   type MapLayerForm,
+  secretProblem,
   testableProxiedTiles,
   zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
@@ -125,6 +127,9 @@ const formToBody = (form: AdminLayerForm, storedLayer?: MapLayer) => ({
   requires_capability: form.requires_capability || null,
 })
 
+/** Which server a layer loads from, how, and with which key. */
+const SOURCE_FIELDS = ['url_template', 'style_url', 'proxy_through_backend', 'auth_header', 'auth_secret'] as const
+
 /** What the form changes. source_kind and role of a stored layer cannot be changed. */
 function formChanges(form: AdminLayerForm, layer: MapLayer) {
   const {
@@ -170,7 +175,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
       if (layer) {
         const changes = formChanges(form, layer)
         // Another server or another way to it requires the If-Match header.
-        const sourceChanged = 'url_template' in changes || 'style_url' in changes || 'proxy_through_backend' in changes
+        const sourceChanged = SOURCE_FIELDS.some(field => field in changes)
 
         // Only send the request when there is actually something to change.
         // An empty PATCH body would either 200 no-op or 400 depending on backend.
@@ -219,6 +224,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
   const shipped = layer?.is_system ?? false
   const zoomInvalid = !isVectorStyle && zoomLimitsInvalid(form, layer)
   const addressInvalid = addressMissing(form) || (isRaster && changedTileTemplateError(form, layer) !== null)
+  const keyProblem = secretProblem(form, layer, form.enabled)
   // Explains why fields of a shipped layer are disabled.
   const fixedHint = shipped ? 'layer-modal-fixed' : undefined
 
@@ -314,7 +320,17 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           />
         )}
         {isRaster && (
-          <MapProxyField id="layer-modal-proxy" form={form} scope="instance" fixedHint={fixedHint} onChange={patch} />
+          <MapProxyField
+            id="layer-modal-proxy"
+            form={form}
+            scope="instance"
+            fixedHint={fixedHint}
+            hasSecret={layer?.has_secret}
+            onChange={patch}
+          />
+        )}
+        {!shipped && (
+          <MapSecretField id="layer-modal-secret" form={form} stored={layer} problem={keyProblem} onChange={patch} />
         )}
         {isVectorStyle && (
           <div className="space-y-1">
@@ -441,7 +457,12 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             type="button"
             onClick={() => saveMut.mutate()}
             disabled={
-              saveMut.isPending || !form.name.trim() || addressInvalid || zoomInvalid || formArea(form).problem !== null
+              saveMut.isPending ||
+              !form.name.trim() ||
+              addressInvalid ||
+              keyProblem !== null ||
+              zoomInvalid ||
+              formArea(form).problem !== null
             }
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >

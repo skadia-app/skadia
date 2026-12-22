@@ -26,6 +26,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/outbound/outboundtest"
 )
 
+// testEncryptionKey has the form of SETTINGS_ENCRYPTION_KEY.
+var testEncryptionKey = strings.Repeat("0a", 32)
+
 const (
 	publicIP = "8.8.4.4"
 	homeIP   = "192.168.1.50"
@@ -49,8 +52,9 @@ func testProxy(t *testing.T, srv *httptest.Server, allowed string, addresses map
 		t.Fatal(err)
 	}
 	p := New(Config{
-		Allowlist: allowlist,
-		Secret:    []byte("test"),
+		Allowlist:     allowlist,
+		Secret:        []byte("test"),
+		EncryptionKey: testEncryptionKey,
 		Lookup: func(_ context.Context, host string) ([]string, error) {
 			if address, ok := addresses[host]; ok {
 				return strings.Split(address, ","), nil
@@ -77,13 +81,18 @@ func layerAt(address string) *model.MapLayerFields {
 
 func fetch(t *testing.T, p *Proxy, scope model.MapLayerScope, address string) (*Tile, *Error) {
 	t.Helper()
-	tile, err := p.Fetch(t.Context(), scope, layerAt(address), model.TileCoordinate{Z: 3, X: 4, Y: 2})
+	return fetchLayer(t, p, scope, layerAt(address))
+}
+
+func fetchLayer(t *testing.T, p *Proxy, scope model.MapLayerScope, layer *model.MapLayerFields) (*Tile, *Error) {
+	t.Helper()
+	tile, err := p.Fetch(t.Context(), scope, layer, model.TileCoordinate{Z: 3, X: 4, Y: 2})
 	if err == nil {
 		return tile, nil
 	}
 	failure, ok := errors.AsType[*Error](err)
 	if !ok {
-		t.Fatalf("%s: unexpected error %v", address, err)
+		t.Fatalf("%s: unexpected error %v", *layer.URLTemplate, err)
 	}
 	return nil, failure
 }
@@ -763,7 +772,7 @@ func TestLoad_ClosedConnection(t *testing.T) {
 		trace.GetConn("nas.example.org:80")
 		return nil, refused
 	})}
-	if _, err := load(t.Context(), client, "http://nas.example.org/1/0/0.png"); !errors.Is(err, errNoConnection) || !errors.Is(err, refused) {
+	if _, err := load(t.Context(), client, tileRequest{address: "http://nas.example.org/1/0/0.png"}); !errors.Is(err, errNoConnection) || !errors.Is(err, refused) {
 		t.Errorf("got %v", err)
 	}
 }

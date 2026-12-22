@@ -38,8 +38,8 @@ const (
 	unknown
 )
 
-// acquire waits for a free connection to the server. layer is the address of the
-// layer as it is stored. The caller must call release once. During a pause it
+// acquire waits for a free connection to the server. layer is the result of
+// tilesOf. The caller must call release once. During a pause it
 // returns an *Error at once.
 func (p *serverPool) acquire(ctx context.Context, server model.TileServer, layer string) (release func(outcome), err error) {
 	if err := p.paused(server, layer); err != nil {

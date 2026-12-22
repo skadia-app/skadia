@@ -3,7 +3,14 @@ import { ApiError } from '@/api/client'
 import type { MapLayer, MapLayerRole, MapLayerSourceKind, UserMapLayer } from '@/api/mapLayers'
 import { AREA_FIELDS, type AreaField, parseArea } from '@/lib/mapLayerArea'
 import { layerTileSize, layerTileTemplate } from '@/lib/mapLayerSource'
-import { addressErrorCode, lowestTileZoom, MAX_ZOOM_LIMIT, TILE_SIZE, translateTileTemplate } from '@/lib/tileTemplate'
+import {
+  addressErrorCode,
+  hasSecretPlaceholder,
+  lowestTileZoom,
+  MAX_ZOOM_LIMIT,
+  TILE_SIZE,
+  translateTileTemplate,
+} from '@/lib/tileTemplate'
 
 /** What the forms for maps of the installation and for own maps have in common. */
 export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSourceKind>
@@ -21,7 +28,14 @@ export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSo
   labels_peaks: boolean
   /** Only raster tiles can be loaded through the Skadia server. */
   proxy_through_backend: boolean
+  /** Name of the header that carries the key for the map server. */
+  auth_header: string
+  /** A new key. Empty keeps the stored one, null deletes it. */
+  auth_secret: string | null
 }
+
+/** Most characters a key can have. */
+export const SECRET_MAX_LENGTH = 1024
 
 export function emptyLayerForm(role: MapLayerRole): MapLayerForm<'raster_tiles'> {
   return {
@@ -41,6 +55,8 @@ export function emptyLayerForm(role: MapLayerRole): MapLayerForm<'raster_tiles'>
     default_opacity_pct: '100',
     labels_peaks: false,
     proxy_through_backend: false,
+    auth_header: '',
+    auth_secret: '',
   }
 }
 
@@ -61,7 +77,7 @@ type FormLayer = Pick<
   | AreaField
 > &
   // A template is a map the browser loads.
-  Partial<Pick<MapLayer, 'proxy_through_backend'>>
+  Partial<Pick<MapLayer, 'proxy_through_backend' | 'auth_header'>>
 
 export function layerToForm<Layer extends FormLayer>(layer: Layer): MapLayerForm<Layer['source_kind']> {
   return {
@@ -81,6 +97,8 @@ export function layerToForm<Layer extends FormLayer>(layer: Layer): MapLayerForm
     default_opacity_pct: String(layer.default_opacity ?? 100),
     labels_peaks: layer.labels_peaks ?? false,
     proxy_through_backend: layer.proxy_through_backend ?? false,
+    auth_header: layer.auth_header ?? '',
+    auth_secret: '',
   }
 }
 
@@ -111,12 +129,61 @@ const SAVE_ERROR_CODES = [
   'proxy_target_blocked',
   'host_resolution_failed',
   'private_address_blocked',
+  'auth_header_not_allowed',
+  'auth_ambiguous',
+  'invalid_secret',
+  'secret_missing',
+  'secret_not_used',
+  'secret_required_for_new_host',
+  'encryption_not_configured',
 ] as const
 
 /** True while the address that belongs to the kind of source is missing. */
 export function addressMissing(form: MapLayerForm): boolean {
   if (form.source_kind === 'raster_tiles') return form.url_template.trim() === ''
   return form.source_kind === 'vector_style' && form.style_url.trim() === ''
+}
+
+/**
+ * The tile address to save. The one the layer already has stays as it is, a new
+ * one is translated. Leaving the address field translates it too, but the form
+ * can be sent before that.
+ */
+export function addressToSave(
+  form: MapLayerForm,
+  storedAddress?: string | null,
+): ReturnType<typeof translateTileTemplate> {
+  const entered = form.source_kind === 'raster_tiles' ? form.url_template.trim() : ''
+  return entered === storedAddress?.trim() ? { template: entered } : translateTileTemplate(entered)
+}
+
+/** True when the Skadia server sends a key for the tiles. */
+export function usesSecret(form: MapLayerForm, storedAddress?: string | null): boolean {
+  return (
+    form.source_kind === 'raster_tiles' &&
+    form.proxy_through_backend &&
+    (form.auth_header.trim() !== '' || hasSecretPlaceholder(addressToSave(form, storedAddress).template))
+  )
+}
+
+export type SecretProblem = 'auth_ambiguous' | 'invalid_secret' | 'secret_missing'
+
+/** The characters the API takes: visible ones of ASCII, and spaces between them. */
+const SECRET = /^[!-~](?:[ -~]*[!-~])?$/
+
+/** Why the key in a form cannot be saved. `enabled` tells whether the map will be on. */
+export function secretProblem(
+  form: MapLayerForm,
+  stored: Pick<MapLayer, 'has_secret' | 'url_template'> | null,
+  enabled: boolean,
+): SecretProblem | null {
+  if (!usesSecret(form, stored?.url_template)) return null
+  const inAddress = hasSecretPlaceholder(addressToSave(form, stored?.url_template).template)
+  if (form.auth_header.trim() !== '' && inAddress) return 'auth_ambiguous'
+  if (form.auth_secret && (form.auth_secret.length > SECRET_MAX_LENGTH || !SECRET.test(form.auth_secret)))
+    return 'invalid_secret'
+  // Deleting the key also turns the map off.
+  return enabled && form.auth_secret === '' && !stored?.has_secret ? 'secret_missing' : null
 }
 
 /** Explains the code with which the API refused the values of a form, null for codes without a text. */
@@ -147,21 +214,16 @@ export function formArea(form: MapLayerForm): ReturnType<typeof parseArea> {
   return parseArea(AREA_FIELDS.map(field => form[field]))
 }
 
-/**
- * The values to save. An emptied field is null, which clears it. The address the
- * layer already has stays as it is, a new one is translated.
- */
+const zoomLevel = (entered: string) => (entered === '' ? null : Number(entered))
+
+/** The values to save. An emptied field is null, which clears it. */
 export function layerFormValues<SourceKind extends MapLayerSourceKind>(
   form: MapLayerForm<SourceKind>,
   storedAddress?: string | null,
 ) {
   const raster = form.source_kind === 'raster_tiles'
-  const entered = raster ? form.url_template.trim() : ''
-  // Leaving the address field translates it, but the form can be sent before that.
-  const address =
-    entered === storedAddress?.trim()
-      ? { template: entered, minZoom: undefined, maxZoom: undefined }
-      : translateTileTemplate(entered)
+  const proxied = raster && form.proxy_through_backend
+  const address = addressToSave(form, storedAddress)
   const [west, south, east, north] = formArea(form).area ?? [null, null, null, null]
   return {
     name: form.name,
@@ -171,8 +233,8 @@ export function layerFormValues<SourceKind extends MapLayerSourceKind>(
     url_template: address.template || undefined,
     style_url: form.source_kind === 'vector_style' ? form.style_url.trim() || undefined : undefined,
     attribution: form.attribution || null,
-    min_zoom: address.minZoom ?? (form.min_zoom === '' ? null : Number(form.min_zoom)),
-    max_zoom: address.maxZoom ?? (form.max_zoom === '' ? null : Number(form.max_zoom)),
+    min_zoom: address.minZoom ?? zoomLevel(form.min_zoom),
+    max_zoom: address.maxZoom ?? zoomLevel(form.max_zoom),
     tile_size: raster ? form.tile_size : TILE_SIZE,
     bounds_west: west,
     bounds_south: south,
@@ -180,7 +242,10 @@ export function layerFormValues<SourceKind extends MapLayerSourceKind>(
     bounds_north: north,
     default_opacity: Number(form.default_opacity_pct),
     labels_peaks: form.labels_peaks,
-    proxy_through_backend: raster && form.proxy_through_backend,
+    proxy_through_backend: proxied,
+    auth_header: (proxied && form.auth_header.trim()) || null,
+    // An empty field is not sent, which keeps the stored key.
+    auth_secret: usesSecret(form, storedAddress) && form.auth_secret !== '' ? form.auth_secret : undefined,
   }
 }
 
@@ -190,21 +255,28 @@ export function newLayerFormValues<SourceKind extends MapLayerSourceKind>(form: 
   return form.source_kind === 'vector_style' ? { ...values, attribution: null, min_zoom: null, max_zoom: null } : values
 }
 
+type ComparedValues = Record<AreaField, number | null> &
+  Partial<Pick<ReturnType<typeof layerFormValues>, 'url_template' | 'auth_secret'>>
+
 /**
  * The values that differ, so a form does not overwrite what somebody else
- * changed meanwhile. The API takes the sides of the area only together.
+ * changed meanwhile. The API takes the sides of the area only together, and a
+ * key is meant for the server the form shows, so its address comes along. A map
+ * cannot stay on without its key.
  */
-export function changedValues<Values extends Record<AreaField, number | null>>(
+export function changedValues<Values extends ComparedValues>(
   values: Values,
   before: Values,
-): Partial<Values> {
-  const changes: Partial<Values> = {}
+): Partial<Values> & { enabled?: boolean } {
+  const changes: Partial<Values> & { enabled?: boolean } = {}
   for (const key in values) {
     if (values[key] !== before[key]) changes[key] = values[key]
   }
   if (AREA_FIELDS.some(field => field in changes)) {
     for (const field of AREA_FIELDS) changes[field] = values[field]
   }
+  if (changes.auth_secret) changes.url_template = values.url_template
+  if (changes.auth_secret === null) changes.enabled = false
   return changes
 }
 

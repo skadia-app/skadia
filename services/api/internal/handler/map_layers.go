@@ -24,7 +24,7 @@ import (
 // GetMapLayers — public (any authenticated user).
 // Returns only enabled layers so users never see disabled URLs. A layer that is
 // loaded through the Skadia server comes without its address, which may name an
-// internal server.
+// internal server, and without the name of its header.
 // Returns { layers: [...], system_visibility: { key: {...}, ... } }.
 func (h *Handler) GetMapLayers(w http.ResponseWriter, r *http.Request) {
 	h.getMapLayersInternal(w, r, false)
@@ -47,7 +47,7 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 		layer := &layers[i]
 		layer.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
 		if layer.ProxyThroughBackend && !includeDisabled {
-			layer.URLTemplate = nil
+			layer.URLTemplate, layer.AuthHeader = nil, nil
 		}
 	}
 	vis, err := h.DB.ListSystemLayerVisibility(r.Context())
@@ -69,7 +69,7 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 // Sets the layer from the request body, checks it and inserts it. The server
 // controls all fields the body does not set here.
 func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
-	body, ok := decodeMapLayerBody(w, r)
+	body, ok := h.decodeMapLayerBody(w, r)
 	if !ok {
 		return
 	}
@@ -119,15 +119,15 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 }
 
 // PatchMapLayer — admin only. Honors X-If-Match-Updated-At for concurrent-edit detection.
-// For url_template / style_url / proxy_through_backend changes the header is
-// REQUIRED (428 otherwise).
+// For url_template / style_url / proxy_through_backend / auth_header /
+// auth_secret changes the header is REQUIRED (428 otherwise).
 func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid id", r.URL.Path)
 		return
 	}
-	body, ok := decodeMapLayerBody(w, r)
+	body, ok := h.decodeMapLayerBody(w, r)
 	if !ok {
 		return
 	}
@@ -164,11 +164,11 @@ func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 		writeMapLayerSaveError(w, r, err)
 		return
 	}
-	// Changes of the server a layer loads from require the header so two admins
+	// Changes of the server a layer loads from and of its key require the header so two admins
 	// don't clobber each other.
 	if patch.ChangesAddress() && ifMatch == nil {
 		httputil.WriteJSON(w, http.StatusPreconditionRequired,
-			mapLayerErrBody("if_match_required", "PATCH on url_template, style_url or proxy_through_backend requires X-If-Match-Updated-At header"))
+			mapLayerErrBody("if_match_required", "PATCH on url_template, style_url, proxy_through_backend, auth_header or auth_secret requires X-If-Match-Updated-At header"))
 		return
 	}
 	err = h.DB.UpdateMapLayer(r.Context(), id, ifMatch, func(m *model.MapLayer) error {
@@ -269,10 +269,10 @@ func mapLayerErrBody(code, msg string) map[string]any {
 // bytes of JSON).
 const mapLayerBodyLimit = 1 << 20
 
-// decodeMapLayerBody decodes the JSON object of a create or PATCH request. The
-// values are set and checked by model.MapLayerFields. Writes the error response
-// and returns false on failure.
-func decodeMapLayerBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+// decodeMapLayerBody decodes the JSON object of a create or PATCH request and
+// encrypts the key of the layer in it. The values are set and checked by
+// model.MapLayerFields. Writes the error response and returns false on failure.
+func (h *Handler) decodeMapLayerBody(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	var body map[string]any
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mapLayerBodyLimit)).Decode(&body)
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
@@ -281,6 +281,14 @@ func decodeMapLayerBody(w http.ResponseWriter, r *http.Request) (map[string]any,
 	}
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return nil, false
+	}
+	encryptionKey := ""
+	if h.Config != nil {
+		encryptionKey = h.Config.SettingsEncryptionKey
+	}
+	if err := model.SealMapLayerSecret(body, encryptionKey); err != nil {
+		writeMapLayerSaveError(w, r, err)
 		return nil, false
 	}
 	return body, true

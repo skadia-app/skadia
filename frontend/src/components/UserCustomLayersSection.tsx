@@ -11,6 +11,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import MapAddressField from '@/components/MapAddressField'
 import MapProxyField from '@/components/MapProxyField'
+import MapSecretField from '@/components/MapSecretField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import MapZoomFields from '@/components/MapZoomFields'
@@ -26,6 +27,7 @@ import {
   layerSaveErrorText,
   layerToForm,
   type MapLayerForm,
+  secretProblem,
   testableProxiedTiles,
   zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
@@ -234,8 +236,11 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
   const isVectorSource = form.source_kind === 'vector_style'
   const addressInvalid = !isVectorSource && changedTileTemplateError(form, layer) !== null
   const zoomInvalid = !isVectorSource && zoomLimitsInvalid(form, layer)
+  // New layers are turned on.
+  const keyProblem = secretProblem(form, layer, layer?.enabled ?? true)
   const canSubmit =
     !isPending &&
+    keyProblem === null &&
     form.name.trim().length > 0 &&
     !addressMissing(form) &&
     !addressInvalid &&
@@ -400,7 +405,16 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
           </div>
         )}
 
-        {!isVectorSource && <MapProxyField id="user-layer-modal-proxy" form={form} scope="user" onChange={patch} />}
+        {!isVectorSource && (
+          <MapProxyField
+            id="user-layer-modal-proxy"
+            form={form}
+            scope="user"
+            hasSecret={layer?.has_secret}
+            onChange={patch}
+          />
+        )}
+        <MapSecretField id="user-layer-modal-secret" form={form} stored={layer} problem={keyProblem} onChange={patch} />
 
         {/* A vector style supplies its own attribution and zoom range. */}
         {!isVectorSource && (
@@ -527,12 +541,12 @@ export function UserCustomLayersSection() {
       { id: layer.id, body: { enabled } },
       {
         onError: (err: unknown) => {
-          const conflict = LABELS.conflict(err)
+          const reason = LABELS.conflict(err) ?? LABELS.saveError(classifyError(err).code ?? '', layerToForm(layer))
           const msg = err instanceof Error ? err.message : String(err)
           addToast({
             type: 'error',
-            title: conflict ?? LABELS.toastError,
-            message: conflict === null ? msg : undefined,
+            title: reason ?? LABELS.toastError,
+            message: reason === null ? msg : undefined,
             duration: 0,
           })
         },

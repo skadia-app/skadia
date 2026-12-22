@@ -296,6 +296,25 @@
       "hint": "Per i server che offrono solo http, si trovano nella rete domestica o non consentono il caricamento dal browser. Il fornitore vede allora l'indirizzo del tuo server Skadia; le sue condizioni d'uso valgono anche in questo caso. I server nella rete domestica o con http devono essere elencati nella variabile d'ambiente {{variable}}.",
       "hintOwn": "Per i server che offrono solo http, si trovano nella rete domestica o non consentono il caricamento dal browser. Le condizioni d'uso del fornitore valgono anche in questo caso. Un amministratore deve prima aggiungere il server alla variabile d'ambiente {{variable}}."
     },
+    "secret": {
+      "header": "Header per la chiave (facoltativo)",
+      "headerHint": "Serve solo se il server delle mappe richiede una chiave. Se la aspetta in un header, inserisci il nome dell'header, per esempio Authorization. Se la aspetta nell'indirizzo, scrivi lì {secret} al suo posto.",
+      "key": "Chiave",
+      "stored": "Salvata",
+      "keepHint": "Lascia il campo vuoto per mantenere la chiave salvata.",
+      "keyHint": "Skadia salva la chiave cifrata, non la mostra mai più e la invia solo al server di questo indirizzo.",
+      "bearerHint": "Viene inviata esattamente come la inserisci. Se il fornitore richiede «Bearer » davanti, va scritto anch'esso nel campo.",
+      "addressHint": "Inseriscila come la indica il fornitore, non da un indirizzo completo con caratteri come %2B. Skadia la converte per l'indirizzo.",
+      "plainHttpHint": "Questo server viene contattato senza cifratura (http). Chiunque si trovi sulla rete intermedia può leggere la chiave.",
+      "remove": "Elimina chiave",
+      "undoRemove": "Mantieni chiave",
+      "removeHint": "Salvando, la chiave viene eliminata e la mappa disattivata.",
+      "dropHint": "Salvando, la chiave salvata viene eliminata, perché così la mappa non la usa più.",
+      "offHint": "La mappa è disattivata. Può essere attivata solo con una chiave.",
+      "proxyOffTitle": "Scartare la chiave?",
+      "proxyOffMessage": "Solo Skadia può inviare la chiave di questa mappa. Se è il browser a caricare la mappa, salvando vengono eliminati la chiave e il suo header.",
+      "proxyOffConfirm": "Scarta"
+    },
     "saveErrors": {
       "host_resolution_failed": "Impossibile trovare il server delle mappe. Controlla l’indirizzo o riprova più tardi.",
       "name_too_long": "Il nome è troppo lungo (al massimo 200 caratteri)",
@@ -303,7 +322,14 @@
       "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1.",
       "proxy_target_not_allowed": "Skadia non può caricare da questo server. Un amministratore deve aggiungerlo alla variabile d'ambiente MAP_PROXY_ALLOWED_ENDPOINTS e riavviare Skadia",
       "proxy_target_blocked": "Skadia non carica mai dal proprio computer, dai propri container o da indirizzi tecnici come 169.254.169.254. Usa l'indirizzo del server nella rete domestica",
-      "private_address_blocked": "Gli indirizzi privati non sono consentiti"
+      "private_address_blocked": "Gli indirizzi privati non sono consentiti",
+      "auth_header_not_allowed": "Skadia non può usare questo header. Inserisci il nome indicato dal fornitore per la chiave, per esempio Authorization",
+      "auth_ambiguous": "La chiave può stare in un solo posto: svuota il campo dell'header o togli {secret} dall'indirizzo",
+      "invalid_secret": "La chiave può avere al massimo 1024 caratteri, senza lettere accentate, interruzioni di riga né spazi all'inizio o alla fine",
+      "secret_missing": "Inserisci la chiave. Senza di essa la mappa non può essere attiva",
+      "secret_not_used": "La mappa non usa una chiave. Indica l'header che la trasmette o scrivi {secret} nell'indirizzo",
+      "secret_required_for_new_host": "La chiave salvata vale solo per il server precedente. Inserisci la chiave per il nuovo indirizzo",
+      "encryption_not_configured": "Skadia non può salvare la chiave in modo sicuro. Un amministratore deve impostare la variabile d'ambiente SETTINGS_ENCRYPTION_KEY e riavviare Skadia"
     },
     "tileSize": {
       "label": "Dimensione dei riquadri",
@@ -328,9 +354,10 @@
     },
     "addressErrors": {
       "url_template_too_long": "L'indirizzo è troppo lungo (al massimo 2048 caratteri)",
-      "unsupported_placeholder": "L'indirizzo contiene un segnaposto sconosciuto. Sono ammessi {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio} e {switch:a,b,c}",
+      "unsupported_placeholder": "L'indirizzo contiene un segnaposto sconosciuto. Sono ammessi {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} e {switch:a,b,c}",
       "invalid_switch": "L'elenco dei server non è valido. Scrivilo come {switch:a,b,c}, con al massimo 20 nomi composti da lettere minuscole e cifre",
       "multiple_switches": "L'indirizzo può contenere un solo elenco di server {switch:a,b,c}",
+      "multiple_secrets": "L'indirizzo può contenere {secret} una sola volta",
       "tile_address_missing": "L'indirizzo non indica quale riquadro caricare: {z}, {x} e {y} (o {-y}), {quadkey} oppure {bbox-epsg-3857}",
       "tile_address_ambiguous": "L'indirizzo indica il riquadro in più modi. Usane uno solo: {z}/{x}/{y}, {z}/{x}/{-y}, {quadkey} oppure {bbox-epsg-3857}",
       "size_without_bbox": "{width} e {height} funzionano solo insieme a {bbox-epsg-3857}",
@@ -339,6 +366,7 @@
       "unsupported_projection": "Il servizio cartografico deve usare la proiezione EPSG:3857. Impostala nell'indirizzo (CRS, SRS, bboxSR e imageSR)",
       "https_required": "L'indirizzo deve iniziare con https://",
       "proxy_required": "Il browser non può caricare questo indirizzo. Attiva «Carica tramite Skadia» o usa un indirizzo pubblico con https://",
+      "secret_requires_proxy": "Solo Skadia può inserire la chiave {secret}. Attiva «Carica tramite Skadia» o togli {secret} dall'indirizzo",
       "invalid_url": "L'indirizzo non è valido"
     },
     "address": {
@@ -359,6 +387,8 @@
       "testNoAnswer": "Il server delle mappe non risponde a Skadia. Controlla l'indirizzo e che il server sia in funzione.",
       "testBusy": "Skadia sta caricando troppi riquadri. Riprova tra poco.",
       "testCertificate": "Il server delle mappe non ha un certificato valido. Nella rete domestica puoi usare invece un indirizzo con http://.",
+      "testSecretMissing": "Alla mappa manca la chiave per il suo server. Inseriscila e salva.",
+      "testSecretUnreadable": "Skadia non riesce più a leggere la chiave salvata, perché SETTINGS_ENCRYPTION_KEY è cambiata. Inseriscila di nuovo.",
       "testSkadiaUnreachable": "Skadia non è raggiungibile al momento o risponde troppo lentamente. Riprova.",
       "testNoHttps": "Il server delle mappe non offre https. Usa un indirizzo con http://.",
       "testRedirect": "Il server delle mappe reindirizza a un altro indirizzo. Inserisci direttamente l'indirizzo di destinazione.",
