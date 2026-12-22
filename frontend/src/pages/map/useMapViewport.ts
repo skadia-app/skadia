@@ -5,7 +5,7 @@ import {
   INITIAL_MAP_CENTER,
   INITIAL_MAP_ZOOM,
   loadViewport,
-  saveViewport,
+  createViewportWriter,
   type StoredViewport,
 } from '@/lib/mapViewport'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
@@ -19,6 +19,7 @@ import { removeOverlayLayers } from './activityLayers'
 export function useMapViewport() {
   const { theme: uiTheme, setTheme: setUiTheme } = useTheme()
   const themeBeforeDarkMap = useRef<'light' | 'dark'>('light')
+  const [saveViewport] = useState(createViewportWriter)
   const [savedViewport] = useState<StoredViewport | null>(loadViewport)
 
   const [baseStyle, setBaseStyle] = useState<BaseStyle>(() => savedViewport?.baseStyle ?? loadDefaultBaseStyle())
@@ -59,22 +60,31 @@ export function useMapViewport() {
       }
     }
   }, [])
+  const lastPersistedViewModeRef = useRef(viewMode)
   const lastPersistedBaseStyleRef = useRef<BaseStyle>(baseStyle)
   useEffect(() => {
     viewModeRef.current = viewMode
-    const stored = loadViewport()
-    if (stored) {
-      saveViewport({ ...stored, viewMode })
+    if (lastPersistedViewModeRef.current === viewMode) return
+    lastPersistedViewModeRef.current = viewMode
+    const stored = loadViewport() ?? {
+      center: INITIAL_MAP_CENTER,
+      zoom: INITIAL_MAP_ZOOM,
+      viewMode: viewModeRef.current,
+      baseStyle: baseStyleRef.current,
     }
+    saveViewport({ ...stored, viewMode })
   }, [viewMode])
   // Persist explicit user baseStyle selections only (never session fallbacks).
   useEffect(() => {
     if (lastPersistedBaseStyleRef.current === baseStyle) return
     lastPersistedBaseStyleRef.current = baseStyle
-    const stored = loadViewport()
-    if (stored) {
-      saveViewport({ ...stored, baseStyle })
+    const stored = loadViewport() ?? {
+      center: INITIAL_MAP_CENTER,
+      zoom: INITIAL_MAP_ZOOM,
+      viewMode: viewModeRef.current,
+      baseStyle: baseStyleRef.current,
     }
+    saveViewport({ ...stored, baseStyle })
   }, [baseStyle])
   const getViewportSnapshot = useCallback(
     () => ({

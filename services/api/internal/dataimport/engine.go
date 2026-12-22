@@ -202,7 +202,8 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 1, PhaseName: "profile", PhasesTotal: totalPhases, Message: "Updating profile..."})
 	}
-	if err := e.runPhase1(ctx, input, manifest); err != nil {
+	result.restoredMapViewport, err = e.runPhase1(ctx, input, manifest)
+	if err != nil {
 		return result, fmt.Errorf("RunImport phase 1: %w", err)
 	}
 	result.PhasesCompleted = 2
@@ -219,6 +220,11 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 		}
 		if err := e.runSingleTXPhase(ctx, phase, specs, input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs); err != nil {
 			return result, fmt.Errorf("RunImport phase %d: %w", phase, err)
+		}
+		if phase == 2 {
+			if err := e.restoreMapViewportLayer(ctx, input.TargetUserID, result.restoredMapViewport); err != nil {
+				return result, fmt.Errorf("RunImport phase 2 (map view): %w", err)
+			}
 		}
 		result.PhasesCompleted++
 	}

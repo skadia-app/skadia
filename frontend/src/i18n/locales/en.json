@@ -309,6 +309,7 @@
     },
     "address": {
       "test": "Test address",
+      "testPrivacy": "The test requests a tile from the provider for the configured area or the last map view. The provider receives the tile coordinates.",
       "testRunning": "Loading a tile…",
       "testImageAlt": "Loaded tile",
       "testImage": "The address returns an image (zoom {{z}}, column {{x}}, row {{y}}). The test uses the section the main map showed last.",

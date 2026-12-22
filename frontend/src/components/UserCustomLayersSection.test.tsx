@@ -31,6 +31,8 @@ vi.mock('@/api/mapLayers', async () => {
   }
 })
 
+vi.mock('@/hooks/useAccountMapViewport', () => ({ useAccountMapViewport: () => true }))
+
 vi.mock('@/providers/UserProvider', () => ({
   ANONYMOUS_USER_ID: 'anon',
   useCurrentUserId: () => 'user-1',

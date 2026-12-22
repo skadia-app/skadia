@@ -407,7 +407,6 @@ describe('useBaseMapStyle', () => {
       requires_capability: 'offline_map',
     })
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
-    localStorage.setItem('skadia-map-viewport', JSON.stringify({ baseStyle: 'topo', center: [10, 50], zoom: 8 }))
 
     const fetchMock = vi.fn(
       async (_url: string) =>
@@ -447,9 +446,8 @@ describe('useBaseMapStyle', () => {
       }),
     )
 
-    // Stored defaults and viewport must remain untouched.
+    // The global default remains unchanged. Account viewport writes are covered by useMapViewport.test.tsx.
     expect(JSON.parse(localStorage.getItem(MAP_DEFAULTS_STORAGE_KEY) ?? '{}')).toEqual({ defaultBaseStyle: 'topo' })
-    expect(JSON.parse(localStorage.getItem('skadia-map-viewport') ?? '{}').baseStyle).toBe('topo')
 
     // Simulated reload with internet restores the stored choice.
     first.unmount()

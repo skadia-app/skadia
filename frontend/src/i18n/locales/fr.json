@@ -309,6 +309,7 @@
     },
     "address": {
       "test": "Tester l'adresse",
+      "testPrivacy": "Le test demande au fournisseur une tuile de la zone définie ou de la dernière vue de la carte. Le fournisseur reçoit les coordonnées de la tuile.",
       "testRunning": "Chargement d'une tuile…",
       "testImageAlt": "Tuile chargée",
       "testImage": "L'adresse renvoie une image (zoom {{z}}, colonne {{x}}, ligne {{y}}). Le test utilise la zone affichée en dernier sur la carte principale.",

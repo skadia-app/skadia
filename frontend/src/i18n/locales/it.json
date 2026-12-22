@@ -309,6 +309,7 @@
     },
     "address": {
       "test": "Prova indirizzo",
+      "testPrivacy": "Il test richiede al fornitore un riquadro della zona impostata o dell’ultima vista della mappa. Il fornitore riceve le coordinate del riquadro.",
       "testRunning": "Caricamento di un riquadro…",
       "testImageAlt": "Riquadro caricato",
       "testImage": "L'indirizzo restituisce un'immagine (zoom {{z}}, colonna {{x}}, riga {{y}}). La prova usa la zona mostrata per ultima sulla mappa principale.",

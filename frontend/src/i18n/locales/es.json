@@ -309,6 +309,7 @@
     },
     "address": {
       "test": "Probar dirección",
+      "testPrivacy": "La prueba solicita al proveedor una tesela de la zona configurada o de la última vista del mapa. El proveedor recibe las coordenadas de la tesela.",
       "testRunning": "Cargando una tesela…",
       "testImageAlt": "Tesela cargada",
       "testImage": "La dirección devuelve una imagen (zoom {{z}}, columna {{x}}, fila {{y}}). La prueba usa la zona que el mapa principal mostró por última vez.",

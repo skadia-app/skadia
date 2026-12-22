@@ -10,6 +10,8 @@ import { i18n } from '@/i18n/i18n'
 import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
 import { ModalProvider } from '@/lib/modal'
 import { ToastProvider } from '@/lib/toast'
+import { resetAuthSession } from '@/lib/authSession'
+import type { StoredViewport } from '@/lib/mapViewport'
 import { UserProvider } from '@/providers/UserProvider'
 import MapPage from '../MapPage'
 
@@ -80,10 +82,12 @@ function makeMap() {
 }
 
 let map: ReturnType<typeof makeMap>
+let mapOptions: unknown
 vi.mock('@/lib/maplibre', async () => ({
   ...(await import('maplibre-gl')),
   Map: class {
-    constructor() {
+    constructor(options: unknown) {
+      mapOptions = options
       map = makeMap()
       Object.assign(this, map)
     }
@@ -111,7 +115,7 @@ vi.mock('@/lib/maplibre', async () => ({
 
 const profile = { user_id: 'example', locale: 'de', units: 'metric' }
 const pin = { id: 'place', name: 'Place', lat: 2, lng: 1, color: '#ff0000', activity_count: 0 }
-function renderPage({ retryProfile = false, withPin = false } = {}) {
+async function renderPage({ retryProfile = false, withPin = false } = {}) {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -120,10 +124,8 @@ function renderPage({ retryProfile = false, withPin = false } = {}) {
       unobserve() {}
     },
   )
-  localStorage.setItem(
-    'skadia-map-viewport',
-    JSON.stringify({ center: [1, 2], zoom: 8, viewMode: 'tracks', baseStyle: 'first' }),
-  )
+  mapOptions = null
+  let serverViewport: StoredViewport = { center: [1, 2], zoom: 8, viewMode: 'tracks', baseStyle: 'first' }
   localStorage.setItem('skadia-map-overlays', JSON.stringify({ showWaters: true }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, enabled: false } } })
   client.setQueryDefaults(['me'], { enabled: true })
@@ -145,7 +147,11 @@ function renderPage({ retryProfile = false, withPin = false } = {}) {
   client.setQueryData(['sport-type-stats', ''], [])
   client.setQueryData(['sport-type-stats', '|'], [])
   client.setQueryData(['tags'], withPin ? [pin] : [])
-  vi.mocked(apiClient).mockImplementation(async <T,>(path: string, options?: { method?: string }) => {
+  vi.mocked(apiClient).mockImplementation(async <T,>(path: string, options?: { method?: string; body?: unknown }) => {
+    if (path === '/settings/map-viewport') {
+      if (options?.method === 'PUT') serverViewport = options.body as StoredViewport
+      return serverViewport as T
+    }
     if (path === '/me') return profile as T
     if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
     if (path === '/tags' && withPin) return [pin] as T
@@ -168,17 +174,19 @@ function renderPage({ retryProfile = false, withPin = false } = {}) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  await waitFor(() => expect(mapOptions).toMatchObject({ center: [1, 2], zoom: 8 }))
 }
 
 afterEach(() => {
   cleanup()
+  resetAuthSession()
   localStorage.clear()
   vi.unstubAllGlobals()
   vi.resetAllMocks()
 })
 
 it('recovers the profile via the configured API and restores activity and geographic layers after a style change', async () => {
-  renderPage({ retryProfile: true })
+  await renderPage({ retryProfile: true })
   await waitFor(() => expect(getMe).toHaveBeenCalledTimes(1))
   await waitFor(() => expect(apiClient).toHaveBeenCalledWith('/me'))
   map.emit('style.load')
@@ -192,14 +200,20 @@ it('recovers the profile via the configured API and restores activity and geogra
   expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 1, lat: 2 }, zoom: 8 })
   expect(map.getLayer('waters-layer')).toBe(true)
   expect(map.getLayer('heatmap-base')).toBe(true)
-  expect(JSON.parse(localStorage.getItem('skadia-map-viewport')!)).toMatchObject({
-    baseStyle: 'second',
-    viewMode: 'heatmap',
-  })
+  await waitFor(() =>
+    expect(apiClient).toHaveBeenCalledWith(
+      '/settings/map-viewport',
+      expect.objectContaining({
+        method: 'PUT',
+        body: expect.objectContaining({ baseStyle: 'second', viewMode: 'heatmap' }),
+      }),
+    ),
+  )
+  expect(localStorage.getItem('skadia-map-viewport')).toBeNull()
 })
 
 it('ignores a stale track preview and keeps the editor active while the planner sidebar is collapsed', async () => {
-  renderPage()
+  await renderPage()
   map.emit('style.load')
   const point = { x: 20, y: 25 }
   const click = { point, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } }
@@ -235,7 +249,7 @@ it('ignores a stale track preview and keeps the editor active while the planner 
 })
 
 it('assigns direct and nearby drops exactly once, and asks before creating a distant location', async () => {
-  renderPage({ withPin: true })
+  await renderPage({ withPin: true })
   map.emit('style.load')
   const canvas = map.getCanvas()
   const drop = (element: Element, x: number, ids: unknown) => {

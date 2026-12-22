@@ -1,7 +1,14 @@
 import { useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { StoredViewport } from '@/lib/mapViewport'
 import MapAddressField, { ADDRESS_ERROR_DELAY_MS } from './MapAddressField'
+
+const viewportMock = vi.hoisted(() => ({ load: vi.fn() }))
+vi.mock('@/lib/mapViewport', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/mapViewport')>()),
+  loadViewport: viewportMock.load,
+}))
 
 const TILES = 'https://tiles.example.org/{z}/{x}/{y}.png'
 
@@ -33,7 +40,7 @@ describe('MapAddressField', () => {
   const decodeMock = vi.fn()
 
   beforeEach(() => {
-    localStorage.clear()
+    viewportMock.load.mockReset().mockReturnValue(null)
     decodeMock.mockReset().mockResolvedValue({ close: vi.fn() })
     vi.stubGlobal('createImageBitmap', decodeMock)
     fetchMock.mockReset()
@@ -42,6 +49,12 @@ describe('MapAddressField', () => {
     URL.revokeObjectURL = vi.fn()
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it('explains the provider request without sending one before the test is requested', () => {
+    render(<Form address={TILES} />)
+    expect(screen.getByText(/Dabei erhält der Anbieter die Koordinaten der Kachel/)).toBeVisible()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 
   it('translates a pasted address and takes over its zoom limits', () => {
     render(<Form />)
@@ -128,7 +141,7 @@ describe('MapAddressField', () => {
   })
 
   it.each([370, -350])('tests the visible world copy at longitude %i', async longitude => {
-    localStorage.setItem('skadia-map-viewport', JSON.stringify({ center: [longitude, 50], zoom: 8.2 }))
+    viewportMock.load.mockReturnValue({ center: [longitude, 50], zoom: 8.2, viewMode: 'tracks', baseStyle: 'osm' })
     fetchMock.mockResolvedValue(new Response(null, { status: 404 }))
     render(<Form address={TILES} />)
     fireEvent.click(testButton())
@@ -137,7 +150,7 @@ describe('MapAddressField', () => {
   })
 
   it('shows a tile of the section the main map showed last', async () => {
-    localStorage.setItem('skadia-map-viewport', JSON.stringify({ center: [10, 50], zoom: 8.2 }))
+    viewportMock.load.mockReturnValue({ center: [10, 50], zoom: 8.2, viewMode: 'tracks', baseStyle: 'osm' })
     // The map ignores the content type and decodes what it gets.
     fetchMock.mockResolvedValue(new Response('image', { headers: { 'content-type': 'application/octet-stream' } }))
     const { unmount } = render(<Form address={TILES} />)
@@ -169,7 +182,9 @@ describe('MapAddressField', () => {
     // A stored position that cannot be used counts as none.
     { stored: { center: 'here', zoom: 8 }, address: TILES, min: '0', max: '2', tile: '2/2/1' },
   ])('requests tile $tile', async ({ stored, address, min, max, tile }) => {
-    localStorage.setItem('skadia-map-viewport', JSON.stringify(stored))
+    viewportMock.load.mockReturnValue(
+      Array.isArray(stored.center) ? ({ ...stored, viewMode: 'tracks', baseStyle: 'osm' } as StoredViewport) : null,
+    )
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
     render(<Form address={address} min={min} max={max} />)
     fireEvent.click(testButton())
@@ -178,7 +193,6 @@ describe('MapAddressField', () => {
   })
 
   it('does not request a quadkey tile when the range ends below zoom 1', () => {
-    localStorage.setItem('skadia-map-viewport', JSON.stringify({ center: [10, 50], zoom: 0 }))
     render(<Form address="https://tiles.example.org/{quadkey}.png" min="0" max="0" />)
     expect(testButton()).toBeDisabled()
     fireEvent.click(testButton())

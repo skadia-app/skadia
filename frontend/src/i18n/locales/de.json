@@ -309,6 +309,7 @@
     },
     "address": {
       "test": "Adresse testen",
+      "testPrivacy": "Der Test ruft beim Anbieter eine Kachel aus dem eingestellten Gebiet oder dem zuletzt angezeigten Kartenausschnitt ab. Dabei erhält der Anbieter die Koordinaten der Kachel.",
       "testRunning": "Kachel wird geladen …",
       "testImageAlt": "Geladene Kachel",
       "testImage": "Die Adresse liefert ein Bild (Zoom {{z}}, Spalte {{x}}, Zeile {{y}}). Getestet wird der Ausschnitt, den die Hauptkarte zuletzt gezeigt hat.",

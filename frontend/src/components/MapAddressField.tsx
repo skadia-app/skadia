@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
+import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
+import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
 import { Spinner } from '@/components/ui/Spinner'
 import { testTileAddress, testTileFor, type TileTestResult } from '@/lib/tileTest'
 import { changedTileTemplateError, hasTileZoomRange, translateTileTemplate } from '@/lib/tileTemplate'
@@ -107,6 +109,7 @@ function AddressTest({ address, minZoom, maxZoom, disabled }: AddressTestProps) 
         {running && <Spinner className="h-3.5 w-3.5" />}
         {t('mapLayers.address.test')}
       </button>
+      <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">{t('mapLayers.address.testPrivacy')}</p>
       <div role="status" className="mt-2 empty:mt-0 flex items-start gap-3 text-xs">
         {running && <p className="text-neutral-600 dark:text-neutral-300">{t('mapLayers.address.testRunning')}</p>}
         {result?.kind === 'image' && (
@@ -165,6 +168,8 @@ export default function MapAddressField({
   onChange,
 }: MapAddressFieldProps) {
   const { t } = useTranslation()
+  const userId = useCurrentUserId()
+  const viewportReady = useAccountMapViewport(userId === ANONYMOUS_USER_ID ? undefined : userId)
   const error = changedTileTemplateError(address, storedAddress)
   const empty = address.trim() === ''
   // Clicking the test button also leaves the field, which translates the address.
@@ -259,7 +264,7 @@ export default function MapAddressField({
         address={tested}
         minZoom={translated.minZoom?.toString() ?? minZoom}
         maxZoom={translated.maxZoom?.toString() ?? maxZoom}
-        disabled={empty || error !== null}
+        disabled={empty || error !== null || !viewportReady}
       />
     </div>
   )

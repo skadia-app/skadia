@@ -3,7 +3,7 @@ import * as maplibregl from '@/lib/maplibre'
 import type { StyleSpecification } from 'maplibre-gl'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
-import { saveViewport, type StoredViewport } from '@/lib/mapViewport'
+import { createViewportWriter, type StoredViewport } from '@/lib/mapViewport'
 
 export interface RoutePlannerMapHandle {
   setHoverPoint(p: { lat: number; lng: number } | null): void
@@ -132,14 +132,21 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
       onStyleLoad(map)
     })
 
-    let viewportSaveTimer: ReturnType<typeof setTimeout> | null = null
+    const saveViewport = createViewportWriter()
+    const initialCameraCenter = map.getCenter()
+    let lastLng = initialCameraCenter.lng
+    let lastLat = initialCameraCenter.lat
+    let lastZoom = map.getZoom()
     function scheduleViewportSave() {
-      if (viewportSaveTimer) clearTimeout(viewportSaveTimer)
-      viewportSaveTimer = setTimeout(() => {
-        const c = map.getCenter()
-        const snapshot = getViewportSnapshot()
-        saveViewport({ ...snapshot, center: [c.lng, c.lat], zoom: map.getZoom() })
-      }, 500)
+      const c = map.getCenter()
+      const zoom = map.getZoom()
+      // Resize and style changes also emit moveend without changing the camera.
+      if (c.lng === lastLng && c.lat === lastLat && zoom === lastZoom) return
+      lastLng = c.lng
+      lastLat = c.lat
+      lastZoom = zoom
+      const snapshot = getViewportSnapshot()
+      saveViewport({ ...snapshot, center: [c.lng, c.lat], zoom })
     }
     map.on('moveend', scheduleViewportSave)
     map.on('zoomend', scheduleViewportSave)
@@ -153,7 +160,6 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
     ro.observe(container)
 
     return () => {
-      if (viewportSaveTimer) clearTimeout(viewportSaveTimer)
       ro.disconnect()
       hoverMarkerRef.current?.remove()
       hoverMarkerRef.current = null

@@ -1,7 +1,12 @@
 import { createRef } from 'react'
 import { act, render } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resetAuthSession } from '@/lib/authSession'
+import { beginViewportSession } from '@/lib/mapViewport'
 import type { RoutePlannerMapHandle } from '../RoutePlannerMap'
+
+const api = vi.hoisted(() => vi.fn())
+vi.mock('@/api/client', () => ({ apiClient: api }))
 
 const maplibreMock = vi.hoisted(() => {
   class LngLatBoundsMock {
@@ -39,7 +44,9 @@ const maplibreMock = vi.hoisted(() => {
     addControl = vi.fn()
     on = vi.fn()
     remove = vi.fn()
-    resize = vi.fn()
+    resize = vi.fn(() => {
+      for (const [event, listener] of this.on.mock.calls) if (event === 'moveend') listener()
+    })
     getCenter = vi.fn(() => ({ lng: 11, lat: 47 }))
     getZoom = vi.fn(() => 9)
 
@@ -93,7 +100,7 @@ function renderRoutePlannerMap(fullRouteCoords: [number, number][] = []) {
       initialZoom={9}
       onMapReady={() => {}}
       onMapDispose={() => {}}
-      onStyleLoad={() => {}}
+      onStyleLoad={map => map.resize()}
       onTilesLoadingChange={() => {}}
       fullRouteCoords={fullRouteCoords}
       getViewportSnapshot={() => ({
@@ -112,6 +119,8 @@ function renderRoutePlannerMap(fullRouteCoords: [number, number][] = []) {
 
 describe('RoutePlannerMapHandle', () => {
   beforeEach(() => {
+    resetAuthSession()
+    api.mockReset().mockResolvedValue(null)
     maplibreMock.maps.length = 0
     maplibreMock.markers.length = 0
     vi.stubGlobal(
@@ -122,6 +131,41 @@ describe('RoutePlannerMapHandle', () => {
       },
     )
   })
+
+  afterEach(() => resetAuthSession())
+
+  it.each(['unset', 'stored', 'failed'])(
+    'does not save a %s camera on resize/style load but saves a real pan once',
+    async state => {
+      vi.useFakeTimers()
+      try {
+        if (state === 'stored')
+          api.mockResolvedValueOnce({ center: [11, 47], zoom: 9, viewMode: 'tracks', baseStyle: 'osm' })
+        if (state === 'failed') api.mockRejectedValueOnce(new TypeError('offline'))
+        await beginViewportSession('account').ready
+        const { map } = renderRoutePlannerMap()
+        const emit = (event: string) =>
+          act(() => {
+            for (const [name, listener] of map.on.mock.calls) if (name === event) listener()
+          })
+        act(() => map.resize())
+        emit('style.load')
+        emit('zoomend')
+        await vi.advanceTimersByTimeAsync(600)
+        expect(api.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(0)
+        map.getCenter.mockReturnValue({ lng: 12, lat: 48 })
+        emit('moveend')
+        emit('zoomend')
+        await vi.advanceTimersByTimeAsync(500)
+        const puts = api.mock.calls.filter(([, options]) => options?.method === 'PUT')
+        expect(puts).toHaveLength(1)
+        expect(puts[0]?.[1]?.body).toMatchObject({ center: [12, 48], zoom: 9 })
+      } finally {
+        resetAuthSession()
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it('RoutePlannerMapHandle.setHoverPoint creates+positions marker', () => {
     const { ref, map } = renderRoutePlannerMap()
