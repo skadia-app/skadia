@@ -400,6 +400,8 @@ describe('MapAddressField', () => {
       [502, { code: 'tile_upstream_status', upstream_status: 503 }, /gerade nicht beantworten \(Status 503\)/],
       [502, { code: 'tile_upstream_no_image' }, /nicht mit einem Bild, das die Karte anzeigen kann/],
       [502, { code: 'tile_upstream_redirect' }, /leitet auf eine andere Adresse weiter/],
+      [502, { code: 'secret_missing' }, /fehlt der Schlüssel/],
+      [502, { code: 'secret_unreadable' }, /nicht mehr lesen/],
       [502, { code: 'tile_upstream_too_large' }, /zu groß/],
       [504, { code: 'tile_upstream_timeout' }, /antwortet Skadia nicht/],
       [502, { code: 'tile_upstream_certificate' }, /kein gültiges Zertifikat/],

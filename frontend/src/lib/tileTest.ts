@@ -25,7 +25,19 @@ type TileAnswer =
   /** No answer, or one the browser must not read. */
   | { kind: 'unreachable' }
   /** What only the Skadia server can tell about the map server. */
-  | { kind: 'no_answer' | 'certificate' | 'no_https' | 'busy' | 'redirect' | 'too_large' | 'not_allowed' | 'blocked' }
+  | {
+      kind:
+        | 'no_answer'
+        | 'certificate'
+        | 'no_https'
+        | 'busy'
+        | 'redirect'
+        | 'too_large'
+        | 'not_allowed'
+        | 'blocked'
+        | 'secret_missing'
+        | 'secret_unreadable'
+    }
   /** The Skadia server itself does not answer. */
   | { kind: 'skadia_unreachable' }
 
@@ -112,6 +124,9 @@ async function proxyFailure(response: Response): Promise<TileAnswer | null> {
       return { kind: 'not_allowed' }
     case 'proxy_target_blocked':
       return { kind: 'blocked' }
+    case 'secret_missing':
+    case 'secret_unreadable':
+      return { kind: code }
     default:
       return null
   }
