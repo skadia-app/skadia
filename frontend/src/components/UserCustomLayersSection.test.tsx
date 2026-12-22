@@ -11,6 +11,7 @@ import type { UserMapLayer } from '@/api/mapLayers'
 import { ApiError } from '@/api/client'
 import { findMapLayerTemplate } from '@/lib/mapLayerTemplates'
 import { wms130 } from '@/test/wmsService'
+import { tileGrid, tileLayer, tileTemplate, wmts } from '@/test/wmtsService'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -181,31 +182,55 @@ describe('UserCustomLayersSection', () => {
     })
   })
 
-  it('stores a chosen layer of a map service without further changes', async () => {
-    const service = wms130({ layers: '<Layer><Name>relief</Name><Title>Relief</Title><CRS>EPSG:3857</CRS></Layer>' })
-    vi.stubGlobal('fetch', () => Promise.resolve(new Response(service)))
-    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
-    fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
-    fireEvent.click(screen.getByText(/^Kartendienst durchsuchen/))
-    fireEvent.change(screen.getByLabelText('Adresse des Dienstes'), {
-      target: { value: 'https://maps.example.org/wms' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Ebenen anzeigen', hidden: true }))
-    fireEvent.click(await screen.findByRole('checkbox', { name: /^Relief/, hidden: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    vi.unstubAllGlobals()
-
-    await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledOnce())
-    expect(mockCreateUserMapLayer.mock.calls[0][0]).toMatchObject({
+  it.each([
+    {
+      control: 'checkbox',
+      service: wms130({ layers: '<Layer><Name>relief</Name><Title>Relief</Title><CRS>EPSG:3857</CRS></Layer>' }),
       name: 'Relief',
-      role: 'overlay',
-      url_template: expect.stringMatching(/^https:\/\/maps\.example\.org\/wms\?SERVICE=WMS&.*&LAYERS=relief&STYLES=&/),
+      address: /^https:\/\/maps\.example\.org\/wms\?SERVICE=WMS&.*&LAYERS=relief&STYLES=&/,
       attribution: 'Karten von Beispielland',
-      tile_size: 512,
-      enabled: true,
-    })
-  })
+      size: 512,
+    },
+    {
+      control: 'radio',
+      service: wmts(
+        tileLayer({
+          name: 'relief',
+          content: tileTemplate('https://tiles.example.org/{TileMatrix}/{TileCol}/{TileRow}'),
+        }) + tileGrid(),
+      ),
+      name: 'Karte relief',
+      address: /^https:\/\/tiles\.example\.org\/\{z\}\/\{x\}\/\{y\}$/,
+      attribution: 'Amt &amp; Söhne',
+      size: 256,
+    },
+  ])(
+    'stores a chosen layer of a map service without further changes (%#)',
+    async ({ control, service, name, address, attribution, size }) => {
+      vi.stubGlobal('fetch', () => Promise.resolve(new Response(service)))
+      render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
+      fireEvent.click(screen.getByText(/^Kartendienst durchsuchen/))
+      fireEvent.change(screen.getByLabelText('Adresse des Dienstes'), {
+        target: { value: 'https://maps.example.org/wms' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Ebenen anzeigen', hidden: true }))
+      fireEvent.click(await screen.findByRole(control, { name: /^(?:Relief|Karte relief)/, hidden: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      vi.unstubAllGlobals()
+
+      await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledOnce())
+      expect(mockCreateUserMapLayer.mock.calls[0][0]).toMatchObject({
+        name,
+        role: 'overlay',
+        url_template: expect.stringMatching(address),
+        attribution,
+        tile_size: size,
+        enabled: true,
+      })
+    },
+  )
 
   it('offers templates only for new layers', async () => {
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })

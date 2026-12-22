@@ -1,9 +1,9 @@
 // Loads what a map service says about itself (its capabilities) directly in
 // the browser and offers its layers as settings for a map layer.
-import { addressText, requestParameter, serviceAddress } from '@/lib/mapServiceAddress'
+import { capabilitiesAddresses, serviceAddress } from '@/lib/mapServiceAddress'
 import { type MapService, readable } from '@/lib/serviceCapabilities'
-import { addParameters } from '@/lib/wmsAddress'
 import { parseWmsCapabilities } from '@/lib/wmsCapabilities'
+import { parseWmtsCapabilities } from '@/lib/wmtsCapabilities'
 
 const MAX_BYTES = 10 * 1024 * 1024
 const TIMEOUT_MS = 20_000
@@ -27,14 +27,6 @@ export type MapServiceProblem =
   | { kind: 'service_error'; message: string }
 
 export type MapServiceResult = { service: MapService } | { problem: MapServiceProblem }
-
-function capabilitiesAddress(entered: string): string | null {
-  const address = serviceAddress(entered)
-  if (address === null) return null
-  // A version in the address was chosen on purpose; without one the service names its latest.
-  const version = requestParameter(entered, 'version')
-  return addParameters(addressText(address), ['SERVICE=WMS', ...(version ? [version] : []), 'REQUEST=GetCapabilities'])
-}
 
 /** Reads an answer up to the limit, null when it is larger. */
 async function readLimited(response: Response): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -80,11 +72,47 @@ export function decodeXml(bytes: Uint8Array, contentType: string | null): string
   }
 }
 
+/** Problems after which the other kind of service is asked for. Error pages often forbid access by browsers. */
+const TRY_OTHER_KIND: readonly MapServiceProblem['kind'][] = [
+  'refused',
+  'no_service',
+  'no_layers',
+  'service_error',
+  'unreachable',
+]
+
+/** Problems by how much they explain, when both kinds of service fail. */
+const MOST_HELPFUL: readonly MapServiceProblem['kind'][] = [
+  'too_large',
+  'timeout',
+  'service_error',
+  'refused',
+  'no_layers',
+  'unreachable',
+  'no_service',
+]
+
 /** Resolves to null when `signal` stops it. */
 export async function loadMapService(entered: string, signal: AbortSignal): Promise<MapServiceResult | null> {
-  const address = capabilitiesAddress(entered)
-  if (address === null) return { problem: { kind: 'invalid_address' } }
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  const problems: MapServiceProblem[] = []
+  for (const address of capabilitiesAddresses(entered)) {
+    const result = await loadCapabilities(address, entered, signal, timeout)
+    if (result === null) return null
+    if ('service' in result) return result
+    problems.push(result.problem)
+    if (!TRY_OTHER_KIND.includes(result.problem.kind)) break
+  }
+  problems.sort((a, b) => MOST_HELPFUL.indexOf(a.kind) - MOST_HELPFUL.indexOf(b.kind))
+  return { problem: problems[0] ?? { kind: 'invalid_address' } }
+}
+
+async function loadCapabilities(
+  address: string,
+  entered: string,
+  signal: AbortSignal,
+  timeout: AbortSignal,
+): Promise<MapServiceResult | null> {
   let status: number
   let xml: string
   try {
@@ -119,7 +147,7 @@ export function parseMapService(xml: string, entered: string): MapServiceResult 
   if (/^(?:ServiceExceptionReport|ExceptionReport)$/.test(root.localName)) {
     return { problem: { kind: 'service_error', message: readable(root.textContent ?? '', MAX_MESSAGE) } }
   }
-  const service = parseWmsCapabilities(root, address)
+  const service = parseWmsCapabilities(root, address) ?? parseWmtsCapabilities(root, address)
   if (service === null) return { problem: { kind: 'no_service' } }
   return service.layers.length > 0 ? { service } : { problem: { kind: 'no_layers' } }
 }

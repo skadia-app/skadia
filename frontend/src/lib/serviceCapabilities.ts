@@ -1,17 +1,18 @@
 // What the capabilities of all kinds of map services have in common: how they
 // are read and what the list of their layers needs.
-import { type MapArea, MAX_LATITUDE, MAX_LONGITUDE } from '@/lib/mapLayerArea'
+import { areaFields, type MapArea, MAX_LATITUDE, MAX_LONGITUDE } from '@/lib/mapLayerArea'
 import { escapeHtml, htmlLink } from '@/lib/html'
 import {
   ATTRIBUTION_LINK_ADDITION,
   ATTRIBUTION_MAX_LENGTH,
+  layerToForm,
   type MapLayerForm,
   NAME_MAX_LENGTH,
 } from '@/lib/mapLayerForm'
 import type { MapLayerRole } from '@/api/mapLayers'
 
 /** Why the map cannot show a layer. */
-export type LayerProblem = 'projection' | 'scale' | 'format' | 'size'
+export type LayerProblem = 'projection' | 'scale' | 'format' | 'size' | 'grid' | 'levelNames' | 'parameters'
 
 export interface MapServiceLayer {
   /** Name in requests. */
@@ -77,10 +78,10 @@ export const text = (element: Element, ...path: string[]): string | null =>
 export const identifier = (element: Element, ...path: string[]): string | null =>
   descend(element, ...path)?.textContent?.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '') || null
 
-/** Terms of the provider, null when it names none or only the keyword for that. */
+/** Terms of the provider, null when it names none or only a word or dash for that. */
 export function terms(element: Element, ...path: string[]): string | null {
   const found = text(element, ...path)
-  return found?.toLowerCase() === 'none' ? null : found
+  return found && /^(?:none|-)$/i.test(found) ? null : found
 }
 
 /** Address that an element links to. */
@@ -129,7 +130,7 @@ export function boundingArea(sides: (string | null | undefined)[]): MapArea | nu
 }
 
 /** Name of a map with the given layers. */
-export const layerName = (titles: string[]): string => [...titles.join(', ')].slice(0, NAME_MAX_LENGTH).join('')
+const layerName = (titles: string[]): string => [...titles.join(', ')].slice(0, NAME_MAX_LENGTH).join('')
 
 /** Source of a layer. */
 export interface Credit {
@@ -138,7 +139,7 @@ export interface Credit {
 }
 
 /** Sources of a map, linked when they fit. Without any the provider is named. */
-export function attributionOf(provider: string | null, sources: Credit[] = []): string {
+function attributionOf(provider: string | null, sources: Credit[]): string {
   const named = new Map<string, Credit>()
   for (const credit of sources) {
     if (!named.get(credit.title)?.url) named.set(credit.title, credit)
@@ -154,4 +155,39 @@ export function attributionOf(provider: string | null, sources: Credit[] = []): 
   const characters = [...plain].slice(0, ATTRIBUTION_MAX_LENGTH - 1)
   while (escapeHtml(characters.join('')).length >= ATTRIBUTION_MAX_LENGTH) characters.pop()
   return `${escapeHtml(characters.join('').trimEnd())}…`
+}
+
+/** Styles without repeated names; of those with the same name the last one counts. */
+export const uniqueStyles = (styles: MapServiceLayer['styles']): MapServiceLayer['styles'] => [
+  ...new Map(styles.map(style => [style.name, style])).values(),
+]
+
+interface RasterMap {
+  /** Titles of the layers it shows. */
+  titles: string[]
+  role: MapLayerRole
+  address: string
+  provider: string | null
+  credits: Credit[]
+  minZoom: number
+  maxZoom: number
+  tileSize: 256 | 512
+  area: MapArea | null
+}
+
+/** The form fields for a map found in a service or list. */
+export function rasterForm(map: RasterMap): MapLayerForm<'raster_tiles'> {
+  return layerToForm({
+    name: layerName(map.titles),
+    role: map.role,
+    source_kind: 'raster_tiles' as const,
+    url_template: map.address,
+    attribution: attributionOf(map.provider, map.credits),
+    min_zoom: map.minZoom,
+    max_zoom: map.maxZoom,
+    tile_size: map.tileSize,
+    default_opacity: 100,
+    labels_peaks: false,
+    ...(map.area && areaFields(map.area)),
+  })
 }
