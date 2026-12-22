@@ -303,6 +303,108 @@ func TestSegmentRecalculationRunClaimsOnlyQueuedOrStaleRunning(t *testing.T) {
 	}
 }
 
+func TestReleasedSegmentRecalculationActivityIsClaimedAgain(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := context.Background()
+	clearPendingSegmentRecalculationRuns(t, db)
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Release Claim")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 5, 9, 0, 0, 0, time.UTC))
+	insertSegmentRecalculationRunActivity(t, db, runID, activityID, userID, "queued", nil)
+
+	claim := func() *SegmentRecalculationActivityClaim {
+		t.Helper()
+		c, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Hour)
+		if err != nil {
+			t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
+		}
+		return c
+	}
+	first := claim()
+	if first == nil || claim() != nil {
+		t.Fatalf("first claim = %#v, want the activity claimed once", first)
+	}
+	if err := db.ReleaseSegmentRecalculationActivity(ctx, *first); err != nil {
+		t.Fatal(err)
+	}
+	second := claim()
+	if second == nil || second.ActivityID != activityID {
+		t.Fatalf("claim after release = %#v, want %s", second, activityID)
+	}
+	// A late release of the first claim must not take the second one away.
+	if err := db.ReleaseSegmentRecalculationActivity(ctx, *first); err != nil {
+		t.Fatal(err)
+	}
+	if again := claim(); again != nil {
+		t.Fatalf("claim after a stale release = %#v, want none", again)
+	}
+}
+
+func TestSegmentRecalculationRunsOfImportsWaitForOthers(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := context.Background()
+	clearPendingSegmentRecalculationRuns(t, db)
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 5, 9, 0, 0, 0, time.UTC))
+
+	importedID, _ := insertVersioningTestSegment(t, db, userID, "Imported First")
+	importRunID := insertSegmentRecalculationRun(t, db, importedID, userID)
+	insertSegmentRecalculationRunActivity(t, db, importRunID, activityID, userID, "queued", nil)
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE segment_recalculation_runs
+		SET metadata = jsonb_build_object('source', $2::text), created_at = NOW() - INTERVAL '1 hour'
+		WHERE id = $1`, importRunID, SegmentImportRunSource); err != nil {
+		t.Fatalf("mark import run: %v", err)
+	}
+	editedID, _ := insertVersioningTestSegment(t, db, userID, "Edited Later")
+	editRunID := insertSegmentRecalculationRun(t, db, editedID, userID)
+	insertSegmentRecalculationRunActivity(t, db, editRunID, activityID, userID, "queued", nil)
+
+	for _, want := range []string{editRunID, importRunID} {
+		claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
+		if err != nil {
+			t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
+		}
+		if claim == nil || claim.RunID != want {
+			t.Fatalf("claim = %#v, want run %s", claim, want)
+		}
+	}
+}
+
+func TestSegmentRecalculationRefreshDue(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := context.Background()
+	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Refresh Due")
+	runID := insertSegmentRecalculationRun(t, db, segmentID, userID)
+
+	for _, tc := range []struct {
+		status            string
+		processed, failed int
+		want              bool
+	}{
+		{"running", 1, 0, false},
+		{"running", 0, 1, false},
+		{"running", segmentRecalculationRefreshEvery, 0, true},
+		{"running", segmentRecalculationRefreshEvery - 1, 1, true},
+		{"running", segmentRecalculationRefreshEvery, 1, false},
+		{"completed", segmentRecalculationRefreshEvery + 1, 0, true},
+		{"failed", 0, 1, true},
+	} {
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE segment_recalculation_runs
+			SET status = $2, processed_activities = $3, failed_activities = $4, total_activities = $3::int + $4::int
+			WHERE id = $1`, runID, tc.status, tc.processed, tc.failed); err != nil {
+			t.Fatalf("set run progress: %v", err)
+		}
+		due, err := db.SegmentRecalculationRefreshDue(ctx, runID)
+		if err != nil {
+			t.Fatalf("SegmentRecalculationRefreshDue: %v", err)
+		}
+		if due != tc.want {
+			t.Errorf("%s after %d processed and %d failed activities: due = %v, want %v", tc.status, tc.processed, tc.failed, due, tc.want)
+		}
+	}
+}
+
 func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()

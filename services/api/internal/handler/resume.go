@@ -26,7 +26,33 @@ var resumableJobTypes = map[string]bool{
 	"recalc_best_efforts_all": true,
 }
 
-var segmentRecalculationWorkerRunning atomic.Bool
+var segmentRecalculationWorker singleWorker
+
+// singleWorker runs work at most once at a time in this process. A request
+// made while the work is ending repeats it, so that no request is lost.
+type singleWorker struct{ running, requested atomic.Bool }
+
+// request passes the work to start in the background, unless it is already
+// running, and reports whether it did.
+func (w *singleWorker) request(start func(run func(ctx context.Context)), work func(ctx context.Context)) bool {
+	w.requested.Store(true)
+	if !w.running.CompareAndSwap(false, true) {
+		return false
+	}
+	start(func(ctx context.Context) {
+		for {
+			func() {
+				defer w.running.Store(false)
+				w.requested.Store(false)
+				work(ctx)
+			}()
+			if !w.requested.Load() || ctx.Err() != nil || !w.running.CompareAndSwap(false, true) {
+				return
+			}
+		}
+	})
+	return true
+}
 
 // maxResumableJobAge is the maximum age of a job that can be resumed.
 // Jobs older than this are considered truly stuck and will be marked as failed.
@@ -145,42 +171,66 @@ func (h *Handler) resumeSegmentRecalculationRuns(ctx context.Context) {
 }
 
 func (h *Handler) startSegmentRecalculationRuns(reason string) {
-	if !segmentRecalculationWorkerRunning.CompareAndSwap(false, true) {
+	jobID := "segment-recalculation-runs-" + uuid.NewString()
+	started := segmentRecalculationWorker.request(func(run func(ctx context.Context)) {
+		shutdown.Go(jobID, run)
+	}, h.processSegmentRecalculationRuns)
+	if !started {
 		slog.Debug("segment recalculation worker already running", "reason", reason)
 		return
 	}
-	jobID := "segment-recalculation-runs-" + uuid.NewString()
-	shutdown.Go(jobID, func(ctx context.Context) {
-		defer segmentRecalculationWorkerRunning.Store(false)
-		workerID := "api-segment-recalculation"
-		for {
-			claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, workerID, 5*time.Minute)
-			if err != nil {
-				slog.Warn("resume: claim segment recalculation activity failed", "error", err)
-				return
-			}
-			if claim == nil {
-				return
-			}
-			if err := h.recomputeSegmentEffortsForActivityInRun(ctx, *claim); err != nil {
-				if errors.Is(err, database.ErrSegmentRecalculationObsolete) {
-					if skipErr := h.DB.SkipObsoleteSegmentRecalculationActivity(ctx, *claim); skipErr != nil {
-						slog.Warn("resume: skip obsolete segment recalculation activity failed", "run_id", claim.RunID, "error", skipErr)
-					}
-					continue
-				}
-				slog.Warn("resume: segment recalculation activity failed",
-					"run_id", claim.RunID,
-					"segment_id", claim.SegmentID,
-					"activity_id", claim.ActivityID,
-					"error_code", "activity_failed")
-				if failErr := h.DB.FailSegmentRecalculationActivity(ctx, *claim, err.Error()); failErr != nil {
-					slog.Warn("resume: mark segment recalculation activity failed", "run_id", claim.RunID, "error", failErr)
-				}
-			}
-		}
-	})
 	slog.Debug("segment recalculation worker started", "job_id", jobID, "reason", reason)
+}
+
+func (h *Handler) processSegmentRecalculationRuns(ctx context.Context) {
+	workerID := "api-segment-recalculation"
+	for {
+		claim, err := h.DB.ClaimNextSegmentRecalculationActivity(ctx, workerID, 5*time.Minute)
+		if err != nil {
+			slog.Warn("resume: claim segment recalculation activity failed", "error", err)
+			return
+		}
+		if claim == nil {
+			return
+		}
+		err = h.recomputeSegmentEffortsForActivityInRun(ctx, *claim)
+		if err != nil {
+			h.endFailedSegmentRecalculation(ctx, *claim, err)
+		}
+		switch {
+		case errors.Is(err, database.ErrSegmentRecalculationObsolete):
+			continue
+		case err != nil && ctx.Err() != nil:
+			return
+		}
+		h.refreshRecalculatedSegment(ctx, *claim)
+	}
+}
+
+// endFailedSegmentRecalculation records why a claimed activity was not
+// recalculated: a newer run replaced this one, the process is stopping and the
+// next worker takes over, or the recalculation failed.
+func (h *Handler) endFailedSegmentRecalculation(ctx context.Context, claim database.SegmentRecalculationActivityClaim, cause error) {
+	var action string
+	var err error
+	switch {
+	case errors.Is(cause, database.ErrSegmentRecalculationObsolete):
+		action, err = "skip obsolete", h.DB.SkipObsoleteSegmentRecalculationActivity(ctx, claim)
+	case ctx.Err() != nil:
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		action, err = "release", h.DB.ReleaseSegmentRecalculationActivity(releaseCtx, claim)
+	default:
+		slog.Warn("resume: segment recalculation activity failed",
+			"run_id", claim.RunID,
+			"segment_id", claim.SegmentID,
+			"activity_id", claim.ActivityID,
+			"error_code", "activity_failed")
+		action, err = "mark failed", h.DB.FailSegmentRecalculationActivity(ctx, claim, cause.Error())
+	}
+	if err != nil {
+		slog.Warn("resume: end segment recalculation activity failed", "action", action, "run_id", claim.RunID, "error", err)
+	}
 }
 
 func (h *Handler) deploymentProfile() string {

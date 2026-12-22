@@ -18,6 +18,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -25,7 +26,6 @@ type segmentPointData struct {
 	Index typedef.MessageIndex
 	Lat   float64
 	Lng   float64
-	Ele   float64
 }
 
 // parsedSegmentData holds the pure decode output of a segment FIT file.
@@ -80,15 +80,10 @@ func decodeSegment(raw []byte) (parsedSegmentData, error) {
 			}
 			lat := float64(sp.PositionLat) * (180.0 / math.Pow(2, 31))
 			lng := float64(sp.PositionLong) * (180.0 / math.Pow(2, 31))
-			var ele float64
-			if sp.EnhancedAltitude != basetype.Uint32Invalid {
-				ele = float64(sp.EnhancedAltitude)/5.0 - 500.0
-			}
 			points = append(points, segmentPointData{
 				Index: sp.MessageIndex,
 				Lat:   lat,
 				Lng:   lng,
-				Ele:   ele,
 			})
 		}
 	}
@@ -113,13 +108,14 @@ func decodeSegment(raw []byte) (parsedSegmentData, error) {
 	coords := make([]string, len(points))
 	hashParts := make([]string, len(points))
 	for i, p := range points {
-		coords[i] = fmt.Sprintf("[%.7f,%.7f,%.2f]", p.Lng, p.Lat, p.Ele)
+		coords[i] = fmt.Sprintf("[%.7f,%.7f]", p.Lng, p.Lat)
 		hashParts[i] = fmt.Sprintf("%.5f,%.5f", p.Lat, p.Lng)
 	}
 	trackGeoJSON := fmt.Sprintf(`{"type":"LineString","coordinates":[%s]}`, strings.Join(coords, ","))
 
-	// Compute route_hash: SHA256 of coordinate string
-	h := sha256.Sum256([]byte(strings.Join(hashParts, "|")))
+	// The same course can be a segment of several sports.
+	sportGroup := fitSportToSegmentGroup(segSport)
+	h := sha256.Sum256([]byte(sportGroup + "|" + strings.Join(hashParts, "|")))
 	routeHash := hex.EncodeToString(h[:])
 
 	// Use UUID as name fallback
@@ -135,15 +131,16 @@ func decodeSegment(raw []byte) (parsedSegmentData, error) {
 	return parsedSegmentData{
 		Name:         name,
 		UUID:         segUUID,
-		SportGroup:   fitSportToSegmentGroup(segSport),
+		SportGroup:   sportGroup,
 		TrackGeoJSON: trackGeoJSON,
 		RouteHash:    routeHash,
 		FileTS:       fileTS,
 	}, nil
 }
 
-// processSegmentFIT parses a Garmin segment FIT file (FileType 34) and inserts
-// a new segment into the database if it is not already present.
+// processSegmentFIT stores the segment of a Garmin segment FIT file (FileType
+// 34) as a private one-way segment, unless the user already has or sees the
+// same one.
 // If the SegmentId message has Enabled=false the file is silently skipped.
 func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
 	parsed, err := decodeSegment(data)
@@ -165,89 +162,40 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		return nil
 	}
 
-	// Exact duplicate check
-	var existingID string
-	err = db.Pool.QueryRow(ctx,
-		`SELECT id FROM segments WHERE route_hash = $1 LIMIT 1`,
-		parsed.RouteHash,
-	).Scan(&existingID)
-	if err == nil {
-		slog.Debug("processSegmentFIT: exact route_hash duplicate, skipping", "segment_id", existingID)
+	oneWay := false
+	segmentID, created, err := db.ImportSegment(ctx, userID, &model.SegmentCreate{
+		Name:          parsed.Name,
+		SportGroup:    parsed.SportGroup,
+		SegmentType:   "standard",
+		TerrainType:   "standard",
+		ClimbType:     "standard",
+		Visibility:    "private",
+		Bidirectional: &oneWay,
+		GeoJSONTrack:  parsed.TrackGeoJSON,
+		RouteHash:     &parsed.RouteHash,
+	})
+	if err != nil {
+		return fmt.Errorf("processSegmentFIT: import segment: %w", err)
+	}
+	if segmentID == "" {
+		slog.Debug("processSegmentFIT: similar segment exists, skipping")
 		return nil
 	}
-
-	// Spatial duplicate check: ST_DWithin + Hausdorff distance < 30m
-	var spatialID string
-	err = db.Pool.QueryRow(ctx, `
-		SELECT s.id FROM segments s
-		JOIN LATERAL (
-			SELECT track FROM segment_versions
-			WHERE segment_id = s.id
-			ORDER BY version_number DESC
-			LIMIT 1
-		) sv ON true
-		WHERE ST_DWithin(
-			sv.track::geography,
-			ST_SetSRID(ST_GeomFromGeoJSON($1), 4326)::geography,
-			100
-		)
-		AND ST_HausdorffDistance(
-			ST_Transform(sv.track, 3857),
-			ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1), 4326), 3857)
-		) < 30
-		LIMIT 1`,
-		parsed.TrackGeoJSON,
-	).Scan(&spatialID)
-	if err == nil {
-		slog.Debug("processSegmentFIT: spatial duplicate found, skipping", "segment_id", spatialID)
-		return nil
+	if created {
+		slog.Info("processSegmentFIT: segment imported", "id", segmentID, "sport_group", parsed.SportGroup)
 	}
 
-	// Insert segment
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("processSegmentFIT: begin tx: %w", err)
+	// Later activities are matched when they arrive. This run covers the stored
+	// ones. The fixed key makes it happen once per segment, also when an earlier
+	// import stopped before it was queued.
+	if _, _, err := db.SeedSegmentRecalculationRun(ctx, userID, database.SegmentRecalculationScope{
+		SegmentID:      segmentID,
+		OwnerUserID:    userID,
+		OperationID:    "segment-import",
+		IdempotencyKey: "segment-import:" + segmentID,
+	}, "segment import", map[string]any{"source": database.SegmentImportRunSource}); err != nil {
+		return fmt.Errorf("processSegmentFIT: queue activity matching: %w", err)
 	}
-	defer tx.Rollback(ctx)
-
-	var segmentID string
-	err = tx.QueryRow(ctx, `
-		INSERT INTO segments (created_by, name, sport_group, segment_type, segment_type_meta, route_hash, visibility)
-		VALUES ($1, $2, $3, 'route', '{}', $4, 'private')
-		RETURNING id`,
-		userID, parsed.Name, parsed.SportGroup, parsed.RouteHash,
-	).Scan(&segmentID)
-	if err != nil {
-		return fmt.Errorf("processSegmentFIT: insert segment: %w", err)
-	}
-
-	// Insert first segment_version with track geometry
-	_, err = tx.Exec(ctx, `
-		WITH g AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) AS geom)
-		INSERT INTO segment_versions (segment_id, version_number, track, start_point, end_point, valid_from, created_by)
-		SELECT $1, 1, g.geom, ST_StartPoint(g.geom), ST_EndPoint(g.geom), CURRENT_DATE, $3
-		FROM g`,
-		segmentID, parsed.TrackGeoJSON, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("processSegmentFIT: insert segment_version: %w", err)
-	}
-
-	// Update distance_m via PostGIS
-	_, err = tx.Exec(ctx, `
-		UPDATE segments SET distance_m = (
-			SELECT ST_Length(track::geography)
-			FROM segment_versions WHERE segment_id = $1 AND version_number = 1
-		) WHERE id = $1`, segmentID)
-	if err != nil {
-		return fmt.Errorf("processSegmentFIT: update distance: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("processSegmentFIT: commit: %w", err)
-	}
-
-	slog.Info("processSegmentFIT: segment imported", "id", segmentID, "sport_group", parsed.SportGroup)
 	return nil
 }
 

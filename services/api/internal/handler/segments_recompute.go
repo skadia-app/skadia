@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -118,35 +119,9 @@ func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmen
 
 	// Collect new efforts in-memory before opening the transaction — all reads
 	// and pure computation with no side effects.
-	// collectSegmentEfforts applies the same spatial pre-filter as the full
-	// recompute path (GetSpatialCandidateSegments) so only the relevant segment
-	// will produce efforts for this (activity_id, segment_id) pair.
-	allEfforts, checkpointMatches, matchedSegmentIDs, _, _, err := collectSegmentEfforts(ctx, h.DB, activityID, userID, act.SportType, subType, act.GearID, act.StartedAt)
+	efforts, checkpointEfforts, _, _, _, err := collectSegmentEfforts(ctx, h.DB, activityID, userID, act.SportType, subType, act.GearID, act.StartedAt, segmentID)
 	if err != nil {
 		return fmt.Errorf("collect new efforts for segment rematch: %w", err)
-	}
-
-	// Filter to only the target segmentID.
-	//
-	// collectSegmentEfforts may return efforts for all segments that spatially
-	// overlap the activity's bbox, not just the requested one.  When the caller
-	// loops over N overlapping segments and calls this function for each, the
-	// DELETE targets only (segment_id, activity_id) — but inserting the full
-	// allEfforts slice would re-insert efforts for segments that were not DELETEd,
-	// silently duplicating them.  Primary key uuid-default does not catch this.
-	// Filter here to make the function semantics honest: recompute exactly the
-	// (segmentID, activityID) tuple.  (R3-1)
-	efforts := make([]*model.SegmentEffort, 0, len(allEfforts))
-	for _, e := range allEfforts {
-		if e.SegmentID == segmentID {
-			efforts = append(efforts, e)
-		}
-	}
-	checkpointEfforts := make([]model.CheckpointMatchedEffort, 0, len(checkpointMatches))
-	for _, match := range checkpointMatches {
-		if match.Effort != nil && match.Effort.SegmentID == segmentID {
-			checkpointEfforts = append(checkpointEfforts, match)
-		}
 	}
 
 	tx, err := h.beginTx(ctx)
@@ -163,12 +138,9 @@ func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmen
 	}
 
 	// Update ranks outside the transaction — non-critical, idempotent.
-	matchedSegmentIDs[segmentID] = struct{}{}
-	for segID := range matchedSegmentIDs {
-		if err := h.DB.UpdateSegmentEffortRanks(ctx, segID); err != nil {
-			slog.Warn("segment recompute: update ranks failed",
-				"segment_id", segID, "activity_id", activityID, "error", err)
-		}
+	if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
+		slog.Warn("segment recompute: update ranks failed",
+			"segment_id", segmentID, "activity_id", activityID, "error", err)
 	}
 	return nil
 }
@@ -186,21 +158,9 @@ func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, c
 		subType = *act.SubType
 	}
 
-	allEfforts, checkpointMatches, _, _, _, err := collectSegmentEfforts(ctx, h.DB, claim.ActivityID, claim.UserID, act.SportType, subType, act.GearID, act.StartedAt)
+	efforts, checkpointEfforts, _, _, _, err := collectSegmentEfforts(ctx, h.DB, claim.ActivityID, claim.UserID, act.SportType, subType, act.GearID, act.StartedAt, claim.SegmentID)
 	if err != nil {
 		return fmt.Errorf("collect efforts for segment recalculation run: %w", err)
-	}
-	efforts := make([]*model.SegmentEffort, 0, len(allEfforts))
-	for _, e := range allEfforts {
-		if e.SegmentID == claim.SegmentID {
-			efforts = append(efforts, e)
-		}
-	}
-	checkpointEfforts := make([]model.CheckpointMatchedEffort, 0, len(checkpointMatches))
-	for _, match := range checkpointMatches {
-		if match.Effort != nil && match.Effort.SegmentID == claim.SegmentID {
-			checkpointEfforts = append(checkpointEfforts, match)
-		}
 	}
 
 	tx, err := h.beginTx(ctx)
@@ -222,13 +182,31 @@ func (h *Handler) recomputeSegmentEffortsForActivityInRun(ctx context.Context, c
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit segment recalculation activity tx: %w", err)
 	}
+	return nil
+}
+
+// refreshRecalculatedSegment refreshes the ranks and observations of a run's
+// segment once the run is finished, and now and then before that. Ranks cover
+// all efforts; observation rebuilding is limited to the newest 1000 active
+// efforts, so older efforts may still lack observations. Batching avoids
+// repeated segment-wide work after every activity. The final refresh also
+// takes place while the process is stopping.
+func (h *Handler) refreshRecalculatedSegment(ctx context.Context, claim database.SegmentRecalculationActivityClaim) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	due, err := h.DB.SegmentRecalculationRefreshDue(ctx, claim.RunID)
+	if err != nil {
+		slog.Warn("segment recalculation run: read progress failed", "run_id", claim.RunID, "error", err)
+	}
+	if !due && err == nil {
+		return
+	}
 	if err := h.DB.UpdateSegmentEffortRanks(ctx, claim.SegmentID); err != nil {
 		slog.Warn("segment recalculation run: update ranks failed", "segment_id", claim.SegmentID, "error", err)
 	}
 	if _, err := h.DB.RebuildTargetObservationsFromSegmentEfforts(ctx, claim.SegmentID, 1000); err != nil {
 		slog.Warn("segment recalculation run: rebuild target observations failed", "segment_id", claim.SegmentID, "error", err)
 	}
-	return nil
 }
 
 // RecomputeEffortsForActivity re-matches a single activity against all

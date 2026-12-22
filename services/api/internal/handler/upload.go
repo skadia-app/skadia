@@ -108,8 +108,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 	// Route monitoring FIT files (health data, no activity created)
 	if format == "fit" {
-		ftype := garmin.ReadFITFileType(decompressed)
-		handled, routeErr := garmin.RouteFITByType(r.Context(), h.DB, h.ShadowFS, decompressed, userID, ftype)
+		ftype, handled, routeErr := h.routeFIT(r.Context(), userID, decompressed)
 		if routeErr != nil {
 			sz := int64(len(decompressed))
 			tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
@@ -475,4 +474,15 @@ func (h *Handler) uploadOverlapID(ctx context.Context, userID string, data *mode
 	}
 	slog.Warn("activity time overlaps with existing", "existing_id", overlap.ID)
 	return overlap.ID
+}
+
+// routeFIT stores the content of a FIT file that is not an activity. handled
+// is false if the file has to go through the activity import.
+func (h *Handler) routeFIT(ctx context.Context, userID string, data []byte) (ftype uint8, handled bool, err error) {
+	ftype = garmin.ReadFITFileType(data)
+	handled, err = garmin.RouteFITByType(ctx, h.DB, h.ShadowFS, data, userID, ftype)
+	if err == nil && garmin.ImportTypeForFITType(ftype) == model.ImportTypeSegment {
+		h.startSegmentRecalculationRuns("segment-import")
+	}
+	return ftype, handled, err
 }

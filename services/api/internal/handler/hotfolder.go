@@ -107,8 +107,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 
 	// 6. FIT file type routing — non-activity FITs go to health tables, not activity import
 	if format == "fit" {
-		ftype := garmin.ReadFITFileType(decompressed)
-		handled, routeErr := garmin.RouteFITByType(ctx, h.DB, h.ShadowFS, decompressed, userID, ftype)
+		ftype, handled, routeErr := h.routeFIT(ctx, userID, decompressed)
 		if routeErr != nil {
 			tracker.Error(ctx, routeErr)
 			return routeErr

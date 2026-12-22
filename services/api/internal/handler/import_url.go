@@ -244,8 +244,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	// before attempting activity parse. Without this, monitoring FITs would be
 	// treated as broken activities. Mirrors the pattern in upload.go and hotfolder.go.
 	if format == "fit" {
-		ftype := garmin.ReadFITFileType(fileBytes)
-		handled, routeErr := garmin.RouteFITByType(ctx, h.DB, h.ShadowFS, fileBytes, userID, ftype)
+		ftype, handled, routeErr := h.routeFIT(ctx, userID, fileBytes)
 		if routeErr != nil {
 			sz := int64(len(fileBytes))
 			monTracker := h.DB.NewImportTracker(ctx, userID, "url", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))

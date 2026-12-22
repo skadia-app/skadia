@@ -570,3 +570,76 @@ func activeTestLeaderboardEquivalenceGroup(t *testing.T, db *DB, segmentID, vers
 	}
 	return groupID
 }
+
+func TestImportSegmentComparesActiveVersion(t *testing.T) {
+	const currentTrack = `{"type":"LineString","coordinates":[[8,49],[8.01,49.01]]}`
+	const laterTrack = `{"type":"LineString","coordinates":[[8,49],[8.03,49.03]]}`
+	for _, versionState := range []string{"rolled back", "scheduled future"} {
+		t.Run(versionState, func(t *testing.T) {
+			db, userID := segmentPRTestDB(t)
+			ctx := context.Background()
+			segmentID, versionID := insertVersioningTestSegment(t, db, userID, "Versioned import course")
+			fixtureIDs := []string{segmentID}
+			t.Cleanup(func() {
+				if _, err := db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = ANY($1::uuid[])`, fixtureIDs); err != nil {
+					t.Error(err)
+				}
+			})
+
+			if versionState == "rolled back" {
+				revision, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, userID, false, model.SegmentGeometryUpdate{
+					OperationID:         "import-version-" + uuid.NewString(),
+					TrackGeoJSON:        json.RawMessage(laterTrack),
+					EquivalenceDecision: "new_group",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.RollbackSegmentVersionRevision(ctx, segmentID, revision.ID, userID, false, "restore course geometry"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				future := time.Now().UTC().Add(24 * time.Hour)
+				if _, err := db.Pool.Exec(ctx, `UPDATE segment_versions SET valid_until_at = $2 WHERE id = $1`, versionID, future); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Pool.Exec(ctx, `
+					INSERT INTO segment_versions (
+						segment_id, version_number, track, start_point, end_point, valid_from, created_by,
+						valid_from_at, validity_basis, matching_contract_key, matching_contract_version, published_at
+					)
+					SELECT $1, 2, track, ST_StartPoint(track), ST_EndPoint(track), CURRENT_DATE, $2,
+					       $3, 'editor_asserted', 'course_gps_v1', 1, NOW()
+					FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($4), 4326) AS track) geometry
+				`, segmentID, userID, future, laterTrack); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			for _, tc := range []struct {
+				name    string
+				track   string
+				created bool
+			}{
+				{name: "active course stays deduplicated", track: currentTrack},
+				{name: "inactive course can be imported", track: laterTrack, created: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					// A fresh file identity forces geometry comparison rather than hash reuse.
+					hash := "segment-version-import-" + uuid.NewString()
+					id, created, err := db.ImportSegment(ctx, userID, &model.SegmentCreate{
+						Name: "Imported version course", SportGroup: "bike", SegmentType: "standard",
+						TerrainType: "standard", ClimbType: "standard", Visibility: "private",
+						GeoJSONTrack: tc.track, RouteHash: &hash,
+					})
+					if id != "" {
+						fixtureIDs = append(fixtureIDs, id)
+					}
+					if err != nil || created != tc.created || (id != "") != tc.created {
+						t.Fatalf("ImportSegment = %q, %v, %v; want created %v", id, created, err, tc.created)
+					}
+				})
+			}
+		})
+	}
+}

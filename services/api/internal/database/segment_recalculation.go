@@ -366,6 +366,10 @@ SELECT $1, id, user_id
 FROM candidate_activity
 ON CONFLICT (run_id, activity_id) DO NOTHING`
 
+// SegmentImportRunSource is the metadata source of runs queued by an import. An
+// export can contain hundreds of segments, so these runs wait for all others.
+const SegmentImportRunSource = "segment_import"
+
 func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerID string, ttl time.Duration) (*SegmentRecalculationActivityClaim, error) {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
@@ -380,22 +384,30 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	var claim SegmentRecalculationActivityClaim
 	err = tx.QueryRow(ctx, `
 		WITH picked AS (
-			SELECT ra.run_id,
+			-- The first run with a free activity, so that a claim does not read
+			-- the activities of all pending runs.
+			SELECT r.id AS run_id,
 			       r.segment_id,
 			       ra.activity_id,
 			       ra.user_id,
 			       r.generation,
 			       r.requested_from_at,
 			       r.requested_until_at
-			FROM segment_recalculation_run_activities ra
-			JOIN segment_recalculation_runs r ON r.id = ra.run_id
+			FROM segment_recalculation_runs r
+			CROSS JOIN LATERAL (
+			    SELECT activity_id, user_id
+			    FROM segment_recalculation_run_activities
+			    WHERE run_id = r.id
+			      AND (
+			        status = 'queued'
+			        OR (status = 'running' AND claimed_until < NOW())
+			      )
+			    ORDER BY activity_id
+			    FOR UPDATE SKIP LOCKED
+			    LIMIT 1
+			) ra
 			WHERE r.status IN ('queued', 'running')
-			  AND (
-			    ra.status = 'queued'
-			    OR (ra.status = 'running' AND ra.claimed_until < NOW())
-			  )
-			ORDER BY r.created_at, ra.activity_id
-			FOR UPDATE SKIP LOCKED
+			ORDER BY (r.metadata->>'source' = $3) IS TRUE, r.created_at
 			LIMIT 1
 		),
 		updated AS (
@@ -415,7 +427,7 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 		SELECT run_id, segment_id, activity_id, user_id, claim_token::text,
 		       generation, requested_from_at, requested_until_at
 		FROM updated
-	`, claimTTL, workerID).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation, &claim.FromAt, &claim.UntilAt)
+	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation, &claim.FromAt, &claim.UntilAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tx.Commit(ctx)
 	}
@@ -512,6 +524,34 @@ func CompleteSegmentRecalculationActivityTx(ctx context.Context, tx pgx.Tx, clai
 		  )
 	`, claim.RunID); err != nil {
 		return fmt.Errorf("complete segment recalculation run if done: %w", err)
+	}
+	return nil
+}
+
+// segmentRecalculationRefreshEvery is the number of processed activities after
+// which an unfinished run refreshes what depends on all efforts of the segment.
+const segmentRecalculationRefreshEvery = 100
+
+// SegmentRecalculationRefreshDue reports whether the run has just finished or
+// reached the next intermediate refresh. Failed activities count as well, so
+// that no count occurs twice.
+func (db *DB) SegmentRecalculationRefreshDue(ctx context.Context, runID string) (bool, error) {
+	var due bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT status NOT IN ('queued', 'running') OR (processed_activities + failed_activities) % $2 = 0
+		FROM segment_recalculation_runs WHERE id = $1`, runID, segmentRecalculationRefreshEvery).Scan(&due)
+	return due, err
+}
+
+// ReleaseSegmentRecalculationActivity returns a claimed activity to its run, so
+// that the next worker does not have to wait until the claim expires.
+func (db *DB) ReleaseSegmentRecalculationActivity(ctx context.Context, claim SegmentRecalculationActivityClaim) error {
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE segment_recalculation_run_activities
+		SET status = 'queued', claim_token = NULL, claimed_at = NULL, claimed_until = NULL, claimed_by = NULL
+		WHERE run_id = $1 AND activity_id = $2 AND claim_token = $3::uuid AND status = 'running'`,
+		claim.RunID, claim.ActivityID, claim.ClaimToken); err != nil {
+		return fmt.Errorf("release segment recalculation activity: %w", err)
 	}
 	return nil
 }

@@ -120,6 +120,7 @@ func (h *Handler) StartGarminImport(w http.ResponseWriter, r *http.Request) {
 			}
 
 			allErrors, err := registry.RunModules(ctx, req.Modules, params)
+			h.startSegmentRecalculationRuns("garmin-import")
 			if !cb.finish(ctx, jobID, allErrors, err) {
 				return
 			}
@@ -175,6 +176,7 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 			}
 
 			allErrors, err := registry.RunModules(ctx, moduleNames, params)
+			h.startSegmentRecalculationRuns("garmin-import")
 			if !cb.finish(ctx, jobID, allErrors, err) {
 				return
 			}

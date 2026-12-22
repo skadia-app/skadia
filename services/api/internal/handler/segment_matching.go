@@ -95,7 +95,8 @@ func matchActivitySegments(ctx context.Context, db *database.DB, activityID, use
 // It returns the computed efforts and matched segment IDs without writing to the database.
 // This separation allows callers such as recomputeSegmentEffortsForActivity to wrap
 // the subsequent INSERT inside an existing transaction.
-func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) (allEfforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, matchedSegmentIDs map[string]struct{}, candidateSegmentIDs map[string]struct{}, matchCount int, err error) {
+// With onlySegmentIDs, only these segments are matched.
+func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, userID, sportType, subType string, gearID *string, activityDate time.Time, onlySegmentIDs ...string) (allEfforts []*model.SegmentEffort, checkpointMatches []model.CheckpointMatchedEffort, matchedSegmentIDs map[string]struct{}, candidateSegmentIDs map[string]struct{}, matchCount int, err error) {
 	matchedSegmentIDs = make(map[string]struct{})
 	candidateSegmentIDs = make(map[string]struct{})
 
@@ -114,11 +115,11 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 	}
 
 	// 1. Spatial pre-filter: only segments within 50m of activity track
-	candidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, bucketKey, activityDate)
+	candidates, err := db.GetSpatialCandidateSegments(ctx, activityID, userID, bucketKey, activityDate, onlySegmentIDs...)
 	if err != nil {
 		return nil, nil, nil, nil, 0, fmt.Errorf("spatial pre-filter: %w", err)
 	}
-	checkpointCandidates, err := db.GetCheckpointCandidateSegments(ctx, activityID, userID, bucketKey, activityDate)
+	checkpointCandidates, err := db.GetCheckpointCandidateSegments(ctx, activityID, userID, bucketKey, activityDate, onlySegmentIDs...)
 	if err != nil {
 		return nil, nil, nil, nil, 0, fmt.Errorf("checkpoint candidate pre-filter: %w", err)
 	}
