@@ -401,6 +401,10 @@
       "helpTiles": "Tile server: {z}, {x} and {y} stand for zoom, column and row, {-y} for a row counted from the bottom, {quadkey} for a tile key. Skadia translates addresses from other map programs when you paste them, as far as possible.",
       "helpWms": "Map service (WMS): enter the name of the layer after LAYERS, for example:",
       "helpTime": "Overlays of a map service with times, for example a rain radar: with TIME={time} in the address you can choose the time on the main map."
+    },
+    "order": {
+      "up": "Move {{name}} up",
+      "down": "Move {{name}} down"
     }
   },
   "mapLayerTemplates": {
@@ -554,8 +558,6 @@
     "addButton": "Add layer",
     "editButton": "Edit",
     "deleteButton": "Delete",
-    "upButton": "Move up",
-    "downButton": "Move down",
     "systemBadge": "System",
     "disabledBadge": "Disabled",
     "httpsBadge": "Needs an https address",
@@ -7136,8 +7138,6 @@
       "limitDisplay": "{{used}} / {{max}} used",
       "addButton": "Add layer",
       "editButton": "Edit",
-      "moveUp": "Move up",
-      "moveDown": "Move down",
       "limitReachedHint": "Limit reached - delete existing layers to make room.",
       "toggleActive": "{{name}} - active",
       "loading": "Loading layers...",

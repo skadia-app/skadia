@@ -401,6 +401,10 @@
       "helpTiles": "Servidor de teselas: {z}, {x} e {y} representan el zoom, la columna y la fila; {-y}, una fila contada desde abajo; {quadkey}, una clave de tesela. Al pegar direcciones de otros programas de mapas, Skadia las traduce en la medida de lo posible.",
       "helpWms": "Servicio de mapas (WMS): indica el nombre de la capa después de LAYERS, por ejemplo:",
       "helpTime": "Superposiciones de un servicio de mapas con fechas, por ejemplo un radar de lluvia: con TIME={time} en la dirección puedes elegir la fecha en el mapa principal."
+    },
+    "order": {
+      "up": "Subir {{name}}",
+      "down": "Bajar {{name}}"
     }
   },
   "mapLayerTemplates": {
@@ -554,8 +558,6 @@
     "addButton": "Añadir capa",
     "editButton": "Editar",
     "deleteButton": "Eliminar",
-    "upButton": "Subir",
-    "downButton": "Bajar",
     "systemBadge": "Sistema",
     "disabledBadge": "Desactivado",
     "httpsBadge": "Necesita una dirección https",
@@ -7136,8 +7138,6 @@
       "limitDisplay": "{{used}} / {{max}} usados",
       "addButton": "Añadir capa",
       "editButton": "Editar",
-      "moveUp": "Subir",
-      "moveDown": "Bajar",
       "limitReachedHint": "Límite alcanzado - elimina capas existentes para liberar espacio.",
       "toggleActive": "{{name}} - activa",
       "loading": "Cargando capas...",

@@ -110,6 +110,32 @@ describe('UserCustomLayersSection', () => {
     expect(screen.getByText('Layer B')).toBeInTheDocument()
   })
 
+  it('changes the order of layers that share a position', async () => {
+    const layers = [3, 1, 2].map(id => ({ ...makeLayer(id, `Layer ${id}`), sort_order: 0 }))
+    mockFetchUserMapLayers.mockResolvedValue(layers)
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    const first = await screen.findByRole('button', { name: 'Layer 1 nach oben' })
+    const last = screen.getByRole('button', { name: 'Layer 3 nach unten' })
+    for (const button of [first, last]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(button)
+    }
+    expect(mockBulkSortUserMapLayers).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Layer 1 nach unten' }))
+    await waitFor(() => expect(mockBulkSortUserMapLayers).toHaveBeenCalledOnce())
+    expect(mockBulkSortUserMapLayers.mock.calls[0][0]).toEqual([
+      { id: 1, sort_order: 1 },
+      { id: 3, sort_order: 2 },
+    ])
+  })
+
+  it('says when an order could not be saved', async () => {
+    mockBulkSortUserMapLayers.mockRejectedValue(new Error('no connection'))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer A nach unten' }))
+    expect(await screen.findByText('no connection')).toBeInTheDocument()
+  })
+
   it('displays used / max count (49/50 OK — button enabled)', async () => {
     // 49 layers
     mockFetchUserMapLayers.mockResolvedValue(Array.from({ length: 49 }, (_, i) => makeLayer(i + 1, `L${i + 1}`)))
@@ -174,6 +200,8 @@ describe('UserCustomLayersSection', () => {
     expect(mockCreateUserMapLayer.mock.calls[0][0]).toEqual({
       ...findMapLayerTemplate({ source_kind: 'raster_tiles', url_template: BAVARIA_AERIAL })?.layer,
       time_mode: 'none',
+      // After both existing ones.
+      sort_order: 3,
       proxy_through_backend: false,
       auth_header: null,
       name: 'Luftbild Bayern',

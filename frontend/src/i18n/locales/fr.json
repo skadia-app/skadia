@@ -401,6 +401,10 @@
       "helpTiles": "Serveur de tuiles : {z}, {x} et {y} représentent le zoom, la colonne et la ligne, {-y} une ligne comptée depuis le bas, {quadkey} une clé de tuile. Skadia traduit autant que possible les adresses d'autres logiciels de cartographie lorsque tu les colles.",
       "helpWms": "Service cartographique (WMS) : indique le nom de la couche après LAYERS, par exemple :",
       "helpTime": "Superpositions d'un service cartographique avec des dates, par exemple un radar de pluie : avec TIME={time} dans l'adresse, tu peux choisir la date sur la carte principale."
+    },
+    "order": {
+      "up": "Monter {{name}}",
+      "down": "Descendre {{name}}"
     }
   },
   "mapLayerTemplates": {
@@ -554,8 +558,6 @@
     "addButton": "Ajouter un layer",
     "editButton": "Modifier",
     "deleteButton": "Supprimer",
-    "upButton": "Monter",
-    "downButton": "Descendre",
     "systemBadge": "Système",
     "disabledBadge": "Désactivé",
     "httpsBadge": "Adresse https requise",
@@ -7136,8 +7138,6 @@
       "limitDisplay": "{{used}} / {{max}} utilisés",
       "addButton": "Ajouter une couche",
       "editButton": "Modifier",
-      "moveUp": "Monter",
-      "moveDown": "Descendre",
       "limitReachedHint": "Limite atteinte. Supprime des couches existantes pour libérer de la place.",
       "toggleActive": "{{name}} - actif",
       "loading": "Chargement des couches...",

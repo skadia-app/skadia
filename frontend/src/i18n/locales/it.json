@@ -401,6 +401,10 @@
       "helpTiles": "Server di riquadri: {z}, {x} e {y} indicano zoom, colonna e riga, {-y} una riga contata dal basso, {quadkey} una chiave del riquadro. Quando incolli un indirizzo da un altro programma di mappe, Skadia lo traduce per quanto possibile.",
       "helpWms": "Servizio cartografico (WMS): inserisci il nome del layer dopo LAYERS, per esempio:",
       "helpTime": "Overlay di un servizio cartografico con date, per esempio un radar della pioggia: con TIME={time} nell'indirizzo puoi scegliere la data sulla mappa principale."
+    },
+    "order": {
+      "up": "Sposta {{name}} su",
+      "down": "Sposta {{name}} giù"
     }
   },
   "mapLayerTemplates": {
@@ -554,8 +558,6 @@
     "addButton": "Aggiungi layer",
     "editButton": "Modifica",
     "deleteButton": "Elimina",
-    "upButton": "Sposta su",
-    "downButton": "Sposta giù",
     "systemBadge": "Sistema",
     "disabledBadge": "Disattivato",
     "httpsBadge": "Serve un indirizzo https",
@@ -7136,8 +7138,6 @@
       "limitDisplay": "{{used}} / {{max}} usati",
       "addButton": "Aggiungi layer",
       "editButton": "Modifica",
-      "moveUp": "Sposta su",
-      "moveDown": "Sposta giù",
       "limitReachedHint": "Limite raggiunto - elimina layer esistenti per liberare spazio.",
       "toggleActive": "{{name}} - attivo",
       "loading": "Caricamento layer...",

@@ -267,6 +267,17 @@ describe('MapLayersAdminSection', () => {
     expect(body.name).toBe('Neuer Layer')
     expect(body.role).toBe('base')
     expect(body.url_template).toBe(NEW_ADDRESS)
+    expect(body.sort_order).toBe(3)
+  })
+
+  it('saves another order of the layers', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Mein Overlay nach oben' }))
+    await waitFor(() => expect(mockBulkSortMapLayers).toHaveBeenCalledOnce())
+    expect(mockBulkSortMapLayers.mock.calls[0][0]).toEqual([
+      { id: 2, sort_order: 1 },
+      { id: 1, sort_order: 2 },
+    ])
   })
 
   it('Capability field is a dropdown (not free text)', async () => {
