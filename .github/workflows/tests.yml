@@ -626,6 +626,9 @@ jobs:
           scripts/setup_internal/test.sh
           scripts/init_garage_internal/test.sh
 
+      - name: Test the coverage report
+        run: python3 -m unittest discover -s scripts -p 'test_coverage_report.py'
+
       - name: Test version watch
         run: |
           bash -n scripts/version_watch_internal/test.sh
