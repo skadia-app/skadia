@@ -264,6 +264,9 @@ test_ensure_creates_db_first_call() {
     >/dev/null 2>&1 \
     || { echo "  FAIL: activity_lift_candidates not present after ensure"; return 1; }
   echo "  PASS: ensure creates DB and applies migrations"
+  local commit_setting
+  commit_setting="$(source "$SCRIPT_DIR/lib.sh"; psql_test -c "SELECT setting, source FROM pg_settings WHERE name = 'synchronous_commit'")"
+  assert_eq "$commit_setting" "off|database" "commits in the test DB do not wait for the disk"
   local comment_path
   comment_path="$(source "$SCRIPT_DIR/lib.sh"; gc_registration "$(worktree_db_name)" | cut -f1)"
   assert_eq "$comment_path" "$(git rev-parse --show-toplevel)" "ensure registers the worktree path in the database comment"

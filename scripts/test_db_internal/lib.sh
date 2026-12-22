@@ -220,8 +220,11 @@ FROM pg_stat_activity
 WHERE datname = :'db' AND pid <> pg_backend_pid();
 SQL
   drop_test_database "$db"
+  # The data is disposable, so a commit does not wait for the disk. Migrations
+  # and tests commit thousands of times, and every wait costs extra writes.
   psql_admin --set=db="$db" --set=owner="$SKADIA_TEST_PG_USER" <<'SQL'
 CREATE DATABASE :"db" OWNER :"owner";
+ALTER DATABASE :"db" SET synchronous_commit = off;
 SQL
   register_test_db "$db" "$repo_root" "$branch"
 
