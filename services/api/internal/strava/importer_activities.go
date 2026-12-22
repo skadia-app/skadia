@@ -222,7 +222,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			StartedAt:  startedAt,
 		}
 		if activityName != "" {
-			data.OriginalName = activityName
 			data.Title = activityName
 		}
 		if description != "" {
@@ -275,7 +274,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		data.IsIndoor = isIndoor
 
 		var fileBytes []byte
-		var format string
+		var format, storedName string
 		var fileSportType string // set during parse if file has a sport type
 		var conflictPlatformSnapshot importer.SportSnapshot
 		var conflictFileSnapshot importer.SportSnapshot
@@ -295,6 +294,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			if err != nil {
 				warnTrack(importutil.FileFormatFromName(filename), err)
 			}
+			storedName = stravaStoredName(filename)
 		}
 
 		var hashStr string
@@ -302,7 +302,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			// For FIT files, try multi-session parsing to handle multisport activities.
 			var parsedData *model.ActivityData
 			if format == "fit" && params.ImportService != nil {
-				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, filename)
+				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, storedName)
 				if errors.Is(msParseErr, fitimport.ErrInvalidMultisport) {
 					tracker.Error(ctx, msParseErr)
 					result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, importutil.SafeErrorReason(msParseErr)))
@@ -340,7 +340,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 								UserID:      params.UserID,
 								FileType:    "activity",
 								ContentType: "application/octet-stream",
-								FileName:    filepath.Base(filename), // L48: strip directory prefix
+								FileName:    storedName,
 								SizeBytes:   int64(len(fileBytes)),
 								FileHash:    msHash,
 								Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
@@ -350,7 +350,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					}
 					msResult, msErr := params.ImportService.ProcessMultisport(
 						ctx, params.UserID, sessions, fileBytes, msHash,
-						"", "fit", filename, importMeta,
+						"", "fit", storedName, importMeta,
 					)
 					if msErr != nil {
 						reason := importutil.SafeErrorReason(msErr)
@@ -381,12 +381,12 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			switch format {
 			case "fit":
 				if parsedData == nil {
-					parsedData, parseErr = fitimport.ParseFIT(bytes.NewReader(fileBytes), filename)
+					parsedData, parseErr = fitimport.ParseFIT(bytes.NewReader(fileBytes), storedName)
 				}
 			case "gpx":
-				parsedData, parseErr = gpximport.ParseGPX(bytes.NewReader(fileBytes), filename)
+				parsedData, parseErr = gpximport.ParseGPX(bytes.NewReader(fileBytes), storedName)
 			case "tcx":
-				parsedData, parseErr = tcximport.ParseTCX(bytes.NewReader(fileBytes), filename)
+				parsedData, parseErr = tcximport.ParseTCX(bytes.NewReader(fileBytes), storedName)
 			}
 
 			if parseErr != nil {
@@ -487,6 +487,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			} else {
 				hashStr = csvSourceFile.hash
 				format = "strava_csv"
+				storedName = csvSourceFile.entry.FileName
 				data.FileHash = hashStr
 				data.FileFormat = format
 			}
@@ -515,6 +516,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				data.ImportGearIDs = []string{gearID}
 			}
 		}
+		data.OriginalName = storedName
 		actResult, err := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, importMeta)
 		if err != nil {
 			slog.Warn("strava activities: ProcessActivity failed", "row", i+1, "reason", importutil.LogReason(err))
@@ -529,7 +531,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
-			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename, actResult.Origin()); postErr != nil {
+			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); postErr != nil {
 				tracker.Error(ctx, postErr)
 				result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(postErr)))
 				continue
@@ -556,7 +558,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					UserID:      params.UserID,
 					FileType:    "activity",
 					ContentType: contentType,
-					FileName:    filepath.Base(filename), // L48: strip directory prefix
+					FileName:    storedName,
 					SizeBytes:   int64(len(fileBytes)),
 					FileHash:    hashStr,
 					Tags:        shadowfs.ActivitySchemaTags(importer.ActivitySchemaTagsInputFromData(format, "strava", data)),
@@ -581,7 +583,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// New activity inserted: run PostProcess (streams, track, heatmap, Stage 1, NATS…)
-		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename, actResult.Origin()); err != nil {
+		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); err != nil {
 			tracker.Error(ctx, err)
 			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			continue
@@ -744,6 +746,16 @@ func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.Activit
 
 func putStravaCSVSourceFile(ctx context.Context, fs shadowfs.ShadowFS, file *stravaCSVSourceFile) (shadowfs.FileRecord, error) {
 	return fs.Put(ctx, file.entry, bytes.NewReader(file.data))
+}
+
+// stravaStoredName names the decompressed recording, without the directory of
+// the export.
+func stravaStoredName(relPath string) string {
+	name := filepath.Base(relPath)
+	if ext := filepath.Ext(name); strings.EqualFold(ext, ".gz") {
+		name = strings.TrimSuffix(name, ext)
+	}
+	return name
 }
 
 // readStravaActivityFile reads and optionally decompresses an activity file.
