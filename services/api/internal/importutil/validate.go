@@ -29,15 +29,25 @@ var ErrImportLockUnavailable = errors.New("upload directory locking unavailable"
 
 // RemoveAbandonedImportDir skips busy, modified or replaced directories.
 // Both the startup and maintenance sweeps must honor active import claims.
-func RemoveAbandonedImportDir(path string, observed fs.FileInfo) error {
-	if !observed.IsDir() || observed.Name() != filepath.Base(path) || !strings.HasPrefix(observed.Name(), TempImportDirPrefix) {
+func RemoveAbandonedImportDir(parent *os.Root, name string, observed fs.FileInfo) error {
+	if parent == nil || observed == nil || !observed.IsDir() || observed.Name() != name || filepath.Base(name) != name || !strings.HasPrefix(name, TempImportDirPrefix) {
 		return ErrUploadDirUnavailable
 	}
-	src, err := claimDir(path)
+	pinnedParent, err := parent.OpenRoot(".")
+	if err != nil {
+		return ErrUploadDirUnavailable
+	}
+	src, err := openDirAt(pinnedParent, name, filepath.Join(parent.Name(), name))
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+	if err := lockUpload(src.lock); err != nil {
+		if errors.Is(err, ErrUploadDirBusy) {
+			return ErrUploadDirUnavailable
+		}
+		return err
+	}
 	info, err := src.lock.Stat()
 	if err != nil || !os.SameFile(info, observed) || !info.ModTime().Equal(observed.ModTime()) {
 		return ErrUploadDirUnavailable
@@ -72,20 +82,21 @@ func CreateUserTempImportDir(userID string) (string, error) {
 	if userID == "" {
 		return "", fmt.Errorf("user_id is required")
 	}
+	if !uploadDirectorySupported {
+		return "", ErrImportLockUnavailable
+	}
 	dir, err := os.MkdirTemp("", userTempDirPrefix(userID)+"*")
 	if err != nil {
 		return "", fmt.Errorf("create temp dir: %w", err)
 	}
 	dir = filepath.Join(ResolvedOSTempDir(), filepath.Base(dir))
-	src, err := claimDir(dir)
+	src, err := claimCreatedDir(dir)
 	if err != nil {
-		_ = os.Remove(dir)
 		return "", err
 	}
 	defer src.Close()
 	identity := src.identity()
 	if identity == "" {
-		_ = os.Remove(dir)
 		return "", ErrImportLockUnavailable
 	}
 	if err = src.Root.WriteFile(ownerMarker, []byte(identity), 0600); err != nil {
@@ -99,14 +110,11 @@ func CreateUserTempImportDir(userID string) (string, error) {
 // temporary import directory directly inside os.TempDir() that belongs to
 // userID.
 func IsUserTempImportDir(sourcePath, userID string) bool {
-	if userID == "" {
-		return false
-	}
-	resolved, err := resolveImportPath(sourcePath)
+	cleaned, err := cleanImportPath(sourcePath)
 	if err != nil {
 		return false
 	}
-	return isLiveUserTempDir(resolved, filepath.Clean(sourcePath), userID, ResolvedOSTempDir())
+	return isLiveUserTempDir(cleaned, userID)
 }
 
 func RemoveUserTempImportDir(path, userID string) {
@@ -117,77 +125,231 @@ func RemoveUserTempImportDir(path, userID string) {
 	}
 }
 
-// RequireExistingDir checks that dir exists and can be opened as a directory.
-func RequireExistingDir(dir string) error {
-	if dir == "" {
-		return ErrImportSourceUnavailable
-	}
-	fi, err := os.Stat(dir)
-	if err != nil || !fi.IsDir() {
-		return ErrImportSourceUnavailable
-	}
-	root, err := os.OpenRoot(dir)
+// RequireExistingDir opens a directory only through its configured authority.
+func RequireExistingDir(dir string, allowedDirs []string) error {
+	src, err := OpenImportSource(dir, "", false, allowedDirs)
 	if err != nil {
 		return ErrImportSourceUnavailable
 	}
-	_ = root.Close()
+	src.Close()
 	return nil
 }
 
-// ValidateImportSourcePathForUser checks that sourcePath is either:
-//   - a live temporary import directory created for userID directly under
-//     os.TempDir() (returns isTemp=true), or
-//   - a path within one of allowedDirs that does not lie inside any temporary
-//     import directory (returns isTemp=false).
-//
-// Relative paths, ".." path segments, dangling symlinks, symlinks escaping the
-// permitted root, bare os.TempDir(), missing/legacy upload directories, and
-// another user's temp directories are always rejected.
+// ValidateImportSourcePathForUser accepts an owned direct upload or a path
+// lexically inside a configured root (including the root's trusted canonical
+// spelling). Request-relative symlinks are resolved only inside that root.
+// A configured source never acquires access to the protected upload namespace.
 func ValidateImportSourcePathForUser(sourcePath, userID string, allowedDirs []string) (cleaned string, isTemp bool, err error) {
-	resolved, err := resolveImportPath(sourcePath)
+	cleaned, err = cleanImportPath(sourcePath)
 	if err != nil {
 		return "", false, err
 	}
-
 	tmpDir := ResolvedOSTempDir()
-	// Never allow os.TempDir() itself as an import source so cleanup helpers can
-	// never target the system temp root.
-	if resolved == tmpDir {
-		return "", false, fmt.Errorf("source_path is not in an allowed import directory")
-	}
-
-	// Any path at or beneath <tmpDir>/skadia-import-* is exclusively governed by
-	// user ownership and never falls through to allowedDirs.
-	if isUnderAnyTempImportDir(resolved, tmpDir) {
-		rawCleaned := filepath.Clean(sourcePath)
-		if isLiveUserTempDir(resolved, rawCleaned, userID, tmpDir) {
-			return resolved, true, nil
+	if rel, ok := tempRelativePath(cleaned, tmpDir); ok {
+		if rel == "." {
+			return "", false, invalidImportPath()
 		}
-		// Give a uniform re-upload message for missing, legacy, or non-owned
-		// direct upload directories without exposing whether a foreign dir exists.
-		if isDirectTempImportDir(resolved, tmpDir) && !isSymlinkPath(rawCleaned) && !isSymlinkPath(resolved) {
+		canonical := filepath.Join(tmpDir, rel)
+		if isUnderAnyTempImportDir(canonical, tmpDir) {
+			if !isDirectTempImportDir(canonical, tmpDir) {
+				return "", false, invalidImportPath()
+			}
+			if isLiveUserTempDir(canonical, userID) {
+				return canonical, true, nil
+			}
 			return "", false, ErrUploadDirUnavailable
 		}
-		return "", false, fmt.Errorf("source_path is not in an allowed import directory")
 	}
-
-	within := func(dir string) bool {
-		return resolved == dir || strings.HasPrefix(resolved, dir+string(filepath.Separator))
-	}
-	for _, dir := range allowedDirs {
-		if dir == "" {
+	for _, configured := range allowedDirs {
+		base, err := resolveAllowedDir(configured)
+		if err != nil {
 			continue
 		}
-		resolvedDir, dirErr := resolveAllowedDir(dir)
-		if dirErr != nil {
+		rel, ok := allowedRelativePath(cleaned, configured, base)
+		if !ok {
 			continue
 		}
-		if within(resolvedDir) {
-			return resolved, false, nil
+		candidate := filepath.Join(base, rel)
+		if includesProtectedTemp(candidate, tmpDir) {
+			return "", false, invalidImportPath()
+		}
+		parent, err := os.OpenRoot(base)
+		if err != nil {
+			// Preserve validation of a configured but currently unavailable source;
+			// RequireExistingDir reports its availability after the capability gate.
+			return filepath.Join(base, rel), false, nil
+		}
+		resolved, pinned, resolveErr := resolveWithinRoot(parent, base, configured, rel, tmpDir)
+		parent.Close()
+		if pinned != nil {
+			pinned.Close()
+		}
+		if resolveErr != nil && !errors.Is(resolveErr, fs.ErrNotExist) && !errors.Is(resolveErr, ErrImportSourceUnavailable) {
+			return "", false, invalidImportPath()
+		}
+		canonical := filepath.Join(base, resolved)
+		if includesProtectedTemp(canonical, tmpDir) {
+			return "", false, invalidImportPath()
+		}
+		return canonical, false, nil
+	}
+	return "", false, invalidImportPath()
+}
+
+func invalidImportPath() error {
+	return fmt.Errorf("source_path is not in an allowed import directory")
+}
+
+func relativeWithin(base, path string) (string, bool) {
+	rel, err := filepath.Rel(base, path)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+func allowedRelativePath(path, configured, canonical string) (string, bool) {
+	if rel, ok := relativeWithin(filepath.Clean(configured), path); ok {
+		return rel, true
+	}
+	return relativeWithin(canonical, path)
+}
+
+func tempRelativePath(path, canonical string) (string, bool) {
+	return allowedRelativePath(path, os.TempDir(), canonical)
+}
+
+// Resolve and pin every directory component beneath the authorized root.
+// Relative symlinks restart from this same root after their target is checked.
+// No configured path may enter the upload namespace, including through a link.
+func resolveWithinRoot(root *os.Root, base, configured, rel, tmpDir string) (string, *os.Root, error) {
+	if !filepath.IsLocal(rel) || isUnderAnyTempImportDir(base, tmpDir) {
+		return "", nil, invalidImportPath()
+	}
+	current, err := root.OpenRoot(".")
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() {
+		if current != nil {
+			current.Close()
+		}
+	}()
+	type component struct {
+		name     string
+		required bool // A symlink target must exist; an ordinary selection may not yet.
+	}
+	components := func(path string, required bool) []component {
+		var result []component
+		for name := range strings.SplitSeq(path, string(filepath.Separator)) {
+			if name != "." {
+				result = append(result, component{name: name, required: required})
+			}
+		}
+		return result
+	}
+	pending := components(rel, false)
+	resolved := "."
+	links := 0
+	for len(pending) > 0 {
+		part := pending[0]
+		pending = pending[1:]
+		candidate := filepath.Join(resolved, part.name)
+		if isUnderAnyTempImportDir(filepath.Join(base, candidate), tmpDir) {
+			return "", nil, invalidImportPath()
+		}
+		info, err := current.Lstat(part.name)
+		if errors.Is(err, fs.ErrNotExist) && !part.required {
+			tail := []string{candidate}
+			for _, next := range pending {
+				tail = append(tail, next.name)
+			}
+			return filepath.Join(tail...), nil, fs.ErrNotExist
+		}
+		if err != nil {
+			return "", nil, invalidImportPath()
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			links++
+			if links > 8 {
+				return "", nil, invalidImportPath()
+			}
+			target, err := current.Readlink(part.name)
+			if err != nil {
+				return "", nil, invalidImportPath()
+			}
+			target, err = relativeLinkTarget(resolved, target, configured, base)
+			if err != nil || isUnderAnyTempImportDir(filepath.Join(base, target), tmpDir) {
+				return "", nil, invalidImportPath()
+			}
+			pending = append(components(target, true), pending...)
+			current.Close()
+			current, err = root.OpenRoot(".")
+			if err != nil {
+				return "", nil, err
+			}
+			resolved = "."
+			continue
+		}
+		if !info.IsDir() {
+			if len(pending) == 0 {
+				return candidate, nil, ErrImportSourceUnavailable
+			}
+			return "", nil, invalidImportPath()
+		}
+		child, err := current.OpenRoot(part.name)
+		if err != nil {
+			return "", nil, invalidImportPath()
+		}
+		pinnedInfo, err := child.Stat(".")
+		if err != nil || !os.SameFile(info, pinnedInfo) {
+			child.Close()
+			return "", nil, invalidImportPath()
+		}
+		current.Close()
+		current = child
+		resolved = candidate
+	}
+	if includesProtectedTemp(filepath.Join(base, resolved), tmpDir) {
+		return "", nil, invalidImportPath()
+	}
+	pinned := current
+	current = nil
+	return resolved, pinned, nil
+}
+
+// A general source cannot expose the reserved upload namespace to scanners.
+// A disjoint child of the same configured parent remains selectable.
+func includesProtectedTemp(selected, tmpDir string) bool {
+	_, containsTemp := relativeWithin(selected, tmpDir)
+	return containsTemp || isUnderAnyTempImportDir(selected, tmpDir)
+}
+
+// Fixed absolute links are translated into this already-authorized root.
+// For relative targets, leading parent components refer to the physically
+// resolved prefix. Parent components after an unresolved name are ambiguous:
+// cleaning them could silently select a different export, so reject them.
+func relativeLinkTarget(resolved, target, configured, base string) (string, error) {
+	if filepath.IsAbs(target) {
+		if hasParentDirSegment(target) {
+			return "", invalidImportPath()
+		}
+		if rel, ok := allowedRelativePath(target, configured, base); ok {
+			return rel, nil
+		}
+		return "", invalidImportPath()
+	}
+	named := false
+	for part := range strings.SplitSeq(target, string(filepath.Separator)) {
+		if part == ".." && named {
+			return "", invalidImportPath()
+		}
+		if part != "" && part != "." && part != ".." {
+			named = true
 		}
 	}
-
-	return "", false, fmt.Errorf("source_path is not in an allowed import directory")
+	rel := filepath.Join(resolved, target)
+	if !filepath.IsLocal(rel) {
+		return "", invalidImportPath()
+	}
+	return rel, nil
 }
 
 func hasParentDirSegment(raw string) bool {
@@ -200,18 +362,15 @@ func hasParentDirSegment(raw string) bool {
 	return false
 }
 
-// resolveImportPath validates that raw is non-empty, absolute, contains no ".."
-// segments, and resolves symlinks (including resolving the deepest existing
-// ancestor when the leaf does not exist yet). Dangling symlinks are rejected.
-func resolveImportPath(raw string) (string, error) {
+// cleanImportPath performs no filesystem access before root authorization.
+func cleanImportPath(raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("source_path is required")
 	}
 	if hasParentDirSegment(raw) || !filepath.IsAbs(raw) {
-		return "", fmt.Errorf("source_path is not in an allowed import directory")
+		return "", invalidImportPath()
 	}
-	cleaned := filepath.Clean(raw)
-	return resolveSymlinksOrAncestor(cleaned)
+	return filepath.Clean(raw), nil
 }
 
 func resolveAllowedDir(dir string) (string, error) {
@@ -269,55 +428,37 @@ func isDirectTempImportDir(resolved, tmpDir string) bool {
 	return strings.HasPrefix(base, TempImportDirPrefix) && len(base) > len(TempImportDirPrefix)
 }
 
-func isSymlinkPath(p string) bool {
-	fi, err := os.Lstat(p)
-	return err == nil && fi.Mode()&os.ModeSymlink != 0
-}
-
-func isLiveUserTempDir(resolved, rawCleaned, userID, tmpDir string) bool {
+func isLiveUserTempDir(path, userID string) bool {
 	if userID == "" {
 		return false
 	}
-	if filepath.Dir(resolved) != tmpDir {
+	name, _, err := tempDirName(path)
+	if err != nil || !strings.HasPrefix(name, userTempDirPrefix(userID)) || len(name) <= len(userTempDirPrefix(userID)) {
 		return false
 	}
-	base := filepath.Base(resolved)
-	prefix := userTempDirPrefix(userID)
-	if !strings.HasPrefix(base, prefix) || len(base) <= len(prefix) {
-		return false
-	}
-	if strings.ContainsAny(base, "/\\") {
-		return false
-	}
-	// Require a live, non-symlink directory at both the raw and resolved paths.
-	fiRaw, err := os.Lstat(rawCleaned)
-	if err != nil || !fiRaw.IsDir() {
-		return false
-	}
-	fiResolved, err := os.Lstat(resolved)
-	if err != nil || !fiResolved.IsDir() {
-		return false
-	}
-	root, err := os.OpenRoot(resolved)
+	src, err := openDir(path)
 	if err != nil {
 		return false
 	}
-	defer root.Close()
-	return (DirSource{Dir: resolved, Root: root}).ownedBy(userID)
+	defer src.Close()
+	return src.ownedBy(userID)
 }
 
 const ownerMarker = ".skadia-owner"
 
 func (s DirSource) identity() string {
+	if s.Root == nil || s.parent == nil || s.name == "" {
+		return ""
+	}
 	info, err := s.Root.Stat(".")
 	if err != nil {
 		return ""
 	}
-	current, err := os.Lstat(s.Dir)
+	current, err := s.parent.Lstat(s.name)
 	if err != nil || !os.SameFile(current, info) {
 		return ""
 	}
-	return uploadIdentity(info, filepath.Base(s.Dir))
+	return uploadIdentity(info, s.name)
 }
 
 func (s DirSource) ownedBy(userID string) bool {
@@ -333,28 +474,68 @@ func (s DirSource) ownedBy(userID string) bool {
 	return err == nil && string(data) == id
 }
 
-func openDir(path string) (DirSource, error) {
-	root, err := os.OpenRoot(path)
+func tempDirName(path string) (name, base string, err error) {
+	cleaned, err := cleanImportPath(path)
 	if err != nil {
+		return "", "", ErrUploadDirUnavailable
+	}
+	base = ResolvedOSTempDir()
+	rel, ok := tempRelativePath(cleaned, base)
+	if !ok || filepath.Base(rel) != rel || strings.ContainsAny(rel, "/\\") || rel == "." || !strings.HasPrefix(rel, TempImportDirPrefix) || len(rel) <= len(TempImportDirPrefix) {
+		return "", "", ErrUploadDirUnavailable
+	}
+	return rel, base, nil
+}
+
+func openDir(path string) (DirSource, error) {
+	name, base, err := tempDirName(path)
+	if err != nil {
+		return DirSource{}, err
+	}
+	parent, err := os.OpenRoot(base)
+	if err != nil {
+		return DirSource{}, ErrUploadDirUnavailable
+	}
+	return openDirAt(parent, name, filepath.Join(base, name))
+}
+
+// openDirAt takes ownership of parent and pins a direct, non-symlink child.
+func openDirAt(parent *os.Root, name, displayPath string) (DirSource, error) {
+	observed, err := parent.Lstat(name)
+	if err != nil || !observed.IsDir() {
+		parent.Close()
+		return DirSource{}, ErrUploadDirUnavailable
+	}
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		parent.Close()
+		return DirSource{}, ErrUploadDirUnavailable
+	}
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(observed, info) {
+		root.Close()
+		parent.Close()
 		return DirSource{}, ErrUploadDirUnavailable
 	}
 	lock, err := root.Open(".")
 	if err != nil {
 		root.Close()
+		parent.Close()
 		return DirSource{}, ErrUploadDirUnavailable
 	}
-	return DirSource{Dir: path, Root: root, lock: lock}, nil
+	return DirSource{Dir: displayPath, Root: root, lock: lock, parent: parent, name: name}, nil
 }
 
-func claimDir(path string) (DirSource, error) {
+func claimCreatedDir(path string) (DirSource, error) {
 	src, err := openDir(path)
 	if err != nil {
 		return DirSource{}, err
 	}
 	if err = lockUpload(src.lock); err != nil {
+		discardUnpublishedUpload(src, err)
 		src.Close()
-		// Cleanup skips an active directory; creation cannot offer a retry
-		// against an upload path it has not returned yet.
+		// A busy or unverifiable slot is left untouched. A verified fresh empty
+		// directory can be rolled back before any path is returned to a caller.
 		if errors.Is(err, ErrUploadDirBusy) {
 			return DirSource{}, ErrUploadDirUnavailable
 		}
@@ -363,10 +544,29 @@ func claimDir(path string) (DirSource, error) {
 	return src, nil
 }
 
+// Only creation calls this before publishing its newly generated upload path.
+// Unsupported locking must not accumulate verified empty upload directories.
+// Unknown identity, busy state, and nonempty directories are left untouched.
+func discardUnpublishedUpload(src DirSource, lockErr error) {
+	if errors.Is(lockErr, ErrUploadDirBusy) || src.identity() == "" {
+		return
+	}
+	_ = removeUploadDirectory(src.parent, src.name)
+}
+
 // OpenImportSource pins the validated root for detection, scans and jobs.
 // Configured roots are trusted, their descendants may change concurrently.
 func OpenImportSource(path, userID string, temp bool, allowed []string) (DirSource, error) {
+	cleaned, err := cleanImportPath(path)
+	if err != nil {
+		return DirSource{}, ErrImportSourceUnavailable
+	}
+	path = cleaned
 	if temp {
+		name, _, err := tempDirName(path)
+		if err != nil || userID == "" || !strings.HasPrefix(name, userTempDirPrefix(userID)) || len(name) <= len(userTempDirPrefix(userID)) {
+			return DirSource{}, ErrUploadDirUnavailable
+		}
 		src, err := openDir(path)
 		if err != nil {
 			return DirSource{}, err
@@ -388,23 +588,28 @@ func OpenImportSource(path, userID string, temp bool, allowed []string) (DirSour
 		}
 		return src, nil
 	}
+	tmpDir := ResolvedOSTempDir()
 	for _, dir := range allowed {
 		base, err := resolveAllowedDir(dir)
 		if err != nil {
 			continue
 		}
-		rel, err := filepath.Rel(base, path)
-		if err != nil || !filepath.IsLocal(rel) {
+		rel, ok := allowedRelativePath(path, dir, base)
+		if !ok {
+			continue
+		}
+		candidate := filepath.Join(base, rel)
+		if includesProtectedTemp(candidate, tmpDir) {
 			continue
 		}
 		parent, err := os.OpenRoot(base)
 		if err != nil {
 			continue
 		}
-		root, err := parent.OpenRoot(rel)
+		resolved, root, err := resolveWithinRoot(parent, base, dir, rel, tmpDir)
 		parent.Close()
 		if err == nil {
-			return DirSource{Dir: path, Root: root}, nil
+			return DirSource{Dir: filepath.Join(base, resolved), Root: root}, nil
 		}
 	}
 	return DirSource{}, ErrImportSourceUnavailable
@@ -416,6 +621,9 @@ func (s DirSource) Close() {
 	}
 	if s.lock != nil {
 		s.lock.Close()
+	}
+	if s.parent != nil {
+		s.parent.Close()
 	}
 }
 
@@ -440,5 +648,8 @@ func (s DirSource) RemoveUpload() error {
 	if s.identity() == "" {
 		return ErrUploadDirUnavailable
 	}
-	return os.Remove(s.Dir)
+	// The service owns this generated name and every application cleanup holds
+	// the same lock. This is directory-only and nonrecursive, not an atomic
+	// inode-conditioned unlink against independent local filesystem changes.
+	return removeUploadDirectory(s.parent, s.name)
 }

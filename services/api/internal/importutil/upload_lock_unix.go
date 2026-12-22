@@ -10,6 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const uploadDirectorySupported = true
+
 // Bind the marker to the private directory inode, account and basename.
 func uploadIdentity(info os.FileInfo, name string) string {
 	st, ok := info.Sys().(*syscall.Stat_t)
@@ -30,4 +32,15 @@ func uploadLockError(err error) error {
 		return ErrImportLockUnavailable
 	}
 	return nil
+}
+
+// Remove only a direct directory entry relative to the retained parent handle.
+// This does not claim that a preceding identity check and unlink are atomic.
+func removeUploadDirectory(parent *os.Root, name string) error {
+	dir, err := parent.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return unix.Unlinkat(int(dir.Fd()), name, unix.AT_REMOVEDIR)
 }

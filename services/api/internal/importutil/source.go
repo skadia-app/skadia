@@ -20,9 +20,11 @@ type ExportSource interface {
 // DirSource reads from a directory on disk.
 // Platform-specific sources embed this and add format-specific readers.
 type DirSource struct {
-	Dir  string
-	Root *os.Root
-	lock *os.File
+	Dir    string
+	Root   *os.Root
+	lock   *os.File
+	parent *os.Root
+	name   string
 }
 
 // NewDirSource creates a DirSource rooted at path.

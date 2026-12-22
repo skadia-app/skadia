@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -163,7 +162,20 @@ func cleanupOwnedTransferFiles(ctx context.Context, pool *pgxpool.Pool, workerID
 // sweepTransferTempDir removes export and import files and directories
 // directly in tempDir that were last modified before cutoff.
 func sweepTransferTempDir(ctx context.Context, tempDir string, cutoff time.Time) error {
-	entries, err := os.ReadDir(tempDir)
+	parent, err := os.OpenRoot(tempDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("local transfer cleanup: open temp dir: %w", err)
+	}
+	defer parent.Close()
+	dir, err := parent.Open(".")
+	if err != nil {
+		return fmt.Errorf("local transfer cleanup: open temp entries: %w", err)
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -178,13 +190,12 @@ func sweepTransferTempDir(ctx context.Context, tempDir string, cutoff time.Time)
 		if !strings.HasPrefix(name, exportTempPrefix) && !strings.HasPrefix(name, importTempPrefix) {
 			continue
 		}
-		info, err := e.Info()
+		info, err := parent.Lstat(name)
 		if err != nil || !info.ModTime().Before(cutoff) {
 			continue
 		}
-		path := filepath.Join(tempDir, name)
 		if info.IsDir() && strings.HasPrefix(name, importTempPrefix) {
-			err = importutil.RemoveAbandonedImportDir(path, info)
+			err = importutil.RemoveAbandonedImportDir(parent, name, info)
 			if errors.Is(err, importutil.ErrUploadDirUnavailable) {
 				continue
 			}
@@ -192,8 +203,11 @@ func sweepTransferTempDir(ctx context.Context, tempDir string, cutoff time.Time)
 				slog.Warn("local transfer cleanup: cannot claim import directory", "reason", importutil.ErrImportLockUnavailable.Error())
 				continue
 			}
+		} else if strings.HasPrefix(name, importTempPrefix) {
+			// An import entry not claimed as a directory is never removed recursively.
+			err = parent.Remove(name)
 		} else {
-			err = os.RemoveAll(path)
+			err = parent.RemoveAll(name)
 		}
 		if err != nil {
 			slog.Warn("local transfer cleanup: remove temp entry failed", "reason", importdiag.LogReason(err))

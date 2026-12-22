@@ -168,10 +168,10 @@ func TestValidateImportSourcePathForUser(t *testing.T) {
 	if err != nil || isTemp {
 		t.Fatalf("allowedSub: got (%q, %v, %v), want (path, false, nil)", cleaned, isTemp, err)
 	}
-	if err := RequireExistingDir(cleaned); err != nil {
+	if err := RequireExistingDir(cleaned, []string{allowedRoot}); err != nil {
 		t.Fatalf("RequireExistingDir(allowedSub): %v", err)
 	}
-	if err := RequireExistingDir(filepath.Join(allowedRoot, "does-not-exist")); !errors.Is(err, ErrImportSourceUnavailable) {
+	if err := RequireExistingDir(filepath.Join(allowedRoot, "does-not-exist"), []string{allowedRoot}); !errors.Is(err, ErrImportSourceUnavailable) {
 		t.Fatalf("RequireExistingDir(missing) = %v, want ErrImportSourceUnavailable", err)
 	}
 
@@ -308,5 +308,236 @@ func TestPinnedUploadSurvivesReplacement(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ownerMarker)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConfiguredImportRootAliasesAndRelativeLinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "export"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "export", "summary.json"), []byte(`{"samples":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("export", filepath.Join(root, "current")); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "configured")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "reports"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		"reports/latest":   "../export",
+		"fixed":            filepath.Join(root, "export"),
+		"configured-fixed": filepath.Join(alias, "export"),
+	} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allowed := []string{alias}
+	for _, tc := range []struct {
+		name, path, want string
+	}{
+		{"configured root", alias, root},
+		{"canonical root", root, root},
+		{"direct child", filepath.Join(alias, "export"), filepath.Join(root, "export")},
+		{"relative internal link", filepath.Join(alias, "current"), filepath.Join(root, "export")},
+		{"parent relative link", filepath.Join(alias, "reports/latest"), filepath.Join(root, "export")},
+		{"absolute internal link", filepath.Join(alias, "fixed"), filepath.Join(root, "export")},
+		{"absolute configured alias link", filepath.Join(alias, "configured-fixed"), filepath.Join(root, "export")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cleaned, temp, err := ValidateImportSourcePathForUser(tc.path, "owner", allowed)
+			if err != nil || temp || cleaned != tc.want {
+				t.Fatalf("selection = %q, %v, %v; want %q", cleaned, temp, err, tc.want)
+			}
+			if err := RequireExistingDir(cleaned, allowed); err != nil {
+				t.Fatal(err)
+			}
+			src, err := OpenImportSource(tc.path, "owner", false, allowed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			if src.Root == nil {
+				t.Fatal("configured source did not retain its authorized root")
+			}
+			name := "summary.json"
+			if tc.want == root {
+				name = "export/summary.json"
+			}
+			data, err := src.Root.ReadFile(name)
+			if err != nil || string(data) != `{"samples":[]}` {
+				t.Fatalf("selected export contents = %q, %v", data, err)
+			}
+		})
+	}
+	missing := filepath.Join(alias, "next-export")
+	cleaned, temp, err := ValidateImportSourcePathForUser(missing, "owner", allowed)
+	if err != nil || temp || cleaned != filepath.Join(root, "next-export") {
+		t.Fatalf("missing configured selection = %q, %v, %v", cleaned, temp, err)
+	}
+	if err := RequireExistingDir(cleaned, allowed); !errors.Is(err, ErrImportSourceUnavailable) {
+		t.Fatalf("missing directory = %v", err)
+	}
+	// An ordinary directory not in the configured roots is not an import source.
+	unconfigured := t.TempDir()
+	if _, _, err := ValidateImportSourcePathForUser(unconfigured, "owner", allowed); err == nil {
+		t.Fatal("unconfigured directory accepted")
+	}
+	if _, ok := allowedRelativePath(unconfigured, alias, root); ok {
+		t.Fatal("unconfigured path classified inside the authorized root")
+	}
+}
+
+func TestOwnedUploadWithConfiguredTempAlias(t *testing.T) {
+	if !uploadDirectorySupported {
+		t.Skip("upload directory locking is unavailable on this platform")
+	}
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "temporary")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", alias)
+	dir, err := CreateUserTempImportDir("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasPath := filepath.Join(alias, filepath.Base(dir))
+	cleaned, temp, err := ValidateImportSourcePathForUser(aliasPath, "owner", nil)
+	if err != nil || !temp || cleaned != dir || !IsUserTempImportDir(aliasPath, "owner") {
+		t.Fatalf("owned temporary alias = %q, %v, %v", cleaned, temp, err)
+	}
+	src, err := OpenImportSource(aliasPath, "owner", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if src.parent == nil || src.Root == nil || src.name != filepath.Base(dir) {
+		t.Fatal("upload did not retain its parent and child authority")
+	}
+	if err := src.Root.WriteFile("summary.json", []byte(`{"samples":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.RemoveUpload(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("completed upload retained: %v", err)
+	}
+}
+
+func TestAbandonedImportUsesExplicitTempParent(t *testing.T) {
+	if !uploadDirectorySupported {
+		t.Skip("upload directory locking is unavailable on this platform")
+	}
+	base := t.TempDir()
+	name := TempImportDirPrefix + "completed-export"
+	if err := os.Mkdir(filepath.Join(base, name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	info, err := parent.Lstat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveAbandonedImportDir(parent, name, info); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parent.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("completed legacy directory retained: %v", err)
+	}
+	if _, err := parent.Stat("."); err != nil {
+		t.Fatalf("cleanup closed its caller's parent: %v", err)
+	}
+}
+
+func TestConfiguredSourceKeepsTempNamespaceSeparate(t *testing.T) {
+	base := t.TempDir()
+	tmp := filepath.Join(base, "temporary")
+	export := filepath.Join(base, "export")
+	for _, dir := range []string{tmp, export} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TMPDIR", tmp)
+	for _, path := range []string{base, tmp} {
+		if _, _, err := ValidateImportSourcePathForUser(path, "owner", []string{base}); err == nil {
+			t.Fatalf("general source including temp namespace accepted: %s", path)
+		}
+		if src, err := OpenImportSource(path, "owner", false, []string{base}); err == nil {
+			src.Close()
+			t.Fatal("general source opened the temp namespace")
+		}
+	}
+	if _, _, err := ValidateImportSourcePathForUser(export, "owner", []string{base}); err != nil {
+		t.Fatalf("disjoint export rejected: %v", err)
+	}
+	src, err := OpenImportSource(export, "owner", false, []string{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Close()
+}
+
+func TestRelativeLinkTargetDoesNotCleanUnresolvedParent(t *testing.T) {
+	root := t.TempDir()
+	if _, err := relativeLinkTarget("reports", "year/../export", root, root); err == nil {
+		t.Fatal("ambiguous unresolved parent was silently normalized")
+	}
+	got, err := relativeLinkTarget("reports", "../export", root, root)
+	if err != nil || got != "export" {
+		t.Fatalf("ordinary sibling link = %q, %v", got, err)
+	}
+}
+
+func TestUnpublishedUploadRollback(t *testing.T) {
+	if !uploadDirectorySupported {
+		t.Skip("upload directory locking is unavailable on this platform")
+	}
+	t.Setenv("TMPDIR", t.TempDir())
+	for _, tc := range []struct {
+		name              string
+		lockErr           error
+		nonempty, remains bool
+	}{
+		{"locking unavailable", ErrImportLockUnavailable, false, false},
+		{"busy", ErrUploadDirBusy, false, true},
+		{"nonempty", ErrImportLockUnavailable, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", userTempDirPrefix("owner"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			src, err := openDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			if tc.nonempty {
+				if err := src.Root.WriteFile("summary.json", []byte(`{}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			discardUnpublishedUpload(src, tc.lockErr)
+			_, err = src.parent.Lstat(src.name)
+			if tc.remains && err != nil {
+				t.Fatalf("unpublished upload unexpectedly removed: %v", err)
+			}
+			if !tc.remains && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("empty unpublished upload retained: %v", err)
+			}
+		})
 	}
 }

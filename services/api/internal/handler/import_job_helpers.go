@@ -148,7 +148,7 @@ func (h *Handler) resolveImportSourcePath(w http.ResponseWriter, r *http.Request
 		return "", false, false
 	}
 	if !isTemp {
-		if err := importutil.RequireExistingDir(cleaned); err != nil {
+		if err := importutil.RequireExistingDir(cleaned, h.importAllowedDirs()); err != nil {
 			httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", importutil.ErrImportSourceUnavailable.Error(), "import_source_unavailable", r.URL.Path)
 			return "", false, false
 		}
