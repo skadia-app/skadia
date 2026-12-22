@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -30,7 +31,6 @@ var segmentAccessWriters = map[string]string{
 	"internal/database/route_profiles.go:CreateRouteProfileSnapshotTx":                 "row of a private route snapshot, not of a segment",
 	"internal/database/route_publications.go:insertPublishedCourseProfileProjectionTx": "row of a course version created in the same transaction",
 	"internal/database/segments_update.go:updateTx":                                    "dynamic SET list; its literal assign calls are scanned",
-	"internal/database/segment_versioning.go:restoreSegmentSnapshotTx":                 "restores the stored state of a segment and its versions",
 }
 
 var (
@@ -389,5 +389,40 @@ func TestSegmentReadersAgree(t *testing.T) {
 			check("course member", slices.Contains(members, courseID), nil)
 			check("publication member", slices.Contains(members, publication.ID), nil)
 		}
+	}
+}
+
+func TestRollbackKeepsSegmentAccess(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	ctx := t.Context()
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, ownerID)
+	})
+	for _, tc := range []struct{ stored, current string }{{"public", "private"}, {"private", "public"}} {
+		t.Run(tc.stored+" revision", func(t *testing.T) {
+			segment, err := db.CreateSegment(ctx, ownerID, objectAccessSegmentCreate("rollback "+tc.stored, tc.stored, nil))
+			if err != nil {
+				t.Fatalf("CreateSegment: %v", err)
+			}
+			from := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
+			revision, err := db.UpdateSegmentVersionValidity(ctx, segment.ID, latestSegmentVersionID(t, db, segment.ID), ownerID, false, model.SegmentVersionValidityUpdate{
+				OperationID: "rollback-access-" + tc.stored, ValidFromAt: &from, Recalculate: true,
+			})
+			if err != nil {
+				t.Fatalf("UpdateSegmentVersionValidity: %v", err)
+			}
+			for _, sql := range []string{
+				`UPDATE segments SET visibility = $2 WHERE id = $1`,
+				`UPDATE segment_versions SET eligibility_visibility = $2 WHERE segment_id = $1`,
+			} {
+				if _, err := db.Pool.Exec(ctx, sql, segment.ID, tc.current); err != nil {
+					t.Fatalf("change access: %v", err)
+				}
+			}
+			if _, err := db.RollbackSegmentVersionRevision(ctx, segment.ID, revision.ID, ownerID, false, "undo"); err != nil {
+				t.Fatalf("RollbackSegmentVersionRevision: %v", err)
+			}
+			assertSegmentVersionVisibility(t, db, segment.ID, tc.current, 1)
+		})
 	}
 }
