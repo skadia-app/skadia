@@ -168,13 +168,14 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
     expect(finish).toHaveLength(2)
     await act(async () => result.current.removeWaypoint('b'))
 
+    // Only the gap that the waypoint leaves behind is still calculated.
     await act(async () => {
       finish[0]()
       finish[1]()
     })
 
     expect(legs(result)).toEqual(['c-d'])
-    expect(result.current).toMatchObject({ isCalculating: false, calculationError: null })
-    expect(computeInternalRouteMock).toHaveBeenCalledTimes(2)
+    expect(result.current).toMatchObject({ isCalculating: true, calculationError: null })
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(3)
   })
 })
