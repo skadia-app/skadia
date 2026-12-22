@@ -361,12 +361,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						result.Skipped++
 						tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
 					} else {
-						for _, child := range msResult.Children {
-							if child.Status == "created" {
-								result.Imported++
-							} else {
-								result.Skipped++
-							}
+						if msResult.ParentCreated {
+							result.Imported++
+						} else {
+							result.Skipped++ // counts as "not newly created" for import stats
 						}
 						tracker.Completed(ctx, msResult.ParentID)
 					}
