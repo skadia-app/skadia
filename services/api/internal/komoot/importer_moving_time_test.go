@@ -62,7 +62,7 @@ func TestPlatformSportMappingRecomputesGPXMovingTime(t *testing.T) {
 		t.Fatalf("parsed SportType = %q, want unknown", data.SportType)
 	}
 
-	applyKomootSportMapping(data, mapping)
+	reportedSport(mapping).Apply(data)
 
 	if data.SportType != "cycling" {
 		t.Fatalf("SportType = %q, want cycling", data.SportType)
@@ -127,7 +127,7 @@ func TestPlatformSportMappingRecomputesFITMovingTime(t *testing.T) {
 		t.Fatalf("parsed MovingTimeS = %d, want 1200", data.MovingTimeS)
 	}
 
-	applyKomootSportMapping(data, mapping)
+	reportedSport(mapping).Apply(data)
 
 	if data.SportType != "cycling" {
 		t.Fatalf("SportType = %q, want cycling", data.SportType)

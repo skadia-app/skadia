@@ -1,9 +1,6 @@
 package importer
 
 import (
-	"context"
-
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -66,12 +63,6 @@ func (s SportSnapshot) IsSpecific() bool {
 	return !sport.IsUnspecified(s.Sport) && s.Sport != "multisport"
 }
 
-// DetailsDiffer reports whether two sources that agree on the sport name
-// different specific subtypes or modifiers. A missing subtype is no difference.
-func (s SportSnapshot) DetailsDiffer(other SportSnapshot) bool {
-	return s.SubTypesDiffer(other) || s.IsElectric != other.IsElectric || s.IsIndoor != other.IsIndoor || s.IsVirtual != other.IsVirtual
-}
-
 // SubTypesDiffer reports whether both sources name a specific subtype and the
 // two are not the same.
 func (s SportSnapshot) SubTypesDiffer(other SportSnapshot) bool {
@@ -103,13 +94,6 @@ func platformSide(q *model.SportConflictMeta) SportSnapshot {
 		Sport: q.PlatformSport, SubType: q.PlatformSubType,
 		IsElectric: q.PlatformIsElectric, IsIndoor: q.PlatformIsIndoor, IsVirtual: q.PlatformIsVirtual,
 	}
-}
-
-// QueueSportConflict adds the conflict to the user's import queue unless one is
-// already pending for the activity.
-func QueueSportConflict(ctx context.Context, db *database.DB, userID, activityID string, c SportConflict) error {
-	_, err := db.ReportSportConflict(ctx, userID, activityID, c.metadata(activityID), nil)
-	return err
 }
 
 func (c SportConflict) metadata(activityID string) map[string]any {
