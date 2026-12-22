@@ -3,6 +3,7 @@ package garmin
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -99,13 +100,21 @@ type fitProbe struct {
 	info   os.FileInfo
 	crc    uint32
 	size   uint64
-	prefix sync.Once
+	prefix bool
 	mu     sync.Mutex
 	kind   uint8
 	err    error
 }
 
 func (z *ExportZIP) probe(index int) *fitProbe {
+	p, _ := z.probeContext(context.Background(), index)
+	return p
+}
+
+func (z *ExportZIP) probeContext(ctx context.Context, index int) (*fitProbe, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f := z.File[index]
 	key := struct {
 		name  string
@@ -118,8 +127,20 @@ func (z *ExportZIP) probe(index int) *fitProbe {
 		z.probes.Store(key, fresh)
 		p = fresh
 	}
-	p.prefix.Do(func() { p.kind, p.err = readFITFileTypeFromZipEntry(f) })
-	return p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !p.prefix {
+		kind, err := readFITFileTypeFromZipEntryContext(ctx, f)
+		// An interrupted probe is not a classification result and must be retried.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		p.kind, p.err, p.prefix = kind, err, true
+	}
+	return p, nil
 }
 
 // A very late file ID is resolved only on import after ZIP integrity checks.

@@ -190,12 +190,41 @@ func (db *DB) RetryPhotosWithoutEmbedding(ctx context.Context, userID string) ([
 	return photos, nil
 }
 
-func (db *DB) ActivityPhotoExistsByHash(ctx context.Context, userID, hash string) (bool, error) {
+// ActivityPhotoSizesAmong returns only stored sizes present in this scan's
+// eligible candidates. No account-wide hash list is loaded into memory.
+func (db *DB) ActivityPhotoSizesAmong(ctx context.Context, userID string, sizes []int64) (map[int64]struct{}, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	found := make(map[int64]struct{})
+	if len(sizes) == 0 {
+		return found, nil
+	}
+	rows, err := db.Pool.Query(ctx,
+		`SELECT DISTINCT file_size_bytes FROM activity_photos
+   WHERE user_id = $1 AND file_size_bytes = ANY($2::bigint[]) AND file_hash IS NOT NULL`, userID, sizes)
+	if err != nil {
+		return nil, fmt.Errorf("list candidate photo sizes: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var size int64
+		if err := rows.Scan(&size); err != nil {
+			return nil, fmt.Errorf("scan photo size: %w", err)
+		}
+		found[size] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list candidate photo sizes: %w", err)
+	}
+	return found, nil
+}
+
+// ActivityPhotoExistsBySizeAndHash checks an exact user-owned file match.
+func (db *DB) ActivityPhotoExistsBySizeAndHash(ctx context.Context, userID string, size int64, hash string) (bool, error) {
 	var exists bool
-	err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM activity_photos WHERE user_id = $1 AND file_hash = $2)`,
-		userID, hash,
-	).Scan(&exists)
+	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_photos
+  WHERE user_id=$1 AND file_size_bytes=$2 AND file_hash=$3)`, userID, size, hash).Scan(&exists)
 	return exists, err
 }
 

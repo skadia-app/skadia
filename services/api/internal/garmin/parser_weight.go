@@ -14,6 +14,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -151,7 +152,7 @@ func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	count := 0
 	for i, entry := range parsed.Entries {
 		if upsertErr := db.UpsertHealthWeightEntry(ctx, entry); upsertErr != nil {
-			slog.Warn("processWeightFIT: upsert failed", "record", i+1, "reason", "database error")
+			slog.Warn("processWeightFIT: upsert failed", "record", i+1, "reason", importutil.LogReason(upsertErr))
 			writes.record(upsertErr)
 			continue
 		}

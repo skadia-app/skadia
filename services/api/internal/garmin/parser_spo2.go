@@ -14,6 +14,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -130,7 +131,7 @@ func processSpO2FIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, 
 	count := 0
 	for i := range parsed.Snapshots {
 		if upsertErr := db.UpsertHealthSpO2Snapshot(ctx, &parsed.Snapshots[i]); upsertErr != nil {
-			slog.Warn("processSpO2FIT: upsert snapshot failed", "record", i+1, "reason", "database error")
+			slog.Warn("processSpO2FIT: upsert snapshot failed", "record", i+1, "reason", importutil.LogReason(upsertErr))
 			writes.record(upsertErr)
 			continue
 		}

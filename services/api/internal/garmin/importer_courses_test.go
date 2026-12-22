@@ -320,20 +320,7 @@ func TestCourseFITKeepsMarkers(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM routes WHERE user_id = $1`, userID)
 	})
-	messages := []proto.Message{
-		syntheticFileID(typedef.FileCourse, time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)),
-		mesgdef.NewCourse(nil).SetName("Test course").SetSport(typedef.SportCycling).ToMesg(nil),
-	}
-	for i := range 3 {
-		messages = append(messages, mesgdef.NewRecord(nil).SetPositionLat(int32(1_000_000+i*10_000)).SetPositionLong(int32(2_000_000+i*10_000)).ToMesg(nil))
-	}
-	messages = append(messages, mesgdef.NewCoursePoint(nil).SetName("Spring").SetType(typedef.CoursePointWater).
-		SetPositionLat(1_010_000).SetPositionLong(2_010_000).ToMesg(nil))
-	data, err := encodeSyntheticFIT(messages)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := processCourseFIT(ctx, db, nil, data, userID); err != nil {
+	if err := processCourseFIT(ctx, db, nil, syntheticCourseFIT(t), userID); err != nil {
 		t.Fatal(err)
 	}
 	routes, err := db.ListRoutes(ctx, userID, 10, 0)
@@ -348,4 +335,22 @@ func TestCourseFITKeepsMarkers(t *testing.T) {
 		ptrStringValue(wps[1].POIName) != "Spring" || ptrStringValue(wps[1].POIType) != "water" {
 		t.Errorf("waypoints = %+v, want the marker between start and end", wps)
 	}
+}
+
+func syntheticCourseFIT(t *testing.T) []byte {
+	t.Helper()
+	messages := []proto.Message{
+		syntheticFileID(typedef.FileCourse, time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)),
+		mesgdef.NewCourse(nil).SetName("Test course").SetSport(typedef.SportCycling).ToMesg(nil),
+	}
+	for i := range 3 {
+		messages = append(messages, mesgdef.NewRecord(nil).SetPositionLat(int32(1_000_000+i*10_000)).SetPositionLong(int32(2_000_000+i*10_000)).ToMesg(nil))
+	}
+	messages = append(messages, mesgdef.NewCoursePoint(nil).SetName("Spring").SetType(typedef.CoursePointWater).
+		SetPositionLat(1_010_000).SetPositionLong(2_010_000).ToMesg(nil))
+	data, err := encodeSyntheticFIT(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
