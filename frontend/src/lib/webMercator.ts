@@ -20,3 +20,13 @@ export function tileAt([lng, lat]: [number, number], z: number): TileCoordinate 
   const y = Math.min(count - 1, Math.max(0, Math.floor(latToWorldY(lat, z) / TILE_SIZE)))
   return { z, x, y }
 }
+
+/** World pixel X at zoom z -> longitude */
+export function worldXToLng(x: number, z: number): number {
+  return (x / (TILE_SIZE * 2 ** z)) * 360 - 180
+}
+
+/** World pixel Y at zoom z -> latitude */
+export function worldYToLat(y: number, z: number): number {
+  return (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / (TILE_SIZE * 2 ** z)))) * 180) / Math.PI
+}

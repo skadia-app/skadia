@@ -132,6 +132,9 @@ export function boundingArea(sides: (string | null | undefined)[]): MapArea | nu
 /** Name of a map with the given layers. */
 const layerName = (titles: string[]): string => [...titles.join(', ')].slice(0, NAME_MAX_LENGTH).join('')
 
+/** True for an address a text can link to. */
+export const isWebAddress = (address: string): boolean => /^https?:\/\//i.test(address) && URL.canParse(address)
+
 /** Source of a layer. */
 export interface Credit {
   title: string

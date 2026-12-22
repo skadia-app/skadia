@@ -22,7 +22,7 @@ const SECRET = '{secret}'
 const PLACEHOLDER = /\{[^}]*\}/g
 const SWITCH = /\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}/
 const MAX_SERVERS = 20
-const MAX_LENGTH = 2048
+export const MAX_LENGTH = 2048
 
 /** Expand `{switch:a,b,c}` to a `tiles` array, returning N URLs. */
 export function expandSwitch(template: string): string[] {

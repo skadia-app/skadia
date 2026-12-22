@@ -405,6 +405,7 @@
     "choose": "Choose a template…",
     "group": "{{region}}: {{topic}}",
     "hint": "A template fills in the fields for an official map. You can change everything afterwards.",
+    "noneHere": "There are no templates for official maps for the section the main map showed last.",
     "license": "License:",
     "source": "Data source",
     "checked": "checked on {{date}}",
@@ -503,6 +504,45 @@
     "group": "Group with further layers. Some services draw nothing for it.",
     "imageHost": "The map images come from {{host}}.",
     "noCommonProjection": "These layers cannot be combined, because the service offers them in different projections."
+  },
+  "imageryIndex": {
+    "title": "Choose an aerial image or map from an index (optional)",
+    "hint": "The public index lists aerial images and maps from all over the world, collected for drawing OpenStreetMap. Your browser loads it directly from the provider:",
+    "terms": "The index does not say whether you may use a map in Skadia. Read the license information before you save.",
+    "load": "Load index (about {{size}} MB)",
+    "loading": "Loading the index …",
+    "loaded_one": "The index has {{count}} usable map.",
+    "loaded_other": "The index has {{count}} usable maps.",
+    "coverage": "Coverage",
+    "local": "Section ({{count}})",
+    "worldwide": "Worldwide ({{count}})",
+    "section": "The section is the one the main map showed last.",
+    "firstSection": "The section is the first view of the main map, because no other one is stored yet.",
+    "leftOut": "The search covers the chosen coverage. Maps Skadia cannot show are left out, for example those that need an access key.",
+    "entries": "Maps",
+    "search": "Search maps",
+    "use": "Use",
+    "useEntry": "Use “{{name}}”",
+    "license": "License information",
+    "noLicense": "License unknown",
+    "credit": "Source: {{credit}}",
+    "maybeOnlyForOsm": "The permission of the provider may be for OpenStreetMap only. Other uses of the map may be forbidden.",
+    "categories": {
+      "photo": "Aerial image",
+      "map": "Map",
+      "osmbasedmap": "Map from OpenStreetMap data",
+      "elevation": "Terrain",
+      "other": "Other",
+      "historicphoto": "Older aerial image",
+      "historicmap": "Historic map",
+      "qa": "Quality check map for OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "The index cannot be reached. You can still enter the map by hand.",
+      "timeout": "The index did not answer in time. Try again later.",
+      "too_large": "The index is larger than expected and was not loaded.",
+      "changed": "The index answers in an unexpected way. You can still enter the map by hand."
+    }
   },
   "mapLayersAdmin": {
     "title": "Map layers (admin)",

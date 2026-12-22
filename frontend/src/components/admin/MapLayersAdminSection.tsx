@@ -19,6 +19,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
+import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
@@ -238,6 +239,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
 
         {layer === null && <MapTemplateField id="layer-modal-template" form={form} onChange={patch} />}
         {layer === null && <MapServiceField id="layer-modal-service" form={form} onChange={patch} />}
+        {layer === null && <ImageryIndexField form={form} onChange={patch} />}
 
         {/* Name */}
         <div className="space-y-1">
