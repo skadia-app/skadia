@@ -6,6 +6,8 @@ import {
   addToastMock,
   computeInternalRouteMock,
   makeTestRoute,
+  makeProfileSeg,
+  makeWpList,
 } from './useRoutePlanner.test-support'
 import { makeFakeSuggestion } from '@/test-utils/routeFixtures'
 
@@ -22,6 +24,43 @@ describe('useRoutePlanner loading without an initial profile', () => {
       profile: 'hiking',
       uphill_cost: 7,
     } as any)
+  })
+
+  it('samples missing elevations along the approaches too', async () => {
+    const { getElevationProfile } = await import('@/api/routes')
+    vi.mocked(getElevationProfile).mockClear()
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    const segment = makeProfileSeg('a', 'b', 15000)
+    segment.approach_from = [
+      [10.9, 47],
+      [11, 47],
+    ]
+    act(() => result.current.loadRouteDraft(makeTestRoute({ waypoints: makeWpList('a', 'b'), segments: [segment] })))
+
+    await waitFor(() => expect(getElevationProfile).toHaveBeenCalled())
+    expect(vi.mocked(getElevationProfile).mock.lastCall![0].coordinates).toEqual([
+      [10.9, 47],
+      [11, 47],
+      [11.1, 47.1],
+    ])
+  })
+
+  it('puts segments stored in another order into travel order', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    const second = makeProfileSeg('b', 'c', 500, [
+      { dist_m: 0, ele_m: 20 },
+      { dist_m: 500, ele_m: 30 },
+    ])
+    const first = makeProfileSeg('a', 'b', 1000, [
+      { dist_m: 0, ele_m: 10 },
+      { dist_m: 1000, ele_m: 20 },
+    ])
+    act(() =>
+      result.current.loadRoute(
+        makeTestRoute({ route_schema_version: 1, waypoints: makeWpList('a', 'b', 'c'), segments: [second, first] }),
+      ),
+    )
+    expect(result.current.segments).toEqual([first, second])
   })
 
   it('loadSuggestion setzt 2 Waypoints + 1 Segment mit voller Geometrie', async () => {

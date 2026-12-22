@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getElevationProfile, legacyToRouteProfile, type RouteElevationPoint } from '@/api/routes'
-import { combinedCoordinates, profileFromOrderedSegments, segmentsInWaypointOrder } from './geometry'
+import { segmentsInWaypointOrder } from './geometry'
+import { joinProfiles, placeSegments, routeLengthM, segmentCoordinates } from './routeAxis'
 import type { RoutePlannerState, usePlannerState } from './state'
 
 function syncProfile(
@@ -35,9 +36,9 @@ export function useRouteElevation({ state, updateState }: ReturnType<typeof useP
   const { coordinates, profile, distance } = useMemo(() => {
     const ordered = segmentsInWaypointOrder(segments, waypoints)
     return {
-      coordinates: combinedCoordinates(ordered),
-      profile: profileFromOrderedSegments(ordered),
-      distance: segments.reduce((acc, seg) => acc + seg.distance_m, 0),
+      coordinates: ordered.flatMap(segmentCoordinates),
+      profile: joinProfiles(placeSegments(ordered)),
+      distance: routeLengthM(segments),
     }
   }, [segments, waypoints])
 

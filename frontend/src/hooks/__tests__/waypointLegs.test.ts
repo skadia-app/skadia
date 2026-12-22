@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { RouteSegment, RouteWaypoint } from '@/api/routes'
-import { combinedCoordinates, profileFromOrderedSegments, segmentTotals } from '../routePlanner/geometry'
+import { combinedCoordinates, segmentTotals } from '../routePlanner/geometry'
+import { joinProfiles, placeSegments } from '../routePlanner/routeAxis'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from '../routePlanner/legacyGeometry'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { joinLegs, placeOnLine, placeOnRecalculatedLine, splitAtWaypoints } from '../routePlanner/waypointLegs'
@@ -98,7 +99,7 @@ describe('splitAtWaypoints', () => {
       ['b', 'end'],
     ])
     expect(combinedCoordinates(legs)).toEqual([...straight.slice(0, 4), ...straight.slice(3, 8), ...straight.slice(7)])
-    const profile = profileFromOrderedSegments(legs)!
+    const profile = joinProfiles(placeSegments(legs))!
     expect(profile.map(p => p.ele_m)).toEqual(elevations)
     for (const [i, point] of profile.entries()) expect(point.dist_m).toBeCloseTo(cumulative[i], 6)
 
@@ -170,6 +171,18 @@ describe('joinLegs', () => {
       distance_m: (to - from) * 100,
       ...overrides,
     }) as RouteSegment
+
+  it('keeps the length of the legs when one has no elevations', () => {
+    const first = leg(0, 4, {
+      total_distance_m: 900,
+      elevation_profile: [0, 700].map(dist_m => ({ dist_m, ele_m: 1 })),
+    })
+    const second = leg(4, 10, { elevation_profile: null })
+    expect(segmentTotals([joinLegs(first, second)!]).distance_m).toBeCloseTo(
+      segmentTotals([first, second]).distance_m,
+      6,
+    )
+  })
 
   it('joins legs without elevations or way details', () => {
     expect(joinLegs(leg(0, 4), leg(4, 10))).toMatchObject({
