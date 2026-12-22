@@ -45,9 +45,9 @@ describe('mapRequestTransform', () => {
     expect(out.headers).toEqual({ Authorization: 'Bearer test-token' })
   })
 
-  it('signs in for the tiles of a map layer and leaves their version alone', () => {
+  it.each(['7', 'user/7'])('signs in for the tiles of map layer %s and leaves their version alone', layer => {
     setGeodataVersion(42)
-    const url = `${window.location.origin}/api/v1/map-layers/7/tiles/3/4/2?tv=abc`
+    const url = `${window.location.origin}/api/v1/map-layers/${layer}/tiles/3/4/2?tv=abc`
 
     expect(mapRequestTransform(url)).toEqual({ url, headers: { Authorization: 'Bearer test-token' } })
     expect(isAuthenticatedTilePath(url)).toBe(true)
@@ -56,6 +56,8 @@ describe('mapRequestTransform', () => {
   it.each([
     'https://tiles.example.invalid/api/v1/map-layers/7/tiles/3/4/2',
     `${window.location.origin}/api/v1/map-layers/7`,
+    `${window.location.origin}/api/v1/map-layers/user/7`,
+    `${window.location.origin}/api/v1/map-layers/users/7/tiles/3/4/2`,
     `${window.location.origin}/api/v1/map-layers/../users/7/tiles/3/4/2`,
     `${window.location.origin}/other/api/v1/map-layers/7/tiles/3/4/2`,
     'https://',

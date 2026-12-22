@@ -105,6 +105,10 @@ describe('buildRasterSource of a layer whose tiles the Skadia server loads', () 
     })
   })
 
+  it('asks for the tiles of an own map on their own route', () => {
+    expect(layerTileTemplate({ ...proxied, scope: 'user' })).toBe(address.replace('/map-layers/', '/map-layers/user/'))
+  })
+
   it('does not use the address that administrators see', () => {
     const url_template = 'http://maps.example.org/{z}/{x}/{-y}.png'
     expect(layerTileTemplate({ ...proxied, url_template })).toBe(address)

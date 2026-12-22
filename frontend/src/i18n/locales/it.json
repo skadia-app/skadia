@@ -293,15 +293,17 @@
     },
     "proxy": {
       "label": "Carica tramite Skadia",
-      "hint": "Per i server che offrono solo http, si trovano nella rete domestica o non consentono il caricamento dal browser. Il fornitore vede allora l'indirizzo del tuo server Skadia; le sue condizioni d'uso valgono anche in questo caso. I server nella rete domestica o con http devono essere elencati nella variabile d'ambiente {{variable}}."
+      "hint": "Per i server che offrono solo http, si trovano nella rete domestica o non consentono il caricamento dal browser. Il fornitore vede allora l'indirizzo del tuo server Skadia; le sue condizioni d'uso valgono anche in questo caso. I server nella rete domestica o con http devono essere elencati nella variabile d'ambiente {{variable}}.",
+      "hintOwn": "Per i server che offrono solo http, si trovano nella rete domestica o non consentono il caricamento dal browser. Le condizioni d'uso del fornitore valgono anche in questo caso. Un amministratore deve prima aggiungere il server alla variabile d'ambiente {{variable}}."
     },
     "saveErrors": {
       "host_resolution_failed": "Impossibile trovare il server delle mappe. Controlla l’indirizzo o riprova più tardi.",
       "name_too_long": "Il nome è troppo lungo (al massimo 200 caratteri)",
       "attribution_too_long": "L'attribuzione è troppo lunga (al massimo 500 caratteri)",
       "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1.",
-      "proxy_target_not_allowed": "Skadia non può caricare da questo server. Aggiungilo alla variabile d'ambiente MAP_PROXY_ALLOWED_ENDPOINTS e riavvia Skadia",
-      "proxy_target_blocked": "Skadia non carica mai dal proprio computer, dai propri container o da indirizzi tecnici come 169.254.169.254. Usa l'indirizzo del server nella rete domestica"
+      "proxy_target_not_allowed": "Skadia non può caricare da questo server. Un amministratore deve aggiungerlo alla variabile d'ambiente MAP_PROXY_ALLOWED_ENDPOINTS e riavviare Skadia",
+      "proxy_target_blocked": "Skadia non carica mai dal proprio computer, dai propri container o da indirizzi tecnici come 169.254.169.254. Usa l'indirizzo del server nella rete domestica",
+      "private_address_blocked": "Gli indirizzi privati non sono consentiti"
     },
     "tileSize": {
       "label": "Dimensione dei riquadri",
@@ -458,8 +460,7 @@
       "created": "Layer creato",
       "updated": "Layer salvato",
       "deleted": "Layer eliminato",
-      "sortSaved": "Ordine salvato",
-      "privateAddress": "Gli indirizzi privati non sono consentiti"
+      "sortSaved": "Ordine salvato"
     },
     "systemVisibility": {
       "title": "Visibilità layer di sistema",
@@ -7055,6 +7056,7 @@
       "privacy": {
         "title": "Note sulla privacy",
         "line1": "I riquadri vengono caricati direttamente dal tuo browser dal server di riquadri configurato. Il server può vedere il tuo indirizzo IP e le coordinate delle aree della mappa visualizzate.",
+        "line1Proxied": "Il server Skadia carica i riquadri dal server di riquadri configurato. Quel server vede l'indirizzo IP del server Skadia invece del tuo, ma sempre le coordinate delle aree della mappa visualizzate.",
         "line2": "Aggiungi solo server di cui ti fidi."
       },
       "deleteConfirm": {
@@ -7065,7 +7067,6 @@
         "created": "Layer aggiunto",
         "updated": "Layer salvato",
         "deleted": "Layer eliminato",
-        "privateIp": "Gli indirizzi privati non sono consentiti",
         "duplicate": "Nome già in uso",
         "fieldImmutable": "Questi campi non possono più essere modificati dopo la creazione",
         "limitReached": "Limite raggiunto ({{used}} di {{max}})",

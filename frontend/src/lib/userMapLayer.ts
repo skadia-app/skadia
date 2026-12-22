@@ -28,7 +28,6 @@ export function userLayerToMapLayer(ul: UserMapLayer): MapLayer {
     key: userMapLayerKey(ul),
     scope: 'user',
     is_system: false,
-    proxy_through_backend: false,
     // User layers have no capability gate.
     requires_capability: undefined,
     labels_peaks: ul.labels_peaks ?? false,

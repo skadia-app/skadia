@@ -89,6 +89,10 @@ export interface UserMapLayer {
   default_opacity: number
   enabled: boolean
   sort_order: number
+  /** The Skadia server loads the tiles. */
+  proxy_through_backend: boolean
+  /** See MapLayer. */
+  tile_version?: string
   /**
    * True when this base map writes summit names itself; Skadia then labels its
    * summit markers only where needed. Missing means false. Evaluated only for
