@@ -46,6 +46,9 @@ type MapLayerFields struct {
 	// can choose the time a map service shows, and "none" otherwise.
 	TimeMode string `json:"time_mode"`
 
+	// Category groups the layers in the web interface, one of mapLayerCategories.
+	Category string `json:"category"`
+
 	DefaultOpacity int16 `json:"default_opacity"`
 	Enabled        bool  `json:"enabled"`
 	SortOrder      int32 `json:"sort_order"`
@@ -71,8 +74,8 @@ func (s MapLayerScope) String() string {
 
 // newMapLayerDefaults are the settings of a new layer that does not name them.
 var newMapLayerDefaults = map[MapLayerScope]MapLayerFields{
-	InstanceMapLayer: {TileSize: 256, TimeMode: "none"},
-	OwnMapLayer:      {Role: "overlay", SourceKind: "raster_tiles", TileSize: 256, TimeMode: "none", Enabled: true},
+	InstanceMapLayer: {TileSize: 256, TimeMode: "none", Category: "other"},
+	OwnMapLayer:      {Role: "overlay", SourceKind: "raster_tiles", TileSize: 256, TimeMode: "none", Category: "other", Enabled: true},
 }
 
 // NewMapLayerFields returns the settings of a new layer from values, a decoded
@@ -112,6 +115,9 @@ type MapLayerFieldError struct {
 
 func (e *MapLayerFieldError) Error() string { return e.Err.Error() }
 func (e *MapLayerFieldError) Unwrap() error { return e.Err }
+
+// mapLayerCategories mirrors a DB CHECK.
+var mapLayerCategories = []string{"topographic", "aerial", "relief", "nature", "hazards", "weather", "routes", "other"}
 
 // mapLayerField describes one field of MapLayerFields.
 type mapLayerField struct {
@@ -212,6 +218,11 @@ var (
 			name: "time_mode", code: "invalid_time_mode", rule: "must be 'none' or 'wms'",
 			ref:   func(f *MapLayerFields) any { return &f.TimeMode },
 			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return f.TimeMode == "none" || f.TimeMode == "wms" },
+		},
+		{
+			name: "category", code: "invalid_category", rule: "must be one of " + strings.Join(mapLayerCategories, ", "),
+			ref:   func(f *MapLayerFields) any { return &f.Category },
+			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return slices.Contains(mapLayerCategories, f.Category) },
 		},
 		{
 			name: "default_opacity", code: "invalid_opacity", rule: "must be an integer between 0 and 100",
