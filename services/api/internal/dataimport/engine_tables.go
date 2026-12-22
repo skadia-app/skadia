@@ -153,8 +153,9 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 			groupIDs = append(groupIDs, dfk.rowID)
 		}
 		newValue, ok := idMap.GetIfExists(dfk.oldValue)
-		if !ok {
-			// Target was never imported — leave NULL.
+		isComponentParent := dfk.table == "gear_components" && dfk.column == "parent_component_id"
+		if !ok || (isComponentParent && newValue == dfk.rowID) {
+			// Leave missing targets and self-parenting components unlinked.
 			if isGroupPrimary {
 				unresolvedGroupIDs = append(unresolvedGroupIDs, dfk.rowID)
 			}

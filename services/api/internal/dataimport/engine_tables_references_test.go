@@ -12,8 +12,8 @@ import (
 // Test 5: TestDeferredFK
 // ---------------------------------------------------------------------------
 
-// TestDeferredFK verifies that deferred FK columns (segments.source_activity_id,
-// gear.source_document_id) are correctly remapped after the activity is inserted.
+// TestDeferredFK verifies that a segment keeps its source activity after
+// restore, including when both rows share an ID across their tables.
 func TestDeferredFK(t *testing.T) {
 	pool := testDB(t)
 	userID := createTestUser(t, pool)
@@ -50,6 +50,14 @@ func TestDeferredFK(t *testing.T) {
 				"segment_type":       "standard",
 				"source_activity_id": actOldID, // deferred FK
 			},
+			{
+				"id":                 actOldID,
+				"created_by":         srcUser,
+				"name":               "Shared ID Segment",
+				"sport_group":        "running",
+				"segment_type":       "standard",
+				"source_activity_id": actOldID,
+			},
 		},
 	})
 	src := openZipSource(t, zipPath)
@@ -68,16 +76,19 @@ func TestDeferredFK(t *testing.T) {
 		t.Fatalf("RunImport: %v", err)
 	}
 
-	// segments.source_activity_id must not be NULL.
-	var srcActID *string
-	if err := pool.QueryRow(context.Background(),
-		"SELECT source_activity_id FROM segments WHERE created_by = $1",
-		userID,
-	).Scan(&srcActID); err != nil {
-		t.Fatalf("select segment: %v", err)
+	var count int
+	if err := pool.QueryRow(t.Context(), `
+		SELECT count(*)
+		FROM segments s
+		JOIN activities a ON a.id = s.source_activity_id
+		WHERE s.created_by = $1 AND a.user_id = $1 AND a.title = 'Segment Source Run'
+		  AND s.name IN ('Test Segment', 'Shared ID Segment') AND a.id <> $2`,
+		userID, actOldID,
+	).Scan(&count); err != nil {
+		t.Fatalf("check restored segment source activities: %v", err)
 	}
-	if srcActID == nil {
-		t.Error("segments.source_activity_id should not be NULL after deferred FK resolution")
+	if count != 2 {
+		t.Errorf("segments linked to the restored source activity = %d, want 2", count)
 	}
 }
 
@@ -168,6 +179,52 @@ func TestDeferredFKGearDocument(t *testing.T) {
 	}
 	if !docExists {
 		t.Errorf("gear.source_document_id %q does not reference an existing gear_documents row", *srcDocID)
+	}
+}
+
+// A component may precede its parent in the export. A parent that is missing
+// from the export or is the component itself is left out.
+func TestDeferredFKComponentParent(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	srcUser, gearID, parentID, ownID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	zipPath := buildExportZip(t, zipBuildOpts{
+		columns: map[string][]string{
+			"gear":            {"id", "user_id", "name", "type"},
+			"gear_components": {"id", "gear_id", "parent_component_id", "name", "type"},
+		},
+		gear: []map[string]any{{"id": gearID, "user_id": srcUser, "name": "Example", "type": "bike"}},
+		extraFiles: map[string][]byte{
+			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{
+				{"id": uuid.NewString(), "gear_id": gearID, "parent_component_id": parentID, "name": "Child", "type": "other"},
+				{"id": parentID, "gear_id": gearID, "name": "Parent", "type": "other"},
+				{"id": uuid.NewString(), "gear_id": gearID, "parent_component_id": uuid.NewString(), "name": "Orphan", "type": "other"},
+				{"id": ownID, "gear_id": gearID, "parent_component_id": ownID, "name": "Own", "type": "other"},
+			}),
+		},
+	})
+	if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID}); err != nil {
+		t.Fatal(err)
+	}
+	var parent string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT p.name FROM gear_components c
+		  JOIN gear g ON g.id = c.gear_id
+		  JOIN gear_components p ON p.id = c.parent_component_id
+		 WHERE g.user_id = $1 AND c.name = 'Child'`, userID).Scan(&parent); err != nil {
+		t.Fatal(err)
+	}
+	if parent != "Parent" {
+		t.Errorf("parent = %q, want Parent", parent)
+	}
+	var without int
+	if err := pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM gear_components c JOIN gear g ON g.id = c.gear_id
+		 WHERE g.user_id = $1 AND c.name IN ('Orphan', 'Own') AND c.parent_component_id IS NULL`, userID).Scan(&without); err != nil {
+		t.Fatal(err)
+	}
+	if without != 2 {
+		t.Errorf("%d components without a parent, want 2", without)
 	}
 }
 

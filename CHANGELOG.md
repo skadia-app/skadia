@@ -26,6 +26,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Merging duplicate gear reports an error when it fails and requests a list refresh. Accepted UUID spellings are normalized, and concurrent assignment changes return `409 Conflict` so the merge can be retried.
 - Adding or swapping a component, or saving it in the gear form, rejects an invalid parent. A replacement keeps its selected gear-type preset.
 - Deleting a parent component clears its children’s parent links. Deleting its gear removes components on that item; linked children on other gear remain.
+- Restoring a data export keeps the link between a gear component and its parent component, whatever their order in the export.
 
 ### Security
 

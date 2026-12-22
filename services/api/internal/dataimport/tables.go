@@ -256,7 +256,7 @@ func allTables() []tableSpec {
 			Phase:    4,
 			PKField:  "id",
 			FKFields: []string{"gear_id", "parent_component_id"},
-			Deferred: []string{"source_document_id"},
+			Deferred: []string{"parent_component_id", "source_document_id"},
 		},
 		{
 			Name:     "component_assignments",
