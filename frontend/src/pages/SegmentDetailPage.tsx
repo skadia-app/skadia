@@ -4,12 +4,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
-import { fetchSegment, recomputeSegment, publishSegment, deleteSegment, exportSegment } from '@/api/segments'
-import { ApiError } from '@/api/client'
+import { fetchSegment, recomputeSegment, deleteSegment, exportSegment } from '@/api/segments'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { triggerBlobDownload } from '@/lib/utils'
@@ -45,19 +45,6 @@ function climbTypeLabelKey(value: string): string {
     : 'segmentDetail.climbTypes.unknown'
 }
 
-function isPublishPrivacyConfirmationError(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 409) return false
-  const title = typeof error.json?.title === 'string' ? error.json.title : ''
-  const code = typeof error.json?.code === 'string' ? error.json.code : ''
-  const detail = typeof error.json?.detail === 'string' ? error.json.detail : error.body
-  return (
-    code === 'segment_publish_privacy_confirmation_required' ||
-    title === 'Privacy Confirmation Required' ||
-    detail.includes('active privacy zone') ||
-    detail.includes('Privacy-Zone')
-  )
-}
-
 export default function SegmentDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -82,37 +69,7 @@ export default function SegmentDetailPage() {
     staleTime: 60_000,
   })
 
-  const publishMut = useMutation({
-    mutationFn: (options?: { sourceActivityPublishConfirmed?: boolean }) =>
-      options ? publishSegment(id!, options) : publishSegment(id!),
-    onSuccess: () => {
-      addToast({
-        type: 'success',
-        title: t('segmentDetail.toasts.publishSuccessTitle'),
-        message: t('segmentDetail.toasts.publishSuccessMessage'),
-      })
-      queryClient.invalidateQueries({ queryKey: ['segment', id] })
-      queryClient.invalidateQueries({ queryKey: ['segments'] })
-    },
-    onError: error => {
-      if (isPublishPrivacyConfirmationError(error)) {
-        openModal({
-          title: t('segmentDetail.modals.privacyTitle'),
-          message: t('segmentDetail.modals.privacyMessage'),
-          buttons: [
-            { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-            {
-              label: t('segmentDetail.modals.publishAnyway'),
-              variant: 'destructive',
-              onClick: () => publishMut.mutate({ sourceActivityPublishConfirmed: true }),
-            },
-          ],
-        })
-        return
-      }
-      addToast({ type: 'error', title: t('segmentDetail.toasts.publishFailed'), duration: 0 })
-    },
-  })
+  const { askToPublish, isPublishing } = usePublishSegment()
 
   const deleteMut = useMutation({
     mutationFn: () => deleteSegment(id!),
@@ -236,29 +193,13 @@ export default function SegmentDetailPage() {
           >
             <MapIcon size={14} /> {t('segmentDetail.actions.openMap')}
           </button>
-          {/* Publish: shown for creator of private segment OR admin */}
+          {/* Publish: for the creator or an admin while the segment is not public */}
           {segmentPublishAvailable &&
-            segment.visibility === 'private' &&
+            segment.visibility !== 'public' &&
             (segment.created_by === me?.user_id || me?.is_admin) && (
               <button
-                onClick={() => {
-                  const isForeignAdmin = me?.is_admin && segment.created_by !== me?.user_id
-                  openModal({
-                    title: t('segmentDetail.modals.publishTitle'),
-                    message: isForeignAdmin
-                      ? t('segmentDetail.modals.publishAdminMessage')
-                      : t('segmentDetail.modals.publishMessage'),
-                    buttons: [
-                      { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-                      {
-                        label: t('segmentDetail.actions.publish'),
-                        variant: 'destructive',
-                        onClick: () => publishMut.mutate(undefined),
-                      },
-                    ],
-                  })
-                }}
-                disabled={publishMut.isPending}
+                onClick={() => askToPublish(segment)}
+                disabled={isPublishing}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors disabled:opacity-50"
               >
                 {t('segmentDetail.actions.publish')}
