@@ -34,7 +34,6 @@ const photonSearchSample = `{"type":"FeatureCollection","features":[
 ]}`
 
 func TestPhotonSearchMapsFeatures(t *testing.T) {
-	bypassValidationForTest(t)
 	withRelaxedSearchLimiter(t)
 	var got url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +81,6 @@ func TestPhotonSearchMapsFeatures(t *testing.T) {
 }
 
 func TestPhotonSearchPassesOnlySupportedLanguages(t *testing.T) {
-	bypassValidationForTest(t)
 	withRelaxedSearchLimiter(t)
 	var got url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,12 +101,11 @@ func TestPhotonSearchPassesOnlySupportedLanguages(t *testing.T) {
 // O5: errors, slow and oversized responses fail the search, so the service
 // reports the online search as unreachable.
 func TestPhotonSearchFailures(t *testing.T) {
-	bypassValidationForTest(t)
 	withRelaxedSearchLimiter(t)
 	for name, handler := range map[string]http.HandlerFunc{
 		"status": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) },
 		"oversized": func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`{"features":[` + strings.Repeat(" ", maxPhotonSearchBody) + `]}`))
+			_, _ = w.Write([]byte(`{"features":[` + strings.Repeat(" ", maxResponseBody) + `]}`))
 		},
 		"invalid": func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{`)) },
 	} {
@@ -133,7 +130,6 @@ func TestPhotonSearchFailures(t *testing.T) {
 // O6: the search has its own limiter; an exhausted reverse geocoding bucket
 // does not delay it.
 func TestPhotonSearchLimiterIsSeparate(t *testing.T) {
-	bypassValidationForTest(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"features":[]}`))
 	}))
@@ -160,5 +156,15 @@ func TestPhotonSearchLimiterIsSeparate(t *testing.T) {
 func TestPhotonSearchRejectsInvalidBaseURL(t *testing.T) {
 	if _, err := (&PhotonSearch{BaseURL: "ftp://search.example.org/api"}).ForwardSearch(context.Background(), geosearch.SearchOptions{Query: "x"}); err == nil {
 		t.Fatal("ftp base URL accepted")
+	}
+}
+
+// Errors are logged, and the address contains the searched text.
+func TestPhotonSearch_ErrorsDoNotRepeatTheAddress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	defer srv.Close()
+	_, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(t.Context(), geosearch.SearchOptions{Query: "secret", Limit: 1})
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %v", err)
 	}
 }

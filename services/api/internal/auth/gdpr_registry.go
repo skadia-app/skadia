@@ -218,9 +218,9 @@ var GDPRRegistry = map[string]TableCategory{
 	"target_revision_snapshots":         System,
 	"target_overlay_summary_projection": System,
 	// reverse_geocode_cache: System-Kategorie gerechtfertigt trotz user-stammender
-	// Koordinaten. Rationale: PK ist (lat*1000, lng*1000, provider) = ~100m-Grid
-	// (Mig 000300), 30d TTL, keine user_id-Spalte, keine Tracking-Korrelation
-	// möglich (mehrere User teilen sich die Cache-Einträge). Cache dient rein der
+	// Koordinaten. Rationale: PK ist (lat*1000, lng*1000, provider, endpoint) = ~100m-Grid,
+	// 30d TTL, keine user_id-Spalte. endpoint is a hash of the address of a service
+	// a user entered, "" for the public ones; several users can share it. Cache dient rein der
 	// Deduplizierung externer Nominatim/Photon-Lookups — Export wäre bedeutungslos
 	// (generisch pro Grid-Zelle), Delete-on-User-Delete würde andere User schädigen.
 	"reverse_geocode_cache": System,

@@ -2,13 +2,14 @@ package geocoding
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const defaultNominatimURL = "https://nominatim.openstreetmap.org/reverse"
@@ -25,6 +26,9 @@ type Nominatim struct {
 
 // Name implements Provider.
 func (n *Nominatim) Name() string { return ProviderNominatim }
+
+// Endpoint implements Provider.
+func (n *Nominatim) Endpoint() string { return n.BaseURL }
 
 // nominatimResponse is the subset of the jsonv2 reverse-geocode payload we
 // consume. `address` bundles the different place-level names — the exact field
@@ -61,8 +65,8 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 	if base == "" {
 		base = defaultNominatimURL
 	}
-	// SSRF guard: reject loopback / RFC1918 / link-local / *.local hosts.
-	// Empty BaseURL is fine — it's replaced by the public default above.
+	// A user's endpoint must not lead into the instance's own network;
+	// defaultClient checks the address again on every connection.
 	if err := ValidateBaseURL(n.BaseURL); err != nil {
 		return nil, fmt.Errorf("nominatim base url: %w", err)
 	}
@@ -102,16 +106,12 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 
 	client := n.Client
 	if client == nil {
-		timeout := n.Timeout
-		if timeout <= 0 {
-			timeout = 5 * time.Second
-		}
-		client = &http.Client{Timeout: timeout}
+		client = defaultClient(n.BaseURL, n.Timeout)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("nominatim request: %w", err)
+		return nil, fmt.Errorf("nominatim request: %w", outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -120,8 +120,8 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 	}
 
 	var body nominatimResponse
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("nominatim decode: %w", err)
+	if err := decodeResponse(resp.Body, &body); err != nil {
+		return nil, fmt.Errorf("nominatim %w", err)
 	}
 
 	// Nominatim signals some failures (invalid coords, "Unable to geocode",
@@ -131,7 +131,7 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 	// hard error that would abort the whole enrichment batch.
 	if body.Error != "" {
 		slog.Warn("geocoding: nominatim returned error body",
-			"error", body.Error,
+			"status", resp.StatusCode,
 			"lat", lat,
 			"lng", lng)
 		return nil, nil

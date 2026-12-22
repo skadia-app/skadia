@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -219,5 +220,24 @@ func TestImportFromURL_RejectsAddress(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), wantDetail) {
 			t.Errorf("%s: %d %s, want 400 with %q", address, rec.Code, rec.Body.String(), wantDetail)
 		}
+	}
+}
+
+// The parameters of an address often are what gives access to the file.
+func TestImportFromURL_LogsNoAddress(t *testing.T) {
+	var logs bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/import/from-url", strings.NewReader(`{"url":"http://files.invalid/a.fit?token=secret"}`))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, "00000000-0000-0000-0000-000000000001"))
+	rec := httptest.NewRecorder()
+	new(Handler).ImportFromURL(rec, req)
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "secret") {
+		t.Errorf("%d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(logs.String(), "download failed") || strings.Contains(logs.String(), "secret") {
+		t.Errorf("log: %s", logs.String())
 	}
 }

@@ -65,6 +65,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Deleting a parent component clears its children’s parent links. Deleting its gear removes components on that item; linked children on other gear remain.
 - Restoring a data export keeps the link between a gear component and its parent component, whatever their order in the export.
 - Saving a gear item together with components added in the edit form no longer fails with a server error.
+- Webhooks and downloads from a file link reach a server with several addresses even if the first address does not answer.
 - Activity duration now includes pauses from start to finish, including long breaks between recorded sections. Trimming, splitting, merging and recalculating activities use the same time boundaries. Generated FIT and TCX files keep the full duration.
 - Operating hours of gear and components now count the device timer, or moving time when no timer was recorded, instead of the duration with its pauses. Totals can therefore drop the next time an item is updated, which also affects cost per hour and automation rules. Service reminders based on operating hours can appear later.
 - Deleting a leg of a multisport activity updates the totals of the whole activity. Recalculating a manually entered multisport activity keeps its values.
@@ -93,6 +94,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Similar routes now use the shared ownership rules for the signed-in account.
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
 - Importing an activity file from a web address checks more reserved address ranges before connecting. Standard NAT64 addresses follow the embedded IPv4 address; local-use NAT64 is refused because its translation prefix is unknown. Documentation and benchmark ranges keep their existing treatment. A redirect to a refused address is answered with `400` instead of `502`.
+- Your own geocoding service is checked before every connection, including after a redirect. Internal and local-network addresses are refused; documentation and benchmark ranges keep their existing treatment. Standard NAT64 addresses follow the embedded IPv4 address; local-use NAT64 is refused because its translation prefix is unknown. Requests to your own service no longer use an HTTP proxy from the environment. Nothing changes while the address field is empty and the public default service is used.
+- Place names from your own geocoding service are only reused for accounts that use the same service. The upgrade empties the stored place names once; Skadia asks for them again when it needs them.
+- When a request to a geocoding service fails, the server log no longer repeats the full address with its parameters.
 - Uploaded exports now use the shared ownership rules for the signed-in account.
 
 ---

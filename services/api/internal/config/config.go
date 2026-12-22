@@ -197,7 +197,7 @@ type Config struct {
 	// turned online search off. Users still opt in per account.
 	// Env: SKADIA_GEOSEARCH_ONLINE_URL (unset: the public endpoint
 	// geocoding.DefaultPhotonSearchURL; "off": no online search; another URL:
-	// that endpoint, which must pass geocoding.ValidateBaseURL, otherwise
+	// that endpoint, which must pass geocoding.ValidateOperatorURL, otherwise
 	// online search is off and a warning is logged).
 	GeosearchOnlineURL string
 }

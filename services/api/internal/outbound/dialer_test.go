@@ -3,12 +3,15 @@ package outbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 var (
@@ -47,7 +50,7 @@ func newTestDialer(answers ...[]string) *testDialer {
 	return d
 }
 
-func TestDialer_ConnectsToFirstCheckedAddress(t *testing.T) {
+func TestDialer_ConnectsToCheckedAddresses(t *testing.T) {
 	d := newTestDialer([]string{"2a00:1450::1", "45.33.0.10"})
 	if _, err := d.DialContext(t.Context(), "tcp", "Files.Example.:443"); !errors.Is(err, errDialed) {
 		t.Fatal(err)
@@ -58,7 +61,7 @@ func TestDialer_ConnectsToFirstCheckedAddress(t *testing.T) {
 	if want := []string{"files.example:2a00:1450::1", "files.example:45.33.0.10"}; !slices.Equal(d.checked, want) {
 		t.Errorf("checked = %v, want %v", d.checked, want)
 	}
-	if want := []string{"[2a00:1450::1]:443"}; !slices.Equal(d.dialed, want) {
+	if want := []string{"[2a00:1450::1]:443", "45.33.0.10:443"}; !slices.Equal(d.dialed, want) {
 		t.Errorf("dialed = %v, want %v", d.dialed, want)
 	}
 }
@@ -194,4 +197,85 @@ func TestDialer_PreservesLookupName(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDialer_StopsAtTheFirstAddressThatAnswers(t *testing.T) {
+	d := newTestDialer([]string{"45.33.0.10", "45.33.0.11", "45.33.0.12"})
+	refuse := d.Dial
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	d.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if _, err := refuse(ctx, network, address); address != "45.33.0.11:443" {
+			return nil, err
+		}
+		return client, nil
+	}
+	conn, err := d.DialContext(t.Context(), "tcp", "files.example:443")
+	if err != nil || conn != client {
+		t.Fatalf("conn = %v, err = %v", conn, err)
+	}
+	if want := []string{"45.33.0.10:443", "45.33.0.11:443"}; !slices.Equal(d.dialed, want) {
+		t.Errorf("dialed = %v, want %v", d.dialed, want)
+	}
+}
+
+// An address that never answers soon makes way for the next one, and all
+// together stay within Timeout. The first error is the one to report.
+func TestDialer_AddressesWithoutAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newTestDialer([]string{"45.33.0.10", "45.33.0.11", "45.33.0.12"})
+		d.Timeout = 10 * time.Second
+		start := time.Now()
+		var tried []time.Duration
+		d.Dial = func(ctx context.Context, _, address string) (net.Conn, error) {
+			tried = append(tried, time.Since(start))
+			<-ctx.Done()
+			return nil, fmt.Errorf("%s: %w", address, ctx.Err())
+		}
+		_, err := d.DialContext(t.Context(), "tcp", "files.example:443")
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "45.33.0.10:443") {
+			t.Errorf("err = %v, want the one of the first address", err)
+		}
+		if want := []time.Duration{0, 2 * time.Second, 4 * time.Second}; !slices.Equal(tried, want) {
+			t.Errorf("tried after %v, want %v", tried, want)
+		}
+		if got := time.Since(start); got != d.Timeout {
+			t.Errorf("gave up after %v, want %v", got, d.Timeout)
+		}
+	})
+}
+
+func TestDialer_StopsWhenTheRequestIsCancelled(t *testing.T) {
+	d := newTestDialer([]string{"45.33.0.10", "45.33.0.11"})
+	ctx, cancel := context.WithCancel(t.Context())
+	refuse := d.Dial
+	d.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		cancel()
+		return refuse(ctx, network, address)
+	}
+	if _, err := d.DialContext(ctx, "tcp", "files.example:443"); !errors.Is(err, errDialed) {
+		t.Error(err)
+	}
+	if want := []string{"45.33.0.10:443"}; !slices.Equal(d.dialed, want) {
+		t.Errorf("dialed = %v, want %v", d.dialed, want)
+	}
+}
+
+func TestDialer_TimeoutCoversTheLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newTestDialer()
+		d.Timeout = 10 * time.Second
+		d.Lookup = func(ctx context.Context, _ string) ([]string, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		start := time.Now()
+		if _, err := d.DialContext(t.Context(), "tcp", "files.example:443"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v", err)
+		}
+		if got := time.Since(start); got != d.Timeout {
+			t.Errorf("gave up after %v, want %v", got, d.Timeout)
+		}
+	})
 }

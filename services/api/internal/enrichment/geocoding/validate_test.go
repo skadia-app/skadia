@@ -58,10 +58,8 @@ func TestValidateBaseURL_RejectsScheme(t *testing.T) {
 	}
 }
 
-// TestValidateBaseURL_RejectsPrivateIPs exercises every range listed in the
-// validator doc comment. There is no opt-in flag anymore — private IPs are
-// always rejected because Skadia does not support self-hosted Photon/
-// Nominatim inside the private network.
+// TestValidateBaseURL_RejectsPrivateIPs checks addresses as users write them;
+// TestValidateBaseURL_Addresses covers all ranges.
 func TestValidateBaseURL_RejectsPrivateIPs(t *testing.T) {
 	cases := []struct {
 		name string
@@ -111,6 +109,7 @@ func TestValidateBaseURL_RejectsLocalHostnames(t *testing.T) {
 		"http://localhost/",
 		"http://localhost:5432/",
 		"http://LOCALHOST/", // case-insensitive
+		"http://localhost./",
 		"http://foo.local/",
 		"http://server.internal.local/",
 		"http://nginx.localhost/",

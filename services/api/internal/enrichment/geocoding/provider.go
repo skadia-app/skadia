@@ -40,6 +40,8 @@ func (r *Result) Empty() bool {
 //   - return a non-nil error only for network / parse failures.
 type Provider interface {
 	Name() string
+	// Endpoint returns the address the user entered, "" for the public service.
+	Endpoint() string
 	Reverse(ctx context.Context, lat, lng float64, lang string) (*Result, error)
 }
 

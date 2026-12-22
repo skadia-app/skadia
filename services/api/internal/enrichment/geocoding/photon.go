@@ -2,12 +2,13 @@ package geocoding
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const defaultPhotonURL = "https://photon.komoot.io/reverse"
@@ -27,6 +28,9 @@ type Photon struct {
 
 // Name implements Provider.
 func (p *Photon) Name() string { return ProviderPhoton }
+
+// Endpoint implements Provider.
+func (p *Photon) Endpoint() string { return p.BaseURL }
 
 // photonResponse is the subset of the Photon GeoJSON payload we consume.
 // Photon returns a FeatureCollection — we take the first feature only. City
@@ -52,7 +56,7 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	if base == "" {
 		base = defaultPhotonURL
 	}
-	// SSRF guard: see nominatim.go — same rule applies.
+	// Same check as in nominatim.go.
 	if err := ValidateBaseURL(p.BaseURL); err != nil {
 		return nil, fmt.Errorf("photon base url: %w", err)
 	}
@@ -95,16 +99,12 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 
 	client := p.Client
 	if client == nil {
-		timeout := p.Timeout
-		if timeout <= 0 {
-			timeout = 5 * time.Second
-		}
-		client = &http.Client{Timeout: timeout}
+		client = defaultClient(p.BaseURL, p.Timeout)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("photon request: %w", err)
+		return nil, fmt.Errorf("photon request: %w", outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -113,8 +113,8 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	}
 
 	var body photonResponse
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("photon decode: %w", err)
+	if err := decodeResponse(resp.Body, &body); err != nil {
+		return nil, fmt.Errorf("photon %w", err)
 	}
 	if len(body.Features) == 0 {
 		return nil, nil

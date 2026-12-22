@@ -197,8 +197,8 @@ func TestWebhookSender_SchemeAndPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("https to public address passes checks and pins first IP", func(t *testing.T) {
-		s, pinned := testSender(t, nil, []string{"45.33.0.10", "45.33.0.11"}, "")
+	t.Run("https to public address passes checks and connects to the checked address", func(t *testing.T) {
+		s, pinned := testSender(t, nil, []string{"45.33.0.10"}, "")
 		err := s.send(ctx, "https://hook.example/x", payload)
 		if !errors.Is(err, errTestDialReached) {
 			t.Fatalf("err = %v, want dial reached", err)
