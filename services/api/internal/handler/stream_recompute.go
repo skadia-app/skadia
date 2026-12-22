@@ -398,41 +398,73 @@ type streamDerivedResult struct {
 }
 
 // recomputePointTotals derives from the stored streams what the activity itself
-// stores: the aerobic decoupling and, for a recording with a second power
-// channel, the power totals of the activity and its laps. Without a stream the
-// values stay. The caller holds the activity's post-process lock.
+// stores: the aerobic decoupling, the power totals and their ratios. The totals
+// of the device stay if they describe the points. They do not for a trimmed or
+// split recording and for one with a second power channel, whose laps are also
+// derived. Without a stream the values stay. The caller holds the activity's
+// post-process lock.
 func (h *Handler) recomputePointTotals(ctx context.Context, act *model.Activity) error {
-	points, meta, err := h.DB.GetEffectiveStreamPoints(ctx, act.ID)
-	if err != nil || len(points) == 0 {
+	shown, meta, err := h.DB.GetEffectiveStreamPoints(ctx, act.ID)
+	if err != nil || len(shown) == 0 {
 		return err
 	}
-	fields := map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(points)}
-	if activityutil.HasDeveloperPower(points) {
-		if totals, ok := pmc.PowerTotalsOf(points); ok {
-			fields["avg_power_w"], fields["max_power_w"], fields["normalized_power_w"] = totals.AvgW, totals.MaxW, nilIfZero(totals.NormalizedW)
-			fields["min_power_w"] = nilIfZero(totals.MinW)
-			fields["variability_index"] = nil
-			maps.Copy(fields, enrichment.PowerRatioFields(totals.AvgW, totals.NormalizedW, derefFloat(act.AvgHeartRate)))
-		}
-		if err := h.recomputeLapPower(ctx, act.ID, points, meta.Sources.RecordingKind); err != nil {
+	edited, err := h.hasEditWindow(ctx, act)
+	if err != nil {
+		return err
+	}
+	fields := map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(shown)}
+	avg, normalized := act.AvgPowerW, derefFloat(act.NormalizedPowerW)
+	if edited || activityutil.HasDeveloperPower(shown) {
+		// The points outside the window matter as well: they show whether there
+		// was a power meter (editor.Window.FillPower), and the laps cover them.
+		recording, err := h.DB.GetStreamPoints(ctx, act.ID)
+		if err != nil {
 			return err
 		}
+		window := editor.Window{From: &shown[0].Time, To: &shown[len(shown)-1].Time}
+		window.FillPower(recording, meta.Sources.RecordingKind)
+		secondChannel := activityutil.HasDeveloperPower(recording)
+		if totals, ok := pmc.PowerTotalsOf(window.Filter(recording)); ok {
+			avg, normalized = &totals.AvgW, totals.NormalizedW
+			fields["avg_power_w"], fields["max_power_w"], fields["normalized_power_w"] = totals.AvgW, totals.MaxW, nilIfZero(normalized)
+			if meta.Sources.Merged { // imports store no minimum
+				fields["min_power_w"] = nilIfZero(totals.MinW)
+			}
+		}
+		if secondChannel {
+			if err := h.storeLapPower(ctx, act.ID, recording); err != nil {
+				return err
+			}
+		}
+	}
+	if avg != nil {
+		fields["variability_index"], fields["efficiency_factor"] = nil, nil
+		maps.Copy(fields, enrichment.PowerRatioFields(*avg, normalized, derefFloat(act.AvgHeartRate)))
 	}
 	return h.DB.UpdateEnrichmentFields(ctx, act.ID, fields)
 }
 
-// recomputeLapPower derives the power of the laps from the whole stored
-// recording: trims and splits keep all laps. shown, the points of the activity
-// itself, decide which power applies.
-func (h *Handler) recomputeLapPower(ctx context.Context, activityID string, shown []model.StreamPoint, kind model.RecordingKind) error {
-	points, err := h.DB.GetStreamPoints(ctx, activityID)
+// hasEditWindow reports whether the activity was trimmed or split. An entry that
+// cannot be read does not keep the other values from being recalculated; a
+// recompute from the file reports it (keepStoredEditWindow).
+func (h *Handler) hasEditWindow(ctx context.Context, act *model.Activity) (bool, error) {
+	edits, err := h.DB.ListActivityWindowEdits(ctx, act.ID, act.UserID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	window := editor.Window{From: &shown[0].Time, To: &shown[len(shown)-1].Time}
-	window.FillPower(points, kind)
+	_, edited, err := editor.ResolveWindow(edits)
+	if err != nil {
+		slog.Warn("stream recompute: trim or split not readable", "activity_id", act.ID, "error", err)
+		return false, nil
+	}
+	return edited, nil
+}
+
+// storeLapPower derives the power of the laps from recording, the whole stored
+// recording with filled power: trims and splits keep all laps.
+func (h *Handler) storeLapPower(ctx context.Context, activityID string, recording []model.StreamPoint) error {
 	return h.DB.UpdateLapPower(ctx, activityID, func(start, end time.Time) (avg, highest, normalized *int) {
-		lap := pmc.LapPower(points, start, end)
+		lap := pmc.LapPower(recording, start, end)
 		return positiveWatts(lap.AvgW), positiveWatts(float64(lap.MaxW)), positiveWatts(lap.NormalizedW)
 	})
 }

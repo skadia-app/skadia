@@ -16,9 +16,10 @@ import (
 // triggerEnrichment inserts background jobs that process imported activity data.
 // Five jobs are queued: data_import_enrichment (activityCount total), then
 // heatmap_rebuild, pmc_recalc, best_efforts_recalc, and segment_matching
-// (each with total=1). The imported FIT recordings are also queued for the
-// recompute of their stored results: an archive of an earlier version holds
-// totals that do not follow the current rules.
+// (each with total=1). The imported FIT recordings and all trimmed or split
+// activities are also queued for the recompute of their stored results: an
+// archive of an earlier version holds totals that do not follow the current
+// rules.
 func triggerEnrichment(ctx context.Context, pool *pgxpool.Pool, userID string, activityCount int, idMap *IDMap) error {
 	type jobSpec struct {
 		jobType string
@@ -44,7 +45,9 @@ func triggerEnrichment(ctx context.Context, pool *pgxpool.Pool, userID string, a
 	}
 
 	rows, err := pool.Query(ctx, `SELECT id::text FROM activities
-		WHERE user_id = $1 AND id = ANY($2::uuid[]) AND COALESCE(original_file_format, 'fit') = 'fit'`,
+		WHERE user_id = $1 AND id = ANY($2::uuid[])
+		  AND (COALESCE(original_file_format, 'fit') = 'fit'
+		       OR EXISTS (SELECT 1 FROM activity_edits e WHERE e.activity_id = activities.id AND e.edit_type IN ('trim', 'split')))`,
 		userID, slices.Collect(maps.Keys(idMap.NewIDSet())))
 	if err != nil {
 		return fmt.Errorf("triggerEnrichment: list imported recordings: %w", err)

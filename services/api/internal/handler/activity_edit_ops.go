@@ -59,6 +59,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -574,6 +575,9 @@ func windowTotals(points []model.StreamPoint, sportType, subType string) (editor
 		return totals, err
 	}
 	totals.AerobicDecoupling = enrichment.AerobicDecoupling(points)
+	if power, ok := pmc.PowerTotalsOf(points); ok && power.NormalizedW > 0 {
+		totals.NormalizedPW = &power.NormalizedW
+	}
 	return totals, nil
 }
 
@@ -582,7 +586,8 @@ func windowTotals(points []model.StreamPoint, sportType, subType string) (editor
 // heart rate, power, cadence, temperature and the start and end position. A
 // value the window points cannot provide (heart rate, power, cadence,
 // temperature) keeps the stored value; a window without positions is stored
-// as no position. The governed totals follow through applyWindowTotals.
+// as no position, one with too little power as no normalized power. The
+// governed totals follow through applyWindowTotals.
 func applyWindowColumns(ctx context.Context, q database.Querier, activityID string, m editor.WindowTotals, markEdited bool) error {
 	_, err := q.Exec(ctx,
 		`UPDATE activities SET
@@ -594,6 +599,7 @@ func applyWindowColumns(ctx context.Context, q database.Querier, activityID stri
 			max_heart_rate  = COALESCE($6, max_heart_rate),
 			avg_power_w     = COALESCE($7, avg_power_w),
 			max_power_w     = COALESCE($8, max_power_w),
+			normalized_power_w = CASE WHEN $7::float8 IS NULL THEN normalized_power_w ELSE $18::float8 END,
 			avg_cadence     = COALESCE($9, avg_cadence),
 			avg_temperature_c = COALESCE($10, avg_temperature_c),
 			start_location  = CASE WHEN $11::float8 IS NULL THEN NULL
@@ -614,7 +620,7 @@ func applyWindowColumns(ctx context.Context, q database.Querier, activityID stri
 		m.AvgCad,
 		m.AvgTemp,
 		m.StartLat, m.StartLng,
-		m.EndLat, m.EndLng, m.TimerS, markEdited, m.AerobicDecoupling,
+		m.EndLat, m.EndLng, m.TimerS, markEdited, m.AerobicDecoupling, m.NormalizedPW,
 	)
 	if err != nil {
 		return fmt.Errorf("update window values: %w", err)
@@ -951,7 +957,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			avg_power_w, max_power_w,
 			avg_cadence, avg_temperature_c,
 			start_location, end_location,
-			has_edits, aerobic_decoupling
+			has_edits, aerobic_decoupling, normalized_power_w
 		)
 		SELECT
 			$2, user_id,
@@ -974,7 +980,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			     ELSE ST_SetSRID(ST_MakePoint($18::float8, $17::float8), 4326) END,
 			CASE WHEN $19::float8 IS NULL THEN NULL
 			     ELSE ST_SetSRID(ST_MakePoint($20::float8, $19::float8), 4326) END,
-			true, $22
+			true, $22, $23
 		FROM activities WHERE id = $1`,
 		s.activityID, s.newID, origTitle,
 		p.metrics2.StartedAt,
@@ -988,7 +994,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		p.metrics2.AvgPW, p.metrics2.MaxPW,
 		p.metrics2.AvgCad, p.metrics2.AvgTemp,
 		p.metrics2.StartLat, p.metrics2.StartLng,
-		p.metrics2.EndLat, p.metrics2.EndLng, p.metrics2.TimerS, p.metrics2.AerobicDecoupling,
+		p.metrics2.EndLat, p.metrics2.EndLng, p.metrics2.TimerS, p.metrics2.AerobicDecoupling, p.metrics2.NormalizedPW,
 	)
 	if err != nil {
 		return ch1, ch2, fmt.Errorf("create split activity: %w", err)
