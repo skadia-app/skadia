@@ -151,8 +151,6 @@ func (e *Engine) prepareRow(
 	case "segments":
 		out["visibility"] = "private"
 		out["access_scope_id"] = nil
-		out["source_activity_publish_confirmed_at"] = nil
-		out["source_activity_publish_confirmed_by"] = nil
 	case "chat_sessions":
 		// A per-session write-trust grant is consent given in the source
 		// account; the imported account confirms each write again. The

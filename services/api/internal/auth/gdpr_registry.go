@@ -197,6 +197,9 @@ var GDPRRegistry = map[string]TableCategory{
 	"segment_recalculation_runs":           System,
 	"segment_recalculation_run_activities": System,
 	"segment_recalculation_segment_state":  System,
+	// Consent to publish or share on this instance. An imported segment is
+	// always private and asks again, so the row has no meaning elsewhere.
+	"segment_zone_confirmations": System,
 	// Non-portable route publication/access/governance state. Primary route,
 	// course, and target objects are exportable separately; these rows are
 	// local access-control, audit, immutable snapshot, or derived projection

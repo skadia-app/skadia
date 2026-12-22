@@ -126,16 +126,13 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 				created_by, name, description, sport_group, segment_type,
 				segment_type_meta, source_activity_id, terrain_type, climb_type,
 				elevation_kind, visibility, access_scope_id, allowed_predicates,
-				bidirectional, course_kind, source_activity_publish_confirmed_at,
-				source_activity_publish_confirmed_by
+				bidirectional, course_kind
 			)
 			VALUES (
 				$1, $2, $3, $4, 'standard',
 				'{}'::jsonb, $5, 'standard', 'standard',
 				'flat', $6, $7, $8,
-				false, 'checkpoint_sequence',
-				CASE WHEN $5::uuid IS NOT NULL AND $6 IN ('public', 'shared') AND $9 THEN NOW() ELSE NULL END,
-				CASE WHEN $5::uuid IS NOT NULL AND $6 IN ('public', 'shared') AND $9 THEN $1::uuid ELSE NULL END
+				false, 'checkpoint_sequence'
 			)
 		RETURNING id, created_by, name, description, sport_group,
 		          allowed_predicates, segment_type, segment_type_meta,
@@ -144,7 +141,7 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 		          route_hash, created_at, terrain_type, climb_type,
 		          elevation_kind, bidirectional, course_kind
 		`, userID, input.Name, input.Description, sportGroup, input.SourceActivityID,
-		visibility, input.AccessScopeID, allowedPredicatesJSON, input.SourceActivityPublishConfirmed).Scan(
+		visibility, input.AccessScopeID, allowedPredicatesJSON).Scan(
 		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
 		&scannedPredicatesJSON, &s.SegmentType, &s.SegmentTypeMeta,
 		&s.SourceActivityID, &s.OsmLiftID, &s.DistanceM, &s.ElevationGainM,
@@ -185,12 +182,8 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 	}
 	s.TrackGeoJSON = &returnedTrackGeoJSON
 	if input.SourceActivityID != nil && (visibility == "public" || visibility == "shared") && input.SourceActivityPublishConfirmed {
-		if _, err := tx.Exec(ctx, `
-			UPDATE segments
-			SET source_activity_publish_confirmed_segment_version_id = $2
-			WHERE id = $1
-		`, s.ID, versionID); err != nil {
-			return nil, fmt.Errorf("store checkpoint source activity publish confirmation version: %w", err)
+		if err := recordSegmentZoneConfirmationTx(ctx, tx, s.ID, versionID, userID); err != nil {
+			return nil, err
 		}
 	}
 

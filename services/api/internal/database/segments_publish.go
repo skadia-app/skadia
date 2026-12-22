@@ -103,7 +103,7 @@ func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorI
 	}
 	query := `
 		SELECT s.created_by::text, s.name, s.source_activity_id::text,
-		       s.source_activity_publish_confirmed_segment_version_id::text,
+		       (SELECT segment_version_id::text FROM segment_zone_confirmations WHERE segment_id = s.id),
 		       sv.id::text
 		FROM segments s
 		JOIN LATERAL (
@@ -140,7 +140,6 @@ func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorI
 		return false, "", "", fmt.Errorf("load segment publish state: %w", err)
 	}
 
-	needsConfirmationUpdate := false
 	if sourceActivityID != nil && activeVersionID != nil {
 		intersects, err := sourceActivityIntersectsActivePrivacyZonesTx(ctx, tx, ownerID, *sourceActivityID)
 		if err != nil {
@@ -150,24 +149,10 @@ func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorI
 			if !sourceActivityPublishConfirmed {
 				return false, "", "", ErrSegmentPublishPrivacyConfirmationRequired
 			}
-			needsConfirmationUpdate = true
+			if err := recordSegmentZoneConfirmationTx(ctx, tx, segmentID, *activeVersionID, actorID); err != nil {
+				return false, "", "", err
+			}
 		}
-	}
-
-	if needsConfirmationUpdate {
-		_, err := tx.Exec(ctx, `
-			UPDATE segments
-			SET visibility = 'public',
-			    access_scope_id = NULL,
-			    source_activity_publish_confirmed_at = NOW(),
-			    source_activity_publish_confirmed_by = $2,
-			    source_activity_publish_confirmed_segment_version_id = $3
-			WHERE id = $1
-		`, segmentID, actorID, activeVersionID)
-		if err != nil {
-			return false, "", "", fmt.Errorf("publish segment: %w", err)
-		}
-		return true, ownerID, name, nil
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE segments SET visibility = 'public', access_scope_id = NULL WHERE id = $1`, segmentID); err != nil {

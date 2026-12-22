@@ -108,17 +108,13 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 				created_by, name, description, sport_group, segment_type,
 				segment_type_meta, source_activity_id, terrain_type, climb_type,
 				elevation_kind, visibility, access_scope_id, allowed_predicates,
-				bidirectional, source_activity_publish_confirmed_at,
-				source_activity_publish_confirmed_by, route_hash
+				bidirectional, route_hash
 			)
 			VALUES (
 				$1, $2, $3, $4, $5,
 				$6, $7, $8, $9,
 				$10, $11, $12, $13,
-				$14,
-				CASE WHEN $7::uuid IS NOT NULL AND $11 IN ('public', 'shared') AND $15 THEN NOW() ELSE NULL END,
-				CASE WHEN $7::uuid IS NOT NULL AND $11 IN ('public', 'shared') AND $15 THEN $1::uuid ELSE NULL END,
-				$16
+				$14, $15
 			)
 			RETURNING id, created_by, name, description, sport_group,
 			          allowed_predicates,
@@ -131,7 +127,7 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		userID, create.Name, create.Description, segmentSportGroup,
 		create.SegmentType, segmentTypeMeta, create.SourceActivityID,
 		create.TerrainType, create.ClimbType, elevationKind, visibility, create.AccessScopeID,
-		allowedPredicatesJSON, bidirectional, create.SourceActivityPublishConfirmed, create.RouteHash,
+		allowedPredicatesJSON, bidirectional, create.RouteHash,
 	).Scan(
 		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
 		&scannedPredicatesJSON,
@@ -171,12 +167,8 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 	}
 	s.TrackGeoJSON = &returnedTrackGeoJSON
 	if create.SourceActivityID != nil && (visibility == "public" || visibility == "shared") && create.SourceActivityPublishConfirmed {
-		if _, err := tx.Exec(ctx, `
-			UPDATE segments
-			SET source_activity_publish_confirmed_segment_version_id = $2
-			WHERE id = $1
-		`, s.ID, versionID); err != nil {
-			return nil, fmt.Errorf("store source activity publish confirmation version: %w", err)
+		if err := recordSegmentZoneConfirmationTx(ctx, tx, s.ID, versionID, userID); err != nil {
+			return nil, err
 		}
 	}
 
