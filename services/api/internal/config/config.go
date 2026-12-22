@@ -144,7 +144,7 @@ type Config struct {
 	SMTPTLSMode  string // starttls (default) | ssl | none
 
 	// Settings store encryption
-	SettingsEncryptionKey string // 32-byte hex for AES-256-GCM (server_settings table)
+	SettingsEncryptionKey string // 32-byte hex for AES-256-GCM (server_settings, keys of map layers)
 
 	// Bootstrap admin (consumed once on first start when no users exist)
 	BootstrapAdminUser     string

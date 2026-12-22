@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptrace"
 	"sync/atomic"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
@@ -40,13 +42,19 @@ const (
 	CodeNoImage     = "tile_upstream_no_image"
 	CodeTooLarge    = "tile_upstream_too_large"
 	CodeAddress     = "tile_address_invalid"
+	// CodeSecretMissing is for a layer without the key its server asks for, or
+	// with one for another server.
+	CodeSecretMissing = model.MapLayerSecretMissing
+	// CodeSecretUnreadable is for a key that was encrypted with another
+	// SETTINGS_ENCRYPTION_KEY.
+	CodeSecretUnreadable = "secret_unreadable"
 )
 
 // Error says why there is no tile. Error() names neither path nor parameters of
 // the address, which may contain a key.
 type Error struct {
 	Code string
-	// Server is the server that was asked, empty before that.
+	// Server is the server of the tile, empty if the address names none.
 	Server string
 	// UpstreamStatus is the status the server answered with, 0 without answer.
 	UpstreamStatus int
@@ -55,6 +63,8 @@ type Error struct {
 	// Repeated is set when the server has just failed in the same way.
 	Repeated bool
 	Err      error
+	// layer is set for a failure that says nothing about other layers of the server.
+	layer string
 }
 
 func (e *Error) Error() string {
@@ -104,25 +114,74 @@ func (p *Proxy) fetch(ctx context.Context, scope model.MapLayerScope, layer *mod
 	if layer.URLTemplate == nil {
 		return nil, &Error{Code: CodeAddress}
 	}
-	address, server, err := model.TileURL(*layer.URLTemplate, tile, int(layer.TileSize))
+	secret, failure := p.secretOf(layer)
+	address, server, err := model.TileURL(*layer.URLTemplate, tile, int(layer.TileSize), secret)
 	if err != nil {
 		return nil, &Error{Code: CodeAddress, Err: err}
+	}
+	tiles := tilesOf(layer)
+	if failure != nil {
+		failure.Server, failure.layer = server.String(), tiles
+		return nil, failure
+	}
+	header := http.Header{}
+	if layer.UsesSecret() {
+		if !layer.Secret.MaySendTo(server) {
+			return nil, &Error{Code: CodeSecretMissing, Server: server.String(), layer: tiles, Err: errors.New("the key was entered for another server")}
+		}
+		if layer.AuthHeader != nil {
+			header.Set(*layer.AuthHeader, secret)
+		}
 	}
 	client := p.listed
 	if publicAllowed(scope, server) {
 		client = p.public
 	}
 
-	loaded, err := p.loadInTurn(ctx, client, server, *layer.URLTemplate, address.String())
+	loaded, err := p.loadInTurn(ctx, client, server, tiles, tileRequest{address.String(), header})
 	if err != nil {
-		return nil, p.explain(ctx, server, *layer.URLTemplate, err)
+		return nil, p.explain(ctx, server, tiles, err)
 	}
 	return loaded, nil
 }
 
-// loadInTurn loads the address of a tile of the layer once the server has a free
-// connection.
-func (p *Proxy) loadInTurn(ctx context.Context, client *http.Client, server model.TileServer, layer, address string) (*Tile, error) {
+// tilesOf tells the tiles of layers apart: by the address and by the key as it is
+// stored, because a server may answer one key and not another.
+func tilesOf(layer *model.MapLayerFields) string {
+	key := *layer.URLTemplate
+	if layer.AuthHeader != nil {
+		key += "\n" + *layer.AuthHeader
+	}
+	if layer.Secret.IsSet() {
+		key += "\n" + *layer.Secret.Encrypted
+	}
+	return key
+}
+
+// secretOf returns the key to send for the layer, empty if it needs none.
+func (p *Proxy) secretOf(layer *model.MapLayerFields) (string, *Error) {
+	if !layer.UsesSecret() {
+		return "", nil
+	}
+	if !layer.Secret.IsSet() {
+		return "", &Error{Code: CodeSecretMissing}
+	}
+	secret, err := crypto.Decrypt(*layer.Secret.Encrypted, p.encryption)
+	if err != nil {
+		return "", &Error{Code: CodeSecretUnreadable, Err: err}
+	}
+	return secret, nil
+}
+
+// tileRequest is what is sent for a tile. Both parts can contain the key of the
+// layer, so neither may be part of an error or a log line.
+type tileRequest struct {
+	address string
+	header  http.Header
+}
+
+// loadInTurn loads a tile of the layer once the server has a free connection.
+func (p *Proxy) loadInTurn(ctx context.Context, client *http.Client, server model.TileServer, layer string, request tileRequest) (*Tile, error) {
 	waiting, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	release, err := p.servers.acquire(waiting, server, layer)
@@ -136,7 +195,7 @@ func (p *Proxy) loadInTurn(ctx context.Context, client *http.Client, server mode
 	defer func() { release(result) }()
 	limited, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	loaded, err := load(limited, client, address)
+	loaded, err := load(limited, client, request)
 	result = outcomeOf(ctx, err)
 	return loaded, err
 }
@@ -177,17 +236,18 @@ func (p *Proxy) explain(client context.Context, server model.TileServer, layer s
 	return failure
 }
 
-func load(ctx context.Context, client *http.Client, address string) (*Tile, error) {
+func load(ctx context.Context, client *http.Client, request tileRequest) (*Tile, error) {
 	var gotConnection atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		// Asked for again when a connection kept from before turns out to be closed.
 		GetConn: func(string) { gotConnection.Store(false) },
 		GotConn: func(httptrace.GotConnInfo) { gotConnection.Store(true) },
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, request.address, nil)
 	if err != nil {
 		return nil, &Error{Code: CodeAddress, Err: outbound.WithoutURL(err)}
 	}
+	maps.Copy(req.Header, request.header)
 	req.Header.Set("User-Agent", "Skadia")
 	req.Header.Set("Accept", "image/*")
 	resp, err := client.Do(req)
@@ -220,7 +280,7 @@ func load(ctx context.Context, client *http.Client, address string) (*Tile, erro
 	}
 	image, err := io.ReadAll(io.LimitReader(resp.Body, maxTileBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, outbound.WithoutURL(err)
 	}
 	if len(image) > maxTileBytes {
 		return nil, &Error{Code: CodeTooLarge, UpstreamStatus: resp.StatusCode}

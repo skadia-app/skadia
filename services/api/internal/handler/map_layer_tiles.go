@@ -161,6 +161,10 @@ func writeTileError(w http.ResponseWriter, r *http.Request, layer storedTileLaye
 		httputil.WriteUpstreamProblem(w, "the map server did not send an image a map can show", failure.Code, failure.UpstreamStatus, r.URL.Path)
 	case mapproxy.CodeTooLarge:
 		httputil.WriteUpstreamProblem(w, "the image of the map server is too large", failure.Code, failure.UpstreamStatus, r.URL.Path)
+	case mapproxy.CodeSecretMissing:
+		writeTileProblem(w, r, http.StatusBadGateway, failure.Code, "the map layer has no key for its server")
+	case mapproxy.CodeSecretUnreadable:
+		writeTileProblem(w, r, http.StatusBadGateway, failure.Code, "the key of the map layer cannot be decrypted")
 	default:
 		writeTileProblem(w, r, http.StatusBadGateway, failure.Code, "the address of the map layer cannot be used")
 	}

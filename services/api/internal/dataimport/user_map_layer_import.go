@@ -31,8 +31,16 @@ import (
 // A layer that is loaded through the Skadia server may name a server this
 // installation has not opened. It is imported without that option, with a
 // warning, if the browser can load its address too, and skipped otherwise.
+//
+// The key of a layer is not part of an export, and one that is there all the same
+// is dropped. A layer that needs one is imported switched off.
 func checkUserMapLayerImportRow(row map[string]any, addresses *model.LayerAddressChecker) (skip string, warnings []string) {
+	model.DropMapLayerSecret(row)
 	layer, err := model.NewMapLayerFields(model.OwnMapLayer, row, addresses)
+	if invalid, ok := errors.AsType[*model.MapLayerFieldError](err); ok && invalid.Code == model.MapLayerSecretMissing {
+		row["enabled"] = false
+		layer, err = model.NewMapLayerFields(model.OwnMapLayer, row, addresses)
+	}
 	if errors.Is(err, model.ErrProxyTargetNotAllowed) {
 		direct := maps.Clone(row)
 		direct["proxy_through_backend"] = false
@@ -50,6 +58,9 @@ func checkUserMapLayerImportRow(row map[string]any, addresses *model.LayerAddres
 			return fmt.Sprintf("invalid %s: %v", field, err), nil
 		}
 		warnings = append(warnings, fmt.Sprintf("imported, but the address could not be checked (%s)", field))
+	}
+	if layer.UsesSecret() {
+		warnings = append(warnings, "imported switched off, because an export does not contain the key for the map server; enter it again")
 	}
 	layer.WriteTo(row)
 	return "", warnings

@@ -117,13 +117,13 @@ func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
 		"url_template": "invalid_url", "style_url": "invalid_style_url", "attribution": "invalid_attribution",
 		"min_zoom": "invalid_zoom_range", "max_zoom": "invalid_zoom_range", "default_opacity": "invalid_opacity",
 		"enabled": "invalid_enabled", "sort_order": "invalid_sort_order", "labels_peaks": "invalid_labels_peaks",
-		"tile_size": "invalid_tile_size", "proxy_through_backend": "invalid_proxy",
+		"tile_size": "invalid_tile_size", "proxy_through_backend": "invalid_proxy", "auth_header": "auth_header_not_allowed",
 		"bounds_west": "invalid_bounds", "bounds_south": "invalid_bounds", "bounds_east": "invalid_bounds", "bounds_north": "invalid_bounds",
 	}
 	if len(codes) != len(mapLayerFields) {
 		t.Fatalf("%d fields tested, there are %d", len(codes), len(mapLayerFields))
 	}
-	optional := append([]string{"url_template", "style_url", "attribution", "min_zoom", "max_zoom"}, mapLayerBoundsFields...)
+	optional := append([]string{"url_template", "style_url", "attribution", "min_zoom", "max_zoom", "auth_header"}, mapLayerBoundsFields...)
 	for field, code := range codes {
 		wrong := []any{map[string]any{}, []any{"x"}}
 		if !slices.Contains(optional, field) {
@@ -366,19 +366,19 @@ func TestMapLayerFieldsWriteTo(t *testing.T) {
 	}
 }
 
-// Every field of the struct is in the table under its JSON name.
+// Every field of the struct but the last is in the table under its JSON name.
 func TestMapLayerFields_TableIsComplete(t *testing.T) {
 	var names []string
 	for field := range reflect.TypeFor[MapLayerFields]().Fields() {
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		names = append(names, name)
 	}
-	if !slices.Equal(names, MapLayerFieldNames()) {
-		t.Errorf("struct %v, table %v", names, MapLayerFieldNames())
+	if table := append(MapLayerFieldNames(), "has_secret"); !slices.Equal(names, table) {
+		t.Errorf("struct %v, table %v", names, table)
 	}
 	layer := rasterFields()
 	value := reflect.ValueOf(&layer).Elem()
-	for i, ref := range layer.Refs() {
+	for i, ref := range layer.Refs()[:len(MapLayerFieldNames())] {
 		if ref != value.Field(i).Addr().Interface() {
 			t.Errorf("%s points to another field", names[i])
 		}

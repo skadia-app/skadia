@@ -1,6 +1,6 @@
 // Tests for UserCustomLayersSection
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
@@ -172,6 +172,7 @@ describe('UserCustomLayersSection', () => {
     expect(mockCreateUserMapLayer.mock.calls[0][0]).toEqual({
       ...findMapLayerTemplate({ source_kind: 'raster_tiles', url_template: BAVARIA_AERIAL })?.layer,
       proxy_through_backend: false,
+      auth_header: null,
       name: 'Luftbild Bayern',
       source_kind: 'raster_tiles',
       style_url: undefined,
@@ -303,6 +304,155 @@ describe('UserCustomLayersSection', () => {
       fireEvent.click(choice())
       fireEvent.click(save())
       expect(await screen.findByText(/Ein Administrator muss ihn in die Umgebungsvariable/)).toBeInTheDocument()
+    })
+  })
+
+  describe('with a key for the map server', () => {
+    const KEYED: UserMapLayer = {
+      ...makeLayer(1, 'Layer A'),
+      proxy_through_backend: true,
+      tile_version: 'abc',
+      auth_header: 'X-Api-Key',
+      has_secret: true,
+    }
+    const header = () => screen.queryByLabelText('Header für den Schlüssel (optional)')
+    const key = () => screen.queryByLabelText('Schlüssel')
+    const choice = () => screen.getByRole('checkbox', { name: 'Über Skadia laden' })
+    const save = () => screen.getByRole('button', { name: 'Speichern' })
+
+    async function open(layer: UserMapLayer | null) {
+      mockFetchUserMapLayers.mockResolvedValue(layer ? [layer] : [])
+      render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: layer ? 'Bearbeiten' : /Layer hinzufügen/ }))
+      await screen.findByLabelText('Name')
+    }
+
+    it('asks for the key of an address with {secret}, only when Skadia loads the map', async () => {
+      await open(null)
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Contours' } })
+      const address = screen.getByLabelText(/URL/)
+      fireEvent.change(address, { target: { value: 'https://maps.example.org/{z}/{x}/{y}.png?key={secret}' } })
+      fireEvent.blur(address)
+      expect(address).toHaveAccessibleDescription(/kann nur Skadia einsetzen/)
+      expect(header()).toBeNull()
+      expect(key()).toBeNull()
+
+      fireEvent.click(choice())
+      expect(header()).toBeNull()
+      expect(key()).toHaveAccessibleDescription(/Ohne ihn kann die Karte nicht eingeschaltet sein/)
+      expect(key()).toHaveAccessibleDescription(/nicht aus einer fertigen Adresse/)
+      expect(key()).toHaveAttribute('aria-invalid', 'false')
+      expect(save()).toBeDisabled()
+      expect(key()).toHaveAttribute('type', 'password')
+      fireEvent.change(key()!, { target: { value: 'k-1 ' } })
+      fireEvent.blur(key()!)
+      expect(key()).toHaveAttribute('aria-invalid', 'true')
+      expect(key()).toHaveAccessibleDescription(/am Anfang und Ende keine Leerzeichen/)
+      expect(save()).toBeDisabled()
+      fireEvent.change(key()!, { target: { value: 'k-1' } })
+      fireEvent.click(save())
+      await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledOnce())
+      expect(mockCreateUserMapLayer.mock.calls[0][0]).toMatchObject({
+        url_template: 'https://maps.example.org/{z}/{x}/{y}.png?key={secret}',
+        auth_header: null,
+        auth_secret: 'k-1',
+        proxy_through_backend: true,
+      })
+    })
+
+    it('keeps the stored key, which the form does not know', async () => {
+      await open(KEYED)
+      expect(header()).toHaveValue('X-Api-Key')
+      expect(key()).toHaveValue('')
+      expect(key()).toHaveAccessibleDescription(/„Bearer “/)
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Contours' } })
+      fireEvent.click(save())
+      await waitFor(() => expect(mockPatchUserMapLayer).toHaveBeenCalledWith(1, { name: 'Contours' }))
+    })
+
+    it('deletes the key only with the button', async () => {
+      await open(KEYED)
+      fireEvent.click(screen.getByRole('button', { name: 'Schlüssel löschen' }))
+      expect(screen.getByText(/wird der Schlüssel gelöscht und die Karte ausgeschaltet/)).toBeInTheDocument()
+      expect(key()).toBeDisabled()
+      expect(screen.queryByText(/um den gespeicherten Schlüssel zu behalten/)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Schlüssel behalten' }))
+      expect(key()).toBeEnabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Schlüssel löschen' }))
+      fireEvent.click(save())
+      await waitFor(() => expect(mockPatchUserMapLayer).toHaveBeenCalledWith(1, { auth_secret: null, enabled: false }))
+    })
+
+    it('says when a change also deletes the key', async () => {
+      const deletes = () => screen.queryByText(/wird der gespeicherte Schlüssel gelöscht/)
+      await open(KEYED)
+      expect(deletes()).toBeNull()
+      fireEvent.change(header()!, { target: { value: '' } })
+      expect(deletes()).toBeInTheDocument()
+      fireEvent.change(header()!, { target: { value: 'X-Other' } })
+      expect(deletes()).toBeNull()
+      fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'vector_style' } })
+      expect(header()).toBeNull()
+      expect(deletes()).toBeInTheDocument()
+    })
+
+    it('explains why an imported map without its key cannot be turned on', async () => {
+      mockPatchUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'secret_missing' }))
+      await open({ ...KEYED, has_secret: false, enabled: false })
+      expect(key()).toHaveAccessibleDescription(/Einschalten lässt sie sich erst mit einem Schlüssel/)
+      fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: /Layer A/ }))
+      expect(await screen.findByText(/Ohne ihn kann die Karte nicht eingeschaltet sein/)).toBeInTheDocument()
+      expect(screen.queryByText(/API error/)).toBeNull()
+    })
+
+    it('asks before the browser loads a map with a key', async () => {
+      await open(KEYED)
+      fireEvent.click(choice())
+      const dialog = screen.getByText('Schlüssel verwerfen?').closest('[role="dialog"]') as HTMLElement
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+      expect(choice()).toBeChecked()
+
+      fireEvent.click(choice())
+      fireEvent.click(screen.getByRole('button', { name: 'Verwerfen' }))
+      expect(choice()).not.toBeChecked()
+      expect(key()).toBeNull()
+      fireEvent.click(save())
+      await waitFor(() =>
+        expect(mockPatchUserMapLayer).toHaveBeenCalledWith(1, { proxy_through_backend: false, auth_header: null }),
+      )
+    })
+
+    it('explains that another server needs the key again', async () => {
+      mockPatchUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'secret_required_for_new_host' }))
+      await open(KEYED)
+      fireEvent.change(screen.getByLabelText(/URL/), {
+        target: { value: 'https://other.example.org/{z}/{x}/{y}.png' },
+      })
+      expect(key()).toHaveAccessibleDescription(/gilt nur für den bisherigen Server/)
+      expect(key()).not.toHaveAccessibleDescription(/um den gespeicherten Schlüssel zu behalten/)
+      fireEvent.click(save())
+      await waitFor(() => expect(screen.getAllByText(/gilt nur für den bisherigen Server/)).toHaveLength(2))
+    })
+
+    it('warns about a server without encryption', async () => {
+      await open(KEYED)
+      expect(key()).not.toHaveAccessibleDescription(/mitlesen/)
+      fireEvent.change(screen.getByLabelText(/URL/), { target: { value: 'http://nas.example.org/{z}/{x}/{y}.png' } })
+      expect(key()).toHaveAccessibleDescription(/mitlesen/)
+    })
+
+    it('keeps the field for the header while it is emptied', async () => {
+      await open(KEYED)
+      fireEvent.change(screen.getByLabelText(/URL/), {
+        target: { value: 'https://tiles.example.org/{z}/{x}/{y}.png?key={secret}' },
+      })
+      expect(header()).toHaveAccessibleDescription(/nur an einer Stelle/)
+      fireEvent.focus(header()!)
+      fireEvent.change(header()!, { target: { value: '' } })
+      expect(header()).toBeInTheDocument()
+      fireEvent.blur(header()!)
+      expect(header()).toBeNull()
     })
   })
 

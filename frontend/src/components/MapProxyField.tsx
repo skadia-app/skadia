@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { MapLayer } from '@/api/mapLayers'
+import ConfirmModal from '@/components/ConfirmModal'
 import type { MapLayerForm } from '@/lib/mapLayerForm'
 
 interface MapProxyFieldProps {
@@ -9,12 +11,15 @@ interface MapProxyFieldProps {
   scope: MapLayer['scope']
   /** Id of the text that says why the choice cannot be changed. */
   fixedHint?: string
+  /** A key for the map server is stored. It is lost when the browser loads the tiles. */
+  hasSecret?: boolean
   onChange: (update: Pick<MapLayerForm, 'proxy_through_backend'>) => void
 }
 
 /** Choice of a map layer form whether the browser or the Skadia server loads the tiles. */
-export default function MapProxyField({ id, form, scope, fixedHint, onChange }: MapProxyFieldProps) {
+export default function MapProxyField({ id, form, scope, fixedHint, hasSecret = false, onChange }: MapProxyFieldProps) {
   const { t } = useTranslation()
+  const [asking, setAsking] = useState(false)
   const variable = 'MAP_PROXY_ALLOWED_ENDPOINTS'
   return (
     <div className="space-y-1">
@@ -22,7 +27,10 @@ export default function MapProxyField({ id, form, scope, fixedHint, onChange }: 
         <input
           type="checkbox"
           checked={form.proxy_through_backend}
-          onChange={e => onChange({ proxy_through_backend: e.target.checked })}
+          onChange={e => {
+            if (hasSecret && !e.target.checked) setAsking(true)
+            else onChange({ proxy_through_backend: e.target.checked })
+          }}
           disabled={fixedHint !== undefined}
           aria-describedby={fixedHint ?? `${id}-hint`}
           className="h-4 w-4 rounded border-neutral-300 accent-accent-DEFAULT"
@@ -33,6 +41,18 @@ export default function MapProxyField({ id, form, scope, fixedHint, onChange }: 
         <p id={`${id}-hint`} className="text-xs text-neutral-500 dark:text-neutral-400">
           {scope === 'user' ? t('mapLayers.proxy.hintOwn', { variable }) : t('mapLayers.proxy.hint', { variable })}
         </p>
+      )}
+      {asking && (
+        <ConfirmModal
+          title={t('mapLayers.secret.proxyOffTitle')}
+          message={t('mapLayers.secret.proxyOffMessage')}
+          confirmLabel={t('mapLayers.secret.proxyOffConfirm')}
+          onConfirm={() => {
+            setAsking(false)
+            onChange({ proxy_through_backend: false })
+          }}
+          onClose={() => setAsking(false)}
+        />
       )}
     </div>
   )

@@ -1,7 +1,10 @@
 package auth
 
 import (
+	"archive/zip"
 	"context"
+	"io"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +60,41 @@ func TestDataExportIncludesUserMapLayerLabelsPeaks(t *testing.T) {
 		if got, ok := row["labels_peaks"].(bool); !ok || got != w {
 			t.Fatalf("layer %q labels_peaks = %v, want %v", name, row["labels_peaks"], w)
 		}
+	}
+}
+
+func TestDataExportOmitsMapLayerKey(t *testing.T) {
+	const stored = "synthetic-encrypted-key"
+	pool := openGearExportDB(t)
+	userID := createUserForGearTest(t, pool)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO user_map_layers (user_id, name, url_template, proxy_through_backend, auth_header, auth_secret_enc, auth_secret_origins)
+		VALUES ($1, 'Synthetic Key', 'https://tiles.example.com/{z}/{x}/{y}.png', true, 'X-Api-Key', $2, '{https://tiles.example.com:443}')
+	`, userID, stored); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.OpenReader(runExportForUser(t, pool, userID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	exported := false
+	for _, file := range archive.File {
+		reader, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		exported = exported || strings.Contains(string(content), "X-Api-Key")
+		if strings.Contains(string(content), stored) {
+			t.Errorf("%s contains the key", file.Name)
+		}
+	}
+	if !exported {
+		t.Error("the layer is not in the export")
 	}
 }
