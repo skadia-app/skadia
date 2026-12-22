@@ -57,6 +57,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Normalized power counts freewheeling like average power, but leaves out pauses and dropouts, which had counted as 0 W. If power covers less than half of the activity, the training load is calculated from pace or heart rate instead, if the activity has them. A recording without a single 0 W does not show such a gap, because its missing samples are read as 0 W. Runs whose foot pod delivered power for less than half of the time use the power of the watch; before, normalized power could be too low, missing or 65,535 W, which also distorted the training load.
 - The average power of merged activities counts every point in time once, even if the recording has several entries for it.
 - The power curve in the training analysis counts freewheeling and pauses. Before, it joined the pedalling sections without the time in between, which made longer durations too high. It also leaves out the parts of a recording that were trimmed off.
+- Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
 - Your own map overlays keep their place in the layer list when the map is opened again.
 - The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
 - The track preview in the photo gallery shows the map attribution below the map, so a long one is no longer cut off.
