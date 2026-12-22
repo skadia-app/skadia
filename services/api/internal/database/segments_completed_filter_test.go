@@ -420,3 +420,39 @@ func TestListSegmentsDifficultyAndSurface(t *testing.T) {
 		}
 	}
 }
+
+func TestListSegmentsReturnsBidirectional(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := t.Context()
+	name := "direction-" + userID
+	want := map[string]bool{}
+	for _, bidirectional := range []bool{true, false} {
+		segment, err := db.CreateSegment(ctx, userID, &model.SegmentCreate{
+			Name: name, SportGroup: "bike", SegmentType: "standard", Visibility: "private",
+			GeoJSONTrack:  `{"type":"LineString","coordinates":[[7,47],[7.001,47.001]]}`,
+			Bidirectional: &bidirectional,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
+		})
+		want[segment.ID] = bidirectional
+	}
+	// Both select variants must return the stored value.
+	for _, kinds := range [][]string{nil, {"line", "checkpoint_sequence"}} {
+		result, err := db.ListSegments(ctx, model.ListSegmentsParams{UserID: userID, Name: name, CourseKinds: kinds})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Segments) != len(want) {
+			t.Fatalf("got %d segments, want %d", len(result.Segments), len(want))
+		}
+		for _, segment := range result.Segments {
+			if segment.Bidirectional != want[segment.ID] {
+				t.Errorf("kinds %v: bidirectional = %t, want %t", kinds, segment.Bidirectional, want[segment.ID])
+			}
+		}
+	}
+}
