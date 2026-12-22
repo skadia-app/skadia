@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -219,6 +220,24 @@ func prepareSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) (bool, e
 		}
 	}
 	return true, nil
+}
+
+// Reconcile only an identified import or a matching legacy device value.
+// Manual rows and independently recorded measurements are never candidates.
+func reconcileMeasurement(ctx context.Context, tx pgx.Tx, table, match, uid, key string, at, legacy time.Time, values ...any) error {
+	if key == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, uid+":"+table+":"+key); err != nil {
+		return err
+	}
+	statement := weightEntryStatement
+	if table == "health_blood_pressure" {
+		statement = bloodPressureStatement
+	}
+	return moveHealthRecord(ctx, tx, statement, table, "measured_at_utc",
+		"source_type='garmin' AND (metric_meta->>'key'=$3 OR (metric_meta IS NULL AND measured_at_utc=$4 AND "+match+"))",
+		append([]any{uid, at, key, legacy}, values...)...)
 }
 
 // The table, key column and predicate come exclusively from the fixed

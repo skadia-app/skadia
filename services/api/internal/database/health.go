@@ -323,7 +323,11 @@ func (db *DB) UpsertHealthWeightEntry(ctx context.Context, s *model.HealthWeight
 }
 
 func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model.HealthWeightEntry) error {
-
+	if key := s.Origin.MeasurementKey; key != "" && s.SourceType == "garmin" {
+		if err := reconcileMeasurement(ctx, tx, "health_weight_entries", "weight_g=$5", s.UserID, key, s.MeasuredAtUTC, s.LegacyAt, s.WeightG); err != nil {
+			return err
+		}
+	}
 	return writeHealth(ctx, tx, weightEntryStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.WeightG, s.BMI, s.BodyFatPct, s.MuscleMassG, s.BoneMassG,
 		s.SourceType, s.ExtraData,
 		s.PercentHydration, s.VisceralFatMassG, s.BasalMet, s.ActiveMet,
@@ -638,7 +642,11 @@ func (db *DB) UpsertHealthBloodPressure(ctx context.Context, s *model.HealthBloo
 }
 
 func (db *DB) UpsertHealthBloodPressureTx(ctx context.Context, tx pgx.Tx, s *model.HealthBloodPressure) error {
-
+	if key := s.Origin.MeasurementKey; key != "" && s.SourceType == "garmin" {
+		if err := reconcileMeasurement(ctx, tx, "health_blood_pressure", "systolic=$5 AND diastolic=$6 AND pulse IS NOT DISTINCT FROM $7", s.UserID, key, s.MeasuredAtUTC, s.LegacyAt, s.Systolic, s.Diastolic, s.Pulse); err != nil {
+			return err
+		}
+	}
 	return writeHealth(ctx, tx, bloodPressureStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.Systolic, s.Diastolic, s.Pulse, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, "", &s.Origin))
 }
 

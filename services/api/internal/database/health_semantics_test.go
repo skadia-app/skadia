@@ -165,6 +165,58 @@ func TestHealthObservationOrder(t *testing.T) {
 	}
 }
 
+func TestHealthUpgrade(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	ctx := t.Context()
+	for i, src := range []string{"garmin", "manual_override"} {
+		day := []string{"2025-01-01", "2025-01-02"}[i]
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO health_daily_summary(user_id,calendar_date,source_type,resting_heart_rate) VALUES($1,$2,$3,54)`, uid, day, src); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.UpsertHealthDailySummary(ctx, &model.HealthDailySummary{UserID: uid, CalendarDate: day, SourceType: "garmin", RestingHeartRate7dAvg: new(54)}); err != nil {
+			t.Fatal(err)
+		}
+		d, err := db.GetLatestHealthDailySummary(ctx, uid)
+		if err != nil || d == nil || d.RestingHeartRate == nil || *d.RestingHeartRate != 54 || *d.RestingHeartRate7dAvg != 54 {
+			t.Errorf("%s %+v %v", src, d, err)
+		}
+	}
+	at := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO health_weight_entries(user_id,measured_at_utc,source_type,weight_g) VALUES($1,$2,'garmin',70000),($1,$3,'manual',70000)`, uid, at, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertHealthWeightEntry(ctx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at.Add(time.Hour), LegacyAt: at, Origin: model.HealthOrigin{MeasurementKey: "day-1"}, WeightG: 70000, SourceType: "garmin"}); err != ErrHealthConflict {
+		t.Fatalf("manual collision: %v", err)
+	}
+	for _, hour := range []int{12, 11, 11} {
+		if err := db.UpsertHealthWeightEntry(ctx, &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at.Add(time.Duration(hour) * time.Hour), LegacyAt: at, Origin: model.HealthOrigin{MeasurementKey: "day-1"}, WeightG: 70000, SourceType: "garmin"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := db.GetHealthWeight(ctx, uid, "2025-01-01", "2025-01-02")
+	if err != nil || len(w) != 2 || w[0].SourceType != "manual" || w[1].MeasuredAtUTC.UTC().Hour() != 11 {
+		t.Errorf("weight %+v %v", w, err)
+	}
+	for i := range 2 {
+		start := at.AddDate(0, 0, i).Add(22 * time.Hour)
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,source_type,sleep_start_utc,sleep_end_utc,score_deep) VALUES($1,$2,'garmin_fit',$3,$4,79)`, uid, start.Format(time.DateOnly), start, start.Add(8*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 2 {
+		start := at.AddDate(0, 0, i).Add(22 * time.Hour)
+		end := start.Add(8 * time.Hour)
+		if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: end.Format(time.DateOnly), SourceType: "garmin_fit", SleepStartUTC: &start, SleepEndUTC: &end}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nights, err := db.GetHealthSleep(ctx, uid, "2025-01-01", "2025-01-03")
+	if err != nil || len(nights) != 2 || nights[0].CalendarDate != "2025-01-02" || nights[1].ScoreDeep == nil || *nights[1].ScoreDeep != 79 {
+		t.Errorf("sleep %+v %v", nights, err)
+	}
+}
+
 func TestHealthTransactionalConflicts(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	ctx := t.Context()
@@ -215,6 +267,56 @@ func TestHealthTransactionalConflicts(t *testing.T) {
 	}
 	if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: "2025-01-04", ScoreOverall: new(95), SourceType: "garmin_fit"}); err != ErrIncompleteSleep {
 		t.Fatalf("partial sleep insert: %v", err)
+	}
+}
+
+func TestHealthUpgradeMixedSources(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	ctx := t.Context()
+	for i, sources := range [][]string{{"garmin", "garmin_fit"}, {"garmin_fit", "garmin"}} {
+		day := []string{"2025-01-01", "2025-01-02"}[i]
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO health_daily_summary(user_id,calendar_date,source_type,resting_heart_rate,total_steps) VALUES($1,$2,'garmin_fit',54,9000)`, uid, day); err != nil {
+			t.Fatal(err)
+		}
+		for _, src := range sources {
+			s := &model.HealthDailySummary{UserID: uid, CalendarDate: day, SourceType: src, RestingHeartRate7dAvg: new(54)}
+			if src == "garmin" {
+				s.TotalSteps = new(10000)
+			}
+			if err := db.UpsertHealthDailySummary(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d, err := db.GetLatestHealthDailySummary(ctx, uid)
+		if err != nil || d == nil || d.RestingHeartRate == nil || *d.RestingHeartRate != 54 || *d.TotalSteps != 10000 || *d.RestingHeartRate7dAvg != 54 {
+			t.Errorf("legacy mixed order %v: %+v %v", sources, d, err)
+		}
+	}
+	start := time.Date(2025, 1, 1, 22, 0, 0, 0, time.UTC)
+	end := start.Add(8 * time.Hour)
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,source_type,sleep_start_utc,sleep_end_utc,score_deep,score_rem) VALUES($1,'2025-01-01','garmin_fit',$2,$3,79,NULL),($1,'2025-01-02','garmin',$2,$3,NULL,84)`, uid, start, end); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertHealthSleep(ctx, &model.HealthSleep{UserID: uid, CalendarDate: "2025-01-02", SleepStartUTC: &start, SleepEndUTC: &end, SourceType: "garmin_fit"}); err != nil {
+		t.Fatal(err)
+	}
+	nights, err := db.GetHealthSleep(ctx, uid, "2025-01-01", "2025-01-02")
+	if err != nil || len(nights) != 1 || nights[0].ScoreDeep == nil || *nights[0].ScoreDeep != 79 || nights[0].ScoreRem == nil || *nights[0].ScoreRem != 84 {
+		t.Errorf("lost previous night scores: %+v %v", nights, err)
+	}
+	for i := range 2 {
+		w := &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: start.Add(time.Duration(i) * time.Hour), SourceType: "garmin", Origin: model.HealthOrigin{MeasurementKey: "date:2025-01-01"}, WeightG: 70000}
+		if i == 0 {
+			w.BMI = new(22.0)
+		}
+		if err := db.UpsertHealthWeightEntry(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	weights, err := db.GetHealthWeight(ctx, uid, "2025-01-01", "2025-01-02")
+	if err != nil || len(weights) != 1 || weights[0].BMI == nil || *weights[0].BMI != 22 {
+		t.Errorf("lost previous BMI: %+v %v", weights, err)
 	}
 }
 

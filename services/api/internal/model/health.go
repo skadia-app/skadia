@@ -99,6 +99,7 @@ type HealthHRVSnapshot struct {
 // HealthWeightEntry is a single body composition measurement.
 type HealthWeightEntry struct {
 	Origin             HealthOrigin `json:"-"`
+	LegacyAt           time.Time    `json:"-"`
 	UserID             string       `json:"user_id"`
 	MeasuredAtUTC      time.Time    `json:"measured_at_utc"`
 	WeightG            int          `json:"weight_g"`
@@ -206,6 +207,7 @@ type HealthSpO2Snapshot struct {
 // HealthBloodPressure is a single blood pressure measurement.
 type HealthBloodPressure struct {
 	Origin        HealthOrigin `json:"-"`
+	LegacyAt      time.Time    `json:"-"`
 	UserID        string       `json:"user_id"`
 	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
 	Systolic      *int         `json:"systolic"`
