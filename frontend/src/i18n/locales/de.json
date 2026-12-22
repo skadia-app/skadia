@@ -1650,9 +1650,9 @@
     },
     "mlService": {
       "title": "ML-Service",
-      "description": "Zeigt, ob der ML-Dienst erreichbar ist.",
-      "available": "Erreichbar",
-      "unavailable": "Nicht erreichbar"
+      "description": "Zeigt, ob der ML-Dienst betriebsbereit ist.",
+      "available": "Betriebsbereit",
+      "unavailable": "Nicht bereit"
     },
     "notifications": {
       "title": "Benachrichtigungen",

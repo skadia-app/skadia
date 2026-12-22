@@ -1650,9 +1650,9 @@
     },
     "mlService": {
       "title": "Service ML",
-      "description": "Indique si le service ML est joignable.",
-      "available": "Joignable",
-      "unavailable": "Injoignable"
+      "description": "Indique si le service ML est prêt à traiter les requêtes.",
+      "available": "Prêt",
+      "unavailable": "Pas prêt"
     },
     "notifications": {
       "title": "Notifications",

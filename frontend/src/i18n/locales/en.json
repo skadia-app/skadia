@@ -1650,9 +1650,9 @@
     },
     "mlService": {
       "title": "ML service",
-      "description": "Shows whether the ML service is reachable.",
-      "available": "Reachable",
-      "unavailable": "Not reachable"
+      "description": "Shows whether the ML service is ready to process requests.",
+      "available": "Ready",
+      "unavailable": "Not ready"
     },
     "notifications": {
       "title": "Notifications",
