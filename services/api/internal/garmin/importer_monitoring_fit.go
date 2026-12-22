@@ -672,6 +672,7 @@ func parseMetricsFIT(data []byte, userID string) *monitoringFITResult {
 			}
 			calDate := ts.UTC().Format("2006-01-02")
 			readiness := &model.HealthReadinessScore{
+				Origin:       model.HealthOrigin{ObservedAt: ts},
 				UserID:       userID,
 				CalendarDate: calDate,
 				SourceType:   "garmin_fit",

@@ -2,6 +2,7 @@ package garmin
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,72 @@ func TestStepsImporter_WeightAndBloodPressureDates(t *testing.T) {
 	}
 }
 
+func TestStepsImporter_LatestTimestampWinsForLoadAndReadiness(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.New().String()
+	username := "lww_" + userID[:8]
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, display_name, timezone) VALUES ($1, $2, $3, 'LWW Test', 'UTC')`,
+		userID, username, username+"@example.test"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM health_readiness_scores WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("clean up health_readiness_scores: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM health_training_load WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("clean up health_training_load: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID); err != nil {
+			t.Errorf("clean up users: %v", err)
+		}
+	})
+
+	dir := t.TempDir()
+	metricsDir := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Metrics")
+	if err := os.MkdirAll(metricsDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	// Later reading appears BEFORE earlier reading in the JSON array.
+	readinessPayload := `[
+		{"calendarDate": "2026-06-15", "timestamp": "2026-06-15T18:00:00.0", "score": 82},
+		{"calendarDate": "2026-06-15", "timestamp": "2026-06-15T06:00:00.0", "score": 61}
+	]`
+	if err := os.WriteFile(filepath.Join(metricsDir, "TrainingReadinessDTO_2026.json"), []byte(readinessPayload), 0o644); err != nil {
+		t.Fatalf("write readiness: %v", err)
+	}
+
+	dayMs := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC).UnixMilli()
+	lateMs := time.Date(2026, 6, 15, 19, 0, 0, 0, time.UTC).UnixMilli()
+	earlyMs := time.Date(2026, 6, 15, 7, 0, 0, 0, time.UTC).UnixMilli()
+	loadPayload := fmt.Sprintf(`[
+		{"calendarDate": %d, "timestamp": %d, "dailyTrainingLoadAcute": 420, "dailyTrainingLoadChronic": 380},
+		{"calendarDate": %d, "timestamp": %d, "dailyTrainingLoadAcute": 310, "dailyTrainingLoadChronic": 380}
+	]`, dayMs, lateMs, dayMs, earlyMs)
+	if err := os.WriteFile(filepath.Join(metricsDir, "MetricsAcuteTrainingLoad_2026.json"), []byte(loadPayload), 0o644); err != nil {
+		t.Fatalf("write load: %v", err)
+	}
+
+	imp := &StepsImporter{}
+	res := &ImportResult{}
+	imp.importTrainingReadiness(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res)
+	imp.importTrainingLoad(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res)
+
+	readiness, err := db.GetHealthReadiness(ctx, userID, "2026-06-15", "2026-06-15")
+	if err != nil || len(readiness) != 1 || readiness[0].Score == nil || *readiness[0].Score != 82 {
+		t.Fatalf("readiness = %+v (err=%v), want score 82 from latest timestamp", readiness, err)
+	}
+
+	loads, err := db.GetHealthTrainingLoad(ctx, userID, "2026-06-15", "2026-06-15")
+	if err != nil || len(loads) != 1 || loads[0].ATLAcute == nil || *loads[0].ATLAcute != 420 {
+		t.Fatalf("loads = %+v (err=%v), want ATLAcute 420 from latest timestamp", loads, err)
+	}
+}
+
 func healthJSONUser(t *testing.T) ImportParams {
 	t.Helper()
 	pool := testdb.Open(t)
@@ -146,6 +213,55 @@ func runJSONArchive(t *testing.T, p ImportParams, files map[string]string) []str
 		t.Fatal(err)
 	}
 	return errs
+}
+
+func TestStepsImporter_ObservationOrderAndPartialExports(t *testing.T) {
+	const day = "2026-06-15"
+	dayMS := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC).UnixMilli()
+	recent := map[string]string{
+		"DI_CONNECT/DI-Connect-Metrics/TrainingReadinessDTO_A.json": `[
+    {"calendarDate":"2026-06-15","timestampLocal":"2026-06-15T14:00:00","score":83},
+    {"calendarDate":"2026-06-15","timestamp":"2026-06-15T17:00:00Z","score":70},
+    {"calendarDate":"2026-06-15","timestamp":"2026-06-15T20:00:00Z","sleepScore":85},
+    {"calendarDate":"2026-06-16","timestamp":"2026-06-16T01:00:00Z"}
+   ]`,
+		"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_A.json": fmt.Sprintf(`[
+    {"calendarDate":%d,"timestamp":"2026-06-15T18:00:00+00:00","dailyTrainingLoadAcute":412},
+    {"calendarDate":%d,"timestamp":%d,"dailyTrainingLoadChronic":398}
+   ]`, dayMS, dayMS, dayMS+19*3600000),
+	}
+	older := map[string]string{
+		"DI-Connect-Metrics/TrainingReadinessDTO_B.json": fmt.Sprintf(`[
+    {"calendarDate":"2026-06-15","timestamp":%d,"score":63,"sleepScore":61,"recoveryTime":35}
+   ]`, dayMS+9*3600000),
+		"DI-Connect-Metrics/MetricsAcuteTrainingLoad_B.json": `[
+    {"calendarDate":"2026-06-15","timestamp":"2026-06-15T09:00:00","dailyTrainingLoadAcute":291,"acwrPercent":99}
+   ]`,
+	}
+	for _, archives := range [][]map[string]string{{recent, older}, {older, recent}} {
+		p := healthJSONUser(t)
+		for _, archive := range archives {
+			if errs := runJSONArchive(t, p, archive); len(errs) > 0 {
+				t.Fatal(errs)
+			}
+		}
+		rows, err := p.DB.GetHealthReadiness(t.Context(), p.UserID, day, "2026-06-16")
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("readiness: %+v %v", rows, err)
+		}
+		row := rows[0]
+		if row.Score == nil || *row.Score != 83 || row.SleepScore == nil || *row.SleepScore != 85 || row.RecoveryTimeMin == nil || *row.RecoveryTimeMin != 35 {
+			t.Fatalf("lost or stale readiness: %+v", row)
+		}
+		loads, err := p.DB.GetHealthTrainingLoad(t.Context(), p.UserID, day, day)
+		if err != nil || len(loads) != 1 {
+			t.Fatalf("loads: %+v %v", loads, err)
+		}
+		load := loads[0]
+		if load.ATLAcute == nil || *load.ATLAcute != 412 || load.CTLChronic == nil || *load.CTLChronic != 398 || load.AcwrPct == nil || *load.AcwrPct != 99 {
+			t.Fatalf("lost or stale load: %+v", load)
+		}
+	}
 }
 
 func TestStepsImporter_LegacyMeasurementsAndZoneChange(t *testing.T) {
@@ -240,6 +356,42 @@ func TestStepsImporter_NewerExportWins(t *testing.T) {
 		if err != nil || len(weights) != 1 || weights[0].WeightG != 70100 {
 			t.Errorf("weights: %+v %v", weights, err)
 		}
+	}
+}
+
+// Several records of one day: the latest counts, without times the last one by
+// file name and position, however the export is cut up.
+func TestStepsImporter_LastTrainingLoadOfDay(t *testing.T) {
+	for name, tc := range map[string]struct {
+		a, b string
+		want float64
+	}{
+		"with times": {
+			`{"calendarDate":"2026-06-15","timestamp":1781541000000,"dailyTrainingLoadAcute":310}`,
+			`{"calendarDate":"2026-06-15","timestamp":1781530000000,"dailyTrainingLoadAcute":350}`, 310,
+		},
+		"without times": {
+			`{"calendarDate":"2026-06-15","dailyTrainingLoadAcute":350}`,
+			`{"calendarDate":"2026-06-15","dailyTrainingLoadAcute":310}`, 310,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := map[string]string{loadFile + "A.json": "[" + tc.a + "]"}
+			second := map[string]string{loadFile + "B.json": "[" + tc.b + "]"}
+			whole := map[string]string{loadFile + "A.json": "[" + tc.a + "]", loadFile + "B.json": "[" + tc.b + "]"}
+			for _, order := range [][]map[string]string{{first, second}, {second, first}, {whole}, {second, whole, first}} {
+				p := healthJSONUser(t)
+				for _, archive := range order {
+					if errs := runJSONArchive(t, p, archive); len(errs) > 0 {
+						t.Fatal(errs)
+					}
+				}
+				load, err := p.DB.GetLatestHealthTrainingLoad(t.Context(), p.UserID)
+				if err != nil || load == nil || *load.ATLAcute != tc.want {
+					t.Errorf("load: %+v %v", load, err)
+				}
+			}
+		})
 	}
 }
 

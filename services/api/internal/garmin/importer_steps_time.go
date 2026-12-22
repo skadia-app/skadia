@@ -108,6 +108,14 @@ func exportInstantDay(raw json.RawMessage, loc *time.Location) string {
 	return exportDay(raw)
 }
 
+func observationTime(absolute, local json.RawMessage, loc *time.Location) time.Time {
+	if t, err := parseGarminTime(exportTimeText(absolute)); err == nil {
+		return t
+	}
+	t, _ := parseExportInstant(exportTimeText(local), loc)
+	return t
+}
+
 type exportMeasurement struct {
 	instant time.Time
 	key     string
