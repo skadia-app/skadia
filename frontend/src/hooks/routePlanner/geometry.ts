@@ -9,6 +9,17 @@ export function assignWaypointTypes(waypoints: RouteWaypoint[]): RouteWaypoint[]
   }))
 }
 
+/** Both ends of a leg, or null unless the two waypoints directly follow each other. */
+export function legEnds(
+  waypoints: RouteWaypoint[],
+  fromId: string,
+  toId: string,
+): [RouteWaypoint, RouteWaypoint] | null {
+  const idx = waypoints.findIndex(w => w.id === fromId)
+  const to = waypoints[idx + 1]
+  return idx >= 0 && to?.id === toId ? [waypoints[idx], to] : null
+}
+
 // A null elevation is a coverage gap. Keep it so the chart can show the gap.
 export function extractElevationProfile(raw: unknown): RouteElevationPoint[] | undefined {
   if (!Array.isArray(raw)) return undefined

@@ -8,6 +8,7 @@ import {
   makeStats,
   makeTestRoute,
   makeWpList,
+  okRoute,
   readyProfile,
 } from './useRoutePlanner.test-support'
 
@@ -148,5 +149,34 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
     const payload = vi.mocked(updateRoute).mock.calls[0][1]
     expect(payload.waypoints?.map(wp => wp.id)).toEqual(['a', 'c', 'd'])
     expect(payload.segments).toEqual(result.current.segments)
+  })
+
+  it.each([
+    [
+      'route',
+      okRoute([
+        [11, 47],
+        [11.1, 47.1],
+      ]),
+    ],
+    ['failure', { status: 'no_data', waypoints: [0] }],
+  ])('ignores a late %s for a segment of the removed waypoint', async (_, answer) => {
+    let finish!: () => void
+    computeInternalRouteMock.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve(answer)
+        }),
+    )
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(importedRoute()))
+    await act(async () => result.current.moveWaypoint('b', [47.2, 11.2]))
+    act(() => result.current.removeWaypoint('b'))
+
+    await act(async () => finish())
+
+    expect(legs(result)).toEqual(['c-d'])
+    expect(result.current).toMatchObject({ isCalculating: false, calculationError: null })
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
   })
 })
