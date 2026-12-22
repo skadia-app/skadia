@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getProfileDefaults, type ProfileDefaultsResponse } from '@/api/routes'
@@ -41,8 +41,10 @@ const defaults = {
 /** The editor with a parent that keeps the profile, as the planner does. */
 function renderEditor(initial: ProfileConfig = { profile: 'hiking' }) {
   const onChange = vi.fn()
+  let setConfig!: (config: ProfileConfig) => void
   function Parent() {
     const [config, set] = useState(initial)
+    setConfig = set
     return (
       <ProfileEditor
         config={config}
@@ -58,7 +60,7 @@ function renderEditor(initial: ProfileConfig = { profile: 'hiking' }) {
       <Parent />
     </QueryClientProvider>,
   )
-  return { onChange }
+  return { onChange, setConfig: (config: ProfileConfig) => setConfig(config) }
 }
 
 /** The slider and the number of a field in an opened section. */
@@ -70,6 +72,8 @@ async function field(section: RegExp, label: string) {
   const row = name.closest<HTMLElement>('.space-y-1')!
   return {
     slider: within(row).getByRole('slider') as HTMLInputElement,
+    number: () => within(row).getByTitle('Klicken zum Bearbeiten'),
+    row,
   }
 }
 
@@ -105,6 +109,74 @@ describe('ProfileEditor values', () => {
     renderEditor()
     fireEvent.click(await screen.findByRole('button', { name: 'Erneut versuchen' }))
     expect((await field(/Höhe/, UPHILL)).slider).toHaveValue('5')
+  })
+
+  it.each([
+    ['value', /Höhe/, UPHILL, 'uphill_cost', '12', '30'],
+    ['way cost', /Wegekosten/, 'Pfad', 'path_cost', '4', '7'],
+  ] as const)('reports a dragged %s once it is let go', async (_, section, label, key, first, last) => {
+    const { onChange } = renderEditor()
+    const { slider, row } = await field(section, label)
+    fireEvent.change(slider, { target: { value: first } })
+    fireEvent.change(slider, { target: { value: last } })
+    fireEvent.keyUp(slider, { key: 'Control' })
+    expect(row).toHaveTextContent(last)
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.pointerUp(slider)
+    fireEvent.blur(slider)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ profile: 'hiking', [key]: Number(last) })
+  })
+
+  it.each(['pointerCancel', 'blur'] as const)('reports a dragged value on %s', async event => {
+    const { onChange } = renderEditor()
+    const { slider } = await field(/Höhe/, UPHILL)
+    fireEvent.change(slider, { target: { value: '30' } })
+    fireEvent[event](slider)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ profile: 'hiking', uphill_cost: 30 })
+  })
+
+  it('reports a held arrow key once', async () => {
+    const { onChange } = renderEditor()
+    const { slider } = await field(/Höhe/, UPHILL)
+    for (const value of ['6', '7', '8']) {
+      fireEvent.keyDown(slider, { key: 'ArrowRight' })
+      fireEvent.change(slider, { target: { value } })
+    }
+    fireEvent.keyUp(slider, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ profile: 'hiking', uphill_cost: 8 })
+  })
+
+  it('reports nothing for a slider that returns to its value', async () => {
+    const { onChange } = renderEditor()
+    const { slider } = await field(/Höhe/, UPHILL)
+    fireEvent.change(slider, { target: { value: '30' } })
+    fireEvent.change(slider, { target: { value: '5' } })
+    fireEvent.pointerUp(slider)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('drops the position of a slider when the value changes elsewhere', async () => {
+    const { onChange, setConfig } = renderEditor()
+    const { slider } = await field(/Höhe/, UPHILL)
+    fireEvent.change(slider, { target: { value: '30' } })
+    act(() => setConfig({ profile: 'hiking', uphill_cost: 11 }))
+    expect(slider).toHaveValue('11')
+    fireEvent.pointerUp(slider)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('reports a typed number only after an edit', async () => {
+    const { onChange } = renderEditor({ profile: 'hiking', uphill_cost: 6 })
+    const { number, row } = await field(/Höhe/, UPHILL)
+    fireEvent.click(number())
+    fireEvent.blur(within(row).getByRole('spinbutton'))
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.click(number())
+    fireEvent.change(within(row).getByRole('spinbutton'), { target: { value: '8' } })
+    fireEvent.blur(within(row).getByRole('spinbutton'))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ profile: 'hiking', uphill_cost: 8 })
   })
 
   it('keeps only values that differ from the profile', async () => {

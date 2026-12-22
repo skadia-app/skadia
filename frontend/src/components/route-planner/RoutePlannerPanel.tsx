@@ -14,6 +14,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { RouteCalculationError, SegmentKey } from '@/hooks/useRoutePlanner'
 import ProfileEditor from './ProfileEditor'
 import RouteFailureNotice from './RouteFailureNotice'
+import { useSliderValue } from './useSliderValue'
 import {
   fetchAllProfiles,
   createProfile,
@@ -344,7 +345,9 @@ export default function RoutePlannerPanel({
   const currentBadRouterEntry = badRouterProfiles.find(p => p.name === profileConfig.profile)
 
   const { data: profileDefaults } = useRoutingProfileDefaults(profileConfig.profile, badRouterAvailable)
-  const snapThreshold = effectiveProfile(profileConfig, profileDefaults).snap_threshold_m!
+  const snapThreshold = useSliderValue(effectiveProfile(profileConfig, profileDefaults).snap_threshold_m!, value =>
+    onProfileChange(withProfileValue(profileConfig, 'snap_threshold_m', value, profileDefaults)),
+  )
 
   // Mutations
   const createMutation = useMutation({
@@ -789,7 +792,7 @@ export default function RoutePlannerPanel({
                       {t('routePlanner.panel.offroadThreshold')}
                     </span>
                     <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400 tabular-nums">
-                      {formatDistanceCompact(snapThreshold)}
+                      {formatDistanceCompact(snapThreshold.value)}
                     </span>
                   </div>
                   <input
@@ -797,17 +800,8 @@ export default function RoutePlannerPanel({
                     min={10}
                     max={500}
                     step={10}
-                    value={snapThreshold}
-                    onChange={e =>
-                      onProfileChange(
-                        withProfileValue(
-                          profileConfig,
-                          'snap_threshold_m',
-                          parseInt(e.target.value, 10),
-                          profileDefaults,
-                        ),
-                      )
-                    }
+                    value={snapThreshold.value}
+                    {...snapThreshold.handlers}
                     className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[var(--color-accent-DEFAULT,#F97316)] bg-neutral-200 dark:bg-neutral-700"
                   />
                   <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">

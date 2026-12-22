@@ -276,6 +276,18 @@ describe('RoutePlannerPanel capability gates', () => {
     expect(onProfileChange).toHaveBeenCalledExactlyOnceWith({ profile: 'mtb' })
   })
 
+  it('reports the snap distance once its slider is let go', async () => {
+    const onProfileChange = vi.fn()
+    renderPanel({ badRouterAvailable: true, onProfileChange })
+    const label = screen.getByText(i18n.t('routePlanner.panel.offroadThreshold'))
+    const slider = label.closest('.space-y-1')!.querySelector('input')!
+    fireEvent.change(slider, { target: { value: '200' } })
+    fireEvent.change(slider, { target: { value: '300' } })
+    expect(onProfileChange).not.toHaveBeenCalled()
+    fireEvent.pointerUp(slider)
+    expect(onProfileChange).toHaveBeenCalledExactlyOnceWith({ profile: 'hiking', snap_threshold_m: 300 })
+  })
+
   it('saves a profile with all values once the defaults are loaded', async () => {
     const defaults = { profile: 'hiking', uphill_cost: 7, turn_cost: 20 } as routesApi.ProfileDefaultsResponse
     let arrive!: () => void
