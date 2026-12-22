@@ -199,3 +199,36 @@ func TestMultisportRecordingDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestTier1LegacyLegComparesWallTime(t *testing.T) {
+	e := newIVEnv(t)
+	e.setSwitch(false)
+	end := ivStart.Add(7*time.Hour + 40*time.Second)
+	leg := &model.ActivityData{FileFormat: "gpx", SportType: "cycling", StartedAt: ivStart, EndedAt: end, ElapsedTimeS: 40, HasGPS: true}
+	for i := 0; i <= 40; i++ {
+		at := ivStart.Add(time.Duration(i) * time.Second)
+		if i > 20 {
+			at = at.Add(7 * time.Hour)
+		}
+		p := metresToLatLng(float64(i)*5, 0)
+		leg.Streams = append(leg.Streams, model.StreamPoint{Time: at, Lat: &p.Lat, Lng: &p.Lng})
+	}
+	run := &model.ActivityData{FileFormat: "fit", SportType: "running", StartedAt: end, EndedAt: end.Add(time.Hour), ElapsedTimeS: 3600}
+	multi, err := e.svc.ProcessMultisport(e.ctx, e.user, []*model.ActivityData{leg, run}, nil, "legacy-window", "", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
+	if err != nil || len(multi.Children) != 2 {
+		t.Fatalf("import: %+v, %v", multi, err)
+	}
+	export := *leg
+	export.FileHash = "standalone"
+	export.ElapsedTimeS = int(end.Sub(ivStart).Seconds())
+	match, err := CheckTier1(e.ctx, e.db, e.user, nil, &export, 0, 0, 0)
+	if err != nil || match == nil || match.Confidence != "gps_identity" || match.ExistingActivityID != multi.Children[0].ActivityID {
+		t.Fatalf("leg match: %+v, %v", match, err)
+	}
+	// A complete export has identical GPS when the second discipline is indoors.
+	export.EndedAt = run.EndedAt
+	export.ElapsedTimeS += run.ElapsedTimeS
+	if match, err := CheckTier1(e.ctx, e.db, e.user, nil, &export, 0, 0, 0); err != nil || match != nil {
+		t.Fatalf("entire recording matched a leg: %+v, %v", match, err)
+	}
+}

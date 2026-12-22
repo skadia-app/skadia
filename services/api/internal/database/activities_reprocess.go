@@ -42,8 +42,61 @@ type ReprocessInfo struct {
 
 // GetActivityReprocessInfo loads the fields needed to re-parse an activity from S3 or ShadowFS.
 func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (*ReprocessInfo, error) {
+	return getActivityReprocessInfo(ctx, db.Pool, activityID)
+}
+
+// LockReprocessInfoTx fixes the owner, original and any recording parent
+// until the metrics transaction ends. Re-read the parent link after locking.
+// The caller holds the stream lock. Follow the lock order of ApplyActivityTotalsTx.
+func LockReprocessInfoTx(ctx context.Context, tx pgx.Tx, userID, id string) (*ReprocessInfo, error) {
+	if _, err := loadValueRowsForUpdate(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	return lockOriginalTx(ctx, tx, userID, id)
+}
+
+// ErrRecordingParentChanged reports that an activity moved to another parent
+// while its original was being locked. A retry reads the new one.
+var ErrRecordingParentChanged = errors.New("recording parent changed")
+
+func lockOriginalTx(ctx context.Context, tx pgx.Tx, userID, id string) (*ReprocessInfo, error) {
+	parentSQL := `SELECT id::text, COALESCE(parent_id::text, '') FROM activities WHERE id=$1 AND user_id=$2`
+	var lockedID, parent string
+	if err := tx.QueryRow(ctx, parentSQL, id, userID).Scan(&lockedID, &parent); err != nil {
+		return nil, err
+	}
+	// Deleting a multisport activity locks it and its legs in ID order.
+	lockParent := func() error {
+		if parent == "" {
+			return nil
+		}
+		var ignored string
+		return tx.QueryRow(ctx, parentSQL+` FOR SHARE`, parent, userID).Scan(&lockedID, &ignored)
+	}
+	parentFirst := parent < lockedID
+	if parentFirst {
+		if err := lockParent(); err != nil {
+			return nil, err
+		}
+	}
+	var current string
+	if err := tx.QueryRow(ctx, parentSQL+` FOR UPDATE`, id, userID).Scan(&lockedID, &current); err != nil {
+		return nil, err
+	}
+	if current != parent {
+		return nil, ErrRecordingParentChanged
+	}
+	if !parentFirst {
+		if err := lockParent(); err != nil {
+			return nil, err
+		}
+	}
+	return getActivityReprocessInfo(ctx, tx, id)
+}
+
+func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string) (*ReprocessInfo, error) {
 	var info ReprocessInfo
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT COALESCE(a.original_file_format, ''), COALESCE(a.sport_type_is_manual, false), COALESCE(a.original_filename, ''),
 		        COALESCE(a.file_id::text, ''), COALESCE(a.file_hash, ''), a.user_id,
 		        COALESCE(p.id::text, ''), COALESCE(p.file_id::text, ''), COALESCE(p.file_hash, ''), COALESCE(p.original_filename, ''),

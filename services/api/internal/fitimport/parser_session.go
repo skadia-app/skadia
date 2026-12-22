@@ -1,6 +1,8 @@
 package fitimport
 
 import (
+	"math"
+
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -14,8 +16,8 @@ func applySessionTotals(data *model.ActivityData, session *mesgdef.Session) {
 		data.ElapsedTimeS = int(session.TotalElapsedTime / 1000)
 	}
 	if session.TotalTimerTime != 0xFFFFFFFF {
-		data.MovingTimeS = int(session.TotalTimerTime / 1000)
-		data.DeviceMovingTimeS = data.MovingTimeS
+		data.DeviceMovingTimeS = int(math.Round(float64(session.TotalTimerTime) / 1000))
+		data.TimerTimeS = new(data.DeviceMovingTimeS)
 	}
 
 	// Distance (uint32, Scale: 100 → meters)

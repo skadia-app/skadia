@@ -149,21 +149,6 @@ func (h *Handler) rebuildFusionArtifacts(ctx context.Context, p fusionFinalizePa
 		h.DB.InvalidateTerraIncognitaCache(ctx, p.userID)
 	}
 
-	// A successful FIT merge assigns a new file ID for the sidecar.
-	if p.fitLevel && len(p.allSourceIDs) >= 2 && p.allSourceIDs[0] != "" {
-		if err := h.fitLevelMerge(ctx, p, freshMerged); err != nil {
-			slog.Error("fusion-merge: FIT-level merge failed", "target", p.merged.ID, "error", err)
-		} else {
-			slog.Info("fusion-merge: FIT-level merge completed", "target", p.merged.ID)
-			if reloaded, reloadErr := h.DB.GetActivity(ctx, p.merged.ID); reloadErr == nil && reloaded != nil {
-				freshMerged = reloaded
-			} else {
-				slog.Warn("fusion-merge: reload merged activity after fitLevelMerge failed, sidecar may use stale file_id",
-					"id", p.merged.ID, "error", reloadErr)
-			}
-		}
-	}
-
 	h.writeFusionMeta(ctx, freshMerged)
 	return true
 }
@@ -243,6 +228,7 @@ func fusionEnrichmentData(act *model.Activity) *model.ActivityData {
 		SportType:        act.SportType,
 		SubType:          derefStr(act.SubType),
 		StartedAt:        act.StartedAt,
+		TimerTimeS:       act.TimerTimeS,
 		IsElectric:       act.IsElectric,
 		IsVirtual:        act.IsVirtual,
 		IsIndoor:         act.IsIndoor,

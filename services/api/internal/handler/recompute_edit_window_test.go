@@ -204,11 +204,17 @@ func TestReprocessKeepsSplitWindow(t *testing.T) {
 		t.Errorf("distance_m = %.2f, want split %.2f", got.distance, split.distance)
 	}
 
-	// The second part has no original file of its own.
-	err := f.h.reprocessActivity(context.Background(), resp.NewActivityID, f.userID, map[string]bool{"metrics": true}, 0, false, nil)
-	if !errors.Is(err, errNoOriginalFile) {
-		t.Errorf("reprocess part 2: err = %v, want errNoOriginalFile", err)
+	// Part two keeps independent stored streams and the original timing evidence.
+	f.reprocess(t, resp.NewActivityID, "metrics")
+	assertWindow(t, "reprocess part 2", f.windowState(t, resp.NewActivityID), splitAt, editWindowBase.Add(30*time.Minute))
+
+	// Older parts can end at a sample after the recording stopped.
+	if _, err := f.pool.Exec(t.Context(), `UPDATE activities SET ended_at = ended_at + interval '20 seconds', elapsed_time_s = elapsed_time_s + 20
+		WHERE id = $1`, resp.NewActivityID); err != nil {
+		t.Fatal(err)
 	}
+	f.reprocess(t, resp.NewActivityID, "metrics")
+	assertWindow(t, "reprocess older part 2", f.windowState(t, resp.NewActivityID), splitAt, editWindowBase.Add(30*time.Minute))
 }
 
 // A split of a trimmed activity cuts inside the trimmed window: neither part

@@ -246,6 +246,26 @@ describe('WorkshopReprocessPage start', () => {
     expect(fetchRecomputeStatusMock).toHaveBeenCalledTimes(calls)
   })
 
+  it('names activities that were recomputed only in part', async () => {
+    startRecomputeAllMock.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    fetchRecomputeStatusMock.mockResolvedValue({
+      ...running({ processed: 10, partial: 2, skipped_stages: { sensors: 1, streams: 2 } }),
+      status: 'completed',
+      finished_at: '2026-12-09T10:02:00Z',
+      message_code: 'workshopOperations.reprocess.run.done',
+    })
+    await startFromConfirm()
+    const status = await screen.findByRole('status')
+    expect(within(status).getByText('Neu verarbeitet: 10 von 10. Fehlgeschlagen: 0.')).toBeInTheDocument()
+    expect(
+      within(status).getByText(
+        '2 Aktivitäten konnten nur teilweise neu verarbeitet werden, weil ihre Originaldateien fehlen. Übersprungen: Sensoren und Streams & Track.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('names a start that waits for a free server', async () => {
     fetchRecomputeStatusMock.mockResolvedValue({
       status: 'waiting',

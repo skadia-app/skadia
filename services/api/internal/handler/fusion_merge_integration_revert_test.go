@@ -347,6 +347,7 @@ func TestRevertFusionWrongUser(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userA)
 
 	base := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, actA, actB)
 	lat, lng := new(47.5), new(11.5)
 	insertStreams(t, db, actA, []model.StreamPoint{
 		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},

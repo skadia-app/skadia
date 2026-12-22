@@ -6,9 +6,10 @@ import (
 )
 
 type setBuilder struct {
-	sets []string
-	args []any
-	idx  int
+	sets  []string
+	args  []any
+	idx   int
+	onSet func(string, any)
 }
 
 func newSetBuilder(startIdx int) *setBuilder {
@@ -19,6 +20,9 @@ func newSetBuilder(startIdx int) *setBuilder {
 // name — never pass user-controlled input here, as it is interpolated directly
 // into the SQL string without further validation.
 func (b *setBuilder) Set(col string, val any) {
+	if b.onSet != nil {
+		b.onSet(col, val)
+	}
 	b.sets = append(b.sets, fmt.Sprintf("%s = $%d", col, b.idx))
 	b.args = append(b.args, val)
 	b.idx++

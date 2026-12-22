@@ -308,6 +308,8 @@ func TestRecomputeRefusesPendingOrChangedMultisportOriginal(t *testing.T) {
 			t.Fatalf("completed leg overwritten: %d, %v", elapsed, err)
 		}
 	}
+	exec("UPDATE activities SET file_hash=NULL WHERE id=$1", parent)
+	recompute(errReprocessParse)
 	exec("UPDATE activities SET file_hash=$2 WHERE id=$1", parent, hash)
 	for _, id := range []string{parent, child} {
 		exec("UPDATE activities SET import_pending_hash='incoming' WHERE id=$1", id)

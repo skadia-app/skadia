@@ -70,13 +70,16 @@ func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter da
 		messageEvery = 2 * time.Second
 	)
 	var (
+		partial     partialRecomputes
 		mu          sync.Mutex // guards the counts, errTexts and lastMessage
 		reportMu    sync.Mutex // one progress write at a time, outside mu
 		errTexts    []string
 		lastMessage time.Time
 	)
 	counts := func() map[string]any {
-		return map[string]any{"processed": processed, "failed": failed, "total": total}
+		params := map[string]any{"processed": processed, "failed": failed, "total": total}
+		partial.addTo(params)
+		return params
 	}
 
 	sem := make(chan struct{}, workers)
@@ -94,7 +97,8 @@ dispatch:
 		}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			rerr := h.reprocessActivity(ctx, id, userID, scope, 0, true, &coll)
+			run := activityRecompute{h: h, activityID: id, userID: userID, bulk: true}
+			rerr := run.execute(ctx, scope, 0, &coll)
 			if rerr != nil {
 				slog.Error("reprocess-all: activity failed", "id", id, "error", rerr)
 			}
@@ -106,6 +110,7 @@ dispatch:
 				}
 			} else {
 				processed++
+				partial.add(run.skipped)
 			}
 			mu.Unlock()
 			// The reporter writes to the database: write outside mu, so the

@@ -19,15 +19,17 @@ import (
 
 // recomputeStatusResponse is the answer of RecomputeStatus for a run.
 type recomputeStatusResponse struct {
-	Status      string     `json:"status"` // running | completed | failed | skipped
-	JobID       string     `json:"job_id"`
-	ScheduleID  *string    `json:"schedule_id"`
-	Processed   int64      `json:"processed"`
-	Errors      int64      `json:"errors"`
-	Total       int64      `json:"total"`
-	StartedAt   time.Time  `json:"started_at"`
-	FinishedAt  *time.Time `json:"finished_at,omitempty"`
-	MessageCode *string    `json:"message_code,omitempty"`
+	Status        string           `json:"status"` // running | completed | failed | skipped
+	JobID         string           `json:"job_id"`
+	ScheduleID    *string          `json:"schedule_id"`
+	Processed     int64            `json:"processed"`
+	Partial       int64            `json:"partial,omitempty"`
+	SkippedStages map[string]int64 `json:"skipped_stages,omitempty"`
+	Errors        int64            `json:"errors"`
+	Total         int64            `json:"total"`
+	StartedAt     time.Time        `json:"started_at"`
+	FinishedAt    *time.Time       `json:"finished_at,omitempty"`
+	MessageCode   *string          `json:"message_code,omitempty"`
 }
 
 // recomputeWaitingResponse is the answer of RecomputeStatus while a
@@ -264,12 +266,16 @@ func (h *Handler) latestRecomputeRun(ctx context.Context, userID, scheduleID str
 	// without them (written before runs reported them) count every handled
 	// activity as processed.
 	out.Processed = current
-	var params map[string]any
+	var params struct {
+		Partial       int64            `json:"partial"`
+		SkippedStages map[string]int64 `json:"skipped_stages"`
+		Processed     *int64           `json:"processed"`
+		Failed        *int64           `json:"failed"`
+	}
 	if len(rawParams) > 0 && json.Unmarshal(rawParams, &params) == nil {
-		p, okP := params["processed"].(float64)
-		f, okF := params["failed"].(float64)
-		if okP && okF {
-			out.Processed, out.Errors = int64(p), int64(f)
+		out.Partial, out.SkippedStages = params.Partial, params.SkippedStages
+		if params.Processed != nil && params.Failed != nil {
+			out.Processed, out.Errors = *params.Processed, *params.Failed
 		}
 	}
 	return &out, nil

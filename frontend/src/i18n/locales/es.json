@@ -2805,6 +2805,8 @@
   "activityStats": {
     "distance": "Distancia",
     "duration": "Duración",
+    "durationHint": "Tiempo desde el inicio hasta el final, incluidas las pausas",
+    "deviceTimer": "Cronómetro del dispositivo",
     "movingTime": "Tiempo en movimiento",
     "ascent": "Ascenso",
     "descent": "Descenso",
@@ -8898,6 +8900,9 @@
         "failed": "fallido",
         "cancelled": "cancelado",
         "skipped": "omitido",
+        "partial_one": "{{count}} actividad solo se pudo reprocesar en parte porque falta su archivo original.",
+        "partial_other": "{{count}} actividades solo se pudieron reprocesar en parte porque faltan sus archivos originales.",
+        "skippedStages": "Omitido: {{stages}}.",
         "loadError": "No se pudo cargar el estado del reprocesamiento."
       },
       "planDialog": {

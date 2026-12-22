@@ -3,6 +3,7 @@ package fitimport
 import (
 	"bytes"
 	"errors"
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"testing"
 	"time"
 
@@ -163,25 +164,56 @@ func TestParseFIT_MissingSessionTimestamp(t *testing.T) {
 	})
 }
 
-// A regular summary-last file keeps its session values. A session timestamp
-// later than start + elapsed (saved some time after the timer stopped) stays
-// the end time, and elapsed time is not stretched to it.
-func TestParseFIT_ConsistentSessionUnchanged(t *testing.T) {
+// The session timestamp marks the saving. A recording left on the summary screen
+// ends with its reported duration.
+func TestParseFIT_LateSavingDoesNotExtendTotal(t *testing.T) {
 	raw := encodeWindowTestFIT(t, windowTestSession{
 		timestamp: windowTestStart.Add(35 * time.Minute),
 		elapsed:   new(30 * time.Minute),
 		timer:     new(28 * time.Minute),
 	}, 30*time.Minute, 10*time.Second, false)
 
-	_, ended, elapsed, moving := parseWindowTestFIT(t, raw)
-	if want := windowTestStart.Add(35 * time.Minute); !ended.Equal(want) {
-		t.Errorf("EndedAt = %v, want %v", ended, want)
+	data, err := ParseFIT(bytes.NewReader(raw), "window.fit")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if elapsed != 1800 {
-		t.Errorf("ElapsedTimeS = %d, want 1800", elapsed)
+	if want := windowTestStart.Add(30 * time.Minute); !data.EndedAt.Equal(want) {
+		t.Errorf("EndedAt = %v, want %v", data.EndedAt, want)
 	}
-	if moving != 1680 {
-		t.Errorf("MovingTimeS = %d, want 1680", moving)
+	if data.ElapsedTimeS != 1800 || data.TimerTimeS == nil || *data.TimerTimeS != 1680 || data.MovingTimeS != 1680 {
+		t.Errorf("elapsed=%d timer=%v moving=%d, want 1800, 1680, 1680", data.ElapsedTimeS, data.TimerTimeS, data.MovingTimeS)
+	}
+}
+
+// File times count whole seconds, so records can run a second past the summary.
+// That is no continuation and leaves the device timer valid.
+func TestParseFIT_RoundedTailKeepsTimer(t *testing.T) {
+	stopAt := func(at time.Duration) []proto.Message {
+		return []proto.Message{windowTestTimerEvent(0, typedef.EventTypeStart), windowTestTimerEvent(at, typedef.EventTypeStopAll)}
+	}
+	for _, tc := range []struct {
+		name           string
+		elapsed, timer time.Duration
+		last           time.Duration
+		events         []proto.Message
+		wantElapsed    int
+		wantTimer      int
+	}{
+		{"no stop", 30 * time.Minute, 25 * time.Minute, 1801 * time.Second, nil, 1801, 1500},
+		{"stop at the reported end", 30 * time.Minute, 30 * time.Minute, 1801 * time.Second, stopAt(30 * time.Minute), 1800, 1800},
+		{"stop rounded up", 3600400 * time.Millisecond, 3600400 * time.Millisecond, 3601 * time.Second, stopAt(3601 * time.Second), 3601, 3600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := windowTestSessionMesg(typedef.SportCycling, 0, tc.elapsed, tc.elapsed, tc.timer)
+			raw := encodeWindowTestMessages(t, tc.events, windowTestRecords(0, tc.last, time.Second), []proto.Message{session})
+			data, err := ParseFIT(bytes.NewReader(raw), "tail.fit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data.ElapsedTimeS != tc.wantElapsed || data.TimerTimeS == nil || *data.TimerTimeS != tc.wantTimer {
+				t.Errorf("elapsed=%d timer=%v, want %d and %d", data.ElapsedTimeS, data.TimerTimeS, tc.wantElapsed, tc.wantTimer)
+			}
+		})
 	}
 }
 
@@ -317,8 +349,7 @@ func windowTestTimerEvent(at time.Duration, eventType typedef.EventType) proto.M
 
 // A record with a far-future clock (time jump before the clock is synced) is
 // not contiguous with the recording, so it must not move the end or the
-// elapsed time. With a single record the recording-time cap does not apply,
-// so elapsed time is exposed too.
+// elapsed time.
 func TestParseFIT_FarFutureRecordDoesNotExtendWindow(t *testing.T) {
 	session := windowTestSessionMesg(typedef.SportCycling, 0, 30*time.Minute, 30*time.Minute, 30*time.Minute)
 	farFuture := windowTestRecords(72*time.Hour, 72*time.Hour, time.Second)
@@ -404,11 +435,9 @@ func TestParseFIT_RecordsAfterTimerStopDoNotExtendWindow(t *testing.T) {
 	})
 }
 
-// The device timer is authoritative for a single session: record gaps longer
-// than the recording-gap threshold (sensor dropout while the timer runs) do
-// not cut elapsed or moving time below it. A file whose elapsed time spans a
-// long gap that the timer excludes is still capped to the recording time.
-func TestParseFIT_TimerBoundsRecordingTimeCap(t *testing.T) {
+// Identical record gaps can be pauses or sensor dropouts. The session
+// timer tells them apart without ever changing the wall-clock total.
+func TestParseFIT_GapDuringSession(t *testing.T) {
 	t.Run("dropout while the timer runs", func(t *testing.T) {
 		raw := encodeWindowTestMessages(t,
 			windowTestRecords(0, 10*time.Minute, 10*time.Second),
@@ -433,8 +462,8 @@ func TestParseFIT_TimerBoundsRecordingTimeCap(t *testing.T) {
 		if want := windowTestStart.Add(5 * time.Hour); !ended.Equal(want) {
 			t.Errorf("EndedAt = %v, want %v", ended, want)
 		}
-		if elapsed != 1800 {
-			t.Errorf("ElapsedTimeS = %d, want 1800", elapsed)
+		if elapsed != 5*3600 {
+			t.Errorf("ElapsedTimeS = %d, want 18000", elapsed)
 		}
 		if moving != 1800 {
 			t.Errorf("MovingTimeS = %d, want 1800", moving)
@@ -694,8 +723,8 @@ func TestParseMultiSessionFIT_SameSportStreamRefinesSummedTimer(t *testing.T) {
 	if data.ElapsedTimeS != 1200 {
 		t.Fatalf("ElapsedTimeS = %d, want 1200", data.ElapsedTimeS)
 	}
-	if data.MovingTimeS != 600 {
-		t.Fatalf("MovingTimeS = %d, want 600", data.MovingTimeS)
+	if data.MovingTimeS != 600 || timerSeconds(data.TimerTimeS) != 1200 {
+		t.Fatalf("moving/timer = %d/%v, want 600/1200", data.MovingTimeS, data.TimerTimeS)
 	}
 }
 
@@ -733,11 +762,6 @@ func windowTestSessionWithDistance(start, end, elapsed, timer time.Duration, dis
 // the recording and the window ends at the last record. When the distance
 // before the pause already reaches the session total, the pause ends the
 // recording as before.
-//
-// Convention: only EndedAt reaches across the pause. ElapsedTimeS follows the
-// recording-time cap like any file with a pause: the recording time without
-// gaps above the recording-gap threshold, at least the device timer. So
-// EndedAt - StartedAt (60 min) is larger than ElapsedTimeS (54 min) here.
 func TestParseFIT_PauseWithContinuingDistanceExtendsWindow(t *testing.T) {
 	const speed = 4.0
 	beforePause := windowTestDistanceRecords(0, 40*time.Minute, 10*time.Second, 0, speed)
@@ -752,9 +776,8 @@ func TestParseFIT_PauseWithContinuingDistanceExtendsWindow(t *testing.T) {
 		if want := windowTestStart.Add(60 * time.Minute); !ended.Equal(want) {
 			t.Errorf("EndedAt = %v, want %v", ended, want)
 		}
-		// 60 min of records minus the 6-minute pause (capped, see above).
-		if elapsed != 3240 {
-			t.Errorf("ElapsedTimeS = %d, want 3240", elapsed)
+		if elapsed != 3600 {
+			t.Errorf("ElapsedTimeS = %d, want 3600", elapsed)
 		}
 		if moving > elapsed {
 			t.Errorf("MovingTimeS %d exceeds ElapsedTimeS %d", moving, elapsed)
@@ -783,8 +806,6 @@ func TestParseFIT_PauseWithContinuingDistanceExtendsWindow(t *testing.T) {
 		if want := windowTestStart.Add(50 * time.Minute); !ended.Equal(want) {
 			t.Errorf("EndedAt = %v, want %v", ended, want)
 		}
-		// The span to the timer stop (50 min) is below the recording time
-		// (54 min), so the cap does not lower it.
 		if elapsed != 3000 {
 			t.Errorf("ElapsedTimeS = %d, want 3000", elapsed)
 		}
@@ -906,7 +927,7 @@ func TestParseMultiSessionFIT_CyclingProfiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			if first.SubSport == tc.profile {
-				if len(got) != 1 || got[0].DistanceM != 1500 || got[0].ElevationGainM != 80 || got[0].ElapsedTimeS != 300 || got[0].MovingTimeS != 280 {
+				if len(got) != 1 || got[0].DistanceM != 1500 || got[0].ElevationGainM != 80 || got[0].ElapsedTimeS != 360 || timerSeconds(got[0].TimerTimeS) != 280 || got[0].MovingTimeS != 280 {
 					t.Fatal("identical cycling profiles must merge and sum both sessions")
 				}
 				return
@@ -924,7 +945,7 @@ func TestParseMultiSessionFIT_CyclingProfiles(t *testing.T) {
 					t.Errorf("leg %d sport = %s/%s electric=%v FIT sub-sport=%d", i, leg.SportType, leg.SubType, leg.IsElectric, leg.FitSubSportID)
 				}
 				if leg.DistanceM != float64(want.TotalDistance)/100 || leg.ElevationGainM != float64(want.TotalAscent) ||
-					leg.ElapsedTimeS != int(want.TotalElapsedTime)/1000 || leg.MovingTimeS != int(want.TotalTimerTime)/1000 ||
+					leg.ElapsedTimeS != int(want.TotalElapsedTime)/1000 || timerSeconds(leg.TimerTimeS) != int(want.TotalTimerTime)/1000 || leg.MovingTimeS != int(want.TotalTimerTime)/1000 ||
 					!leg.StartedAt.Equal(want.StartTime) || !leg.EndedAt.Equal(want.Timestamp) || len(leg.Streams) != leg.ElapsedTimeS/10+1 {
 					t.Errorf("leg %d distance=%v ascent=%v elapsed=%d moving=%d window=%v..%v records=%d", i, leg.DistanceM, leg.ElevationGainM, leg.ElapsedTimeS, leg.MovingTimeS, leg.StartedAt, leg.EndedAt, len(leg.Streams))
 				}
@@ -941,5 +962,399 @@ func TestParseMultiSessionFIT_RejectMissingLegStart(t *testing.T) {
 	raw := encodeWindowTestMessages(t, windowTestRecords(0, 2*time.Minute, time.Second), []proto.Message{run, bike.ToMesg(nil)})
 	if got, err := ParseMultiSessionFIT(raw, "broken.fit"); !errors.Is(err, ErrInvalidMultisport) || got != nil {
 		t.Fatalf("malformed leg returned %d sessions and %v", len(got), err)
+	}
+}
+
+func TestParseFIT_SessionTimerIndependentOfRecordGaps(t *testing.T) {
+	const part = 7 * time.Minute
+	for _, tc := range []struct {
+		name             string
+		gap              time.Duration
+		stop             typedef.EventType
+		timer, wantTimer time.Duration
+	}{
+		{"short stop", 2 * time.Minute, typedef.EventTypeStop, 2 * part, 2 * part},
+		{"resume at same distance", 3 * time.Hour, typedef.EventTypeStopAll, 2 * part, 2 * part},
+		{"overnight", 17 * time.Hour, typedef.EventTypeStopAll, 2 * part, 2 * part},
+		{"sensor dropout", 23 * time.Minute, typedef.EventTypeInvalid, 2*part + 23*time.Minute, 2*part + 23*time.Minute},
+		{"no timer", 3 * time.Hour, typedef.EventTypeInvalid, -1, 0},
+		{"explicit zero", 3 * time.Hour, typedef.EventTypeInvalid, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resume := part + tc.gap
+			end := resume + part
+			var events []proto.Message
+			if tc.stop != typedef.EventTypeInvalid {
+				events = []proto.Message{windowTestTimerEvent(part, tc.stop), windowTestTimerEvent(resume, typedef.EventTypeStart)}
+			}
+			raw := encodeWindowTestMessages(t,
+				windowTestDistanceRecords(0, part, 10*time.Second, 0, 3),
+				events,
+				windowTestDistanceRecords(resume, end, 10*time.Second, part.Seconds()*3, 3),
+				[]proto.Message{windowTestSessionMesg(typedef.SportCycling, 0, end, end, tc.timer)},
+				windowTestRecords(end+48*time.Hour, end+48*time.Hour+part, time.Minute),
+			)
+			data, err := ParseFIT(bytes.NewReader(raw), "resume.fit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !data.EndedAt.Equal(windowTestStart.Add(end)) || data.ElapsedTimeS != int(end.Seconds()) ||
+				(data.TimerTimeS != nil) != (tc.timer >= 0) || timerSeconds(data.TimerTimeS) != int(tc.wantTimer.Seconds()) || data.MovingTimeS != max(0, int(tc.timer.Seconds())) || len(data.Events) != len(events) {
+				t.Fatalf("end=%v total=%d timer=%v moving=%d events=%d", data.EndedAt, data.ElapsedTimeS, data.TimerTimeS, data.MovingTimeS, len(data.Events))
+			}
+		})
+	}
+}
+
+func TestParseFIT_StitchedSessionsAndTimerEvents(t *testing.T) {
+	const firstEnd = 8 * time.Minute
+	const secondStart = 11 * time.Hour
+	const secondEnd = secondStart + 12*time.Minute
+	for _, tc := range []struct {
+		name                   string
+		secondTimer, wantTimer time.Duration
+	}{
+		{"both sessions timed", 10 * time.Minute, 16 * time.Minute},
+		{"second session missing timer", -1, 0},
+		{"second session explicit zero", 0, 6 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := encodeWindowTestMessages(t,
+				[]proto.Message{windowTestSessionMesg(typedef.SportMultisport, 0, secondEnd, secondEnd, 16*time.Minute)},
+				windowTestRecords(0, firstEnd, time.Minute),
+				[]proto.Message{
+					windowTestTimerEvent(firstEnd, typedef.EventTypeStop),
+					windowTestSessionMesg(typedef.SportRunning, 0, firstEnd, firstEnd, 6*time.Minute),
+					windowTestTimerEvent(secondStart, typedef.EventTypeStart),
+				},
+				windowTestRecords(secondStart, secondEnd, time.Minute),
+				[]proto.Message{windowTestSessionMesg(typedef.SportRunning, secondStart, secondEnd, secondEnd-secondStart, tc.secondTimer)},
+			)
+			single, err := ParseFIT(bytes.NewReader(raw), "joined.fit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, data := range []*model.ActivityData{single, parseMergedWindowTestFIT(t, raw)} {
+				if data.ElapsedTimeS != int(secondEnd.Seconds()) || (data.TimerTimeS != nil) != (tc.secondTimer >= 0) || timerSeconds(data.TimerTimeS) != int(tc.wantTimer.Seconds()) || len(data.Events) != 2 {
+					t.Fatalf("total=%d timer=%v events=%d", data.ElapsedTimeS, data.TimerTimeS, len(data.Events))
+				}
+			}
+		})
+	}
+}
+
+func TestParseFIT_SingleActivityFallbackDoesNotExtendAcrossDisciplines(t *testing.T) {
+	raw := encodeWindowTestMessages(t, windowTestRecords(0, 12*time.Minute, time.Minute), []proto.Message{
+		windowTestSessionMesg(typedef.SportRunning, 0, 4*time.Minute, 4*time.Minute, -1),
+		windowTestSessionMesg(typedef.SportCycling, 4*time.Minute, 12*time.Minute, 8*time.Minute, 8*time.Minute),
+	})
+	data, err := ParseFIT(bytes.NewReader(raw), "mixed.fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.ElapsedTimeS != 240 || data.TimerTimeS != nil {
+		t.Fatalf("first discipline total=%d timer=%v", data.ElapsedTimeS, data.TimerTimeS)
+	}
+}
+
+func TestParseMultiSessionFIT_EarlyLegSummary(t *testing.T) {
+	const split = 14 * time.Minute
+	const end = 32 * time.Minute
+	raw := encodeWindowTestMessages(t, windowTestRecords(0, end, time.Minute), []proto.Message{
+		windowTestSessionMesg(typedef.SportRunning, 0, 7*time.Minute, 7*time.Minute, -1),
+		windowTestSessionMesg(typedef.SportCycling, split, split+4*time.Minute, 4*time.Minute, -1),
+	})
+	legs, err := ParseMultiSessionFIT(raw, "disciplines.fit")
+	if err != nil || len(legs) != 2 {
+		t.Fatalf("legs=%d err=%v", len(legs), err)
+	}
+	for i, duration := range []time.Duration{split, end - split} {
+		if legs[i].ElapsedTimeS != int(duration.Seconds()) || legs[i].TimerTimeS != nil {
+			t.Errorf("leg %d elapsed=%d timer=%v want %v", i, legs[i].ElapsedTimeS, legs[i].TimerTimeS, duration)
+		}
+	}
+}
+
+func TestParseMultiSessionFIT_EarlyLegRespectsTimerAndDetachedRecords(t *testing.T) {
+	const split = 20 * time.Minute
+	const stop = 13 * time.Minute
+	const end = split + 9*time.Minute
+	raw := encodeWindowTestMessages(t, windowTestRecords(0, end, time.Minute),
+		windowTestRecords(4*time.Hour, 5*time.Hour, time.Minute),
+		[]proto.Message{
+			windowTestSessionMesg(typedef.SportRunning, 0, 5*time.Minute, 5*time.Minute, -1),
+			windowTestTimerEvent(6*time.Minute, typedef.EventTypeStopAll),
+			windowTestTimerEvent(9*time.Minute, typedef.EventTypeStart),
+			windowTestTimerEvent(stop, typedef.EventTypeStopAll),
+			windowTestTimerEvent(split, typedef.EventTypeStart),
+			windowTestSessionMesg(typedef.SportCycling, split, split+4*time.Minute, 4*time.Minute, 8*time.Minute),
+		})
+	legs, err := ParseMultiSessionFIT(raw, "bounds.fit")
+	if err != nil || len(legs) != 2 {
+		t.Fatalf("legs=%d err=%v", len(legs), err)
+	}
+	first, second := legs[0], legs[1]
+	if first.TimerTimeS != nil || first.ElapsedTimeS != int(stop.Seconds()) || len(first.Streams) != 14 || len(first.Events) != 3 || !first.Events[2].Timestamp.Equal(first.EndedAt) {
+		t.Errorf("first elapsed=%d timer=%v points=%d events=%d", first.ElapsedTimeS, first.TimerTimeS, len(first.Streams), len(first.Events))
+	}
+	if second.TimerTimeS != nil || second.ElapsedTimeS != 540 || len(second.Streams) != 10 || len(second.Events) != 1 || !second.Events[0].Timestamp.Equal(second.StartedAt) {
+		t.Errorf("second elapsed=%d timer=%v points=%d events=%d", second.ElapsedTimeS, second.TimerTimeS, len(second.Streams), len(second.Events))
+	}
+}
+
+func TestEarlySummaryRequiresCorroboratedRestartAfterLongGap(t *testing.T) {
+	const part, resume = 9 * time.Minute, 13 * time.Hour
+	const end = resume + part
+	const speed = 3.0
+	first := windowTestDistanceRecords(0, part, time.Minute, 0, speed)
+	for _, tc := range []struct {
+		name    string
+		restart bool
+		last    time.Duration
+		dist    float64
+		want    time.Duration
+	}{
+		{"restart", true, end, part.Seconds() * speed, end},
+		{"detached sample", true, resume, part.Seconds() * speed, part},
+		{"distance jump", true, end, 9000, part},
+		{"unexplained", false, end, part.Seconds() * speed, part},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []proto.Message
+			if tc.restart {
+				events = []proto.Message{windowTestTimerEvent(part, typedef.EventTypeStopAll), windowTestTimerEvent(resume, typedef.EventTypeStart)}
+			}
+			summary := windowTestSessionWithDistance(0, part, part, part, part.Seconds()*speed*2)
+			raw := encodeWindowTestMessages(t, first, events, windowTestDistanceRecords(resume, tc.last, time.Minute, tc.dist, speed), []proto.Message{summary})
+			parsed := parseMergedWindowTestFIT(t, raw)
+			if tc.want == end && (parsed.TimerTimeS != nil || parsed.MovingTimeS != 1080) {
+				t.Fatalf("partial summary timer=%v moving=%d", parsed.TimerTimeS, parsed.MovingTimeS)
+			}
+			endAt, elapsed := parsed.EndedAt, parsed.ElapsedTimeS
+			if elapsed != int(tc.want.Seconds()) || !endAt.Equal(windowTestStart.Add(tc.want)) {
+				t.Fatalf("elapsed=%d end=%v", elapsed, endAt)
+			}
+		})
+	}
+}
+
+func TestMissingTimerStaysUnknownDuringContinuousSampling(t *testing.T) {
+	const part, resume = 6 * time.Minute, 11 * time.Hour
+	const end = resume + part
+	for _, tc := range []struct {
+		name   string
+		timer  time.Duration
+		paired bool
+		want   int
+		known  bool
+	}{
+		{"paired events", -1, true, 0, false},
+		{"incomplete timeline", -1, false, 0, false},
+		{"zero overrides events", 0, true, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := []proto.Message{windowTestTimerEvent(part, typedef.EventTypeStop)}
+			if tc.paired {
+				events = append(events, windowTestTimerEvent(resume, typedef.EventTypeStart))
+			}
+			data := parseMergedWindowTestFIT(t, encodeWindowTestMessages(t, windowTestRecords(0, end, time.Minute), events, []proto.Message{windowTestSessionMesg(typedef.SportCycling, 0, end, end, tc.timer)}))
+			if timerSeconds(data.TimerTimeS) != tc.want || (data.TimerTimeS != nil) != tc.known || data.ElapsedTimeS != int(end.Seconds()) {
+				t.Fatalf("timer=%v known=%v elapsed=%d", data.TimerTimeS, (data.TimerTimeS != nil), data.ElapsedTimeS)
+			}
+		})
+	}
+}
+
+func TestOverlappingSessionWindows(t *testing.T) {
+	const firstEnd, secondStart, end = 42 * time.Minute, 28 * time.Minute, 70 * time.Minute
+	first := windowTestSessionMesg(typedef.SportCycling, 0, firstEnd, firstEnd, firstEnd)
+	for _, sport := range []typedef.Sport{typedef.SportCycling, typedef.SportRunning} {
+		second := windowTestSessionMesg(sport, secondStart, end, end-secondStart, end-secondStart)
+		raw := encodeWindowTestMessages(t, windowTestRecords(0, end, time.Minute), []proto.Message{first, second})
+		data, err := ParseMultiSessionFIT(raw, "overlap.fit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []time.Duration{end}
+		if sport == typedef.SportRunning {
+			want = []time.Duration{secondStart, end - secondStart}
+		}
+		if len(data) != len(want) {
+			t.Fatalf("got %d legs", len(data))
+		}
+		for i, span := range want {
+			d := data[i]
+			if d.ElapsedTimeS != int(span.Seconds()) || timerSeconds(d.TimerTimeS) != d.ElapsedTimeS || d.MovingTimeS != d.ElapsedTimeS || d.EndedAt.Sub(d.StartedAt) != span || !d.EndedAt.Equal(d.Streams[len(d.Streams)-1].Time) {
+				t.Fatalf("leg=%d elapsed=%d timer=%v moving=%d end=%v", i, d.ElapsedTimeS, d.TimerTimeS, d.MovingTimeS, d.EndedAt)
+			}
+		}
+	}
+}
+
+func TestOverlappingSessionsUnionActiveRanges(t *testing.T) {
+	const end = 5 * time.Hour
+	for _, start := range []time.Duration{0, 2 * time.Hour} {
+		raw := encodeWindowTestMessages(t, []proto.Message{
+			windowTestSessionMesg(typedef.SportRunning, 0, end, end, 2*time.Hour),
+			windowTestTimerEvent(time.Hour, typedef.EventTypeStopAll),
+			windowTestTimerEvent(4*time.Hour, typedef.EventTypeStart),
+			windowTestSessionMesg(typedef.SportRunning, start, start+time.Hour, time.Hour, time.Hour),
+		})
+		d := parseMergedWindowTestFIT(t, raw)
+		want := 7200
+		if start != 0 {
+			want += 3600
+		}
+		if start != 0 {
+			cut := (activitytime.Window{Start: d.StartedAt, End: d.EndedAt, Timer: d.TimerTimeS}).Clip(d.StartedAt, d.StartedAt.Add(3*time.Hour), d.Events)
+			if cut.Timer == nil || *cut.Timer != 7200 {
+				t.Fatalf("cut across overlap: %+v", cut)
+			}
+		}
+		if timerSeconds(d.TimerTimeS) != want || d.MovingTimeS != want {
+			t.Fatalf("start=%v timer=%v moving=%d", start, d.TimerTimeS, d.MovingTimeS)
+		}
+	}
+}
+
+func TestSimultaneousStartAfterStopAllExtendsSession(t *testing.T) {
+	const split, end = 4 * time.Minute, 8 * time.Minute
+	raw := encodeWindowTestMessages(t, windowTestRecords(0, end, time.Minute), []proto.Message{
+		windowTestTimerEvent(split, typedef.EventTypeStart), windowTestTimerEvent(split, typedef.EventTypeStopAll),
+		windowTestSessionMesg(typedef.SportRunning, 0, split, split, end/2),
+	})
+	_, _, elapsed, _ := parseWindowTestFIT(t, raw)
+	if elapsed != int(end.Seconds()) {
+		t.Fatalf("shared boundary cut the session at %d", elapsed)
+	}
+}
+
+func TestClippedPartialTimerRequiresTransitions(t *testing.T) {
+	const split, end = 12 * time.Minute, 24 * time.Minute
+	for _, known := range []bool{false, true} {
+		messages := []proto.Message{
+			windowTestSessionMesg(typedef.SportCycling, 0, end, end, 20*time.Minute),
+			windowTestSessionMesg(typedef.SportRunning, split, end, end-split, end-split),
+		}
+		if known {
+			messages = append(messages, windowTestTimerEvent(3*time.Minute, typedef.EventTypeStopAll), windowTestTimerEvent(7*time.Minute, typedef.EventTypeStart))
+		}
+		raw := encodeWindowTestMessages(t, windowTestRecords(0, end, time.Minute), messages)
+		legs, err := ParseMultiSessionFIT(raw, "partial.fit")
+		if err != nil || len(legs) != 2 {
+			t.Fatalf("legs=%d err=%v", len(legs), err)
+		}
+		first := legs[0]
+		if (first.TimerTimeS != nil) != known || first.ElapsedTimeS != 720 || (known && timerSeconds(first.TimerTimeS) != 480) {
+			t.Fatalf("known=%v timer=%v elapsed=%d", (first.TimerTimeS != nil), first.TimerTimeS, first.ElapsedTimeS)
+		}
+	}
+}
+
+func timerSeconds(timer *int) int {
+	if timer == nil {
+		return 0
+	}
+	return *timer
+}
+
+// The final stop bounds a recording whose summary reports too little or no
+// elapsed time. A stop repeated while saving does not extend it.
+func TestParseFIT_FinalStopBoundsWindow(t *testing.T) {
+	events := []proto.Message{
+		windowTestTimerEvent(0, typedef.EventTypeStart), windowTestTimerEvent(10*time.Minute, typedef.EventTypeStopAll),
+		windowTestTimerEvent(17*time.Minute, typedef.EventTypeStart), windowTestTimerEvent(35*time.Minute, typedef.EventTypeStopAll),
+		windowTestTimerEvent(50*time.Minute, typedef.EventTypeStopAll),
+	}
+	for name, elapsed := range map[string]time.Duration{"too short": 28 * time.Minute, "missing": -1} {
+		t.Run(name, func(t *testing.T) {
+			session := windowTestSessionMesg(typedef.SportCycling, 0, 50*time.Minute, elapsed, 28*time.Minute)
+			data, err := ParseFIT(bytes.NewReader(encodeWindowTestMessages(t, events, []proto.Message{session})), "stop.fit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if data.ElapsedTimeS != 2100 || data.TimerTimeS == nil || *data.TimerTimeS != 1680 {
+				t.Errorf("elapsed=%d timer=%v, want 2100 and 1680", data.ElapsedTimeS, data.TimerTimeS)
+			}
+		})
+	}
+}
+
+func TestParseMultiSessionFIT_PreservesRecoveredFirstStart(t *testing.T) {
+	first := mesgdef.NewSession(nil)
+	first.Sport = typedef.SportCycling
+	first.Timestamp = windowTestStart.Add(time.Hour)
+	first.TotalElapsedTime = uint32(time.Hour.Milliseconds())
+	first.TotalTimerTime = uint32(time.Hour.Milliseconds())
+	// The raw start is absent; the first record supplies the outer start.
+	raw := encodeWindowTestMessages(t,
+		windowTestRecords(0, time.Hour, 10*time.Minute),
+		windowTestRecords(2*time.Hour, 3*time.Hour, 10*time.Minute),
+		[]proto.Message{first.ToMesg(nil), windowTestSessionMesg(typedef.SportCycling, 2*time.Hour, 3*time.Hour, time.Hour, time.Hour)},
+	)
+	for name, parse := range map[string]func([]byte, string) ([]*model.ActivityData, error){
+		"import":    ParseMultiSessionFIT,
+		"reprocess": ParseMultiSessionFITForReprocess,
+	} {
+		t.Run(name, func(t *testing.T) {
+			activities, err := parse(raw, "missing-start.fit")
+			if err != nil || len(activities) != 1 {
+				t.Fatalf("activities=%d err=%v", len(activities), err)
+			}
+			data := activities[0]
+			if !data.StartedAt.Equal(windowTestStart) || !data.EndedAt.Equal(windowTestStart.Add(3*time.Hour)) || data.ElapsedTimeS != 10800 {
+				t.Fatalf("start=%v end=%v elapsed=%d, want all three hours", data.StartedAt, data.EndedAt, data.ElapsedTimeS)
+			}
+			if data.TimerTimeS != nil {
+				t.Fatalf("raw session start is unknown, timer must remain unknown: %d", *data.TimerTimeS)
+			}
+			if len(data.Streams) != 14 {
+				t.Fatalf("streams=%d, want all 14 records", len(data.Streams))
+			}
+			for _, point := range data.Streams {
+				if point.Time.Before(data.StartedAt) || point.Time.After(data.EndedAt) {
+					t.Fatalf("record %v outside recovered window", point.Time)
+				}
+			}
+		})
+	}
+}
+
+func TestParseMultiSessionFIT_SumsTimerBeforeRounding(t *testing.T) {
+	const timer = 600 * time.Millisecond
+	raw := encodeWindowTestMessages(t, []proto.Message{
+		windowTestSessionMesg(typedef.SportCycling, 0, time.Second, timer, timer),
+		windowTestSessionMesg(typedef.SportCycling, 3*time.Second, 4*time.Second, timer, timer),
+	})
+	data := parseMergedWindowTestFIT(t, raw)
+	if data.TimerTimeS == nil || *data.TimerTimeS != 1 {
+		t.Fatalf("timer=%v, want rounded sum of 1.2 seconds", data.TimerTimeS)
+	}
+}
+
+func TestParseMultiSessionFIT_KeepsOneSecondGap(t *testing.T) {
+	const firstEnd, secondStart, end = time.Minute, time.Minute + time.Second, 2*time.Minute + time.Second
+	data := parseMergedWindowTestFIT(t, encodeWindowTestMessages(t, []proto.Message{
+		windowTestSessionMesg(typedef.SportCycling, 0, firstEnd, time.Minute, time.Minute),
+		windowTestSessionMesg(typedef.SportCycling, secondStart, end, time.Minute, time.Minute),
+	}))
+	w := activitytime.Window{Start: data.StartedAt, End: data.EndedAt, Timer: data.TimerTimeS}
+	if w.Elapsed() != 121 || w.Timer == nil || *w.Timer != 120 {
+		t.Fatalf("elapsed=%d timer=%v, want 121 and 120", w.Elapsed(), w.Timer)
+	}
+	gap := w.Clip(windowTestStart.Add(firstEnd), windowTestStart.Add(secondStart), data.Events)
+	if gap.Timer == nil || *gap.Timer != 0 {
+		t.Fatalf("timer inside gap=%v, want 0", gap.Timer)
+	}
+}
+
+func TestParseMultiSessionFIT_UnionsOneSecondOverlap(t *testing.T) {
+	data := parseMergedWindowTestFIT(t, encodeWindowTestMessages(t, []proto.Message{
+		windowTestSessionMesg(typedef.SportCycling, 0, time.Minute, time.Minute, time.Minute),
+		windowTestSessionMesg(typedef.SportCycling, 59*time.Second, 119*time.Second, time.Minute, time.Minute),
+		windowTestSessionMesg(typedef.SportCycling, 200*time.Second, 260*time.Second, time.Minute, time.Minute),
+	}))
+	if data.ElapsedTimeS != 260 || data.TimerTimeS == nil || *data.TimerTimeS != 179 {
+		t.Fatalf("elapsed=%d timer=%v, want 260 and 179", data.ElapsedTimeS, data.TimerTimeS)
 	}
 }

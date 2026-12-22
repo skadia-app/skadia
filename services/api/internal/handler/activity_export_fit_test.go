@@ -18,7 +18,7 @@ import (
 func TestActivityFITExportPreservesRecordAndSessionValues(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	elapsed, moving, distance, speed := 30, 25, 125.5, 5.5
-	activity := &model.Activity{StartedAt: at, SportType: "cycling", ElapsedTimeS: &elapsed, MovingTimeS: &moving, DistanceM: &distance}
+	activity := &model.Activity{StartedAt: at, SportType: "cycling", ElapsedTimeS: &elapsed, MovingTimeS: &moving, TimerTimeS: new(27), DistanceM: &distance}
 	streams := []model.StreamPoint{{Time: at}, {Time: at.Add(time.Second), DistanceM: &distance, SpeedMS: &speed}}
 	rec := httptest.NewRecorder()
 	exportFIT(rec, activity, streams)
@@ -46,7 +46,7 @@ func TestActivityFITExportPreservesRecordAndSessionValues(t *testing.T) {
 		t.Fatalf("record values = %+v", point)
 	}
 	session := mesgdef.NewSession(&file.Messages[3])
-	if session.TotalElapsedTime != 30000 || session.TotalTimerTime != 25000 || session.TotalDistance != 12550 || session.Sport != typedef.SportCycling {
+	if session.TotalElapsedTime != 30000 || session.TotalTimerTime != 27000 || session.TotalDistance != 12550 || session.Sport != typedef.SportCycling {
 		t.Fatalf("session values = %+v", session)
 	}
 	if wrapper := mesgdef.NewActivity(&file.Messages[4]); wrapper.NumSessions != 1 {
@@ -71,5 +71,14 @@ func TestActivityMultiSessionFITExportFallsBackToParent(t *testing.T) {
 	}
 	if wrapper := mesgdef.NewActivity(&file.Messages[2]); wrapper.NumSessions != 1 {
 		t.Fatalf("session count = %d", wrapper.NumSessions)
+	}
+}
+
+func TestActivityFITExportRetainsSportProfile(t *testing.T) {
+	a := &model.Activity{SportType: "cycling", StartedAt: editWindowBase, ElapsedTimeS: new(1200), FitSportID: new(int16(typedef.SportCycling)), FitSubSportID: new(int16(typedef.SubSportEBikeMountain))}
+	message := buildFITSession(a)
+	got := mesgdef.NewSession(&message)
+	if got.SubSport != typedef.SubSportEBikeMountain || got.Sport != typedef.SportCycling {
+		t.Fatalf("changed sport tuple %v/%v", got.Sport, got.SubSport)
 	}
 }

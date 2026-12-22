@@ -2,6 +2,7 @@ package activityutil
 
 import (
 	"math"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -133,6 +134,15 @@ func DeviceBoundedMovingTime(streams []model.StreamPoint, sportType, subType str
 	return moving
 }
 
+// MovingTimeBound keeps the GPX recording-time fallback separate from
+// the stored device timer. The track may contain long gaps.
+func MovingTimeBound(data *model.ActivityData) int {
+	if data.FileFormat == "gpx" {
+		return min(data.ElapsedTimeS, CalcRecordingTime(data.Streams))
+	}
+	return data.ElapsedTimeS
+}
+
 // RecomputeMovingTimeForSport recomputes data.MovingTimeS with the sport
 // tuple the activity is stored with, using the rule of the file's format:
 // StreamMovingTime for GPX, DeviceBoundedMovingTime for FIT and TCX. The
@@ -146,31 +156,80 @@ func RecomputeMovingTimeForSport(data *model.ActivityData, sportType, subType st
 	if data == nil {
 		return
 	}
+	if m := data.ExportedMovingTimeS; m != nil && *m >= 0 && *m <= data.ElapsedTimeS {
+		data.MovingTimeS = *m
+		data.TotalsOrigins.MovingTime = model.OriginParserDerived
+		data.TotalsOrigins.MovingTimeIsElapsedFallback = false
+		return
+	}
 	switch data.FileFormat {
 	case "gpx":
 		if len(data.Streams) >= 2 {
-			data.MovingTimeS = StreamMovingTime(data.Streams, sportType, subType, data.ElapsedTimeS)
+			data.MovingTimeS = min(data.ElapsedTimeS, StreamMovingTime(data.Streams, sportType, subType, MovingTimeBound(data)))
 			data.TotalsOrigins.MovingTime = model.OriginParserDerived
 		}
 	case "fit", "tcx":
-		if data.DeviceMovingTimeS > 0 {
-			data.MovingTimeS = DeviceBoundedMovingTime(data.Streams, sportType, subType, data.DeviceMovingTimeS, data.ElapsedTimeS)
+		if data.DeviceMovingTimeS > 0 || data.FileFormat == "tcx" && len(data.Laps) > 0 {
+			if data.FileFormat == "tcx" && len(data.Laps) > 0 {
+				data.MovingTimeS = tcxMovingTime(data, sportType, subType)
+			} else {
+				data.MovingTimeS = DeviceBoundedMovingTime(data.Streams, sportType, subType, data.DeviceMovingTimeS, MovingTimeBound(data))
+			}
 			SetDeviceMovingTimeOrigin(data)
 		}
 	}
 }
 
+// A sampled lap can refine its own moving time. It cannot constrain the
+// moving time of another lap for which only a summary was recorded.
+func tcxMovingTime(data *model.ActivityData, sportType, subType string) int {
+	var moving float64
+	points := data.Streams
+	for _, lap := range data.Laps {
+		for len(points) > 0 && points[0].Time.Before(lap.StartTime) {
+			points = points[1:]
+		}
+		n := 0
+		for n < len(points) && !points[n].Time.After(lap.EndTime) {
+			n++
+		}
+		seconds := lap.TotalTimerTimeS
+		if !lap.HasTimer && lap.TotalMovingTimeS > 0 {
+			moving += lap.TotalMovingTimeS
+			continue
+		}
+		if n >= 2 {
+			track := points[:n]
+			if covered := CalcRecordingTime(track); covered > 0 {
+				seconds = min(seconds, float64(covered))
+			}
+			if refined := CalcMovingTimeForTuple(track, sportType, subType); refined > 0 {
+				if !lap.HasTimer {
+					seconds = float64(refined)
+				} else {
+					seconds = min(seconds, float64(refined))
+				}
+			}
+			// A sample at the boundary can also open the next lap.
+			points = points[n-1:]
+		}
+		moving += seconds
+	}
+	return min(data.ElapsedTimeS, int(math.Round(moving)))
+}
+
 // SetDeviceMovingTimeOrigin records where data.MovingTimeS of a file with a
 // device timer comes from: stream_min when the stream refinement lowered it
-// below both the timer and the elapsed time, device_session otherwise (the
-// timer itself, or the timer capped at the elapsed time). Call it right after
+// below both the timer and the moving time bound, device_session otherwise (the
+// timer itself, or the timer capped at the bound). Call it right after
 // DeviceBoundedMovingTime. Without a device timer the moving time is not
 // device-derived and the origin is parser_derived.
 func SetDeviceMovingTimeOrigin(data *model.ActivityData) {
+	bound := MovingTimeBound(data)
 	switch {
 	case data.DeviceMovingTimeS <= 0:
 		data.TotalsOrigins.MovingTime = model.OriginParserDerived
-	case data.MovingTimeS < data.DeviceMovingTimeS && (data.ElapsedTimeS <= 0 || data.MovingTimeS < data.ElapsedTimeS):
+	case data.MovingTimeS < data.DeviceMovingTimeS && (bound <= 0 || data.MovingTimeS < bound):
 		data.TotalsOrigins.MovingTime = model.OriginStreamMin
 	default:
 		data.TotalsOrigins.MovingTime = model.OriginDeviceSession
@@ -289,4 +348,27 @@ func MinMovingTime(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// ExtendedMovingTime measures a continuation for which a session summary
+// only describes the first part. Distance counters can supply missing speed
+// without changing the source measurements.
+func ExtendedMovingTime(points []model.StreamPoint, sportType, subType string, start, end time.Time) int {
+	threshold := movingThresholdForTuple(sportType, subType)
+	var moving float64
+	for i := 1; i < len(points); i++ {
+		a, b := points[i-1], points[i]
+		dt := b.Time.Sub(a.Time).Seconds()
+		if dt <= 0 || dt > maxGapSeconds || a.Time.Before(start) || b.Time.After(end) {
+			continue
+		}
+		speed := speedForInterval(a, b, dt)
+		if a.SpeedMS == nil && b.SpeedMS == nil && a.DistanceM != nil && b.DistanceM != nil {
+			speed = (*b.DistanceM - *a.DistanceM) / dt
+		}
+		if speed >= threshold {
+			moving += dt
+		}
+	}
+	return int(math.Round(moving))
 }

@@ -97,8 +97,7 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 				// Repeated laps and a GPS-free second discipline can make a
 				// complete ride cover a leg in both directions. Compare the
 				// recording window too, allowing source timestamp rounding.
-				if c.ParentID != nil && c.ElapsedTimeS != nil && *c.ElapsedTimeS > 0 && data.ElapsedTimeS > 0 &&
-					math.Abs(float64(*c.ElapsedTimeS-data.ElapsedTimeS)) > math.Max(5, 0.02*float64(*c.ElapsedTimeS)) {
+				if c.ParentID != nil && !sameLegDuration(c, data) {
 					continue
 				}
 				existingStreams, err := db.GetStreams(ctx, c.ID)
@@ -124,6 +123,23 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 	}
 
 	return nil, nil
+}
+
+// A legacy leg can report a duration that excludes long record gaps.
+// Compare the actual windows when available, retaining the elapsed
+// fallback for imports without an end timestamp.
+func sameLegDuration(leg model.Activity, incoming *model.ActivityData) bool {
+	var stored float64
+	if leg.EndedAt != nil && leg.EndedAt.After(leg.StartedAt) {
+		stored = leg.EndedAt.Sub(leg.StartedAt).Seconds()
+	} else if leg.ElapsedTimeS != nil {
+		stored = float64(*leg.ElapsedTimeS)
+	}
+	duration := float64(incoming.ElapsedTimeS)
+	if incoming.EndedAt.After(incoming.StartedAt) {
+		duration = incoming.EndedAt.Sub(incoming.StartedAt).Seconds()
+	}
+	return stored <= 0 || duration <= 0 || math.Abs(stored-duration) <= math.Max(5, 0.02*stored)
 }
 
 // CheckTier2 prüft ob zwei bereits importierte Aktivitäten fusioniert werden sollten.

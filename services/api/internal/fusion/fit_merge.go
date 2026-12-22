@@ -15,6 +15,8 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/profile/untyped/fieldnum"
 	"github.com/muktihari/fit/proto"
+
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 )
 
 // FITMergeResult contains the merged FIT file bytes and metadata.
@@ -31,8 +33,7 @@ type FITMergeResult struct {
 //  1. Decode both FIT files into proto.FIT structures
 //  2. Categorize messages: records (time-series data) vs. metadata (file_id, session, activity, etc.)
 //  3. Merge records by timestamp — target records take priority on collision
-//  4. For non-record data messages (laps, events, device_info, etc.), keep from both,
-//     sorted by timestamp where applicable
+//  4. Preserve target metadata and only a timer covering the full merged window
 //  5. Rebuild file_id, session, and activity messages from the merged data
 //  6. Encode into a new valid FIT file
 //
@@ -114,6 +115,9 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 	result = append(result, devMeta.devDataIDs...)
 	result = append(result, devMeta.fieldDescriptions...)
 
+	// A recorder that only spans part of the merge cannot supply its timer.
+	session := buildMergedSession(mergedRecords, allTimes, targetMeta, sourceMeta)
+	summary := mesgdef.NewSession(&session)
 	// Keep non-record, non-structural metadata from target (device_info, user_profile, etc.).
 	for _, m := range targetMeta {
 		switch m.Num {
@@ -121,6 +125,12 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 			typedef.MesgNumDeveloperDataId, typedef.MesgNumFieldDescription:
 			continue // Rebuilt or emitted in canonical order above.
 		default:
+			if m.Num == typedef.MesgNumEvent {
+				ev := mesgdef.NewEvent(&m)
+				if ev.Event == typedef.EventTimer && (summary.TotalTimerTime == basetype.Uint32Invalid || ev.Timestamp.Before(summary.StartTime) || ev.Timestamp.After(summary.Timestamp)) {
+					continue
+				}
+			}
 			msg := m
 			msg.DeveloperFields = filterValidDevFields(m.DeveloperFields, devMeta.targetValid)
 			result = append(result, msg)
@@ -139,15 +149,12 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 		}
 	}
 
-	// Rebuild session from merged data, preserving sport type from target.
-	session := buildMergedSession(mergedRecords, allTimes, targetMeta)
 	result = append(result, session)
 
 	// Rebuild activity message.
 	act := mesgdef.NewActivity(nil)
-	if len(allTimes) > 0 {
-		act.Timestamp = allTimes[len(allTimes)-1]
-	}
+	act.Timestamp = summary.Timestamp
+	act.TotalTimerTime = summary.TotalTimerTime
 	act.NumSessions = 1
 	act.Type = typedef.ActivityManual
 	result = append(result, act.ToMesg(nil))
@@ -330,7 +337,7 @@ func findMessageByNum(messages []proto.Message, num typedef.MesgNum) *proto.Mess
 
 // buildMergedSession creates a Session message summarizing the merged records.
 // targetMeta is used to preserve Sport/SubSport from the original target session.
-func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMeta []proto.Message) proto.Message {
+func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMeta, sourceMeta []proto.Message) proto.Message {
 	sess := mesgdef.NewSession(nil)
 
 	// Preserve sport type from original target session.
@@ -340,16 +347,40 @@ func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMet
 		sess.SubSport = orig.SubSport
 	}
 
-	if len(allTimes) == 0 {
+	var windows []activitytime.Window
+	if len(allTimes) > 0 {
+		windows = append(windows, activitytime.Window{Start: allTimes[0], End: allTimes[len(allTimes)-1]})
+	}
+	var targetSessions []*mesgdef.Session
+	for i, meta := range [][]proto.Message{targetMeta, sourceMeta} {
+		for _, message := range meta {
+			if message.Num != typedef.MesgNumSession {
+				continue
+			}
+			s := mesgdef.NewSession(&message)
+			if i == 0 {
+				targetSessions = append(targetSessions, s)
+			}
+			if !s.StartTime.IsZero() && !s.Timestamp.Before(s.StartTime) {
+				windows = append(windows, activitytime.Window{Start: s.StartTime, End: s.Timestamp})
+			}
+		}
+	}
+	if len(windows) == 0 {
 		return sess.ToMesg(nil)
 	}
-
-	sess.StartTime = allTimes[0]
-	sess.Timestamp = allTimes[len(allTimes)-1]
-
-	elapsed := allTimes[len(allTimes)-1].Sub(allTimes[0])
-	sess.TotalElapsedTime = uint32(elapsed.Milliseconds())
-	sess.TotalTimerTime = uint32(elapsed.Milliseconds())
+	span := activitytime.Union(windows)
+	sess.StartTime, sess.Timestamp = span.Start, span.End
+	ms := span.End.Sub(span.Start).Milliseconds()
+	if ms < int64(basetype.Uint32Invalid) {
+		sess.TotalElapsedTime = uint32(ms)
+	}
+	if len(targetSessions) == 1 {
+		s := targetSessions[0]
+		if s.StartTime.Equal(span.Start) && s.Timestamp.Equal(span.End) && int64(s.TotalTimerTime) <= ms {
+			sess.TotalTimerTime = s.TotalTimerTime
+		}
+	}
 
 	// Aggregate stats from records.
 	var (

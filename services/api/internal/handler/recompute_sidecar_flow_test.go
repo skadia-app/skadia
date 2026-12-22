@@ -200,3 +200,15 @@ func TestReprocessSidecarAfterStreamEnrichment(t *testing.T) {
 		})
 	}
 }
+
+func TestReprocessManualSidecarRecoversWindow(t *testing.T) {
+	f := newSportFlowFixture(t)
+	for _, stale := range []string{"elapsed_time_s=44", "ended_at=NULL", "ended_at=started_at - interval '1 minute'"} {
+		id := f.sidecarActivity(t, "manual", []byte(manualSidecarJSON), stale)
+		f.reprocess(t, id, "metrics")
+		got := f.sidecarRow(t, id)
+		if got.ended == nil || !got.ended.Equal(time.Date(2021, 6, 13, 8, 0, 0, 0, time.UTC)) || got.elapsed == nil || *got.elapsed != 3600 {
+			t.Errorf("%s: wrong duration or end after replay: %+v", stale, got)
+		}
+	}
+}

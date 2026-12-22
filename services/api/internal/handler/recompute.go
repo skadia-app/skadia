@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 
@@ -84,7 +85,8 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	// A client disconnect must not cancel the job.
 	go func() {
 		ctx := context.Background()
-		if err := h.reprocessActivity(ctx, id, userID, scope, smoothWindow, false, nil); err != nil {
+		run := activityRecompute{h: h, activityID: id, userID: userID}
+		if err := run.execute(ctx, scope, smoothWindow, nil); err != nil {
 			slog.Error("reprocess: failed", "id", id, "error", err)
 			if errors.Is(err, database.ErrRecorderConfigured) {
 				h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
@@ -93,6 +95,13 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, "recompute failed")
 			return
+		}
+		if len(run.skipped) > 0 {
+			params := map[string]any{}
+			var partial partialRecomputes
+			partial.add(run.skipped)
+			partial.addTo(params)
+			h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{Params: params})
 		}
 		slog.Info("reprocess: activity updated", "id", id)
 		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
@@ -103,6 +112,35 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		"status": "running",
 		"job_id": jobID,
 	})
+}
+
+// partialRecomputes counts the activities of a run whose recompute skipped
+// stages because their original recording is unavailable.
+type partialRecomputes struct {
+	count  int
+	stages map[string]int
+}
+
+func (p *partialRecomputes) add(skipped []string) {
+	if len(skipped) == 0 {
+		return
+	}
+	p.count++
+	if p.stages == nil {
+		p.stages = make(map[string]int)
+	}
+	for _, stage := range skipped {
+		p.stages[stage]++
+	}
+}
+
+// addTo adds the counts to the job parameters. Clients read the same keys for
+// a single activity, a multisport activity and a bulk run.
+func (p *partialRecomputes) addTo(params map[string]any) {
+	if p.count > 0 {
+		params["partial"] = p.count
+		params["skipped_stages"] = maps.Clone(p.stages)
+	}
 }
 
 func writeRecomputeJobInsertError(w http.ResponseWriter, r *http.Request, err error) {
@@ -139,14 +177,18 @@ func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Reques
 func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, children []model.Activity, scope map[string]bool) {
 	ctx := context.Background()
 	failures := 0
+	var partial partialRecomputes
 	defer func() {
+		meta := adminJobI18n{Params: map[string]any{}}
 		message := ""
 		if failures > 0 {
 			message = "multisport_recompute_failed"
-			h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
-				MessageCode: "jobs.multisportFailed", StatusCode: "failed",
-				Params: map[string]any{"count": failures},
-			})
+			meta.MessageCode, meta.StatusCode = "jobs.multisportFailed", "failed"
+			meta.Params["count"] = failures
+		}
+		partial.addTo(meta.Params)
+		if len(meta.Params) > 0 {
+			h.setBackgroundJobI18nMetadata(ctx, jobID, meta)
 		}
 		if err := h.DB.CompleteBackgroundJob(ctx, jobID, failures > 0, message); err != nil {
 			slog.Error("complete multisport recompute", "error", err)
@@ -180,9 +222,12 @@ func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, childre
 			continue
 		}
 		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i))
-		if err := h.reprocessActivity(ctx, child.ID, child.UserID, scope, 0, false, nil); err != nil {
+		run := activityRecompute{h: h, activityID: child.ID, userID: child.UserID}
+		if err := run.execute(ctx, scope, 0, nil); err != nil {
 			failures++
 			slog.Error("reprocess multisport: child failed", "parent_id", parentID, "child_id", child.ID, "error", err)
+		} else {
+			partial.add(run.skipped)
 		}
 	}
 	if titlesOnly {
@@ -195,7 +240,19 @@ func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, childre
 	}
 	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Zusammenfassen")
 	_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)))
-	if aggrErr := h.DB.AggregateParentMetrics(ctx, parentID); aggrErr != nil {
+	aggregated, aggrErr := h.DB.AggregateParentMetrics(ctx, parentID)
+	if aggrErr == nil && !aggregated && flags.doMetrics {
+		// A manual entry without legs only carries its own values.
+		run := activityRecompute{h: h, activityID: parentID, userID: userID, scope: flags}
+		parentScope := expandRecomputeScopeLeaves(scope)
+		// The parent title is refreshed below, once, after its values.
+		delete(parentScope, "auto_title")
+		aggrErr = run.replayStored(ctx, parentScope)
+		if aggrErr == nil {
+			partial.add(run.skipped)
+		}
+	}
+	if aggrErr != nil {
 		failures++
 		slog.Warn("reprocess multisport: aggregate failed", "id", parentID, "error", aggrErr)
 	}

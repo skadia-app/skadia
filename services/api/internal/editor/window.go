@@ -92,8 +92,9 @@ func ResolveWindow(edits []AuditEdit) (w Window, ok bool, err error) {
 			ok = true
 		case AuditEditSplit:
 			var d struct {
-				SplitAt string `json:"split_at"`
-				Part    int    `json:"part"`
+				SplitAt string     `json:"split_at"`
+				Part    int        `json:"part"`
+				PartEnd *time.Time `json:"part_end,omitempty"`
 			}
 			if err := json.Unmarshal(e.Data, &d); err != nil {
 				return Window{}, false, fmt.Errorf("%w: decode split: %v", ErrInvalidEditWindow, err)
@@ -108,6 +109,11 @@ func ResolveWindow(edits []AuditEdit) (w Window, ok bool, err error) {
 					w.To = &at
 				}
 			case 2:
+				// Part two inherits the original upper cut, even though its
+				// own audit log starts with the split.
+				if d.PartEnd != nil && (w.To == nil || d.PartEnd.Before(*w.To)) {
+					w.To = d.PartEnd
+				}
 				if w.From == nil || at.After(*w.From) {
 					w.From = &at
 				}

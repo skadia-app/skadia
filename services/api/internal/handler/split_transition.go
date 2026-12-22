@@ -102,7 +102,7 @@ func (h *Handler) splitForTransition(ctx context.Context, item database.ValueTra
 		userID:      item.UserID,
 		newID:       item.Split.NewActivityID,
 		splitAt:     item.Split.At,
-		splitAtText: item.Split.At.UTC().Format(time.RFC3339),
+		splitAtText: item.Split.At.UTC().Format(time.RFC3339Nano),
 	}
 	var ch1, ch2 database.TotalsChange
 	split := false
@@ -111,6 +111,11 @@ func (h *Handler) splitForTransition(ctx context.Context, item database.ValueTra
 	// replays the finished split.
 	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, item.ActivityID)
 	if err != nil {
+		return &database.TransitionResult{Err: err}
+	}
+	s.timing, err = h.loadEditTiming(ctx, item.UserID, item.ActivityID, true)
+	if err != nil {
+		unlock()
 		return &database.TransitionResult{Err: err}
 	}
 	err = h.DB.WithActivityStreamsLock(ctx, item.ActivityID, func(tx pgx.Tx) error {

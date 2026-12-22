@@ -15,11 +15,38 @@ func (db *DB) InsertLaps(ctx context.Context, activityID string, laps []model.La
 	if len(laps) == 0 {
 		return nil
 	}
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error { return ReplaceLapsTx(ctx, tx, activityID, laps) })
+}
 
+// ReplaceLapsTx participates in the same transaction as the file totals.
+func ReplaceLapsTx(ctx context.Context, tx pgx.Tx, activityID string, laps []model.LapRecord) error {
+	return writeLapsTx(ctx, tx, activityID, laps, true)
+}
+
+// ReconcileLapTimingTx preserves the IDs and dependent records of matching
+// laps. A metrics replay can correct stale boundaries as well as missing laps.
+func ReconcileLapTimingTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData) error {
+	return writeLapsTx(ctx, tx, activityID, data.Laps, false)
+}
+
+func writeLapsTx(ctx context.Context, tx pgx.Tx, activityID string, laps []model.LapRecord, replace bool) error {
+	if len(laps) == 0 && !replace {
+		return nil
+	}
 	batch := &pgx.Batch{}
-	// Delete any existing laps first so re-processing an activity (enrich/replace) is idempotent.
-	batch.Queue(`DELETE FROM activity_laps WHERE activity_id = $1`, activityID)
+	conflict := ` ON CONFLICT (activity_id,message_index) DO UPDATE SET
+   start_time=EXCLUDED.start_time, end_time=EXCLUDED.end_time,
+   total_elapsed_time_s=EXCLUDED.total_elapsed_time_s,
+   total_timer_time_s=EXCLUDED.total_timer_time_s`
+	if replace {
+		batch.Queue(`DELETE FROM activity_laps WHERE activity_id = $1`, activityID)
+		conflict = ""
+	}
 	for _, l := range laps {
+		timer := nilIfZeroF64(l.TotalTimerTimeS)
+		if l.HasTimer {
+			timer = &l.TotalTimerTimeS
+		}
 		batch.Queue(`
 			INSERT INTO activity_laps (
 				id, activity_id, message_index, start_time, end_time,
@@ -130,10 +157,10 @@ func (db *DB) InsertLaps(ctx context.Context, activityID string, laps []model.La
 				$109, $110, $111,
 				$112, $113, $114,
 				$115, $116
-			)`,
+			)`+conflict,
 			l.ID, activityID, l.MessageIndex, nilIfZeroTime(l.StartTime), nilIfZeroTime(l.EndTime),
 			nilIfEmpty(l.LapTrigger), nilIfEmpty(l.Sport), nilIfEmpty(l.SubSport),
-			nilIfZeroF64(l.TotalElapsedTimeS), nilIfZeroF64(l.TotalTimerTimeS), nilIfZeroF64(l.TotalMovingTimeS),
+			nilIfZeroF64(l.TotalElapsedTimeS), timer, nilIfZeroF64(l.TotalMovingTimeS),
 			nilIfZeroF64(l.TotalDistanceM), nilIfZeroInt(l.TotalAscentM), nilIfZeroInt(l.TotalDescentM), nilIfZeroInt(l.TotalCalories),
 			nilIfZeroF64(l.AvgSpeedMS), nilIfZeroF64(l.MaxSpeedMS),
 			nilIfZeroInt(l.AvgHeartRate), nilIfZeroInt(l.MaxHeartRate), nilIfZeroInt(l.MinHeartRate),
@@ -198,11 +225,10 @@ func (db *DB) InsertLaps(ctx context.Context, activityID string, laps []model.La
 		)
 	}
 
-	br := db.Pool.SendBatch(ctx, batch)
+	br := tx.SendBatch(ctx, batch)
 	defer br.Close()
 
-	// 1 DELETE + len(laps) INSERTs
-	for range 1 + len(laps) {
+	for range batch.Len() {
 		if _, err := br.Exec(); err != nil {
 			return fmt.Errorf("insert lap: %w", err)
 		}

@@ -54,7 +54,7 @@ func (db *DB) CheckTimeOverlap(ctx context.Context, userID string, startedAt, en
 func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.Activity, error) {
 	knownSport := sportType != "" && sportType != "unknown" && sportType != "generic"
 
-	query := `SELECT id, parent_id, sport_type, started_at, elapsed_time_s, distance_m,
+	query := `SELECT id, parent_id, sport_type, started_at, ended_at, elapsed_time_s, distance_m,
 	                 avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
 	                 avg_cadence, avg_temperature_c, elevation_gain_m
 	          FROM activities
@@ -75,7 +75,7 @@ func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from
 	for rows.Next() {
 		var a model.Activity
 		if err := rows.Scan(
-			&a.ID, &a.ParentID, &a.SportType, &a.StartedAt, &a.ElapsedTimeS, &a.DistanceM,
+			&a.ID, &a.ParentID, &a.SportType, &a.StartedAt, &a.EndedAt, &a.ElapsedTimeS, &a.DistanceM,
 			&a.AvgHeartRate, &a.MaxHeartRate, &a.AvgPowerW, &a.MaxPowerW,
 			&a.AvgCadence, &a.AvgTemperatureC, &a.ElevationGainM,
 		); err != nil {

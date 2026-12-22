@@ -215,6 +215,10 @@ export interface RecomputeRunStatus {
   processed: number
   /** Activities whose recompute failed. */
   errors: number
+  /** Activities without an original file of which only the stored values were recomputed. */
+  partial?: number
+  /** How many of these activities skipped each step, by scope key. */
+  skipped_stages?: Record<string, number>
   total: number
   started_at: string
   finished_at?: string | null

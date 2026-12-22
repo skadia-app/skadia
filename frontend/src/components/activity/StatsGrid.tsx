@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
 import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
 import { hasValueTileMarker, ValueTileMarker } from '@/components/activity/ValueTileMarker'
+import { fmtDuration } from '@/lib/format'
 import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
@@ -88,10 +89,17 @@ export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenVal
       marker: valueMarker('distance'),
       metric: 'distance',
     },
-    { label: t('activityStats.duration'), value: formatDuration(activity.elapsed_time_s ?? 0) },
+    {
+      label: t('activityStats.duration'),
+      value: formatDuration(activity.elapsed_time_s ?? 0),
+      title: t('activityStats.durationHint'),
+    },
+    activity.timer_time_s != null
+      ? { label: t('activityStats.deviceTimer'), value: fmtDuration(activity.timer_time_s, 'short') }
+      : null,
     {
       label: t('activityStats.movingTime'),
-      value: activity.moving_time_s ? formatDuration(activity.moving_time_s) : null,
+      value: activity.moving_time_s != null ? formatDuration(activity.moving_time_s) : null,
       marker: valueMarker('moving_time'),
       metric: 'moving_time',
     },

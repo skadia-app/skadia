@@ -256,3 +256,10 @@ func TestReferenceTargetNonPortableStateIsNotPrimaryExportData(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildExportQueryActivityTimer(t *testing.T) {
+	query, cols := buildExportQuery([]columnInfo{{Name: "elapsed_time_s", UDTName: "int4"}, {Name: "timer_time_s", UDTName: "int4"}, {Name: "moving_time_s", UDTName: "int4"}}, "activities", "user_id = $1")
+	if len(cols) != 3 || !strings.Contains(query, "timer_time_s") {
+		t.Fatalf("missing source timer: %s", query)
+	}
+}

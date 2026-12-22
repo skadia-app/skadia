@@ -15,7 +15,7 @@ import (
 // The sidecar UPDATE must contain every column listed here; a column that
 // silently drops out of the builder fails this test.
 var wantSidecarColumns = []string{
-	"parsed_sport_type", "parsed_sub_type", "started_at", "source", "ended_at", "elapsed_time_s",
+	"parsed_sport_type", "parsed_sub_type", "started_at", "source", "ended_at", "elapsed_time_s", "timer_time_s",
 	"max_elevation_m", "min_elevation_m", "avg_heart_rate", "max_heart_rate",
 	"avg_cadence", "total_calories", "avg_temperature_c",
 }
@@ -64,7 +64,7 @@ func TestUpdateSidecarActivityMetricsKeepsColumnsWithoutSidecarData(t *testing.T
 	ctx := context.Background()
 	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET tss = 55, total_cycles = 7, has_gps = true,
 		source_device = 'dev', is_manual_entry = false, avg_heart_rate = 120, moving_time_s = 900,
-		fit_sport_id = 3, elapsed_time_s = 1800 WHERE id = $1`, activityID); err != nil {
+		fit_sport_id = 3, elapsed_time_s = 1800, ended_at = started_at + interval '30 minutes' WHERE id = $1`, activityID); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now().UTC().Truncate(time.Second)

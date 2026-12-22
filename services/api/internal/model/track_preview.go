@@ -42,6 +42,7 @@ type TrackPreviewItem struct {
 	StartCountry   *string            `json:"start_country,omitempty"`
 	DistanceM      *float64           `json:"distance_m,omitempty"`
 	ElevationGainM *float64           `json:"elevation_gain_m,omitempty"`
+	TimerTimeS     *int               `json:"timer_time_s,omitempty"`
 	MovingTimeS    *int               `json:"moving_time_s,omitempty"`
 	ElapsedTimeS   *int               `json:"elapsed_time_s,omitempty"`
 	AvgSpeedMS     *float64           `json:"avg_speed_ms,omitempty"`

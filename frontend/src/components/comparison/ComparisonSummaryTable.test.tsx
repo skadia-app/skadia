@@ -64,7 +64,7 @@ describe('ComparisonSummaryTable units', () => {
             id: 'source-a',
             label: 'Source A',
             color: '#3b82f6',
-            activity: activity({ id: 'activity-a' }),
+            activity: activity({ id: 'activity-a', moving_time_s: 300, elapsed_time_s: 30000 }),
           },
           {
             id: 'source-b',
@@ -83,6 +83,7 @@ describe('ComparisonSummaryTable units', () => {
       </SourcesProvider>,
     )
 
+    expect(screen.getByText('8h 20min')).toBeInTheDocument()
     expect(screen.getByText('1.0 mi')).toBeInTheDocument()
     expect(screen.getByText('2,000 ft')).toBeInTheDocument()
     expect(screen.getByText('10.0 mph')).toBeInTheDocument()

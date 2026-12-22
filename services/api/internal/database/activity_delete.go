@@ -62,6 +62,9 @@ func (db *DB) deleteActivity(ctx context.Context, userID, id string, restoredSou
 	if result.RowsAffected() == 0 {
 		return ErrActivityNotFound
 	}
+	if err := updateParentsAfterDeleteTx(ctx, tx, usage.retainedParentIDs); err != nil {
+		return fmt.Errorf("delete activity: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("delete activity: commit: %w", err)
 	}
@@ -228,6 +231,9 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 			NOT EXISTS (SELECT 1 FROM activity_photos p WHERE p.id = a.entity_id)))`, userID, deletedIDs, photoIDs); err != nil {
 		return 0, fmt.Errorf("delete activities: remove attachments: %w", err)
 	}
+	if err := updateParentsAfterDeleteTx(ctx, tx, usage.retainedParentIDs); err != nil {
+		return 0, fmt.Errorf("delete activities: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("delete activities: commit: %w", err)
 	}
@@ -237,15 +243,28 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	return int64(len(deletedIDs)), nil
 }
 
-// Lock only owned activities selected for deletion, in the same order as the
-// checked selection. Membership discovery runs in the next statement.
+// Lock the owned activities selected for deletion and the multisport parents
+// that remain, whose totals change with it, in one pass in ID order. A replay
+// locks a leg and its parent in the same order. Membership discovery runs in
+// the next statement. Returns the locked targets without the parents.
 func lockOwnedActivityDeleteTargets(ctx context.Context, tx pgx.Tx, userID string, deletedIDs []string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text FROM activities
-		WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, deletedIDs)
+	rows, err := tx.Query(ctx, `SELECT id::text, id = ANY($2::uuid[]) FROM activities
+		WHERE user_id = $1 AND (id = ANY($2::uuid[]) OR id::text IN (
+			SELECT `+multisportParentIDSQL+` FROM activities a WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])))
+		ORDER BY id FOR UPDATE`, userID, deletedIDs)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	var targets []string
+	var id string
+	var target bool
+	_, err = pgx.ForEachRow(rows, []any{&id, &target}, func() error {
+		if target {
+			targets = append(targets, id)
+		}
+		return nil
+	})
+	return targets, err
 }
 
 // Collect source roots before memberships cascade, plus hidden deleted
@@ -271,6 +290,9 @@ type activityDeleteGearSnapshot struct {
 	deletedGearIDs      []string
 	retainedActivityIDs []string
 	retainedRoots       []string
+	// retainedParentIDs are the surviving multisport parents of deleted legs,
+	// sorted. Their totals change with the delete (updateParentsAfterDeleteTx).
+	retainedParentIDs []string
 }
 
 // Snapshot direct assignments on every locked delete target independently of
@@ -301,6 +323,19 @@ func snapshotActivityGearForDeleteTx(ctx context.Context, tx pgx.Tx, userID stri
 		snapshot.retainedRoots = slices.DeleteFunc(roots, isDeleting)
 	}
 
+	parentRows, err := tx.Query(ctx, `SELECT DISTINCT a.parent_id::text FROM activities a
+		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
+		  AND `+multisportParentIDSQL+` IS NOT NULL AND a.parent_id <> ALL($2::uuid[])
+		ORDER BY 1`, userID, lockedDeleteIDs)
+	if err != nil {
+		return snapshot, fmt.Errorf("collect parents of deleted legs: %w", err)
+	}
+	if snapshot.retainedParentIDs, err = pgx.CollectRows(parentRows, pgx.RowTo[string]); err != nil {
+		return snapshot, fmt.Errorf("collect parents of deleted legs: %w", err)
+	}
+	// The parent's own gear counts its totals.
+	snapshot.retainedActivityIDs = append(snapshot.retainedActivityIDs, snapshot.retainedParentIDs...)
+
 	rows, err := tx.Query(ctx, `SELECT aga.gear_id::text FROM activity_gear_assignments aga
 		JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
 		WHERE aga.user_id = $1 AND aga.activity_id = ANY($2::uuid[])
@@ -315,6 +350,27 @@ func snapshotActivityGearForDeleteTx(ctx context.Context, tx pgx.Tx, userID stri
 	slices.Sort(gearIDs)
 	snapshot.deletedGearIDs = slices.Compact(gearIDs)
 	return snapshot, nil
+}
+
+// updateParentsAfterDeleteTx takes deleted legs out of the totals of their
+// multisport parents, in the transaction that deleted them. A parent that
+// lost its last leg keeps its row and has no totals.
+func updateParentsAfterDeleteTx(ctx context.Context, tx pgx.Tx, parentIDs []string) error {
+	for _, id := range parentIDs {
+		aggregated, err := aggregateParentMetrics(ctx, tx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err == nil && !aggregated {
+			_, err = tx.Exec(ctx, `UPDATE activities SET ended_at = NULL, elapsed_time_s = NULL, timer_time_s = NULL,
+				moving_time_s = NULL, distance_m = NULL, elevation_gain_m = NULL, elevation_loss_m = NULL,
+				total_calories = NULL, has_gps = false WHERE id = $1`, id)
+		}
+		if err != nil {
+			return fmt.Errorf("update multisport parent: %w", err)
+		}
+	}
+	return nil
 }
 
 // The deletion has committed. Refresh its affected gear once per ID without

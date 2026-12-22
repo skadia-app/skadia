@@ -63,7 +63,11 @@ func (h *Handler) ExportActivity(w http.ResponseWriter, r *http.Request) {
 	case "fit":
 		if activity.SportType == "multisport" {
 			children, err := h.DB.GetChildActivities(r.Context(), id)
-			if err == nil && len(children) > 0 {
+			if err != nil {
+				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load multisport activities", r.URL.Path)
+				return
+			}
+			if len(children) > 0 {
 				exportMultiSessionFIT(r.Context(), w, activity, children, h.DB)
 				return
 			}

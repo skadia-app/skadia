@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,6 +23,7 @@ type activityRecompute struct {
 	userID     string
 	scope      recomputeScopeFlags
 	bulk       bool
+	skipped    []string
 }
 
 // reprocessActivity refreshes the selected parts of an activity. An empty
@@ -27,24 +31,31 @@ type activityRecompute struct {
 // Bulk runs suppress per-activity analytics and can defer segment ranking
 // by supplying a collector shared by their workers.
 func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segColl *segCollector) error {
-	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
-		return fmt.Errorf("feature %s unavailable: %s", key, reason)
-	}
+	run := activityRecompute{h: h, activityID: activityID, userID: userID, bulk: skipAnalyticsEvent}
+	return run.execute(ctx, scope, smoothWindow, segColl)
+}
+
+func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool, smoothWindow int, segColl *segCollector) error {
+	h, activityID, userID := run.h, run.activityID, run.userID
 	flags := buildRecomputeScopeFlags(scope)
 	if flags.autoTitleOnly() {
 		return h.recomputeTitleOnly(ctx, activityID, userID)
 	}
 
 	original, err := h.loadRecomputeOriginal(ctx, activityID, userID)
+	if flags.doMetrics && (errors.Is(err, errNoOriginalFile) || errors.Is(err, errMultisportParentOriginal)) {
+		return run.replayStored(ctx, scope)
+	}
 	if err != nil {
 		return err
+	}
+	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+		return fmt.Errorf("feature %s unavailable: %s", key, reason)
 	}
 	if original.sidecar != nil {
 		flags = flags.forSidecar()
 	}
-	run := activityRecompute{
-		h: h, activityID: activityID, userID: userID, scope: flags, bulk: skipAnalyticsEvent,
-	}
+	run.scope = flags
 
 	// Parsing can overlap an import. Recheck both the child and parent
 	// identities under the writer lock and keep it through reconciliation.
@@ -180,6 +191,10 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 		return nil, err
 	}
 
+	if r.scope.doDetails {
+		// Lap zone rows refer to the IDs committed by the details refresh.
+		r.saveTimeInZones(ctx, data)
+	}
 	final := reprocessFinalActivityData(data, info, rewriteSport, sportType, subType)
 	if original.sidecar != nil {
 		activity, err := r.reload(ctx)
@@ -189,4 +204,79 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 		keepStoredTotalsAbsentFromSidecar(final, activity)
 	}
 	return final, nil
+}
+
+// replayStored handles the stages that can be reconstructed without
+// reparsing a whole recording. Report the other requested stages separately
+// from failures of the stages that actually ran.
+func (r *activityRecompute) replayStored(ctx context.Context, scope map[string]bool) error {
+	db := r.h.DB
+	unlock, err := db.AcquireActivityPostProcessLock(ctx, r.activityID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	info, err := db.GetActivityReprocessInfo(ctx, r.activityID)
+	if err != nil {
+		return err
+	}
+	if info == nil || info.UserID != r.userID {
+		return pgx.ErrNoRows
+	}
+	if info.ImportPending {
+		return errReprocessPending
+	}
+	remaining := expandRecomputeScopeLeaves(scope)
+	aggregated := false
+	if info.SportType == "multisport" {
+		if aggregated, err = db.AggregateParentMetrics(ctx, r.activityID); err != nil {
+			return err
+		}
+	}
+	// A manual multisport entry has no legs. Its own values are repaired like
+	// those of any other activity without a file. An imported parent whose
+	// legs were all deleted has nothing left to rebuild.
+	if !aggregated && (info.SportType != "multisport" || info.FileID == "") {
+		if info.FileID != "" || info.ParentFileID != "" {
+			return errReprocessChanged
+		}
+		source, err := r.h.loadEditTiming(ctx, r.userID, r.activityID, false)
+		if err != nil {
+			return err
+		}
+		restored, err := r.restoreSplitWindow(ctx, info, source)
+		if err != nil {
+			return err
+		}
+		if !restored {
+			updated, err := db.ReprocessStoredTimes(ctx, r.userID, r.activityID, info.ReprocessOriginal, source)
+			if err != nil {
+				return err
+			}
+			if !updated {
+				return errNoOriginalFile
+			}
+		}
+		if err := r.h.recomputeBestEffortsAndRunningForm(ctx, r.userID, r.activityID, info.SportType, true, remaining["running_form"]); err != nil {
+			return err
+		}
+		delete(remaining, "running_form")
+		delete(remaining, "best_efforts")
+	}
+	delete(remaining, "metrics")
+	if remaining["auto_title"] {
+		if err := r.h.refreshRecomputeTitle(ctx, r.userID, r.activityID); err != nil {
+			return err
+		}
+		delete(remaining, "auto_title")
+	}
+	r.skipped = slices.Sorted(maps.Keys(remaining))
+	if !r.bulk {
+		activity, err := r.reload(ctx)
+		if err != nil {
+			return err
+		}
+		r.publishRecomputedActivity(activity.SportType, activity.HasGPS)
+	}
+	return nil
 }

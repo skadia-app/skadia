@@ -13,6 +13,7 @@ type LapRecord struct {
 	SubSport          string
 	TotalElapsedTimeS float64
 	TotalTimerTimeS   float64
+	HasTimer          bool // Preserves an explicitly recorded zero.
 	TotalMovingTimeS  float64
 	TotalDistanceM    float64
 	TotalAscentM      int

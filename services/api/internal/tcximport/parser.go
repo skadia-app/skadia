@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/elevfilter"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -76,7 +77,7 @@ type tcxCreator struct {
 
 type tcxLap struct {
 	StartTime        string          `xml:"StartTime,attr"`
-	TotalTimeSeconds float64         `xml:"TotalTimeSeconds"`
+	TotalTimeSeconds *float64        `xml:"TotalTimeSeconds"`
 	DistanceMeters   float64         `xml:"DistanceMeters"`
 	MaximumSpeed     *float64        `xml:"MaximumSpeed"`
 	Calories         xmlFlexIntLarge `xml:"Calories"`
@@ -87,8 +88,13 @@ type tcxLap struct {
 	Extensions       *tcxLapExt      `xml:"Extensions"`
 }
 
+type tcxTiming struct {
+	Timer  *float64 `xml:"TimerSeconds"`
+	Moving *float64 `xml:"MovingSeconds"`
+}
 type tcxLapExt struct {
-	LX *tcxLX `xml:"LX"`
+	Timing *tcxTiming `xml:"urn:skadia:activity:1 Timing"`
+	LX     *tcxLX     `xml:"LX"`
 }
 
 type tcxLX struct {
@@ -130,6 +136,49 @@ type tcxTPExt struct {
 type tcxTPX struct {
 	Watts *xmlFlexInt `xml:"Watts"`
 	Speed *float64    `xml:"Speed"`
+}
+
+// timeBounds are the times a recording covers. Laps and points outside them
+// were written with a wrong clock.
+type timeBounds struct{ first, last time.Time }
+
+func (b timeBounds) contains(t time.Time) bool {
+	return !t.IsZero() && !t.Before(b.first) && !t.After(b.last)
+}
+
+func (b timeBounds) within(points []model.StreamPoint) []model.StreamPoint {
+	var kept []model.StreamPoint
+	for i := range points {
+		if b.contains(points[i].Time) {
+			kept = append(kept, model.StreamPoint{Time: points[i].Time})
+		}
+	}
+	return kept
+}
+
+// recordingBounds judges all laps together: one lap can consist of a single
+// point and has nothing to compare it with. A lap without points counts with
+// its start and end.
+func recordingBounds(laps []tcxLap) timeBounds {
+	var times []model.StreamPoint
+	add := func(t time.Time) { times = append(times, model.StreamPoint{Time: t}) }
+	for i := range laps {
+		if start, err := time.Parse(time.RFC3339Nano, laps[i].StartTime); err == nil {
+			add(start)
+			if s := activityutil.FinitePtr(laps[i].TotalTimeSeconds); s != nil && *s >= 0 && *s <= math.MaxInt32 {
+				add(start.Add(time.Duration(*s * float64(time.Second))))
+			}
+		}
+		for _, track := range laps[i].Track {
+			for _, point := range track.Points {
+				if t, err := time.Parse(time.RFC3339Nano, point.Time); err == nil {
+					add(t)
+				}
+			}
+		}
+	}
+	first, last := activityutil.RecordingBounds(times)
+	return timeBounds{first, last}
 }
 
 func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
@@ -188,12 +237,30 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	minEle = math.MaxFloat64
 	maxEle = -math.MaxFloat64
 
-	for _, lap := range act.Laps {
+	data.StartedAt, _ = time.Parse(time.RFC3339, act.ID)
+	var windows []activitytime.Source
+	bounds := recordingBounds(act.Laps)
+	for index, lap := range act.Laps {
 		// "NaN" and "Infinity" parse as floats; such values count as absent.
-		lap.TotalTimeSeconds = activityutil.FiniteValue(lap.TotalTimeSeconds)
+		var lapSeconds float64
+		var recorded *int
+		if timer := activityutil.FinitePtr(lap.TotalTimeSeconds); timer != nil && *timer >= 0 && *timer <= math.MaxInt32 {
+			lapSeconds = *timer
+			recorded = new(int(math.Round(lapSeconds)))
+		}
+		timerSeconds := lapSeconds
+		if lap.Extensions != nil && lap.Extensions.Timing != nil {
+			// Generated summaries put wall time in the standard duration field.
+			recorded = nil
+			timerSeconds = 0
+			if v := activityutil.FinitePtr(lap.Extensions.Timing.Timer); v != nil && *v >= 0 && *v <= lapSeconds {
+				recorded = new(int(math.Round(*v)))
+				timerSeconds = *v
+			}
+		}
 		lap.DistanceMeters = activityutil.FiniteValue(lap.DistanceMeters)
 		lap.MaximumSpeed = activityutil.FinitePtr(lap.MaximumSpeed)
-		totalTime += lap.TotalTimeSeconds
+		totalTime += lapSeconds
 		totalDistance += lap.DistanceMeters
 
 		// Count trackpoints for limit check.
@@ -204,9 +271,9 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 			return nil, fmt.Errorf("TCX file exceeds %d trackpoint limit", maxTrackpoints)
 		}
 
-		if lap.AvgHR != nil && lap.TotalTimeSeconds > 0 {
-			totalHRWeighted += float64(lap.AvgHR.Value) * lap.TotalTimeSeconds
-			totalHRTime += lap.TotalTimeSeconds
+		if lap.AvgHR != nil && lapSeconds > 0 {
+			totalHRWeighted += float64(lap.AvgHR.Value) * lapSeconds
+			totalHRTime += lapSeconds
 		}
 		if lap.MaxHR != nil && int(lap.MaxHR.Value) > maxHR {
 			maxHR = int(lap.MaxHR.Value)
@@ -215,11 +282,22 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		// Build Lap entry
 		lapStart, _ := time.Parse(time.RFC3339, lap.StartTime)
 		l := model.LapRecord{
+			MessageIndex:      index,
 			ID:                uuid.New().String(),
 			StartTime:         lapStart,
-			TotalElapsedTimeS: lap.TotalTimeSeconds,
+			TotalElapsedTimeS: lapSeconds,
+			TotalTimerTimeS:   timerSeconds,
+			HasTimer:          recorded != nil,
 			TotalDistanceM:    lap.DistanceMeters,
 			TotalCalories:     int(lap.Calories),
+		}
+		if lap.Extensions != nil && lap.Extensions.Timing != nil {
+			if m := activityutil.FinitePtr(lap.Extensions.Timing.Moving); m != nil && *m >= 0 && *m <= lapSeconds {
+				l.TotalMovingTimeS = *m
+				if len(act.Laps) == 1 {
+					data.ExportedMovingTimeS = new(int(math.Round(*m)))
+				}
+			}
 		}
 		if lap.AvgHR != nil {
 			l.AvgHeartRate = int(lap.AvgHR.Value)
@@ -256,8 +334,7 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 				l.MaxCadence = int(*lx.MaxBikeCad)
 			}
 		}
-		data.Laps = append(data.Laps, l)
-
+		offset := len(streams)
 		for _, track := range lap.Track {
 			for _, pt := range track.Points {
 				t, err := time.Parse(time.RFC3339Nano, pt.Time)
@@ -297,6 +374,44 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 				streams = append(streams, sp)
 			}
 		}
+
+		// Track coverage belongs to this lap only. A later unsampled lap
+		// still contributes its duration and any gap before its start.
+		first, last := activityutil.StreamTimeBounds(bounds.within(streams[offset:]))
+		if !bounds.contains(l.StartTime) {
+			l.StartTime = first
+		}
+		if l.StartTime.IsZero() || (!first.IsZero() && first.Before(l.StartTime)) {
+			l.StartTime = first
+		}
+		if l.StartTime.IsZero() {
+			l.StartTime = data.EndedAt
+			if l.StartTime.IsZero() {
+				l.StartTime = data.StartedAt
+			}
+		}
+		if !l.StartTime.IsZero() {
+			if data.StartedAt.IsZero() || l.StartTime.Before(data.StartedAt) {
+				data.StartedAt = l.StartTime
+			}
+			l.EndTime = l.StartTime.Add(time.Duration(lapSeconds * float64(time.Second)))
+			if last.After(l.EndTime) {
+				l.EndTime = last
+			}
+			if l.EndTime.After(data.EndedAt) {
+				data.EndedAt = l.EndTime
+			}
+		}
+		w := activitytime.Window{Start: l.StartTime, End: l.EndTime, Timer: recorded}
+		if !w.Start.IsZero() {
+			l.TotalElapsedTimeS = w.End.Sub(w.Start).Seconds()
+		}
+		lapSource := activitytime.Source{Window: w}
+		if recorded != nil {
+			lapSource.Exact = new(time.Duration(l.TotalTimerTimeS * float64(time.Second)))
+		}
+		windows = append(windows, lapSource)
+		data.Laps = append(data.Laps, l)
 	}
 
 	// Consolidate duplicate timestamps (preserving distinct sub-second points)
@@ -331,36 +446,20 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		}
 	}
 
-	// Time
-	startTime, _ := time.Parse(time.RFC3339, act.ID)
-	if startTime.IsZero() && len(streams) > 0 {
-		startTime = streams[0].Time
-	}
-	data.StartedAt = startTime
-	data.ElapsedTimeS = int(totalTime)
-	if len(streams) > 0 {
-		data.EndedAt = streams[len(streams)-1].Time
-	}
-
-	// For merged TCX files with multi-hour gaps, cap ElapsedTimeS to recording time.
-	if len(streams) >= 2 {
-		recordingTime := activityutil.CalcRecordingTime(streams)
-		if recordingTime > 0 && recordingTime < data.ElapsedTimeS {
-			data.ElapsedTimeS = recordingTime
+	data.Streams = streams
+	window, events := activitytime.CombineRoundedLaps(windows)
+	if !window.Start.IsZero() {
+		window.Apply(data)
+		if len(windows) > 1 {
+			data.Events = events
 		}
+	} else {
+		data.ElapsedTimeS = int(math.Round(totalTime))
 	}
-
-	// TCX laps provide TotalTimeSeconds which already excludes pauses recorded
-	// by the device. Use stream-based calculation when speed or GPS data is
-	// available to additionally filter stop-and-go situations the device did
-	// not pause for. Take the minimum to stay conservative. The lap time can
-	// exceed the recording-time capped elapsed time, so moving time is capped
-	// at elapsed time. Importers and the reprocess that replace the parsed
-	// sport recompute this with the final tuple
-	// (activityutil.RecomputeMovingTimeForSport).
-	data.DeviceMovingTimeS = int(totalTime)
-	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(streams, sport, subType, data.DeviceMovingTimeS, data.ElapsedTimeS)
-	activityutil.SetDeviceMovingTimeOrigin(data)
+	if data.TimerTimeS != nil {
+		data.DeviceMovingTimeS = *data.TimerTimeS
+	}
+	activityutil.RecomputeMovingTimeForSport(data, sport, subType)
 
 	// Distance / Elevation
 	data.DistanceM = totalDistance
@@ -398,7 +497,6 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	}
 	data.MaxHeartRate = maxHR
 
-	data.Streams = streams
 	data.TrackPoints = trackPoints
 	data.HasGPS = len(trackPoints) >= 2
 	data.IsIndoor = modifiers.IsIndoor

@@ -6,9 +6,17 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// Grouped recordings may have either a shared original or independent
+// originals per leg. Keep each file's physical windows with its identity.
+type fusionOriginal struct {
+	source  *model.Activity
+	windows []activitytime.Window
+}
 
 // fusionFinalizeParams carries the selected sources through finalization
 // and the post-commit refresh. The group snapshot is taken immediately
@@ -26,6 +34,7 @@ type fusionFinalizeParams struct {
 	tagsMerge        bool
 	auditData        []byte
 	fitLevel         bool
+	originals        []fusionOriginal
 	groupFlagsBefore database.RecordingGroupFlagSnapshot
 }
 

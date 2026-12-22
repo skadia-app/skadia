@@ -3,6 +3,8 @@ package fitimport
 import (
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -44,49 +47,34 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 		return nil, fmt.Errorf("decode FIT (multi-session): %w", err)
 	}
 
-	// Collect all session messages
-	var sessionMsgs []proto.Message
-	for i := range fit.Messages {
-		if fit.Messages[i].Num == typedef.MesgNumSession {
-			sessionMsgs = append(sessionMsgs, fit.Messages[i])
-		}
-	}
-
-	if len(sessionMsgs) <= 1 {
-		// Normal single-session path
-		ad, err := buildActivityData(fit, filename)
+	sessionMsgs := fitSessionMessages(fit.Messages)
+	merge := len(sessionMsgs) > 1 && canMergeSessions(sessionMsgs, preserveMergedProfiles)
+	if len(sessionMsgs) <= 1 || merge {
+		ad, err := buildActivityFromSessions(fit.Messages, filename, sessionMsgs, merge)
 		if err != nil {
 			return nil, err
 		}
-		return []*model.ActivityData{ad}, nil
-	}
-
-	if canMergeSessions(sessionMsgs, preserveMergedProfiles) {
-		// buildActivityData uses sessions[0] for aggregate metrics — we merge
-		// the remaining sessions' totals afterwards so distance/time/elevation
-		// reflect the complete merged activity.
-		ad, err := buildActivityData(fit, filename)
-		if err != nil {
-			return nil, err
-		}
-		mergeSessionTotals(ad, sessionMsgs)
 		return []*model.ActivityData{ad}, nil
 	}
 
 	// Multi-session: build sub-FITs partitioned by session time range
 	// Collect all record and high-rate GPS (mesg 467) messages in a single pass
-	var allRecords []proto.Message
+	var allRecords []timedRecord
 	var allHighRateGPS []proto.Message
 	for i := range fit.Messages {
 		switch fit.Messages[i].Num {
 		case typedef.MesgNumRecord:
-			allRecords = append(allRecords, fit.Messages[i])
+			r := mesgdef.NewRecord(&fit.Messages[i])
+			allRecords = append(allRecords, timedRecord{at: r.Timestamp, message: &fit.Messages[i]})
 		case mesgNumHighRateGPS:
 			allHighRateGPS = append(allHighRateGPS, fit.Messages[i])
 		}
 	}
 
-	details := partitionSessionDetails(fit.Messages, sessionMsgs)
+	// Resolve each end before discarding records, timer events or GPS bursts
+	// that may belong to a leg whose device summary closed early.
+	ends := multisportSessionEnds(fit.Messages, sessionMsgs, allRecords)
+	details := partitionSessionDetails(fit.Messages, sessionMsgs, ends)
 	var results []*model.ActivityData
 	for i, sessionMsg := range sessionMsgs {
 		session := mesgdef.NewSession(&sessionMsg)
@@ -101,16 +89,13 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 			return nil, fmt.Errorf("%w: session %d has no start time", ErrInvalidMultisport, i+1)
 		}
 		sessionStart := session.StartTime
-		sessionEnd := partitionSessionEnd(session, sessionMsgs)
+		sessionEnd := ends[i]
 
-		// Partition records that fall within this session's time range
-		// (a zero end leaves the range open: the last session takes the rest).
+		// Partition records that fall within this session's time range.
 		var sessionRecords []proto.Message
-		for _, rm := range allRecords {
-			r := mesgdef.NewRecord(&rm)
-			if !r.Timestamp.IsZero() && !r.Timestamp.Before(sessionStart) &&
-				(sessionEnd.IsZero() || !r.Timestamp.After(sessionEnd)) {
-				sessionRecords = append(sessionRecords, rm)
+		for _, r := range allRecords {
+			if !r.at.Before(sessionStart) && !r.at.After(sessionEnd) {
+				sessionRecords = append(sessionRecords, *r.message)
 			}
 		}
 
@@ -125,10 +110,14 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 		}
 		sessionFilename := fmt.Sprintf("%s_session%d", filename, i+1)
 
-		ad, err := buildActivityData(sessionFIT, sessionFilename)
+		ad, err := buildActivityFromSessions(sessionFIT.Messages, sessionFilename, []proto.Message{sessionMsg}, false)
 		if err != nil {
 			return nil, fmt.Errorf("%w: parse session %d: %w", ErrInvalidMultisport, i+1, err)
 		}
+
+		// A summary can overlap the next discipline. The partition boundary
+		// governs the leg's durations as well as its records.
+		clipSessionEnd(ad, sessionEnd)
 
 		// Bug 1: Transition sessions (sport=3, e.g. T1/T2 in triathlon) must be
 		// marked explicitly so the importer can handle them differently from real
@@ -146,18 +135,89 @@ func parseMultiSessionFIT(data []byte, filename string, preserveMergedProfiles b
 	return results, nil
 }
 
+type timedRecord struct {
+	at      time.Time
+	message *proto.Message
+}
+
+// multisportSessionEnds considers records up to the next discipline. A
+// record at its start may close a continuous leg, but by itself cannot
+// extend an earlier summary across a gap between disciplines.
+func multisportSessionEnds(all, messages []proto.Message, records []timedRecord) []time.Time {
+	sessions := make([]*mesgdef.Session, len(messages))
+	var starts []time.Time
+	for i := range messages {
+		s := mesgdef.NewSession(&messages[i])
+		if s.Sport != typedef.SportMultisport && !s.StartTime.IsZero() {
+			sessions[i] = s
+			starts = append(starts, s.StartTime)
+		}
+	}
+	slices.SortFunc(starts, time.Time.Compare)
+	starts = slices.Compact(starts)
+	limits := make([]time.Time, len(messages))
+	for i, s := range sessions {
+		if s != nil {
+			j, _ := slices.BinarySearchFunc(starts, s.StartTime, time.Time.Compare)
+			if j+1 < len(starts) {
+				limits[i] = starts[j+1]
+			}
+		}
+	}
+	// A stop after an early summary still bounds the extension. Resolve
+	// shared-boundary event ownership before computing each final end.
+	details := partitionSessionDetails(all, messages, limits)
+	ends := make([]time.Time, len(messages))
+	for i, s := range sessions {
+		if s == nil {
+			continue
+		}
+		end := sessionEndTime(s, s.StartTime)
+		if end.Before(s.StartTime) {
+			end = s.StartTime
+		}
+		if !limits[i].IsZero() && !end.Before(limits[i]) {
+			ends[i] = limits[i]
+			continue
+		}
+		ends[i] = end
+		if !slices.ContainsFunc(records, func(r timedRecord) bool {
+			return r.at.After(end) && (limits[i].IsZero() || r.at.Before(limits[i]))
+		}) {
+			continue
+		}
+		var candidate []*mesgdef.Record
+		for _, r := range records {
+			if !r.at.Before(s.StartTime) && (limits[i].IsZero() || !r.at.After(limits[i])) {
+				candidate = append(candidate, mesgdef.NewRecord(r.message))
+			}
+		}
+		var events []*mesgdef.Event
+		for j := range details[i] {
+			if details[i][j].Num == typedef.MesgNumEvent {
+				events = append(events, mesgdef.NewEvent(&details[i][j]))
+			}
+		}
+		var distance float64
+		if s.TotalDistance != basetype.Uint32Invalid {
+			distance = float64(s.TotalDistance) / 100
+		}
+		transitions := activitytime.Transitions(ExtractEvents(events))
+		ends[i] = activityutil.ContiguousRecordingEnd(ExtractStreams(candidate, nil), end, timerStoppedAt(transitions), distance, transitions)
+	}
+	return ends
+}
+
 // partitionSessionDetails assigns a message to at most one discipline.
 // At a shared boundary a timer stop closes the earlier leg while a start
 // opens the later one. Prefer the explicit lap range when present.
-func partitionSessionDetails(all, messages []proto.Message) [][]proto.Message {
+func partitionSessionDetails(all, messages []proto.Message, ends []time.Time) [][]proto.Message {
 	parts := make([][]proto.Message, len(messages))
 	sessions := make([]*mesgdef.Session, len(messages))
-	ends := make([]time.Time, len(messages))
 	for i := range messages {
 		s := mesgdef.NewSession(&messages[i])
 		if s.Sport != typedef.SportMultisport {
 			sessions[i] = s
-			ends[i] = partitionSessionEnd(s, messages)
 		}
 	}
 	for i := range all {
@@ -308,7 +368,10 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 		if s.TotalTimerTime != 0xFFFFFFFF {
 			timerS = int(s.TotalTimerTime / 1000)
 		}
-		ad.ElapsedTimeS += max(elapsedS, timerS)
+		// Only undated files lack enough information to use outer bounds.
+		if ad.StartedAt.IsZero() && s.StartTime.IsZero() {
+			ad.ElapsedTimeS += max(elapsedS, timerS)
+		}
 		ad.DeviceMovingTimeS += timerS
 		if s.TotalAscent != 0xFFFF {
 			ad.ElevationGainM += float64(s.TotalAscent)
@@ -370,17 +433,46 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 		}
 	}
 
-	// The merged activity stores the records of all sessions: it starts with
-	// the earliest session or record, and its window covers the summed elapsed
-	// time and the records contiguous with the last session end.
-	if first, _ := streamTimeBounds(ad.Streams); !first.IsZero() && (ad.StartedAt.IsZero() || first.Before(ad.StartedAt)) {
-		ad.StartedAt = first
+	// Reconcile timer amounts against the same union used for later cuts.
+	var sources []activitytime.Source
+	for i := range sessionMsgs {
+		session := mesgdef.NewSession(&sessionMsgs[i])
+		if session.Sport == typedef.SportMultisport {
+			continue
+		}
+		w := activitytime.Window{Start: session.StartTime, End: sessionEndTime(session, session.StartTime)}
+		source := activitytime.Source{Window: w, Events: ad.Events}
+		if session.TotalTimerTime != basetype.Uint32Invalid {
+			source.Timer = new(int(math.Round(float64(session.TotalTimerTime) / 1000)))
+			source.Exact = new(time.Duration(session.TotalTimerTime) * time.Millisecond)
+		}
+		sources = append(sources, source)
 	}
-	ad.EndedAt = extendWindowEnd(ad, ad.EndedAt, timerStoppedAt(ad.Events))
-
-	// The summed device timer is the bound for the merged activity; the
-	// stream refinement covers the records of all sessions, as in
-	// buildActivityData for a single session.
+	combined, transitions := activitytime.Combine(sources)
+	// A missing raw session start makes its timer location unknown, but
+	// cannot discard the outer bounds already recovered from its records.
+	if !ad.StartedAt.IsZero() && (combined.Start.IsZero() || ad.StartedAt.Before(combined.Start)) {
+		combined.Start = ad.StartedAt
+	}
+	if ad.EndedAt.After(combined.End) {
+		combined.End = ad.EndedAt
+	}
+	if !combined.Start.IsZero() {
+		combined.Apply(ad)
+		finishActivityWindow(ad, activitytime.Transitions(ad.Events))
+		if ad.TimerTimeS != nil && len(transitions) > 0 {
+			ad.Events = slices.DeleteFunc(ad.Events, func(e model.EventRecord) bool { return e.Event == int16(typedef.EventTimer) })
+			ad.Events = append(ad.Events, transitions...)
+			slices.SortStableFunc(ad.Events, func(a, b model.EventRecord) int { return a.Timestamp.Compare(b.Timestamp) })
+		}
+	} else {
+		ad.TimerTimeS = nil
+	}
+	if ad.TimerTimeS != nil {
+		ad.DeviceMovingTimeS = *ad.TimerTimeS
+	} else {
+		ad.DeviceMovingTimeS = min(ad.DeviceMovingTimeS, ad.ElapsedTimeS)
+	}
 	ad.MovingTimeS = activityutil.DeviceBoundedMovingTime(ad.Streams, ad.SportType, ad.SubType, ad.DeviceMovingTimeS, ad.ElapsedTimeS)
 	activityutil.SetDeviceMovingTimeOrigin(ad)
 
@@ -392,26 +484,4 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 	// Note: AvgHeartRate, AvgPower, AvgCadence, AvgTemperature are left from
 	// sessions[0]. Computing accurate weighted averages requires timer-time weights
 	// which adds complexity for marginal gain.
-}
-
-// partitionSessionEnd returns the end of a session's record range in a
-// multisport file. The Summary-First format (Garmin firmware ≥2023) writes
-// session messages BEFORE the records; in that layout session.Timestamp is
-// the file-creation time (== start_time), not the session end, so the end
-// comes from start + total_elapsed_time (sessionEndTime, which ignores an
-// invalid elapsed time). When the session carries no usable end, the range
-// ends at the next session's start, or stays open (zero) for the last session.
-func partitionSessionEnd(session *mesgdef.Session, sessionMsgs []proto.Message) time.Time {
-	start := session.StartTime
-	if end := sessionEndTime(session, start); end.After(start) {
-		return end
-	}
-	var next time.Time
-	for i := range sessionMsgs {
-		other := mesgdef.NewSession(&sessionMsgs[i]).StartTime
-		if other.After(start) && (next.IsZero() || other.Before(next)) {
-			next = other
-		}
-	}
-	return next
 }

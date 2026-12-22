@@ -42,6 +42,7 @@ func ExtractLaps(laps []*mesgdef.Lap) []model.LapRecord {
 			rec.TotalElapsedTimeS = float64(l.TotalElapsedTime) / 1000.0
 		}
 		if l.TotalTimerTime != basetype.Uint32Invalid {
+			rec.HasTimer = true
 			rec.TotalTimerTimeS = float64(l.TotalTimerTime) / 1000.0
 		}
 		if l.TotalMovingTime != basetype.Uint32Invalid {

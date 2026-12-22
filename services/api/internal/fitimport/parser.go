@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/muktihari/fit/decoder"
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -57,12 +60,26 @@ func decodeFIT(raw []byte) (*proto.FIT, error) {
 }
 
 func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, error) {
-	messages := collectFITActivityMessages(fit.Messages)
-	if len(messages.sessions) == 0 {
+	sessions := fitSessionMessages(fit.Messages)
+	merge := len(sessions) > 1 && canMergeSessions(sessions, false)
+	return buildActivityFromSessions(fit.Messages, filename, sessions, merge)
+}
+
+// buildActivityFromSessions parses one activity. The caller decides which
+// sessions form it before the records are read.
+func buildActivityFromSessions(raw []proto.Message, filename string, sessions []proto.Message, merge bool) (*model.ActivityData, error) {
+	messages := collectFITActivityMessages(raw)
+	if len(sessions) == 0 {
 		return nil, fmt.Errorf("no session message found in FIT file")
 	}
 
-	session := messages.sessions[0]
+	if merge {
+		// A roll-up written first must not contribute the timer twice.
+		sessions = slices.DeleteFunc(sessions, func(msg proto.Message) bool {
+			return mesgdef.NewSession(&msg).Sport == typedef.SportMultisport
+		})
+	}
+	session := mesgdef.NewSession(&sessions[0])
 	data := newFITActivityData(session, filename, messages)
 
 	applySessionTotals(data, session)
@@ -91,11 +108,13 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 
 	applySessionLapAndProfileSummary(data, session)
 
+	applyRecordedMovingTime(data, messages.generated() && !merge)
+
 	applySessionBounds(data, session)
 
 	applyUserProfileAndZones(data, messages.userProfile, messages.zonesTarget)
 
-	applyActivityStreams(data, messages, fit.Messages)
+	applyActivityStreams(data, messages, raw)
 
 	applySuuntoSessionMetrics(data, session, messages.fieldDescs)
 
@@ -110,9 +129,17 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	data.DeveloperFieldDefs = ExtractDeveloperFieldDefs(messages.devDataIds, messages.fieldDescs)
 	data.DeveloperApps = ExtractDeveloperApps(messages.devDataIds)
 
-	resolveActivityWindow(data, session, len(messages.sessions) == 1, timerStoppedAt(data.Events))
-
-	refineElapsedTimeFromStreams(data)
+	// The single-activity API retains only the first summary of a mixed
+	// sport file. Do not extend that summary across the next discipline.
+	resolveActivityWindow(data, session, merge, len(sessions) == 1)
+	if !merge && len(sessions) > 1 {
+		for i := 1; i < len(sessions); i++ {
+			other := mesgdef.NewSession(&sessions[i])
+			if other.Sport != typedef.SportMultisport && other.StartTime.After(data.StartedAt) {
+				clipSessionEnd(data, other.StartTime)
+			}
+		}
+	}
 
 	if err := normalizeParsedActivitySport(data); err != nil {
 		return nil, err
@@ -145,5 +172,8 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 
 	applySessionPositionFallback(data, session)
 
+	if merge {
+		mergeSessionTotals(data, sessions)
+	}
 	return data, nil
 }

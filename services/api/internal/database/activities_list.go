@@ -136,7 +136,7 @@ func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, 
 		activities.title_auto,
 		COALESCE(activities.title_is_manual, false),
 		started_at, distance_m,
-		elapsed_time_s, elevation_gain_m, elevation_loss_m, is_indoor, is_electric, is_virtual, exclude_from_heatmap, exclude_from_stats, visibility,
+		elapsed_time_s, timer_time_s, moving_time_s, elevation_gain_m, elevation_loss_m, is_indoor, is_electric, is_virtual, exclude_from_heatmap, exclude_from_stats, visibility,
 		created_at, updated_at, sport_conflict_pending, timezone, rgm.group_id, visited_country_codes`
 
 	boundary, cursorArgs := order.after(cursor, len(args)+1)
@@ -161,7 +161,7 @@ func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, 
 		var a model.Activity
 		if err := rows.Scan(
 			&a.ID, &a.SportType, &a.SubType, &a.Title, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt, &a.DistanceM,
-			&a.ElapsedTimeS, &a.ElevationGainM, &a.ElevationLossM, &a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.ExcludeFromHeatmap, &a.ExcludeFromStats, &a.Visibility,
+			&a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS, &a.ElevationGainM, &a.ElevationLossM, &a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.ExcludeFromHeatmap, &a.ExcludeFromStats, &a.Visibility,
 			&a.CreatedAt, &a.UpdatedAt, &a.SportConflictPending, &a.Timezone, &a.RecordingGroupID, &a.VisitedCountryCodes,
 		); err != nil {
 			return nil, fmt.Errorf("scan activity: %w", err)

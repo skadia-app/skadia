@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -268,7 +269,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			min_core_temperature_c, max_core_temperature_c,
 			avg_lap_time_s, best_lap_index, num_laps, first_lap_index,
 			intensity_factor, left_right_balance, sport_profile_name, sport_index,
-			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources
+			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources, timer_time_s
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -361,7 +362,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			-- FIT SDK: Intensity/Balance/Profile ($139-$142)
 			$139, $140, $141, $142,
 			-- Bounding Box ($143-$146)
-			$143, $144, $145, $146, $147, $148
+			$143, $144, $145, $146, $147, $148, $149
 		)
 		RETURNING id, is_electric, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -419,6 +420,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
 		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
 		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $143-$148
+		data.TimerTimeS, // $149
 	).Scan(&id, &isElectric, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)
@@ -434,7 +436,6 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		SubType:              ptrString(data.SubType),
 		Source:               ptrString(data.Source),
 		SourceDevice:         ptrString(data.SourceDevice),
-		StartedAt:            data.StartedAt,
 		IsElectric:           isElectric,
 		IsVirtual:            data.IsVirtual,
 		ExcludeFromHeatmap:   data.IsVirtual,
@@ -470,8 +471,8 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 		args = append(args, accountID)
 	}
 	rows, err := q.Query(ctx, `
-		SELECT a.id, a.user_id, a.sport_type, a.sub_type, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
-		       a.elapsed_time_s, a.moving_time_s, a.distance_m, a.elevation_gain_m,
+		SELECT a.id, a.user_id, a.sport_type, a.sub_type, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.ended_at,
+		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s, a.distance_m, a.elevation_gain_m,
 		       a.elevation_loss_m, a.avg_heart_rate, a.avg_power_w, a.parent_id,
 		       a.is_indoor, a.is_electric, a.is_virtual, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
 		       COALESCE(a.tags, '{}'),
@@ -488,8 +489,8 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 	for rows.Next() {
 		var a model.Activity
 		if err := rows.Scan(
-			&a.ID, &a.UserID, &a.SportType, &a.SubType, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt,
-			&a.ElapsedTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM,
+			&a.ID, &a.UserID, &a.SportType, &a.SubType, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt, &a.EndedAt,
+			&a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM,
 			&a.ElevationLossM, &a.AvgHeartRate, &a.AvgPowerW, &a.ParentID,
 			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.ExcludeFromHeatmap, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
 			&a.Tags,
@@ -508,8 +509,8 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 // GetActivitiesByIDs loads multiple activities and verifies ownership via user_id.
 func (db *DB) GetActivitiesByIDs(ctx context.Context, userID string, ids []string) ([]model.Activity, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, user_id, sport_type, title, started_at,
-		        elapsed_time_s, moving_time_s, distance_m, elevation_gain_m, parent_id
+		`SELECT id, user_id, sport_type, title, started_at, ended_at,
+		        elapsed_time_s, timer_time_s, moving_time_s, distance_m, elevation_gain_m, parent_id
 		 FROM activities
 		 WHERE id = ANY($1::uuid[]) AND user_id = $2`,
 		ids, userID)
@@ -521,8 +522,8 @@ func (db *DB) GetActivitiesByIDs(ctx context.Context, userID string, ids []strin
 	for rows.Next() {
 		var a model.Activity
 		if err := rows.Scan(
-			&a.ID, &a.UserID, &a.SportType, &a.Title, &a.StartedAt,
-			&a.ElapsedTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM, &a.ParentID,
+			&a.ID, &a.UserID, &a.SportType, &a.Title, &a.StartedAt, &a.EndedAt,
+			&a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM, &a.ParentID,
 		); err != nil {
 			return nil, fmt.Errorf("scan activity: %w", err)
 		}
@@ -622,34 +623,93 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	if tag.RowsAffected() != int64(len(activityIDs)) {
 		return pgx.ErrNoRows
 	}
-	if err := aggregateParentMetrics(ctx, tx, parent.ID); err != nil {
+	if _, err := aggregateParentMetrics(ctx, tx, parent.ID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-// AggregateParentMetrics updates a parent activity's metrics by summing its children's values.
-func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) error {
-	return aggregateParentMetrics(ctx, db.Pool, parentID)
+// AggregateParentMetrics serializes parent refreshes. The child totals,
+// windows and timer transitions below all come from one statement snapshot.
+// It reports false and changes nothing for an activity without legs, such as
+// a manual multisport entry: its totals are its own.
+func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) (aggregated bool, err error) {
+	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		aggregated, err = aggregateParentMetrics(ctx, tx, parentID)
+		return err
+	}); err != nil || !aggregated {
+		return false, err
+	}
+	return true, db.refreshGearUsageForActivity(ctx, parentID)
 }
 
-func aggregateParentMetrics(ctx context.Context, q rowQuerier, parentID string) error {
-	tag, err := q.Exec(ctx, `
-		UPDATE activities parent SET
-				elapsed_time_s  = (SELECT SUM(elapsed_time_s)   FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				moving_time_s   = (SELECT SUM(moving_time_s)    FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				distance_m      = (SELECT SUM(distance_m)       FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				elevation_gain_m = (SELECT SUM(elevation_gain_m) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				elevation_loss_m = (SELECT SUM(elevation_loss_m) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				total_calories  = (SELECT SUM(total_calories)   FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				is_indoor = COALESCE((SELECT BOOL_AND(is_indoor) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				is_electric = COALESCE((SELECT BOOL_OR(is_electric) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				is_virtual = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				exclude_from_heatmap = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				has_gps = COALESCE((SELECT BOOL_OR(has_gps) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false)
-		WHERE id = $1`, parentID)
-	if err == nil && tag.RowsAffected() != 1 {
-		return pgx.ErrNoRows
+// aggregateParentMetrics writes the parent's totals from its legs and reports
+// whether it has any.
+func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) (bool, error) {
+	var userID string
+	if err := tx.QueryRow(ctx, `SELECT user_id FROM activities WHERE id=$1 FOR NO KEY UPDATE`, parentID).Scan(&userID); err != nil {
+		return false, err
 	}
-	return err
+	rows, err := tx.Query(ctx, `
+  SELECT a.started_at, `+activitytime.StoredEndSQL+`,
+         a.timer_time_s, a.moving_time_s, e.at, e.types,
+         SUM(a.distance_m) OVER (), SUM(a.elevation_gain_m) OVER (),
+         SUM(a.elevation_loss_m) OVER (), SUM(a.total_calories) OVER (),
+         COALESCE(BOOL_AND(a.is_indoor) OVER (),false),
+         COALESCE(BOOL_OR(a.is_electric) OVER (),false),
+         COALESCE(BOOL_OR(a.is_virtual) OVER (),false),
+         COALESCE(BOOL_OR(a.has_gps) OVER (),false)
+  FROM activities a
+  LEFT JOIN LATERAL (
+    SELECT array_agg(timestamp ORDER BY timestamp,event_type DESC) AS at,
+           array_agg(event_type ORDER BY timestamp,event_type DESC) AS types
+    FROM activity_events WHERE activity_id=a.id AND event=$3
+  ) e ON true
+  WHERE a.parent_id=$1 AND a.user_id=$2
+    AND NOT EXISTS (SELECT FROM activity_fusion_memberships m
+      WHERE m.merged_id=a.parent_id AND m.source_id=a.id AND m.user_id=a.user_id)`, parentID, userID, valueCheckEventTimer)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var windows []activitytime.Source
+	var movement []activitytime.Movement
+	var distance, gain, loss *float64
+	var calories *int
+	var indoor, electric, virtual, gps bool
+	for rows.Next() {
+		var s activitytime.Source
+		var moving *int
+		var times []time.Time
+		var types []int16
+		if err := rows.Scan(&s.Start, &s.End, &s.Timer, &moving, &times, &types, &distance, &gain, &loss, &calories, &indoor, &electric, &virtual, &gps); err != nil {
+			return false, err
+		}
+		for i, t := range times {
+			s.Events = append(s.Events, model.EventRecord{Timestamp: t, EventType: types[i]})
+		}
+		windows = append(windows, s)
+		if moving != nil {
+			movement = append(movement, activitytime.Movement{Start: s.Start, End: s.End, Seconds: *moving})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if len(windows) == 0 {
+		return false, nil
+	}
+	window, _ := activitytime.Combine(windows)
+	var moving *int
+	if len(movement) > 0 {
+		moving = new(activitytime.Moving(movement))
+	}
+	_, err = tx.Exec(ctx, `
+  UPDATE activities SET started_at=COALESCE($2,started_at),ended_at=$3,
+   elapsed_time_s=$4,timer_time_s=$5,moving_time_s=$6,
+   distance_m=$7,elevation_gain_m=$8,elevation_loss_m=$9,total_calories=$10,
+   is_indoor=$11,is_electric=$12,is_virtual=$13,exclude_from_heatmap=$13,has_gps=$14
+  WHERE id=$1 AND user_id=$15`, parentID, nilIfZeroTime(window.Start), nilIfZeroTime(window.End),
+		window.Elapsed(), window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID)
+	return err == nil, err
 }

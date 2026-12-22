@@ -90,6 +90,7 @@ type RecordingGroupMemberDetail struct {
 	RecordingDeviceName *string   `json:"recording_device_name,omitempty"`
 	OriginalFileFormat  *string   `json:"original_file_format,omitempty"`
 	DistanceM           *float64  `json:"distance_m,omitempty"`
+	TimerTimeS          *int      `json:"timer_time_s,omitempty"`
 	ElapsedTimeS        *int      `json:"elapsed_time_s,omitempty"`
 	FieldRichness       int       `json:"field_richness"`
 	HasGPS              bool      `json:"has_gps"`
@@ -261,6 +262,16 @@ func (db *DB) GetRecordingGroupsForActivities(ctx context.Context, activityIDs [
 	return result, nil
 }
 
+func recordingMemberActivityColumns() string {
+	activityTitleSQL := ActivityDisplayTitleSQL("a")
+	return `a.title, NULLIF(` + activityTitleSQL + `, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.sub_type,
+		a.is_electric, a.is_indoor, a.is_virtual,
+		a.source_device, a.source, ` + deviceNameSelect + `,
+		a.original_file_format, a.distance_m, a.elapsed_time_s, a.timer_time_s,
+		` + fieldRichnessExpr + ` AS field_richness,
+		a.has_gps, a.elevation_gain_m, a.elevation_loss_m`
+}
+
 // GetRecordingGroupsForUser returns all recording groups for a user with member details.
 // Uses a CTE to limit groups first, then JOINs members — prevents LIMIT applying to joined rows.
 // When limit <= 0, all groups are returned (GDPR export). offset is ignored when limit <= 0.
@@ -269,7 +280,6 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 		rows pgx.Rows
 		err  error
 	)
-	activityTitleSQL := ActivityDisplayTitleSQL("a")
 
 	if limit > 0 {
 		rows, err = db.Pool.Query(ctx, `
@@ -285,12 +295,7 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 				rgm.activity_id, rgm.is_fused,
 				(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
 				(lg.primary_activity_id = rgm.activity_id) AS is_primary,
-						a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.sub_type,
-					a.is_electric, a.is_indoor, a.is_virtual,
-				a.source_device, a.source, `+deviceNameSelect+`,
-				a.original_file_format, a.distance_m, a.elapsed_time_s,
-				`+fieldRichnessExpr+` AS field_richness,
-				a.has_gps, a.elevation_gain_m, a.elevation_loss_m
+						`+recordingMemberActivityColumns()+`
 			FROM limited_groups lg
 			JOIN recording_group_members rgm ON rgm.group_id = lg.id
 			JOIN activities a ON a.id = rgm.activity_id
@@ -303,12 +308,7 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 				rg.id, rg.user_id, rg.primary_activity_id, rg.sport_type, rg.sub_type, rg.is_electric, rg.is_indoor, rg.is_virtual, rg.created_at, rg.confirmed, rg.primary_choice,
 				rgm.activity_id, rgm.is_fused, (SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
 				(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-						a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.sub_type,
-					a.is_electric, a.is_indoor, a.is_virtual,
-				a.source_device, a.source, `+deviceNameSelect+`,
-				a.original_file_format, a.distance_m, a.elapsed_time_s,
-				`+fieldRichnessExpr+` AS field_richness,
-				a.has_gps, a.elevation_gain_m, a.elevation_loss_m
+						`+recordingMemberActivityColumns()+`
 			FROM recording_groups rg
 			JOIN recording_group_members rgm ON rgm.group_id = rg.id
 			JOIN activities a ON a.id = rgm.activity_id
@@ -336,7 +336,7 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 			&member.ActivityID, &member.IsFused, &member.FusionSourceCount, &member.IsPrimary,
 			&member.Title, &member.DisplayTitle, &member.TitleAuto, &member.TitleIsManual, &member.StartedAt, &member.SportType, &member.SubType,
 			&member.IsElectric, &member.IsIndoor, &member.IsVirtual,
-			&member.SourceDevice, &member.Source, &member.RecordingDeviceName, &member.OriginalFileFormat, &member.DistanceM, &member.ElapsedTimeS,
+			&member.SourceDevice, &member.Source, &member.RecordingDeviceName, &member.OriginalFileFormat, &member.DistanceM, &member.ElapsedTimeS, &member.TimerTimeS,
 			&member.FieldRichness, &member.HasGPS, &member.ElevationGainM, &member.ElevationLossM,
 		); err != nil {
 			return nil, fmt.Errorf("scan recording group row: %w", err)
@@ -859,18 +859,12 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 
 // GetRecordingGroupMembers returns the member details for a recording group.
 func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]RecordingGroupMemberDetail, error) {
-	activityTitleSQL := ActivityDisplayTitleSQL("a")
 	rows, err := db.Pool.Query(ctx, `
 		SELECT
 			rgm.activity_id, rgm.is_fused,
 			(SELECT COUNT(DISTINCT merged_id) FROM activity_fusion_memberships WHERE source_id = a.id) AS fusion_source_count,
 			(rg.primary_activity_id = rgm.activity_id) AS is_primary,
-			a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.sport_type, a.sub_type,
-			a.is_electric, a.is_indoor, a.is_virtual,
-			a.source_device, a.source, `+deviceNameSelect+`,
-			a.original_file_format, a.distance_m, a.elapsed_time_s,
-			`+fieldRichnessExpr+` AS field_richness,
-			a.has_gps, a.elevation_gain_m, a.elevation_loss_m
+			`+recordingMemberActivityColumns()+`
 		FROM recording_group_members rgm
 		JOIN recording_groups rg ON rg.id = rgm.group_id
 		JOIN activities a ON a.id = rgm.activity_id
@@ -889,7 +883,7 @@ func (db *DB) GetRecordingGroupMembers(ctx context.Context, groupID string) ([]R
 			&m.ActivityID, &m.IsFused, &m.FusionSourceCount, &m.IsPrimary,
 			&m.Title, &m.DisplayTitle, &m.TitleAuto, &m.TitleIsManual, &m.StartedAt, &m.SportType, &m.SubType,
 			&m.IsElectric, &m.IsIndoor, &m.IsVirtual,
-			&m.SourceDevice, &m.Source, &m.RecordingDeviceName, &m.OriginalFileFormat, &m.DistanceM, &m.ElapsedTimeS,
+			&m.SourceDevice, &m.Source, &m.RecordingDeviceName, &m.OriginalFileFormat, &m.DistanceM, &m.ElapsedTimeS, &m.TimerTimeS,
 			&m.FieldRichness, &m.HasGPS, &m.ElevationGainM, &m.ElevationLossM,
 		); err != nil {
 			return nil, fmt.Errorf("scan recording group member: %w", err)

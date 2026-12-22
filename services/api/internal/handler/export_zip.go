@@ -223,6 +223,16 @@ func (h *Handler) exportActivityBytes(ctx context.Context, activity *model.Activ
 		return data, filename, nil
 
 	case "gpx", "tcx", "fit":
+		if format == "fit" && activity.SportType == "multisport" {
+			children, err := h.DB.GetChildActivities(ctx, activity.ID)
+			if err != nil {
+				return nil, "", err
+			}
+			if len(children) > 0 {
+				data, err := encodeMultiSessionFIT(ctx, activity, children, h.DB)
+				return data, fmt.Sprintf("activity-%s-%s.fit", date, activity.ID[:8]), err
+			}
+		}
 		streams, _, err := h.DB.GetEffectiveStreamPoints(ctx, activity.ID)
 		if err != nil {
 			return nil, "", fmt.Errorf("load streams: %w", err)

@@ -81,7 +81,8 @@ func TestGroupActivitiesCommitsParentChildrenAndMetrics(t *testing.T) {
 	}
 	if parent.UserID != userID || parent.SportType != "multisport" || parent.Title == nil || *parent.Title != "Test group" ||
 		!parent.StartedAt.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) ||
-		parent.ElapsedTimeS == nil || *parent.ElapsedTimeS != 120 || parent.DistanceM == nil || *parent.DistanceM != 200 || !parent.IsIndoor {
+		// The duration spans both legs and the hour between their starts.
+		parent.ElapsedTimeS == nil || *parent.ElapsedTimeS != 3660 || parent.DistanceM == nil || *parent.DistanceM != 200 || !parent.IsIndoor {
 		t.Fatalf("unexpected grouped parent: %+v", parent)
 	}
 	var linked int

@@ -130,6 +130,7 @@ func TestFusionMerge_EditingMergedActivityPreservesSourceSidecar(t *testing.T) {
 	}
 
 	base := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, f.h.DB, base, srcA, srcB)
 	lat, lng := new(47.3769), new(8.5417)
 	insertStreams(t, f.h.DB, srcA, []model.StreamPoint{
 		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(140))},
@@ -320,6 +321,7 @@ func TestEditorSidecarOwnership_LegacySharedSidecarProtected(t *testing.T) {
 
 	// 5. ApplyActivityEdits on merged with shared link must not load or apply srcA's trim draft.
 	mergedApply := newLegacyMerged()
+	setFusionTestWindows(t, f.h.DB, base, mergedApply)
 	lat, lng := new(47.3769), new(8.5417)
 	insertStreams(t, f.h.DB, mergedApply, []model.StreamPoint{
 		{Time: base, Lat: lat, Lng: lng},
@@ -333,10 +335,16 @@ func TestEditorSidecarOwnership_LegacySharedSidecarProtected(t *testing.T) {
 	applyReq = applyReq.WithContext(context.WithValue(applyReq.Context(), chi.RouteCtxKey, rctx))
 	applyW := httptest.NewRecorder()
 	f.h.ApplyActivityEdits(applyW, applyReq)
-	// mergedApply has no original file, so reaching applyEditDraft with draft==nil
-	// fails on reprocessActivity rather than failing in ownedEditSidecarFileID or recordTrim.
-	if applyW.Code != http.StatusInternalServerError || !strings.Contains(applyW.Body.String(), "recompute from original file failed") {
+	// Replaying stored points without an original must preserve the full window.
+	if applyW.Code != http.StatusOK {
 		t.Fatalf("ApplyActivityEdits unexpected response: status = %d, body = %s", applyW.Code, applyW.Body.String())
+	}
+	var applied model.Activity
+	if err := json.Unmarshal(applyW.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if !applied.StartedAt.Equal(base) {
+		t.Fatalf("merged activity started at %v, want untrimmed start %v", applied.StartedAt, base)
 	}
 	if got := f.trimRecords(t, mergedApply); got != 0 {
 		t.Fatalf("ApplyActivityEdits applied source trim from legacy shared sidecar: trim records = %d, want 0", got)

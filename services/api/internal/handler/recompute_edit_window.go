@@ -46,7 +46,7 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 // stored, and the value decisions are re-evaluated, not replaced. Elevation
 // comes from the parsed (recorded) altitude of the window points.
 //
-// A window that holds every parsed point is the whole recording: data keeps
+// A window that contains the complete parsed interval keeps
 // the parse, with the session totals and the device-bounded moving time of an
 // unedited activity. A window with fewer than two points fails
 // (editor.ErrWindowTooFewPoints) instead of restoring the whole file.
@@ -56,8 +56,9 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 // window (calories, training load and other device totals) keep the parsed
 // whole-file values.
 func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, subType string) error {
+	window = window.Within(editor.ParsedTiming(data).Window)
 	points := window.Filter(data.Streams)
-	if len(points) == len(data.Streams) && len(points) >= 2 {
+	if len(points) == len(data.Streams) && len(points) >= 2 && window.Contains(data.StartedAt) && window.Contains(data.EndedAt) {
 		return nil
 	}
 	w, err := editor.WindowMetrics(points, sportType, subType)
@@ -65,6 +66,9 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 		return err
 	}
 
+	w.ApplyTiming(window, editor.ParsedTiming(data))
+	data.ExportedMovingTimeS = nil
+	data.TimerTimeS = w.TimerS
 	data.StartedAt = w.StartedAt
 	data.EndedAt = w.EndedAt
 	data.ElapsedTimeS = w.ElapsedS

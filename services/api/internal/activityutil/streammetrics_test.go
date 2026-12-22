@@ -421,7 +421,7 @@ func TestContiguousRecordingEnd(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit, 0); !got.Equal(tc.want) {
+			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit, 0, nil); !got.Equal(tc.want) {
 				t.Errorf("ContiguousRecordingEnd = %v, want %v", got, tc.want)
 			}
 		})
@@ -507,7 +507,7 @@ func TestContiguousRecordingEnd_PauseWithContinuingDistance(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit, tc.total); !got.Equal(tc.want) {
+			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit, tc.total, nil); !got.Equal(tc.want) {
 				t.Errorf("ContiguousRecordingEnd = %v, want %v", got, tc.want)
 			}
 		})

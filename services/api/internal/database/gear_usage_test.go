@@ -94,8 +94,44 @@ func TestUpdateGearStatsIncludesElevationLoss(t *testing.T) {
 	if gear.TotalElevationLossM != 1200 {
 		t.Fatalf("loss = %v, want 1200", gear.TotalElevationLossM)
 	}
-	if gear.TotalMovingTimeS != 3000 || gear.TotalTimeS != 3600 {
-		t.Fatalf("moving/elapsed = %d/%d, want 3000/3600", gear.TotalMovingTimeS, gear.TotalTimeS)
+	if gear.TotalMovingTimeS != 3000 || gear.TotalTimeS != 3000 {
+		t.Fatalf("moving/operating = %d/%d, want 3000/3000", gear.TotalMovingTimeS, gear.TotalTimeS)
+	}
+}
+
+// Gear does not wear during a pause: the device timer counts, else the moving
+// time, and the duration only if neither is known.
+func TestGearOperatingTimeExcludesPauses(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	userID := insertTestUser(t, db)
+	for _, tc := range []struct {
+		name          string
+		timer, moving *int
+		want          int64
+	}{
+		{"timer", new(1500), new(1200), 1500},
+		{"stopped timer", new(0), new(1200), 0},
+		{"no timer", nil, new(1200), 1200},
+		{"duration only", nil, nil, 40000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gearID := insertGearForUsageTest(t, db, userID, "Touring Bike")
+			id := insertActivityForUsageTest(t, db, userID, gearID, 10000, 1, 40000, 0, 0)
+			if _, err := db.Pool.Exec(ctx, `UPDATE activities SET timer_time_s=$2, moving_time_s=$3 WHERE id=$1`, id, tc.timer, tc.moving); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpdateGearStatsOwnerVerified(ctx, gearID); err != nil {
+				t.Fatal(err)
+			}
+			gear, err := db.GetGear(ctx, gearID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gear.TotalTimeS != tc.want {
+				t.Errorf("operating time = %d, want %d", gear.TotalTimeS, tc.want)
+			}
+		})
 	}
 }
 
@@ -577,8 +613,9 @@ func TestChainRotationMemberAnalyticsColumns(t *testing.T) {
 	if active.TotalMovingTimeS != 3600 {
 		t.Fatalf("TotalMovingTimeS = %d, want 3600", active.TotalMovingTimeS)
 	}
-	if active.TotalTimeS != 4500 {
-		t.Fatalf("TotalTimeS = %d, want 4500", active.TotalTimeS)
+	// Without a device timer the operating time is the moving time.
+	if active.TotalTimeS != 3600 {
+		t.Fatalf("TotalTimeS = %d, want 3600", active.TotalTimeS)
 	}
 	if active.TotalActivities != 1 {
 		t.Fatalf("TotalActivities = %d, want 1", active.TotalActivities)

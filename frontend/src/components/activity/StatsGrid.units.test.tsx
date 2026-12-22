@@ -163,6 +163,22 @@ describe('StatsGrid value sources', () => {
     await i18n.changeLanguage('en')
   })
 
+  it('keeps elapsed, device and moving times independent and distinguishes zero from an unknown timer', () => {
+    const times = { elapsed_time_s: 30000, moving_time_s: 900 }
+    const { rerender } = render(<StatsGrid activity={activity({ ...times, timer_time_s: 1201 })} />)
+
+    expect(tile('Duration')).toHaveTextContent('8h 20min')
+    expect(tile('Device timer')).toHaveTextContent('20m 1s')
+    expect(tile('Moving time')).toHaveTextContent('15min')
+
+    rerender(<StatsGrid activity={activity({ ...times, timer_time_s: 0 })} />)
+    expect(tile('Device timer')).toHaveTextContent('0s')
+    rerender(<StatsGrid activity={activity({ ...times, timer_time_s: null })} />)
+    expect(screen.queryByText('Device timer')).not.toBeInTheDocument()
+    rerender(<StatsGrid activity={activity(times)} />)
+    expect(screen.queryByText('Device timer')).not.toBeInTheDocument()
+  })
+
   it('shows no marker for imported values or without a value check', () => {
     const { rerender } = render(<StatsGrid activity={activity({ moving_time_s: 3000 })} valueCheck={valueCheck({})} />)
     expect(document.querySelector('[data-review]')).toBeNull()

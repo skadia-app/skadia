@@ -55,6 +55,7 @@ func TestRevertFusionRestoresPhotos(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 10, 1, 8, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, actA, actB)
 	lat, lng := new(47.3), new(11.4)
 	insertStreams(t, db, actA, []model.StreamPoint{
 		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(140))},
@@ -278,6 +279,7 @@ func TestTransitiveFusionPhotoRestore(t *testing.T) {
 	actC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2025, 3, 1, 10, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, actA, actB, actC)
 	lat, lng := new(47.1), new(11.1)
 
 	// Seed minimal streams so FusionMerge does not reject empty-stream sources.

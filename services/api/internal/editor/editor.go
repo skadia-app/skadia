@@ -3,6 +3,7 @@ package editor
 import (
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -16,7 +17,7 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 	first := points[0]
 	last := points[len(points)-1]
 
-	elapsed := max(int(last.Time.Sub(first.Time).Seconds()), 0)
+	elapsed := (activitytime.Window{Start: first.Time, End: last.Time}).Elapsed()
 
 	var (
 		hrSum     float64

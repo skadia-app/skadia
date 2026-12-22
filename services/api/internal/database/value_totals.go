@@ -207,7 +207,7 @@ type UserDecision struct {
 // AfterTotalsChange after the transaction commits.
 type TotalsChange struct {
 	ActivityID, UserID, ParentID string
-	// EffectiveChanged: a governed column of the activity changed, or the
+	// EffectiveChanged reports a changed recording window or governed value, or that the
 	// caller rewrote the stored altitude (TotalsOptions.AltitudeRewritten).
 	EffectiveChanged bool
 	// Metrics lists the metrics whose governed columns changed (for
@@ -310,7 +310,7 @@ func (db *DB) afterEffectiveTotalsChange(ctx context.Context, ch TotalsChange) e
 		return fmt.Errorf("invalidate analytics cache: %w", err)
 	}
 	if ch.ParentID != "" && ctx.Value(deferredParentMetricsKey{}) != ch.ParentID {
-		if err := db.AggregateParentMetrics(ctx, ch.ParentID); err != nil {
+		if _, err := db.AggregateParentMetrics(ctx, ch.ParentID); err != nil {
 			return fmt.Errorf("aggregate parent metrics: %w", err)
 		}
 	}

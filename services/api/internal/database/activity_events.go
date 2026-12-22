@@ -3,13 +3,41 @@ package database
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// LoadActivityWindowTx reads the current recording under the caller's lock.
+// Old recordings may only carry an elapsed total.
+func LoadActivityWindowTx(ctx context.Context, tx pgx.Tx, userID, activityID string) (activitytime.Window, []model.EventRecord, error) {
+	var window activitytime.Window
+	err := tx.QueryRow(ctx, `SELECT a.started_at, `+activitytime.StoredEndSQL+`, a.timer_time_s
+ FROM activities a WHERE a.user_id = $1 AND a.id = $2`, userID, activityID).Scan(&window.Start, &window.End, &window.Timer)
+	if err != nil {
+		return window, nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT timestamp, event_type FROM activity_events
+ WHERE activity_id = $1 AND event = $2 ORDER BY timestamp, event_type DESC`, activityID, valueCheckEventTimer)
+	if err != nil {
+		return window, nil, err
+	}
+	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.EventRecord, error) {
+		var event model.EventRecord
+		err := row.Scan(&event.Timestamp, &event.EventType)
+		return event, err
+	})
+	return window, events, err
+}
+
 func (db *DB) InsertActivityEvents(ctx context.Context, activityID string, events []model.EventRecord) error {
+	return insertActivityEvents(ctx, db.Pool, activityID, events)
+}
+
+func insertActivityEvents(ctx context.Context, q Querier, activityID string, events []model.EventRecord) error {
 	if len(events) == 0 {
 		return nil
 	}
@@ -38,7 +66,7 @@ func (db *DB) InsertActivityEvents(ctx context.Context, activityID string, event
 		)
 	}
 
-	br := db.Pool.SendBatch(ctx, batch)
+	br := q.SendBatch(ctx, batch)
 	defer br.Close()
 
 	for range events {
@@ -78,9 +106,11 @@ func getActivityEvents(ctx context.Context, tx pgx.Tx, activityID string, limit,
 			radar_threat_level_max, radar_threat_count,
 			radar_threat_avg_approach_speed_ms, radar_threat_max_approach_speed_ms,
 			score, opponent_score, device_index, activity_type, start_timestamp
-		FROM public.activity_events
-		WHERE activity_id = $1
-		ORDER BY timestamp
+		FROM public.activity_events e
+		WHERE activity_id = $1 AND EXISTS (
+			SELECT FROM public.activities a WHERE a.id = e.activity_id
+			  AND e.timestamp >= a.started_at AND e.timestamp <= `+activitytime.RecordedUntilSQL+`)
+		ORDER BY timestamp, event_type DESC, id
 		LIMIT $2 OFFSET $3`,
 		activityID, limit, offset,
 	)
@@ -110,4 +140,38 @@ func getActivityEvents(ctx context.Context, tx pgx.Tx, activityID string, limit,
 		result = []model.EventRecord{}
 	}
 	return result, nil
+}
+
+// ReplaceTimerEventsTx synchronizes the timer transitions without disturbing
+// other details. A split stores at most one carried stop at its start and
+// the transitions inside its own interval. The caller applies totals in tx.
+func ReplaceTimerEventsTx(ctx context.Context, tx pgx.Tx, id string, events []model.EventRecord, from, to time.Time) error {
+	var filtered []model.EventRecord
+	var last *model.EventRecord
+	atStart := false
+	for i := range events {
+		e := &events[i]
+		if e.Event != valueCheckEventTimer || !to.IsZero() && e.Timestamp.After(to) {
+			continue
+		}
+		if e.Timestamp.Before(from) {
+			switch e.EventType {
+			case valueCheckEventTypeStart, valueCheckEventTypeStop, valueCheckEventTypeStopAll, valueCheckEventTypeStopDis, valueCheckEventTypeStopDisAl:
+				// Starts follow stops with an identical timestamp.
+				if last == nil || e.Timestamp.After(last.Timestamp) || e.Timestamp.Equal(last.Timestamp) && e.EventType == valueCheckEventTypeStart {
+					last = e
+				}
+			}
+			continue
+		}
+		atStart = atStart || e.Timestamp.Equal(from)
+		filtered = append(filtered, *e)
+	}
+	if !atStart && last != nil && last.EventType != valueCheckEventTypeStart {
+		filtered = append(filtered, model.EventRecord{Timestamp: from, Event: valueCheckEventTimer, EventType: last.EventType})
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM activity_events WHERE activity_id=$1 AND event=$2`, id, valueCheckEventTimer); err != nil {
+		return fmt.Errorf("replace timer events: %w", err)
+	}
+	return insertActivityEvents(ctx, tx, id, filtered)
 }

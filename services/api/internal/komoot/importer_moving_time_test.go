@@ -155,3 +155,21 @@ func TestTourToActivityDataTotalsOrigins(t *testing.T) {
 		t.Fatalf("elevation origin = %q, want empty without a platform value", o.Elevation)
 	}
 }
+
+func TestTourSummaryHasNoDeviceTimer(t *testing.T) {
+	start := time.Date(2022, 7, 17, 8, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		duration            int64
+		moving              float64
+		elapsed, wantMoving int
+	}{
+		{7200, 1800, 7200, 1800},
+		{4500, 0, 4500, 4500},
+		{0, 1100, 1100, 1100},
+	} {
+		data := tourToActivityData(Tour{Date: start, Sport: "hike", Duration: tc.duration, TimeInMotion: tc.moving})
+		if data.ElapsedTimeS != tc.elapsed || data.TimerTimeS != nil || data.MovingTimeS != tc.wantMoving || !data.EndedAt.Equal(start.Add(time.Duration(tc.elapsed)*time.Second)) {
+			t.Errorf("duration=%d moving=%v: total=%d timer=%v end=%v", tc.duration, tc.moving, data.ElapsedTimeS, data.TimerTimeS, data.EndedAt)
+		}
+	}
+}

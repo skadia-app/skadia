@@ -42,9 +42,8 @@ func TestDiscardEditsRemovesTrim(t *testing.T) {
 	}
 }
 
-// Without the original file the discard still succeeds and the activity
-// keeps its values.
-func TestDiscardEditsWithoutOriginalFileKeepsValues(t *testing.T) {
+// Without the original file the discard restores the whole recording too.
+func TestDiscardEditsWithoutOriginalFileRestoresWindow(t *testing.T) {
 	f := newEditWindowFixture(t)
 	id := f.importedActivity(t)
 	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
@@ -56,7 +55,7 @@ func TestDiscardEditsWithoutOriginalFileKeepsValues(t *testing.T) {
 	}
 
 	f.discardEdits(t, id)
-	assertWindow(t, "after discard", f.windowState(t, id), from, to)
+	assertWindow(t, "after discard", f.windowState(t, id), editWindowBase, editWindowBase.Add(30*time.Minute))
 	var trims int
 	if err := f.pool.QueryRow(context.Background(),
 		`SELECT count(*) FROM activity_edits WHERE activity_id = $1 AND edit_type = 'trim'`, id).Scan(&trims); err != nil {

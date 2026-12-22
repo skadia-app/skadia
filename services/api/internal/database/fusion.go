@@ -936,3 +936,61 @@ func (db *DB) DeleteFusionCandidatesForActivity(ctx context.Context, activityID 
 	}
 	return nil
 }
+
+// FusionSourceIDs includes physical multisport streams, but never expands an
+// earlier fusion into its hidden recordings. Use canonical IDs for lock keys.
+func FusionSourceIDs(ctx context.Context, q Querier, userID string, sources []string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT a.id::text FROM activities a
+   WHERE a.user_id=$1 AND (a.id=ANY($2::uuid[]) OR (
+      a.parent_id=ANY($2::uuid[]) AND EXISTS (
+       SELECT FROM activities p WHERE p.id=a.parent_id AND p.user_id=a.user_id AND p.sport_type='multisport')
+      AND NOT EXISTS (SELECT FROM activity_fusion_memberships m WHERE m.source_id=a.id)))
+   ORDER BY a.id`, userID, sources)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// LockFusionStreamsTx pins the stream windows of the sorted ids through commit.
+// Stream locks come before every recording group and activity row lock, so call
+// it first. The caller already holds the postprocessing locks of the set and
+// the user's multisport import gate.
+func LockFusionStreamsTx(ctx context.Context, tx pgx.Tx, ids []string) error {
+	for _, id := range ids {
+		if err := LockActivityStreamsTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LoadLockedFusionSourcesTx pins the original identities of the sources and
+// their legs through commit and returns the current rows of the sources. The
+// caller holds the stream locks (LockFusionStreamsTx) and the recording group
+// and source row locks. Like those, this does not wait for a busy row. The set
+// is checked again because membership may have changed since it was resolved.
+func LoadLockedFusionSourcesTx(ctx context.Context, tx pgx.Tx, userID string, sources, ids []string) (map[string]*model.Activity, error) {
+	if _, err := tx.Exec(ctx, `SELECT id FROM activities WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE NOWAIT`, userID, ids); err != nil {
+		return nil, err
+	}
+	current, err := FusionSourceIDs(ctx, tx, userID, sources)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(ids, current) {
+		return nil, fmt.Errorf("recording membership changed")
+	}
+	acts := make(map[string]*model.Activity, len(sources))
+	for _, id := range sources {
+		a, err := getActivity(ctx, tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if a == nil || a.UserID != userID {
+			return nil, fmt.Errorf("recording no longer available")
+		}
+		acts[id] = a
+	}
+	return acts, nil
+}

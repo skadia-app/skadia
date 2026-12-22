@@ -1,58 +1,34 @@
 package fitimport
 
 import (
+	"math"
 	"time"
 
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// sessionEndTime returns the end of a FIT session: the later of its timestamp
-// and start + total_elapsed_time. Summary-first files write the session before
-// the records with timestamp == start_time, so the timestamp alone is not the
-// end. start is passed separately so callers can supply a fallback start for
-// sessions without start_time. Returns the zero time when neither is usable.
+// sessionEndTime uses the latest of the session timestamp, start + elapsed
+// and start + timer (some exporters report too little elapsed time).
+// Summary-first files write the session before the records with timestamp
+// equal to start_time. The caller can supply a missing start_time.
 func sessionEndTime(s *mesgdef.Session, start time.Time) time.Time {
 	end := s.Timestamp
-	if !start.IsZero() && s.TotalElapsedTime != basetype.Uint32Invalid {
-		if byElapsed := start.Add(time.Duration(s.TotalElapsedTime) * time.Millisecond); byElapsed.After(end) {
-			end = byElapsed
+	if !start.IsZero() {
+		for _, duration := range []uint32{s.TotalElapsedTime, s.TotalTimerTime} {
+			if duration != basetype.Uint32Invalid {
+				if byDuration := start.Add(time.Duration(duration) * time.Millisecond); byDuration.After(end) {
+					end = byDuration
+				}
+			}
 		}
 	}
 	return end
-}
-
-// streamTimeBounds returns the earliest and latest stream timestamps, ignoring
-// points without a timestamp.
-func streamTimeBounds(streams []model.StreamPoint) (first, last time.Time) {
-	for i := range streams {
-		ts := streams[i].Time
-		if ts.IsZero() {
-			continue
-		}
-		if first.IsZero() || ts.Before(first) {
-			first = ts
-		}
-		if ts.After(last) {
-			last = ts
-		}
-	}
-	return first, last
-}
-
-// latestTimeAtOrBefore returns the latest stream timestamp not after limit.
-func latestTimeAtOrBefore(streams []model.StreamPoint, limit time.Time) time.Time {
-	var latest time.Time
-	for i := range streams {
-		if ts := streams[i].Time; !ts.After(limit) && ts.After(latest) {
-			latest = ts
-		}
-	}
-	return latest
 }
 
 // timerStoppedAt returns the time of the last timer stop_all event when the
@@ -76,114 +52,130 @@ func timerStoppedAt(events []model.EventRecord) time.Time {
 			}
 		}
 	}
-	if stop.IsZero() || start.After(stop) {
+	if stop.IsZero() || !start.Before(stop) {
 		return time.Time{}
 	}
 	return stop
 }
 
-// extendWindowEnd returns the window end for an activity starting at
-// data.StartedAt: at least end and start + elapsed time, extended over the
-// records contiguous with it (record gaps up to the recording-gap threshold,
-// or longer pauses after which the cumulative distance continues below
-// data.DistanceM, the summed session distance), but not past stopAt when the
-// timer was stopped. Isolated far-future records and clock jumps beyond the
-// pause bound do not move the end (see activityutil.ContiguousRecordingEnd).
-func extendWindowEnd(data *model.ActivityData, end, stopAt time.Time) time.Time {
-	start := data.StartedAt
-	if !start.IsZero() {
-		if byElapsed := start.Add(time.Duration(data.ElapsedTimeS) * time.Second); byElapsed.After(end) {
-			end = byElapsed
-		}
+// resolveActivityWindow anchors the window to the later of the session
+// timestamp, start + elapsed and start + timer. A summary-first file may
+// have timestamp == start, and an early summary may predate the final
+// records. Only extend over records reachable from the summary. In a merged
+// file these records belong to all sessions, so defer extension until then.
+func resolveActivityWindow(data *model.ActivityData, session *mesgdef.Session, merge, singleSession bool) {
+	if data.StartedAt.IsZero() {
+		data.StartedAt, _ = activityutil.StreamTimeBounds(data.Streams)
 	}
-	if end.IsZero() {
-		end = start
+	data.ElapsedTimeS = max(data.ElapsedTimeS, data.DeviceMovingTimeS)
+	data.EndedAt = sessionEndTime(session, data.StartedAt)
+	if merge {
+		return
 	}
-	return activityutil.ContiguousRecordingEnd(data.Streams, end, stopAt, data.DistanceM)
-}
-
-// resolveActivityWindow derives StartedAt, EndedAt and ElapsedTimeS from the
-// session summary and the records, since the summary alone is not reliable:
-//   - summary-first files store session.timestamp == start_time;
-//   - some files have no session timestamp at all;
-//   - some exporters close the session seconds after the start while the
-//     timer and the records run on for the whole recording.
-//
-// Elapsed time keeps the session value unless the session is evidently short
-// or lacks it: it is raised to the timer time (FIT defines timer time <=
-// elapsed time) and, for single-session files, to the span of the records up
-// to the session end or contiguous with it. All records are stored as the
-// activity's streams, so records written right after the session end are part
-// of the recording, including records after a longer pause when the
-// cumulative distance continues and the session total distance
-// (data.DistanceM) is not yet reached (see
-// activityutil.ContiguousRecordingEnd for the guards). Records separated from
-// it by more than the recording-gap threshold otherwise (a single far-future
-// timestamp, a clock jump beyond the pause bound) and records after the timer
-// was stopped (stopAt) are not. With several sessions (same-sport
-// files merged into one activity) the records belong to all sessions and
-// mergeSessionTotals sums the per-session totals and extends the window, so
-// the records must not be applied to the first session here.
-//
-// The window is start .. max(session timestamp, start + elapsed time,
-// contiguous records). It never ends earlier than the session timestamp, so
-// regular files keep their end time. Elapsed time is not stretched to the
-// session timestamp: a file saved some time after the timer stopped carries a
-// later timestamp than start + total_elapsed_time without a longer recording.
-func resolveActivityWindow(data *model.ActivityData, session *mesgdef.Session, singleSession bool, stopAt time.Time) {
-	first, _ := streamTimeBounds(data.Streams)
-
-	start := session.StartTime
-	if start.IsZero() {
-		start = first
-	}
-	data.StartedAt = start
-
-	if data.MovingTimeS > data.ElapsedTimeS {
-		data.ElapsedTimeS = data.MovingTimeS
-	}
-
-	end := sessionEndTime(session, start)
 	if singleSession {
-		anchor := end
-		if anchor.IsZero() {
-			anchor = start
-		}
-		if byElapsed := start.Add(time.Duration(data.ElapsedTimeS) * time.Second); !start.IsZero() && byElapsed.After(anchor) {
-			anchor = byElapsed
-		}
-		lastRecord := latestTimeAtOrBefore(data.Streams, anchor)
-		if recordEnd := activityutil.ContiguousRecordingEnd(data.Streams, anchor, stopAt, data.DistanceM); recordEnd.After(anchor) {
-			end = recordEnd
-			lastRecord = recordEnd
-		}
-		if span := int(lastRecord.Sub(start).Seconds()); !start.IsZero() && lastRecord.After(start) && span > data.ElapsedTimeS {
-			data.ElapsedTimeS = span
-		}
+		data.EndedAt = withoutIdleTail(data, session)
+		finishActivityWindow(data, activitytime.Transitions(data.Events))
+	} else if !data.StartedAt.IsZero() && data.EndedAt.After(data.StartedAt) {
+		(activitytime.Window{Start: data.StartedAt, End: data.EndedAt, Timer: data.TimerTimeS}).Apply(data)
 	}
-	if !start.IsZero() {
-		if byElapsed := start.Add(time.Duration(data.ElapsedTimeS) * time.Second); byElapsed.After(end) {
-			end = byElapsed
-		}
-	}
-	if !end.IsZero() && end.Before(start) {
-		end = start
-	}
-	data.EndedAt = end
 }
 
-func refineElapsedTimeFromStreams(data *model.ActivityData) {
-	// For merged files (multi-source GPX exports and FIT-stitching tools) the session's TotalElapsedTime can be
-	// the span from first to last timestamp (e.g. 17h) rather than actual recording
-	// time (e.g. 1h28). Cap ElapsedTimeS to the recording time if significantly lower.
-	// The device timer bounds the cap from below: timer time <= elapsed time, and
-	// record gaps while the timer runs (sensor dropout) are part of the activity.
-	// A stitched file's timer excludes the stitched gap, so the cap still applies there.
-	if len(data.Streams) >= 2 {
-		recordingTime := activityutil.CalcRecordingTime(data.Streams)
-		if capped := max(recordingTime, data.MovingTimeS); recordingTime > 0 && capped < data.ElapsedTimeS {
-			data.ElapsedTimeS = capped
+// withoutIdleTail returns the end of a session that was saved long after the
+// device stopped: the reported duration, or the final stop or last record if
+// the device reported too little. The timestamp of the summary only marks the saving.
+func withoutIdleTail(data *model.ActivityData, session *mesgdef.Session) time.Time {
+	var elapsed uint32
+	for _, reported := range []uint32{session.TotalElapsedTime, session.TotalTimerTime} {
+		if reported != basetype.Uint32Invalid {
+			elapsed = max(elapsed, reported)
 		}
+	}
+	transitions := activitytime.Transitions(data.Events)
+	stopped := timerStoppedAt(transitions)
+	reported := session.TotalElapsedTime != basetype.Uint32Invalid && session.TotalElapsedTime != 0
+	if data.StartedAt.IsZero() || !reported && stopped.IsZero() {
+		return data.EndedAt
+	}
+	end := data.StartedAt.Add(time.Duration(elapsed) * time.Millisecond)
+	if stop := firstFinalStop(transitions); stop.After(end) && !stop.After(data.EndedAt) {
+		end = stop
+	}
+	for i := range data.Streams {
+		at := data.Streams[i].Time
+		if at.After(end) && !at.After(data.EndedAt) && (stopped.IsZero() || !at.After(stopped)) {
+			end = at
+		}
+	}
+	return end
+}
+
+// firstFinalStop returns when the timer stopped for good. Some devices repeat
+// the stop when the activity is saved.
+func firstFinalStop(transitions []model.EventRecord) time.Time {
+	var stop time.Time
+	for _, e := range transitions {
+		if e.EventType == int16(typedef.EventTypeStart) {
+			stop = time.Time{}
+		} else if stop.IsZero() {
+			stop = e.Timestamp
+		}
+	}
+	return stop
+}
+
+// summaryRounding is how far records may run past the summary without
+// belonging to a continuation: file times count whole seconds.
+const summaryRounding = 2 * time.Second
+
+func finishActivityWindow(data *model.ActivityData, transitions []model.EventRecord) {
+	if data.StartedAt.IsZero() {
+		return
+	}
+	if data.EndedAt.Before(data.StartedAt) {
+		data.EndedAt = data.StartedAt
+	}
+	end := activityutil.ContiguousRecordingEnd(data.Streams, data.EndedAt, timerStoppedAt(transitions), data.DistanceM, transitions)
+	w := activitytime.Window{Start: data.StartedAt, End: end, Timer: data.TimerTimeS}
+	if end.Sub(data.EndedAt) > summaryRounding {
+		// A continuation invalidates the scope of the summary. Movement may
+		// still be measured over both bouts without inferring a device total.
+		w.Timer = nil
+		moving := activityutil.ExtendedMovingTime(data.Streams, data.SportType, data.SubType, w.Start, w.End)
+		if moving > 0 {
+			data.DeviceMovingTimeS = min(w.Elapsed(), moving)
+		}
+	}
+	w.Apply(data)
+}
+
+func clipSessionEnd(data *model.ActivityData, end time.Time) {
+	if end.IsZero() || !end.Before(data.EndedAt) || end.Before(data.StartedAt) {
+		return
+	}
+	w := activitytime.Window{Start: data.StartedAt, End: data.EndedAt, Timer: data.TimerTimeS}
+	w.Clip(w.Start, end, data.Events).Apply(data)
+	data.ExportedMovingTimeS = nil
+	data.DeviceMovingTimeS = min(data.DeviceMovingTimeS, data.ElapsedTimeS)
+	if data.TimerTimeS != nil {
+		data.DeviceMovingTimeS = *data.TimerTimeS
+	}
+	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(data.Streams, data.SportType, data.SubType, data.DeviceMovingTimeS, data.ElapsedTimeS)
+	activityutil.SetDeviceMovingTimeOrigin(data)
+}
+
+// applyRecordedMovingTime keeps the moving time stored in the session message.
+// A recording exported by Skadia replays its own value. Without a timer the
+// value remains a bound for movement, but it is no timer evidence.
+func applyRecordedMovingTime(data *model.ActivityData, exported bool) {
+	if data.TotalMovingTimeS == nil || *data.TotalMovingTimeS > float64(data.ElapsedTimeS) {
+		return
+	}
+	moving := int(math.Round(*data.TotalMovingTimeS))
+	if exported {
+		data.ExportedMovingTimeS = new(moving)
+	}
+	if data.TimerTimeS == nil {
+		data.DeviceMovingTimeS = moving
 	}
 }
 
@@ -194,10 +186,12 @@ func applyStreamMovingTime(data *model.ActivityData) {
 	// Our stream-based calculation may produce a lower value when the device
 	// did not pause but the athlete was actually stopped (e.g. red lights,
 	// waiting at a summit). We take the minimum of both to stay conservative.
-	// Moving time cannot exceed elapsed time; the timer raise and the bounded
-	// recording-time cap above already ensure it, the helper guards it.
 	// Importers and the reprocess that replace the parsed sport recompute
 	// this with the final tuple (activityutil.RecomputeMovingTimeForSport).
 	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(data.Streams, data.SportType, data.SubType, data.DeviceMovingTimeS, data.ElapsedTimeS)
 	activityutil.SetDeviceMovingTimeOrigin(data)
+
+	if data.ExportedMovingTimeS != nil {
+		activityutil.RecomputeMovingTimeForSport(data, data.SportType, data.SubType)
+	}
 }

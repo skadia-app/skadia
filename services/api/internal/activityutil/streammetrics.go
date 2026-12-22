@@ -211,15 +211,87 @@ func FixDistanceResets(points []model.StreamPoint) []model.StreamPoint {
 	return points
 }
 
+// ApplySummaryTimes fills in durations for metadata-only imports without
+// a timer or records. Moving time may supply a missing window, but
+// neither duration is evidence of a device timer.
+func ApplySummaryTimes(data *model.ActivityData) {
+	if data.ElapsedTimeS <= 0 {
+		data.ElapsedTimeS = max(0, data.MovingTimeS)
+	}
+	data.MovingTimeS = min(data.ElapsedTimeS, max(0, data.MovingTimeS))
+	if data.ElapsedTimeS > 0 && !data.StartedAt.IsZero() {
+		data.EndedAt = data.StartedAt.Add(time.Duration(data.ElapsedTimeS) * time.Second)
+	}
+}
+
+// StreamTimeBounds returns the earliest and latest stream timestamps, ignoring
+// points without a timestamp.
+func StreamTimeBounds(streams []model.StreamPoint) (first, last time.Time) {
+	for i := range streams {
+		ts := streams[i].Time
+		if ts.IsZero() {
+			continue
+		}
+		if first.IsZero() || ts.Before(first) {
+			first = ts
+		}
+		if ts.After(last) {
+			last = ts
+		}
+	}
+	return first, last
+}
+
+// maxActivityGap separates recordings. No pause within one activity is longer.
+const maxActivityGap = 30 * 24 * time.Hour
+
+// RecordingBounds returns the earliest and latest stream timestamps of the
+// recording. A single point at either edge that is more than the longest pause
+// away from its neighbour carries a wrong clock and is left out. So is a small
+// group of points separated by more than maxActivityGap from the rest. Longer
+// breaks between recorded sections stay part of the recording.
+func RecordingBounds(streams []model.StreamPoint) (first, last time.Time) {
+	times := make([]time.Time, 0, len(streams))
+	for i := range streams {
+		if !streams[i].Time.IsZero() {
+			times = append(times, streams[i].Time)
+		}
+	}
+	if len(times) == 0 {
+		return first, last
+	}
+	slices.SortFunc(times, time.Time.Compare)
+	var groups [][]time.Time
+	size := 0
+	for from := 0; from < len(times); {
+		to := from + 1
+		for to < len(times) && times[to].Sub(times[to-1]) <= maxActivityGap {
+			to++
+		}
+		groups = append(groups, times[from:to])
+		size = max(size, to-from)
+		from = to
+	}
+	// Points before the clock was set are few. Sections of similar size were
+	// joined on purpose and all count, like their distance.
+	isStray := func(group []time.Time) bool { return len(group)*4 < size }
+	groups = slices.DeleteFunc(groups, isStray)
+	inner := slices.Concat(groups...)
+	isolated := func(gap time.Duration) bool { return gap.Seconds() > pauseMaxDurationS }
+	if len(inner) > 2 && isolated(inner[1].Sub(inner[0])) {
+		inner = inner[1:]
+	}
+	if n := len(inner); n > 2 && isolated(inner[n-1].Sub(inner[n-2])) {
+		inner = inner[:n-1]
+	}
+	return inner[0], inner[len(inner)-1]
+}
+
 // CalcRecordingTime returns the total seconds of actual recording, excluding
 // gaps longer than 5 minutes. For a normal activity this equals the elapsed
 // time. For merged files (multi-source GPX exports and FIT-stitching tools) with multi-hour gaps between
 // sessions, it returns only the sum of the individual recording intervals.
 func CalcRecordingTime(points []model.StreamPoint) int {
-	if len(points) < 2 {
-		return 0
-	}
-
 	var totalSeconds float64
 	for i := 1; i < len(points); i++ {
 		dt := points[i].Time.Sub(points[i-1].Time).Seconds()
@@ -246,8 +318,8 @@ const (
 	// pauseMaxAdvanceM caps the allowance for long rests: a rest of several
 	// hours does not cover kilometres.
 	pauseMaxAdvanceM = 1000.0
-	// pauseMaxDurationS bounds a pause inside one recording (rest or meal
-	// stop). Longer gaps are treated as separate recordings or clock jumps.
+	// pauseMaxDurationS bounds rests inferred from distance alone.
+	// An explicit timer restart can corroborate a longer pause.
 	// A shorter clock jump whose following records keep counting the
 	// distance below the total is bridged like a pause.
 	pauseMaxDurationS = 6 * 3600.0
@@ -305,11 +377,14 @@ func pauseContinuesRecording(reached float64, hasReached bool, next *float64, ga
 // like a pause: its records are part of the recording, only their clock is
 // off.
 //
+// A timer stop and restart adjacent to a gap, followed by a contiguous
+// pair of records, also allow a restart beyond the distance-only limit.
+// An isolated sample or a jump in cumulative distance still ends the walk.
 // Points without a time and points at or before
 // from are not reached (the latter still set the distance reached at from);
 // when limit is non-zero, points after it are not reached. Returns from when
 // no point extends it.
-func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time, totalDistanceM float64) time.Time {
+func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time, totalDistanceM float64, transitions []model.EventRecord) time.Time {
 	type timedPoint struct {
 		ts   time.Time
 		dist *float64
@@ -318,6 +393,7 @@ func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time, t
 		after      []timedPoint
 		reached    float64
 		hasReached bool
+		lastRecord time.Time
 	)
 	reach := func(d *float64) {
 		if d != nil && (!hasReached || *d > reached) {
@@ -331,6 +407,9 @@ func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time, t
 		}
 		if !ts.After(from) {
 			reach(points[i].DistanceM)
+			if ts.After(lastRecord) {
+				lastRecord = ts
+			}
 			continue
 		}
 		if !limit.IsZero() && ts.After(limit) {
@@ -341,12 +420,16 @@ func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time, t
 	slices.SortStableFunc(after, func(a, b timedPoint) int { return a.ts.Compare(b.ts) })
 
 	end := from
-	for _, p := range after {
+	for i, p := range after {
 		if gap := p.ts.Sub(end).Seconds(); gap > recordingGapThreshold &&
 			!pauseContinuesRecording(reached, hasReached, p.dist, gap, totalDistanceM) {
-			break
+			if i+1 == len(after) || !after[i+1].ts.After(p.ts) || after[i+1].ts.Sub(p.ts).Seconds() > recordingGapThreshold ||
+				!timerRestartAcrossGap(transitions, lastRecord, p.ts) ||
+				(hasReached && p.dist != nil && (*p.dist < reached || *p.dist > reached+min(gap*pauseMaxAdvanceSpeedMS, pauseMaxAdvanceM))) {
+				break
+			}
 		}
-		end = p.ts
+		end, lastRecord = p.ts, p.ts
 		reach(p.dist)
 	}
 	return end
@@ -356,4 +439,28 @@ func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time, t
 // WGS-84 coordinate pairs. Delegates to geo.DistanceHaversine.
 func HaversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
 	return geo.DistanceHaversine(lat1, lng1, lat2, lng2)
+}
+
+// Both boundaries must be close to the observed samples. A start at an
+// unrelated time in a gap is not evidence that the later records belong.
+func timerRestartAcrossGap(events []model.EventRecord, before, after time.Time) bool {
+	const tolerance = recordingGapThreshold * time.Second
+	i, _ := slices.BinarySearchFunc(events, before.Add(-tolerance), func(e model.EventRecord, t time.Time) int {
+		return e.Timestamp.Compare(t)
+	})
+	var stopped time.Time
+	for _, e := range events[i:] {
+		if e.Timestamp.After(after.Add(tolerance)) {
+			break
+		}
+		if e.EventType == 0 {
+			if !stopped.IsZero() && e.Timestamp.After(stopped) && !e.Timestamp.Before(after.Add(-tolerance)) {
+				return true
+			}
+			stopped = time.Time{}
+		} else if !e.Timestamp.After(before.Add(tolerance)) {
+			stopped = e.Timestamp
+		}
+	}
+	return false
 }

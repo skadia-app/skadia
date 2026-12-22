@@ -95,6 +95,22 @@ describe('DashboardPage', () => {
     expect(checkLink).toHaveAttribute('href', '/gear/g1?tab=components&component=c2')
   })
 
+  it('uses movement including zero and falls back to elapsed time for weekly hours', async () => {
+    vi.mocked(fetchActivities).mockImplementation(async (_cursor, _limit, _sort, _dir, filters) => ({
+      activities: filters?.dateFrom
+        ? [
+            { id: 'moving', moving_time_s: 1200, elapsed_time_s: 30000 } as Activity,
+            { id: 'zero', moving_time_s: 0, elapsed_time_s: 900 } as Activity,
+            { id: 'elapsed', elapsed_time_s: 600 } as Activity,
+          ]
+        : [],
+      next_cursor: null,
+      total: filters?.dateFrom ? 3 : 0,
+    }))
+    renderDashboard()
+    expect(await screen.findByText('30min')).toBeInTheDocument()
+  })
+
   it('formats this-week distance and elevation with user unit preferences', async () => {
     userPrefs.locale = 'en'
     userPrefs.units = 'imperial'

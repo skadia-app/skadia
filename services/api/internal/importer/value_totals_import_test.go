@@ -1030,7 +1030,7 @@ func TestImportKeepsAssignmentsWhenAutomaticGearConflicts(t *testing.T) {
 func checkSingleGearUsage(t *testing.T, e *ivEnv, id, gear string) {
 	t.Helper()
 	var ok bool
-	err := e.db.Pool.QueryRow(e.ctx, `SELECT g.total_activities=1 AND g.total_time_s=a.elapsed_time_s
+	err := e.db.Pool.QueryRow(e.ctx, `SELECT g.total_activities=1 AND g.total_time_s=coalesce(a.timer_time_s,a.moving_time_s,a.elapsed_time_s)
 		AND g.total_moving_time_s=coalesce(a.moving_time_s,0) AND g.total_distance_m=coalesce(a.distance_m,0)
 		AND g.total_elevation_gain_m=coalesce(a.elevation_gain_m,0) AND g.total_elevation_loss_m=coalesce(a.elevation_loss_m,0)
 		FROM activities a JOIN gear g ON g.user_id=a.user_id WHERE a.id=$1 AND g.id=$2`, id, gear).Scan(&ok)

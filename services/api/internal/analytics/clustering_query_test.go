@@ -42,8 +42,8 @@ func TestClusteringQuery(t *testing.T) {
  VALUES ($1, $2, 'fr', $3, $4, CURRENT_DATE - make_interval(years => $5))`, uid, "cluster-"+uid, tc.manual, tc.detected, tc.age); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s, avg_heart_rate)
- VALUES ($1, 'running', 'Sample', now(), 3600, 130), ($1, 'running', 'Empty', now(), 0, 0)`, uid); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s, moving_time_s, avg_heart_rate)
+ VALUES ($1, 'running', 'Sample', now(), 3600, 60, 130), ($1, 'running', 'Empty', now(), 0, 0, 0)`, uid); err != nil {
 			t.Fatal(err)
 		}
 
@@ -56,13 +56,13 @@ func TestClusteringQuery(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		var count, maxHR int
+		var count, maxHR, elapsed int
 		var locale string
-		if err := tx.QueryRow(ctx, `SELECT count(*), max(max_hr), max(locale) FROM (`+string(query)+`) AS samples`, uid).Scan(&count, &maxHR, &locale); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*), max(max_hr), max(elapsed_s), max(locale) FROM (`+string(query)+`) AS samples`, uid).Scan(&count, &maxHR, &elapsed, &locale); err != nil {
 			t.Fatal(err)
 		}
-		if count != 1 || maxHR != tc.want || locale != "fr" {
-			t.Fatalf("%s: got %d samples, max HR %d, locale %q", tc.name, count, maxHR, locale)
+		if count != 1 || elapsed != 3600 || maxHR != tc.want || locale != "fr" {
+			t.Fatalf("%s: got %d samples, duration %d, max HR %d, locale %q", tc.name, count, elapsed, maxHR, locale)
 		}
 	}
 }

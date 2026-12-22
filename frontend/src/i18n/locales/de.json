@@ -2805,6 +2805,8 @@
   "activityStats": {
     "distance": "Distanz",
     "duration": "Dauer",
+    "durationHint": "Zeit vom Start bis zum Ende einschließlich aller Pausen",
+    "deviceTimer": "Gerätetimer",
     "movingTime": "Bewegungszeit",
     "ascent": "Anstieg",
     "descent": "Abstieg",
@@ -8898,6 +8900,9 @@
         "failed": "fehlgeschlagen",
         "cancelled": "abgebrochen",
         "skipped": "übersprungen",
+        "partial_one": "{{count}} Aktivität konnte nur teilweise neu verarbeitet werden, weil ihre Originaldatei fehlt.",
+        "partial_other": "{{count}} Aktivitäten konnten nur teilweise neu verarbeitet werden, weil ihre Originaldateien fehlen.",
+        "skippedStages": "Übersprungen: {{stages}}.",
         "loadError": "Der Stand der Neuverarbeitung konnte nicht geladen werden."
       },
       "planDialog": {

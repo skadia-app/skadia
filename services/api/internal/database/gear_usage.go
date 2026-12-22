@@ -10,6 +10,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// gearOperatingSecondsSQL is what activity a adds to gear hours. The duration
+// of an activity includes its pauses, up to a night between two stages; gear
+// does not wear then. The device timer excludes them. Recordings without a
+// timer count their moving time, and their duration only if that is unknown.
+const gearOperatingSecondsSQL = `COALESCE(a.timer_time_s, a.moving_time_s, a.elapsed_time_s, 0)`
+
 // UpdateGearStatsOwnerVerified refreshes the aggregate counters on the gear row
 // for gearID (total_distance_m, total_time_s, total_moving_time_s,
 // total_elevation_gain_m, total_elevation_loss_m, total_activities).
@@ -43,7 +49,7 @@ func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, gea
 		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
 		   ), 0),
 		   total_time_s = COALESCE((
-		      SELECT SUM(COALESCE(a.elapsed_time_s, 0))
+		      SELECT SUM(`+gearOperatingSecondsSQL+`)
 		      FROM activity_gear_assignments aga
 		      JOIN activities a ON a.id = aga.activity_id
 		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
@@ -108,7 +114,7 @@ func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Qu
 							     ELSE COALESCE(a.lift_distance_m, 0) END),
 						0) END), 0) AS distance_m,
 					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE COALESCE(aga.moving_time_s_override, a.moving_time_s, 0) END), 0) AS moving_time_s,
-					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE COALESCE(a.elapsed_time_s, 0) END), 0) AS time_s,
+					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE `+gearOperatingSecondsSQL+` END), 0) AS time_s,
 					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE GREATEST(0,
 						COALESCE(a.elevation_gain_m, 0) -
 						CASE WHEN a.exclude_lift_subtraction THEN 0
@@ -189,7 +195,7 @@ func (db *DB) updateChainRotationMemberStatsOwnerVerifiedOn(ctx context.Context,
 							     ELSE COALESCE(a.lift_distance_m, 0) END),
 						0)) AS distance_m,
 					SUM(COALESCE(aga.moving_time_s_override, a.moving_time_s, 0)) AS moving_time_s,
-					SUM(COALESCE(a.elapsed_time_s, 0)) AS time_s,
+					SUM(`+gearOperatingSecondsSQL+`) AS time_s,
 					SUM(GREATEST(0,
 						COALESCE(a.elevation_gain_m, 0) -
 						CASE WHEN a.exclude_lift_subtraction THEN 0
@@ -431,7 +437,7 @@ func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSumm
 		      CASE WHEN a.exclude_lift_subtraction THEN 0 ELSE COALESCE(a.lift_distance_m, 0) END),
 		    0)), 0)                                                                  AS total_distance_m,
 		  COALESCE(SUM(COALESCE(aga.moving_time_s_override, a.moving_time_s, 0)), 0)  AS total_moving_time_s,
-		  COALESCE(SUM(COALESCE(a.elapsed_time_s, 0)), 0)                              AS total_time_s,
+		  COALESCE(SUM(`+gearOperatingSecondsSQL+`), 0)                              AS total_time_s,
 		  COALESCE(SUM(GREATEST(0,
 		    COALESCE(a.elevation_gain_m, 0) -
 		    CASE WHEN a.exclude_lift_subtraction THEN 0 ELSE COALESCE(a.lift_ascent_m, 0) END)), 0)
