@@ -94,7 +94,7 @@ export function isExpectedProbeContentType(kind: 'raster' | 'vector', contentTyp
  * Answers of a tile server that has no tile at the checked position, as
  * regional maps do for the whole-world tile. The server itself works.
  */
-const NO_TILE_STATUSES: ReadonlySet<number> = new Set([204, 404, 410])
+export const NO_TILE_STATUSES: ReadonlySet<number> = new Set([204, 404, 410])
 
 interface ProbeEntry {
   status: ExternalBaseProbeStatus

@@ -233,6 +233,7 @@ describe('UserCustomLayersSection', () => {
     const save = screen.getByRole('button', { name: 'Speichern' })
 
     fireEvent.change(address, { target: { value: 'http://tiles.example.org/{z}/{x}/{y}.png' } })
+    fireEvent.blur(address)
     expect(address).toHaveAccessibleDescription('Die Adresse muss mit https:// beginnen')
     expect(address).toBeInvalid()
     expect(save).toBeDisabled()

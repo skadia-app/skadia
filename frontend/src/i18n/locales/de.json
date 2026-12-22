@@ -306,6 +306,23 @@
       "unsupported_projection": "Der Kartendienst muss die Projektion EPSG:3857 verwenden. Stelle sie in der Adresse ein (CRS, SRS, bboxSR und imageSR)",
       "https_required": "Die Adresse muss mit https:// beginnen",
       "invalid_url": "Die Adresse ist ungültig"
+    },
+    "address": {
+      "test": "Adresse testen",
+      "testRunning": "Kachel wird geladen …",
+      "testImageAlt": "Geladene Kachel",
+      "testImage": "Die Adresse liefert ein Bild (Zoom {{z}}, Spalte {{x}}, Zeile {{y}}). Getestet wird der Ausschnitt, den die Hauptkarte zuletzt gezeigt hat.",
+      "testNoTile": "Der Server hat für diesen Ausschnitt bei Zoom {{z}} keine Kachel (Status {{status}}). Prüfe den größten Zoom oder verschiebe die Hauptkarte in das Gebiet dieser Karte. Speichern kannst du trotzdem.",
+      "testServerError": "Der Server kann die Anfrage gerade nicht beantworten (Status {{status}}). Versuche es später noch einmal.",
+      "testRefused": "Der Server lehnt die Anfrage ab (Status {{status}}).",
+      "testNoImage": "Der Server antwortet, aber nicht mit einem Bild ({{contentType}}).",
+      "testNoImageUnknown": "Der Server antwortet, aber nicht mit einem Bild, das die Karte anzeigen kann.",
+      "testImageFormat": "Der Server liefert ein Bildformat, das die Karte nicht anzeigen kann ({{contentType}}).",
+      "testUnreachable": "Der Server ist nicht erreichbar oder erlaubt keinen direkten Abruf durch den Browser.",
+      "serverHint": "{s} steht für mehrere Server. Schreibe stattdessen deren Namen, zum Beispiel {switch:a,b,c}",
+      "helpTitle": "Welche Adressen funktionieren?",
+      "helpTiles": "Kachelserver: {z}, {x} und {y} stehen für Zoom, Spalte und Zeile, {-y} für eine von unten gezählte Zeile, {quadkey} für einen Kachelschlüssel. Adressen aus anderen Kartenprogrammen übersetzt Skadia beim Einfügen, soweit möglich.",
+      "helpWms": "Kartendienst (WMS): Trage bei LAYERS den Namen der Ebene ein, zum Beispiel:"
     }
   },
   "mapLayersAdmin": {
@@ -377,7 +394,7 @@
       "loading": "Lade System-Layer..."
     },
     "sourceKinds": {
-      "rasterTiles": "Raster-Tiles",
+      "rasterTiles": "Raster-Tiles (XYZ, TMS, WMS)",
       "vectorStyle": "Vector Style (MapLibre)",
       "protomapsOffline": "Protomaps Offline"
     },
@@ -6841,7 +6858,7 @@
     },
     "userCustomLayers": {
       "title": "Eigene Karten-Layer",
-      "description": "Eigene Tile-Server als zusätzliche Layer hinzufügen.",
+      "description": "Eigene Kachelserver als zusätzliche Layer hinzufügen.",
       "limitDisplay": "{{used}} / {{max}} verwendet",
       "addButton": "Layer hinzufügen",
       "editButton": "Bearbeiten",
@@ -6873,11 +6890,10 @@
         "overlayHint": "Legt sich über die Hintergrundkarte."
       },
       "sourceKinds": {
-        "raster": "Raster-Tiles (XYZ-URL)",
+        "raster": "Raster-Tiles (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style-URL)"
       },
       "placeholders": {
-        "urlTemplate": "https://example.com/{z}/{x}/{y}.png",
         "styleUrl": "https://example.com/style.json"
       },
       "validation": {
@@ -6885,7 +6901,7 @@
       },
       "privacy": {
         "title": "Hinweise zum Datenschutz",
-        "line1": "Kacheln werden direkt von deinem Browser beim eingetragenen Tile-Server geladen. Dieser sieht dabei deine IP-Adresse und die Koordinaten der besuchten Kartenausschnitte.",
+        "line1": "Kacheln werden direkt von deinem Browser beim eingetragenen Kachelserver geladen. Dieser sieht dabei deine IP-Adresse und die Koordinaten der besuchten Kartenausschnitte.",
         "line2": "Trage daher nur Server ein, denen du vertraust."
       },
       "deleteConfirm": {

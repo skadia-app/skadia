@@ -306,6 +306,23 @@
       "unsupported_projection": "El servicio de mapas debe usar la proyección EPSG:3857. Indícala en la dirección (CRS, SRS, bboxSR e imageSR)",
       "https_required": "La dirección debe empezar por https://",
       "invalid_url": "La dirección no es válida"
+    },
+    "address": {
+      "test": "Probar dirección",
+      "testRunning": "Cargando una tesela…",
+      "testImageAlt": "Tesela cargada",
+      "testImage": "La dirección devuelve una imagen (zoom {{z}}, columna {{x}}, fila {{y}}). La prueba usa la zona que el mapa principal mostró por última vez.",
+      "testNoTile": "El servidor no tiene ninguna tesela para esta zona con zoom {{z}} (estado {{status}}). Comprueba el zoom máximo o mueve el mapa principal a la región que cubre este mapa. Puedes guardar de todos modos.",
+      "testServerError": "El servidor no puede responder a la solicitud en este momento (estado {{status}}). Vuelve a intentarlo más tarde.",
+      "testRefused": "El servidor rechaza la solicitud (estado {{status}}).",
+      "testNoImage": "El servidor responde, pero no con una imagen ({{contentType}}).",
+      "testNoImageUnknown": "El servidor responde, pero no con una imagen que el mapa pueda mostrar.",
+      "testImageFormat": "El servidor devuelve un formato de imagen que el mapa no puede mostrar ({{contentType}}).",
+      "testUnreachable": "No se puede acceder al servidor o este no permite que el navegador cargue datos directamente.",
+      "serverHint": "{s} representa varios servidores. Escribe en su lugar sus nombres, por ejemplo {switch:a,b,c}",
+      "helpTitle": "¿Qué direcciones funcionan?",
+      "helpTiles": "Servidor de teselas: {z}, {x} e {y} representan el zoom, la columna y la fila; {-y}, una fila contada desde abajo; {quadkey}, una clave de tesela. Al pegar direcciones de otros programas de mapas, Skadia las traduce en la medida de lo posible.",
+      "helpWms": "Servicio de mapas (WMS): indica el nombre de la capa después de LAYERS, por ejemplo:"
     }
   },
   "mapLayersAdmin": {
@@ -377,7 +394,7 @@
       "loading": "Cargando capas del sistema..."
     },
     "sourceKinds": {
-      "rasterTiles": "Teselas ráster",
+      "rasterTiles": "Teselas ráster (XYZ, TMS, WMS)",
       "vectorStyle": "Estilo vectorial (MapLibre)",
       "protomapsOffline": "Protomaps sin conexión"
     },
@@ -6873,11 +6890,10 @@
         "overlayHint": "Se dibuja sobre el mapa de fondo."
       },
       "sourceKinds": {
-        "raster": "Teselas raster (URL XYZ)",
+        "raster": "Teselas ráster (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
       },
       "placeholders": {
-        "urlTemplate": "https://example.com/{z}/{x}/{y}.png",
         "styleUrl": "https://example.com/style.json"
       },
       "validation": {
@@ -6905,7 +6921,7 @@
       "badges": {
         "base": "Mapa",
         "overlay": "Superposición",
-        "raster": "Raster",
+        "raster": "Ráster",
         "vector": "Vector",
         "httpsRequired": "Necesita una dirección https",
         "httpsRequiredTitle": "El navegador no carga esta capa por http. Cambia su dirección a https:// para que vuelva a mostrarse."

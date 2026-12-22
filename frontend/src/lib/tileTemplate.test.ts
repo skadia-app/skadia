@@ -11,6 +11,7 @@ import {
   mapTileAddresses,
   type TileCoordinate,
   tileTemplateError,
+  translateTileTemplate,
 } from './tileTemplate'
 
 // Also read by the API tests, so both sides accept and reject the same addresses.
@@ -55,6 +56,10 @@ describe('tileTemplateError', () => {
     expect(changedTileTemplateError(older, 'https://tiles.example.org/{z}/{x}/{y}.png')).toBe('multiple_switches')
     expect(changedTileTemplateError(' ', undefined)).toBeNull()
   })
+
+  it('accepts an address that is translated when the field is left', () => {
+    expect(changedTileTemplateError('https://tiles.example.org/{zoom}/{x}/{y}.png', undefined)).toBeNull()
+  })
 })
 
 describe('fillTileTemplate', () => {
@@ -83,6 +88,60 @@ describe('mapTileAddresses', () => {
       scheme: 'xyz',
     })
   })
+})
+
+describe('translateTileTemplate', () => {
+  it.each([
+    ['tms:https://tiles.example.org/{zoom}/{x}/{-y}.png', { template: 'https://tiles.example.org/{z}/{x}/{-y}.png' }],
+    [
+      'tms[18]:https://tiles.example.org/{zoom}/{x}/{y}.png',
+      { template: 'https://tiles.example.org/{z}/{x}/{y}.png', maxZoom: 18 },
+    ],
+    [
+      'TMS[3,18]:https://{switch:a,b}.example.org/{zoom}/{x}/{y}.png',
+      { template: 'https://{switch:a,b}.example.org/{z}/{x}/{y}.png', minZoom: 3, maxZoom: 18 },
+    ],
+    [
+      ' wms:https://maps.example.org/wms?SRS={proj}&WIDTH={width}&HEIGHT={height}&BBOX={bbox}',
+      {
+        template: 'https://maps.example.org/wms?SRS=EPSG:3857&WIDTH={width}&HEIGHT={height}&BBOX={bbox-epsg-3857}',
+      },
+    ],
+    [
+      'https://maps.example.org/export?bboxSR={wkid}&bbox={bbox}',
+      { template: 'https://maps.example.org/export?bboxSR=3857&bbox={bbox-epsg-3857}' },
+    ],
+    [
+      'https://maps.example.org/wms?SRS={proj}&BBOX={w},{s},{e},{n}',
+      { template: 'https://maps.example.org/wms?SRS=EPSG:3857&BBOX={bbox-epsg-3857}' },
+    ],
+    [
+      'tms[3-18]:https://tiles.example.org/%7Bz%7D/%7bx%7d/%7B-y%7D{r}.png',
+      { template: 'https://tiles.example.org/{z}/{x}/{-y}{ratio}.png', minZoom: 3, maxZoom: 18 },
+    ],
+    // Brackets of the address itself stay as they are.
+    [
+      'https://%7Bswitch:a,b%7D.example.org/%7Bz%7D/{x}/{y}.png?item=%7B1a2b3c4d-0000-1111%7D',
+      { template: 'https://{switch:a,b}.example.org/{z}/{x}/{y}.png?item=%7B1a2b3c4d-0000-1111%7D' },
+    ],
+    // Limits a layer cannot have.
+    [
+      'tms[0,30]:https://tiles.example.org/{z}/{x}/{y}.png',
+      { template: 'https://tiles.example.org/{z}/{x}/{y}.png', minZoom: 0, maxZoom: 24 },
+    ],
+    ['tms[18,3]:https://tiles.example.org/{z}/{x}/{y}.png', { template: 'https://tiles.example.org/{z}/{x}/{y}.png' }],
+  ])('translates %s', (address, expected) => {
+    const result = translateTileTemplate(address)
+    expect(result).toEqual(expected)
+    expect(tileTemplateError(result.template)).toBeNull()
+  })
+
+  it.each([...cases.valid.map(({ template }) => template), 'tms:', 'https://{s}.example.org/{z}/{x}/{y}.png'])(
+    'leaves %s as it is',
+    address => {
+      expect(translateTileTemplate(address)).toEqual({ template: address })
+    },
+  )
 })
 
 describe('tile zoom range', () => {

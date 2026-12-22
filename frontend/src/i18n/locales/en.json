@@ -306,6 +306,23 @@
       "unsupported_projection": "The map service has to use the projection EPSG:3857. Set it in the address (CRS, SRS, bboxSR and imageSR)",
       "https_required": "The address must start with https://",
       "invalid_url": "The address is invalid"
+    },
+    "address": {
+      "test": "Test address",
+      "testRunning": "Loading a tile…",
+      "testImageAlt": "Loaded tile",
+      "testImage": "The address returns an image (zoom {{z}}, column {{x}}, row {{y}}). The test uses the section the main map showed last.",
+      "testNoTile": "The server has no tile for this section at zoom {{z}} (status {{status}}). Check the largest zoom or move the main map to the area this map covers. You can save anyway.",
+      "testServerError": "The server cannot answer the request right now (status {{status}}). Try again later.",
+      "testRefused": "The server refuses the request (status {{status}}).",
+      "testNoImage": "The server answers, but not with an image ({{contentType}}).",
+      "testNoImageUnknown": "The server answers, but not with an image the map can show.",
+      "testImageFormat": "The server returns an image format the map cannot show ({{contentType}}).",
+      "testUnreachable": "The server cannot be reached or does not allow the browser to load from it directly.",
+      "serverHint": "{s} stands for several servers. Write their names instead, for example {switch:a,b,c}",
+      "helpTitle": "Which addresses work?",
+      "helpTiles": "Tile server: {z}, {x} and {y} stand for zoom, column and row, {-y} for a row counted from the bottom, {quadkey} for a tile key. Skadia translates addresses from other map programs when you paste them, as far as possible.",
+      "helpWms": "Map service (WMS): enter the name of the layer after LAYERS, for example:"
     }
   },
   "mapLayersAdmin": {
@@ -377,7 +394,7 @@
       "loading": "Loading system layers..."
     },
     "sourceKinds": {
-      "rasterTiles": "Raster tiles",
+      "rasterTiles": "Raster tiles (XYZ, TMS, WMS)",
       "vectorStyle": "Vector style (MapLibre)",
       "protomapsOffline": "Protomaps offline"
     },
@@ -6873,11 +6890,10 @@
         "overlayHint": "Draws over the background map."
       },
       "sourceKinds": {
-        "raster": "Raster tiles (XYZ URL)",
+        "raster": "Raster tiles (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
       },
       "placeholders": {
-        "urlTemplate": "https://example.com/{z}/{x}/{y}.png",
         "styleUrl": "https://example.com/style.json"
       },
       "validation": {

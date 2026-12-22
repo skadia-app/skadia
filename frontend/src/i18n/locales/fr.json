@@ -306,6 +306,23 @@
       "unsupported_projection": "Le service cartographique doit utiliser la projection EPSG:3857. Indique-la dans l'adresse (CRS, SRS, bboxSR et imageSR)",
       "https_required": "L'adresse doit commencer par https://",
       "invalid_url": "L'adresse n'est pas valide"
+    },
+    "address": {
+      "test": "Tester l'adresse",
+      "testRunning": "Chargement d'une tuile…",
+      "testImageAlt": "Tuile chargée",
+      "testImage": "L'adresse renvoie une image (zoom {{z}}, colonne {{x}}, ligne {{y}}). Le test utilise la zone affichée en dernier sur la carte principale.",
+      "testNoTile": "Le serveur n'a pas de tuile pour cette zone au zoom {{z}} (statut {{status}}). Vérifie le zoom maximal ou déplace la carte principale vers la région couverte. Tu peux enregistrer quand même.",
+      "testServerError": "Le serveur ne peut pas répondre à la requête pour le moment (statut {{status}}). Réessaie plus tard.",
+      "testRefused": "Le serveur refuse la requête (statut {{status}}).",
+      "testNoImage": "Le serveur répond, mais pas avec une image ({{contentType}}).",
+      "testNoImageUnknown": "Le serveur répond, mais pas avec une image que la carte peut afficher.",
+      "testImageFormat": "Le serveur renvoie un format d'image que la carte ne peut pas afficher ({{contentType}}).",
+      "testUnreachable": "Le serveur est inaccessible ou n'autorise pas le chargement direct par le navigateur.",
+      "serverHint": "{s} représente plusieurs serveurs. Écris plutôt leurs noms, par exemple {switch:a,b,c}",
+      "helpTitle": "Quelles adresses fonctionnent ?",
+      "helpTiles": "Serveur de tuiles : {z}, {x} et {y} représentent le zoom, la colonne et la ligne, {-y} une ligne comptée depuis le bas, {quadkey} une clé de tuile. Skadia traduit autant que possible les adresses d'autres logiciels de cartographie lorsque tu les colles.",
+      "helpWms": "Service cartographique (WMS) : indique le nom de la couche après LAYERS, par exemple :"
     }
   },
   "mapLayersAdmin": {
@@ -377,7 +394,7 @@
       "loading": "Chargement des layers système..."
     },
     "sourceKinds": {
-      "rasterTiles": "Tuiles raster",
+      "rasterTiles": "Tuiles raster (XYZ, TMS, WMS)",
       "vectorStyle": "Style vectoriel (MapLibre)",
       "protomapsOffline": "Protomaps hors ligne"
     },
@@ -6873,11 +6890,10 @@
         "overlayHint": "S’affiche au-dessus de la carte de fond."
       },
       "sourceKinds": {
-        "raster": "Tuiles raster (URL XYZ)",
+        "raster": "Tuiles raster (XYZ, TMS, WMS)",
         "vector": "Style vectoriel (URL du style MapLibre)"
       },
       "placeholders": {
-        "urlTemplate": "https://example.com/{z}/{x}/{y}.png",
         "styleUrl": "https://example.com/style.json"
       },
       "validation": {

@@ -1,0 +1,260 @@
+import { useState } from 'react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import MapAddressField, { ADDRESS_ERROR_DELAY_MS } from './MapAddressField'
+
+const TILES = 'https://tiles.example.org/{z}/{x}/{y}.png'
+
+function Form({ address = '', stored, min = '0', max = '22' }: Record<string, string | undefined>) {
+  const [form, setForm] = useState({ url_template: address, min_zoom: min, max_zoom: max })
+  return (
+    <>
+      <MapAddressField
+        id="address"
+        label="Adresse"
+        address={form.url_template}
+        storedAddress={stored}
+        minZoom={form.min_zoom}
+        maxZoom={form.max_zoom}
+        onChange={update => setForm(previous => ({ ...previous, ...update }))}
+      />
+      <output>{`${form.min_zoom}-${form.max_zoom}`}</output>
+    </>
+  )
+}
+
+const field = () => screen.getByLabelText('Adresse')
+const type = (value: string) => fireEvent.input(field(), { target: { value }, inputType: 'insertText' })
+const paste = (value: string) => fireEvent.input(field(), { target: { value }, inputType: 'insertFromPaste' })
+const testButton = () => screen.getByRole('button', { name: 'Adresse testen' })
+
+describe('MapAddressField', () => {
+  const fetchMock = vi.fn()
+  const decodeMock = vi.fn()
+
+  beforeEach(() => {
+    localStorage.clear()
+    decodeMock.mockReset().mockResolvedValue({ close: vi.fn() })
+    vi.stubGlobal('createImageBitmap', decodeMock)
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    URL.createObjectURL = vi.fn(() => 'blob:tile')
+    URL.revokeObjectURL = vi.fn()
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('translates a pasted address and takes over its zoom limits', () => {
+    render(<Form />)
+    paste('tms[3,18]:https://tiles.example.org/{zoom}/{x}/{-y}.png')
+    expect(field()).toHaveValue('https://tiles.example.org/{z}/{x}/{-y}.png')
+    expect(screen.getByText('3-18')).toBeInTheDocument()
+    expect(field()).toBeValid()
+  })
+
+  it('leaves the address alone while it is typed and translates it on leaving the field', () => {
+    render(<Form />)
+    type('https://tiles.example.org/{zoom}/{x}/{y}.png')
+    expect(field()).toHaveValue('https://tiles.example.org/{zoom}/{x}/{y}.png')
+    fireEvent.blur(field())
+    expect(field()).toHaveValue(TILES)
+    expect(field()).toBeValid()
+  })
+
+  it('keeps the test button when leaving the field changes address and zoom limits', () => {
+    render(<Form />)
+    type('tms[3,18]:https://tiles.example.org/{zoom}/{x}/{y}.png')
+    const button = testButton()
+    expect(button).toBeEnabled()
+    fireEvent.blur(field())
+    expect(screen.getByText('3-18')).toBeInTheDocument()
+    expect(testButton()).toBe(button)
+  })
+
+  it('names what to write instead of {s}', () => {
+    render(<Form address="https://{s}.example.org/{z}/{x}/{y}.png" />)
+    fireEvent.blur(field())
+    expect(field()).toHaveAccessibleDescription(/zum Beispiel \{switch:a,b,c\}/)
+    expect(testButton()).toBeDisabled()
+  })
+
+  it('does not take the south of an extent for a server list', () => {
+    render(<Form address="https://maps.example.org/wms?BBOX={s},{w},{n},{e}" />)
+    fireEvent.blur(field())
+    expect(field()).toHaveAccessibleDescription(/unbekannten Platzhalter/)
+  })
+
+  it('does not translate a stored address that nobody edits', () => {
+    const stored = 'https://tiles.example.org/{z}/{x}/{y}.png?place=%7Bx%7D'
+    render(<Form address={stored} stored={stored} />)
+    fireEvent.blur(field())
+    expect(field()).toHaveValue(stored)
+  })
+
+  it('explains an address after a pause or on leaving the field, not while typing', () => {
+    vi.useFakeTimers()
+    const pause = () => act(() => void vi.advanceTimersByTime(ADDRESS_ERROR_DELAY_MS))
+    try {
+      render(<Form />)
+      // An untouched field only says that it is needed.
+      expect(field()).toHaveAccessibleDescription(/leer/)
+      expect(field()).toBeValid()
+      type('https://tiles')
+      expect(field()).not.toHaveAccessibleDescription()
+      expect(testButton()).toBeDisabled()
+      pause()
+      expect(field()).toHaveAccessibleDescription(/welche Kachel/)
+      expect(field()).toBeInvalid()
+
+      // The message stays while the correction is typed and goes with the last key.
+      type('https://tiles.example.org/{z}/{x}')
+      expect(field()).toBeInvalid()
+      type(TILES)
+      expect(field()).toBeValid()
+      expect(testButton()).toBeEnabled()
+
+      // Leaving the field turns this one into an address that works.
+      type('https://tiles.example.org/{zoom}/{x}/{y}.png')
+      pause()
+      expect(field()).toBeValid()
+      expect(testButton()).toBeEnabled()
+
+      type('')
+      fireEvent.blur(field())
+      expect(field()).toHaveAccessibleDescription(/leer/)
+      expect(field()).toBeInvalid()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([370, -350])('tests the visible world copy at longitude %i', async longitude => {
+    localStorage.setItem('skadia-map-viewport', JSON.stringify({ center: [longitude, 50], zoom: 8.2 }))
+    fetchMock.mockResolvedValue(new Response(null, { status: 404 }))
+    render(<Form address={TILES} />)
+    fireEvent.click(testButton())
+    expect(await screen.findByText(/keine Kachel/)).toBeVisible()
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://tiles.example.org/9/270/173.png', expect.anything())
+  })
+
+  it('shows a tile of the section the main map showed last', async () => {
+    localStorage.setItem('skadia-map-viewport', JSON.stringify({ center: [10, 50], zoom: 8.2 }))
+    // The map ignores the content type and decodes what it gets.
+    fetchMock.mockResolvedValue(new Response('image', { headers: { 'content-type': 'application/octet-stream' } }))
+    const { unmount } = render(<Form address={TILES} />)
+    fireEvent.click(testButton())
+    expect(testButton()).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText('Kachel wird geladen …')).toBeInTheDocument()
+    fireEvent.click(testButton())
+    expect(await screen.findByRole('img', { name: 'Geladene Kachel' })).toHaveAttribute('src', 'blob:tile')
+    // One level below the zoom of the map, as for its own tiles of 256 pixels.
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('https://tiles.example.org/9/270/173.png', expect.anything())
+    expect(testButton()).toHaveAttribute('aria-disabled', 'false')
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    unmount()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:tile')
+  })
+
+  it.each([
+    { stored: { center: [10, 50], zoom: 8 }, address: TILES, min: '0', max: '1', tile: '1/1/0' },
+    { stored: { center: [10, 50], zoom: 1 }, address: TILES, min: '4', max: '22', tile: '4/8/5' },
+    { stored: { center: [10, 50], zoom: 0 }, address: TILES, min: '0', max: '0', tile: '0/0/0' },
+    // Zoom 0 has no quadkey.
+    {
+      stored: { center: [10, 50], zoom: 0 },
+      address: 'https://tiles.example.org/{quadkey}.png',
+      min: '0',
+      max: '1',
+      tile: '1',
+    },
+    // A stored position that cannot be used counts as none.
+    { stored: { center: 'here', zoom: 8 }, address: TILES, min: '0', max: '2', tile: '2/2/1' },
+  ])('requests tile $tile', async ({ stored, address, min, max, tile }) => {
+    localStorage.setItem('skadia-map-viewport', JSON.stringify(stored))
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    render(<Form address={address} min={min} max={max} />)
+    fireEvent.click(testButton())
+    expect(await screen.findByText(/nicht erreichbar/)).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith(`https://tiles.example.org/${tile}.png`, expect.anything())
+  })
+
+  it('does not request a quadkey tile when the range ends below zoom 1', () => {
+    localStorage.setItem('skadia-map-viewport', JSON.stringify({ center: [10, 50], zoom: 0 }))
+    render(<Form address="https://tiles.example.org/{quadkey}.png" min="0" max="0" />)
+    expect(testButton()).toBeDisabled()
+    fireEvent.click(testButton())
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.queryByText(/nicht erreichbar/)).not.toBeInTheDocument()
+  })
+
+  it.each<[string, () => Promise<Response>, RegExp]>([
+    ['a missing tile', async () => new Response('', { status: 404 }), /bei Zoom 7 keine Kachel \(Status 404\)/],
+    ['an empty answer', async () => new Response(null, { status: 204 }), /keine Kachel \(Status 204\)/],
+    ['a tile that is gone', async () => new Response('', { status: 410 }), /keine Kachel \(Status 410\)/],
+    ['a refused request', async () => new Response('', { status: 403 }), /lehnt die Anfrage ab \(Status 403\)/],
+    ['a server error', async () => new Response('', { status: 503 }), /gerade nicht beantworten \(Status 503\)/],
+    ['too many requests', async () => new Response('', { status: 429 }), /gerade nicht beantworten \(Status 429\)/],
+    [
+      'an image format maps cannot draw',
+      async () => new Response('<svg/>', { headers: { 'content-type': 'image/svg+xml' } }),
+      /Bildformat, das die Karte nicht anzeigen kann \(image\/svg\+xml\)/,
+    ],
+    [
+      'an error page with status 200',
+      async () => new Response('<error/>', { headers: { 'content-type': 'text/xml' } }),
+      /nicht mit einem Bild \(text\/xml\)/,
+    ],
+    ['no answer', async () => Promise.reject(new TypeError('Failed to fetch')), /nicht erreichbar oder erlaubt/],
+  ])('explains %s', async (_name, answer, text) => {
+    fetchMock.mockImplementation(answer)
+    decodeMock.mockRejectedValue(new DOMException('The source image could not be decoded.'))
+    render(<Form address={TILES} />)
+    fireEvent.click(testButton())
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    // Another address starts without a result.
+    fireEvent.change(field(), { target: { value: `${TILES}?v=2` } })
+    expect(screen.queryByText(text)).toBeNull()
+  })
+
+  it.each([
+    ['the form closes', (unmount: () => void) => unmount()],
+    ['the address changes', () => void type(`${TILES}?v=2`)],
+  ])('stops the test when %s', (_name, act) => {
+    fetchMock.mockReturnValue(new Promise(() => {}))
+    const { unmount } = render(<Form address={TILES} />)
+    fireEvent.click(testButton())
+    const { signal } = fetchMock.mock.calls[0][1] as RequestInit
+    expect(signal?.aborted).toBe(false)
+    act(unmount)
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('can test an address again after a change stopped its test', async () => {
+    fetchMock.mockReturnValueOnce(new Promise(() => {}))
+    render(<Form address={TILES} />)
+    fireEvent.click(testButton())
+    type(`${TILES}?v=2`)
+    type(TILES)
+    expect(testButton()).toHaveAttribute('aria-disabled', 'false')
+    fetchMock.mockResolvedValue(new Response('', { status: 404 }))
+    fireEvent.click(testButton())
+    expect(await screen.findByText(/keine Kachel/)).toBeInTheDocument()
+  })
+
+  it('gives up on a server that does not answer', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockImplementation(
+        (_url, { signal }: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason))
+          }),
+      )
+      render(<Form address={TILES} />)
+      fireEvent.click(testButton())
+      await act(() => vi.advanceTimersByTimeAsync(15_000))
+      expect(screen.getByText(/nicht erreichbar/)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

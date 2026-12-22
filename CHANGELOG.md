@@ -9,7 +9,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Added
 
 - About Skadia provides project information, searchable third-party license notices and a text download. You can also read the notices at `/licenses` without signing in.
-- Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form explains in your language why an address cannot be used.
+- Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
 
 ### Changed
 
