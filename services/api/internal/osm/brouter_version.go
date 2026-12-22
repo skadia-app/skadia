@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -122,4 +123,52 @@ func CheckSegmentFile(path string, want int) error {
 		return &SegmentVersionError{Got: got, Want: want}
 	}
 	return nil
+}
+
+// SegmentVersionReport is the result of CheckSegmentVersions.
+type SegmentVersionReport struct {
+	// LookupVersion is the lookup version of lookups.dat.
+	LookupVersion int
+	// Segments is the number of segment files checked.
+	Segments int
+	// Incompatible names the tiles (file name without ".rd5") whose format
+	// version differs from LookupVersion or whose header cannot be read
+	// (the router cannot read them either), sorted.
+	Incompatible []string
+}
+
+// CheckSegmentVersions compares the format version of every segment file in
+// segmentsDir with the lookup version of the lookups.dat in profilesDir. A
+// missing segments directory counts as no segments. The error is set when
+// lookups.dat or the directory cannot be read; the router cannot route with
+// either.
+func CheckSegmentVersions(segmentsDir, profilesDir string) (SegmentVersionReport, error) {
+	var rep SegmentVersionReport
+	want, err := ReadLookupVersion(profilesDir)
+	if err != nil {
+		return rep, err
+	}
+	rep.LookupVersion = want
+	if segmentsDir == "" {
+		return rep, nil
+	}
+	entries, err := os.ReadDir(segmentsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return rep, nil
+	}
+	if err != nil {
+		return rep, err
+	}
+	for _, e := range entries {
+		tile, ok := strings.CutSuffix(e.Name(), ".rd5")
+		if !ok || e.IsDir() {
+			continue
+		}
+		rep.Segments++
+		if CheckSegmentFile(filepath.Join(segmentsDir, e.Name()), want) != nil {
+			rep.Incompatible = append(rep.Incompatible, tile)
+		}
+	}
+	slices.Sort(rep.Incompatible)
+	return rep, nil
 }

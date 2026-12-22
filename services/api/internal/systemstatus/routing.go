@@ -21,7 +21,14 @@ type BRouterSnapshot struct {
 	ProfileCount  int
 	SegmentCount  int
 	SegmentAgeSec int64
-	CheckedAt     time.Time
+	// SegmentCheckFailed: lookups.dat or the segment directory cannot be read.
+	SegmentCheckFailed bool
+	// LookupVersion is the lookup version of lookups.dat.
+	LookupVersion int
+	// IncompatibleSegments counts the segments whose format version differs
+	// from LookupVersion; the router fails every route through them.
+	IncompatibleSegments int
+	CheckedAt            time.Time
 }
 
 type BadRouterSnapshot struct {
@@ -75,14 +82,25 @@ func BRouterStatusFromSnapshot(s BRouterSnapshot) ComponentStatus {
 			"segment_count": strconv.Itoa(s.SegmentCount),
 		},
 	}
+	if s.LookupVersion > 0 {
+		st.Details["lookup_version"] = strconv.Itoa(s.LookupVersion)
+	}
 	if !s.Reachable {
 		st.State = StatusUnavailable
 		st.ReasonCode = "brouter_unreachable"
 		return st
 	}
-	if s.SegmentCount == 0 {
+	switch {
+	case s.SegmentCount == 0:
 		st.State = StatusDegraded
 		st.ReasonCode = "brouter_segments_missing"
+	case s.SegmentCheckFailed:
+		st.State = StatusDegraded
+		st.ReasonCode = "brouter_segment_check_failed"
+	case s.IncompatibleSegments > 0:
+		st.State = StatusDegraded
+		st.ReasonCode = "brouter_segments_incompatible"
+		st.Details["incompatible_segment_count"] = strconv.Itoa(s.IncompatibleSegments)
 	}
 	return st
 }
