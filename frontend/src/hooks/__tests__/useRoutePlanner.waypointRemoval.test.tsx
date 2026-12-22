@@ -1,0 +1,104 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { act } from '@testing-library/react'
+import {
+  computeInternalRouteMock,
+  createCurrentStateFixture,
+  makeProfileSeg,
+  makeStats,
+  makeTestRoute,
+  makeWpList,
+  readyProfile,
+} from './useRoutePlanner.test-support'
+
+const profile = [
+  { dist_m: 0, ele_m: 500 },
+  { dist_m: 1000, ele_m: 510 },
+]
+
+const importedRoute = () => {
+  const waypoints = makeWpList('a', 'b', 'c', 'd')
+  waypoints[1] = { ...waypoints[1], poi_name: 'Test spring', poi_type: 'water' }
+  return makeTestRoute({
+    waypoints,
+    segments: waypoints.slice(1).map((to, i) => {
+      const from = waypoints[i]
+      const coordinates = [from, to].map(({ latlng: [lat, lng] }) => [lng, lat])
+      return { ...makeProfileSeg(from.id, to.id, 1000, profile), geometry: { type: 'LineString', coordinates } }
+    }),
+    enrichment: { enrichment_version: 1, ...makeStats({ forest_pct: 0.4 }) },
+    route_schema_version: 1,
+  })
+}
+
+describe('useRoutePlanner removing a waypoint named by an imported course', () => {
+  const { reset, renderReady } = createCurrentStateFixture()
+
+  beforeEach(reset)
+
+  const legs = (result: Awaited<ReturnType<typeof renderReady>>['result']) =>
+    result.current.segments.map(seg => `${seg.from_waypoint}-${seg.to_waypoint}`)
+
+  it('keeps the course, its elevations and its stats', async () => {
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(importedRoute()))
+    const { elevationProfile, routeStats, totals } = result.current
+
+    act(() => result.current.removeWaypoint('b'))
+
+    expect(result.current.waypoints.map(wp => wp.id)).toEqual(['a', 'c', 'd'])
+    expect(legs(result)).toEqual(['a-c', 'c-d'])
+    expect(result.current).toMatchObject({ elevationProfile, routeStats, totals })
+    expect(result.current.canSave).toBe(true)
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the course for a marker that has only a type', async () => {
+    const { result } = await renderReady()
+    const route = importedRoute()
+    delete route.waypoints[1].poi_name
+    act(() => result.current.loadRoute(route))
+
+    act(() => result.current.removeWaypoint('b'))
+
+    expect(legs(result)).toEqual(['a-c', 'c-d'])
+  })
+
+  it('no longer shows a routing failure at the removed waypoint', async () => {
+    computeInternalRouteMock.mockResolvedValue({ status: 'no_data', waypoints: [0] })
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(importedRoute()))
+    await act(async () => readyProfile(result).recalculate())
+    const failed = () => {
+      const error = result.current.calculationError
+      return error?.kind === 'routing' ? error.segments.map(seg => `${seg.fromWaypointId}-${seg.toWaypointId}`) : null
+    }
+    expect(failed()).toEqual(['a-b', 'b-c', 'c-d'])
+
+    act(() => result.current.removeWaypoint('b'))
+
+    expect(legs(result)).toEqual(['a-c', 'c-d'])
+    expect(failed()).toEqual(['c-d'])
+  })
+
+  it('does not join the segments around a place picked in the planner', async () => {
+    const { result } = await renderReady()
+    const route = importedRoute()
+    route.waypoints[1].poi_id = 7
+    act(() => result.current.loadRoute(route))
+
+    act(() => result.current.removeWaypoint('b'))
+
+    expect(legs(result)).toEqual(['c-d'])
+  })
+
+  it('does not join segments that are being calculated', async () => {
+    computeInternalRouteMock.mockImplementation(() => new Promise(() => {}))
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(importedRoute()))
+    await act(async () => result.current.moveWaypoint('a', [46.9, 10.9]))
+
+    act(() => result.current.removeWaypoint('b'))
+
+    expect(legs(result)).toEqual(['c-d'])
+  })
+})
