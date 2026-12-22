@@ -1,15 +1,19 @@
-// Loads one tile of an address that is being entered and decodes it the way the
-// map library does: it ignores the content type and cannot draw SVG. Requests
-// carry no Skadia token, so addresses of the Skadia server itself are refused.
+// Loads one tile the way the map library does: it ignores the content type and
+// cannot draw SVG. For a layer whose tiles the Skadia server loads, the answer
+// says what went wrong between the two servers.
+import { apiFetch } from '@/lib/auth'
 import { loadViewport, INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
 import { NO_TILE_STATUSES } from '@/lib/offlineFallbackProbe'
+import { isAuthenticatedTilePath } from '@/lib/mapRequestTransform'
 import { type MapArea, tileInMiddle } from '@/lib/mapLayerArea'
 import { clampTileZoom, fillTileTemplate, TILE_SIZE, type TileCoordinate } from '@/lib/tileTemplate'
 import { tileAt } from '@/lib/webMercator'
 
 const TIMEOUT_MS = 15_000
+/** The Skadia server itself takes up to 40 seconds: 10 in each of two queues and 20 for the map server. */
+const PROXIED_TIMEOUT_MS = 45_000
 
-export type TileTestResult = { tile: TileCoordinate } & (
+type TileAnswer =
   | { kind: 'image'; image: Blob }
   /** The server works but has no tile here. */
   | { kind: 'no_tile'; status: number }
@@ -20,7 +24,12 @@ export type TileTestResult = { tile: TileCoordinate } & (
   | { kind: 'no_image'; contentType: string }
   /** No answer, or one the browser must not read. */
   | { kind: 'unreachable' }
-)
+  /** What only the Skadia server can tell about the map server. */
+  | { kind: 'no_answer' | 'certificate' | 'no_https' | 'busy' | 'redirect' | 'too_large' | 'not_allowed' | 'blocked' }
+  /** The Skadia server itself does not answer. */
+  | { kind: 'skadia_unreachable' }
+
+export type TileTestResult = { tile: TileCoordinate } & TileAnswer
 
 /** What the form says about the tiles of the address to test. */
 export interface TestedTiles {
@@ -73,6 +82,41 @@ function imageElementDecodes(image: Blob, signal: AbortSignal): Promise<boolean>
   })
 }
 
+interface TileProblem {
+  code?: string
+  upstream_status?: number
+}
+
+/** Why the Skadia server could not load the tile, null when it does not say. */
+async function proxyFailure(response: Response): Promise<TileAnswer | null> {
+  const { code, upstream_status: status = 0 } = ((await response.json().catch(() => null)) ?? {}) as TileProblem
+  switch (code) {
+    case 'tile_upstream_status':
+      return { kind: failedStatus(status), status }
+    case 'tile_upstream_no_image':
+      return { kind: 'no_image', contentType: '' }
+    case 'tile_upstream_timeout':
+      return { kind: 'no_answer' }
+    case 'tile_proxy_busy':
+    case 'rate_limited':
+      return { kind: 'busy' }
+    case 'tile_upstream_certificate':
+      return { kind: 'certificate' }
+    case 'tile_upstream_no_https':
+      return { kind: 'no_https' }
+    case 'tile_upstream_redirect':
+      return { kind: 'redirect' }
+    case 'tile_upstream_too_large':
+      return { kind: 'too_large' }
+    case 'proxy_target_not_allowed':
+      return { kind: 'not_allowed' }
+    case 'proxy_target_blocked':
+      return { kind: 'blocked' }
+    default:
+      return null
+  }
+}
+
 /** The image as the map would draw it, or null when it cannot. */
 async function drawableImage(body: Blob, signal: AbortSignal): Promise<Blob | null> {
   const image = new Blob([body], { type: 'image/png' })
@@ -97,18 +141,19 @@ export async function testTileAddress(
 ): Promise<TileTestResult | null> {
   const url = fillTileTemplate(template.trim(), tile, tileSize)
   if (url === null) return { kind: 'unreachable', tile }
+  const proxied = isAuthenticatedTilePath(url)
   const request = new AbortController()
   const stop = () => request.abort()
   signal.addEventListener('abort', stop)
-  const timer = setTimeout(stop, TIMEOUT_MS)
+  const timer = setTimeout(stop, proxied ? PROXIED_TIMEOUT_MS : TIMEOUT_MS)
   try {
-    const response = await fetch(url, {
-      mode: 'cors',
-      credentials: 'omit',
-      cache: 'no-store',
-      signal: request.signal,
-    })
+    const options: RequestInit = { cache: 'no-store', signal: request.signal }
+    const response = proxied
+      ? await apiFetch(url, options)
+      : await fetch(url, { ...options, mode: 'cors', credentials: 'omit' })
     if (!response.ok || NO_TILE_STATUSES.has(response.status)) {
+      const failure = proxied ? await proxyFailure(response) : null
+      if (failure) return { ...failure, tile }
       response.body?.cancel().catch(() => {})
       return { kind: failedStatus(response.status), status: response.status, tile }
     }
@@ -118,7 +163,7 @@ export async function testTileAddress(
     if (image === null) return { kind: 'no_image', contentType: response.headers.get('content-type') ?? '', tile }
     return { kind: 'image', image, tile }
   } catch {
-    return signal.aborted ? null : { kind: 'unreachable', tile }
+    return signal.aborted ? null : { kind: proxied ? 'skadia_unreachable' : 'unreachable', tile }
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', stop)

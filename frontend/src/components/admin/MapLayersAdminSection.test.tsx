@@ -659,4 +659,125 @@ describe('MapLayersAdminSection', () => {
       ),
     )
   })
+
+  describe('loading through the Skadia server', () => {
+    const PLAIN_ADDRESS = 'http://maps.example.org/{z}/{x}/{y}.png'
+    const PROXIED_LAYER: MapLayer = {
+      ...USER_LAYER,
+      url_template: PLAIN_ADDRESS,
+      proxy_through_backend: true,
+      tile_version: 'abc',
+    }
+    const choice = () => screen.getByRole('checkbox', { name: 'Über Skadia laden' })
+    const save = () => screen.getByRole('button', { name: 'Speichern' })
+    const testButton = () => screen.getByRole('button', { name: 'Adresse testen' })
+
+    async function edit(layer: MapLayer) {
+      mockFetchAdminMapLayers.mockResolvedValue({ layers: [layer], system_visibility: {} })
+      render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+      await screen.findByLabelText('URL-Vorlage (Tile-URL)')
+    }
+
+    it('is off for a new map and lets it use http', async () => {
+      render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Home' } })
+      const address = screen.getByLabelText('URL-Vorlage (Tile-URL)')
+      fireEvent.change(address, { target: { value: PLAIN_ADDRESS } })
+      fireEvent.blur(address)
+      expect(choice()).not.toBeChecked()
+      expect(choice()).toHaveAccessibleDescription(/MAP_PROXY_ALLOWED_ENDPOINTS/)
+      expect(address).toHaveAccessibleDescription(/Schalte „Über Skadia laden“ ein/)
+      expect(save()).toBeDisabled()
+
+      fireEvent.click(choice())
+      expect(address).toBeValid()
+      expect(testButton()).toBeDisabled()
+      fireEvent.click(save())
+      await waitFor(() => expect(mockCreateMapLayer).toHaveBeenCalledOnce())
+      expect(mockCreateMapLayer.mock.calls[0][0]).toMatchObject({
+        url_template: PLAIN_ADDRESS,
+        proxy_through_backend: true,
+      })
+    })
+
+    it('is not sent for a vector map', async () => {
+      render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Vector' } })
+      fireEvent.click(choice())
+      fireEvent.change(screen.getByLabelText('Quelle'), { target: { value: 'vector_style' } })
+      expect(screen.queryByRole('checkbox', { name: 'Über Skadia laden' })).toBeNull()
+      fireEvent.change(screen.getByLabelText(/Style-URL/), { target: { value: 'https://maps.example.org/style.json' } })
+      fireEvent.click(save())
+      await waitFor(() => expect(mockCreateMapLayer).toHaveBeenCalledOnce())
+      expect(mockCreateMapLayer.mock.calls[0][0]).toMatchObject({ proxy_through_backend: false })
+    })
+
+    it('is changed only in the version of the layer the form shows', async () => {
+      await edit(USER_LAYER)
+      fireEvent.click(choice())
+      fireEvent.click(save())
+      await waitFor(() =>
+        expect(mockPatchMapLayer).toHaveBeenCalledExactlyOnceWith(
+          USER_LAYER.id,
+          { proxy_through_backend: true },
+          USER_LAYER.updated_at,
+        ),
+      )
+    })
+
+    it('cannot be switched off for an address that needs it', async () => {
+      await edit(PROXIED_LAYER)
+      expect(screen.queryByText('Braucht https-Adresse')).toBeNull()
+      expect(choice()).toBeChecked()
+      fireEvent.click(choice())
+      expect(screen.getByLabelText('URL-Vorlage (Tile-URL)')).toBeInvalid()
+      expect(save()).toBeDisabled()
+    })
+
+    it('is tested as it is stored', async () => {
+      await edit(PROXIED_LAYER)
+      expect(testButton()).toBeEnabled()
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } })
+      expect(testButton()).toBeDisabled()
+      expect(testButton()).toHaveAccessibleDescription(/Speichere sie zuerst/)
+    })
+
+    it('cannot be tested while the map is off', async () => {
+      await edit({ ...PROXIED_LAYER, enabled: false })
+      expect(testButton()).toBeDisabled()
+    })
+
+    it('is fixed for a shipped map', async () => {
+      await edit(SYSTEM_LAYER)
+      expect(choice()).toBeDisabled()
+      expect(choice()).toHaveAccessibleDescription(/gehört zu Skadia/)
+    })
+
+    it('explains a server that is not allowed', async () => {
+      mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'proxy_target_not_allowed' }))
+      await edit(USER_LAYER)
+      fireEvent.click(choice())
+      fireEvent.click(save())
+      expect(await screen.findByText(/darf von diesem Server nicht laden/)).toBeInTheDocument()
+    })
+
+    it('explains a server that is never allowed', async () => {
+      mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'proxy_target_blocked' }))
+      await edit(USER_LAYER)
+      fireEvent.click(choice())
+      fireEvent.click(save())
+      expect(await screen.findByText(/lädt nie vom eigenen Rechner/)).toBeInTheDocument()
+    })
+
+    it('is suggested for a name in the home network', async () => {
+      mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'private_address_blocked' }))
+      await edit(USER_LAYER)
+      fireEvent.change(screen.getByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
+      fireEvent.click(save())
+      expect(await screen.findByText(/Schalte „Über Skadia laden“ ein/)).toBeInTheDocument()
+    })
+  })
 })

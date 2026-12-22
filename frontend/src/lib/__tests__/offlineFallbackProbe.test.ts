@@ -93,6 +93,9 @@ describe('offlineFallbackProbe', () => {
     expect(resolveExternalProbeTarget(offline, 'https://skadia.example')).toBeNull()
     expect(isExternalBaseLayer(offline, 'https://skadia.example')).toBe(false)
 
+    const proxied = makeLayer({ proxy_through_backend: true })
+    expect(resolveExternalProbeTarget(proxied, 'https://skadia.example')).toBeNull()
+
     const sameOriginRaster = makeLayer({
       url_template: 'https://skadia.example/local-tiles/{z}/{x}/{y}.png',
     })

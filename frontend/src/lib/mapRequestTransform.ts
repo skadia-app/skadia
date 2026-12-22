@@ -1,7 +1,10 @@
 import type { RequestParameters } from 'maplibre-gl'
 import { getToken } from '@/lib/auth'
 
-const TILE_PROXY_PATH_PREFIX = '/api/v1/tiles/'
+/** Tiles made from the geodata of the instance. */
+const GEODATA_TILE_PATH = '/api/v1/tiles/'
+/** Tiles of map layers that the Skadia server loads. */
+const LAYER_TILE_PATH = /^\/api\/v1\/map-layers\/\d+\/tiles\//
 
 /** Query parameter that carries the geodata version on tile requests. */
 export const GEODATA_VERSION_PARAM = 'v'
@@ -38,21 +41,39 @@ export function getTileBaseUrl(): string {
   return `${window.location.origin}/api/v1/tiles`
 }
 
+/** Returns the absolute address below which the server offers the tiles of a map layer. */
+export function getLayerTileBaseUrl(layerId: number): string {
+  return `${window.location.origin}/api/v1/map-layers/${layerId}/tiles`
+}
+
+function isTilePath(url: URL): boolean {
+  return (
+    url.origin === window.location.origin &&
+    (url.pathname.startsWith(GEODATA_TILE_PATH) || LAYER_TILE_PATH.test(url.pathname))
+  )
+}
+
 /**
- * MapLibre `transformRequest` callback for same-origin tile proxy requests
- * (`/api/v1/tiles/...`): attaches the bearer token and appends
- * `v=<geodata version>` when the version is known.
- *
- * Restricting to `window.location.origin` ensures user credentials are never
- * leaked to third-party map layer hosts whose URLs happen to contain
- * `/api/v1/tiles/`.
+ * True for tiles of the Skadia server itself, which it gives only to signed-in
+ * users: a plain image element cannot load them. Restricting it to the own
+ * origin ensures that the token is never sent to the server of a map layer
+ * whose address happens to contain such a path.
+ */
+export function isAuthenticatedTilePath(url: string): boolean {
+  return URL.canParse(url, window.location.href) && isTilePath(new URL(url, window.location.href))
+}
+
+/**
+ * MapLibre `transformRequest` callback: attaches the bearer token to requests
+ * for tiles of the Skadia server and appends `v=<geodata version>` to those
+ * made from geodata when the version is known.
  */
 export function mapRequestTransform(url: string): RequestParameters {
   try {
     const resolved = new URL(url, window.location.href)
-    if (resolved.origin === window.location.origin && resolved.pathname.startsWith(TILE_PROXY_PATH_PREFIX)) {
+    if (isTilePath(resolved)) {
       let outUrl = url
-      if (geodataVersion !== null) {
+      if (geodataVersion !== null && resolved.pathname.startsWith(GEODATA_TILE_PATH)) {
         resolved.searchParams.set(GEODATA_VERSION_PARAM, String(geodataVersion))
         outUrl = resolved.href
       }

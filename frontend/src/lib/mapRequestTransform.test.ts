@@ -4,7 +4,12 @@ vi.mock('@/lib/auth', () => ({
   getToken: () => 'test-token',
 }))
 
-import { GEODATA_VERSION_PARAM, mapRequestTransform, setGeodataVersion } from './mapRequestTransform'
+import {
+  GEODATA_VERSION_PARAM,
+  isAuthenticatedTilePath,
+  mapRequestTransform,
+  setGeodataVersion,
+} from './mapRequestTransform'
 
 const basemapTile = (query: string) => `${window.location.origin}/api/v1/tiles/basemap/7/68/44${query}`
 
@@ -38,6 +43,25 @@ describe('mapRequestTransform', () => {
 
     expect(out.url).toBe(url)
     expect(out.headers).toEqual({ Authorization: 'Bearer test-token' })
+  })
+
+  it('signs in for the tiles of a map layer and leaves their version alone', () => {
+    setGeodataVersion(42)
+    const url = `${window.location.origin}/api/v1/map-layers/7/tiles/3/4/2?tv=abc`
+
+    expect(mapRequestTransform(url)).toEqual({ url, headers: { Authorization: 'Bearer test-token' } })
+    expect(isAuthenticatedTilePath(url)).toBe(true)
+  })
+
+  it.each([
+    'https://tiles.example.invalid/api/v1/map-layers/7/tiles/3/4/2',
+    `${window.location.origin}/api/v1/map-layers/7`,
+    `${window.location.origin}/api/v1/map-layers/../users/7/tiles/3/4/2`,
+    `${window.location.origin}/other/api/v1/map-layers/7/tiles/3/4/2`,
+    'https://',
+  ])('sends no token to %s', url => {
+    expect(mapRequestTransform(url)).toEqual({ url })
+    expect(isAuthenticatedTilePath(url)).toBe(false)
   })
 
   it('does not touch requests to other origins', () => {
