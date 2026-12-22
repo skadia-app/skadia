@@ -14,7 +14,7 @@ import (
 )
 
 // Rows that share a second carry different power; the load takes the row
-// with the lower device distance, whatever the storage order.
+// with the highest power, whatever the storage order.
 func TestRecomputeAllTSS_SameSecondRowsDeterministic(t *testing.T) {
 	const secs = 1800
 	ctx := context.Background()
@@ -80,7 +80,51 @@ func TestRecomputeAllTSS_SameSecondRowsDeterministic(t *testing.T) {
 	if tss1 != tss2 || np1 != np2 {
 		t.Fatalf("runs differ: tss %v vs %v, np %v vs %v", tss1, tss2, np1, np2)
 	}
-	if math.Abs(np1-150) > 1 {
-		t.Errorf("normalized power %.2f, want about 150 (lower-distance row)", np1)
+	if math.Abs(np1-250) > 1 {
+		t.Errorf("normalized power %.2f, want about 250 (highest row)", np1)
+	}
+}
+
+// Power of a part of an activity gives way to heart rate, but without another
+// measure it still sets the load.
+func TestComputeActivityTSS_PartialPower(t *testing.T) {
+	const secs = 3600
+	e := newEffRunEnv(t)
+	for name, c := range map[string]struct {
+		heartRate *int16
+		method    string
+	}{
+		"with heart rate":    {new(int16(150)), "hr_stream"},
+		"without heart rate": {nil, "power_np"},
+	} {
+		id := uuid.NewString()
+		start := e.end.Add(24 * time.Hour)
+		if _, err := e.db.Pool.Exec(e.ctx, `
+			INSERT INTO activities (id, user_id, sport_type, fit_sport_id, started_at, ended_at, elapsed_time_s, moving_time_s)
+			VALUES ($1, $2, 'cycling', 2, $3, $4, $5, $5)`, id, e.user, start, start.Add(secs*time.Second), secs); err != nil {
+			t.Fatal(err)
+		}
+		points := make([]model.StreamPoint, secs)
+		for s := range points {
+			points[s] = model.StreamPoint{Time: start.Add(time.Duration(s) * time.Second), HeartRate: c.heartRate}
+			if s < secs/4 {
+				// The recorded zeros mark the missing samples as dropouts.
+				points[s].PowerW = new(int16(s % 2 * 300))
+			}
+		}
+		if err := e.db.InsertStreams(e.ctx, id, points); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.svc.ComputeActivityTSS(e.ctx, e.user, id, 2, 0, secs, nil, nil, nil, start); err != nil {
+			t.Fatal(err)
+		}
+		var method string
+		var load bool
+		if err := e.db.Pool.QueryRow(e.ctx, `SELECT COALESCE(tss_method, ''), computed_tss > 0 FROM activities WHERE id = $1`, id).Scan(&method, &load); err != nil {
+			t.Fatal(err)
+		}
+		if method != c.method || !load {
+			t.Errorf("%s: method %q, load %v, want %q", name, method, load, c.method)
+		}
 	}
 }

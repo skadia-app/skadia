@@ -2,6 +2,7 @@ package pmc
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -425,34 +426,132 @@ func TestExtractGAPStream_WithData(t *testing.T) {
 	}
 }
 
-func TestExtractPowerStream_SkipsNullRows(t *testing.T) {
-	// Simulate Apple Watch: alternating power/no-power rows per timestamp.
-	// The central dedup approach is now tested: dedup first, then extract.
-	points := make([]model.StreamPoint, 120)
-	now := time.Now()
-	for i := range 120 {
-		points[i].Time = now.Add(time.Duration(i/2) * time.Second) // 2 rows per second
-		if i%2 == 0 {
-			// Power row
-			p := int16(200)
-			points[i].PowerW = &p
-		}
-		// Odd rows: PowerW = nil (speed-only subtype)
+func TestExtractPowerStream(t *testing.T) {
+	const cycling, running = 2, 1
+	type row struct {
+		at        int
+		device    any
+		developer any
 	}
-
-	// Central dedup approach: dedup before extract (as done in service.go)
-	deduped := DeduplicateStreamsByTimestamp(points)
-	stream := ExtractPowerStream(deduped, 2)
-
-	// Should contain 60 values (one per unique timestamp), not 120
-	if len(stream) != 60 {
-		t.Errorf("len = %d, want 60 (deduplicated by timestamp)", len(stream))
+	cases := map[string]struct {
+		rows  []row
+		sport int16
+		want  []float64
+	}{
+		"rows of one second are one sample": {
+			rows: []row{{0, nil, nil}, {0, 200, nil}, {1, 0, nil}, {1, 210, nil}},
+			want: []float64{200, 210},
+		},
+		"freewheeling counts, a pause does not": {
+			rows: []row{{0, 200, nil}, {1, 0, nil}, {100, 100, nil}},
+			want: []float64{200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100},
+		},
+		"nothing but zeros is no measurement": {
+			rows: []row{{0, nil, 0.0}, {1, nil, 0.0}},
+		},
+		"foot sport prefers the developer field": {
+			rows:  []row{{0, 300, 250.0}, {1, 300, 0.0}, {2, 300, 260.0}},
+			sport: running,
+			want:  []float64{250, 0, 260},
+		},
+		"other sports prefer the device": {
+			rows:  []row{{0, 300, 250.0}, {1, 310, 260.0}},
+			sport: cycling,
+			want:  []float64{300, 310},
+		},
+		"developer field fills in without a device value": {
+			rows:  []row{{0, nil, 250.0}, {1, nil, 260.0}},
+			sport: cycling,
+			want:  []float64{250, 260},
+		},
+		"developer field with only zeros gives way": {
+			rows:  []row{{0, 300, 0.0}, {1, 310, 0.0}},
+			sport: running,
+			want:  []float64{300, 310},
+		},
+		"developer placeholder is no measurement": {
+			rows:  []row{{0, 300, 65535.0}, {1, 310, 65535.0}},
+			sport: running,
+			want:  []float64{300, 310},
+		},
 	}
-	// All values should be 200, no zeros from NULL rows
-	for i, v := range stream {
-		if v != 200 {
-			t.Errorf("stream[%d] = %f, want 200", i, v)
-			break
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			points := make([]model.StreamPoint, len(c.rows))
+			for i, r := range c.rows {
+				points[i].Time = start.Add(time.Duration(r.at) * time.Second)
+				if w, ok := r.device.(int); ok {
+					points[i].PowerW = new(int16(w))
+				}
+				if r.developer != nil {
+					points[i].DeveloperFields = map[string]any{"Power": r.developer}
+				}
+			}
+			if got, _ := ExtractPowerStream(points, c.sport, 0); !slices.Equal(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// A sensor that covers less than half of the recording does not stand for the
+// whole activity.
+func TestExtractPowerStream_SensorFails(t *testing.T) {
+	const cycling, running = 2, 1
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	recording := func(device, developer func(s int) bool) []model.StreamPoint {
+		points := make([]model.StreamPoint, 3600)
+		for s := range points {
+			points[s].Time = start.Add(time.Duration(s) * time.Second)
+			if device(s) {
+				// The recorded zeros mark missing samples as dropouts.
+				points[s].PowerW = new(int16(s % 2 * 300))
+			}
+			if developer(s) {
+				points[s].DeveloperFields = map[string]any{"Power": 150.0}
+			}
 		}
+		return points
+	}
+	until := func(end int) func(int) bool { return func(s int) bool { return s < end } }
+	for name, c := range map[string]struct {
+		device, developer int
+		sport             int16
+		moving            int
+		seconds           int
+		covers            bool
+	}{
+		"foot pod fails, watch takes over":    {3600, 300, running, 3600, 3600, true},
+		"foot pod covers most of the time":    {3600, 2700, running, 3600, 2700, true},
+		"power meter fails after 5 minutes":   {300, 0, cycling, 3600, 300, false},
+		"power meter fails after 40 minutes":  {2400, 0, cycling, 3600, 2400, true},
+		"power meter sleeps during a stop":    {1200, 0, cycling, 1200, 1200, true},
+		"unknown moving time":                 {1200, 0, cycling, 0, 1200, false},
+		"neither covers enough":               {600, 300, running, 3600, 600, false},
+		"developer field for a failed device": {300, 3600, cycling, 3600, 3600, true},
+	} {
+		power, covers := ExtractPowerStream(recording(until(c.device), until(c.developer)), c.sport, c.moving)
+		// The last sample holds for up to 10 s.
+		if got := len(power); got < c.seconds || got > c.seconds+10 || covers != c.covers {
+			t.Errorf("%s: %d seconds of power, covers %v, want %d, %v", name, got, covers, c.seconds, c.covers)
+		}
+	}
+}
+
+// A recording without a usable power measurement does not fall back to the
+// average power of the session, only an activity without a recording does.
+func TestComputeTSS_AveragePowerOnlyWithoutRecording(t *testing.T) {
+	th := &Thresholds{FTP: 200, LTHR: 170, RestingHR: 50, MaxHR: 190}
+	avg := 180.0
+	hr := make([]int, 3600)
+	for i := range hr {
+		hr[i] = 150
+	}
+	if r := ComputeTSS(2, 0, 3600, &avg, nil, nil, nil, hr, nil, nil, nil, th); r.TSSMethod != "hr_stream" {
+		t.Errorf("with a recording: method = %s, want hr_stream", r.TSSMethod)
+	}
+	if r := ComputeTSS(2, 0, 3600, &avg, nil, nil, nil, nil, nil, nil, nil, th); r.TSSMethod != "power_avg" {
+		t.Errorf("without a recording: method = %s, want power_avg", r.TSSMethod)
 	}
 }

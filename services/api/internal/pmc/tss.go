@@ -2,8 +2,11 @@ package pmc
 
 import (
 	"math"
+	"slices"
+	"time"
 
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -272,8 +275,8 @@ func CalcSwimTSS(distanceM float64, movingTimeS int, cssMps float64) float64 {
 // one StreamPoint per unique timestamp, taking the first non-nil value for
 // each field. Devices like Apple Watch, COROS, and Wahoo write 2-7 record
 // messages per second with different field sets (e.g. one row has power,
-// another has speed). Without deduplication, nil power rows become 0W and
-// inflate the zero count, skewing NP by ~20%.
+// another has speed). Without deduplication, the missing values become 0.
+// Power has its own rule, see ExtractPowerStream.
 func DeduplicateStreamsByTimestamp(points []model.StreamPoint) []model.StreamPoint {
 	if len(points) == 0 {
 		return nil
@@ -288,9 +291,6 @@ func DeduplicateStreamsByTimestamp(points []model.StreamPoint) []model.StreamPoi
 			continue
 		}
 		// Same timestamp: merge non-nil fields into current
-		if current.PowerW == nil && points[i].PowerW != nil {
-			current.PowerW = points[i].PowerW
-		}
 		if current.HeartRate == nil && points[i].HeartRate != nil {
 			current.HeartRate = points[i].HeartRate
 		}
@@ -312,40 +312,71 @@ func isFootSport(sport int16) bool {
 	return s == typedef.SportRunning || s == typedef.SportWalking || s == typedef.SportHiking
 }
 
-// ExtractPowerStream extracts power values from StreamPoints as float64 slice.
-// Expects deduplicated input (one row per timestamp — see DeduplicateStreamsByTimestamp).
-// nil PowerW → 0 so coasting contributes to the rolling average.
-// For foot sports (running, hiking, walking), prefers the "Power" developer field
-// (e.g. Stryd foot-pod) over the native PowerW field.
-func ExtractPowerStream(points []model.StreamPoint, sport int16) []float64 {
-	result := make([]float64, len(points))
-	preferDevField := isFootSport(sport)
-	for i, p := range points {
-		if preferDevField && p.DeveloperFields != nil {
-			if v, ok := p.DeveloperFields["Power"]; ok {
-				switch val := v.(type) {
-				case float64:
-					result[i] = val
-				case float32:
-					result[i] = float64(val)
-				}
-				continue
-			}
+// ExtractPowerStream returns the power of a recording once per second, without
+// pauses and dropouts (activityutil.Timeline). It is empty without a power
+// measurement. points carry filled power (activityutil.FillPower) and must not
+// be deduplicated.
+//
+// A recording can hold two power channels: power_w and the developer field
+// "Power" (e.g. Stryd foot-pod). For foot sports (running, hiking, walking) the
+// developer field wins, otherwise power_w. A channel that covers less than half
+// of the activity gives way to the other one: a sensor that failed early says
+// nothing about the rest. The measure is the recorded time or, if shorter, the
+// moving time (0: unknown), because a power meter sleeps during a long stop.
+// When no channel covers enough, covers is false and the power is that of the
+// longer one.
+func ExtractPowerStream(points []model.StreamPoint, sport int16, movingTimeS int) (power []float64, covers bool) {
+	device := func() activityutil.Timeline { return activityutil.NewTimeline(points, activityutil.StreamPointPower) }
+	developer := func() activityutil.Timeline { return developerPowerTimeline(points) }
+	channels := []func() activityutil.Timeline{device, developer}
+	if isFootSport(sport) {
+		slices.Reverse(channels)
+	}
+	activity := len(secondValues(activityutil.NewTimeline(points, recordedPoint)))
+	if movingTimeS > 0 {
+		activity = min(activity, movingTimeS)
+	}
+	for _, channel := range channels {
+		watts := secondValues(channel())
+		if len(watts) > 0 && 2*len(watts) >= activity {
+			return watts, true
 		}
-		if p.PowerW != nil {
-			result[i] = float64(*p.PowerW)
-		} else if p.DeveloperFields != nil {
-			if v, ok := p.DeveloperFields["Power"]; ok {
-				switch val := v.(type) {
-				case float64:
-					result[i] = val
-				case float32:
-					result[i] = float64(val)
-				}
-			}
+		if len(watts) > len(power) {
+			power = watts
 		}
 	}
-	return result
+	return power, false
+}
+
+func secondValues(line activityutil.Timeline) []float64 {
+	var values []float64
+	for _, v := range line.Seconds() {
+		values = append(values, v)
+	}
+	return values
+}
+
+// recordedPoint gives every point a value, so that the timeline covers the whole
+// recorded time.
+func recordedPoint(p *model.StreamPoint) (time.Time, *int16) { return p.Time, new(int16(0)) }
+
+// developerPowerTimeline is the timeline of the developer field "Power". No
+// import dropped zeros of this field, so a missing value is always a dropout.
+func developerPowerTimeline(points []model.StreamPoint) activityutil.Timeline {
+	type sample struct {
+		at    time.Time
+		watts *float64
+	}
+	samples := make([]sample, len(points))
+	for i := range points {
+		samples[i].at = points[i].Time
+		if watts, ok := points[i].DeveloperFields["Power"].(float64); ok {
+			samples[i].watts = &watts
+		}
+	}
+	const missingIsDropout = true
+	activityutil.FillPower(samples, func(s *sample) (time.Time, **float64) { return s.at, &s.watts }, missingIsDropout)
+	return activityutil.NewTimeline(samples, func(s *sample) (time.Time, *float64) { return s.at, s.watts })
 }
 
 // ExtractHRStream extracts heart rate values as int slice.
@@ -414,6 +445,8 @@ type TSSResult struct {
 // ComputeTSS runs the full TSS computation pipeline for one activity.
 // Method priority: power_np > power_avg > pace_ngp > pace_swim > hr_stream > hr_avg > none
 // Edwards TRIMP is always computed in parallel if HR stream is available.
+// powerStream holds only seconds with power, the other streams one value per
+// point of the recording.
 func ComputeTSS(
 	sport, subSport int16,
 	movingTimeS int,
@@ -451,8 +484,8 @@ func ComputeTSS(
 		}
 	}
 
-	// Method 1b: Power-avg TSS (avg power only, no stream)
-	if avgPowerW != nil && *avgPowerW > 0 && th.FTP > 0 && len(powerStream) < 30 {
+	// Method 1b: Power-avg TSS (avg power only, no recording)
+	if avgPowerW != nil && *avgPowerW > 0 && th.FTP > 0 && len(hrStream) < 30 {
 		iF := *avgPowerW / float64(th.FTP)
 		tss := float64(movingTimeS) / 3600 * iF * iF * 100
 		r.ComputedTSS = &tss
