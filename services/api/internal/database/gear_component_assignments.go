@@ -276,21 +276,34 @@ func (db *DB) GetComponentTransferEligibilityOwnerVerified(ctx context.Context, 
 	}, nil
 }
 
-// GetComponentHistoryOwnerVerified returns the ordered assignment history for
-// componentID (most-recent first).
-//
-// The caller MUST verify ownership of componentID via VerifyComponentOwnership
-// (or via an upstream RLS-scoped query) before invoking this function.
-// This function trusts the caller — it does not re-check user_id ownership.
-func (db *DB) GetComponentHistoryOwnerVerified(ctx context.Context, componentID string) ([]model.ComponentAssignment, error) {
-	rows, err := db.Pool.Query(ctx,
+// GetComponentHistory returns the ordered assignment history of one of the
+// user's components (most-recent first). After the takeover the workshop
+// journal holds it; the recorded assignments end there.
+func (db *DB) GetComponentHistory(ctx context.Context, userID, componentID string) (items []model.ComponentAssignment, err error) {
+	err = withMaintenanceReader(ctx, db.Pool, userID, func(tx pgx.Tx) error {
+		if items, err = readComponentAssignments(ctx, tx, userID, componentID); err != nil {
+			return err
+		}
+		s, err := takenOverEvidence(ctx, tx, userID)
+		if s == nil || err != nil {
+			return err
+		}
+		items, err = s.componentHistory(componentID, items)
+		return err
+	})
+	return items, err
+}
+
+func readComponentAssignments(ctx context.Context, q Querier, userID, componentID string) ([]model.ComponentAssignment, error) {
+	rows, err := q.Query(ctx,
 		`SELECT id, component_id, gear_id, installed_at::text, removed_at::text,
 		 COALESCE(distance_m, 0), COALESCE(elevation_gain_m, 0),
 		 COALESCE(elevation_loss_m, 0), COALESCE(moving_time_s, 0),
 		 COALESCE(time_s, 0), COALESCE(activities_count, 0), notes,
 		 COALESCE(attributes, '{}'::jsonb)
 		 FROM component_assignments WHERE component_id = $1
-		 ORDER BY installed_at DESC`, componentID,
+		   AND EXISTS (SELECT FROM gear_components c WHERE c.id = component_id AND c.user_id = $2)
+		 ORDER BY installed_at DESC`, componentID, userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get component history: %w", err)

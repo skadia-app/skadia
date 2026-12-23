@@ -1079,7 +1079,7 @@ func TestGetComponentHistoryRoundTripsAttributes(t *testing.T) {
 		t.Fatalf("insert component assignment: %v", err)
 	}
 
-	history, err := db.GetComponentHistoryOwnerVerified(ctx, componentID)
+	history, err := db.GetComponentHistory(ctx, userID, componentID)
 	if err != nil {
 		t.Fatalf("GetComponentHistory: %v", err)
 	}

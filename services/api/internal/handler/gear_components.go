@@ -264,7 +264,7 @@ func (h *Handler) GetComponentHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	history, err := h.DB.GetComponentHistoryOwnerVerified(r.Context(), componentID)
+	history, err := h.DB.GetComponentHistory(r.Context(), userID, componentID)
 	if err != nil {
 		slog.Error("get component history failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get component history", r.URL.Path)

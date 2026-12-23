@@ -1,8 +1,11 @@
 package database
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestWorkshopGearSummaryCountsSessionsAndRolesOnce(t *testing.T) {
@@ -52,5 +55,42 @@ func TestWorkshopGearSummaryCountsSessionsAndRolesOnce(t *testing.T) {
 		if *got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, *got, tc.want)
 		}
+	}
+}
+
+func TestWorkshopComponentHistoryFollowsTheJournal(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	chain := insertComponentForUsageTest(t, db, f.gear, "Chain")
+	assignment := uuid.NewString()
+	f.exec(t, `UPDATE gear_components SET installed_at=date_trunc('second',now())-interval '10 days' WHERE id=$1`, chain)
+	f.exec(t, `INSERT INTO component_assignments(id,component_id,gear_id,installed_at,notes)
+ SELECT $2,id,gear_id,installed_at,'waxed' FROM gear_components WHERE id=$1`, chain, assignment)
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	view, err := db.WorkshopView(t.Context(), f.owner, WorkshopQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitWorkshopTest(t, db, f.owner, WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision, Changes: []WorkshopChange{
+		{Kind: "move", At: time.Now().UTC(), Target: WorkshopRef{Kind: "part", ID: chain}, Data: json.RawMessage(`{"moves":[{"partId":"` + chain + `"}]}`)}}})
+	other := insertTestUser(t, db)
+	if foreign, err := db.GetComponentHistory(t.Context(), other, chain); err != nil || len(foreign) != 0 {
+		t.Fatalf("another account reads %+v, %v", foreign, err)
+	}
+	history, err := db.GetComponentHistory(t.Context(), f.owner, chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 1 {
+		t.Fatalf("history: %+v", history)
+	}
+	got := history[0]
+	if got.ID != assignment || got.Notes == nil || *got.Notes != "waxed" || got.GearID != f.gear {
+		t.Errorf("recorded assignment lost: %+v", got)
+	}
+	if got.RemovedAt == nil || got.DistanceM != 12000 || got.MovingTimeS != 60 || got.ActivitiesCount != 1 {
+		t.Errorf("mounting does not follow the journal: %+v", got)
 	}
 }
