@@ -2,10 +2,11 @@ import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { getUserProfile, updateUserProfile } from '@/api/settings'
+import { updateUserProfile } from '@/api/settings'
 import type { UserProfile } from '@/api/types'
 import { fetchTrainingZones } from '@/api/trainingZones'
 import ZoneEditorCard from '@/components/zones/ZoneEditor'
+import { USER_PROFILE_KEY, useUserProfile } from '@/hooks/useUserProfile'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { weightFromDisplayValue, weightInputUnit, weightToDisplayValue } from '@/lib/units'
 
@@ -14,10 +15,7 @@ export default function PhysiologicalProfilePage() {
   const queryClient = useQueryClient()
   const { options: unitOptions } = useUnitFormatters()
 
-  const { data: profile } = useQuery({
-    queryKey: ['user-profile'],
-    queryFn: getUserProfile,
-  })
+  const { data: profile } = useUserProfile()
 
   const { data: zonesData, isLoading: zonesLoading } = useQuery({
     queryKey: ['training-zones'],
@@ -53,7 +51,7 @@ export default function PhysiologicalProfilePage() {
   const profileMutation = useMutation({
     mutationFn: updateUserProfile,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['user-profile'] })
+      queryClient.invalidateQueries({ queryKey: USER_PROFILE_KEY })
     },
   })
 

@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
+import { useUserProfile } from '@/hooks/useUserProfile'
 import { fmtLocalDateTimeInput } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -16,6 +17,7 @@ import {
   type HealthFieldError,
   type HealthFieldValues,
   healthFieldLimits,
+  previewBmi,
   readHealthEntries,
 } from './healthEntry'
 
@@ -42,11 +44,13 @@ interface FieldProps {
   field: HealthField
   value: string
   error?: HealthFieldError
+  /** Id of a text elsewhere in the form that belongs to the value. */
+  describedBy?: string
   readOnly: boolean
   onChange: (field: HealthField, value: string) => void
 }
 
-function MeasurementField({ field, value, error, readOnly, onChange }: FieldProps) {
+function MeasurementField({ field, value, error, describedBy, readOnly, onChange }: FieldProps) {
   const { t } = useTranslation()
   const { options } = useUnitFormatters()
   const id = useId()
@@ -68,7 +72,7 @@ function MeasurementField({ field, value, error, readOnly, onChange }: FieldProp
           readOnly={readOnly}
           onChange={e => onChange(field, e.target.value)}
           aria-invalid={error != null}
-          aria-describedby={error ? `${id}-error` : undefined}
+          aria-describedby={error ? `${id}-error` : describedBy}
           className={cn(INPUT_CLASS, 'pr-12 tabular-nums', error && 'border-red-500 dark:border-red-500')}
         />
         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400">
@@ -94,6 +98,7 @@ export default function HealthEntryDialog({ onClose }: { onClose: () => void }) 
   const queryClient = useQueryClient()
   const titleId = useId()
   const timeId = useId()
+  const bmiId = useId()
   const formRef = useRef<HTMLFormElement>(null)
 
   const [values, setValues] = useState<HealthFieldValues>({})
@@ -104,6 +109,9 @@ export default function HealthEntryDialog({ onClose }: { onClose: () => void }) 
   const [errors, setErrors] = useState<Partial<Record<HealthField, HealthFieldError>>>({})
   const [formError, setFormError] = useState<'future' | 'empty' | 'invalidTime' | 'refused' | null>(null)
   const [conflicts, setConflicts] = useState<HealthEntry[]>([])
+
+  const { data: profile } = useUserProfile()
+  const bmi = previewBmi(values, profile?.height_cm, options.units)
 
   const names = (entries: HealthEntry[]) =>
     new Intl.ListFormat(i18n.language, { style: 'long', type: 'conjunction' }).format(entries.map(e => t(e.labelKey)))
@@ -223,6 +231,7 @@ export default function HealthEntryDialog({ onClose }: { onClose: () => void }) 
       field={name}
       value={values[name] ?? ''}
       error={errors[name]}
+      describedBy={name === 'weight' && bmi != null ? bmiId : undefined}
       readOnly={isPending}
       onChange={change}
     />
@@ -245,15 +254,28 @@ export default function HealthEntryDialog({ onClose }: { onClose: () => void }) 
             {field('weight')}
             {field('bodyFat')}
           </div>
-          <button
-            type="button"
-            onClick={() => setShowMore(open => !open)}
-            aria-expanded={showMore}
-            className="flex cursor-pointer items-center gap-1 text-sm text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
-          >
-            <ChevronDown className={cn('size-4 transition-transform', showMore && 'rotate-180')} aria-hidden="true" />
-            {t('healthDialogs.moreBodyValues')}
-          </button>
+          {/* On a line that is always there, so that nothing moves while a weight is typed. */}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setShowMore(open => !open)}
+              aria-expanded={showMore}
+              className="flex min-w-0 cursor-pointer items-center gap-1 text-sm text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+            >
+              <ChevronDown
+                className={cn('size-4 shrink-0 transition-transform', showMore && 'rotate-180')}
+                aria-hidden="true"
+              />
+              <span className="truncate">{t('healthDialogs.moreBodyValues')}</span>
+            </button>
+            {bmi != null && (
+              <span id={bmiId} className="shrink-0 text-sm tabular-nums text-neutral-600 dark:text-neutral-400">
+                {t('healthDialogs.bmi', {
+                  value: bmi.toLocaleString(options.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+                })}
+              </span>
+            )}
+          </div>
           {showMore && <div className="grid grid-cols-2 items-end gap-3">{MORE_BODY_FIELDS.map(field)}</div>}
         </div>
 

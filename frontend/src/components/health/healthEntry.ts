@@ -70,6 +70,27 @@ export function healthFieldLimits(field: HealthField, units: UnitSystem) {
   }
 }
 
+/** The entered value in the stored unit, or null if the field does not accept it. */
+function readHealthField(field: HealthField, values: HealthFieldValues, units: UnitSystem): number | null {
+  const rule: FieldRule = FIELD_RULES[field]
+  const { min, max } = healthFieldLimits(field, units)
+  const value = parseDecimalInput(values[field] ?? '')
+  if (value == null || value < min || value > max || (rule.whole && !Number.isInteger(value))) return null
+  return rule.unit === 'kg' ? weightFromDisplayValue(value, units) : value
+}
+
+const grams = (kg: number) => Math.round(kg * 1000)
+
+/**
+ * The BMI the API derives from the entered weight and the height on reading, or
+ * null without one of them. Keep in step with weightBMI in health_readers.go.
+ */
+export function previewBmi(values: HealthFieldValues, heightCm: number | null | undefined, units: UnitSystem) {
+  const weight = readHealthField('weight', values, units)
+  if (weight == null || !heightCm) return null
+  return Math.round((grams(weight) * 100) / (heightCm * heightCm)) / 10
+}
+
 /** Reads the form: what is wrong with it, or the measurements to store. */
 export function readHealthEntries(values: HealthFieldValues, measuredAt: string, units: UnitSystem) {
   const errors: Partial<Record<HealthField, HealthFieldError>> = {}
@@ -78,14 +99,9 @@ export function readHealthEntries(values: HealthFieldValues, measuredAt: string,
 
   for (const field of Object.keys(FIELD_RULES) as HealthField[]) {
     if (!isFilled(field)) continue
-    const rule: FieldRule = FIELD_RULES[field]
-    const { min, max } = healthFieldLimits(field, units)
-    const value = parseDecimalInput(values[field] ?? '')
-    if (value == null || value < min || value > max || (rule.whole && !Number.isInteger(value))) {
-      errors[field] = 'range'
-      continue
-    }
-    read[field] = rule.unit === 'kg' ? weightFromDisplayValue(value, units) : value
+    const value = readHealthField(field, values, units)
+    if (value == null) errors[field] = 'range'
+    else read[field] = value
   }
   if (WEIGHT_FIELDS.some(isFilled) && !isFilled('weight')) errors.weight = 'needsWeight'
   if (BLOOD_PRESSURE_FIELDS.some(isFilled)) {
@@ -95,7 +111,6 @@ export function readHealthEntries(values: HealthFieldValues, measuredAt: string,
   }
 
   const entries: HealthEntry[] = []
-  const grams = (kg: number) => Math.round(kg * 1000)
   const optionalGrams = (kg: number | undefined) => (kg == null ? undefined : grams(kg))
   const { weight, systolic, diastolic, pulse, restingHeartRate } = read
   if (weight != null) {

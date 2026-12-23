@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { createBloodPressure, createRestingHeartRate, createWeightEntry } from '@/api/healthMutations'
+import { getUserProfile } from '@/api/settings'
+import type { UserProfile } from '@/api/types'
 import { ToastContainer } from '@/components/Toast'
 import { i18n } from '@/i18n/i18n'
 import { ToastProvider } from '@/lib/toast'
@@ -18,6 +20,10 @@ vi.mock('@/api/healthMutations', () => ({
   createRestingHeartRate: vi.fn(async () => ({})),
 }))
 
+vi.mock('@/api/settings', () => ({ getUserProfile: vi.fn() }))
+
+const loadProfile = vi.mocked(getUserProfile)
+const profileWithHeight = (height_cm: number | null): UserProfile => ({ gender: '', effective_max_hr: 190, height_cm })
 const saveWeight = vi.mocked(createWeightEntry)
 const savePressure = vi.mocked(createBloodPressure)
 const savePulse = vi.mocked(createRestingHeartRate)
@@ -25,7 +31,7 @@ const conflict = () => new ApiError(409, 'Conflict')
 
 function open() {
   const onClose = vi.fn()
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <ToastProvider>
@@ -41,6 +47,7 @@ describe('HealthEntryDialog', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     userPrefs.units = 'metric'
+    loadProfile.mockResolvedValue(profileWithHeight(null))
     await i18n.changeLanguage('de')
   })
 
@@ -82,6 +89,47 @@ describe('HealthEntryDialog', () => {
     await userEvent.keyboard('154.3{Enter}')
     await waitFor(() => expect(saveWeight).toHaveBeenCalled())
     expect(saveWeight.mock.calls[0][0].weight_g).toBe(69_989)
+  })
+
+  it.each([
+    ['metric', 'de', '72,5', 180, 'BMI 22,4'],
+    ['imperial', 'en', '160', 180, 'BMI 22.4'],
+    ['metric', 'fr', '81', 180, 'IMC 25,0'],
+    // Exactly 20.15: the API rounds it up.
+    ['metric', 'de', '80,6', 200, 'BMI 20,2'],
+  ] as const)('shows the BMI of the entered weight (%s, %s, %s)', async (units, locale, weight, height, expected) => {
+    userPrefs.units = units
+    userPrefs.locale = locale
+    try {
+      await i18n.changeLanguage(locale)
+      loadProfile.mockResolvedValue(profileWithHeight(height))
+      open()
+      await userEvent.keyboard(weight)
+      expect(await screen.findByText(expected)).toBeInTheDocument()
+      const weightField = screen.getAllByRole('textbox')[0]
+      expect(weightField).toHaveAccessibleDescription(expected)
+      for (const noWeight of ['x', '7000', '']) {
+        fireEvent.change(weightField, { target: { value: noWeight } })
+        expect(screen.queryByText(/BMI|IMC/)).not.toBeInTheDocument()
+        fireEvent.change(weightField, { target: { value: weight } })
+        expect(screen.getByText(expected)).toBeInTheDocument()
+      }
+    } finally {
+      userPrefs.locale = 'de'
+    }
+  })
+
+  it.each([
+    ['no height is stored', () => loadProfile.mockResolvedValue(profileWithHeight(null))],
+    ['the profile cannot be loaded', () => loadProfile.mockRejectedValue(new ApiError(500, 'Error'))],
+  ])('shows no BMI and still saves when %s', async (_, prepare) => {
+    prepare()
+    const onClose = open()
+    await userEvent.keyboard('72,5')
+    await waitFor(() => expect(loadProfile).toHaveBeenCalled())
+    expect(screen.queryByText(/BMI/)).not.toBeInTheDocument()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   })
 
   it.each([
