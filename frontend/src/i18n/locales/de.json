@@ -6869,6 +6869,7 @@
     "parts": {
       "loading": "Teile werden geladen …",
       "loadMore": "Mehr laden",
+      "otherGroup": "Weitere Teile",
       "unnamedPart": "Teil",
       "status": {
         "new": "Noch nie montiert",
@@ -6918,6 +6919,8 @@
         "list": "Liste",
         "empty": "Keine belegten Montageabschnitte im Zeitraum.",
         "dateAxis": "Datum",
+        "group": "Baugruppe",
+        "allGroups": "Alle Baugruppen",
         "span": "{{from}} bis {{through}}",
         "ongoing": "heute",
         "atSnapshot": "Am Stichtag montiert",
@@ -6929,6 +6932,8 @@
         "legendMounted": "Montiert",
         "legendRemoved": "Ausgebaut",
         "legendSnapshot": "Stichtag",
+        "partCount_one": "{{count}} Teil",
+        "partCount_other": "{{count}} Teile",
         "earlier": "{{date}} oder früher",
         "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
         "legendOpen": "Beginn oder Ende offen"

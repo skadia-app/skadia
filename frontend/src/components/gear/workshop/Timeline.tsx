@@ -1,6 +1,6 @@
 import { Fragment, useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, ArrowRight, ChartGantt, Check, List } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChartGantt, Check, ChevronDown, ChevronRight, List } from 'lucide-react'
 import {
   useWorkshopPages,
   type WorkshopInterval,
@@ -12,7 +12,7 @@ import {
 import { WORKSHOP_PAGE_LIMIT } from '@/api/workshopGuard'
 import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
 import { PartEvidence } from './PartEvidence'
-import { secondaryClass, inlineLinkClass, partSegment, partSegmentItem } from './controls'
+import { fieldClass, inputClass, secondaryClass, inlineLinkClass, partSegment, partSegmentItem } from './controls'
 import { partDate } from './dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { useCompactScreen } from './compactScreen'
@@ -32,10 +32,17 @@ export interface TimelineProps {
   equipmentNames?: ReadonlyMap<string, string>
   partNames?: ReadonlyMap<string, string>
   positionLabel?: (position: string) => string
+  /** Assigns an interval to an assembly group; with two or more groups the chart can be narrowed to one. */
+  groupOf?: (interval: WorkshopInterval) => TimelineGroup
   /** Set when the page shows the chosen section itself: the chart then only selects and opens no detail of its own. */
   selection?: { selected?: WorkshopInterval; onSelect: (interval: WorkshopInterval) => void }
-  /** Replaces the plain list with the page's own. */
+  /** Replaces the plain list with the page's own, for the sections the group filter leaves. */
   renderList?: (intervals: readonly WorkshopInterval[]) => ReactNode
+}
+
+export interface TimelineGroup {
+  key: string
+  label: string
 }
 
 const HOUR = 60 * 60 * 1000
@@ -106,6 +113,7 @@ export function Timeline({
   equipmentNames,
   partNames,
   positionLabel,
+  groupOf,
   selection,
   renderList,
 }: TimelineProps) {
@@ -118,6 +126,8 @@ export function Timeline({
   const [ownSelected, setOwnSelected] = useState<string>()
   const selected = selection ? selection.selected && intervalKey(selection.selected) : ownSelected
   const [whole, setWhole] = useState(false)
+  const [group, setGroup] = useState('')
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const heading = useId()
   const timelineQuery = {
     ...query,
@@ -169,8 +179,11 @@ export function Timeline({
       ? { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }
       : { dateStyle: 'short' as const }),
   })
+  const groups = new Map<string, string>()
+  if (groupOf) for (const row of rows) groups.set(groupOf(row).key, groupOf(row).label)
+  const filtering = groups.size > 1 && groups.has(group)
   // Equipment, then position, then the start of the section, so a position's parts follow each other.
-  const shown = [...rows].sort(
+  const shown = [...(filtering && groupOf ? rows.filter(row => groupOf(row).key === group) : rows)].sort(
     (a, b) =>
       equipmentName(a.gearId).localeCompare(equipmentName(b.gearId), locale) ||
       a.gearId.localeCompare(b.gearId) ||
@@ -178,11 +191,25 @@ export function Timeline({
       compareChangeInstants(a.visible.start ?? a.start, b.visible.start ?? b.start) ||
       partName(a.partId).localeCompare(partName(b.partId), locale),
   )
+  // Across the account the chart groups its rows by equipment; a part moved between equipment appears under each.
+  const byEquipment = !query.gear && !query.part
   const offset = (value: number) =>
     window ? Math.max(0, Math.min(100, (100 * (value - window.start)) / window.duration)) : 0
   const marker = Date.parse(first.asOf)
-  // On the page of one piece of equipment the position tells the lanes apart, elsewhere the whole place does.
-  const laneName = (lane: TimelineLane) => (query.gear ? positionName(lane.entries[0]) : location(lane.entries[0]))
+  const sections = new Map<string, TimelineLane[]>()
+  for (const lane of timelineLanes(shown)) {
+    const key = byEquipment ? lane.gearId : ''
+    sections.set(key, [...(sections.get(key) ?? []), lane])
+  }
+  // On the page of one part its places tell the lanes apart, elsewhere the position does.
+  const laneName = (lane: TimelineLane) => (query.part ? location(lane.entries[0]) : positionName(lane.entries[0]))
+  function toggle(gearId: string) {
+    setCollapsed(current => {
+      const next = new Set(current)
+      if (!next.delete(gearId)) next.add(gearId)
+      return next
+    })
+  }
 
   return (
     <section className="min-w-0 space-y-3" aria-labelledby={heading}>
@@ -192,6 +219,25 @@ export function Timeline({
         </h3>
         {rows.length > 0 && (
           <div className="flex flex-wrap items-end gap-2">
+            {groups.size > 1 && (
+              <label className={`${fieldClass} font-normal`}>
+                <span className="sr-only">{t('workshop.parts.timeline.group')}</span>
+                <select
+                  className={inputClass}
+                  value={filtering ? group : ''}
+                  onChange={event => setGroup(event.target.value)}
+                >
+                  <option value="">{t('workshop.parts.timeline.allGroups')}</option>
+                  {[...groups]
+                    .sort(([, a], [, b]) => a.localeCompare(b, locale))
+                    .map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             <div className={partSegment}>
               {(['chart', 'list'] as const).map(value => {
                 const Icon = value === 'chart' ? ChartGantt : List
@@ -254,113 +300,145 @@ export function Timeline({
                   })}
               </div>
             </div>
-            {timelineLanes(shown).map(lane => (
-              <div
-                key={lane.key}
-                className={`grid items-stretch border-b border-neutral-200 last:border-b-0 dark:border-neutral-800 ${columns}`}
-              >
-                <div className="min-w-0 space-y-1 px-2 py-1.5 text-sm @2xl:border-e @2xl:border-neutral-200 @2xl:dark:border-neutral-800">
-                  {laneName(lane) && <p className="font-medium wrap-anywhere">{laneName(lane)}</p>}
-                  <ol className="space-y-1">
-                    {lane.parts.map((id, index) => {
-                      const entries = lane.entries.filter(entry => entry.partId === id)
-                      const numbers = readingMetrics
-                        .filter(metric => entries.some(entry => entry.totals[metric]))
-                        .map(metric => `${t(usageMetricLabels[metric])} ${sectionTotal(entries, metric, units)}`)
-                      return (
-                        <li key={id}>
-                          <span className="flex gap-1.5">
-                            {lane.parts.length > 1 && (
-                              <span className="text-neutral-500 tabular-nums dark:text-neutral-400">{index + 1}</span>
-                            )}
-                            {onSelect ? (
-                              <button
-                                type="button"
-                                className={`min-w-0 text-start wrap-anywhere ${inlineLinkClass}`}
-                                onClick={() => onSelect(id)}
-                              >
-                                {partName(id)}
-                              </button>
-                            ) : (
-                              <span className="min-w-0 wrap-anywhere">{partName(id)}</span>
-                            )}
-                          </span>
-                          {numbers.length > 0 && (
-                            <span className="block text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
-                              {numbers.map((number, index) => (
-                                <Fragment key={number}>
-                                  {index > 0 && ' · '}
-                                  <span className="whitespace-nowrap">{number}</span>
-                                </Fragment>
-                              ))}
-                            </span>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ol>
-                </div>
-                <div className="relative min-h-9 min-w-0" style={gridLines}>
-                  {marker >= window.start && marker <= window.end && (
-                    <span
-                      className="absolute inset-y-0 w-0 border-s border-dashed border-neutral-700 dark:border-neutral-300"
-                      style={{ insetInlineStart: `${offset(marker)}%` }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  {lane.entries.map(interval => {
-                    const id = interval.partId
-                    const openStart = interval.continuesBefore || startUnknown(interval, takenOverAt)
-                    const openEnd = interval.continuesAfter || !interval.end
-                    const start = offset(Date.parse(interval.visible.start ?? interval.start))
-                    const width = Math.max(0.25, offset(intervalEnd(interval, window.now)) - start)
-                    const described = [
-                      partName(id),
-                      label(interval),
-                      location(interval),
-                      interval.atAsOf && t('workshop.parts.timeline.atSnapshot'),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-                    const chosen = intervalKey(interval) === selected
-                    const current = !interval.end
-                    const border = current && !interval.atAsOf && !chosen ? 'border-accent-DEFAULT' : 'border-current'
-                    const tone =
-                      interval.atAsOf || chosen
-                        ? 'bg-accent-DEFAULT/20 text-accent-DEFAULT'
-                        : current
-                          ? 'bg-accent-DEFAULT text-white'
-                          : 'bg-neutral-300 dark:bg-neutral-600'
-                    return (
-                      <button
-                        key={intervalKey(interval)}
-                        type="button"
-                        aria-label={described}
-                        title={described}
-                        aria-pressed={chosen}
-                        aria-current={interval.atAsOf ? 'date' : undefined}
-                        className={`absolute top-1/2 flex h-5 min-w-3 -translate-y-1/2 cursor-pointer items-center justify-between overflow-hidden ${border} ${openStart ? '' : 'rounded-s-sm'} ${openEnd ? '' : 'rounded-e-sm'} focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-DEFAULT ${interval.atAsOf ? 'border-2' : 'border'} ${openStart ? 'border-s-0' : ''} ${openEnd ? 'border-e-0' : ''} ${chosen ? 'ring-2 ring-current ring-offset-1 ring-offset-white dark:ring-offset-neutral-950' : ''} ${tone} ${interval.atAsOf || chosen || current ? '' : 'text-neutral-700 dark:text-neutral-300'}`}
-                        style={{
-                          // A bar at its minimum width ends at the edge of the chart instead of running past it.
-                          insetInlineStart: start < 90 ? `${start}%` : `min(${start}%, 100% - 0.75rem)`,
-                          width: `${width}%`,
-                        }}
-                        onClick={() => select(interval)}
-                      >
-                        {openStart && <OpenEdge side="start" />}
-                        {openEnd && <OpenEdge side="end" />}
-                        {openStart ? <ArrowLeft className="size-3 shrink-0" aria-hidden="true" /> : <span />}
-                        {chosen && <Check className="size-3 shrink-0" aria-hidden="true" />}
-                        {lane.parts.length > 1 && (
-                          <span className="truncate px-0.5 text-xs leading-none" aria-hidden="true">
-                            {lane.parts.indexOf(id) + 1}
-                          </span>
+            {[...sections].map(([gearId, lanes]) => (
+              <div key={gearId} role="group" aria-label={byEquipment ? equipmentName(gearId) || undefined : undefined}>
+                {byEquipment && (
+                  <div className="sticky start-0 border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900/60">
+                    <button
+                      type="button"
+                      className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1.5 text-start text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+                      aria-expanded={!collapsed.has(gearId)}
+                      onClick={() => toggle(gearId)}
+                    >
+                      {collapsed.has(gearId) ? (
+                        <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="wrap-anywhere">
+                        {equipmentName(gearId) || t('workshop.changes.targets.gear')}
+                      </span>
+                      <span className="font-normal text-neutral-500 dark:text-neutral-400">
+                        {t('workshop.parts.timeline.partCount', {
+                          count: new Set(lanes.flatMap(lane => lane.parts)).size,
+                        })}
+                      </span>
+                    </button>
+                  </div>
+                )}
+                {!collapsed.has(gearId) &&
+                  lanes.map(lane => (
+                    <div
+                      key={lane.key}
+                      className={`grid items-stretch border-b border-neutral-200 last:border-b-0 dark:border-neutral-800 ${columns}`}
+                    >
+                      <div className="min-w-0 space-y-1 px-2 py-1.5 text-sm @2xl:border-e @2xl:border-neutral-200 @2xl:dark:border-neutral-800">
+                        {laneName(lane) && <p className="font-medium wrap-anywhere">{laneName(lane)}</p>}
+                        <ol className="space-y-1">
+                          {lane.parts.map((id, index) => {
+                            const entries = lane.entries.filter(entry => entry.partId === id)
+                            const numbers = readingMetrics
+                              .filter(metric => entries.some(entry => entry.totals[metric]))
+                              .map(metric => `${t(usageMetricLabels[metric])} ${sectionTotal(entries, metric, units)}`)
+                            return (
+                              <li key={id}>
+                                <span className="flex gap-1.5">
+                                  {lane.parts.length > 1 && (
+                                    <span className="text-neutral-500 tabular-nums dark:text-neutral-400">
+                                      {index + 1}
+                                    </span>
+                                  )}
+                                  {onSelect ? (
+                                    <button
+                                      type="button"
+                                      className={`min-w-0 text-start wrap-anywhere ${inlineLinkClass}`}
+                                      onClick={() => onSelect(id)}
+                                    >
+                                      {partName(id)}
+                                    </button>
+                                  ) : (
+                                    <span className="min-w-0 wrap-anywhere">{partName(id)}</span>
+                                  )}
+                                </span>
+                                {numbers.length > 0 && (
+                                  <span className="block text-xs text-neutral-600 tabular-nums dark:text-neutral-400">
+                                    {numbers.map((number, index) => (
+                                      <Fragment key={number}>
+                                        {index > 0 && ' · '}
+                                        <span className="whitespace-nowrap">{number}</span>
+                                      </Fragment>
+                                    ))}
+                                  </span>
+                                )}
+                              </li>
+                            )
+                          })}
+                        </ol>
+                      </div>
+                      <div className="relative min-h-9 min-w-0" style={gridLines}>
+                        {marker >= window.start && marker <= window.end && (
+                          <span
+                            className="absolute inset-y-0 w-0 border-s border-dashed border-neutral-700 dark:border-neutral-300"
+                            style={{ insetInlineStart: `${offset(marker)}%` }}
+                            aria-hidden="true"
+                          />
                         )}
-                        {openEnd ? <ArrowRight className="size-3 shrink-0" aria-hidden="true" /> : <span />}
-                      </button>
-                    )
-                  })}
-                </div>
+                        {lane.entries.map(interval => {
+                          const id = interval.partId
+                          const openStart = interval.continuesBefore || startUnknown(interval, takenOverAt)
+                          const openEnd = interval.continuesAfter || !interval.end
+                          const start = offset(Date.parse(interval.visible.start ?? interval.start))
+                          const width = Math.max(0.25, offset(intervalEnd(interval, window.now)) - start)
+                          const described = [
+                            partName(id),
+                            label(interval),
+                            location(interval),
+                            interval.atAsOf && t('workshop.parts.timeline.atSnapshot'),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                          const chosen = intervalKey(interval) === selected
+                          const current = !interval.end
+                          const border =
+                            current && !interval.atAsOf && !chosen ? 'border-accent-DEFAULT' : 'border-current'
+                          const tone =
+                            interval.atAsOf || chosen
+                              ? 'bg-accent-DEFAULT/20 text-accent-DEFAULT'
+                              : current
+                                ? 'bg-accent-DEFAULT text-white'
+                                : 'bg-neutral-300 dark:bg-neutral-600'
+                          return (
+                            <button
+                              key={intervalKey(interval)}
+                              type="button"
+                              aria-label={described}
+                              title={described}
+                              aria-pressed={chosen}
+                              aria-current={interval.atAsOf ? 'date' : undefined}
+                              className={`absolute top-1/2 flex h-5 min-w-3 -translate-y-1/2 cursor-pointer items-center justify-between overflow-hidden ${border} ${openStart ? '' : 'rounded-s-sm'} ${openEnd ? '' : 'rounded-e-sm'} focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-DEFAULT ${interval.atAsOf ? 'border-2' : 'border'} ${openStart ? 'border-s-0' : ''} ${openEnd ? 'border-e-0' : ''} ${chosen ? 'ring-2 ring-current ring-offset-1 ring-offset-white dark:ring-offset-neutral-950' : ''} ${tone} ${interval.atAsOf || chosen || current ? '' : 'text-neutral-700 dark:text-neutral-300'}`}
+                              style={{
+                                // A bar at its minimum width ends at the edge of the chart instead of running past it.
+                                insetInlineStart: start < 90 ? `${start}%` : `min(${start}%, 100% - 0.75rem)`,
+                                width: `${width}%`,
+                              }}
+                              onClick={() => select(interval)}
+                            >
+                              {openStart && <OpenEdge side="start" />}
+                              {openEnd && <OpenEdge side="end" />}
+                              {openStart ? <ArrowLeft className="size-3 shrink-0" aria-hidden="true" /> : <span />}
+                              {chosen && <Check className="size-3 shrink-0" aria-hidden="true" />}
+                              {lane.parts.length > 1 && (
+                                <span className="truncate px-0.5 text-xs leading-none" aria-hidden="true">
+                                  {lane.parts.indexOf(id) + 1}
+                                </span>
+                              )}
+                              {openEnd ? <ArrowRight className="size-3 shrink-0" aria-hidden="true" /> : <span />}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))}
               </div>
             ))}
           </div>

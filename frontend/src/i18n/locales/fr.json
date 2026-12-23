@@ -6869,6 +6869,7 @@
     "parts": {
       "loading": "Chargement des pièces…",
       "loadMore": "Afficher la suite",
+      "otherGroup": "Autres pièces",
       "unnamedPart": "Pièce",
       "status": {
         "new": "Jamais montée",
@@ -6918,6 +6919,8 @@
         "list": "Liste",
         "empty": "Aucun intervalle de montage confirmé sur la période.",
         "dateAxis": "Dates",
+        "group": "Ensemble",
+        "allGroups": "Tous les ensembles",
         "span": "Du {{from}} au {{through}}",
         "ongoing": "aujourd’hui",
         "atSnapshot": "Montée à la date de référence",
@@ -6929,6 +6932,8 @@
         "legendMounted": "Monté",
         "legendRemoved": "Démonté",
         "legendSnapshot": "Date de référence",
+        "partCount_one": "{{count}} pièce",
+        "partCount_other": "{{count}} pièces",
         "earlier": "{{date}} ou avant",
         "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
         "legendOpen": "Début ou fin ouverts"

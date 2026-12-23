@@ -6869,6 +6869,7 @@
     "parts": {
       "loading": "Loading parts…",
       "loadMore": "Load more",
+      "otherGroup": "Other parts",
       "unnamedPart": "Part",
       "status": {
         "new": "Never mounted",
@@ -6918,6 +6919,8 @@
         "list": "List",
         "empty": "No confirmed mounting intervals in this period.",
         "dateAxis": "Dates",
+        "group": "Assembly group",
+        "allGroups": "All assembly groups",
         "span": "{{from}} to {{through}}",
         "ongoing": "ongoing",
         "atSnapshot": "Mounted at snapshot",
@@ -6929,6 +6932,8 @@
         "legendMounted": "Mounted",
         "legendRemoved": "Removed",
         "legendSnapshot": "Snapshot date",
+        "partCount_one": "{{count}} part",
+        "partCount_other": "{{count}} parts",
         "earlier": "{{date}} or earlier",
         "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
         "legendOpen": "Start or end open"
