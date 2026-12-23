@@ -25,7 +25,10 @@ export default function GearDetailTabs({ gear, costSummary, onSportsSave }: Gear
   const { t } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const rawTab = searchParams.get('tab')
+  // Workshop addresses name the overview and its sections; they open the matching original tab.
+  const section = searchParams.get('section')
+  const requestedTab = searchParams.get('tab')
+  const rawTab = !requestedTab || requestedTab === 'overview' ? section : requestedTab
   const activeTab = TABS.find(tab => tab === rawTab) ?? 'stammdaten'
   const focusComponentId = searchParams.get('component')
   const schema = getActiveSchema()
@@ -34,7 +37,12 @@ export default function GearDetailTabs({ gear, costSummary, onSportsSave }: Gear
   const isBike = gearTypeScope(schema, gear.type, gear.scope) === 'bike'
   const components = gear.components ?? []
   const hasComponentHierarchy = components.some(component => component.parent_component_id)
-  const displayedTab = activeTab === 'setups' && !isBike ? 'components' : activeTab
+  const displayedTab =
+    activeTab === 'setups' && !isBike
+      ? 'components'
+      : activeTab === 'geometry' && !hasGeometry
+        ? 'stammdaten'
+        : activeTab
 
   function switchTab(tab: string) {
     setSearchParams(prev => {
