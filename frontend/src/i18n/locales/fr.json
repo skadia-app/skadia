@@ -6694,6 +6694,16 @@
       "errors": {
         "above": "Règle d’abord les points indiqués plus haut dans le formulaire."
       },
+      "ownType": {
+        "title": "Type de pièce personnel",
+        "name": "Nom du type",
+        "copyFrom": "Reprendre les valeurs par défaut de",
+        "fields": "Autres champs, séparés par des virgules",
+        "help": "Le type est enregistré dans ton catalogue et s’applique aux nouvelles pièces. Tu le confirmes d’abord.",
+        "create": "Créer le type",
+        "group": "Groupe",
+        "noGroup": "Autres pièces (sans valeurs par défaut)"
+      },
       "decimalReading": "Lu comme {{value}}"
     },
     "changes": {

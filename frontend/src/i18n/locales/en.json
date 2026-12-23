@@ -6694,6 +6694,16 @@
       "errors": {
         "above": "Settle the notes further up in the form first."
       },
+      "ownType": {
+        "title": "Own part type",
+        "name": "Type name",
+        "copyFrom": "Take defaults from",
+        "fields": "More fields, separated by commas",
+        "help": "The type is saved in your catalog and applies to newly added parts. You confirm it first.",
+        "create": "Create type",
+        "group": "Group",
+        "noGroup": "Other parts (no defaults)"
+      },
       "decimalReading": "Read as {{value}}"
     },
     "changes": {

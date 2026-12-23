@@ -6694,6 +6694,16 @@
       "errors": {
         "above": "Resuelve primero los avisos de más arriba en el formulario."
       },
+      "ownType": {
+        "title": "Tipo de pieza propio",
+        "name": "Nombre del tipo",
+        "copyFrom": "Tomar valores predeterminados de",
+        "fields": "Más campos, separados por comas",
+        "help": "El tipo se guarda en tu catálogo y se aplica a las piezas nuevas. Primero lo confirmas.",
+        "create": "Crear tipo",
+        "group": "Grupo",
+        "noGroup": "Otras piezas (sin valores predeterminados)"
+      },
       "decimalReading": "Leído como {{value}}"
     },
     "changes": {

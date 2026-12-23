@@ -6694,6 +6694,16 @@
       "errors": {
         "above": "Kläre zuerst die Hinweise oben im Formular."
       },
+      "ownType": {
+        "title": "Eigener Teiletyp",
+        "name": "Typname",
+        "copyFrom": "Vorgaben übernehmen von",
+        "fields": "Weitere Felder, mit Komma getrennt",
+        "help": "Der Typ wird in deinem Katalog gespeichert und gilt für neu angelegte Teile. Du bestätigst ihn vorher.",
+        "create": "Typ anlegen",
+        "group": "Gruppe",
+        "noGroup": "Weitere Teile (ohne Vorgaben)"
+      },
       "decimalReading": "Gelesen als {{value}}"
     },
     "changes": {

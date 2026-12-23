@@ -6694,6 +6694,16 @@
       "errors": {
         "above": "Risolvi prima i punti indicati più in alto nel modulo."
       },
+      "ownType": {
+        "title": "Tipo di componente personale",
+        "name": "Nome del tipo",
+        "copyFrom": "Riprendi i valori predefiniti da",
+        "fields": "Altri campi, separati da virgole",
+        "help": "Il tipo viene salvato nel tuo catalogo e vale per i nuovi componenti. Prima lo confermi.",
+        "create": "Crea tipo",
+        "group": "Gruppo",
+        "noGroup": "Altri componenti (senza valori predefiniti)"
+      },
       "decimalReading": "Letto come {{value}}"
     },
     "changes": {
