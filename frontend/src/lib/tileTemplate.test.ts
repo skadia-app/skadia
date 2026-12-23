@@ -12,6 +12,7 @@ import {
   type TileCoordinate,
   tileTemplateError,
   translateTileTemplate,
+  withTime,
 } from './tileTemplate'
 
 // Also read by the API tests, so both sides accept and reject the same addresses.
@@ -66,7 +67,7 @@ describe('tileTemplateError', () => {
 
   it('leaves the stored address and an empty field alone', () => {
     const older = 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png'
-    const direct = (address: string) => ({ url_template: address, proxy_through_backend: false })
+    const direct = (address: string) => ({ url_template: address, proxy_through_backend: false, role: 'base' as const })
     expect(changedTileTemplateError(direct(older), direct(older))).toBeNull()
     expect(changedTileTemplateError(direct(older), direct('https://tiles.example.org/{z}/{x}/{y}.png'))).toBe(
       'multiple_switches',
@@ -86,8 +87,8 @@ describe('tileTemplateError', () => {
     })
 
     it('checks the stored address again when the choice changes', () => {
-      const proxied = { url_template: plain, proxy_through_backend: true }
-      const direct = { url_template: plain, proxy_through_backend: false }
+      const proxied = { url_template: plain, proxy_through_backend: true, role: 'base' as const }
+      const direct = { url_template: plain, proxy_through_backend: false, role: 'base' as const }
       expect(changedTileTemplateError(proxied, proxied)).toBeNull()
       expect(changedTileTemplateError(direct, proxied)).toBe('proxy_required')
       expect(changedTileTemplateError(direct, direct)).toBeNull()
@@ -98,7 +99,7 @@ describe('tileTemplateError', () => {
   it('accepts an address that is translated when the field is left', () => {
     expect(
       changedTileTemplateError(
-        { url_template: 'https://tiles.example.org/{zoom}/{x}/{y}.png', proxy_through_backend: false },
+        { url_template: 'https://tiles.example.org/{zoom}/{x}/{y}.png', proxy_through_backend: false, role: 'base' },
         undefined,
       ),
     ).toBeNull()
@@ -118,6 +119,43 @@ describe('fillTileTemplate', () => {
 
   it.each(['{r}', '{Y}', '{unknown}', '{constructor}'])('returns null for %s', placeholder => {
     expect(fillTileTemplate(`https://t.example.org/{z}/{x}/${placeholder}`, { z: 3, x: 4, y: 2 }, 256)).toBeNull()
+  })
+})
+
+describe('a map with a choice of times', () => {
+  const template = 'https://{switch:a,b}.example.org/wms?LAYERS=rain&TIME={time}&BBOX={bbox-epsg-3857}#x&TIME'
+  const layer = { url_template: template, proxy_through_backend: false, role: 'overlay' as const }
+
+  it('leaves out the parameter for the current state, also in the middle of the address', () => {
+    expect(withTime(template, null)).toBe(
+      'https://{switch:a,b}.example.org/wms?LAYERS=rain&BBOX={bbox-epsg-3857}#x&TIME',
+    )
+    expect(mapTileAddresses(template, 256).tiles).toEqual([
+      'https://a.example.org/wms?LAYERS=rain&BBOX={bbox-epsg-3857}#x&TIME',
+      'https://b.example.org/wms?LAYERS=rain&BBOX={bbox-epsg-3857}#x&TIME',
+    ])
+    expect(withTime('https://example.org/wms?time={time}&BBOX={bbox-epsg-3857}', null)).toBe(
+      'https://example.org/wms?BBOX={bbox-epsg-3857}',
+    )
+  })
+
+  it('fills in a time so that it stays one value', () => {
+    expect(mapTileAddresses(template, 256, '2031-05-01T10:00:00+02:00&x=$&').tiles[0]).toBe(
+      'https://a.example.org/wms?LAYERS=rain&TIME=2031-05-01T10:00:00%2B02:00%26x%3D%24%26&BBOX={bbox-epsg-3857}#x&TIME',
+    )
+  })
+
+  it('has to be an overlay that the browser loads', () => {
+    expect(changedTileTemplateError(layer, null)).toBeNull()
+    for (const other of [{ proxy_through_backend: true }, { role: 'base' as const }]) {
+      expect(changedTileTemplateError({ ...layer, ...other }, null)).toBe('time_requires_direct_overlay')
+      expect(changedTileTemplateError({ ...layer, ...other }, layer)).toBe('time_requires_direct_overlay')
+    }
+  })
+
+  it('does not check a stored address again when only the role changes', () => {
+    const older = { ...layer, url_template: 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png' }
+    expect(changedTileTemplateError({ ...older, role: 'base' }, older)).toBeNull()
   })
 })
 

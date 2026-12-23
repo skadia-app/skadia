@@ -10,6 +10,7 @@ import {
   MAX_ZOOM_LIMIT,
   TILE_SIZE,
   translateTileTemplate,
+  usesTime,
 } from '@/lib/tileTemplate'
 
 /** What the forms for maps of the installation and for own maps have in common. */
@@ -251,6 +252,7 @@ export function layerFormValues<SourceKind extends MapLayerSourceKind>(
     bounds_north: north,
     default_opacity: Number(form.default_opacity_pct),
     labels_peaks: form.labels_peaks,
+    time_mode: usesTime(address.template) ? ('wms' as const) : ('none' as const),
     proxy_through_backend: proxied,
     auth_header: (proxied && form.auth_header.trim()) || null,
     // An empty field is not sent, which keeps the stored key.
@@ -265,7 +267,7 @@ export function newLayerFormValues<SourceKind extends MapLayerSourceKind>(form: 
 }
 
 type ComparedValues = Record<AreaField, number | null> &
-  Partial<Pick<ReturnType<typeof layerFormValues>, 'url_template' | 'auth_secret'>>
+  Partial<Pick<ReturnType<typeof layerFormValues>, 'url_template' | 'time_mode' | 'auth_secret'>>
 
 /**
  * The values that differ, so a form does not overwrite what somebody else
@@ -285,6 +287,8 @@ export function changedValues<Values extends ComparedValues>(
     for (const field of AREA_FIELDS) changes[field] = values[field]
   }
   if (changes.auth_secret) changes.url_template = values.url_template
+  // Whether a map has a choice of times follows from its address.
+  if (changes.url_template !== undefined) changes.time_mode = values.time_mode
   if (changes.auth_secret === null) changes.enabled = false
   return changes
 }

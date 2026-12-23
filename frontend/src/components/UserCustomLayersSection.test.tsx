@@ -173,6 +173,7 @@ describe('UserCustomLayersSection', () => {
     await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledOnce())
     expect(mockCreateUserMapLayer.mock.calls[0][0]).toEqual({
       ...findMapLayerTemplate({ source_kind: 'raster_tiles', url_template: BAVARIA_AERIAL })?.layer,
+      time_mode: 'none',
       proxy_through_backend: false,
       auth_header: null,
       name: 'Luftbild Bayern',
@@ -349,6 +350,18 @@ describe('UserCustomLayersSection', () => {
       fireEvent.click(choice())
       fireEvent.click(save())
       await waitFor(() => expect(mockPatchUserMapLayer).toHaveBeenCalledWith(1, { proxy_through_backend: true }))
+    })
+
+    it('is refused with a reason for a map with a choice of times', async () => {
+      const url_template = 'https://maps.example.org/wms?TIME={time}&BBOX={bbox-epsg-3857}'
+      await edit({ ...makeLayer(1, 'Layer A'), role: 'overlay', time_mode: 'wms', url_template })
+      expect(screen.queryByText(/^Eine Zeitauswahl mit {time}/)).not.toBeInTheDocument()
+      fireEvent.click(choice())
+      expect(screen.getByText(/^Eine Zeitauswahl mit {time}/)).toBeInTheDocument()
+      expect(save()).toBeDisabled()
+      fireEvent.click(choice())
+      expect(screen.queryByText(/^Eine Zeitauswahl mit {time}/)).not.toBeInTheDocument()
+      expect(save()).toBeEnabled()
     })
 
     it('explains a server that is not opened', async () => {

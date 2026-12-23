@@ -30,11 +30,22 @@ interface OverlayView {
   visible: boolean
 }
 
-/** The overlay of a raster map, null when it has no zoom level to show. */
-export function rasterOverlay(layer: MapLayer): MapOverlay | null {
-  const id = mapLayerId(layer)
-  const source = buildRasterSource(layer)
-  return source && { sources: { [id]: source }, layers: [{ id, type: 'raster', source: id }] }
+/** The ids of an overlay start with this when it has several sources or layers, or shows a time. */
+export const overlayPrefix = (id: string): string => `${id}:`
+
+/**
+ * The overlay of a raster map for a time or the current state, null when it has
+ * no zoom level to show. Two times can be on the map together.
+ */
+export function rasterOverlay(layer: MapLayer, time: string | null): MapOverlay | null {
+  const id = time === null ? mapLayerId(layer) : `${overlayPrefix(mapLayerId(layer))}${time}`
+  const source = buildRasterSource(layer, time)
+  if (!source) return null
+  // One time replaces the other at once.
+  const paint = layer.time_mode === 'wms' && {
+    paint: { 'raster-fade-duration': 0, 'raster-opacity-transition': { duration: 0 } },
+  }
+  return { sources: { [id]: source }, layers: [{ id, type: 'raster', source: id, ...paint }] }
 }
 
 /** The opacity of a layer at `percent`, as paint properties. */
@@ -44,9 +55,6 @@ function opacityPaint({ type, paint }: OverlayLayerSpecification, percent: numbe
 }
 
 const visibility = (visible: boolean) => (visible ? 'visible' : 'none')
-
-/** The ids of an overlay start with this when it has several sources or layers. */
-export const overlayPrefix = (id: string): string => `${id}:`
 
 /** The layers of the map that belong to the overlay `id`, in drawing order. */
 export const layersOfOverlay = (map: MapLibreMap, id: string): string[] =>
@@ -83,6 +91,10 @@ export function addOverlay(
   }
   return overlay.layers.length - drawnLayers(map, overlay).length
 }
+
+/** Whether the map has everything of an overlay that it can show at the moment. */
+export const isOverlayLoaded = (map: MapLibreMap, overlay: MapOverlay): boolean =>
+  Object.keys(overlay.sources).every(id => !map.getSource(id) || map.isSourceLoaded(id))
 
 export function setOverlayOpacity(map: MapLibreMap, overlay: MapOverlay, percent: number): void {
   for (const layer of drawnLayers(map, overlay)) {

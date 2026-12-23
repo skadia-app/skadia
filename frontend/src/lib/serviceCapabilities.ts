@@ -26,6 +26,8 @@ export interface MapServiceLayer {
   styles: { name: string; title: string }[]
   /** Hides everything below it, so it is meant as a base map. */
   opaque: boolean
+  /** The times it can be drawn for, as the service lists them; null when it has none. */
+  times: string | null
   problem: LayerProblem | null
 }
 

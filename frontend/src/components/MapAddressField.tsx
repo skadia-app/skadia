@@ -10,6 +10,7 @@ import {
   changedTileTemplateError,
   hasTileZoomRange,
   type TileSourceChoice,
+  type TileTemplateErrorCode,
   translateTileTemplate,
 } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
@@ -191,6 +192,15 @@ interface MapAddressFieldProps {
  */
 const EDITING_INPUT = /^(?:insertText|insertCompositionText|delete|history)/
 
+/** Whether another choice in the form can have made an address wrong that nobody has just entered. */
+const isWrongByChoice = (
+  error: TileTemplateErrorCode | null,
+  form: MapLayerForm,
+  stored: TileSourceChoice | null | undefined,
+): boolean =>
+  error === 'time_requires_direct_overlay' ||
+  (stored != null && stored.proxy_through_backend !== form.proxy_through_backend)
+
 /** Time without a key press after which an unfinished address is explained. */
 export const ADDRESS_ERROR_DELAY_MS = 700
 
@@ -223,8 +233,7 @@ export default function MapAddressField({
   const viewportReady = useAccountMapViewport(tiles.area !== null || userId === ANONYMOUS_USER_ID ? undefined : userId)
   const error = changedTileTemplateError(form, stored)
   const empty = address.trim() === ''
-  // Undoing the choice can make the stored address one that cannot be saved.
-  const choiceChanged = stored != null && stored.proxy_through_backend !== proxied
+  const choiceChanged = isWrongByChoice(error, form, stored)
   // Clicking the test button also leaves the field, which translates the address.
   const usable = empty || error !== null ? null : (values.url_template ?? null)
   const tested = proxied ? proxiedTiles : usable
@@ -313,6 +322,7 @@ export default function MapAddressField({
           <p>{t('mapLayers.address.helpTiles')}</p>
           <p>{t('mapLayers.address.helpWms')}</p>
           <code className="block break-all text-neutral-700 dark:text-neutral-300">{WMS_EXAMPLE}</code>
+          <p>{t('mapLayers.address.helpTime')}</p>
         </div>
       </details>
       <AddressTest

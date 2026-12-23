@@ -33,11 +33,11 @@ export function layerTileTemplate(
   return `${getLayerTileBaseUrl(layer)}/{z}/{x}/{y}?tv=${version}`
 }
 
-/** Raster source of a layer with `source_kind: 'raster_tiles'`. */
-export function buildRasterSource(layer: MapLayer): RasterSourceSpecification | null {
+/** Raster source of a layer with `source_kind: 'raster_tiles'`. `time` is null for the current state. */
+export function buildRasterSource(layer: MapLayer, time: string | null = null): RasterSourceSpecification | null {
   const template = layerTileTemplate(layer)!
   if (!hasTileZoomRange(template, layer.min_zoom, layer.max_zoom)) return null
-  const { tiles, scheme } = mapTileAddresses(template, layerTileSize(layer))
+  const { tiles, scheme } = mapTileAddresses(template, layerTileSize(layer), time)
   const bounds = layerArea(layer)
   const minzoom = lowestTileZoom(template, layer.min_zoom)
   return {

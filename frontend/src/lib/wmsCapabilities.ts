@@ -111,6 +111,7 @@ interface Inherited {
   fixedSize: [width: number | null, height: number | null]
   area: MapArea | null
   resolutions: Resolutions
+  times: string | null
   credit: Credit | null
 }
 
@@ -120,6 +121,14 @@ function ownCredit(layer: Element): Credit | null {
   if (!title) return null
   const url = link(descend(attribution, 'OnlineResource'))
   return { title, url: url && isWebAddress(url) ? url : null }
+}
+
+/** The values of the time dimension. The older version writes them in an element of their own. */
+function ownTimes(layer: Element): string | null {
+  const [values] = children(layer, 'Extent', 'Dimension').filter(
+    dimension => dimension.getAttribute('name')?.toLowerCase() === 'time' && dimension.textContent?.trim(),
+  )
+  return values?.textContent?.trim() ?? null
 }
 
 const isUsual = (code: string) => code.toUpperCase() === 'EPSG:3857'
@@ -165,6 +174,7 @@ function inherit(layer: Element, from: Inherited): Inherited {
     fixedSize: [ownSize(layer, 'fixedWidth', from.fixedSize[0]), ownSize(layer, 'fixedHeight', from.fixedSize[1])],
     area: area === undefined ? from.area : area,
     resolutions: { ...from.resolutions, ...ownResolutions(layer) },
+    times: ownTimes(layer) ?? from.times,
     credit: ownCredit(layer) ?? from.credit,
   }
 }
@@ -195,6 +205,7 @@ function readLayer(layer: Element, from: Inherited, requests: WmsRequests, found
       minZoom: zoom?.[0] ?? 0,
       maxZoom: zoom?.[1] ?? DEFAULT_MAX_ZOOM,
       credit: here.credit,
+      times: here.times,
       problem: problems.find(([, applies]) => applies)?.[0] ?? null,
     })
   }
@@ -218,6 +229,7 @@ const NOTHING_INHERITED: Inherited = {
   fixedSize: [null, null],
   area: null,
   resolutions: { finest: null, coarsest: null },
+  times: null,
   credit: null,
 }
 
@@ -287,6 +299,7 @@ function layerForm(
       projection,
       format: preferredFormat(service.formats, role),
       transparent: role === 'overlay',
+      withTime: role === 'overlay' && layers.some(layer => layer.times !== null),
     }),
     provider: service.provider,
     credits: layers.flatMap(layer => layer.credit ?? []),

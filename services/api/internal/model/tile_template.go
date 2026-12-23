@@ -37,6 +37,7 @@ const (
 	TileTemplatePlaceholderInHost      = "placeholder_in_host"
 	TileTemplateCredentials            = "credentials_in_url"
 	TileTemplateUnsupportedProjection  = "unsupported_projection"
+	TileTemplateInvalidTime            = "invalid_time_placeholder"
 )
 
 const (
@@ -46,6 +47,7 @@ const (
 	// looked up when an address is saved.
 	tileTemplateMaxServers = 20
 	bboxPlaceholder        = "{bbox-epsg-3857}"
+	timePlaceholder        = "{time}"
 )
 
 // TileCoordinate names a tile by zoom, column and row, counted from the
@@ -66,6 +68,8 @@ var tilePlaceholders = map[string]func(tile TileCoordinate, tileSize int) string
 	"{height}":      func(_ TileCoordinate, tileSize int) string { return strconv.Itoa(tileSize) },
 	// Standard resolution.
 	"{ratio}": func(TileCoordinate, int) string { return "" },
+	// The parameter is dropped before an address is filled.
+	timePlaceholder: func(TileCoordinate, int) string { return "" },
 }
 
 func (t TileCoordinate) rowFromBottom() int { return 1<<t.Z - 1 - t.Y }
@@ -167,6 +171,9 @@ func checkTileTemplate(tpl string, plainHTTP bool) (names []string, seen map[str
 		return nil, nil, err
 	}
 	if err := checkTileAddressing(seen); err != nil {
+		return nil, nil, err
+	}
+	if err := checkTimeParameter(tpl, seen); err != nil {
 		return nil, nil, err
 	}
 	if !reWebScheme.MatchString(tpl) {
@@ -378,7 +385,61 @@ func validAuthority(authority string) bool {
 	return err == nil
 }
 
+// splitQuery splits an address before the "?", in the parts of its query and
+// before the "#". There are no parts without a query.
+func splitQuery(address string) (start string, parts []string, fragment string) {
+	if at := strings.IndexByte(address, '#'); at >= 0 {
+		address, fragment = address[:at], address[at:]
+	}
+	start, query, found := strings.Cut(address, "?")
+	if found {
+		parts = strings.Split(query, "&")
+	}
+	return start, parts, fragment
+}
+
+func isTimeParameter(part string) bool {
+	name, value, _ := strings.Cut(part, "=")
+	return strings.EqualFold(name, "time") && value == timePlaceholder
+}
+
+// usesTime reports whether the web interface can choose the time an address
+// shows.
+func usesTime(tpl string) bool {
+	return strings.Contains(tpl, timePlaceholder)
+}
+
+// checkTimeParameter accepts {time} only as the whole parameter TIME={time} of a
+// map service address, and only once, so that the parameter can be left out.
+func checkTimeParameter(tpl string, seen map[string]bool) error {
+	if !usesTime(tpl) {
+		return nil
+	}
+	_, parts, _ := splitQuery(tpl)
+	named := 0
+	for _, part := range parts {
+		if name, _, _ := strings.Cut(part, "="); strings.EqualFold(name, "time") {
+			named++
+		}
+	}
+	if seen[bboxPlaceholder] && named == 1 && strings.Count(tpl, timePlaceholder) == 1 && slices.ContainsFunc(parts, isTimeParameter) {
+		return nil
+	}
+	return &TileTemplateError{TileTemplateInvalidTime, "{time} may occur only once, as TIME={time} next to " + bboxPlaceholder}
+}
+
+// withoutTime leaves out the parameter TIME={time}. A map service then shows its
+// current state.
+func withoutTime(tpl string) string {
+	if !usesTime(tpl) {
+		return tpl
+	}
+	start, parts, fragment := splitQuery(tpl)
+	return start + "?" + strings.Join(slices.DeleteFunc(parts, isTimeParameter), "&") + fragment
+}
+
 func fillTileTemplate(tpl, server string, tile TileCoordinate, tileSize int, secret string) string {
+	tpl = withoutTime(tpl)
 	return reTilePlaceholder.ReplaceAllStringFunc(tpl, func(m string) string {
 		if m == secretPlaceholder {
 			return escapeSecret(secret)

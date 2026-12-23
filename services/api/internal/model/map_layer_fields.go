@@ -42,6 +42,10 @@ type MapLayerFields struct {
 	// address does or the server asks for no key.
 	AuthHeader *string `json:"auth_header,omitempty"`
 
+	// TimeMode is "wms" if the address has TIME={time}, so that the web interface
+	// can choose the time a map service shows, and "none" otherwise.
+	TimeMode string `json:"time_mode"`
+
 	DefaultOpacity int16 `json:"default_opacity"`
 	Enabled        bool  `json:"enabled"`
 	SortOrder      int32 `json:"sort_order"`
@@ -67,8 +71,8 @@ func (s MapLayerScope) String() string {
 
 // newMapLayerDefaults are the settings of a new layer that does not name them.
 var newMapLayerDefaults = map[MapLayerScope]MapLayerFields{
-	InstanceMapLayer: {TileSize: 256},
-	OwnMapLayer:      {Role: "overlay", SourceKind: "raster_tiles", TileSize: 256, Enabled: true},
+	InstanceMapLayer: {TileSize: 256, TimeMode: "none"},
+	OwnMapLayer:      {Role: "overlay", SourceKind: "raster_tiles", TileSize: 256, TimeMode: "none", Enabled: true},
 }
 
 // NewMapLayerFields returns the settings of a new layer from values, a decoded
@@ -203,6 +207,11 @@ var (
 				}
 			},
 			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return validAuthHeader(f.AuthHeader) },
+		},
+		{
+			name: "time_mode", code: "invalid_time_mode", rule: "must be 'none' or 'wms'",
+			ref:   func(f *MapLayerFields) any { return &f.TimeMode },
+			valid: func(f *MapLayerFields, _ MapLayerScope) bool { return f.TimeMode == "none" || f.TimeMode == "wms" },
 		},
 		{
 			name: "default_opacity", code: "invalid_opacity", rule: "must be an integer between 0 and 100",
@@ -348,14 +357,14 @@ func (f *MapLayerFields) dropTileSettings() error {
 		return nil
 	}
 	for _, field := range mapLayerFields {
-		if (field.name == "tile_size" || slices.Contains(mapLayerBoundsFields, field.name)) && !field.valid(f, InstanceMapLayer) {
+		if (field.name == "tile_size" || field.name == "time_mode" || slices.Contains(mapLayerBoundsFields, field.name)) && !field.valid(f, InstanceMapLayer) {
 			return field.invalid()
 		}
 	}
 	if err := checkMapLayerBounds(f, InstanceMapLayer); err != nil {
 		return err
 	}
-	f.TileSize = newMapLayerDefaults[InstanceMapLayer].TileSize
+	f.TileSize, f.TimeMode = newMapLayerDefaults[InstanceMapLayer].TileSize, newMapLayerDefaults[InstanceMapLayer].TimeMode
 	f.BoundsWest, f.BoundsSouth, f.BoundsEast, f.BoundsNorth = nil, nil, nil, nil
 	return nil
 }
@@ -447,6 +456,15 @@ var mapLayerRules = []mapLayerRule{
 	{mapLayerBoundsFields, checkMapLayerBounds},
 	{[]string{"source_kind", "proxy_through_backend"}, checkProxyKind},
 	{[]string{"url_template", "proxy_through_backend"}, checkDirectAddress},
+	{[]string{"url_template", "time_mode"}, checkTimeMode},
+	{[]string{"role", "proxy_through_backend", "time_mode"}, func(f *MapLayerFields, _ MapLayerScope) error {
+		// Mirrors a DB CHECK.
+		if f.TimeMode == "none" || f.Role == "overlay" && !f.ProxyThroughBackend {
+			return nil
+		}
+		return &MapLayerFieldError{"time_mode", "time_requires_direct_overlay",
+			errors.New("a map with a time must be an overlay and cannot use proxy_through_backend")}
+	}},
 }
 
 func incompleteBounds(missing string) error {
@@ -553,6 +571,14 @@ func checkDirectAddress(f *MapLayerFields, _ MapLayerScope) error {
 		}
 	}
 	return nil
+}
+
+func checkTimeMode(f *MapLayerFields, _ MapLayerScope) error {
+	if (f.URLTemplate != nil && usesTime(*f.URLTemplate)) == (f.TimeMode == "wms") {
+		return nil
+	}
+	return &MapLayerFieldError{"time_mode", "time_mode_mismatch",
+		errors.New("time_mode must be 'wms' if url_template contains {time}, and 'none' otherwise")}
 }
 
 // LayerAddressValidator checks the form of an address and the servers it names.

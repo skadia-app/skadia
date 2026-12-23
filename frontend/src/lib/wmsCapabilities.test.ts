@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MapLayerRole } from '@/api/mapLayers'
 import { wms111, wms130 } from '@/test/wmsService'
 import { parseMapService } from './mapService'
-import { changedTileTemplateError, tileTemplateError } from './tileTemplate'
+import { tileTemplateError } from './tileTemplate'
 import type { MapService } from './serviceCapabilities'
 
 const ENTERED = 'https://maps.example.org/wms'
@@ -62,6 +62,7 @@ describe('layers of a map service', () => {
       minZoom: 0,
       maxZoom: 22,
       credit: { title: 'Survey', url: null },
+      times: null,
       problem: null,
     })
     expect(second).toMatchObject({
@@ -313,6 +314,32 @@ describe('form fields for chosen layers', () => {
     const { url_template } = choose(from, 'a')
     expect(url_template.slice(0, start.length)).toBe(start)
     expect(url_template.match(/service=/gi)).toHaveLength(1)
-    expect(changedTileTemplateError({ url_template, proxy_through_backend: false }, null)).toBeNull()
+    expect(tileTemplateError(url_template, false)).toBeNull()
+  })
+})
+
+describe('a map service with times', () => {
+  const listed = '2031-05-01T00:00:00Z/2031-05-01T02:00:00Z/PT5M'
+
+  it('reads the times of both versions, also those of a group', () => {
+    const current = service(
+      `<Layer><Title>Radar</Title><Dimension name="elevation">0</Dimension><Dimension name="time" default="x"> ${listed} </Dimension>${plain('rain')}</Layer>${plain('relief')}`,
+    )
+    expect(current.layers.map(({ times }) => times)).toEqual([listed, null])
+    const older = read(
+      wms111({
+        layers: `<Layer><Title>All</Title><SRS>EPSG:3857</SRS>${plain('rain', `<Dimension name="time" units="ISO8601"/><Extent name="TIME">${listed}</Extent>`)}</Layer>`,
+      }),
+    )
+    expect(older.layers[0].times).toBe(listed)
+  })
+
+  it('leaves the choice of a time to overlays', () => {
+    const from = service(`${plain('relief')}${plain('rain', `<Dimension name="time">${listed}</Dimension>`)}`)
+    const overlay = combine(from, ['relief', 'rain'], 'overlay')!.url_template
+    expect(overlay).toMatch(/&TIME=\{time\}$/)
+    expect(tileTemplateError(overlay, false)).toBeNull()
+    expect(combine(from, ['rain'], 'base')!.url_template).not.toContain('TIME')
+    expect(combine(from, ['relief'], 'overlay')!.url_template).not.toContain('TIME')
   })
 })
