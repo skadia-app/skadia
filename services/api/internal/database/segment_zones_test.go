@@ -870,3 +870,265 @@ func TestZoneIsNotSavedWithoutHidingSegments(t *testing.T) {
 		t.Fatalf("zones = %v, %v; want none", zones, err)
 	}
 }
+
+// openZoneChange creates a zone at the start of segmentZoneInside in a
+// transaction that is still open.
+func (f *segmentZoneFixture) openZoneChange(t *testing.T) pgx.Tx {
+	t.Helper()
+	tx, err := f.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := ChangePrivacyZonesTx(t.Context(), tx, f.ownerID, func(tx pgx.Tx) error {
+		_, err := createPrivacyZoneOn(t.Context(), tx, f.ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil)
+		return err
+	}); err != nil {
+		t.Fatalf("ChangePrivacyZonesTx: %v", err)
+	}
+	return tx
+}
+
+// Whichever of a zone change and a segment step comes second sees the first.
+func TestZoneChangeAndSegmentStepAtTheSameTime(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	db := f.db
+	private := f.create(t, "private", segmentZoneInside)
+	route := f.routeCourse(t, "public")
+	steps := map[string]func(ctx context.Context, tx pgx.Tx) (string, error){
+		"publish": func(ctx context.Context, tx pgx.Tx) (string, error) {
+			_, _, _, err := db.publishSegmentTx(ctx, tx, private, f.ownerID, false, false)
+			return private, err
+		},
+		"create": func(ctx context.Context, tx pgx.Tx) (string, error) {
+			segment, err := db.createSegmentTx(ctx, tx, f.ownerID, objectAccessSegmentCreate("concurrent", "public", nil))
+			if err != nil {
+				return "", err
+			}
+			return segment.ID, nil
+		},
+		"create checkpoints": func(ctx context.Context, tx pgx.Tx) (string, error) {
+			course, err := createCheckpointCourseTx(ctx, tx, f.ownerID, &model.CheckpointCourseCreate{
+				Name: "concurrent checkpoints", SportGroup: "bike",
+				Controls: []model.CheckpointControl{
+					checkpointPoint(0, model.CheckpointControlStart, 7, 47, 30),
+					checkpointPoint(1, model.CheckpointControlFinish, 7.02, 47.02, 30),
+				},
+			}, "public")
+			if err != nil {
+				return "", err
+			}
+			return course.ID, nil
+		},
+		"publish a route": func(ctx context.Context, tx pgx.Tx) (string, error) {
+			publication, err := db.publishRouteSnapshotAsCourseTx(ctx, tx, route)
+			if err != nil {
+				return "", err
+			}
+			return publication.CourseSegmentID, nil
+		},
+	}
+	waitsForZone := func(t *testing.T, step func(ctx context.Context) error) {
+		t.Helper()
+		f.clearZones(t)
+		tx := f.openZoneChange(t)
+		done := make(chan error, 1)
+		go func() { done <- step(t.Context()) }()
+		waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+			t.Fatalf("step after the zone = %v, want a question", err)
+		}
+	}
+	for name, step := range steps {
+		t.Run(name+" waits for the zone", func(t *testing.T) {
+			waitsForZone(t, func(ctx context.Context) error {
+				return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+					_, err := step(ctx, tx)
+					return err
+				})
+			})
+		})
+		t.Run("zone waits for "+name, func(t *testing.T) {
+			f.clearZones(t)
+			tx, err := db.Pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background()) //nolint:errcheck
+			segmentID, err := step(t.Context(), tx)
+			if err != nil {
+				t.Fatalf("step before the zone: %v", err)
+			}
+			done := make(chan []model.SegmentRef, 1)
+			go func() {
+				_, hidden, err := db.CreatePrivacyZone(t.Context(), f.ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil)
+				if err != nil {
+					t.Errorf("CreatePrivacyZone: %v", err)
+				}
+				done <- hidden
+			}()
+			waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if hidden := segmentRefIDs(<-done); !slices.Equal(hidden, []string{segmentID}) {
+				t.Fatalf("hidden segments = %v, want %s", hidden, segmentID)
+			}
+		})
+	}
+	t.Run("new course waits for the zone", func(t *testing.T) {
+		segmentID := f.create(t, "public", segmentZoneOutside)
+		versionID := latestSegmentVersionID(t, db, segmentID)
+		waitsForZone(t, func(ctx context.Context) error {
+			_, err := db.UpdateSegmentVersionGeometry(ctx, segmentID, versionID, f.ownerID, false, model.SegmentGeometryUpdate{
+				OperationID: uuid.NewString(), TrackGeoJSON: json.RawMessage(segmentZoneInside), EquivalenceDecision: "new_group", Recalculate: true,
+			})
+			return err
+		})
+	})
+	t.Run("zone waits for new course", func(t *testing.T) {
+		f.clearZones(t)
+		segmentID := f.create(t, "public", segmentZoneOutside)
+		versionID := latestSegmentVersionID(t, db, segmentID)
+		// Rows that a new course needs halfway hold it up until the zone waits.
+		holder, err := db.Pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer holder.Rollback(context.Background()) //nolint:errcheck
+		if _, err := holder.Exec(t.Context(), `SELECT 1 FROM activity_trait_projection FOR UPDATE`); err != nil {
+			t.Fatalf("hold up the new course: %v", err)
+		}
+		changed := make(chan error, 1)
+		go func() {
+			_, err := db.UpdateSegmentVersionGeometry(t.Context(), segmentID, versionID, f.ownerID, false, model.SegmentGeometryUpdate{
+				OperationID: uuid.NewString(), TrackGeoJSON: json.RawMessage(segmentZoneInside), EquivalenceDecision: "new_group", Recalculate: true,
+			})
+			changed <- err
+		}()
+		change := waitForBlockedBackend(t, db, holder.Conn().PgConn().PID())
+		done := make(chan []model.SegmentRef, 1)
+		go func() {
+			_, hidden, err := db.CreatePrivacyZone(t.Context(), f.ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil)
+			if err != nil {
+				t.Errorf("CreatePrivacyZone: %v", err)
+			}
+			done <- hidden
+		}()
+		waitForBlockedBackend(t, db, change)
+		if err := holder.Rollback(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-changed; err != nil {
+			t.Errorf("new course before the zone: %v", err)
+		}
+		if hidden := segmentRefIDs(<-done); !slices.Equal(hidden, []string{segmentID}) {
+			t.Fatalf("hidden segments = %v, want %s", hidden, segmentID)
+		}
+	})
+	t.Run("second zone waits for the first", func(t *testing.T) {
+		f.clearZones(t)
+		segmentID := f.create(t, "public", segmentZoneInside)
+		tx := f.openZoneChange(t)
+		done := make(chan []model.SegmentRef, 1)
+		go func() {
+			_, hidden, err := db.CreatePrivacyZone(t.Context(), f.ownerID, "Inner", 47, 7, 20, model.DefaultPrivacyZoneColor, "circle", nil)
+			if err != nil {
+				t.Errorf("CreatePrivacyZone: %v", err)
+			}
+			done <- hidden
+		}()
+		waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if hidden := <-done; len(hidden) != 0 {
+			t.Fatalf("the second zone hid %v again", hidden)
+		}
+		if visibility, marked := f.visibility(t, segmentID); visibility != "private" || !marked {
+			t.Fatalf("segment is %s (marked %t), want private and marked", visibility, marked)
+		}
+	})
+}
+
+// A zone change holds up its owner only.
+func TestZoneChangeDoesNotHoldUpOtherAccounts(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	db := f.db
+	otherID := insertObjectAccessTestUser(t, db)
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, otherID)
+	})
+	segmentID := f.create(t, "public", segmentZoneInside)
+	collection := createTargetCollectionFixture(t, db, otherID, "of another account", "public", nil)
+	addTargetCollectionMemberFixture(t, db, otherID, collection.ID, "course", segmentID, "trail")
+	route := f.routeCourse(t, "public")
+
+	for name, create := range map[string]func(ctx context.Context) error{
+		"line": func(ctx context.Context) error {
+			_, err := db.CreateSegment(ctx, f.ownerID, objectAccessSegmentCreate("waiting", "public", nil))
+			return err
+		},
+		"route": func(ctx context.Context) error {
+			_, err := db.PublishRouteSnapshotAsCourse(ctx, route)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.clearZones(t)
+			tx := f.openZoneChange(t)
+			created := make(chan error, 1)
+			go func() { created <- create(t.Context()) }()
+			waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if _, err := db.CreateSegment(ctx, otherID, objectAccessSegmentCreate("elsewhere", "public", nil)); err != nil {
+				t.Errorf("another account cannot create a segment: %v", err)
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-created; !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+				t.Errorf("segment of the zone owner = %v, want a question", err)
+			}
+		})
+	}
+
+	t.Run("collection with a hidden segment", func(t *testing.T) {
+		f.clearZones(t)
+		publishTestSegment(t, db, segmentID, f.ownerID)
+		own, err := db.CreateSegment(t.Context(), otherID, objectAccessSegmentCreate("own", "public", nil))
+		if err != nil {
+			t.Fatalf("CreateSegment: %v", err)
+		}
+		tx := f.openZoneChange(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if _, err := db.AddTargetCollectionMember(ctx, otherID, collection.ID, model.TargetCollectionMemberCreate{
+			MemberKind: "course", MemberID: &own.ID, OriginKey: "manual", Role: "trail",
+		}); err != nil {
+			t.Errorf("another account cannot change its collection: %v", err)
+		}
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		summaries, err := db.ListTargetCollections(t.Context(), model.ListTargetCollectionsParams{UserID: otherID, Limit: 100})
+		if err != nil {
+			t.Fatalf("ListTargetCollections: %v", err)
+		}
+		if count := findTargetCollectionSummary(t, summaries, collection.ID).PublicMemberCount; count != 1 {
+			t.Fatalf("public members = %d, want the segment that is still public", count)
+		}
+	})
+}
+
+func (f *segmentZoneFixture) clearZones(t *testing.T) {
+	t.Helper()
+	if _, err := f.db.Pool.Exec(t.Context(), `DELETE FROM user_privacy_zones WHERE user_id = $1`, f.ownerID); err != nil {
+		t.Fatalf("clear zones: %v", err)
+	}
+}
