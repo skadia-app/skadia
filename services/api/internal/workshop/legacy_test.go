@@ -1,0 +1,129 @@
+package workshop
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+func legacyAt(day int) time.Time { return time.Date(2026, 1, day, 0, 0, 0, 0, time.UTC) }
+func legacyItem(id, gear, slot string) LegacyItem {
+	kind := PartTarget
+	if gear == "" {
+		kind = GearTarget
+	}
+	return LegacyItem{Target: Target{kind, id}, GearID: gear, Slot: slot, State: "active", Review: "none"}
+}
+func legacyReport(t *testing.T, e LegacyEvidence, rows ...Assignment) (LegacyReport, Timeline) {
+	t.Helper()
+	report, err := ReconcileLegacy(legacyAt(10), e, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeline, err := BuildTimeline(report.Baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report, timeline
+}
+func hasLegacyConflict(r LegacyReport, code string) bool {
+	return slices.ContainsFunc(r.Conflicts, func(c LegacyConflict) bool { return c.Code == code })
+}
+
+func TestLegacyStoredAssemblyAndConflictingCurrentPositions(t *testing.T) {
+	root := legacyItem("wheel", "g", "front")
+	root.State = "stored"
+	child := legacyItem("tire", "g", "rubber")
+	child.ParentID = "wheel"
+	cycle := legacyItem("cycle", "g", "")
+	cycle.ParentID = "cycle"
+	e := LegacyEvidence{Items: []LegacyItem{legacyItem("g", "", ""), root, child, cycle, legacyItem("a", "g", "rear"), legacyItem("b", "g", "rear")}}
+	r, tl := legacyReport(t, e)
+	if len(tl.Effective) != 0 || len(tl.Direct) != 1 || tl.Direct[0].ParentID != "wheel" || !hasLegacyConflict(r, "slot_conflict") || !hasLegacyConflict(r, "parent_cycle") {
+		t.Fatalf("unexpected %+v, %+v", tl, r.Conflicts)
+	}
+}
+
+func TestLegacySharedParentAndRepeatedFacts(t *testing.T) {
+	a, b, c, d, e := legacyItem("a", "g", "axle"), legacyItem("b", "g", "left"), legacyItem("c", "g", "right"), legacyItem("d", "g", "drive"), legacyItem("e", "g", "rear")
+	a.ParentID, b.ParentID, c.ParentID = "d", "a", "a"
+	r, tl := legacyReport(t, LegacyEvidence{Items: []LegacyItem{a, b, c, d, e, legacyItem("g", "", "")},
+		Locations: []LegacyLocation{{ID: "a", PartID: "e", GearID: "g", Start: legacyAt(2)}, {ID: "b", PartID: "e", GearID: "g", Start: legacyAt(2)}}})
+	if len(tl.Effective) != 6 || hasLegacyConflict(r, "parent_cycle") || !hasLegacyConflict(r, "duplicate_location") {
+		t.Fatalf("shared parent or duplicate lost %+v, %+v", tl, r.Conflicts)
+	}
+}
+
+func TestLegacyRetirementAndSubsequentTransfer(t *testing.T) {
+	old := legacyItem("p", "a", "drive")
+	old.State = "retired"
+	old.Retired = new(true)
+	old.RemovedAt = legacyAt(3)
+	next := legacyItem("q", "b", "")
+	evidence := LegacyEvidence{Items: []LegacyItem{legacyItem("a", "", ""), legacyItem("b", "", ""), old, next},
+		Locations: []LegacyLocation{{ID: "n", PartID: "q", GearID: "b", Start: legacyAt(5)}},
+		Swaps:     []LegacySwap{{ID: "1", GearID: "a", Slot: "drive", OldPartID: "p", NewPartID: "q", At: legacyAt(3)}, {ID: "2", GearID: "a", Slot: "drive", OldPartID: "p", NewPartID: "q", At: legacyAt(3)}}}
+	r, tl := legacyReport(t, evidence)
+	if len(tl.Effective) != 1 || tl.Effective[0].GearID != "b" || !hasLegacyConflict(r, "missing_predecessor_start") || !hasLegacyConflict(r, "duplicate_swap") {
+		t.Fatalf("unsafe inference or transfer lost %+v %+v", tl, r.Conflicts)
+	}
+	if !slices.ContainsFunc(r.Statuses, func(s LegacyStatus) bool {
+		return s.Target == old.Target && s.At.Equal(legacyAt(3)) && s.State == "retired"
+	}) {
+		t.Fatalf("missing retirement %+v", r.Statuses)
+	}
+}
+
+func TestLegacyFutureRemovalAndAmbiguousSwaps(t *testing.T) {
+	future := legacyItem("a", "g", "left")
+	future.InstalledAt = legacyAt(2)
+	future.RemovedAt = legacyAt(15)
+	next := legacyItem("new", "g", "rear")
+	e := LegacyEvidence{Items: []LegacyItem{legacyItem("g", "", ""), future, next},
+		Swaps: []LegacySwap{{ID: "a", GearID: "g", OldPartID: "x", NewPartID: "new", Slot: "rear", At: legacyAt(7)},
+			{ID: "b", GearID: "g", OldPartID: "y", NewPartID: "new", Slot: "rear", At: legacyAt(7)}}}
+	r, tl := legacyReport(t, e)
+	if len(tl.Effective) != 0 || !hasLegacyConflict(r, "swap_conflict") || !hasLegacyConflict(r, "status_conflict") {
+		t.Fatalf("unresolved facts became mounts %+v, %+v", tl, r.Conflicts)
+	}
+}
+
+// A fill cannot leave its assembly. Its dated location therefore lies in
+// its current parent from the start, while another child only proves the
+// root until the takeover. Without a known parent the fill stays a root.
+func TestLegacyFillFollowsItsAssembly(t *testing.T) {
+	wheel := legacyItem("wheel", "bike", "wheel_front")
+	wheel.InstalledAt = legacyAt(1)
+	tire := legacyItem("tire", "bike", "tire")
+	tire.ParentID, tire.InstalledAt = "wheel", legacyAt(1)
+	fill := legacyItem("fill", "bike", "sealant")
+	fill.ParentID, fill.InstalledAt = "wheel", legacyAt(3)
+	loose := legacyItem("loose", "bike", "sealant_rear")
+	loose.InstalledAt = legacyAt(4)
+	e := LegacyEvidence{Items: []LegacyItem{legacyItem("bike", "", ""), wheel, tire, fill, loose}, Fills: []string{"loose", "fill"}}
+	r, tl := legacyReport(t, e)
+	if len(r.Conflicts) != 0 {
+		t.Fatalf("conflicts %+v", r.Conflicts)
+	}
+	direct := map[string][]DirectSpan{}
+	for _, d := range tl.Direct {
+		direct[d.PartID] = append(direct[d.PartID], d)
+	}
+	if f := direct["fill"]; len(f) != 1 || f[0].ParentID != "wheel" || f[0].Slot != "sealant" || !f[0].Start.Equal(legacyAt(3)) || !f[0].End.IsZero() {
+		t.Fatalf("fill spans %+v", f)
+	}
+	if c := direct["tire"]; len(c) != 2 || c[0].GearID != "bike" || c[0].ParentID != "" || c[1].ParentID != "wheel" || !c[1].Start.Equal(legacyAt(10)) {
+		t.Fatalf("tire spans %+v", c)
+	}
+	if l := direct["loose"]; len(l) != 2 || l[0].GearID != "bike" || l[0].ParentID != "" || !l[0].Start.Equal(legacyAt(4)) || l[1].Slot != "sealant_rear" {
+		t.Fatalf("root fill spans %+v", l)
+	}
+	// Without the classification the fill reaches its parent at the takeover.
+	e.Fills = nil
+	_, tl = legacyReport(t, e)
+	if !slices.ContainsFunc(tl.Direct, func(d DirectSpan) bool {
+		return d.PartID == "fill" && d.ParentID == "wheel" && d.Start.Equal(legacyAt(10))
+	}) {
+		t.Fatalf("unclassified fill %+v", tl.Direct)
+	}
+}

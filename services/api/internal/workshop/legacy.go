@@ -1,10 +1,19 @@
 package workshop
 
 import (
+	"cmp"
+	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"time"
 )
+
+// LegacyReport is the immutable takeover record. Evidence retains even those
+// rows that cannot safely become mounts, statuses or balances.
+type LegacyReport struct {
+	Takeover
+}
 
 type LegacyEvidence struct {
 	Services  LegacyServices   `json:"services,omitzero"`
@@ -163,10 +172,147 @@ type LegacyConflict struct {
 	Rotation *LegacyPointRotation `json:"rotation,omitempty"`
 }
 
+// ErrLegacyUnbalanced marks legacy data that cannot be reconciled with the
+// dated history without losing or inventing values. Every
+// *LegacyReconcileError matches it. Other errors are not caused by the data.
+var ErrLegacyUnbalanced = errors.New("legacy data does not reconcile")
+
+// Reconciliation failure codes.
+const (
+	LegacyInvalidIdentity      = "invalid_identity"
+	LegacyUnresolvedAssignment = "unresolved_assignment"
+	LegacySourceTotals         = "source_totals"
+)
+
+// LegacyReconcileError names the reason the legacy data does not balance
+// and, where one row causes it, the gear or part of that row.
+type LegacyReconcileError struct {
+	Code   string
+	Metric Metric
+	Target Target
+}
+
+func (e *LegacyReconcileError) Error() string {
+	if e.Metric != "" {
+		return fmt.Sprintf("legacy data does not reconcile: %s (%s)", e.Code, e.Metric)
+	}
+	return "legacy data does not reconcile: " + e.Code
+}
+
+func (e *LegacyReconcileError) Is(target error) bool { return target == ErrLegacyUnbalanced }
+
 // LegacyInvalidTotal is the review point of a stored total that is no
 // valid count, e.g. a negative distance. The takeover treats it as unknown
 // and asks for the current counter reading instead (see LegacyReview).
 const LegacyInvalidTotal = "invalid_total"
+
+func unbalanced(code string, m Metric) error { return &LegacyReconcileError{Code: code, Metric: m} }
+
+func unbalancedAt(code string, m Metric, t Target) error {
+	return &LegacyReconcileError{Code: code, Metric: m, Target: t}
+}
+
+func (item LegacyItem) ref() LegacyReference {
+	if item.Target.Kind == GearTarget {
+		return LegacyReference{GearTarget, item.Target.ID}
+	}
+	return LegacyReference{legacyComponent, item.Target.ID}
+}
+
+func (r *LegacyReport) conflict(t Target, ref LegacyReference, code string) {
+	if c := (LegacyConflict{Target: t, Record: ref, Code: code, Source: ref.Kind}); !slices.Contains(r.Conflicts, c) {
+		r.Conflicts = append(r.Conflicts, c)
+	}
+}
+
+// ReconcileLegacy consumes a complete account snapshot. Sort by stable source
+// IDs so that the report is reproducible regardless of query order.
+func ReconcileLegacy(at time.Time, e LegacyEvidence, rows []Assignment) (LegacyReport, error) {
+	if at.IsZero() {
+		return LegacyReport{}, fmt.Errorf("missing takeover time")
+	}
+	// Normalize timestamp offsets without reordering or mutating the caller's rows.
+	e.Items = slices.Clone(e.Items)
+	e.Locations = slices.Clone(e.Locations)
+	e.Swaps = slices.Clone(e.Swaps)
+	e.Rotations = slices.Clone(e.Rotations)
+	e.Members = slices.Clone(e.Members)
+	e.Costs = slices.Clone(e.Costs)
+	e.Fills = slices.Compact(slices.Sorted(slices.Values(e.Fills)))
+	e.Currencies = slices.Compact(slices.Sorted(slices.Values(e.Currencies)))
+	for i, item := range e.Items {
+		e.Items[i].InstalledAt = item.InstalledAt.UTC()
+		e.Items[i].RemovedAt = item.RemovedAt.UTC()
+		e.Items[i].RetiredAt = item.RetiredAt.UTC()
+	}
+	for i, l := range e.Locations {
+		e.Locations[i].Start = l.Start.UTC()
+		e.Locations[i].End = l.End.UTC()
+	}
+	for i, s := range e.Swaps {
+		e.Swaps[i].At = s.At.UTC()
+	}
+	for i, m := range e.Members {
+		e.Members[i].LastSwappedAt = m.LastSwappedAt.UTC()
+	}
+	slices.SortFunc(e.Items, func(a, b LegacyItem) int {
+		return compareTargets(a.Target, b.Target)
+	})
+	slices.SortFunc(e.Locations, func(a, b LegacyLocation) int { return cmp.Or(a.Start.Compare(b.Start), cmp.Compare(a.ID, b.ID)) })
+	slices.SortFunc(e.Swaps, func(a, b LegacySwap) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
+	slices.SortFunc(e.Rotations, func(a, b LegacyRotation) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(e.Members, func(a, b LegacyMember) int {
+		return cmp.Or(cmp.Compare(a.GroupID, b.GroupID), cmp.Compare(a.Position, b.Position), cmp.Compare(a.ID, b.ID))
+	})
+	slices.SortFunc(e.Costs, func(a, b LegacyCost) int {
+		return cmp.Or(cmp.Compare(a.Record.Kind, b.Record.Kind), cmp.Compare(a.Record.ID, b.Record.ID))
+	})
+	r := LegacyReport{At: at.UTC(), Evidence: e, Baseline: []Change{}, Openings: []LegacyOpening{}, Statuses: []LegacyStatus{}, Conflicts: []LegacyConflict{}}
+	items := make(map[Target]LegacyItem, len(e.Items))
+	for _, item := range e.Items {
+		if _, ok := items[item.Target]; ok || !item.Target.valid() {
+			if item.Target.ID == "" {
+				return LegacyReport{}, unbalanced(LegacyInvalidIdentity, "")
+			}
+			return LegacyReport{}, unbalancedAt(LegacyInvalidIdentity, "", item.Target)
+		}
+		items[item.Target] = item
+	}
+	for _, row := range rows {
+		if _, ok := items[Target{GearTarget, row.GearID}]; !ok {
+			return LegacyReport{}, unbalancedAt(LegacyUnresolvedAssignment, "", Target{GearTarget, row.GearID})
+		}
+	}
+	if err := r.project(items); err != nil {
+		return LegacyReport{}, err
+	}
+	inactive := map[string]time.Time{}
+	for _, s := range r.Statuses {
+		if s.Target.Kind == GearTarget && s.State != "active" {
+			inactive[s.Target.ID] = s.At
+		}
+	}
+	conflicted := map[string]bool{}
+	for _, row := range rows {
+		if start, ok := inactive[row.GearID]; ok && !row.StartedAt.Before(start) && !row.IsGroupSecondary {
+			conflicted[row.GearID] = true
+		}
+	}
+	for _, item := range e.Items {
+		if item.Target.Kind == GearTarget && conflicted[item.Target.ID] {
+			r.conflict(item.Target, item.ref(), "activity_status_conflict")
+		}
+	}
+	timeline, err := BuildTimeline(r.Baseline)
+	if err != nil {
+		return LegacyReport{}, err
+	}
+	// The commit replays the same statuses and mounts.
+	if _, err = BuildLifecycle(timeline, r.statusChanges()); err != nil {
+		return LegacyReport{}, err
+	}
+	return r, nil
+}
 
 // sameLegacyTotal compares a stored legacy total with one recomputed from
 // activities. Both are sums of the same floating-point values in different
