@@ -257,7 +257,8 @@ export { TEMPERATURE_RANGE } // re-export for component usage
 /**
  * The training zones for an activity, chosen for each zone type in the order
  * the training load uses: own entries before imported zones, then those of the
- * sub-sport before those of the sport as a whole.
+ * sub-sport before those of the sport as a whole. zoneThreshold in the pmc
+ * package of the API holds that order.
  *
  * Activities without fit_sport_id cannot use zone coloring. Labels are no
  * fallback, they depend on the language.

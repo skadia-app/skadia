@@ -1,7 +1,9 @@
 package analytics
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -234,15 +236,7 @@ func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 
 	summary := summarizePMC(days)
 
-	// Check if user has heuristic threshold defaults.
-	// Use sport=0, subSport=0 to check profile-level defaults (skips sport-specific zones).
-	th, thErr := pmc.EffectiveThresholds(ctx, h.DB, userID, 0, 0, time.Now())
-	var usingDefaults bool
-	var defaultFields []string
-	if thErr == nil && th != nil {
-		usingDefaults = th.HasHeuristicDefaults()
-		defaultFields = th.DefaultFields()
-	}
+	defaultFields := h.estimatedThresholds(ctx, userID)
 
 	resp := PMCResponse{
 		Days:                   days,
@@ -253,11 +247,21 @@ func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 		Monotony:               summary.Monotony,
 		Strain:                 summary.Strain,
 		Projection:             summary.Projection,
-		UsingDefaultThresholds: usingDefaults,
+		UsingDefaultThresholds: len(defaultFields) > 0,
 		DefaultThresholdFields: defaultFields,
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)
+}
+
+// estimatedThresholds only feeds a hint, so a failed read is logged and leaves
+// it out.
+func (h *Handler) estimatedThresholds(ctx context.Context, userID string) []string {
+	fields, err := pmc.EstimatedThresholds(ctx, h.DB, userID)
+	if err != nil {
+		slog.Error("load estimated thresholds", "user_id", userID, "error", err)
+	}
+	return fields
 }
 
 // getPMCSplit handles the split_by_sport=true branch of GetPMC. It loads all
@@ -293,13 +297,7 @@ func (h *Handler) getPMCSplit(w http.ResponseWriter, r *http.Request, userID str
 	// A sport-only range has no combined summary. Preserve its existing series.
 	summary := summarizePMC(series["__combined__"])
 
-	th, thErr := pmc.EffectiveThresholds(ctx, h.DB, userID, 0, 0, time.Now())
-	var usingDefaults bool
-	var defaultFields []string
-	if thErr == nil && th != nil {
-		usingDefaults = th.HasHeuristicDefaults()
-		defaultFields = th.DefaultFields()
-	}
+	defaultFields := h.estimatedThresholds(ctx, userID)
 
 	resp := PMCSplitResponse{
 		Series:                 series,
@@ -310,7 +308,7 @@ func (h *Handler) getPMCSplit(w http.ResponseWriter, r *http.Request, userID str
 		Monotony:               summary.Monotony,
 		Strain:                 summary.Strain,
 		Projection:             summary.Projection,
-		UsingDefaultThresholds: usingDefaults,
+		UsingDefaultThresholds: len(defaultFields) > 0,
 		DefaultThresholdFields: defaultFields,
 	}
 

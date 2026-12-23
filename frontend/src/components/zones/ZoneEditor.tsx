@@ -5,16 +5,18 @@
  * Full-state semantics: fetches current state, user edits, sends complete state on save.
  */
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/lib/toast'
 import { updateTrainingZones, ZONE_TYPES } from '@/api/trainingZones'
-import type { SportZones, ZoneDetail, ZoneType, TrainingZoneUpdate } from '@/api/trainingZones'
+import type { EffectiveFtp, SportZones, ZoneDetail, ZoneType, TrainingZoneUpdate } from '@/api/trainingZones'
 import { speedDisplayUnit, speedFromDisplayValue, speedToDisplayValue, type UnitSystem } from '@/lib/units'
 import { useUser } from '@/providers/UserProvider'
 import ZoneTable from './ZoneTable'
 import type { ZoneRow } from './ZoneTable'
 import { useTranslation } from 'react-i18next'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { fitSportLabel } from './fitSportLabel'
 
 // ── Source badge ──────────────────────────────────────────────────────────────
 
@@ -166,6 +168,9 @@ function ZoneSection({
     })
   }, [detail, units]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // New zones are split at the threshold until the user edits them.
+  const boundaryFollows = useRef(detail.source_type === '')
+
   const mutation = useZoneSave(
     s => ({ sport, sub_sport: subSport, ...config.buildPayload(s, units) }),
     strings.sections[config.copyKey].successTitle,
@@ -178,7 +183,7 @@ function ZoneSection({
         <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
           {strings.sections[config.copyKey].heading}
         </h4>
-        <SourceBadge sourceType={detail.source_type} strings={strings.source} />
+        {detail.source_type && <SourceBadge sourceType={detail.source_type} strings={strings.source} />}
       </div>
 
       <div className="flex items-center gap-3">
@@ -191,16 +196,20 @@ function ZoneSection({
           max={thresholdMax}
           step={config.thresholdStep}
           value={state.threshold ?? ''}
-          onChange={e =>
+          onChange={e => {
+            const threshold = e.target.value
+              ? config.thresholdStep != null && config.thresholdStep < 1
+                ? parseFloat(e.target.value)
+                : parseInt(e.target.value)
+              : null
             setState(s => ({
-              ...s,
-              threshold: e.target.value
-                ? config.thresholdStep != null && config.thresholdStep < 1
-                  ? parseFloat(e.target.value)
-                  : parseInt(e.target.value)
-                : null,
+              threshold,
+              rows:
+                threshold && boundaryFollows.current
+                  ? s.rows.map((row, i) => (i === 0 ? { ...row, high: threshold } : row))
+                  : s.rows,
             }))
-          }
+          }}
           disabled={disabled}
           placeholder={strings.sections[config.copyKey].thresholdPlaceholder}
           className="w-28 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-1.5 text-sm disabled:opacity-50"
@@ -209,7 +218,10 @@ function ZoneSection({
 
       <ZoneTable
         rows={state.rows}
-        onChange={rows => setState(s => ({ ...s, rows }))}
+        onChange={rows => {
+          boundaryFollows.current = false
+          setState(s => ({ ...s, rows }))
+        }}
         unit={displayUnit}
         unitSystem={units}
         convertMpsToKmh={config.convertMps}
@@ -295,6 +307,46 @@ const SPEED_CONFIG: ZoneSectionConfig = {
   isSaveDisabled: () => false,
 }
 
+// ── Effective FTP ─────────────────────────────────────────────────────────────
+
+const FTP_ZONE_TYPES = ['power', 'hr', 'speed', 'thresholds', 'profile']
+
+function EffectiveFtpLine({ ftp, sportZones }: { ftp: EffectiveFtp; sportZones: SportZones }) {
+  const { t, i18n } = useTranslation()
+  const fromZones = ftp.origin === 'zones' && FTP_ZONE_TYPES.includes(ftp.zone_type ?? '')
+  const details = [t(`gearZones.zoneEditor.ftp.${fromZones ? `zones.${ftp.zone_type}` : `origin.${ftp.origin}`}`)]
+  // A sub-sport can use the value of the sport as a whole.
+  if (ftp.origin === 'zones' && (ftp.sub_sport ?? 0) !== sportZones.sub_sport) {
+    const sport = { sport_type: sportZones.sport_type, sub_type: 'generic', sub_sport: 0 }
+    details.push(fitSportLabel(sport, supportedLanguageFrom(i18n.language)))
+  }
+  if (ftp.source_type) {
+    details.push(
+      sourceLabel(ftp.source_type, {
+        deviceImport: t('gearZones.zoneEditor.source.deviceImport'),
+        manual: t('gearZones.zoneEditor.source.manual'),
+      }),
+    )
+  }
+  return (
+    <p className="text-sm text-neutral-600 dark:text-neutral-400">
+      {t('gearZones.zoneEditor.ftp.label')}{' '}
+      <span className="font-medium text-neutral-900 dark:text-neutral-100">{ftp.watts} W</span> ({details.join(' · ')})
+    </p>
+  )
+}
+
+/** Two zones around the FTP in use, as a start for own power zones. */
+function newPowerZones(ftp: EffectiveFtp | undefined): ZoneDetail {
+  const watts = ftp?.watts ?? 0
+  return {
+    zone_names: ['Z1', 'Z2'],
+    zone_highs: [watts, 9999],
+    functional_threshold_power: ftp?.origin === 'default' ? undefined : watts,
+    source_type: '',
+  }
+}
+
 // ── ZoneEditorCard ────────────────────────────────────────────────────────────
 
 interface ZoneEditorCardProps {
@@ -341,17 +393,41 @@ export default function ZoneEditorCard({ sportZones, disabled = false }: ZoneEdi
     },
   }
   const hr = sportZones.zones[ZONE_TYPES.HR] ?? null
-  const power = sportZones.zones[ZONE_TYPES.POWER] ?? null
+  const [addPower, setAddPower] = useState(false)
+  const storedPower = sportZones.zones[ZONE_TYPES.POWER] ?? null
+  const newPower = useMemo(() => newPowerZones(sportZones.effective_ftp), [sportZones.effective_ftp])
+  const power = storedPower ?? (addPower ? newPower : null)
   const speed = sportZones.zones[ZONE_TYPES.SPEED] ?? null
 
   const hasAny = hr != null || power != null || speed != null
 
+  const ftp = sportZones.effective_ftp && <EffectiveFtpLine ftp={sportZones.effective_ftp} sportZones={sportZones} />
+
+  // Without power zones this is the only way to enter an FTP for the sport.
+  const addPowerButton = sportZones.effective_ftp && !power && (
+    <button
+      type="button"
+      onClick={() => setAddPower(true)}
+      disabled={disabled}
+      className="cursor-pointer text-sm text-accent-DEFAULT hover:text-accent-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+    >
+      {t('gearZones.zoneEditor.addPower')}
+    </button>
+  )
+
   if (!hasAny) {
-    return <div className="text-sm text-neutral-500 dark:text-neutral-400 py-4">{strings.empty}</div>
+    return (
+      <div className="space-y-3 py-4">
+        {ftp}
+        <div className="text-sm text-neutral-500 dark:text-neutral-400">{strings.empty}</div>
+        {addPowerButton}
+      </div>
+    )
   }
 
   return (
     <div className="space-y-6">
+      {ftp}
       {hr && (
         <ZoneSection
           sport={sportZones.sport}
@@ -393,6 +469,8 @@ export default function ZoneEditorCard({ sportZones, disabled = false }: ZoneEdi
           />
         </>
       )}
+
+      {addPowerButton}
     </div>
   )
 }

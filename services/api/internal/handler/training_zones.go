@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -30,6 +31,9 @@ type SportZones struct {
 	// Zones by type: "hr", "power" and "speed", and "thresholds" and "profile"
 	// for thresholds without zones.
 	Zones map[string]*ZoneDetail `json:"zones"`
+	// EffectiveFTP is the FTP the training load uses. It is left out for sports
+	// that are not measured by power and have no value of their own.
+	EffectiveFTP *pmc.FTP `json:"effective_ftp,omitempty"`
 }
 
 // ZoneDetail holds the configuration for one zone type.
@@ -93,8 +97,8 @@ func groupBySubSport(zones []model.TrainingZone, sportID int16) []*SportZones {
 }
 
 // GetTrainingZonesAll returns all training zones for the authenticated user,
-// grouped by sport and sub-sport. Sports of the user's activities that
-// have no zones yet are listed without zones.
+// grouped by sport and sub-sport, with the FTP that applies to each. Sports of
+// the user's activities that have no zones yet are listed without zones.
 //
 // GET /api/v1/training-zones
 func (h *Handler) GetTrainingZonesAll(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +114,11 @@ func (h *Handler) GetTrainingZonesAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	profile, err := h.DB.GetUserProfile(r.Context(), userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to load profile: %v", err), r.URL.Path)
+		return
+	}
 	sportIDs, err := h.DB.GetAllTrainingZoneSports(r.Context(), userID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", fmt.Sprintf("failed to list sports: %v", err), r.URL.Path)
@@ -119,6 +128,10 @@ func (h *Handler) GetTrainingZonesAll(w http.ResponseWriter, r *http.Request) {
 	resp := TrainingZonesResponse{Sports: make([]SportZones, 0, len(sportIDs))}
 	for _, sid := range sportIDs {
 		for _, g := range groupBySubSport(allZones, sid) {
+			ftp := pmc.EffectiveFTP(allZones, profile, g.Sport, g.SubSport)
+			if ftp.Origin == pmc.FTPFromZones || pmc.MeasuredByPower(g.Sport) {
+				g.EffectiveFTP = &ftp
+			}
 			resp.Sports = append(resp.Sports, *g)
 		}
 	}

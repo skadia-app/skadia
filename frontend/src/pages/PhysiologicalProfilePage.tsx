@@ -56,6 +56,8 @@ export default function PhysiologicalProfilePage() {
     mutationFn: updateUserProfile,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: USER_PROFILE_KEY })
+      // Sports without their own FTP use that of the profile.
+      queryClient.invalidateQueries({ queryKey: ['training-zones'] })
     },
   })
 

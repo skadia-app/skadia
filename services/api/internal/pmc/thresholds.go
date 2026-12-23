@@ -3,12 +3,17 @@ package pmc
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/muktihari/fit/profile/typedef"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // Thresholds contains resolved threshold values for TSS computation.
@@ -20,16 +25,6 @@ type Thresholds struct {
 	RestingHR      int               `json:"resting_hr"`
 	SpeedThreshold *float64          `json:"speed_threshold,omitempty"`
 	Sources        map[string]string `json:"sources"`
-}
-
-// HasHeuristicDefaults returns true if any field uses heuristic fallback.
-func (t *Thresholds) HasHeuristicDefaults() bool {
-	for _, v := range t.Sources {
-		if strings.HasPrefix(v, "heuristic") {
-			return true
-		}
-	}
-	return false
 }
 
 // DefaultFields returns the list of fields using heuristic defaults.
@@ -44,17 +39,16 @@ func (t *Thresholds) DefaultFields() []string {
 	return fields
 }
 
-// EffectiveThresholds resolves sport-specific thresholds using a 4-level cascade:
-// 1. training_zones for exact sport+sub_sport
-// 2. training_zones for sport with sub_sport=0
-// 3. user profile (lthr_bpm, ftp_w, EffectiveMaxHR, resting_hr_bpm)
-// 4. heuristics (LTHR=88% MaxHR, FTP=200W, MaxHR=190, RestingHR=60)
+// EffectiveThresholds resolves the thresholds for activities of a sport, each
+// one on its own:
+//  1. training zones, in the order of zoneThreshold
+//  2. resting HR only: health_daily_summary for the activity date, the daily
+//     value before the platform's seven-day mean
+//  3. user profile (lthr_bpm, ftp_w, EffectiveMaxHR, resting_hr_bpm)
+//  4. heuristics (LTHR=88% MaxHR, FTP=200W); MaxHR and RestingHR have
+//     defaults of the profile
 //
-// Resting HR special rule: between levels 2 and 3, health_daily_summary
-// for the activity date is checked: the daily value, then the platform's
-// seven-day mean, both before the profile.
-//
-// SpeedThreshold (CSS/FTPace) has NO level 3+4 fallback — nil if not set.
+// SpeedThreshold (CSS/FTPace) comes from training zones only; nil if not set.
 func EffectiveThresholds(ctx context.Context, db *database.DB, userID string,
 	sport, subSport int16, activityDate time.Time) (*Thresholds, error) {
 
@@ -66,104 +60,185 @@ func activityThresholds(ctx context.Context, db *database.DB, userID, activityID
 	t := &Thresholds{
 		Sources: make(map[string]string),
 	}
-
-	// Level 1: training_zones exact match (sport + sub_sport)
-	if subSport != 0 {
-		zones, err := db.GetTrainingZones(ctx, userID, &sport, &subSport)
-		if err == nil {
-			applyZones(t, zones, fmt.Sprintf("training_zones:%d/%d", sport, subSport))
-		}
+	zones, err := db.GetTrainingZones(ctx, userID, &sport, nil)
+	if err != nil {
+		return nil, err
 	}
-
-	// Level 2: training_zones generic (sport, sub_sport=0)
-	var zero int16
-	zones, err := db.GetTrainingZones(ctx, userID, &sport, &zero)
-	if err == nil {
-		applyZones(t, zones, fmt.Sprintf("training_zones:%d/generic", sport))
-	}
-
-	// Resting HR special: daily value from health_daily_summary.
-	if t.RestingHR == 0 {
-		dateStr, err := db.ActivityDay(ctx, userID, activityID, startedAt)
-		if err != nil {
-			return nil, err
-		}
-		summaries, err := db.GetHealthDailySummaries(ctx, userID, dateStr, dateStr)
-		if err == nil && len(summaries) > 0 {
-			if daily := summaries[0].RestingHeartRate; daily != nil && *daily > 0 {
-				t.RestingHR = *daily
-				t.Sources["resting_hr"] = "health_daily_summary:" + dateStr
-			} else if mean := summaries[0].RestingHeartRate7dAvg; mean != nil && *mean > 0 {
-				t.RestingHR = *mean
-				t.Sources["resting_hr"] = "health_daily_summary_7d_avg:" + dateStr
-			}
-		}
-	}
-
-	// Level 3: User profile
 	profile, err := db.GetUserProfile(ctx, userID)
-	if err == nil && profile != nil {
-		if t.LTHR == 0 {
-			if profile.LthrBpm != nil && *profile.LthrBpm > 0 {
-				t.LTHR = *profile.LthrBpm
-				t.Sources["lthr"] = "user_profile"
-			}
-		}
-		if t.FTP == 0 {
-			if profile.FtpW != nil && *profile.FtpW > 0 {
-				t.FTP = *profile.FtpW
-				t.Sources["ftp"] = "user_profile"
-			}
-		}
-		if t.MaxHR == 0 {
-			t.MaxHR = profile.EffectiveMaxHR()
-			t.Sources["max_hr"] = "user_profile"
-		}
-		if t.RestingHR == 0 {
-			t.RestingHR = profile.EffectiveRestingHR()
-			t.Sources["resting_hr"] = "user_profile"
-		}
+	if err != nil {
+		return nil, err
 	}
 
-	// Level 4: Heuristics
-	if t.MaxHR == 0 {
-		t.MaxHR = 190
-		t.Sources["max_hr"] = "heuristic:190"
+	if v, z := zoneThreshold(zones, sport, subSport, model.ZoneTypeHR, func(z *model.TrainingZone) *int16 { return z.ThresholdHeartRate }); z != nil {
+		t.LTHR, t.Sources["lthr"] = int(v), zoneSource(z)
+	} else if profile.LthrBpm != nil && *profile.LthrBpm > 0 {
+		t.LTHR, t.Sources["lthr"] = *profile.LthrBpm, "user_profile"
 	}
+	if v, z := zoneThreshold(zones, sport, subSport, model.ZoneTypeHR, func(z *model.TrainingZone) *int16 { return z.MaxHeartRate }); z != nil {
+		t.MaxHR, t.Sources["max_hr"] = int(v), zoneSource(z)
+	} else {
+		t.MaxHR, t.Sources["max_hr"] = profile.EffectiveMaxHR(), "user_profile"
+	}
+	if v, z := zoneThreshold(zones, sport, subSport, model.ZoneTypeSpeed, func(z *model.TrainingZone) *float32 { return z.ThresholdSpeedMps }); z != nil {
+		speed := float64(v)
+		t.SpeedThreshold, t.Sources["speed_threshold"] = &speed, zoneSource(z)
+	}
+	ftp := EffectiveFTP(zones, profile, sport, subSport)
+	t.FTP = ftp.Watts
+	switch {
+	case ftp.zone != nil:
+		t.Sources["ftp"] = zoneSource(ftp.zone)
+	case ftp.Origin == FTPFromProfile:
+		t.Sources["ftp"] = "user_profile"
+	default:
+		t.Sources["ftp"] = fmt.Sprintf("heuristic:%dW", defaultFTP)
+	}
+
+	dateStr, err := db.ActivityDay(ctx, userID, activityID, startedAt)
+	if err != nil {
+		return nil, err
+	}
+	summaries, err := db.GetHealthDailySummaries(ctx, userID, dateStr, dateStr)
+	if err != nil {
+		return nil, err
+	}
+	if len(summaries) > 0 {
+		if daily := summaries[0].RestingHeartRate; daily != nil && *daily > 0 {
+			t.RestingHR = *daily
+			t.Sources["resting_hr"] = "health_daily_summary:" + dateStr
+		} else if mean := summaries[0].RestingHeartRate7dAvg; mean != nil && *mean > 0 {
+			t.RestingHR = *mean
+			t.Sources["resting_hr"] = "health_daily_summary_7d_avg:" + dateStr
+		}
+	}
+	if t.RestingHR == 0 {
+		t.RestingHR = profile.EffectiveRestingHR()
+		t.Sources["resting_hr"] = "user_profile"
+	}
+
 	if t.LTHR == 0 {
 		t.LTHR = int(float64(t.MaxHR) * 0.88)
 		t.Sources["lthr"] = fmt.Sprintf("heuristic:88%%_of_%d", t.MaxHR)
 	}
-	if t.FTP == 0 {
-		t.FTP = 200
-		t.Sources["ftp"] = "heuristic:200W"
-	}
-	if t.RestingHR == 0 {
-		t.RestingHR = 60
-		t.Sources["resting_hr"] = "heuristic:60"
-	}
-
 	return t, nil
 }
 
-func applyZones(t *Thresholds, zones []model.TrainingZone, source string) {
-	for _, z := range zones {
-		if t.LTHR == 0 && z.ThresholdHeartRate != nil && *z.ThresholdHeartRate > 0 {
-			t.LTHR = int(*z.ThresholdHeartRate)
-			t.Sources["lthr"] = source
+// zoneThreshold returns the threshold that applies to activities of a sport
+// and sub-sport, with the zones that hold it, or nil if there is none. This is
+// the only place that ranks zones; calculation and display build on it:
+//  1. zones the user entered, of the type the threshold belongs to
+//  2. imported zones of that type
+//  3. the other zones
+//  4. the value from the profile of an export or an activity file
+//
+// Within each of them the sub-sport comes before the sport as a whole. The
+// editor saves a threshold only with zones of its own type, so one that sits in
+// other zones comes from a device, even if the user entered those zones.
+//
+// matchSportZones in the frontend applies the same order to the map colours.
+func zoneThreshold[N int16 | int32 | float32](zones []model.TrainingZone, sport, subSport int16, zoneType string, value func(*model.TrainingZone) *N) (N, *model.TrainingZone) {
+	var (
+		best     *model.TrainingZone
+		bestRank [2]int
+	)
+	for i := range zones {
+		z := &zones[i]
+		if v := value(z); v == nil || *v <= 0 || z.Sport != sport || z.SubSport != 0 && z.SubSport != subSport {
+			continue
 		}
-		if t.FTP == 0 && z.FunctionalThresholdPower != nil && *z.FunctionalThresholdPower > 0 {
-			t.FTP = int(*z.FunctionalThresholdPower)
-			t.Sources["ftp"] = source
+		var rank [2]int
+		switch {
+		case z.ZoneType == zoneType && z.SourceType == model.ZoneSourceManual:
+		case z.ZoneType == zoneType:
+			rank[0] = 1
+		case z.ZoneType != model.ZoneTypeProfile:
+			rank[0] = 2
+		default:
+			rank[0] = 3
 		}
-		if t.MaxHR == 0 && z.MaxHeartRate != nil && *z.MaxHeartRate > 0 {
-			t.MaxHR = int(*z.MaxHeartRate)
-			t.Sources["max_hr"] = source
+		if z.SubSport != subSport {
+			rank[1] = 1
 		}
-		if t.SpeedThreshold == nil && z.ThresholdSpeedMps != nil && *z.ThresholdSpeedMps > 0 {
-			v := float64(*z.ThresholdSpeedMps)
-			t.SpeedThreshold = &v
-			t.Sources["speed_threshold"] = source
+		if best == nil || slices.Compare(rank[:], bestRank[:]) < 0 {
+			best, bestRank = z, rank
 		}
 	}
+	if best == nil {
+		return 0, nil
+	}
+	return *value(best), best
+}
+
+func zoneSource(z *model.TrainingZone) string {
+	if z.SubSport == 0 {
+		return fmt.Sprintf("training_zones:%d/generic", z.Sport)
+	}
+	return fmt.Sprintf("training_zones:%d/%d", z.Sport, z.SubSport)
+}
+
+// Origins of an FTP.
+const (
+	FTPFromZones   = "zones"
+	FTPFromProfile = "profile"
+	FTPDefault     = "default"
+)
+
+const defaultFTP = 200
+
+// FTP is the functional threshold power the training load of a sport uses.
+type FTP struct {
+	Watts  int    `json:"watts"`
+	Origin string `json:"origin"`
+	// ZoneType, SubSport and SourceType describe the zones that hold the value.
+	ZoneType   string `json:"zone_type,omitempty"`
+	SubSport   int16  `json:"sub_sport,omitempty"`
+	SourceType string `json:"source_type,omitempty"`
+
+	zone *model.TrainingZone
+}
+
+// EffectiveFTP returns the FTP for activities of a sport: from the training
+// zones in the order of zoneThreshold, then from the profile, then a default.
+func EffectiveFTP(zones []model.TrainingZone, profile *model.UserProfile, sport, subSport int16) FTP {
+	if v, z := zoneThreshold(zones, sport, subSport, model.ZoneTypePower, func(z *model.TrainingZone) *int32 { return z.FunctionalThresholdPower }); z != nil {
+		return FTP{Watts: int(v), Origin: FTPFromZones, ZoneType: z.ZoneType, SubSport: z.SubSport, SourceType: z.SourceType, zone: z}
+	}
+	if profile != nil && profile.FtpW != nil && *profile.FtpW > 0 {
+		return FTP{Watts: *profile.FtpW, Origin: FTPFromProfile}
+	}
+	return FTP{Watts: defaultFTP, Origin: FTPDefault}
+}
+
+// MeasuredByPower reports whether the FTP matters for a FIT sport that has no
+// value of its own: running and all kinds of cycling.
+func MeasuredByPower(sportID int16) bool {
+	name := fitimport.SportToString(typedef.Sport(sportID))
+	return name == "running" || sport.IsCycling(name)
+}
+
+// EstimatedThresholds lists the thresholds for which the training load of a
+// user falls back to estimates. The FTP counts as estimated if one of the
+// user's sports that are measured by power has none.
+func EstimatedThresholds(ctx context.Context, db *database.DB, userID string) ([]string, error) {
+	t, err := EffectiveThresholds(ctx, db, userID, 0, 0, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	fields := t.DefaultFields()
+	if !slices.Contains(fields, "ftp") {
+		return fields, nil // the profile has a value for every sport
+	}
+	zones, err := db.GetTrainingZones(ctx, userID, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	sports, err := db.GetAllTrainingZoneSports(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	sports = slices.DeleteFunc(sports, func(id int16) bool { return !MeasuredByPower(id) })
+	if len(sports) > 0 && !slices.ContainsFunc(sports, func(id int16) bool { return EffectiveFTP(zones, nil, id, 0).Origin == FTPDefault }) {
+		fields = slices.DeleteFunc(fields, func(f string) bool { return f == "ftp" })
+	}
+	return fields, nil
 }

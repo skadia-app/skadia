@@ -150,6 +150,41 @@ var GoNativeModules = map[string]bool{
 // The Open-Meteo elevation API rate-limits aggressively under any sustained load.
 const enableDEMEnrichment = false
 
+// intensityTag rates an activity by its power relative to the FTP. Without a
+// known FTP the load describes the intensity.
+func intensityTag(data *model.ActivityData, ftp pmc.FTP) string {
+	if ftp.Watts > 0 && ftp.Origin != pmc.FTPDefault {
+		// The factor itself is derivable from NP/FTP in the frontend — not stored separately
+		switch factor := data.NormalizedPowerW / float64(ftp.Watts); {
+		case factor < 0.65:
+			return "locker"
+		case factor < 0.80:
+			return "aerob"
+		case factor < 0.95:
+			return "schwellenbereich"
+		default:
+			return "hochintensiv"
+		}
+	}
+	if data.MovingTimeS <= 0 {
+		return ""
+	}
+	// Prefer a positive TSS, otherwise use a positive TRIMP.
+	for _, load := range [...]float64{data.TSS, data.TRIMP} {
+		if load > 0 { // also leaves out NaN
+			switch perHour := load / (float64(data.MovingTimeS) / 3600.0); {
+			case perHour < 60:
+				return "locker"
+			case perHour < 100:
+				return "moderat"
+			default:
+				return "hochintensiv"
+			}
+		}
+	}
+	return ""
+}
+
 // RunStage1 executes synchronous enrichment for an activity after upload.
 // This includes time-of-day, intensity, round-trip detection, and autotags.
 // When asyncWeather is true, the weather fetch runs in a background goroutine so it
@@ -266,41 +301,19 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
-	// Intensity tag
-	var intensityTag string
-	if data.NormalizedPowerW > 0 && profile.FtpW != nil && *profile.FtpW > 0 {
-		iff := data.NormalizedPowerW / float64(*profile.FtpW)
-		switch {
-		case iff < 0.65:
-			intensityTag = "locker"
-		case iff < 0.80:
-			intensityTag = "aerob"
-		case iff < 0.95:
-			intensityTag = "schwellenbereich"
-		default:
-			intensityTag = "hochintensiv"
+	// Without the zones or the profile the FTP is unknown. An intensity based
+	// on another one would stay.
+	ftp, ftpErr := pmc.FTP{}, error(nil)
+	if data.NormalizedPowerW > 0 {
+		zones, err := db.GetTrainingZones(ctx, userID, &data.FitSportID, nil)
+		if err != nil {
+			slog.Warn("stage1: could not load training zones", "activity_id", activityID, "error", err)
+			sourceErr = errors.Join(sourceErr, err)
 		}
-		// intensity_factor (numeric IF) is derivable from NP/FTP in the frontend — not stored separately
-	} else if data.MovingTimeS > 0 {
-		// Prefer a positive TSS, otherwise use a positive TRIMP.
-		for _, load := range [...]float64{data.TSS, data.TRIMP} {
-			if load > 0 {
-				loadPerHour := load / (float64(data.MovingTimeS) / 3600.0)
-				switch {
-				case loadPerHour < 60:
-					intensityTag = "locker"
-				case loadPerHour < 100:
-					intensityTag = "moderat"
-				default:
-					intensityTag = "hochintensiv"
-				}
-				break
-			}
-		}
+		ftp, ftpErr = pmc.EffectiveFTP(zones, profile, data.FitSportID, data.FitSubSportID), errors.Join(profileErr, err)
 	}
-
-	if intensityTag != "" {
-		fields["intensity"] = intensityTag
+	if tag := intensityTag(data, ftp); tag != "" && ftpErr == nil {
+		fields["intensity"] = tag
 	}
 
 	// DEM elevation correction via Open-Meteo (best effort, before reverse

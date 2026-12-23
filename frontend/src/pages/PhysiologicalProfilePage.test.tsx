@@ -79,7 +79,7 @@ describe('PhysiologicalProfilePage units', () => {
     expect(updateUserProfileMock.mock.calls[0][0].weight_kg).toBeCloseTo(80, 1)
   })
 
-  it('has a tab for each sub-sport', async () => {
+  it('has a tab for each sub-sport and loads the zones again after a change of the profile', async () => {
     const sport = (sub_sport: number, sub_type: string): SportZones => ({
       sport: 2,
       sub_sport,
@@ -103,5 +103,8 @@ describe('PhysiologicalProfilePage units', () => {
     ])
     fireEvent.click(tabs[1])
     expect(screen.getByText('card 2/8')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    await waitFor(() => expect(fetchTrainingZonesMock).toHaveBeenCalledTimes(2))
   })
 })

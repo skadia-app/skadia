@@ -12663,6 +12663,22 @@
           "successTitle": "Speed-Zonen gespeichert",
           "errorTitle": "Fehler beim Speichern der Speed-Zonen"
         }
+      },
+      "addPower": "+ Eigene Power-Zonen anlegen",
+      "ftp": {
+        "label": "FTP für die Trainingsbelastung:",
+        "zones": {
+          "power": "aus den Power-Zonen",
+          "hr": "aus den Heart Rate-Zonen",
+          "speed": "aus den Speed-Zonen",
+          "thresholds": "aus den Schwellenwerten einer Gerätedatei",
+          "profile": "aus importierten Daten für diese Sportart"
+        },
+        "origin": {
+          "zones": "aus den Trainingszonen",
+          "profile": "aus deinem Profil",
+          "default": "Schätzwert, es ist noch keine FTP eingetragen"
+        }
       }
     }
   },

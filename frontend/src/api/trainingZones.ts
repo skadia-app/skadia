@@ -21,6 +21,16 @@ export interface ZoneDetail {
   source_type: string
 }
 
+/** The FTP the training load of a sport uses, and where it comes from. */
+export interface EffectiveFtp {
+  watts: number
+  origin: 'zones' | 'profile' | 'default'
+  /** The zones that hold the value, for origin "zones". */
+  zone_type?: string
+  sub_sport?: number
+  source_type?: string
+}
+
 export interface SportZones {
   sport: number
   /** 0 for the sport as a whole */
@@ -30,6 +40,7 @@ export interface SportZones {
   sport_label: string
   /** By type: "hr", "power", "speed", and "thresholds" and "profile" for thresholds without zones. */
   zones: Record<string, ZoneDetail | null>
+  effective_ftp?: EffectiveFtp
 }
 
 export interface TrainingZonesResponse {

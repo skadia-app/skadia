@@ -12663,6 +12663,22 @@
           "successTitle": "Speed zones saved",
           "errorTitle": "Failed to save Speed zones"
         }
+      },
+      "addPower": "+ Add your own power zones",
+      "ftp": {
+        "label": "FTP used for training load:",
+        "zones": {
+          "power": "from the Power zones",
+          "hr": "from the Heart Rate zones",
+          "speed": "from the Speed zones",
+          "thresholds": "from the thresholds of a device file",
+          "profile": "from imported data for this sport"
+        },
+        "origin": {
+          "zones": "from the training zones",
+          "profile": "from your profile",
+          "default": "estimate, no FTP has been entered yet"
+        }
       }
     }
   },

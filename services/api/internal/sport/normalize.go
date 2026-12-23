@@ -293,6 +293,13 @@ func NormalizeSportTupleForImport(sportType, subType string) (Tuple, ModifierPat
 	return fallbackTuple, mergeModifierPatch(fallbackPatch, patch), nil
 }
 
+// IsCycling reports whether a sport is a kind of cycling, also under the name
+// of a device, such as "e_biking".
+func IsCycling(sportType string) bool {
+	tuple, _, err := NormalizeSportTupleForImport(sportType, "")
+	return err == nil && CategoryForSport(tuple.SportType).Key == "bike"
+}
+
 func mergeModifierPatch(a, b ModifierPatch) ModifierPatch {
 	for _, key := range SportModifierKeysWithCapability("modifier_patch") {
 		if value := modifierPatchValue(b, key); value != nil {

@@ -12663,6 +12663,22 @@
           "successTitle": "Zones Speed enregistrées",
           "errorTitle": "Erreur lors de l’enregistrement des zones Speed"
         }
+      },
+      "addPower": "+ Ajouter tes propres zones Power",
+      "ftp": {
+        "label": "FTP utilisée pour la charge d’entraînement :",
+        "zones": {
+          "power": "des zones Power",
+          "hr": "des zones Heart Rate",
+          "speed": "des zones Speed",
+          "thresholds": "des seuils d’un fichier d’appareil",
+          "profile": "des données importées pour ce sport"
+        },
+        "origin": {
+          "zones": "des zones d’entraînement",
+          "profile": "de ton profil",
+          "default": "estimation, aucune FTP n’est encore renseignée"
+        }
       }
     }
   },

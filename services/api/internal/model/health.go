@@ -324,6 +324,9 @@ const (
 	ZoneTypeSpeed = "speed"
 	// ZoneTypeThresholds holds the thresholds of a device file without zones.
 	ZoneTypeThresholds = "thresholds"
+	// ZoneTypeProfile holds thresholds of a sport without zones that come from
+	// the profile of an account export or from an activity file.
+	ZoneTypeProfile = "profile"
 )
 
 // TrainingZone represents a zone configuration for a sport.

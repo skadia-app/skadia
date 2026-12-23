@@ -12663,6 +12663,22 @@
           "successTitle": "Zonas de velocidad guardadas",
           "errorTitle": "Error al guardar las zonas de velocidad"
         }
+      },
+      "addPower": "+ Añadir tus propias zonas Power",
+      "ftp": {
+        "label": "FTP usada para la carga de entrenamiento:",
+        "zones": {
+          "power": "de las zonas Power",
+          "hr": "de las zonas Heart Rate",
+          "speed": "de las zonas de velocidad",
+          "thresholds": "de los umbrales de un archivo del dispositivo",
+          "profile": "de datos importados para este deporte"
+        },
+        "origin": {
+          "zones": "de las zonas de entrenamiento",
+          "profile": "de tu perfil",
+          "default": "estimación, aún no hay ninguna FTP introducida"
+        }
       }
     }
   },
