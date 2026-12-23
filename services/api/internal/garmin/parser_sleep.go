@@ -103,6 +103,10 @@ func decodeSleep(raw []byte, userID string) (parsedSleepData, error) {
 		}
 	}
 
+	stages := samplesByTime{}
+	stages.add(sleepLevels)
+	sleepLevels = stages.sorted()
+
 	// Fallback: use first/last SleepLevel timestamps when no Event msg with event=74 is present.
 	if sleepStartUTC.IsZero() && len(sleepLevels) > 0 {
 		sleepStartUTC = sleepLevels[0].TS

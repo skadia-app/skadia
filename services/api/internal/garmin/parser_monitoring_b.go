@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/muktihari/fit/decoder"
@@ -359,23 +360,8 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 	}
 
 	// --- Pass 2: Merge with source priority ---
-	// Map keyed by timestamp for merging multiple fields into one sample.
-	merged := make(map[time.Time]*model.MonitoringSample)
-
-	getOrCreate := func(ts time.Time) *model.MonitoringSample {
-		if s, ok := merged[ts]; ok {
-			return s
-		}
-		s := &model.MonitoringSample{UserID: userID, TS: ts}
-		merged[ts] = s
-		return s
-	}
-
-	mergeSamples := func(batch []model.MonitoringSample) {
-		for i := range batch {
-			mergeMonitoringSample(getOrCreate(batch[i].TS), &batch[i])
-		}
-	}
+	merged := samplesByTime{}
+	mergeSamples := merged.add
 
 	// Always include: monitoring (msg 55), HSA HR, HSA respiration, HSA wrist temp
 	mergeSamples(legacyMonitoring)
@@ -415,13 +401,8 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 	// not BB. This is already handled above since legacyStress and legacyBB are
 	// separate slices with independent priority flags.
 
-	samples := make([]model.MonitoringSample, 0, len(merged))
-	for _, s := range merged {
-		samples = append(samples, *s)
-	}
-
 	return parsedMonitoringBData{
-		Samples:   samples,
+		Samples:   merged.sorted(),
 		RestingHR: resting,
 		FileTS:    firstFITTimestamp(fit.Messages),
 	}, nil
@@ -471,6 +452,33 @@ func hsaInterval(processingInterval uint16) time.Duration {
 	return time.Duration(processingInterval) * time.Second
 }
 
+// samplesByTime holds one sample for each time of a file. The database rejects
+// a batch that names the same time twice.
+type samplesByTime map[time.Time]*model.MonitoringSample
+
+func (s samplesByTime) add(batch []model.MonitoringSample) {
+	for i := range batch {
+		src := &batch[i]
+		// Equal instants must share a key, whatever zone they carry.
+		at := src.TS.UTC()
+		dst, ok := s[at]
+		if !ok {
+			dst = &model.MonitoringSample{UserID: src.UserID, TS: src.TS}
+			s[at] = dst
+		}
+		mergeMonitoringSample(dst, src)
+	}
+}
+
+func (s samplesByTime) sorted() []model.MonitoringSample {
+	samples := make([]model.MonitoringSample, 0, len(s))
+	for _, sample := range s {
+		samples = append(samples, *sample)
+	}
+	slices.SortFunc(samples, func(a, b model.MonitoringSample) int { return a.TS.Compare(b.TS) })
+	return samples
+}
+
 // mergeMonitoringSample merges non-nil fields from src into dst.
 // Except for SpO2, existing fields in dst are not overwritten.
 func mergeMonitoringSample(dst, src *model.MonitoringSample) {
@@ -510,6 +518,9 @@ func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 		*src.SpO2Pct == *dst.SpO2Pct && src.SpO2Confidence != nil &&
 			(dst.SpO2Confidence == nil || *src.SpO2Confidence > *dst.SpO2Confidence)) {
 		dst.SpO2Pct, dst.SpO2Confidence = src.SpO2Pct, src.SpO2Confidence
+	}
+	if dst.SleepLevel == nil && src.SleepLevel != nil {
+		dst.SleepLevel = src.SleepLevel
 	}
 	if dst.WristTemperatureC == nil && src.WristTemperatureC != nil {
 		dst.WristTemperatureC = src.WristTemperatureC
