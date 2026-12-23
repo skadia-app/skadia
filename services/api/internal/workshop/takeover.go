@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -83,6 +84,32 @@ func (t *Takeover) presumedGear() map[string]string {
 			item = items[item.ParentID]
 		}
 		out[id] = item.GearID
+	}
+	return out
+}
+
+// RecordedGears lists for each part every gear it was mounted at or that the
+// records name for it.
+func (p Projection) RecordedGears() map[string][]string {
+	out := map[string][]string{}
+	add := func(part, gear string) {
+		gear = p.current(Target{GearTarget, gear}).ID
+		if gear != "" && !slices.Contains(out[part], gear) {
+			out[part] = append(out[part], gear)
+		}
+	}
+	for _, s := range p.Timeline.Effective {
+		add(s.PartID, s.GearID)
+	}
+	for _, s := range p.Statuses {
+		if s.Target.Kind == PartTarget {
+			add(s.Target.ID, s.GearID)
+		}
+	}
+	if p.Legacy != nil {
+		for part, gear := range p.Legacy.presumedGear() {
+			add(part, gear)
+		}
 	}
 	return out
 }
