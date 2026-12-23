@@ -6538,6 +6538,11 @@
     }
   },
   "workshop": {
+    "costs": {
+      "fields": {
+        "unknownGear": "Équipement inconnu"
+      }
+    },
     "rotation": {
       "noLimit": "Aucun intervalle de remplacement défini"
     },
