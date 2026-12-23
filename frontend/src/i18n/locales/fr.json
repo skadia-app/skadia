@@ -10251,7 +10251,8 @@
       "turns": "tours",
       "pieces": "pièces"
     },
-    "invalid": "Saisis un nombre."
+    "invalid": "Saisis un nombre.",
+    "invalidWhole": "Saisis un nombre entier sans séparateur."
   },
   "activityTables": {
     "splits": {

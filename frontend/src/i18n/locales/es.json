@@ -10251,7 +10251,8 @@
       "turns": "vueltas",
       "pieces": "piezas"
     },
-    "invalid": "Introduce un número."
+    "invalid": "Introduce un número.",
+    "invalidWhole": "Introduce un número entero sin separadores."
   },
   "activityTables": {
     "splits": {

@@ -10251,7 +10251,8 @@
       "turns": "giri",
       "pieces": "pezzi"
     },
-    "invalid": "Inserisci un numero."
+    "invalid": "Inserisci un numero.",
+    "invalidWhole": "Inserisci un numero intero senza separatori."
   },
   "activityTables": {
     "splits": {

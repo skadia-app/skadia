@@ -10251,7 +10251,8 @@
       "turns": "Umdrehungen",
       "pieces": "Stück"
     },
-    "invalid": "Gib eine Zahl ein."
+    "invalid": "Gib eine Zahl ein.",
+    "invalidWhole": "Gib eine ganze Zahl ohne Punkt oder Komma ein."
   },
   "activityTables": {
     "splits": {

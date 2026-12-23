@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { createComponent, updateComponent, deleteComponent } from '@/api/gear'
 import type { GearComponent, GearStatus } from '@/api/types'
+import { weightText } from '@/lib/technicalUnits'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import ComponentForm, { type ComponentFormData } from './ComponentForm'
 import { ComponentImagesSection } from './GearImages'
@@ -21,8 +22,8 @@ export default function ComponentsList({
   components: GearComponent[]
   focusComponentId?: string | null
 }) {
-  const { t } = useTranslation()
-  const { formatDistanceCompact, formatElevationGain, formatElevationLoss } = useUnitFormatters()
+  const { t, i18n } = useTranslation()
+  const { options, formatDistanceCompact, formatElevationGain, formatElevationLoss } = useUnitFormatters()
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -139,7 +140,7 @@ export default function ComponentsList({
                           formatComponentDuration(comp.total_time_s),
                           comp.total_elevation_gain_m > 0 ? formatElevationGain(comp.total_elevation_gain_m) : '',
                           comp.total_elevation_loss_m > 0 ? formatElevationLoss(comp.total_elevation_loss_m) : '',
-                          comp.weight_g != null ? `${comp.weight_g} g` : '',
+                          comp.weight_g != null ? weightText(comp.weight_g, options.units, i18n.language) : '',
                         ]
                           .filter(Boolean)
                           .map((part, index) => (

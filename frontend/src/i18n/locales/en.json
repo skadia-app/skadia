@@ -10251,7 +10251,8 @@
       "turns": "turns",
       "pieces": "pieces"
     },
-    "invalid": "Enter a number."
+    "invalid": "Enter a number.",
+    "invalidWhole": "Enter a whole number without separators."
   },
   "activityTables": {
     "splits": {

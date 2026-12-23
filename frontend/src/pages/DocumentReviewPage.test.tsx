@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { i18n } from '@/i18n/i18n'
 
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
+
 const mocks = vi.hoisted(() => ({
   fetchPendingReviewGear: vi.fn(),
   downloadGearDocumentFile: vi.fn(),
