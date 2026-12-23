@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -89,14 +90,32 @@ func (db *DB) UpsertWorkout(ctx context.Context, userID string, workout model.Wo
 	return workoutID, nil
 }
 
+// GetWorkout reads the template, ordered steps and visible activity references
+// in one account-bound, read-only snapshot. Results are returned only after commit.
 func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.WorkoutRecord, []model.WorkoutStepRecord, []model.WorkoutActivityRef, error) {
+	var workout *model.WorkoutRecord
+	var steps []model.WorkoutStepRecord
+	var activities []model.WorkoutActivityRef
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := db.withRequestTxOptions(ctx, userID, options, "", func(tx pgx.Tx, accountID string) error {
+		var err error
+		workout, steps, activities, err = getWorkout(ctx, tx, workoutID, accountID)
+		return err
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return workout, steps, activities, nil
+}
+
+func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*model.WorkoutRecord, []model.WorkoutStepRecord, []model.WorkoutActivityRef, error) {
 	var w model.WorkoutRecord
-	err := db.Pool.QueryRow(ctx, `
-		SELECT id, name, description, sport, sub_sport,
+	err := q.QueryRow(ctx, `
+		SELECT w.id, w.name, w.description, w.sport, w.sub_sport,
 			capabilities, num_valid_steps, pool_length_m, pool_length_unit,
-			source_hash
-		FROM workouts
-		WHERE id = $1 AND user_id = $2`,
+			COALESCE(w.source_hash, '')
+		FROM public.workouts w
+		WHERE w.id = $1 AND w.user_id = $2`,
 		workoutID, userID,
 	).Scan(
 		&w.ID, &w.Name, &w.Description, &w.Sport, &w.SubSport,
@@ -107,7 +126,7 @@ func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.
 		return nil, nil, nil, fmt.Errorf("get workout: %w", err)
 	}
 
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT message_index, step_name, notes,
 			duration_type, duration_value, target_type, target_value,
 			custom_target_low, custom_target_high,
@@ -115,7 +134,7 @@ func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.
 			exercise_weight_kg, weight_display_unit, equipment,
 			secondary_target_type, secondary_target_value,
 			secondary_custom_target_low, secondary_custom_target_high
-		FROM workout_steps
+		FROM public.workout_steps
 		WHERE workout_id = $1
 		ORDER BY message_index`,
 		workoutID,
@@ -148,12 +167,12 @@ func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.
 		steps = []model.WorkoutStepRecord{}
 	}
 
-	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	actRows, err := db.Pool.Query(ctx, `
+	activityTitleSQL := activitytitle.DisplayTitleSQLWithPublicSettings("a")
+	actRows, err := q.Query(ctx, `
 		SELECT a.id,
 		       `+activityTitleSQL+`,
 		       a.started_at, a.sport_type, a.distance_m, a.elapsed_time_s
-		FROM activities a
+		FROM public.activities a
 		WHERE a.workout_id = $1 AND a.user_id = $2
 		ORDER BY a.started_at DESC`,
 		workoutID, userID,
@@ -181,14 +200,29 @@ func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.
 	return &w, steps, activities, nil
 }
 
+// ListWorkouts reads templates and visible activity counts in the same snapshot.
 func (db *DB) ListWorkouts(ctx context.Context, userID string, limit, offset int) ([]model.WorkoutRecord, error) {
-	rows, err := db.Pool.Query(ctx, `
+	var result []model.WorkoutRecord
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := db.withRequestTxOptions(ctx, userID, options, "", func(tx pgx.Tx, accountID string) error {
+		var err error
+		result, err = listWorkouts(ctx, tx, accountID, limit, offset)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func listWorkouts(ctx context.Context, q Querier, userID string, limit, offset int) ([]model.WorkoutRecord, error) {
+	rows, err := q.Query(ctx, `
 		SELECT w.id, w.name, w.description, w.sport, w.sub_sport,
 			w.capabilities, w.num_valid_steps, w.pool_length_m, w.pool_length_unit,
-			w.source_hash,
+			COALESCE(w.source_hash, ''),
 			COUNT(a.id) AS activity_count
-		FROM workouts w
-		LEFT JOIN activities a ON a.workout_id = w.id AND a.user_id = w.user_id
+		FROM public.workouts w
+		LEFT JOIN public.activities a ON a.workout_id = w.id AND a.user_id = w.user_id
 		WHERE w.user_id = $1
 		GROUP BY w.id
 		ORDER BY w.created_at DESC

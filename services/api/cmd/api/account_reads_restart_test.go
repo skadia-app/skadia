@@ -68,6 +68,7 @@ func TestAccountReadsSurviveAPIProcessRestart(t *testing.T) {
 				t.Fatal("normal HTTP login did not return a session")
 			}
 			assertAccountRestartReads(t, client, baseURL, session.Token, account, accounts[1-i].activity)
+			assertAccountRestartLiftWorkoutReads(t, client, baseURL, session.Token, account, accounts[1-i])
 		}
 		client.CloseIdleConnections()
 		process.stop(t)
@@ -79,6 +80,9 @@ func TestAccountReadsSurviveAPIProcessRestart(t *testing.T) {
 
 type accountRestartFixture struct {
 	user, email, activity string
+	workout, workoutName  string
+	liftDuration          int
+	liftEnabled           bool
 	elapsed, zoneIndex    int
 	zoneHigh, minPo2      float64
 }
@@ -139,9 +143,118 @@ func seedAccountRestartFixtures(t *testing.T, db *database.DB) []accountRestartF
 			VALUES($1,$2,'dist_10km')`, id, account.activity); err != nil {
 			t.Fatal("could not seed synthetic exclusion")
 		}
+		seedAccountRestartLiftWorkout(t, db, &account, start, i)
 		accounts = append(accounts, account)
 	}
 	return accounts
+}
+
+func seedAccountRestartLiftWorkout(t *testing.T, db *database.DB, account *accountRestartFixture, start time.Time, index int) {
+	t.Helper()
+	account.workout = uuid.NewString()
+	account.workoutName = "Synthetic restart " + account.user
+	account.liftDuration = 30 + 10*index
+	account.liftEnabled = index == 0
+	// Reuse the restart accounts and activities instead of creating another
+	// login fixture. The sign-in tests' workout seed is a function-local closure.
+	if err := pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `INSERT INTO user_enrichment_settings
+			(user_id,enable_lift_detection,enable_lift_detection_osm,enable_lift_detection_heuristic)
+			VALUES($1,$2,true,true) ON CONFLICT(user_id) DO UPDATE SET
+			enable_lift_detection=EXCLUDED.enable_lift_detection,
+			enable_lift_detection_osm=EXCLUDED.enable_lift_detection_osm,
+			enable_lift_detection_heuristic=EXCLUDED.enable_lift_detection_heuristic`,
+			account.user, account.liftEnabled); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(t.Context(), `INSERT INTO activity_lift_candidates
+			(activity_id,started_at,ended_at,duration_s,ascent_m,confidence,source)
+			VALUES($1,$2,$3,$4,120,'high','heuristic')`,
+			account.activity, start, start.Add(time.Duration(account.liftDuration)*time.Second), account.liftDuration); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(t.Context(), `INSERT INTO workouts(id,user_id,name,created_at)
+			VALUES($1,$2,$3,$4)`, account.workout, account.user, account.workoutName, start); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(t.Context(), `INSERT INTO workout_steps
+			(workout_id,message_index,step_name,duration_type,duration_value)
+			VALUES($1,0,$2,1,$3)`, account.workout, account.workoutName, account.elapsed); err != nil {
+			return err
+		}
+		_, err := tx.Exec(t.Context(), `UPDATE activities SET workout_id=$2 WHERE id=$1`,
+			account.activity, account.workout)
+		return err
+	}); err != nil {
+		t.Fatal("could not seed synthetic lift and workout data")
+	}
+}
+
+func assertAccountRestartLiftWorkoutReads(t *testing.T, client *http.Client, baseURL, token string, account, foreign accountRestartFixture) {
+	t.Helper()
+	get := func(path string, status int) []byte {
+		return accountRestartRequest(t, client, baseURL, http.MethodGet, path, token, nil, status)
+	}
+	prefix := "/api/v1/activities/" + account.activity
+	var canonical []byte
+	for _, suffix := range []string{"/lifts/candidates", "/lift-candidates"} {
+		body := get(prefix+suffix, http.StatusOK)
+		var rows []database.LiftCandidate
+		if json.Unmarshal(body, &rows) != nil || len(rows) != 1 ||
+			rows[0].ActivityID != account.activity || rows[0].DurationS != account.liftDuration || rows[0].Source != "heuristic" {
+			t.Fatal("own lift candidate changed or includes another account")
+		}
+		if canonical != nil && !bytes.Equal(canonical, body) {
+			t.Fatal("lift candidate aliases differ after process restart")
+		}
+		canonical = body
+	}
+	var config struct {
+		Master    bool `json:"master_enabled"`
+		Effective struct {
+			OSM       bool `json:"osm"`
+			Heuristic bool `json:"heuristic"`
+		} `json:"effective"`
+	}
+	if json.Unmarshal(get(prefix+"/lifts/detection-config", http.StatusOK), &config) != nil ||
+		config.Master != account.liftEnabled || config.Effective.Heuristic != account.liftEnabled || config.Effective.OSM {
+		t.Fatal("lift configuration changed or includes another account")
+	}
+	for _, id := range []string{foreign.activity, uuid.NewString()} {
+		for _, suffix := range []string{"/lifts/candidates", "/lift-candidates", "/lifts/detection-config"} {
+			get("/api/v1/activities/"+id+suffix, http.StatusNotFound)
+		}
+	}
+	var list struct {
+		Workouts []model.WorkoutRecord `json:"workouts"`
+	}
+	if json.Unmarshal(get("/api/v1/workouts", http.StatusOK), &list) != nil || len(list.Workouts) != 1 {
+		t.Fatal("workout list changed or includes another account")
+	}
+	workout := list.Workouts[0]
+	if workout.ID != account.workout || workout.Name == nil || *workout.Name != account.workoutName ||
+		workout.SourceHash != "" || workout.ActivityCount == nil || *workout.ActivityCount != 1 {
+		t.Fatal("own workout list values changed")
+	}
+	var detail struct {
+		Workout    model.WorkoutRecord        `json:"workout"`
+		Steps      []model.WorkoutStepRecord  `json:"steps"`
+		Activities []model.WorkoutActivityRef `json:"activities"`
+	}
+	if json.Unmarshal(get("/api/v1/workouts/"+account.workout, http.StatusOK), &detail) != nil ||
+		detail.Workout.ID != account.workout || detail.Workout.Name == nil || *detail.Workout.Name != account.workoutName ||
+		detail.Workout.SourceHash != "" || len(detail.Steps) != 1 || len(detail.Activities) != 1 ||
+		detail.Activities[0].ID != account.activity {
+		t.Fatal("own workout detail changed or includes another account")
+	}
+	step := detail.Steps[0]
+	if step.MessageIndex != 0 || step.StepName == nil || *step.StepName != account.workoutName ||
+		step.DurationType == nil || *step.DurationType != 1 || step.DurationValue == nil || int(*step.DurationValue) != account.elapsed {
+		t.Fatal("own workout step values changed")
+	}
+	for _, id := range []string{foreign.workout, uuid.NewString()} {
+		get("/api/v1/workouts/"+id, http.StatusNotFound)
+	}
 }
 
 func accountRestartRequest(t *testing.T, client *http.Client, baseURL, method, path, token string, payload any, status int) []byte {
@@ -239,6 +352,7 @@ func accountRestartEnvironment(t *testing.T, root, dsn string) []string {
 	env := []string{"DATABASE_URL=" + dsn, "JWT_SECRET=" + hex.EncodeToString(secret), "DEV_AUTH=false",
 		"SKADIA_DEPLOYMENT_PROFILE=core", "SKADIA_STORAGE_MODE=local", "STORAGE_BACKEND=local", "GDPR_ARTIFACT_BACKEND=local",
 		"SKADIA_TASK_WORKER=none", "HOTFOLDER_MODE=disabled", "LIBRARY_SYNC_ENABLED=false",
+		"WORKSHOP_AUTO_TAKEOVER=false",
 		"NATS_URL=nats://127.0.0.1:1", "ML_SERVICE_URL=http://127.0.0.1:1", "MARTIN_URL=http://127.0.0.1:1",
 		"OFFLINE_MAP_UPSTREAM_URL=http://127.0.0.1:1", "SKADIA_GEOSEARCH_ONLINE_URL=https://127.0.0.1:1",
 		"HOME=" + root, "TZ=UTC", "GOMAXPROCS=2", "GOMEMLIMIT=2GiB", "LOG_LEVEL=error"}

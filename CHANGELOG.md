@@ -62,6 +62,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Workout lists and details read templates, steps and linked activities from one consistent account-bound snapshot. Their response fields and API-key restrictions are unchanged.
 - Lift candidates and effective lift settings are read in one account-bound snapshot. Reading default settings no longer creates a settings row. Optional lift labels require a matching own effort and a visible segment.
 - A new privacy zone also covers segments you have already published or shared. When you add, enlarge, move, switch on or import a zone, your segments in the added area become private. Skadia names them after saving and in a notification, and the segment list has a filter for them. On the page of each segment you can share it again or keep it private. Deleting a zone does not show a segment again.
 - `POST` and `PUT /api/v1/privacy-zones` name the segments that became private in `hidden_segments`. Your own segments contain `zone_hidden_at` while a zone keeps them private, and `GET /api/v1/segments?zone_hidden=true` lists them.
@@ -139,6 +140,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Restored workout templates without a source hash can be listed and opened again.
 - When the same sensor file, course, workout or segment is imported twice at the same time, its original file is stored once. An import no longer fails because another one takes the same file name at that moment.
 - If the measurements of a Garmin sensor file cannot be stored completely, the import keeps the rest, such as the resting heart rate of the day, and the import history says that some records failed.
 - Restoring an account export keeps the saved edits of an activity available in the editor, and they can be applied right away. Before, the editor showed none. Accounts restored earlier stay as they are.

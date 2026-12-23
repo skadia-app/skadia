@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestPrepareRowClearsOptionalRefsMissingFromExport(t *testing.T) {
@@ -633,6 +635,40 @@ func TestImportMergesWorkoutsBySourceHash(t *testing.T) {
 	}
 	if workouts != 2 || steps != 1 {
 		t.Errorf("workouts = %d, steps on merged workout = %d, want 2 and 1", workouts, steps)
+	}
+
+	// Restored templates without a source hash remain readable through both
+	// public projections; absence is represented by the existing empty string.
+	reader := &database.DB{Pool: pool}
+	listed, err := reader.ListWorkouts(ctx, userID, 20, 0)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("list restored workouts: %v (%v)", listed, err)
+	}
+	foundPlain, foundHashed := false, false
+	for _, w := range listed {
+		if w.ID == hashedWorkout {
+			foundHashed = true
+			if w.SourceHash != "synthetic-hash-a" {
+				t.Fatalf("restored source hash changed: %q", w.SourceHash)
+			}
+		}
+		if w.ID == namedWorkout {
+			foundPlain = true
+			if w.SourceHash != "" {
+				t.Fatalf("restored source hash = %q", w.SourceHash)
+			}
+		}
+	}
+	if !foundPlain || !foundHashed {
+		t.Fatal("restored hashed or plain workout missing from list")
+	}
+	hashed, _, _, err := reader.GetWorkout(ctx, hashedWorkout, userID)
+	if err != nil || hashed == nil || hashed.SourceHash != "synthetic-hash-a" {
+		t.Fatalf("read restored hashed workout: %+v (%v)", hashed, err)
+	}
+	plain, plainSteps, plainActivities, err := reader.GetWorkout(ctx, namedWorkout, userID)
+	if err != nil || plain == nil || plain.SourceHash != "" || plainSteps == nil || len(plainSteps) != 0 || len(plainActivities) != 1 {
+		t.Fatalf("read restored plain workout: %+v, steps=%v, activities=%v (%v)", plain, plainSteps, plainActivities, err)
 	}
 
 	for title, want := range map[string]string{
