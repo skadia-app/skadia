@@ -295,6 +295,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If the PDF viewer cannot be loaded, the preview of a document says so and that you can still download the document.
 - The preview of a document can be used with the keyboard: the focus moves into it, stays there and returns when it closes.
 - A sport type conflict in the import queue whose activity no longer exists can be discarded.
+- Photos you uploaded without a capture time or without exactly one matching activity can be assigned in the import queue. Before, this ended with an error.
 - After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
 
 ### Security

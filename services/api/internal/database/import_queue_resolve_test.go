@@ -312,6 +312,8 @@ func TestResolvePendingPhotoImportQueueItem(t *testing.T) {
 		wantResolved                           bool
 	}{
 		{"pending_photo", "image_no_match", "pending", "resolved", "completed", true},
+		{"pending_upload_without_time", "image_no_exif", "pending", "resolved", "completed", true},
+		{"pending_upload_without_activity", "image_ambiguous", "pending", "resolved", "completed", true},
 		{"dismissed_photo", "image_no_match", "dismissed", "dismissed", "queued", false},
 		{"resolved_photo", "image_no_match", "resolved", "resolved", "queued", false},
 		{"pending_other_kind", "pdf_untyped", "pending", "pending", "queued", false},

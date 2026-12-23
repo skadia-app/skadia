@@ -16,7 +16,7 @@ import (
 type ImportQueueItem struct {
 	ID               string         `json:"id"`
 	UserID           string         `json:"user_id"`
-	QueueType        string         `json:"item_type"` // image_no_exif|image_ambiguous|pdf_untyped|duplicate|import_error|sport_conflict
+	QueueType        string         `json:"item_type"` // image_no_exif|image_ambiguous|image_no_match|pdf_untyped|duplicate|import_error|sport_conflict
 	Status           string         `json:"status"`    // pending|resolved|dismissed
 	OriginalFilename string         `json:"filename"`
 	ContentType      string         `json:"content_type"`
@@ -171,6 +171,14 @@ func (db *DB) DeleteImportQueueItem(ctx context.Context, id, userID string) erro
 	if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
 		return fmt.Errorf("delete queue: %w", err)
 	}
+	// The item before its log entry, in the same order as an assignment.
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM import_queue WHERE id = $1 AND user_id = $2`,
+		id, userID,
+	); err != nil {
+		return fmt.Errorf("delete queue: delete item: %w", err)
+	}
+
 	if _, err := tx.Exec(ctx, `
 		UPDATE import_log
 		SET status = 'skipped', updated_at = NOW()
@@ -180,13 +188,6 @@ func (db *DB) DeleteImportQueueItem(ctx context.Context, id, userID string) erro
 		userID, id,
 	); err != nil {
 		return fmt.Errorf("delete queue: update log: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM import_queue WHERE id = $1 AND user_id = $2`,
-		id, userID,
-	); err != nil {
-		return fmt.Errorf("delete queue: delete item: %w", err)
 	}
 
 	return tx.Commit(ctx)
@@ -270,6 +271,11 @@ func (db *DB) ResolveImportQueueItem(ctx context.Context, id, userID, activityID
 // ErrPhotoImportQueueNotPending means an assignment no longer has a pending photo to resolve.
 var ErrPhotoImportQueueNotPending = errors.New("photo queue item is no longer pending")
 
+// PhotoQueueTypes are the queue types of a photo that waits for an activity:
+// uploaded without a capture time, uploaded without exactly one matching
+// activity, and imported without an activity.
+var PhotoQueueTypes = []string{"image_no_exif", "image_ambiguous", "image_no_match"}
+
 // ResolvePendingPhotoImportQueueItem acknowledges exactly one pending unmatched photo.
 // A missing or already handled item leaves both the queue and its import log untouched.
 // notStored means Skadia kept a nearly identical photo instead of this file;
@@ -294,10 +300,12 @@ func (db *DB) resolveImportQueueItem(ctx context.Context, id, userID, activityID
 		UPDATE import_queue
 		SET status = 'resolved', resolved_at = NOW()
 		WHERE id = $1 AND user_id = $2`
+	args := []any{id, userID}
 	if pendingPhotoOnly {
-		query += ` AND queue_type = 'image_no_match' AND status = 'pending'`
+		query += ` AND queue_type = ANY($3) AND status = 'pending'`
+		args = append(args, PhotoQueueTypes)
 	}
-	updated, err := tx.Exec(ctx, query, id, userID)
+	updated, err := tx.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("resolve queue: update queue: %w", err)
 	}

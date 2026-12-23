@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func newQueuedPhoto(t *testing.T, db *DB, queueType string) (userID, queueID string) {
@@ -52,11 +53,24 @@ func TestOnlyDiscardedImportPhotosAreIgnored(t *testing.T) {
 }
 
 // A discard that arrives while the photo is being assigned waits for the
-// assignment and then finds nothing left to remember.
+// assignment, without a deadlock, and then finds nothing left to remember.
 func TestDiscardDuringAssignmentIsNotIgnored(t *testing.T) {
+	for _, queueType := range PhotoQueueTypes {
+		t.Run(queueType, func(t *testing.T) { discardDuringAssignment(t, queueType) })
+	}
+}
+
+func discardDuringAssignment(t *testing.T, queueType string) {
 	db := &DB{Pool: testdb.Open(t)}
 	ctx := t.Context()
-	userID, queueID := newQueuedPhoto(t, db, "image_no_match")
+	userID, queueID := newQueuedPhoto(t, db, queueType)
+	logID, err := db.InsertImportLog(ctx, model.ImportLogEntry{
+		UserID: userID, SourcePlatform: "upload", Filename: "synthetic.jpg", Status: "queued",
+		Metadata: []byte(`{"queue_id":"` + queueID + `"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	assignment, err := db.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +95,9 @@ func TestDiscardDuringAssignmentIsNotIgnored(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the discard does not wait for the assignment")
 		}
+	}
+	if _, err := assignment.Exec(ctx, `UPDATE import_log SET status = 'completed' WHERE id = $1`, logID); err != nil {
+		t.Fatal(err)
 	}
 	if err := assignment.Commit(ctx); err != nil {
 		t.Fatal(err)

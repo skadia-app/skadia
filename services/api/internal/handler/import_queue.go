@@ -223,7 +223,7 @@ func (h *Handler) DeleteImportQueueItem(w http.ResponseWriter, r *http.Request) 
 }
 
 // AssignImportQueueItem handles POST /api/v1/import-queue/{id}/assign
-// Assigns a queued image_no_match item to an activity via the ImportService pipeline.
+// Assigns a queued photo to an activity via the ImportService pipeline.
 // Body: {"activity_id": "uuid"}
 func (h *Handler) AssignImportQueueItem(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
