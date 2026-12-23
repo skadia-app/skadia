@@ -15,7 +15,21 @@ import (
 )
 
 // UpdateGearReviewStatus updates the review_status of a gear item.
+// Once the account has switched, confirming records the proposal in the
+// workshop journal.
 func (db *DB) UpdateGearReviewStatus(ctx context.Context, gearID, userID, status string) (*model.Gear, error) {
+	return translateWorkshop(ctx, db, userID, func() (*model.Gear, error) {
+		return db.updateLegacyGearReviewStatus(ctx, gearID, userID, status)
+	}, func() (*model.Gear, error) {
+		if status != "confirmed" {
+			// Rejecting deletes the proposal, which needs no journal entry.
+			return nil, workshopConflict(WorkshopConflictHistory)
+		}
+		return db.approveGearDerived(ctx, userID, gearID)
+	})
+}
+
+func (db *DB) updateLegacyGearReviewStatus(ctx context.Context, gearID, userID, status string) (*model.Gear, error) {
 	var g model.Gear
 	var preds []gearpkg.GearDefaultPredicate
 	var modifiers map[string]any

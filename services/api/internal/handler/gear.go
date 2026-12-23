@@ -325,6 +325,9 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
 			return
@@ -363,6 +366,9 @@ func (h *Handler) DeleteGear(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) deleteOwnedGear(w http.ResponseWriter, r *http.Request, userID, id string) {
 	files, err := h.DB.DeleteGear(r.Context(), userID, id)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrGearNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 			return
@@ -415,6 +421,9 @@ func (h *Handler) UpdateGearStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.DB.UpdateGearStatus(r.Context(), id, userID, req.Status); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrGearNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 			return

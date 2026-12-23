@@ -147,6 +147,15 @@ func translateWorkshop[T any](ctx context.Context, db *DB, userID string, legacy
 	return derived()
 }
 
+// translateWorkshopWrite is translateWorkshop for a write without a result.
+func translateWorkshopWrite(ctx context.Context, db *DB, userID string, legacy, derived func() error) error {
+	write := func(run func() error) func() (struct{}, error) {
+		return func() (struct{}, error) { return struct{}{}, run() }
+	}
+	_, err := translateWorkshop(ctx, db, userID, write(legacy), write(derived))
+	return err
+}
+
 func (db *DB) commitWorkshopCompat(ctx context.Context, userID string, changes []WorkshopChange) (WorkshopResult, error) {
 	return db.commitWorkshopCompatWith(ctx, userID, changes, workshopCommit{})
 }
@@ -172,6 +181,11 @@ func workshopIdentityChange(kind string, target WorkshopRef, at time.Time, order
 func workshopMoveChange(part WorkshopRef, at time.Time, order int64, moves ...workshop.Move) (WorkshopChange, error) {
 	data, err := json.Marshal(map[string]any{"moves": moves})
 	return WorkshopChange{Kind: "move", Target: part, At: at, Order: order, Data: data}, err
+}
+
+func workshopStatusChange(target WorkshopRef, at time.Time, order int64, state string) (WorkshopChange, error) {
+	data, err := json.Marshal(map[string]string{"state": state})
+	return WorkshopChange{Kind: "status", Target: target, At: at, Order: order, Data: data}, err
 }
 
 func trimmedValue(s *string) string {
@@ -290,4 +304,69 @@ func componentInput(create *model.GearComponentCreate) model.GearComponentInput 
 	return model.GearComponentInput{Name: create.Name, Type: create.Type, ParentComponentID: create.ParentComponentID,
 		Brand: create.Brand, Model: create.Model, PurchasePrice: create.PurchasePrice, PurchaseDate: create.PurchaseDate,
 		WeightG: create.WeightG, SerialNumber: create.SerialNumber, Notes: create.Notes, PresetGearTypeKey: create.PresetGearTypeKey}
+}
+
+// approveGearDerived confirms a document proposal with its recorded values.
+// Confirmed gear stays as it is.
+func (db *DB) approveGearDerived(ctx context.Context, userID, gearID string) (*model.Gear, error) {
+	var typeKey, review string
+	err := db.Pool.QueryRow(ctx, `SELECT type,review_status FROM gear WHERE user_id=$1 AND id=$2 AND `+workshop.NotConvertedSQL, userID, gearID).Scan(&typeKey, &review)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGearNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if workshop.Confirmed(review) {
+		return db.ownedGear(ctx, userID, gearID)
+	}
+	change, err := workshopIdentityChange("approve", WorkshopRef{Kind: workshop.GearTarget, ID: gearID}, time.Now().UTC(), 0,
+		workshop.IdentityInput{TypeKey: typeKey, ApproveProposal: true})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.commitWorkshopCompat(ctx, userID, []WorkshopChange{change}); err != nil {
+		return nil, err
+	}
+	return db.ownedGear(ctx, userID, gearID)
+}
+
+// RecordGearStatus records a gear status change on a switched account at
+// the stated timestamp or day, or now when when is empty.
+func (db *DB) RecordGearStatus(ctx context.Context, userID, gearID, status, when string) error {
+	if status != workshop.StatusActive && status != workshop.StatusStored && status != workshop.StatusRetired {
+		return invalidWorkshopf(WorkshopInvalidData, "gear status %q", status)
+	}
+	_, err := db.commitWorkshopDraft(ctx, userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+		gear := workshopGear(gearID)
+		at, err := d.statusTime(gear, status, when)
+		if err != nil {
+			return err
+		}
+		return d.status(gear, status, at)
+	})
+	if errors.Is(err, ErrWorkshopTarget) {
+		return ErrGearNotFound
+	}
+	return err
+}
+
+// workshopInstantIn reads a timestamp or a calendar day; a day starts at
+// midnight in zone.
+func workshopInstantIn(zone, value string) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		loc, err := workshop.LoadZone(zone)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if at, _, err = workshop.CivilRange(value, value, loc); err != nil {
+			return time.Time{}, invalidWorkshopf(WorkshopInvalidTime, "date %q", value)
+		}
+	}
+	if at.After(time.Now()) {
+		return time.Time{}, invalidWorkshopf(WorkshopInvalidTime, "future date")
+	}
+	return at.UTC(), nil
 }

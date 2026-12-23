@@ -1,7 +1,10 @@
 package database
 
 import (
+	"errors"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
@@ -123,6 +126,47 @@ func TestWorkshopTakeoverResolvesPartTypes(t *testing.T) {
 		t.Fatalf("takeover: %+v", r)
 	}
 	check("after")
+}
+
+func TestWorkshopCompatGearStatus(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	if err := db.UpdateGearStatus(t.Context(), f.gear, f.owner, "retired"); err != nil {
+		t.Fatalf("retire on a switched account: %v", err)
+	}
+	var status string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT status FROM gear WHERE id=$1`, f.gear).Scan(&status); err != nil || status != "retired" {
+		t.Fatalf("status %q %v", status, err)
+	}
+	if got := f.sources(t); got["status/manual"] != 1 {
+		t.Fatalf("journal: %v", got)
+	}
+	if err := db.UpdateGearStatus(t.Context(), uuid.NewString(), f.owner, "retired"); !errors.Is(err, ErrGearNotFound) {
+		t.Fatalf("unknown gear: %v", err)
+	}
+}
+
+func TestWorkshopCompatConfirmsDocumentProposal(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	proposal, doc := uuid.NewString(), uuid.NewString()
+	f.exec(t, `INSERT INTO gear(id,user_id,name,type,scope,review_status) VALUES($1,$2,'Found','bike','bike','pending_review')`, proposal, f.owner)
+	f.exec(t, `INSERT INTO gear_documents(id,user_id,gear_id,doc_type,original_filename,content_type,file_size_bytes,file_hash)
+ VALUES($1,$2,$3,'invoice','Invoice','application/pdf',10,'test')`, doc, f.owner, proposal)
+	f.exec(t, `UPDATE gear SET source_document_id=$1 WHERE id=$2`, doc, proposal)
+	// Confirming again changes nothing.
+	for range 2 {
+		if _, err := db.UpdateGearReviewStatus(t.Context(), proposal, f.owner, "confirmed"); err != nil {
+			t.Fatalf("confirm on a switched account: %v", err)
+		}
+	}
+	var review string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT review_status FROM gear WHERE id=$1`, proposal).Scan(&review); err != nil || review != "confirmed" {
+		t.Fatalf("review status %q %v", review, err)
+	}
+	if got := f.sources(t); got["approve/manual"] != 1 {
+		t.Fatalf("journal: %v", got)
+	}
 }
 
 // An account that has not switched keeps the older records untouched.

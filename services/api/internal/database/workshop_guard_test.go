@@ -105,6 +105,23 @@ func (f takeoverFixture) suggestGearWithPart(t *testing.T) (gear, part string) {
 	return gear, part
 }
 
+// Rejecting suggested gear also releases the parts suggested for it.
+func TestWorkshopGuardRejectsProposedGearWithParts(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	gear, part := f.suggestGearWithPart(t)
+	if _, err := db.DeleteGear(t.Context(), f.owner, gear); err != nil {
+		t.Fatalf("reject the gear: %v", err)
+	}
+	var left int
+	if err := db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM gear WHERE id=$1`, gear).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("suggested gear kept: %d %v", left, err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE gear_components SET review_status='confirmed' WHERE id=$1`, part); !IsWorkshopPreviewRequired(err) {
+		t.Fatalf("a suggestion was confirmed past the journal: %v", err)
+	}
+}
+
 func TestWorkshopGuardConcurrentTakeover(t *testing.T) {
 	db := mapLayerTestDB(t)
 	ctx := t.Context()

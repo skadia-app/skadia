@@ -229,7 +229,28 @@ func (db *DB) GetGear(ctx context.Context, id string) (*model.Gear, error) {
 	return gearWithComponents(ctx, db.Pool, g)
 }
 
+// UpdateGear changes the stated details of a gear item. It returns nil for
+// an unknown one. A switched account records the change in the workshop
+// journal; a proposal awaiting review has no entries there yet.
 func (db *DB) UpdateGear(ctx context.Context, id string, update *model.GearUpdate) (*model.Gear, error) {
+	var owner, review string
+	err := db.Pool.QueryRow(ctx, `SELECT user_id::text,review_status FROM gear WHERE id=$1 AND `+workshop.NotConvertedSQL, id).Scan(&owner, &review)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update gear: %w", err)
+	}
+	legacy := func() (*model.Gear, error) { return db.updateLegacyGear(ctx, id, update) }
+	if !workshop.Confirmed(review) {
+		return legacy()
+	}
+	return translateWorkshop(ctx, db, owner, legacy, func() (*model.Gear, error) {
+		return db.updateGearDerived(ctx, owner, id, update)
+	})
+}
+
+func (db *DB) updateLegacyGear(ctx context.Context, id string, update *model.GearUpdate) (*model.Gear, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("update gear: begin tx: %w", err)
@@ -362,10 +383,30 @@ func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 }
 
 // DeleteGear returns the files of the deleted photos as cleanup candidates.
-// Photos show the equipment and go with it, and so do its parts. Every other
-// document belongs to the account and only loses its link
-// (gear_documents.gear_id is SET NULL).
+// Photos show the equipment and go with it. Every other document belongs to
+// the account and only loses its link (gear_documents.gear_id is SET NULL).
+// An account without the workshop loses the parts of the gear with it. A
+// switched account keeps the history of gear in use: the gear is retired with
+// its photos and parts. Rejecting a proposal still deletes it.
 func (db *DB) DeleteGear(ctx context.Context, userID, gearID string) ([]string, error) {
+	var review string
+	err := db.Pool.QueryRow(ctx, `SELECT review_status FROM gear WHERE id=$1 AND user_id=$2 AND `+workshop.NotConvertedSQL, gearID, userID).Scan(&review)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGearNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("delete gear: %w", err)
+	}
+	legacy := func() ([]string, error) { return db.deleteLegacyGear(ctx, userID, gearID) }
+	if !workshop.Confirmed(review) {
+		return legacy()
+	}
+	return translateWorkshop(ctx, db, userID, legacy, func() ([]string, error) {
+		return nil, db.RecordGearStatus(ctx, userID, gearID, workshop.StatusRetired, "")
+	})
+}
+
+func (db *DB) deleteLegacyGear(ctx context.Context, userID, gearID string) ([]string, error) {
 	var files []string
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		// Lock first, so no photo can be attached between both deletions.
@@ -399,19 +440,15 @@ func (db *DB) DeleteGear(ctx context.Context, userID, gearID string) ([]string, 
 
 // UpdateGearStatus changes the status of a gear item (active, stored, retired).
 // userID is required to prevent cross-user updates (defense-in-depth; caller also checks ownership).
+// A switched account records the change in the workshop journal.
 func (db *DB) UpdateGearStatus(ctx context.Context, id, userID, status string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("update gear status: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := db.UpdateGearStatusTx(ctx, tx, id, userID, status); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("update gear status: commit: %w", err)
-	}
-	return nil
+	return translateWorkshopWrite(ctx, db, userID, func() error {
+		return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+			return db.UpdateGearStatusTx(ctx, tx, id, userID, status)
+		})
+	}, func() error {
+		return db.RecordGearStatus(ctx, userID, id, status, "")
+	})
 }
 
 func (db *DB) UpdateGearStatusTx(ctx context.Context, tx pgx.Tx, id, userID, status string) error {

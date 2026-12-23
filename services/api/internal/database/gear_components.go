@@ -216,6 +216,9 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 	if ownerID != userID {
 		return ErrGearNotFound
 	}
+	if err := RequireLegacyWorkshopTx(ctx, tx, userID); err != nil {
+		return err
+	}
 
 	existingRows, err := tx.Query(ctx,
 		`SELECT id FROM gear_components WHERE gear_id = $1`, gearID,

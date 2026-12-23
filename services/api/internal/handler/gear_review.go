@@ -32,6 +32,9 @@ func (h *Handler) PatchGearReview(w http.ResponseWriter, r *http.Request) {
 	}
 	gear, err := h.DB.UpdateGearReviewStatus(r.Context(), gearID, userID, req.ReviewStatus)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrGearNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 			return
