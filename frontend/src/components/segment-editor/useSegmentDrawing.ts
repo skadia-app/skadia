@@ -1,53 +1,142 @@
-import { useCallback, useRef, useState } from 'react'
-import type { SegmentDrawControl } from './useSegmentEditorMap'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { useEditHistory } from '@/hooks/useEditHistory'
+import {
+  appendPoint,
+  insertPoint,
+  isFull,
+  movePoint,
+  removePoint,
+  reverseLine,
+  setCorner,
+  smoothDrawnLine,
+  type DrawnLine,
+  type Position,
+} from './drawnLine'
 
+/** Names of the steps, translated under `segmentEditor.draw.steps`. */
+export type DrawStep = 'add' | 'insert' | 'move' | 'delete' | 'round' | 'corner' | 'reverse' | 'clear'
+
+/** Steps that can be undone. More than the points a line can have. */
+const HISTORY_LIMIT = 1000
+
+/**
+ * The line someone draws: its points, their undo history, the selected point,
+ * and whether clicks currently continue the line. The map only shows it, see
+ * `useSegmentDrawingMap`.
+ */
 export function useSegmentDrawing() {
-  // ── Draw-mode state ───────────────────────────────────────────────────────
-  const drawRef = useRef<SegmentDrawControl | null>(null)
-  const [drawnCoords, setDrawnCoords] = useState<Array<[number, number]>>([])
+  const history = useEditHistory<DrawnLine, DrawStep>(() => [], HISTORY_LIMIT)
+  const { value: line, revision, getValue, commit, begin, change } = history
+  const [initialRevision] = useState(revision)
+  const [finished, setFinished] = useState(false)
+  // Without a point there is nothing to edit, however the line became empty.
+  const drawing = !finished || line.length === 0
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const lastId = useRef(0)
 
-  // ── Draw-mode actions ─────────────────────────────────────────────────────
-  const drawUndoLast = useCallback(() => {
-    const draw = drawRef.current
-    if (!draw) return
-    const all = draw.getAll()
-    const feat = all.features.find((f: GeoJSON.Feature) => f.geometry.type === 'LineString')
-    if (!feat || feat.geometry.type !== 'LineString') return
-    const coords = feat.geometry.coordinates.slice(0, -1)
-    if (coords.length < 2) {
-      draw.deleteAll()
-      setDrawnCoords([])
-      return
-    }
-    feat.geometry.coordinates = coords
-    draw.set({ type: 'FeatureCollection', features: [feat] })
-    setDrawnCoords(coords as Array<[number, number]>)
+  // Undo can remove the selected point. While drawing, the last one takes its place.
+  const selected = line.find(p => p.id === selectedId) ?? (drawing ? line.at(-1) : undefined) ?? null
+
+  const addPoint = useCallback(
+    (at: Position) => {
+      if (isFull(getValue())) return
+      const id = ++lastId.current
+      commit(appendPoint(getValue(), id, at), 'add')
+      setFinished(false)
+      setSelectedId(id)
+    },
+    [commit, getValue],
+  )
+
+  const insertPointAt = useCallback(
+    (index: number, at: Position) => {
+      if (isFull(getValue())) return
+      const id = ++lastId.current
+      commit(insertPoint(getValue(), index, id, at), 'insert')
+      setSelectedId(id)
+    },
+    [commit, getValue],
+  )
+
+  const startMove = useCallback(
+    (id: number) => {
+      begin('move')
+      setSelectedId(id)
+    },
+    [begin],
+  )
+  const moveTo = useCallback((id: number, at: Position) => change(movePoint(getValue(), id, at)), [change, getValue])
+
+  /** Moves a point by keyboard. Repeated moves of one point are a single step. */
+  const nudgePoint = useCallback(
+    (id: number, at: Position) => commit(movePoint(getValue(), id, at), 'move', `nudge-${id}`),
+    [commit, getValue],
+  )
+
+  const deletePoint = useCallback((id: number) => commit(removePoint(getValue(), id), 'delete'), [commit, getValue])
+
+  const setPointCorner = useCallback(
+    (id: number, corner: boolean) => commit(setCorner(getValue(), id, corner), corner ? 'corner' : 'round'),
+    [commit, getValue],
+  )
+
+  const reverse = useCallback(() => commit(reverseLine(getValue()), 'reverse'), [commit, getValue])
+
+  const clear = useCallback(() => {
+    if (getValue().length > 0) commit([], 'clear')
+  }, [commit, getValue])
+
+  /** Ends drawing. Tells whether there was a line to end. */
+  const finishDrawing = () => {
+    if (!drawing || line.length === 0) return false
+    setFinished(true)
+    setSelectedId(selected?.id ?? null)
+    return true
+  }
+
+  const continueDrawing = useCallback(() => {
+    setFinished(false)
+    setSelectedId(null)
   }, [])
 
-  const drawReverse = useCallback(() => {
-    setDrawnCoords(c => {
-      const rev = [...c].reverse()
-      const draw = drawRef.current
-      if (draw) {
-        draw.set({
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates: rev },
-            },
-          ],
-        })
-      }
-      return rev
-    })
-  }, [])
+  /** Tells whether a point was selected. */
+  const deselect = () => {
+    if (!selected || drawing) return false
+    setSelectedId(null)
+    return true
+  }
 
-  const drawClear = useCallback(() => {
-    drawRef.current?.deleteAll()
-    setDrawnCoords([])
-  }, [])
+  const smooth = useMemo(() => smoothDrawnLine(line), [line])
 
-  return { drawRef, drawnCoords, setDrawnCoords, drawUndoLast, drawReverse, drawClear }
+  return {
+    line,
+    smooth,
+    drawing,
+    selected,
+    full: isFull(line),
+    changed: revision !== initialRevision,
+    addPoint,
+    insertPoint: insertPointAt,
+    selectPoint: setSelectedId,
+    startMove,
+    moveTo,
+    finishMove: history.finish,
+    cancelMove: history.cancel,
+    nudgePoint,
+    deletePoint,
+    setPointCorner,
+    reverse,
+    clear,
+    finishDrawing,
+    continueDrawing,
+    deselect,
+    undo: history.undo,
+    redo: history.redo,
+    canUndo: history.canUndo,
+    canRedo: history.canRedo,
+    undoLabel: history.undoLabel,
+    redoLabel: history.redoLabel,
+  }
 }
+
+export type SegmentDrawing = ReturnType<typeof useSegmentDrawing>

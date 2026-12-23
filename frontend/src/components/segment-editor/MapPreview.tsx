@@ -4,6 +4,7 @@ import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { editLineLayers } from './editorLayers'
 
 interface MapPreviewProps {
   geojsonTrack: string | null | undefined
@@ -69,24 +70,8 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
       if (!map.getSource('track')) {
         map.addSource('track', { type: 'geojson', data: geojson })
       }
-      // White casing underneath for contrast against busy topo tiles.
-      if (!map.getLayer('track-line-casing')) {
-        map.addLayer({
-          id: 'track-line-casing',
-          type: 'line',
-          source: 'track',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#ffffff', 'line-width': 7, 'line-opacity': 0.95 },
-        })
-      }
-      if (!map.getLayer('track-line')) {
-        map.addLayer({
-          id: 'track-line',
-          type: 'line',
-          source: 'track',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#F97316', 'line-width': 4, 'line-opacity': 1.0 },
-        })
+      for (const layer of editLineLayers('track-line', 'track')) {
+        if (!map.getLayer(layer.id)) map.addLayer(layer)
       }
 
       if (!fitDone && coords.length >= 2) {

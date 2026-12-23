@@ -45,7 +45,7 @@ const INPUTS_WITHOUT_TEXT = new Set([
 ])
 
 /** Whether the browser undoes typing there, or the keys belong to the control. */
-function hasOwnUndo(target: EventTarget | null): boolean {
+export function hasOwnUndo(target: EventTarget | null): boolean {
   if (target instanceof HTMLInputElement) return !INPUTS_WITHOUT_TEXT.has(target.type)
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true
   if (!(target instanceof Element)) return false

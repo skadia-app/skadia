@@ -8502,12 +8502,35 @@
     "draw": {
       "points_one": "{{count}} Punkt",
       "points_other": "{{count}} Punkte",
-      "undoTitle": "Letzten Punkt rückgängig",
-      "undo": "Rückgängig",
-      "clearConfirm": "Alle Punkte löschen?",
       "clearTitle": "Alle Punkte löschen",
-      "doubleClickHint": "Doppelklick schließt Linie ab",
-      "resetTitle": "Auf gespeicherten Stand zurücksetzen"
+      "undo": "Rückgängig",
+      "redo": "Wiederholen",
+      "undoStep": "Rückgängig: {{step}}",
+      "redoStep": "Wiederholen: {{step}}",
+      "finish": "Fertig",
+      "selectedPoint": "Ausgewählter Punkt",
+      "round": "Rund",
+      "corner": "Ecke",
+      "roundTitle": "Punkt rund: Die Linie läuft weich hindurch",
+      "cornerTitle": "Punkt als Ecke: Die Linie knickt hier ab",
+      "deletePoint": "Punkt löschen",
+      "hints": {
+        "empty": "Klicke auf die Karte, um den ersten Punkt zu setzen.",
+        "drawing": "Klicke für weitere Punkte. Enter, Doppelklick oder „Fertig“ beendet das Zeichnen.",
+        "editing": "Punkte ziehen oder mit den Pfeiltasten verschieben. Ein Klick auf die Linie fügt einen Punkt ein.",
+        "full": "Mehr als {{max}} Punkte sind nicht möglich."
+      },
+      "steps": {
+        "add": "Punkt gesetzt",
+        "insert": "Punkt eingefügt",
+        "move": "Punkt verschoben",
+        "delete": "Punkt gelöscht",
+        "round": "Punkt abgerundet",
+        "corner": "Ecke gesetzt",
+        "reverse": "Richtung umgekehrt",
+        "clear": "Alle Punkte gelöscht"
+      },
+      "continue": "Weiterzeichnen"
     },
     "track": {
       "brushHint": "· Brush ziehen = Auswahl · Brush verschieben = Position · Scroll = Zoom",
@@ -8528,8 +8551,7 @@
     },
     "common": {
       "reverseDirection": "Richtung umkehren",
-      "reverse": "Umkehren",
-      "reset": "Zurücksetzen"
+      "reverse": "Umkehren"
     },
     "climbTypes": {
       "standard": "Eben/Gemischt",

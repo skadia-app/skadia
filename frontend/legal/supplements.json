@@ -147,25 +147,6 @@
     "entry": "dist/maplibre-gl.mjs",
     "hash": "69aabd76b8f12c0ea23ad7baa1aa2450bf03779260c27cec184c17db25468dbc"
   },
-  "maplibre-gl-draw": {
-    "integrity": "sha512-xfMtYavP4HqUhVJXUTrAIe/xkIXsfWLsWCEeD3uRIMfzRdC/Bm+3e+GD1+Edsn65rXuunbO13ZZhqc762C74kg==",
-    "license": "ISC",
-    "parts": [
-      {
-        "kind": "embedded",
-        "license": "MIT",
-        "name": "Geodesy",
-        "source": "https://github.com/chrisveness/geodesy/blob/master/latlon-spherical.js",
-        "texts": {
-          "legal/geodesy.txt": "3cac8a426b3c52d8c7686ad2d6c599ac8cc86ec69d769c12a050ca7e31e40ff1"
-        }
-      }
-    ],
-    "reason": "Rhumb line helpers attribute adapted routines. The mapped lodash copy has its own entry.",
-    "version": "1.6.9",
-    "entry": "dist/mapbox-gl-draw-unminified.js",
-    "hash": "0ebb9900c49c1a94ff9d90a2b50a280d8614b05064f1cd19790dce967a165d46"
-  },
   "micromark-util-html-tag-name": {
     "integrity": "sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==",
     "license": "MIT",
