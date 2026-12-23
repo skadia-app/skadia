@@ -12,7 +12,7 @@ import { reportInvalidField } from '../../formValidity'
 import { inputClass, linkButtonClass, mutedClass, PrimaryAction, primaryClass, secondaryClass } from '../controls'
 import { fieldFormat } from '../editor/options'
 import { fieldValueText } from '../partFields'
-import { useLabels } from './controls'
+import { danger, useLabels } from './controls'
 import { AttributeEditor, EquipmentType, PartType } from './Types'
 import { TemplateEditor } from './TemplateEditor'
 import {
@@ -20,9 +20,11 @@ import {
   catalogChange,
   copyTemplate,
   createEntry,
+  dropOverride,
   kinds,
   overridesOf,
   position,
+  removeEntry,
   title,
   usesOptions,
   type Kind,
@@ -103,11 +105,14 @@ function Edit({
   pending,
   onSubmit,
   blocked,
+  remove,
   usage,
   PartIcon,
 }: {
   PartIcon?: Icon
   session: EditSession
+  /** The entry or customization the draft removes. */
+  remove?: Named
   /** Where the entry is used so far; absent for a new one. */
   usage?: string
   setSession: (session?: EditSession) => void
@@ -124,7 +129,7 @@ function Edit({
   const alert = useRef<HTMLDivElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const schema = useMemo(() => mergeDraft(snapshot, draft), [snapshot, draft])
-  const item = schema[kind]?.find(v => v.key === key)
+  const item = remove ?? schema[kind]?.find(v => v.key === key)
   const change = (next: PersonalCatalog) => {
     const { draft: kept, dropped } = dropLostDefaults(snapshot, draft, next)
     setSession({ ...session, draft: kept, touched: true, dropped: dropped.length ? dropped : session.dropped })
@@ -134,7 +139,7 @@ function Edit({
   )
   const fields = { PartIcon, schema, draft, change, typeKey: key }
   const template = draft.templates?.find(v => v.key === key)
-  const errors = attempted ? validate(snapshot, draft) : []
+  const errors = attempted || remove ? validate(snapshot, draft) : []
   const name = item ? title(item, language) : ''
   const submit = () => {
     if (blocked || pending || reportInvalidField(form.current)) return
@@ -145,6 +150,17 @@ function Edit({
     }
     onSubmit(draft)
   }
+  if (remove && !blocked && !errors.length)
+    return (
+      <ConfirmModal
+        title={t('workshop.catalog.remove', { name })}
+        message={t('workshop.catalog.removalHelp')}
+        confirmLabel={t('workshop.editor.review')}
+        isPending={pending}
+        onClose={() => setSession(undefined)}
+        onConfirm={submit}
+      />
+    )
   return (
     <form
       ref={form}
@@ -156,25 +172,31 @@ function Edit({
       className="min-w-0 space-y-4"
     >
       <h3 className="text-lg font-semibold">{name || t('workshop.catalog.new.' + kind)}</h3>
-      <div className={'max-w-prose space-y-1 ' + mutedClass}>
-        {usage && (
-          <p>
-            {t('workshop.catalog.usage.label')}: {usage}
-          </p>
-        )}
-        <p>{t('workshop.catalog.effect.' + kind)}</p>
-      </div>
+      {!remove && (
+        <div className={'max-w-prose space-y-1 ' + mutedClass}>
+          {usage && (
+            <p>
+              {t('workshop.catalog.usage.label')}: {usage}
+            </p>
+          )}
+          <p>{t('workshop.catalog.effect.' + kind)}</p>
+        </div>
+      )}
       {blocked && (
         <p role="alert" className="text-amber-800 dark:text-amber-200">
           {t(blocked === 'stale' ? 'workshop.catalog.stale' : 'common.viewLoadError')}
         </p>
       )}
-      <fieldset disabled={pending || !!blocked} className="min-w-0 space-y-3">
-        {kind === 'templates' && template && <TemplateEditor key={key} {...fields} template={template} />}
-        {kind === 'componentTypes' && <PartType {...fields} />}
-        {kind === 'gearTypes' && <EquipmentType {...fields} />}
-        {kind === 'attributes' && <AttributeEditor {...fields} />}
-      </fieldset>
+      {remove ? (
+        <p>{t('workshop.catalog.removalHelp')}</p>
+      ) : (
+        <fieldset disabled={pending || !!blocked} className="min-w-0 space-y-3">
+          {kind === 'templates' && template && <TemplateEditor key={key} {...fields} template={template} />}
+          {kind === 'componentTypes' && <PartType {...fields} />}
+          {kind === 'gearTypes' && <EquipmentType {...fields} />}
+          {kind === 'attributes' && <AttributeEditor {...fields} />}
+        </fieldset>
+      )}
       {!!lost?.length && (
         <p role="status" className={mutedClass}>
           {t('workshop.catalog.defaultsDropped', { count: lost.length, fields: lost.map(label).join(', ') })}
@@ -273,11 +295,13 @@ function Catalog({
   const listId = useId()
   const { data, refetch, isFetching, isError } = useGearSchemaQuery()
   const [verified, setVerified] = useState('')
-  const { edit: session } = useCatalogDrafts()
+  const { edit } = useCatalogDrafts()
+  const [removal, setRemoval] = useState<{ session: EditSession; entry: Named }>()
+  const session = removal?.session ?? edit
   const [kind, setKind] = useState<Kind>('templates')
   const [search, setSearch] = useState('')
   const [usage, setUsage] = useState<PartUsage | ''>('')
-  const [saved, setSaved] = useState<{ key: string; name: string }>()
+  const [saved, setSaved] = useState<{ key: string; name: string; removed: boolean }>()
   useEffect(() => {
     let active = true
     void refetch().then(result => {
@@ -296,18 +320,21 @@ function Catalog({
   function submit(draft: PersonalCatalog) {
     if (!session) return
     const { kind, key } = session.selected
-    const item = mergeDraft(session.snapshot, draft)[kind]?.find(v => v.key === key)
+    const removed = !!removal
+    const item = removal?.entry ?? mergeDraft(session.snapshot, draft)[kind]?.find(v => v.key === key)
     onReview([catalogChange(draft)], revision, () => {
       setEdit(undefined)
+      setRemoval(undefined)
       // An earlier search or filter would hide what was just saved.
       setSearch('')
       setUsage('')
       setKind(kind)
-      setSaved({ key, name: item ? title(item, language) : '' })
+      setSaved({ key, name: item ? title(item, language) : '', removed })
     })
+    setRemoval(undefined)
   }
   useEffect(() => {
-    if (!ready || !saved) return
+    if (!ready || !saved || saved.removed) return
     latest.current?.scrollIntoView?.({ block: 'center' })
     latest.current?.focus({ preventScroll: true })
   }, [ready, saved])
@@ -350,6 +377,12 @@ function Catalog({
   function add(entry: Named) {
     begin({ kind, key: entry.key }, { ...own, [kind]: [...(own[kind] ?? []), entry] })
   }
+  function remove(row: Named) {
+    const draft = isOwn(row) ? removeEntry(own, kind, row.key) : dropOverride(own, kind, row.key)
+    if (!ready || !data) return
+    const selected = { kind, key: row.key }
+    setRemoval({ session: { revision, etag: data.etag, snapshot: data.schema, draft, selected }, entry: row })
+  }
   return (
     <section className="min-w-0 space-y-4 text-sm wrap-anywhere">
       <h2 className="text-xl font-semibold">{t('workshop.catalog.title')}</h2>
@@ -357,12 +390,13 @@ function Catalog({
         <Edit
           PartIcon={PartIcon}
           session={session}
+          remove={removal?.entry}
           usage={
             session.snapshot[session.selected.kind]?.some(item => item.key === session.selected.key)
               ? usageText(usageIndex(session.snapshot, session.selected.kind, rows, language)(session.selected.key), t)
               : undefined
           }
-          setSession={setEdit}
+          setSession={removal ? () => setRemoval(undefined) : setEdit}
           pending={pending || (!ready && !isError)}
           onSubmit={submit}
           blocked={isError ? 'failed' : ready && !unchanged ? 'stale' : undefined}
@@ -393,7 +427,7 @@ function Catalog({
           </div>
           {saved && (
             <p role="status" className="text-emerald-700 dark:text-emerald-300">
-              {t('workshop.catalog.saved', { name: saved.name })}
+              {t(saved.removed ? 'workshop.catalog.savedRemoval' : 'workshop.catalog.saved', { name: saved.name })}
             </p>
           )}
           {isError ? (
@@ -507,6 +541,16 @@ function Catalog({
                               onClick={() => onApply(template)}
                             >
                               {t('workshop.catalog.apply')}
+                            </button>
+                          )}
+                          {(personal || extended) && (
+                            <button
+                              type="button"
+                              className={danger}
+                              aria-describedby={description}
+                              onClick={() => remove(item)}
+                            >
+                              {t(personal ? 'gearPages.actions.remove' : 'workshop.catalog.reset')}
                             </button>
                           )}
                         </div>
