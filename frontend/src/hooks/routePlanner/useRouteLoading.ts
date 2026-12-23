@@ -9,7 +9,7 @@ import {
   type RouteSuggestion,
   type RouteWaypoint,
 } from '@/api/routes'
-import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { featureMissing } from '@/lib/deploymentCapabilities'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { useToast } from '@/lib/toast'
 import { migrateRoute, migrateRouteCached, needsMigration } from '../migrateRoute'
@@ -105,7 +105,7 @@ export function useRouteLoading(
   // The page loads its first route with the callback of its first render, when
   // the capabilities may not have been known yet.
   const badRouterMissing = useRef(false)
-  badRouterMissing.current = capabilities !== undefined && !featureAvailable(capabilities, 'badrouter')
+  badRouterMissing.current = featureMissing(capabilities, 'badrouter')
 
   const load = useCallback(
     (incoming: PlannedRoute, mode: 'saved' | 'draft') => {

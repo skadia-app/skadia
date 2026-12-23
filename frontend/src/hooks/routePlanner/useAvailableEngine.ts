@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import type { Capabilities } from '@/api/routes'
-import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { featureMissing } from '@/lib/deploymentCapabilities'
 import { withPendingLegs } from './legWork'
 import type { RoutePlannerState, usePlannerState } from './state'
 
@@ -11,7 +11,7 @@ export function useAvailableEngine(
   { state, updateState }: ReturnType<typeof usePlannerState>,
   capabilities: Capabilities | undefined,
 ) {
-  const badRouterMissing = capabilities !== undefined && !featureAvailable(capabilities, 'badrouter')
+  const badRouterMissing = featureMissing(capabilities, 'badrouter')
 
   const mustSwitch = badRouterMissing && state.routingEngine === 'badrouter' && isNewRoute(state)
 

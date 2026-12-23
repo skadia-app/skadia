@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { Capabilities } from '@/api/routes'
 import { loadedProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
-import { featureAvailable, featureReason } from '@/lib/deploymentCapabilities'
+import { featureMissing, featureReason } from '@/lib/deploymentCapabilities'
 import { sameProfile, type ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
 import { withRecalculation, withRoutingEngine } from './legWork'
@@ -35,7 +35,7 @@ export function useRouting({ getState, updateState }: PlannerActions, capabiliti
 
   const setRoutingEngine = useCallback(
     (engine: RoutingEngine) => {
-      if (engine === 'badrouter' && capabilities && !featureAvailable(capabilities, 'badrouter')) {
+      if (engine === 'badrouter' && featureMissing(capabilities, 'badrouter')) {
         const reason = featureReason(capabilities, 'badrouter') ?? t('routePlanner.hook.notAvailable')
         addToast({
           type: 'error',

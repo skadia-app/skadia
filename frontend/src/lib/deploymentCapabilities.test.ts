@@ -4,6 +4,7 @@ import {
   deploymentProfile,
   featureAvailable,
   featureConfigured,
+  featureMissing,
   featureReason,
   isFeatureUnavailableError,
   legacyCapability,
@@ -45,6 +46,13 @@ describe('deploymentCapabilities', () => {
     expect(legacyCapability(caps, 'offline_map')).toBe(true)
     expect(featureConfigured(caps, 'badrouter')).toBe(false)
     expect(featureAvailable(caps, 'badrouter')).toBe(false)
+  })
+
+  it('knows a missing feature only from an answer of the server', () => {
+    expect(featureMissing(undefined, 'badrouter')).toBe(false)
+    expect(featureMissing(null, 'badrouter')).toBe(false)
+    expect(featureMissing({ badrouter: true }, 'badrouter')).toBe(false)
+    expect(featureMissing({ badrouter: false }, 'badrouter')).toBe(true)
   })
 
   it('does not treat configured-but-unavailable as legacy available', () => {
