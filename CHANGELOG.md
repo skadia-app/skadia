@@ -184,6 +184,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Offline map tiles no longer return intermittent `503` errors when concurrent requests evict a cached archive before its reader acquires it.
 - Maps that are already open show a changed tile address, zoom range or attribution of their base map without reloading the page. Position and unsaved edits are kept.
 - Emptying the attribution or a zoom limit of a map layer is saved. Before, the old value came back. The forms also point out zoom levels that cannot be saved and explain why the server refused a layer.
+- The limit for your own map layers also holds when several are created at the same time. Before, such requests could exceed it.
 - Regional base maps are no longer replaced by the offline map just because their server has no tile for the whole world.
 - Base maps whose server does not name the image type of its tiles are no longer replaced by the offline map.
 - The settings no longer replace the default map while it is switched off or cannot be loaded.

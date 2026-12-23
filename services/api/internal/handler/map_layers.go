@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -22,9 +23,7 @@ import (
 )
 
 // GetMapLayers — public (any authenticated user).
-// Returns only enabled layers so users never see disabled URLs. A layer that is
-// loaded through the Skadia server comes without its address, which may name an
-// internal server, and without the name of its header.
+// Returns only enabled layers so users never see disabled URLs.
 // Returns { layers: [...], system_visibility: { key: {...}, ... } }.
 func (h *Handler) GetMapLayers(w http.ResponseWriter, r *http.Request) {
 	h.getMapLayersInternal(w, r, false)
@@ -44,10 +43,10 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	for i := range layers {
-		layer := &layers[i]
-		layer.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
-		if layer.ProxyThroughBackend && !includeDisabled {
-			layer.URLTemplate, layer.AuthHeader = nil, nil
+		if includeDisabled {
+			h.prepareMapLayerForAdmin(&layers[i])
+		} else {
+			h.prepareMapLayerForUsers(&layers[i])
 		}
 	}
 	vis, err := h.DB.ListSystemLayerVisibility(r.Context())
@@ -113,7 +112,7 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeMapLayerSaveError(w, r, err)
 	default:
-		m.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, m.ID, &m.MapLayerFields)
+		h.prepareMapLayerForAdmin(&m)
 		httputil.WriteJSON(w, http.StatusCreated, m)
 	}
 }
@@ -206,9 +205,32 @@ func (h *Handler) DeleteMapLayer(w http.ResponseWriter, r *http.Request) {
 }
 
 // BulkSortMapLayers — admin only. Body: [{id, sort_order}, ...].
-// Retries up to 3× on serialization failure (Postgres SQLSTATE 40001) because
-// BulkSortMapLayers runs under SERIALIZABLE isolation.
 func (h *Handler) BulkSortMapLayers(w http.ResponseWriter, r *http.Request) {
+	bulkSortLayers(w, r, "one or more layer IDs not found", h.DB.BulkSortMapLayers)
+}
+
+// ─── helpers ─────────────────────────────────────────────────────────────────
+
+// prepareMapLayerForAdmin completes a layer of the instance for an answer to an
+// administrator.
+func (h *Handler) prepareMapLayerForAdmin(layer *model.MapLayer) {
+	layer.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
+}
+
+// prepareMapLayerForUsers completes a layer of the instance for an answer to any
+// user. One that is loaded through the Skadia server loses its address, which may
+// name an internal server, and the name of its header.
+func (h *Handler) prepareMapLayerForUsers(layer *model.MapLayer) {
+	h.prepareMapLayerForAdmin(layer) // first: the version depends on the address
+	if layer.ProxyThroughBackend {
+		layer.URLTemplate, layer.AuthHeader = nil, nil
+	}
+}
+
+// bulkSortLayers answers a request to reorder layers of the instance or of a
+// user. sort runs in a SERIALIZABLE transaction, so it is tried up to 3 times
+// when it fails because of a concurrent one (SQLSTATE 40001).
+func bulkSortLayers(w http.ResponseWriter, r *http.Request, notFoundMsg string, sort func(context.Context, []database.SortItem) error) {
 	items, ok := httputil.DecodeJSON[[]database.SortItem](w, r)
 	if !ok {
 		return
@@ -223,34 +245,30 @@ func (h *Handler) BulkSortMapLayers(w http.ResponseWriter, r *http.Request) {
 		// Honor client cancellation: if the context is already done, stop
 		// retrying so we don't return serialization_retry_exhausted on a
 		// request the caller has abandoned.
-		if ctxErr := r.Context().Err(); ctxErr != nil {
+		if r.Context().Err() != nil {
 			return
 		}
-		err := h.DB.BulkSortMapLayers(r.Context(), items)
+		err := sort(r.Context(), items)
 		if err == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if errors.Is(err, database.ErrBulkSortItemNotFound) {
-			httputil.WriteJSON(w, http.StatusUnprocessableEntity,
-				mapLayerErrBody("item_not_found", "one or more layer IDs not found"))
+			httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody("item_not_found", notFoundMsg))
 			return
 		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "40001" {
-			lastErr = err
-			// Jittered backoff: 0–19 ms between retries to spread concurrent conflicts.
-			time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
-			continue
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "40001" {
+			httputil.HandleDBErr(w, r, err, "map layer not found")
+			return
 		}
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-		return
+		lastErr = err
+		// Jittered backoff: 0–19 ms between retries to spread concurrent conflicts.
+		time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
 	}
+	slog.Warn("sorting map layers failed after retries", "error", lastErr, "path", r.URL.Path)
 	httputil.WriteJSON(w, http.StatusConflict,
-		mapLayerErrBody("serialization_retry_exhausted", lastErr.Error()))
+		mapLayerErrBody("serialization_retry_exhausted", "the layers are being changed by other requests; try again"))
 }
-
-// ─── helpers ─────────────────────────────────────────────────────────────────
 
 // newLayerAddress returns the check for a new or changed address of a layer.
 func (h *Handler) newLayerAddress(ctx context.Context, scope model.MapLayerScope) model.NewLayerAddress {

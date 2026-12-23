@@ -310,9 +310,10 @@ func (db *DB) GetUserMapLayer(ctx context.Context, userID string, id int64) (mod
 		`SELECT `+userMapLayerColumns+` FROM user_map_layers WHERE user_id = $1 AND id = $2`, userID, id)
 }
 
-// InsertUserMapLayer enforces the per-user limit (checked inside the transaction)
-// before inserting. Returns ErrLimitReached when count >= limit, ErrDuplicateName
-// on a case-insensitive name collision within the same user.
+// InsertUserMapLayer enforces the per-user limit before inserting. Inserts of the
+// same user wait for each other, so they cannot pass it together. Returns
+// ErrLimitReached when count >= limit, ErrDuplicateName on a case-insensitive
+// name collision within the same user.
 // m.UserID must be set by the caller before calling.
 func (db *DB) InsertUserMapLayer(ctx context.Context, m *model.UserMapLayer, limit int) error {
 	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{})
@@ -321,6 +322,9 @@ func (db *DB) InsertUserMapLayer(ctx context.Context, m *model.UserMapLayer, lim
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('user_map_layers:' || $1, 0))`, m.UserID); err != nil {
+		return err
+	}
 	var n int
 	if err := tx.QueryRow(ctx,
 		`SELECT COUNT(*) FROM user_map_layers WHERE user_id = $1`, m.UserID,

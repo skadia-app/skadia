@@ -9,6 +9,8 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -425,6 +427,86 @@ func TestInsertUserMapLayer_LimitReached(t *testing.T) {
 	}
 	if err := db.InsertUserMapLayer(ctx, m2, 1); !errors.Is(err, ErrLimitReached) {
 		t.Errorf("expected ErrLimitReached, got %v", err)
+	}
+}
+
+// Requests at the same time must not pass the limit together.
+func TestInsertUserMapLayer_LimitHoldsForConcurrentInserts(t *testing.T) {
+	const limit, requests = 2, 8
+	config, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.MaxConns = requests + 2 // for the blocker and the look at the locks
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	db := &DB{Pool: pool}
+	uid := insertTestUser(t, db)
+
+	// An insert waits for this lock on the user after it has counted. So all of
+	// them count before the first one is stored, unless they wait for each other.
+	blocker, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(context.Background()) //nolint:errcheck
+	if _, err := blocker.Exec(t.Context(), `SELECT FROM users WHERE id = $1 FOR UPDATE`, uid); err != nil {
+		t.Fatal(err)
+	}
+
+	template := "https://t.example.com/{z}/{x}/{y}.png"
+	errs := make([]error, requests)
+	var wg sync.WaitGroup
+	for i := range requests {
+		wg.Go(func() {
+			errs[i] = db.InsertUserMapLayer(t.Context(), &model.UserMapLayer{
+				UserID:      uid,
+				Role:        "overlay",
+				Name:        fmt.Sprintf("Layer %d", i),
+				SourceKind:  "raster_tiles",
+				TileSize:    256,
+				TimeMode:    "none",
+				Category:    "other",
+				URLTemplate: &template,
+			}, limit)
+		})
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := db.Pool.QueryRow(t.Context(), `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting == requests {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d inserts wait for a lock, want %d", waiting, requests)
+		}
+	}
+	if err := blocker.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	refused := 0
+	for _, err := range errs {
+		if errors.Is(err, ErrLimitReached) {
+			refused++
+		} else if err != nil {
+			t.Error(err)
+		}
+	}
+	layers, err := db.ListUserMapLayers(t.Context(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(layers) != limit || refused != requests-limit {
+		t.Errorf("%d layers stored and %d refused, want %d and %d", len(layers), refused, limit, requests-limit)
 	}
 }
 

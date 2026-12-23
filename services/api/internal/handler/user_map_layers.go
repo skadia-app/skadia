@@ -1,14 +1,12 @@
 package handler
 
 import (
+	"context"
 	"errors"
-	"math/rand/v2"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -26,10 +24,14 @@ func (h *Handler) GetUserMapLayers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range list {
-		layer := &list[i]
-		layer.TileVersion = h.mapLayerTileVersion(model.OwnMapLayer, layer.ID, &layer.MapLayerFields)
+		h.prepareUserMapLayer(&list[i])
 	}
 	httputil.WriteJSON(w, http.StatusOK, list)
+}
+
+// prepareUserMapLayer completes a layer for an answer to its owner.
+func (h *Handler) prepareUserMapLayer(layer *model.UserMapLayer) {
+	layer.TileVersion = h.mapLayerTileVersion(model.OwnMapLayer, layer.ID, &layer.MapLayerFields)
 }
 
 // CreateUserMapLayer creates a custom layer for the authenticated user.
@@ -67,7 +69,7 @@ func (h *Handler) CreateUserMapLayer(w http.ResponseWriter, r *http.Request) {
 	case insertErr != nil:
 		writeMapLayerSaveError(w, r, insertErr)
 	default:
-		m.TileVersion = h.mapLayerTileVersion(model.OwnMapLayer, m.ID, &m.MapLayerFields)
+		h.prepareUserMapLayer(&m)
 		httputil.WriteJSON(w, http.StatusCreated, m)
 	}
 }
@@ -130,47 +132,13 @@ func (h *Handler) DeleteUserMapLayer(w http.ResponseWriter, r *http.Request) {
 }
 
 // BulkSortUserMapLayers reorders the authenticated user's layers.
-// Retries up to 3× on SERIALIZABLE serialization failure (SQLSTATE 40001).
 func (h *Handler) BulkSortUserMapLayers(w http.ResponseWriter, r *http.Request) {
 	uid, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	items, ok := httputil.DecodeJSON[[]database.SortItem](w, r)
-	if !ok {
-		return
-	}
-	if len(items) == 0 {
-		httputil.WriteJSON(w, http.StatusUnprocessableEntity,
-			mapLayerErrBody("items_required", "at least one item is required"))
-		return
-	}
-	var lastErr error
-	for range 3 {
-		// Honor client cancellation: stop retrying if the request context is done.
-		if ctxErr := r.Context().Err(); ctxErr != nil {
-			return
-		}
-		err := h.DB.BulkSortUserMapLayers(r.Context(), uid, items)
-		if err == nil {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if errors.Is(err, database.ErrBulkSortItemNotFound) {
-			httputil.WriteJSON(w, http.StatusUnprocessableEntity,
-				mapLayerErrBody("item_not_found", "one or more layer IDs not found or not owned by you"))
-			return
-		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "40001" {
-			lastErr = err
-			// Jittered backoff: 0–19 ms between retries to spread concurrent conflicts.
-			time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
-			continue
-		}
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-		return
-	}
-	httputil.WriteJSON(w, http.StatusConflict,
-		mapLayerErrBody("serialization_retry_exhausted", lastErr.Error()))
+	bulkSortLayers(w, r, "one or more layer IDs not found or not owned by you",
+		func(ctx context.Context, items []database.SortItem) error {
+			return h.DB.BulkSortUserMapLayers(ctx, uid, items)
+		})
 }

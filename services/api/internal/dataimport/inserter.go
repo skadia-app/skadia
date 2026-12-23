@@ -510,10 +510,6 @@ func (e *Engine) insertRowWithState(
 	if missingRequiredRef(spec.Name, row) {
 		return skippedWithWarning, nil
 	}
-	if spec.Name == "user_map_layers" {
-		res, _, err := e.insertUserMapLayer(ctx, tx, spec, row, userID, insertCols, geometryCols, targetCols)
-		return res, err
-	}
 	if spec.Name == "automation_rules" {
 		return e.insertAutomationRule(ctx, tx, spec, row, idMap, oldID, userID, insertCols, geometryCols, restoredTags)
 	}
