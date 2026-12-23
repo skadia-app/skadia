@@ -29,25 +29,15 @@ postgres:
       schema: public
       function: summits_mvt
 
-  tables:
-    # POIs (Gipfel, Pässe, Amenities — ehem. osm_peaks + osm_amenities)
+    # Points of interest without barriers (gates, bollards, ...)
     pois_mvt:
       schema: public
-      table: osm_pois
-      geometry_column: geom
-      srid: 4326
-      id_column: id
-      properties:
-        osm_id: int8
-        name: varchar
-        category: varchar
-        subtype: varchar
-        ele: float4
-      bounds: [-180, -90, 180, 90]
+      function: pois_mvt
 
     # Note: The following table sources remain disabled until their SRID
     # detection and query requirements are reworked.
     # Heatmap/track overlays are served via Postgres function sources above.
+    # Publishing one of them needs a "tables:" key next to "functions:".
     #
     # osm_ways:
     #   schema: public

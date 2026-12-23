@@ -10,10 +10,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
-// tileServerOSMTables are the OSM tables the tile server reads directly as
-// table sources (postgres.tables in services/martin/config.yaml). Its role
-// gets SELECT on them from the tile-server-role migration and needs it again
-// whenever the table is rebuilt.
+// tileServerOSMTables are the OSM tables the tile server role may read
+// directly. It gets SELECT on them from the tile-server-role migration and
+// needs it again whenever the table is rebuilt. Every table source in
+// services/martin/config.yaml must be listed. osm_pois is published through
+// the function pois_mvt and stays readable for a tile server that still runs
+// with an older configuration. A later migration can revoke it.
 var tileServerOSMTables = map[string]bool{
 	"osm_pois": true,
 }
