@@ -4,7 +4,7 @@ export interface ActivitySummary {
   title: string | null
   display_title?: string | null
   title_auto?: string | null
-  title_is_manual: boolean
+  title_is_manual?: boolean
   started_at: string
   timezone?: string | null
   sport_type: string

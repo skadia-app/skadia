@@ -35,7 +35,7 @@ export function SportChoiceCard({
       aria-pressed={selected}
       aria-expanded={focused}
       className={cn(
-        'relative min-w-0 cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors',
+        'relative flex min-w-0 cursor-pointer flex-col items-start justify-start rounded-lg border px-3 py-2 text-left transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT',
         'disabled:cursor-not-allowed disabled:opacity-50',
         selected

@@ -42,6 +42,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - More equipment and part types, including power meters, with usage figures that fit the sport, such as days on snow, falls held by a rope or operating hours.
 - Mark two similar items as not the same, so that they are no longer suggested as duplicates.
 - Routes without a sport can be given one together, from the import result or the route list.
+- Sport type conflicts and possible duplicates in the import queue show the activity they are about: title, date, place, key figures such as distance, duration, pace, heart rate or power, and the shape of the track. A conflict also names the sport stored now, and the dialog shows the same summary. The activity opens in a new tab, and the date of the import is labelled as such. `GET /api/v1/import-queue` contains the summary in the new field `activity_summary`.
 
 ### Changed
 

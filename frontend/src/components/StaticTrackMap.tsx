@@ -35,6 +35,8 @@ interface Props {
   geojsonStr: string
   color: string
   className?: string
+  /** Draws only the track, for small pictures and long lists: no tiles are requested. */
+  trackOnly?: boolean
 }
 
 interface TileData {
@@ -69,17 +71,17 @@ interface MapData {
  * - Vector base layers (offline or external vector styles) and loading states
  *   render the track on a neutral background with no tile requests.
  */
-export default function StaticTrackMap({ geojsonStr, color, className }: Props) {
+export default function StaticTrackMap({ geojsonStr, color, className, trackOnly = false }: Props) {
   const { layer } = useBaseMapStyle()
   const rasterTemplate = useMemo(() => {
-    const template = layer?.source_kind === 'raster_tiles' ? layerTileTemplate(layer) : undefined
+    const template = !trackOnly && layer?.source_kind === 'raster_tiles' ? layerTileTemplate(layer) : undefined
     if (!template) return null
     const sampleUrl = fillTileTemplate(template, { z: 0, x: 0, y: 0 }, TILE_PX)
     if (sampleUrl === null || !URL.canParse(sampleUrl, window.location.href)) return null
     // SVG <image> elements cannot attach Authorization headers, so tiles of the
     // Skadia server are left out for a neutral background.
     return isAuthenticatedTilePath(sampleUrl) ? null : template
-  }, [layer])
+  }, [layer, trackOnly])
 
   const attributionText = useMemo(() => {
     if (!rasterTemplate || !layer?.attribution) return ''
@@ -116,8 +118,8 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       if (lat > maxLat) maxLat = lat
     }
 
-    const VW = 500
-    const VH = 300
+    let VW = 500
+    let VH = 300
 
     let zoom = 5
     for (let z = MAX_VIEW_ZOOM; z >= 1; z--) {
@@ -132,9 +134,17 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     const trackCenterX = (lngToWorldX(minLng, zoom) + lngToWorldX(maxLng, zoom)) / 2
     const trackCenterY = (latToWorldY(minLat, zoom) + latToWorldY(maxLat, zoom)) / 2
 
+    if (trackOnly) {
+      // Without tiles the picture need not follow a zoom level: fit the track.
+      const width = lngToWorldX(maxLng, zoom) - lngToWorldX(minLng, zoom)
+      const height = latToWorldY(minLat, zoom) - latToWorldY(maxLat, zoom)
+      VW = Math.max(width, (height * VW) / VH, 1) / 0.76
+      VH = VW * 0.6
+    }
+
     const vbLeft = trackCenterX - VW / 2
     const vbTop = trackCenterY - VH / 2
-    const viewBox = `${vbLeft.toFixed(0)} ${vbTop.toFixed(0)} ${VW} ${VH}`
+    const viewBox = `${vbLeft.toFixed(trackOnly ? 2 : 0)} ${vbTop.toFixed(trackOnly ? 2 : 0)} ${VW} ${VH}`
 
     // A larger image shows the area of several tiles of the grid the preview is
     // laid out in, so it is taken from a lower zoom.
@@ -167,7 +177,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       VW,
       VH,
     }
-  }, [geojsonStr, minZoom, maxZoom, imageSize, area])
+  }, [geojsonStr, minZoom, maxZoom, imageSize, area, trackOnly])
 
   if (!data) return null
   const { viewBox, vbLeft, vbTop, tiles, tileSize, trackPoints, VW, VH } = data
@@ -197,17 +207,17 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
             points={trackPoints}
             fill="none"
             stroke={color}
-            strokeWidth="8"
+            strokeWidth={trackOnly ? VW * 0.05 : 8}
             strokeLinecap="round"
             strokeLinejoin="round"
-            opacity="0.35"
+            opacity={trackOnly ? 0.18 : 0.35}
           />
 
           <polyline
             points={trackPoints}
             fill="none"
             stroke={color}
-            strokeWidth="3.5"
+            strokeWidth={trackOnly ? VW * 0.02 : 3.5}
             strokeLinecap="round"
             strokeLinejoin="round"
             opacity="0.95"

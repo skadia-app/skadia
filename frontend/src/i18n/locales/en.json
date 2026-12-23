@@ -256,7 +256,7 @@
       "pdfUntyped": "Choose the document type and the gear where the PDF should be stored.",
       "noRealConflict": "No real conflict - both sources report",
       "unsupportedItem": "This item cannot be processed automatically.",
-      "sportConflictSeparator": "vs"
+      "whichSport": "Which sport is right?"
     },
     "pdfTypes": {
       "receipt": "Receipt",
@@ -276,8 +276,8 @@
       "starting": "Starting...",
       "resolve": "Resolve",
       "resolving": "Resolving...",
-      "chooseSpecificSport": "{{sport}} – choose a specific sport…",
-      "openActivity": "Open activity →"
+      "openActivity": "Open activity →",
+      "openActivityInNewTab": "Open activity in a new tab"
     },
     "errors": {
       "assignFailed": "Error assigning",
@@ -288,7 +288,8 @@
     "page": {
       "title": "Unresolved imports",
       "description": "Review, assign, or discard imported files that need manual follow-up."
-    }
+    },
+    "importedOn": "Imported on {{date}}"
   },
   "mapLayers": {
     "category": {

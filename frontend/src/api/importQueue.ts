@@ -1,3 +1,4 @@
+import type { ActivityPreview } from './activitySummary'
 import { apiClient, apiUpload } from './client'
 import { isImportReason } from '@/lib/importDiagnostics'
 
@@ -19,6 +20,8 @@ export interface ImportQueueItem {
   filename: string
   file_size?: number
   created_at: string
+  /** The activity a sport conflict or a duplicate is about. */
+  activity_summary?: ActivityPreview
   metadata?: {
     error?: string
     duplicate_of?: string

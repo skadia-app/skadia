@@ -16,10 +16,11 @@ import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtBytes, fmtDateCompact } from '@/lib/format'
+import { fmtBytes, fmtDateCompact, fmtDateMedium } from '@/lib/format'
 import { importSourceLabel } from '@/lib/importSource'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import {
+  activitySportTuple,
   isSelectableSportConflictSource,
   sportConflictSourcePayload,
   sportConflictSourceTuple,
@@ -33,6 +34,8 @@ import { localeForLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
+import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
+import { SportChoiceCard } from '@/components/SportChoiceCard'
 import SportConflictModal from '@/components/SportConflictModal'
 
 const KNOWN_ITEM_TYPES: readonly ImportQueueItem['item_type'][] = [
@@ -451,11 +454,16 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
     <div className="space-y-3">
       <div>
         <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-        {item.metadata?.duplicate_of_title && (
+        {!item.activity_summary && item.metadata?.duplicate_of_title && (
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
             {t('importQueue.duplicateOf')}{' '}
             {item.metadata.duplicate_of ? (
-              <Link to={`/activities/${item.metadata.duplicate_of}`} className="text-accent-DEFAULT hover:underline">
+              <Link
+                to={`/activities/${item.metadata.duplicate_of}`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent-DEFAULT hover:underline"
+              >
                 {item.metadata.duplicate_of_title}
               </Link>
             ) : (
@@ -464,6 +472,12 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
           </p>
         )}
       </div>
+      {item.activity_summary && (
+        <div className="space-y-2">
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('importQueue.duplicateOf')}</p>
+          <ActivityPreviewSummary activity={item.activity_summary} showSport linked />
+        </div>
+      )}
       <div className="flex gap-2 flex-wrap">
         <button
           onClick={() => dismissMutation.mutate()}
@@ -537,14 +551,13 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
   const language = supportedLanguageFrom(i18n.language)
   const { addToast } = useToast()
   const activityId = item.metadata?.activity_id
+  const activity = item.activity_summary
   // Legacy items may carry only one side; each present side stays choosable.
   const tuples: Record<SportConflictSide, SportConflictSourceTuple | null> = {
-    platform: sportConflictSourceTuple(item.metadata, 'platform'),
-    file: sportConflictSourceTuple(item.metadata, 'file'),
+    platform: sportConflictSourceTuple(item.metadata, 'platform', activity),
+    file: sportConflictSourceTuple(item.metadata, 'file', activity),
   }
-  const sources = sportConflictSources(item.metadata)
-  const platformSource = item.metadata?.platform_source
-  const fileSource = item.metadata?.file_source
+  const sources = sportConflictSources(item.metadata, activity)
   // Source whose tuple needs refining in the sport picker dialog.
   const [pickerSide, setPickerSide] = useState<SportConflictSide | null>(null)
 
@@ -586,104 +599,97 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
   // Both sources report the same complete tuple — nothing to choose between.
   const isSameTuple = sources ? sportConflictTuplesEqual(sources.platform, sources.file) : false
 
-  const choiceButtonClass: Record<SportConflictSide, string> = {
-    platform:
-      'cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
-    file: 'cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
-  }
+  const currentTuple = activity && activitySportTuple(activity)
 
-  // A non-selectable source tuple would be rejected by the API, so its button
+  // A non-selectable source tuple would be rejected by the API, so its card
   // opens the sport picker on that sport family instead of applying it.
-  const renderChoice = (side: SportConflictSide) => {
+  const renderChoice = (side: SportConflictSide, source?: string) => {
     const tuple = tuples[side]
     if (!tuple) return null
-    const label = sportConflictTupleLabel(tuple, language)
-    if (activityId && !isSelectableSportConflictSource(tuple)) {
-      return (
-        <button
-          key={side}
-          type="button"
-          onClick={() => setPickerSide(side)}
-          disabled={isPending}
-          className={choiceButtonClass[side]}
-        >
-          {t('importQueue.actions.chooseSpecificSport', { sport: label })}
-        </button>
-      )
-    }
+    const opensPicker = !isSelectableSportConflictSource(tuple)
     return (
-      <button
-        key={side}
-        type="button"
-        onClick={() => resolveMutation.mutate(side)}
-        disabled={isPending}
-        className={choiceButtonClass[side]}
-      >
-        {isPending ? '...' : label}
-      </button>
+      <SportChoiceCard
+        caption={importSourceLabel(source, t)}
+        sport={sportConflictTupleLabel(tuple, language)}
+        hint={opensPicker ? t('activityOperations.sportConflict.chooseSpecificSport') : undefined}
+        // Without its activity there is nothing to apply the sport to.
+        disabled={isPending || !activityId}
+        onClick={() => (opensPicker ? setPickerSide(side) : resolveMutation.mutate(side))}
+      />
     )
   }
 
   return (
     <div className="space-y-3">
-      <div>
-        {sources && isSameTuple ? (
+      {activity ? (
+        <ActivityPreviewSummary activity={activity} linked />
+      ) : (
+        activityId && (
+          <Link
+            to={`/activities/${activityId}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-block text-xs text-accent-DEFAULT hover:underline"
+          >
+            {t('importQueue.actions.openActivity')}
+          </Link>
+        )
+      )}
+
+      {sources && isSameTuple ? (
+        <>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">
             {t('importQueue.messages.noRealConflict')}{' '}
             <span className="font-medium text-neutral-700 dark:text-neutral-200">
               {sportConflictTupleLabel(sources.platform, language)}
             </span>
           </p>
-        ) : sources ? (
-          <p className="text-sm text-neutral-700 dark:text-neutral-300">
-            <span className="font-medium">{sportConflictTupleLabel(sources.platform, language)}</span>
-            {platformSource ? (
-              <span className="text-neutral-400"> ({importSourceLabel(platformSource, t)})</span>
-            ) : null}
-            <span className="text-neutral-400"> {t('importQueue.messages.sportConflictSeparator')} </span>
-            <span className="font-medium">{sportConflictTupleLabel(sources.file, language)}</span>
-            {fileSource ? <span className="text-neutral-400"> ({importSourceLabel(fileSource, t)})</span> : null}
-          </p>
-        ) : (
-          <p className="text-sm text-neutral-700 dark:text-neutral-300">{t('importQueue.itemTypes.sport_conflict')}</p>
-        )}
-        {activityId && (
-          <Link
-            to={`/activities/${activityId}`}
-            className="text-xs text-accent-DEFAULT hover:underline mt-0.5 inline-block"
-          >
-            {t('importQueue.actions.openActivity')}
-          </Link>
-        )}
-      </div>
-
-      {isSameTuple ? (
-        <button
-          type="button"
-          onClick={() => resolveMutation.mutate(undefined)}
-          disabled={isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {isPending ? t('importQueue.actions.resolving') : t('importQueue.actions.resolve')}
-        </button>
-      ) : (
-        <div className="flex gap-2 flex-wrap">
-          {renderChoice('platform')}
-          {renderChoice('file')}
           <button
             type="button"
             onClick={() => resolveMutation.mutate(undefined)}
             disabled={isPending}
-            className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {activityId ? t('activityOperations.sportConflict.keepCurrent') : t('importQueue.actions.discard')}
+            {isPending ? t('importQueue.actions.resolving') : t('importQueue.actions.resolve')}
           </button>
+        </>
+      ) : (
+        <div role="group" aria-label={t('importQueue.messages.whichSport')} className="space-y-2">
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">{t('importQueue.messages.whichSport')}</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {renderChoice('platform', item.metadata?.platform_source)}
+            {renderChoice('file', item.metadata?.file_source)}
+            {currentTuple && (
+              <SportChoiceCard
+                className="max-sm:col-span-2"
+                caption={t('activityOperations.sportConflict.keepCurrent')}
+                sport={sportConflictTupleLabel(currentTuple, language)}
+                disabled={isPending}
+                onClick={() => resolveMutation.mutate(undefined)}
+              />
+            )}
+          </div>
+          {!currentTuple && (
+            <button
+              type="button"
+              onClick={() => resolveMutation.mutate(undefined)}
+              disabled={isPending}
+              className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {activityId ? t('activityOperations.sportConflict.keepCurrent') : t('importQueue.actions.discard')}
+            </button>
+          )}
         </div>
       )}
 
       {pickerSide && activityId && (
         <SportConflictModal
-          activity={{ id: activityId, sport_conflict_pending: true }}
+          activity={{
+            id: activityId,
+            ...activity,
+            sport_conflict: activity && item.metadata,
+            sport_conflict_pending: true,
+          }}
           open
           initialFocusSide={pickerSide}
           onClose={() => setPickerSide(null)}
@@ -740,7 +746,9 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
         >
           {itemTypeLabel(item.item_type, t)}
         </span>
-        <span className="text-xs text-neutral-400 ml-auto">{new Date(item.created_at).toLocaleDateString(locale)}</span>
+        <span className="ml-auto text-xs text-neutral-500 dark:text-neutral-400">
+          {t('importQueue.importedOn', { date: fmtDateMedium(item.created_at, null, locale) })}
+        </span>
       </div>
 
       <div className={isImageQueueItem(item) ? 'flex flex-col gap-4 lg:flex-row' : undefined}>

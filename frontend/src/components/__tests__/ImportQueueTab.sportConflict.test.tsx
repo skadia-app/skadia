@@ -117,9 +117,9 @@ describe('ImportQueueTab sport conflict tuples', () => {
     await renderQueue(conflictItem(platform, file))
 
     expect(screen.queryByText(/No real conflict/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: label(platform) })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Strava ${label(platform)}` })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: label(file) }))
+    fireEvent.click(screen.getByRole('button', { name: `FIT file ${label(file)}` }))
 
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledTimes(1))
     expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', {
@@ -137,7 +137,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     await renderQueue(conflictItem(platform, file))
 
     expect(screen.queryByText(/No real conflict/)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: label(file) }))
+    fireEvent.click(screen.getByRole('button', { name: `FIT file ${label(file)}` }))
 
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledTimes(1))
     expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', {
@@ -154,7 +154,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     const file = { sportType: 'cycling', subType: 'road', isVirtual: true }
     await renderQueue(conflictItem(platform, file))
 
-    fireEvent.click(screen.getByRole('button', { name: label(platform) }))
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label(platform)}` }))
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledTimes(1))
     expect(mocks.resolveSportConflict).toHaveBeenLastCalledWith('activity-1', {
       sport_type: 'running',
@@ -164,7 +164,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
       is_virtual: false,
     })
 
-    fireEvent.click(screen.getByRole('button', { name: label(file) }))
+    fireEvent.click(screen.getByRole('button', { name: `FIT file ${label(file)}` }))
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledTimes(2))
     expect(mocks.resolveSportConflict).toHaveBeenLastCalledWith('activity-1', {
       sport_type: 'cycling',
@@ -209,8 +209,8 @@ describe('ImportQueueTab sport conflict tuples', () => {
     )
     await renderQueue(item)
 
-    expect(screen.queryByRole('button', { name: label(platform) })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: `${label(platform)} – choose a specific sport…` }))
+    expect(screen.queryByRole('button', { name: `Strava ${label(platform)}` })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label(platform)} Choose a specific sport` }))
 
     expect(await screen.findByText(/can't be applied as is/)).toBeInTheDocument()
     expect(mocks.apiFetch).toHaveBeenCalledWith('/api/v1/activities/activity-1', expect.anything())
@@ -225,7 +225,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     const platform = { sportType: 'cycling', subType: 'road' }
     await renderQueue(conflictItem(platform, { sportType: 'running' }))
 
-    fireEvent.click(screen.getByRole('button', { name: label(platform) }))
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label(platform)}` }))
 
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith(
@@ -245,7 +245,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     )
     await renderQueue(conflictItem(platform, { sportType: 'running' }))
 
-    fireEvent.click(screen.getByRole('button', { name: label(platform) }))
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label(platform)}` }))
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenLastCalledWith(
         expect.objectContaining({ type: 'error', message: i18n.t('importsPage.diagnostics.failed') }),
@@ -253,7 +253,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     )
 
     mocks.resolveSportConflict.mockRejectedValueOnce(new ApiError(502, '<html>bad gateway</html>'))
-    fireEvent.click(screen.getByRole('button', { name: label(platform) }))
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label(platform)}` }))
     await waitFor(() => expect(mocks.addToast).toHaveBeenCalledTimes(2))
     const message = mocks.addToast.mock.calls[1][0].message as string
     expect(message).not.toContain('API error')
@@ -272,7 +272,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     }
     await renderQueue(item)
 
-    fireEvent.click(screen.getByRole('button', { name: label({ sportType: 'cycling' }) }))
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label({ sportType: 'cycling' })}` }))
     await waitFor(() =>
       expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', {
         sport_type: 'cycling',

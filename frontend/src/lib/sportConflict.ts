@@ -43,6 +43,23 @@ export function completeSportTuple(
   }
 }
 
+/** The sport stored for an activity, with the modifiers exactly as stored. */
+export function activitySportTuple(activity: {
+  sport_type: string
+  sub_type?: string | null
+  is_electric?: boolean
+  is_indoor?: boolean
+  is_virtual?: boolean
+}): SportConflictSourceTuple {
+  return {
+    sportType: activity.sport_type,
+    subType: activity.sub_type ?? '',
+    isElectric: activity.is_electric === true,
+    isIndoor: activity.is_indoor === true,
+    isVirtual: activity.is_virtual === true,
+  }
+}
+
 /** Modifiers that can be set for this sport, and those that are on and can be cleared. */
 export function sportConflictModifiers(
   tuple: SportConflictSourceTuple,

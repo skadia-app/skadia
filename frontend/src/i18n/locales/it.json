@@ -256,7 +256,7 @@
       "pdfUntyped": "Scegli il tipo di documento e l'attrezzatura in cui salvare il PDF.",
       "noRealConflict": "Nessun vero conflitto - entrambe le fonti indicano",
       "unsupportedItem": "Questo elemento non può essere elaborato automaticamente.",
-      "sportConflictSeparator": "vs"
+      "whichSport": "Qual è lo sport giusto?"
     },
     "pdfTypes": {
       "receipt": "Ricevuta",
@@ -276,8 +276,8 @@
       "starting": "Avvio...",
       "resolve": "Risolvi",
       "resolving": "Risoluzione...",
-      "chooseSpecificSport": "{{sport}} – scegli uno sport specifico…",
-      "openActivity": "Apri attività →"
+      "openActivity": "Apri attività →",
+      "openActivityInNewTab": "Apri l'attività in una nuova scheda"
     },
     "errors": {
       "assignFailed": "Errore durante l'assegnazione",
@@ -288,7 +288,8 @@
     "page": {
       "title": "Importazioni irrisolte",
       "description": "Controlla, assegna o scarta i file importati che richiedono intervento manuale."
-    }
+    },
+    "importedOn": "Importato il {{date}}"
   },
   "mapLayers": {
     "category": {
