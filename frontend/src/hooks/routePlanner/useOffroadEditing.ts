@@ -30,10 +30,7 @@ export function useOffroadEditing({ getState, updateState }: PlannerActions) {
     (key: SegmentKey) => {
       updateState(s => {
         const ends = legEnds(s.waypoints, key.from, key.to)
-        if (!ends) return s
-        const drawn = withDrawnLeg(s, drawnSegment(s.segments.find(matches(key)), ends))
-        // The profile of the route holds the elevations of the replaced line.
-        return { ...drawn, effectiveProfile: null }
+        return ends ? withDrawnLeg(s, drawnSegment(s.segments.find(matches(key)), ends)) : s
       })
     },
     [updateState],
@@ -60,8 +57,7 @@ export function useOffroadEditing({ getState, updateState }: PlannerActions) {
         const segment = s.segments.find(matches(key))
         const points = [...(segment?.control_points ?? [])]
         if (!segment || !edit(points)) return s
-        const drawn = withDrawnLeg(s, rebuildOffroadGeometry({ ...segment, control_points: points }))
-        return { ...drawn, effectiveProfile: null }
+        return withDrawnLeg(s, rebuildOffroadGeometry({ ...segment, control_points: points }))
       })
     },
     [updateState],

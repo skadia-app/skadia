@@ -1,12 +1,12 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
+import { routeElevationProfile } from './routePlanner/legElevations'
 import { calculationErrorOf, isRouting, withDismissedFailures } from './routePlanner/legWork'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useLegQueue } from './routePlanner/useLegQueue'
-import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useRouteLoading } from './routePlanner/useRouteLoading'
 import { useRouteSaving } from './routePlanner/useRouteSaving'
 import { useRouting } from './routePlanner/useRouting'
@@ -51,7 +51,11 @@ export function useRoutePlanner() {
   const offroad = useOffroadEditing(planner)
   const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
   const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute)
-  const elevation = useRouteElevation(planner)
+  const { segments, waypoints: places, savedProfile } = state
+  const elevationProfile = useMemo(
+    () => routeElevationProfile({ segments, waypoints: places, savedProfile }),
+    [segments, places, savedProfile],
+  )
 
   const setSportType = useCallback(
     (sportType: string, subType?: string | null) => {
@@ -126,7 +130,7 @@ export function useRoutePlanner() {
     retryFailedLegs,
     capabilities: capabilities.data ?? null,
     capabilitiesLoading: capabilities.isLoading,
-    ...elevation,
+    elevationProfile,
     profile: {
       config: state.profileConfig,
       name: state.profileConfig.profile,

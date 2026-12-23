@@ -306,11 +306,8 @@ function RouteProfileChart({
   const subSegmentRanges = useMemo(() => buildSubSegmentRanges(segments), [segments])
 
   // Snapshot of the last "good" frame (≥2 points, not during a recompute).
-  // Held during:
-  //   - isCalculating === true (recompute in flight, transient profile)
-  //   - transient empty windows like insertViaWaypoint, where segments are
-  //     briefly removed before _calculateSegment fires (would otherwise
-  //     collapse the whole panel to the unavailable-profile placeholder)
+  // Held while isCalculating (recompute in flight, transient profile). At any
+  // other time a line without elevations must not show those of an earlier one.
   // Both points AND totalDistanceM are frozen together so the x-axis scale
   // stays consistent with the rendered data.
   const snap = useRef({ points: livePoints, totalDistanceM })
@@ -320,7 +317,7 @@ function RouteProfileChart({
   if (!isCalculating && haveLive) {
     snap.current = { points: livePoints, totalDistanceM }
   }
-  const useSnapshot = (!haveLive || isCalculating) && snap.current.points.length >= 2
+  const useSnapshot = isCalculating && snap.current.points.length >= 2
   const points = useSnapshot ? snap.current.points : livePoints
   const rawEffectiveTotalM = useSnapshot ? snap.current.totalDistanceM : totalDistanceM
   const profileTotalM = points.length > 0 ? points[points.length - 1].distanceKm * 1000 : 0
@@ -678,10 +675,7 @@ function RouteProfileChart({
     { color: 'rgba(139,92,246,0.85)', label: t('routePlanner.profileChart.offroad') },
   ]
 
-  // Placeholder only when truly empty — profile === null alone is too eager
-  // because insertViaWaypoint briefly evicts the affected segment, making
-  // effectiveProfile null for one render. The snapshot above keeps `points`
-  // populated through that window.
+  // While a new line is calculated, the snapshot above keeps `points` populated.
   if (points.length === 0) {
     return (
       <div

@@ -378,6 +378,24 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
     // No renderable points → placeholder
     expect(screen.getByText(/nicht verfügbar/i)).toBeInTheDocument()
   })
+
+  it('does not show the elevations of an earlier line, except while the new one is calculated', () => {
+    const chart = (elevations: (number | null)[], isCalculating = false) => (
+      <RouteProfileChart
+        profile={elevations.map((ele_m, i) => ({ dist_m: i * 1000, ele_m }))}
+        totalDistanceM={1000}
+        routeStats={null}
+        scalePin={null}
+        onTogglePin={() => {}}
+        isCalculating={isCalculating}
+      />
+    )
+    const { rerender } = render(chart([500, 510]))
+    rerender(chart([null, null], true))
+    expect(screen.queryByText(/nicht verfügbar/i)).not.toBeInTheDocument()
+    rerender(chart([null, null]))
+    expect(screen.getByText(/nicht verfügbar/i)).toBeInTheDocument()
+  })
 })
 
 describe('RouteProfileChart — tooltip text', () => {

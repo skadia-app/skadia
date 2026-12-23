@@ -184,7 +184,6 @@ const UNAFFECTED: Record<string, string[]> = {
     'lift-candidates-inspector',
     'running-form',
     'running-form-baseline',
-    'route-elevation-profile',
     'terra-incognita',
     'visited-pois',
   ],

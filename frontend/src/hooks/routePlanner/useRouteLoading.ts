@@ -15,12 +15,12 @@ import { useToast } from '@/lib/toast'
 import { migrateRoute, migrateRouteCached, needsMigration } from '../migrateRoute'
 import {
   appendCoordinates,
-  buildCombinedProfileFromSegments,
   buildSegmentFromFeature,
   extractElevationProfile,
   segmentsInWaypointOrder,
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
+import { savedProfileOf } from './legElevations'
 import { hasOpenLegs, withMissingElevations, withReplacedSegments } from './legWork'
 import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
@@ -49,8 +49,7 @@ function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: b
     pendingLegs: {},
     failedLegs: {},
     calculationError: null,
-    effectiveProfile: route.elevation_profile ?? null,
-    profileSource: route.elevation_profile?.length ? 'segments' : state.profileSource,
+    savedProfile: savedProfileOf(route),
     routeStats: routeStatsForLoadedRoute(route),
     statsCache: {},
     pendingFill: null,
@@ -98,11 +97,9 @@ async function hydrateSavedLine(route: PlannedRoute): Promise<Partial<RoutePlann
     // A line with fewer vertices than waypoints cannot carry them. Keep the saved one.
     if (!newCuts) return fail({ status: 'error', pointIndices: [] })
     const segments = newCuts.length > 0 ? splitAtWaypoints(segment, route.waypoints, newCuts) : [segment]
-    const effectiveProfile = buildCombinedProfileFromSegments(segments, route.waypoints)
     return {
       segments,
       routeStats: extractRouteStatsFromFeature(feature),
-      ...(effectiveProfile && { effectiveProfile }),
       routeSchemaVersion: 1,
       lazyFillPendingSave: true,
     }
@@ -193,6 +190,7 @@ export function useRouteLoading(
         calculationError: null,
         editingRouteId: null,
         editingRouteVersion: null,
+        savedProfile: null,
         routeStats: null,
         statsCache: {},
         routeSchemaVersion: null,
@@ -261,8 +259,7 @@ export function useRouteLoading(
         failedLegs: {},
         routingEngine: 'badrouter',
         dirtyEngines: { ...st.dirtyEngines, badrouter: false },
-        effectiveProfile: s.elevation_profile ?? null,
-        profileSource: s.elevation_profile?.length ? 'segments' : st.profileSource,
+        savedProfile: null,
       })
       updateState(st => withMissingElevations(load(st)))
     },

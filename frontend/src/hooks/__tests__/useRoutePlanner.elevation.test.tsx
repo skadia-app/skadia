@@ -84,6 +84,19 @@ describe('useRoutePlanner keeps the elevation profile in step with the line', ()
     expect(result.current.isCalculating).toBe(false)
   })
 
+  it('shows the saved profile only while no line has changed', async () => {
+    getElevationAtVerticesChunkedMock.mockResolvedValue([])
+    const { result } = await renderReady()
+    const route = savedRoute(3, false)
+    const saved = [0, 1, 2, 3].map(i => ({ dist_m: i * LEG_M, ele_m: 100 * i }))
+    await act(async () => result.current.loadRoute({ ...route, elevation_profile: saved }))
+    expect(result.current.lazyFillInProgress).toBe(false)
+    expect(result.current.elevationProfile).toEqual(saved)
+
+    await act(async () => result.current.removeWaypoint('d'))
+    expect(result.current.elevationProfile).toBeNull()
+  })
+
   it('still loads the elevations of the old line when a new calculation fails', async () => {
     let finish!: () => void
     getElevationAtVerticesChunkedMock.mockImplementationOnce(() => new Promise(() => {}))
@@ -100,6 +113,52 @@ describe('useRoutePlanner keeps the elevation profile in step with the line', ()
 
     expect(result.current.segments[0].elevation_profile).toHaveLength(2)
     expect(result.current.calculationError).toMatchObject({ status: 'timeout' })
+  })
+
+  it('drops the longer profile of a shortened route when a remaining leg has no elevations', async () => {
+    getElevationAtVerticesChunkedMock.mockResolvedValue([])
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const { result } = await renderReady()
+    const route = savedRoute(3)
+    route.segments[1] = { ...route.segments[1], elevation_profile: undefined }
+    route.elevation_profile = [0, 1, 2, 3].map(i => ({ dist_m: i * LEG_M, ele_m: 100 * i }))
+    await act(async () => result.current.loadRoute(route))
+    expect(result.current.elevationProfile).toEqual(route.elevation_profile)
+
+    await act(async () => result.current.removeWaypoint('d'))
+    const profile = result.current.elevationProfile!
+    expect(profile.at(-1)!.dist_m).toBeCloseTo(result.current.totals.distance_m, 3)
+
+    await act(async () => result.current.profile.saveRoute())
+    expect(vi.mocked(updateRoute).mock.lastCall![1].elevation_profile).toEqual(profile)
+  })
+
+  it.each<[string, (i: number) => object, number[] | null]>([
+    ['runs far past the line', (i: number) => ({ dist_m: i * 2 * LEG_M, ele_m: 100 }), null],
+    ['uses the old format', (i: number) => ({ fraction: i / 2, elevation: 100 * i }), [0, 100, 200]],
+  ])('handles a saved profile that %s', async (_, point, expected) => {
+    getElevationAtVerticesChunkedMock.mockResolvedValue([])
+    const { result } = await renderReady()
+    const elevation_profile = [0, 1, 2].map(point) as unknown as PlannedRoute['elevation_profile']
+    await act(async () => result.current.loadRoute({ ...savedRoute(2, false), elevation_profile }))
+    expect(result.current.elevationProfile?.map(p => p.ele_m) ?? null).toEqual(expected)
+  })
+
+  it('keeps the saved profile where the elevation service knows no height', async () => {
+    getElevationAtVerticesChunkedMock.mockImplementation(async (line: GeoJSON.LineString) =>
+      samples(line).map(p => ({ ...p, ele_m: null })),
+    )
+    const { result } = await renderReady()
+    const saved = [0, 1, 2].map(i => ({ dist_m: i * LEG_M, ele_m: 100 * i }))
+    // Opened again, the route comes with new objects and its elevations from the session cache.
+    for (let i = 0; i < 2; i++) {
+      await act(async () => result.current.loadRoute({ ...savedRoute(2, false), elevation_profile: saved }))
+      expect(result.current.elevationProfile).toEqual(saved)
+    }
+
+    await act(async () => result.current.loadRoute({ ...savedRoute(2, false), id: 'other' }))
+    expect(result.current.elevationProfile).toBeNull()
   })
 
   it('opens a draft without a message when its elevations cannot be loaded', async () => {

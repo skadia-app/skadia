@@ -6,8 +6,15 @@ import {
   type RouteSegment,
 } from '@/api/routes'
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
-import { densifyLineString, extractElevationProfile, withSampledElevations } from './geometry'
-import { routeLengthM, runsAlong, segmentCoordinates } from './routeAxis'
+import {
+  buildCombinedProfileFromSegments,
+  densifyLineString,
+  extractElevationProfile,
+  segmentsInWaypointOrder,
+  withSampledElevations,
+} from './geometry'
+import { hasElevations, routeLengthM, runsAlong, segmentCoordinates } from './routeAxis'
+import type { RoutePlannerState } from './state'
 
 const OFFROAD_DENSIFY_STEP_M = 25
 
@@ -53,4 +60,35 @@ export function savedRouteProfile({
   if (points.filter(p => p.ele_m !== null).length < 2 || (current && !runsAlong(current, segments))) return null
   // The server only accepts profiles that start at 0.
   return points[0].dist_m > 0 ? [{ dist_m: 0, ele_m: points[0].ele_m }, ...points] : points
+}
+
+/** The elevation profile that came with a route, and the lines it belongs to. */
+export interface SavedProfile {
+  points: RouteElevationPoint[]
+  lines: RouteSegment['geometry'][]
+}
+
+const linesOf = (segments: RouteSegment[]) => segments.map(segment => segment.geometry)
+
+export function savedProfileOf(route: PlannedRoute): SavedProfile | null {
+  const points = savedRouteProfile(route)
+  return points && { points, lines: linesOf(route.segments) }
+}
+
+/**
+ * The elevation profile of the route, as shown and saved. The legs provide it.
+ * While some of them have no elevations, the profile that came with the route
+ * is better, but only as long as no line has changed.
+ */
+export function routeElevationProfile({
+  segments,
+  waypoints,
+  savedProfile,
+}: Pick<RoutePlannerState, 'segments' | 'waypoints' | 'savedProfile'>): RouteElevationPoint[] | null {
+  if (savedProfile && segments.some(segment => segment.geometry && !hasElevations(segment))) {
+    const lines = linesOf(segmentsInWaypointOrder(segments, waypoints))
+    const unchanged = lines.length === savedProfile.lines.length && lines.every((l, i) => l === savedProfile.lines[i])
+    if (unchanged) return savedProfile.points
+  }
+  return buildCombinedProfileFromSegments(segments, waypoints)
 }
