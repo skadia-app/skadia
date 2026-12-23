@@ -7136,45 +7136,191 @@
       }
     },
     "rotation": {
+      "title": "Rotazione delle catene",
       "create": "Aggiungi gruppo di rotazione",
+      "editGroup": "Modifica gruppo",
+      "editInterval": "Modifica intervallo di sostituzione",
+      "noGroups": "Nessun gruppo di rotazione per questa attrezzatura.",
+      "position": "Posizione della trasmissione",
+      "name": "Nome del gruppo",
       "interval": "Intervallo di sostituzione",
+      "useLimit": "Imposta un limite di sostituzione",
+      "setLimit": "Imposta intervallo",
+      "metric": "Indicatore",
+      "limitInput": "Limite ({{unit}})",
+      "positiveLimit": "Inserisci un limite maggiore di zero.",
+      "missingPosition": "Scegli una posizione.",
+      "missingSpeeds": "Inserisci il numero di velocità di {{name}}.",
+      "beforeCurrent": "{{name}} è in uso solo dal {{date}}. Scegli un momento successivo.",
       "every": "Ogni {{limit}}",
       "noLimit": "Nessun intervallo di sostituzione impostato",
       "members": "Catene a rotazione",
+      "noMembersAvailable": "Non hai ancora aggiunto catene adatte.",
+      "memberOf": "In {{group}}",
       "order": "Ordine di sostituzione",
+      "explicitOrder": "Imposta un ordine preciso",
       "automaticOrder": "Usa per primo il componente idoneo in magazzino da più tempo.",
+      "moveUp": "Sposta {{name}} verso l’alto",
+      "moveDown": "Sposta {{name}} verso il basso",
+      "actionsFor": "Azioni per {{name}}",
       "dissolve": "Sciogli gruppo",
       "dissolveEffect": "Montaggi, manutenzioni e misurazioni vengono conservati.",
+      "elongation": "Allungamento",
+      "measurementLimit": "Limite {{value}}",
+      "measure": "Registra allungamento",
+      "measureFor": "Registra l’allungamento di {{name}}",
+      "wearWarning": "Limite di allungamento raggiunto",
+      "confirmWear": "Questo componente ha un avviso di usura aperto.",
+      "confirmFit": "La compatibilità in questa posizione è da verificare.",
+      "createPart": "Aggiungi componente al magazzino",
+      "enrollOccupant": "Aggiungi il componente montato al gruppo",
       "enrollIncoming": "Aggiungi {{name}} a {{group}}",
+      "unenrolledOccupant": "{{name}} è montato fuori da questo gruppo.",
+      "reserveSort": "Ordina le riserve per utilizzo totale",
+      "defaultSort": "Ordine predefinito",
       "remaining": "Prossima sostituzione tra {{value}}",
       "due": "Sostituzione da fare",
       "overdue": "Sostituzione in ritardo di {{value}}",
       "unclear": "Scadenza di sostituzione incerta",
+      "paused": "Rotazione in pausa",
+      "emptySlot": "Nessun componente montato",
+      "replace": "Sostituisci",
+      "mount": "Monta",
+      "replaceWith": "Sostituisci con {{name}}",
+      "mountPart": "Monta {{name}}",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "La rotazione è in pausa.",
+        "noMembers": "Aggiungi componenti al gruppo per avviare la rotazione.",
+        "noEligibleReserve": "Non è disponibile una riserva libera e idonea da suggerire automaticamente.",
+        "manualOnly": "Nessun suggerimento, perché per ogni riserva manca ancora qualcosa. Cosa manca è indicato sotto, accanto alla catena."
+      },
+      "since": "Montato dal {{date}}",
+      "lastStint": "Ultimo utilizzo dal {{start}} al {{end}}",
+      "lastStintUnknownEnd": "Ultimo utilizzo dal {{start}}",
+      "lifetime": "Utilizzo totale",
+      "progressValue": "{{value}} su {{limit}}",
+      "progressFor": "Utilizzo nella rotazione di {{name}}",
+      "incomplete": "Cronologia di utilizzo incompleta",
       "state": {
+        "mountedHere": "Montato",
         "mountedElsewhere": "Montato altrove",
-        "attachedToAssembly": "Fissato a un gruppo"
+        "attachedToAssembly": "Fissato a un gruppo",
+        "neverMounted": "Mai montato",
+        "unknownInstallation": "Cronologia di montaggio sconosciuta",
+        "stored": "In magazzino",
+        "new": "Nuovo",
+        "active": "Attivo",
+        "retired": "Dismesso",
+        "consumed": "Consumato",
+        "unknown": "Sconosciuto"
+      },
+      "reason": {
+        "incompatibleSpeed": "Numero di velocità incompatibile",
+        "invalidSpeed": "Numero di velocità non valido",
+        "positionUnavailable": "Posizione non disponibile",
+        "gearRetired": "Attrezzatura dismessa",
+        "ineligibleType": "Tipo di componente non idoneo",
+        "incompatiblePreset": "Componente configurato per un’altra attrezzatura",
+        "incompatibleScope": "Categoria di attrezzatura incompatibile",
+        "incompatibleType": "Tipo incompatibile con questa posizione",
+        "incompatibleBehavior": "Funzione del componente incompatibile",
+        "incompatibleTemplate": "Modello di componente incompatibile",
+        "excludedSlot": "Questa posizione è esclusa",
+        "invalidParent": "Destinazione di montaggio incompatibile",
+        "unknown": "Posizione attuale sconosciuta"
       },
       "impact": "Effetti sulla rotazione",
       "currentStint": "Montaggio attuale",
       "addedMembers": "Aggiunte alla rotazione",
       "removedMembers": "Rimosse dalla rotazione",
+      "setupHelp": "Un gruppo di rotazione ti permette di alternare più componenti nella stessa posizione, ad esempio due o tre catene. L’officina conta l’uso di ogni componente e propone quale montare dopo.",
+      "createFirst": "Crea il primo gruppo di rotazione",
       "enrollPauses": "{{name}} non fa parte di {{group}}. Senza aggiungerlo, la rotazione si mette in pausa dopo questo cambio.",
       "enrollHint": "{{name}} non fa ancora parte di {{group}}.",
       "join": {
+        "here": "Montate",
+        "stock": "A magazzino",
+        "other": "Non disponibili",
+        "speeds": "{{count}} velocità",
+        "unconfirmed": "Componente non ancora confermato",
+        "placeUnknown": "Posizione attuale sconosciuta",
         "mountedOn": "Montata su {{name}}",
         "presumedOn": "Probabilmente su {{name}}",
         "inAssembly": "Fa parte del gruppo {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Numero di velocità non ancora confermato",
+        "unresolvedCompatibility": "Compatibilità da verificare"
+      },
+      "speedField": "Velocità",
+      "speedsFor": "Numero di velocità di {{name}}",
+      "speedStored": "Verrà salvato con il componente.",
+      "speedStoredDrive": "La trasmissione ha {{drive}} velocità. Verrà salvato con il componente.",
+      "confirmSpeed": "Il numero di velocità della trasmissione non è noto."
     },
     "care": {
+      "title": "Piano di manutenzione",
+      "today": "Situazione di oggi · {{date}}",
       "stateHeading": "{{state}} · {{count}}",
+      "tabs": {
+        "tasks": "Interventi",
+        "measurements": "Misurazioni",
+        "log": "Registro di manutenzione"
+      },
       "actions": {
+        "complete": "Registra",
+        "completeFor": "Registra il completamento: {{name}}",
+        "addTask": "Pianifica manutenzione",
+        "addWork": "Registra manutenzione",
+        "addSeries": "Nuova serie di misurazioni",
         "addReading": "Registra misurazione",
-        "setLimit": "Imposta una soglia"
+        "setLimit": "Imposta una soglia",
+        "addCondition": "Aggiungi condizione",
+        "removeCondition": "Rimuovi condizione",
+        "more": "Mostra altro",
+        "clarify": "Chiarisci lo stato",
+        "clarifyFor": "Chiarisci lo stato: {{name}}",
+        "showAll": "Mostra tutte le attività"
       },
       "fields": {
+        "name": "Nome dell’intervento",
+        "taskType": "Tipo di intervento",
+        "recurring": "Ricorrente",
+        "oneOff": "Singolo",
+        "fixedDate": "Singolo, a data fissa",
+        "start": "Inizio dell’intervento",
+        "deadline": "Data di scadenza",
+        "leadDays": "Avviso prima della data (giorni)",
+        "firstLimit": "Scadenza alla prima soglia raggiunta",
+        "metric": "Metrica",
+        "limitUnit": "Soglia ({{unit}})",
+        "warning": "Avvisami prima che la soglia sia raggiunta",
+        "completedTasks": "Interventi completati",
+        "resetSelected": "Gli intervalli degli interventi ricorrenti selezionati ripartono. Gli interventi singoli si chiudono.",
+        "freeEntry": "Questa voce libera viene registrata senza reimpostare alcun intervento.",
+        "beforeStart": "L’intervento precede l’inizio di una delle operazioni selezionate.",
+        "description": "Lavoro svolto",
+        "notes": "Note",
         "series": "Serie di misurazioni",
+        "chooseSeries": "Scegli una serie di misurazioni",
+        "seriesPreset": "Modello di misurazione",
+        "custom": "Personalizzato",
+        "quantity": "Nome della misurazione",
+        "unit": "Unità",
+        "direction": "Direzione dell’usura",
+        "decreasing": "L’usura aumenta quando il valore scende",
+        "increasing": "L’usura aumenta quando il valore sale",
+        "measurementLimit": "Soglia di usura (facoltativa)",
+        "reading": "Misurazione",
+        "missingLimit": "Questa serie di misurazioni non ha una soglia di usura. Nulla ti avviserà quando il componente sarà usurato.",
+        "readingUnit": "Misurazione in {{unit}}",
+        "filter": "Filtra le attività",
+        "target": "Attrezzatura o componente",
+        "chooseTarget": "Scegli un’attrezzatura o un componente",
+        "unknownStart": "L’inizio è ancora sconosciuto",
+        "unknownStartHelp": "Senza un inizio, lo stato precedente resta visibile come avviso.",
+        "calendarStart": "I giorni di calendario contano dal primo montaggio del componente, finché non registri una manutenzione. Scegli una data per contare da un altro giorno.",
         "remindBefore": "Avviso prima della soglia ({{unit}})"
       },
       "filters": {
@@ -7186,7 +7332,9 @@
         "unclear": "Da chiarire"
       },
       "notices": {
-        "task": "Intervento di manutenzione"
+        "task": "Intervento di manutenzione",
+        "measurement": "Avviso di misurazione",
+        "rotation": "Avviso di rotazione"
       },
       "states": {
         "current": "Nei tempi",
@@ -7239,12 +7387,35 @@
         "estimateProgress": "Circa {{value}} di {{limit}}"
       },
       "empty": {
+        "tasks": "Nessun intervento in questa selezione.",
         "measurements": "Nessuna serie di misurazioni.",
         "readings": "Ancora nessuna misurazione registrata.",
-        "log": "Nessun lavoro registrato in questo periodo."
+        "log": "Nessun lavoro registrato in questo periodo.",
+        "filter": "Nessuna attività corrisponde a questo filtro."
+      },
+      "editor": {
+        "task": "Intervento di manutenzione",
+        "event": "Voce di manutenzione",
+        "series": "Serie di misurazioni",
+        "point": "Registra o correggi una misurazione",
+        "deleteTask": "Elimina intervento",
+        "deleteEvent": "Elimina voce di manutenzione",
+        "deleteSeries": "Elimina serie di misurazioni",
+        "deletePoint": "Elimina misurazione"
+      },
+      "delete": {
+        "deleteTask": "Eliminando l’intervento rimuovi il suo intervallo e gli avvisi attuali.",
+        "deleteEvent": "L’anteprima mostra come l’eliminazione della voce modifica i contatori interessati.",
+        "deleteSeries": "Eliminando la serie rimuovi il suo avviso di usura dal piano di manutenzione.",
+        "deletePoint": "La verifica dell’usura userà la misurazione restante più recente."
       },
       "impact": {
         "title": "Effetti sulla manutenzione"
+      },
+      "opening": {
+        "title": "Conferma l’utilizzo incluso nel valore iniziale",
+        "help": "Inserisci solo l’utilizzo dall’inizio scelto già incluso nel valore iniziale. Lascia vuoto un campo per conservarne lo stato registrato.",
+        "metricUnit": "{{metric}} in {{unit}}"
       },
       "reported": {
         "dueSoon": "In scadenza a breve secondo i dati precedenti",
@@ -7261,6 +7432,18 @@
         "unclear_other": "{{count}} da chiarire",
         "stored": "{{count}} in magazzino"
       },
+      "nothingDue": "Oggi non c’è nulla da fare",
+      "nothingDueInUse": "Oggi non c’è nulla da fare sull’attrezzatura in uso",
+      "sections": {
+        "next": "Prossimamente",
+        "stored": "In magazzino"
+      },
+      "loading": {
+        "tasks": "Caricamento del piano di manutenzione…",
+        "log": "Caricamento delle manutenzioni…",
+        "measurements": "Caricamento delle misurazioni…"
+      },
+      "targetMissing": "Questo componente non è disponibile qui. Aprilo dal magazzino o dalla sua attrezzatura e riprova.",
       "origin": {
         "default": "Dalle impostazioni predefinite",
         "earlier": "Da voci precedenti"
@@ -7303,7 +7486,34 @@
         "elapsed_days_other": "{{value}} giorni"
       },
       "problems": {
-        "costs": "Completa i dati sui costi."
+        "work": "Scegli un intervento completato o descrivi il lavoro.",
+        "share": "La quota deve essere compresa tra zero e il valore iniziale.",
+        "costs": "Completa i dati sui costi.",
+        "deadline": "Indica una data di scadenza.",
+        "leadDays": "Indica l’avviso in giorni interi.",
+        "limit": "Indica una soglia maggiore di zero per ogni metrica.",
+        "reminder": "L’avviso deve precedere la soglia.",
+        "series": "Scegli una serie di misurazioni.",
+        "quantity": "Indica che cosa viene misurato.",
+        "unit": "Indica un’unità.",
+        "measurementLimit": "Indica la soglia di usura come numero.",
+        "reading": "Indica la misurazione come numero.",
+        "bookings": "Scegli cosa fare di ogni registrazione."
+      },
+      "dependents": {
+        "title": "Cosa vuoi fare delle voci registrate?",
+        "work_one": "Ne dipende {{count}} lavoro eseguito.",
+        "work_other": "Ne dipendono {{count}} lavori eseguiti.",
+        "readings_one": "Ne dipende {{count}} misurazione.",
+        "readings_other": "Ne dipendono {{count}} misurazioni.",
+        "keep": "Mantienile",
+        "keepWork": "I lavori eseguiti restano nel registro di manutenzione, senza il riferimento all’intervento.",
+        "keepReadings": "Le misurazioni restano come voci nel registro di manutenzione.",
+        "cancel": "Rimuovi anche queste",
+        "kept_one": "{{count}} lavoro resta comunque, perché riguarda altri interventi o fa parte di un montaggio o di un riempimento.",
+        "kept_other": "{{count}} lavori restano comunque, perché riguardano altri interventi o fanno parte di un montaggio o di un riempimento.",
+        "fixed": "Ne dipende una voce che non si può modificare, quindi la rimozione non è possibile.",
+        "reading": "{{name}}: {{value}}"
       }
     },
     "editor": {
@@ -7669,6 +7879,16 @@
         "consumed": "Consumata",
         "available": "In magazzino"
       },
+      "taskState": {
+        "upcoming": "In programma",
+        "warning": "In scadenza a breve",
+        "due": "In scadenza",
+        "overdue": "Scaduto",
+        "unknown": "Stato incerto",
+        "measurement": "Avviso di misurazione"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "Nessuna manutenzione regolare pianificata",
       "actions": {
         "create": "Aggiungi componente",
         "swap": "Sostituisci",
@@ -7741,6 +7961,17 @@
         "earlier": "{{date}} o prima",
         "barMeaning": "Le barre mostrano per quanto tempo un componente è rimasto montato. Tempo in movimento e distanza provengono dalle tue attività.",
         "legendOpen": "Inizio o fine aperti"
+      },
+      "recordFor": "Registra manutenzione per {{name}}",
+      "recordReadingFor": "Registra una misura per {{name}}",
+      "editFor": "Modifica {{name}}",
+      "measurements": {
+        "title": "Serie di misure",
+        "addSeries": "Nuova serie",
+        "empty": "Ancora nessuna serie di misure.",
+        "editReading": "Modifica la misura del {{date}}",
+        "chart": "Andamento di {{name}}",
+        "beyondLimit": "{{value}} · soglia di usura raggiunta"
       },
       "attach": {
         "help": "Scegli un componente in magazzino da montare su {{name}}. Posizione e momento li imposti al passo successivo.",
@@ -7904,6 +8135,7 @@
         "untitled": "Attività"
       },
       "correction": {
+        "readOnly": "Registrato come riferimento",
         "detachDriftedAnchor": "La correzione registra un momento fisso e rimuove il collegamento obsoleto all’attività."
       },
       "route": {

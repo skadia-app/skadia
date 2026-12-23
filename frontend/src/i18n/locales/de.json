@@ -7136,45 +7136,191 @@
       }
     },
     "rotation": {
+      "title": "Kettenrotation",
       "create": "Rotationsgruppe anlegen",
+      "editGroup": "Gruppe bearbeiten",
+      "editInterval": "Wechselintervall bearbeiten",
+      "noGroups": "Für diese Ausrüstung gibt es keine Rotationsgruppen.",
+      "position": "Antriebsposition",
+      "name": "Gruppenname",
       "interval": "Wechselintervall",
+      "useLimit": "Wechselgrenze festlegen",
+      "setLimit": "Intervall festlegen",
+      "metric": "Kennzahl",
+      "limitInput": "Grenze ({{unit}})",
+      "positiveLimit": "Gib eine Grenze größer als null ein.",
+      "missingPosition": "Wähle eine Position.",
+      "missingSpeeds": "Trag noch die Gangzahl von {{name}} ein.",
+      "beforeCurrent": "{{name}} ist erst seit {{date}} montiert. Wähle einen späteren Zeitpunkt.",
       "every": "Alle {{limit}}",
       "noLimit": "Kein Wechselintervall festgelegt",
       "members": "Ketten im Wechsel",
+      "noMembersAvailable": "Du hast noch keine passenden Ketten angelegt.",
+      "memberOf": "In {{group}}",
       "order": "Wechselreihenfolge",
+      "explicitOrder": "Reihenfolge festlegen",
       "automaticOrder": "Das geeignete Teil mit der längsten Lagerzeit zuerst verwenden.",
+      "moveUp": "{{name}} nach oben verschieben",
+      "moveDown": "{{name}} nach unten verschieben",
+      "actionsFor": "Aktionen für {{name}}",
       "dissolve": "Gruppe auflösen",
       "dissolveEffect": "Montagen, Wartungen und Messungen bleiben erhalten.",
+      "elongation": "Längung",
+      "measurementLimit": "Grenze {{value}}",
+      "measure": "Längung erfassen",
+      "measureFor": "Längung für {{name}} erfassen",
+      "wearWarning": "Längungsgrenze erreicht",
+      "confirmWear": "Für dieses Teil liegt ein Verschleißhinweis vor.",
+      "confirmFit": "Die Passung an dieser Position ist ungeklärt.",
+      "createPart": "Lagerteil anlegen",
+      "enrollOccupant": "Montiertes Teil aufnehmen",
       "enrollIncoming": "{{name}} in {{group}} aufnehmen",
+      "unenrolledOccupant": "{{name}} ist montiert und gehört nicht zu dieser Gruppe.",
+      "reserveSort": "Reserve nach Gesamtnutzung sortieren",
+      "defaultSort": "Standardreihenfolge",
       "remaining": "Nächster Wechsel in {{value}}",
       "due": "Wechsel fällig",
       "overdue": "Wechsel {{value}} überfällig",
       "unclear": "Wechselfälligkeit unklar",
+      "paused": "Rotation pausiert",
+      "emptySlot": "Kein Teil montiert",
+      "replace": "Wechseln",
+      "mount": "Montieren",
+      "replaceWith": "Auf {{name}} wechseln",
+      "mountPart": "{{name}} montieren",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "Die Rotation pausiert.",
+        "noMembers": "Nimm Teile in die Gruppe auf, um die Rotation zu starten.",
+        "noEligibleReserve": "Es steht keine freie und geeignete Reserve für einen Vorschlag bereit.",
+        "manualOnly": "Kein Vorschlag, weil bei jeder Reserve noch etwas offen ist. Was fehlt, steht unten bei der Kette."
+      },
+      "since": "Montiert seit {{date}}",
+      "lastStint": "Letzter Einsatz {{start}} bis {{end}}",
+      "lastStintUnknownEnd": "Letzter Einsatz ab {{start}}",
+      "lifetime": "Gesamtnutzung",
+      "progressValue": "{{value}} von {{limit}}",
+      "progressFor": "Rotationsnutzung für {{name}}",
+      "incomplete": "Nutzungsverlauf unvollständig",
       "state": {
+        "mountedHere": "Montiert",
         "mountedElsewhere": "Anderswo montiert",
-        "attachedToAssembly": "An einer Baugruppe montiert"
+        "attachedToAssembly": "An einer Baugruppe montiert",
+        "neverMounted": "Noch nicht montiert",
+        "unknownInstallation": "Montageverlauf unbekannt",
+        "stored": "Im Lager",
+        "new": "Neu",
+        "active": "Aktiv",
+        "retired": "Ausgemustert",
+        "consumed": "Verbraucht",
+        "unknown": "Unbekannt"
+      },
+      "reason": {
+        "incompatibleSpeed": "Unpassende Gangzahl",
+        "invalidSpeed": "Ungültige Gangzahl",
+        "positionUnavailable": "Position nicht verfügbar",
+        "gearRetired": "Ausrüstung ausgemustert",
+        "ineligibleType": "Ungeeigneter Teiletyp",
+        "incompatiblePreset": "Teil ist für eine andere Ausrüstung vorgesehen",
+        "incompatibleScope": "Unpassende Ausrüstungskategorie",
+        "incompatibleType": "Unpassender Typ für diese Position",
+        "incompatibleBehavior": "Unpassende Teilefunktion",
+        "incompatibleTemplate": "Unpassende Teilevorlage",
+        "excludedSlot": "Diese Position ist ausgeschlossen",
+        "invalidParent": "Unpassendes Montageziel",
+        "unknown": "Unklar, wo das Teil gerade ist"
       },
       "impact": "Auswirkungen auf die Rotation",
       "currentStint": "Laufender Einsatz",
       "addedMembers": "Neu im Wechsel",
       "removedMembers": "Nicht mehr im Wechsel",
+      "setupHelp": "Mit einer Rotationsgruppe wechselst du mehrere Teile an einer Position reihum, zum Beispiel zwei oder drei Ketten. Die Werkstatt zählt die Nutzung jedes Teils und schlägt vor, welches als Nächstes montiert wird.",
+      "createFirst": "Erste Rotationsgruppe anlegen",
       "enrollPauses": "{{name}} gehört nicht zu {{group}}. Ohne Aufnahme pausiert die Rotation nach diesem Wechsel.",
       "enrollHint": "{{name}} gehört noch nicht zu {{group}}.",
       "join": {
+        "here": "Montiert",
+        "stock": "Im Lager",
+        "other": "Nicht verfügbar",
+        "speeds": "{{count}}-fach",
+        "unconfirmed": "Teil noch nicht bestätigt",
+        "placeUnknown": "Unklar, wo das Teil gerade ist",
         "mountedOn": "Montiert an {{name}}",
         "presumedOn": "Vermutlich an {{name}}",
         "inAssembly": "Gehört zur Baugruppe {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Gangzahl noch nicht bestätigt",
+        "unresolvedCompatibility": "Passung noch ungeklärt"
+      },
+      "speedField": "Gangzahl",
+      "speedsFor": "Gangzahl von {{name}}",
+      "speedStored": "Wird am Teil gespeichert.",
+      "speedStoredDrive": "Gefahren wird {{drive}}-fach. Wird am Teil gespeichert.",
+      "confirmSpeed": "Welche Gangzahl gefahren wird, ist nicht bekannt."
     },
     "care": {
+      "title": "Wartungsplan",
+      "today": "Stand heute · {{date}}",
       "stateHeading": "{{state}} · {{count}}",
+      "tabs": {
+        "tasks": "Aufgaben",
+        "measurements": "Messungen",
+        "log": "Protokoll"
+      },
       "actions": {
+        "complete": "Erfassen",
+        "completeFor": "Erledigung erfassen: {{name}}",
+        "addTask": "Wartung planen",
+        "addWork": "Wartung erfassen",
+        "addSeries": "Neue Messreihe",
         "addReading": "Messwert erfassen",
-        "setLimit": "Grenze festlegen"
+        "setLimit": "Grenze festlegen",
+        "addCondition": "Bedingung hinzufügen",
+        "removeCondition": "Bedingung entfernen",
+        "more": "Mehr anzeigen",
+        "clarify": "Stand klären",
+        "clarifyFor": "Stand klären: {{name}}",
+        "showAll": "Alle Aufgaben anzeigen"
       },
       "fields": {
+        "name": "Name der Aufgabe",
+        "taskType": "Aufgabentyp",
+        "recurring": "Wiederkehrend",
+        "oneOff": "Einmalig",
+        "fixedDate": "Einmalig, festes Datum",
+        "start": "Beginn der Aufgabe",
+        "deadline": "Fälligkeitsdatum",
+        "leadDays": "Erinnerung vorher (Tage)",
+        "firstLimit": "Fällig beim ersten erreichten Grenzwert",
+        "metric": "Kennzahl",
+        "limitUnit": "Grenzwert ({{unit}})",
+        "warning": "Erinnern, bevor der Grenzwert erreicht ist",
+        "completedTasks": "Erledigte Aufgaben",
+        "resetSelected": "Für die ausgewählten Aufgaben beginnen wiederkehrende Intervalle neu. Einmalige Aufgaben werden abgeschlossen.",
+        "freeEntry": "Dieser freie Eintrag wird erfasst, ohne eine Aufgabe zurückzusetzen.",
+        "beforeStart": "Der Zeitpunkt der Wartung liegt vor dem Beginn einer ausgewählten Aufgabe.",
+        "description": "Durchgeführte Arbeit",
+        "notes": "Notizen",
         "series": "Messreihe",
+        "chooseSeries": "Messreihe auswählen",
+        "seriesPreset": "Messvorlage",
+        "custom": "Benutzerdefiniert",
+        "quantity": "Messgröße",
+        "unit": "Einheit",
+        "direction": "Verschleißrichtung",
+        "decreasing": "Verschleiß bei sinkendem Wert",
+        "increasing": "Verschleiß bei steigendem Wert",
+        "measurementLimit": "Verschleißgrenze (optional)",
+        "reading": "Messwert",
+        "missingLimit": "Diese Messreihe hat keine Verschleißgrenze. Deshalb weist dich nichts darauf hin, wenn das Teil verschlissen ist.",
+        "readingUnit": "Messwert in {{unit}}",
+        "filter": "Aufgaben filtern",
+        "target": "Ausrüstung oder Teil",
+        "chooseTarget": "Ausrüstung oder Teil auswählen",
+        "unknownStart": "Beginn ist noch unbekannt",
+        "unknownStartHelp": "Ohne Beginn bleibt der alte Stand als Hinweis sichtbar.",
+        "calendarStart": "Kalendertage zählen ab der ersten Montage des Teils, bis du eine Wartung erfasst. Wähle ein Datum, wenn sie ab einem anderen Tag zählen sollen.",
         "remindBefore": "Erinnerung vorher ({{unit}})"
       },
       "filters": {
@@ -7186,7 +7332,9 @@
         "unclear": "Stand klären"
       },
       "notices": {
-        "task": "Wartungsaufgabe"
+        "task": "Wartungsaufgabe",
+        "measurement": "Messhinweis",
+        "rotation": "Rotationshinweis"
       },
       "states": {
         "current": "Im Plan",
@@ -7239,12 +7387,35 @@
         "estimateProgress": "Etwa {{value}} von {{limit}}"
       },
       "empty": {
+        "tasks": "Keine Aufgaben in dieser Auswahl.",
         "measurements": "Noch keine Messreihen vorhanden.",
         "readings": "Noch keine Messwerte erfasst.",
-        "log": "In diesem Zeitraum sind keine Arbeiten erfasst."
+        "log": "In diesem Zeitraum sind keine Arbeiten erfasst.",
+        "filter": "Keine Aufgabe passt zu diesem Filter."
+      },
+      "editor": {
+        "task": "Wartungsaufgabe",
+        "event": "Wartungseintrag",
+        "series": "Messreihe",
+        "point": "Messwert erfassen oder korrigieren",
+        "deleteTask": "Aufgabe löschen",
+        "deleteEvent": "Wartungseintrag löschen",
+        "deleteSeries": "Messreihe löschen",
+        "deletePoint": "Messwert löschen"
+      },
+      "delete": {
+        "deleteTask": "Beim Löschen der Aufgabe entfallen ihr Intervall und ihre aktuellen Hinweise.",
+        "deleteEvent": "Die Vorschau zeigt, wie das Löschen dieses Eintrags die betroffenen Aufgabenzähler ändert.",
+        "deleteSeries": "Beim Löschen der Messreihe entfällt ihr Verschleißhinweis im Wartungsplan.",
+        "deletePoint": "Für die Verschleißprüfung gilt danach der jüngste verbleibende Messwert."
       },
       "impact": {
         "title": "Folgen für die Wartung"
+      },
+      "opening": {
+        "title": "Anteil am Anfangsstand bestätigen",
+        "help": "Trag nur die Nutzung seit dem gewählten Beginn ein, die bereits im Anfangsstand enthalten ist. Lasse ein Feld leer, um den gespeicherten Stand beizubehalten.",
+        "metricUnit": "{{metric}} in {{unit}}"
       },
       "reported": {
         "dueSoon": "Nach altem Stand bald fällig",
@@ -7261,6 +7432,18 @@
         "unclear_other": "{{count}} zu klären",
         "stored": "{{count}} im Lager"
       },
+      "nothingDue": "Heute ist nichts fällig",
+      "nothingDueInUse": "An genutzter Ausrüstung ist heute nichts fällig",
+      "sections": {
+        "next": "Als Nächstes",
+        "stored": "Im Lager"
+      },
+      "loading": {
+        "tasks": "Wartungsplan wird geladen …",
+        "log": "Wartungen werden geladen …",
+        "measurements": "Messwerte werden geladen …"
+      },
+      "targetMissing": "Dieses Teil ist hier nicht verfügbar. Öffne es im Lager oder an seiner Ausrüstung und versuche es dort erneut.",
       "origin": {
         "default": "Aus den Vorgaben",
         "earlier": "Aus früheren Einträgen"
@@ -7303,7 +7486,34 @@
         "elapsed_days_other": "{{value}} Tage"
       },
       "problems": {
-        "costs": "Vervollständige die Angaben zu den Kosten."
+        "work": "Wähle eine erledigte Aufgabe oder beschreibe die Arbeit.",
+        "share": "Der Anteil muss zwischen null und dem Anfangsstand liegen.",
+        "costs": "Vervollständige die Angaben zu den Kosten.",
+        "deadline": "Gib ein Fälligkeitsdatum an.",
+        "leadDays": "Gib die Erinnerung in ganzen Tagen an.",
+        "limit": "Gib für jede Kennzahl einen Grenzwert über null an.",
+        "reminder": "Die Erinnerung muss vor dem Grenzwert liegen.",
+        "series": "Wähle eine Messreihe.",
+        "quantity": "Gib an, was gemessen wird.",
+        "unit": "Gib eine Einheit an.",
+        "measurementLimit": "Gib die Verschleißgrenze als Zahl an.",
+        "reading": "Gib den Messwert als Zahl an.",
+        "bookings": "Entscheide, was mit jeder Buchung geschehen soll."
+      },
+      "dependents": {
+        "title": "Was soll mit den erfassten Einträgen geschehen?",
+        "work_one": "{{count}} erledigte Arbeit hängt davon ab.",
+        "work_other": "{{count}} erledigte Arbeiten hängen davon ab.",
+        "readings_one": "{{count}} Messwert hängt davon ab.",
+        "readings_other": "{{count}} Messwerte hängen davon ab.",
+        "keep": "Behalten",
+        "keepWork": "Erledigte Arbeiten bleiben im Protokoll, nur ohne Bezug zur Aufgabe.",
+        "keepReadings": "Messwerte bleiben als Einträge im Protokoll erhalten.",
+        "cancel": "Ebenfalls entfernen",
+        "kept_one": "{{count}} Arbeit bleibt trotzdem erhalten, weil sie weitere Aufgaben erledigt oder zu einer Montage oder Füllung gehört.",
+        "kept_other": "{{count}} Arbeiten bleiben trotzdem erhalten, weil sie weitere Aufgaben erledigen oder zu einer Montage oder Füllung gehören.",
+        "fixed": "Davon hängt ein Eintrag ab, der sich nicht ändern lässt. Deshalb ist das Entfernen nicht möglich.",
+        "reading": "{{name}}: {{value}}"
       }
     },
     "editor": {
@@ -7669,6 +7879,16 @@
         "consumed": "Verbraucht",
         "available": "Im Lager"
       },
+      "taskState": {
+        "upcoming": "Anstehend",
+        "warning": "Bald fällig",
+        "due": "Fällig",
+        "overdue": "Überfällig",
+        "unknown": "Stand unklar",
+        "measurement": "Messwarnung"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "Keine regelmäßige Wartung geplant",
       "actions": {
         "create": "Teil hinzufügen",
         "swap": "Wechseln",
@@ -7741,6 +7961,17 @@
         "earlier": "{{date}} oder früher",
         "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
         "legendOpen": "Beginn oder Ende offen"
+      },
+      "recordFor": "Wartung für {{name}} erfassen",
+      "recordReadingFor": "Messwert für {{name}} erfassen",
+      "editFor": "{{name}} bearbeiten",
+      "measurements": {
+        "title": "Messreihen",
+        "addSeries": "Neue Messreihe",
+        "empty": "Noch keine Messreihe angelegt.",
+        "editReading": "Messwert vom {{date}} bearbeiten",
+        "chart": "Verlauf von {{name}}",
+        "beyondLimit": "{{value}} · Verschleißgrenze erreicht"
       },
       "attach": {
         "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
@@ -7904,6 +8135,7 @@
         "untitled": "Aktivität"
       },
       "correction": {
+        "readOnly": "Nur zur Nachverfolgung",
         "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug."
       },
       "route": {

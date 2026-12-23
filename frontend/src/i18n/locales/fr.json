@@ -7136,45 +7136,191 @@
       }
     },
     "rotation": {
+      "title": "Rotation des chaînes",
       "create": "Ajouter un groupe de rotation",
+      "editGroup": "Modifier le groupe",
+      "editInterval": "Modifier l’intervalle de remplacement",
+      "noGroups": "Aucun groupe de rotation pour cet équipement.",
+      "position": "Position dans la transmission",
+      "name": "Nom du groupe",
       "interval": "Intervalle de remplacement",
+      "useLimit": "Fixer une limite de remplacement",
+      "setLimit": "Définir l’intervalle",
+      "metric": "Indicateur",
+      "limitInput": "Limite ({{unit}})",
+      "positiveLimit": "Saisis une limite supérieure à zéro.",
+      "missingPosition": "Choisis une position.",
+      "missingSpeeds": "Indique encore le nombre de vitesses de {{name}}.",
+      "beforeCurrent": "{{name}} n’est en place que depuis le {{date}}. Choisis un moment ultérieur.",
       "every": "Tous les {{limit}}",
       "noLimit": "Aucun intervalle de remplacement défini",
       "members": "Chaînes en alternance",
+      "noMembersAvailable": "Tu n’as pas encore ajouté de chaîne adaptée.",
+      "memberOf": "Dans {{group}}",
       "order": "Ordre de remplacement",
+      "explicitOrder": "Définir un ordre précis",
       "automaticOrder": "Utiliser en premier la pièce admissible stockée depuis le plus longtemps.",
+      "moveUp": "Remonter {{name}}",
+      "moveDown": "Descendre {{name}}",
+      "actionsFor": "Actions pour {{name}}",
       "dissolve": "Dissoudre le groupe",
       "dissolveEffect": "Les montages, les entretiens et les mesures sont conservés.",
+      "elongation": "Allongement",
+      "measurementLimit": "Limite {{value}}",
+      "measure": "Relever l’allongement",
+      "measureFor": "Relever l’allongement de {{name}}",
+      "wearWarning": "Limite d’allongement atteinte",
+      "confirmWear": "Cette pièce présente une alerte d’usure.",
+      "confirmFit": "La compatibilité à cette position reste à vérifier.",
+      "createPart": "Ajouter une pièce au stock",
+      "enrollOccupant": "Ajouter la pièce montée au groupe",
       "enrollIncoming": "Ajouter {{name}} à {{group}}",
+      "unenrolledOccupant": "{{name}} est montée en dehors de ce groupe.",
+      "reserveSort": "Trier les pièces de réserve par utilisation totale",
+      "defaultSort": "Ordre par défaut",
       "remaining": "Prochain remplacement dans {{value}}",
       "due": "Remplacement à faire",
       "overdue": "Remplacement en retard de {{value}}",
       "unclear": "Échéance de remplacement incertaine",
+      "paused": "Rotation en pause",
+      "emptySlot": "Aucune pièce montée",
+      "replace": "Remplacer",
+      "mount": "Monter",
+      "replaceWith": "Remplacer par {{name}}",
+      "mountPart": "Monter {{name}}",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "La rotation est en pause.",
+        "noMembers": "Ajoute des pièces au groupe pour démarrer la rotation.",
+        "noEligibleReserve": "Aucune pièce de réserve libre et compatible ne peut être proposée automatiquement.",
+        "manualOnly": "Pas de suggestion, car il reste un point à régler sur chaque réserve. Il est indiqué ci-dessous pour chaque chaîne."
+      },
+      "since": "Montée depuis le {{date}}",
+      "lastStint": "Dernière utilisation du {{start}} au {{end}}",
+      "lastStintUnknownEnd": "Dernière utilisation à partir du {{start}}",
+      "lifetime": "Utilisation totale",
+      "progressValue": "{{value}} sur {{limit}}",
+      "progressFor": "Utilisation dans la rotation de {{name}}",
+      "incomplete": "Historique d’utilisation incomplet",
       "state": {
+        "mountedHere": "Montée",
         "mountedElsewhere": "Montée ailleurs",
-        "attachedToAssembly": "Fixée à un ensemble"
+        "attachedToAssembly": "Fixée à un ensemble",
+        "neverMounted": "Jamais montée",
+        "unknownInstallation": "Historique de montage inconnu",
+        "stored": "En stock",
+        "new": "Neuve",
+        "active": "Active",
+        "retired": "Hors service",
+        "consumed": "Consommée",
+        "unknown": "Inconnue"
+      },
+      "reason": {
+        "incompatibleSpeed": "Nombre de vitesses incompatible",
+        "invalidSpeed": "Nombre de vitesses invalide",
+        "positionUnavailable": "Position indisponible",
+        "gearRetired": "Équipement hors service",
+        "ineligibleType": "Type de pièce non admissible",
+        "incompatiblePreset": "Pièce configurée pour un autre équipement",
+        "incompatibleScope": "Catégorie d’équipement incompatible",
+        "incompatibleType": "Type incompatible avec cette position",
+        "incompatibleBehavior": "Fonction de la pièce incompatible",
+        "incompatibleTemplate": "Modèle de pièce incompatible",
+        "excludedSlot": "Cette position est exclue",
+        "invalidParent": "Support de montage incompatible",
+        "unknown": "Emplacement actuel inconnu"
       },
       "impact": "Effets sur la rotation",
       "currentStint": "Montage en cours",
       "addedMembers": "Ajoutées à la rotation",
       "removedMembers": "Retirées de la rotation",
+      "setupHelp": "Un groupe de rotation te permet d’alterner plusieurs pièces sur un même emplacement, par exemple deux ou trois chaînes. L’atelier compte l’utilisation de chaque pièce et propose celle à monter ensuite.",
+      "createFirst": "Créer le premier groupe de rotation",
       "enrollPauses": "{{name}} ne fait pas partie de {{group}}. Sans l’ajouter, la rotation se met en pause après ce changement.",
       "enrollHint": "{{name}} ne fait pas encore partie de {{group}}.",
       "join": {
+        "here": "Montées",
+        "stock": "En stock",
+        "other": "Non disponibles",
+        "speeds": "{{count}} vitesses",
+        "unconfirmed": "Pièce pas encore confirmée",
+        "placeUnknown": "Emplacement actuel inconnu",
         "mountedOn": "Montée sur {{name}}",
         "presumedOn": "Probablement sur {{name}}",
         "inAssembly": "Fait partie de l’ensemble {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Nombre de vitesses pas encore confirmé",
+        "unresolvedCompatibility": "Compatibilité à vérifier"
+      },
+      "speedField": "Vitesses",
+      "speedsFor": "Nombre de vitesses de {{name}}",
+      "speedStored": "Sera enregistré avec la pièce.",
+      "speedStoredDrive": "La transmission a {{drive}} vitesses. Sera enregistré avec la pièce.",
+      "confirmSpeed": "Le nombre de vitesses de la transmission est inconnu."
     },
     "care": {
+      "title": "Plan d’entretien",
+      "today": "État du jour · {{date}}",
       "stateHeading": "{{state}} · {{count}}",
+      "tabs": {
+        "tasks": "Tâches",
+        "measurements": "Mesures",
+        "log": "Journal d’entretien"
+      },
       "actions": {
+        "complete": "Enregistrer",
+        "completeFor": "Enregistrer l’exécution : {{name}}",
+        "addTask": "Planifier un entretien",
+        "addWork": "Consigner un entretien",
+        "addSeries": "Nouvelle série de mesures",
         "addReading": "Consigner une mesure",
-        "setLimit": "Définir un seuil"
+        "setLimit": "Définir un seuil",
+        "addCondition": "Ajouter une condition",
+        "removeCondition": "Supprimer la condition",
+        "more": "Afficher la suite",
+        "clarify": "Clarifier l’état",
+        "clarifyFor": "Clarifier l’état : {{name}}",
+        "showAll": "Afficher toutes les tâches"
       },
       "fields": {
+        "name": "Nom de la tâche",
+        "taskType": "Type de tâche",
+        "recurring": "Récurrente",
+        "oneOff": "Ponctuelle",
+        "fixedDate": "Ponctuelle, à date fixe",
+        "start": "Début de la tâche",
+        "deadline": "Date d’échéance",
+        "leadDays": "Rappel avant la date (jours)",
+        "firstLimit": "Échéance au premier seuil atteint",
+        "metric": "Indicateur",
+        "limitUnit": "Seuil ({{unit}})",
+        "warning": "Me prévenir avant que le seuil soit atteint",
+        "completedTasks": "Tâches effectuées",
+        "resetSelected": "Les intervalles des tâches récurrentes sélectionnées redémarrent. Les tâches ponctuelles se terminent.",
+        "freeEntry": "Cette entrée libre est enregistrée sans redémarrer de tâche.",
+        "beforeStart": "L’intervention précède le début d’une des tâches sélectionnées.",
+        "description": "Intervention effectuée",
+        "notes": "Notes",
         "series": "Série de mesures",
+        "chooseSeries": "Choisis une série de mesures",
+        "seriesPreset": "Modèle de mesure",
+        "custom": "Personnalisé",
+        "quantity": "Nom de la mesure",
+        "unit": "Unité",
+        "direction": "Sens de l’usure",
+        "decreasing": "L’usure augmente quand la mesure baisse",
+        "increasing": "L’usure augmente quand la mesure monte",
+        "measurementLimit": "Seuil d’usure (facultatif)",
+        "reading": "Mesure",
+        "missingLimit": "Cette série de mesures n’a pas de seuil d’usure. Rien ne te préviendra donc quand la pièce sera usée.",
+        "readingUnit": "Mesure en {{unit}}",
+        "filter": "Filtrer les tâches",
+        "target": "Équipement ou pièce",
+        "chooseTarget": "Choisis un équipement ou une pièce",
+        "unknownStart": "Le début est encore inconnu",
+        "unknownStartHelp": "Sans début, l’ancien état reste visible comme remarque.",
+        "calendarStart": "Les jours calendaires comptent à partir du premier montage de la pièce, jusqu’à ce que tu enregistres un entretien. Choisis une date pour compter à partir d’un autre jour.",
         "remindBefore": "Rappel avant le seuil ({{unit}})"
       },
       "filters": {
@@ -7186,7 +7332,9 @@
         "unclear": "À clarifier"
       },
       "notices": {
-        "task": "Tâche d’entretien"
+        "task": "Tâche d’entretien",
+        "measurement": "Alerte de mesure",
+        "rotation": "Alerte de rotation"
       },
       "states": {
         "current": "Dans les temps",
@@ -7239,12 +7387,35 @@
         "estimateProgress": "Environ {{value}} sur {{limit}}"
       },
       "empty": {
+        "tasks": "Aucune tâche dans cette sélection.",
         "measurements": "Aucune série de mesures pour le moment.",
         "readings": "Aucune mesure enregistrée pour le moment.",
-        "log": "Aucune intervention enregistrée sur cette période."
+        "log": "Aucune intervention enregistrée sur cette période.",
+        "filter": "Aucune tâche ne correspond à ce filtre."
+      },
+      "editor": {
+        "task": "Tâche d’entretien",
+        "event": "Entrée d’entretien",
+        "series": "Série de mesures",
+        "point": "Consigner ou corriger une mesure",
+        "deleteTask": "Supprimer la tâche",
+        "deleteEvent": "Supprimer l’entrée d’entretien",
+        "deleteSeries": "Supprimer la série de mesures",
+        "deletePoint": "Supprimer la mesure"
+      },
+      "delete": {
+        "deleteTask": "Supprimer cette tâche retire son intervalle et ses alertes actuelles.",
+        "deleteEvent": "L’aperçu montre l’effet de la suppression sur les compteurs des tâches concernées.",
+        "deleteSeries": "Supprimer la série retire son alerte d’usure du plan d’entretien.",
+        "deletePoint": "Le contrôle de l’usure utilisera la dernière mesure restante."
       },
       "impact": {
         "title": "Effets sur l’entretien"
+      },
+      "opening": {
+        "title": "Confirmer l’utilisation comprise dans le relevé initial",
+        "help": "Saisis uniquement l’utilisation depuis le début choisi déjà comprise dans le relevé initial. Laisse un champ vide pour conserver sa valeur enregistrée.",
+        "metricUnit": "{{metric}} en {{unit}}"
       },
       "reported": {
         "dueSoon": "Bientôt à échéance selon l’ancien état",
@@ -7261,6 +7432,18 @@
         "unclear_other": "{{count}} à clarifier",
         "stored": "{{count}} en stock"
       },
+      "nothingDue": "Rien à faire aujourd’hui",
+      "nothingDueInUse": "Rien à faire aujourd’hui sur l’équipement utilisé",
+      "sections": {
+        "next": "À venir",
+        "stored": "En stock"
+      },
+      "loading": {
+        "tasks": "Chargement du plan d’entretien…",
+        "log": "Chargement des entretiens…",
+        "measurements": "Chargement des mesures…"
+      },
+      "targetMissing": "Cette pièce n’est pas disponible ici. Ouvre-la dans le stock ou sur son équipement, puis réessaie.",
       "origin": {
         "default": "Issue des réglages par défaut",
         "earlier": "Issue d’anciennes entrées"
@@ -7303,7 +7486,34 @@
         "elapsed_days_other": "{{value}} jours"
       },
       "problems": {
-        "costs": "Complète les informations sur les coûts."
+        "work": "Choisis une tâche effectuée ou décris le travail.",
+        "share": "La part doit être comprise entre zéro et le relevé initial.",
+        "costs": "Complète les informations sur les coûts.",
+        "deadline": "Indique une date d’échéance.",
+        "leadDays": "Indique le rappel en jours entiers.",
+        "limit": "Indique un seuil supérieur à zéro pour chaque indicateur.",
+        "reminder": "Le rappel doit précéder le seuil.",
+        "series": "Choisis une série de mesures.",
+        "quantity": "Indique ce qui est mesuré.",
+        "unit": "Indique une unité.",
+        "measurementLimit": "Indique le seuil d’usure sous forme de nombre.",
+        "reading": "Indique la mesure sous forme de nombre.",
+        "bookings": "Décide du sort de chaque écriture."
+      },
+      "dependents": {
+        "title": "Que faire des entrées enregistrées ?",
+        "work_one": "{{count}} intervention effectuée en dépend.",
+        "work_other": "{{count}} interventions effectuées en dépendent.",
+        "readings_one": "{{count}} mesure en dépend.",
+        "readings_other": "{{count}} mesures en dépendent.",
+        "keep": "Les conserver",
+        "keepWork": "Les interventions effectuées restent dans le journal d’entretien, sans lien avec la tâche.",
+        "keepReadings": "Les mesures restent dans le journal d’entretien sous forme d’entrées.",
+        "cancel": "Les retirer aussi",
+        "kept_one": "{{count}} intervention est tout de même conservée, car elle concerne d’autres tâches ou fait partie d’un montage ou d’un remplissage.",
+        "kept_other": "{{count}} interventions sont tout de même conservées, car elles concernent d’autres tâches ou font partie d’un montage ou d’un remplissage.",
+        "fixed": "Une entrée qui ne peut pas être modifiée en dépend. Le retrait est donc impossible.",
+        "reading": "{{name}} : {{value}}"
       }
     },
     "editor": {
@@ -7669,6 +7879,16 @@
         "consumed": "Consommée",
         "available": "En stock"
       },
+      "taskState": {
+        "upcoming": "À venir",
+        "warning": "Bientôt à faire",
+        "due": "À faire",
+        "overdue": "En retard",
+        "unknown": "État incertain",
+        "measurement": "Alerte de mesure"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "Aucun entretien régulier planifié",
       "actions": {
         "create": "Ajouter une pièce",
         "swap": "Remplacer",
@@ -7741,6 +7961,17 @@
         "earlier": "{{date}} ou avant",
         "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
         "legendOpen": "Début ou fin ouverts"
+      },
+      "recordFor": "Enregistrer un entretien pour {{name}}",
+      "recordReadingFor": "Enregistrer une mesure pour {{name}}",
+      "editFor": "Modifier {{name}}",
+      "measurements": {
+        "title": "Séries de mesures",
+        "addSeries": "Nouvelle série",
+        "empty": "Aucune série de mesures pour l’instant.",
+        "editReading": "Modifier la mesure du {{date}}",
+        "chart": "Évolution de {{name}}",
+        "beyondLimit": "{{value}} · seuil d’usure atteint"
       },
       "attach": {
         "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
@@ -7904,6 +8135,7 @@
         "untitled": "Activité"
       },
       "correction": {
+        "readOnly": "Enregistré à titre indicatif",
         "detachDriftedAnchor": "La correction fixe une date et retire le lien obsolète avec l’activité."
       },
       "route": {

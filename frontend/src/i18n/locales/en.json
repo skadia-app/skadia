@@ -7136,45 +7136,191 @@
       }
     },
     "rotation": {
+      "title": "Chain rotation",
       "create": "Add rotation group",
+      "editGroup": "Edit group",
+      "editInterval": "Edit change interval",
+      "noGroups": "No rotation groups for this equipment.",
+      "position": "Drive position",
+      "name": "Group name",
       "interval": "Change interval",
+      "useLimit": "Set a change limit",
+      "setLimit": "Set interval",
+      "metric": "Metric",
+      "limitInput": "Limit ({{unit}})",
+      "positiveLimit": "Enter a limit greater than zero.",
+      "missingPosition": "Choose a position.",
+      "missingSpeeds": "Enter the number of speeds of {{name}}.",
+      "beforeCurrent": "{{name}} has only been mounted since {{date}}. Choose a later time.",
       "every": "Every {{limit}}",
       "noLimit": "No change interval set",
       "members": "Chains taking turns",
+      "noMembersAvailable": "You have not added any suitable chains yet.",
+      "memberOf": "In {{group}}",
       "order": "Change order",
+      "explicitOrder": "Use an explicit order",
       "automaticOrder": "Use the longest-stored eligible member first.",
+      "moveUp": "Move {{name}} up",
+      "moveDown": "Move {{name}} down",
+      "actionsFor": "Actions for {{name}}",
       "dissolve": "Dissolve group",
       "dissolveEffect": "The existing mounts, maintenance and measurements are retained.",
+      "elongation": "Elongation",
+      "measurementLimit": "Limit {{value}}",
+      "measure": "Record elongation",
+      "measureFor": "Record elongation for {{name}}",
+      "wearWarning": "Elongation limit reached",
+      "confirmWear": "This part has an open wear warning.",
+      "confirmFit": "Compatibility at this position is unresolved.",
+      "createPart": "Add a part to stock",
+      "enrollOccupant": "Add mounted part to group",
       "enrollIncoming": "Add {{name}} to {{group}}",
+      "unenrolledOccupant": "{{name}} is mounted outside this group.",
+      "reserveSort": "Sort reserves by lifetime usage",
+      "defaultSort": "Default order",
       "remaining": "Next change in {{value}}",
       "due": "Change due",
       "overdue": "Change overdue by {{value}}",
       "unclear": "Change status unknown",
+      "paused": "Rotation paused",
+      "emptySlot": "No part mounted",
+      "replace": "Swap",
+      "mount": "Mount",
+      "replaceWith": "Swap to {{name}}",
+      "mountPart": "Mount {{name}}",
       "sequence": "{{from}} → {{to}}",
+      "suggestion": {
+        "rotationPaused": "Rotation is paused.",
+        "noMembers": "Add parts to the group to start rotation.",
+        "noEligibleReserve": "No free, suitable reserve is available for automatic suggestion.",
+        "manualOnly": "No suggestion, because something is still open on every reserve. What is missing is shown with each chain below."
+      },
+      "since": "Mounted since {{date}}",
+      "lastStint": "Last use {{start}} to {{end}}",
+      "lastStintUnknownEnd": "Last use from {{start}}",
+      "lifetime": "Lifetime usage",
+      "progressValue": "{{value}} of {{limit}}",
+      "progressFor": "Rotation usage for {{name}}",
+      "incomplete": "Incomplete usage history",
       "state": {
+        "mountedHere": "Mounted",
         "mountedElsewhere": "Mounted elsewhere",
-        "attachedToAssembly": "Attached to an assembly"
+        "attachedToAssembly": "Attached to an assembly",
+        "neverMounted": "Never mounted",
+        "unknownInstallation": "Mounting history unknown",
+        "stored": "In storage",
+        "new": "New",
+        "active": "Active",
+        "retired": "Retired",
+        "consumed": "Consumed",
+        "unknown": "Unknown"
+      },
+      "reason": {
+        "incompatibleSpeed": "Incompatible number of gears",
+        "invalidSpeed": "Invalid number of gears",
+        "positionUnavailable": "Position unavailable",
+        "gearRetired": "Equipment retired",
+        "ineligibleType": "Part type is ineligible",
+        "incompatiblePreset": "Part is configured for other equipment",
+        "incompatibleScope": "Incompatible equipment category",
+        "incompatibleType": "Incompatible type for this position",
+        "incompatibleBehavior": "Incompatible part behavior",
+        "incompatibleTemplate": "Incompatible part template",
+        "excludedSlot": "This position is excluded",
+        "invalidParent": "Incompatible mounting target",
+        "unknown": "Unclear where the part is right now"
       },
       "impact": "Rotation effects",
       "currentStint": "Current installation",
       "addedMembers": "Added to the rotation",
       "removedMembers": "Removed from the rotation",
+      "setupHelp": "A rotation group lets you take turns with several parts at one position, for example two or three chains. The workshop counts the use of each part and suggests which one to fit next.",
+      "createFirst": "Create the first rotation group",
       "enrollPauses": "{{name}} is not part of {{group}}. Unless you add it, the rotation pauses after this swap.",
       "enrollHint": "{{name}} is not part of {{group}} yet.",
       "join": {
+        "here": "Mounted",
+        "stock": "In stock",
+        "other": "Not available",
+        "speeds": "{{count}}-speed",
+        "unconfirmed": "Part not confirmed yet",
+        "placeUnknown": "Unclear where the part is right now",
         "mountedOn": "Mounted on {{name}}",
         "presumedOn": "Presumably on {{name}}",
         "inAssembly": "Part of the assembly {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Number of speeds not confirmed yet",
+        "unresolvedCompatibility": "Fit not settled yet"
+      },
+      "speedField": "Speeds",
+      "speedsFor": "Number of speeds of {{name}}",
+      "speedStored": "Will be saved with the part.",
+      "speedStoredDrive": "The drivetrain runs {{drive}}-speed. Will be saved with the part.",
+      "confirmSpeed": "The drivetrain’s number of speeds is not known."
     },
     "care": {
+      "title": "Maintenance plan",
+      "today": "As of today · {{date}}",
       "stateHeading": "{{state}} · {{count}}",
+      "tabs": {
+        "tasks": "Tasks",
+        "measurements": "Measurements",
+        "log": "Service log"
+      },
       "actions": {
+        "complete": "Record",
+        "completeFor": "Record completion: {{name}}",
+        "addTask": "Plan maintenance",
+        "addWork": "Log maintenance",
+        "addSeries": "New measurement series",
         "addReading": "Record reading",
-        "setLimit": "Set a limit"
+        "setLimit": "Set a limit",
+        "addCondition": "Add condition",
+        "removeCondition": "Remove condition",
+        "more": "Show more",
+        "clarify": "Clarify status",
+        "clarifyFor": "Clarify status: {{name}}",
+        "showAll": "Show all tasks"
       },
       "fields": {
+        "name": "Task name",
+        "taskType": "Task type",
+        "recurring": "Recurring",
+        "oneOff": "One-time",
+        "fixedDate": "One-time, fixed date",
+        "start": "Start of the task",
+        "deadline": "Due date",
+        "leadDays": "Reminder before the date (days)",
+        "firstLimit": "Due at the first limit reached",
+        "metric": "Metric",
+        "limitUnit": "Limit ({{unit}})",
+        "warning": "Remind me before the limit is reached",
+        "completedTasks": "Completed tasks",
+        "resetSelected": "Recurring intervals restart for the selected tasks. One-time tasks close.",
+        "freeEntry": "This entry will be recorded without resetting a task.",
+        "beforeStart": "The work time falls before the start of a selected task.",
+        "description": "Work performed",
+        "notes": "Notes",
         "series": "Measurement series",
+        "chooseSeries": "Choose a measurement series",
+        "seriesPreset": "Measurement preset",
+        "custom": "Custom",
+        "quantity": "Measurement name",
+        "unit": "Unit",
+        "direction": "Wear direction",
+        "decreasing": "Wear increases as the reading falls",
+        "increasing": "Wear increases as the reading rises",
+        "measurementLimit": "Wear limit (optional)",
+        "reading": "Reading",
+        "missingLimit": "This measurement series has no wear limit, so nothing will tell you when the part is worn.",
+        "readingUnit": "Reading in {{unit}}",
+        "filter": "Filter tasks",
+        "target": "Equipment or part",
+        "chooseTarget": "Choose equipment or part",
+        "unknownStart": "The start is still unknown",
+        "unknownStartHelp": "Without a start, the earlier status stays visible as a notice.",
+        "calendarStart": "Calendar days count from when the part was first mounted, until you record maintenance. Choose a date if they should count from another day.",
         "remindBefore": "Reminder before the limit ({{unit}})"
       },
       "filters": {
@@ -7186,7 +7332,9 @@
         "unclear": "To clarify"
       },
       "notices": {
-        "task": "Maintenance task"
+        "task": "Maintenance task",
+        "measurement": "Measurement notice",
+        "rotation": "Rotation notice"
       },
       "states": {
         "current": "On schedule",
@@ -7239,12 +7387,35 @@
         "estimateProgress": "About {{value}} of {{limit}}"
       },
       "empty": {
+        "tasks": "No tasks in this selection.",
         "measurements": "No measurement series yet.",
         "readings": "No readings recorded yet.",
-        "log": "No work recorded in this period."
+        "log": "No work recorded in this period.",
+        "filter": "No task matches this filter."
+      },
+      "editor": {
+        "task": "Maintenance task",
+        "event": "Service entry",
+        "series": "Measurement series",
+        "point": "Record or correct a reading",
+        "deleteTask": "Delete task",
+        "deleteEvent": "Delete service entry",
+        "deleteSeries": "Delete measurement series",
+        "deletePoint": "Delete reading"
+      },
+      "delete": {
+        "deleteTask": "Deleting this task removes its interval and current notices.",
+        "deleteEvent": "The preview shows how deleting this entry changes the affected task counters.",
+        "deleteSeries": "Deleting the series removes its wear notice from the maintenance plan.",
+        "deletePoint": "The series will use the latest remaining reading for wear checks."
       },
       "impact": {
         "title": "Effects on maintenance"
+      },
+      "opening": {
+        "title": "Confirm usage included in an opening balance",
+        "help": "Enter only the usage included in the opening balance since the chosen start. Leave a field empty to keep its recorded state.",
+        "metricUnit": "{{metric}} in {{unit}}"
       },
       "reported": {
         "dueSoon": "Due soon by earlier records",
@@ -7261,6 +7432,18 @@
         "unclear_other": "{{count}} to clarify",
         "stored": "{{count}} in stock"
       },
+      "nothingDue": "Nothing is due today",
+      "nothingDueInUse": "Nothing is due today on equipment in use",
+      "sections": {
+        "next": "Up next",
+        "stored": "In stock"
+      },
+      "loading": {
+        "tasks": "Loading maintenance plan…",
+        "log": "Loading maintenance log…",
+        "measurements": "Loading readings…"
+      },
+      "targetMissing": "This part is not available here. Open it in the stock or on its equipment and try again there.",
       "origin": {
         "default": "From the defaults",
         "earlier": "From earlier entries"
@@ -7303,7 +7486,34 @@
         "elapsed_days_other": "{{value}} days"
       },
       "problems": {
-        "costs": "Complete the cost details."
+        "work": "Choose a completed task or describe the work.",
+        "share": "The share must be between zero and the opening balance.",
+        "costs": "Complete the cost details.",
+        "deadline": "Enter a due date.",
+        "leadDays": "Enter the reminder in whole days.",
+        "limit": "Enter a limit above zero for every metric.",
+        "reminder": "The reminder must come before the limit.",
+        "series": "Choose a measurement series.",
+        "quantity": "Enter what is measured.",
+        "unit": "Enter a unit.",
+        "measurementLimit": "Enter the wear limit as a number.",
+        "reading": "Enter the reading as a number.",
+        "bookings": "Decide what happens to each booking."
+      },
+      "dependents": {
+        "title": "What should happen to the recorded entries?",
+        "work_one": "{{count}} completed job depends on this.",
+        "work_other": "{{count}} completed jobs depend on this.",
+        "readings_one": "{{count}} reading depends on this.",
+        "readings_other": "{{count}} readings depend on this.",
+        "keep": "Keep them",
+        "keepWork": "Completed work stays in the service log, without its link to the task.",
+        "keepReadings": "Readings stay in the service log as entries.",
+        "cancel": "Remove them too",
+        "kept_one": "{{count}} job stays anyway because it completes other tasks or belongs to a mounting or a fill.",
+        "kept_other": "{{count}} jobs stay anyway because they complete other tasks or belong to a mounting or a fill.",
+        "fixed": "An entry that cannot be changed depends on this, so it cannot be removed.",
+        "reading": "{{name}}: {{value}}"
       }
     },
     "editor": {
@@ -7669,6 +7879,16 @@
         "consumed": "Consumed",
         "available": "In storage"
       },
+      "taskState": {
+        "upcoming": "Upcoming",
+        "warning": "Due soon",
+        "due": "Due",
+        "overdue": "Overdue",
+        "unknown": "Unknown status",
+        "measurement": "Measurement warning"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "No regular maintenance planned",
       "actions": {
         "create": "Add part",
         "swap": "Swap",
@@ -7741,6 +7961,17 @@
         "earlier": "{{date}} or earlier",
         "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
         "legendOpen": "Start or end open"
+      },
+      "recordFor": "Log maintenance for {{name}}",
+      "recordReadingFor": "Record a reading for {{name}}",
+      "editFor": "Edit {{name}}",
+      "measurements": {
+        "title": "Measurement series",
+        "addSeries": "New series",
+        "empty": "No measurement series yet.",
+        "editReading": "Edit reading from {{date}}",
+        "chart": "Trend of {{name}}",
+        "beyondLimit": "{{value}} · wear limit reached"
       },
       "attach": {
         "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
@@ -7904,6 +8135,7 @@
         "untitled": "Activity"
       },
       "correction": {
+        "readOnly": "Recorded for reference",
         "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link."
       },
       "route": {
