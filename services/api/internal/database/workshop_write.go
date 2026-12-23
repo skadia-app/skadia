@@ -391,6 +391,90 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	return out, nil
 }
 
+// WorkshopIssueNotMounted names a part that a previewed change takes off
+// although it is not attached at that time, e.g. a swap dated before the
+// part's mounting began. Replay would ignore the removal and keep the
+// part's own mounting, so the change does not mean what it says.
+const WorkshopIssueNotMounted = "notMounted"
+
+// unmountedRemovals checks the removals of the previewed changes against the
+// replayed timeline. Recorded history is not checked: its removals were
+// accepted before and must not block unrelated changes.
+func unmountedRemovals(p workshop.Projection, ops []workshop.Operation) ([]WorkshopIssue, error) {
+	var issues []WorkshopIssue
+	for _, op := range ops {
+		if op.Kind != "move" {
+			continue
+		}
+		e, err := workshop.DecodeEffects(op)
+		if err != nil {
+			return nil, invalidWorkshop(WorkshopInvalidData, err)
+		}
+		for _, m := range e.Moves {
+			if m.GearID != "" || m.ParentID != "" {
+				continue
+			}
+			id := m.PartID
+			if merged := p.Merges[workshopPart(id)]; merged.ID != "" {
+				id = merged.ID
+			}
+			if p.Timeline.AttachedBefore(id, op.At, op.Order) {
+				continue
+			}
+			issues = append(issues, WorkshopIssue{Key: "notMounted:" + op.ID + ":" + m.PartID, Code: WorkshopIssueNotMounted,
+				Target: workshopPart(m.PartID), Severity: WorkshopBlocking, Scope: WorkshopIssueChange,
+				Parameters: map[string]any{"changeId": op.ID, "at": op.At.UTC().Format(time.RFC3339Nano)}})
+		}
+	}
+	return issues, nil
+}
+
+// catalogIssues checks the mounts of the previewed changes against the live
+// catalog, which replay cannot do.
+func (s *workshopSnapshot) catalogIssues(p workshop.Projection, ops []workshop.Operation) []WorkshopIssue {
+	var issues []WorkshopIssue
+	for _, issue := range workshop.CatalogMountIssues(s.catalog.WorkshopCatalog(), s.projection, p, ops) {
+		key := "layout:" + issue.ChangeID + ":" + issue.PartID
+		if !slices.ContainsFunc(issues, func(i WorkshopIssue) bool { return i.Key == key }) {
+			issues = append(issues, assemblyIssue(key, issue, WorkshopIssueChange))
+		}
+	}
+	return issues
+}
+
+func assemblyIssue(key string, issue workshop.AssemblyIssue, scope string) WorkshopIssue {
+	severity := WorkshopWarning
+	if issue.Blocking {
+		severity = WorkshopBlocking
+	}
+	return WorkshopIssue{Key: key, Code: issue.Code, Target: workshopPart(issue.PartID), Severity: severity, Scope: scope,
+		Parameters: map[string]any{"parent": issue.Parent, "slot": issue.Slot, "changeId": issue.ChangeID}}
+}
+
+// settledLegacySlot reports whether a position the older records left open
+// no longer is: the part left the attachment the takeover found it on
+// without a position, as when the takeover documents it inside an
+// assembly from then on, or a later change moved it. The earlier position
+// stays unknown and nothing could settle it; an attachment still open is
+// listed for review with its gear (workshop.LegacyPositionsUnresolved).
+func settledLegacySlot(p workshop.Projection, issue workshop.AssemblyIssue) bool {
+	open := issue.Code == "chooseSlot" || issue.Code == "excludedSlot" && issue.Slot == ""
+	if !open || issue.Blocking || p.Legacy == nil {
+		return false
+	}
+	i := slices.IndexFunc(p.Legacy.Baseline, func(c workshop.Change) bool { return c.ID == issue.ChangeID })
+	if i < 0 {
+		return false
+	}
+	at := p.Legacy.Baseline[i].At
+	for _, d := range p.Timeline.Direct {
+		if d.PartID == issue.PartID && directParent(d) == issue.Parent && d.Window().Contains(at) {
+			return !d.End.IsZero()
+		}
+	}
+	return false
+}
+
 // applyEffectiveOrder gives the planned operations their place among the
 // changes of the same instant.
 func applyEffectiveOrder(ops []workshop.Operation, p workshop.Projection) {
@@ -471,6 +555,41 @@ func (s *workshopSnapshot) planTakeover(ctx context.Context, tx pgx.Tx, preview 
 		return invalidWorkshop(WorkshopInvalidData, err)
 	}
 	return nil
+}
+
+// addAssemblyIssues lists the open points of the planned assemblies.
+//
+// Replay reports each issue at the change that raises it. One the
+// account already had keeps its change; the previewed changes, and
+// later changes they affect, raise the others.
+func (s *workshopSnapshot) addAssemblyIssues(preview *WorkshopPreview, p workshop.Projection) {
+	existing := map[workshop.AssemblyIssue]bool{}
+	for _, issue := range s.projection.Assembly.Issues {
+		existing[issue] = true
+	}
+	listed := map[workshop.AssemblyIssue]int{}
+	for i, issue := range p.Assembly.Issues {
+		// An optional position takes whatever is placed there by hand; the
+		// note only keeps automatic suggestions away from it.
+		if issue.Code == "optionalSlot" || settledLegacySlot(p, issue) || p.RotationSettlesSpeed(issue) {
+			continue
+		}
+		scope := WorkshopIssueChange
+		if existing[issue] {
+			scope = WorkshopIssueExisting
+		}
+		key := issue
+		key.ChangeID = ""
+		// Replay reports an issue again wherever it reappears; list it once.
+		if j, ok := listed[key]; ok {
+			if scope == WorkshopIssueChange {
+				preview.Issues[j].Scope = scope
+			}
+			continue
+		}
+		listed[key] = len(preview.Issues)
+		preview.Issues = append(preview.Issues, assemblyIssue(fmt.Sprintf("assembly:%s:%d", issue.ChangeID, i), issue, scope))
+	}
 }
 
 func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r WorkshopRequest, hash string) (WorkshopPreview, workshop.Projection, error) {
@@ -563,7 +682,14 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err != nil {
 		return preview, p, err
 	}
+	s.addAssemblyIssues(&preview, p)
 	applyEffectiveOrder(preview.Operations, p)
+	preview.Issues = append(preview.Issues, s.catalogIssues(p, preview.Operations)...)
+	notMounted, err := unmountedRemovals(p, preview.Operations)
+	if err != nil {
+		return preview, p, err
+	}
+	preview.Issues = append(preview.Issues, notMounted...)
 	if _, err := s.evaluateImpact(&preview, p, old); err != nil {
 		return preview, p, err
 	}
