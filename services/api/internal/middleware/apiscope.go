@@ -365,6 +365,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/gear/maintenance-alerts",
 		"/api/v1/gear/pending-review",
 		"/api/v1/gear/duplicate-candidates",
+		"/api/v1/gear/distinct-pairs",
 		"/api/v1/gear/{id}",
 		"/api/v1/gear/{id}/costs",
 		"/api/v1/gear/{id}/documents",
@@ -390,7 +391,10 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPut, "/api/v1/gear/{id}", userScope(ScopeGearWrite))
 	add(http.MethodDelete, "/api/v1/gear/{id}", userScope(ScopeGearWrite))
 	add(http.MethodPatch, "/api/v1/gear/{id}/status", userScope(ScopeGearWrite))
+	add(http.MethodPost, "/api/v1/gear/{id}/merge/preview", userScope(ScopeGearWrite))
 	add(http.MethodPost, "/api/v1/gear/{id}/merge", userScope(ScopeGearWrite))
+	add(http.MethodPut, "/api/v1/gear/{id}/distinct-from/{otherId}", userScope(ScopeGearWrite))
+	add(http.MethodDelete, "/api/v1/gear/{id}/distinct-from/{otherId}", userScope(ScopeGearWrite))
 	add(http.MethodPost, "/api/v1/gear/{id}/components", userScope(ScopeGearWrite))
 	add(http.MethodPost, "/api/v1/gear/{id}/documents", userScope(ScopeGearWrite))
 	add(http.MethodDelete, "/api/v1/gear/documents/{docId}", userScope(ScopeGearWrite))
