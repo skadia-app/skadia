@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -427,9 +428,25 @@ type GearSummary struct {
 }
 
 // GetGearSummary returns aggregated usage statistics for a user's gear items.
-func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSummaryFilter) (*GearSummary, error) {
+func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSummaryFilter) (summary *GearSummary, err error) {
+	err = withMaintenanceReader(ctx, db.Pool, userID, func(tx pgx.Tx) error {
+		s, err := takenOverEvidence(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if s != nil {
+			summary, err = s.gearSummary(filter, time.Now())
+		} else {
+			summary, err = readGearSummary(ctx, tx, userID, filter)
+		}
+		return err
+	})
+	return summary, err
+}
+
+func readGearSummary(ctx context.Context, q Querier, userID string, filter GearSummaryFilter) (*GearSummary, error) {
 	var summary GearSummary
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT
 		  COALESCE(SUM(COALESCE(
 		    aga.distance_m_override,
