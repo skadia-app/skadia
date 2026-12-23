@@ -233,56 +233,39 @@ func (db *DB) DeletePrivacyZone(ctx context.Context, zoneID, userID string) erro
 	return nil
 }
 
-// ComputeTrackPublic stores the public track of an activity: the full track
-// with the user's active privacy zones cut out (skadia_privacy_mask_track).
+// privacyMaskSQL returns track_public for the SQL expressions track and zones
+// (the user's merged active zones, NULL without one).
+//
 // track_public is a MultiLineString that keeps every outside part in
-// recording order; a zone in the middle of a route leaves a gap between two
+// recording order: a gap where the track crosses a zone stays between two
 // parts and is never bridged. A fully masked track is stored as
 // MULTILINESTRING EMPTY so COALESCE(track_public, track_full) cannot fall back
 // to the unmasked geometry. Without an active zone track_public is NULL.
-func (db *DB) ComputeTrackPublic(ctx context.Context, activityID, userID string) error {
-	return computeTrackPublicOn(ctx, db.Pool, activityID, userID)
+func privacyMaskSQL(track, zones string) string {
+	return `CASE
+			WHEN ` + zones + ` IS NULL THEN NULL
+			ELSE skadia_privacy_mask_track(` + track + `, ` + zones + `)
+		END`
 }
 
-// SyncTrackPublicIfNeeded recomputes track_public for activityID when userID
-// has at least one active privacy zone. Returns any database error (fail-closed)
-// so callers never proceed to heatmap rebuilds with an unmasked track.
-func (db *DB) SyncTrackPublicIfNeeded(ctx context.Context, activityID, userID string) error {
-	return syncTrackPublicIfNeededOn(ctx, db.Pool, activityID, userID)
+// maskedTrackSQL returns track_public for the SQL expression track of the
+// activity $1. Every statement that stores a full track stores it along: a
+// failed mask fails the write, and no caller has to add the mask itself.
+// Call lockTrackRow first.
+func maskedTrackSQL(track string) string {
+	return `(SELECT ` + privacyMaskSQL(track, "z.geom") + `
+		FROM activities a
+		CROSS JOIN LATERAL (SELECT skadia_privacy_zones_geom(a.user_id) AS geom) z
+		WHERE a.id = $1)`
 }
 
-// SyncTrackPublicIfNeededTx is the transactional variant of SyncTrackPublicIfNeeded.
-func (db *DB) SyncTrackPublicIfNeededTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
-	return syncTrackPublicIfNeededOn(ctx, tx, activityID, userID)
-}
-
-func syncTrackPublicIfNeededOn(ctx context.Context, q Querier, activityID, userID string) error {
-	var hasActiveZones bool
-	if err := q.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM user_privacy_zones WHERE user_id = $1 AND is_active = true)`,
-		userID,
-	).Scan(&hasActiveZones); err != nil {
-		return fmt.Errorf("check active privacy zones: %w", err)
-	}
-	if !hasActiveZones {
-		return nil
-	}
-	return computeTrackPublicOn(ctx, q, activityID, userID)
-}
-
-func computeTrackPublicOn(ctx context.Context, q Querier, activityID, userID string) error {
-	_, err := q.Exec(ctx, `
-		UPDATE activity_tracks t
-		SET track_public = CASE
-			WHEN z.geom IS NULL THEN NULL
-			ELSE skadia_privacy_mask_track(t.track_full, z.geom)
-		END
-		FROM (SELECT skadia_privacy_zones_geom($2::uuid) AS geom) z
-		WHERE t.activity_id = $1`,
-		activityID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("compute track public: %w", err)
+// lockTrackRow locks the stored track of the activity, if any. A statement
+// that waits for the row inside ON CONFLICT still sees the zones from before
+// the wait; one that starts after this lock sees those a concurrent
+// RecomputeAllTrackPublic has masked with.
+func lockTrackRow(ctx context.Context, tx pgx.Tx, activityID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activity_tracks WHERE activity_id = $1 FOR UPDATE`, activityID); err != nil {
+		return fmt.Errorf("lock track: %w", err)
 	}
 	return nil
 }
@@ -309,7 +292,7 @@ func (db *DB) ActivityTrackIntersectsActivePrivacyZones(ctx context.Context, use
 }
 
 // RecomputeAllTrackPublic recalculates track_public for all activities of a
-// user (see ComputeTrackPublic) and rebuilds their heatmap rows from it.
+// user (see privacyMaskSQL) and rebuilds their heatmap rows from it.
 //
 // Zone edits start this in the background, so two runs for the same user can
 // overlap. Step 1 holds a per-user advisory lock and reads the zones only
@@ -317,6 +300,10 @@ func (db *DB) ActivityTrackIntersectsActivePrivacyZones(ctx context.Context, use
 // overwrite tracks masked with a newer one. Each heatmap rebuild reads the
 // track_public committed at that moment, so the last run leaves the heatmap
 // consistent with the latest zones.
+//
+// Step 1 locks every stored track before it masks: it waits for track writes
+// that may have read the old zones, and the UPDATE then starts with the
+// geometry they committed (counterpart: lockTrackRow).
 func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error {
 	// Step 1: Recompute track_public for all user activities
 	tx, err := db.Pool.Begin(ctx)
@@ -330,14 +317,22 @@ func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error 
 		return fmt.Errorf("recompute all track public: lock: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
+		SELECT 1
+		FROM activity_tracks t
+		JOIN activities a ON a.id = t.activity_id
+		WHERE a.user_id = $1
+		ORDER BY t.activity_id
+		FOR UPDATE OF t`,
+		userID,
+	); err != nil {
+		return fmt.Errorf("recompute all track public: lock tracks: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
 		UPDATE activity_tracks t
 		SET track_public = m.geom
 		FROM (
 			SELECT t2.activity_id,
-			       CASE
-			           WHEN z.geom IS NULL THEN NULL
-			           ELSE skadia_privacy_mask_track(t2.track_full, z.geom)
-			       END AS geom
+			       `+privacyMaskSQL("t2.track_full", "z.geom")+` AS geom
 			FROM activity_tracks t2
 			JOIN activities a ON a.id = t2.activity_id
 			CROSS JOIN (SELECT skadia_privacy_zones_geom($1::uuid) AS geom) z

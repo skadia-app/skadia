@@ -84,39 +84,22 @@ func scanActivityTrack(row pgx.Row) (*ActivityTrack, error) {
 }
 
 // RebuildActivityTrack atomically rebuilds track_full, track_simplified, bbox,
-// and point_count from activity_streams under the activity's stream lock,
-// resetting is_high_rate = false and clearing any stale track_public. When
-// fewer than 2 valid GPS points remain, any stale activity_tracks row is
-// deleted and activities.has_gps is cleared.
-//
-// Callers with a userID should prefer RebuildActivityTrackAndPublic so active
-// privacy zones are re-applied atomically in the same transaction.
-func (db *DB) RebuildActivityTrack(ctx context.Context, activityID string) error {
-	_, err := db.rebuildActivityTrack(ctx, activityID, "")
-	return err
-}
-
-// RebuildActivityTrackAndPublic atomically rebuilds activity_tracks from
-// activity_streams under the activity's stream lock AND re-applies active user
-// privacy zones in the same transaction (fail-closed: any privacy lookup or
-// masking error rolls back the entire transaction so track_public is never left
-// NULL when active zones exist). Returns whether the rebuilt activity still has
-// at least 2 valid GPS points.
-func (db *DB) RebuildActivityTrackAndPublic(ctx context.Context, activityID, userID string) (bool, error) {
-	return db.rebuildActivityTrack(ctx, activityID, userID)
-}
-
-func (db *DB) rebuildActivityTrack(ctx context.Context, activityID, userID string) (bool, error) {
+// point_count and the privacy mask from activity_streams under the activity's
+// stream lock, resetting is_high_rate = false. When fewer than 2 valid GPS
+// points remain, any stale activity_tracks row is deleted and
+// activities.has_gps is cleared. Returns whether the activity still has at
+// least 2 valid GPS points.
+func (db *DB) RebuildActivityTrack(ctx context.Context, activityID string) (bool, error) {
 	var hasGPS bool
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		var err error
-		hasGPS, err = rebuildActivityTrackTx(ctx, tx, activityID, userID)
+		hasGPS, err = rebuildActivityTrackTx(ctx, tx, activityID)
 		return err
 	})
 	return hasGPS, err
 }
 
-func rebuildActivityTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (bool, error) {
+func rebuildActivityTrackTx(ctx context.Context, tx pgx.Tx, activityID string) (bool, error) {
 	// Bounded by the stored stream time range when that is valid
 	// (loadActivityStreamRows); without rows the count is 0.
 	var gpsCount int
@@ -144,24 +127,23 @@ func rebuildActivityTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID s
 	if err := ensureActivityTrackOn(ctx, tx, activityID); err != nil {
 		return false, err
 	}
-	if userID != "" {
-		if err := syncTrackPublicIfNeededOn(ctx, tx, activityID, userID); err != nil {
-			return false, err
-		}
-	}
 	return true, nil
 }
 
 // EnsureActivityTrack creates or updates the activity track from GPS streams,
-// resetting is_high_rate = false and track_public = NULL so stale privacy-masked
-// tracks are never kept. The HAVING COUNT(*) >= 2 ensures degenerate single-point
-// tracks are skipped.
+// resetting is_high_rate = false and masking active privacy zones. The HAVING
+// COUNT(*) >= 2 ensures degenerate single-point tracks are skipped.
 func (db *DB) EnsureActivityTrack(ctx context.Context, activityID string) error {
-	return ensureActivityTrackOn(ctx, db.Pool, activityID)
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return ensureActivityTrackOn(ctx, tx, activityID)
+	})
 }
 
-func ensureActivityTrackOn(ctx context.Context, q Querier, activityID string) error {
-	_, err := q.Exec(ctx, `
+func ensureActivityTrackOn(ctx context.Context, tx pgx.Tx, activityID string) error {
+	if err := lockTrackRow(ctx, tx, activityID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `
 		WITH pts AS (
 			SELECT ST_SetSRID(ST_MakePoint(lng, lat), 4326) AS geom,
 			       time AS ts
@@ -182,7 +164,7 @@ func ensureActivityTrackOn(ctx context.Context, q Querier, activityID string) er
 		       ST_Envelope(ST_Expand(full_track, 0.0000001)),
 		       cnt,
 		       false,
-		       NULL
+		       `+maskedTrackSQL("full_track")+`
 		FROM track
 		ON CONFLICT (activity_id) DO UPDATE SET
 		    track_full = EXCLUDED.track_full,
@@ -190,7 +172,7 @@ func ensureActivityTrackOn(ctx context.Context, q Querier, activityID string) er
 		    bbox = EXCLUDED.bbox,
 		    point_count = EXCLUDED.point_count,
 		    is_high_rate = false,
-		    track_public = NULL`,
+		    track_public = EXCLUDED.track_public`,
 		activityID)
 	return err
 }

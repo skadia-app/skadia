@@ -11,13 +11,15 @@ import (
 )
 
 func (db *DB) InsertTrack(ctx context.Context, activityID string, trackPoints []model.TrackPoint) error {
-	return insertTrack(ctx, db.Pool, activityID, trackPoints, false)
+	return db.InsertTrackWithRate(ctx, activityID, trackPoints, false)
 }
 
 // InsertTrackWithRate stores the activity track geometry and records whether
 // track_full contains sub-second high-rate GPS vertices beyond 1 Hz streams.
 func (db *DB) InsertTrackWithRate(ctx context.Context, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
-	return insertTrack(ctx, db.Pool, activityID, trackPoints, isHighRate)
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return insertTrack(ctx, tx, activityID, trackPoints, isHighRate)
+	})
 }
 
 // InsertTrackTx is InsertTrack within a caller-managed transaction.
@@ -52,18 +54,11 @@ func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID 
 	if err := db.DeleteTrackTx(ctx, tx, activityID); err != nil {
 		return err
 	}
-	if err := db.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
-		return err
-	}
-	if len(data.TrackPoints) >= 2 {
-		if err := db.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return db.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack)
 }
 
-func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
+// insertTrack stores the track together with its privacy mask.
+func insertTrack(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
 	if len(trackPoints) < 2 {
 		return nil
 	}
@@ -76,10 +71,13 @@ func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints 
 		return fmt.Errorf("marshal track ewkb: %w", err)
 	}
 
-	_, err = q.Exec(ctx, `
+	if err := lockTrackRow(ctx, tx, activityID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
 		WITH g AS (SELECT ST_GeomFromEWKB($2) AS geom)
 		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count, is_high_rate, track_public)
-			SELECT $1, g.geom, ST_Simplify(g.geom, 0.0001), ST_Envelope(ST_Expand(g.geom, 0.0000001)), $3, $4, NULL
+			SELECT $1, g.geom, ST_Simplify(g.geom, 0.0001), ST_Envelope(ST_Expand(g.geom, 0.0000001)), $3, $4, `+maskedTrackSQL("g.geom")+`
 		FROM g
 		ON CONFLICT (activity_id) DO UPDATE SET
 			track_full       = EXCLUDED.track_full,
@@ -87,7 +85,7 @@ func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints 
 			bbox             = EXCLUDED.bbox,
 			point_count      = EXCLUDED.point_count,
 			is_high_rate     = EXCLUDED.is_high_rate,
-			track_public     = NULL`,
+			track_public     = EXCLUDED.track_public`,
 		activityID, ewkb, len(trackPoints), isHighRate,
 	)
 	if err != nil {

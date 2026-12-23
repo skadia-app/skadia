@@ -275,8 +275,8 @@ func TestEditorGPSEdit_RebuildsTrackPrivacyZoneNoOpAndRemoveAll(t *testing.T) {
 		t.Fatalf("insert privacy zone: %v", err)
 	}
 	// Pre-compute stale track_public containing the unedited spike.
-	if err := db.ComputeTrackPublic(ctx, activityID, userID); err != nil {
-		t.Fatalf("ComputeTrackPublic initial: %v", err)
+	if err := db.RecomputeAllTrackPublic(ctx, userID); err != nil {
+		t.Fatalf("RecomputeAllTrackPublic initial: %v", err)
 	}
 
 	// 1. No-op GPS sidecar (non-matching timestamp) must NOT destroy the 5-point high-rate track!
@@ -427,7 +427,7 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 		t.Fatalf("expected HasHighRateTrack=false for standard track, got %+v err=%v", gotStd, err)
 	}
 
-	// 2. Insert streams + mid-track privacy zone -> RebuildActivityTrackAndPublic resets
+	// 2. Insert streams + mid-track privacy zone -> RebuildActivityTrack resets
 	// is_high_rate=false and computes track_public atomically without failing on MultiLineString.
 	lat0, lng0 := 47.000, 11.000
 	lat1, lng1 := 47.010, 11.000
@@ -445,9 +445,9 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 	`, userID, lng1, lat1); err != nil {
 		t.Fatalf("insert mid privacy zone: %v", err)
 	}
-	hasGPS, err := db.RebuildActivityTrackAndPublic(ctx, actHighRate, userID)
+	hasGPS, err := db.RebuildActivityTrack(ctx, actHighRate)
 	if err != nil || !hasGPS {
-		t.Fatalf("RebuildActivityTrackAndPublic = (%v, %v), want (true, nil)", hasGPS, err)
+		t.Fatalf("RebuildActivityTrack = (%v, %v), want (true, nil)", hasGPS, err)
 	}
 	gotAfterRebuild, err := db.GetActivity(ctx, actHighRate)
 	if err != nil || gotAfterRebuild.HasHighRateTrack {
@@ -456,7 +456,7 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 	var trackPublicNonNull bool
 	_ = pool.QueryRow(ctx, `SELECT track_public IS NOT NULL FROM activity_tracks WHERE activity_id = $1`, actHighRate).Scan(&trackPublicNonNull)
 	if !trackPublicNonNull {
-		t.Fatal("RebuildActivityTrackAndPublic left track_public NULL despite active privacy zone")
+		t.Fatal("RebuildActivityTrack left track_public NULL despite active privacy zone")
 	}
 
 	// 3. Large privacy zone covering the entire track -> RecomputeAllTrackPublic stores
@@ -523,7 +523,7 @@ func TestEditorGPSEdit_PreservesHighRateOutsideEditedIntervals(t *testing.T) {
 			if err := db.InsertTrackWithRate(ctx, id, track, true); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.ComputeTrackPublic(ctx, id, user); err != nil {
+			if err := db.RecomputeAllTrackPublic(ctx, user); err != nil {
 				t.Fatal(err)
 			}
 			edit := editor.Edit{Type: editor.EditTypeGPSOutlierSmooth, Method: method, Timestamps: []string{streams[2].Time.Format(time.RFC3339)}}

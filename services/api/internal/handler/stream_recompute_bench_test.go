@@ -120,7 +120,7 @@ func (e *srbEnv) activity(start time.Time, n int, underCount bool) string {
 	if err := e.h.DB.InsertStreams(e.ctx, id, pts); err != nil {
 		e.b.Fatalf("insert streams: %v", err)
 	}
-	if _, err := e.h.DB.RebuildActivityTrackAndPublic(e.ctx, id, e.user); err != nil {
+	if _, err := e.h.DB.RebuildActivityTrack(e.ctx, id); err != nil {
 		e.b.Fatalf("rebuild track: %v", err)
 	}
 	el := float64(n)
