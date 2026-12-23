@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
@@ -81,7 +82,7 @@ func catalogueSuggestions() suggestionCatalogue {
 // has finished). Only activities with a start position count that are not
 // virtual, not indoor and not the child of another activity, and whose
 // owner is not deleted. The owner's privacy settings hold for every user,
-// adminID included: an activity excluded from the heatmap or the stats,
+// adminID included: an activity left out of the heatmap or the places,
 // or one that starts in an active privacy zone of its owner, does not
 // count, and the admin's box spans only the points that count. A point in
 // two polygons (the polygons are buffers and overlap at borders) belongs
@@ -115,20 +116,14 @@ const (
 	suggestionTimeout = "30s"
 )
 
-// The steps fill temporary tables (dropped with the transaction) and
-// ANALYZE them, so that the planner sees real row counts: the counts of
-// polygon pieces and cells come from set-returning functions it cannot
-// estimate, and wrong estimates there turn the joins into nested loops
-// over all points.
-const (
-	// suggestionPtsSQL: the start points that count ($1 cell size). The
-	// owner's privacy settings apply to every user, the asking admin
-	// included: an activity excluded from the heatmap or the stats does
-	// not count, nor does a start inside one of the owner's active privacy
-	// zones (its polygon, else the circle of radius_m around its centre,
-	// as the track masking draws it). The zone shapes are built once, so
-	// that each point costs a box test against its owner's zones.
-	suggestionPtsSQL = `
+// suggestionPtsSQL: the start points that count ($1 cell size). The
+// owner's privacy settings apply to every user, the asking admin
+// included: an activity left out of the heatmap or the places does
+// not count, nor does a start inside one of the owner's active privacy
+// zones (its polygon, else the circle of radius_m around its centre,
+// as the track masking draws it). The zone shapes are built once, so
+// that each point costs a box test against its owner's zones.
+var suggestionPtsSQL = `
 CREATE TEMP TABLE suggestion_pts ON COMMIT DROP AS
 WITH zone AS MATERIALIZED (
 	SELECT z.user_id,
@@ -145,11 +140,17 @@ SELECT a.id AS aid, a.user_id, a.start_location AS g,
    AND NOT a.is_virtual
    AND a.is_indoor IS NOT TRUE
    AND a.parent_id IS NULL
-   AND NOT a.exclude_from_heatmap
-   AND NOT a.exclude_from_stats
+   AND ` + database.CountedActivitySQL(database.CountingPlaces) + `
+   AND ` + database.CountedActivitySQL(database.CountingHeatmap) + `
    AND NOT EXISTS (SELECT 1 FROM zone z
                     WHERE z.user_id = a.user_id AND z.g && a.start_location AND ST_Intersects(z.g, a.start_location))`
 
+// The steps fill temporary tables (dropped with the transaction) and
+// ANALYZE them, so that the planner sees real row counts: the counts of
+// polygon pieces and cells come from set-returning functions it cannot
+// estimate, and wrong estimates there turn the joins into nested loops
+// over all points.
+const (
 	// suggestionRegionSQL: the region polygons and their edges ($1 ids,
 	// $2 GeoJSON polygons).
 	suggestionRegionSQL = `

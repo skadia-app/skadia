@@ -68,8 +68,8 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	empty := version(userID)
 	// Tiles cached under a token from before a content change must not be
 	// reused: every token carries the current content version.
-	if !strings.HasPrefix(empty, "v3-") {
-		t.Fatalf("version %q does not start with content version v3", empty)
+	if !strings.HasPrefix(empty, "v4-") {
+		t.Fatalf("version %q does not start with content version v4", empty)
 	}
 	if again := version(userID); again != empty {
 		t.Fatalf("version changed without data change: %q -> %q", empty, again)
@@ -114,27 +114,22 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	if moved == withoutSummit {
 		t.Fatalf("version did not change with the activities: %q", moved)
 	}
-	for _, column := range []string{"exclude_from_stats", "is_group_secondary"} {
-		if _, err := pool.Exec(ctx, `UPDATE activities SET `+column+` = true WHERE id = $1`, second); err != nil {
+	for _, excluded := range []bool{true, false} {
+		if _, err := pool.Exec(ctx, `UPDATE activities SET exclude_from_stats = $2 WHERE id = $1`, second, excluded); err != nil {
 			t.Fatal(err)
 		}
-		if got := version(userID); got == moved {
-			t.Fatalf("version did not change with %s", column)
-		}
-		if _, err := pool.Exec(ctx, `UPDATE activities SET `+column+` = false WHERE id = $1`, second); err != nil {
-			t.Fatal(err)
-		}
-		if got := version(userID); got != moved {
-			t.Fatalf("version did not return with %s: %q, want %q", column, got, moved)
+		if got := version(userID); (got != moved) != excluded {
+			t.Fatalf("version with excluded = %t is %q, with the counting activity %q", excluded, got, moved)
 		}
 	}
 }
 
-// TestSummitTileVersionTokenIsV3 pins the content version in the token.
+// TestSummitTileVersionTokenIsV4 pins the content version in the token.
 // Tiles cached in browsers before the low-zoom visited summits (zoom 7 to 9)
-// were served are empty at those zooms; the v3 prefix makes the map request
-// them again.
-func TestSummitTileVersionTokenIsV3(t *testing.T) {
+// were served are empty at those zooms, and those before the counting rule can
+// mark summits of excluded activities; the prefix makes the map request them
+// again.
+func TestSummitTileVersionTokenIsV4(t *testing.T) {
 	for _, tc := range []struct {
 		count   int64
 		newest  time.Time
@@ -144,12 +139,12 @@ func TestSummitTileVersionTokenIsV3(t *testing.T) {
 		{42, time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC), 7},
 	} {
 		token := summitTileVersionToken(tc.count, tc.newest, "0a1b2c", tc.geodata)
-		if !strings.HasPrefix(token, "v3-") {
-			t.Fatalf("token %q does not start with v3-", token)
+		if !strings.HasPrefix(token, "v4-") {
+			t.Fatalf("token %q does not start with v4-", token)
 		}
 		// The geodata version is the last part: a change of the map data
 		// changes the token.
-		want := "v3-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10) +
+		want := "v4-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10) +
 			"-0a1b2c-" + strconv.FormatInt(tc.geodata, 10)
 		if token != want {
 			t.Fatalf("token = %q, want %q", token, want)

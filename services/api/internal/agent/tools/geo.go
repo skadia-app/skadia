@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 var geoFeatureCategoryMap = map[string]string{
@@ -78,7 +79,7 @@ func GeoTools() []*Tool {
 	return []*Tool{
 		{
 			Name:        "query_geo_features",
-			Description: "Query the user's visited summits, passes, waters, forests, settlements, borders, or gastronomy stops.",
+			Description: "Query the user's visited summits, passes, waters, forests, settlements, borders, or gastronomy stops. Leaves out activities excluded from statistics.",
 			InputSchema: queryGeoFeaturesInputSchema(),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -281,6 +282,7 @@ func buildQueryGeoFeaturesSQL(userID string, args queryGeoFeaturesArgs, now time
 }
 
 // applyGeoActivitySelection limits a place query to the selected activities.
+// Without named ones it leaves out those that do not count for places.
 // The activity row must be aliased as a.
 func applyGeoActivitySelection(conditions []string, params []any, criteria activitySelectionCriteria, activityIDs []string) ([]string, []any, error) {
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
@@ -293,7 +295,9 @@ func applyGeoActivitySelection(conditions []string, params []any, criteria activ
 		IsCommute:    criteria.IsCommute,
 		CountryCodes: criteria.CountryCodes,
 	})
-	conditions = visibleUnlessNamed(conditions, len(activityIDs) > 0)
+	if len(activityIDs) == 0 {
+		conditions = append(conditions, database.CountedActivitySQL(database.CountingPlaces))
+	}
 	if len(activityIDs) > 0 {
 		ids := make([]uuid.UUID, 0, len(activityIDs))
 		for _, id := range activityIDs {

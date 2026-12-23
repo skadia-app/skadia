@@ -180,7 +180,8 @@ type VisitedPOI struct {
 	PoiType string  `json:"poi_type,omitempty"`
 }
 
-// GetVisitedPOIs returns all named stops the user has spent >= 900s at.
+// GetVisitedPOIs returns all named stops the user has spent >= 900s at, on
+// activities that count for the places (contributesToPlacesSQL).
 func (db *DB) GetVisitedPOIs(ctx context.Context, userID string) ([]VisitedPOI, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT
@@ -191,6 +192,7 @@ func (db *DB) GetVisitedPOIs(ctx context.Context, userID string) ([]VisitedPOI, 
 		FROM activity_stops s
 		JOIN activities a ON a.id = s.activity_id
 		WHERE a.user_id = $1
+		  AND `+contributesToPlacesSQL("$1")+`
 		  AND s.name IS NOT NULL
 		  AND s.duration_s >= 900
 		GROUP BY s.name

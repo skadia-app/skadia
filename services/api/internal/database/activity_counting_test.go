@@ -43,6 +43,7 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	check("visible", VisibleActivitySQL())
 	check("counted", CountedActivitySQL(CountingLoad))
 	check("counted, whole pool", countedActivitiesOfUserSQL(CountingLoad, "$1"))
+	check("contributes to places", contributesToPlacesSQL("$1"))
 
 	// The row policies of a request compare the account as well.
 	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.current_user_id', $1, true)`, f.userID); err != nil {
