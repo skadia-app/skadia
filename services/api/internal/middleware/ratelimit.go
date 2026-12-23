@@ -272,7 +272,7 @@ func rateLimitByIP(rl *RateLimiter, prefix string, rps float64, burst int) func(
 			key := prefix + ":" + ip
 			if !rl.Allow(key, rps, burst) {
 				w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(1/rps)))))
-				writeJSONError(w, http.StatusTooManyRequests, "too many requests")
+				writeJSONError(w, http.StatusTooManyRequests, "too_many_requests")
 				return
 			}
 			next.ServeHTTP(w, r)
