@@ -1,7 +1,12 @@
 package database
 
 import (
+	"errors"
 	"fmt"
+	"slices"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // Conditions a workshop request can violate. They are part of the API: the
@@ -50,4 +55,44 @@ func invalidWorkshop(condition string, cause error) error {
 
 func invalidWorkshopf(condition, format string, args ...any) error {
 	return invalidWorkshop(condition, fmt.Errorf(format, args...))
+}
+
+// contradictsHistory refuses a change the recorded history does not allow. It
+// names the latest recorded entry among those that exclude each other; a
+// request that contradicts itself only has the item to name.
+func (s *workshopSnapshot) contradictsHistory(cause error) error {
+	refused := &WorkshopInvalidError{Condition: WorkshopInvalidHistory, cause: cause}
+	contradiction, ok := errors.AsType[*workshop.ContradictionError](cause)
+	if !ok {
+		return refused
+	}
+	for _, entry := range contradiction.Entries {
+		i := slices.IndexFunc(s.history, func(op workshop.Operation) bool { return op.ID == entry.OperationID })
+		if i < 0 {
+			if refused.Details == nil {
+				refused.Details = s.itemDetails(entry.Target)
+			}
+			continue
+		}
+		op := s.history[i]
+		if refused.Details = s.itemDetails(entry.Target); refused.Details == nil {
+			refused.Details = map[string]any{}
+		}
+		refused.Details["operationId"], refused.Details["kind"], refused.Details["at"] = op.ID, op.Kind, op.At.UTC().Format(time.RFC3339Nano)
+		break
+	}
+	return refused
+}
+
+// itemDetails names a recorded item, nil for one the request creates.
+func (s *workshopSnapshot) itemDetails(target workshop.Target) map[string]any {
+	key := "partId"
+	if target.Kind == workshop.GearTarget {
+		key = "gearId"
+	}
+	item, ok := s.byTarget[target]
+	if !ok {
+		return nil
+	}
+	return map[string]any{key: target.ID, "names": map[string]WorkshopName{target.ID: {Name: item.Name, Number: item.Number}}}
 }

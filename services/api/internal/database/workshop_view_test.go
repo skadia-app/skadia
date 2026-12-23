@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -48,6 +49,71 @@ func TestWorkshopViewInventory(t *testing.T) {
 	insertActivityForUsageTest(t, db, owner, gear, 12000, 60, 90, 25, 20)
 	if _, err := db.WorkshopView(t.Context(), owner, q); !errors.Is(err, ErrWorkshopStale) {
 		t.Fatalf("changed revision: %v", err)
+	}
+}
+
+func TestWorkshopViewActivated(t *testing.T) {
+	db := mapLayerTestDB(t)
+	owner, other := insertTestUser(t, db), insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Tour")
+	foreign := insertGearForUsageTest(t, db, other, "Road")
+	foreignActivity := insertActivityForUsageTest(t, db, other, foreign, 5, 7, 10, 2, 3)
+	ctx := t.Context()
+	var part string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,name,type,status) VALUES($1,'Wheel','bike.wheel','stored') RETURNING id`, owner).Scan(&part); err != nil {
+		t.Fatal(err)
+	}
+	activity := insertActivityForUsageTest(t, db, owner, gear, 12000, 60, 90, 25, 20)
+	start := time.Date(2025, 10, 26, 1, 30, 0, 0, time.UTC)
+	if _, err := db.Pool.Exec(ctx, "UPDATE activities SET started_at=$1 WHERE id=$2", start, activity); err != nil {
+		t.Fatal(err)
+	}
+	v, err := db.WorkshopView(ctx, owner, WorkshopQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := start.Add(-time.Hour)
+	data, err := json.Marshal(workshop.Effects{Moves: []workshop.Move{{PartID: part, GearID: gear, Slot: "front"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := WorkshopRequest{RequestID: uuid.NewString(), Revision: v.Revision, Changes: []WorkshopChange{
+		{Kind: "takeover", At: before, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"Europe/Berlin"}`)},
+		{Kind: "move", At: start, Order: 1, Target: WorkshopRef{Kind: "part", ID: part}, Data: data},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, owner, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Digest = preview.Digest
+	if _, err = db.CommitWorkshop(ctx, owner, req); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		q    WorkshopQuery
+		want error
+	}{
+		{WorkshopQuery{Activity: foreignActivity}, ErrWorkshopTarget},
+		{WorkshopQuery{Part: uuid.NewString()}, ErrWorkshopTarget},
+		{WorkshopQuery{Gear: gear, From: "2025-02-01", Through: "2025-01-02"}, ErrWorkshopInvalid},
+		{WorkshopQuery{Limit: 201}, ErrWorkshopInvalid},
+		{WorkshopQuery{Activity: activity, AsOf: "2025-10-26"}, ErrWorkshopInvalid},
+	} {
+		if _, err = db.WorkshopView(ctx, owner, test.q); !errors.Is(err, test.want) {
+			t.Fatalf("query %+v: %v", test.q, err)
+		}
+	}
+	v, err = db.WorkshopView(ctx, owner, WorkshopQuery{Gear: gear, Activity: activity})
+	if err != nil || v.Zone != "Europe/Berlin" || !v.Activated || !v.AsOf.Equal(start) || len(v.Items) != 1 || v.Items[0].At.Position != "front" || v.Items[0].Totals[workshop.DistanceM].Value != 12000 {
+		t.Fatalf("second occurrence: %+v %v", v, err)
+	}
+	v, err = db.WorkshopView(ctx, owner, WorkshopQuery{Gear: gear, AsOf: "2025-10-26T02:30:00+02:00"})
+	if err != nil || len(v.Items) != 0 {
+		t.Fatalf("first occurrence: %+v %v", v, err)
+	}
+	v, err = db.WorkshopView(ctx, owner, WorkshopQuery{View: "history", Section: "operations"})
+	if err != nil || len(v.Operations) != 2 || string(v.Operations[0].Data) != "{}" {
+		t.Fatalf("unexpected journal %+v %v", v.Operations, err)
 	}
 }
 

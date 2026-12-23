@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -25,6 +30,42 @@ var (
 	ErrWorkshopServerOnly = fmt.Errorf("%w: operation kind is created by the server only", ErrWorkshopInvalid)
 )
 
+type WorkshopRequest struct {
+	RequestID string           `json:"requestId"`
+	Revision  string           `json:"revision"`
+	Changes   []WorkshopChange `json:"changes"`
+	Digest    string           `json:"digest,omitempty"`
+}
+
+type WorkshopRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id,omitempty"`
+}
+
+type WorkshopChange struct {
+	Kind       string          `json:"kind"`
+	At         time.Time       `json:"at"`
+	Order      int64           `json:"order"`
+	Target     WorkshopRef     `json:"target"`
+	Data       json.RawMessage `json:"data"`
+	Supersedes string          `json:"supersedes,omitempty"`
+	BeforeID   string          `json:"beforeId,omitempty"`
+}
+
+type WorkshopImpact struct {
+	Target     workshop.Target                      `json:"target"`
+	Activities []string                             `json:"activities"`
+	Before     map[workshop.Metric]workshop.Counter `json:"before"`
+	After      map[workshop.Metric]workshop.Counter `json:"after"`
+}
+
+// WorkshopName is what the preview calls equipment, a part, a maintenance
+// task or a measurement series.
+type WorkshopName struct {
+	Name   string `json:"name"`
+	Number int64  `json:"number,omitempty"`
+}
+
 type WorkshopIssue struct {
 	Key      string          `json:"key"`
 	Code     string          `json:"code"`
@@ -39,6 +80,78 @@ type WorkshopIssue struct {
 	Choices    []string       `json:"choices,omitempty"`
 }
 
+// Severity of a WorkshopIssue. A blocking one prevents the commit.
+const (
+	WorkshopBlocking = "blocking"
+	WorkshopWarning  = "warning"
+)
+
+const (
+	WorkshopIssueChange   = "change"
+	WorkshopIssueExisting = "existing"
+)
+
+type WorkshopMountImpact struct {
+	Before WorkshopMountChanges `json:"before"`
+	After  WorkshopMountChanges `json:"after"`
+}
+
+// WorkshopMountChanges lists physical attachments and the mountings at
+// gear that one side of a preview has and the other has not.
+type WorkshopMountChanges struct {
+	Direct    []workshop.DirectSpan `json:"direct"`
+	Effective []WorkshopMountUse    `json:"effective"`
+}
+
+// WorkshopMountUse is one mounting with what the activities prove for it.
+type WorkshopMountUse struct {
+	WorkshopMount
+	Activities  float64 `json:"activities"`
+	DistanceM   float64 `json:"distanceM"`
+	MovingTimeS float64 `json:"movingTimeS"`
+	// Totals holds the same readings with what is known about them.
+	Totals WorkshopTotals `json:"totals"`
+}
+
+type WorkshopPreview struct {
+	CostImpact    []workshop.CostImpact    `json:"costImpact,omitempty"`
+	MountImpact   WorkshopMountImpact      `json:"mountImpact"`
+	ServiceImpact []workshop.ServiceImpact `json:"serviceImpact,omitempty"`
+	Revision      string                   `json:"revision"`
+	Digest        string                   `json:"digest"`
+	Operations    []workshop.Operation     `json:"operations"`
+	Legacy        *workshop.LegacyReport   `json:"legacy,omitempty"`
+	Impact        []WorkshopImpact         `json:"impact"`
+	Issues        []WorkshopIssue          `json:"issues"`
+	// Names names everything the preview mentions by ID, whatever part of
+	// the account the page shows: equipment and parts, including those the
+	// request creates, and recorded tasks and measurement series.
+	Names map[string]WorkshopName `json:"names,omitempty"`
+	// ActivityTitles names the activities the preview mentions, by ID;
+	// untitled activities are left out.
+	ActivityTitles map[string]string `json:"activityTitles,omitempty"`
+	// Superseded holds the recorded operations that Operations correct or
+	// cancel, by ID.
+	Superseded map[string]workshop.Operation `json:"superseded,omitempty"`
+}
+
+// blocking returns the issues that prevent a commit of the preview.
+func (preview WorkshopPreview) blocking() []WorkshopIssue {
+	var issues []WorkshopIssue
+	for _, issue := range preview.Issues {
+		if issue.Severity == WorkshopBlocking {
+			issues = append(issues, issue)
+		}
+	}
+	return issues
+}
+
+type WorkshopResult struct {
+	RequestID    string   `json:"requestId"`
+	Revision     string   `json:"revision"`
+	OperationIDs []string `json:"operationIds"`
+}
+
 func workshopDigest(parts ...any) (string, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
@@ -50,9 +163,392 @@ func workshopDigest(parts ...any) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
+// digest confirms the preview together with the data it was planned on.
+func (s *workshopSnapshot) digest(hash string, preview WorkshopPreview) (string, error) {
+	return workshopDigest(hash, s.items, s.assignments, preview)
+}
+
+// MaxWorkshopChanges bounds one request. Every preview and commit replays
+// the account history with all its changes; a few hundred covers the largest
+// edits the workshop builds (a template applied to a bike) many times over.
+const MaxWorkshopChanges = 500
+
+func (r WorkshopRequest) hash(userID string) (string, error) {
+	if len(r.Changes) > MaxWorkshopChanges {
+		return "", invalidWorkshop(WorkshopInvalidTooMany, nil)
+	}
+	if id, err := uuid.Parse(r.RequestID); err != nil || id.String() != r.RequestID || id == uuid.Nil || len(r.Changes) == 0 || r.Revision == "" {
+		return "", invalidWorkshop(WorkshopInvalidRequest, nil)
+	}
+	r.Digest = ""
+	return workshopDigest(userID, r)
+}
+
+func (db *DB) PreviewWorkshop(ctx context.Context, userID string, r WorkshopRequest) (WorkshopPreview, error) {
+	hash, err := r.hash(userID)
+	if err != nil {
+		return WorkshopPreview{}, err
+	}
+	var preview WorkshopPreview
+	err = db.withWorkshopPreview(ctx, userID, func(tx pgx.Tx, s *workshopSnapshot) (err error) {
+		if preview, _, err = s.planRequest(ctx, tx, r, hash); err != nil {
+			return err
+		}
+		return preview.addTitles(ctx, tx, s, userID)
+	})
+	if err != nil {
+		return WorkshopPreview{}, err
+	}
+	return preview, nil
+}
+
+var workshopIDPattern = regexp.MustCompile(`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+
+// addTitles names what the preview mentions and adds the recorded operations
+// it replaces. It runs after the digest, so renaming never makes a preview
+// stale. The IDs are read from the encoded preview: every kind of operation,
+// issue and effect refers to equipment and activities in its own way, and one
+// that is left out here would show without a name.
+func (preview *WorkshopPreview) addTitles(ctx context.Context, tx pgx.Tx, s *workshopSnapshot, userID string) error {
+	superseded := map[string]bool{}
+	for _, op := range preview.Operations {
+		superseded[op.Supersedes] = op.Supersedes != ""
+	}
+	for _, op := range s.history {
+		if superseded[op.ID] {
+			if preview.Superseded == nil {
+				preview.Superseded = map[string]workshop.Operation{}
+			}
+			preview.Superseded[op.ID] = op
+		}
+	}
+	encoded, err := json.Marshal(preview)
+	if err != nil {
+		return err
+	}
+	ids := workshopIDPattern.FindAllString(string(encoded), -1)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	names := map[string]WorkshopName{}
+	for _, item := range s.items {
+		names[item.Target.ID] = WorkshopName{Name: item.Name, Number: item.Number}
+	}
+	for _, task := range s.projection.Services.Tasks {
+		names[task.ID] = WorkshopName{Name: task.Name}
+	}
+	for _, series := range s.projection.Services.Series {
+		names[series.ID] = WorkshopName{Name: series.Name}
+	}
+	for _, id := range ids {
+		if name := names[id]; name.Name != "" {
+			if preview.Names == nil {
+				preview.Names = map[string]WorkshopName{}
+			}
+			preview.Names[id] = name
+		}
+	}
+	preview.ActivityTitles, err = loadWorkshopActivityTitles(ctx, tx, userID, ids)
+	return err
+}
+
 func (db *DB) workshopTx(ctx context.Context, userID string, opts pgx.TxOptions) (pgx.Tx, error) {
 	if _, err := uuid.Parse(userID); err != nil {
 		return nil, ErrWorkshopTarget
 	}
 	return beginUserTx(ctx, db.Pool, userID, opts)
+}
+
+// workshopCommit adjusts an attempt to commit.
+type workshopCommit struct {
+	// holdRevision makes other writers of the source data wait for this
+	// commit instead of making it stale. The commit then reads after it has
+	// its locks: a snapshot taken before them fails again with every write
+	// that finished while it waited.
+	holdRevision bool
+}
+
+// Every retry reads the receipt and recomputes the original preview. A
+// serialization retry must never silently approve a new set of effects.
+func (db *DB) CommitWorkshop(ctx context.Context, userID string, r WorkshopRequest) (WorkshopResult, error) {
+	return db.commitWorkshop(ctx, userID, r, workshopCommit{})
+}
+
+func (db *DB) commitWorkshop(ctx context.Context, userID string, r WorkshopRequest, c workshopCommit) (WorkshopResult, error) {
+	hash, err := r.hash(userID)
+	if err != nil {
+		return WorkshopResult{}, err
+	}
+	if r.Digest == "" {
+		return WorkshopResult{}, invalidWorkshop(WorkshopInvalidRequest, nil)
+	}
+	for i := range 10 {
+		// Activity processing raises the revision with every write. An
+		// account it keeps changing would never see a commit succeed, so
+		// later attempts hold the revision from the start.
+		c.holdRevision = i >= 2
+		result, err := db.commitWorkshopOnce(ctx, userID, r, hash, c)
+		if !isTransientPgError(err) {
+			return result, err
+		}
+	}
+	return WorkshopResult{}, ErrWorkshopBusy
+}
+
+func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopRequest, hash string, c workshopCommit) (WorkshopResult, error) {
+	var empty WorkshopResult
+	opts := pgx.TxOptions{IsoLevel: pgx.Serializable}
+	if c.holdRevision {
+		// The first query of a serializable transaction fixes its snapshot,
+		// before any lock can be taken. With the revision held no source
+		// data can change, so every statement reads the same state.
+		opts.IsoLevel = pgx.ReadCommitted
+	}
+	tx, err := db.workshopTx(ctx, userID, opts)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockWorkshop(ctx, tx, userID); err != nil {
+		return empty, err
+	}
+	var old WorkshopResult
+	var matches bool
+	err = tx.QueryRow(ctx, `SELECT COALESCE(body_hash=$3 AND digest=$4,false),COALESCE(result,'{}')
+ FROM workshop_requests WHERE user_id=$1 AND id=$2`, userID, r.RequestID, hash, r.Digest).Scan(&matches, &old)
+	if err == nil {
+		if !matches {
+			return empty, ErrWorkshopStale
+		}
+		return old, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return empty, err
+	}
+	if c.holdRevision {
+		// Other writers of equipment lock the account row last, when their
+		// transaction raises the revision. Lock in the same order.
+		if err := lockWorkshopInventory(ctx, tx, userID); err != nil {
+			return empty, err
+		}
+		if err := ensureWorkshopAccount(ctx, tx, userID); err != nil {
+			return empty, err
+		}
+		if err := holdWorkshopRevision(ctx, tx, userID); err != nil {
+			return empty, err
+		}
+	}
+	if err := ensureWorkshopAccount(ctx, tx, userID); err != nil {
+		return empty, err
+	}
+	s, err := loadWorkshopSnapshot(ctx, tx, userID)
+	if err != nil {
+		return empty, err
+	}
+	preview, p, err := s.planRequest(ctx, tx, r, hash)
+	if err != nil {
+		return empty, err
+	}
+	if preview.Digest != r.Digest {
+		return empty, ErrWorkshopStale
+	}
+	if len(preview.blocking()) > 0 {
+		return empty, &WorkshopInvalidError{Condition: WorkshopInvalidUnsettled, Issues: preview.blocking()}
+	}
+	if err = lockWorkshopInventory(ctx, tx, userID); err != nil {
+		return empty, err
+	}
+	if err = ownWorkshopProjection(ctx, tx, userID); err != nil {
+		return empty, err
+	}
+	out := WorkshopResult{RequestID: r.RequestID}
+	for _, op := range preview.Operations {
+		out.OperationIDs = append(out.OperationIDs, op.ID)
+	}
+	if out.Revision, err = s.publish(ctx, tx, p); err != nil {
+		return empty, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO workshop_requests(user_id,id,operation_count,body_hash,digest,result)
+ VALUES($1,$2,$3,$4,$5,$6)`, userID, r.RequestID, len(out.OperationIDs), hash, r.Digest, out)
+	if err != nil {
+		return empty, err
+	}
+	if err := appendWorkshopOperations(ctx, tx, userID, preview.Operations); err != nil {
+		return empty, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return empty, err
+	}
+	return out, nil
+}
+
+// applyEffectiveOrder gives the planned operations their place among the
+// changes of the same instant.
+func applyEffectiveOrder(ops []workshop.Operation, p workshop.Projection) {
+	index := make(map[string]int, len(ops))
+	for i, op := range ops {
+		index[op.ID] = i
+	}
+	for _, effective := range p.Operations {
+		if i, ok := index[effective.ID]; ok {
+			ops[i].Order = effective.Order
+		}
+	}
+}
+
+// planTakeover fills op, the first of an account, with the older records as
+// the start of the workshop history and reports them in preview.
+func (s *workshopSnapshot) planTakeover(ctx context.Context, tx pgx.Tx, preview *WorkshopPreview, op *workshop.Operation) error {
+	var err error
+	if op.Target.ID, err = s.resolve(op.Target.Kind, op.Target.ID); err != nil {
+		return err
+	}
+	if op.Sequence != 1 || op.Target.Kind != "account" || op.Supersedes != "" || op.BeforeID != "" {
+		return invalidWorkshop(WorkshopInvalidData, nil)
+	}
+	var input struct {
+		Zone string `json:"zone"`
+	}
+	if err := workshop.DecodeStrict(op.Data, &input); err != nil {
+		return invalidWorkshop(WorkshopInvalidData, err)
+	}
+	if err := CheckTimeZone(ctx, tx, input.Zone); errors.Is(err, ErrUnknownTimeZone) {
+		return invalidWorkshop(WorkshopInvalidData, err)
+	} else if err != nil {
+		return err
+	}
+	var fills []string
+	registry := s.catalog.WorkshopCatalog()
+	for _, item := range s.items {
+		if part, ok := registry.Part(item.TypeKey); ok && item.Target.Kind == workshop.PartTarget && part.Behavior == catalog.BehaviorFill {
+			fills = append(fills, item.Target.ID)
+		}
+	}
+	report, err := loadWorkshopLegacy(ctx, tx, s.owner, input.Zone, op.At, s.assignments, fills)
+	if err != nil {
+		return err
+	}
+	preview.Legacy = &report
+	op.Source = "legacy"
+	defs := map[workshop.Target]workshop.AssemblyDefinition{}
+	var taken []WorkshopItem
+	for _, item := range s.items {
+		if !workshop.Confirmed(item.Review) {
+			continue
+		}
+		d := workshop.LegacyDefinition(s.catalog, item.Target, item.TypeKey, item.Scope, item.Attributes)
+		d.PresetGearTypeKey = item.PresetGearTypeKey
+		defs[item.Target] = d
+		taken = append(taken, item)
+	}
+	if err := report.Assemble(registry, defs); err != nil {
+		return err
+	}
+	inventory := make([]workshop.Identity, 0, len(taken))
+	for _, item := range taken {
+		input := item.metadata
+		input.TypeKey, input.Condition = item.TypeKey, "used"
+		// Two different serial numbers both stay as recorded.
+		_ = input.NormalizeSerial()
+		inventory = append(inventory, workshop.Identity{IdentityInput: input, Definition: defs[item.Target]})
+	}
+	baseline := report.Takeover
+	baseline.Inventory = inventory
+	op.Data, err = json.Marshal(workshop.Effects{Legacy: &baseline, Zone: input.Zone})
+	if err != nil {
+		return err
+	}
+	if _, err := workshop.DecodeEffects(*op); err != nil {
+		return invalidWorkshop(WorkshopInvalidData, err)
+	}
+	return nil
+}
+
+func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r WorkshopRequest, hash string) (WorkshopPreview, workshop.Projection, error) {
+	var p workshop.Projection
+	preview := WorkshopPreview{Revision: s.revision, Issues: []WorkshopIssue{}, Impact: []WorkshopImpact{}}
+	if r.Revision != s.revision {
+		return preview, p, ErrWorkshopStale
+	}
+	var err error
+	history := slices.Clone(s.history)
+	var sequence int64
+	if len(history) > 0 {
+		sequence = history[len(history)-1].Sequence
+	}
+	for i, change := range r.Changes {
+		if change.At.IsZero() || change.At.After(time.Now()) || (i > 0 && change.Order <= r.Changes[i-1].Order) {
+			return preview, p, invalidWorkshop(WorkshopInvalidTime, nil)
+		}
+		sequence++
+		var err error
+		op := workshop.Operation{ID: uuid.NewSHA1(uuid.MustParse(r.RequestID), []byte(s.owner+":"+strconv.Itoa(i))).String(),
+			RequestID: r.RequestID, Sequence: sequence, At: change.At.UTC(), Target: workshop.Target{Kind: change.Target.Kind, ID: change.Target.ID},
+			Kind: change.Kind, Version: 1, Data: change.Data, Source: "manual", Supersedes: change.Supersedes, BeforeID: change.BeforeID}
+		if op.Kind == "takeover" {
+			if err := s.planTakeover(ctx, tx, &preview, &op); err != nil {
+				return preview, p, err
+			}
+		} else {
+			if s.takeover == nil && preview.Legacy == nil {
+				return preview, p, invalidWorkshop(WorkshopInvalidInactive, nil)
+			}
+			if op.Target.Kind == "account" && op.Target.ID == "" {
+				op.Target.ID = s.owner
+			}
+			op, err = workshop.RemapOperation(workshop.LeadPart(op), func(kind, id string) (string, error) {
+				if kind == "chain_rotation_groups" || kind == "chain_rotation_members" || kind == "gear_service_intervals" || kind == "gear_service_events" || kind == "gear_documents" || kind == "gear_components" {
+					if _, err := uuid.Parse(id); err != nil {
+						return "", ErrWorkshopTarget
+					}
+					return id, nil
+				}
+				if kind == "activity" {
+					if _, err := uuid.Parse(id); err != nil {
+						return "", ErrWorkshopTarget
+					}
+					return id, nil
+				}
+				return s.resolve(kind, id)
+			})
+			if err != nil {
+				if errors.Is(err, ErrWorkshopTarget) {
+					return preview, p, err
+				}
+				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
+			}
+		}
+		switch op.Kind {
+		case "move", "service", "rotation":
+			e, err := workshop.DecodeEffects(op)
+			if err != nil || e.LimitsElapsedTime() {
+				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
+			}
+			for _, m := range e.Moves {
+				if len(m.Positions) > 0 {
+					return preview, p, invalidWorkshop(WorkshopInvalidData, nil)
+				}
+			}
+		}
+		preview.Operations = append(preview.Operations, op)
+		history = append(history, op)
+	}
+	p, err = workshop.Replay(history)
+	if err != nil {
+		return preview, p, s.contradictsHistory(err)
+	}
+	old, err := s.usage(s.projection)
+	if err != nil {
+		return preview, p, err
+	}
+	applyEffectiveOrder(preview.Operations, p)
+	if _, err := s.evaluateImpact(&preview, p, old); err != nil {
+		return preview, p, err
+	}
+	for i := range preview.Issues {
+		if preview.Issues[i].Scope == "" {
+			preview.Issues[i].Scope = WorkshopIssueChange
+		}
+	}
+	preview.Digest, err = s.digest(hash, preview)
+	return preview, p, err
 }

@@ -94,6 +94,7 @@ func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Qu
 				AND a.started_at >= COALESCE(ca.installed_at, gc.installed_at, '-infinity'::timestamptz)
 				AND a.started_at < COALESCE(ca.removed_at, gc.removed_at, 'infinity'::timestamptz)
 			WHERE gc.id = $1
+                AND NOT `+workshopActiveSQL("gc.user_id")+`
 			GROUP BY gc.id, ca.id
 		),
 		update_component AS (
@@ -282,7 +283,8 @@ func (db *DB) RefreshGearAndDependentUsageStatsOwnerVerified(ctx context.Context
 }
 
 // refreshGearAndDependentUsageStatsOwnerVerifiedOn refreshes gear of one
-// owner.
+// owner. The workshop history covers the whole account, so a taken-over
+// account is read once for all of them.
 func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Context, q Querier, gearIDs ...string) error {
 	if len(gearIDs) == 0 {
 		return nil
@@ -301,14 +303,27 @@ func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Conte
 	// Read pending registrations only after acquiring the gear locks. The
 	// import that registered a gear refreshes it when it finishes.
 	var owner string
+	var activated bool
 	var ready []string
-	if err := q.QueryRow(ctx, `SELECT g.user_id::text, coalesce(array_agg(g.id::text ORDER BY g.id) FILTER (WHERE NOT EXISTS(
+	if err := q.QueryRow(ctx, `SELECT g.user_id::text, `+workshopActiveSQL("g.user_id")+`, coalesce(array_agg(g.id::text ORDER BY g.id) FILTER (WHERE NOT EXISTS(
  SELECT FROM activities a WHERE a.user_id=g.user_id AND cardinality(a.rule_pending_gear_ids)>0 AND g.id=ANY(a.rule_pending_gear_ids))),'{}')
- FROM gear g WHERE g.id=ANY($1::uuid[]) GROUP BY g.user_id`, locked).Scan(&owner, &ready); err != nil {
+ FROM gear g WHERE g.id=ANY($1::uuid[]) GROUP BY g.user_id`, locked).Scan(&owner, &activated, &ready); err != nil {
 		return err
 	}
 	if len(ready) == 0 {
 		return nil
+	}
+	if activated {
+		// A corrected activity can belong to a part that has since moved to
+		// another gear item. Serialize across those roots before reading uses.
+		if _, err := q.Exec(ctx, `SELECT id FROM gear_components WHERE user_id=$1 ORDER BY id FOR UPDATE`, owner); err != nil {
+			return err
+		}
+		s, err := loadWorkshopEvidence(ctx, q, owner)
+		if err != nil {
+			return err
+		}
+		return s.projectCurrent(ctx, q, s.projection, ready)
 	}
 	for _, gearID := range ready {
 		if err := db.refreshLegacyGearUsageOn(ctx, q, owner, gearID); err != nil {
