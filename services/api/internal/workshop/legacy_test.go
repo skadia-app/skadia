@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -28,6 +29,91 @@ func legacyReport(t *testing.T, e LegacyEvidence, rows ...Assignment) (LegacyRep
 }
 func hasLegacyConflict(r LegacyReport, code string) bool {
 	return slices.ContainsFunc(r.Conflicts, func(c LegacyConflict) bool { return c.Code == code })
+}
+
+func TestLegacyCurrentFactsAndSingleOpening(t *testing.T) {
+	tire := legacyItem("t", "bike", "front")
+	tire.Values = map[Metric]*float64{DistanceM: new(240000.0), ElevationGainM: nil}
+	ambiguous := legacyItem("a", "bike", "")
+	proposal := legacyItem("p", "bike", "rear")
+	proposal.Review = "pending_review"
+	e := LegacyEvidence{Items: []LegacyItem{legacyItem("bike", "", ""), tire, ambiguous, proposal}}
+	before := Assignment{GearID: "bike", ActivityID: "old", StartedAt: legacyAt(1), DistanceM: new(30000.0)}
+	after := Assignment{GearID: "bike", ActivityID: "new", StartedAt: legacyAt(10), DistanceM: new(10000.0)}
+	r, tl := legacyReport(t, e, before, after)
+	if len(tl.Effective) != 1 || tl.Effective[0].PartID != "t" || !tl.Effective[0].Start.Equal(legacyAt(10)) || !hasLegacyConflict(r, "unconfirmed_mount") || !hasLegacyConflict(r, "unconfirmed_item") {
+		t.Fatalf("unexpected mounts %+v, conflicts %+v", tl, r.Conflicts)
+	}
+	for _, s := range r.Statuses {
+		if s.Target.ID == "p" || !s.At.Equal(legacyAt(10)) {
+			t.Fatalf("invented status %+v", s)
+		}
+	}
+	if len(r.Openings) != 1 || !r.Openings[0].Estimated || r.Openings[0].Metric != DistanceM {
+		t.Fatalf("openings %+v", r.Openings)
+	}
+	uses, err := ResolveUsage([]Assignment{before, after}, tl.Effective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewUsageIndex(uses, time.UTC).Counters(CounterQuery{Target: tire.Target, Mode: Lifetime, Openings: map[Metric]Opening{DistanceM: r.Openings[0].Opening}})
+	if err != nil || c[DistanceM].Value != 250000 {
+		t.Fatalf("counters %v %v", c, err)
+	}
+}
+
+func TestLegacyReconcileTransfersAndSwaps(t *testing.T) {
+	a, b := legacyItem("a", "", ""), legacyItem("b", "", "")
+	old := legacyItem("old", "b", "")
+	old.State = "retired"
+	old.Retired = new(true)
+	old.Values = map[Metric]*float64{DistanceM: new(5.0), Uses: new(1.0)}
+	next := legacyItem("next", "b", "")
+	e := LegacyEvidence{Items: []LegacyItem{old, next, a, b},
+		Locations: []LegacyLocation{
+			{ID: "1", PartID: "old", GearID: "a", Start: legacyAt(1), End: legacyAt(2)},
+			{ID: "2", PartID: "old", GearID: "b", Start: legacyAt(2)},
+			{ID: "3", PartID: "next", GearID: "b", Start: legacyAt(3)},
+		},
+		Swaps: []LegacySwap{{ID: "s", GearID: "b", OldPartID: "old", NewPartID: "next", Slot: "front", At: legacyAt(3)}}}
+	activity := Assignment{ActivityID: "ride", GearID: "a", StartedAt: legacyAt(1), DistanceM: new(5.0)}
+	r, tl := legacyReport(t, e, activity, activity)
+	if len(tl.Effective) != 3 || tl.Effective[1].PartID != "old" || tl.Effective[1].Position != "front" || !tl.Effective[1].End.Equal(legacyAt(3)) || tl.Effective[2].Position != "front" || len(r.Openings) != 0 {
+		t.Fatalf("unexpected %+v, %+v, %+v", tl, r.Openings, r.Conflicts)
+	}
+	if r.Before.Assignments != 3 || r.Before.Swaps != 1 || r.After.Assignments != 3 {
+		t.Fatalf("unreconciled %+v", r)
+	}
+	first, _ := json.Marshal(r)
+	slices.Reverse(e.Items)
+	slices.Reverse(e.Locations)
+	again, _ := legacyReport(t, e, activity, activity)
+	second, _ := json.Marshal(again)
+	if string(first) != string(second) {
+		t.Fatal("report changes with input order")
+	}
+}
+
+func TestLegacyIncompleteAndContradictoryEvidence(t *testing.T) {
+	part := legacyItem("p", "g", "")
+	part.Values = map[Metric]*float64{DistanceM: new(3.0)}
+	e := LegacyEvidence{Items: []LegacyItem{legacyItem("g", "", ""), part},
+		Locations: []LegacyLocation{
+			{ID: "a", PartID: "p", GearID: "g", Start: legacyAt(1), End: legacyAt(2)},
+			{ID: "b", PartID: "p", GearID: "g", Start: legacyAt(1), End: legacyAt(2)},
+			{ID: "c", PartID: "p", GearID: "g", Start: legacyAt(4), End: legacyAt(6)},
+			{ID: "d", PartID: "p", GearID: "g", Start: legacyAt(5), End: legacyAt(7)},
+		},
+		Swaps: []LegacySwap{{ID: "s", GearID: "g", NewPartID: "p", Slot: "rear", At: legacyAt(8)}}}
+	r, tl := legacyReport(t, e, Assignment{ActivityID: "ride", GearID: "g", StartedAt: legacyAt(1), DistanceM: new(5.0)})
+	for _, code := range []string{"duplicate_location", "overlap", "missing_counterpart", "balance_conflict"} {
+		if !hasLegacyConflict(r, code) {
+			t.Errorf("missing %s in %+v", code, r.Conflicts)
+		}
+	}
+	if len(tl.Effective) != 2 || !tl.Effective[0].Start.Equal(legacyAt(1)) || !tl.Effective[1].Start.Equal(legacyAt(8)) {
+		t.Fatalf("lost confirmed evidence %+v", tl)
+	}
 }
 
 func TestLegacyStoredAssemblyAndConflictingCurrentPositions(t *testing.T) {
@@ -85,6 +171,17 @@ func TestLegacyFutureRemovalAndAmbiguousSwaps(t *testing.T) {
 	r, tl := legacyReport(t, e)
 	if len(tl.Effective) != 0 || !hasLegacyConflict(r, "swap_conflict") || !hasLegacyConflict(r, "status_conflict") {
 		t.Fatalf("unresolved facts became mounts %+v, %+v", tl, r.Conflicts)
+	}
+}
+
+func TestLegacyRetiredGearAssignedActivity(t *testing.T) {
+	gear := legacyItem("g", "", "")
+	gear.State = "retired"
+	gear.Retired = new(true)
+	gear.RetiredAt = legacyAt(2)
+	r, _ := legacyReport(t, LegacyEvidence{Items: []LegacyItem{gear}}, Assignment{GearID: "g", ActivityID: "ride", StartedAt: legacyAt(2), DistanceM: new(10.0)})
+	if r.After.GearUsage[DistanceM] != 10 || !hasLegacyConflict(r, "activity_status_conflict") {
+		t.Fatalf("missing conflict or counted activity %+v", r)
 	}
 }
 

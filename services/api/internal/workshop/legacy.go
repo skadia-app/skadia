@@ -13,6 +13,9 @@ import (
 // rows that cannot safely become mounts, statuses or balances.
 type LegacyReport struct {
 	Takeover
+	Before         LegacyTotals    `json:"before"`
+	After          LegacyTotals    `json:"after"`
+	Reconciliation []LegacyReading `json:"reconciliation"`
 	// rotationParts holds the proven windows of legacy rotation members and
 	// rotated the members per reconstructed group; they serve the takeover
 	// that builds the report and are not stored.
@@ -145,6 +148,26 @@ func ApplyLegacyCostDefaults(rows []LegacyCost, defaults []LegacyCostDefault) []
 	return out
 }
 
+type LegacyTotals struct {
+	Gear                int                `json:"gear"`
+	Parts               int                `json:"parts"`
+	Assignments         int                `json:"assignments"`
+	ActivityAssignments int                `json:"activityAssignments"`
+	Swaps               int                `json:"swaps"`
+	Rotations           int                `json:"rotations"`
+	Members             int                `json:"members"`
+	Costs               int                `json:"costs"`
+	UnknownCurrency     int                `json:"unknownCurrency"`
+	Amounts             map[string]int64   `json:"amounts"`
+	GearUsage           map[Metric]float64 `json:"gearUsage"`
+	PartUsage           map[Metric]float64 `json:"partUsage"`
+}
+
+// Empty reports totals of an account without any equipment data.
+func (t LegacyTotals) Empty() bool {
+	return t.Gear+t.Parts+t.Assignments+t.ActivityAssignments+t.Swaps+t.Rotations+t.Members+t.Costs == 0
+}
+
 type LegacyStatus struct {
 	Target Target    `json:"target"`
 	At     time.Time `json:"at"`
@@ -177,6 +200,17 @@ type LegacyConflict struct {
 	Rotation *LegacyPointRotation `json:"rotation,omitempty"`
 }
 
+type LegacyReading struct {
+	Target    Target   `json:"target"`
+	Metric    Metric   `json:"metric"`
+	Stored    *float64 `json:"stored"`
+	Recorded  float64  `json:"recorded"`
+	Missing   int      `json:"missing"`
+	Conflicts int      `json:"conflicts"`
+	Result    *float64 `json:"result"`
+	Source    string   `json:"source"`
+}
+
 // ErrLegacyUnbalanced marks legacy data that cannot be reconciled with the
 // dated history without losing or inventing values. Every
 // *LegacyReconcileError matches it. Other errors are not caused by the data.
@@ -186,6 +220,7 @@ var ErrLegacyUnbalanced = errors.New("legacy data does not reconcile")
 const (
 	LegacyInvalidIdentity      = "invalid_identity"
 	LegacyUnresolvedAssignment = "unresolved_assignment"
+	LegacyBalanceLoss          = "balance_loss"
 	LegacySourceTotals         = "source_totals"
 )
 
@@ -272,7 +307,7 @@ func ReconcileLegacy(at time.Time, e LegacyEvidence, rows []Assignment) (LegacyR
 	slices.SortFunc(e.Costs, func(a, b LegacyCost) int {
 		return cmp.Or(cmp.Compare(a.Record.Kind, b.Record.Kind), cmp.Compare(a.Record.ID, b.Record.ID))
 	})
-	r := LegacyReport{At: at.UTC(), Evidence: e, Baseline: []Change{}, Openings: []LegacyOpening{}, Statuses: []LegacyStatus{}, Conflicts: []LegacyConflict{}}
+	r := LegacyReport{At: at.UTC(), Evidence: e, Baseline: []Change{}, Openings: []LegacyOpening{}, Statuses: []LegacyStatus{}, Conflicts: []LegacyConflict{}, Reconciliation: []LegacyReading{}}
 	items := make(map[Target]LegacyItem, len(e.Items))
 	for _, item := range e.Items {
 		if _, ok := items[item.Target]; ok || !item.Target.valid() {
@@ -317,7 +352,47 @@ func ReconcileLegacy(at time.Time, e LegacyEvidence, rows []Assignment) (LegacyR
 		return LegacyReport{}, err
 	}
 	r.checkRotations(timeline)
+	uses, err := ResolveUsage(rows, timeline.Effective)
+	if err != nil {
+		return LegacyReport{}, err
+	}
+	if err = r.reconcileBalances(NewUsageIndex(uses, time.UTC), len(rows)); err != nil {
+		return LegacyReport{}, err
+	}
 	return r, nil
+}
+
+// rotationDoubleCount returns the part of a rotation member's stored total
+// that counted the other members' windows: the stored value must equal the
+// legacy count over the member's whole time on the gear, and the dated
+// windows must be complete.
+func (r *LegacyReport) rotationDoubleCount(index UsageIndex, target Target, metric Metric, stored float64, c Counter) (float64, error) {
+	w := r.rotationParts[target.ID]
+	if target.Kind != PartTarget || w == nil || !w.complete || !w.counted || !c.Complete || stored <= c.Value || sameLegacyTotal(stored, c.Value) {
+		return 0, nil
+	}
+	full, err := index.Counters(CounterQuery{Target: Target{GearTarget, w.gear}, Mode: Period, Start: w.legacyStart, End: w.legacyEnd})
+	if err != nil {
+		return 0, err
+	}
+	if g := full[metric]; !g.Complete || !sameLegacyTotal(g.Value, stored) {
+		return 0, nil
+	}
+	return stored - c.Value, nil
+}
+
+// sameLegacyUses reports whether the item's stored totals cover exactly the
+// uses of the dated history.
+func (r *LegacyReport) sameLegacyUses(index UsageIndex, item LegacyItem, uses Counter) (bool, error) {
+	stored := item.Values[Uses]
+	if stored == nil || !validBalance(Uses, *stored) {
+		return false, nil
+	}
+	if sameLegacyTotal(*stored, uses.Value) {
+		return true, nil
+	}
+	double, err := r.rotationDoubleCount(index, item.Target, Uses, *stored, uses)
+	return double > 0, err
 }
 
 // sameLegacyTotal compares a stored legacy total with one recomputed from
@@ -351,4 +426,95 @@ func (r *LegacyReport) checkRotations(t Timeline) {
 			r.conflict(Target{GearTarget, g.GearID}, LegacyReference{legacyRotationGroup, g.ID}, "rotation_conflict")
 		}
 	}
+}
+
+func (r *LegacyReport) reconcileBalances(index UsageIndex, assignments int) error {
+	e := r.Evidence
+	counts := LegacyTotals{Assignments: len(e.Locations), ActivityAssignments: assignments, Swaps: len(e.Swaps), Rotations: len(e.Rotations), Members: len(e.Members), Costs: len(e.Costs)}
+	r.Before, r.After = counts, counts
+	r.Before.PartUsage, r.After.PartUsage = map[Metric]float64{}, map[Metric]float64{}
+	r.Before.GearUsage, r.After.GearUsage = map[Metric]float64{}, map[Metric]float64{}
+	// Legacy totals of a rotation member counted every activity on its gear
+	// since mounting, including those of the other members. Where the swaps
+	// date every window, that double count is explained, and so is time
+	// counted by an earlier rule.
+	explained := map[string]map[Metric]float64{GearTarget: {}, PartTarget: {}}
+	// Before keeps every stored total, as the source sums do. Only the valid
+	// ones must reappear after the takeover; an invalid one stays unknown.
+	valid := map[string]map[Metric]float64{GearTarget: {}, PartTarget: {}}
+	for _, item := range e.Items {
+		credit := explained[item.Target.Kind]
+		before, after, known := r.Before.PartUsage, r.After.PartUsage, valid[PartTarget]
+		if item.Target.Kind == GearTarget {
+			r.Before.Gear++
+			r.After.Gear++
+			before, after, known = r.Before.GearUsage, r.After.GearUsage, valid[GearTarget]
+		} else {
+			r.Before.Parts++
+			r.After.Parts++
+		}
+		counters, err := index.Counters(CounterQuery{Target: item.Target, Mode: Lifetime, End: r.At})
+		if err != nil {
+			return err
+		}
+		sameUses, err := r.sameLegacyUses(index, item, counters[Uses])
+		if err != nil {
+			return err
+		}
+		for _, metric := range usageMetrics {
+			c := counters[metric]
+			stored := item.Values[metric]
+			reading := LegacyReading{Target: item.Target, Metric: metric, Stored: stored, Recorded: c.Value, Missing: c.After.Missing, Conflicts: c.After.Conflicts, Source: "activities"}
+			if c.Value > 0 || counters[Uses].Value > 0 && c.After.Missing == 0 && !c.Conflict {
+				reading.Result = new(c.Value)
+			}
+			if stored != nil {
+				before[metric] += *stored
+			}
+			if stored != nil && !validBalance(metric, *stored) {
+				// No count can be negative, fractional or beyond exact
+				// range. The usage recorded with the entry still counts,
+				// like for an entry without a stored total; the user records
+				// the current reading as its opening balance.
+				reading.Source = "invalid"
+				r.Conflicts = append(r.Conflicts, LegacyConflict{Target: item.Target, Record: item.ref(), Code: LegacyInvalidTotal, Source: item.ref().Kind, Metric: metric})
+				stored = nil
+			} else if stored != nil {
+				known[metric] += *stored
+				reading.Result = stored
+				double, err := r.rotationDoubleCount(index, item.Target, metric, *stored, c)
+				if err != nil {
+					return err
+				}
+				if double > 0 {
+					credit[metric] += double
+					reading.Result, reading.Source = new(c.Value), "rotation"
+				} else if metric == ElapsedTimeS && sameUses && !sameLegacyTotal(*stored, c.Value) {
+					// The same rides, but their time was summed when it still
+					// included pauses. That is no usage without a ride.
+					credit[metric] += max(0, *stored-c.Value)
+					reading.Result, reading.Source = new(c.Value), "time"
+				} else if !sameLegacyTotal(*stored, c.Value) || !c.Complete {
+					reading.Source = "opening"
+					r.Openings = append(r.Openings, LegacyOpening{Metric: metric, Target: item.Target, Value: *stored, At: r.At, Source: item.ref().Kind, Estimated: true})
+				}
+			} else if reading.Result == nil {
+				reading.Source = "unknown"
+			}
+			if c.Conflict || stored != nil && reading.Source != "time" && c.Value > *stored && !sameLegacyTotal(*stored, c.Value) {
+				r.Conflicts = append(r.Conflicts, LegacyConflict{Target: item.Target, Record: item.ref(), Code: "balance_conflict", Source: item.ref().Kind, Metric: metric})
+			}
+			if reading.Result != nil {
+				after[metric] += *reading.Result
+			}
+			// Both sides add the same values in another grouping and may
+			// differ in the last bits.
+			kept := after[metric] + credit[metric]
+			if math.IsInf(before[metric], 0) || !validAmount(known[metric]) || !validAmount(after[metric]) || kept < known[metric] && !sameLegacyTotal(known[metric], kept) {
+				return unbalancedAt(LegacyBalanceLoss, metric, item.Target)
+			}
+			r.Reconciliation = append(r.Reconciliation, reading)
+		}
+	}
+	return nil
 }
