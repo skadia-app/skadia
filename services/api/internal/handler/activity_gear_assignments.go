@@ -15,6 +15,14 @@ type activityGearAssignmentRequest struct {
 	RoleKey string `json:"role_key,omitempty"`
 }
 
+func writeWorkshopAssignmentConflict(w http.ResponseWriter, r *http.Request, err error) bool {
+	conflict, ok := errors.AsType[*database.WorkshopAssignmentConflict](err)
+	if ok {
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", conflict.Error(), "workshop_assignment_"+conflict.State, r.URL.Path)
+	}
+	return ok
+}
+
 func (h *Handler) AddActivityGearAssignment(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -39,7 +47,7 @@ func (h *Handler) AddActivityGearAssignment(w http.ResponseWriter, r *http.Reque
 	}
 	assignment, err := h.DB.AddActivityGearAssignment(r.Context(), userID, activityID, req.GearID, req.RoleKey)
 	if err != nil {
-		if writeGearAssignmentConflict(w, err) {
+		if writeWorkshopAssignmentConflict(w, r, err) || writeGearAssignmentConflict(w, err) {
 			return
 		}
 		if errors.Is(err, database.ErrNotFound) {
@@ -66,7 +74,7 @@ func (h *Handler) RemoveActivityGearAssignment(w http.ResponseWriter, r *http.Re
 	assignmentID := chi.URLParam(r, "assignmentID")
 
 	if err := h.DB.RemoveActivityGearAssignment(r.Context(), userID, activityID, assignmentID); err != nil {
-		if writeGearAssignmentConflict(w, err) {
+		if writeWorkshopAssignmentConflict(w, r, err) || writeGearAssignmentConflict(w, err) {
 			return
 		}
 		if errors.Is(err, database.ErrNotFound) {
