@@ -12,6 +12,7 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,5 +274,108 @@ func TestGearRebuildImportBackfillsLegacyAGAForLegacyGearID(t *testing.T) {
 	}
 	if source != "legacy" {
 		t.Errorf("expected source='legacy' from Phase 6c backfill, got %q", source)
+	}
+}
+
+func TestImportChainRotationWithChildFirstComponents(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	target := createTestUser(t, pool)
+	source, gear, group := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	root, drive := uuid.NewString(), uuid.NewString()
+	active, spare := uuid.NewString(), uuid.NewString()
+
+	// The export does not guarantee a parent-first order for components.
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    source,
+		schemaMigration: currentSchemaMigration(t, pool),
+		gear: []map[string]any{{
+			"id": gear, "user_id": source, "name": "Rotation Bike", "type": "bike",
+		}},
+		extraFiles: map[string][]byte{
+			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{
+				{"id": active, "gear_id": gear, "name": "A", "type": "chain", "parent_component_id": drive},
+				{"id": drive, "gear_id": gear, "name": "Drive", "type": "assembly", "parent_component_id": root},
+				{"id": root, "gear_id": gear, "name": "Frame", "type": "frame", "parent_component_id": nil},
+				{"id": spare, "gear_id": gear, "name": "B", "type": "chain", "parent_component_id": nil},
+			}),
+			"data/chain_rotation_groups.json": mustMarshalJSON(t, []map[string]any{{
+				"id": group, "user_id": source, "gear_id": gear, "name": "Rotation",
+				"swap_interval_metric_key": "distance_m", "swap_interval_value": 500000,
+			}}),
+			"data/chain_rotation_members.json": mustMarshalJSON(t, []map[string]any{
+				{"id": uuid.NewString(), "group_id": group, "component_id": spare, "position": 2, "is_active": false},
+				{"id": uuid.NewString(), "group_id": group, "component_id": active, "position": 1, "is_active": true},
+			}),
+		},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{
+		Source: openZipSource(t, archive), TargetUserID: target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.EntitiesFailed != 0 || result.EntitiesSkipped != 0 {
+		t.Fatalf("failed %d, skipped %d, errors %v, warnings %v", result.EntitiesFailed, result.EntitiesSkipped, result.Errors, result.Warnings)
+	}
+
+	var members, mounted, stored int
+	err = pool.QueryRow(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE m.position = 1 AND m.is_active AND c.name = 'A'
+		                        AND p.name = 'Drive' AND r.name = 'Frame' AND r.parent_component_id IS NULL),
+		       count(*) FILTER (WHERE m.position = 2 AND NOT m.is_active AND c.name = 'B'
+		                        AND c.parent_component_id IS NULL)
+		  FROM gear g
+		  JOIN chain_rotation_groups gr ON gr.gear_id = g.id AND gr.user_id = g.user_id
+		  JOIN chain_rotation_members m ON m.group_id = gr.id
+		  JOIN gear_components c ON c.id = m.component_id AND c.gear_id = g.id
+		  LEFT JOIN gear_components p ON p.id = c.parent_component_id AND p.gear_id = g.id
+		  LEFT JOIN gear_components r ON r.id = p.parent_component_id AND r.gear_id = g.id
+		 WHERE g.user_id = $1 AND g.id <> $2 AND gr.id <> $3
+		   AND gr.swap_interval_metric_key = 'distance_m' AND gr.swap_interval_value = 500000
+	`, target, gear, group).Scan(&members, &mounted, &stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if members != 2 || mounted != 1 || stored != 1 {
+		t.Errorf("restored members=%d, nested active=%d, spare=%d, want 2/1/1", members, mounted, stored)
+	}
+}
+
+func TestImportRejectsComponentParentCycle(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	target := createTestUser(t, pool)
+	source, gear := uuid.NewString(), uuid.NewString()
+	a, b := uuid.NewString(), uuid.NewString()
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    source,
+		schemaMigration: currentSchemaMigration(t, pool),
+		gear: []map[string]any{{
+			"id": gear, "user_id": source, "name": "Cycle Bike", "type": "bike",
+		}},
+		extraFiles: map[string][]byte{
+			"data/chain_rotation_groups.json": mustMarshalJSON(t, []map[string]any{{
+				"id": uuid.NewString(), "user_id": source, "gear_id": gear, "name": "Rotation",
+			}}),
+			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{
+				{"id": a, "gear_id": gear, "name": "A", "type": "assembly", "parent_component_id": b},
+				{"id": b, "gear_id": gear, "name": "B", "type": "assembly", "parent_component_id": a},
+			}),
+		},
+	})
+	_, err := newEngine(pool).RunImport(ctx, ImportInput{
+		Source: openZipSource(t, archive), TargetUserID: target,
+	})
+	if err == nil || !strings.Contains(err.Error(), "component parent cycle") {
+		t.Fatalf("expected a component parent cycle error, got %v", err)
+	}
+	assertRowCount(t, pool, "chain_rotation_groups", target, 0)
+	var count int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM gear_components c JOIN gear g ON c.gear_id = g.id WHERE g.user_id = $1
+	`, target).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("expected component rollback, got %d rows, err %v", count, err)
 	}
 }

@@ -78,7 +78,7 @@ func (e *Engine) prepareRow(
 		}
 	}
 
-	// 4. Deferred FKs: set to nil and record for Phase 5b resolution.
+	// 4. Deferred FKs: set to nil and record for later resolution.
 	if spec.PKField != "" {
 		for _, fk := range spec.Deferred {
 			val := out[fk]

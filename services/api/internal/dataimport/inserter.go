@@ -127,6 +127,11 @@ func (e *Engine) importTable(
 	rowIndex := 0
 	totalRows := 0
 	var recorderRefs map[string]bool
+	var componentIDs map[string]string
+	var componentParents []deferredFK
+	if spec.Name == "gear_components" {
+		componentIDs = make(map[string]string)
+	}
 	// Map layer addresses are checked with one checker per import, so all
 	// lookups together are limited and a missing DNS does not delay every row.
 	var layerAddresses *model.LayerAddressChecker
@@ -278,8 +283,16 @@ func (e *Engine) importTable(
 
 		if shouldCommitRowState(spec, res) {
 			idMap.MergeFrom(rowIDMap)
-			if len(localDeferred) > 0 {
-				*deferredFKs = append(*deferredFKs, localDeferred...)
+			if componentIDs != nil {
+				newID, _ := stringVal(prepared[spec.PKField])
+				componentIDs[normalizeIDKey(oldID)] = newID
+			}
+			for _, ref := range localDeferred {
+				if componentIDs != nil && ref.column == "parent_component_id" {
+					componentParents = append(componentParents, ref)
+				} else {
+					*deferredFKs = append(*deferredFKs, ref)
+				}
 			}
 		}
 
@@ -320,6 +333,11 @@ func (e *Engine) importTable(
 		rowIndex++
 	}
 
+	if len(componentParents) > 0 {
+		if err := restoreComponentParents(ctx, tx, userID, componentIDs, componentParents, result); err != nil {
+			return err
+		}
+	}
 	if spec.Name == "activity_gear_assignments" {
 		result.gear.finishTable(dec, totalRows)
 	}

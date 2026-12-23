@@ -195,26 +195,14 @@ func allTables() []tableSpec {
 			IgnoreConflicts: true, // composite PK; idempotent with ON CONFLICT DO NOTHING
 		},
 		{
-			Name:     "chain_rotation_groups",
-			Phase:    3,
-			PKField:  "id",
-			FKFields: []string{"gear_id"},
-		},
-		{
-			Name:     "chain_rotation_members",
-			Phase:    4,
-			PKField:  "id",
-			FKFields: []string{"group_id", "component_id"},
-		},
-		{
+			Name:    "gear",
+			Phase:   3,
+			PKField: "id",
 			// UNIQUE (user_id, garmin_gear_id): an imported item merges even
 			// when its name or type was changed since the export.
-			Name:       "gear",
-			Phase:      3,
-			PKField:    "id",
 			Conflict:   cmMergeID,
-			UniqueKeys: [][]string{{"garmin_gear_id"}},
 			NaturalKey: []string{"name", "type"},
+			UniqueKeys: [][]string{{"garmin_gear_id"}},
 			Deferred:   []string{"source_document_id"},
 		},
 		{
@@ -258,8 +246,22 @@ func allTables() []tableSpec {
 			Name:     "gear_components",
 			Phase:    4,
 			PKField:  "id",
-			FKFields: []string{"gear_id", "parent_component_id"},
+			FKFields: []string{"gear_id"},
 			Deferred: []string{"parent_component_id", "source_document_id"},
+		},
+		// Commit rotations with their components so a rejected component
+		// tree cannot leave empty groups behind.
+		{
+			Name:     "chain_rotation_groups",
+			Phase:    4,
+			PKField:  "id",
+			FKFields: []string{"gear_id"},
+		},
+		{
+			Name:     "chain_rotation_members",
+			Phase:    4,
+			PKField:  "id",
+			FKFields: []string{"group_id", "component_id"},
 		},
 		{
 			Name:     "component_assignments",
@@ -650,6 +652,13 @@ var optionalRefColumns = map[string]map[string]string{
 	"activity_photos":         {"source_activity_id": "activities"},
 	"activity_developer_apps": {"device_id": "devices"},
 	"gear_service_events":     {"interval_id": "gear_service_intervals"},
+	// Documents belong to the account; a receipt whose subject is missing
+	// arrives without the link.
+	"gear_documents": {
+		"gear_id":          "gear",
+		"component_id":     "gear_components",
+		"service_event_id": "gear_service_events",
+	},
 	"activity_value_decisions": {
 		"source_activity_id": "activities",
 		"rule_device_id":     "devices",
