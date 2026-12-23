@@ -7042,7 +7042,8 @@
         "setLimit": "Set a limit"
       },
       "fields": {
-        "series": "Measurement series"
+        "series": "Measurement series",
+        "remindBefore": "Reminder before the limit ({{unit}})"
       },
       "filters": {
         "all": "All",
@@ -7138,6 +7139,10 @@
         "point": "Reading recorded",
         "event": "Maintenance logged",
         "removed": "Earlier entry removed"
+      },
+      "units": {
+        "activity_count": "uses",
+        "elapsed_days": "days"
       },
       "rule": {
         "single": "After {{limits}}",

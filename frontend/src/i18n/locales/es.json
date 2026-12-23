@@ -7042,7 +7042,8 @@
         "setLimit": "Definir un límite"
       },
       "fields": {
-        "series": "Serie de mediciones"
+        "series": "Serie de mediciones",
+        "remindBefore": "Aviso antes del límite ({{unit}})"
       },
       "filters": {
         "all": "Todos",
@@ -7138,6 +7139,10 @@
         "point": "Medición registrada",
         "event": "Mantenimiento registrado",
         "removed": "Entrada anterior eliminada"
+      },
+      "units": {
+        "activity_count": "usos",
+        "elapsed_days": "días"
       },
       "rule": {
         "single": "Después de {{limits}}",

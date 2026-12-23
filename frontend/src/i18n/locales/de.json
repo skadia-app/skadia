@@ -7042,7 +7042,8 @@
         "setLimit": "Grenze festlegen"
       },
       "fields": {
-        "series": "Messreihe"
+        "series": "Messreihe",
+        "remindBefore": "Erinnerung vorher ({{unit}})"
       },
       "filters": {
         "all": "Alle",
@@ -7138,6 +7139,10 @@
         "point": "Messwert erfasst",
         "event": "Wartung erfasst",
         "removed": "Früheren Eintrag entfernt"
+      },
+      "units": {
+        "activity_count": "Einsätze",
+        "elapsed_days": "Tage"
       },
       "rule": {
         "single": "Nach {{limits}}",

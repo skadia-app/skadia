@@ -7042,7 +7042,8 @@
         "setLimit": "Imposta una soglia"
       },
       "fields": {
-        "series": "Serie di misurazioni"
+        "series": "Serie di misurazioni",
+        "remindBefore": "Avviso prima della soglia ({{unit}})"
       },
       "filters": {
         "all": "Tutti",
@@ -7138,6 +7139,10 @@
         "point": "Misurazione registrata",
         "event": "Manutenzione registrata",
         "removed": "Voce precedente rimossa"
+      },
+      "units": {
+        "activity_count": "utilizzi",
+        "elapsed_days": "giorni"
       },
       "rule": {
         "single": "Dopo {{limits}}",
