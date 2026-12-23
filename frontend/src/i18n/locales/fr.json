@@ -11159,6 +11159,7 @@
       "toggle": "Entretien",
       "forecast": "Prévu {{when}} si ton utilisation reste la même",
       "forecastShort": "vers {{when}}",
+      "more": "+{{count}} entretien",
       "legend": {
         "deadline": "Échéance fixe",
         "forecast": "Prévision si ton utilisation reste la même",

@@ -49,6 +49,7 @@ type ViewTab = 'weeks' | 'year'
 type YearViewMode = 'calendar' | 'heatmap'
 
 const MAX_CARDS_PER_CELL = 3
+const MAX_MAINTENANCE_PER_CELL = 3
 const NO_MAINTENANCE: CalendarMaintenanceEntry[] = []
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -687,6 +688,7 @@ function WeekGridView({
                       healthSleep={healthSleepByDate.get(dateKey(day))}
                       healthHRV={healthHRVByDate.get(dateKey(day))}
                       t={t}
+                      locale={locale}
                       dateLocale={dateLocale}
                     />
                   )
@@ -714,6 +716,7 @@ interface DayCellProps {
   healthSleep?: HealthSleep
   healthHRV?: HealthHRVEntry
   t: ReturnType<typeof useTranslation>['t']
+  locale: string
   dateLocale: DateFnsLocale
 }
 
@@ -729,12 +732,20 @@ function DayCell({
   healthSleep,
   healthHRV,
   t,
+  locale,
   dateLocale,
 }: DayCellProps) {
   const today = isToday(day)
   const shown = activities.slice(0, MAX_CARDS_PER_CELL)
   const extra = activities.length - MAX_CARDS_PER_CELL
-  const maintenanceList = maintenance.length > 0 && <MaintenanceDay entries={maintenance} text={maintenanceText} />
+  const maintenanceList = maintenance.length > 0 && (
+    <MaintenanceDay
+      entries={maintenance}
+      text={maintenanceText}
+      limit={MAX_MAINTENANCE_PER_CELL}
+      heading={formatCalendarDayHeading(day, locale)}
+    />
+  )
 
   const hrv = healthHRV ? readHrvEntry(healthHRV) : null
 

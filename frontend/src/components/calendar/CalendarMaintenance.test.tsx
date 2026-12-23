@@ -123,6 +123,18 @@ describe('CalendarPage maintenance', () => {
     expect(mocks.pages).toHaveBeenLastCalledWith(expect.anything(), false)
   })
 
+  it('opens the whole list of a day that holds more than its cell shows', () => {
+    const due = (id: string): Notice => ({ ...notices[2], id, name: `Job ${id}` })
+    setup({ rows: ['a', 'b', 'c', 'd', 'e'].map(due) })
+    expect(screen.queryByRole('link', { name: /Job e/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '+2 Wartung' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Wartung · Mittwoch, 10. März' }))
+    expect(dialog.getAllByRole('link')).toHaveLength(5)
+    expect(dialog.getByRole('link', { name: /Job e/ })).toHaveAttribute('href', expect.stringContaining('focus=e'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('lists due work on the day it is in the workshop zone', () => {
     vi.setSystemTime(new Date('2027-03-10T12:00:00Z'))
     setup({ zone: 'Pacific/Kiritimati' })

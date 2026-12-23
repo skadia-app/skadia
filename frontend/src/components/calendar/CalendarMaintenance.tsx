@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { CalendarClock, CircleAlert, TrendingUp, Wrench, type LucideIcon } from 'lucide-react'
 import { useCareSummary } from '@/components/gear/workshop/careSummary'
+import { WorkshopDialog } from '@/components/gear/workshop/WorkshopDialog'
 import {
   groupByEquipment,
   type CalendarMaintenanceEntry,
@@ -82,11 +84,18 @@ interface DayProps {
   text: MaintenanceText
 }
 
-/** One day's maintenance in a week cell, grouped by equipment; each entry opens its task in the workshop. */
-export function MaintenanceDay({ entries, text }: DayProps) {
+/**
+ * One day's maintenance in a week cell, grouped by equipment; each entry opens its task in the workshop.
+ * What does not fit the cell is listed in a dialog named after the day.
+ */
+export function MaintenanceDay({ entries, text, limit, heading }: DayProps & { limit: number; heading: string }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const shown = entries.slice(0, limit)
+  const extra = entries.length - shown.length
   return (
     <div className="space-y-0.5">
-      {groupByEquipment(entries).map(group => {
+      {groupByEquipment(shown).map(group => {
         const name = text.equipment(group.equipment)
         return (
           <div key={group.key} className="space-y-0.5">
@@ -121,8 +130,53 @@ export function MaintenanceDay({ entries, text }: DayProps) {
           </div>
         )
       })}
+      {extra > 0 && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+          className="cursor-pointer rounded px-1 text-start text-[10px] text-neutral-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT dark:text-neutral-400"
+        >
+          {t('calendar.maintenance.more', { count: extra })}
+        </button>
+      )}
+      {open && (
+        <WorkshopDialog title={`${t('calendar.maintenance.toggle')} · ${heading}`} onClose={() => setOpen(false)}>
+          <MaintenanceOverlay entries={entries} text={text} />
+        </WorkshopDialog>
+      )}
     </div>
   )
+}
+
+/** All maintenance of one day, grouped by equipment, in the text size of its surroundings. */
+export function MaintenanceOverlay({ entries, text }: DayProps) {
+  return groupByEquipment(entries).map(group => (
+    <div key={group.key} className="space-y-0.5">
+      <div className="flex items-center gap-1 font-semibold text-neutral-800 dark:text-neutral-100">
+        <Wrench className="size-3 shrink-0 text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+        <span className="truncate">{text.equipment(group.equipment)}</span>
+      </div>
+      {group.entries.map(entry => {
+        const { what, when, full } = text.describe(entry)
+        return (
+          <Link
+            key={entry.key}
+            to={entry.href}
+            aria-label={full}
+            onClick={event => event.stopPropagation()}
+            className={`block rounded border-l-[3px] px-1 py-0.5 hover:bg-neutral-50 dark:hover:bg-neutral-700/60 transition-colors ${edge[entry.timing]}`}
+          >
+            <span className="block text-neutral-800 dark:text-neutral-100">{what}</span>
+            <span className={`flex items-center gap-1 text-[0.75em] ${tone[entry.timing]}`}>
+              <TimingIcon timing={entry.timing} className="size-[1.1em]" />
+              {when}
+            </span>
+          </Link>
+        )
+      })}
+    </div>
+  ))
 }
 
 /** Explains the three kinds of entry while maintenance is shown. */

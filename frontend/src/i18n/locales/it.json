@@ -11159,6 +11159,7 @@
       "toggle": "Manutenzione",
       "forecast": "Prevista {{when}} se il tuo utilizzo resta invariato",
       "forecastShort": "circa {{when}}",
+      "more": "+{{count}} manutenzione",
       "legend": {
         "deadline": "Scadenza fissa",
         "forecast": "Previsione se il tuo utilizzo resta invariato",

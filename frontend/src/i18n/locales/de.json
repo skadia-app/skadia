@@ -11159,6 +11159,7 @@
       "toggle": "Wartung",
       "forecast": "Voraussichtlich {{when}}, bei gleichbleibender Nutzung",
       "forecastShort": "ca. {{when}}",
+      "more": "+{{count}} Wartung",
       "legend": {
         "deadline": "Feste Frist",
         "forecast": "Prognose bei gleichbleibender Nutzung",
