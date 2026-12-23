@@ -199,9 +199,9 @@ func allTables() []tableSpec {
 			Phase:   3,
 			PKField: "id",
 			// UNIQUE (user_id, garmin_gear_id): an imported item merges even
-			// when its name or type was changed since the export.
+			// when its name or type was changed since the export. A name or
+			// type alone identifies no equipment.
 			Conflict:   cmMergeID,
-			NaturalKey: []string{"name", "type"},
 			UniqueKeys: [][]string{{"garmin_gear_id"}},
 			Deferred:   []string{"source_document_id"},
 		},

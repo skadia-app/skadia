@@ -67,6 +67,13 @@ func (e *Engine) runSingleTXPhase(
 		return fmt.Errorf("phase %d set RLS context: %w", phase, err)
 	}
 
+	if phase == 4 && result.gear != nil {
+		// Numbers the account assigned before this phase adds parts.
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM workshop_accounts WHERE user_id=$1 AND last_part_number>0)`, input.TargetUserID).Scan(&result.gear.hasNumbers); err != nil {
+			return fmt.Errorf("check existing component numbers: %w", err)
+		}
+	}
+
 	if phase == 6 && len(result.legacyTagActivityIDs) > 0 {
 		// Canonicalization writes activities.tags. Lock those rows before
 		// the junction triggers can acquire tag locks during table import.

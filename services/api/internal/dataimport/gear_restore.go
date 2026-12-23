@@ -17,6 +17,7 @@ import (
 type restoredGear struct {
 	manifest                           *Manifest
 	legacy                             map[string]string
+	hasNumbers                         bool
 	empty                              map[string]bool
 	present, complete, unknownActivity bool
 }

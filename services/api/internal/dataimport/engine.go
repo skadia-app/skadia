@@ -213,6 +213,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	}
 	result.PhasesCompleted = 2
 
+	result.gear = newRestoredGear(manifest)
+	defer func() { result.gear = nil }()
+
 	// Phases 2, 3, 4 — single TX each
 	for _, phase := range []int{2, 3, 4} {
 		specs := byPhase[phase]
@@ -238,8 +241,6 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 5, PhasesTotal: totalPhases, Message: "Importing activities..."})
 	}
-	result.gear = newRestoredGear(manifest)
-	defer func() { result.gear = nil }()
 	activityCount, err := e.runPhase5Activities(ctx, input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs)
 	if err != nil {
 		return result, fmt.Errorf("RunImport phase 5: %w", err)

@@ -127,6 +127,10 @@ func (e *Engine) importTable(
 	rowIndex := 0
 	totalRows := 0
 	var recorderRefs map[string]bool
+	origins, err := loadWorkshopOrigins(ctx, tx, spec.Name, userID)
+	if err != nil {
+		return fmt.Errorf("load %s origins: %w", spec.Name, err)
+	}
 	var componentIDs map[string]string
 	var componentParents []deferredFK
 	if spec.Name == "gear_components" {
@@ -238,6 +242,29 @@ func (e *Engine) importTable(
 		insertCols, geometryCols = augmentInsertColumnsForRow(insertCols, geometryCols, targetCols, rawRow)
 
 		rowIDMap := idMap.Clone()
+		if origins != nil {
+			restored, exists, err := origins.resolve(idMap, oldID)
+			if err != nil {
+				return err
+			}
+			if exists {
+				// Keep subsequent local edits. Only new rows may restore deferred links.
+				idMap.Set(oldID, restored)
+				if componentIDs != nil {
+					componentIDs[normalizeIDKey(oldID)] = restored
+				}
+				result.EntitiesSkipped++
+				rowIndex++
+				continue
+			}
+			rowIDMap.Set(oldID, restored)
+		}
+		if origins != nil {
+			if componentIDs != nil && rawRow["part_number"] != nil && result.gear != nil && result.gear.hasNumbers {
+				delete(rawRow, "part_number")
+				rowWarnings = append(rowWarnings, "assigned a local component number to preserve existing inventory")
+			}
+		}
 		var localDeferred []deferredFK
 		var localCleared []string
 		prepared := e.prepareRow(spec, rawRow, rowIDMap, userID, insertCols, &localDeferred, &localCleared)
