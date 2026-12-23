@@ -618,6 +618,7 @@ func TestDeleteCoversAllUserTables(t *testing.T) {
 		"heatmap_trail_matches":                          true, // user_id NO ACTION
 		"terra_incognita_cache":                          true, // user_id TEXT, no FK
 		"background_jobs":                                true, // user_id TEXT, no FK; finished gdpr_purge rows kept until retention
+		"counting_changes":                               true, // no FK by design: recording a change must not wait for the users row
 		// auth_audit_log: user_id is SET NULL on user deletion by design (audit trail preserved).
 		// The FK ON DELETE SET NULL handles the purge-link; no explicit row deletion needed.
 		"auth_audit_log": true,
