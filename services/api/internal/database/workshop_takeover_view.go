@@ -127,6 +127,26 @@ type WorkshopTakeoverCosts struct {
 	StockPayers     int    `json:"stockPayers,omitempty"`
 }
 
+func summarizeLegacyCostDefaults(defaults []workshop.LegacyCostDefault) *WorkshopTakeoverCosts {
+	if len(defaults) == 0 {
+		return nil
+	}
+	var c WorkshopTakeoverCosts
+	for _, d := range defaults {
+		if d.CurrencyBasis != "" {
+			c.Currency = d.Currency
+			c.CurrencyAmounts++
+		}
+		switch d.PayerBasis {
+		case "gear":
+			c.GearPayers++
+		case "stock":
+			c.StockPayers++
+		}
+	}
+	return &c
+}
+
 // loadWorkshopTakeoverState reads the stored outcome for the snapshot's
 // revision. An outcome of an older revision is pending a new evaluation.
 func loadWorkshopTakeoverState(ctx context.Context, q Querier, userID string, s *workshopSnapshot) (*WorkshopTakeoverState, error) {
