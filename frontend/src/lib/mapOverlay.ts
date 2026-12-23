@@ -5,6 +5,7 @@ import type { MapLayer } from '@/api/mapLayers'
 import { buildRasterSource, mapLayerId } from '@/lib/mapLayerSource'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { scaleOpacity } from '@/lib/overlayOpacity'
+import { shownZoomLevel } from '@/lib/tileTemplate'
 
 /** The kinds of layers an overlay can have, with the values that make them transparent. */
 export const OPACITY_PROPERTIES = {
@@ -64,6 +65,28 @@ const visibility = (visible: boolean) => (visible ? 'visible' : 'none')
 /** The layers of the map that belong to the overlay `id`, in drawing order. */
 export const layersOfOverlay = (map: MapLibreMap, id: string): string[] =>
   map.getLayersOrder().filter(layer => layer === id || layer.startsWith(overlayPrefix(id)))
+
+/** Whether a layer, or the tiles it draws, start at a higher zoom than the one of the map. */
+function startsCloser(map: MapLibreMap, id: string): boolean {
+  const { minzoom = 0, source } = map.getLayer(id)!
+  if (map.getZoom() < minzoom) return true
+  const tiles = map.getSource(source)
+  return (
+    tiles?.tileSize !== undefined &&
+    shownZoomLevel(map.getZoom(), tiles.tileSize, tiles.roundZoom ?? false) < (tiles.minzoom ?? 0)
+  )
+}
+
+/**
+ * True when what `ids` stand for, layers of the map or overlays, is switched on
+ * and shows nothing until the map is closer.
+ */
+export function isTooFarOut(map: MapLibreMap, ids: string[]): boolean {
+  const layers = ids
+    .flatMap(id => layersOfOverlay(map, id))
+    .filter(id => map.getLayoutProperty(id, 'visibility') !== 'none')
+  return layers.length > 0 && layers.every(id => startsCloser(map, id))
+}
 
 /** The layers the map has taken. It refuses those with an error in their style. */
 const drawnLayers = (map: MapLibreMap, overlay: MapOverlay) => overlay.layers.filter(({ id }) => map.getLayer(id))

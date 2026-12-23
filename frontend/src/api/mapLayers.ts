@@ -10,15 +10,9 @@ export type MapLayerCategory =
 /** Who provides a map: the installation, for everybody, or the user, for themselves. */
 type MapLayerScope = 'instance' | 'user'
 
-export interface MapLayer {
+/** What the maps of the installation and those of a user have in common. */
+interface MapLayerFields {
   id: number
-  /**
-   * Unique among the maps of the installation and among those of the user. New
-   * ones cannot share a key; an older map of the installation may.
-   */
-  key: string
-  /** Set when the map is loaded; the API does not send it. */
-  scope: MapLayerScope
   role: MapLayerRole
   name: string
   source_kind: MapLayerSourceKind
@@ -39,19 +33,16 @@ export interface MapLayer {
   /** Lists group the maps by it. Missing means `other`. */
   category?: MapLayerCategory
   default_opacity: number
-  /** Shipped with Skadia: keeps its address and cannot be deleted. Says nothing about the owner. */
-  is_system: boolean
   enabled: boolean
   sort_order: number
-  /** The Skadia server loads the tiles. Only the list for administrators then has `url_template`. */
+  /** The Skadia server loads the tiles. Of the installation, only the list for administrators then has `url_template`. */
   proxy_through_backend: boolean
   /** Changes with everything the tiles depend on. Only for layers the Skadia server loads. */
   tile_version?: string
-  /** Name of the header that carries the key for the map server. Only in the list for administrators. */
+  /** Name of the header that carries the key for the map server. Of the installation, only in the list for administrators. */
   auth_header?: string
   /** True when a key for the map server is stored. The key itself is never sent to the browser. */
   has_secret?: boolean
-  requires_capability?: string
   /**
    * True when this base map writes summit names itself; Skadia then labels its
    * summit markers only where needed. Missing means false. Evaluated only for
@@ -60,6 +51,23 @@ export interface MapLayer {
   labels_peaks?: boolean
   created_at: string
   updated_at: string
+}
+
+export interface MapLayer extends MapLayerFields {
+  /**
+   * Unique among the maps of the installation and among those of the user. New
+   * ones cannot share a key; an older map of the installation may.
+   */
+  key: string
+  /** Set when the map is loaded; the API does not send it. */
+  scope: MapLayerScope
+  /** Shipped with Skadia: keeps its address and cannot be deleted. Says nothing about the owner. */
+  is_system: boolean
+  requires_capability?: string
+}
+
+export interface UserMapLayer extends MapLayerFields {
+  source_kind: Exclude<MapLayerSourceKind, 'protomaps_offline'>
 }
 
 export interface SystemLayerVisibility {
@@ -79,46 +87,6 @@ export interface SystemLayerDescriptor {
   required_capability?: string
   available?: boolean
   reason?: string
-}
-
-export interface UserMapLayer {
-  id: number
-  name: string
-  role: 'base' | 'overlay'
-  source_kind: 'raster_tiles' | 'vector_style'
-  url_template?: string
-  style_url?: string
-  attribution?: string
-  min_zoom?: number
-  max_zoom?: number
-  /** Edge length of a tile image in pixels, 256 or 512. Missing means 256. */
-  tile_size?: number
-  /** The area the map covers in degrees: all four or none. */
-  bounds_west?: number
-  bounds_south?: number
-  bounds_east?: number
-  bounds_north?: number
-  /** See MapLayer. */
-  time_mode?: 'none' | 'wms'
-  /** Lists group the maps by it. Missing means `other`. */
-  category?: MapLayerCategory
-  default_opacity: number
-  enabled: boolean
-  sort_order: number
-  /** The Skadia server loads the tiles. */
-  proxy_through_backend: boolean
-  /** See MapLayer. */
-  tile_version?: string
-  auth_header?: string
-  has_secret?: boolean
-  /**
-   * True when this base map writes summit names itself; Skadia then labels its
-   * summit markers only where needed. Missing means false. Evaluated only for
-   * role 'base'.
-   */
-  labels_peaks?: boolean
-  created_at: string
-  updated_at: string
 }
 
 type ClearableField =

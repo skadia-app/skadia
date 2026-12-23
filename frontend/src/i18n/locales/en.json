@@ -867,6 +867,7 @@
       "open": "Open layers",
       "close": "Close layers",
       "manageLayers": "Manage layers",
+      "zoomIn": "Only visible when you zoom in.",
       "opacity": "Opacity",
       "collapseOptions": "Collapse options",
       "expandOptions": "Expand options",

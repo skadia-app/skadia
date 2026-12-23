@@ -24,6 +24,7 @@ export interface DisabledLayer {
 }
 
 export interface UseMapLayersResult {
+  /** True while the layers or the capabilities they depend on are loading. */
   isLoading: boolean
   /** True once the layers and the capabilities they depend on were loaded successfully. */
   isLoaded: boolean
@@ -39,7 +40,6 @@ export interface UseMapLayersResult {
   /** Unfiltered list — admin views need this to show grayed-out entries. */
   raw: MapLayer[]
   systemVisibility: Record<string, SystemLayerVisibility>
-  capabilitiesLoading: boolean
 }
 
 function buildResult(
@@ -81,16 +81,14 @@ function buildResult(
     disabled,
     raw: data?.layers ?? [],
     systemVisibility: data?.system_visibility ?? {},
-    capabilitiesLoading: capsLoading,
   }
 }
 
-export function useMapLayers(): UseMapLayersResult {
+function useCatalog(query: { queryKey: string[]; queryFn: () => Promise<MapLayerCatalog> }): UseMapLayersResult {
   const { data: caps, isLoading: capsLoading } = useCapabilities()
 
   const { data, isLoading, isSuccess } = useQuery({
-    queryKey: ['map-layers'],
-    queryFn: fetchMapLayers,
+    ...query,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: 'always',
   })
@@ -99,6 +97,10 @@ export function useMapLayers(): UseMapLayersResult {
     () => buildResult(data, isLoading, isSuccess, caps, capsLoading),
     [data, isLoading, isSuccess, caps, capsLoading],
   )
+}
+
+export function useMapLayers(): UseMapLayersResult {
+  return useCatalog({ queryKey: ['map-layers'], queryFn: fetchMapLayers })
 }
 
 export interface UseMapLayersMergedResult extends UseMapLayersResult {
@@ -143,19 +145,7 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
  * backend before they ever reach the client.
  */
 export function useAdminMapLayers(): UseMapLayersResult {
-  const { data: caps, isLoading: capsLoading } = useCapabilities()
-
-  const { data, isLoading, isSuccess } = useQuery({
-    queryKey: ['admin-map-layers'],
-    queryFn: fetchAdminMapLayers,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: 'always',
-  })
-
-  return useMemo(
-    () => buildResult(data, isLoading, isSuccess, caps, capsLoading),
-    [data, isLoading, isSuccess, caps, capsLoading],
-  )
+  return useCatalog({ queryKey: ['admin-map-layers'], queryFn: fetchAdminMapLayers })
 }
 
 /** Reloads both lists of the maps of the installation: the one for all users and the one for administrators. */

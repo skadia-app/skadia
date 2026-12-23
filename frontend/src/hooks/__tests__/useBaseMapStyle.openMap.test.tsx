@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({ base: [] as unknown[], maps: [] as unknown[] }
 const maps = state.maps as MapInstance[]
 
 vi.mock('@/hooks/useMapLayers', () => {
-  const layers = () => ({ isLoading: false, capabilitiesLoading: false, base: state.base, overlay: [], disabled: [] })
+  const layers = () => ({ isLoading: false, base: state.base, overlay: [], disabled: [] })
   return { useMapLayersMerged: layers }
 })
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({ data: {}, isLoading: false }) }))

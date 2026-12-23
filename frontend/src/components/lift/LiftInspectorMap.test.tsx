@@ -660,7 +660,6 @@ describe('LiftInspectorMap stored default base layer', () => {
       systemVisibility: {},
       isLoading: false,
       isLoaded: true,
-      capabilitiesLoading: false,
       userLayersLoading: false,
       userLayersLoaded: true,
     })

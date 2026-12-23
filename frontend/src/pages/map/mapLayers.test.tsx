@@ -45,6 +45,7 @@ function mapFixture() {
     getLayersOrder: () => [...layers],
     addLayer: vi.fn(({ id }: { id: string }) => layers.add(id)),
     setLayoutProperty: vi.fn(),
+    getLayoutProperty: vi.fn(),
     moveLayer: vi.fn(),
     fitBounds: vi.fn(),
     removeLayer: (id: string) => layers.delete(id),

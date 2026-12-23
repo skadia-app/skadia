@@ -26,6 +26,14 @@ export function isOwnMapLayer(layer: Pick<MapLayer, 'scope'>): boolean {
 export const userMapLayerId = (layer: Pick<UserMapLayer, 'id' | 'role'>): string =>
   mapLayerId({ scope: 'user', key: userMapLayerKey(layer) })
 
+const ENTRY_KEY_PREFIX = 'user-'
+
+/** Key of an own overlay in the order of the layer list, which is stored in the browser. */
+export const userLayerEntryKey = ({ id }: Pick<UserMapLayer, 'id'>): string => `${ENTRY_KEY_PREFIX}${id}`
+
+/** True for the key of an own overlay in the order of the layer list, also of one that was deleted. */
+export const isUserLayerEntryKey = (key: string): boolean => key.startsWith(ENTRY_KEY_PREFIX)
+
 /** Converts a user's own map so it flows through the same code as instance maps. */
 export function userLayerToMapLayer(ul: UserMapLayer): MapLayer {
   return {

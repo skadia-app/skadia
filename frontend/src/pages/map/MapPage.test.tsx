@@ -77,6 +77,7 @@ function makeMap() {
     removeSource: (id: string) => sources.delete(id),
     setFilter: vi.fn(),
     setLayoutProperty: vi.fn(),
+    getLayoutProperty: vi.fn(),
     setPaintProperty: vi.fn(),
     queryRenderedFeatures: vi.fn((): { properties: { activity_id: string } }[] => []),
   }

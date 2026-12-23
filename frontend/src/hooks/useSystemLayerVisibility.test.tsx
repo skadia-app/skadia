@@ -15,7 +15,6 @@ const mockMapLayers = (systemVisibility: Record<string, object>) => {
     overlay: [],
     raw: [],
     systemVisibility,
-    capabilitiesLoading: false,
   })
 }
 
@@ -72,7 +71,6 @@ describe('useSystemLayerVisibility', () => {
       overlay: [],
       raw: [],
       systemVisibility: {},
-      capabilitiesLoading: true,
     })
     const { result } = renderHook(() => useSystemLayerVisibility())
     expect(result.current.isLoading).toBe(true)

@@ -78,11 +78,6 @@ export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: str
   return null
 }
 
-/** Returns true when the base layer loads tiles or styles from an external origin that can be probed. */
-export function isExternalBaseLayer(layer: MapLayer, originOverride?: string): boolean {
-  return resolveExternalProbeTarget(layer, originOverride) !== null
-}
-
 /** What tile servers send that do not name the image type. Maps show such tiles. */
 const UNNAMED_IMAGE_TYPES: ReadonlySet<string> = new Set(['', 'application/octet-stream', 'binary/octet-stream'])
 

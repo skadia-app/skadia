@@ -65,6 +65,7 @@ function renderPanel(
   overrides: Partial<UserMapLayer> = {},
   overlayStatus: LayerPanelProps['overlayStatus'] = {},
   systemOverlays: MapLayer[] = [],
+  tooFarOut: LayerPanelProps['tooFarOut'] = new Set(),
 ) {
   return render(
     <BrowserRouter>
@@ -82,12 +83,12 @@ function renderPanel(
         onToggleSystemOverlay={vi.fn()}
         onSetSystemOverlayOpacity={vi.fn()}
         overlayStatus={overlayStatus}
+        tooFarOut={tooFarOut}
         userOverlays={[{ ...userLayer(defaultOpacity), ...overrides }]}
         onPatchUserLayer={onPatch}
         onLiveOpacityPreview={onLiveOpacityPreview}
         layerEntries={[{ key: 'user-1', zone: 'below', maplibreIds: ['user-overlay-1'] }]}
         onMoveTo={vi.fn()}
-        onChangeZone={vi.fn()}
       />
     </BrowserRouter>,
     { wrapper: WithQueries },
@@ -122,12 +123,12 @@ describe('LayerPanel user opacity slider', () => {
           onToggleSystemOverlay={vi.fn()}
           onSetSystemOverlayOpacity={vi.fn()}
           overlayStatus={{}}
+          tooFarOut={new Set()}
           userOverlays={[userLayer(80)]}
           onPatchUserLayer={onPatch}
           onLiveOpacityPreview={onLiveOpacityPreview}
           layerEntries={[{ key: 'user-1', zone: 'below', maplibreIds: ['user-overlay-1'] }]}
           onMoveTo={vi.fn()}
-          onChangeZone={vi.fn()}
         />
       </BrowserRouter>,
     )
@@ -164,12 +165,12 @@ describe('LayerPanel user opacity slider', () => {
           onToggleSystemOverlay={vi.fn()}
           onSetSystemOverlayOpacity={vi.fn()}
           overlayStatus={{}}
+          tooFarOut={new Set()}
           userOverlays={[userLayer(55)]}
           onPatchUserLayer={onPatch}
           onLiveOpacityPreview={onLiveOpacityPreview}
           layerEntries={[{ key: 'user-1', zone: 'below', maplibreIds: ['user-overlay-1'] }]}
           onMoveTo={vi.fn()}
-          onChangeZone={vi.fn()}
         />
       </BrowserRouter>,
     )
@@ -279,5 +280,22 @@ describe('LayerPanel overlays of the installation', () => {
     renderPanel(80, vi.fn(), vi.fn(), {}, {}, [overlay(1, 'Overlay 1', 'weather')])
     expect(screen.getByText('Overlay 1')).toBeInTheDocument()
     expect(groups()).toEqual([])
+  })
+})
+
+describe('LayerPanel zoom hint', () => {
+  const HINT = 'Erst beim Heranzoomen sichtbar.'
+  const show = (enabled: boolean, tooFarOut: string[]) =>
+    renderPanel(80, vi.fn(), vi.fn(), { enabled }, {}, [], new Set(tooFarOut))
+
+  it('stands below a layer that is on and shows nothing yet', () => {
+    show(true, ['user-1'])
+    expect(screen.getByText(HINT)).toBeInTheDocument()
+  })
+
+  it('is missing below a layer that is off or visible', () => {
+    show(false, ['user-1'])
+    show(true, ['user-2'])
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument()
   })
 })

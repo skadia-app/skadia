@@ -40,7 +40,6 @@ function mockVisibility(keys: Record<string, { enabled: boolean }>) {
     disabled: [],
     raw: [],
     systemVisibility,
-    capabilitiesLoading: false,
   } satisfies UseMapLayersResult)
 }
 

@@ -3,6 +3,15 @@ import { useQuery } from '@tanstack/react-query'
 import type { Map as MaplibreMap } from 'maplibre-gl'
 import { apiClient } from '@/api/client'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import {
+  COVERAGE_GROUPS,
+  coverageDrawingOrder,
+  coverageLayerId,
+  coverageSourceId,
+  coverageVisibilityKey,
+  type CoverageGroup,
+  type CoverageGroupKey,
+} from '@/lib/coverageLayers'
 import { GEODATA_VERSION_PARAM, parseGeodataVersion } from '@/lib/mapRequestTransform'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { useSystemLayerVisibility } from './useSystemLayerVisibility'
@@ -13,47 +22,20 @@ export interface CoverageCompositeState {
   layers: Record<string, boolean>
 }
 
-export interface CoverageOverlayState {
-  nature: CoverageCompositeState
-  noise: CoverageCompositeState
-  trafficUrban: CoverageCompositeState
-}
-
-const COMPOSITE_LAYERS: Record<keyof CoverageOverlayState, string[]> = {
-  nature: ['landuse', 'forest', 'water', 'river_proximity', 'protected'],
-  noise: ['noise'],
-  trafficUrban: ['urbanization', 'traffic'],
-}
-
-const LAYER_KEY_TO_API: Record<string, string> = {
-  forest: 'forest',
-  water: 'water',
-  riverProximity: 'river_proximity',
-  protected: 'protected',
-  landuse: 'landuse',
-  traffic: 'traffic',
-  urbanization: 'urbanization',
-}
+export type CoverageOverlayState = Record<CoverageGroupKey, CoverageCompositeState>
 
 const STORAGE_KEY = 'skadia-coverage-overlays'
 
-const defaultState: CoverageOverlayState = {
-  nature: {
-    enabled: false,
-    opacity: 50,
-    layers: { forest: true, water: true, riverProximity: true, protected: true, landuse: false },
-  },
-  noise: {
-    enabled: false,
-    opacity: 50,
-    layers: {},
-  },
-  trafficUrban: {
-    enabled: false,
-    opacity: 50,
-    layers: { traffic: true, urbanization: true },
-  },
+/** The state of every group, made by `stateOf`. */
+function buildState(stateOf: (group: CoverageGroup) => CoverageCompositeState) {
+  return Object.fromEntries(COVERAGE_GROUPS.map(group => [group.key, stateOf(group)])) as CoverageOverlayState
 }
+
+const defaultState = buildState(({ sublayers }) => ({
+  enabled: false,
+  opacity: 50,
+  layers: Object.fromEntries(sublayers.flatMap(({ toggle }) => (toggle ? [[toggle.key, toggle.onByDefault]] : []))),
+}))
 
 function mergeComposite(
   defaults: CoverageCompositeState,
@@ -77,11 +59,7 @@ function loadState(): CoverageOverlayState {
         saved.noise = saved.quiet
         delete saved.quiet
       }
-      return {
-        nature: mergeComposite(defaultState.nature, saved.nature),
-        noise: mergeComposite(defaultState.noise, saved.noise),
-        trafficUrban: mergeComposite(defaultState.trafficUrban, saved.trafficUrban),
-      }
+      return buildState(({ key }) => mergeComposite(defaultState[key], saved[key]))
     }
   } catch {
     /* ignore */
@@ -110,19 +88,16 @@ export function coverageTileUrl(apiLayer: string, buildTimestamp: string, geodat
 }
 
 function syncLayerVisibility(map: MaplibreMap, state: CoverageOverlayState, adminEnabled: (key: string) => boolean) {
-  const compositeKeys = Object.keys(COMPOSITE_LAYERS) as (keyof CoverageOverlayState)[]
-  for (const compositeKey of compositeKeys) {
-    const compositeState = state[compositeKey]
-    const apiLayers = COMPOSITE_LAYERS[compositeKey]
-    for (const apiLayer of apiLayers) {
-      const layerId = `coverage-${apiLayer}-layer`
+  for (const { key, sublayers } of COVERAGE_GROUPS) {
+    const compositeState = state[key]
+    for (const sublayer of sublayers) {
+      const layerId = coverageLayerId(sublayer)
       if (!map.getLayer(layerId)) continue
 
-      const subLayerKey = Object.entries(LAYER_KEY_TO_API).find(([, v]) => v === apiLayer)?.[0]
-      const subLayerEnabled = subLayerKey ? (compositeState.layers[subLayerKey] ?? true) : true
+      const subLayerEnabled = sublayer.toggle ? (compositeState.layers[sublayer.toggle.key] ?? true) : true
       // Respect admin system_layer_visibility: if the operator has disabled this
       // sublayer globally, force it off regardless of the user's composite toggle.
-      const adminAllows = adminEnabled(`coverage_${apiLayer}`)
+      const adminAllows = adminEnabled(coverageVisibilityKey(sublayer))
       const shouldShow = compositeState.enabled && subLayerEnabled && adminAllows
 
       map.setLayoutProperty(layerId, 'visibility', shouldShow ? 'visible' : 'none')
@@ -168,20 +143,20 @@ export function useCoverageOverlays(
   useEffect(() => {
     if (!enabled || !mapInstance || styleVersion === 0) return
 
-    // Add all possible sources (one per API layer)
-    const allApiLayers = [...new Set(Object.values(COMPOSITE_LAYERS).flat())]
-    for (const apiLayer of allApiLayers) {
-      const sourceId = `coverage-${apiLayer}`
+    // Add all possible sources (one per sublayer)
+    const allSublayers = COVERAGE_GROUPS.flatMap(coverageDrawingOrder)
+    for (const sublayer of allSublayers) {
+      const sourceId = coverageSourceId(sublayer)
       if (!mapInstance.getSource(sourceId)) {
         mapInstance.addSource(sourceId, {
           type: 'raster',
-          tiles: [coverageTileUrl(apiLayer, buildTimestamp, geodataVersion)],
+          tiles: [coverageTileUrl(sublayer.tiles, buildTimestamp, geodataVersion)],
           tileSize: 256,
           minzoom: 8,
           maxzoom: 15,
         })
       }
-      const layerId = `coverage-${apiLayer}-layer`
+      const layerId = coverageLayerId(sublayer)
       if (!mapInstance.getLayer(layerId)) {
         const beforeId = findFirstVectorOverlayLayer(mapInstance)
         mapInstance.addLayer(
@@ -203,9 +178,9 @@ export function useCoverageOverlays(
 
     return () => {
       if (!mapInstance) return
-      for (const apiLayer of allApiLayers) {
-        const layerId = `coverage-${apiLayer}-layer`
-        const sourceId = `coverage-${apiLayer}`
+      for (const sublayer of allSublayers) {
+        const layerId = coverageLayerId(sublayer)
+        const sourceId = coverageSourceId(sublayer)
         if (mapInstance.getLayer(layerId)) mapInstance.removeLayer(layerId)
         if (mapInstance.getSource(sourceId)) mapInstance.removeSource(sourceId)
       }

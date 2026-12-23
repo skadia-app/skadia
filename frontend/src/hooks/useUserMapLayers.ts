@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   fetchUserMapLayers,
@@ -37,19 +37,14 @@ export interface UpdateUserMapLayerVars {
   optimisticPrev?: UserMapLayer[]
 }
 
-interface OptimisticUpdateOptions {
-  debounceMs?: number
-}
+/** What the layer list changes on an own overlay. */
+export type UserMapLayerDisplay = Partial<Pick<UserMapLayer, 'enabled' | 'default_opacity'>>
 
 export function useUserMapLayersMutations() {
   const qc = useQueryClient()
   const userId = useCurrentUserId()
   const queryKey = useMemo(() => ['user-map-layers', userId] as const, [userId])
   const invalidate = () => qc.invalidateQueries({ queryKey })
-  const pendingTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
-  const pendingBodies = useRef(new Map<number, Partial<UserMapLayer>>())
-  const pendingSnapshots = useRef(new Map<number, UserMapLayer[] | undefined>())
-
   const create = useMutation({
     mutationFn: createUserMapLayer,
     onSuccess: invalidate,
@@ -77,81 +72,31 @@ export function useUserMapLayersMutations() {
   const remove = useMutation({ mutationFn: deleteUserMapLayer, onSuccess: invalidate })
   const sort = useMutation({ mutationFn: bulkSortUserMapLayers, onSuccess: invalidate })
 
-  useEffect(() => {
-    return () => {
-      pendingTimers.current.forEach(timer => clearTimeout(timer))
-      pendingTimers.current.clear()
-      pendingBodies.current.clear()
-      pendingSnapshots.current.clear()
-    }
-  }, [])
-
-  const applyOptimistic = useCallback(
-    (id: number, body: Partial<UserMapLayer>) => {
-      void qc.cancelQueries({ queryKey })
-      const prev = qc.getQueryData<UserMapLayer[]>(queryKey)
+  /** Shows a change in every list and on the map without saving it, for example while a slider moves. */
+  const preview = useCallback(
+    (id: number, changes: UserMapLayerDisplay) => {
       qc.setQueryData<UserMapLayer[]>(queryKey, old =>
-        (old ?? []).map(layer => (layer.id === id ? { ...layer, ...body } : layer)),
+        (old ?? []).map(layer => (layer.id === id ? { ...layer, ...changes } : layer)),
       )
-      return prev
     },
     [qc, queryKey],
   )
 
-  const flushPending = useCallback(
-    (id: number, body: Partial<UserMapLayer>, optimisticPrev?: UserMapLayer[]) => {
-      const existingTimer = pendingTimers.current.get(id)
-      if (existingTimer) clearTimeout(existingTimer)
-      pendingTimers.current.delete(id)
-
-      const pending = pendingBodies.current.get(id)
-      const pendingPrev = pendingSnapshots.current.get(id)
-      pendingBodies.current.delete(id)
-      pendingSnapshots.current.delete(id)
-
-      const merged = { ...(pending ?? {}), ...body }
-      update.mutate({ id, body: merged, optimisticPrev: pendingPrev ?? optimisticPrev })
-    },
-    [update],
-  )
-
+  /** Shows a change at once and saves it. */
   const updateOptimistic = useCallback(
-    (id: number, body: Partial<UserMapLayer>, options: OptimisticUpdateOptions = {}) => {
-      const optimisticPrev = applyOptimistic(id, body)
-      const debounceMs = options.debounceMs ?? 0
-      if (debounceMs <= 0) {
-        flushPending(id, body, optimisticPrev)
-        return
-      }
-
-      if (!pendingBodies.current.has(id)) {
-        pendingSnapshots.current.set(id, optimisticPrev)
-      }
-      pendingBodies.current.set(id, {
-        ...(pendingBodies.current.get(id) ?? {}),
-        ...body,
-      })
-
-      const existingTimer = pendingTimers.current.get(id)
-      if (existingTimer) clearTimeout(existingTimer)
-      pendingTimers.current.set(
-        id,
-        setTimeout(() => {
-          const pending = pendingBodies.current.get(id)
-          const pendingPrev = pendingSnapshots.current.get(id)
-          pendingTimers.current.delete(id)
-          pendingBodies.current.delete(id)
-          pendingSnapshots.current.delete(id)
-          if (pending) update.mutate({ id, body: pending, optimisticPrev: pendingPrev })
-        }, debounceMs),
-      )
+    (id: number, changes: UserMapLayerDisplay) => {
+      void qc.cancelQueries({ queryKey })
+      const optimisticPrev = qc.getQueryData<UserMapLayer[]>(queryKey)
+      preview(id, changes)
+      update.mutate({ id, body: changes, optimisticPrev })
     },
-    [applyOptimistic, flushPending, update],
+    [qc, queryKey, preview, update.mutate],
   )
 
   return {
     create,
     update,
+    preview,
     updateOptimistic,
     remove,
     sort,

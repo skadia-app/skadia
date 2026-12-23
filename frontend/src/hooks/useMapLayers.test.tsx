@@ -121,8 +121,8 @@ describe('useMapLayers', () => {
     const { result } = renderHook(() => useMapLayers(), { wrapper })
     // Wait until the map-layers query has resolved (osm + offline + hillshade in raw)
     await waitFor(() => expect(result.current.raw).toHaveLength(3))
-    // capabilitiesLoading is still true (mock never resolves caps)
-    expect(result.current.capabilitiesLoading).toBe(true)
+    // Still loading: the mock never resolves the capabilities.
+    expect(result.current.isLoading).toBe(true)
     // osm has no requires_capability → passes; offline is filtered out because caps=undefined
     expect(result.current.base.map(l => l.key)).toEqual(['osm'])
     expect(result.current.overlay.map(l => l.key)).toEqual(['hillshade'])

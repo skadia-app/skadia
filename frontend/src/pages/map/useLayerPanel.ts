@@ -1,24 +1,25 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { COVERAGE_GROUPS, coverageDrawingOrder, coverageLayerId } from '@/lib/coverageLayers'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { mapLayerId } from '@/lib/mapLayerSource'
-import { isOwnMapLayer, userMapLayerId } from '@/lib/userMapLayer'
+import { isOwnMapLayer, isUserLayerEntryKey, userLayerEntryKey, userMapLayerId } from '@/lib/userMapLayer'
 import type { TimeStep } from '@/lib/wmsTime'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { useMapLayersMerged } from '@/hooks/useMapLayers'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
 import { useLayerOrder } from '@/hooks/useLayerOrder'
-import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
-import { useCurrentUserId } from '@/providers/UserProvider'
+import type { MapLayer } from '@/api/mapLayers'
 import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
-import type { LayerPanelProps } from '@/components/LayerPanel'
+import type { LayerPanelState } from '@/components/LayerPanel'
 import type { MapOverlayState } from '@/lib/mapFilterState'
 import type * as maplibregl from '@/lib/maplibre'
 import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 import type { TimeProgress } from './drawOverlays'
+import { useLayersTooFarOut } from './useLayersTooFarOut'
 import { useMapOverlays } from './useMapOverlays'
 
 const defaultOverlayState: MapOverlayState = {
@@ -48,15 +49,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   // The panel also lists the user's overlays that are switched off.
   const { data: userLayersData } = useUserMapLayers()
 
-  const {
-    layerEntries,
-    registerIds,
-    addUserEntry,
-    removeUserEntry,
-    moveTo: moveLayerTo,
-    changeZone: changeLayerZone,
-    applyOrder,
-  } = useLayerOrder()
+  const { layerEntries, registerIds, addUserEntry, removeUserEntry, moveTo: moveLayerTo, applyOrder } = useLayerOrder()
 
   // Ref-stable handle on applyOrder so effects can call it without taking
   // applyOrder into their dep array (which would cause re-fire loops).
@@ -96,15 +89,9 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
 
   useEffect(() => {
     if (styleVersion === 0 || !coverageTilesAvailable) return
-    registerIds('coverage-nature', [
-      'coverage-landuse-layer',
-      'coverage-forest-layer',
-      'coverage-water-layer',
-      'coverage-river_proximity-layer',
-      'coverage-protected-layer',
-    ])
-    registerIds('coverage-noise', ['coverage-noise-layer'])
-    registerIds('coverage-traffic', ['coverage-urbanization-layer', 'coverage-traffic-layer'])
+    for (const group of COVERAGE_GROUPS) {
+      registerIds(group.entryKey, coverageDrawingOrder(group).map(coverageLayerId))
+    }
   }, [styleVersion, coverageTilesAvailable, registerIds])
   const [overlayState, setOverlayState] = useState<MapOverlayState>(() => {
     try {
@@ -135,36 +122,17 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     setOverlayTimes(prev => ({ ...prev, [id]: time }))
   }, [])
 
-  // User layer mutations for the overlay picker
-  const userLayerMutations = useUserMapLayersMutations()
-  const userMapLayersUserId = useCurrentUserId()
-
-  const handlePatchUserLayerFromPicker = useCallback(
-    (id: number, patch: Partial<{ enabled: boolean; default_opacity: number }>) => {
-      const queryKey = ['user-map-layers', userMapLayersUserId] as const
-      void queryClient.cancelQueries({ queryKey })
-      const optimisticPrev = queryClient.getQueryData<UserMapLayer[]>(queryKey)
-      queryClient.setQueryData<UserMapLayer[]>(queryKey, old =>
-        (old ?? []).map(l => (l.id === id ? { ...l, ...patch } : l)),
-      )
-      userLayerMutations.update.mutate({ id, body: patch, optimisticPrev })
-    },
-    [userLayerMutations.update, queryClient, userMapLayersUserId],
-  )
+  const { updateOptimistic: patchUserLayer, preview: previewUserLayer } = useUserMapLayersMutations()
 
   // Live preview during drag — cache-only, NO network PATCH. The slider's
   // pointer-up handler triggers the single committing PATCH via
-  // handlePatchUserLayerFromPicker. At step=5 a 0→100 drag fires 21 onChange
+  // patchUserLayer. At step=5 a 0→100 drag fires 21 onChange
   // events; one PATCH per step trips the backend rate limiter (HTTP 429),
   // and each failed PATCH rolls the cache back to the pre-mutation value,
   // which the controlled slider then visibly snaps to.
   const handleLiveOpacityFromPicker = useCallback(
-    (id: number, opacity: number) => {
-      queryClient.setQueryData<UserMapLayer[]>(['user-map-layers', userMapLayersUserId], old =>
-        (old ?? []).map(l => (l.id === id ? { ...l, default_opacity: opacity } : l)),
-      )
-    },
-    [queryClient, userMapLayersUserId],
+    (id: number, opacity: number) => previewUserLayer(id, { default_opacity: opacity }),
+    [previewUserLayer],
   )
 
   // location.state: activateSegmentsOverlay — for example from SegmentsPage
@@ -189,18 +157,28 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   useEffect(() => {
     // Before they are loaded, none is stale: their stored places would be lost.
     if (!userLayersData) return
-    const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
+    const activeKeys = new Set(userOverlaysForPicker.map(userLayerEntryKey))
     // Add new ones; existing ones keep their place.
     userOverlaysForPicker.forEach(ul => {
-      addUserEntry(`user-${ul.id}`, 'below', [userMapLayerId(ul)])
+      addUserEntry(userLayerEntryKey(ul), 'below', [userMapLayerId(ul)])
     })
     // Remove stale entries
     layerEntriesRef.current
-      .filter(e => e.key.startsWith('user-') && !activeKeys.has(e.key))
+      .filter(e => isUserLayerEntryKey(e.key) && !activeKeys.has(e.key))
       .forEach(e => removeUserEntry(e.key))
   }, [userLayersData, userOverlaysForPicker, addUserEntry, removeUserEntry])
 
-  const panel: LayerPanelProps = {
+  const idsOnMap = useMemo(
+    () =>
+      Object.fromEntries([
+        ...layerEntries.map(({ key, maplibreIds }) => [key, maplibreIds]),
+        ...overlayLayers.filter(layer => !isOwnMapLayer(layer)).map(layer => [mapLayerId(layer), [mapLayerId(layer)]]),
+      ]) as Record<string, string[]>,
+    [layerEntries, overlayLayers],
+  )
+  const tooFarOut = useLayersTooFarOut(mapRef, styleVersion, idsOnMap)
+
+  const panel: LayerPanelState = {
     overlayState,
     onOverlayChange: updateOverlay,
     coverageState,
@@ -210,14 +188,14 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     systemOverlayEnabled: sysOverlayEnabled,
     systemOverlayOpacity: sysOverlayOpacity,
     overlayStatus,
+    tooFarOut,
     onToggleSystemOverlay: handleToggleSystemOverlay,
     onSetSystemOverlayOpacity: handleSetSystemOverlayOpacity,
     userOverlays: userOverlaysForPicker,
-    onPatchUserLayer: handlePatchUserLayerFromPicker,
+    onPatchUserLayer: patchUserLayer,
     onLiveOpacityPreview: handleLiveOpacityFromPicker,
     layerEntries,
     onMoveTo: moveLayerTo,
-    onChangeZone: changeLayerZone,
   }
   const times: OverlayTimesState = {
     layers: shownOverlays
