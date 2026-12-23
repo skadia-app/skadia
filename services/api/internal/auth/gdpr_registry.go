@@ -47,6 +47,12 @@ var GDPRRegistry = map[string]TableCategory{
 	"devices":                      Export,
 	"file_attachments":             Export,
 	"gear":                         Export,
+	"workshop_assignment_reviews":  Export,
+	"gear_distinct_pairs":          Export, // equipment the user keeps apart
+	"workshop_requests":            Export,
+	"workshop_operations":          Export,
+	"workshop_accounts":            Export,
+	"workshop_takeover_checks":     Export, // totals before and after the switch to the workshop history
 	"gear_components":              Export,
 	"gear_documents":               Export,
 	"activity_gear_assignments":    Export, // gear-to-activity link with role/slot/quantity (Mig 000355)
@@ -187,6 +193,8 @@ var GDPRRegistry = map[string]TableCategory{
 	"garmin_import_jobs":         System,
 	"garmin_import_mappings":     System,
 	"gear_idempotency_keys":      System, // transient dedup state; 24 h TTL enforced by the hourly scheduled job maintenance.idempotency_keys
+	"workshop_invalidations":     System, // pending revision changes drained before commit
+	"workshop_restore_notices":   System, // review notes about a restore on this installation; describe its archive, not account data
 	// System: state is fully reproducible from automation_rules + gear; no historical signal lost.
 	"gear_rule_action_state": System,
 	// hotfolder_imports removed — table never existed in DB (stale aspirational entry, Mig cleanup)
@@ -295,6 +303,12 @@ var ExportedTables = []string{
 	"user_enrichment_settings",
 	"ml_user_settings",
 	"user_file_schemas",
+	"workshop_assignment_reviews",
+	"gear_distinct_pairs",
+	"workshop_requests",
+	"workshop_operations",
+	"workshop_accounts",
+	"workshop_takeover_checks",
 	"gear_components",
 	"component_assignments",
 	"gear_service_events",

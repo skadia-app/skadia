@@ -899,9 +899,9 @@ func TestGarminActivityGearStaysWithOwner(t *testing.T) {
 	ctx := t.Context()
 	want := map[string]string{}
 	for _, owner := range []string{user, stranger} {
-		id, created, err := db.ImportGarminGear(ctx, owner, []string{"shared-uuid", "pk:1001"}, &model.GearCreate{Name: "Synthetic bike", Type: "bike"}, false, false)
-		if err != nil || !created {
-			t.Fatalf("import for account: created=%v err=%v", created, err)
+		id, state, err := db.ImportGarminGear(ctx, owner, []string{"shared-uuid", "pk:1001"}, &model.GearCreate{Name: "Synthetic bike", Type: "bike"}, false, false)
+		if err != nil || state != database.GarminGearNew {
+			t.Fatalf("import for account: state=%v err=%v", state, err)
 		}
 		want[owner] = id
 	}

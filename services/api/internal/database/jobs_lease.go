@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"time"
@@ -367,7 +368,8 @@ func IsTransientDBError(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err) || pgconn.SafeToRetry(err) {
 		return true
 	}
-	if _, ok := errors.AsType[net.Error](err); ok {
+	// The driver reports a connection cut off within a message this way.
+	if _, ok := errors.AsType[net.Error](err); ok || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 	var connErr *pgconn.ConnectError

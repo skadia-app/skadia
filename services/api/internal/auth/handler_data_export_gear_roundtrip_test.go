@@ -102,3 +102,33 @@ func TestGearExportRoundtrip(t *testing.T) {
 
 	t.Logf("TestGearExportRoundtrip: all three gear tables present in export (user=%s)", userID)
 }
+
+func TestWorkshopExportStoredComponent(t *testing.T) {
+	pool := openGearExportDB(t)
+	owner := createUserForGearTest(t, pool)
+	for _, id := range []string{owner, createUserForGearTest(t, pool)} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO gear_components(user_id,name,type,status) VALUES($1,'Wheel','wheel','stored')`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `WITH request AS (
+            INSERT INTO workshop_requests(user_id,id,operation_count,body_hash,digest,result)
+            VALUES($1,gen_random_uuid(),1,repeat('1',64),repeat('2',64),'{}') RETURNING id)
+            INSERT INTO workshop_operations(user_id,id,request_id,sequence,effective_at,kind,version,source,target_kind,target_id,payload)
+            SELECT $1,gen_random_uuid(),id,1,now(),'zone',1,'manual','account',$1,'{"zone":"UTC"}' FROM request`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := runExportForUser(t, pool, owner)
+	t.Cleanup(func() { os.Remove(path) })
+	for _, file := range []string{"data/gear_components.json", "data/workshop_accounts.json", "data/workshop_requests.json", "data/workshop_operations.json"} {
+		rows := readZIPEntry(t, path, file)
+		if len(rows) != 1 || rows[0]["user_id"] != owner {
+			t.Fatalf("%s: expected one owned record, got %v", file, rows)
+		}
+		for _, column := range []string{"result", "body_hash", "digest"} {
+			if _, ok := rows[0][column]; ok {
+				t.Errorf("%s exposed %s", file, column)
+			}
+		}
+	}
+}

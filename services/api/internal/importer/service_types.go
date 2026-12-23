@@ -18,9 +18,11 @@ type ImportMetadata struct {
 	SourcePlatform       string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
 	ParentID             string           // non-empty for multisport child activities
 	ConflictStrategy     ConflictStrategy // "enrich_missing" | "replace_all" | "skip" — empty = enrich_missing
-	// ImportGearIDs are resolved for this owner and applied to the multisport parent
-	// under the parent lock when no per-leg gear is assigned.
+	// ImportGearIDs are resolved for this owner and belong to the multisport
+	// recording as a whole. They are applied under the parent lock.
 	ImportGearIDs []string
+	// ImportGearCandidates is gear of the whole recording that the source leaves open.
+	ImportGearCandidates []string
 	// ImportGearUnavailable marks the gear rule source unavailable on the multisport
 	// parent when the platform assignment source could not be read.
 	ImportGearUnavailable bool

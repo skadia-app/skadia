@@ -56,6 +56,14 @@ func (e *Engine) runSingleTXPhase(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Equipment and its records are written in phases 3, 4 and 6. Wait for
+	// other workshop writers there instead of failing single rows.
+	if phase == 3 || phase == 4 || phase == 6 {
+		if err := database.LockWorkshopAssignmentsTx(ctx, tx, input.TargetUserID); err != nil {
+			return err
+		}
+	}
+
 	// Acquire the per-user tag/automation lifecycle advisory lock before any
 	// table row locks in phases that mutate tags, junctions, or rules.
 	if phase == 2 || phase == 6 || phase == 9 {
@@ -65,6 +73,14 @@ func (e *Engine) runSingleTXPhase(
 	}
 	if err := setImportUserRLS(ctx, tx, input.TargetUserID); err != nil {
 		return fmt.Errorf("phase %d set RLS context: %w", phase, err)
+	}
+
+	if phase == 4 && result.gear != nil {
+		// Capture the destination allocator before the archive restores its
+		// own in this phase.
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM workshop_accounts WHERE user_id=$1 AND last_part_number>0)`, input.TargetUserID).Scan(&result.gear.hasNumbers); err != nil {
+			return fmt.Errorf("check existing component numbers: %w", err)
+		}
 	}
 
 	if phase == 6 && len(result.legacyTagActivityIDs) > 0 {
@@ -80,6 +96,13 @@ func (e *Engine) runSingleTXPhase(
 	for _, spec := range specs {
 		if spec.Skip {
 			continue
+		}
+		if plan := result.workshop; plan != nil && plan.omitsTable(spec.Name) {
+			result.EntitiesSkipped += plan.skipped[spec.Name]
+			continue
+		}
+		if plan := result.workshop; plan != nil && plan.adoptAccount && spec.Name == "workshop_accounts" {
+			spec.adoptAccount = true
 		}
 		if input.OnProgress != nil {
 			input.OnProgress(ProgressEvent{

@@ -15,6 +15,10 @@ func TestMigration_AutomationRuleExecutionState_RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
+	// Restore the trigger dependencies and ownership of the historical schema.
+	if _, err := tx.Exec(ctx, readMigrationSQL(t, "*_workshop_revisions.down.sql")); err != nil {
+		t.Fatal(err)
+	}
 	for _, direction := range []string{"down", "up", "down", "up"} {
 		paths, err := filepath.Glob("*_automation_rule_execution_state." + direction + ".sql")
 		if err != nil || len(paths) != 1 {

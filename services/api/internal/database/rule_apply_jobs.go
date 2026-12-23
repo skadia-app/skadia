@@ -8,6 +8,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Job types that apply automation rules to recorded activities. An account
+// runs one of them at a time.
+const (
+	JobTypeApplyRules = "apply_rules" // all rules
+	JobTypeApplyRule  = "rule_apply"  // a single rule
+
+	ruleApplyJobSQL = `job_type IN ('` + JobTypeApplyRules + `','` + JobTypeApplyRule + `')`
+)
+
 // InsertRuleApplyJobGuarded reserves one rule application for the user across
 // both single-rule and all-rule runs. On conflict it returns the active job
 // ID with created=false. Only the caller that created a job may start it.
@@ -22,7 +31,7 @@ func (db *DB) InsertRuleApplyJobGuardedTx(ctx context.Context, tx pgx.Tx, userID
 }
 
 func insertRuleApplyJobGuarded(ctx context.Context, q Querier, userID, jobType string, entityID, entityName *string, total int64) (string, bool, error) {
-	if jobType != "apply_rules" && jobType != "rule_apply" {
+	if jobType != JobTypeApplyRules && jobType != JobTypeApplyRule {
 		return "", false, fmt.Errorf("invalid rule application job type %q", jobType)
 	}
 	for range 2 {
@@ -56,7 +65,7 @@ func GetRunningRuleApplyJobID(ctx context.Context, q Querier, userID string) (st
 	var id string
 	err := q.QueryRow(ctx, `
 		SELECT id FROM background_jobs
-		WHERE user_id = $1 AND status = 'running' AND job_type IN ('apply_rules', 'rule_apply')
+		WHERE user_id = $1 AND status = 'running' AND `+ruleApplyJobSQL+`
 		ORDER BY started_at DESC LIMIT 1`, userID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil

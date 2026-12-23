@@ -14,6 +14,8 @@ garage/garage.toml
 
 # Data / temp (runtime artifacts, not in git)
 data/
+# Test fixtures that model an export archive keep their data/ folder.
+!services/api/internal/dataimport/testdata/**/data/
 temp/
 tmp/
 

@@ -18,6 +18,9 @@ const (
 
 // tableSpec describes one importable table.
 type tableSpec struct {
+	// adoptAccount lets workshop_accounts take the archive's time zone and
+	// allocator over the row of an account without workshop records.
+	adoptAccount    bool
 	Name            string
 	Phase           int
 	FKFields        []string
@@ -28,7 +31,7 @@ type tableSpec struct {
 	UniqueKeys      [][]string // Per-user unique keys tried before NaturalKey (cmMergeID); a key with a NULL value is skipped.
 	UserCol         string     // "" = default "user_id", "none" = no user col, other = explicit name.
 	Skip            bool       // true = don't import (best_efforts, import_log, users).
-	Deferred        []string   // FK columns set NULL and updated in Phase 5b.
+	Deferred        []string   // FK columns set NULL until their targets have been imported.
 	IgnoreConflicts bool       // true = append ON CONFLICT DO NOTHING (composite-PK / idempotent tables).
 }
 
@@ -195,26 +198,14 @@ func allTables() []tableSpec {
 			IgnoreConflicts: true, // composite PK; idempotent with ON CONFLICT DO NOTHING
 		},
 		{
-			Name:     "chain_rotation_groups",
-			Phase:    3,
-			PKField:  "id",
-			FKFields: []string{"gear_id"},
-		},
-		{
-			Name:     "chain_rotation_members",
-			Phase:    4,
-			PKField:  "id",
-			FKFields: []string{"group_id", "component_id"},
-		},
-		{
+			Name:    "gear",
+			Phase:   3,
+			PKField: "id",
 			// UNIQUE (user_id, garmin_gear_id): an imported item merges even
-			// when its name or type was changed since the export.
-			Name:       "gear",
-			Phase:      3,
-			PKField:    "id",
+			// when its name or type was changed since the export. A name or
+			// type alone identifies no equipment.
 			Conflict:   cmMergeID,
 			UniqueKeys: [][]string{{"garmin_gear_id"}},
-			NaturalKey: []string{"name", "type"},
 			Deferred:   []string{"source_document_id"},
 		},
 		{
@@ -254,12 +245,30 @@ func allTables() []tableSpec {
 
 		// ── Phase 4: FK to Phase 3 ─────────────────────────────────────────────
 
+		// The part number allocator commits with the parts it numbers. A
+		// restart after an interrupted phase then sees the same destination
+		// allocator as the first attempt and keeps the archive numbers.
+		{Name: "workshop_accounts", Phase: 4, IgnoreConflicts: true},
 		{
 			Name:     "gear_components",
 			Phase:    4,
 			PKField:  "id",
-			FKFields: []string{"gear_id", "parent_component_id"},
+			FKFields: []string{"gear_id"},
 			Deferred: []string{"parent_component_id", "source_document_id"},
+		},
+		// Commit rotations with their components so a rejected component
+		// tree cannot leave empty groups behind.
+		{
+			Name:     "chain_rotation_groups",
+			Phase:    4,
+			PKField:  "id",
+			FKFields: []string{"gear_id"},
+		},
+		{
+			Name:     "chain_rotation_members",
+			Phase:    4,
+			PKField:  "id",
+			FKFields: []string{"group_id", "component_id"},
 		},
 		{
 			Name:     "component_assignments",
@@ -310,6 +319,14 @@ func allTables() []tableSpec {
 			Phase:    4,
 			PKField:  "id",
 			FKFields: []string{"gear_id"},
+		},
+		{
+			// Composite PK; the database puts the remapped ids in order.
+			Name:            "gear_distinct_pairs",
+			Phase:           4,
+			FKFields:        []string{"gear_a", "gear_b"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true,
 		},
 		{
 			Name:     "route_photos",
@@ -381,6 +398,13 @@ func allTables() []tableSpec {
 			Phase:    6,
 			PKField:  "id",
 			FKFields: []string{"gear_id", "activity_id"},
+		},
+		{
+			Name:            "workshop_assignment_reviews",
+			Phase:           6,
+			FKFields:        []string{"activity_id", "gear_id"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true,
 		},
 		{
 			Name:     "activity_lift_candidates",
@@ -580,7 +604,7 @@ func healthTables() []tableSpec {
 // profileAllowList is the set of profile columns that may be imported.
 var profileAllowList = []string{
 	"map_viewport",
-	"timezone", "display_name", "bio", "measurement_units",
+	"timezone", "display_name", "bio", "measurement_units", "currency",
 	"date_format", "week_start", "default_sport_type",
 	"height_cm", "weight_kg", "birth_year", "gender",
 	"max_hr", "resting_hr", "ftp", "run_ftp",
@@ -650,6 +674,13 @@ var optionalRefColumns = map[string]map[string]string{
 	"activity_photos":         {"source_activity_id": "activities"},
 	"activity_developer_apps": {"device_id": "devices"},
 	"gear_service_events":     {"interval_id": "gear_service_intervals"},
+	// Documents belong to the account; a receipt whose subject is missing
+	// arrives without the link.
+	"gear_documents": {
+		"gear_id":          "gear",
+		"component_id":     "gear_components",
+		"service_event_id": "gear_service_events",
+	},
 	"activity_value_decisions": {
 		"source_activity_id": "activities",
 		"rule_device_id":     "devices",
@@ -673,6 +704,7 @@ func isFileRefColumn(table, col string) bool {
 // warning (as file_attachments rows without their file are).
 var requiredRefColumns = map[string][]string{
 	"device_value_rules":     {"device_id"},
+	"gear_distinct_pairs":    {"gear_a", "gear_b"},
 	"activity_tag_removals":  {"activity_id", "tag_id"},
 	"activity_gear_removals": {"activity_id", "gear_id"},
 }
@@ -718,8 +750,10 @@ func ImportCoverageTableNamesForGDPRGuard() map[string]bool {
 		covered[spec.Name] = true
 	}
 	for _, table := range []string{
-		"users",      // data/profile.json is handled by runPhase1.
-		"user_files", // metadata plus blobs are handled by importAllFiles.
+		"workshop_requests", "workshop_operations", // restored as one journal after reference resolution
+		"workshop_takeover_checks", // restored with the journal it describes
+		"users",                    // data/profile.json is handled by runPhase1.
+		"user_files",               // metadata plus blobs are handled by importAllFiles.
 	} {
 		covered[table] = true
 	}

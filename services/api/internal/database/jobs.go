@@ -616,8 +616,9 @@ const SystemJobUserID = "system"
 // whenever the user's derived recompute queue runs empty and the next
 // changed activity starts a new one, so a value re-check over many
 // activities completes one per few activities; value_transition likewise
-// for bulk value changes.
-var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStreamRecompute, JobTypeValueTransition}
+// for bulk value changes. workshop_takeover runs once per account and
+// changed revision without the user asking for it.
+var collapsedCompletionJobTypes = []string{"fusion_queue_compute", JobTypeStreamRecompute, JobTypeValueTransition, JobTypeWorkshopTakeover}
 
 // listedBackgroundJobsSQL selects the background jobs of the @owners that a
 // job list may show: running ones and those that ended within their display

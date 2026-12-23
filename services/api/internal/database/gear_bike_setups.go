@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 const bikeSetupCols = `id, gear_id, name, rider_weight_kg, intended_use, notes,
@@ -119,7 +120,8 @@ func (db *DB) CreateBikeSetup(ctx context.Context, gearID string, create *model.
 		`INSERT INTO bike_setups (gear_id, name, rider_weight_kg, intended_use, notes,
 		  suspension_front, suspension_rear, tires, contact_points, brakes, drivetrain,
 		  is_active, component_snapshot)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		 SELECT id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+		 FROM gear WHERE id=$1 AND `+workshop.NotConvertedSQL+` FOR SHARE
 		 RETURNING `+bikeSetupCols,
 		gearID, create.Name, create.RiderWeightKg, create.IntendedUse, create.Notes,
 		create.SuspensionFront, create.SuspensionRear, create.Tires,
@@ -128,6 +130,9 @@ func (db *DB) CreateBikeSetup(ctx context.Context, gearID string, create *model.
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create bike setup: %w", err)
+	}
+	if s == nil {
+		return nil, ErrGearNotFound
 	}
 	return s, nil
 }

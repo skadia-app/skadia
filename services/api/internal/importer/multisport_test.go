@@ -206,6 +206,39 @@ func TestMultisportRecordingDetection(t *testing.T) {
 	}
 }
 
+// Gear belongs to the part of the recording it was used on, never to the
+// recording as well.
+func TestMultisportAssignsGearToItsPart(t *testing.T) {
+	e := newIVEnv(t)
+	bike, err := e.db.CreateGear(e.ctx, e.user, &model.GearCreate{Name: "Synthetic bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legs := []*model.ActivityData{
+		{FileFormat: "fit", SportType: "running", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, DistanceM: 200},
+		{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60, DistanceM: 500},
+	}
+	if rest, open := AssignRecordedGear(legs, []model.Gear{*bike}, true, false); open || len(rest) > 0 {
+		t.Fatal("gear left open")
+	}
+	result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "gear", "", "fit", "legs.fit", ImportMetadata{ConflictStrategy: StrategySkip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var activity string
+	var count int
+	if err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*),min(activity_id::text) FROM activity_gear_assignments WHERE user_id=$1`, e.user).Scan(&count, &activity); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || activity != result.Children[1].ActivityID {
+		t.Fatalf("%d assignments, first on %s", count, activity)
+	}
+	stored, err := e.db.GetGear(e.ctx, bike.ID)
+	if err != nil || stored.TotalDistanceM != 500 {
+		t.Fatalf("usage counted %v, %v", stored.TotalDistanceM, err)
+	}
+}
+
 func TestTier1LegacyLegComparesWallTime(t *testing.T) {
 	e := newIVEnv(t)
 	e.setSwitch(false)
@@ -365,10 +398,12 @@ func TestRepeatedMultisportImportFillsOnlyMissingGear(t *testing.T) {
 	if got := assigned(recording.ParentID); !slices.Equal(got, gear[:1]) {
 		t.Errorf("gear of the recording = %v, want it unchanged", got)
 	}
-	run("repeated", ImportMetadata{}, gear[1])
-	run("other file", ImportMetadata{GarminActivityID: garminID, ConflictStrategy: StrategyReplaceAll}, gear[1])
-	if got := assigned(recording.Children[0].ActivityID); len(got) != 0 {
-		t.Errorf("gear of a leg = %v, want none beside the recording's", got)
+	for _, id := range gear {
+		run("repeated", ImportMetadata{}, id)
+		run("other file", ImportMetadata{GarminActivityID: garminID, ConflictStrategy: StrategyReplaceAll}, id)
+		if got := assigned(recording.Children[0].ActivityID); len(got) != 0 {
+			t.Errorf("gear of a leg = %v, want none beside the recording's", got)
+		}
 	}
 
 	// Another file of the same recording fills in the missing gear of a leg,
@@ -380,9 +415,11 @@ func TestRepeatedMultisportImportFillsOnlyMissingGear(t *testing.T) {
 	if got := assigned(recording.Children[0].ActivityID); !slices.Equal(got, gear[1:]) {
 		t.Errorf("gear of a leg = %v, want %v", got, gear[1:])
 	}
-	run("third file", ImportMetadata{GarminActivityID: garminID, ImportGearIDs: gear[:1]})
-	if got := assigned(recording.ParentID); len(got) != 0 {
-		t.Errorf("gear of the recording = %v, want none beside the leg's", got)
+	for _, id := range gear {
+		run("third file", ImportMetadata{GarminActivityID: garminID, ImportGearIDs: []string{id}})
+		if got := assigned(recording.ParentID); len(got) != 0 {
+			t.Errorf("gear of the recording = %v, want none beside the leg's", got)
+		}
 	}
 
 	// A recording stored as one activity takes the gear of its legs.

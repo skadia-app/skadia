@@ -64,7 +64,8 @@ func TestSetUserPrimaryGearTxMergesRowsOfCurrentPrimary(t *testing.T) {
 	if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, bike.ID, "carried"); err != nil {
 		t.Fatalf("add bike as carried: %v", err)
 	}
-	assertGearActivities(t, db, map[string]int{bike.ID: 2})
+	// Two roles on one activity are still one use.
+	assertGearActivities(t, db, map[string]int{bike.ID: 1})
 
 	impacted, err := SetUserPrimaryGearTx(ctx, db.Pool, userID, bike.ID, []string{activityID})
 	if err != nil {

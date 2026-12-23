@@ -34,16 +34,18 @@ func (d *DateOnly) UnmarshalJSON(b []byte) error {
 
 // User represents a Skadia user.
 type User struct {
-	ID          string    `json:"id"`
-	Username    string    `json:"username"`
-	DisplayName *string   `json:"display_name,omitempty"`
-	Email       *string   `json:"email,omitempty"`
-	IsAdmin     bool      `json:"is_admin"`
-	IsActive    bool      `json:"is_active"`
-	Locale      string    `json:"locale"`
-	Units       string    `json:"units"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	DisplayName *string `json:"display_name,omitempty"`
+	Email       *string `json:"email,omitempty"`
+	IsAdmin     bool    `json:"is_admin"`
+	IsActive    bool    `json:"is_active"`
+	Locale      string  `json:"locale"`
+	Units       string  `json:"units"`
+	// Currency is offered for new amounts; without one the user chooses each time.
+	Currency  *string   `json:"currency,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	// Auth fields (Go-native)
 	PasswordHash      *string    `json:"-"`
@@ -75,6 +77,7 @@ type MeResponse struct {
 	RegistrationSource *string `json:"registration_source,omitempty"`
 	Locale             string  `json:"locale"`
 	Units              string  `json:"units"`
+	Currency           *string `json:"currency"`
 	Timezone           string  `json:"timezone"`
 }
 

@@ -415,11 +415,13 @@ func (s *Service) PostProcess(
 	}
 
 	fresh := slices.Contains(options, newImport) && !slices.Contains(options, repeatImport)
-	if err := s.DB.BeginRuleGearImport(ctx, userID, activityID, data.ImportGearIDs...); err != nil {
+	gear, err := s.DB.BeginRuleGearImport(ctx, userID, activityID, database.RecordedGear{Items: data.ImportGearIDs})
+	if err != nil {
 		return fmt.Errorf("begin gear import: %w", err)
 	}
+	data.ImportGearOutcome.Add(gear)
 	gearStarted = true
-	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, data.ImportGearUnavailable && activity.GearID == nil, "gear"); err != nil {
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, data.ImportGearUnavailable && len(data.ImportGearIDs) == 0 && activity.GearID == nil, "gear"); err != nil {
 		return fmt.Errorf("mark gear source: %w", err)
 	}
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, database.ImportRuleSources()...); err != nil {
@@ -813,6 +815,10 @@ func (s *Service) PostProcess(
 			return fmt.Errorf("finish activity import: %w", err)
 		}
 	}
+	// A rule can have settled the gear in the meantime.
+	if err := s.offerOpenGear(ctx, userID, activityID, data, false); err != nil {
+		return err
+	}
 	if err := s.DB.FinishRuleGearImport(ctx, userID, activityID, fresh); err != nil {
 		return fmt.Errorf("complete gear import: %w", err)
 	}
@@ -991,7 +997,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	// Keep its original, platform IDs and membership intact, even on replace.
 	if meta.ParentID == "" && existing.ParentID != nil {
 		result.ProtectedRecording = true
-		return result, nil
+		return result, s.offerRecordedGear(ctx, userID, result.ActivityID, data)
 	}
 	if meta.ParentID == "" && existing.SportType == "multisport" {
 		if existing.ImportPendingHash == nil || *existing.ImportPendingHash != data.FileHash {
@@ -1127,7 +1133,8 @@ func describes(meta ImportMetadata, stored *model.Activity) bool {
 // duplicate can fill an empty gear list regardless of metadata changes, unless
 // the user chose to ignore existing activities. Otherwise only an actual
 // metadata enrichment brings gear without a new stream. Keep user assignments
-// and refresh all items without delivering gear rules.
+// and refresh all items without delivering gear rules. Gear that is not
+// assigned here is offered.
 func (s *Service) finishMetadataImport(ctx context.Context, userID string, result *ActivityResult, meta ImportMetadata, data *model.ActivityData) (*ActivityResult, error) {
 	before := result.Stored
 	if before == nil {
@@ -1142,27 +1149,26 @@ func (s *Service) finishMetadataImport(ctx context.Context, userID string, resul
 	defer s.reconcileStoredActivity(ctx, before)
 
 	if len(data.ImportGearIDs) == 0 {
-		return result, nil
+		return result, s.offerRecordedGear(ctx, userID, result.ActivityID, data)
 	}
-	if meta.SourcePlatform == "garmin" {
-		if meta.ConflictStrategy == StrategySkip {
-			return result, nil
-		}
-		changed, err := s.DB.BackfillActivityGear(ctx, userID, result.ActivityID, data.ImportGearIDs)
+	if meta.SourcePlatform == "garmin" && meta.ConflictStrategy != StrategySkip {
+		gear, err := s.DB.BackfillActivityGear(ctx, userID, result.ActivityID, data.ImportGearIDs)
 		if err != nil {
 			return nil, fmt.Errorf("backfill activity gear: %w", err)
 		}
-		if changed {
+		if gear.Linked {
 			result.Status = "enriched"
 		}
-		return result, nil
+		data.ImportGearOutcome.Add(gear)
 	}
-	if result.Status != "enriched" {
-		return result, nil
+	if meta.SourcePlatform == "garmin" || result.Status != "enriched" {
+		return result, s.offerRecordedGear(ctx, userID, result.ActivityID, data)
 	}
-	if err := s.DB.BeginRuleGearImport(ctx, userID, result.ActivityID, data.ImportGearIDs...); err != nil {
+	gear, err := s.DB.BeginRuleGearImport(ctx, userID, result.ActivityID, database.RecordedGear{Items: data.ImportGearIDs})
+	if err != nil {
 		return nil, fmt.Errorf("assign metadata gear: %w", err)
 	}
+	data.ImportGearOutcome.Add(gear)
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, result.ActivityID, false, "gear"); err != nil {
 		s.abortGearImport(ctx, userID, result.ActivityID)
 		return nil, fmt.Errorf("mark metadata gear available: %w", err)
@@ -1172,6 +1178,27 @@ func (s *Service) finishMetadataImport(ctx context.Context, userID string, resul
 		return nil, fmt.Errorf("refresh metadata gear: %w", err)
 	}
 	return result, nil
+}
+
+// offerRecordedGear proposes the gear a source names for an activity that was
+// already there and has no primary gear.
+func (s *Service) offerRecordedGear(ctx context.Context, userID, activityID string, data *model.ActivityData) error {
+	return settleOffer(ctx, userID, activityID, data, false, s.DB.OfferRecordedGear)
+}
+
+// offerOpenGear proposes the gear a source leaves open, after the rest is
+// settled. withLegs is that of database.RecordedGear.
+func (s *Service) offerOpenGear(ctx context.Context, userID, activityID string, data *model.ActivityData, withLegs bool) error {
+	return settleOffer(ctx, userID, activityID, data, withLegs, s.DB.OfferOpenGear)
+}
+
+func settleOffer(ctx context.Context, userID, activityID string, data *model.ActivityData, withLegs bool, offer func(context.Context, string, string, database.RecordedGear) (model.GearOutcome, error)) error {
+	outcome, err := offer(ctx, userID, activityID, database.RecordedGear{Items: data.ImportGearIDs, Candidates: data.ImportGearCandidates, WithLegs: withLegs})
+	if err != nil {
+		return fmt.Errorf("propose recorded gear: %w", err)
+	}
+	data.ImportGearOutcome.Add(outcome)
+	return nil
 }
 
 func normalizeImportedActivitySport(data *model.ActivityData) error {

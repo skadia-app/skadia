@@ -12,22 +12,21 @@ import (
 
 // --- Idempotency key helpers (DB-backed, 24h TTL via pg_cron) ---
 
-// checkIdempotencyKey reads the Idempotency-Key header. If present:
-//   - replayed=true, done=true  → key was seen before; response already written
-//   - replayed=false, done=true → DB error; response written
-//   - replayed=false, done=false → key inserted; caller must run mutation and call storeIdempotencyResponse
-//
-// If the header is absent, returns replayed=false, done=false (no-op).
-func checkIdempotencyKey(w http.ResponseWriter, r *http.Request, h *Handler, userID, route string) (replayed, done bool) {
+// checkIdempotencyKey reads the Idempotency-Key header. It returns true when
+// it has written the response: the stored one of a key seen before, or an
+// error because the key could not be recorded. The caller must then stop.
+// Otherwise the caller runs the mutation and calls storeIdempotencyResponse;
+// without the header both are no-ops.
+func checkIdempotencyKey(w http.ResponseWriter, r *http.Request, h *Handler, userID, route string) (done bool) {
 	key := r.Header.Get("Idempotency-Key")
 	if key == "" {
-		return false, false
+		return false
 	}
 	result, err := h.DB.TouchGearIdempotencyKey(r.Context(), userID, route, key)
 	if err != nil {
 		slog.Error("idempotency key touch failed", "error", err, "route", route)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "idempotency key error", r.URL.Path)
-		return false, true
+		return true
 	}
 	if !result.Inserted {
 		// Replay: re-emit stored response.
@@ -35,7 +34,7 @@ func checkIdempotencyKey(w http.ResponseWriter, r *http.Request, h *Handler, use
 			// In-flight race: the first request hasn't stored its response yet.
 			// Treat as a cache miss so this request runs the handler too, keeping
 			// the two concurrent requests racing rather than returning nothing.
-			return false, false
+			return false
 		}
 		// Replay using the original HTTP status so 201 Created and 4xx errors
 		// are preserved faithfully instead of always emitting 200 OK.
@@ -48,9 +47,9 @@ func checkIdempotencyKey(w http.ResponseWriter, r *http.Request, h *Handler, use
 		w.WriteHeader(replayStatus)
 		_, _ = w.Write(result.ResponseJSON)
 		_, _ = w.Write([]byte("\n"))
-		return true, true
+		return true
 	}
-	return false, false
+	return false
 }
 
 // storeIdempotencyResponse persists the response body and HTTP status for a
@@ -98,11 +97,9 @@ func newCaptureResponseWriter() *captureResponseWriter {
 }
 
 func (c *captureResponseWriter) Header() http.Header { return c.header }
-
 func (c *captureResponseWriter) Write(b []byte) (int, error) {
 	return c.body.Write(b)
 }
-
 func (c *captureResponseWriter) WriteHeader(status int) {
 	if c.status == 0 {
 		c.status = status

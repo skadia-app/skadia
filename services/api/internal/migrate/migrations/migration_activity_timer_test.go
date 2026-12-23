@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -20,9 +21,15 @@ func TestMigration_ActivityTimer_RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, direction := range []string{"down", "up"} {
-		sql := readMigrationSQL(t, "*_activity_timer."+direction+".sql")
-		if _, err = tx.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
+		// The revision trigger of a later migration reads the column.
+		files := []string{"*_workshop_timer_revisions.", "*_activity_timer."}
+		if direction == "up" {
+			slices.Reverse(files)
+		}
+		for _, file := range files {
+			if _, err = tx.Exec(ctx, readMigrationSQL(t, file+direction+".sql")); err != nil {
+				t.Fatal(err)
+			}
 		}
 		var preserved int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM activities WHERE user_id=$1 AND elapsed_time_s=4100`, user).Scan(&preserved); err != nil || preserved != 4 {

@@ -57,6 +57,7 @@ var activityStores = map[string]struct {
 	"activity_enrichments":                 {derivedFromGeometry, "track analysis of the route geometry"},
 	"activity_events":                      {valueCheckInput, "timer events of the source file"},
 	"activity_fusion_memberships":          {valueCheckInput, "fusion sources and the multisport flag"},
+	"workshop_assignment_reviews":          {notDerived, "unconfirmed gear choices retained for review"},
 	"activity_gear_assignments":            {notDerived, "gear links; gear usage is refreshed after a totals change commits (AfterTotalsChange)"},
 	"activity_geo_tags":                    {derivedByQueue, "stop places are rebuilt with the stops (RunStreamEnrichment); the other place tags come from positions"},
 	"activity_hr_data":                     {derivedFromFile, "heart rate records; heart rate is no governed value"},

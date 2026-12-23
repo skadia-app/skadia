@@ -1,9 +1,10 @@
 package database
 
 import (
-	"errors"
+	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -33,27 +34,21 @@ func TestGearMergeSelectsSourceRemovalActivities(t *testing.T) {
 			}
 		}
 	}
+	want := []string{assigned, removed}
+	slices.Sort(want)
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	want := []string{assigned, removed}
-	slices.Sort(want)
-	got, err := gearMergeActivityIDs(ctx, tx, user, gearIDs[1])
+	got, err := queryGearMergeActivities(ctx, tx, gearMergeActivitiesSQL, user, gearIDs[1])
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("source activities=%v err=%v, want %v", got, err, want)
-	}
-	if err := validateGearMergeActivities(ctx, tx, user, gearIDs[1], []string{assigned}); !errors.Is(err, ErrGearMergeActivitiesChanged) {
-		t.Fatalf("omitted removal activity: %v, want controlled changed-set error", err)
-	}
-	if err := validateGearMergeActivities(ctx, tx, user, gearIDs[1], want); err != nil {
-		t.Fatal(err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MergeGear(ctx, user, gearIDs[0], gearIDs[1]); err != nil {
+	if err := mergeGearNow(ctx, db, user, gearIDs[0], gearIDs[1]); err != nil {
 		t.Fatal(err)
 	}
 	var kept bool
@@ -81,11 +76,69 @@ func TestGearMergeLeavesUnrelatedTargetRemovalUntouched(t *testing.T) {
 		INSERT INTO activity_gear_removals(activity_id,gear_id) VALUES ($2,$3)`, user, targetOnly, gearIDs[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MergeGear(ctx, user, gearIDs[0], gearIDs[1]); err != nil {
+	if err := mergeGearNow(ctx, db, user, gearIDs[0], gearIDs[1]); err != nil {
 		t.Fatal(err)
 	}
 	var kept bool
 	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activity_gear_removals WHERE activity_id=$1 AND gear_id=$2)`, targetOnly, gearIDs[0]).Scan(&kept); err != nil || !kept {
 		t.Fatalf("unrelated target-only removal kept=%v err=%v", kept, err)
+	}
+}
+
+// Merging two items carries the open proposals over to the one that stays, and
+// drops those that the merge answers.
+func TestGearMergeMovesProposals(t *testing.T) {
+	for name, switched := range map[string]bool{"before the switch": false, "after the switch": true} {
+		t.Run(name, func(t *testing.T) {
+			db, user := gearTestDB(t)
+			ctx := t.Context()
+			x := workshopMergeTest{t, db, user}
+			kept, merged := gearMergeCreateGear(t, db, user, "Kept"), gearMergeCreateGear(t, db, user, "Merged")
+			if switched {
+				x.commit(WorkshopChange{Kind: "takeover", At: time.Now().UTC().Add(-time.Hour), Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)})
+			}
+			for _, a := range []struct {
+				title             string
+				merged, kept      string // role of the proposal, "" for none
+				assigned, removed string
+			}{
+				{title: "1 moves", merged: "primary"},
+				{title: "2 proposed twice", merged: "primary", kept: "additional"},
+				{title: "3 has the kept item", merged: "additional", assigned: kept},
+				{title: "4 lost the kept item", merged: "primary", removed: kept},
+				{title: "5 has the merged item", kept: "primary", assigned: merged},
+				{title: "6 lost the merged item", kept: "primary", removed: merged},
+				{title: "7 not affected", kept: "additional"},
+			} {
+				activity := insertGearAssignmentTestActivity(t, db, user, a.title)
+				for gear, role := range map[string]string{merged: a.merged, kept: a.kept} {
+					if role != "" {
+						x.run(`INSERT INTO workshop_assignment_reviews(user_id,activity_id,gear_id,started_at,source,role_key) SELECT $1,$2,$3,started_at,'import',$4 FROM activities WHERE id=$2`, user, activity, gear, role)
+					}
+				}
+				if a.assigned != "" {
+					x.run(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) VALUES($1,$2,$3,'additional','import')`, user, activity, a.assigned)
+				}
+				if a.removed != "" {
+					x.run(`INSERT INTO activity_gear_removals(activity_id,gear_id) VALUES($1,$2)`, activity, a.removed)
+				}
+			}
+			preview, err := db.PreviewGearMerge(ctx, user, kept, merged)
+			if err != nil || len(preview.Conflicts) != 0 {
+				t.Fatalf("preview conflicts %v, %v", preview.Conflicts, err)
+			}
+			if _, err := db.MergeGear(ctx, user, kept, merged, preview.Digest); err != nil {
+				t.Fatal(err)
+			}
+			var open []string
+			var others int
+			if err := db.Pool.QueryRow(ctx, `SELECT ARRAY(SELECT a.title||': '||r.role_key FROM workshop_assignment_reviews r JOIN activities a ON a.id=r.activity_id WHERE r.gear_id=$2 ORDER BY 1),
+ (SELECT count(*) FROM workshop_assignment_reviews WHERE user_id=$1 AND gear_id<>$2)`, user, kept).Scan(&open, &others); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"1 moves: primary", "2 proposed twice: primary", "7 not affected: additional"}; !slices.Equal(open, want) || others != 0 {
+				t.Errorf("proposals %v, %d of the merged item, want %v", open, others, want)
+			}
+		})
 	}
 }

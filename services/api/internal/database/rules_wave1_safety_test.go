@@ -605,7 +605,7 @@ func TestApplyRuleChangeBoolFieldsRequireStrictBool(t *testing.T) {
 	}
 }
 
-func TestValidateRuleGearAssignmentSameReasonForForeignAndMissingGear(t *testing.T) {
+func TestPrepareRuleGearAssignmentSameReasonForForeignAndMissingGear(t *testing.T) {
 	pool := rulesSafetyTestPool(t)
 	db := &DB{Pool: pool}
 	ctx := context.Background()
@@ -614,16 +614,10 @@ func TestValidateRuleGearAssignmentSameReasonForForeignAndMissingGear(t *testing
 	activity := rulesSafetyActivity(t, pool, owner)
 	foreignGear := rulesSafetyGear(t, pool, other, "Foreign")
 
-	validForeign, reasonForeign, err := db.ValidateRuleGearAssignment(ctx, activity, owner, foreignGear)
-	if err != nil {
-		t.Fatalf("foreign: %v", err)
-	}
-	validMissing, reasonMissing, err := db.ValidateRuleGearAssignment(ctx, activity, owner, uuid.NewString())
-	if err != nil {
-		t.Fatalf("missing: %v", err)
-	}
-	if validForeign || validMissing || reasonForeign != reasonMissing {
-		t.Fatalf("foreign = (%v, %q), missing = (%v, %q); want identical rejection", validForeign, reasonForeign, validMissing, reasonMissing)
+	for _, id := range []string{foreignGear, uuid.NewString()} {
+		if block, err := db.PrepareRuleGearAssignment(ctx, activity, owner, id); err != nil || block != GearMissing {
+			t.Fatalf("block = %q, %v; want the same rejection", block, err)
+		}
 	}
 }
 
@@ -655,7 +649,7 @@ func TestApplyRuleChangeSetGearRespectsManualAssignmentAndRefreshesStats(t *test
 
 	// Rule-sourced assignment is replaced and both gears' totals refresh.
 	ruleActivity := rulesSafetyActivity(t, pool, owner)
-	if err := SetPrimaryGearForActivityTx(ctx, pool, ruleActivity, oldGear, "rule"); err != nil {
+	if _, err := SetPrimaryGearForActivityTx(ctx, pool, ruleActivity, oldGear, "rule"); err != nil {
 		t.Fatalf("seed rule assignment: %v", err)
 	}
 	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, oldGear); err != nil {
@@ -679,7 +673,7 @@ func TestApplyRuleChangeSetGearRespectsManualAssignmentAndRefreshesStats(t *test
 
 	// Manual assignment is never overwritten nor cleared.
 	manualActivity := rulesSafetyActivity(t, pool, owner)
-	if err := SetPrimaryGearForActivityTx(ctx, pool, manualActivity, manualGear, "user"); err != nil {
+	if _, err := SetPrimaryGearForActivityTx(ctx, pool, manualActivity, manualGear, "user"); err != nil {
 		t.Fatalf("seed manual assignment: %v", err)
 	}
 	if _, err := db.ApplyRuleChange(ctx, owner, manualActivity, "gear_id", newGear); err != nil {
@@ -723,7 +717,7 @@ func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
 	}
 
 	fusionActivity := rulesSafetyActivity(t, pool, owner)
-	if err := SetPrimaryGearForActivityTx(ctx, pool, fusionActivity, fusionGear, "fusion"); err != nil {
+	if _, err := SetPrimaryGearForActivityTx(ctx, pool, fusionActivity, fusionGear, "fusion"); err != nil {
 		t.Fatalf("seed fusion assignment: %v", err)
 	}
 	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {
@@ -780,7 +774,7 @@ func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
 
 	// Import gear handoff and deferred import rule writes must also preserve
 	// source='fusion' and leave totals intact once finalized.
-	if err := db.BeginRuleGearImport(ctx, owner, fusionActivity, ruleGear); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, fusionActivity, RecordedGear{Items: []string{ruleGear}}); err != nil {
 		t.Fatalf("BeginRuleGearImport fusion: %v", err)
 	}
 	changed, err = db.ApplyImportGearChange(ctx, owner, fusionActivity, ruleGear)
@@ -823,7 +817,7 @@ func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
 	// overwritable and directly clearable by rules.
 	for _, src := range []string{"rule", "import", "legacy"} {
 		act := rulesSafetyActivity(t, pool, owner)
-		if err := SetPrimaryGearForActivityTx(ctx, pool, act, fusionGear, src); err != nil {
+		if _, err := SetPrimaryGearForActivityTx(ctx, pool, act, fusionGear, src); err != nil {
 			t.Fatalf("seed %s assignment: %v", src, err)
 		}
 		changed, err = db.ApplyRuleChange(ctx, owner, act, "gear_id", ruleGear)
@@ -838,7 +832,7 @@ func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
 		}
 		// Re-seed with the original non-protected source so clear exercises
 		// ClearPrimaryGearForActivityRespectingUserTx directly against src.
-		if err := SetPrimaryGearForActivityTx(ctx, pool, act, fusionGear, src); err != nil {
+		if _, err := SetPrimaryGearForActivityTx(ctx, pool, act, fusionGear, src); err != nil {
 			t.Fatalf("re-seed %s assignment before clear: %v", src, err)
 		}
 		changed, err = db.ApplyRuleChange(ctx, owner, act, "gear_id", "")
@@ -869,7 +863,7 @@ func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
 	}
 
 	patchActivity := rulesSafetyActivity(t, pool, owner)
-	if err := SetPrimaryGearForActivityTx(ctx, pool, patchActivity, fusionGear, "fusion"); err != nil {
+	if _, err := SetPrimaryGearForActivityTx(ctx, pool, patchActivity, fusionGear, "fusion"); err != nil {
 		t.Fatalf("seed patch fusion assignment: %v", err)
 	}
 	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {
@@ -892,7 +886,7 @@ func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
 
 	// Re-seed source='fusion' and verify PATCH clear with both null and "".
 	for _, clearRaw := range []json.RawMessage{json.RawMessage("null"), json.RawMessage(`""`)} {
-		if err := SetPrimaryGearForActivityTx(ctx, pool, patchActivity, fusionGear, "fusion"); err != nil {
+		if _, err := SetPrimaryGearForActivityTx(ctx, pool, patchActivity, fusionGear, "fusion"); err != nil {
 			t.Fatalf("re-seed fusion for clear %s: %v", clearRaw, err)
 		}
 		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {

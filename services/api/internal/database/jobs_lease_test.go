@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -619,6 +620,7 @@ func TestIsTransientDBError(t *testing.T) {
 		"undefined col": {&pgconn.PgError{Code: "42703"}, false},
 		"deadline":      {fmt.Errorf("list: %w", context.DeadlineExceeded), true},
 		"network":       {fmt.Errorf("list: %w", &net.OpError{Op: "read", Err: errors.New("connection reset")}), true},
+		"cut off":       {fmt.Errorf("list: %w", io.ErrUnexpectedEOF), true},
 		"no rows":       {pgx.ErrNoRows, false},
 		"other":         {errors.New("boom"), false},
 	}

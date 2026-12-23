@@ -699,9 +699,11 @@ type Gear struct {
 	EffectiveSportPredicates  []gear.GearDefaultPredicate `json:"effective_sport_predicates"` // read-only, derived on read; see gear.EffectiveSportPredicates
 	Attributes                map[string]any              `json:"attributes,omitempty"`
 	Modifiers                 map[string]any              `json:"modifiers,omitempty"`
+	Currency                  string                      `json:"currency,omitempty"` // read-only: of the prices recorded with the equipment and its components; empty when unknown
 	Notes                     *string                     `json:"notes,omitempty"`
 	ReviewStatus              string                      `json:"review_status,omitempty"`
 	WeightG                   *int                        `json:"weight_g,omitempty"`
+	PurchasePrice             *float64                    `json:"purchase_price,omitempty"` // read-only: stated by the document of an item pending review, in Currency
 	SourceDocumentID          *string                     `json:"source_document_id,omitempty"`
 	Components                []GearComponent             `json:"components,omitempty"`
 	CreatedAt                 time.Time                   `json:"created_at"`
@@ -717,6 +719,8 @@ type Gear struct {
 //   - non-nil pointer to empty slice → explicitly set no sport predicates.
 //   - non-nil pointer to non-empty slice → set to the given predicates.
 type GearCreate struct {
+	// ID is chosen by the server, e.g. for an imported row. Requests cannot set it.
+	ID                        string                       `json:"-"`
 	Name                      string                       `json:"name"`
 	Type                      string                       `json:"type"`
 	Scope                     string                       `json:"scope,omitempty"`
@@ -770,6 +774,7 @@ type GearUpdate struct {
 // + activity totals). Frontend sends slot_key and attributes back; the rest
 // is read-only analytics.
 type GearComponent struct {
+	PartNumber        int64   `json:"part_number"`
 	ID                string  `json:"id"`
 	GearID            string  `json:"gear_id"`
 	ParentComponentID *string `json:"parent_component_id,omitempty"`
@@ -828,6 +833,8 @@ type GearComponentInput struct {
 
 // GearComponentCreate is the request body for creating a gear component.
 type GearComponentCreate struct {
+	// ID is chosen by the server, e.g. for an imported row. Requests cannot set it.
+	ID                string   `json:"-"`
 	Name              string   `json:"name"`
 	Type              string   `json:"type"`
 	ParentComponentID *string  `json:"parent_component_id,omitempty"`
@@ -892,6 +899,8 @@ type ChainRotationMember struct {
 
 // GearServiceEvent represents a service event performed on a component.
 type GearServiceEvent struct {
+	IntervalIDs    []string           `json:"interval_ids,omitempty"`
+	Charges        []ServiceCharge    `json:"charges,omitempty"`
 	ID             string             `json:"id"`
 	ComponentID    string             `json:"component_id"`
 	IntervalID     *string            `json:"interval_id,omitempty"`
@@ -902,6 +911,12 @@ type GearServiceEvent struct {
 	Notes          *string            `json:"notes,omitempty"`
 	MetricSnapshot map[string]float64 `json:"metric_snapshot,omitempty"`
 	CreatedAt      string             `json:"created_at"`
+}
+
+// ServiceCharge retains split costs in their own currencies.
+type ServiceCharge struct {
+	Amount   string `json:"amount"`
+	Currency string `json:"currency"`
 }
 
 // ComponentTypePreset represents a predefined component type.
@@ -918,17 +933,24 @@ type ComponentTypePreset struct {
 
 // GearServiceInterval represents a maintenance schedule for a component.
 type GearServiceInterval struct {
-	ID                     string   `json:"id"`
-	ComponentID            string   `json:"component_id"`
-	Name                   string   `json:"name"`
-	IntervalType           string   `json:"interval_type"` // legacy alias for metric_key
-	MetricKey              string   `json:"metric_key"`
-	IntervalValue          float64  `json:"interval_value"`
-	IsRecurring            bool     `json:"is_recurring"`
-	LastServiceAt          *string  `json:"last_service_at,omitempty"`
-	LastServiceDistanceM   *float64 `json:"last_service_distance_m,omitempty"`
-	LastServiceMetricValue *float64 `json:"last_service_metric_value,omitempty"`
-	NextDueAt              *string  `json:"next_due_at,omitempty"`
+	Conditions             []ServiceCondition `json:"conditions,omitempty"`
+	ID                     string             `json:"id"`
+	ComponentID            string             `json:"component_id"`
+	Name                   string             `json:"name"`
+	IntervalType           string             `json:"interval_type"` // legacy alias for metric_key
+	MetricKey              string             `json:"metric_key"`
+	IntervalValue          float64            `json:"interval_value"`
+	CurrentValue           *float64           `json:"current_value,omitempty"` // use since the last service; absent when unknown
+	IsRecurring            bool               `json:"is_recurring"`
+	LastServiceAt          *string            `json:"last_service_at,omitempty"`
+	LastServiceDistanceM   *float64           `json:"last_service_distance_m,omitempty"`
+	LastServiceMetricValue *float64           `json:"last_service_metric_value,omitempty"`
+	NextDueAt              *string            `json:"next_due_at,omitempty"`
+}
+
+type ServiceCondition struct {
+	MetricKey     string  `json:"metric_key"`
+	IntervalValue float64 `json:"interval_value"`
 }
 
 // GearServiceIntervalCreate is the request body for creating a maintenance interval.
@@ -961,6 +983,17 @@ type MaintenanceAlert struct {
 	IsOverdue      bool    `json:"is_overdue"`
 	CurrentValue   float64 `json:"current_value"`
 	ThresholdValue float64 `json:"threshold_value"`
+	// Unconfirmed marks a value from earlier records whose interval start is
+	// not proven; the reminder waits for clarification.
+	Unconfirmed bool `json:"unconfirmed,omitempty" db:"-"`
+	// IntervalKey names the catalog default behind the interval, so that its
+	// name can follow the display language.
+	IntervalKey string `json:"interval_key,omitempty" db:"-"`
+	// DueOn is the calendar date of a deadline, which counts no usage.
+	DueOn string `json:"due_on,omitempty" db:"-"`
+	// Unit belongs to the values of a measurement; those of a usage metric
+	// follow from the metric.
+	Unit string `json:"unit,omitempty" db:"-"`
 }
 
 // AutomationRule represents a user-defined automation rule.

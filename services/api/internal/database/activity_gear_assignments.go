@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 func activityGearRoleLabel(roleKey string) string {
@@ -118,7 +119,7 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 	var result *model.ActivityGearAssignment
 	err := db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
 		var gearType string
-		if err := tx.QueryRow(ctx, "SELECT type FROM gear WHERE id=$1 AND user_id=$2", gearID, userID).Scan(&gearType); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT type FROM gear WHERE id=$1 AND user_id=$2 AND "+workshop.NotConvertedSQL, gearID, userID).Scan(&gearType); err != nil {
 			return false, fmt.Errorf("load gear for assignment: %w", err)
 		}
 		explicit := role != ""
@@ -133,12 +134,12 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 		if role == "primary" {
 			assignmentID, err = assignPrimaryGearTx(ctx, tx, userID, activityID, gearID, explicit)
 		} else {
-			assignmentID, _, err = addSecondaryGearTx(ctx, tx, userID, activityID, gearID, role, "user", explicit)
+			assignmentID, err = addSecondaryGearTx(ctx, tx, userID, activityID, gearID, role, explicit)
 		}
 		if err != nil {
 			return false, err
 		}
-		if err := forgetGearRemovalsTx(ctx, tx, userID, gearID, []string{activityID}); err != nil {
+		if err := forgetGearRemovalsTx(ctx, tx, userID, []string{activityID}, []string{gearID}); err != nil {
 			return false, err
 		}
 		result, err = getActivityGearAssignment(ctx, tx, userID, activityID, assignmentID)
@@ -154,22 +155,39 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 }
 
 // An implicit add reuses any existing assignment. Explicit requests can
-// still give the same item distinct roles. source marks a new assignment;
-// added is false when an existing one was reused.
-func addSecondaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, role, source string, explicit bool) (id string, added bool, err error) {
-	err = tx.QueryRow(ctx, `
-		SELECT id::text FROM activity_gear_assignments
-		WHERE user_id=$1 AND activity_id=$2 AND gear_id=$3 AND (NOT $5 OR role_key=$4)
-		ORDER BY (role_key='primary') DESC, created_at, id LIMIT 1`, userID, activityID, gearID, role, explicit).Scan(&id)
+// still give the same item distinct roles.
+func addSecondaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, role string, explicit bool) (id string, err error) {
+	onlyRole := ""
+	if explicit {
+		onlyRole = role
+	}
+	id, err = findGearAssignmentTx(ctx, tx, userID, activityID, gearID, onlyRole)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `
-			INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source, quantity)
-			VALUES ($1, $2, $3, $4, $5, 1) RETURNING id::text`, userID, activityID, gearID, role, source).Scan(&id)
-		added = err == nil
+		if err := CheckWorkshopAssignmentsTx(ctx, tx, userID, gearID, []string{activityID}, role); err != nil {
+			return "", err
+		}
+		id, err = insertGearAssignmentTx(ctx, tx, userID, activityID, gearID, role, "user")
 	} else if err == nil && explicit {
 		err = confirmGearAssignmentTx(ctx, tx, userID, activityID, id)
 	}
-	return id, added, err
+	return id, err
+}
+
+// findGearAssignmentTx returns the assignment of the item, primary first, or
+// only one with onlyRole if that is set. It fails with pgx.ErrNoRows.
+func findGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, onlyRole string) (id string, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT id::text FROM activity_gear_assignments
+		WHERE user_id=$1 AND activity_id=$2 AND gear_id=$3 AND ($4='' OR role_key=$4)
+		ORDER BY (role_key='primary') DESC, created_at, id LIMIT 1`, userID, activityID, gearID, onlyRole).Scan(&id)
+	return id, err
+}
+
+func insertGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, role, source string) (id string, err error) {
+	err = tx.QueryRow(ctx, `
+		INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source, quantity)
+		VALUES ($1, $2, $3, $4, $5, 1) RETURNING id::text`, userID, activityID, gearID, role, source).Scan(&id)
+	return id, err
 }
 
 func confirmGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, id string) error {
@@ -200,14 +218,19 @@ func assignPrimaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gea
 		assignmentID = primaryID
 	default:
 		if !explicit {
-			id, _, err := addSecondaryGearTx(ctx, tx, userID, activityID, gearID, "additional", "user", false)
-			return id, err
+			return addSecondaryGearTx(ctx, tx, userID, activityID, gearID, "additional", false)
 		}
 		if err := demotePrimaryGearTx(ctx, tx, userID, activityID, primaryID, primaryGearID, primaryGearType, "user"); err != nil {
 			return "", err
 		}
 	}
 
+	if err := CheckWorkshopAssignmentsTx(ctx, tx, userID, gearID, []string{activityID}, "primary"); err != nil {
+		return "", err
+	}
+	if err := settleChosenGearTx(ctx, tx, userID, gearID, []string{activityID}); err != nil {
+		return "", err
+	}
 	if assignmentID == "" {
 		err = tx.QueryRow(ctx, `
 				UPDATE activity_gear_assignments
