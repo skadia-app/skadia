@@ -2,7 +2,7 @@ import type { RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { profileIdxAtDist } from '../profileToCoordMap'
 import { appendCoordinates, climbAndDescent, extractElevationProfile } from './geometry'
-import { approachLengthsM, joinProfiles, placeSegments, routeLengthM, segmentLengthM } from './routeAxis'
+import { approachLengthsM, hasElevations, joinProfiles, placeSegments, routeLengthM, segmentLengthM } from './routeAxis'
 
 /** Vertices of a line where its interior waypoints split it into legs. */
 interface Placement {
@@ -223,6 +223,6 @@ export function joinLegs(first: RouteSegment, second: RouteSegment): RouteSegmen
         ...(sub.to_dist_m != null && { to_dist_m: sub.to_dist_m + first.distance_m }),
       })),
     ],
-    elevation_profile: legs.every(leg => leg.elevation_profile?.length) ? joinProfiles(placeSegments(legs)) : null,
+    elevation_profile: legs.every(hasElevations) ? joinProfiles(placeSegments(legs)) : null,
   }
 }

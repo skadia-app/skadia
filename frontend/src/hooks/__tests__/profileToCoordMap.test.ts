@@ -170,17 +170,10 @@ describe('buildProfileToCoordMap', () => {
     const result = buildProfileToCoordMap([seg1, seg2, seg3], wps)
     expect(result).not.toBeNull()
 
-    // Profile: seg1 (2 pts) + seg3 (1 pt, junction deduped) = 3 pts
-    expect(result!.profile).toHaveLength(3)
-
-    // seg1 profile[0] at dist 0, profile[1] at dist 100
-    expect(result!.profile[0].dist_m).toBe(0)
-    expect(result!.profile[1].dist_m).toBe(100)
-
-    // seg3 (after junction-dedup, 1 point): dist_m = distAccum(300) + 100 = 400
-    // Wait — distAccum after seg1 = 100, after seg2 (no profile) += 200 → 300,
-    // then seg3 profile[1] (index 1 after dedup=0) → 300 + 100 = 400
-    expect(result!.profile[2].dist_m).toBe(400)
+    // seg2 leaves a point without elevation, and seg3 keeps its first point.
+    expect(result!.profile.map(p => p.dist_m)).toEqual([0, 100, 200, 300, 400])
+    expect(result!.profile[2].ele_m).toBeNull()
+    expect(result!.map).toHaveLength(5)
   })
 
   it('null ele_m (DEM gap) is passed through without filtering', () => {
@@ -190,7 +183,7 @@ describe('buildProfileToCoordMap', () => {
       [11.1, 47.1],
     ]
     const profile = [
-      { dist_m: 0, ele_m: null },
+      { dist_m: 0, ele_m: 500 },
       { dist_m: 50, ele_m: null },
       { dist_m: 100, ele_m: null },
     ]
@@ -200,8 +193,11 @@ describe('buildProfileToCoordMap', () => {
 
     expect(result).not.toBeNull()
     expect(result!.profile).toHaveLength(3)
-    // All ele_m null — passed through, not filtered
-    result!.profile.forEach(pt => expect(pt.ele_m).toBeNull())
+    expect(result!.profile.map(pt => pt.ele_m)).toEqual([500, null, null])
+
+    // Without a single value there is no profile.
+    const empty = { ...seg, elevation_profile: profile.map(pt => ({ ...pt, ele_m: null })) }
+    expect(buildProfileToCoordMap([empty], wps)).toBeNull()
   })
 })
 

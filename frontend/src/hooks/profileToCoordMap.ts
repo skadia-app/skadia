@@ -8,7 +8,7 @@
 import type { RouteSegment, RouteWaypoint, RouteElevationPoint } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { appendCoordinates, segmentsInWaypointOrder } from './routePlanner/geometry'
-import { joinProfiles, placeSegments, segmentCoordinates } from './routePlanner/routeAxis'
+import { joinProfiles, placeSamples, placeSegments, segmentCoordinates } from './routePlanner/routeAxis'
 
 /** Index i → coordIdx: the combined-coordinate index corresponding to
  *  combined-profile point i. Length equals the combined profile length. */
@@ -57,7 +57,9 @@ export function buildProfileToCoordMap(
 
   const map: ProfileToCoordMap = []
   const coords: [number, number][] = []
-  for (const { segment, lengthM, coversApproaches } of placed) {
+  const samples = placeSamples(placed)
+  for (const place of placed) {
+    const { segment, lengthM, coversApproaches } = place
     const segCoords = segmentCoordinates(segment) as [number, number][]
     const cumulative = cumulativeDistancesM(segCoords)
     // A profile without the approaches runs only over the line between them.
@@ -71,9 +73,9 @@ export function buildProfileToCoordMap(
 
     // Line and profile differ in their number of points and slightly in length.
     const scale = lengthM > 0 ? (toM - fromM) / lengthM : 0
-    const points = segment.elevation_profile ?? []
-    for (let i = map.length > 0 ? 1 : 0; i < points.length; i++) {
-      map.push(firstIdx + Math.max(0, nearestDistanceIndex(cumulative, fromM + points[i].dist_m * scale)))
+    while (samples[map.length]?.placed === place) {
+      const distM = fromM + samples[map.length].offsetM * scale
+      map.push(firstIdx + Math.max(0, nearestDistanceIndex(cumulative, distM)))
     }
   }
   return { profile, map, coords }
