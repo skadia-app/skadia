@@ -93,3 +93,41 @@ func TestWorkshopSwapBeforeMountIsBlocked(t *testing.T) {
 	}
 	commitWorkshopTest(t, db, owner, workshopTireSwap(result, mounted.Add(time.Hour)))
 }
+
+// A swap dated before a later recorded repair of the old part in the same
+// wheel leaves that repair without the part in the wheel. The preview names
+// the repair's change as blocking; a swap after the repair passes. A later
+// service of the old part alone stays with the part and blocks nothing.
+func TestWorkshopSwapBeforeLaterWorkOnOldPartIsBlocked(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	mounted := time.Now().UTC().Truncate(time.Microsecond).Add(-72 * time.Hour)
+	repaired := mounted.Add(24 * time.Hour)
+	result := workshopWheelWithTire(t, db, owner, mounted, repaired)
+	tire := result.References["tire"]
+	repair := result.OperationIDs[len(result.OperationIDs)-1]
+
+	preview, err := db.PreviewWorkshop(ctx, owner, workshopTireSwap(result, mounted.Add(time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockers := workshopBlockers(preview)
+	if len(blockers) != 1 || blockers[0].Code != "missingMount" || blockers[0].Target != tire ||
+		blockers[0].Scope != WorkshopIssueChange || blockers[0].Parameters["changeId"] != repair {
+		t.Fatalf("expected the later repair to block: %+v", preview.Issues)
+	}
+	preview, err = db.PreviewWorkshop(ctx, owner, workshopTireSwap(result, repaired.Add(time.Hour)))
+	if err != nil || len(workshopBlockers(preview)) != 0 {
+		t.Fatalf("swap after the repair: %v %+v", err, preview.Issues)
+	}
+
+	service := WorkshopRequest{RequestID: uuid.NewString(), Revision: result.Revision, Changes: []WorkshopChange{{
+		Kind: "service", At: repaired.Add(2 * time.Hour), Target: WorkshopRef{Kind: "part", ID: tire.ID},
+		Data: json.RawMessage(`{"service":{"event":{"description":"Checked"}}}`),
+	}}}
+	result.Revision = commitWorkshopTest(t, db, owner, service).Revision
+	preview, err = db.PreviewWorkshop(ctx, owner, workshopTireSwap(result, repaired.Add(time.Hour)))
+	if err != nil || len(workshopBlockers(preview)) != 0 {
+		t.Fatalf("a later service blocked the swap: %v %+v", err, preview.Issues)
+	}
+}

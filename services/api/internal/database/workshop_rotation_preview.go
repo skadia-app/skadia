@@ -7,7 +7,10 @@ import (
 )
 
 func (s *workshopSnapshot) previewRotations(history []workshop.Operation, preview *WorkshopPreview, decisions map[string]string) (workshop.Projection, error) {
-	accepted := 0
+	accepted, err := s.reviewReplacementFollowers(preview, decisions)
+	if err != nil {
+		return workshop.Projection{}, err
+	}
 	proposed := map[string]bool{}
 	for _, op := range preview.Operations {
 		if op.Kind == "rotation" {
