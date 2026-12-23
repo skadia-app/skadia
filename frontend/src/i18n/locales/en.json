@@ -7987,6 +7987,7 @@
       }
     },
     "parts": {
+      "title": "Parts",
       "loading": "Loading parts…",
       "loadMore": "Load more",
       "otherGroup": "Other parts",
@@ -8308,7 +8309,9 @@
         "current": "Current activity boundary · {{at}}",
         "chooseDrifts": "Select the operations to align with their current activity boundaries.",
         "chooseOne": "Choose at least one operation.",
-        "untitled": "Activity"
+        "untitled": "Activity",
+        "choose": "Whose activities do you want to see?",
+        "choosePlaceholder": "Choose equipment or a part"
       },
       "audit": {
         "empty": "No recorded corrections or cancellations in this selection.",

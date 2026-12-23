@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopOperation, WorkshopQuery, WorkshopRow, WorkshopView } from '@/api/workshop'
+import type { WorkshopOperation, WorkshopQuery, WorkshopRow, WorkshopTarget, WorkshopView } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { compareChangeInstants } from '../changeTimeValue'
-import { mutedClass, secondaryClass } from '../controls'
+import { fieldClass, inputClass, mutedClass, secondaryClass } from '../controls'
 import { Timeline } from '../Timeline'
 import type { useWorkshopSelection } from '../selection'
 import { ReferenceDate, showsReferenceDate } from '../WorkshopRange'
 import { useRecords } from '../useRecords'
-import { lookup, nameOf } from '../rows'
+import { lookup, nameOf, targetKey } from '../rows'
 import type { useWorkshopLinks } from '../workshopLinks'
 import type { StartReview } from '../WorkshopConfirmation'
 import type { HistoryIntervalContext, HistorySection, RetroactiveContext, HistoryEdit } from './types'
@@ -49,6 +49,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
   const schema = useGearSchema()
   const [detail, setDetail] = useState<HistoryIntervalContext>()
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
+  const [evidenceTarget, setEvidenceTarget] = useState<WorkshopTarget>()
   const [lastValid, setLastValid] = useState<Range>()
   const { from, through, asOf, activity } = selection.range
   const valid = selection.rangeValid && selection.asOfValid
@@ -84,13 +85,15 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
   useFindRecord(auditLookup, lookupFocus && !focusedEffective && !focusedAudit)
   const intervals = useRecords({ ...base, section: 'intervals' }, !!range && section === 'intervals')
   const operations = useRecords({ ...base, section: 'operations', order: 'desc' }, !!range && section === 'operations')
+  const chosen = scoped ? undefined : evidenceTarget
   const evidence = useRecords(
     {
       ...base,
       section: 'evidence',
       order: 'desc',
+      ...(chosen && { gear: chosen.kind === 'gear' ? chosen.id : undefined, part: partOf(chosen) }),
     },
-    !!range && section === 'evidence',
+    !!range && (scoped || !!chosen) && section === 'evidence',
   )
   const carried = useRecords({ ...base, section: 'events' }, !!range && section === 'operations', true)
   const audit = useRecords({ ...base, section: 'audit' }, !!range && section === 'audit')
@@ -271,8 +274,12 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
           if (collection === 'evidence' && section === 'intervals') detailRecords.load()
           else ({ intervals, operations, evidence, audit })[collection].load()
         }}
+        sectionLead={
+          section === 'evidence' &&
+          !scoped && <EvidenceTarget rows={rows} value={evidenceTarget} onChange={setEvidenceTarget} />
+        }
         sectionPlaceholder={
-          !range ? (
+          !range || (section === 'evidence' && !scoped && !chosen) ? (
             <></>
           ) : !active.view ? (
             <ReadState rows={6} pending={active.pending} failed={active.failed} onRetry={active.retry} />
@@ -338,6 +345,44 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         }
       />
     </div>
+  )
+}
+
+const partOf = (target: WorkshopTarget) => (target.kind === 'part' ? target.id : undefined)
+
+/** Activities belong to one piece of equipment or part, so the account's history asks which. */
+function EvidenceTarget({
+  rows,
+  value,
+  onChange,
+}: {
+  rows: readonly WorkshopRow[]
+  value?: WorkshopTarget
+  onChange: (target?: WorkshopTarget) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const choices = (kind: string) =>
+    rows
+      .filter(row => row.target.kind === kind)
+      .sort((a, b) => nameOf(a).localeCompare(nameOf(b), i18n.language))
+      .map(row => (
+        <option key={targetKey(row.target)} value={targetKey(row.target)}>
+          {nameOf(row)}
+        </option>
+      ))
+  return (
+    <label className={`${fieldClass} max-w-md`}>
+      {t('workshop.history.activity.choose')}
+      <select
+        className={inputClass}
+        value={value ? targetKey(value) : ''}
+        onChange={event => onChange(rows.find(row => targetKey(row.target) === event.target.value)?.target)}
+      >
+        <option value="">{t('workshop.history.activity.choosePlaceholder')}</option>
+        <optgroup label={t('navigation.gear')}>{choices('gear')}</optgroup>
+        <optgroup label={t('workshop.parts.title')}>{choices('part')}</optgroup>
+      </select>
+    </label>
   )
 }
 

@@ -7987,6 +7987,7 @@
       }
     },
     "parts": {
+      "title": "Componenti",
       "loading": "Caricamento dei componenti…",
       "loadMore": "Carica altro",
       "otherGroup": "Altri componenti",
@@ -8308,7 +8309,9 @@
         "current": "Limite attuale dell’attività · {{at}}",
         "chooseDrifts": "Seleziona le operazioni da allineare ai limiti attuali delle attività.",
         "chooseOne": "Scegli almeno un’operazione.",
-        "untitled": "Attività"
+        "untitled": "Attività",
+        "choose": "Di cosa vuoi vedere le attività?",
+        "choosePlaceholder": "Scegli attrezzatura o componente"
       },
       "audit": {
         "empty": "Nessuna correzione o annullamento in questa selezione.",

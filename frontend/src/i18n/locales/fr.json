@@ -7987,6 +7987,7 @@
       }
     },
     "parts": {
+      "title": "Pièces",
       "loading": "Chargement des pièces…",
       "loadMore": "Afficher la suite",
       "otherGroup": "Autres pièces",
@@ -8308,7 +8309,9 @@
         "current": "Limite actuelle de l’activité · {{at}}",
         "chooseDrifts": "Sélectionne les opérations à réaligner sur les limites actuelles de leurs activités.",
         "chooseOne": "Choisis au moins une opération.",
-        "untitled": "Activité"
+        "untitled": "Activité",
+        "choose": "De quoi veux-tu voir les activités ?",
+        "choosePlaceholder": "Choisis un équipement ou une pièce"
       },
       "audit": {
         "empty": "Aucune correction ni annulation dans cette sélection.",

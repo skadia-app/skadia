@@ -2,7 +2,14 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WorkshopEvidence, WorkshopInterval, WorkshopOperation, WorkshopQuery, WorkshopView } from '@/api/workshop'
+import type {
+  WorkshopEvidence,
+  WorkshopInterval,
+  WorkshopOperation,
+  WorkshopQuery,
+  WorkshopRow,
+  WorkshopView,
+} from '@/api/workshop'
 import { useWorkshopSelection } from '../selection'
 import type { StartReview } from '../WorkshopConfirmation'
 import { useWorkshopLinks } from '../workshopLinks'
@@ -98,7 +105,7 @@ function result(view?: Partial<WorkshopView>, extra = {}) {
   return { view, load, retry, more: false, pending: false, failed: false, loadingMore: false, ...extra }
 }
 
-function Page({ start }: { start: StartReview }) {
+function Page({ start, account, rows = [] }: { start: StartReview; account?: boolean; rows?: WorkshopRow[] }) {
   const links = useWorkshopLinks('bike')
   const selection = useWorkshopSelection('Europe/Berlin', new Date('2025-02-03'))
   const { search } = useLocation()
@@ -106,8 +113,8 @@ function Page({ start }: { start: StartReview }) {
     <>
       <p data-testid="route-query">{search}</p>
       <HistoryPanel
-        gearId="bike"
-        rows={[]}
+        gearId={account ? undefined : 'bike'}
+        rows={rows}
         selection={selection}
         links={links}
         zone="Europe/Berlin"
@@ -118,11 +125,11 @@ function Page({ start }: { start: StartReview }) {
   )
 }
 
-function show(query: string) {
+function show(query: string, page: { account?: boolean; rows?: WorkshopRow[] } = {}) {
   const start = vi.fn<StartReview>()
   const rendered = render(
     <MemoryRouter initialEntries={[`/gear/bike?tab=history&${query}`]}>
-      <Page start={start} />
+      <Page start={start} {...page} />
     </MemoryRouter>,
   )
   return { ...rendered, start }
@@ -254,6 +261,23 @@ describe('History route', () => {
       expect.any(Function),
       'complete',
     )
+  })
+
+  it('asks the account for equipment or a part instead of claiming that activities are missing', () => {
+    const rows = [
+      { target: { kind: 'gear', id: 'bike' }, name: 'Tour' },
+      { target, name: 'Kette', number: 4 },
+    ] as WorkshopRow[]
+    show('history=evidence', { account: true, rows })
+    const choice = screen.getByLabelText('Wessen Aktivitäten möchtest du sehen?')
+    expect(screen.queryByText('Keine Aktivitätsnachweise in dieser Auswahl.')).toBeNull()
+    expect(records).not.toHaveBeenCalledWith(expect.objectContaining({ section: 'evidence' }), true)
+    fireEvent.change(choice, { target: { value: 'part:chain' } })
+    expect(records).toHaveBeenCalledWith(
+      expect.objectContaining({ section: 'evidence', part: 'chain', gear: undefined }),
+      true,
+    )
+    expect(screen.getByText('Keine Aktivitätsnachweise in dieser Auswahl.')).toBeTruthy()
   })
 
   it('names the activities of evidence rows by their titles and an untitled one as such', () => {

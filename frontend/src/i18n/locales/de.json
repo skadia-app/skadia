@@ -7987,6 +7987,7 @@
       }
     },
     "parts": {
+      "title": "Teile",
       "loading": "Teile werden geladen …",
       "loadMore": "Mehr laden",
       "otherGroup": "Weitere Teile",
@@ -8308,7 +8309,9 @@
         "current": "Aktuelle Aktivitätsgrenze · {{at}}",
         "chooseDrifts": "Wähle die Vorgänge, die wieder an ihrer aktuellen Aktivitätsgrenze liegen sollen.",
         "chooseOne": "Wähle mindestens einen Vorgang.",
-        "untitled": "Aktivität"
+        "untitled": "Aktivität",
+        "choose": "Wessen Aktivitäten möchtest du sehen?",
+        "choosePlaceholder": "Ausrüstung oder Teil wählen"
       },
       "audit": {
         "empty": "Keine Korrekturen oder Stornos in dieser Auswahl.",
