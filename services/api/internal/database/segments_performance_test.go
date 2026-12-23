@@ -139,6 +139,45 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 	if err := db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
 		t.Fatalf("UpdateSegmentEffortRanks: %v", err)
 	}
+	// Ranks that did not change are not written again.
+	rowVersions := func() (v string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT string_agg(xmin::text, ',' ORDER BY id) FROM segment_efforts WHERE segment_id = $1`, segmentID).Scan(&v); err != nil {
+			t.Fatalf("read row versions: %v", err)
+		}
+		return v
+	}
+	written := rowVersions()
+	if err := db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentEffortRanks again: %v", err)
+	}
+	if again := rowVersions(); again != written {
+		t.Fatalf("a second run rewrote efforts: %s, before %s", again, written)
+	}
+	// An update waits for one that has not committed yet: it would take over
+	// ranks from before that one.
+	first, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback(ctx) //nolint:errcheck
+	if err := UpdateSegmentEffortRanksTx(ctx, first, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentEffortRanksTx: %v", err)
+	}
+	second, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Rollback(ctx) //nolint:errcheck
+	if _, err := second.Exec(ctx, `SET LOCAL lock_timeout = '100ms'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateSegmentEffortRanksTx(ctx, second, segmentID); !isLockTimeoutError(err) {
+		t.Fatalf("a second update beside an open one: %v, want it to wait", err)
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
 	leaderboard, err := db.GetSegmentLeaderboard(ctx, segmentID, "", nil, "", "")
 	if err != nil {
 		t.Fatalf("GetSegmentLeaderboard: %v", err)
