@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BikeSetupCreatePayload, BikeSetupUpdatePayload } from '@/api/gear'
 import type { BikeSetup } from '@/api/types'
+import { NumberField } from '../workshop/NumberField'
+import { technicalNumber } from '@/lib/technicalUnits'
 import { bikeSetupFields, serializeSetupSection, serializeTires } from './bikeSetupFields'
 
 export default function BikeSetupForm({
@@ -15,7 +17,7 @@ export default function BikeSetupForm({
   onCancel: () => void
   isSaving?: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [name, setName] = useState(setup?.name ?? '')
   const [riderWeight, setRiderWeight] = useState(setup?.rider_weight_kg?.toString() ?? '')
   const [intendedUse, setIntendedUse] = useState(setup?.intended_use ?? '')
@@ -25,7 +27,7 @@ export default function BikeSetupForm({
 
   // A refetch must not change the unit associated with a width already in the draft.
   const [initialTires] = useState(setup?.tires)
-  const [fields, setFields] = useState(() => bikeSetupFields(setup))
+  const [fields, setFields] = useState(() => bikeSetupFields(setup, i18n.language))
   function field<S extends keyof typeof fields>(section: S, key: keyof (typeof fields)[S]) {
     return {
       value: fields[section][key],
@@ -33,13 +35,15 @@ export default function BikeSetupForm({
     }
   }
 
+  const sample = (value: number) => technicalNumber(value, i18n.language, false)
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!name.trim()) return
 
     onSave({
       name: name.trim(),
-      rider_weight_kg: riderWeight ? parseFloat(riderWeight) : null,
+      rider_weight_kg: riderWeight ? Number(riderWeight) : null,
       intended_use: intendedUse.trim() || null,
       notes: notes.trim() || null,
       is_active: isActive,
@@ -68,12 +72,10 @@ export default function BikeSetupForm({
             className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
           />
         </div>
-        <SetupField
-          label={t('gearPages.setups.riderWeightKg')}
-          value={riderWeight}
-          onChange={setRiderWeight}
-          placeholder="75"
-        />
+        <label className="block">
+          <span className="block text-xs text-neutral-500 mb-1">{t('gearPages.setups.riderWeightKg')}</span>
+          <NumberField value={riderWeight} onChange={setRiderWeight} placeholder="75" className={fieldClass} />
+        </label>
         <SetupField
           label={t('gearPages.setups.intendedUse')}
           value={intendedUse}
@@ -144,32 +146,32 @@ export default function BikeSetupForm({
           <SetupField
             label={t('gearPages.setups.frontModel')}
             {...field('tires', 'front_model')}
-            placeholder="Maxxis Minion DHF"
+            placeholder={t('gearPages.setups.placeholders.tireModel')}
           />
           <SetupField
             label={t('gearPages.setups.frontWidthIn')}
             {...field('tires', 'front_width_in')}
-            placeholder="2.5"
+            placeholder={sample(2.5)}
           />
           <SetupField
             label={t('gearPages.setups.frontPressureBar')}
             {...field('tires', 'front_pressure_bar')}
-            placeholder="1.7"
+            placeholder={sample(1.7)}
           />
           <SetupField
             label={t('gearPages.setups.rearModel')}
             {...field('tires', 'rear_model')}
-            placeholder="Maxxis Dissector"
+            placeholder={t('gearPages.setups.placeholders.tireModel')}
           />
           <SetupField
             label={t('gearPages.setups.rearWidthIn')}
             {...field('tires', 'rear_width_in')}
-            placeholder="2.4"
+            placeholder={sample(2.4)}
           />
           <SetupField
             label={t('gearPages.setups.rearPressureBar')}
             {...field('tires', 'rear_pressure_bar')}
-            placeholder="1.8"
+            placeholder={sample(1.8)}
           />
         </div>
       </SetupSection>
@@ -184,7 +186,7 @@ export default function BikeSetupForm({
           <SetupField
             label={t('gearPages.setups.saddleModel')}
             {...field('contact_points', 'saddle_model')}
-            placeholder="Ergon SM Sport"
+            placeholder={t('gearPages.setups.placeholders.saddleModel')}
           />
           <SetupField
             label={t('gearPages.setups.stemLengthMm')}
@@ -295,6 +297,9 @@ export default function BikeSetupForm({
     </form>
   )
 }
+
+const fieldClass =
+  'w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100'
 
 interface SetupSectionProps {
   label: string

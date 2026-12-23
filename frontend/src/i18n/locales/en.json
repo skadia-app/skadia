@@ -7216,7 +7216,9 @@
         "intendedUse": "e.g. bike park, tour, race",
         "name": "e.g. park setup",
         "notes": "Setup notes",
-        "padType": "e.g. metallic"
+        "padType": "e.g. metallic",
+        "tireModel": "e.g. aggressive knobby",
+        "saddleModel": "e.g. 145 mm saddle"
       },
       "sagPercent": "Sag (%)",
       "flipchip": {
@@ -10576,7 +10578,9 @@
     },
     "reenter": "This value can’t be converted. Enter it again in {{unit}}.",
     "invalid": "Enter a number.",
-    "invalidWhole": "Enter a whole number without separators."
+    "invalidWhole": "Enter a whole number without separators.",
+    "atLeast": "Enter {{value}} or more.",
+    "atMost": "Enter {{value}} or less."
   },
   "activityTables": {
     "splits": {

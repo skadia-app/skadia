@@ -7216,7 +7216,9 @@
         "intendedUse": "es. bike park, tour, gara",
         "name": "es. setup park",
         "notes": "Note setup",
-        "padType": "es. metalliche"
+        "padType": "es. metalliche",
+        "tireModel": "es. tassellatura pronunciata",
+        "saddleModel": "es. sella 145 mm"
       },
       "sagPercent": "Affondamento (%)",
       "flipchip": {
@@ -10576,7 +10578,9 @@
     },
     "reenter": "Questo valore non si può convertire. Inseriscilo di nuovo in {{unit}}.",
     "invalid": "Inserisci un numero.",
-    "invalidWhole": "Inserisci un numero intero senza separatori."
+    "invalidWhole": "Inserisci un numero intero senza separatori.",
+    "atLeast": "Inserisci almeno {{value}}.",
+    "atMost": "Inserisci al massimo {{value}}."
   },
   "activityTables": {
     "splits": {

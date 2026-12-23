@@ -7216,7 +7216,9 @@
         "intendedUse": "p. ej. bike park, ruta, carrera",
         "name": "p. ej. ajuste park",
         "notes": "Notas del ajuste",
-        "padType": "p. ej. metálicas"
+        "padType": "p. ej. metálicas",
+        "tireModel": "p. ej. tacos agresivos",
+        "saddleModel": "p. ej. sillín 145 mm"
       },
       "sagPercent": "Hundimiento (%)",
       "flipchip": {
@@ -10576,7 +10578,9 @@
     },
     "reenter": "Este valor no se puede convertir. Introdúcelo de nuevo en {{unit}}.",
     "invalid": "Introduce un número.",
-    "invalidWhole": "Introduce un número entero sin separadores."
+    "invalidWhole": "Introduce un número entero sin separadores.",
+    "atLeast": "Introduce como mínimo {{value}}.",
+    "atMost": "Introduce como máximo {{value}}."
   },
   "activityTables": {
     "splits": {

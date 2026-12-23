@@ -7216,7 +7216,9 @@
         "intendedUse": "z. B. Bikepark, Tour, Rennen",
         "name": "z. B. Park-Setup",
         "notes": "Notizen zum Setup",
-        "padType": "z. B. metallisch"
+        "padType": "z. B. metallisch",
+        "tireModel": "z. B. grobes Stollenprofil",
+        "saddleModel": "z. B. Sattel 145 mm"
       },
       "sagPercent": "Sag (%)",
       "flipchip": {
@@ -10576,7 +10578,9 @@
     },
     "reenter": "Der Wert lässt sich nicht umrechnen. Gib ihn in {{unit}} neu ein.",
     "invalid": "Gib eine Zahl ein.",
-    "invalidWhole": "Gib eine ganze Zahl ohne Punkt oder Komma ein."
+    "invalidWhole": "Gib eine ganze Zahl ohne Punkt oder Komma ein.",
+    "atLeast": "Gib mindestens {{value}} ein.",
+    "atMost": "Gib höchstens {{value}} ein."
   },
   "activityTables": {
     "splits": {
