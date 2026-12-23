@@ -630,3 +630,20 @@ func TestBuildIsochroneQueriesUsePgRoutingOnly(t *testing.T) {
 		t.Fatalf("distance SQL must use pgr_drivingDistance:\n%s", distanceSQL)
 	}
 }
+
+func TestExecuteQueryCoverageFailureDoesNotNameTheAddress(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	oldBase := routeAPIBaseURL
+	routeAPIBaseURL = server.URL
+	t.Cleanup(func() { routeAPIBaseURL = oldBase })
+	server.Close()
+
+	result, err := executeQueryCoverage(t.Context(), &Deps{}, "", json.RawMessage(`{"lat":12.3456,"lon":65.4321,"layers":"forest"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, _ := result.(map[string]any)["error"].(string)
+	if !strings.HasPrefix(message, "Coverage query unavailable: ") || !strings.Contains(message, "refused") || strings.Contains(message, "12.34") {
+		t.Errorf("error = %q, want the reason without the address", message)
+	}
+}

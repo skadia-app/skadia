@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const (
@@ -61,13 +63,14 @@ func fetchDEMBatch(ctx context.Context, lats, lngs []float64) ([]float64, error)
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, outbound.WithoutURL(err)
 	}
 	req.Header.Set("User-Agent", "Skadia/1.0")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		// The error repeats the address with the coordinates, and callers log it.
+		return nil, outbound.WithoutURL(err)
 	}
 	defer resp.Body.Close()
 
@@ -77,7 +80,7 @@ func fetchDEMBatch(ctx context.Context, lats, lngs []float64) ([]float64, error)
 
 	var data demResponse
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, err
+		return nil, outbound.WithoutURL(err)
 	}
 
 	if len(data.Elevation) != len(lats) {

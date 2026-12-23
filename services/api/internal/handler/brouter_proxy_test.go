@@ -999,3 +999,48 @@ func haversineM(lat1, lon1, lat2, lon2 float64) float64 {
 		math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*math.Sin(dLon/2)*math.Sin(dLon/2)
 	return R * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
+
+func TestRouteViabrouterDoesNotLogWaypoints(t *testing.T) {
+	tests := map[string]struct {
+		answer     http.HandlerFunc
+		wantStatus string
+		wantInLog  []string
+	}{
+		"no answer": {func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		}, "brouter_unavailable", []string{"BRouter request failed", "EOF"}},
+		"answer repeats the address": {func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, r.URL.String(), http.StatusBadGateway)
+		}, routeStatusNoRoute, []string{"BRouter returned non-200", "status=502", "failure=" + routeStatusNoRoute}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			capabilities.InvalidateCache()
+			t.Cleanup(capabilities.InvalidateCache)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// The check of the service asks without these waypoints.
+				if strings.Contains(r.URL.Query().Get("lonlats"), "65.4321") {
+					tt.answer(w, r)
+				}
+			}))
+			defer server.Close()
+			logs := captureLogs(t)
+
+			h := &Handler{Config: &HandlerConfig{DeploymentProfile: "full", BRouterURL: server.URL}}
+			w := httptest.NewRecorder()
+			h.RouteViabrouter(w, newBRouterProxyTestRequest(`{"waypoints": [[12.3456,65.4321],[12.4567,65.5432]], "profile": "fastbike"}`))
+
+			if !strings.Contains(w.Body.String(), tt.wantStatus) {
+				t.Fatalf("body = %s, want %s", w.Body.String(), tt.wantStatus)
+			}
+			for _, want := range tt.wantInLog {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("the log lacks %q: %s", want, logs.String())
+				}
+			}
+			if strings.Contains(logs.String(), "12.3456") || strings.Contains(logs.String(), "65.4321") {
+				t.Errorf("the log names a waypoint: %s", logs.String())
+			}
+		})
+	}
+}

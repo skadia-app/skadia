@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // weatherParams are the hourly fields we request from Open-Meteo.
@@ -85,11 +86,12 @@ func fetchSingle(ctx context.Context, client *http.Client, endpoint, modelID str
 	apiURL := endpoint + "?" + params.Encode()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, outbound.WithoutURL(err)
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return nil, err
+		// The error repeats the address with the coordinates, and callers log it.
+		return nil, outbound.WithoutURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -98,7 +100,7 @@ func fetchSingle(ctx context.Context, client *http.Client, endpoint, modelID str
 
 	var data openMeteoResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&data); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+		return nil, fmt.Errorf("decode response: %w", outbound.WithoutURL(err))
 	}
 
 	h := data.Hourly
