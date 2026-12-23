@@ -7170,7 +7170,13 @@
     },
     "care": {
       "title": "Plan d’entretien",
+      "today": "État du jour · {{date}}",
       "stateHeading": "{{state}} · {{count}}",
+      "tabs": {
+        "tasks": "Tâches",
+        "measurements": "Mesures",
+        "log": "Journal d’entretien"
+      },
       "actions": {
         "complete": "Enregistrer",
         "completeFor": "Enregistrer l’exécution : {{name}}",
@@ -7181,8 +7187,10 @@
         "setLimit": "Définir un seuil",
         "addCondition": "Ajouter une condition",
         "removeCondition": "Supprimer la condition",
+        "more": "Afficher la suite",
         "clarify": "Clarifier l’état",
-        "clarifyFor": "Clarifier l’état : {{name}}"
+        "clarifyFor": "Clarifier l’état : {{name}}",
+        "showAll": "Afficher toutes les tâches"
       },
       "fields": {
         "name": "Nom de la tâche",

@@ -7170,7 +7170,13 @@
     },
     "care": {
       "title": "Piano di manutenzione",
+      "today": "Situazione di oggi · {{date}}",
       "stateHeading": "{{state}} · {{count}}",
+      "tabs": {
+        "tasks": "Interventi",
+        "measurements": "Misurazioni",
+        "log": "Registro di manutenzione"
+      },
       "actions": {
         "complete": "Registra",
         "completeFor": "Registra il completamento: {{name}}",
@@ -7181,8 +7187,10 @@
         "setLimit": "Imposta una soglia",
         "addCondition": "Aggiungi condizione",
         "removeCondition": "Rimuovi condizione",
+        "more": "Mostra altro",
         "clarify": "Chiarisci lo stato",
-        "clarifyFor": "Chiarisci lo stato: {{name}}"
+        "clarifyFor": "Chiarisci lo stato: {{name}}",
+        "showAll": "Mostra tutte le attività"
       },
       "fields": {
         "name": "Nome dell’intervento",

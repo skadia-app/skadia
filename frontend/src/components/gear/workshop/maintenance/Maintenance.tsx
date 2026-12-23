@@ -1,17 +1,158 @@
-import { useState } from 'react'
+import { History, Plus, Repeat2, Ruler, Wrench } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { TargetName } from './CareLists'
+import { useAuthSessionRevision } from '@/lib/authSession'
+import { useCurrentUserId } from '@/providers/UserProvider'
+import { MeasurementList, TargetName, WorkLog } from './CareLists'
 import { targetKey, nameOf } from '../rows'
-import { fieldClass, inputClass, secondaryClass } from '../controls'
+import { fieldClass, inputClass, mutedClass, primaryClass, secondaryClass } from '../controls'
+import { deletableEvent } from './commands'
 import { DeleteCareEditor } from './DeleteCareEditor'
 import { MeasurementEditor } from './MeasurementEditor'
 import { TaskEditor } from './TaskEditor'
-import type { CareChange, CareEditor, MaintenanceProps } from './types'
+import { TaskList } from './TaskList'
+import type { CareChange, CareEditor, CareTab, CareView, MaintenanceProps } from './types'
+import type { CareSection } from '@/api/workshop'
 import { useCareEditorRecords } from './useCareEditorRecords'
 import { WorkEditor } from './WorkEditor'
-import { ReadState } from '../readState'
+import { ReadState, SkeletonRows } from '../readState'
 import { useCareRow } from '../useCareRow'
+import { partDate } from '../dates'
 import { WorkshopDialog } from '../WorkshopDialog'
+
+const tabs: CareTab[] = ['tasks', 'measurements', 'log']
+const tabIcons = { tasks: Wrench, measurements: Ruler, log: History, rotation: Repeat2 }
+const listActions = {
+  tasks: { heading: 'addTask', action: 'addWork' },
+  measurements: { heading: 'addSeries', action: 'addReading' },
+  log: { action: 'addWork' },
+} as const
+
+export function WorkshopMaintenance(props: MaintenanceProps) {
+  const account = useCurrentUserId()
+  const session = useAuthSessionRevision()
+  return <MaintenancePanel key={`${account}:${session}`} {...props} />
+}
+
+function MaintenancePanel(props: MaintenanceProps) {
+  const { t, i18n } = useTranslation()
+  const { rows, zone, now, events, points, onTargetSelect, hasMore, onLoadMore, focusId } = props
+  const [localTab, setLocalTab] = useState<CareView>('tasks')
+  const [editor, edit] = useState<CareEditor | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const requestedTab = props.tab ?? localTab
+  const tab = requestedTab === 'rotation' && !props.rotation ? 'tasks' : requestedTab
+
+  function selectTab(value: CareView) {
+    setLocalTab(value)
+    props.onTabChange?.(value)
+  }
+
+  useEffect(() => {
+    if (editor || !focusId || !panel.current) return
+    const node = Array.from(panel.current.querySelectorAll<HTMLElement>('[data-care-id]')).find(
+      el => el.dataset.careId === focusId,
+    )
+    if (node) {
+      node.focus({ preventScroll: true })
+      node.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [editor, tab, focusId, rows, events])
+
+  const section: CareSection | undefined = tab === 'measurements' ? 'points' : tab === 'log' ? 'events' : undefined
+  const heading = tab === 'tasks' || tab === 'measurements' ? listActions[tab].heading : undefined
+  const action = tab === 'rotation' ? undefined : listActions[tab].action
+  const today = partDate(now, zone, i18n.language)
+  const listProps = { rows, zone, edit, onTargetSelect }
+
+  const edited = editor?.kind === 'event' || editor?.kind === 'deleteEvent' ? editor.event : undefined
+  const assemblyWork = edited && !deletableEvent(edited) ? edited : undefined
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold">{t('workshop.care.title')}</h3>
+          <p className={mutedClass}>{t('workshop.care.today', { date: today })}</p>
+        </div>
+        {!!rows.length && action && (
+          <div className="flex flex-wrap gap-2">
+            {heading && (
+              <button
+                type="button"
+                className={secondaryClass}
+                onClick={() => edit({ kind: tab === 'tasks' ? 'task' : 'series' })}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                {t(`workshop.care.actions.${heading}`)}
+              </button>
+            )}
+            <button
+              type="button"
+              className={primaryClass}
+              onClick={() => edit({ kind: tab === 'measurements' ? 'point' : 'event' })}
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              {t(`workshop.care.actions.${action}`)}
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="rounded-xl border border-neutral-200 dark:border-neutral-800">
+        {/* The sub-tabs wrap on phones, so none of them lies out of view. */}
+        <nav
+          className="flex flex-wrap gap-x-1 border-b border-neutral-200 px-3 max-sm:px-1 dark:border-neutral-800"
+          aria-label={t('workshop.care.title')}
+        >
+          {(props.rotation ? [...tabs, 'rotation' as const] : tabs).map(name => {
+            const Icon = tabIcons[name]
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-current={tab === name ? 'page' : undefined}
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-3 text-sm max-sm:px-2 font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT ${tab === name ? 'border-accent-DEFAULT text-accent-DEFAULT' : 'border-transparent text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'}`}
+                onClick={() => selectTab(name)}
+              >
+                <Icon className="size-4 max-sm:hidden" aria-hidden="true" />
+                {name === 'rotation' ? t('workshop.rotation.title') : t(`workshop.care.tabs.${name}`)}
+              </button>
+            )
+          })}
+        </nav>
+        <div ref={panel} className="space-y-4 p-4">
+          {tab !== 'rotation' && props.listStatus}
+          {props.loading && tab !== 'rotation' && <SkeletonRows rows={4} />}
+          {tab === 'tasks' && !props.listStatus && !props.loading && <TaskList {...listProps} />}
+          {tab === 'measurements' && !props.listStatus && <MeasurementList {...listProps} points={points ?? []} />}
+          {tab === 'log' && !props.listStatus && (
+            <WorkLog {...listProps} events={events ?? []} correctsWork={!!props.renderWorkCorrection} />
+          )}
+          {tab === 'rotation' && props.rotation?.({ focusId, edit })}
+          {section && hasMore?.[section] && onLoadMore && (
+            <button type="button" className={secondaryClass} onClick={() => onLoadMore(section)}>
+              {t('workshop.care.actions.more')}
+            </button>
+          )}
+        </div>
+      </div>
+      {editor &&
+        createPortal(
+          assemblyWork ? (
+            props.renderWorkCorrection?.({
+              event: assemblyWork,
+              mode: editor.kind === 'event' ? 'correct' : 'cancel',
+              onClose: () => edit(null),
+            })
+          ) : (
+            <EditorDialog editor={editor} props={props} onClose={() => edit(null)} />
+          ),
+          document.body,
+        )}
+    </section>
+  )
+}
 
 /** A new task or entry carries the name of the action that opened it. */
 function editorTitle(editor: CareEditor) {

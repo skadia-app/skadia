@@ -7170,7 +7170,13 @@
     },
     "care": {
       "title": "Plan de mantenimiento",
+      "today": "Estado de hoy · {{date}}",
       "stateHeading": "{{state}} · {{count}}",
+      "tabs": {
+        "tasks": "Tareas",
+        "measurements": "Mediciones",
+        "log": "Registro de mantenimiento"
+      },
       "actions": {
         "complete": "Registrar",
         "completeFor": "Registrar la finalización: {{name}}",
@@ -7181,8 +7187,10 @@
         "setLimit": "Definir un límite",
         "addCondition": "Añadir condición",
         "removeCondition": "Quitar condición",
+        "more": "Mostrar más",
         "clarify": "Aclarar el estado",
-        "clarifyFor": "Aclarar el estado: {{name}}"
+        "clarifyFor": "Aclarar el estado: {{name}}",
+        "showAll": "Mostrar todas las tareas"
       },
       "fields": {
         "name": "Nombre de la tarea",
