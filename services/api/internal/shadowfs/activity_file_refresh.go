@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -104,40 +102,11 @@ func RefreshActivityFilePath(ctx context.Context, req ActivityFileRefreshRequest
 		}
 	}()
 
-	root, err := os.OpenRoot(req.BasePath)
-	if err != nil {
-		return false, fmt.Errorf("shadowfs: activity refresh open root: %w", err)
-	}
-	defer root.Close()
-
-	oldRel := filepath.Clean(rendered.OldPath)
-	if err := ValidateRelPath(req.BasePath, oldRel); err != nil {
-		return false, fmt.Errorf("shadowfs: activity refresh source validation: %w", err)
-	}
-	newRel, err := copyActivityFileWithCollisionRetry(root, req.BasePath, oldRel, rendered.NewPath)
-	if err != nil {
-		return false, err
-	}
-	cmd, err = conn.Exec(ctx,
-		`UPDATE user_files SET storage_path = $1, is_renaming = false, updated_at = NOW()
-		 WHERE id = $2 AND user_id = $3 AND storage_backend = 'local' AND storage_path = $4`,
-		newRel, rendered.FileID, req.UserID, rendered.OldPath)
-	if err != nil {
-		_ = root.Remove(filepath.Clean(newRel))
-		return false, fmt.Errorf("shadowfs: activity refresh update storage_path: %w", err)
-	}
-	if cmd.RowsAffected() != 1 {
-		_ = root.Remove(filepath.Clean(newRel))
-		return false, fmt.Errorf("shadowfs: activity refresh update storage_path affected %d rows", cmd.RowsAffected())
+	file := LocalFile{BasePath: req.BasePath, ID: rendered.FileID, UserID: req.UserID, Path: rendered.OldPath}
+	if _, err := file.Relocate(ctx, req.Pool, rendered.NewPath, ""); err != nil {
+		return false, fmt.Errorf("shadowfs: activity refresh: %w", err)
 	}
 	clearRenaming = false
-	if err := root.Remove(oldRel); err != nil && !os.IsNotExist(err) {
-		slog.Warn("shadowfs: activity refresh remove old file failed", "file_id", rendered.FileID, "reason", importdiag.LogReason(err))
-	}
-	if renderedHasSidecar(ctx, req.Pool, rendered.FileID, req.UserID) {
-		moveMetaSidecarInRoot(root, oldRel, filepath.Clean(newRel))
-	}
-	cleanEmptyDirs(filepath.Dir(filepath.Join(req.BasePath, oldRel)), req.BasePath)
 	return true, nil
 }
 
@@ -207,7 +176,10 @@ func RenderActivityFilePath(ctx context.Context, req ActivityFileRefreshRequest)
 	rendered := req.Renderer.RenderPath("activity", schema, tags, ext)
 	targetRel := filepath.Join(userDir, DirForType("activity"), rendered)
 	if targetRel != row.storagePath && req.BasePath != "" {
-		targetRel = ResolveCollision(req.BasePath, targetRel)
+		targetRel, err = freeName(ctx, req.Pool, req.BasePath, targetRel, row.storagePath)
+		if err != nil {
+			return ActivityFilePathRender{}, err
+		}
 	}
 	return ActivityFilePathRender{
 		FileID:         row.fileID,
@@ -252,76 +224,4 @@ func loadActivityFileRefreshRow(ctx context.Context, pool *pgxpool.Pool, userID,
 		&row.elevationGainM, &row.isElectric, &row.isIndoor, &row.isVirtual, &row.isCommute,
 	)
 	return row, err
-}
-
-func renderedHasSidecar(ctx context.Context, pool *pgxpool.Pool, fileID, userID string) bool {
-	var hasSidecar bool
-	err := pool.QueryRow(ctx,
-		`SELECT has_sidecar FROM user_files WHERE id = $1 AND user_id = $2`,
-		fileID, userID).Scan(&hasSidecar)
-	return err == nil && hasSidecar
-}
-
-func copyActivityFileWithCollisionRetry(root *os.Root, basePath, oldRel, targetRel string) (string, error) {
-	rel := targetRel
-	for range 10 {
-		if err := ValidateRelPath(basePath, rel); err != nil {
-			return "", fmt.Errorf("shadowfs: activity refresh target validation: %w", err)
-		}
-		cleanRel := filepath.Clean(rel)
-		if dir := filepath.Dir(cleanRel); dir != "." {
-			if err := root.MkdirAll(dir, 0o755); err != nil {
-				return "", fmt.Errorf("shadowfs: activity refresh mkdir: %w", err)
-			}
-		}
-		if err := copyFileExclusiveInRoot(root, oldRel, cleanRel); err != nil {
-			if errors.Is(err, os.ErrExist) {
-				rel = ResolveCollision(basePath, rel)
-				continue
-			}
-			_ = root.Remove(cleanRel)
-			return "", fmt.Errorf("shadowfs: activity refresh copy: %w", err)
-		}
-		return rel, nil
-	}
-	return "", fmt.Errorf("shadowfs: activity refresh collision retry exhausted")
-}
-
-func copyFileExclusiveInRoot(root *os.Root, srcRel, dstRel string) (retErr error) {
-	in, err := root.Open(srcRel)
-	if err != nil {
-		return fmt.Errorf("open src: %w", err)
-	}
-	defer in.Close()
-
-	out, err := root.OpenFile(dstRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return fmt.Errorf("create dst: %w", err)
-	}
-	defer func() {
-		if cerr := out.Close(); retErr == nil {
-			retErr = cerr
-		}
-	}()
-	if _, err := io.Copy(out, in); err != nil {
-		return fmt.Errorf("copy: %w", err)
-	}
-	return nil
-}
-
-func moveMetaSidecarInRoot(root *os.Root, oldMainRel, newMainRel string) {
-	oldSidecar := oldMainRel + ".meta"
-	newSidecar := newMainRel + ".meta"
-	if _, err := root.Stat(oldSidecar); os.IsNotExist(err) {
-		return
-	}
-	if dir := filepath.Dir(newSidecar); dir != "." {
-		if err := root.MkdirAll(dir, 0o755); err != nil {
-			slog.Warn("shadowfs: activity refresh sidecar mkdir failed", "reason", importdiag.LogReason(err))
-			return
-		}
-	}
-	if err := root.Rename(oldSidecar, newSidecar); err != nil {
-		slog.Warn("shadowfs: activity refresh sidecar rename failed", "reason", importdiag.LogReason(err))
-	}
 }

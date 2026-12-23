@@ -776,58 +776,20 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 
 	switch backend {
 	case "local":
-		if err := ValidateRelPath(u.basePath, storagePath); err != nil {
-			return err
-		}
-		fullPath := filepath.Join(u.basePath, storagePath)
-		dir := filepath.Dir(storagePath)
 		base := filepath.Base(storagePath)
 		ext := filepath.Ext(base)
-		stem := strings.TrimSuffix(base, ext)
-
-		archiveRel := filepath.Join(dir, "_archive", stem+"_v1"+ext)
-		archiveRel = ResolveCollision(u.basePath, archiveRel)
-		archiveFull := filepath.Join(u.basePath, archiveRel)
-
-		if err := ValidateRelPath(u.basePath, archiveRel); err != nil {
-			return err
-		}
-
-		if err := os.MkdirAll(filepath.Dir(archiveFull), 0o755); err != nil {
-			return fmt.Errorf("shadowfs: mkdir archive: %w", err)
-		}
-
-		// Set is_renaming=true BEFORE os.Rename so reconciler can recover crashed archives.
-		_, err = u.pool.Exec(ctx,
-			`UPDATE user_files SET is_renaming = true, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
-			fileID, userID)
+		wanted := filepath.Join(filepath.Dir(storagePath), "_archive", strings.TrimSuffix(base, ext)+"_v1"+ext)
+		file := LocalFile{BasePath: u.basePath, ID: fileID, UserID: userID, Path: storagePath}
+		archived, err := file.Relocate(ctx, u.pool, wanted,
+			`, status = 'archived', replaced_by = $5, has_sidecar = false`, replacedByID)
 		if err != nil {
-			return fmt.Errorf("shadowfs: set is_renaming: %w", err)
-		}
-
-		if err := os.Rename(fullPath, archiveFull); err != nil {
-			_, _ = u.pool.Exec(ctx,
-				`UPDATE user_files SET is_renaming = false, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
-				fileID, userID)
-			return fmt.Errorf("shadowfs: rename to archive: %w", err)
+			return fmt.Errorf("shadowfs: archive: %w", err)
 		}
 
 		// Delete companion sidecar (best-effort): archived activities are re-processed on
-		// restore, so the companion will be regenerated. Avoids stale .meta at the old path.
+		// restore, so the companion will be regenerated.
 		if hasSidecar {
-			_ = deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
-		}
-
-		// Clean empty source directories.
-		cleanEmptyDirs(filepath.Dir(fullPath), u.basePath)
-
-		_, err = u.pool.Exec(ctx,
-			`UPDATE user_files SET storage_path = $1, status = 'archived', replaced_by = $2,
-			 is_renaming = false, has_sidecar = false, updated_at = NOW()
-			 WHERE id = $3 AND user_id = $4`,
-			archiveRel, replacedByID, fileID, userID)
-		if err != nil {
-			return fmt.Errorf("shadowfs: update archive record: %w", err)
+			_ = deleteInlineCompanions(ctx, be, archived, fileType, u.bucketOpts(fileType))
 		}
 
 	case "s3":

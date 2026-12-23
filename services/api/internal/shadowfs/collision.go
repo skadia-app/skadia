@@ -13,18 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-// ResolveCollision appends _1, _2 etc. to the file stem if a file already
-// exists at basePath + relativePath. Returns the collision-free relative path.
-func ResolveCollision(basePath, relativePath string) string {
-	for i := range 1000 {
-		name := numberedName(relativePath, i)
-		if _, err := os.Lstat(filepath.Join(basePath, name)); errors.Is(err, os.ErrNotExist) {
-			return name
-		}
-	}
-	return numberedName(relativePath, 1000)
-}
-
 // freeName returns path or, if that is taken, the next name (_1, _2, …) that
 // neither a file of the local storage nor a record has. The file of a record
 // can be missing. If the search gets to own, the present name of the file, it

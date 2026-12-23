@@ -280,39 +280,6 @@ func TestRenderActivityFilePathUsesDisplayTitlePolicy(t *testing.T) {
 	}
 }
 
-func TestCopyActivityFileWithCollisionRetry(t *testing.T) {
-	basePath := t.TempDir()
-	oldRel := "old.fit"
-	oldFull := filepath.Join(basePath, oldRel)
-	if err := os.WriteFile(oldFull, []byte("activity"), 0o644); err != nil {
-		t.Fatalf("write old: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(basePath, "target.fit"), []byte("existing"), 0o644); err != nil {
-		t.Fatalf("write collision: %v", err)
-	}
-
-	root, err := os.OpenRoot(basePath)
-	if err != nil {
-		t.Fatalf("open root: %v", err)
-	}
-	defer root.Close()
-
-	gotRel, err := copyActivityFileWithCollisionRetry(root, basePath, oldRel, "target.fit")
-	if err != nil {
-		t.Fatalf("copyActivityFileWithCollisionRetry: %v", err)
-	}
-	if gotRel != "target_1.fit" {
-		t.Fatalf("got rel %q, want target_1.fit", gotRel)
-	}
-	got, err := os.ReadFile(filepath.Join(basePath, gotRel))
-	if err != nil {
-		t.Fatalf("read copied file: %v", err)
-	}
-	if string(got) != "activity" {
-		t.Fatalf("copied content = %q, want activity", got)
-	}
-}
-
 func insertActivityRefreshUser(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	var userID string

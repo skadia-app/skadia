@@ -142,6 +142,25 @@ func TestRelocate(t *testing.T) {
 			}
 		}
 	})
+	t.Run("interrupted rename", func(t *testing.T) {
+		l := start(t)
+		rec := put(t, l, "moved")
+		if _, err := pool.Exec(t.Context(), `UPDATE user_files SET is_renaming = true, storage_path = 'old.fit' WHERE id = $1`, rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(os.Rename(filepath.Join(l.base, rec.StoragePath), filepath.Join(l.base, "old.fit")),
+			os.WriteFile(filepath.Join(l.base, "old.fit.meta"), []byte("{}"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		job := NewReconcileJob(pool, NewLocalBackend(l.base), nil, l.base, nil, NewSchemaRenderer(), nil, 1)
+		if err := job.checkRenameCleanup(t.Context(), &ReconcileResult{}); err != nil {
+			t.Fatal(err)
+		}
+		path := check(t, l, rec, "moved")
+		if _, err := os.Stat(filepath.Join(l.base, path+".meta")); err != nil || path == "old.fit" {
+			t.Errorf("moved to %s, sidecar: %v", path, err)
+		}
+	})
 	t.Run("a record without file has the name", func(t *testing.T) {
 		l := start(t)
 		other, rec := put(t, l, "missing"), put(t, l, "moved")
@@ -187,6 +206,22 @@ func TestRelocate(t *testing.T) {
 		check(t, l, rec, "moved")
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Errorf("old name: %v", err)
+		}
+	})
+	t.Run("archive", func(t *testing.T) {
+		l := start(t)
+		store := onceTestStore(t, "local", l.base, NewLocalBackend(l.base), 0)
+		first, second := put(t, l, "first"), put(t, l, "second")
+		stem := strings.TrimSuffix(filepath.Base(first.StoragePath), ".fit")
+		taken := filepath.Join(filepath.Dir(first.StoragePath), "_archive", stem+"_v1.fit")
+		if _, err := pool.Exec(t.Context(), `UPDATE user_files SET storage_path = $1 WHERE id = $2`, taken, second.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Archive(t.Context(), l.userID, first.ID, second.ID); err != nil {
+			t.Fatal(err)
+		}
+		if path := check(t, l, first, "first"); path == taken || filepath.Base(filepath.Dir(path)) != "_archive" {
+			t.Errorf("archived as %s", path)
 		}
 	})
 }
