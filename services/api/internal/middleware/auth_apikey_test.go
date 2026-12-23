@@ -360,7 +360,7 @@ func TestAPIKeyAuth_StatesSettingsRateLimitsAndTouch(t *testing.T) {
 	}
 
 	// 5. Invalid-key brute-force limiter: IPv6 /64 normalization + non-consuming IsLimited.
-	bfRL := &middleware.RateLimiter{}
+	bfRL := middleware.NewStoppedRateLimiter()
 	bfMW := middleware.NewAuthMiddleware(secret, db, nil, bfRL, context.Background())
 	bfHandler := bfMW.Middleware(next)
 	// Burst is 20: 20 bad requests from different hosts in the same /64 exhaust the bucket.
@@ -385,7 +385,7 @@ func TestAPIKeyAuth_StatesSettingsRateLimitsAndTouch(t *testing.T) {
 	}
 
 	// 6. Per-API-key rate limit (burst 60): 60 valid requests pass, 61st returns 429.
-	keyRL := &middleware.RateLimiter{}
+	keyRL := middleware.NewStoppedRateLimiter()
 	keyMW := middleware.NewAuthMiddleware(secret, db, nil, keyRL, context.Background())
 	keyHandler := keyMW.Middleware(next)
 	for i := range 60 {
@@ -416,7 +416,7 @@ func TestAPIKeyAuth_StatesSettingsRateLimitsAndTouch(t *testing.T) {
 	for _, k := range aggKeys {
 		insertTestAPIKey(t, db, userID, k, []string{"activities:read"}, nil, nil)
 	}
-	aggRL := &middleware.RateLimiter{}
+	aggRL := middleware.NewStoppedRateLimiter()
 	aggMW := middleware.NewAuthMiddleware(secret, db, nil, aggRL, context.Background())
 	aggHandler := aggMW.Middleware(next)
 	for i := range 120 {
@@ -439,7 +439,7 @@ func TestAPIKeyAuth_StatesSettingsRateLimitsAndTouch(t *testing.T) {
 	}
 
 	// 6c. Malformed ska_ key length rejected before DB lookup and charges failKey.
-	shortRL := &middleware.RateLimiter{}
+	shortRL := middleware.NewStoppedRateLimiter()
 	shortMW := middleware.NewAuthMiddleware(secret, db, nil, shortRL, context.Background())
 	for range 20 {
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/activities", nil)
