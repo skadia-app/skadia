@@ -56,6 +56,14 @@ func (e *Engine) runSingleTXPhase(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Equipment and its records are written in phases 3, 4 and 6. Wait for
+	// other workshop writers there instead of failing single rows.
+	if phase == 3 || phase == 4 || phase == 6 {
+		if err := database.LockWorkshopAssignmentsTx(ctx, tx, input.TargetUserID); err != nil {
+			return err
+		}
+	}
+
 	// Acquire the per-user tag/automation lifecycle advisory lock before any
 	// table row locks in phases that mutate tags, junctions, or rules.
 	if phase == 2 || phase == 6 || phase == 9 {
@@ -68,7 +76,8 @@ func (e *Engine) runSingleTXPhase(
 	}
 
 	if phase == 4 && result.gear != nil {
-		// Numbers the account assigned before this phase adds parts.
+		// Capture the destination allocator before the archive restores its
+		// own in this phase.
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM workshop_accounts WHERE user_id=$1 AND last_part_number>0)`, input.TargetUserID).Scan(&result.gear.hasNumbers); err != nil {
 			return fmt.Errorf("check existing component numbers: %w", err)
 		}

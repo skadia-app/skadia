@@ -151,6 +151,10 @@ func (e *Engine) prepareRow(
 	case "segments":
 		out["visibility"] = "private"
 		out["access_scope_id"] = nil
+	case "workshop_accounts":
+		// Activation and preview revisions are local to the destination.
+		out["taken_over_at"] = nil
+		out["revision"] = 0
 	case "chat_sessions":
 		// A per-session write-trust grant is consent given in the source
 		// account; the imported account confirms each write again. The

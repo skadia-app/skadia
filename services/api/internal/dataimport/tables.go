@@ -242,6 +242,10 @@ func allTables() []tableSpec {
 
 		// ── Phase 4: FK to Phase 3 ─────────────────────────────────────────────
 
+		// The part number allocator commits with the parts it numbers. A
+		// restart after an interrupted phase then sees the same destination
+		// allocator as the first attempt and keeps the archive numbers.
+		{Name: "workshop_accounts", Phase: 4, IgnoreConflicts: true},
 		{
 			Name:     "gear_components",
 			Phase:    4,
@@ -727,6 +731,7 @@ func ImportCoverageTableNamesForGDPRGuard() map[string]bool {
 		covered[spec.Name] = true
 	}
 	for _, table := range []string{
+		"workshop_requests", "workshop_operations", // restored as one journal after reference resolution
 		"users",      // data/profile.json is handled by runPhase1.
 		"user_files", // metadata plus blobs are handled by importAllFiles.
 	} {

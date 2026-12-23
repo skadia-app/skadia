@@ -3,6 +3,7 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // ---------------------------------------------------------------------------
@@ -169,6 +171,12 @@ func (e *Engine) importTable(
 		systemRule := spec.Name == "automation_rules" && boolValue(rawRow["is_system"])
 		var normalizeErr error
 		rawRow, normalizeErr = normalizeSportTaxonomyImportRow(spec.Name, rawRow, targetCols)
+		if spec.Name == "workshop_accounts" {
+			zone, _ := stringVal(rawRow["zone"])
+			if _, err := timezone.Load(zone); err != nil {
+				normalizeErr = errors.New("invalid workshop time zone")
+			}
+		}
 		if spec.Name == "activity_gear_assignments" {
 			normalizeErr = result.gear.recordAssignment(rawRow, idMap)
 		}

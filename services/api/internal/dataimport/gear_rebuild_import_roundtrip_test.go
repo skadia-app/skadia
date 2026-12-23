@@ -379,3 +379,37 @@ func TestImportRejectsComponentParentCycle(t *testing.T) {
 		t.Fatalf("expected component rollback, got %d rows, err %v", count, err)
 	}
 }
+
+func TestWorkshopRestoreStoredAssembly(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	userID := createTestUser(t, pool)
+	source, root := uuid.NewString(), uuid.NewString()
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool),
+		extraFiles: map[string][]byte{
+			"data/workshop_accounts.json": mustMarshalJSON(t, []map[string]any{
+				{"user_id": source, "last_part_number": 98, "zone": "Europe/Berlin", "taken_over_at": "2026-01-02T00:00:00Z", "revision": 4},
+			}),
+			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{
+				{"id": uuid.NewString(), "user_id": source, "gear_id": nil, "name": "Tyre", "type": "tyre", "part_number": 72, "status": "stored", "parent_component_id": root},
+				{"id": root, "user_id": source, "gear_id": nil, "name": "Wheel", "type": "wheel", "part_number": 17, "status": "stored", "parent_component_id": nil},
+			}),
+		},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, archive), TargetUserID: userID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.EntitiesFailed != 0 {
+		t.Fatal(result.Errors)
+	}
+	var count int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM gear_components c JOIN gear_components p ON p.id=c.parent_component_id
+ JOIN workshop_accounts a ON a.user_id=c.user_id
+ WHERE c.user_id=$1 AND c.gear_id IS NULL AND p.gear_id IS NULL AND c.part_number=72 AND p.part_number=17
+ AND a.zone='Europe/Berlin' AND a.last_part_number=98 AND a.revision=1 AND a.taken_over_at IS NULL`, userID).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("stored assembly count %d: %v", count, err)
+	}
+}

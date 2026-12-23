@@ -141,6 +141,14 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 		return nil, fmt.Errorf("RunImport: %s", validation.Warnings[0])
 	}
 
+	archive, err := openWorkshopArchive(input.Source, manifest)
+	if err == nil {
+		err = validateConversionOrigins(archive)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("workshop origins: %w", err)
+	}
+
 	// ── 6. IDMap + schema introspection ──────────────────────────────────────
 	idMap := NewIDMap(manifest.UserID, input.TargetUserID)
 
@@ -316,6 +324,11 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	}
 	if err := e.runSingleTXPhase(ctx, 9, byPhase[9], input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (JSONB remap): %w", err)
+	}
+	// The journal restores in its own transaction, as a whole or not at
+	// all.
+	if err := e.restoreWorkshopJournal(ctx, input, archive, idMap, result); err != nil {
+		return result, fmt.Errorf("restore workshop: %w", err)
 	}
 	if err := refreshImportedTargetObjectState(ctx, e.DB, input.TargetUserID); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (target object state): %w", err)

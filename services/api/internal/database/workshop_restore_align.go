@@ -21,6 +21,31 @@ type WorkshopAlignment struct {
 	Released int64
 }
 
+// LockWorkshopRestoreTx holds userID for the last step of a restore, in the
+// order of every other writer: workshop, activities, equipment, account.
+// Equipment another writer added since the restore began is committed and
+// visible afterwards, and none can be added until tx ends.
+func LockWorkshopRestoreTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	if err := lockWorkshop(ctx, tx, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT FROM activities a WHERE a.user_id=$1 AND EXISTS (
+ SELECT FROM activity_gear_assignments r JOIN gear g ON g.id=r.gear_id AND g.user_id=r.user_id AND NOT g.`+workshop.NotConvertedSQL+`
+  WHERE r.user_id=a.user_id AND r.activity_id=a.id) ORDER BY a.id FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("lock activities of merged gear: %w", err)
+	}
+	if err := lockWorkshopInventory(ctx, tx, userID); err != nil {
+		return err
+	}
+	if err := ensureWorkshopAccount(ctx, tx, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT FROM workshop_accounts WHERE user_id=$1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("lock workshop account for restore: %w", err)
+	}
+	return nil
+}
+
 // alignWorkshop also publishes the history when it is new to the account.
 func alignWorkshop(ctx context.Context, tx pgx.Tx, userID string, restored bool) (out WorkshopAlignment, err error) {
 	if err = ownWorkshopProjection(ctx, tx, userID); err != nil {
