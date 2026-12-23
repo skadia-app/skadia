@@ -3026,6 +3026,7 @@
     "maxHeartRate": "Max heart rate",
     "minHeartRate": "Min heart rate",
     "normalizedPower": "Normalized Power",
+    "powerWhilePedalling": "{{power}} while pedalling",
     "avgTemperature": "Avg temperature",
     "temperatureMinMax": "Temperature (min-max)",
     "strengthHrTssWarning": "- may be inaccurate for strength training",

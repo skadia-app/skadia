@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import type { Activity, RecordingGroup } from '@/api/types'
+import type { Activity, RecordingGroup, StreamPoint } from '@/api/types'
 import type { BestEffortRanked, NearMiss } from '@/api/bestEfforts'
 import type { ValueCheck } from '@/api/valueCheck'
 import ActivityActionBar from '@/components/activity/ActivityActionBar'
@@ -14,6 +14,8 @@ import { useValueReviewDialog } from '@/hooks/useValueReviewDialog'
 
 interface ActivityOverviewProps {
   activity: Activity
+  /** The recording of the activity, once loaded. */
+  streams?: StreamPoint[]
   recordingGroup?: RecordingGroup | null
   /** From useActivityValueCheck; null for a multisport parent. */
   valueCheck?: ValueCheck | null
@@ -26,6 +28,7 @@ interface ActivityOverviewProps {
 
 export default function ActivityOverview({
   activity,
+  streams,
   recordingGroup,
   valueCheck,
   activeActivityId,
@@ -77,6 +80,7 @@ export default function ActivityOverview({
           <div className="mt-3">
             <StatsGrid
               activity={activity}
+              streams={streams}
               variant="overview"
               valueCheck={valueCheck}
               onOpenValueReview={valueCheck ? valueDialog.open : undefined}
