@@ -271,3 +271,135 @@ func TestRunningFormAndMaxHeartRateSkipHiddenRecordings(t *testing.T) {
 		t.Errorf("max heart rate = %d, err = %v; want 170", maxHR, err)
 	}
 }
+
+func TestRunningFormAccountsKeepMediansAndVisibleHistory(t *testing.T) {
+	a, b := newVisibilityFixture(t), newVisibilityFixture(t)
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-12 * time.Hour)
+	a.day, b.day = day, day
+	first, selected, merged, missing := a.activity(t, 10000), a.activity(t, 10000), a.activity(t, 10000), a.activity(t, 10000)
+	otherFirst, otherSecond := b.activity(t, 10000), b.activity(t, 10000)
+	a.membership(t, merged, selected)
+	a.group(t, selected, merged)
+
+	set := func(f visibilityFixture, id string, offset, tier int, duty, ratio, asymmetry any) {
+		t.Helper()
+		f.exec(t, `UPDATE activities SET sport_type = 'running', running_form_tier = $3,
+			started_at = $2, ended_at = $2::timestamptz + INTERVAL '1 hour',
+			running_form_duty_factor = $4, running_form_vertical_ratio = $5,
+			running_form_gct_asymmetry_pct = $6 WHERE id = $1`,
+			id, day.AddDate(0, 0, offset), tier, duty, ratio, asymmetry)
+	}
+	set(a, first, -2, 3, 0.30, 0.07, 1.0)
+	set(a, selected, -1, 3, 0.32, 0.09, 1.4)
+	set(a, merged, -1, 3, 0.45, 0.13, 4.0)
+	// A stored, sparse historical row, not a result produced by runningform.Compute.
+	set(a, missing, 0, 1, nil, nil, nil)
+	set(b, otherFirst, -2, 3, 0.36, 0.09, 2.0)
+	set(b, otherSecond, -1, 3, 0.38, 0.11, 2.8)
+	old := a.activity(t, 10000)
+	set(a, old, -100, 3, 0.50, 0.15, 5.0)
+
+	checkValue := func(t *testing.T, label string, got *float64, want float64) {
+		t.Helper()
+		const epsilon = 0.000001
+		if got == nil {
+			t.Errorf("%s = nil; want %g", label, want)
+		} else if delta := *got - want; !(delta >= -epsilon && delta <= epsilon) {
+			t.Errorf("%s = %g; want %g", label, *got, want)
+		}
+	}
+	type expectedPoint struct {
+		id      string
+		tier    int
+		values  [3]float64
+		missing bool
+	}
+	own := []expectedPoint{
+		{id: first, tier: 3, values: [3]float64{0.30, 0.07, 1.0}},
+		{id: selected, tier: 3, values: [3]float64{0.32, 0.09, 1.4}},
+		{id: missing, tier: 1, missing: true},
+	}
+	foreign := []expectedPoint{
+		{id: otherFirst, tier: 3, values: [3]float64{0.36, 0.09, 2.0}},
+		{id: otherSecond, tier: 3, values: [3]float64{0.38, 0.11, 2.8}},
+	}
+	from, to := day.AddDate(0, 0, -3), day
+	for _, tc := range []struct {
+		name    string
+		userID  string
+		medians [3]float64
+		points  []expectedPoint
+	}{
+		{name: "account A", userID: a.userID, medians: [3]float64{0.31, 0.08, 1.2}, points: own},
+		{name: "account B", userID: b.userID, medians: [3]float64{0.37, 0.10, 2.4}, points: foreign},
+		{name: "account A again", userID: a.userID, medians: [3]float64{0.31, 0.08, 1.2}, points: own},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseline, err := a.db.GetRunningFormBaseline(t.Context(), tc.userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if baseline == nil {
+				t.Fatal("baseline is nil")
+			}
+			if baseline.ActivityCount != len(tc.points) {
+				t.Errorf("activity count = %d; want %d", baseline.ActivityCount, len(tc.points))
+			}
+			checkValue(t, "duty median", baseline.DutyFactorMedian, tc.medians[0])
+			checkValue(t, "vertical ratio median", baseline.VerticalRatioMedian, tc.medians[1])
+			checkValue(t, "asymmetry median", baseline.GCTAsymmetryMedian, tc.medians[2])
+			points, err := a.db.GetRunningFormTrend(t.Context(), tc.userID, &from, &to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(points) != len(tc.points) {
+				t.Fatalf("trend = %+v; want %d visible points", points, len(tc.points))
+			}
+			for i, want := range tc.points {
+				got := points[i]
+				if got.ActivityID != want.id || got.Tier != want.tier {
+					t.Errorf("point %d = %+v; want activity %s at tier %d", i, got, want.id, want.tier)
+				}
+				if want.missing {
+					if got.DutyFactor != nil || got.VerticalRatio != nil || got.GCTAsymmetry != nil {
+						t.Errorf("missing metrics = %+v; want null metrics", got)
+					}
+					continue
+				}
+				checkValue(t, "point duty", got.DutyFactor, want.values[0])
+				checkValue(t, "point vertical ratio", got.VerticalRatio, want.values[1])
+				checkValue(t, "point asymmetry", got.GCTAsymmetry, want.values[2])
+			}
+		})
+	}
+
+	t.Run("unbounded trend keeps history outside the baseline window", func(t *testing.T) {
+		points, err := a.db.GetRunningFormTrend(t.Context(), a.userID, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantIDs := []string{old, first, selected, missing}
+		if len(points) != len(wantIDs) {
+			t.Fatalf("unbounded trend = %+v; want %d visible points", points, len(wantIDs))
+		}
+		for i, id := range wantIDs {
+			if points[i].ActivityID != id {
+				t.Errorf("unbounded point %d = %s; want %s", i, points[i].ActivityID, id)
+			}
+		}
+		checkValue(t, "old duty", points[0].DutyFactor, 0.50)
+		checkValue(t, "old vertical ratio", points[0].VerticalRatio, 0.15)
+		checkValue(t, "old asymmetry", points[0].GCTAsymmetry, 5.0)
+	})
+
+	t.Run("single calendar day excludes earlier and later visible runs", func(t *testing.T) {
+		onlyDay := day.AddDate(0, 0, -1).Truncate(24 * time.Hour)
+		points, err := a.db.GetRunningFormTrend(t.Context(), a.userID, &onlyDay, &onlyDay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(points) != 1 || points[0].ActivityID != selected || points[0].Tier != 3 {
+			t.Fatalf("single-day trend = %+v; want only activity %s at tier 3", points, selected)
+		}
+	})
+}

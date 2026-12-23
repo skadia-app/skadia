@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // RunningFormBaseline holds 90-day median running form metrics for a user.
@@ -26,7 +28,11 @@ type RunningFormPoint struct {
 
 // GetRunningFormBaseline returns 90-day median running form metrics for a user.
 func (db *DB) GetRunningFormBaseline(ctx context.Context, userID string) (*RunningFormBaseline, error) {
-	row := db.Pool.QueryRow(ctx, `
+	var b RunningFormBaseline
+	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{
+		IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly,
+	}, "", func(tx pgx.Tx, accountID string) error {
+		row := tx.QueryRow(ctx, `
 		SELECT
 			PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY running_form_duty_factor) AS duty_factor_median,
 			PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY running_form_vertical_ratio) AS vr_median,
@@ -39,15 +45,15 @@ func (db *DB) GetRunningFormBaseline(ctx context.Context, userID string) (*Runni
 			-- Top-level running covers canonical road, trail, indoor, track, and virtual runs.
 			AND sport_type = 'running'
 			AND started_at >= NOW() - INTERVAL '90 days'
-	`, userID)
-
-	var b RunningFormBaseline
-	if err := row.Scan(
-		&b.DutyFactorMedian,
-		&b.VerticalRatioMedian,
-		&b.GCTAsymmetryMedian,
-		&b.ActivityCount,
-	); err != nil {
+		`, accountID)
+		return row.Scan(
+			&b.DutyFactorMedian,
+			&b.VerticalRatioMedian,
+			&b.GCTAsymmetryMedian,
+			&b.ActivityCount,
+		)
+	})
+	if err != nil {
 		return nil, fmt.Errorf("get running form baseline: %w", err)
 	}
 	return &b, nil
@@ -56,7 +62,11 @@ func (db *DB) GetRunningFormBaseline(ctx context.Context, userID string) (*Runni
 // GetRunningFormTrend returns per-activity running form values as a time series.
 // from and to are optional; nil means unbounded on that side.
 func (db *DB) GetRunningFormTrend(ctx context.Context, userID string, from, to *time.Time) ([]RunningFormPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
+	points := make([]RunningFormPoint, 0)
+	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{
+		IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly,
+	}, "", func(tx pgx.Tx, accountID string) error {
+		rows, err := tx.Query(ctx, `
 		SELECT id, started_at::date, running_form_duty_factor, running_form_vertical_ratio,
 			running_form_gct_asymmetry_pct, running_form_tier
 		FROM activities a
@@ -68,24 +78,28 @@ func (db *DB) GetRunningFormTrend(ctx context.Context, userID string, from, to *
 			AND ($2::timestamptz IS NULL OR started_at >= $2)
 			AND ($3::timestamptz IS NULL OR started_at <= $3 + INTERVAL '1 day')
 		ORDER BY started_at ASC
-	`, userID, from, to)
+		`, accountID, from, to)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var p RunningFormPoint
+			var date time.Time
+			if err := rows.Scan(&p.ActivityID, &date, &p.DutyFactor, &p.VerticalRatio, &p.GCTAsymmetry, &p.Tier); err != nil {
+				return fmt.Errorf("scan running form trend: %w", err)
+			}
+			p.Date = date.Format("2006-01-02")
+			points = append(points, p)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("running form trend rows: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get running form trend: %w", err)
-	}
-	defer rows.Close()
-
-	points := make([]RunningFormPoint, 0)
-	for rows.Next() {
-		var p RunningFormPoint
-		var date time.Time
-		if err := rows.Scan(&p.ActivityID, &date, &p.DutyFactor, &p.VerticalRatio, &p.GCTAsymmetry, &p.Tier); err != nil {
-			return nil, fmt.Errorf("scan running form trend: %w", err)
-		}
-		p.Date = date.Format("2006-01-02")
-		points = append(points, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("running form trend rows: %w", err)
 	}
 	return points, nil
 }
