@@ -7193,6 +7193,18 @@
         "reverse": "Buchung stornieren",
         "duplicate": "Doppelte Buchungen zusammenführen"
       },
+      "comparison": {
+        "title": "Zeiträume vergleichen",
+        "chooseTarget": "Ausrüstung oder Teil auswählen",
+        "chooseDates": "Gib Anfang und Ende beider Zeiträume an.",
+        "currentSubject": "Aktuelle Auswahl",
+        "yearToDate": "Dieses Jahr bis heute mit dem Vorjahr",
+        "noDifference": "Ohne Differenz, wo für mindestens einen Zeitraum nur ein Mindestwert (≥) oder ein Teil der Beträge bekannt ist.",
+        "first": "Erster Zeitraum",
+        "second": "Zweiter Zeitraum",
+        "apply": "Vergleichen",
+        "difference": "Differenz (1 − 2)"
+      },
       "impact": {
         "title": "Folgen für die Kosten"
       },

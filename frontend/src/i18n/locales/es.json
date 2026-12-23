@@ -7193,6 +7193,18 @@
         "reverse": "Anular apunte",
         "duplicate": "Fusionar apuntes duplicados"
       },
+      "comparison": {
+        "title": "Comparar periodos",
+        "chooseTarget": "Elige equipamiento o pieza",
+        "chooseDates": "Indica el inicio y el final de ambos periodos.",
+        "currentSubject": "Selección actual",
+        "yearToDate": "Este año hasta hoy y el año anterior",
+        "noDifference": "Sin diferencia cuando al menos un periodo solo tiene un mínimo documentado (≥) o parte de los importes.",
+        "first": "Primer periodo",
+        "second": "Segundo periodo",
+        "apply": "Comparar",
+        "difference": "Diferencia (1 − 2)"
+      },
       "impact": {
         "title": "Efectos sobre los costes"
       },

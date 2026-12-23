@@ -7193,6 +7193,18 @@
         "reverse": "Storna la registrazione",
         "duplicate": "Unisci registrazioni duplicate"
       },
+      "comparison": {
+        "title": "Confronta i periodi",
+        "chooseTarget": "Scegli un’attrezzatura o un componente",
+        "chooseDates": "Indica inizio e fine di entrambi i periodi.",
+        "currentSubject": "Selezione attuale",
+        "yearToDate": "Quest’anno fino a oggi e l’anno precedente",
+        "noDifference": "Nessuna differenza se almeno un periodo ha solo un minimo documentato (≥) o una parte degli importi.",
+        "first": "Primo periodo",
+        "second": "Secondo periodo",
+        "apply": "Confronta",
+        "difference": "Differenza (1 − 2)"
+      },
       "impact": {
         "title": "Effetti sui costi"
       },

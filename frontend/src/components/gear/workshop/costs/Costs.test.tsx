@@ -14,6 +14,7 @@ import {
 } from './ledgerCommands'
 import { PostingEditor } from './PostingEditor'
 import { SplitEditor } from './SplitEditor'
+import { WorkshopComparisons } from './WorkshopComparisons'
 import { CostImpactView } from './CostImpactView'
 import { WorkshopCosts } from './WorkshopCosts'
 import type { CostRow } from './types'
@@ -1016,5 +1017,151 @@ describe('Workshop cost allocations and reports', () => {
       />,
     )
     expect(within(screen.getByRole('region', { name: 'Ausgaben' })).queryAllByRole('listitem')).toHaveLength(0)
+  })
+
+  describe('period comparison', () => {
+    const usage = (value: number, certainty: 'exact' | 'estimate' | 'minimum' = 'exact', minimum = value) => ({
+      value,
+      minimum,
+      complete: certainty === 'exact',
+      estimated: certainty === 'estimate',
+      provisional: false,
+      conflict: false,
+      certainty,
+      historyGap: certainty !== 'exact',
+      missingReadings: 0,
+    })
+    const period = (from: string, through: string, values: Record<string, ReturnType<typeof usage>>) => ({
+      period: { from, through },
+      start: `${from}T00:00:00Z`,
+      end: `${through}T00:00:00Z`,
+      calendarDays: 79,
+      usage: values,
+      costs: {
+        totals: [],
+        postings: [],
+        relatedPurchases: [],
+        issues: [],
+      },
+    })
+    const asked = {
+      gear: 'bike',
+      from: '2025-01-01',
+      through: '2025-03-20',
+      secondFrom: '2024-01-01',
+      secondThrough: '2024-02-29',
+    }
+    const answer = (
+      first: Record<string, ReturnType<typeof usage>>,
+      second: Record<string, ReturnType<typeof usage>>,
+    ) =>
+      api.mockResolvedValue({
+        costs: {
+          ...base,
+          periods: [period('2025-01-01', '2025-03-20', first), period('2024-01-01', '2024-02-29', second)],
+        },
+      })
+    const cells = (name: string) => [
+      ...(screen.getByRole('rowheader', { name }).closest('tr')?.querySelectorAll('td') ?? []),
+    ]
+
+    it('compares two periods without touching the page range and shows the difference', async () => {
+      answer({ distance_m: usage(30000) }, { distance_m: usage(50000) })
+      show(
+        <WorkshopComparisons
+          rows={rows}
+          zone="Europe/Berlin"
+          query={{ gear: 'bike', from: '2025-01-01', through: '2025-03-20' }}
+        />,
+      )
+      const apply = screen.getByRole('button', { name: 'Vergleichen' })
+      fireEvent.change(screen.getAllByLabelText(/^Von$/i)[1], { target: { value: '2024-01-01' } })
+      fireEvent.change(screen.getAllByLabelText(/^Bis$/i)[1], { target: { value: '2023-12-31' } })
+      expect(apply).toBeDisabled()
+      fireEvent.change(screen.getAllByLabelText(/^Bis$/i)[1], { target: { value: '2024-02-29' } })
+      fireEvent.click(apply)
+      expect(await screen.findByText('Differenz (1 − 2)')).toBeTruthy()
+      const path = String(api.mock.calls.at(-1)?.[0])
+      expect(path).toContain('view=compare')
+      expect(path).toContain('from=2025-01-01')
+      expect(path).toContain('secondFrom=2024-01-01')
+      expect(path).toContain('secondThrough=2024-02-29')
+      expect(cells('Distanz').at(-1)?.textContent).toMatch(/^−20(,0)?\skm$/)
+    })
+
+    it.each([
+      [
+        'subject',
+        () =>
+          fireEvent.change(screen.getByRole('combobox', { name: 'Ausrüstung oder Teil' }), {
+            target: { value: 'part:chain' },
+          }),
+      ],
+      ['date', () => fireEvent.change(screen.getAllByLabelText(/^Von$/i)[0], { target: { value: '2025-01-02' } })],
+      ['calendar comparison', () => fireEvent.click(screen.getByRole('button', { name: /^Dieses Jahr bis heute/ }))],
+    ])('takes the result away once another %s is chosen', async (_, edit) => {
+      answer({ distance_m: usage(30000) }, { distance_m: usage(50000) })
+      show(<WorkshopComparisons rows={rows} zone="Europe/Berlin" query={asked} />)
+      expect(await screen.findByRole('table')).toBeTruthy()
+      edit()
+      expect(screen.queryByRole('table')).toBeNull()
+    })
+
+    it('gives no difference against a lower bound and shows the proven part of an estimate', async () => {
+      answer(
+        { distance_m: usage(30000, 'minimum'), elevation_gain_m: usage(900, 'estimate', 700) },
+        { distance_m: usage(50000, 'minimum'), elevation_gain_m: usage(400) },
+      )
+      show(<WorkshopComparisons rows={rows} zone="Europe/Berlin" query={asked} />)
+      await screen.findByRole('table')
+      const [first, , difference] = cells('Distanz')
+      expect(first).toHaveTextContent('≥ 30')
+      expect(difference.textContent).toBe('—')
+      expect(screen.getByText(/^Ohne Differenz/)).toBeTruthy()
+      const [estimate, , climbed] = cells('Höhenmeter')
+      expect(estimate).toHaveTextContent(/≈ 900.*Belegt sind mindestens 700/)
+      expect(climbed.textContent).toMatch(/^≈ \+500/)
+    })
+
+    it('writes out the chosen dates in the language of the page before comparing', () => {
+      show(<WorkshopComparisons rows={rows} zone="Europe/Berlin" query={asked} />)
+      expect(screen.getByText('1. Januar 2025 bis 20. März 2025')).toBeTruthy()
+      fireEvent.change(screen.getAllByLabelText(/^Bis$/i)[1], { target: { value: '2024-02-28' } })
+      expect(screen.getByText('1. Januar 2024 bis 28. Februar 2024')).toBeTruthy()
+    })
+  })
+
+  it('groups the comparison subjects into equipment and part types', () => {
+    const subjects = [
+      { target: { kind: 'part', id: 'tyre' }, name: 'Reifen vorne', typeKey: 'bike.tire' },
+      { target, name: 'Pendlerfahrrad' },
+      { target: part, name: 'Kette', typeKey: 'bike.chain' },
+      { target: { kind: 'part', id: 'misc' }, name: 'Klingel' },
+    ]
+    show(<WorkshopComparisons rows={subjects} zone="Europe/Berlin" query={{}} />)
+    const picker = screen.getByRole('combobox', { name: 'Ausrüstung oder Teil' })
+    const groups = [...picker.querySelectorAll('optgroup')].map(group => [
+      group.label,
+      [...group.querySelectorAll('option')].map(option => option.textContent),
+    ])
+    expect(groups).toEqual([
+      ['Ausrüstung', ['Pendlerfahrrad']],
+      ['Kette', ['Kette']],
+      ['Reifen', ['Reifen vorne']],
+      ['Weitere Teile', ['Klingel']],
+    ])
+  })
+
+  it('tells equipment of the same name apart in the comparison subjects', () => {
+    const subjects = [
+      { target, name: 'Pendler', model: 'Stadt 1' },
+      { target: { kind: 'gear', id: 'second' }, name: 'Pendler', model: 'Stadt 2' },
+    ]
+    show(<WorkshopComparisons rows={subjects} zone="Europe/Berlin" query={{}} />)
+    const picker = screen.getByRole('combobox', { name: 'Ausrüstung oder Teil' })
+    expect([...picker.querySelectorAll('optgroup option')].map(option => option.textContent)).toEqual([
+      'Pendler · Stadt 1',
+      'Pendler · Stadt 2',
+    ])
   })
 })

@@ -7193,6 +7193,18 @@
         "reverse": "Reverse booking",
         "duplicate": "Merge duplicate bookings"
       },
+      "comparison": {
+        "title": "Compare periods",
+        "chooseTarget": "Choose equipment or a part",
+        "chooseDates": "Enter the start and end of both periods.",
+        "currentSubject": "Current selection",
+        "yearToDate": "This year to date and last year",
+        "noDifference": "No difference where at least one period only has a proven minimum (≥) or some of its amounts.",
+        "first": "First period",
+        "second": "Second period",
+        "apply": "Compare",
+        "difference": "Difference (1 − 2)"
+      },
       "impact": {
         "title": "Effects on costs"
       },

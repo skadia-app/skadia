@@ -7193,6 +7193,18 @@
         "reverse": "Contrepasser l’écriture",
         "duplicate": "Fusionner des écritures en double"
       },
+      "comparison": {
+        "title": "Comparer les périodes",
+        "chooseTarget": "Choisis un équipement ou une pièce",
+        "chooseDates": "Indique le début et la fin des deux périodes.",
+        "currentSubject": "Sélection actuelle",
+        "yearToDate": "Cette année à ce jour et l’année précédente",
+        "noDifference": "Pas de différence si au moins une période n’a qu’un minimum attesté (≥) ou une partie des montants.",
+        "first": "Première période",
+        "second": "Deuxième période",
+        "apply": "Comparer",
+        "difference": "Différence (1 − 2)"
+      },
       "impact": {
         "title": "Effets sur les coûts"
       },
