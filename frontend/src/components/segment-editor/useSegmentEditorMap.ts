@@ -15,6 +15,12 @@ import { DRAWN_LINE_CASING_LAYER } from './useSegmentDrawingMap'
 /** Shows the direction of the activity, and of what is selected from it. */
 export const ACTIVITY_TRACK_ARROWS_LAYER = 'activity-track-arrows'
 
+/** The finish of a lap course. Layers of the base map cannot have a colon in their name. */
+export const LAP_FINISH_LAYER = 'editor:lap-finish'
+
+/** Points on the track, which the arrows must not cover. */
+const TRACK_POINT_LAYERS = ['hover-point-marker', LAP_FINISH_LAYER]
+
 /** The lowest layer of each mode. */
 const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line']
 
@@ -34,7 +40,8 @@ function addArrowLayer(m: maplibregl.Map) {
   img.onload = () => {
     if (!m.hasImage('arrow')) m.addImage('arrow', img)
     if (m.getLayer(ACTIVITY_TRACK_ARROWS_LAYER)) return
-    m.addLayer({
+    const lowestPoint = TRACK_POINT_LAYERS.find(id => m.getLayer(id))
+    const arrows: maplibregl.AddLayerObject = {
       id: ACTIVITY_TRACK_ARROWS_LAYER,
       type: 'symbol',
       source: 'activity-track',
@@ -46,7 +53,8 @@ function addArrowLayer(m: maplibregl.Map) {
         'icon-rotation-alignment': 'auto',
         'icon-allow-overlap': true,
       },
-    })
+    }
+    m.addLayer(arrows, lowestPoint)
   }
   img.onerror = () => {
     /* fallback: skip arrow layer */
@@ -208,7 +216,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
 
     // Own the activity-track source and layer on both initial style load and style restores.
     // The direction arrows follow the order of the points.
-    if (mode === 'track' && trackPoints.length >= 2) showActivityTrack(map, trackPoints)
+    if ((mode === 'track' || mode === 'lap') && trackPoints.length >= 2) showActivityTrack(map, trackPoints)
   }, [mode, trackPoints, styleVersion])
 
   // ── Heatmap toggle useEffect ──────────────────────────────────────────────

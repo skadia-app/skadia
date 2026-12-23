@@ -244,6 +244,7 @@ const UNAFFECTED: Record<string, string[]> = {
   'sensors and value rules of devices': ['devices-sensors', 'device-value-rules'],
   'segment, route and map objects whose geometry and metadata do not depend on the activity values': [
     'segment-favorite',
+    'segment-lap-preview',
     'route',
     'routes',
     'routing-profiles',

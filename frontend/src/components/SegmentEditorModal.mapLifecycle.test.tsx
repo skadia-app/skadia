@@ -5,6 +5,7 @@ import { Point, type LayerSpecification, type SourceSpecification, type StyleSpe
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
+import type { LapPreview } from '@/api/segments'
 import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from './Toast'
 import { COMPACT_QUERY } from './segment-editor/useDetailsSheet'
@@ -31,6 +32,8 @@ const baseMap = vi.hoisted(() => ({ style: null as StyleSpecification | null }))
 const style: StyleSpecification = { version: 8, sources: {}, layers: [] }
 const createCheckpointCourse = vi.hoisted(() => vi.fn(async () => ({ id: 'course-test', name: 'Test course' })))
 const createSegment = vi.hoisted(() => vi.fn(async (_: unknown) => ({ id: 'segment-test', name: 'Test line' })))
+
+const previewLapCourse = vi.hoisted(() => vi.fn())
 
 const maps: TestMap[] = []
 
@@ -75,6 +78,8 @@ class TestMap {
   getStyle = () => ({ layers: [...this.layers.values()] })
   getCanvas = () => this.canvas
   getCanvasContainer = () => this.canvas
+  hasImage = () => false
+  addImage = () => {}
   resize = () => {}
   fitBounds = () => {}
   getCenter = () => ({ lng: 12, lat: 47 })
@@ -145,6 +150,7 @@ vi.mock('@/api/segments', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/segments')>()),
   createCheckpointCourse,
   createSegment,
+  previewLapCourse,
 }))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
@@ -206,7 +212,7 @@ function openWithDeferredStyle(
       rerender(editor())
       expect(map.getSource('activity-track')).toBeUndefined()
       expect(map.getSource('drawn-line')).toBeUndefined()
-      act(() => map.emit('style.load'))
+      act(() => void map.emit('style.load'))
     },
   }
 }
@@ -543,6 +549,210 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: 'Änderungen verwerfen' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Creating a lap course', () => {
+  const lapLine: [number, number][] = [
+    [12, 47],
+    [12.01, 47],
+    [12, 47],
+  ]
+  const lap = (startedAt: string, elapsed: number) => ({
+    started_at: startedAt,
+    elapsed_time_s: elapsed,
+    distance_m: 1700,
+    coordinates: lapLine,
+  })
+  const twoLaps: LapPreview = {
+    track_geojson: '{"type":"LineString","coordinates":[[12,47],[12.01,47],[12,47]]}',
+    length_m: 1520,
+    laps: [lap('2026-05-20T12:00:00Z', 200), lap('2026-05-20T12:03:20Z', 190)],
+  }
+  const openLaps = (options: Partial<SegmentEditorModalProps> = {}) =>
+    openWithDeferredStyle('lap', { sourceActivityId: 'activity-test', ...options })
+  const lapFeatures = (map: TestMap) => {
+    const data = mapData(map, 'editor:laps')
+    return data?.type === 'FeatureCollection' ? data.features : []
+  }
+  const finishes = (map: TestMap) => {
+    const data = mapData(map, 'editor:lap-finish')
+    return data?.type === 'FeatureCollection' ? data.features : []
+  }
+  const save = () => screen.getByRole('button', { name: 'Speichern' })
+
+  beforeEach(() => {
+    maps.length = 0
+    baseMap.style = null
+    createSegment.mockClear()
+    previewLapCourse.mockReset().mockResolvedValue(twoLaps)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('shows the track before a finish is chosen', () => {
+    const { map } = openLaps()
+    expect(coordinates(mapData(map, 'activity-track'))).toEqual(lapLine)
+    expect(screen.getByText(/Klicke auf deiner Spur/)).toBeInTheDocument()
+    expect(screen.getByText(/Tippe auf deiner Spur/)).toBeInTheDocument()
+    expect(save()).toBeDisabled()
+    expect(previewLapCourse).not.toHaveBeenCalled()
+  })
+
+  it('shows the laps of the clicked finish with their times and saves the line of the preview', async () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click', 12.0099, 47.0001))
+
+    expect(await screen.findByText('2 Runden erkannt')).toBeVisible()
+    // The finish is the closest point of the track, not the click.
+    expect(previewLapCourse.mock.lastCall![0]).toMatchObject({ activity_id: 'activity-test', lat: 47, lng: 12.01 })
+    expect(finishes(map)).toMatchObject([{ properties: { label: 'Z' }, geometry: { type: 'Point' } }])
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Runde 13:20', 'Runde 23:10'])
+    expect(lapFeatures(map)).toHaveLength(2)
+    expect(lapFeatures(map)[0].properties!.color).not.toBe(lapFeatures(map)[1].properties!.color)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /Name/ }), { target: { value: 'Testrunde' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(createSegment).toHaveBeenCalled())
+    expect(createSegment.mock.lastCall![0]).toMatchObject({
+      segment_type: 'lap',
+      bidirectional: false,
+      geojson_track: twoLaps.track_geojson,
+      source_activity_id: 'activity-test',
+    })
+  })
+
+  it('ignores a click far from the track', () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click', 12.005, 47.01))
+    expect(previewLapCourse).not.toHaveBeenCalled()
+    expect(finishes(map)).toEqual([])
+  })
+
+  it.each([
+    ['no_second_pass', /kein zweites Mal/],
+    ['not_closed', /zu weit auseinander/],
+    ['too_short', /kürzer als 150 m/],
+    ['sport_not_selected', /Sportart dieser Aktivität/],
+    ['sport_unsupported', /keine Rundkurse/],
+  ] as const)('says why a finish gives no laps: %s', async (reason, text) => {
+    previewLapCourse.mockResolvedValue({ laps: [], reason })
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    expect(await screen.findByText(text)).toBeVisible()
+    expect(finishes(map)).toHaveLength(1)
+    expect(save()).toBeDisabled()
+  })
+
+  it('offers to try again when the laps could not be loaded', async () => {
+    previewLapCourse.mockRejectedValueOnce(new Error('offline'))
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    expect(await screen.findByText('Die Runden konnten nicht geladen werden.')).toBeVisible()
+    expect(save()).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText('2 Runden erkannt')).toBeVisible()
+    expect(save()).toBeEnabled()
+  })
+
+  it('drops the laps of the old finish while it looks for those of a new one', async () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+
+    previewLapCourse.mockReturnValue(new Promise(() => {}))
+    act(() => void map.emit('click', 12.01, 47))
+    expect(await screen.findByText('Runden werden gesucht …')).toBeVisible()
+    expect(lapFeatures(map)).toEqual([])
+    expect(save()).toBeDisabled()
+  })
+
+  it('looks for the laps again when the sports change', async () => {
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+    const before = previewLapCourse.mock.lastCall![0]
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Rad/ }))
+    await waitFor(() => expect(previewLapCourse).toHaveBeenCalledTimes(2))
+    const after = previewLapCourse.mock.lastCall![0]
+    expect(after.allowed_predicates).not.toEqual(before.allowed_predicates)
+    expect(after).toMatchObject({ lat: before.lat, lng: before.lng })
+  })
+
+  it('keeps finish, laps and track when the style changes, until the finish is removed', async () => {
+    const { map, changeStyle } = openLaps()
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+
+    changeStyle()
+    expect(coordinates(mapData(map, 'activity-track'))).toEqual(lapLine)
+    expect(finishes(map)).toHaveLength(1)
+    expect(lapFeatures(map)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Ziel entfernen' }))
+    expect(finishes(map)).toEqual([])
+    expect(lapFeatures(map)).toEqual([])
+    expect(screen.getByText(/Klicke auf deiner Spur/)).toBeInTheDocument()
+  })
+
+  it('shows the laps below the direction arrows and the finish above them', () => {
+    const images: { onload?: () => void }[] = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload?: () => void
+        constructor() {
+          images.push(this)
+        }
+      },
+    )
+    const { map } = openLaps()
+    // The arrows arrive once their image is loaded.
+    act(() => images[0].onload!())
+    expect(map.getStyle().layers.map(layer => layer.id)).toEqual([
+      'activity-track-line',
+      'editor:laps-casing',
+      'editor:laps',
+      'activity-track-arrows',
+      'editor:lap-finish',
+      'editor:lap-finish-label',
+    ])
+  })
+
+  it('moves the finish to the start of the line that will be saved', async () => {
+    previewLapCourse.mockResolvedValue({
+      ...twoLaps,
+      track_geojson: '{"type":"LineString","coordinates":[[12.0001,47.0001],[12.01,47],[12.0001,47.0001]]}',
+    })
+    const { map } = openLaps()
+    act(() => void map.emit('click'))
+    expect(finishes(map)).toMatchObject([{ geometry: { coordinates: [12, 47] } }])
+    await screen.findByText('2 Runden erkannt')
+    expect(screen.getByText(/^Rundkurs: 1,5/)).toBeInTheDocument()
+    expect(finishes(map)).toMatchObject([{ geometry: { coordinates: [12.0001, 47.0001] } }])
+    expect(previewLapCourse).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks before closing once a finish is chosen', async () => {
+    const onClose = vi.fn()
+    const { map } = openLaps({ onClose })
+    act(() => void map.emit('click'))
+    await screen.findByText('2 Runden erkannt')
+    pressEscape()
+    expect(discardDialog()).toBeVisible()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('offers no other type and no direction', () => {
+    openLaps()
+    expect(screen.getAllByRole('radio').map(type => type.textContent)).toEqual(['Rundkurs'])
+    expect(screen.queryByText('In beide Richtungen matchen')).toBeNull()
+  })
+
+  it('does not offer lap courses for a section of the track', () => {
+    openWithDeferredStyle('track')
+    expect(screen.queryByRole('radio', { name: 'Rundkurs' })).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Trail' })).toBeInTheDocument()
   })
 })
 

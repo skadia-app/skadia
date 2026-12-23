@@ -14,6 +14,8 @@ interface EditorGeometry {
   editedTrackPoints: TrackPoint[]
   range: [number, number]
   drawnCoords: [number, number][]
+  /** The line of the lap course, or null without laps. */
+  lapTrack: string | null
   checkpointControls: CheckpointControl[]
 }
 
@@ -43,7 +45,7 @@ export function useSegmentPublication({
   onMissingField,
   geometry,
 }: PublishSegmentOptions) {
-  const { editedTrackPoints, range, drawnCoords, checkpointControls } = geometry
+  const { editedTrackPoints, range, drawnCoords, lapTrack, checkpointControls } = geometry
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { addToast } = useToast()
@@ -78,14 +80,19 @@ export function useSegmentPublication({
           privacy_zone_confirmed: zoneConfirmed || undefined,
         })
       }
-      const geojson_track = JSON.stringify({
-        type: 'LineString',
-        coordinates:
-          mode === 'track'
-            ? // Includes a reversed direction.
-              editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat])
-            : drawnCoords,
-      })
+      // The preview of the laps already made the line of a lap course.
+      const geojson_track =
+        mode === 'lap'
+          ? lapTrack
+          : JSON.stringify({
+              type: 'LineString',
+              coordinates:
+                mode === 'track'
+                  ? // Includes a reversed direction.
+                    editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat])
+                  : drawnCoords,
+            })
+      if (geojson_track === null) throw new Error('a lap course requires laps')
 
       // Strip pure-UI flag before send
       const { userEditedBidirectional, ...savePayload } = meta

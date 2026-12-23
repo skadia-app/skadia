@@ -389,6 +389,40 @@ export async function fetchDetectedLaps(activityId: string): Promise<DetectedLap
   return apiClient<DetectedLap[]>(`/activities/${activityId}/detected-laps`)
 }
 
+export interface LapPreviewRequest {
+  activity_id: string
+  /** The chosen finish. */
+  lat: number
+  lng: number
+  sport_group: string
+  allowed_predicates?: SportPredicate[] | null
+}
+
+/** Why a finish gives no timed lap. */
+export type LapPreviewReason =
+  'no_second_pass' | 'not_closed' | 'too_short' | 'sport_not_selected' | 'sport_unsupported'
+
+export interface PreviewLap {
+  started_at: string
+  elapsed_time_s: number
+  distance_m: number
+  coordinates: [number, number][] // [lng, lat]
+}
+
+export interface LapPreview {
+  /** The line to create the lap course from. */
+  track_geojson?: string
+  /** The length of this line. */
+  length_m?: number
+  laps: PreviewLap[]
+  reason?: LapPreviewReason
+}
+
+/** The lap course that starts at a point of an activity, and the laps it would time there. */
+export async function previewLapCourse(request: LapPreviewRequest, signal?: AbortSignal): Promise<LapPreview> {
+  return apiClient<LapPreview>('/segments/lap-preview', { method: 'POST', body: request, signal })
+}
+
 export type SegmentRecalculationRunResponse = {
   status: string
   run_id?: string

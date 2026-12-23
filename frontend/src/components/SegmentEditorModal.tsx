@@ -8,6 +8,7 @@ import { SegmentDetailsSheet } from './segment-editor/SegmentDetailsSheet'
 import { SegmentSidebar } from './segment-editor/SegmentSidebar'
 import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeBottomBar'
 import { DrawModeBottomBar } from './segment-editor/DrawModeBottomBar'
+import { LapModeBottomBar } from './segment-editor/LapModeBottomBar'
 import { CheckpointModeBottomBar } from './segment-editor/CheckpointModeBottomBar'
 import { CheckpointEditorPanel } from './segment-editor/CheckpointEditorPanel'
 import GeoSearch from '@/components/map/GeoSearch'
@@ -26,6 +27,7 @@ import { useSegmentDrawingKeys, useSegmentDrawingMap } from './segment-editor/us
 import { useSegmentEditorInfo } from './segment-editor/useSegmentEditorInfo'
 import { useSegmentTrackMap, useSegmentTrackState } from './segment-editor/trackEditing'
 import { useSegmentCourseMap, useSegmentCourseState } from './segment-editor/courseEditing'
+import { useLapCourse, useLapCourseMap } from './segment-editor/lapEditing'
 
 export {
   buildCheckpointControlPreviewData,
@@ -72,6 +74,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const course = useSegmentCourseState()
   const { checkpointControls, clearCheckpoints } = course
 
+  const lapCourse = useLapCourse(mode, sourceActivityId, meta.sportTypes)
+
   const enrichment = useSegmentEnrichment({ mode, track, drawnCoords, segType: meta.segType, patchMeta })
 
   const { sheetOpen, openDetails, closeDetails, toggleDetails, detailsRef, detailsButtonRef } = useDetailsSheet()
@@ -90,7 +94,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     sourceActivityId,
     onSuccess,
     onMissingField: () => openDetails('[aria-invalid="true"]'),
-    geometry: { editedTrackPoints, range, drawnCoords, checkpointControls },
+    geometry: { editedTrackPoints, range, drawnCoords, lapTrack: lapCourse.track, checkpointControls },
   })
 
   const editorMap = useSegmentEditorMap({ mode, trackPoints: editedTrackPoints })
@@ -101,6 +105,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { stepBack, nudgeSelected } = useSegmentDrawingMap(mode === 'draw', editorMap, drawing)
 
   useSegmentCourseMap(mode, editorMap, course, t)
+
+  useLapCourseMap(mode, editorMap, trackPoints, lapCourse, t)
 
   // handleFullReset: resets both geometry selection and all form fields.
   // The initial meta shape mirrors the useState initializer at mount.
@@ -121,6 +127,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     metadataDirty ||
     (mode === 'track' && track.changed) ||
     (mode === 'draw' && drawing.changed) ||
+    (mode === 'lap' && lapCourse.finish !== null) ||
     (mode === 'checkpoint' && checkpointControls.length > 0)
 
   const { modalRootRef, isAsking, requestClose, keep, discard } = useSegmentDismissal(isDirty, onClose, {
@@ -216,6 +223,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           {mode === 'draw' && (
             <DrawModeBottomBar drawing={drawing} distanceKm={info?.distanceKm ?? 0} {...barActions} />
           )}
+          {mode === 'lap' && <LapModeBottomBar course={lapCourse} {...barActions} />}
           {mode === 'checkpoint' && (
             <CheckpointModeBottomBar
               controlCount={checkpointControls.length}

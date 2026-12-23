@@ -11130,6 +11130,24 @@
       "moveDown": "Mover checkpoint abajo",
       "remove": "Eliminar checkpoint"
     },
+    "lap": {
+      "hint": "Haz clic en el punto de tu track donde termina una vuelta.",
+      "touchHint": "Toca el punto de tu track donde termina una vuelta.",
+      "loading": "Buscando vueltas …",
+      "failed": "No se han podido cargar las vueltas.",
+      "detected_one": "{{count}} vuelta detectada",
+      "detected_other": "{{count}} vueltas detectadas",
+      "reasons": {
+        "no_second_pass": "La actividad no pasa por aquí una segunda vez. Elige otra meta.",
+        "not_closed": "El inicio y el final de la vuelta están demasiado separados. Elige otra meta.",
+        "too_short": "La vuelta mide menos de 150 m o tiene muy pocos puntos registrados. Elige otra meta.",
+        "sport_not_selected": "El deporte de esta actividad no está entre los deportes seleccionados.",
+        "sport_unsupported": "No hay circuitos para el deporte de esta actividad."
+      },
+      "number": "Vuelta {{number}}",
+      "removeFinish": "Quitar meta",
+      "courseLength": "Circuito: {{distance}}"
+    },
     "draw": {
       "points_one": "{{count}} punto",
       "points_other": "{{count}} puntos",
@@ -12760,6 +12778,8 @@
   "activitySegments": {
     "createSegment": "Crear segmento",
     "createSegmentTitle": "Crear un segmento desde el track de esta actividad",
+    "createLap": "Crear vuelta",
+    "createLapTitle": "Crear un circuito a partir de una vuelta de esta actividad",
     "empty": "No hay coincidencias de segmento",
     "unnamed": "Sin nombre",
     "checkpointCourseCompleted": "Recorrido de checkpoints completado",

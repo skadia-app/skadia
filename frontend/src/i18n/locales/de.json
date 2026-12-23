@@ -11130,6 +11130,24 @@
       "moveDown": "Checkpoint nach unten",
       "remove": "Checkpoint entfernen"
     },
+    "lap": {
+      "hint": "Klicke auf deiner Spur auf die Stelle, an der eine Runde endet.",
+      "touchHint": "Tippe auf deiner Spur auf die Stelle, an der eine Runde endet.",
+      "loading": "Runden werden gesucht …",
+      "failed": "Die Runden konnten nicht geladen werden.",
+      "detected_one": "{{count}} Runde erkannt",
+      "detected_other": "{{count}} Runden erkannt",
+      "reasons": {
+        "no_second_pass": "Die Aktivität führt hier kein zweites Mal vorbei. Wähle ein anderes Ziel.",
+        "not_closed": "Anfang und Ende der Runde liegen zu weit auseinander. Wähle ein anderes Ziel.",
+        "too_short": "Die Runde ist kürzer als 150 m oder hat zu wenige Messpunkte. Wähle ein anderes Ziel.",
+        "sport_not_selected": "Die Sportart dieser Aktivität gehört nicht zu den ausgewählten Sportarten.",
+        "sport_unsupported": "Für die Sportart dieser Aktivität gibt es keine Rundkurse."
+      },
+      "number": "Runde {{number}}",
+      "removeFinish": "Ziel entfernen",
+      "courseLength": "Rundkurs: {{distance}}"
+    },
     "draw": {
       "points_one": "{{count}} Punkt",
       "points_other": "{{count}} Punkte",
@@ -12760,6 +12778,8 @@
   "activitySegments": {
     "createSegment": "Segment erstellen",
     "createSegmentTitle": "Segment aus dem Track dieser Aktivität erstellen",
+    "createLap": "Runde anlegen",
+    "createLapTitle": "Rundkurs aus einer Runde dieser Aktivität anlegen",
     "empty": "Keine Segment-Treffer",
     "unnamed": "Unbenannt",
     "checkpointCourseCompleted": "Checkpoint-Kurs absolviert",

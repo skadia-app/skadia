@@ -38,3 +38,4 @@
 - Puissance : power while pedalling = puissance en pédalant (moyenne sans roue libre, donc sans 0 W).
 - Dessin (éditeur de segments, planificateur) : undo = annuler, redo = rétablir, placed point = point placé, round / corner (type de point) = arrondi / angle, done = terminé, continue drawing = continuer le tracé. segment details = détails du segment (nom, type, visibilité), selection (partie d’une trace) = sélection.
 - Zones privées : private zone = zone privée (jamais « zone de confidentialité »), hidden by a private zone = masqué par une zone privée (le segment a été rendu privé parce qu’il touchait une zone), keep private = laisser privé, share again = partager à nouveau.
+- Circuit (éditeur de segments) : lap course = circuit (segment du type « Tour »), lap = tour, finish = arrivée, create lap = créer un tour, laps detected = tours détectés.

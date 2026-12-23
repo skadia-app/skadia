@@ -11130,6 +11130,24 @@
       "moveDown": "Move checkpoint down",
       "remove": "Remove checkpoint"
     },
+    "lap": {
+      "hint": "Click the spot on your track where a lap ends.",
+      "touchHint": "Tap the spot on your track where a lap ends.",
+      "loading": "Looking for laps …",
+      "failed": "The laps could not be loaded.",
+      "detected_one": "{{count}} lap detected",
+      "detected_other": "{{count}} laps detected",
+      "reasons": {
+        "no_second_pass": "The activity does not pass here a second time. Choose another finish.",
+        "not_closed": "The start and end of the lap are too far apart. Choose another finish.",
+        "too_short": "The lap is shorter than 150 m or has too few recorded points. Choose another finish.",
+        "sport_not_selected": "The sport of this activity is not among the selected sports.",
+        "sport_unsupported": "There are no lap courses for the sport of this activity."
+      },
+      "number": "Lap {{number}}",
+      "removeFinish": "Remove finish",
+      "courseLength": "Lap course: {{distance}}"
+    },
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
@@ -12760,6 +12778,8 @@
   "activitySegments": {
     "createSegment": "Create segment",
     "createSegmentTitle": "Create a segment from this activity track",
+    "createLap": "Create lap",
+    "createLapTitle": "Create a lap course from a lap of this activity",
     "empty": "No segment matches",
     "unnamed": "Unnamed",
     "checkpointCourseCompleted": "Checkpoint course completed",
