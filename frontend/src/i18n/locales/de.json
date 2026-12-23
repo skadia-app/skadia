@@ -6854,6 +6854,16 @@
         "loadFailed": "Das konnte nicht geladen werden."
       }
     },
+    "detail": {
+      "held": {
+        "title": "Deine Ausrüstung wird jetzt in der Werkstatt geführt",
+        "carry": "Deine Eingaben sind noch da. Du kannst sie übernehmen und dort weitermachen.",
+        "stay": "Damit deine Eingaben hier nicht verloren gehen, wechselt die Seite erst, wenn du fertig bist oder die Werkstatt öffnest.",
+        "carryAction": "Eingaben übernehmen",
+        "open": "Werkstatt öffnen",
+        "later": "Später"
+      }
+    },
     "home": {
       "inStock": "Im Lager"
     },

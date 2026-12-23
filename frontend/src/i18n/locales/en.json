@@ -6854,6 +6854,16 @@
         "loadFailed": "This could not be loaded."
       }
     },
+    "detail": {
+      "held": {
+        "title": "Your equipment is now kept in the workshop",
+        "carry": "Your entries are still here. You can take them along and continue there.",
+        "stay": "To keep your entries here, the page only switches once you are done or open the workshop.",
+        "carryAction": "Take entries along",
+        "open": "Open the workshop",
+        "later": "Later"
+      }
+    },
     "home": {
       "inStock": "In storage"
     },

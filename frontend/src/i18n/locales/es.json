@@ -6854,6 +6854,16 @@
         "loadFailed": "No se ha podido cargar."
       }
     },
+    "detail": {
+      "held": {
+        "title": "Tu equipamiento ahora se gestiona en el taller",
+        "carry": "Lo que has escrito sigue aquí. Puedes llevártelo y continuar allí.",
+        "stay": "Para que no pierdas lo que has escrito, la página solo cambia cuando termines o abras el taller.",
+        "carryAction": "Llevar los datos",
+        "open": "Abrir el taller",
+        "later": "Más tarde"
+      }
+    },
     "home": {
       "inStock": "En el almacén"
     },

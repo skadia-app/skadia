@@ -6854,6 +6854,16 @@
         "loadFailed": "Caricamento non riuscito."
       }
     },
+    "detail": {
+      "held": {
+        "title": "La tua attrezzatura è ora gestita nel Workshop",
+        "carry": "I dati inseriti sono ancora qui. Puoi riprenderli e continuare lì.",
+        "stay": "Per non perdere i dati inseriti, la pagina cambia solo quando hai finito o apri il Workshop.",
+        "carryAction": "Riprendi i dati",
+        "open": "Apri il Workshop",
+        "later": "Più tardi"
+      }
+    },
     "home": {
       "inStock": "In magazzino"
     },
