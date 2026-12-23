@@ -7172,6 +7172,8 @@
       "title": "Piano di manutenzione",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "addTask": "Pianifica manutenzione",
+        "addWork": "Registra manutenzione",
         "addReading": "Registra misurazione",
         "setLimit": "Imposta una soglia"
       },
@@ -7671,6 +7673,16 @@
         "consumed": "Consumata",
         "available": "In magazzino"
       },
+      "taskState": {
+        "upcoming": "In programma",
+        "warning": "In scadenza a breve",
+        "due": "In scadenza",
+        "overdue": "Scaduto",
+        "unknown": "Stato incerto",
+        "measurement": "Avviso di misurazione"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "Nessuna manutenzione regolare pianificata",
       "actions": {
         "create": "Aggiungi componente",
         "swap": "Sostituisci",
@@ -7744,6 +7756,9 @@
         "barMeaning": "Le barre mostrano per quanto tempo un componente è rimasto montato. Tempo in movimento e distanza provengono dalle tue attività.",
         "legendOpen": "Inizio o fine aperti"
       },
+      "recordFor": "Registra manutenzione per {{name}}",
+      "recordReadingFor": "Registra una misura per {{name}}",
+      "editFor": "Modifica {{name}}",
       "attach": {
         "help": "Scegli un componente in magazzino da montare su {{name}}. Posizione e momento li imposti al passo successivo.",
         "part": "Componente in magazzino",

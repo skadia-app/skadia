@@ -7172,6 +7172,8 @@
       "title": "Plan d’entretien",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "addTask": "Planifier un entretien",
+        "addWork": "Consigner un entretien",
         "addReading": "Consigner une mesure",
         "setLimit": "Définir un seuil"
       },
@@ -7671,6 +7673,16 @@
         "consumed": "Consommée",
         "available": "En stock"
       },
+      "taskState": {
+        "upcoming": "À venir",
+        "warning": "Bientôt à faire",
+        "due": "À faire",
+        "overdue": "En retard",
+        "unknown": "État incertain",
+        "measurement": "Alerte de mesure"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "Aucun entretien régulier planifié",
       "actions": {
         "create": "Ajouter une pièce",
         "swap": "Remplacer",
@@ -7744,6 +7756,9 @@
         "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
         "legendOpen": "Début ou fin ouverts"
       },
+      "recordFor": "Enregistrer un entretien pour {{name}}",
+      "recordReadingFor": "Enregistrer une mesure pour {{name}}",
+      "editFor": "Modifier {{name}}",
       "attach": {
         "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
         "part": "Pièce en stock",

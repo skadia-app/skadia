@@ -7172,6 +7172,8 @@
       "title": "Maintenance plan",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "addTask": "Plan maintenance",
+        "addWork": "Log maintenance",
         "addReading": "Record reading",
         "setLimit": "Set a limit"
       },
@@ -7671,6 +7673,16 @@
         "consumed": "Consumed",
         "available": "In storage"
       },
+      "taskState": {
+        "upcoming": "Upcoming",
+        "warning": "Due soon",
+        "due": "Due",
+        "overdue": "Overdue",
+        "unknown": "Unknown status",
+        "measurement": "Measurement warning"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "No regular maintenance planned",
       "actions": {
         "create": "Add part",
         "swap": "Swap",
@@ -7744,6 +7756,9 @@
         "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
         "legendOpen": "Start or end open"
       },
+      "recordFor": "Log maintenance for {{name}}",
+      "recordReadingFor": "Record a reading for {{name}}",
+      "editFor": "Edit {{name}}",
       "attach": {
         "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
         "part": "Stored part",

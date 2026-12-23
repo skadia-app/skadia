@@ -7172,6 +7172,8 @@
       "title": "Plan de mantenimiento",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "addTask": "Planificar mantenimiento",
+        "addWork": "Registrar mantenimiento",
         "addReading": "Registrar medición",
         "setLimit": "Definir un límite"
       },
@@ -7671,6 +7673,16 @@
         "consumed": "Consumida",
         "available": "En almacén"
       },
+      "taskState": {
+        "upcoming": "Programado",
+        "warning": "Próximo a vencer",
+        "due": "Pendiente",
+        "overdue": "Vencido",
+        "unknown": "Estado incierto",
+        "measurement": "Aviso de medición"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "Sin mantenimiento periódico planificado",
       "actions": {
         "create": "Añadir pieza",
         "swap": "Cambiar",
@@ -7744,6 +7756,9 @@
         "barMeaning": "Las barras muestran cuánto tiempo estuvo montada una pieza. El tiempo en movimiento y la distancia proceden de tus actividades.",
         "legendOpen": "Inicio o fin abiertos"
       },
+      "recordFor": "Registrar mantenimiento de {{name}}",
+      "recordReadingFor": "Registrar una medición de {{name}}",
+      "editFor": "Editar {{name}}",
       "attach": {
         "help": "Elige una pieza almacenada para montarla en {{name}}. La posición y el momento los defines en el siguiente paso.",
         "part": "Pieza almacenada",

@@ -7172,6 +7172,8 @@
       "title": "Wartungsplan",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "addTask": "Wartung planen",
+        "addWork": "Wartung erfassen",
         "addReading": "Messwert erfassen",
         "setLimit": "Grenze festlegen"
       },
@@ -7671,6 +7673,16 @@
         "consumed": "Verbraucht",
         "available": "Im Lager"
       },
+      "taskState": {
+        "upcoming": "Anstehend",
+        "warning": "Bald fällig",
+        "due": "Fällig",
+        "overdue": "Überfällig",
+        "unknown": "Stand unklar",
+        "measurement": "Messwarnung"
+      },
+      "progress": "{{value}} · {{state}}",
+      "noInterval": "Keine regelmäßige Wartung geplant",
       "actions": {
         "create": "Teil hinzufügen",
         "swap": "Wechseln",
@@ -7744,6 +7756,9 @@
         "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
         "legendOpen": "Beginn oder Ende offen"
       },
+      "recordFor": "Wartung für {{name}} erfassen",
+      "recordReadingFor": "Messwert für {{name}} erfassen",
+      "editFor": "{{name}} bearbeiten",
       "attach": {
         "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
         "part": "Teil aus dem Lager",
