@@ -372,6 +372,9 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if len(preview.blocking()) > 0 {
 		return empty, &WorkshopInvalidError{Condition: WorkshopInvalidUnsettled, Issues: preview.blocking()}
 	}
+	if err = s.applyAssignmentDecisions(ctx, tx); err != nil {
+		return empty, err
+	}
 	if err = lockWorkshopInventory(ctx, tx, userID); err != nil {
 		return empty, err
 	}
@@ -809,6 +812,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		return preview, p, err
 	}
 	preview.Issues = append(preview.Issues, issues...)
+	if err := s.planAssignmentDecisions(&preview, p); err != nil {
+		return preview, p, err
+	}
 	if _, err := s.evaluateImpact(&preview, p, old); err != nil {
 		return preview, p, err
 	}

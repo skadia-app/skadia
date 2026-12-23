@@ -2,6 +2,9 @@ package database
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,6 +47,11 @@ const (
 	// found it before the gear's status was known.
 	ProposalUnconfirmed = "unconfirmed"
 )
+
+type assignmentDecision struct {
+	gearID, role string
+	workshop.ReviewDecision
+}
 
 // undecidedProposalSQL is the condition that nothing has answered a row r of
 // workshop_assignment_reviews for the activity a: the activity has the gear in
@@ -130,6 +138,157 @@ func explainProposals(list []WorkshopProposal, p workshop.Projection) error {
 			r.Reason = ProposalInactive
 		default:
 			r.Reason = ProposalUnconfirmed
+		}
+	}
+	return nil
+}
+
+// A lifecycle correction and a decision may be confirmed together. Evaluate
+// the proposed facts against the final history, including any moved parts. The
+// first confirmed primary gear of an activity keeps that role; further ones
+// become additional gear, as recorded gear does next to a primary item.
+func (s *workshopSnapshot) planAssignmentDecisions(preview *WorkshopPreview, p workshop.Projection) error {
+	pending := map[[2]string]WorkshopProposal{}
+	for _, r := range s.proposals {
+		pending[[2]string{r.ActivityID, r.GearID}] = r
+	}
+	seen := map[[2]string]bool{}
+	hasPrimary := map[string]bool{}
+	for _, a := range s.assignments {
+		if a.RoleKey == "primary" {
+			hasPrimary[a.ActivityID] = true
+		}
+	}
+	for _, op := range preview.Operations {
+		if op.Kind != "assignmentReview" {
+			continue
+		}
+		e, err := workshop.DecodeEffects(op)
+		if err != nil {
+			return invalidWorkshop(WorkshopInvalidData, err)
+		}
+		d := *e.Review
+		key := [2]string{d.ActivityID, op.Target.ID}
+		r, found := pending[key]
+		if !found || seen[key] {
+			return invalidWorkshop(WorkshopInvalidDecided, nil)
+		}
+		seen[key] = true
+		if d.Decision == "reject" {
+			s.decisions = append(s.decisions, assignmentDecision{op.Target.ID, "", d})
+			continue
+		}
+		state := p.Lifecycle.AssignmentState(r.GearID, r.StartedAt)
+		if state != workshop.StatusActive {
+			preview.Issues = append(preview.Issues, WorkshopIssue{Key: "proposal:" + r.ActivityID + ":" + r.GearID, Code: "activity_status_conflict", Target: op.Target, Severity: WorkshopBlocking, Parameters: map[string]any{"activityId": r.ActivityID, "at": r.StartedAt, "state": state}})
+			continue
+		}
+		if r.Role == "primary" {
+			if hasPrimary[r.ActivityID] {
+				r.fact.RoleKey = secondaryActivityGearRole(r.gearType)
+			}
+			hasPrimary[r.ActivityID] = true
+		}
+		s.decisions = append(s.decisions, assignmentDecision{op.Target.ID, r.fact.RoleKey, d})
+		r.fact.AssignmentID = op.ID
+		s.assignments = append(s.assignments, r.fact)
+	}
+	return nil
+}
+
+// applyAssignmentDecisions writes all decisions with a few statements: a
+// takeover can settle thousands while it holds the account lock. A decision
+// about one item leaves the proposals of others open.
+func (s *workshopSnapshot) applyAssignmentDecisions(ctx context.Context, tx pgx.Tx) error {
+	if len(s.decisions) == 0 {
+		return nil
+	}
+	primary := map[string][]string{}
+	var all, rejected, secondary gearPairs
+	var chosen, roles []string
+	for _, d := range s.decisions {
+		all.add(d.ActivityID, d.gearID)
+		switch {
+		case d.Decision != "approve":
+			rejected.add(d.ActivityID, d.gearID)
+		case d.role == "primary":
+			chosen = append(chosen, d.ActivityID)
+			primary[d.gearID] = append(primary[d.gearID], d.ActivityID)
+		default:
+			secondary.add(d.ActivityID, d.gearID)
+			roles = append(roles, d.role)
+		}
+	}
+	_, pending, err := lockActivitiesForGearChange(ctx, tx, s.owner, all.activities)
+	if err != nil {
+		return err
+	}
+	result, err := tx.Exec(ctx, `DELETE FROM workshop_assignment_reviews r USING unnest($2::uuid[],$3::uuid[]) d(activity_id,gear_id)
+ WHERE r.user_id=$1 AND r.activity_id=d.activity_id AND r.gear_id=d.gear_id`, s.owner, all.activities, all.gear)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != int64(len(all.gear)) {
+		return ErrWorkshopStale
+	}
+	for _, gearID := range slices.Sorted(maps.Keys(primary)) {
+		if _, err := setLockedUserPrimaryGear(ctx, tx, s.owner, gearID, primary[gearID], pending); err != nil {
+			return err
+		}
+	}
+	if len(secondary.gear) > 0 {
+		if _, err := lockGear(ctx, tx, s.owner, secondary.gear, pending...); err != nil {
+			return fmt.Errorf("lock confirmed gear: %w", err)
+		}
+		if err := forgetGearRemovalsTx(ctx, tx, s.owner, secondary.activities, secondary.gear); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source)
+ SELECT $1,d.activity_id,d.gear_id,d.role_key,'user' FROM unnest($2::uuid[],$3::uuid[],$4::text[]) d(activity_id,gear_id,role_key)`,
+			s.owner, secondary.activities, secondary.gear, roles); err != nil {
+			return fmt.Errorf("assign confirmed gear: %w", err)
+		}
+	}
+	if err := yieldPrimaryProposalsTx(ctx, tx, s.owner, chosen); err != nil {
+		return err
+	}
+	// Imports leave out rejected gear like gear taken off the activity.
+	return recordGearRemovalsTx(ctx, tx, s.owner, rejected.activities, rejected.gear)
+}
+
+// gearPairs lists activities and gear for a statement over their pairs.
+type gearPairs struct{ activities, gear []string }
+
+func (p *gearPairs) add(activityID, gearID string) {
+	p.activities, p.gear = append(p.activities, activityID), append(p.gear, gearID)
+}
+
+// yieldPrimaryProposalsTx settles what is still proposed as primary gear of
+// activities whose primary gear the account has just confirmed. Recorded gear
+// was there all the same and stays proposed as additional gear. Gear that a
+// rule or a default would have chosen has no evidence of its own.
+func yieldPrimaryProposalsTx(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) error {
+	if len(activityIDs) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM workshop_assignment_reviews
+ WHERE user_id=$1 AND activity_id=ANY($2::uuid[]) AND role_key='primary' AND source IN ('rule','default')`, userID, activityIDs); err != nil {
+		return fmt.Errorf("drop answered gear proposals: %w", err)
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT g.type FROM workshop_assignment_reviews r JOIN gear g ON g.id=r.gear_id AND g.user_id=r.user_id
+ WHERE r.user_id=$1 AND r.activity_id=ANY($2::uuid[]) AND r.role_key='primary'`, userID, activityIDs)
+	if err != nil {
+		return fmt.Errorf("load remaining gear proposals: %w", err)
+	}
+	types, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("load remaining gear proposals: %w", err)
+	}
+	for _, gearType := range types {
+		if _, err := tx.Exec(ctx, `UPDATE workshop_assignment_reviews r SET role_key=$3 FROM gear g
+ WHERE g.id=r.gear_id AND g.user_id=r.user_id AND g.type=$4
+   AND r.user_id=$1 AND r.activity_id=ANY($2::uuid[]) AND r.role_key='primary'`, userID, activityIDs, secondaryActivityGearRole(gearType), gearType); err != nil {
+			return fmt.Errorf("keep remaining gear proposals: %w", err)
 		}
 	}
 	return nil

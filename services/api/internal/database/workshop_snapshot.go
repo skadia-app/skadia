@@ -34,6 +34,7 @@ type WorkshopItem struct {
 type workshopSnapshot struct {
 	registrations []workshop.Identity
 	proposals     []WorkshopProposal
+	decisions     []assignmentDecision
 	base          gear.GearSchema
 	catalog       gear.AccountCatalog
 	anchorIssues  []WorkshopIssue
