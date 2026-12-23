@@ -20,6 +20,9 @@ type Type struct {
 	ParentKey, Scope, Role string
 	AttributeKeys          []string
 	Workshop               *PartDefaults
+	// Ages marks equipment types that age with time; parts carry the flag
+	// in their workshop defaults.
+	Ages bool
 }
 
 type Attribute struct {
@@ -78,6 +81,22 @@ func (r Registry) Part(key string) (PartDefaults, bool) {
 		key = t.ParentKey
 	}
 	return PartDefaults{}, false
+}
+
+// GearAges reports whether an equipment type or one of its ancestors ages
+// with time.
+func (r Registry) GearAges(key string) bool {
+	for range len(r.GearTypes) {
+		t, ok := r.GearTypes[key]
+		if !ok {
+			return false
+		}
+		if t.Ages {
+			return true
+		}
+		key = t.ParentKey
+	}
+	return false
 }
 
 // IsA reports whether a type is the other one or a specialization of it.

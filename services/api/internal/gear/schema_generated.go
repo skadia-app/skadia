@@ -114,6 +114,7 @@ type GearType struct {
 	Scope                    string                  `json:"scope"`
 	ParentKey                string                  `json:"parentKey,omitempty"`
 	DefaultAssignmentRoleKey string                  `json:"defaultAssignmentRoleKey"`
+	Ages                     bool                    `json:"ages,omitempty"`
 	AttributeKeys            []string                `json:"attributeKeys"`
 	HiddenAttributeKeys      []string                `json:"hiddenAttributeKeys,omitempty"`
 	Hidden                   bool                    `json:"hidden,omitempty"`
@@ -3171,6 +3172,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Helm", map[string]string{"de": "Helm", "en": "Helmet", "es": "Casco", "fr": "Casque", "it": "Casco"}),
 			Scope:                    "other",
 			DefaultAssignmentRoleKey: "worn",
+			Ages:                     true,
 			AttributeKeys:            []string{"helmet.subcategory", "helmet.safety_standard", "size"},
 			ModifierKeys:             []string{},
 		},
@@ -3518,6 +3520,7 @@ var Schema = GearSchema{
 			Scope:                    "bike",
 			ParentKey:                "bike",
 			DefaultAssignmentRoleKey: "consumable",
+			Ages:                     true,
 			AttributeKeys:            []string{},
 			ModifierKeys:             []string{},
 		},
@@ -4497,6 +4500,7 @@ var Schema = GearSchema{
 					catalog.Labels{"de": "Fahrradreifen", "en": "Tires", "es": "Neumáticos", "fr": "Pneus", "it": "Pneumatici"},
 					catalog.Labels{"de": "Mäntel", "en": "Tyres", "es": "Cubiertas", "fr": "Pneumatiques", "it": "Copertoni"},
 				},
+				Ages: true,
 				Measurements: []catalog.MeasurementDefault{
 					catalog.MeasurementDefault{
 						Key:       "tread_depth",
@@ -5099,6 +5103,7 @@ var Schema = GearSchema{
 				},
 				QuantityAttribute: "volume",
 				SourceGearType:    "bike.consumable.tire_sealant",
+				Ages:              true,
 				Tasks: []catalog.TaskDefault{
 					catalog.TaskDefault{
 						Key:    "check_level",

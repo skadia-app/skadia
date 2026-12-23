@@ -105,6 +105,7 @@ export interface GearType {
   scope: string;
   parentKey?: string;
   defaultAssignmentRoleKey: string;
+  ages?: boolean;
   attributeKeys: string[];
   hiddenAttributeKeys?: string[];
   hidden?: boolean;
@@ -146,6 +147,7 @@ export interface PartDefaults {
   sourceGearType?: string;
   speedAttribute?: string;
   rotationMeasurement?: string;
+  ages?: boolean;
   measurements?: MeasurementDefault[];
   tasks?: TaskDefault[];
 }
@@ -242,6 +244,7 @@ export interface GearSchema {
 		Scope                    string                    `json:"scope"`
 		ParentKey                string                    `json:"parentKey,omitempty"`
 		DefaultAssignmentRoleKey string                    `json:"defaultAssignmentRoleKey"`
+		Ages                     bool                      `json:"ages,omitempty"`
 		AttributeKeys            []string                  `json:"attributeKeys"`
 		HiddenAttributeKeys      []string                  `json:"hiddenAttributeKeys,omitempty"`
 		Hidden                   bool                      `json:"hidden,omitempty"`
@@ -348,6 +351,7 @@ export interface GearSchema {
 			Scope:                    gt.Scope,
 			ParentKey:                gt.ParentKey,
 			DefaultAssignmentRoleKey: gt.DefaultAssignmentRoleKey,
+			Ages:                     gt.Ages,
 			AttributeKeys:            attrKeys,
 			HiddenAttributeKeys:      gt.HiddenAttributeKeys,
 			Hidden:                   gt.Hidden,

@@ -163,6 +163,7 @@ type GearType struct {
 	Scope                    string                  `yaml:"scope"`
 	ParentKey                string                  `yaml:"parent_key,omitempty"`
 	DefaultAssignmentRoleKey string                  `yaml:"default_assignment_role_key"`
+	Ages                     bool                    `yaml:"ages,omitempty"`
 	AttributeKeys            []string                `yaml:"attribute_keys,omitempty"`
 	HiddenAttributeKeys      []string                `yaml:"hidden_attribute_keys,omitempty"`
 	Hidden                   bool                    `yaml:"hidden,omitempty"`

@@ -12,6 +12,8 @@ type Labels map[string]string
 
 // PartDefaults are suggestions for a new instance. RotationMeasurement
 // opts a type into rotation and names the wear series used by that rotation.
+// Ages marks parts that age with time regardless of use, such as tyres and
+// fills; the workshop shows their age.
 type PartDefaults struct {
 	Behavior string   `yaml:"behavior" json:"behavior,omitempty"`
 	Icon     string   `yaml:"icon" json:"icon,omitempty"`
@@ -25,6 +27,7 @@ type PartDefaults struct {
 	SourceGearType      string               `yaml:"source_gear_type" json:"sourceGearType,omitempty"`
 	SpeedAttribute      string               `yaml:"speed_attribute" json:"speedAttribute,omitempty"`
 	RotationMeasurement string               `yaml:"rotation_measurement" json:"rotationMeasurement,omitempty"`
+	Ages                bool                 `yaml:"ages" json:"ages,omitempty"`
 	Measurements        []MeasurementDefault `yaml:"measurements" json:"measurements,omitempty"`
 	Tasks               []TaskDefault        `yaml:"tasks" json:"tasks,omitempty"`
 }
@@ -71,6 +74,7 @@ func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 	p.RotationMeasurement = cmp.Or(p.RotationMeasurement, parent.RotationMeasurement)
 	p.SourceGearType = cmp.Or(p.SourceGearType, parent.SourceGearType)
 	p.QuantityAttribute = cmp.Or(p.QuantityAttribute, parent.QuantityAttribute)
+	p.Ages = p.Ages || parent.Ages
 	if p.Scopes == nil {
 		p.Scopes = parent.Scopes
 	}

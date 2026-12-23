@@ -192,6 +192,7 @@
         },
         "parent_key": {"type": "string"},
         "default_assignment_role_key": {"type": "string"},
+        "ages": {"type": "boolean"},
         "attribute_keys": {
           "type": "array",
           "items": {"type": "string"}
@@ -275,6 +276,7 @@
         "source_gear_type": {"$ref": "#/$defs/key"},
         "speed_attribute": {"$ref": "#/$defs/key"},
         "rotation_measurement": {"$ref": "#/$defs/key"},
+        "ages": {"type": "boolean"},
         "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement_default"}},
         "tasks": {"type": "array", "items": {"$ref": "#/$defs/task_default"}}
       }

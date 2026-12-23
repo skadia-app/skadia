@@ -130,6 +130,7 @@ type GearType struct {
 	Scope                    string                  ` + "`" + `json:"scope"` + "`" + `
 	ParentKey                string                  ` + "`" + `json:"parentKey,omitempty"` + "`" + `
 	DefaultAssignmentRoleKey string                  ` + "`" + `json:"defaultAssignmentRoleKey"` + "`" + `
+	Ages                     bool                    ` + "`" + `json:"ages,omitempty"` + "`" + `
 	AttributeKeys            []string                ` + "`" + `json:"attributeKeys"` + "`" + `
 	HiddenAttributeKeys      []string                ` + "`" + `json:"hiddenAttributeKeys,omitempty"` + "`" + `
 	Hidden                   bool                    ` + "`" + `json:"hidden,omitempty"` + "`" + `
@@ -221,6 +222,9 @@ type GearSchema struct {
 			fmt.Fprintf(&buf, "\t\t\tParentKey: %q,\n", gt.ParentKey)
 		}
 		fmt.Fprintf(&buf, "\t\t\tDefaultAssignmentRoleKey: %q,\n", gt.DefaultAssignmentRoleKey)
+		if gt.Ages {
+			buf.WriteString("\t\t\tAges: true,\n")
+		}
 		// Always emit both slice fields so they marshal as [] not null/omitted.
 		fmt.Fprintf(&buf, "\t\t\tAttributeKeys: %s,\n", goStringSlice(gt.AttributeKeys))
 		fmt.Fprintf(&buf, "\t\t\tModifierKeys: %s,\n", goStringSlice(gt.ModifierKeys))

@@ -88,6 +88,7 @@ export interface GearType {
   scope: string;
   parentKey?: string;
   defaultAssignmentRoleKey: string;
+  ages?: boolean;
   attributeKeys: string[];
   hiddenAttributeKeys?: string[];
   hidden?: boolean;
@@ -129,6 +130,7 @@ export interface PartDefaults {
   sourceGearType?: string;
   speedAttribute?: string;
   rotationMeasurement?: string;
+  ages?: boolean;
   measurements?: MeasurementDefault[];
   tasks?: TaskDefault[];
 }
@@ -15236,6 +15238,7 @@ export const gearSchema: GearSchema = {
       },
       "scope": "other",
       "defaultAssignmentRoleKey": "worn",
+      "ages": true,
       "attributeKeys": [
         "helmet.subcategory",
         "helmet.safety_standard",
@@ -15840,6 +15843,7 @@ export const gearSchema: GearSchema = {
       "scope": "bike",
       "parentKey": "bike",
       "defaultAssignmentRoleKey": "consumable",
+      "ages": true,
       "attributeKeys": [],
       "modifierKeys": []
     },
@@ -18058,6 +18062,7 @@ export const gearSchema: GearSchema = {
             "it": "Copertoni"
           }
         ],
+        "ages": true,
         "measurements": [
           {
             "key": "tread_depth",
@@ -19420,6 +19425,7 @@ export const gearSchema: GearSchema = {
         ],
         "quantityAttribute": "volume",
         "sourceGearType": "bike.consumable.tire_sealant",
+        "ages": true,
         "tasks": [
           {
             "key": "check_level",

@@ -160,7 +160,7 @@ func hasOptionValue(os OptionSet, key string) bool {
 func (s GearSchema) WorkshopCatalog() catalog.Registry {
 	r := catalog.NewRegistry()
 	for _, gt := range s.GearTypes {
-		r.AddGearType(gt.Key, catalog.Type{ParentKey: gt.ParentKey, Scope: gt.Scope, AttributeKeys: gt.AttributeKeys, Role: gt.DefaultAssignmentRoleKey})
+		r.AddGearType(gt.Key, catalog.Type{ParentKey: gt.ParentKey, Scope: gt.Scope, AttributeKeys: gt.AttributeKeys, Role: gt.DefaultAssignmentRoleKey, Ages: gt.Ages})
 	}
 	for _, ct := range s.ComponentTypes {
 		r.AddComponentType(ct.Key, catalog.Type{ParentKey: ct.ParentKey, AttributeKeys: ct.AttributeKeys, Workshop: ct.Workshop})
