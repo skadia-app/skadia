@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
+  Flag,
   Footprints,
   MoveHorizontal,
   Package,
@@ -27,6 +28,7 @@ import { useGearSchema } from '@/lib/gearSchema'
 import { gearTypeLabel, gearTypeScope } from '@/lib/gearSchemaHelpers'
 import { gearCategoryLabel } from '@/lib/gearSchemaTypes'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { careTone } from './maintenance/careTone'
 import { activityLabel } from './activityLabel'
 import { formatWorkshopTotal } from './format'
 import { useDuplicateNameDetails } from './equipmentNames'
@@ -39,6 +41,19 @@ import { ReferenceDate, showsReferenceDate, UsagePeriod } from './WorkshopRange'
 import { brandModelName } from './identityCodes'
 import { linkClass, secondaryClass } from './controls'
 import { useDocumentImage } from './useDocumentImage'
+
+interface WorkshopNotice {
+  label: string
+  /** Tasks that are due, due soon or to be clarified. */
+  count?: number
+  /** The same tasks in words, by urgency. */
+  summary?: string
+  tone?: 'due' | 'soon'
+  onOpen?: () => void
+  onShowAll?: () => void
+  /** Only counts the notices, while the page below already shows the first one. */
+  brief?: boolean
+}
 
 export interface WorkshopHeaderProps {
   gear?: Gear
@@ -60,6 +75,7 @@ export interface WorkshopHeaderProps {
   onEdit?: () => void
   onStatusChange?: (status: GearStatus) => void
   statusPending?: boolean
+  notice?: WorkshopNotice
   /** The photo every list shows for the equipment. */
   photoDocumentId?: string
   /** The equipment has a rear shock, shown in its drawing. */
@@ -96,6 +112,7 @@ export function WorkshopHeader({
   onEdit,
   onStatusChange,
   statusPending,
+  notice,
   photoDocumentId,
   suspension,
   children,
@@ -316,9 +333,75 @@ export function WorkshopHeader({
         {showsReferenceDate(selection) && (
           <ReferenceDate state={selection} zone={zone} snapshotAt={snapshotAt} activityTitle={activityTitle} />
         )}
+        {notice && <WorkshopToday notice={notice} />}
       </header>
       {children}
     </>
+  )
+}
+
+function WorkshopToday({ notice }: { notice: WorkshopNotice }) {
+  const { t } = useTranslation()
+  // Phones show the notice on one line until it is expanded.
+  const [expanded, setExpanded] = useState(false)
+  const count = notice.summary
+  const label = `min-w-0 wrap-anywhere ${expanded ? '' : 'max-sm:truncate'}`
+  const today = (
+    <span className="shrink-0 font-medium text-neutral-600 dark:text-neutral-400">{t('workshop.header.today')}</span>
+  )
+  if (notice.brief && count && notice.onShowAll)
+    return (
+      <div className="flex items-center gap-x-2 text-sm">
+        {today}
+        <button
+          type="button"
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded font-semibold underline underline-offset-2 ${focus} ${notice.tone ? careTone[notice.tone].text : 'text-accent-DEFAULT'}`}
+          onClick={notice.onShowAll}
+        >
+          {notice.tone && <Flag className="size-3.5 shrink-0" aria-hidden="true" />}
+          {count}
+        </button>
+      </div>
+    )
+  // The only open entry is named right here; a count beside it would say the same again.
+  const more = notice.tone && notice.count === 1 ? undefined : count
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+      {/* One row in every language: the text gives way, the arrow stays beside it. */}
+      <div className="flex min-w-0 max-w-full items-baseline gap-x-2">
+        {today}
+        {notice.onOpen ? (
+          <button
+            type="button"
+            className={`inline-flex min-w-0 cursor-pointer items-baseline gap-1.5 rounded text-start font-semibold underline underline-offset-2 ${focus} ${notice.tone ? careTone[notice.tone].text : 'text-accent-DEFAULT'}`}
+            onClick={notice.onOpen}
+          >
+            {/* The text alone sets the baseline, so the line is as high as on the tabs that only count. */}
+            {notice.tone && <Flag className="size-3.5 shrink-0 self-center" aria-hidden="true" />}
+            <span className={label}>{notice.label}</span>
+          </button>
+        ) : (
+          <span className={`min-w-0 ${label} ${notice.tone ? careTone[notice.tone].text : ''}`}>{notice.label}</span>
+        )}
+        <button
+          type="button"
+          className={`shrink-0 cursor-pointer self-center rounded p-0.5 text-neutral-600 sm:hidden dark:text-neutral-400 ${focus}`}
+          aria-expanded={expanded}
+          aria-label={t(expanded ? 'workshop.header.collapseNotice' : 'workshop.header.expandNotice')}
+          onClick={() => setExpanded(value => !value)}
+        >
+          <ChevronDown className={`size-4 transition-transform ${expanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+        </button>
+      </div>
+      {more && notice.onShowAll && (
+        <button type="button" className={`shrink-0 cursor-pointer ${linkClass}`} onClick={notice.onShowAll}>
+          {more}
+        </button>
+      )}
+      {more && !notice.onShowAll && (
+        <span className="shrink-0 text-xs text-neutral-600 dark:text-neutral-400">{more}</span>
+      )}
+    </div>
   )
 }
 

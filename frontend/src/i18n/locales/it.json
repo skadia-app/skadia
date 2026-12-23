@@ -8479,7 +8479,11 @@
         "winter_other": "{{count}} escursioni",
         "other_one": "{{count}} attività",
         "other_other": "{{count}} attività"
-      }
+      },
+      "expandNotice": "Mostra tutto l’avviso",
+      "collapseNotice": "Comprimi l’avviso",
+      "nothingDue": "Niente da fare",
+      "next": "Niente da fare · Prossimamente: {{task}}"
     },
     "range": {
       "usage": "Periodo di utilizzo",

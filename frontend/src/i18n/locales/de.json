@@ -8479,7 +8479,11 @@
         "winter_other": "{{count}} Touren",
         "other_one": "{{count}} Aktivität",
         "other_other": "{{count}} Aktivitäten"
-      }
+      },
+      "expandNotice": "Ganzen Hinweis zeigen",
+      "collapseNotice": "Hinweis einklappen",
+      "nothingDue": "Nichts fällig",
+      "next": "Nichts fällig · Als Nächstes: {{task}}"
     },
     "range": {
       "usage": "Nutzungszeitraum",

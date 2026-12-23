@@ -8479,7 +8479,11 @@
         "winter_other": "{{count}} rutas",
         "other_one": "{{count}} actividad",
         "other_other": "{{count}} actividades"
-      }
+      },
+      "expandNotice": "Mostrar el aviso completo",
+      "collapseNotice": "Contraer el aviso",
+      "nothingDue": "Nada pendiente",
+      "next": "Nada pendiente · A continuación: {{task}}"
     },
     "range": {
       "usage": "Período de uso",

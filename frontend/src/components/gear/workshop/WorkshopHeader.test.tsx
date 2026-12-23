@@ -36,6 +36,41 @@ const gear: Gear = {
   created_at: '2024-01-01T00:00:00Z',
 }
 
+it('keeps current warning links available while browsing read-only equipment history', () => {
+  const onEdit = vi.fn()
+  const onOpen = vi.fn()
+  const onEquipmentChange = vi.fn()
+  function Page() {
+    return (
+      <WorkshopHeader
+        gear={gear}
+        equipment={[gear, { id: 'shoes', name: 'Trail shoes' }]}
+        selection={useWorkshopSelection('UTC', new Date('2026-03-30T00:00:00Z'))}
+        inventoryHref="/gear?asOf=2026-03-29"
+        onEdit={onEdit}
+        onEquipmentChange={onEquipmentChange}
+        notice={{ label: 'Inspect front tire', summary: '2 due now', tone: 'due', onOpen }}
+      />
+    )
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/gear/bicycle?asOf=2026-03-29']}>
+        <Page />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  expect(screen.getByRole('heading', { name: gear.name })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /edit|bearbeiten/i })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Gear' }).getAttribute('href')).toBe('/gear?asOf=2026-03-29')
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect front tire' }))
+  expect(onOpen).toHaveBeenCalledOnce()
+  fireEvent.change(screen.getByRole('combobox', { name: /switch equipment|ausrüstung wechseln/i }), {
+    target: { value: 'shoes' },
+  })
+  expect(onEquipmentChange).toHaveBeenCalledWith('shoes')
+})
+
 function renderHeader(props: Partial<ComponentProps<typeof WorkshopHeader>> & { gear?: Gear }, address = '/gear') {
   function Page() {
     return (
@@ -161,6 +196,24 @@ it('names a past day only while the page shows one, since the day is chosen in t
   expect(screen.queryByRole('button', { name: /equipment on/i })).toBeNull()
 })
 
+it('lets the header scroll away and folds the notice to one line on phones', () => {
+  renderHeader({
+    onEdit: vi.fn(),
+    notice: { label: 'Inspect front tire', summary: '2 due now', tone: 'due', onOpen: vi.fn(), onShowAll: vi.fn() },
+  })
+  expect(screen.getByRole('banner').className).not.toContain('sticky')
+  expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy()
+  expect(screen.getByText('Inspect front tire').className).toContain('max-sm:truncate')
+  const toggle = screen.getByRole('button', { name: 'Show full notice' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  // The arrow stays in the row of the text, however long the word for today is.
+  expect(toggle.parentElement).toContainElement(screen.getByText('Inspect front tire'))
+  expect(toggle.parentElement).not.toHaveClass('flex-wrap')
+  fireEvent.click(toggle)
+  expect(screen.getByRole('button', { name: 'Collapse notice' }).getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('Inspect front tire').className).not.toContain('max-sm:truncate')
+})
+
 it('gives the equipment picker the full width of a row on phones', () => {
   renderHeader({
     scopeHref: '/gear?type=bike',
@@ -173,6 +226,38 @@ it('gives the equipment picker the full width of a row on phones', () => {
   expect(picker).toHaveClass('max-sm:grow')
   expect(picker.parentElement).toHaveClass('max-sm:w-full')
   expect(picker.parentElement).not.toContainElement(screen.getByRole('button', { name: 'Edit' }))
+})
+
+it('shows no empty count', () => {
+  renderHeader({ notice: { label: 'Inspect front tire', onOpen: vi.fn(), onShowAll: vi.fn() } })
+  expect(screen.getByRole('button', { name: 'Inspect front tire' })).toBeTruthy()
+  expect(screen.queryByText(/due now/)).toBeNull()
+})
+
+it('counts beside the notice only what the notice does not name', () => {
+  const notice = { label: 'Inspect front tire', tone: 'due' as const, onOpen: vi.fn(), onShowAll: vi.fn() }
+  const { unmount } = renderHeader({ notice: { ...notice, count: 1, summary: '1 due now' } })
+  expect(screen.queryByText('1 due now')).toBeNull()
+  unmount()
+  renderHeader({ notice: { ...notice, count: 2, summary: '2 due now' } })
+  expect(screen.getByRole('button', { name: '2 due now' })).toBeTruthy()
+})
+
+it('shortens the notice to its count while the page shows the part itself', () => {
+  const onShowAll = vi.fn()
+  renderHeader({
+    notice: {
+      label: 'Inspect front tire',
+      summary: '2 due now',
+      tone: 'due',
+      onOpen: vi.fn(),
+      onShowAll,
+      brief: true,
+    },
+  })
+  expect(screen.queryByText('Inspect front tire')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '2 due now' }))
+  expect(onShowAll).toHaveBeenCalledOnce()
 })
 
 it('shows the photo the equipment row names, or a drawing without one', async () => {
