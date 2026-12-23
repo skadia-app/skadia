@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next'
 import type { CheckpointControl } from '@/api/segments'
 import type * as maplibregl from '@/lib/maplibre'
 import { haversineM } from '@/lib/geoUtils'
+import { attachClicks, useNoDoubleTapZoom } from '@/lib/mapClicks'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import {
   buildCheckpointControlPreviewData,
@@ -167,11 +168,13 @@ export function useSegmentCourseMap(
     }
   }, [hasStyle, mapRef, mode, lapCrossings.length, trackPoints, setLapCrossings])
 
+  useNoDoubleTapZoom(mapRef, hasStyle && mode === 'checkpoint')
+
   useEffect(() => {
     if (!hasStyle || mode !== 'checkpoint') return
     const map = mapRef.current
     if (!map) return
-    const handler = (e: maplibregl.MapMouseEvent) => {
+    return attachClicks(map, e => {
       setCheckpointControls(prev => {
         const nextIndex = prev.length
         const role: 'start' | 'finish' = nextIndex === 0 ? 'start' : 'finish'
@@ -190,11 +193,7 @@ export function useSegmentCourseMap(
         )
         return normalizeCheckpointControlOrder(controls)
       })
-    }
-    map.on('click', handler)
-    return () => {
-      map.off('click', handler)
-    }
+    }).detach
   }, [hasStyle, mapRef, mode, checkpointInsertRadiusM, checkpointInsertShape, setCheckpointControls])
 
   useEffect(() => {

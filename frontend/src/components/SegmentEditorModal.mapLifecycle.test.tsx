@@ -52,7 +52,12 @@ class TestMap {
     this.listeners.get(event)?.delete(handler)
   }
 
-  emit(event: string, lng = 12, lat = 47, originalEvent: Partial<MouseEvent> = { button: 0, detail: 1, timeStamp: 0 }) {
+  private now = 0
+
+  /** Events are a second apart unless they bring their own time. */
+  emit(event: string, lng = 12, lat = 47, original: Partial<MouseEvent> = {}) {
+    this.now += 1000
+    const originalEvent = { button: 0, detail: 1, timeStamp: this.now, ...original }
     const point = project([lng, lat])
     const mapEvent = { lngLat: unproject(point), point, originalEvent, preventDefault: vi.fn() }
     for (const handler of [...(this.listeners.get(event) ?? [])]) handler(mapEvent)
@@ -72,6 +77,15 @@ class TestMap {
   getCenter = () => ({ lng: 12, lat: 47 })
   getZoom = () => 12
   jumpTo = vi.fn()
+  zoomsOnDoubleClick = true
+  doubleClickZoom = {
+    enable: () => {
+      this.zoomsOnDoubleClick = true
+    },
+    disable: () => {
+      this.zoomsOnDoubleClick = false
+    },
+  }
   private loadStyle(style: StyleSpecification) {
     for (const [id, source] of Object.entries(style.sources)) this.addSource(id, source)
     for (const layer of style.layers) this.addLayer(layer)
@@ -220,6 +234,14 @@ function startDrag(map: TestMap, from: [number, number], to: [number, number]) {
   fireEvent.mouseMove(window, { clientX: x, clientY: y, buttons: 1 })
 }
 
+/** A short touch. The browser sends a click after it, which not every one counts for a second tap. */
+function tap(map: TestMap, at: [number, number], timeStamp: number) {
+  act(() => {
+    map.emit('touchend', ...at, { timeStamp })
+    map.emit('click', ...at, { timeStamp: timeStamp + 1 })
+  })
+}
+
 /** Like a browser, which sends a click after the button is released. */
 function dragPoint(map: TestMap, from: [number, number], to: [number, number]) {
   startDrag(map, from, to)
@@ -258,6 +280,14 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(screen.getByText('2 Checkpoints')).toBeVisible()
     const shapes = screen.getAllByRole('combobox', { name: 'Checkpoint-Form' })
     expect(shapes.map(input => (input as HTMLSelectElement).value)).toEqual(['point', 'circle'])
+  })
+
+  it('places one checkpoint with a double tap and does not zoom', () => {
+    const { map } = openWithDeferredStyle('checkpoint')
+    tap(map, [12, 47], 10_000)
+    tap(map, [12, 47], 10_200)
+    expect(screen.getByText('1 Checkpoint')).toBeVisible()
+    expect(map.zoomsOnDoubleClick).toBe(false)
   })
 
   it('lets a map click change the selected track after the basemap loads', () => {
@@ -1044,5 +1074,34 @@ describe('Drawing a segment', () => {
     drawPoints(map, [12, 47], [12.01, 47])
     changeStyle()
     expect(order()).toEqual(heatmapFirst)
+  })
+
+  it('neither zooms nor ends with a double tap while drawing', () => {
+    const { map } = openWithDeferredStyle('draw')
+    tap(map, [12, 47], 10_000)
+    tap(map, [12.01, 47], 11_000)
+    tap(map, [12.01, 47.0005], 11_200)
+    act(() => void map.emit('dblclick', 12.01, 47, { timeStamp: 11_201 }))
+    expect(map.zoomsOnDoubleClick).toBe(false)
+    expect(isDrawing()).toBe(true)
+    expect(pointPositions(map)).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fertig' }))
+    expect(map.zoomsOnDoubleClick).toBe(true)
+  })
+
+  it('takes a finger near the finished line as meant for the line, a mouse only on it', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.02, 47])
+    fireEvent.click(screen.getByRole('button', { name: 'Fertig' }))
+    // 18 pixels below the middle of the line.
+    drawPoints(map, [12.01, 46.9982])
+    expect(pointPositions(map)).toHaveLength(2)
+    tap(map, [12.01, 46.9982], 10_000)
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.01, 47],
+      [12.02, 47],
+    ])
   })
 })

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { useNoDoubleTapZoom } from '@/lib/mapClicks'
 import { attachPointDrag, type PointDrag } from '@/lib/mapPointDrag'
 import { lngNear } from '@/lib/catmull-rom'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
@@ -30,6 +31,7 @@ export const DRAWN_LINE_CASING_LAYER = 'drawn-line-casing'
 /** How far from a point or the line the pointer still hits it. */
 const MOUSE_RADIUS_PX = 10
 const TOUCH_RADIUS_PX = 22
+const hitRadius = (touch: boolean) => (touch ? TOUCH_RADIUS_PX : MOUSE_RADIUS_PX)
 
 const ARROW_KEYS: Partial<Record<string, [x: number, y: number]>> = {
   ArrowLeft: [-1, 0],
@@ -169,16 +171,16 @@ function createHitTest(map: maplibregl.Map, latest: LatestDrawing) {
     /** The point as it lies near the pointer. */
     pointAt: (pointer: maplibregl.Point, touch = false): DrawnPoint | null => {
       const { shift, toScreen } = nearPointer(pointer)
-      const radius = touch ? TOUCH_RADIUS_PX : MOUSE_RADIUS_PX
-      const point = pointAtPosition(latest.current.smooth.mapPoints, toScreen, [pointer.x, pointer.y], radius)
+      const at: ScreenPoint = [pointer.x, pointer.y]
+      const point = pointAtPosition(latest.current.smooth.mapPoints, toScreen, at, hitRadius(touch))
       return point && { ...point, lng: point.lng + shift }
     },
     /** Where a click would insert a point into the line. */
-    insertionAt: (pointer: maplibregl.Point) => {
+    insertionAt: (pointer: maplibregl.Point, touch = false) => {
       const { full, smooth } = latest.current
       if (full) return null
       const { toScreen } = nearPointer(pointer)
-      const hit = insertionAtPosition(smooth, toScreen, [pointer.x, pointer.y], MOUSE_RADIUS_PX)
+      const hit = insertionAtPosition(smooth, toScreen, [pointer.x, pointer.y], hitRadius(touch))
       return hit && { index: hit.index, lngLat: map.unproject(hit.screen) }
     },
   }
@@ -205,11 +207,9 @@ function attachPoints(map: maplibregl.Map, latest: LatestDrawing, { pointAt, ins
       canvas.style.cursor = ''
       latest.current.cancelMove()
     },
-    onClick: (e, id) => {
-      // The second click of a double click belongs to the first one.
-      if (e.originalEvent.detail > 1) return
+    onClick: (e, id, touch) => {
       const { drawing, addPoint, insertPoint, selectPoint } = latest.current
-      const insertion = drawing || id !== null ? null : insertionAt(e.point)
+      const insertion = drawing || id !== null ? null : insertionAt(e.point, touch)
       if (drawing) addPoint(e.lngLat)
       else if (id !== null) selectPoint(id)
       else if (insertion) insertPoint(insertion.index, insertion.lngLat)
@@ -247,9 +247,11 @@ function attachHover(
   const onMouseOut = () => setData(map, NEXT_SOURCE, NOTHING)
   const onDoubleClick = (e: maplibregl.MapMouseEvent) => {
     const { drawing, finishDrawing } = latest.current
+    const touch = drag.isFromTouch(e)
     // Zooms only where the click did nothing else.
-    if (drawing || pointAt(e.point) || insertionAt(e.point)) e.preventDefault()
-    if (drawing) finishDrawing()
+    if (drawing || pointAt(e.point, touch) || insertionAt(e.point, touch)) e.preventDefault()
+    // Two quick taps are too easily meant as two points.
+    if (drawing && !touch) finishDrawing()
   }
 
   map.on('mousemove', onMouseMove)
@@ -301,6 +303,8 @@ export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing:
       dragRef.current = null
     }
   }, [enabled, hasStyle, mapRef])
+
+  useNoDoubleTapZoom(mapRef, enabled && hasStyle && isDrawing)
 
   /** Puts a point that is being dragged back. Tells whether there was one. */
   const cancelDrag = useCallback(() => dragRef.current?.cancel() ?? false, [])
