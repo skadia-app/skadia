@@ -48,3 +48,23 @@ export interface Decisions {
   /** The local day a new task was last done, by decision; it counts from there. */
   lastDone?: Record<string, string>
 }
+export interface PickSlot {
+  mode?: 'keep' | 'new' | 'existing' | 'skip' | 'store'
+  name?: string
+  id?: string
+  store?: boolean
+  attributes?: Record<string, unknown>
+  decisions?: Decisions
+  volume?: string
+  unit?: string
+  closed?: boolean
+}
+export type Picks = Record<string, PickSlot>
+export interface Application extends Context {
+  inventory: readonly WorkshopRow[]
+  template: Template
+  target?: WorkshopRow
+  rootType?: string
+  /** The target was just created without parts, so its positions start as for new equipment. */
+  fresh?: boolean
+}
