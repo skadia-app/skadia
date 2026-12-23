@@ -92,11 +92,11 @@ func (db *DB) UpsertWorkout(ctx context.Context, userID string, workout model.Wo
 func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.WorkoutRecord, []model.WorkoutStepRecord, []model.WorkoutActivityRef, error) {
 	var w model.WorkoutRecord
 	err := db.Pool.QueryRow(ctx, `
-		SELECT id, name, description, sport, sub_sport,
+		SELECT w.id, w.name, w.description, w.sport, w.sub_sport,
 			capabilities, num_valid_steps, pool_length_m, pool_length_unit,
-			source_hash
-		FROM workouts
-		WHERE id = $1 AND user_id = $2`,
+			COALESCE(w.source_hash, '')
+		FROM workouts w
+		WHERE w.id = $1 AND w.user_id = $2`,
 		workoutID, userID,
 	).Scan(
 		&w.ID, &w.Name, &w.Description, &w.Sport, &w.SubSport,
@@ -185,7 +185,7 @@ func (db *DB) ListWorkouts(ctx context.Context, userID string, limit, offset int
 	rows, err := db.Pool.Query(ctx, `
 		SELECT w.id, w.name, w.description, w.sport, w.sub_sport,
 			w.capabilities, w.num_valid_steps, w.pool_length_m, w.pool_length_unit,
-			w.source_hash,
+			COALESCE(w.source_hash, ''),
 			COUNT(a.id) AS activity_count
 		FROM workouts w
 		LEFT JOIN activities a ON a.workout_id = w.id AND a.user_id = w.user_id
