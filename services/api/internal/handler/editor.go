@@ -554,6 +554,13 @@ var errDraftRecompute = errors.New("recompute from original file failed")
 func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string, draft *editor.EditSidecar, scope map[string]bool) error {
 	if draft != nil {
 		points, err := h.DB.GetStreamPoints(ctx, activityID)
+		if err == nil && len(points) == 0 {
+			// A restored account has the original file, but no streams yet.
+			if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
+				return fmt.Errorf("%w: %w", errDraftRecompute, err)
+			}
+			points, err = h.DB.GetStreamPoints(ctx, activityID)
+		}
 		if err != nil {
 			return fmt.Errorf("load streams: %w", err)
 		}
@@ -809,6 +816,7 @@ func (h *Handler) loadEditSidecar(ctx context.Context, userID, activityID string
 	if err := json.NewDecoder(file).Decode(&sidecar); err != nil {
 		return nil, "", fmt.Errorf("read edits: %w", err)
 	}
+	sidecar.ActivityID = activityID // Restored edits name the activity of the exported account.
 	return &sidecar, fileID, nil
 }
 

@@ -53,3 +53,47 @@ func TestUnreadableEditsStay(t *testing.T) {
 		t.Errorf("edits were replaced: %s, want %s", got, fileID)
 	}
 }
+
+// A restored account has the edits, which name the activity of the exported
+// account, and the original file, but no streams.
+func TestRestoredEditsCanBeUsed(t *testing.T) {
+	f := newEditWindowFixture(t)
+	id := f.importedActivity(t)
+	start := f.windowState(t, id).startedAt
+	f.putDraft(t, id, draftTrim(start.Add(5*time.Minute), start.Add(10*time.Minute)))
+	fileID := sidecarFileIDFor(t, f, id)
+	stored := func() (draft editor.EditSidecar) {
+		t.Helper()
+		f.fs.mu.Lock()
+		defer f.fs.mu.Unlock()
+		if err := json.Unmarshal(f.fs.blobs[fileID], &draft); err != nil {
+			t.Fatal(err)
+		}
+		return draft
+	}
+	draft := stored()
+	draft.ActivityID = "00000000-0000-4000-8000-000000000001"
+	raw, err := json.Marshal(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fs.blobs[fileID] = raw
+	if _, err := f.pool.Exec(t.Context(), `DELETE FROM activity_streams WHERE activity_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, got := f.getDraft(t, id); code != http.StatusOK || got.ActivityID != id || len(got.Edits) != 2 {
+		t.Errorf("status %d, edits of %s: %+v", code, got.ActivityID, got.Edits)
+	}
+	if err := f.applyDraft(t, id); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if got := f.windowState(t, id); got.elapsed != 300 {
+		t.Errorf("elapsed time %d s, want 300", got.elapsed)
+	}
+	f.h.appendSidecarEdits(t.Context(), f.userID, id, []editor.Edit{{Type: editor.EditTypeHRSpikeSmooth}})
+	fileID = sidecarFileIDFor(t, f, id)
+	if got := stored(); got.ActivityID != id || len(got.Edits) != 3 {
+		t.Errorf("stored edits of %s: %+v", got.ActivityID, got.Edits)
+	}
+}

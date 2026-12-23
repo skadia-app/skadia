@@ -635,7 +635,8 @@ var jsonbRemapKeys = map[string]bool{
 
 // fileRefColumns lists FK columns that reference user_files.
 // During prepareRow, these use idMap.GetIfExists (not Get) to avoid
-// generating phantom UUIDs for files that weren't in the export.
+// generating phantom UUIDs for files that weren't in the export. Edit files
+// are imported after the activities, see linkEditSidecars.
 var fileRefColumns = map[string][]string{
 	"tags":               {"cover_file_id"},
 	"gear_documents":     {"file_id"},
