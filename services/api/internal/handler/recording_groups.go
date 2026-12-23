@@ -146,6 +146,7 @@ func (h *Handler) DissolveRecordingGroup(w http.ResponseWriter, r *http.Request)
 		writeRecordingGroupError(w, r, "dissolve recording group", err)
 		return
 	}
+	h.scheduleGroupAnalyticsRefresh(userID)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -177,6 +178,7 @@ func (h *Handler) SetRecordingGroupPrimary(w http.ResponseWriter, r *http.Reques
 		writeRecordingGroupError(w, r, "set recording group primary", err)
 		return
 	}
+	h.scheduleGroupAnalyticsRefresh(userID)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -318,9 +320,13 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.DB.JoinRecordingGroup(r.Context(), userID, groupID, body.ActivityID); err != nil {
+	joined, err := h.DB.JoinRecordingGroup(r.Context(), userID, groupID, body.ActivityID)
+	if err != nil {
 		writeRecordingGroupError(w, r, "add recording group member", err)
 		return
+	}
+	if joined {
+		h.scheduleGroupAnalyticsRefresh(userID)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})

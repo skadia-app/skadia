@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -59,8 +61,10 @@ func (h *Handler) refreshFusionSources(ctx context.Context, p fusionFinalizePara
 	}
 }
 
-// scheduleFusionAnalyticsRefresh refreshes stored analytics in the background,
-// independently of the rebuild of the result's own artifacts.
+// scheduleFusionAnalyticsRefresh refreshes stored analytics in the background
+// after a merge, a revert or a change of recording groups was committed. It is
+// independent of the rebuild of a merge result's own artifacts. job names the
+// operation and must be unique among the running ones.
 func (h *Handler) scheduleFusionAnalyticsRefresh(userID, job string) {
 	shutdown.Go("fusion-analytics-refresh:"+job, func(bgCtx context.Context) {
 		ctx, cancel := context.WithTimeout(bgCtx, 2*time.Minute)
@@ -69,9 +73,16 @@ func (h *Handler) scheduleFusionAnalyticsRefresh(userID, job string) {
 	})
 }
 
-// refreshFusionAnalytics brings stored analytics in line after a merge or revert
-// changed which recordings count. The training load curve is stored per day, so
-// it would otherwise keep the previous selection until the next import.
+// scheduleGroupAnalyticsRefresh is scheduleFusionAnalyticsRefresh for changes of
+// recording groups. Call it once per operation, not per group or member.
+func (h *Handler) scheduleGroupAnalyticsRefresh(userID string) {
+	h.scheduleFusionAnalyticsRefresh(userID, "group:"+uuid.NewString())
+}
+
+// refreshFusionAnalytics brings stored analytics in line after a merge, a revert
+// or a change of recording groups changed which recordings count. The training
+// load curve is stored per day, so it would otherwise keep the previous
+// selection until the next import.
 func (h *Handler) refreshFusionAnalytics(ctx context.Context, userID string) {
 	if h.PMC != nil {
 		if err := retryFusionPMCLock(ctx, func() error {
@@ -90,7 +101,7 @@ func (h *Handler) refreshFusionAnalytics(ctx context.Context, userID string) {
 	}
 }
 
-// Merge and revert do not have the upload consumer's redelivery. Retry
+// These operations do not have the upload consumer's redelivery. Retry
 // only an expired contention wait, once, in the same background budget.
 func retryFusionPMCLock(ctx context.Context, recalculate func() error) error {
 	if err := ctx.Err(); err != nil {
