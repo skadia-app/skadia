@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  fitRoute,
   makePlannedRoute,
   openSaveDialog,
   pressSaveInDialog,
@@ -213,6 +214,51 @@ describe('Saving in the route planner', () => {
     await act(async () => planner().clear())
     expect(screen.getByText('Route planen')).toBeInTheDocument()
     expect(saveButton()).toHaveTextContent('Speichern')
+  })
+
+  it('moves the map to a route when it is opened, not when it is saved', async () => {
+    await renderPlanner({ saved: [makePlannedRoute({ id: 'known', name: 'Seerunde' })] })
+    expect(fitRoute).toHaveBeenCalledTimes(1)
+
+    await renderPlanner({ draft: makePlannedRoute() })
+    expect(fitRoute).toHaveBeenCalledTimes(1)
+    await saveNewRoute('Seerunde')
+    await untilSavable()
+    expect(fitRoute).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not move the map to a route that was cleared before the map was there', async () => {
+    const { planner, showMap } = await renderPlanner({ draft: makePlannedRoute(), mapReady: false })
+    await act(async () => planner().clear())
+    await showMap()
+    await act(async () => {
+      planner().addWaypoint([47, 11])
+      planner().addWaypoint([47.1, 11.1])
+    })
+    await untilSavable()
+    expect(fitRoute).not.toHaveBeenCalled()
+
+    await (await renderPlanner({ draft: makePlannedRoute(), mapReady: false })).showMap()
+    expect(fitRoute).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives up a route that arrives after the planner was closed', async () => {
+    const route = makePlannedRoute({ id: 'known', name: 'Seerunde' })
+    const { planner, page, arrive } = await renderPlanner({ saved: [route], slow: true })
+    await act(async () => page().sidebar.handlePlannerClose())
+    await arrive()
+    expect(planner().waypoints).toHaveLength(0)
+    expect(planner().editingRouteId).toBeNull()
+  })
+
+  it('closes the dialog for a new route when the opened route arrives', async () => {
+    const route = makePlannedRoute({ id: 'known', name: 'Seerunde' })
+    const { planner, arrive } = await renderPlanner({ saved: [route], slow: true })
+    await act(async () => planner().loadRouteDraft(makePlannedRoute()))
+    await openSaveDialog()
+    await arrive()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(planner().editingRouteId).toBe('known')
   })
 
   describe('of a route that was changed elsewhere', () => {

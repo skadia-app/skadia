@@ -38,7 +38,10 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   const [showSaveDialog, setShowSaveDialog] = useState(false)
   const [routeSuggestions, setRouteSuggestions] = useState<RouteSuggestion[] | null>(null)
   const [suggestionPartialSearch, setSuggestionPartialSearch] = useState(false)
-  const [plannerDraftFitKey, setPlannerDraftFitKey] = useState<string | null>(null)
+  // A route has been opened, and the map does not show it yet.
+  const [fitPending, setFitPending] = useState(false)
+  // A saved route is on its way. Closing the planner gives it up.
+  const awaitsRoute = useRef(false)
   const highlight = useStickyHighlight()
   const [plannerPanelOpen, setPlannerPanelOpen] = useState(() => {
     try {
@@ -77,9 +80,16 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     if (editRouteId) {
       setPlannerActive(true)
       didActivate = true
+      awaitsRoute.current = true
       getRoute(editRouteId)
-        .then(route => planner.loadRoute(route))
-        .catch(() => addToast({ type: 'error', title: t('map.routeLoadFailed'), duration: 0 }))
+        .then(route => {
+          if (!awaitsRoute.current) return
+          planner.loadRoute(route)
+          setFitPending(true)
+        })
+        .catch(() => {
+          if (awaitsRoute.current) addToast({ type: 'error', title: t('map.routeLoadFailed'), duration: 0 })
+        })
     }
 
     const draft = state?.plannerRouteDraft
@@ -87,7 +97,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       setPlannerActive(true)
       didActivate = true
       planner.loadRouteDraft(draft)
-      setPlannerDraftFitKey(draft.id || draft.name || 'activity-draft')
+      setFitPending(true)
     }
 
     if (didActivate) {
@@ -108,6 +118,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     setShowSaveDialog(false)
     setRouteSuggestions(null)
     setSuggestionPartialSearch(false)
+    awaitsRoute.current = false
     planner.clear()
   }, [planner])
 
@@ -192,28 +203,15 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   const handleProfileBrushReset = useCallback(() => {
     routePlannerMapRef.current?.fitBoundsToFullRoute()
   }, [])
-  // Fit map bounds when a saved route is loaded into the planner.
-  // The ref tracks which editingRouteId has already been fitted so that
-  // subsequent segment updates (waypoint edits, per-segment recomputes) do
-  // not re-fit and cause visual jank.  Only the first time a non-null
-  // editingRouteId is seen AND segments have geometry triggers fitBounds.
-  const lastFittedRouteIdRef = useRef<string | null>(null)
+  // The map moves to a route once, when it is opened, and not when it is saved or changed.
   useEffect(() => {
-    if (!planner.editingRouteId) return
-    if (planner.editingRouteId === lastFittedRouteIdRef.current) return
-    if (!routePlannerMapRef.current) return
-    if (plannerCombinedCoords.length === 0) return
-    routePlannerMapRef.current.fitBoundsToFullRoute()
-    lastFittedRouteIdRef.current = planner.editingRouteId
-  }, [planner.editingRouteId, plannerCombinedCoords.length, styleVersion])
-
-  useEffect(() => {
-    if (!plannerDraftFitKey) return
-    if (!routePlannerMapRef.current) return
-    if (plannerCombinedCoords.length === 0) return
-    routePlannerMapRef.current.fitBoundsToFullRoute()
-    setPlannerDraftFitKey(null)
-  }, [plannerDraftFitKey, plannerCombinedCoords.length, styleVersion])
+    if (!fitPending) return
+    if (planner.waypoints.length > 0) {
+      if (!routePlannerMapRef.current || plannerCombinedCoords.length === 0) return
+      routePlannerMapRef.current.fitBoundsToFullRoute()
+    }
+    setFitPending(false)
+  }, [fitPending, planner.waypoints.length, plannerCombinedCoords.length, styleVersion])
   const { hoveredSuggestion, setHoveredSuggestion } = useSuggestionLayers(mapRef, routeSuggestions, styleVersion)
 
   // Build RoutePlannerState for useRouteEditor

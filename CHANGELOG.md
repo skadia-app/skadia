@@ -189,6 +189,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If an imported route without a sport gets one elsewhere, for example in another tab, while it is open in the route planner, the planner offers to reload it when you save. Before, saving failed each time.
 - The route planner tells you when updating a route fails, or when it cannot load the elevations of an old one again.
 - If a route you have just created in the route planner is changed elsewhere, for example in another tab, the planner tells you when you save it again. Before, it overwrote the other change. The message disappears when you go on to plan another route; its “Reload” used to replace that one.
+- The map no longer moves when you save a new route in the route planner.
 - The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
 - The API returns the correct `route_schema_version` after creating or changing a route. After saving changes to an existing route, the route planner no longer treats it as one in an old format.
