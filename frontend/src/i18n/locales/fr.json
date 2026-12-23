@@ -6561,6 +6561,11 @@
     }
   },
   "workshop": {
+    "review": {
+      "unproven": {
+        "place": "Montage à clarifier"
+      }
+    },
     "catalog": {
       "otherTypes": "Autres types de pièces"
     },
@@ -6593,7 +6598,52 @@
     "changes": {
       "preview": {
         "loading": "Calcul des effets…"
+      },
+      "targets": {
+        "account": "Atelier",
+        "gear": "Équipement",
+        "part": "Pièce",
+        "other": "Élément"
+      },
+      "kinds": {
+        "takeover": "Reprise de l’inventaire",
+        "zone": "Changement de fuseau horaire",
+        "create": "Ajout",
+        "approve": "Confirmation",
+        "edit": "Modification",
+        "catalog": "Modification du catalogue",
+        "move": "Changement de montage",
+        "status": "Changement d’état",
+        "opening": "Relevé initial",
+        "share": "Utilisation antérieure",
+        "cancel": "Annulation",
+        "work": "Travaux d’atelier",
+        "assignmentReview": "Vérification de l’affectation",
+        "conversion": "Conversion dans l’inventaire",
+        "other": "Opération",
+        "service": "Entretien",
+        "rotation": "Rotation des chaînes",
+        "cost": "Écriture",
+        "merge": "Fusion",
+        "measurementPoint": "Mesure",
+        "measurementSeries": "Série de mesures",
+        "receipt": "Justificatif",
+        "maintenanceTask": "Planification de l’entretien",
+        "serviceRemoved": "Supprimer une entrée d’entretien antérieure"
       }
+    },
+    "parts": {
+      "status": {
+        "new": "Jamais montée",
+        "mounted": "Montée",
+        "consumed": "Consommée"
+      },
+      "positions": {
+        "front": "{{part}} avant",
+        "rear": "{{part}} arrière",
+        "unknown": "Position inconnue"
+      },
+      "unknownType": "Type de pièce inconnu"
     },
     "names": {
       "purchased": "acheté le {{date}}",

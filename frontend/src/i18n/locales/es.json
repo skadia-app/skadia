@@ -6561,6 +6561,11 @@
     }
   },
   "workshop": {
+    "review": {
+      "unproven": {
+        "place": "Montaje por aclarar"
+      }
+    },
     "catalog": {
       "otherTypes": "Otros tipos de pieza"
     },
@@ -6593,7 +6598,52 @@
     "changes": {
       "preview": {
         "loading": "Calculando los efectos…"
+      },
+      "targets": {
+        "account": "Taller",
+        "gear": "Equipamiento",
+        "part": "Pieza",
+        "other": "Elemento"
+      },
+      "kinds": {
+        "takeover": "Incorporación del inventario",
+        "zone": "Cambio de zona horaria",
+        "create": "Alta",
+        "approve": "Confirmación",
+        "edit": "Edición",
+        "catalog": "Cambio del catálogo",
+        "move": "Cambio de montaje",
+        "status": "Cambio de estado",
+        "opening": "Valor inicial",
+        "share": "Uso anterior",
+        "cancel": "Anulación",
+        "work": "Trabajo de taller",
+        "assignmentReview": "Revisión de la asignación",
+        "conversion": "Conversión del inventario",
+        "other": "Operación",
+        "service": "Mantenimiento",
+        "rotation": "Rotación de cadenas",
+        "cost": "Apunte",
+        "merge": "Fusión",
+        "measurementPoint": "Valor medido",
+        "measurementSeries": "Serie de mediciones",
+        "receipt": "Justificante",
+        "maintenanceTask": "Planificación del mantenimiento",
+        "serviceRemoved": "Eliminar entrada de mantenimiento anterior"
       }
+    },
+    "parts": {
+      "status": {
+        "new": "Nunca montada",
+        "mounted": "Montada",
+        "consumed": "Consumida"
+      },
+      "positions": {
+        "front": "{{part}}, delante",
+        "rear": "{{part}}, detrás",
+        "unknown": "Posición desconocida"
+      },
+      "unknownType": "Tipo de pieza desconocido"
     },
     "names": {
       "purchased": "comprado el {{date}}",

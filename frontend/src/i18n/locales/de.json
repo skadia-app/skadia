@@ -6561,6 +6561,11 @@
     }
   },
   "workshop": {
+    "review": {
+      "unproven": {
+        "place": "Einbau unklar"
+      }
+    },
     "catalog": {
       "otherTypes": "Weitere Teiletypen"
     },
@@ -6593,7 +6598,52 @@
     "changes": {
       "preview": {
         "loading": "Folgen werden berechnet…"
+      },
+      "targets": {
+        "account": "Werkstatt",
+        "gear": "Ausrüstung",
+        "part": "Teil",
+        "other": "Eintrag"
+      },
+      "kinds": {
+        "takeover": "Bestandsübernahme",
+        "zone": "Zeitzonenwechsel",
+        "create": "Neu angelegt",
+        "approve": "Bestätigung",
+        "edit": "Bearbeitung",
+        "catalog": "Katalogänderung",
+        "move": "Montagewechsel",
+        "status": "Statuswechsel",
+        "opening": "Anfangsstand",
+        "share": "Bisherige Nutzung",
+        "cancel": "Storno",
+        "work": "Werkstattarbeit",
+        "assignmentReview": "Zuordnungsprüfung",
+        "conversion": "Bestandsumstellung",
+        "other": "Vorgang",
+        "service": "Wartung",
+        "rotation": "Kettenrotation",
+        "cost": "Buchung",
+        "merge": "Zusammenführung",
+        "measurementPoint": "Messwert",
+        "measurementSeries": "Messreihe",
+        "receipt": "Beleg",
+        "maintenanceTask": "Wartungsplanung",
+        "serviceRemoved": "Früheren Wartungseintrag löschen"
       }
+    },
+    "parts": {
+      "status": {
+        "new": "Noch nie montiert",
+        "mounted": "Montiert",
+        "consumed": "Verbraucht"
+      },
+      "positions": {
+        "front": "{{part}} vorne",
+        "rear": "{{part}} hinten",
+        "unknown": "Unbekannte Position"
+      },
+      "unknownType": "Unbekannter Teiletyp"
     },
     "names": {
       "purchased": "gekauft {{date}}",
