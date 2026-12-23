@@ -660,7 +660,7 @@ func TestMergeGearReassignsAGARows(t *testing.T) {
 	}
 
 	// Run the merge.
-	if err := db.MergeGear(ctx, userID, primary.ID, secondary.ID); err != nil {
+	if err := mergeGearNow(ctx, db, userID, primary.ID, secondary.ID); err != nil {
 		t.Fatalf("MergeGear: %v", err)
 	}
 
@@ -844,6 +844,59 @@ func TestPendingReviewGearCarriesStatedDetails(t *testing.T) {
 	if g.PurchasePrice == nil || *g.PurchasePrice != 1299.5 || g.Currency != "CHF" || g.WeightG == nil || *g.WeightG != 9100 ||
 		g.Brand == nil || *g.Brand != "Maker" || g.Model == nil || *g.Model != "Trail" || g.ReviewStatus != "pending_review" {
 		t.Fatalf("pending gear = %+v", g)
+	}
+}
+
+func TestMergeGearRetainsDependentHistory(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	primary, source, part, doc := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	run := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`INSERT INTO gear(id,user_id,name,type,scope,purchase_price,currency,garmin_gear_id)
+ VALUES ($1,$2,'Road','bike','bike',NULL,'EUR',NULL),($3,$2,'Road 2','bike','bike',45,'USD','external')`, primary, owner, source)
+	run(`INSERT INTO gear_components(id,user_id,gear_id,name,type) VALUES($1,$2,$3,'Chain','chain')`, part, owner, source)
+	run(`INSERT INTO component_assignments(component_id,gear_id,installed_at) VALUES($1,$2,'2025-01-01')`, part, source)
+	run(`INSERT INTO gear_component_swap_events(user_id,gear_id,new_component_id,slot_key,swap_date)
+ VALUES($1,$2,$3,'chain','2025-01-01')`, owner, source, part)
+	run(`INSERT INTO gear_documents(id,user_id,gear_id,original_filename,content_type,file_size_bytes,processing_status)
+ VALUES($1,$2,$3,'Receipt','application/pdf',10,'processed')`, doc, owner, source)
+	run(`UPDATE gear SET source_document_id=$1 WHERE id=$2`, doc, source)
+	if err := mergeGearNow(ctx, db, owner, primary, source); err != nil {
+		t.Fatal(err)
+	}
+	var docs, assignments, swaps, purchase bool
+	if err := db.Pool.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM gear_documents WHERE gear_id=$1 AND id=$2),
+ EXISTS(SELECT FROM component_assignments WHERE gear_id=$1 AND component_id=$3),
+ EXISTS(SELECT FROM gear_component_swap_events WHERE gear_id=$1 AND new_component_id=$3),
+ EXISTS(SELECT FROM gear WHERE id=$1 AND source_document_id=$2 AND purchase_price=45 AND currency='USD' AND garmin_gear_id='external')`,
+		primary, doc, part).Scan(&docs, &assignments, &swaps, &purchase); err != nil {
+		t.Fatal(err)
+	}
+	if !docs || !assignments || !swaps || !purchase {
+		t.Fatalf("surviving evidence: documents=%v mounts=%v swaps=%v purchase and origin=%v", docs, assignments, swaps, purchase)
+	}
+}
+
+func TestMergeGearDoesNotDiscardSecondPurchase(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	primary, source := uuid.NewString(), uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO gear(id,user_id,name,type,scope,purchase_price)
+ VALUES ($1,$2,'Road','bike','bike',45),($3,$2,'Road 2','bike','bike',45)`, primary, owner, source); err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeGearNow(ctx, db, owner, primary, source); !errors.Is(err, ErrGearMergeConflict) {
+		t.Fatalf("expected a purchase conflict, got %v", err)
+	}
+	var count int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM gear WHERE user_id=$1 AND purchase_price=45`, owner).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("purchase count=%d, %v", count, err)
 	}
 }
 

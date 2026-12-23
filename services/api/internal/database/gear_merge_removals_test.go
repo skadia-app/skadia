@@ -1,7 +1,6 @@
 package database
 
 import (
-	"errors"
 	"slices"
 	"testing"
 
@@ -33,27 +32,21 @@ func TestGearMergeSelectsSourceRemovalActivities(t *testing.T) {
 			}
 		}
 	}
+	want := []string{assigned, removed}
+	slices.Sort(want)
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	want := []string{assigned, removed}
-	slices.Sort(want)
-	got, err := gearMergeActivityIDs(ctx, tx, user, gearIDs[1])
+	got, err := queryGearMergeActivities(ctx, tx, gearMergeActivitiesSQL, user, gearIDs[1])
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("source activities=%v err=%v, want %v", got, err, want)
-	}
-	if err := validateGearMergeActivities(ctx, tx, user, gearIDs[1], []string{assigned}); !errors.Is(err, ErrGearMergeActivitiesChanged) {
-		t.Fatalf("omitted removal activity: %v, want controlled changed-set error", err)
-	}
-	if err := validateGearMergeActivities(ctx, tx, user, gearIDs[1], want); err != nil {
-		t.Fatal(err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MergeGear(ctx, user, gearIDs[0], gearIDs[1]); err != nil {
+	if err := mergeGearNow(ctx, db, user, gearIDs[0], gearIDs[1]); err != nil {
 		t.Fatal(err)
 	}
 	var kept bool
@@ -81,7 +74,7 @@ func TestGearMergeLeavesUnrelatedTargetRemovalUntouched(t *testing.T) {
 		INSERT INTO activity_gear_removals(activity_id,gear_id) VALUES ($2,$3)`, user, targetOnly, gearIDs[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.MergeGear(ctx, user, gearIDs[0], gearIDs[1]); err != nil {
+	if err := mergeGearNow(ctx, db, user, gearIDs[0], gearIDs[1]); err != nil {
 		t.Fatal(err)
 	}
 	var kept bool

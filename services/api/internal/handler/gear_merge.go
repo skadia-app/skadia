@@ -11,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // GetGearDuplicateCandidates godoc
@@ -35,58 +36,84 @@ func (h *Handler) GetGearDuplicateCandidates(w http.ResponseWriter, r *http.Requ
 // MergeGear godoc
 // POST /api/v1/gear/{id}/merge
 // Body: {"merge_from_id": "uuid"}
+// Responds 409 with code gear_merge_<reason> when the items cannot be merged
+// without a decision (see database.GearMergeConflict).
 func (h *Handler) MergeGear(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
+	userID, req, ok := gearMergeRequest(w, r)
 	if !ok {
 		return
 	}
-	primaryID := chi.URLParam(r, "id")
+	if err := h.DB.MergeGear(r.Context(), userID, req.primary, req.MergeFromID); err != nil {
+		writeGearPairError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "merged", "primary_id": req.primary})
+}
 
-	var req struct {
-		MergeFromID string `json:"merge_from_id"`
+type gearMergeInput struct {
+	primary     string
+	MergeFromID string `json:"merge_from_id"`
+}
+
+func gearMergeRequest(w http.ResponseWriter, r *http.Request) (userID string, req gearMergeInput, ok bool) {
+	if userID, ok = httputil.RequireUserID(w, r); !ok {
+		return "", req, false
+	}
+	reject := func(detail string) (string, gearMergeInput, bool) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", detail, r.URL.Path)
+		return "", gearMergeInput{}, false
+	}
+	primary, err := parseGearID(chi.URLParam(r, "id"))
+	if err != nil {
+		return reject("invalid gear id")
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
+		return reject("invalid JSON body")
 	}
 	if req.MergeFromID == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "merge_from_id required", r.URL.Path)
-		return
+		return reject("merge_from_id required")
 	}
-
-	primaryUUID, primaryErr := parseGearMergeID(primaryID)
-	secondaryUUID, secondaryErr := parseGearMergeID(req.MergeFromID)
-	if primaryErr != nil || secondaryErr != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid gear ID", r.URL.Path)
-		return
-	}
-	if primaryUUID == secondaryUUID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
-		return
-	}
-	primaryID, req.MergeFromID = primaryUUID.String(), secondaryUUID.String()
-
-	err := h.DB.MergeGear(r.Context(), userID, primaryID, req.MergeFromID)
-	if errors.Is(err, database.ErrNotFound) {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
-		return
-	}
-	if errors.Is(err, database.ErrGearMergeActivitiesChanged) {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", "gear assignments changed; retry merge", r.URL.Path)
-		return
-	}
+	secondary, err := parseGearID(req.MergeFromID)
 	if err != nil {
-		slog.Error("merge gear failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "merge failed", r.URL.Path)
+		return reject("invalid merge_from_id")
+	}
+	req.primary, req.MergeFromID = primary.String(), secondary.String()
+	return userID, req, true
+}
+
+// writeGearPairError answers a failed request about two pieces of equipment.
+func writeGearPairError(w http.ResponseWriter, r *http.Request, err error) {
+	if conflict, ok := errors.AsType[*database.GearMergeConflict](err); ok {
+		writeGearMergeConflict(w, conflict, r.URL.Path)
 		return
 	}
+	switch {
+	case errors.Is(err, database.ErrGearMergeSelf):
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "two different items are required", r.URL.Path)
+	case errors.Is(err, database.ErrGearNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	default:
+		slog.Error("compare or merge gear", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "request failed", r.URL.Path)
+	}
+}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "merged", "primary_id": primaryID})
+func writeGearMergeConflict(w http.ResponseWriter, conflict *database.GearMergeConflict, instance string) {
+	code := "gear_merge_" + conflict.Reason
+	problem := model.ProblemDetail{
+		Type:     "https://skadia.io/errors/" + code,
+		Title:    "Conflict",
+		Status:   http.StatusConflict,
+		Detail:   "the items cannot be merged automatically: " + conflict.Reason,
+		Code:     code,
+		Instance: instance,
+	}
+	httputil.WriteProblemBody(w, http.StatusConflict, problem)
 }
 
 // Preserve the accepted UUID formats: Parse alone ignores the outer bytes of
 // a 38-byte value, whereas bracketed gear IDs require actual braces.
-func parseGearMergeID(id string) (uuid.UUID, error) {
+func parseGearID(id string) (uuid.UUID, error) {
 	if len(id) == 38 && (id[0] != '{' || id[37] != '}') {
 		return uuid.Nil, errors.New("invalid gear ID")
 	}

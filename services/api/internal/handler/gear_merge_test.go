@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -8,127 +9,76 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestMergeGearStatus(t *testing.T) {
-	pool := fusionTestPool(t)
-	h := newTestHandler(t, pool)
-	user := insertTestUser(t, pool)
-	var ids []string
-	for _, name := range []string{"First", "Second"} {
-		item, err := h.DB.CreateGear(t.Context(), user, &model.GearCreate{Name: name, Type: "bike"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, item.ID)
-	}
-	for _, tc := range []struct {
-		name, source string
-		want         int
-	}{
-		{"invalid ID", "abc", http.StatusBadRequest},
-		{"unknown item", uuid.NewString(), http.StatusNotFound},
-		{"two items", ids[1], http.StatusOK},
-	} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/gear/"+ids[0]+"/merge", strings.NewReader(`{"merge_from_id":"`+tc.source+`"}`))
-		rctx := chi.NewRouteContext()
-		rctx.URLParams.Add("id", ids[0])
-		req = req.WithContext(context.WithValue(withUserAndAdmin(req.Context(), user, false), chi.RouteCtxKey, rctx))
-		w := httptest.NewRecorder()
-		h.MergeGear(w, req)
-		if w.Code != tc.want {
-			t.Errorf("%s: status %d, want %d: %s", tc.name, w.Code, tc.want, w.Body)
-		}
-	}
-}
-
-func TestMergeGearCanonicalUUIDs(t *testing.T) {
-	pool := fusionTestPool(t)
-	h := newTestHandler(t, pool)
-	user := insertTestUser(t, pool)
-	for _, tc := range []struct {
-		name   string
-		format func(string) string
-	}{
-		{"canonical", func(id string) string { return id }},
-		{"uppercase", strings.ToUpper},
-		{"URN", func(id string) string { return "urn:uuid:" + id }},
-		{"braced", func(id string) string { return "{" + id + "}" }},
-		{"compact", func(id string) string { return strings.ReplaceAll(id, "-", "") }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var ids []string
-			for _, name := range []string{"Target", "Source"} {
-				item, err := h.DB.CreateGear(t.Context(), user, &model.GearCreate{Name: tc.name + " " + name, Type: "bike"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				ids = append(ids, item.ID)
-			}
-			w := requestGearMerge(t, h, user, tc.format(ids[0]), tc.format(ids[1]))
-			if w.Code != http.StatusOK {
-				t.Fatalf("status %d, want 200: %s", w.Code, w.Body)
-			}
-			var body struct {
-				PrimaryID string `json:"primary_id"`
-			}
-			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-				t.Fatal(err)
-			}
-			if body.PrimaryID != ids[0] {
-				t.Errorf("primary_id = %q, want canonical %q", body.PrimaryID, ids[0])
-			}
-			var count int
-			if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM gear WHERE id=$1`, ids[1]).Scan(&count); err != nil {
-				t.Fatal(err)
-			}
-			if count != 0 {
-				t.Error("source gear still exists after merge")
-			}
-		})
-	}
-}
-
-func TestMergeGearRejectsEquivalentIDsBeforeDatabaseAccess(t *testing.T) {
-	id := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-	for _, source := range []string{id, strings.ToUpper(id), "urn:uuid:" + id, "{" + id + "}", strings.ReplaceAll(id, "-", "")} {
-		t.Run(source, func(t *testing.T) {
-			w := requestGearMerge(t, &Handler{}, uuid.NewString(), id, source)
-			if w.Code != http.StatusNotFound {
-				t.Fatalf("status %d, want 404: %s", w.Code, w.Body)
-			}
-		})
-	}
-}
-
-func TestMergeGearRejectsInvalidIDsBeforeDatabaseAccess(t *testing.T) {
-	id := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-	for _, tc := range []struct{ name, target, source string }{
-		{"target", "not-an-id", id},
-		{"source", id, "not-an-id"},
-		{"target brackets", "(" + id + ")", id},
-		{"source brackets", id, "(" + id + ")"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := requestGearMerge(t, &Handler{}, uuid.NewString(), tc.target, tc.source)
-			if w.Code != http.StatusBadRequest {
-				t.Fatalf("status %d, want 400: %s", w.Code, w.Body)
-			}
-		})
-	}
-}
-
-func requestGearMerge(t *testing.T, h *Handler, user, target, source string) *httptest.ResponseRecorder {
+func gearPairRequest(t *testing.T, h http.HandlerFunc, userID, primary string, body map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/gear/"+target+"/merge", strings.NewReader(`{"merge_from_id":"`+source+`"}`))
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("id", target)
-	req = req.WithContext(context.WithValue(withUserAndAdmin(req.Context(), user, false), chi.RouteCtxKey, rctx))
-	w := httptest.NewRecorder()
-	h.MergeGear(w, req)
-	return w
+	data, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/gear/"+primary+"/merge", bytes.NewReader(data))
+	req = injectChiURLParam(req, "id", primary)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rr := httptest.NewRecorder()
+	h(rr, req)
+	return rr
+}
+
+func doMergeGear(t *testing.T, h *Handler, userID, primary, mergeFrom string) *httptest.ResponseRecorder {
+	t.Helper()
+	return gearPairRequest(t, h.MergeGear, userID, primary, map[string]string{"merge_from_id": mergeFrom})
+}
+
+func TestMergeGearResponses(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	ctx := t.Context()
+	create := func(name string) string {
+		g, err := h.DB.CreateGear(ctx, userID, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatalf("CreateGear: %v", err)
+		}
+		return g.ID
+	}
+	primary, secondary, shoes, merged := create("City bike"), create("City bike (copy)"), create("Shoes"), create("Cargo bike")
+	spelled := create("Touring bike")
+	if _, err := pool.Exec(ctx, `UPDATE gear SET type = 'shoes' WHERE id = $1`, shoes); err != nil {
+		t.Fatalf("set type: %v", err)
+	}
+
+	for _, c := range []struct {
+		name               string
+		primary, mergeFrom string
+		status             int
+		code               string
+	}{
+		{"invalid gear id", "not-a-uuid", secondary, http.StatusBadRequest, ""},
+		{"invalid merge_from_id", primary, "not-a-uuid", http.StatusBadRequest, ""},
+		{"same item in another spelling", primary, uuid.MustParse(primary).URN(), http.StatusBadRequest, ""},
+		{"brackets instead of braces", "(" + primary + ")", secondary, http.StatusBadRequest, ""},
+		{"unknown item", primary, uuid.NewString(), http.StatusNotFound, ""},
+		{"conflict", primary, shoes, http.StatusConflict, "gear_merge_type"},
+		{"merged", primary, merged, http.StatusOK, ""},
+		{"merged in other spellings", strings.ToUpper(primary), "{" + spelled + "}", http.StatusOK, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rr := doMergeGear(t, h, userID, c.primary, c.mergeFrom)
+			if rr.Code != c.status {
+				t.Fatalf("status = %d, want %d: %s", rr.Code, c.status, rr.Body.String())
+			}
+			if c.code == "" {
+				return
+			}
+			var problem model.ProblemDetail
+			if err := json.NewDecoder(rr.Body).Decode(&problem); err != nil {
+				t.Fatalf("decode problem: %v", err)
+			}
+			if problem.Code != c.code {
+				t.Errorf("problem code = %q, want %q", problem.Code, c.code)
+			}
+		})
+	}
 }

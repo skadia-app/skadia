@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -51,202 +52,36 @@ func (db *DB) ListPendingReviewGear(ctx context.Context, userID string) ([]model
 	}, "pending review gear", "pending review gear")
 }
 
-// ErrGearMergeActivitiesChanged means the affected activity set changed while
-// the merge acquired its locks. The merge rolls back without changes.
-var ErrGearMergeActivitiesChanged = errors.New("gear merge activity selection changed")
+// ErrGearMergeConflict reports that two items cannot be merged without a
+// decision the merge does not make on its own. The returned error is a
+// *GearMergeConflict that names the reason.
+var ErrGearMergeConflict = errors.New("gear merge conflict")
 
-// MergeGear merges secondaryID into primaryID.
-// Fields of the secondary fill gaps of the primary (via COALESCE), activities,
-// activity_gear_assignments, and components are reassigned, and the secondary
-// record is deleted — all within a single transaction. It returns ErrNotFound
-// unless both are different items of the user, or ErrGearMergeActivitiesChanged
-// when the source activity set changes while acquiring locks.
-//
-// aga.gear_id has ON DELETE CASCADE on gear, so the final
-// `DELETE FROM gear WHERE id = secondaryID` would destroy any aga row still
-// pointing at the secondary. We reassign aga rows to primaryID before the DELETE.
-func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID string) error {
-	// The activity recheck after locking gear must see a fresh snapshot,
-	// even when the database defaults to a stronger isolation level.
-	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
+// Reasons reported by GearMergeConflict.
+const (
+	GearMergeConflictType            = "type"             // different gear types
+	GearMergeConflictScope           = "scope"            // different scopes
+	GearMergeConflictPurchase        = "purchase"         // both items have a different purchase
+	GearMergeConflictExternalID      = "external_id"      // both items are linked to a provider item
+	GearMergeConflictAttributes      = "attributes"       // an attribute has different values
+	GearMergeConflictModifiers       = "modifiers"        // a modifier has different values
+	GearMergeConflictSportPredicates = "sport_predicates" // different applicable sports
+	GearMergeConflictActivities      = "activities"       // an activity records contradicting details for both items
+	GearMergeConflictComponentSlot   = "component_slot"   // both items have an active component in one slot
+	GearMergeConflictChainRotation   = "chain_rotation"   // both items have a chain rotation
+	GearMergeConflictBusy            = "busy"             // concurrent changes kept the merge from finishing
+)
 
-	// Only source assignments and removal markers are changed. A target assignment compared for
-	// deduplication belongs to the same activity as a source assignment, and
-	// the usage refresh reads target-only activities without locking them.
-	// Lock the source activities first, then gear in ID order, including gear
-	// pending on those activities that the assignment trigger may lock.
-	activityIDs, err := gearMergeActivityIDs(ctx, tx, userID, secondaryID)
-	if err != nil {
-		return fmt.Errorf("load activities for gear merge: %w", err)
-	}
-	_, pending, err := lockActivitiesForGearChange(ctx, tx, userID, activityIDs)
-	if err != nil {
-		return err
-	}
-	owned, err := lockGear(ctx, tx, userID, []string{primaryID, secondaryID}, pending...)
-	if err != nil {
-		return fmt.Errorf("lock gear for merge: %w", err)
-	}
-	if len(owned) != 2 {
-		return ErrNotFound
-	}
-	// Recheck after locking the gear so we never extend the activity lock set
-	// here, out of the usual activity-before-gear lock order.
-	if err := validateGearMergeActivities(ctx, tx, userID, secondaryID, activityIDs); err != nil {
-		return err
-	}
-
-	// 1. Fill empty fields of primary from secondary (COALESCE keeps primary value when non-NULL).
-	_, err = tx.Exec(ctx, `
-		UPDATE gear g1 SET
-			brand        = COALESCE(g1.brand,        g2.brand),
-			model        = COALESCE(g1.model,        g2.model),
-			sub_type     = COALESCE(g1.sub_type,     g2.sub_type),
-			notes        = COALESCE(g1.notes,        g2.notes),
-			purchased_at = COALESCE(g1.purchased_at, g2.purchased_at),
-			weight_g     = COALESCE(g1.weight_g,     g2.weight_g)
-		FROM gear g2
-		WHERE g1.id = $1 AND g2.id = $2 AND g1.user_id = $3`,
-		primaryID, secondaryID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("merge gear fields: %w", err)
-	}
-
-	// 2. Reassign aga rows from secondary to primary, before the secondary
-	// gear is deleted (ON DELETE CASCADE on aga.gear_id would otherwise
-	// drop user-source rows). Conflict resolution on the partial-unique
-	// idx_activity_gear_assignments_one_primary: if the same activity already
-	// has a primary aga row pointing at primaryID (rare; happens when both
-	// gears were assigned to the activity at different roles), keep the
-	// older row by created_at and delete the secondary one before the UPDATE.
-	if _, err = tx.Exec(ctx, `
-		DELETE FROM activity_gear_assignments aga_sec
-		 USING activity_gear_assignments aga_prim
-		 WHERE aga_sec.gear_id  = $2
-		   AND aga_prim.gear_id = $1
-		   AND aga_sec.activity_id = aga_prim.activity_id
-		   AND aga_sec.role_key    = aga_prim.role_key
-		   AND aga_sec.user_id     = $3
-		   AND aga_prim.user_id    = $3
-		   AND aga_sec.created_at >= aga_prim.created_at
-	`, primaryID, secondaryID, userID); err != nil {
-		return fmt.Errorf("merge gear: dedupe aga conflicts: %w", err)
-	}
-
-	if _, err = tx.Exec(ctx, `
-		UPDATE activity_gear_assignments
-		   SET gear_id    = $1,
-		       updated_at = now()
-		 WHERE gear_id = $2
-		   AND user_id = $3
-	`, primaryID, secondaryID, userID); err != nil {
-		return fmt.Errorf("reassign aga rows: %w", err)
-	}
-
-	if err = moveGearRemovalsTx(ctx, tx, userID, secondaryID, primaryID, activityIDs); err != nil {
-		return err
-	}
-
-	// 3. Reassign components from secondary to primary
-	_, err = tx.Exec(ctx,
-		`UPDATE gear_components SET gear_id = $1 WHERE gear_id = $2`,
-		primaryID, secondaryID,
-	)
-	if err != nil {
-		return fmt.Errorf("reassign components: %w", err)
-	}
-
-	// 4. Recompute analytics totals on primary so distance/time/elevation
-	// reflect the merged set of activities and the same lift-subtracted net
-	// semantics as normal gear refreshes.
-	if err = db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, primaryID); err != nil {
-		return fmt.Errorf("recompute primary totals: %w", err)
-	}
-
-	// 5. Delete secondary gear item. After the aga reassignment above, the
-	// CASCADE on aga.gear_id is a no-op (no aga rows still point at
-	// secondaryID); only chain_rotation_groups, gear_documents etc. that
-	// genuinely belong to the secondary cascade away.
-	_, err = tx.Exec(ctx,
-		`DELETE FROM gear WHERE id = $1 AND user_id = $2`, secondaryID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("delete secondary gear: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	return nil
+// GearMergeConflict is returned (wrapped) when a merge is rejected.
+// Reasons lists every reason known at that point, starting with Reason.
+type GearMergeConflict struct {
+	Reason  string
+	Reasons []string
 }
 
-// An activity can reference the source in several roles. Compare sorted
-// activity sets, not assignment counts or query row order.
-func gearMergeActivityIDs(ctx context.Context, tx pgx.Tx, userID, secondaryID string) ([]string, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT activity_id::text FROM (
-			SELECT activity_id FROM activity_gear_assignments
-			 WHERE user_id = $1 AND gear_id = $2
-			UNION
-			SELECT r.activity_id FROM activity_gear_removals r
-			 JOIN activities a ON a.id = r.activity_id AND a.user_id = $1
-			 WHERE r.gear_id = $2
-		) affected ORDER BY activity_id`, userID, secondaryID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
+func (e *GearMergeConflict) Error() string { return "gear merge conflict: " + e.Reason }
 
-// Call after locking both gear items and before making any changes.
-func validateGearMergeActivities(ctx context.Context, tx pgx.Tx, userID, secondaryID string, lockedActivityIDs []string) error {
-	currentIDs, err := gearMergeActivityIDs(ctx, tx, userID, secondaryID)
-	if err != nil {
-		return fmt.Errorf("recheck activities for gear merge: %w", err)
-	}
-	if !slices.Equal(lockedActivityIDs, currentIDs) {
-		return ErrGearMergeActivitiesChanged
-	}
-	return nil
-}
-
-// FindGearDuplicates returns pairs of gear items that are potential duplicates.
-// Criteria: same type and Levenshtein distance <= 3 between names (requires fuzzystrmatch extension).
-// Returns nil (no error) when fuzzystrmatch is not available.
-func (db *DB) FindGearDuplicates(ctx context.Context, userID string) ([][2]string, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT a.id, b.id
-		FROM gear a
-		JOIN gear b ON a.user_id = b.user_id
-			AND a.id < b.id
-			AND a.type = b.type
-			AND levenshtein(lower(a.name), lower(b.name)) <= 3
-		WHERE a.user_id = $1`,
-		userID,
-	)
-	if err != nil {
-		// fuzzystrmatch extension not available — graceful fallback
-		return nil, nil
-	}
-	defer rows.Close()
-	var pairs [][2]string
-	for rows.Next() {
-		var a, b string
-		if err := rows.Scan(&a, &b); err != nil {
-			return nil, err
-		}
-		pairs = append(pairs, [2]string{a, b})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return pairs, nil
-}
+func (e *GearMergeConflict) Is(target error) bool { return target == ErrGearMergeConflict }
 
 // gearMergeMove carries the rows of one table that reference the merged
 // duplicate over to the surviving gear item. Every statement receives
@@ -316,6 +151,34 @@ var gearMergeMoves = []gearMergeMove{
 	{"gear_distinct_pairs", "gear_b", ""},
 }
 
+// gearMergeConflictSQL returns the reasons why the duplicate ($3) cannot be
+// merged into the surviving item ($2) of owner $1, plus the duplicate's
+// provider id. Activities of both items are checked by loadSharedGearUse.
+const gearMergeConflictSQL = `
+	SELECT array_remove(ARRAY[
+		CASE WHEN a.type <> b.type THEN 'type' END,
+		CASE WHEN a.scope <> b.scope THEN 'scope' END,
+		CASE WHEN a.purchase_price IS NOT NULL AND b.purchase_price IS NOT NULL
+		     AND (a.purchase_date IS NULL OR (a.purchase_price, a.currency, a.purchase_date)
+		         IS DISTINCT FROM (b.purchase_price, b.currency, b.purchase_date)) THEN 'purchase' END,
+		CASE WHEN a.garmin_gear_id IS NOT NULL AND b.garmin_gear_id IS NOT NULL THEN 'external_id' END,
+		CASE WHEN a.attributes || b.attributes <> b.attributes || a.attributes THEN 'attributes' END,
+		CASE WHEN a.modifiers || b.modifiers <> b.modifiers || a.modifiers THEN 'modifiers' END,
+		CASE WHEN a.applicable_sport_predicates <> '[]'::jsonb AND b.applicable_sport_predicates <> '[]'::jsonb
+		     AND NOT (a.applicable_sport_predicates @> b.applicable_sport_predicates
+		              AND b.applicable_sport_predicates @> a.applicable_sport_predicates) THEN 'sport_predicates' END,
+		CASE WHEN EXISTS (SELECT FROM gear_components x
+		               JOIN gear_components y ON y.slot_key = x.slot_key
+		              WHERE x.gear_id = a.id AND y.gear_id = b.id
+		                AND x.status = 'active' AND y.status = 'active')
+		     THEN 'component_slot' END,
+		CASE WHEN EXISTS (SELECT FROM chain_rotation_groups WHERE gear_id = a.id AND user_id = $1)
+		     AND EXISTS (SELECT FROM chain_rotation_groups WHERE gear_id = b.id AND user_id = $1)
+		     THEN 'chain_rotation' END
+	], NULL), b.garmin_gear_id
+	FROM gear a, gear b
+	WHERE a.id = $2 AND b.id = $3 AND a.user_id = $1 AND b.user_id = $1`
+
 // gearMergeActivitiesSQL lists the owner's activities the merge rewrites
 // (assignments of the duplicate $2, its removals, its proposals or its
 // pending registration), in lock order.
@@ -329,6 +192,233 @@ const gearMergeActivitiesSQL = `
 	                    WHERE p.activity_id = a.id AND p.user_id = $1 AND p.gear_id = $2::uuid)
 	        OR $2::uuid = ANY (a.rule_pending_gear_ids))
 	 ORDER BY a.id`
+
+// errGearMergeActivitiesChanged asks for a retry: an assignment of
+// the duplicate appeared between locking its activities and its gear row.
+var errGearMergeActivitiesChanged = errors.New("gear merge: activities changed")
+
+const gearMergeAttempts = 3
+
+// gearMergeLockTimeout bounds every lock wait of a merge; a merge that
+// cannot get its locks in time reports GearMergeConflictBusy.
+var gearMergeLockTimeout = "5s"
+
+// gearMergeRetryable reports a merge attempt that lost a race and may be
+// repeated: changed assignments or a deadlock with another writer.
+func gearMergeRetryable(err error) bool {
+	if errors.Is(err, errGearMergeActivitiesChanged) {
+		return true
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "40P01"
+}
+
+// gearMergeOnRetry lets tests observe that a merge attempt is repeated.
+var gearMergeOnRetry func()
+
+func gearMergeLockTimedOut(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "55P03"
+}
+
+// MergeGear merges secondaryID into primaryID within one transaction: the
+// duplicate's fields fill gaps of the surviving item, every row referencing
+// the duplicate is moved (gearMergeMoves), usage totals are recomputed and
+// the duplicate is deleted.
+//
+// Both items must belong to userID, otherwise ErrGearNotFound is returned.
+// Merges that would need a decision (see GearMergeConflict) are rejected;
+// nothing changes in any of these cases.
+func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID string) error {
+	if primaryID == secondaryID {
+		return ErrGearMergeSelf
+	}
+	for range gearMergeAttempts {
+		// The recheck after locking the gear must see a fresh snapshot, even
+		// when the database defaults to a stronger isolation level.
+		err := withUserTx(ctx, db.Pool, userID, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			return db.mergeGearTx(ctx, tx, userID, primaryID, secondaryID)
+		})
+		if gearMergeLockTimedOut(err) {
+			break
+		}
+		if !gearMergeRetryable(err) {
+			return err
+		}
+		if gearMergeOnRetry != nil {
+			gearMergeOnRetry()
+		}
+	}
+	return &GearMergeConflict{Reason: GearMergeConflictBusy}
+}
+
+// FindGearDuplicates returns pairs of gear items that are potential duplicates.
+// Criteria: same type and Levenshtein distance <= 3 between names (requires fuzzystrmatch extension).
+// Returns nil (no error) when fuzzystrmatch is not available.
+func (db *DB) FindGearDuplicates(ctx context.Context, userID string) ([][2]string, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT a.id, b.id
+		FROM gear a
+		JOIN gear b ON a.user_id = b.user_id
+			AND a.id < b.id
+			AND a.type = b.type
+			AND levenshtein(lower(a.name), lower(b.name)) <= 3
+		WHERE a.user_id = $1`,
+		userID,
+	)
+	if err != nil {
+		// fuzzystrmatch extension not available — graceful fallback
+		return nil, nil
+	}
+	defer rows.Close()
+	var pairs [][2]string
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			return nil, err
+		}
+		pairs = append(pairs, [2]string{a, b})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return pairs, nil
+}
+
+func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, gearMergeLockTimeout); err != nil {
+		return fmt.Errorf("merge gear: lock timeout: %w", err)
+	}
+	if err := lockWorkshop(ctx, tx, userID); err != nil {
+		return err
+	}
+	// Rule writers take the owner's lifecycle lock before any activity or
+	// rule row; assignment writers and the import trigger lock the activity
+	// before the gear rows. Follow that order: lifecycle lock, affected
+	// activities, both items together with the gear pending on those
+	// activities.
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return fmt.Errorf("merge gear: %w", err)
+	}
+	locked, err := queryGearMergeActivities(ctx, tx, gearMergeActivitiesSQL, userID, secondaryID)
+	if err != nil {
+		return fmt.Errorf("merge gear: load activities: %w", err)
+	}
+	_, pending, err := lockActivitiesForGearChange(ctx, tx, userID, locked)
+	if err != nil {
+		return fmt.Errorf("merge gear: %w", err)
+	}
+	ids, err := lockGear(ctx, tx, userID, []string{primaryID, secondaryID}, pending...)
+	if err != nil {
+		return fmt.Errorf("merge gear: lock items: %w", err)
+	}
+	if len(ids) != 2 {
+		return ErrGearNotFound
+	}
+	if err := RequireLegacyWorkshopTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	// Assignments cannot change any more while the gear rows are locked
+	// (their foreign key check waits for the lock); any assignment that
+	// committed after the activity lock needs a retry in the right order.
+	current, err := queryGearMergeActivities(ctx, tx, gearMergeActivitiesSQL, userID, secondaryID)
+	if err != nil {
+		return fmt.Errorf("merge gear: recheck activities: %w", err)
+	}
+	for _, id := range current {
+		if !slices.Contains(locked, id) {
+			return errGearMergeActivitiesChanged
+		}
+	}
+
+	shared, err := loadSharedGearUse(ctx, tx, userID, primaryID, secondaryID)
+	if err != nil {
+		return err
+	}
+	var reasons []string
+	var externalID *string
+	if err := tx.QueryRow(ctx, gearMergeConflictSQL, userID, primaryID, secondaryID).Scan(&reasons, &externalID); err != nil {
+		return fmt.Errorf("merge gear: check conflicts: %w", err)
+	}
+	if len(shared.conflicting) > 0 && !slices.Contains(reasons, GearMergeConflictActivities) {
+		reasons = append(reasons, GearMergeConflictActivities)
+	}
+	if len(reasons) > 0 {
+		return &GearMergeConflict{Reason: reasons[0], Reasons: reasons}
+	}
+	if externalID != nil {
+		// Release the per-owner unique provider id before the primary takes it.
+		if _, err := tx.Exec(ctx, `UPDATE gear SET garmin_gear_id = NULL WHERE id = $1 AND user_id = $2`,
+			secondaryID, userID); err != nil {
+			return fmt.Errorf("merge gear: release provider id: %w", err)
+		}
+	}
+
+	// Fill gaps of the surviving item. Conflicting values were rejected
+	// above; brand, model, notes and weight keep the surviving item's value.
+	if _, err := tx.Exec(ctx, `
+		UPDATE gear g1 SET
+			brand              = COALESCE(g1.brand,              g2.brand),
+			model              = COALESCE(g1.model,              g2.model),
+			sub_type           = COALESCE(g1.sub_type,           g2.sub_type),
+			notes              = COALESCE(g1.notes,              g2.notes),
+			purchased_at       = COALESCE(g1.purchased_at,       g2.purchased_at),
+			weight_g           = COALESCE(g1.weight_g,           g2.weight_g),
+			-- A purchase moves as a whole: price, currency and its date.
+			purchase_date      = CASE WHEN g1.purchase_price IS NULL AND g2.purchase_price IS NOT NULL
+			                          THEN COALESCE(g2.purchase_date, g1.purchase_date)
+			                          WHEN g1.purchase_price IS NOT NULL THEN g1.purchase_date
+			                          ELSE COALESCE(g1.purchase_date, g2.purchase_date) END,
+			purchase_price     = COALESCE(g1.purchase_price,     g2.purchase_price),
+			currency           = CASE WHEN g1.purchase_price IS NULL AND g2.purchase_price IS NOT NULL
+			                          THEN g2.currency ELSE g1.currency END,
+			source_document_id = COALESCE(g1.source_document_id, g2.source_document_id),
+			garmin_gear_id     = COALESCE(g1.garmin_gear_id,     $4),
+			attributes         = g2.attributes || g1.attributes,
+			modifiers          = g2.modifiers || g1.modifiers,
+			applicable_sport_predicates = CASE WHEN g1.applicable_sport_predicates = '[]'::jsonb
+			                                   THEN g2.applicable_sport_predicates
+			                                   ELSE g1.applicable_sport_predicates END
+		FROM gear g2
+		WHERE g1.id = $1 AND g2.id = $2 AND g1.user_id = $3 AND g2.user_id = $3`,
+		primaryID, secondaryID, userID, externalID,
+	); err != nil {
+		return fmt.Errorf("merge gear fields: %w", err)
+	}
+
+	if err := moveGearReferencesTx(ctx, tx, userID, primaryID, secondaryID, false); err != nil {
+		return err
+	}
+	// Never let the delete cascade: a row the moves did not cover (another
+	// account's row pointing at the duplicate, or a reference added without
+	// a move) aborts the merge.
+	for _, m := range gearMergeMoves {
+		var left bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+m.table+` WHERE `+m.column+` = $1)`,
+			secondaryID).Scan(&left); err != nil {
+			return fmt.Errorf("merge gear: check %s: %w", m.table, err)
+		}
+		if left {
+			return fmt.Errorf("merge gear: %s.%s still references the duplicate", m.table, m.column)
+		}
+	}
+
+	// Recompute analytics totals on primary so distance/time/elevation
+	// reflect the merged set of activities and the same lift-subtracted net
+	// semantics as normal gear refreshes.
+	if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, primaryID); err != nil {
+		return fmt.Errorf("recompute primary totals: %w", err)
+	}
+
+	tag, err := tx.Exec(ctx, `DELETE FROM gear WHERE id = $1 AND user_id = $2`, secondaryID, userID)
+	if err != nil {
+		return fmt.Errorf("delete secondary gear: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrGearNotFound
+	}
+	return nil
+}
 
 func queryGearMergeActivities(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]string, error) {
 	rows, err := tx.Query(ctx, query, args...)

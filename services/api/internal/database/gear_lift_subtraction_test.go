@@ -154,7 +154,7 @@ func TestGearLiftSubtraction_MergeGearUsesNetLiftTotals(t *testing.T) {
 	}
 	fx.insertActivityForGear(t, secondaryID, 10000, 1800, 900, 600, new(float64(2000)), new(float64(250)), new(float64(120)))
 
-	if err := fx.db.MergeGear(ctx, fx.userID, fx.gearID, secondaryID); err != nil {
+	if err := mergeGearNow(ctx, fx.db, fx.userID, fx.gearID, secondaryID); err != nil {
 		t.Fatalf("MergeGear: %v", err)
 	}
 
