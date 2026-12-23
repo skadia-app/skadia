@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import type * as maplibregl from 'maplibre-gl'
 import { COVERAGE_GROUPS } from '@/lib/coverageLayers'
 import { layersOfOverlay } from '@/lib/mapOverlay'
+import { isUserLayerEntryKey } from '@/lib/userMapLayer'
 
 export interface LayerEntry {
   key: string
@@ -36,7 +37,7 @@ function mergeWithDefaults(saved: LayerEntry[]): LayerEntry[] {
       typeof e.key === 'string' &&
       Array.isArray(e.maplibreIds) &&
       (e.zone === 'above' || e.zone === 'below') &&
-      (systemKeys.has(e.key) || e.key.startsWith('user-')),
+      (systemKeys.has(e.key) || isUserLayerEntryKey(e.key)),
   )
   const savedKeys = new Set(valid.map(e => e.key))
   const missing = SYSTEM_DEFAULTS.filter(d => !savedKeys.has(d.key))

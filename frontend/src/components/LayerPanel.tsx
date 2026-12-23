@@ -14,7 +14,7 @@ import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import { MapLayerSections } from '@/components/MapLayerGroups'
 import { mapLayerId } from '@/lib/mapLayerSource'
 import { hasOverlayService } from '@/lib/overlayService'
-import { userMapLayerId } from '@/lib/userMapLayer'
+import { userLayerEntryKey, userMapLayerId } from '@/lib/userMapLayer'
 import type { OverlayStatus } from '@/lib/vectorOverlay'
 import { TriangleAlert } from 'lucide-react'
 
@@ -667,16 +667,14 @@ function renderLayerRow(
     )
   }
 
-  if (entry.key.startsWith('user-')) {
-    const id = Number(entry.key.slice('user-'.length))
-    const layer = rest.userOverlays.find(u => u.id === id)
-    if (!layer) return null
+  const userOverlay = rest.userOverlays.find(layer => userLayerEntryKey(layer) === entry.key)
+  if (userOverlay) {
     return (
       <UserLayerRow
         key={entry.key}
         drag={drag}
-        layer={layer}
-        status={rest.overlayStatus[userMapLayerId(layer)]}
+        layer={userOverlay}
+        status={rest.overlayStatus[userMapLayerId(userOverlay)]}
         onPatch={rest.onPatchUserLayer}
         onLiveOpacity={rest.onLiveOpacityPreview}
       />

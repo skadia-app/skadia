@@ -4,7 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { COVERAGE_GROUPS, coverageDrawingOrder, coverageLayerId } from '@/lib/coverageLayers'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { mapLayerId } from '@/lib/mapLayerSource'
-import { isOwnMapLayer, userMapLayerId } from '@/lib/userMapLayer'
+import { isOwnMapLayer, isUserLayerEntryKey, userLayerEntryKey, userMapLayerId } from '@/lib/userMapLayer'
 import type { TimeStep } from '@/lib/wmsTime'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -156,14 +156,14 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   useEffect(() => {
     // Before they are loaded, none is stale: their stored places would be lost.
     if (!userLayersData) return
-    const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
+    const activeKeys = new Set(userOverlaysForPicker.map(userLayerEntryKey))
     // Add new ones; existing ones keep their place.
     userOverlaysForPicker.forEach(ul => {
-      addUserEntry(`user-${ul.id}`, 'below', [userMapLayerId(ul)])
+      addUserEntry(userLayerEntryKey(ul), 'below', [userMapLayerId(ul)])
     })
     // Remove stale entries
     layerEntriesRef.current
-      .filter(e => e.key.startsWith('user-') && !activeKeys.has(e.key))
+      .filter(e => isUserLayerEntryKey(e.key) && !activeKeys.has(e.key))
       .forEach(e => removeUserEntry(e.key))
   }, [userLayersData, userOverlaysForPicker, addUserEntry, removeUserEntry])
 
