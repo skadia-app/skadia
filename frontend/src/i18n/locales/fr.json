@@ -8224,7 +8224,15 @@
         "partialReplacement": "Remplacement partiel",
         "repair": "Réparation"
       },
+      "filters": {
+        "all": "Toutes les opérations",
+        "mounts": "Montage et état",
+        "wear": "Interventions et mesures",
+        "costs": "Coûts",
+        "other": "Autres opérations"
+      },
       "event": {
+        "filter": "Type d’opération",
         "order": "Entrée {{order}} à cette heure",
         "others_one": "et {{count}} autre pièce",
         "others_other": "et {{count}} autres pièces",
@@ -8241,6 +8249,7 @@
         "stockCost": "Comptabilisé en stock",
         "mergedCosts": "Les écritures en double ont été fusionnées",
         "empty": "Aucune opération dans cette sélection.",
+        "noLoadedMatches": "Aucune opération correspondante parmi les résultats chargés.",
         "swap": "Remplacement",
         "mounting": "Montage",
         "removal": "Démontage",

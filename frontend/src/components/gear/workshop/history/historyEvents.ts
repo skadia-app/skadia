@@ -1,6 +1,6 @@
 import type { WorkshopExchange, WorkshopMetric, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
 import { compareChangeInstants } from '../changeTimeValue'
-import { chronological } from './historyModel'
+import { chronological, servicePayload } from './historyModel'
 
 /** Entries recorded together for one instant: a change with its new part, cost and work. */
 export interface HistoryEvent {
@@ -89,6 +89,20 @@ export function exchangeTitle(exchanges: readonly WorkshopExchange[]) {
 export function leadingMetric(totals?: WorkshopTotals): WorkshopMetric | undefined {
   const metrics = (['distance_m', 'moving_time_s', 'activity_count'] as const).filter(metric => totals?.[metric])
   return metrics.find(metric => (totals?.[metric]?.value ?? 0) > 0) ?? metrics[0]
+}
+
+export const historyFilters = ['all', 'mounts', 'wear', 'costs', 'other'] as const
+export type HistoryFilter = (typeof historyFilters)[number]
+
+export function matchesFilter(operation: WorkshopOperation, filter: HistoryFilter) {
+  if (filter === 'all') return true
+  const mounts = operation.kind === 'move' || operation.kind === 'status' || operation.kind === 'rotation'
+  const wear = operation.kind === 'work' || !!operation.data?.actions?.length || !!servicePayload(operation)
+  const costs = operation.kind === 'cost'
+  if (filter === 'mounts') return mounts
+  if (filter === 'wear') return wear
+  if (filter === 'costs') return costs
+  return !mounts && !wear && !costs
 }
 
 /** The oldest instant the loaded pages cover completely; entries of other lists before it have no place yet. */

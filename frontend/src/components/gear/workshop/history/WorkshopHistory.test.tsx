@@ -397,6 +397,13 @@ describe('Workshop history', () => {
     )
     expect(document.querySelector('[data-service="late"]')).not.toBeNull()
     expect(document.querySelector('[data-service="early"]')).toBeNull()
+
+    rerender(<WorkshopHistory {...props} operations={[move]} legacyServices={[early, late]} />)
+    fireEvent.change(screen.getByLabelText('Vorgangsart'), { target: { value: 'mounts' } })
+    expect(document.querySelector('[data-service]')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Vorgangsart'), { target: { value: 'wear' } })
+    expect(document.querySelectorAll('[data-service]')).toHaveLength(2)
+    expect(document.querySelector('[data-operation="move"]')).toBeNull()
   })
 
   it('says there are no operations when neither operations nor taken-over maintenance exist', () => {

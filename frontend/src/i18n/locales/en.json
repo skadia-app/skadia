@@ -8224,7 +8224,15 @@
         "partialReplacement": "Partial replacement",
         "repair": "Repair"
       },
+      "filters": {
+        "all": "All operations",
+        "mounts": "Mounts and status",
+        "wear": "Work and measurements",
+        "costs": "Costs",
+        "other": "Other operations"
+      },
       "event": {
+        "filter": "Operation type",
         "order": "Entry {{order}} at this time",
         "others_one": "and {{count}} more part",
         "others_other": "and {{count}} more parts",
@@ -8241,6 +8249,7 @@
         "stockCost": "Booked to stock",
         "mergedCosts": "Duplicate bookings were merged",
         "empty": "No operations in this selection.",
+        "noLoadedMatches": "No matching operations in the records loaded so far.",
         "swap": "Replacement",
         "mounting": "Mounting",
         "removal": "Removal",

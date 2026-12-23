@@ -7,11 +7,18 @@ import { useAuthSessionRevision } from '@/lib/authSession'
 import { compareChangeInstants } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { mutedClass, secondaryClass } from '../controls'
+import { fieldClass, inputClass, mutedClass, secondaryClass } from '../controls'
 import { CorrectionDialog } from './CorrectionDialog'
 import { TargetLink } from './HistoryFacts'
 import { HistoryEventItem } from './HistoryEventItem'
-import { historyEvents, loadedSince, type HistoryEvent } from './historyEvents'
+import {
+  historyEvents,
+  historyFilters,
+  loadedSince,
+  matchesFilter,
+  type HistoryEvent,
+  type HistoryFilter,
+} from './historyEvents'
 import type { WorkshopHistoryProps, HistoryEdit } from './types'
 
 export function WorkshopHistory(props: WorkshopHistoryProps) {
@@ -27,17 +34,20 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   const { t } = useTranslation()
   const { view, hasMore, onLoadMore } = props
   const operations = props.operations ?? view.operations ?? []
+  const [filter, setFilter] = useState<HistoryFilter>('all')
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
   const operationList = useRef<HTMLUListElement>(null)
   const focusedNode = useRef<HTMLElement | null>(null)
   const relations = { exchanges: view.exchanges, batches: view.batches }
-  const events = historyEvents(operations, relations)
+  const events = historyEvents(operations, relations).filter(event =>
+    event.operations.some(operation => matchesFilter(operation, filter)),
+  )
   // Maintenance taken over from older records has no operation until it is
   // corrected. It belongs to the operations nonetheless. Operations load
   // newest first: with more pages to come, only entries down to the oldest
   // loaded operation have their place in the list yet.
   const since = loadedSince(operations, props.focusId)
-  const carried = props.legacyServices ?? []
+  const carried = filter === 'all' || filter === 'wear' ? (props.legacyServices ?? []) : []
   const services = carried.filter(
     event => !hasMore?.operations || (!!since && compareChangeInstants(event.at, since) >= 0),
   )
@@ -57,6 +67,10 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   }
 
   useEffect(() => {
+    if (props.focusId) setFilter('all')
+  }, [props.focusId])
+
+  useEffect(() => {
     const id = props.focusId
     const list = operationList.current
     if (!id || !list) return
@@ -73,6 +87,20 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   return (
     <section className="space-y-4">
       <h3 className="text-lg font-semibold">{t('workshop.history.title')}</h3>
+      <label className={`${fieldClass} max-w-xs`}>
+        {t('workshop.history.event.filter')}
+        <select
+          className={inputClass}
+          value={filter}
+          onChange={event => setFilter(event.target.value as HistoryFilter)}
+        >
+          {historyFilters.map(item => (
+            <option value={item} key={item}>
+              {t(`workshop.history.filters.${item}`)}
+            </option>
+          ))}
+        </select>
+      </label>
       {entries.length ? (
         <ul
           ref={operationList}
@@ -93,7 +121,9 @@ function HistoryPanel(props: WorkshopHistoryProps) {
           )}
         </ul>
       ) : (
-        <p className={mutedClass}>{t('workshop.history.event.empty')}</p>
+        <p className={mutedClass}>
+          {t(hasMore?.operations ? 'workshop.history.event.noLoadedMatches' : 'workshop.history.event.empty')}
+        </p>
       )}
       {hasMore?.operations && onLoadMore && (
         <button

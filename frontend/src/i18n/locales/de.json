@@ -8224,7 +8224,15 @@
         "partialReplacement": "Teilersatz",
         "repair": "Reparatur"
       },
+      "filters": {
+        "all": "Alle Vorgänge",
+        "mounts": "Montage und Status",
+        "wear": "Arbeiten und Messungen",
+        "costs": "Kosten",
+        "other": "Weitere Vorgänge"
+      },
       "event": {
+        "filter": "Vorgangsart",
         "order": "{{order}}. Eintrag zu dieser Uhrzeit",
         "others_one": "und {{count}} weiteres Teil",
         "others_other": "und {{count}} weitere Teile",
@@ -8241,6 +8249,7 @@
         "stockCost": "Ans Lager gebucht",
         "mergedCosts": "Doppelte Buchungen wurden zusammengeführt",
         "empty": "Keine Vorgänge in dieser Auswahl.",
+        "noLoadedMatches": "Unter den bisher geladenen Vorgängen gibt es keine Treffer.",
         "swap": "Wechsel",
         "mounting": "Montage",
         "removal": "Ausbau",
