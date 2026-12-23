@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/muktihari/fit/decoder"
@@ -309,18 +310,15 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 			if spo2.Timestamp.IsZero() || spo2.Timestamp.Before(minSaneTimestamp) {
 				continue
 			}
-			if spo2.ReadingSpo2 == 0 || spo2.ReadingSpo2 == basetype.Uint8Invalid {
+			pct, confidence := oxygenReading(spo2.ReadingSpo2, spo2.ReadingConfidence)
+			if pct == nil {
 				continue
 			}
-			spo2Val := int16(spo2.ReadingSpo2)
 			sample := model.MonitoringSample{
-				UserID:  userID,
-				TS:      spo2.Timestamp,
-				SpO2Pct: &spo2Val,
-			}
-			if spo2.ReadingConfidence != basetype.Uint8Invalid {
-				conf := int16(spo2.ReadingConfidence)
-				sample.SpO2Confidence = &conf
+				UserID:         userID,
+				TS:             spo2.Timestamp,
+				SpO2Pct:        pct,
+				SpO2Confidence: confidence,
 			}
 			legacySpo2 = append(legacySpo2, sample)
 
@@ -332,23 +330,19 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 			hasHsaSpo2 = true
 			interval := hsaInterval(hsa.ProcessingInterval)
 			for i, reading := range hsa.ReadingSpo2 {
-				// Blank: 240 → NULL, also skip 0 and invalid
-				if reading == 240 || reading == 0 || reading == basetype.Uint8Invalid {
+				pct, confidence := oxygenReading(reading, confidenceAt(hsa.Confidence, i))
+				if pct == nil {
 					continue
 				}
 				ts := hsa.Timestamp.Add(time.Duration(i) * interval)
 				if ts.Before(minSaneTimestamp) {
 					continue
 				}
-				spo2Val := int16(reading)
 				sample := model.MonitoringSample{
-					UserID:  userID,
-					TS:      ts,
-					SpO2Pct: &spo2Val,
-				}
-				if i < len(hsa.Confidence) && hsa.Confidence[i] != basetype.Uint8Invalid {
-					conf := int16(hsa.Confidence[i])
-					sample.SpO2Confidence = &conf
+					UserID:         userID,
+					TS:             ts,
+					SpO2Pct:        pct,
+					SpO2Confidence: confidence,
 				}
 				hsaSpo2 = append(hsaSpo2, sample)
 			}
@@ -359,23 +353,8 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 	}
 
 	// --- Pass 2: Merge with source priority ---
-	// Map keyed by timestamp for merging multiple fields into one sample.
-	merged := make(map[time.Time]*model.MonitoringSample)
-
-	getOrCreate := func(ts time.Time) *model.MonitoringSample {
-		if s, ok := merged[ts]; ok {
-			return s
-		}
-		s := &model.MonitoringSample{UserID: userID, TS: ts}
-		merged[ts] = s
-		return s
-	}
-
-	mergeSamples := func(batch []model.MonitoringSample) {
-		for i := range batch {
-			mergeMonitoringSample(getOrCreate(batch[i].TS), &batch[i])
-		}
-	}
+	merged := samplesByTime{}
+	mergeSamples := merged.add
 
 	// Always include: monitoring (msg 55), HSA HR, HSA respiration, HSA wrist temp
 	mergeSamples(legacyMonitoring)
@@ -415,13 +394,8 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 	// not BB. This is already handled above since legacyStress and legacyBB are
 	// separate slices with independent priority flags.
 
-	samples := make([]model.MonitoringSample, 0, len(merged))
-	for _, s := range merged {
-		samples = append(samples, *s)
-	}
-
 	return parsedMonitoringBData{
-		Samples:   samples,
+		Samples:   merged.sorted(),
 		RestingHR: resting,
 		FileTS:    firstFITTimestamp(fit.Messages),
 	}, nil
@@ -471,6 +445,53 @@ func hsaInterval(processingInterval uint16) time.Duration {
 	return time.Duration(processingInterval) * time.Second
 }
 
+// oxygenReading returns an oxygen saturation and its confidence, or nil where
+// the device has none. 0 and 240 stand for a missing reading.
+func oxygenReading(reading, confidence uint8) (pct, conf *int16) {
+	if reading == 0 || reading == 240 || reading == basetype.Uint8Invalid {
+		return nil, nil
+	}
+	if confidence != basetype.Uint8Invalid {
+		conf = new(int16(confidence))
+	}
+	return new(int16(reading)), conf
+}
+
+// confidenceAt reads a list that can be shorter than that of the readings.
+func confidenceAt(list []uint8, i int) uint8 {
+	if i < len(list) {
+		return list[i]
+	}
+	return basetype.Uint8Invalid
+}
+
+// samplesByTime holds one sample for each time of a file. The database rejects
+// a batch that names the same time twice.
+type samplesByTime map[time.Time]*model.MonitoringSample
+
+func (s samplesByTime) add(batch []model.MonitoringSample) {
+	for i := range batch {
+		src := &batch[i]
+		// Equal instants must share a key, whatever zone they carry.
+		at := src.TS.UTC()
+		dst, ok := s[at]
+		if !ok {
+			dst = &model.MonitoringSample{UserID: src.UserID, TS: src.TS}
+			s[at] = dst
+		}
+		mergeMonitoringSample(dst, src)
+	}
+}
+
+func (s samplesByTime) sorted() []model.MonitoringSample {
+	samples := make([]model.MonitoringSample, 0, len(s))
+	for _, sample := range s {
+		samples = append(samples, *sample)
+	}
+	slices.SortFunc(samples, func(a, b model.MonitoringSample) int { return a.TS.Compare(b.TS) })
+	return samples
+}
+
 // mergeMonitoringSample merges non-nil fields from src into dst.
 // Except for SpO2, existing fields in dst are not overwritten.
 func mergeMonitoringSample(dst, src *model.MonitoringSample) {
@@ -510,6 +531,9 @@ func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 		*src.SpO2Pct == *dst.SpO2Pct && src.SpO2Confidence != nil &&
 			(dst.SpO2Confidence == nil || *src.SpO2Confidence > *dst.SpO2Confidence)) {
 		dst.SpO2Pct, dst.SpO2Confidence = src.SpO2Pct, src.SpO2Confidence
+	}
+	if dst.SleepLevel == nil && src.SleepLevel != nil {
+		dst.SleepLevel = src.SleepLevel
 	}
 	if dst.WristTemperatureC == nil && src.WristTemperatureC != nil {
 		dst.WristTemperatureC = src.WristTemperatureC

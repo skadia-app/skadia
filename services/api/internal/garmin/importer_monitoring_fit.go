@@ -520,7 +520,11 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 }
 
 func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	result := parseMetricsFIT(data, userID)
+	account, err := loadUserLocation(ctx, db, userID)
+	if err != nil {
+		return err
+	}
+	result := parseMetricsFIT(data, userID, account)
 	if result == nil {
 		return errors.New("invalid format")
 	}
@@ -652,8 +656,9 @@ func setNightDays(values []model.HealthHRVNightValue, offsets fitOffsets, accoun
 }
 
 // parseMetricsFIT decodes a Garmin metrics FIT file (type 44) and extracts
-// Training Readiness (msg 369).
-func parseMetricsFIT(data []byte, userID string) *monitoringFITResult {
+// Training Readiness (msg 369). Local days follow the offset in the file, else
+// the account zone.
+func parseMetricsFIT(data []byte, userID string, account *time.Location) *monitoringFITResult {
 	result := &monitoringFITResult{}
 
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
@@ -662,6 +667,7 @@ func parseMetricsFIT(data []byte, userID string) *monitoringFITResult {
 		return nil
 	}
 
+	offsets := collectFITOffsets(fit.Messages)
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
 		ts := fitTimestamp(msg)
@@ -671,7 +677,7 @@ func parseMetricsFIT(data []byte, userID string) *monitoringFITResult {
 		result.TrainingReadiness = append(result.TrainingReadiness, &model.HealthReadinessScore{
 			Origin:                 model.HealthOrigin{ObservedAt: ts},
 			UserID:                 userID,
-			CalendarDate:           ts.UTC().Format(time.DateOnly),
+			CalendarDate:           localDay(ts, offsets.at(ts), account),
 			SourceType:             "garmin_fit",
 			Score:                  sint16Field[int](msg, 0),
 			SleepScore:             sint16Field[int](msg, 5),
