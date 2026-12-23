@@ -253,6 +253,67 @@ func TestInsertGearDocumentPersistsDocumentMetadata(t *testing.T) {
 	}
 }
 
+// A document belongs to a part or service entry the account uses, and never to
+// a part that was merged away while the file was still uploading.
+func TestInsertGearDocumentChecksPartAndServiceEntry(t *testing.T) {
+	db, owner := gearTestDB(t)
+	_, other := gearTestDB(t)
+	ctx := t.Context()
+	bike, err := db.CreateGear(ctx, owner, &model.GearCreate{Name: "Bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := db.CreateComponent(ctx, bike.ID, &model.GearComponentCreate{Name: "Chain", Type: "chain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := db.CreateServiceEvent(ctx, part.ID, &ServiceEventCreate{PerformedAt: "2026-05-11T10:00:00Z", Description: new("Waxed")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(userID string, link model.GearDocument) error {
+		link.UserID, link.DocType, link.OriginalFilename = userID, "invoice", "bill.pdf"
+		link.ContentType, link.FileSizeBytes = "application/pdf", 42
+		_, err := db.InsertGearDocument(ctx, &link)
+		return err
+	}
+	onPart, onEvent := model.GearDocument{ComponentID: &part.ID}, model.GearDocument{ServiceEventID: &event.ID}
+	if err := insert(other, onPart); !errors.Is(err, ErrComponentNotFound) {
+		t.Fatalf("part of another account: %v", err)
+	}
+	if err := insert(other, onEvent); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("service entry of another account: %v", err)
+	}
+	if err := errors.Join(insert(owner, onPart), insert(owner, onEvent)); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `UPDATE gear_components SET review_status='converted' WHERE id=$1`, part.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- insert(owner, onPart) }()
+	select {
+	case err := <-done:
+		t.Fatalf("document did not wait for the merge: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrComponentNotFound) {
+		t.Fatalf("document on a merged part: %v", err)
+	}
+	if err := insert(owner, onEvent); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("document on a service entry of a merged part: %v", err)
+	}
+}
+
 func TestInsertGearDocumentTakesTheAccountCurrency(t *testing.T) {
 	db, userID := gearTestDB(t)
 	ctx := context.Background()
