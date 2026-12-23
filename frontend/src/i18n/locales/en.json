@@ -6816,6 +6816,40 @@
         "conversionStaleMount": "The mounting evidence has changed",
         "conversionStaleEvent": "The event evidence has changed"
       },
+      "restore": {
+        "title": "Restore from a backup",
+        "reasons": {
+          "history_differs": {
+            "title": "Equipment from the backup not restored",
+            "text": "The workshop history in the backup differs from this account’s history. The existing history was kept; everything else from the backup was restored."
+          },
+          "legacy_into_history": {
+            "title": "Equipment from the backup not restored",
+            "text": "The backup dates from before the workshop history, but this account already keeps its equipment there. The existing history was kept; everything else from the backup was restored."
+          },
+          "own_equipment": {
+            "title": "Equipment from the backup not restored",
+            "text": "This account has equipment of its own that is still being switched over; the backup’s workshop history cannot be combined with it. The existing equipment was kept; everything else from the backup was restored."
+          },
+          "incomplete_archive": {
+            "title": "Workshop history from the backup incomplete",
+            "text": "Some workshop records of the backup could not be applied. The backup’s equipment was kept and switched over like an older backup, without its earlier workshop history."
+          },
+          "other": {
+            "title": "Backup not fully restored",
+            "text": "Part of the backup’s workshop data was not restored. The existing history was kept."
+          }
+        },
+        "recordedAt": "Restored on {{date}}",
+        "exportedAt": "Backup from {{date}}",
+        "skipped_one": "{{count}} backup record not restored",
+        "skipped_other": "{{count}} backup records not restored",
+        "failed_one": "{{count}} record could not be applied",
+        "failed_other": "{{count}} records could not be applied",
+        "dismiss": "Done",
+        "dismissFor": "Mark “{{reason}}” as done",
+        "dismissFailed": "The notice could not be closed. Try again."
+      },
       "unproven": {
         "place": "Mounting unclear"
       },

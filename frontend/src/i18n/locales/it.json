@@ -6816,6 +6816,40 @@
         "conversionStaleMount": "Il giustificativo del montaggio è cambiato",
         "conversionStaleEvent": "Il giustificativo dell’evento è cambiato"
       },
+      "restore": {
+        "title": "Ripristino da un Backup",
+        "reasons": {
+          "history_differs": {
+            "title": "Attrezzatura del Backup non ripresa",
+            "text": "La cronologia del Workshop nel Backup è diversa da quella di questo account. La cronologia esistente è stata mantenuta; tutto il resto del Backup è stato ripristinato."
+          },
+          "legacy_into_history": {
+            "title": "Attrezzatura del Backup non ripresa",
+            "text": "Il Backup risale a prima della cronologia del Workshop, ma questo account vi gestisce già la sua attrezzatura. La cronologia esistente è stata mantenuta; tutto il resto del Backup è stato ripristinato."
+          },
+          "own_equipment": {
+            "title": "Attrezzatura del Backup non ripresa",
+            "text": "Questo account ha attrezzatura propria ancora in fase di passaggio; la cronologia del Workshop del Backup non può unirsi ad essa. L’attrezzatura esistente è stata mantenuta; tutto il resto del Backup è stato ripristinato."
+          },
+          "incomplete_archive": {
+            "title": "Cronologia del Workshop del Backup incompleta",
+            "text": "Alcune voci del Workshop del Backup non si sono potute riprendere. L’attrezzatura del Backup è stata mantenuta e trasferita come per un Backup più vecchio, senza la sua cronologia del Workshop."
+          },
+          "other": {
+            "title": "Backup non ripreso del tutto",
+            "text": "Una parte dei dati del Workshop del Backup non è stata ripresa. La cronologia esistente è stata mantenuta."
+          }
+        },
+        "recordedAt": "Ripristinato il {{date}}",
+        "exportedAt": "Backup del {{date}}",
+        "skipped_one": "{{count}} voce del Backup non ripresa",
+        "skipped_other": "{{count}} voci del Backup non riprese",
+        "failed_one": "{{count}} voce non si è potuta riprendere",
+        "failed_other": "{{count}} voci non si sono potute riprendere",
+        "dismiss": "Fatto",
+        "dismissFor": "Segna «{{reason}}» come fatto",
+        "dismissFailed": "Impossibile chiudere l’avviso. Riprova."
+      },
       "unproven": {
         "place": "Montaggio da chiarire"
       },

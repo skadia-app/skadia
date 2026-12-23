@@ -6816,6 +6816,40 @@
         "conversionStaleMount": "Le justificatif de montage a changé",
         "conversionStaleEvent": "Le justificatif d’événement a changé"
       },
+      "restore": {
+        "title": "Restauration depuis un Backup",
+        "reasons": {
+          "history_differs": {
+            "title": "Équipement du Backup non repris",
+            "text": "L’historique de l’atelier dans le Backup diffère de celui de ce compte. L’historique existant a été conservé ; tout le reste du Backup a été restauré."
+          },
+          "legacy_into_history": {
+            "title": "Équipement du Backup non repris",
+            "text": "Le Backup date d’avant l’historique de l’atelier, mais ce compte y gère déjà son équipement. L’historique existant a été conservé ; tout le reste du Backup a été restauré."
+          },
+          "own_equipment": {
+            "title": "Équipement du Backup non repris",
+            "text": "Ce compte possède son propre équipement, encore en cours de bascule ; l’historique de l’atelier du Backup ne peut pas s’y joindre. L’équipement existant a été conservé ; tout le reste du Backup a été restauré."
+          },
+          "incomplete_archive": {
+            "title": "Historique de l’atelier du Backup incomplet",
+            "text": "Certaines entrées d’atelier du Backup n’ont pas pu être reprises. L’équipement du Backup a été conservé et basculé comme pour un Backup plus ancien, sans son historique d’atelier."
+          },
+          "other": {
+            "title": "Backup pas entièrement repris",
+            "text": "Une partie des données d’atelier du Backup n’a pas été reprise. L’historique existant a été conservé."
+          }
+        },
+        "recordedAt": "Restauré le {{date}}",
+        "exportedAt": "Backup du {{date}}",
+        "skipped_one": "{{count}} entrée du Backup non reprise",
+        "skipped_other": "{{count}} entrées du Backup non reprises",
+        "failed_one": "{{count}} entrée n’a pas pu être reprise",
+        "failed_other": "{{count}} entrées n’ont pas pu être reprises",
+        "dismiss": "Terminé",
+        "dismissFor": "Marquer « {{reason}} » comme terminé",
+        "dismissFailed": "Impossible de fermer l’avis. Réessaie."
+      },
       "unproven": {
         "place": "Montage à clarifier"
       },

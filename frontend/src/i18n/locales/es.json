@@ -6816,6 +6816,40 @@
         "conversionStaleMount": "El justificante de montaje ha cambiado",
         "conversionStaleEvent": "El justificante del evento ha cambiado"
       },
+      "restore": {
+        "title": "Restauración desde un Backup",
+        "reasons": {
+          "history_differs": {
+            "title": "Equipamiento del Backup no recuperado",
+            "text": "El historial del taller en el Backup difiere del historial de esta cuenta. Se ha conservado el historial existente; todo lo demás del Backup se ha restaurado."
+          },
+          "legacy_into_history": {
+            "title": "Equipamiento del Backup no recuperado",
+            "text": "El Backup es anterior al historial del taller, pero esta cuenta ya gestiona allí su equipamiento. Se ha conservado el historial existente; todo lo demás del Backup se ha restaurado."
+          },
+          "own_equipment": {
+            "title": "Equipamiento del Backup no recuperado",
+            "text": "Esta cuenta tiene equipamiento propio que aún se está pasando al historial; el historial del taller del Backup no puede unirse a él. Se ha conservado el equipamiento existente; todo lo demás del Backup se ha restaurado."
+          },
+          "incomplete_archive": {
+            "title": "Historial del taller del Backup incompleto",
+            "text": "Algunas entradas del taller del Backup no se pudieron aplicar. Se ha conservado el equipamiento del Backup y se ha pasado al historial como en un Backup antiguo, sin su historial del taller."
+          },
+          "other": {
+            "title": "Backup no recuperado por completo",
+            "text": "Una parte de los datos del taller del Backup no se ha recuperado. Se ha conservado el historial existente."
+          }
+        },
+        "recordedAt": "Restaurado el {{date}}",
+        "exportedAt": "Backup del {{date}}",
+        "skipped_one": "{{count}} entrada del Backup no recuperada",
+        "skipped_other": "{{count}} entradas del Backup no recuperadas",
+        "failed_one": "{{count}} entrada no se pudo aplicar",
+        "failed_other": "{{count}} entradas no se pudieron aplicar",
+        "dismiss": "Hecho",
+        "dismissFor": "Marcar «{{reason}}» como hecho",
+        "dismissFailed": "No se pudo cerrar el aviso. Inténtalo de nuevo."
+      },
       "unproven": {
         "place": "Montaje por aclarar"
       },

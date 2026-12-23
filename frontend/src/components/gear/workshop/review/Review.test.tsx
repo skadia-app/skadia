@@ -5,8 +5,11 @@ import { ReviewCenter } from './ReviewCenter'
 import { ReviewImpact } from './ReviewImpact'
 import type { ReviewChange } from './reviewTypes'
 
-const hooks = vi.hoisted(() => ({ pages: vi.fn() }))
-vi.mock('@/api/workshop', () => ({ useWorkshopPages: hooks.pages }))
+const hooks = vi.hoisted(() => ({ pages: vi.fn(), dismiss: vi.fn() }))
+vi.mock('@/api/workshop', () => ({
+  useWorkshopPages: hooks.pages,
+  useDismissRestoreNotice: () => ({ mutate: hooks.dismiss, isPending: false, isError: false }),
+}))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 vi.mock('@/lib/gearSchema', async importOriginal => {
   const { gearSchema } = await import('@/lib/generatedGearSchema')
@@ -90,6 +93,41 @@ function preview(issues: WorkshopPreview['issues']): WorkshopPreview {
 
 beforeEach(() => {
   hooks.pages.mockReset()
+  hooks.dismiss.mockReset()
+})
+
+it('explains a restore that kept the history and closes the notice', () => {
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        restoreNotices: [
+          {
+            id: 'notice-1',
+            reason: 'history_differs',
+            exportedAt: '2026-02-01T08:00:00Z',
+            recordedAt: at,
+            details: { skipped: { gear: 2, workshop_operations: 10 } },
+          },
+          { id: 'notice-2', reason: 'incomplete_archive', recordedAt: at, details: { failed: 1, error: 'x' } },
+        ],
+      }),
+    ),
+  )
+  render(<ReviewCenter onReview={vi.fn()} />)
+  const section = screen.getByRole('heading', { name: 'Wiederherstellung aus einem Backup' }).closest('section')
+  expect(section).toHaveTextContent(
+    'Die vorhandene Historie wurde behalten, alles andere aus dem Backup wurde wiederhergestellt.',
+  )
+  expect(section).toHaveTextContent('12 Einträge aus dem Backup nicht übernommen')
+  expect(section).toHaveTextContent('Werkstatthistorie aus dem Backup unvollständig')
+  expect(section).toHaveTextContent('1 Eintrag ließ sich nicht übernehmen')
+  // The technical cause stays out of the text.
+  expect(section).not.toHaveTextContent(/\bx\b/)
+  expect(screen.queryByText('Keine offenen Prüffälle.')).toBeNull()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Hinweis „Ausrüstung aus dem Backup nicht übernommen“ als erledigt markieren' }),
+  )
+  expect(hooks.dismiss).toHaveBeenCalledWith('notice-1')
 })
 
 it('offers no manual switch to the workshop history', () => {

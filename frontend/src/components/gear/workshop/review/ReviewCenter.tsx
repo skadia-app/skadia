@@ -4,6 +4,7 @@ import { WORKSHOP_PAGE_LIMIT } from '@/api/workshopGuard'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { linkClass } from '../controls'
 import { partDate } from '../dates'
+import { RestoreNotices } from './RestoreNotices'
 import type { ReviewCenterProps } from './reviewTypes'
 import { LoadFailed, Loading } from '../readState'
 import { useAllPages } from '../useRecords'
@@ -22,6 +23,7 @@ export function ReviewCenter({ view, inventory, moreCases, onChangeZone }: Revie
   const live = items.data?.pages[0] ?? view
   const workshopZone = live?.zone ?? 'UTC'
   const active = live?.activated === true
+  const restores = live?.restoreNotices ?? view?.restoreNotices ?? []
   const date = (value: string) => partDate(value, workshopZone, units.options.locale, true)
   useAllPages(items, paging)
 
@@ -38,9 +40,10 @@ export function ReviewCenter({ view, inventory, moreCases, onChangeZone }: Revie
           )}
         </p>
       )}
+      <RestoreNotices notices={restores} date={date} />
       {items.isFetching && <Loading text={t('workshop.review.loading')} />}
       {items.isError && <LoadFailed retryText={t('workshop.review.retry')} onRetry={items.refetch} />}
-      {active && items.isSuccess && (!paging || !items.hasNextPage) && !moreCases && (
+      {active && items.isSuccess && (!paging || !items.hasNextPage) && !restores.length && !moreCases && (
         <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('workshop.review.empty')}</p>
       )}
     </section>

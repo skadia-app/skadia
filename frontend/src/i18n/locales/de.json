@@ -6816,6 +6816,40 @@
         "conversionStaleMount": "Der Montagenachweis hat sich geändert",
         "conversionStaleEvent": "Der Ereignisnachweis hat sich geändert"
       },
+      "restore": {
+        "title": "Wiederherstellung aus einem Backup",
+        "reasons": {
+          "history_differs": {
+            "title": "Ausrüstung aus dem Backup nicht übernommen",
+            "text": "Die Werkstatthistorie im Backup weicht von der Historie dieses Kontos ab. Die vorhandene Historie wurde behalten, alles andere aus dem Backup wurde wiederhergestellt."
+          },
+          "legacy_into_history": {
+            "title": "Ausrüstung aus dem Backup nicht übernommen",
+            "text": "Das Backup stammt aus der Zeit vor der Werkstatthistorie, dieses Konto führt seine Ausrüstung aber schon darin. Die vorhandene Historie wurde behalten, alles andere aus dem Backup wurde wiederhergestellt."
+          },
+          "own_equipment": {
+            "title": "Ausrüstung aus dem Backup nicht übernommen",
+            "text": "Dieses Konto hat eigene Ausrüstung, die noch umgestellt wird; die Werkstatthistorie aus dem Backup lässt sich damit nicht zusammenführen. Die vorhandene Ausrüstung wurde behalten, alles andere aus dem Backup wurde wiederhergestellt."
+          },
+          "incomplete_archive": {
+            "title": "Werkstatthistorie aus dem Backup unvollständig",
+            "text": "Einige Werkstatteinträge des Backups ließen sich nicht übernehmen. Die Ausrüstung aus dem Backup wurde behalten und wie bei einem älteren Backup umgestellt, ohne ihre bisherige Werkstatthistorie."
+          },
+          "other": {
+            "title": "Backup nicht vollständig übernommen",
+            "text": "Ein Teil der Werkstattdaten aus dem Backup wurde nicht übernommen. Die vorhandene Historie wurde behalten."
+          }
+        },
+        "recordedAt": "Wiederhergestellt am {{date}}",
+        "exportedAt": "Backup vom {{date}}",
+        "skipped_one": "{{count}} Eintrag aus dem Backup nicht übernommen",
+        "skipped_other": "{{count}} Einträge aus dem Backup nicht übernommen",
+        "failed_one": "{{count}} Eintrag ließ sich nicht übernehmen",
+        "failed_other": "{{count}} Einträge ließen sich nicht übernehmen",
+        "dismiss": "Erledigt",
+        "dismissFor": "Hinweis „{{reason}}“ als erledigt markieren",
+        "dismissFailed": "Der Hinweis ließ sich nicht schließen. Versuche es noch einmal."
+      },
       "unproven": {
         "place": "Einbau unklar"
       },
