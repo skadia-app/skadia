@@ -9,6 +9,7 @@ import type { UserMapLayer } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
+import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
@@ -305,6 +306,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
 
         {layer === null && <MapTemplateField id="user-layer-modal-template" form={form} onChange={patch} />}
         {layer === null && <MapServiceField id="user-layer-modal-service" form={form} onChange={patch} />}
+        {layer === null && <ImageryIndexField form={form} onChange={patch} />}
 
         {/* Name */}
         <div className="space-y-1">

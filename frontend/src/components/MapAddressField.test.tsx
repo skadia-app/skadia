@@ -7,10 +7,10 @@ import { emptyLayerForm, type MapLayerForm } from '@/lib/mapLayerForm'
 import MapAddressField, { ADDRESS_ERROR_DELAY_MS } from './MapAddressField'
 
 const viewportMock = vi.hoisted(() => ({ load: vi.fn(), ready: vi.fn(), userId: 'preview-account' }))
-vi.mock('@/lib/mapViewport', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/mapViewport')>()),
-  loadViewport: viewportMock.load,
-}))
+vi.mock('@/lib/mapViewport', async importOriginal => {
+  const original = await importOriginal<typeof import('@/lib/mapViewport')>()
+  return { ...original, lastCamera: () => viewportMock.load() ?? original.lastCamera() }
+})
 
 vi.mock('@/hooks/useAccountMapViewport', () => ({ useAccountMapViewport: viewportMock.ready }))
 vi.mock('@/providers/UserProvider', async importOriginal => ({

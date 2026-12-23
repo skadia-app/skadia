@@ -405,6 +405,7 @@
     "choose": "Vorlage auswählen …",
     "group": "{{region}}: {{topic}}",
     "hint": "Eine Vorlage füllt die Felder für eine amtliche Karte aus. Danach kannst du alles ändern.",
+    "noneHere": "Für den Ausschnitt, den die Hauptkarte zuletzt gezeigt hat, gibt es keine Vorlagen für amtliche Karten.",
     "license": "Lizenz:",
     "source": "Datenquelle",
     "checked": "geprüft am {{date}}",
@@ -448,6 +449,14 @@
       "bavariaLandslides": "Rutschungen Bayern (Gefahrenhinweis)"
     }
   },
+  "searchList": {
+    "noMatch": "Nichts passt zur Suche.",
+    "more_one": "{{count}} weiterer Eintrag. Grenze die Liste mit der Suche ein.",
+    "more_other": "{{count}} weitere Einträge. Grenze die Liste mit der Suche ein."
+  },
+  "mapSource": {
+    "applied": "Die Felder sind ausgefüllt. Prüfe mit „{{test}}“, ob der Dienst Bilder liefert, und vergleiche die Attribution mit den Angaben des Anbieters."
+  },
   "mapService": {
     "title": "Kartendienst durchsuchen (WMS oder WMTS, optional)",
     "hint": "Gib die Adresse eines Kartendienstes ein und wähle Ebenen daraus. Dein Browser fragt den Dienst dafür direkt ab. Antwortet er mit WMS und du möchtest WMTS, hänge ?SERVICE=WMTS an die Adresse an, oder &SERVICE=WMTS, wenn sie schon ein ? enthält.",
@@ -461,16 +470,12 @@
     "access": "Einschränkungen:",
     "noTerms": "Der Dienst nennt keine Nutzungsbedingungen. Prüfe sie beim Anbieter.",
     "search": "Ebenen suchen",
-    "noMatch": "Keine Ebene passt zur Suche.",
-    "more_one": "{{count}} weitere Ebene. Grenze die Liste mit der Suche ein.",
-    "more_other": "{{count}} weitere Ebenen. Grenze die Liste mit der Suche ein.",
     "layers": "Ebenen",
     "limit_one": "Dieser Dienst erlaubt nur {{count}} Ebene je Karte.",
     "limit_other": "Dieser Dienst erlaubt höchstens {{count}} Ebenen je Karte.",
     "style": "Stil für „{{title}}“",
     "defaultStyle": "Standard des Dienstes",
     "apply": "Felder ausfüllen",
-    "applied": "Die Felder sind ausgefüllt. Prüfe mit „{{test}}“, ob der Dienst Bilder liefert, und vergleiche die Attribution mit den Angaben des Anbieters.",
     "layerProblems": {
       "projection": "Nicht nutzbar: Der Dienst bietet diese Ebene nicht in der Projektion der Karte an (EPSG:3857).",
       "scale": "Nicht nutzbar: Der Dienst zeichnet diese Ebene bei keiner Zoomstufe der Karte.",
@@ -499,6 +504,45 @@
     "group": "Gruppe mit weiteren Ebenen. Manche Dienste zeichnen dafür nichts.",
     "imageHost": "Die Kartenbilder kommen von {{host}}.",
     "noCommonProjection": "Diese Ebenen lassen sich nicht verbinden, weil der Dienst sie in verschiedenen Projektionen anbietet."
+  },
+  "imageryIndex": {
+    "title": "Luftbild oder Karte aus einem Verzeichnis wählen (optional)",
+    "hint": "Das öffentliche Verzeichnis nennt Luftbilder und Karten aus aller Welt, die für das Zeichnen von OpenStreetMap zusammengestellt sind. Dein Browser lädt es direkt vom Anbieter:",
+    "terms": "Das Verzeichnis sagt nicht, ob du eine Karte in Skadia nutzen darfst. Lies vor dem Speichern die Angaben zur Lizenz.",
+    "load": "Verzeichnis laden (etwa {{size}} MB)",
+    "loading": "Das Verzeichnis wird geladen …",
+    "loaded_one": "Das Verzeichnis hat {{count}} nutzbare Karte.",
+    "loaded_other": "Das Verzeichnis hat {{count}} nutzbare Karten.",
+    "coverage": "Abdeckung",
+    "local": "Ausschnitt ({{count}})",
+    "worldwide": "Weltweit ({{count}})",
+    "section": "Der Ausschnitt ist der, den die Hauptkarte zuletzt gezeigt hat.",
+    "firstSection": "Der Ausschnitt ist die Startansicht der Hauptkarte, weil noch kein anderer gespeichert ist.",
+    "leftOut": "Die Suche gilt für die gewählte Abdeckung. Karten, die Skadia nicht zeigen kann, fehlen, zum Beispiel solche mit einem Zugangsschlüssel.",
+    "entries": "Karten",
+    "search": "Karten suchen",
+    "use": "Übernehmen",
+    "useEntry": "„{{name}}“ übernehmen",
+    "license": "Angaben zur Lizenz",
+    "noLicense": "Lizenz unbekannt",
+    "credit": "Quelle: {{credit}}",
+    "maybeOnlyForOsm": "Die Erlaubnis des Anbieters gilt möglicherweise nur für OpenStreetMap. Für andere Zwecke kann die Karte verboten sein.",
+    "categories": {
+      "photo": "Luftbild",
+      "map": "Karte",
+      "osmbasedmap": "Karte aus OpenStreetMap-Daten",
+      "elevation": "Gelände",
+      "other": "Sonstiges",
+      "historicphoto": "Älteres Luftbild",
+      "historicmap": "Historische Karte",
+      "qa": "Prüfkarte für OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "Das Verzeichnis ist nicht erreichbar. Du kannst die Karte trotzdem von Hand eintragen.",
+      "timeout": "Das Verzeichnis hat nicht rechtzeitig geantwortet. Versuche es später noch einmal.",
+      "too_large": "Das Verzeichnis ist größer als erwartet und wurde nicht geladen.",
+      "changed": "Das Verzeichnis antwortet anders als erwartet. Du kannst die Karte trotzdem von Hand eintragen."
+    }
   },
   "mapLayersAdmin": {
     "title": "Karten-Layer (Admin)",

@@ -405,6 +405,7 @@
     "choose": "Elegir una plantilla…",
     "group": "{{region}}: {{topic}}",
     "hint": "Una plantilla rellena los campos de un mapa oficial. Después puedes cambiarlo todo.",
+    "noneHere": "No hay plantillas de mapas oficiales para la zona que el mapa principal mostró por última vez.",
     "license": "Licencia:",
     "source": "Fuente de los datos",
     "checked": "comprobado el {{date}}",
@@ -448,6 +449,14 @@
       "bavariaLandslides": "Baviera: deslizamientos (indicación de peligro)"
     }
   },
+  "searchList": {
+    "noMatch": "Nada coincide con la búsqueda.",
+    "more_one": "{{count}} entrada más. Acota la lista con la búsqueda.",
+    "more_other": "{{count}} entradas más. Acota la lista con la búsqueda."
+  },
+  "mapSource": {
+    "applied": "Los campos están rellenados. Comprueba con «{{test}}» si el servicio entrega imágenes y compara la atribución con la información del proveedor."
+  },
   "mapService": {
     "title": "Explorar un servicio de mapas (WMS o WMTS, opcional)",
     "hint": "Introduce la dirección de un servicio de mapas y elige capas. Tu navegador consulta el servicio directamente. Si responde con WMS y quieres WMTS, añade ?SERVICE=WMTS a la dirección, o &SERVICE=WMTS si ya contiene un ?.",
@@ -461,16 +470,12 @@
     "access": "Restricciones:",
     "noTerms": "El servicio no indica condiciones de uso. Compruébalas con el proveedor.",
     "search": "Buscar capas",
-    "noMatch": "Ninguna capa coincide con la búsqueda.",
-    "more_one": "{{count}} capa más. Acota la lista con la búsqueda.",
-    "more_other": "{{count}} capas más. Acota la lista con la búsqueda.",
     "layers": "Capas",
     "limit_one": "Este servicio solo permite {{count}} capa por mapa.",
     "limit_other": "Este servicio permite como máximo {{count}} capas por mapa.",
     "style": "Estilo de «{{title}}»",
     "defaultStyle": "Predeterminado del servicio",
     "apply": "Rellenar campos",
-    "applied": "Los campos están rellenados. Comprueba con «{{test}}» si el servicio entrega imágenes y compara la atribución con la información del proveedor.",
     "layerProblems": {
       "projection": "No utilizable: el servicio no ofrece esta capa en la proyección del mapa (EPSG:3857).",
       "scale": "No utilizable: el servicio no dibuja esta capa en ningún nivel de zoom del mapa.",
@@ -499,6 +504,45 @@
     "group": "Grupo con más capas. Algunos servicios no dibujan nada para él.",
     "imageHost": "Las imágenes del mapa vienen de {{host}}.",
     "noCommonProjection": "Estas capas no se pueden combinar, porque el servicio las ofrece en proyecciones distintas."
+  },
+  "imageryIndex": {
+    "title": "Elegir una imagen aérea o un mapa de un índice (opcional)",
+    "hint": "El índice público reúne imágenes aéreas y mapas de todo el mundo, recopilados para dibujar OpenStreetMap. Tu navegador lo carga directamente del proveedor:",
+    "terms": "El índice no dice si puedes usar un mapa en Skadia. Lee la información sobre la licencia antes de guardar.",
+    "load": "Cargar el índice (unos {{size}} MB)",
+    "loading": "Cargando el índice…",
+    "loaded_one": "El índice tiene {{count}} mapa utilizable.",
+    "loaded_other": "El índice tiene {{count}} mapas utilizables.",
+    "coverage": "Cobertura",
+    "local": "Zona ({{count}})",
+    "worldwide": "Todo el mundo ({{count}})",
+    "section": "La zona es la que el mapa principal mostró por última vez.",
+    "firstSection": "La zona es la vista inicial del mapa principal, porque todavía no hay otra guardada.",
+    "leftOut": "La búsqueda abarca la cobertura elegida. Faltan los mapas que Skadia no puede mostrar, por ejemplo los que necesitan una clave de acceso.",
+    "entries": "Mapas",
+    "search": "Buscar mapas",
+    "use": "Usar",
+    "useEntry": "Usar «{{name}}»",
+    "license": "Información sobre la licencia",
+    "noLicense": "Licencia desconocida",
+    "credit": "Fuente: {{credit}}",
+    "maybeOnlyForOsm": "Es posible que el permiso del proveedor solo valga para OpenStreetMap. Otros usos del mapa pueden estar prohibidos.",
+    "categories": {
+      "photo": "Imagen aérea",
+      "map": "Mapa",
+      "osmbasedmap": "Mapa a partir de datos de OpenStreetMap",
+      "elevation": "Relieve",
+      "other": "Otro",
+      "historicphoto": "Imagen aérea más antigua",
+      "historicmap": "Mapa histórico",
+      "qa": "Mapa de control para OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "No se puede acceder al índice. Aun así puedes introducir el mapa a mano.",
+      "timeout": "El índice no ha respondido a tiempo. Inténtalo de nuevo más tarde.",
+      "too_large": "El índice es más grande de lo esperado y no se ha cargado.",
+      "changed": "El índice responde de forma inesperada. Aun así puedes introducir el mapa a mano."
+    }
   },
   "mapLayersAdmin": {
     "title": "Capas del mapa (administración)",

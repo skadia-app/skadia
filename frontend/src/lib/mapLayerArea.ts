@@ -24,6 +24,10 @@ export function areaFields([west, south, east, north]: MapArea): Record<AreaFiel
   return { bounds_west: west, bounds_south: south, bounds_east: east, bounds_north: north }
 }
 
+/** Whether two areas have a part in common. */
+export const areasOverlap = (a: MapArea, b: MapArea): boolean =>
+  a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+
 export type AreaProblem = 'incomplete' | 'invalid'
 
 /** Reads the four fields of a form, in the order of AREA_FIELDS. All empty means no area. */
