@@ -3,7 +3,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
+import { invalidateAfterCountingChange } from './countingInvalidation'
 import {
+  ACTIVITY_LIST_QUERY_KEYS,
+  CROSS_ACTIVITY_QUERY_KEYS,
   invalidateAfterDerivedRecompute,
   invalidateAfterEditApply,
   invalidateAfterSplit,
@@ -143,7 +146,47 @@ const ACCOUNT_WIDE = [
  */
 const PER_ACTIVITY = ['activity-track']
 
-/** Roots that no value change touches, grouped by the reason. */
+/**
+ * Roots that no value change touches, but that count activities: refreshed when
+ * an activity is excluded, deleted or grouped (`countingInvalidation.ts`).
+ */
+const COUNTS_ACTIVITIES: Record<string, string[]> = {
+  'statistics and records computed from recorded streams': [
+    'power-curve',
+    'running-form',
+    'running-form-baseline',
+    'best-effort-exclusions',
+  ],
+  'places reached: tiles, points of interest and summits': [
+    'terra-incognita',
+    'visited-pois',
+    'summit-collection',
+    'summit-collection-all',
+    'summit-tile-version',
+  ],
+  'recording groups and the badge of open ones': ['recording-groups', 'recording-groups-badge'],
+  'number of activities of a tag, device or workout': [
+    'tags',
+    'tag-delete-impact',
+    'tag-merge-preview',
+    'device',
+    'devices',
+    'devices-all',
+    'devices-recorders',
+    'workouts',
+  ],
+  'number of efforts of a segment': ['segment', 'segments', 'segments-overlay-list', 'map-segments'],
+  'usage and assignments of gear': ['gear-list', 'chain-rotation', 'component-service-intervals', 'service-intervals'],
+  'areas suggested from recorded activities': ['geodata-suggestions'],
+  'lists of activities that show date, sport and title only': [
+    'activities-search',
+    'activities-for-reprocess',
+    'unlocated-activities',
+  ],
+  'photos of activities': ['map-photos', 'photo-feed', 'photo-search'],
+}
+
+/** Roots that neither a value change nor a change of what counts touches, grouped by the reason. */
 const UNAFFECTED: Record<string, string[]> = {
   'background job and notification state': [
     'active-jobs',
@@ -159,11 +202,6 @@ const UNAFFECTED: Record<string, string[]> = {
     'imports',
     'data-export-latest',
   ],
-  'activity lists that show date, sport and title only': [
-    'activities-for-reprocess',
-    'activities-search',
-    'unlocated-activities',
-  ],
   'editor draft of one activity; the editor refetches it itself': ['activity-edits'],
   'recorded sets, lengths, jumps, events, photos and sensors, which are not governed values': [
     'activity-sets',
@@ -174,33 +212,20 @@ const UNAFFECTED: Record<string, string[]> = {
     'activity-sensors',
     'developer-fields',
     'dive-info',
-    'power-curve',
-    'map-photos',
-    'photo-feed',
-    'photo-search',
   ],
   'derived from the stored stream by detection, not from the governed values': [
     'lift-candidates',
     'lift-candidates-inspector',
-    'running-form',
-    'running-form-baseline',
-    'terra-incognita',
-    'visited-pois',
   ],
   'enrichment state and geo data of an activity, independent of the totals': [
     'enrichment-status',
     'enrichment-settings',
-    'summit-collection',
-    'summit-collection-all',
-    'summit-tile-version',
     'geocoding-gap',
     'dem-region-status',
     'coverage-info',
   ],
-  'recording groups and their badge, which read no totals': ['recording-groups', 'recording-groups-badge'],
   'device wellness data imported from a device, not computed from activities': ['health'],
   'gear lists, components and documents that show names, status and service state only': [
-    'gear-list',
     'gear-documents',
     'gear-document-image',
     'gear-duplicate-candidates',
@@ -208,31 +233,17 @@ const UNAFFECTED: Record<string, string[]> = {
     'gear-for-transfer',
     'pending-review-gear',
     'bike-setups',
-    'chain-rotation',
     'component-documents',
     'component-history',
     'component-presets',
-    'component-service-intervals',
     'component-services',
     'service-events',
-    'service-intervals',
   ],
   'the merge preview, read anew by every dialog and confirmed by its digest': ['gear-merge-preview'],
   'gear catalog definitions and defaults': ['gear-schema'],
-  'devices, which show the activity count and not the totals': [
-    'device',
-    'devices',
-    'devices-all',
-    'devices-recorders',
-    'devices-sensors',
-    'device-value-rules',
-  ],
+  'sensors and value rules of devices': ['devices-sensors', 'device-value-rules'],
   'segment, route and map objects whose geometry and metadata do not depend on the activity values': [
-    'segment',
     'segment-favorite',
-    'segments',
-    'segments-overlay-list',
-    'map-segments',
     'route',
     'routes',
     'routing-profiles',
@@ -248,7 +259,6 @@ const UNAFFECTED: Record<string, string[]> = {
     'system-layer-keys',
     'heatmap-settings',
     'privacy-zones',
-    'workouts',
   ],
   'target objects (places, regions, collections) and their overlays': [
     'target-collection',
@@ -266,15 +276,11 @@ const UNAFFECTED: Record<string, string[]> = {
     'target-regions',
   ],
   'tags, rules and file schemas': [
-    'tags',
-    'tag-delete-impact',
-    'tag-merge-preview',
     'automation-rules',
     'rule-editor-segments',
     'rename-preview',
     'file-schemas',
     'file-schemas-context',
-    'best-effort-exclusions',
     'lift-detection-config',
   ],
   'account, settings, admin and capability reads': [
@@ -335,13 +341,12 @@ const UNAFFECTED: Record<string, string[]> = {
     'geodata-plan',
     'geodata-requests',
     'geodata-storage',
-    'geodata-suggestions',
     'geodata-user-catalog',
   ],
 }
 
 const unaffected = new Map<string, string>()
-for (const [reason, keys] of Object.entries(UNAFFECTED)) {
+for (const [reason, keys] of [...Object.entries(UNAFFECTED), ...Object.entries(COUNTS_ACTIVITIES)]) {
   for (const key of keys) unaffected.set(key, reason)
 }
 
@@ -365,7 +370,7 @@ describe('query keys vs. value invalidation guard', () => {
     const unclassified = [...roots].filter(root => !classified.has(root)).sort()
     expect(
       unclassified,
-      'add the root to the invalidation sets in valueCheckInvalidation.ts and to ACCOUNT_WIDE/PER_ACTIVITY here, or to UNAFFECTED with the reason',
+      'add the root to the invalidation sets in valueCheckInvalidation.ts and to ACCOUNT_WIDE/PER_ACTIVITY here, or to COUNTS_ACTIVITIES or UNAFFECTED with the reason',
     ).toEqual([])
   })
 
@@ -378,12 +383,29 @@ describe('query keys vs. value invalidation guard', () => {
     const all = [...ACCOUNT_WIDE, ...PER_ACTIVITY, ...unaffected.keys()]
     const duplicates = all.filter((root, i) => all.indexOf(root) !== i)
     expect(duplicates).toEqual([])
-    expect([...Object.values(UNAFFECTED).flat()].length, 'a root listed under two reasons').toBe(unaffected.size)
+    expect(
+      [UNAFFECTED, COUNTS_ACTIVITIES].flatMap(g => Object.values(g).flat()).length,
+      'a root listed under two reasons',
+    ).toBe(unaffected.size)
   })
 
   it('refreshes every account-wide root after a value run', () => {
     const invalidated = recordedRoots(qc => invalidateAfterValueRun(qc))
     expect(ACCOUNT_WIDE.filter(root => !invalidated.has(root)).sort()).toEqual([])
+  })
+
+  it('refreshes every root that counts activities after a change of what counts', () => {
+    const invalidated = recordedRoots(qc => invalidateAfterCountingChange(qc))
+    const counted = [
+      ...Object.values(COUNTS_ACTIVITIES).flat(),
+      ...ACTIVITY_LIST_QUERY_KEYS,
+      ...CROSS_ACTIVITY_QUERY_KEYS,
+      // ranks among all activities, and the members of a group
+      'activity-best-efforts',
+      'activity-segments',
+      'recording-group',
+    ]
+    expect([...invalidated].sort()).toEqual([...new Set(counted)].sort())
   })
 
   it('refreshes every per-activity root after a decision, an edit, a split or the derived recompute', () => {

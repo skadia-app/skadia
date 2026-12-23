@@ -433,29 +433,33 @@ const GeodataVersionKey = "geodata.version"
 
 // GetSummitTileVersion returns an opaque token that changes whenever the set of
 // summit and pass geo tags on the user's activities changes (a tag is added,
-// removed, or re-created by enrichment), the geodata version changes (the
+// removed, or re-created by enrichment), one of these activities starts or
+// stops counting, the geodata version changes (the
 // summits and passes of the map data were imported, updated or removed) or
 // summitTileContentVersion is bumped. The map appends it to the summit tile
 // URL so tiles cached with an older state are not reused.
 func (db *DB) GetSummitTileVersion(ctx context.Context, userID string) (string, error) {
 	var count, geodataVersion int64
 	var newest time.Time
+	var activities string
 	err := db.Pool.QueryRow(ctx, `
 		SELECT COUNT(*), COALESCE(MAX(g.created_at), 'epoch'::timestamptz),
+		       left(md5(COALESCE(string_agg(DISTINCT a.id::text || a.exclude_from_stats || a.is_group_secondary, ','), '')), 12),
 		       COALESCE((SELECT value::bigint FROM server_settings WHERE key = $2), 0)
 		FROM activity_geo_tags g
 		JOIN activities a ON g.activity_id = a.id
 		WHERE a.user_id = $1 AND g.category IN ('summit', 'pass') AND g.osm_id IS NOT NULL
-	`, userID, GeodataVersionKey).Scan(&count, &newest, &geodataVersion)
+	`, userID, GeodataVersionKey).Scan(&count, &newest, &activities, &geodataVersion)
 	if err != nil {
 		return "", fmt.Errorf("summit tile version query: %w", err)
 	}
-	return summitTileVersionToken(count, newest, geodataVersion), nil
+	return summitTileVersionToken(count, newest, activities, geodataVersion), nil
 }
 
 // summitTileVersionToken builds the token of GetSummitTileVersion from the
-// number of summit and pass tags, the newest tag's creation time and the
-// geodata version.
-func summitTileVersionToken(count int64, newest time.Time, geodataVersion int64) string {
-	return fmt.Sprintf("%s-%d-%d-%d", summitTileContentVersion, count, newest.UnixMicro(), geodataVersion)
+// number of summit and pass tags, the newest tag's creation time, a hash of the
+// activities that have them and the geodata version. The hash covers what
+// number and time cannot tell apart: one activity left and another one came.
+func summitTileVersionToken(count int64, newest time.Time, activities string, geodataVersion int64) string {
+	return fmt.Sprintf("%s-%d-%d-%s-%d", summitTileContentVersion, count, newest.UnixMicro(), activities, geodataVersion)
 }

@@ -162,18 +162,11 @@ func TestUngroupActivitiesRefreshesRetainedLegGear(t *testing.T) {
 		parent.ID, userID).Scan(&secondary); err != nil || !secondary {
 		t.Fatalf("multisport parent is secondary = %t, err = %v", secondary, err)
 	}
-	// Member addition refreshes Gear after commit. Observe the hidden state
-	// before ungrouping so that earlier work cannot supply the final result.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		count, distance := readUsage()
-		if count == 0 && distance == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("hidden leg gear usage = (%d, %.0f), want (0, 0) before ungroup", count, distance)
-		}
-		time.Sleep(25 * time.Millisecond)
+	// Observe the hidden state before ungrouping so that earlier work cannot
+	// supply the final result.
+	drainCountingRefresh(t, h, userID)
+	if count, distance := readUsage(); count != 0 || distance != 0 {
+		t.Fatalf("hidden leg gear usage = (%d, %.0f), want (0, 0) before ungroup", count, distance)
 	}
 
 	ungroup := httptest.NewRequestWithContext(ownerCtx, http.MethodDelete, "/api/v1/activities/"+parent.ID+"/group", nil)
@@ -291,16 +284,9 @@ func TestUngroupActivitiesRefreshesDeletedParentAndExposedPeerGear(t *testing.T)
 	if count, distance := readUsage(parentGear); count != 0 || distance != 0 {
 		t.Errorf("deleted parent usage = (%d, %.0f), want (0, 0)", count, distance)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		count, distance := readUsage(peerLegGear)
-		if count == 1 && distance == 25000 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("exposed peer leg usage = (%d, %.0f), want (1, 25000)", count, distance)
-		}
-		time.Sleep(25 * time.Millisecond)
+	drainCountingRefresh(t, h, userID)
+	if count, distance := readUsage(peerLegGear); count != 1 || distance != 25000 {
+		t.Fatalf("exposed peer leg usage = (%d, %.0f), want (1, 25000)", count, distance)
 	}
 }
 

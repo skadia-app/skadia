@@ -244,6 +244,7 @@ func TestDissolvedFusionGroupRefreshesSourceGear(t *testing.T) {
 	if err := f.db.DissolveRecordingGroup(t.Context(), f.userID, groupID); err != nil {
 		t.Fatal(err)
 	}
+	applyCountingChanges(t, f.db, f.userID)
 	if got := usage(); got != 0 {
 		t.Errorf("usage after dissolving the group = %d, want 0: the result counts instead", got)
 	}

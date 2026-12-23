@@ -8,6 +8,8 @@ import type { ActiveJob, ActiveJobsResponse } from '@/api/jobs'
 import * as authApi from '@/api/auth'
 import { resetAuthSession } from './authSession'
 import { invalidateQueriesForCompletedJob, isGeodataAreaJob, isUserRecomputeJob, useActiveJobs } from './useActiveJobs'
+import { countingRefreshInvalidation } from './countingInvalidation'
+import { ACCOUNT_WIDE_INVALIDATION_GAP_MS } from './invalidationThrottle'
 import { resetAccountWideInvalidationThrottle } from './valueCheckInvalidation'
 
 const jobsApi = vi.hoisted(() => ({ fetchActiveJobs: vi.fn() }))
@@ -347,6 +349,7 @@ describe('useActiveJobs job transitions', () => {
 
   beforeEach(() => {
     resetAccountWideInvalidationThrottle()
+    countingRefreshInvalidation.reset()
     notification.mockReset()
     vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }))
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
@@ -628,6 +631,39 @@ describe('useActiveJobs job transitions', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
     expect(notification).not.toHaveBeenCalled()
+  })
+
+  it.each(['completed', 'failed'] as const)(
+    'refreshes statistics after a counting refresh seen running that %s',
+    async status => {
+      const job = makeJob({ job_type: 'counting_refresh', status: 'running' })
+      const { invalidateSpy, push } = await setupHook([job])
+      invalidateSpy.mockClear()
+      await push([{ ...job, status }])
+      for (const key of ['pmc', 'gear', 'segment', 'summit-tile-version', 'activities']) {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+      }
+      expect(notification).not.toHaveBeenCalled()
+    },
+  )
+
+  it('refreshes statistics once more after several counting refreshes in a row', () => {
+    vi.useFakeTimers()
+    try {
+      const queryClient = new QueryClient()
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+      const refreshes = () => invalidateSpy.mock.calls.filter(([f]) => f?.queryKey?.[0] === 'pmc').length
+      const job = makeJob({ job_type: 'counting_refresh', status: 'completed' })
+      invalidateQueriesForCompletedJob(queryClient, job)
+      expect(refreshes()).toBe(1)
+      invalidateQueriesForCompletedJob(queryClient, job)
+      invalidateQueriesForCompletedJob(queryClient, job)
+      expect(refreshes()).toBe(1)
+      vi.advanceTimersByTime(ACCOUNT_WIDE_INVALIDATION_GAP_MS)
+      expect(refreshes()).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('jobs already completed at the first snapshot refresh nothing', async () => {

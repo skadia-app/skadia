@@ -55,6 +55,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   best_efforts_recalc: 'bestEffortsRecalc',
   recompute_all_tss: 'recomputeAllTss',
   fusion_queue_compute: 'fusionQueueCompute',
+  counting_refresh: 'countingRefresh',
   shadowfs_reconcile: 'shadowfsReconcile',
   shadowfs_rename: 'shadowfsRename',
   compression_toggle: 'compressionToggle',

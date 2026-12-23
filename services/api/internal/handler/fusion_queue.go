@@ -816,11 +816,7 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 	for i, clique := range cliques {
 		sets[i] = clique
 	}
-	changed, err := h.DB.GroupMatchingRecordings(ctx, userID, sets)
-	if changed > 0 {
-		h.scheduleGroupAnalyticsRefresh(userID)
-	}
-	if err != nil {
+	if _, err := h.DB.GroupMatchingRecordings(ctx, userID, sets); err != nil {
 		return fmt.Errorf("group matching recordings: %w", err)
 	}
 	return nil

@@ -228,6 +228,8 @@ func (db *DB) SetActivityTimezones(ctx context.Context, userID string, zones map
 	}
 	if moved > 0 {
 		db.StartQueuedRecompute(ctx, userID)
+	} else {
+		db.StartCountingRefresh(ctx, userID)
 	}
 	return int(updated), unknown
 }

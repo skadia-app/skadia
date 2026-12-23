@@ -330,14 +330,17 @@ func (db *DB) resolveSegmentLeaderboardGroup(ctx context.Context, segmentID, sco
 }
 
 func (db *DB) UpdateSegmentEffortRanks(ctx context.Context, segmentID string) error {
-	return updateSegmentEffortRanks(ctx, db.Pool, segmentID)
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return UpdateSegmentEffortRanksTx(ctx, tx, segmentID)
+	})
 }
 
 func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	return updateSegmentEffortRanks(ctx, tx, segmentID)
-}
-
-func updateSegmentEffortRanks(ctx context.Context, conn Querier, segmentID string) error {
+	// One update per segment at a time: the ranks are computed from what the
+	// one before has stored. The callers' transactions lock the segment first too.
+	if _, err := tx.Exec(ctx, `SELECT FROM segments WHERE id = $1 FOR NO KEY UPDATE`, segmentID); err != nil {
+		return fmt.Errorf("lock segment for ranks: %w", err)
+	}
 	// Two CTEs:
 	// global_ranked: ranks efforts from non-private activities only (for public leaderboard).
 	// personal_ranked: ranks ALL of a user's efforts, including private activities.
@@ -346,7 +349,10 @@ func updateSegmentEffortRanks(ctx context.Context, conn Querier, segmentID strin
 	//
 	// TimescaleDB note: both CTEs include started_at so the UPDATE WHERE clause can use the
 	// composite PK (id, started_at) — required for efficient chunk pruning on the hypertable.
-	_, err := conn.Exec(ctx, `
+	//
+	// The UPDATE leaves unchanged efforts alone: a row it does not write is not locked, so it
+	// rarely meets a delete that removes the efforts of several activities at the same time.
+	_, err := tx.Exec(ctx, `
 		WITH
 			canonical AS (
 				SELECT se.id, se.started_at, se.user_id,
@@ -400,24 +406,30 @@ func updateSegmentEffortRanks(ctx context.Context, conn Querier, segmentID strin
 			WHERE canonical_rank = 1
 		),
 		rank_updates AS (
-			SELECT c.id, c.started_at, c.canonical_rank, pr.user_rk, gr.rk, gr.is_record
+			SELECT c.id, c.started_at,
+			       gr.rk AS rank_overall,
+			       COALESCE(pr.user_rk = 1, false) AS is_personal_best,
+			       CASE WHEN pr.user_rk <= 3 THEN pr.user_rk::smallint END AS personal_rank,
+			       COALESCE(gr.is_record, false) AS is_segment_record
 			FROM canonical c
 			LEFT JOIN personal_ranked pr ON pr.id = c.id AND pr.started_at = c.started_at
 			LEFT JOIN global_ranked gr ON gr.id = c.id AND gr.started_at = c.started_at
 		)
 		UPDATE segment_efforts se
-		SET rank_overall      = CASE WHEN ru.canonical_rank = 1 THEN ru.rk ELSE NULL END,
-		    is_personal_best  = COALESCE(ru.canonical_rank = 1 AND ru.user_rk = 1, false),
-		    personal_rank     = CASE WHEN ru.canonical_rank = 1 AND ru.user_rk <= 3 THEN ru.user_rk::smallint ELSE NULL END,
-		    is_segment_record = COALESCE(ru.canonical_rank = 1 AND ru.is_record, false)
+		SET rank_overall      = ru.rank_overall,
+		    is_personal_best  = ru.is_personal_best,
+		    personal_rank     = ru.personal_rank,
+		    is_segment_record = ru.is_segment_record
 		FROM rank_updates ru
-		WHERE se.id = ru.id AND se.started_at = ru.started_at`, segmentID)
+		WHERE se.id = ru.id AND se.started_at = ru.started_at
+		  AND (se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record)
+		      IS DISTINCT FROM (ru.rank_overall, ru.is_personal_best, ru.personal_rank, ru.is_segment_record)`, segmentID)
 	if err != nil {
 		return fmt.Errorf("update effort ranks: %w", err)
 	}
 
 	// Update effort_count and athlete_count: public canonical efforts only.
-	_, err = conn.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		WITH canonical AS (
 			SELECT se.user_id,
 			       ROW_NUMBER() OVER (

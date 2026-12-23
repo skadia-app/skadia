@@ -107,6 +107,26 @@ func (db *DB) InsertLeaseJobWithPhase(ctx context.Context, userID, jobType, phas
 	return id, true, nil
 }
 
+// UserLeaseJobParams are the run_params of the lease jobs that work through
+// everything pending for one user.
+type UserLeaseJobParams struct {
+	// UserID must equal the job's user.
+	UserID string `json:"user_id"`
+}
+
+// insertUserLeaseJob is InsertLeaseJob with UserLeaseJobParams.
+func (db *DB) insertUserLeaseJob(ctx context.Context, userID, jobType string) (string, bool, error) {
+	params, err := json.Marshal(UserLeaseJobParams{UserID: userID})
+	if err != nil {
+		return "", false, err
+	}
+	id, started, err := db.InsertLeaseJob(ctx, userID, jobType, params)
+	if err != nil {
+		return "", false, fmt.Errorf("insert %s job: %w", jobType, err)
+	}
+	return id, started, nil
+}
+
 // ClaimLeaseJob claims the running lease job of one of the given types that
 // has waited longest (since its insert or since a worker last yielded it)
 // whose lease is absent or expired, leases it to workerID for ttl and

@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -573,26 +572,15 @@ func (db *DB) CountPendingValueTransitions(ctx context.Context, userID string) (
 	return n, nil
 }
 
-// ValueTransitionJobParams are the run_params of a value_transition lease
-// job.
-type ValueTransitionJobParams struct {
-	// UserID must equal the job's user.
-	UserID string `json:"user_id"`
-}
-
 // InsertValueTransitionJob inserts the user's value_transition lease job
 // and returns its id. started = false: a value_transition job is already
 // running for the user and drains the queue (it re-checks the queue when
 // it completes); jobID is then the running job's id ("" when it completed
 // in between). The caller wakes the lease runner.
 func (db *DB) InsertValueTransitionJob(ctx context.Context, userID string) (jobID string, started bool, err error) {
-	params, err := json.Marshal(ValueTransitionJobParams{UserID: userID})
+	id, started, err := db.insertUserLeaseJob(ctx, userID, JobTypeValueTransition)
 	if err != nil {
 		return "", false, err
-	}
-	id, started, err := db.InsertLeaseJob(ctx, userID, JobTypeValueTransition, params)
-	if err != nil {
-		return "", false, fmt.Errorf("insert value transition job: %w", err)
 	}
 	if started {
 		return id, true, nil

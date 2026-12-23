@@ -223,12 +223,6 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 		return err
 	}
 
-	// Up to here the flags are those of the export, and so are the restored
-	// gear totals. The steps below can change which recording counts.
-	flagsBefore, err := database.SnapshotRecordingGroupFlags(ctx, tx, userID, refs.groupIDs, refs.childIDs)
-	if err != nil {
-		return fmt.Errorf("phase5b: %w", err)
-	}
 	// Older exports can contain a leg that is also a member of a group. The
 	// re-check this queues starts with the next sweep of the job runner.
 	releasedLegs, err := database.ReleaseMultisportLegsFromGroupsTx(ctx, tx, refs.childIDs)
@@ -243,9 +237,9 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("phase5b commit: %w", err)
 	}
-	if err := (&database.DB{Pool: e.DB}).RefreshRecordingGroupFlagChanges(ctx, flagsBefore); err != nil {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("refresh gear totals after restoring recording groups: %v", err))
-	}
+	// The restored gear totals are those of the export, but the steps above can
+	// change which recording counts.
+	(&database.DB{Pool: e.DB}).StartCountingRefresh(ctx, userID)
 	if releasedLegs > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
 			"Taken out of their group of recordings because they are part of a multisport activity: %d. The other recordings of these groups can now count separately.", releasedLegs))

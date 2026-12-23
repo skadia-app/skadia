@@ -137,7 +137,8 @@ func waitForRecalcLock(ctx context.Context, tick <-chan time.Time, try func(cont
 }
 
 // RecalculatePMC recalculates PMC (combined + per-sport) from the user's earliest activity
-// up to 90 days from now. This satisfies the event.ActivityHandler interface.
+// up to 90 days from now, and clears it when the user has no activities. This satisfies
+// the event.ActivityHandler interface.
 //
 // Recalculations of a user run one after another. A nil result means the
 // stored curve covers every change committed before the call.
@@ -154,23 +155,12 @@ func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDat
 		return err
 	}
 	if earliest.IsZero() {
-		return nil // no activities yet, nothing to calculate
+		return s.DB.ReplacePMCDays(ctx, userID, nil)
 	}
 	// Start 42 days before the first activity so CTL/ATL can seed properly.
+	// No day before has a load, so both start at zero.
 	from := earliest.UTC().Truncate(24*time.Hour).AddDate(0, 0, -42)
 	to := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 90)
-
-	// Seed combined CTL/ATL from day before `from`.
-	prevCTL, prevATL, err := s.DB.GetPMCDayBefore(ctx, userID, from)
-	if err != nil {
-		return err
-	}
-
-	// Seed per-sport CTL from day before `from`.
-	prevSportCTL, err := s.DB.GetPMCSportCTLBefore(ctx, userID, from)
-	if err != nil {
-		return err
-	}
 
 	// Get daily TSS split by sport group.
 	dailyTSSBySport, err := s.DB.GetDailyTSSBySport(ctx, userID, from, to.AddDate(0, 0, 1))
@@ -189,10 +179,7 @@ func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDat
 	}
 
 	// Calculate multi-sport PMC series in a single pass.
-	days := CalculateMultiSport(from, to, dailyTSSBySport, prevCTL, prevATL, prevSportCTL)
-	if len(days) == 0 {
-		return nil
-	}
+	days := CalculateMultiSport(from, to, dailyTSSBySport)
 
 	// Populate ACWR_RA for combined rows only.
 	for i, d := range days {
@@ -211,16 +198,7 @@ func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDat
 		days[i].UserID = userID
 	}
 
-	// Delete stale per-sport rows before upserting the freshly computed series.
-	// This removes sport-group rows that no longer have any activities (e.g. after
-	// a sport-type edit or activity deletion) and prevents phantom sport entries
-	// from persisting indefinitely.
-	if err := s.DB.DeleteStalePMCSportRows(ctx, userID, from, to); err != nil {
-		return fmt.Errorf("pmc: delete stale sport rows: %w", err)
-	}
-
-	// Batch upsert.
-	if err := s.DB.UpsertPMCDays(ctx, userID, days); err != nil {
+	if err := s.DB.ReplacePMCDays(ctx, userID, days); err != nil {
 		return err
 	}
 

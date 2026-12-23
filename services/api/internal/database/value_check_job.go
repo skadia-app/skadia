@@ -25,6 +25,11 @@ const JobTypeValueCheck = "value_check"
 // the effective stream of each queued activity without re-parsing.
 const JobTypeStreamRecompute = "stream_recompute"
 
+// JobTypeCountingRefresh is the lease job that drains a user's rows of
+// counting_changes: it refreshes the stored results that depend on which
+// activities count.
+const JobTypeCountingRefresh = "counting_refresh"
+
 // JobTypeValueTransition is the lease job that drains a user's pending rows
 // of activity_value_transitions: it carries out the value source changes
 // that need background work (a stream rewrite or a re-parse).

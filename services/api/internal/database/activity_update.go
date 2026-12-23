@@ -86,6 +86,7 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("update activity: commit: %w", err)
 	}
+	db.StartCountingRefresh(ctx, userID)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
 
 	if len(impacted) > 0 {

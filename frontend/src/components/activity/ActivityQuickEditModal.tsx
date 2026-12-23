@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
+import { invalidateAfterExclusionEdit } from '@/lib/countingInvalidation'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Loader2, Pencil, Save, X } from 'lucide-react'
@@ -254,6 +255,7 @@ export default function ActivityQuickEditModal({
         savedAny = true
       }
       setActivityDetail(queryClient, activity.id, updated)
+      invalidateAfterExclusionEdit(queryClient, baseActivity, updated)
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       onSaved(updated)
@@ -263,6 +265,7 @@ export default function ActivityQuickEditModal({
         try {
           const current = await fetchActivity(activity.id)
           setActivityDetail(queryClient, activity.id, current)
+          invalidateAfterExclusionEdit(queryClient, baseActivity, current)
           queryClient.invalidateQueries({ queryKey: ['activities'] })
           setDraft(activityQuickEditDraftFromActivity(current, allTags))
           setDraftDirty(false)

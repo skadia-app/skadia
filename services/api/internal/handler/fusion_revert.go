@@ -58,7 +58,6 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 
 	h.invalidateRevertedFusion(ctx, userID, id)
 	h.scheduleFusionSourceEfforts(id, reverted.sourceIDs)
-	h.scheduleFusionAnalyticsRefresh(userID, "revert:"+id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

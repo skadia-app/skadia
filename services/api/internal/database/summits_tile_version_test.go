@@ -100,8 +100,33 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM activity_geo_tags WHERE id = $1`, summitTag); err != nil {
 		t.Fatalf("delete geo tag: %v", err)
 	}
-	if got := version(userID); got == withPass {
-		t.Fatalf("version did not change after removing a tag: %q", got)
+	withoutSummit := version(userID)
+	if withoutSummit == withPass {
+		t.Fatalf("version did not change after removing a tag: %q", withoutSummit)
+	}
+
+	// The same number of tags with the same time, but of another activity.
+	second := newActivity(userID)
+	if _, err := pool.Exec(ctx, `UPDATE activity_geo_tags SET activity_id = $2 WHERE activity_id = $1 AND category = 'pass'`, activityID, second); err != nil {
+		t.Fatal(err)
+	}
+	moved := version(userID)
+	if moved == withoutSummit {
+		t.Fatalf("version did not change with the activities: %q", moved)
+	}
+	for _, column := range []string{"exclude_from_stats", "is_group_secondary"} {
+		if _, err := pool.Exec(ctx, `UPDATE activities SET `+column+` = true WHERE id = $1`, second); err != nil {
+			t.Fatal(err)
+		}
+		if got := version(userID); got == moved {
+			t.Fatalf("version did not change with %s", column)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE activities SET `+column+` = false WHERE id = $1`, second); err != nil {
+			t.Fatal(err)
+		}
+		if got := version(userID); got != moved {
+			t.Fatalf("version did not return with %s: %q, want %q", column, got, moved)
+		}
 	}
 }
 
@@ -118,14 +143,14 @@ func TestSummitTileVersionTokenIsV3(t *testing.T) {
 		{0, time.Unix(0, 0).UTC(), 0},
 		{42, time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC), 7},
 	} {
-		token := summitTileVersionToken(tc.count, tc.newest, tc.geodata)
+		token := summitTileVersionToken(tc.count, tc.newest, "0a1b2c", tc.geodata)
 		if !strings.HasPrefix(token, "v3-") {
 			t.Fatalf("token %q does not start with v3-", token)
 		}
 		// The geodata version is the last part: a change of the map data
 		// changes the token.
 		want := "v3-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10) +
-			"-" + strconv.FormatInt(tc.geodata, 10)
+			"-0a1b2c-" + strconv.FormatInt(tc.geodata, 10)
 		if token != want {
 			t.Fatalf("token = %q, want %q", token, want)
 		}

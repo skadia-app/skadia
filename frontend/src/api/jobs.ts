@@ -74,6 +74,7 @@ export interface ActiveJob {
     | 'pmc_recalc'
     | 'best_efforts_recalc'
     | 'segment_matching'
+    | 'counting_refresh'
     // Value plausibility
     | 'value_check'
     | 'stream_recompute'

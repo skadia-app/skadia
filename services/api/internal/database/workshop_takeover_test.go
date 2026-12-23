@@ -400,7 +400,7 @@ func TestWorkshopTakeoverUserBoundary(t *testing.T) {
 	if f.pendingTakeoverJob(t) || !other.pendingTakeoverJob(t) {
 		t.Fatal("sweep mixed up the accounts")
 	}
-	var params WorkshopTakeoverJobParams
+	var params UserLeaseJobParams
 	var raw []byte
 	if err := db.Pool.QueryRow(t.Context(), `SELECT run_params FROM background_jobs WHERE user_id=$1 AND job_type=$2`, other.owner, JobTypeWorkshopTakeover).Scan(&raw); err != nil {
 		t.Fatal(err)

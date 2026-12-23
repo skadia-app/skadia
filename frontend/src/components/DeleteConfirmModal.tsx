@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { deleteActivity, deleteActivities } from '@/api/activities'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
 import { useToast } from '@/lib/toast'
 
 interface Props {
@@ -38,7 +39,7 @@ export default function DeleteConfirmModal({ activityIds, activityTitle, onClose
           duration: 0,
         })
       }
-      queryClient.invalidateQueries({ queryKey: ['activities'] })
+      invalidateAfterCountingChange(queryClient)
       activityIds.forEach(id => queryClient.removeQueries({ queryKey: ['activity', id] }))
       onDeleted()
       onClose()

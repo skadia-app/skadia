@@ -76,10 +76,6 @@ func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID strin
 	if err != nil {
 		return fmt.Errorf("delete multisport parent: snapshot gear: %w", err)
 	}
-	groupFlags, err := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, deletedIDs)
-	if err != nil {
-		return fmt.Errorf("delete multisport parent: %w", err)
-	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM activities WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport'`,
 		lockedID, userID); err != nil {
@@ -89,18 +85,8 @@ func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID strin
 		return fmt.Errorf("delete multisport parent: commit: %w", err)
 	}
 	db.refreshGearAfterActivityDelete(ctx, userID, usage)
-	db.refreshGroupsAfterActivityDelete(userID, deletedIDs, groupFlags)
+	db.StartCountingRefresh(ctx, userID)
 	return nil
-}
-
-// refreshGroupsAfterActivityDelete schedules the refresh of gear totals and
-// heatmap rows for remaining recording group members whose is_group_secondary
-// flag changed because a deleted activity left its group (the membership
-// trigger dissolves groups below two members or picks a new primary). The
-// deletion itself has already succeeded, so the refresh runs detached and
-// failures are logged.
-func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []string, before RecordingGroupFlagSnapshot) {
-	db.ScheduleRecordingGroupFlagRefresh(before, "source", "delete activity", "deleted_activity_ids", deletedIDs)
 }
 
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
@@ -145,7 +131,6 @@ type ActivityDeletion struct {
 	userID       string
 	deletedIDs   []string
 	usage        activityDeleteGearSnapshot
-	groupFlags   RecordingGroupFlagSnapshot
 	recheckUsers []string
 }
 
@@ -177,12 +162,6 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 	deletion.usage, err = snapshotActivityGearForDeleteTx(ctx, tx, userID, lockedIDs, restoredSourceIDs)
 	if err != nil {
 		return deletion, fmt.Errorf("delete activities: snapshot gear: %w", err)
-	}
-	// Snapshot group flags and delete in one transaction so the refresh sees
-	// exactly the group state the delete started from.
-	deletion.groupFlags, err = snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
-	if err != nil {
-		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 	// Activities whose value decisions use a deleted one as group source
 	// are re-checked; queued before the delete clears the reference.
@@ -230,7 +209,7 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 // FinishActivityDeletion refreshes what the committed deletion affects.
 func (db *DB) FinishActivityDeletion(ctx context.Context, d ActivityDeletion) {
 	db.refreshGearAfterActivityDelete(ctx, d.userID, d.usage)
-	db.refreshGroupsAfterActivityDelete(d.userID, d.deletedIDs, d.groupFlags)
+	db.StartCountingRefresh(ctx, d.userID)
 	db.StartQueuedRecompute(ctx, d.recheckUsers...)
 }
 

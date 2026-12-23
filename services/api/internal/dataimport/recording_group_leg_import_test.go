@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // An export from before legs were kept out of recording groups must still
@@ -85,6 +87,18 @@ func TestImportReleasesMultisportLegsFromGroups(t *testing.T) {
 				return strings.Contains(w, "part of a multisport activity: 1.")
 			}) {
 				t.Errorf("warnings = %q, want the released leg", result.Warnings)
+			}
+			// The import leaves the counting to the job it starts.
+			db := &database.DB{Pool: pool}
+			if job, err := db.ClaimUserLeaseJob(t.Context(), "test-worker", userID, []string{database.JobTypeCountingRefresh}, time.Minute); err != nil || job == nil {
+				t.Fatalf("counting refresh job = %v, %v; want one", job, err)
+			}
+			batch, err := db.LoadCountingBatch(t.Context(), userID, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.RefreshCountingGear(t.Context(), userID, batch); err != nil {
+				t.Fatal(err)
 			}
 			var parentTitle string
 			var gearDistance float64

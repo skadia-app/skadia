@@ -1,6 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { invalidateGearReads } from '@/lib/queryKeys'
-import { ACTIVITY_LIST_QUERY_KEYS, CROSS_ACTIVITY_QUERY_KEYS } from '@/lib/valueCheckInvalidation'
+import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
 
 export interface FusionInvalidationScope {
   /** The group that changed. Cached details of its members are included. */
@@ -11,16 +10,6 @@ export interface FusionInvalidationScope {
   regroupedIds?: string[]
 }
 
-// The primary recording of a group and the result of a fusion count for the
-// others, so lists, statistics and the usage of gear change with them.
-const COUNTED_ACTIVITY_KEYS: readonly string[] = [
-  'recording-groups',
-  'recording-groups-badge',
-  'power-curve',
-  ...ACTIVITY_LIST_QUERY_KEYS,
-  ...CROSS_ACTIVITY_QUERY_KEYS,
-]
-
 // Invalidates every React-Query cache that can become stale after a fusion, its
 // revert or a change of a recording group. Centralising the key list prevents
 // each new call site from missing one — e.g. the recording-group tab bar
@@ -28,14 +17,12 @@ const COUNTED_ACTIVITY_KEYS: readonly string[] = [
 //
 // Add future mutations of fusions and recording groups here rather than inline.
 export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidationScope): void {
-  for (const key of COUNTED_ACTIVITY_KEYS) {
-    qc.invalidateQueries({ queryKey: [key] })
-  }
-  invalidateGearReads(qc)
+  // The primary recording of a group and the result of a fusion count for the
+  // others.
+  invalidateAfterCountingChange(qc)
 
   const { recordingGroupId } = scope
   if (recordingGroupId) {
-    qc.invalidateQueries({ queryKey: ['recording-group', recordingGroupId] })
     qc.invalidateQueries({
       queryKey: ['activity'],
       predicate: ({ state }) =>

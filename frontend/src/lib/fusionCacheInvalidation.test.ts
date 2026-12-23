@@ -22,9 +22,11 @@ describe('invalidateAfterFusion', () => {
       ['calendar-pmc', 'x', 'y'],
       ['lifetime-stats', 'x'],
       ['power-curve', 'x'],
+      ['summit-collection', 'x'],
+      ['tags'],
       ['gear', 'active'],
     ]
-    const cached = [...keys, ['tags']].map((key): [unknown[], unknown] => [key, {}])
+    const cached = [...keys, ['settings']].map((key): [unknown[], unknown] => [key, {}])
     expect(staleKeys(qc => invalidateAfterFusion(qc, {}), cached)).toEqual(keys)
   })
 
@@ -37,7 +39,6 @@ describe('invalidateAfterFusion', () => {
       [['activity', 'joined'], { recording_group_id: null }],
     ]
     const unrelated: [unknown[], unknown][] = [
-      [['recording-group', 'h'], {}],
       [['activity', 'other'], { recording_group_id: 'h' }],
       [['activity', 'ungrouped'], {}],
       [['activity-streams', 'a'], {}],

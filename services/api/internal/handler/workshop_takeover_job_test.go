@@ -77,7 +77,7 @@ func TestWorkshopTakeoverJob(t *testing.T) {
 
 	// A job whose parameters name another account fails without touching it.
 	victim, other := account(), account()
-	params, _ := json.Marshal(database.WorkshopTakeoverJobParams{UserID: victim})
+	params, _ := json.Marshal(database.UserLeaseJobParams{UserID: victim})
 	if _, started, err := db.InsertLeaseJob(ctx, other, database.JobTypeWorkshopTakeover, params); err != nil || !started {
 		t.Fatalf("insert: %v %v", started, err)
 	}

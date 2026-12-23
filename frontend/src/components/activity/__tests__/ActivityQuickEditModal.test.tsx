@@ -70,8 +70,10 @@ function activity(overrides: Partial<Activity> = {}): Activity {
   }
 }
 
-function renderModal(activityValue: Activity) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+function renderModal(
+  activityValue: Activity,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -225,6 +227,23 @@ describe('ActivityQuickEditModal', () => {
     ).toBeInTheDocument()
     expect(screen.getByDisplayValue('Server after partial save')).toBeInTheDocument()
     expect(screen.queryByDisplayValue('Unsaved draft')).not.toBeInTheDocument()
+  })
+
+  it.each([true, false])('reads statistics again only after an exclusion was switched (%s)', async excluded => {
+    const user = userEvent.setup()
+    const loaded = activity()
+    vi.mocked(fetchActivity).mockResolvedValue(loaded)
+    vi.mocked(updateActivity).mockResolvedValue({ ...loaded, exclude_from_stats: excluded })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    client.setQueryData(['activities', 'x'], {})
+    client.setQueryData(['lifetime-stats', 'x'], {})
+
+    renderModal(loaded, client)
+    await user.type(await screen.findByLabelText('Titel'), ' 2')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await vi.waitFor(() => expect(client.getQueryState(['activities', 'x'])?.isInvalidated).toBe(true))
+    expect(client.getQueryState(['lifetime-stats', 'x'])?.isInvalidated).toBe(excluded)
   })
 
   it('defers tag endpoint path refresh and relies on one final activity refresh', async () => {
