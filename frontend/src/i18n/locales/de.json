@@ -6822,7 +6822,10 @@
       "placeholders": {
         "title": "z. B. Kaufbeleg",
         "amount": "0.00"
-      }
+      },
+      "deleteKeepsBookings": "Werkstatt-Buchungen mit diesem Beleg behalten ihren Betrag und zeigen „Beleg gelöscht“. Teile und Ausrüstung bleiben erhalten.",
+      "bookUnderCosts": "Beträge unter „Kosten“ buchen",
+      "amountUnderCosts": "Den Betrag buchst du danach unter „Kosten“."
     },
     "images": {
       "addPhoto": "+ Foto hinzufügen",

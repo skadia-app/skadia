@@ -6822,7 +6822,10 @@
       "placeholders": {
         "title": "p. ej. recibo",
         "amount": "0.00"
-      }
+      },
+      "deleteKeepsBookings": "Los apuntes del taller con este justificante conservan su importe y muestran «Justificante eliminado». Las piezas y el equipamiento se mantienen.",
+      "bookUnderCosts": "Registrar importes en «Costes»",
+      "amountUnderCosts": "El importe lo registras después en «Costes»."
     },
     "images": {
       "addPhoto": "+ Añadir foto",

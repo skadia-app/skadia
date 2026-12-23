@@ -6822,7 +6822,10 @@
       "placeholders": {
         "title": "p. ex. reçu",
         "amount": "0.00"
-      }
+      },
+      "deleteKeepsBookings": "Les écritures de l’atelier liées à ce justificatif gardent leur montant et affichent « Justificatif supprimé ». Les pièces et l’équipement sont conservés.",
+      "bookUnderCosts": "Saisir les montants sous « Coûts »",
+      "amountUnderCosts": "Tu saisis ensuite le montant sous « Coûts »."
     },
     "images": {
       "addPhoto": "+ Ajouter une photo",

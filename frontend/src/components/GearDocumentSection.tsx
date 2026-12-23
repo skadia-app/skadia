@@ -14,6 +14,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { useAccountCurrency } from '@/providers/UserProvider'
 import { triggerUrlDownload } from '@/lib/utils'
 import { pdfjsDocumentOptions, pdfjsWorkerSrc } from '@/lib/pdfjsAssets'
+import { linkClass } from '@/components/gear/workshop/controls'
 import { formatMoney, parseCurrency } from '@/lib/currency'
 import { LARGE_PRINT_PAGES, preparePrint, type PreparedPrint } from '@/lib/printPdfDocument'
 import { Spinner } from '@/components/ui/Spinner'
@@ -24,6 +25,8 @@ const COMPACT_INPUT_CLASS =
 
 interface Props {
   gearId: string
+  /** Opens the cost page where amounts are booked; without one they are recorded with the document. */
+  onShowCosts?: () => void
 }
 
 function docTypeLabel(docType: string, t: ReturnType<typeof useTranslation>['t']): string {
@@ -135,7 +138,7 @@ function documentTotals(documents: readonly GearDocument[]) {
   return [...totals].map(([currency, amount]) => ({ currency, amount }))
 }
 
-export default function GearDocumentSection({ gearId }: Props) {
+export default function GearDocumentSection({ gearId, onShowCosts }: Props) {
   const { t, i18n } = useTranslation()
   const refresh = useDocumentRefresh()
   const { addToast } = useToast()
@@ -232,7 +235,7 @@ export default function GearDocumentSection({ gearId }: Props) {
         {!isCollapsed && (
           <div className="border-t border-neutral-100 dark:border-neutral-800">
             {/* Cost summary */}
-            {totals.length > 0 && (
+            {!onShowCosts && totals.length > 0 && (
               <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-800/50 flex items-center gap-2">
                 <svg className="w-4 h-4 text-neutral-400" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.736 6.979C9.208 6.193 9.696 6 10 6c.304 0 .792.193 1.264.979a1 1 0 001.715-1.029C12.279 4.784 11.232 4 10 4s-2.279.784-2.979 1.95c-.285.475-.507 1-.67 1.55H6a1 1 0 000 2h.013a9.358 9.358 0 000 1H6a1 1 0 100 2h.351c.163.55.385 1.075.67 1.55C7.721 15.216 8.768 16 10 16s2.279-.784 2.979-1.95a1 1 0 10-1.715-1.029c-.472.786-.96.979-1.264.979-.304 0-.792-.193-1.264-.979a5.389 5.389 0 01-.421-.821H10a1 1 0 100-2H8.014a7.36 7.36 0 010-1H10a1 1 0 100-2H8.315c.134-.292.29-.566.421-.821z" />
@@ -296,13 +299,18 @@ export default function GearDocumentSection({ gearId }: Props) {
             )}
 
             {/* Add button */}
-            <div className="px-4 py-3 border-t border-neutral-100 dark:border-neutral-800">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 border-t border-neutral-100 dark:border-neutral-800">
               <button
                 onClick={() => setUploadOpen(true)}
                 className="text-xs text-[var(--color-accent-DEFAULT,#F97316)] hover:text-[var(--color-accent-600,#EA580C)] cursor-pointer font-medium"
               >
                 {t('gearPages.documents.add')}
               </button>
+              {onShowCosts && (
+                <button type="button" className={`${linkClass} text-xs`} onClick={onShowCosts}>
+                  {t('gearPages.documents.bookUnderCosts')}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -312,6 +320,7 @@ export default function GearDocumentSection({ gearId }: Props) {
       {uploadOpen && (
         <UploadDialog
           gearId={gearId}
+          withAmount={!onShowCosts}
           onClose={() => setUploadOpen(false)}
           onSuccess={newDoc => {
             void refresh()
@@ -338,7 +347,7 @@ export default function GearDocumentSection({ gearId }: Props) {
       {deleteConfirmId && (
         <ConfirmModal
           title={t('gearPages.documents.deleteTitle')}
-          message={t('gearPages.documents.deleteMessage')}
+          message={[t('gearPages.documents.deleteMessage'), t('gearPages.documents.deleteKeepsBookings')]}
           confirmLabel={t('gearPages.actions.delete')}
           onConfirm={() => deleteMutation.mutate(deleteConfirmId)}
           onClose={() => setDeleteConfirmId(null)}
@@ -353,10 +362,12 @@ export default function GearDocumentSection({ gearId }: Props) {
 
 function UploadDialog({
   gearId,
+  withAmount,
   onClose,
   onSuccess,
 }: {
   gearId: string
+  withAmount: boolean
   onClose: () => void
   onSuccess: (doc: GearDocument) => void
 }) {
@@ -498,7 +509,7 @@ function UploadDialog({
             />
           </div>
 
-          <div>
+          <div className={withAmount ? undefined : 'col-span-2'}>
             <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block">
               {t('gearPages.documents.dateOptional')}
             </label>
@@ -510,30 +521,38 @@ function UploadDialog({
             />
           </div>
 
-          <div>
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block">
-              {t('gearPages.documents.amount')}
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={amount}
-              onChange={e => setAmount(e.target.value)}
-              placeholder={t('gearPages.documents.placeholders.amount')}
-              className={COMPACT_INPUT_CLASS}
-            />
-          </div>
+          {withAmount ? (
+            <>
+              <div>
+                <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block">
+                  {t('gearPages.documents.amount')}
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={amount}
+                  onChange={e => setAmount(e.target.value)}
+                  placeholder={t('gearPages.documents.placeholders.amount')}
+                  className={COMPACT_INPUT_CLASS}
+                />
+              </div>
 
-          <div className="col-span-2">
-            <label
-              htmlFor={currencyId}
-              className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block"
-            >
-              {t('gearPages.documents.currency')}
-            </label>
-            <CurrencyInput id={currencyId} value={currency} onChange={setCurrency} required={!!amount} />
-          </div>
+              <div className="col-span-2">
+                <label
+                  htmlFor={currencyId}
+                  className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1 block"
+                >
+                  {t('gearPages.documents.currency')}
+                </label>
+                <CurrencyInput id={currencyId} value={currency} onChange={setCurrency} required={!!amount} />
+              </div>
+            </>
+          ) : (
+            <p className="col-span-2 text-sm text-neutral-500 dark:text-neutral-400">
+              {t('gearPages.documents.amountUnderCosts')}
+            </p>
+          )}
         </div>
 
         {/* Upload error */}

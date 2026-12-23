@@ -6822,7 +6822,10 @@
       "placeholders": {
         "title": "e.g. receipt",
         "amount": "0.00"
-      }
+      },
+      "deleteKeepsBookings": "Workshop bookings with this receipt keep their amount and show “Receipt deleted”. Parts and equipment stay.",
+      "bookUnderCosts": "Book amounts under “Costs”",
+      "amountUnderCosts": "You book the amount afterwards under “Costs”."
     },
     "images": {
       "addPhoto": "+ Add photo",

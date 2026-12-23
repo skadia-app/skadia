@@ -6822,7 +6822,10 @@
       "placeholders": {
         "title": "es. ricevuta",
         "amount": "0.00"
-      }
+      },
+      "deleteKeepsBookings": "Le registrazioni del Workshop con questo giustificativo mantengono il loro importo e mostrano «Giustificativo eliminato». Componenti e attrezzatura restano.",
+      "bookUnderCosts": "Registra gli importi in “Costi”",
+      "amountUnderCosts": "Registri poi l’importo in “Costi”."
     },
     "images": {
       "addPhoto": "+ Aggiungi foto",

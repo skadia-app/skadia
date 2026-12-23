@@ -130,11 +130,11 @@ let objectUrlCounter = 0
 URL.createObjectURL = vi.fn(() => `blob:${window.location.origin}/test-${++objectUrlCounter}`)
 URL.revokeObjectURL = vi.fn()
 
-function renderSection() {
+function renderSection(onShowCosts?: () => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <GearDocumentSection gearId="gear-1" />
+      <GearDocumentSection gearId="gear-1" onShowCosts={onShowCosts} />
     </QueryClientProvider>,
   )
 }
@@ -180,6 +180,22 @@ describe('GearDocumentSection', () => {
       document_amount: 20,
       document_currency: 'SEK',
     })
+  })
+
+  it('leaves amounts to the cost page where there is one', async () => {
+    const showCosts = vi.fn()
+    vi.mocked(fetchGearDocuments).mockResolvedValue([
+      { id: 'a', content_type: 'application/pdf', doc_type: 'receipt', file_size_bytes: 1, document_amount: 10 },
+    ] as GearDocument[])
+    renderSection(showCosts)
+    await userEvent.click(await screen.findByRole('button', { name: 'Beträge unter „Kosten“ buchen' }))
+    expect(showCosts).toHaveBeenCalledOnce()
+    expect(screen.queryByText(/Dokumentierte Kosten/)).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: '+ Dokument hinzufügen' }))
+    expect(screen.getByText('Den Betrag buchst du danach unter „Kosten“.')).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('0.00')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Währung' })).toBeNull()
   })
 
   it('uses catalog-only generic placeholders for document upload fields', async () => {
@@ -548,6 +564,20 @@ describe('GearDocumentSection', () => {
     unmount()
     pdfMock.document.numPages = 2
     printSpy.mockRestore()
+  })
+
+  it('tells before deleting a receipt that workshop bookings keep their amounts', async () => {
+    const user = userEvent.setup()
+    openPdfFixture('pdf-receipt', 'receipt.pdf')
+    renderSection()
+    await user.click(await screen.findByText('receipt.pdf'))
+    await user.click(await screen.findByRole('button', { name: 'Löschen' }))
+    expect(await screen.findByText('Dokument löschen?')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Werkstatt-Buchungen mit diesem Beleg behalten ihren Betrag und zeigen „Beleg gelöscht“. Teile und Ausrüstung bleiben erhalten.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('uses generic labels for unknown document type and processing status values', async () => {
