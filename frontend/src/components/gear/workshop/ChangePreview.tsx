@@ -15,14 +15,25 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { ChangePreviewContent } from './ChangePreviewContent'
 import { previewIssues } from './previewIssues'
+import { OutdatedDraft } from './rebase'
+import { previewRefusal, problemRefusal, type Refusal } from './refusal'
 import { previewFailure, workshopProblemMessage, workshopRecovery } from './workshopProblem'
+import { ContradictedEntry } from './ContradictedEntry'
 import { PrimaryAction, primaryClass, secondaryClass } from './controls'
 
 interface ChangePreviewProps {
   request: WorkshopRequest
   zone: string
-  onBack: () => void
+  /** Leads back to the editor, with the reason if the change cannot be recorded as entered. */
+  onBack: (refusal?: Refusal) => void
   onCommitted: (result: WorkshopResult) => void
+  /**
+   * Prepares the batch for the current state, or throws `OutdatedDraft`; without it a refused batch only leads back to
+   * its editor.
+   */
+  refreshRequest?: (prior: WorkshopRequest) => Promise<WorkshopRequest>
+  /** The batch is known to be built from an older state, so it is prepared for the current one before it is sent. */
+  outdated?: boolean
   targetLabel?: (target: WorkshopTarget) => string | undefined
   /** The changes come straight from a button, so leaving gives them up instead of returning to a form. */
   direct?: boolean
@@ -34,7 +45,7 @@ type Failure = ReturnType<typeof previewFailure>
 type Stage =
   | { kind: 'loading' }
   | { kind: 'review'; preview: WorkshopPreview }
-  | { kind: 'failed'; error: Failure; retryCommit?: WorkshopCommitRequest }
+  | { kind: 'failed'; error: Failure; retryCommit?: WorkshopCommitRequest; lost?: WorkshopTarget }
   | { kind: 'committing' }
   | { kind: 'complete' }
 
@@ -55,6 +66,8 @@ function PreviewDialog({
   zone,
   onBack,
   onCommitted,
+  refreshRequest,
+  outdated: opensOutdated,
   targetLabel,
   direct,
   children,
@@ -67,6 +80,7 @@ function PreviewDialog({
   const [stage, setStage] = useState<Stage>({ kind: 'loading' })
   const [initial] = useState(() => structuredClone(request))
   const batch = useRef(initial)
+  const [firstRefresh] = useState(() => (opensOutdated ? refreshRequest : undefined))
   const mounted = useRef(false)
   const busy = useRef(false)
   useLayoutEffect(() => {
@@ -78,29 +92,38 @@ function PreviewDialog({
 
   const active = useCallback(() => mounted.current && scope.active(), [scope])
 
-  const load = useCallback(async () => {
-    if (busy.current || !active()) return
-    busy.current = true
-    setStage({ kind: 'loading' })
-    try {
-      const result = await previewBatch(batch.current)
-      if (!active()) return
-      if (result.revision !== batch.current.revision || !result.digest) {
-        setStage({ kind: 'failed', error: { kind: 'changed' } })
-        return
+  const load = useCallback(
+    async (refresh?: ChangePreviewProps['refreshRequest']) => {
+      if (busy.current || !active()) return
+      busy.current = true
+      setStage({ kind: 'loading' })
+      try {
+        if (refresh) batch.current = structuredClone(await refresh(structuredClone(batch.current)))
+        if (!active()) return
+        const result = await previewBatch(batch.current)
+        if (!active()) return
+        if (result.revision !== batch.current.revision || !result.digest) {
+          setStage({ kind: 'failed', error: { kind: 'changed' } })
+          return
+        }
+        setStage({ kind: 'review', preview: result })
+      } catch (error) {
+        if (!active()) return
+        setStage(
+          error instanceof OutdatedDraft
+            ? { kind: 'failed', error: { kind: 'changed' }, lost: error.target }
+            : { kind: 'failed', error: previewFailure(error) },
+        )
+      } finally {
+        busy.current = false
       }
-      setStage({ kind: 'review', preview: result })
-    } catch (error) {
-      if (!active()) return
-      setStage({ kind: 'failed', error: previewFailure(error) })
-    } finally {
-      busy.current = false
-    }
-  }, [active, previewBatch])
+    },
+    [active, previewBatch],
+  )
 
   useEffect(() => {
-    void load()
-  }, [load])
+    void load(firstRefresh)
+  }, [load, firstRefresh])
 
   async function commit(body: WorkshopCommitRequest) {
     if (busy.current || !active()) return
@@ -128,14 +151,17 @@ function PreviewDialog({
   const uncertain = stage.kind === 'failed' && stage.retryCommit
   const recovery =
     stage.kind === 'failed' && typeof stage.error === 'object' ? workshopRecovery(stage.error) : undefined
-  // Entries that must not simply be sent again on a newer state go back to their editor.
-  const outdated = recovery === 'reload'
+  // Entries that must not simply be sent again on a newer state go back to their editor to be compared.
+  const lost = stage.kind === 'failed' ? stage.lost : undefined
+  const outdated = recovery === 'reload' && (!refreshRequest || !!lost)
   const canGoBack = stage.kind !== 'committing'
   const goBack = () => {
     if (!canGoBack) return
     // The change may have been saved or the page may show outdated entries; the entered draft stays.
     if (stage.kind === 'failed') void scope.invalidate()
-    onBack()
+    if (stage.kind === 'review') onBack(previewRefusal(stage.preview))
+    else if (stage.kind === 'failed' && typeof stage.error === 'object') onBack(problemRefusal(stage.error))
+    else onBack()
   }
   const preview = stage.kind === 'review' ? stage.preview : undefined
   const blocked = !!preview && previewIssues(preview).blocked
@@ -165,10 +191,18 @@ function PreviewDialog({
             className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200"
           >
             {outdated
-              ? t('workshop.changes.preview.errors.outdated')
+              ? lost
+                ? t('workshop.changes.preview.errors.lost', {
+                    name:
+                      targetLabel?.(lost) ?? t(`workshop.changes.targets.${lost.kind === 'gear' ? 'gear' : 'part'}`),
+                  })
+                : t('workshop.changes.preview.errors.outdated')
               : typeof stage.error === 'object'
                 ? workshopProblemMessage(stage.error, t)
                 : t(`workshop.changes.preview.errors.${uncertain ? 'uncertain' : stage.error}`)}
+            {typeof stage.error === 'object' && (
+              <ContradictedEntry problem={stage.error} zone={zone} targetLabel={targetLabel} />
+            )}
             {uncertain && <span className="mt-1 block">{t('workshop.changes.preview.errors.uncertainClose')}</span>}
           </p>
         )}
@@ -196,8 +230,9 @@ function PreviewDialog({
             )}
           </button>
         </PrimaryAction>
-        {recovery === 'retry' && (
-          <button type="button" className={primaryClass} onClick={() => void load()}>
+        {(recovery === 'retry' || (recovery === 'reload' && !outdated)) && (
+          // The change that kept the account busy has usually altered it, so both start from the current state.
+          <button type="button" className={primaryClass} onClick={() => void load(refreshRequest)}>
             {t('workshop.changes.preview.checkAgain')}
           </button>
         )}

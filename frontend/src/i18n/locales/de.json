@@ -7314,7 +7314,8 @@
           "failed": "Die Vorschau konnte nicht geladen werden. Versuche es erneut.",
           "uncertain": "Das Speichern konnte nicht bestätigt werden. Versuche es erneut, um das Ergebnis abzurufen.",
           "uncertainClose": "Wenn du schließt, prüfe in der Historie, ob die Änderung schon gespeichert ist, bevor du sie erneut erfasst.",
-          "outdated": "Der Werkstattstand hat sich geändert. Geh zurück, um deine Änderung mit dem aktuellen Stand abzugleichen."
+          "outdated": "Der Werkstattstand hat sich geändert. Geh zurück, um deine Änderung mit dem aktuellen Stand abzugleichen.",
+          "lost": "„{{name}}“ wurde inzwischen anderswo so geändert, dass deine Eingaben nicht mehr dazu passen. Es wurde nichts gespeichert. Geh zurück: Deine Eingaben stehen noch im Formular. Notiere, was du brauchst, und öffne es dann neu."
         },
         "transferGroup": "Gruppenwechsel für {{part}} bestätigen",
         "existingIssues": "Frühere Hinweise stehen unter „{{review}}“.",

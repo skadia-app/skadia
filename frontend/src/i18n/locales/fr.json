@@ -7314,7 +7314,8 @@
           "failed": "L’aperçu n’a pas pu être chargé. Réessaie.",
           "uncertain": "L’enregistrement n’a pas pu être vérifié. Réessaie pour récupérer le résultat.",
           "uncertainClose": "Si tu fermes, vérifie dans l’historique si la modification est déjà enregistrée avant de la saisir à nouveau.",
-          "outdated": "L’état de l’atelier a changé. Reviens en arrière pour comparer ta modification avec l’état actuel."
+          "outdated": "L’état de l’atelier a changé. Reviens en arrière pour comparer ta modification avec l’état actuel.",
+          "lost": "« {{name}} » a été modifié ailleurs entre-temps et tes saisies n’y correspondent plus. Rien n’a été enregistré. Reviens en arrière : tes saisies sont encore dans le formulaire. Note ce dont tu as besoin, puis rouvre-le."
         },
         "transferGroup": "Confirmer le changement de groupe pour {{part}}",
         "existingIssues": "Les avertissements antérieurs figurent sous « {{review}} ».",

@@ -7314,7 +7314,8 @@
           "failed": "Impossibile caricare l’anteprima. Riprova.",
           "uncertain": "Non è stato possibile verificare il salvataggio. Riprova per recuperare il risultato.",
           "uncertainClose": "Se chiudi, controlla nella cronologia se la modifica è già stata salvata prima di inserirla di nuovo.",
-          "outdated": "Lo stato dell’officina è cambiato. Torna indietro per confrontare la tua modifica con lo stato attuale."
+          "outdated": "Lo stato dell’officina è cambiato. Torna indietro per confrontare la tua modifica con lo stato attuale.",
+          "lost": "“{{name}}” è stato modificato altrove nel frattempo e le tue voci non sono più adatte. Non è stato salvato nulla. Torna indietro: le tue voci sono ancora nel modulo. Annota ciò che ti serve, poi riaprilo."
         },
         "transferGroup": "Conferma cambio gruppo per {{part}}",
         "existingIssues": "Gli avvisi precedenti si trovano in « {{review}} ».",

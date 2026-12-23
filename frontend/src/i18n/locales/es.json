@@ -7314,7 +7314,8 @@
           "failed": "No se ha podido cargar la vista previa. Inténtalo de nuevo.",
           "uncertain": "No se ha podido verificar el guardado. Reintenta para recuperar el resultado.",
           "uncertainClose": "Si cierras, comprueba en el historial si el cambio ya se guardó antes de volver a registrarlo.",
-          "outdated": "El estado del taller ha cambiado. Vuelve atrás para comparar tu cambio con el estado actual."
+          "outdated": "El estado del taller ha cambiado. Vuelve atrás para comparar tu cambio con el estado actual.",
+          "lost": "«{{name}}» se modificó en otro lugar entretanto y tus datos ya no encajan. No se guardó nada. Vuelve atrás: tus datos siguen en el formulario. Anota lo que necesites y ábrelo de nuevo."
         },
         "transferGroup": "Confirmar el cambio de grupo de {{part}}",
         "existingIssues": "Los avisos anteriores están en « {{review}} ».",

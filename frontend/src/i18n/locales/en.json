@@ -7314,7 +7314,8 @@
           "failed": "Could not load the preview. Try again.",
           "uncertain": "The save could not be verified. Retry to recover the result.",
           "uncertainClose": "If you close, check the history to see whether the change was already saved before you enter it again.",
-          "outdated": "The workshop has changed. Go back to check your change against the current state."
+          "outdated": "The workshop has changed. Go back to check your change against the current state.",
+          "lost": "“{{name}}” was changed elsewhere in the meantime in a way your entries no longer fit. Nothing was saved. Go back: your entries are still in the form. Note what you need, then open it again."
         },
         "transferGroup": "Confirm group change for {{part}}",
         "existingIssues": "Earlier notices are listed under “{{review}}”.",

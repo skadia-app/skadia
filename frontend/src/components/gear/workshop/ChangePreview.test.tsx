@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n from 'i18next'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import type { WorkshopPreview } from '@/api/workshop'
 import { resetAuthSession } from '@/lib/authSession'
 import { ChangePreview } from './ChangePreview'
 import { createWorkshopRequest } from './changeRequest'
+import { ContradictedEntry } from './ContradictedEntry'
 
 const { apiClient, owner } = vi.hoisted(() => ({ apiClient: vi.fn(), owner: vi.fn(() => 'owner') }))
 vi.mock('@/api/client', async importOriginal => ({
@@ -38,7 +40,10 @@ const preview: WorkshopPreview = {
   issues: null,
 }
 
-async function setup(direct = false) {
+async function setup(
+  refreshRequest?: React.ComponentProps<typeof ChangePreview>['refreshRequest'] | null,
+  direct = false,
+) {
   const request = createWorkshopRequest('1', changes)
   const onBack = vi.fn()
   const onCommitted = vi.fn()
@@ -51,9 +56,15 @@ async function setup(direct = false) {
         direct={direct}
         onBack={onBack}
         onCommitted={onCommitted}
+        refreshRequest={
+          refreshRequest === null
+            ? undefined
+            : (refreshRequest ?? (() => Promise.resolve({ ...request, revision: '2' })))
+        }
         targetLabel={() => 'Kette Nr. 12'}
       />
     </QueryClientProvider>,
+    { wrapper: MemoryRouter },
   )
   await screen.findByRole('button', { name: 'Änderung übernehmen' })
   return { request, onBack, onCommitted, client }
@@ -76,7 +87,7 @@ afterEach(async () => {
 describe('Workshop change confirmation', () => {
   it('promises a return to editing only where a form is open', async () => {
     apiClient.mockResolvedValueOnce(preview)
-    const { onBack } = await setup(true)
+    const { onBack } = await setup(undefined, true)
     expect(screen.queryByRole('button', { name: 'Zurück zur Bearbeitung' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
     expect(onBack).toHaveBeenCalled()
@@ -100,9 +111,32 @@ describe('Workshop change confirmation', () => {
     expect(apiClient).toHaveBeenCalledTimes(1)
   })
 
+  it('requires a new review after a stale commit and uses the refreshed digest', async () => {
+    apiClient
+      .mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce(new ApiError(409, 'changed'))
+      .mockResolvedValueOnce({ ...preview, revision: '2', digest: 'second-digest' })
+      .mockResolvedValueOnce({ revision: '3', operationIds: ['new-id'] })
+    const { request, onCommitted } = await setup()
+    confirm()
+    fireEvent.click(await screen.findByRole('button', { name: 'Erneut prüfen' }))
+    await screen.findByRole('button', { name: 'Änderung übernehmen' })
+    expect(apiClient).toHaveBeenCalledTimes(3)
+    expect(onCommitted).not.toHaveBeenCalled()
+    confirm()
+    await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+    expect(apiClient).toHaveBeenNthCalledWith(
+      4,
+      '/gear/workshop/commit',
+      expect.objectContaining({
+        body: { ...request, revision: '2', digest: 'second-digest' },
+      }),
+    )
+  })
+
   it('leads a refused batch that must not be sent again back to its editor', async () => {
     apiClient.mockResolvedValueOnce(preview).mockRejectedValueOnce(new ApiError(409, 'changed'))
-    const { onBack, client } = await setup()
+    const { onBack, client } = await setup(null)
     const invalidate = vi.spyOn(client, 'invalidateQueries')
     confirm()
     expect(await screen.findByRole('alert')).toHaveTextContent('Geh zurück')
@@ -110,6 +144,31 @@ describe('Workshop change confirmation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Bearbeitung' }))
     expect(invalidate).toHaveBeenCalledOnce()
     expect(onBack).toHaveBeenCalledOnce()
+  })
+
+  it('takes the reason back to the editor when the change cannot be recorded as entered', async () => {
+    const issue = { key: 'a', code: 'notMounted', target, severity: 'blocking', scope: 'change' as const }
+    const notice = { ...issue, key: 'b', code: 'optionalSlot', severity: 'warning' }
+    apiClient.mockResolvedValueOnce({ ...preview, issues: [notice, issue] })
+    const blocked = await setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Bearbeitung' }))
+    expect(blocked.onBack).toHaveBeenCalledWith({ issues: [issue] })
+    cleanup()
+
+    const refused = new ApiError(422, 'invalid', { code: 'workshop_invalid', details: { reason: 'history' } })
+    apiClient.mockResolvedValueOnce(preview).mockRejectedValueOnce(refused)
+    const { onBack } = await setup()
+    confirm()
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Bearbeitung' }))
+    expect(onBack).toHaveBeenCalledWith({ problem: expect.objectContaining({ kind: 'invalid', reason: 'history' }) })
+    cleanup()
+
+    // Nothing was refused: the user only wants to change something.
+    apiClient.mockResolvedValueOnce(preview)
+    const fine = await setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Zurück zur Bearbeitung' }))
+    expect(fine.onBack).toHaveBeenCalledWith(undefined)
   })
 
   it('replays an uncertain commit with the same request ID, revision, operations and digest', async () => {
@@ -191,6 +250,28 @@ describe('a refused change', () => {
     new ApiError(status, '{}', { error, details })
 
   it.each([
+    [refuse(409, 'workshop_busy'), 'Gerade wird eine andere Änderung'],
+    [refuse(409, 'workshop_busy', { running: 'import' }), 'Gerade läuft ein Import'],
+    [refuse(409, 'workshop_changed'), 'wurde inzwischen geändert'],
+    [refuse(409, 'workshop_changed', { running: 'import' }), 'Gerade läuft ein Import'],
+    [refuse(422, 'workshop_invalid', { reason: 'unsettled' }), 'noch Punkte zu klären'],
+  ])('checks the same entries again on request: %s', async (error, message) => {
+    apiClient
+      .mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({ ...preview, revision: '2' })
+    const { request } = await setup()
+    confirm()
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut prüfen' }))
+    await screen.findByRole('button', { name: 'Änderung übernehmen' })
+    expect(apiClient).toHaveBeenLastCalledWith(
+      '/gear/workshop/preview',
+      expect.objectContaining({ body: { ...request, revision: '2' } }),
+    )
+  })
+
+  it.each([
     [refuse(422, 'workshop_invalid', { reason: 'history' }), 'widerspricht der erfassten Historie'],
     [refuse(422, 'workshop_invalid', { reason: 'too_many_changes' }), 'höchstens 500'],
     [refuse(422, 'workshop_invalid', { reason: 'later_condition' }), 'lässt sich so nicht übernehmen'],
@@ -212,5 +293,31 @@ describe('a refused change', () => {
     confirm()
     expect(await screen.findByRole('alert')).toHaveTextContent('Das Speichern konnte nicht bestätigt werden')
     expect(screen.getByRole('button', { name: 'Speichern erneut versuchen' })).toBeEnabled()
+  })
+
+  it('names the entry it contradicts and leads there beside the open change', async () => {
+    const details = { reason: 'history', partId: 'chain', operationId: 'op-7', at: '2026-03-02T09:00:00Z' }
+    apiClient.mockResolvedValueOnce(preview).mockRejectedValueOnce(refuse(422, 'workshop_invalid', details))
+    await setup()
+    confirm()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Eintrag zu Kette Nr\. 12 vom 2\. März 2026/)
+    const link = screen.getByRole('link', { name: 'Eintrag ansehen' })
+    expect(link).toHaveAttribute('href', '/gear?tab=history&component=chain&focus=op-7')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it.each([
+    [{ chain: { name: 'Kette', number: 3 } }, 'Betroffen ist ein Eintrag zu Kette #3.'],
+    [undefined, 'Betroffen ist ein Eintrag zu Unbekanntes Teil.'],
+  ])('names the item with the name the server sends when the page does not know it: %j', (names, text) => {
+    const entry = { target: { kind: 'part' as const, id: 'chain' }, names }
+    render(<ContradictedEntry problem={{ kind: 'invalid', issues: [], entry }} targetLabel={() => undefined} />, {
+      wrapper: MemoryRouter,
+    })
+    expect(screen.getByText(text, { exact: false })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Eintrag ansehen' })).toHaveAttribute(
+      'href',
+      '/gear?tab=history&component=chain',
+    )
   })
 })
