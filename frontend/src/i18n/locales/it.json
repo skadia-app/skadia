@@ -8356,6 +8356,9 @@
       },
       "route": {
         "previousSelection": "L’ultima selezione valida resta visibile.",
+        "finding": "Ricerca dell’operazione collegata…",
+        "missing": "L’operazione collegata non è disponibile in questa cronologia.",
+        "outsideRange": "L’operazione collegata è fuori dal periodo selezionato.",
         "moreConflicts": "Mostra altri elementi da chiarire",
         "loadFailed": "Caricamento non riuscito."
       }

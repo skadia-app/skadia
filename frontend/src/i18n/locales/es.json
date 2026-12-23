@@ -8356,6 +8356,9 @@
       },
       "route": {
         "previousSelection": "Se sigue mostrando la última selección válida.",
+        "finding": "Buscando la operación vinculada…",
+        "missing": "La operación vinculada no está disponible en este historial.",
+        "outsideRange": "La operación vinculada queda fuera del periodo seleccionado.",
         "moreConflicts": "Mostrar más registros por aclarar",
         "loadFailed": "No se ha podido cargar."
       }

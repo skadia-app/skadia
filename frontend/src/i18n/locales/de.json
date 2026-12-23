@@ -8356,6 +8356,9 @@
       },
       "route": {
         "previousSelection": "Die letzte gültige Auswahl bleibt sichtbar.",
+        "finding": "Verknüpfter Vorgang wird gesucht…",
+        "missing": "Der verknüpfte Vorgang ist in dieser Historie nicht verfügbar.",
+        "outsideRange": "Der verknüpfte Vorgang liegt außerhalb des gewählten Zeitraums.",
         "moreConflicts": "Weitere Einträge zur Klärung anzeigen",
         "loadFailed": "Das konnte nicht geladen werden."
       }

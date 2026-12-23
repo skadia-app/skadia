@@ -8356,6 +8356,9 @@
       },
       "route": {
         "previousSelection": "Showing the last valid selection.",
+        "finding": "Finding the linked operation…",
+        "missing": "The linked operation is unavailable in this history.",
+        "outsideRange": "The linked operation is outside the selected period.",
         "moreConflicts": "Show more records to clarify",
         "loadFailed": "This could not be loaded."
       }

@@ -8356,6 +8356,9 @@
       },
       "route": {
         "previousSelection": "La dernière sélection valide reste affichée.",
+        "finding": "Recherche de l’opération liée…",
+        "missing": "L’opération liée est indisponible dans cet historique.",
+        "outsideRange": "L’opération liée se situe hors de la période sélectionnée.",
         "moreConflicts": "Afficher d’autres éléments à clarifier",
         "loadFailed": "Le chargement a échoué."
       }

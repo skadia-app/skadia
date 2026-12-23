@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopQuery, WorkshopRow, WorkshopView } from '@/api/workshop'
+import type { WorkshopOperation, WorkshopQuery, WorkshopRow, WorkshopView } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useCurrentUserId } from '@/providers/UserProvider'
+import { compareChangeInstants } from '../changeTimeValue'
 import { mutedClass, secondaryClass } from '../controls'
 import { Timeline } from '../Timeline'
 import type { useWorkshopSelection } from '../selection'
@@ -60,9 +61,26 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
   const scoped = Boolean(gearId || partId)
   const scope: WorkshopQuery = { view: 'history', gear: gearId, part: partId, mount: 'period' }
   const position = links.search.get('position') || undefined
+  const focusedId = operationId(links.search.get('focus'))
   const requested = sections.find(item => item === links.search.get('history'))
   const base = { ...scope, ...range, position }
-  const section = requested ?? 'intervals'
+  const defaultSection = requested ?? (focusedId ? 'operations' : 'intervals')
+  const lookupFocus = !!focusedId && !!range
+  const effectiveLookup = useRecords({ ...scope, section: 'operations' }, lookupFocus)
+  const focusedEffective = effectiveLookup.view?.operations.find(operation => operation.id === focusedId)
+  const auditLookup = useRecords({ ...scope, section: 'audit' }, lookupFocus && !focusedEffective)
+  const focusedAudit = auditLookup.view?.audit?.find(operation => operation.id === focusedId)
+  const section =
+    defaultSection === 'operations' &&
+    focusedAudit &&
+    !focusedEffective &&
+    (effectiveLookup.failed || (!effectiveLookup.more && !!effectiveLookup.view))
+      ? 'audit'
+      : defaultSection
+
+  // Follow deep links across pages without changing the displayed date selection.
+  useFindRecord(effectiveLookup, lookupFocus && !focusedEffective)
+  useFindRecord(auditLookup, lookupFocus && !focusedEffective && !focusedAudit)
   const intervals = useRecords({ ...base, section: 'intervals' }, !!range && section === 'intervals')
   const operations = useRecords({ ...base, section: 'operations', order: 'desc' }, !!range && section === 'operations')
   const evidence = useRecords(
@@ -83,9 +101,33 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
 
   const correction = useCorrectionRecords(scope, scoped ? { ...range, position } : undefined, !!editor)
 
+  const operationsShown = pin(operations.view?.operations, section === 'operations' ? focusedEffective : undefined)
+  const auditShown = pin(audit.view?.audit, section === 'audit' ? (focusedAudit ?? focusedEffective) : undefined)
+  const exchanges = {
+    ...effectiveLookup.view?.exchanges,
+    ...operations.view?.exchanges,
+    ...auditLookup.view?.exchanges,
+    ...audit.view?.exchanges,
+  }
+  const cancelled = { ...auditLookup.view?.cancelled, ...audit.view?.cancelled }
+  const canonical = active.view ?? effectiveLookup.view ?? auditLookup.view
   const view: WorkshopView | undefined = active.view
+  const findingFocus = lookupFocus && !focusedEffective && !focusedAudit
+  const focusPending =
+    (findingFocus || (lookupFocus && !focusedEffective && section === 'operations')) &&
+    (effectiveLookup.pending || !!effectiveLookup.more || auditLookup.pending || !!auditLookup.more)
+  const focusError = findingFocus && (effectiveLookup.failed || auditLookup.failed)
+  const focusMissing = findingFocus && !focusPending && !focusError
+  const relevantOperation = section === 'audit' ? (focusedAudit ?? focusedEffective) : focusedEffective
+  const selectedHistory = section === 'audit' ? audit.view?.audit : operations.view?.operations
+  const pinnedOutside =
+    !!relevantOperation &&
+    !!range &&
+    !withinRange(relevantOperation.at, view?.range) &&
+    !selectedHistory?.some(record => record.id === relevantOperation.id)
+
   function setSection(next: HistorySection) {
-    links.edit({ history: next })
+    links.edit({ history: next, focus: null })
   }
 
   return (
@@ -107,28 +149,59 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
           {t('workshop.history.route.previousSelection')}
         </p>
       )}
+      {focusPending && !focusError && (
+        <p role="status" className={mutedClass}>
+          {t('workshop.history.route.finding')}
+        </p>
+      )}
+      {focusError && (
+        <LoadFailed
+          onRetry={() => {
+            if (effectiveLookup.failed) void effectiveLookup.retry()
+            if (auditLookup.failed) void auditLookup.retry()
+          }}
+        />
+      )}
+      {focusMissing && (
+        <p role="status" className={mutedClass}>
+          {t('workshop.history.route.missing')}
+        </p>
+      )}
+      {pinnedOutside && (
+        <p role="status" className={mutedClass}>
+          {t('workshop.history.route.outsideRange')}
+        </p>
+      )}
       <WorkshopHistory
         rows={rows}
         snapshot={range?.asOf}
         positionLabel={positionLabel}
-        zone={view?.zone ?? zone}
+        zone={canonical?.zone ?? zone}
         view={{
-          ...view,
-          exchanges: { ...operations.view?.exchanges, ...audit.view?.exchanges },
-          batches: operations.view?.batches,
-          cancelled: audit.view?.cancelled,
-          priorIdentities: { ...operations.view?.priorIdentities, ...audit.view?.priorIdentities },
+          ...canonical,
+          exchanges,
+          batches: { ...effectiveLookup.view?.batches, ...operations.view?.batches },
+          cancelled,
+          priorIdentities: {
+            ...effectiveLookup.view?.priorIdentities,
+            ...operations.view?.priorIdentities,
+            ...auditLookup.view?.priorIdentities,
+            ...audit.view?.priorIdentities,
+          },
         }}
         historicalTarget={partId ? { kind: 'part', id: partId } : gearId ? { kind: 'gear', id: gearId } : undefined}
         section={section}
         onSectionChange={setSection}
-        operations={operations.view?.operations}
+        operations={operationsShown}
         {...correction.dialog}
-        audit={audit.view?.audit}
+        audit={auditShown}
         intervals={intervals.view?.intervals}
         evidence={evidence.view?.evidence}
         legacyConflicts={legacy.view?.legacyConflicts}
         legacyServices={carried.view?.events?.filter(event => event.legacy && !event.operationId)}
+        focusId={focusedId}
+        onAuditFocus={id => links.edit({ history: 'audit', focus: id })}
+        onOperationFocus={id => links.edit({ history: 'operations', focus: id })}
         onEditingChange={setEditor}
         onTargetSelect={links.openTarget}
         onLegacyConflict={conflict => {
@@ -141,6 +214,8 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         }}
         receipts={[...(active.view?.receipts ?? []), ...(correction.context?.receipts ?? [])]}
         measurementSeries={{
+          ...auditLookup.view?.measurementSeries,
+          ...effectiveLookup.view?.measurementSeries,
           ...correction.context?.measurementSeries,
           ...active.view?.measurementSeries,
         }}
@@ -149,17 +224,18 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
         onRetroactive={onRetroactive}
         onServiceCosts={operation => {
           const { kind, id } = operation.target
-          if (kind === 'account') links.edit({ tab: 'costs' })
+          if (kind === 'account') links.edit({ tab: 'costs', focus: null })
           else
             links.navigate(
               links.url(kind === 'gear' ? id : undefined, {
                 tab: 'costs',
                 component: kind === 'part' ? id : null,
+                focus: null,
               }),
             )
         }}
         onReview={(changes, done) =>
-          start(changes, done, editor ? (correction.context?.revision ?? view?.revision) : view?.revision)
+          start(changes, done, editor ? (correction.context?.revision ?? canonical?.revision) : canonical?.revision)
         }
         hasMore={{
           intervals: !!intervals.more && !intervals.failed,
@@ -235,6 +311,30 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
       />
     </div>
   )
+}
+
+function operationId(value: string | null) {
+  return value && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value) ? value : undefined
+}
+
+function withinRange(at: string, range?: WorkshopView['range']) {
+  return (
+    !range ||
+    ((!range.start || compareChangeInstants(at, range.start) >= 0) &&
+      (!range.end || compareChangeInstants(at, range.end) < 0))
+  )
+}
+
+function pin(records: readonly WorkshopOperation[] | null | undefined, focused?: WorkshopOperation) {
+  const entries = records ?? []
+  return focused && !entries.some(operation => operation.id === focused.id) ? [...entries, focused] : entries
+}
+
+function useFindRecord(records: Records, searching: boolean) {
+  const { more, pending, failed, load } = records
+  useEffect(() => {
+    if (searching && more && !pending && !failed) load()
+  }, [searching, more, pending, failed, load])
 }
 
 function pageLoading(records: Records) {

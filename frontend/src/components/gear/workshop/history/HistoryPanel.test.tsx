@@ -136,6 +136,38 @@ beforeEach(() => {
 })
 
 describe('History route', () => {
+  it('pins an effective operation linked outside the active period without changing the route dates', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled
+        ? result()
+        : result(
+            response(query, {
+              operations: query.section === 'operations' && !query.from ? [operation] : [],
+            }),
+          ),
+    )
+    show(`${filters}&focus=${focusId}`)
+    expect(screen.getByText('Der verknüpfte Vorgang liegt außerhalb des gewählten Zeitraums.')).toBeTruthy()
+    expect(screen.getByText('Statuswechsel').closest('[data-operation]')).toHaveFocus()
+    expect(screen.getByTestId('route-query').textContent).toContain(filters)
+  })
+
+  it('opens a superseded deep link in the read-only correction trail', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled
+        ? result()
+        : result(
+            response(query, {
+              audit: query.section === 'audit' && !query.from ? [operation] : [],
+            }),
+          ),
+    )
+    show(`${filters}&focus=${focusId}`)
+    expect(screen.getByRole('button', { name: 'Korrekturverlauf' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByText('Statuswechsel').closest('[data-operation]')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
+  })
+
   it('chooses the reference date in the history without touching the period', () => {
     show('from=2025-01-01&through=2025-01-31')
     fireEvent.click(screen.getByRole('button', { name: /^(Ausstattung an einem Stichtag|Equipment on a date)$/ }))
