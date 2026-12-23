@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -328,4 +330,58 @@ func TestAdminRenameBulkUnknownFileTypeRejected(t *testing.T) {
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
 	}
+}
+
+// cancelAtQuery ends a request context when a query with a given text starts.
+type cancelAtQuery struct {
+	text   string
+	cancel context.CancelFunc
+}
+
+func (c cancelAtQuery) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, c.text) {
+		c.cancel()
+	}
+	return ctx
+}
+
+func (cancelAtQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A client that goes away while the bulk rename reads its users must not
+// leave the lock behind: the connection that holds it returns to the pool,
+// and every later call would report a rename in progress.
+func TestAdminRenameBulkReleasesLockWhenRequestIsCancelled(t *testing.T) {
+	requestCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Tracer = cancelAtQuery{text: "LEFT JOIN user_file_schemas", cancel: cancel}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	h := newAdminRenameHandler(t, pool)
+
+	req := httptest.NewRequestWithContext(requestCtx, http.MethodPost, "/api/v1/admin/rename-execute-bulk",
+		bytes.NewBufferString(`{"file_type":"activity"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.PostAdminRenameBulk(rr, req)
+	if rr.Code != http.StatusInternalServerError || requestCtx.Err() == nil {
+		t.Fatalf("status = %d, request context error = %v; want the cancelled request to fail", rr.Code, requestCtx.Err())
+	}
+
+	// Another session can take the lock only when the first one let go of it.
+	other := fusionTestPool(t)
+	unlock, acquired, err := (&database.DB{Pool: other}).TryAcquireSessionAdvisoryLock(context.Background(), bulkRenameAdvisoryLockKey, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !acquired {
+		t.Fatal("the bulk rename lock is still held after the cancelled request")
+	}
+	unlock()
 }
