@@ -242,6 +242,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Replacing a component through `POST /api/v1/gear/{id}/components/swap` mounts the new component in the named position.
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.
 - Merging or splitting activities keeps shoes, helmets and open gear suggestions.
+- Equipment lists, details and chain rotations show the new distances right after activities are merged or a merge is undone.
 
 ### Security
 
