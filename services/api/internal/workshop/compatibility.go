@@ -3,6 +3,7 @@ package workshop
 import (
 	"math"
 	"slices"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
@@ -360,6 +361,65 @@ func checkSpeed(s catalog.WorkshopSlot, parent, part AssemblyDefinition) string 
 		return "incompatibleSpeed"
 	}
 	return ""
+}
+
+// CatalogMountIssues checks the mounts that the entries added bring about, or
+// whose items they give other details, against the live catalog. Nothing
+// records what the catalog says and an update can change it, so replay never
+// asks. A mount recorded with the same finding before keeps standing, as does
+// what a takeover found.
+func CatalogMountIssues(r catalog.Registry, before, after Projection, added []Operation) []AssemblyIssue {
+	var issues []AssemblyIssue
+	seen := map[AssemblyIssue]bool{}
+	check := func(op Operation, d DirectSpan, at time.Time, again bool) {
+		part, parent := Target{PartTarget, d.PartID}, directParent(d.ParentID, d.GearID)
+		for _, issue := range checkCatalogPlace(r, after.DefinitionAt(parent, at), after.DefinitionAt(part, at), d.Slot) {
+			if seen[issue] && !again || before.hasCatalogIssue(r, d, at, issue) {
+				continue
+			}
+			seen[issue] = true
+			issue.ChangeID = op.ID
+			issues = append(issues, issue)
+		}
+	}
+	for _, op := range added {
+		for _, d := range after.Timeline.Direct {
+			if op.Kind != "takeover" && compareBoundary(d.Start, d.StartOrder, op.At, op.Order) == 0 {
+				check(op, d, d.Start, true)
+			}
+		}
+	}
+	for _, op := range added {
+		if op.Kind != "create" && op.Kind != "approve" && op.Kind != "edit" {
+			continue
+		}
+		for _, d := range after.Timeline.Direct {
+			if (op.Target == Target{PartTarget, d.PartID} || op.Target == directParent(d.ParentID, d.GearID)) && (d.End.IsZero() || d.End.After(op.At)) {
+				at := d.Start
+				if op.At.After(at) {
+					at = op.At
+				}
+				check(op, d, at, false)
+			}
+		}
+	}
+	return issues
+}
+
+// hasCatalogIssue reports whether the part already was at the same place from
+// the given time on, with the same finding.
+func (p Projection) hasCatalogIssue(r catalog.Registry, d DirectSpan, at time.Time, issue AssemblyIssue) bool {
+	for _, old := range p.Timeline.Direct {
+		if old.PartID != d.PartID || old.ParentID != d.ParentID || old.GearID != d.GearID || old.Slot != d.Slot ||
+			!old.End.IsZero() && !old.End.After(at) || !d.End.IsZero() && !d.End.After(old.Start) {
+			continue
+		}
+		if old.Start.After(at) {
+			at = old.Start
+		}
+		return slices.Contains(checkCatalogPlace(r, p.DefinitionAt(issue.Parent, at), p.DefinitionAt(Target{PartTarget, d.PartID}, at), d.Slot), issue)
+	}
+	return false
 }
 
 // checkCatalogPlace checks a mount for what only the live catalog can tell.
