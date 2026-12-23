@@ -8544,6 +8544,8 @@
         "recorded": "Recorded opening balances are changed in the history."
       },
       "zone": {
+        "label": "Workshop time zone",
+        "help": "The workshop uses this time zone for calendar days and periods.",
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
       },
       "errors": {

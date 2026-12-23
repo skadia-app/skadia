@@ -8544,6 +8544,8 @@
         "recorded": "Les valeurs initiales enregistrées se modifient dans l’historique."
       },
       "zone": {
+        "label": "Fuseau horaire de l’atelier",
+        "help": "L’atelier utilise ce fuseau horaire pour les jours et les périodes du calendrier.",
         "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."
       },
       "errors": {

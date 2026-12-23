@@ -223,6 +223,23 @@ it('says how many parts stay on retired equipment and stores them on request', (
   expect(screen.queryByRole('radio')).toBeNull()
 })
 
+it('submits status and account time zone as their own operations', () => {
+  const onReview = vi.fn()
+  const props = { row, at, onReview, onClose: vi.fn() }
+  const first = show(<EquipmentEditor intent="status" {...props} status="retired" />)
+  fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(onReview).toHaveBeenCalledWith([
+    expect.objectContaining({ kind: 'status', target, at, data: { state: 'retired' } }),
+  ])
+  first.unmount()
+  show(<EquipmentEditor intent="zone" {...props} zone="UTC" />)
+  fireEvent.change(screen.getByLabelText('Zeitzone der Werkstatt'), { target: { value: 'Europe/Berlin' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(onReview).toHaveBeenLastCalledWith([
+    expect.objectContaining({ kind: 'zone', target: { kind: 'account' }, at, data: { zone: 'Europe/Berlin' } }),
+  ])
+})
+
 it('records the model year and links of equipment with its identity', () => {
   const onReview = vi.fn()
   const linked = {

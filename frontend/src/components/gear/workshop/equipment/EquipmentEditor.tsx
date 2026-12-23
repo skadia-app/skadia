@@ -6,6 +6,7 @@ import GearForm from '@/components/GearForm'
 import GearGeometryTab from '@/components/gear/GearGeometryTab'
 import GearSportsTab from '@/components/gear/GearSportsTab'
 import { useGearSchema } from '@/lib/gearSchema'
+import { supportedTimeZones } from '@/lib/taskSchedule'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { partStatusLabels } from '../partPresentation'
 import { FormActions, secondaryClass, fieldClass, inputClass, mutedClass } from '../controls'
@@ -18,6 +19,7 @@ import {
   equipmentOpeningChanges,
   equipmentSportsChanges,
   equipmentStatusChanges,
+  equipmentZoneChanges,
   geometryBindings,
   supportsEquipmentIdentity,
 } from './equipmentModel'
@@ -67,6 +69,7 @@ function EquipmentEditorDialog({
   const [openings, setOpenings] = useState<OpeningDraft>({})
   const [nextStatus, setNextStatus] = useState<GearStatus>(status ?? item?.status ?? 'active')
   const [store, setStore] = useState(false)
+  const [nextZone, setNextZone] = useState(zone ?? 'UTC')
   const [geometry, setGeometry] = useState<Record<string, unknown>>({})
   // Codes and links are kept here: the shared gear form knows neither.
   const [codes, setCodes] = useState<Record<string, unknown>>(() =>
@@ -126,7 +129,7 @@ function EquipmentEditorDialog({
 
   return (
     <WorkshopDialog title={t(`workshop.equipment.titles.${intent}`)} maxWidth="max-w-3xl" onClose={onClose}>
-      {item && <p className={mutedClass}>{item.name}</p>}
+      {intent !== 'zone' && item && <p className={mutedClass}>{item.name}</p>}
       {requiresClassification ? (
         <div className="space-y-2">
           <p>{t('workshop.equipment.errors.classification')}</p>
@@ -139,11 +142,12 @@ function EquipmentEditorDialog({
             {t('common.cancel')}
           </button>
         </div>
-      ) : !item ? (
+      ) : !item && intent !== 'zone' ? (
         <p role="alert">{t('workshop.equipment.errors.missingEquipment')}</p>
       ) : (
         <>
-          {renderTime?.()}
+          {/* The zone counts for the whole history, whenever it is changed. */}
+          {intent !== 'zone' && renderTime?.()}
           {rawType && identityEditor && (
             <p className="text-sm text-neutral-600 dark:text-neutral-400">
               {t('workshop.equipment.rawType', { type: rawType })}
@@ -269,6 +273,26 @@ function EquipmentEditorDialog({
             >
               <EquipmentOpeningFields row={row} zone={zone} draft={openings} onChange={setOpenings} />
               {actions(values.length ? undefined : t('workshop.equipment.errors.noValues'))}
+            </form>
+          )}
+          {intent === 'zone' && (
+            <form
+              className="space-y-4"
+              onSubmit={event => submitForm(event, () => onReview(equipmentZoneChanges(nextZone, time)))}
+            >
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('workshop.equipment.zone.help')}</p>
+              <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('workshop.equipment.zone.effect')}</p>
+              <label className={`${fieldClass} max-w-sm`}>
+                {t('workshop.equipment.zone.label')}
+                <select className={inputClass} value={nextZone} onChange={event => setNextZone(event.target.value)}>
+                  {supportedTimeZones(zone).map(name => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {actions(nextZone === zone ? t('workshop.equipment.errors.sameZone') : undefined)}
             </form>
           )}
         </>

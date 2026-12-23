@@ -8544,6 +8544,8 @@
         "recorded": "Los valores iniciales registrados se modifican en el historial."
       },
       "zone": {
+        "label": "Zona horaria del taller",
+        "help": "El taller usa esta zona horaria para los días y los periodos del calendario.",
         "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
       },
       "errors": {

@@ -8544,6 +8544,8 @@
         "recorded": "I valori iniziali registrati si modificano nella cronologia."
       },
       "zone": {
+        "label": "Fuso orario del Workshop",
+        "help": "Il Workshop usa questo fuso orario per i giorni e i periodi di calendario.",
         "effect": "I momenti registrati restano gli stessi, ma il loro giorno di calendario può spostarsi. I piani di manutenzione esistenti mantengono il loro fuso orario."
       },
       "errors": {

@@ -8544,6 +8544,8 @@
         "recorded": "Erfasste Anfangsstände änderst du in der Historie."
       },
       "zone": {
+        "label": "Zeitzone der Werkstatt",
+        "help": "Die Werkstatt verwendet diese Zeitzone für Kalendertage und Zeiträume.",
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
       },
       "errors": {
