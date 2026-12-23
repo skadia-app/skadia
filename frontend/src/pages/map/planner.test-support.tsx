@@ -11,6 +11,7 @@ import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import { ModalProvider } from '@/lib/modal'
 import { ToastProvider } from '@/lib/toast'
 import { UserProvider } from '@/providers/UserProvider'
+import { makeFakeRoute } from '@/test-utils/routeFixtures'
 import { PlannerDialogs, PlannerSidebar } from './PlannerPanels'
 import { useMapPlanner } from './useMapPlanner'
 
@@ -23,9 +24,8 @@ export function makePlannedRoute(overrides: Partial<PlannedRoute> = {}): Planned
     [47.1, 11.1],
     [47.2, 11.2],
   ]
-  return {
+  return makeFakeRoute({
     id: 'draft',
-    name: '',
     sport_type: 'cycling',
     sub_type: 'gravel_cycling',
     profile: 'gravel',
@@ -49,15 +49,9 @@ export function makePlannedRoute(overrides: Partial<PlannedRoute> = {}): Planned
         { dist_m: 1000, ele_m: 510 },
       ],
     })),
-    time_override: false,
-    auto_tag: false,
     route_schema_version: 1,
-    photos: [],
-    tags: [],
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
     ...overrides,
-  }
+  })
 }
 
 interface ServerRequest {

@@ -3,7 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { RouteSegment, PlannedRoute, RouteWaypoint } from '@/api/routes'
 import type { RouteStats } from '../useRoutePlanner'
-import { makeFakeRouteStats } from '@/test-utils/routeFixtures'
+import { makeFakeRoute, makeFakeRouteStats } from '@/test-utils/routeFixtures'
 
 // Keep the mock factories and their hoisted handles in this module. Tests import
 // the hook and provider through it so neither is loaded before mocks register.
@@ -171,23 +171,15 @@ export function makeTestRoute(overrides: Partial<PlannedRoute> = {}): PlannedRou
     elevation_gain: 200,
     elevation_loss: 50,
   }
-  return {
+  return makeFakeRoute({
     id: 'test-route-1',
     name: 'Test Route',
-    sport_type: 'hiking',
-    profile: 'hiking',
     waypoints: [wp1, wp2],
     segments: [defaultSegment],
-    time_override: false,
-    auto_tag: false,
-    photos: [],
-    tags: [],
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
     elevation_profile: null,
     enrichment: null,
     ...overrides,
-  }
+  })
 }
 
 export function createPlannerFixture() {
