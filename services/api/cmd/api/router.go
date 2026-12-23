@@ -560,6 +560,8 @@ func mountAPIRoutes(
 
 			r.Get("/gear/schema", h.GetGearSchema)
 			r.Get("/gear/workshop", h.GetWorkshop)
+			r.Post("/gear/workshop/preview", h.PreviewWorkshop)
+			r.Post("/gear/workshop/commit", h.CommitWorkshop)
 			r.Get("/gear/summary", h.GetGearSummary)
 			r.Get("/gear", h.ListGear)
 			r.Post("/gear", h.CreateGear)

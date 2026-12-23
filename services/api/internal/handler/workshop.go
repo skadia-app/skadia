@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -81,8 +82,39 @@ func (h *Handler) GetWorkshop(w http.ResponseWriter, r *http.Request) {
 	workshopResponse(w, r, view, err)
 }
 
+// maxWorkshopBody bounds the JSON of one preview or commit.
+const maxWorkshopBody = 4 << 20
+
+// workshopChange reads the changes of a client and answers with what run
+// makes of them; preview and commit accept the same requests.
+func workshopChange[T any](h *Handler, w http.ResponseWriter, r *http.Request, run func(context.Context, string, database.WorkshopRequest) (T, error)) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	var req database.WorkshopRequest
+	if !decodeJSONObjectBody(w, r, &req, maxWorkshopBody, false) {
+		return
+	}
+	if err := req.ValidateClient(); err != nil {
+		workshopResponse(w, r, nil, err)
+		return
+	}
+	result, err := run(r.Context(), userID, req)
+	workshopResponse(w, r, result, err, h.runningImport(r, userID))
+}
+
+func (h *Handler) PreviewWorkshop(w http.ResponseWriter, r *http.Request) {
+	workshopChange(h, w, r, h.DB.PreviewWorkshop)
+}
+
+func (h *Handler) CommitWorkshop(w http.ResponseWriter, r *http.Request) {
+	workshopChange(h, w, r, h.DB.CommitWorkshop)
+}
+
 // workshopResponse writes the result or the refusal of a workshop route.
-func workshopResponse(w http.ResponseWriter, r *http.Request, result any, err error) {
+// details add to a conflict what the caller knows about its cause.
+func workshopResponse(w http.ResponseWriter, r *http.Request, result any, err error, details ...func() map[string]any) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if err == nil {
 		httputil.WriteJSON(w, http.StatusOK, result)
@@ -105,9 +137,30 @@ func workshopResponse(w http.ResponseWriter, r *http.Request, result any, err er
 	if len(answer.issues) > 0 {
 		body["issues"] = answer.issues
 	}
+	if answer.status == http.StatusConflict {
+		for _, add := range details {
+			maps.Copy(body, add())
+		}
+	}
 	if len(body) == 0 {
 		body = nil
 	}
 	retryAfter(w, answer)
 	httputil.WriteMachineError(w, answer.status, answer.code, answer.detail, body)
+}
+
+// runningImport names an import or restore of the account that is recorded
+// as running while a change met a conflict. Without one the cause is
+// unknown and nothing is named.
+func (h *Handler) runningImport(r *http.Request, userID string) func() map[string]any {
+	return func() map[string]any {
+		running, err := h.DB.ImportRunning(r.Context(), userID)
+		if err != nil {
+			slog.Warn("workshop conflict: look up running import", "error", err)
+		}
+		if err != nil || !running {
+			return nil
+		}
+		return map[string]any{"running": "import"}
+	}
 }

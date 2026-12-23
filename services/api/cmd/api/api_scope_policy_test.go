@@ -238,10 +238,12 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		}
 	}
 
-	// 8. Workshop: the combined view exposes activity evidence and cost data
-	// and stays session only.
+	// 8. Workshop: the combined view, preview and commit expose activity
+	// evidence and cost data and stay session only.
 	for _, rk := range []middleware.RouteKey{
 		route(http.MethodGet, "/api/v1/gear/workshop"),
+		route(http.MethodPost, "/api/v1/gear/workshop/preview"),
+		route(http.MethodPost, "/api/v1/gear/workshop/commit"),
 	} {
 		if _, ok := validRoutes[rk]; !ok {
 			t.Errorf("workshop route %s %s is not registered", rk.Method, rk.Pattern)
@@ -317,6 +319,8 @@ func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 		path   string
 	}{
 		{http.MethodGet, "/api/v1/gear/workshop"},
+		{http.MethodPost, "/api/v1/gear/workshop/preview"},
+		{http.MethodPost, "/api/v1/gear/workshop/commit"},
 		{http.MethodPost, "/api/v1/auth/change-password"},
 		{http.MethodGet, "/api/v1/auth/sessions"},
 		{http.MethodPost, "/api/v1/auth/sessions/00000000-0000-0000-0000-000000000001/revoke"},
