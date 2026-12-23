@@ -1,8 +1,9 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Ellipsis, Pencil } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
+  useWorkshop,
   type WorkshopTarget,
   type CostKind,
   type CostPosting,
@@ -14,7 +15,7 @@ import { useAuthSessionRevision } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { compareChangeInstants } from '../changeTimeValue'
 import { CostNames } from './costNames'
-import { inputClass, linkClass, mutedClass, primaryClass } from '../controls'
+import { inputClass, linkClass, mutedClass, primaryClass, secondaryClass } from '../controls'
 import { AttachEvidence, exactDuplicate, MergeDuplicate, ReversePosting } from './CostDecisions'
 import {
   breakdownOf,
@@ -29,17 +30,20 @@ import { useCurrencyOrder } from './currencyOrder'
 import { formatCostAmount } from './ledgerCommands'
 import { PostingEditor } from './PostingEditor'
 import { type PostingFacts, usePostingFacts, withoutCurrency } from './PostingFacts'
-import { ReceiptLinks } from './ReceiptControls'
+import { deletedReceipts, ReceiptLinks } from './ReceiptControls'
 import { ReceiptRest } from './ReceiptRest'
+import { SplitEditor } from './SplitEditor'
 import { useSplitRest } from './splitReceipts'
 import { useUsageRatio } from './usageRatio'
 import type { CostChange, WorkshopCostsProps } from './types'
 import { WorkshopDialog } from '../WorkshopDialog'
-import { Loading } from '../readState'
+import { LoadFailed, Loading } from '../readState'
+import { uniqueRows } from '../rows'
 import { useTimeRecords } from '../useTimeRecords'
 
 type Editor =
   | { kind: 'posting'; posting?: CostPosting; receiptId?: string }
+  | { kind: 'split'; receiptId?: string }
   | { kind: 'evidence'; receiptId: string }
   | { kind: 'reverse'; posting: CostPosting }
   | { kind: 'duplicate'; posting: CostPosting }
@@ -81,6 +85,7 @@ function CostsPanel(props: WorkshopCostsProps) {
   const receipts = [...relevantIds].sort()
   const visible = postings.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const visibleUndated = undated.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
+  const deleted = deletedReceipts(ledger?.receipts)
   const restOf = useSplitRest(ledger?.receipts)
   const listProps = { rows, documents, zone, onTargetSelect, receipts: ledger?.receipts }
   const tableProps = { listProps, ledger: ledger?.postings ?? [], onEdit: setEditor, ownerId: query.gear }
@@ -102,6 +107,9 @@ function CostsPanel(props: WorkshopCostsProps) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h3 className="text-lg font-semibold">{t('workshop.costs.title')}</h3>
         <div className="flex flex-wrap gap-2">
+          <button type="button" className={secondaryClass} onClick={() => setEditor({ kind: 'split' })}>
+            {t('workshop.costs.actions.split')}
+          </button>
           <button type="button" className={primaryClass} onClick={() => setEditor({ kind: 'posting' })}>
             {t('workshop.costs.actions.create')}
           </button>
@@ -227,6 +235,15 @@ function CostsPanel(props: WorkshopCostsProps) {
                         onClick={() => setEditor({ kind: 'posting', receiptId: id })}
                       >
                         {t('workshop.costs.actions.bookReceipt')}
+                      </button>
+                    )}
+                    {!deleted.has(id) && (
+                      <button
+                        type="button"
+                        className={linkClass}
+                        onClick={() => setEditor({ kind: 'split', receiptId: id })}
+                      >
+                        {t(`workshop.costs.actions.${receipt?.split ? 'changeSplit' : 'split'}`)}
                       </button>
                     )}
                   </div>
@@ -422,23 +439,49 @@ function PostingRow({
   )
 }
 
+/**
+ * Shares of one receipt can count towards several items, so they are edited
+ * with the bookings of the whole account, also on the page of one item.
+ */
+function AccountSplit(props: ComponentProps<typeof SplitEditor>) {
+  const { t } = useTranslation()
+  const { gear, part } = props.query
+  const known = useContext(CostNames)
+  const account = useWorkshop({ view: 'costs' }, !!(gear || part))
+  if (!gear && !part) return <SplitEditor {...props} />
+  if (!account.data)
+    return account.isError ? <LoadFailed onRetry={account.refetch} /> : <Loading text={t('workshop.costs.loading')} />
+  const names = Object.entries(account.data.costs?.names ?? {})
+  return (
+    <CostNames value={new Map([...names, ...known])}>
+      <SplitEditor {...props} allCosts={account.data.costs} rows={uniqueRows(props.rows, account.data.items)} />
+    </CostNames>
+  )
+}
+
 function CostDialog({ editor, props, onClose }: { editor: Editor; props: WorkshopCostsProps; onClose: () => void }) {
   const { t } = useTranslation()
   const ledger = props.allCosts ?? props.costs
   const onReview = (changes: CostChange[]) => props.onReview(changes, onClose)
   const actions = { onReview, onClose }
+  const changesSplit =
+    editor.kind === 'split' && !!ledger?.receipts?.some(item => item.id === editor.receiptId && item.split)
   const { gear, part } = props.query
   const { records } = useTimeRecords(
     part ? { kind: 'part', id: part } : gear ? { kind: 'gear', id: gear } : undefined,
     gear,
-    editor.kind === 'posting',
+    editor.kind === 'posting' || editor.kind === 'split',
   )
 
   return (
-    <WorkshopDialog title={t(`workshop.costs.editor.${editor.kind}`)} onClose={onClose}>
+    <WorkshopDialog
+      title={t(changesSplit ? 'workshop.costs.actions.changeSplit' : `workshop.costs.editor.${editor.kind}`)}
+      onClose={onClose}
+    >
       {editor.kind === 'posting' && (
         <PostingEditor {...props} {...records} {...actions} posting={editor.posting} receiptId={editor.receiptId} />
       )}
+      {editor.kind === 'split' && <AccountSplit {...props} {...records} {...actions} receiptId={editor.receiptId} />}
       {editor.kind === 'evidence' && ledger && (
         <AttachEvidence {...props} {...actions} ledger={ledger} receiptId={editor.receiptId} />
       )}

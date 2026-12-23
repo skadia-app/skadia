@@ -7034,6 +7034,7 @@
         "bookReceipt": "Registrar como gasto",
         "evidence": "Vincular como justificante",
         "reviewPosting": "Revisar apunte",
+        "split": "Dividir el justificante",
         "changeSplit": "Cambiar la división",
         "merge": "Fusionar duplicados",
         "addShare": "Añadir parte",

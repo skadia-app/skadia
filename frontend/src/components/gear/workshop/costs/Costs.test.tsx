@@ -304,24 +304,27 @@ describe('Workshop cost allocations and reports', () => {
     expect(currency().value).toBe('US-Dollar (USD)')
   })
 
-  it.each(['Buchung erfassen'])('offers the activities of the equipment as the time in „%s“', async action => {
-    api.mockImplementation(async (path: string) =>
-      path.includes('section=evidence')
-        ? {
-            revision: '1',
-            section: 'evidence',
-            evidence: [{ activityId: 'ride', activityTitle: 'Abendrunde', startedAt: at, endedAt: at }],
-          }
-        : { revision: '1', section: 'operations', operations: [] },
-    )
-    show(<WorkshopCosts costs={base} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
-    fireEvent.click(screen.getByRole('button', { name: action }))
-    const dialog = within(screen.getByRole('dialog'))
-    fireEvent.change(await dialog.findByRole('combobox', { name: 'Zeitpunkt' }), {
-      target: { value: (await dialog.findByRole<HTMLOptionElement>('option', { name: /Vor einer/ })).value },
-    })
-    expect(dialog.getByRole('option', { name: /Abendrunde/ })).toBeVisible()
-  })
+  it.each(['Buchung erfassen', 'Beleg aufteilen'])(
+    'offers the activities of the equipment as the time in „%s“',
+    async action => {
+      api.mockImplementation(async (path: string) =>
+        path.includes('section=evidence')
+          ? {
+              revision: '1',
+              section: 'evidence',
+              evidence: [{ activityId: 'ride', activityTitle: 'Abendrunde', startedAt: at, endedAt: at }],
+            }
+          : { revision: '1', section: 'operations', operations: [] },
+      )
+      show(<WorkshopCosts costs={base} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+      fireEvent.click(screen.getByRole('button', { name: action }))
+      const dialog = within(screen.getByRole('dialog'))
+      fireEvent.change(await dialog.findByRole('combobox', { name: 'Zeitpunkt' }), {
+        target: { value: (await dialog.findByRole<HTMLOptionElement>('option', { name: /Vor einer/ })).value },
+      })
+      expect(dialog.getByRole('option', { name: /Abendrunde/ })).toBeVisible()
+    },
+  )
 
   it('lists the account currency first in cards and sums and names the currency of each sum', () => {
     account.currency = 'EUR'
@@ -601,6 +604,8 @@ describe('Workshop cost allocations and reports', () => {
     // Nothing to download, book or attach for a receipt that no longer exists.
     expect(screen.queryByRole('button', { name: /Beleg invoice-/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Als Nachweis verknüpfen' })).toBeNull()
+    // Only the general split action stays; the deleted receipt offers none of its own.
+    expect(screen.getAllByRole('button', { name: 'Beleg aufteilen' })).toHaveLength(1)
     cleanup()
     // The same receipt while its file exists, named by the title the server sends.
     show(
@@ -614,8 +619,45 @@ describe('Workshop cost allocations and reports', () => {
     )
     expect(screen.queryByText('Beleg gelöscht')).toBeNull()
     expect(screen.getByRole('button', { name: 'Als Nachweis verknüpfen' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Beleg aufteilen' })).toHaveLength(2)
     expect(screen.getAllByRole('button', { name: 'Fork service invoice' }).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Beleg invoice-/ })).toBeNull()
+  })
+
+  it('offers to change the shares of a receipt that is split already', () => {
+    const costs = { ...base, receipts: [{ ...receipt, split: true }, { id: 'invoice-61' }] }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{}} onReview={review} />)
+    // Above the list, and at the receipt that is not split yet.
+    expect(screen.getAllByRole('button', { name: 'Beleg aufteilen' })).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Aufteilung ändern' }))
+    expect(screen.getByRole('dialog', { name: 'Aufteilung ändern' })).toBeTruthy()
+  })
+
+  it('changes the shares of a receipt that other equipment has a part in, from the page of one item', async () => {
+    const share = (id: string, amount: string, payerGearId: string): CostPosting => ({
+      id,
+      kind: 'service',
+      state: 'booked',
+      target: { kind: 'gear', id: payerGearId },
+      payerGearId,
+      at,
+      amount,
+      currency: 'EUR',
+      receiptIds: [receipt.id],
+    })
+    const own = share('own', '20', 'bike')
+    const costs = { ...base, receipts: [{ ...receipt, split: true }], postings: [own] }
+    const item = { ...rows[0], target: { kind: 'gear', id: 'other' }, name: 'Gravel bike' }
+    api.mockResolvedValue({ costs: { ...costs, postings: [own, share('other', '40', 'other')] }, items: [item] })
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Aufteilung ändern' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Aufteilung ändern' }))
+    expect(await dialog.findByText('Vollständig aufgeteilt')).toBeVisible()
+    expect(dialog.getAllByLabelText(/^Anteil/).map(field => (field as HTMLInputElement).value)).toEqual([
+      '20,00',
+      '40,00',
+    ])
+    expect(dialog.getAllByLabelText(/^Kosten zählen zu$/)[1]).toHaveDisplayValue('Gravel bike')
   })
 
   it('gives a split receipt back to its only booking left', () => {
@@ -669,6 +711,7 @@ describe('Workshop cost allocations and reports', () => {
       currency: 'EUR',
       receiptIds: [receipt.id],
     })
+    const other: CostPosting = { ...share('other', '15'), receiptIds: undefined }
     const ledger = (...postings: CostPosting[]): WorkshopCostView => ({
       ...base,
       receipts: [{ ...receipt, split: true, title: 'Rechnung' }],
@@ -715,6 +758,34 @@ describe('Workshop cost allocations and reports', () => {
       await waitFor(() => expect(api).toHaveBeenCalled())
       expect(dialog().getByRole('checkbox', { name: 'Rechnung' })).toBeDisabled()
       expect(screen.queryByRole('button', { name: 'Als Ausgabe buchen' })).toBeNull()
+    })
+
+    it('fills the rest with another booking', async () => {
+      page(ledger(share('left', '40'), other))
+      fireEvent.click(screen.getByRole('button', { name: 'Aufteilung ändern' }))
+      expect(screen.getByText(/^Noch aufzuteilen: 20,00/, { selector: '[role=status]' })).toBeVisible()
+      assign(/^Zuordnen zu$/, 'posting:other', 1)
+      assign(/^Anteil \(EUR\)$/, '20', 1)
+      fireEvent.click(confirm())
+      expect(review.mock.calls[0][0]).toMatchObject([
+        { supersedes: 'receipt-op', data: { cost: { receipt: { id: receipt.id, amount: '60', split: true } } } },
+        { data: { cost: { posting: { amount: '40' } } } },
+        { data: { cost: { posting: { amount: '20', receiptIds: [receipt.id] } } } },
+      ])
+    })
+
+    it('goes back to one booking when no share is left', async () => {
+      page(ledger(other))
+      fireEvent.click(screen.getByRole('button', { name: 'Aufteilung ändern' }))
+      expect(dialog().getAllByLabelText(/^Zuordnen zu$/)).toHaveLength(2)
+      fireEvent.click(dialog().getAllByRole('button', { name: 'Anteil entfernen' })[1])
+      assign(/^Zuordnen zu$/, 'posting:other')
+      assign(/^Anteil \(EUR\)$/, '60')
+      fireEvent.click(confirm())
+      expect(review.mock.calls[0][0]).toMatchObject([
+        { data: { cost: { receipt: { id: receipt.id, amount: '60', split: false } } } },
+        { data: { cost: { posting: { amount: '60', receiptIds: [receipt.id] } } } },
+      ])
     })
 
     it('is booked in one piece when no share is left', async () => {

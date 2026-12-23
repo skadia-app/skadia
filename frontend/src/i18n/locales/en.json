@@ -7034,6 +7034,7 @@
         "bookReceipt": "Book as expense",
         "evidence": "Link as evidence",
         "reviewPosting": "Review booking",
+        "split": "Split receipt",
         "changeSplit": "Change the split",
         "merge": "Merge duplicates",
         "addShare": "Add allocation",

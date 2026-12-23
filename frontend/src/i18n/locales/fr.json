@@ -7034,6 +7034,7 @@
         "bookReceipt": "Comptabiliser comme dépense",
         "evidence": "Lier comme justificatif",
         "reviewPosting": "Vérifier l’écriture",
+        "split": "Répartir le justificatif",
         "changeSplit": "Modifier la répartition",
         "merge": "Fusionner les doublons",
         "addShare": "Ajouter une part",
