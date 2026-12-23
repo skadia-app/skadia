@@ -1194,3 +1194,22 @@ func TestRouteSameEdge_ReversedDirection_ProfileAscends(t *testing.T) {
 			first.Lat, last.Lat)
 	}
 }
+
+// The approaches keep their place on both sides of ways without elevations.
+func TestAddApproach_WaysWithoutElevations(t *testing.T) {
+	g := makeTestGraph(
+		[][3]float64{{47.0, 11.0, 0}, {47.005, 11.0, 0}, {47.01, 11.0, 0}, {47.015, 11.0, 0}},
+		[][4]int{{0, 1, 55600, 16}, {1, 0, 55600, 16}, {1, 2, 55600, 16}, {2, 1, 55600, 16}, {2, 3, 55600, 16}, {3, 2, 55600, 16}},
+	)
+	r := newTestRouterWithDEM(g, &stubDEMServicer{fixedElevsDm: []int32{1500, 1510, 1520, 1530}})
+	cfg := simpleCostConfig()
+	cfg.SnapThresholdM = 1
+	result, err := r.RouteVia(context.Background(), []LatLon{{Lat: 47.002, Lon: 11.002}, {Lat: 47.0125, Lon: 11.002}}, cfg)
+	if err != nil {
+		t.Fatalf("RouteVia failed: %v", err)
+	}
+	wantM := haversineSum(result.ApproachFrom) + result.DistanceM + haversineSum(result.ApproachTo)
+	if len(result.ApproachFrom) == 0 || len(result.ApproachTo) == 0 || math.Abs(result.TotalDistanceM-wantM) > 1 {
+		t.Errorf("TotalDistanceM = %.0f, want %.0f", result.TotalDistanceM, wantM)
+	}
+}

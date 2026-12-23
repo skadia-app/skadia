@@ -925,6 +925,10 @@ func (r *UnifiedRouter) addApproach(result *RouteResult, srcVE, dstVE *VirtualEn
 		if result.ElevationProfile != nil {
 			netProfile = *result.ElevationProfile
 		}
+		if len(netProfile) == 0 {
+			// The ways have no elevations. They still separate the approaches.
+			netProfile = []ElevationPoint{{DistM: 0}, {DistM: result.DistanceM}}
+		}
 		combined := concatProfilesWithJunctionDedup(
 			result.ApproachFromProfile,
 			netProfile,
