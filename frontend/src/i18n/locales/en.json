@@ -6661,13 +6661,26 @@
     },
     "review": {
       "title": "Check assignments",
+      "loading": "Loading review items…",
+      "empty": "Nothing to review.",
+      "retry": "Reload review items",
       "select": "Select…",
+      "later": "Review later",
       "openDetails": "Open details",
       "openPartsList": "Open parts list",
       "openTasks": "Open maintenance plan",
+      "openHistory": "Open history",
       "openActivity": "Open activity",
       "openRules": "Open rule",
+      "openDocuments": "Open document review",
+      "documents": "Document proposals",
       "documentNumber": "Document {{number}}",
+      "approveDocument": "Preview proposal approval",
+      "proposals": "Assignment proposals",
+      "assignmentConflicts": "Conflicting assignments",
+      "historyConflicts": "Historical review items",
+      "legacyCount_one": "{{count}} entry",
+      "legacyCount_other": "{{count}} entries",
       "legacyHelp": {
         "balance_conflict": "The stored total does not match the usage from your activities. Set which value applies from when.",
         "invalid_total": "The stored total was invalid, for example negative, and was not taken over. Until you record an opening balance, only the usage from your activities counts.",
@@ -6701,9 +6714,71 @@
         "positions_unresolved": "Some mounted parts have no position yet. Assign them in the parts list."
       },
       "openBookings": "Open bookings",
+      "anchorChanged": "The activity time no longer matches the recorded workshop operation.",
+      "anchorLost": "The activity this workshop operation is tied to is missing or has no time.",
       "gear": "Equipment",
       "position": "Position",
       "noSlots": "There is no matching position for this part type here.",
+      "metric": "Metric",
+      "currentStatus": "Equipment or part status",
+      "classification": {
+        "componentOnly": "Part type recorded as equipment",
+        "ambiguous": "Ambiguous type",
+        "unknown": "Unknown type"
+      },
+      "takeover": {
+        "completed": "Workshop history active since {{date}} ({{zone}})",
+        "impact": "Activation report",
+        "reportAt": "Transfer at {{date}} ({{zone}})",
+        "completedCurrency_one": "{{count}} amount without a currency taken over in {{currency}}, the only currency of your account.",
+        "completedCurrency_other": "{{count}} amounts without a currency taken over in {{currency}}, the only currency of your account.",
+        "completedPayers_one": "{{count}} booking (purchase or service) assigned to the part’s only equipment or to stock.",
+        "completedPayers_other": "{{count}} bookings (purchases or services) assigned to the part’s only equipment or to stock.",
+        "templates_one": "{{count}} entry received the only matching template of its type.",
+        "templates_other": "{{count}} entries received the only matching template of their type.",
+        "costCurrency": "Amount in {{currency}}",
+        "gearUsage": "Equipment · {{metric}}",
+        "partUsage": "Parts · {{metric}}",
+        "counts": {
+          "gear": "Equipment items",
+          "parts": "Part instances",
+          "assignments": "Dated mountings (old)",
+          "activityAssignments": "Activity assignments",
+          "swaps": "Swap records",
+          "rotations": "Rotation groups",
+          "members": "Rotation members",
+          "costs": "Bookings for purchases and services",
+          "unknownCurrency": "Bookings with unknown currency"
+        },
+        "automatic": "Transferred automatically. Your earlier totals are compared with those of the workshop history.",
+        "explanations": {
+          "rotation_double_count_removed": "Rotation: double-counted usage removed ({{delta}}, {{entries}})",
+          "recorded_usage_added": "Recorded activities added ({{delta}}, {{entries}})",
+          "invalid_total_removed": "Invalid totals replaced by recorded activities ({{delta}}, {{entries}})",
+          "time_recounted": "Operating hours recalculated without pauses ({{delta}}, {{entries}})"
+        },
+        "entries": {
+          "part_one": "{{count}} part",
+          "part_other": "{{count}} parts",
+          "gear_one": "{{count}} item of gear",
+          "gear_other": "{{count}} items of gear"
+        },
+        "fills_one": "{{count}} fill taken over, {{inAssembly}} of them in their part, initial fill unknown.",
+        "fills_other": "{{count}} fills taken over, {{inAssembly}} of them in their part, initial fill unknown.",
+        "positionsPlaced_one": "{{count}} position assigned.",
+        "positionsPlaced_other": "{{count}} positions assigned.",
+        "additions": "Added and changed",
+        "unchanged": "All totals stayed the same.",
+        "openTitle": "Open cases",
+        "openCases_one": "{{count}} case from your earlier data still needs your decision. You can find it further down.",
+        "openCases_other": "{{count}} cases from your earlier data still need your decision. You can find them further down.",
+        "casesSettled_one": "The case from the transfer is settled.",
+        "casesSettled_other": "All {{count}} cases from the transfer are settled.",
+        "noCases": "Nothing is open from your earlier data.",
+        "allTotals": "Compare all totals",
+        "sharedActivities": "An activity counts for every item of equipment and every part that was used. The totals are therefore higher than what you actually covered.",
+        "changeZone": "Change time zone"
+      },
       "time": {
         "start": "Start",
         "end": "End",
@@ -6746,7 +6821,12 @@
       "fact": {
         "status": "Correct status",
         "opening": "Record an opening balance",
-        "estimated": "Estimated"
+        "explain": "Enter a factual time in {{zone}}. Check the effect in the preview.",
+        "endState": "Status after this period",
+        "amount": "Value",
+        "amountUnit": "Value ({{unit}})",
+        "estimated": "Estimated",
+        "alsoApprove": "Also assign this activity to the equipment"
       },
       "legacy": {
         "unknownName": "Inventory entry",
@@ -6809,19 +6889,128 @@
         "conversionStaleMount": "The mounting evidence has changed",
         "conversionStaleEvent": "The event evidence has changed"
       },
+      "restore": {
+        "title": "Restore from a backup",
+        "reasons": {
+          "history_differs": {
+            "title": "Equipment from the backup not restored",
+            "text": "The workshop history in the backup differs from this account’s history. The existing history was kept; everything else from the backup was restored."
+          },
+          "legacy_into_history": {
+            "title": "Equipment from the backup not restored",
+            "text": "The backup dates from before the workshop history, but this account already keeps its equipment there. The existing history was kept; everything else from the backup was restored."
+          },
+          "own_equipment": {
+            "title": "Equipment from the backup not restored",
+            "text": "This account has equipment of its own that is still being switched over; the backup’s workshop history cannot be combined with it. The existing equipment was kept; everything else from the backup was restored."
+          },
+          "incomplete_archive": {
+            "title": "Workshop history from the backup incomplete",
+            "text": "Some workshop records of the backup could not be applied. The backup’s equipment was kept and switched over like an older backup, without its earlier workshop history."
+          },
+          "other": {
+            "title": "Backup not fully restored",
+            "text": "Part of the backup’s workshop data was not restored. The existing history was kept."
+          }
+        },
+        "recordedAt": "Restored on {{date}}",
+        "exportedAt": "Backup from {{date}}",
+        "skipped_one": "{{count}} backup record not restored",
+        "skipped_other": "{{count}} backup records not restored",
+        "failed_one": "{{count}} record could not be applied",
+        "failed_other": "{{count}} records could not be applied",
+        "dismiss": "Done",
+        "dismissFor": "Mark “{{reason}}” as done",
+        "dismissFailed": "The notice could not be closed. Try again."
+      },
       "unproven": {
-        "place": "Mounting unclear"
+        "place": "Mounting unclear",
+        "unknownType": "Unknown part type: “{{text}}”",
+        "chooseType": "Choose part type",
+        "typeTitle": "Choose the part type of {{name}}",
+        "original": "Text from the import: “{{text}}”",
+        "afterType": "The part then stays unclear at {{gear}} until you check its mounting.",
+        "list": "Parts without a recognized type"
       },
       "holder": "Equipment or assembly",
       "assemblies": "Assemblies",
       "mounting": {
-        "add": "Add past mounting"
+        "add": "Add past mounting",
+        "addTitle": "Add past mounting: {{name}}",
+        "correctTitle": "Correct mounting: {{name}}",
+        "explain": "Enter where the part was and from when.",
+        "presumed": "Presumably on {{gear}}: that is what the earlier records say. The period is not documented.",
+        "recorded": "Recorded: {{place}}, {{period}}",
+        "type": "Part type",
+        "typeSince": "Part type applies from",
+        "sinceMounting": "Start of this mounting",
+        "sinceDate": "Earlier date",
+        "typeLate": "The part type must apply from the start of the mounting at the latest.",
+        "reversed": "The end must be after the start.",
+        "neighbours": "Parts directly before and after",
+        "together": "Move the swap for both parts",
+        "gap": "Change only this part; a gap may remain in between",
+        "preview": "Times are in {{zone}}. The preview shows the effects and the usage of each mounting.",
+        "previewOpen": "Without an end, the mounting lasts until the next recorded change. Times are in {{zone}}. The preview shows the effects and the usage of each mounting.",
+        "changeType": "Change part type"
+      },
+      "start": {
+        "title": "Set start: {{name}}",
+        "explain": "Set from when the equipment was in use with the selected parts. Later entries are kept.",
+        "earliest": "Earliest recorded use: {{date}}",
+        "noEvidence": "No use of this equipment is recorded yet.",
+        "type": "Equipment type",
+        "active": "Equipment is active from this time on",
+        "parts": "Parts mounted from the start",
+        "all": "Select all with a known position",
+        "recorded": "Recorded from {{date}} so far",
+        "positionOf": "Position of {{name}}",
+        "noPosition": "No matching position. Add its mounting separately.",
+        "untyped_one": "{{count}} more part needs a part type first.",
+        "untyped_other": "{{count}} more parts need a part type first."
+      },
+      "assignment": {
+        "selected_one": "{{selected}} of {{count}} activity selected",
+        "selected_other": "{{selected}} of {{count}} activities selected",
+        "open_one": "{{count}} proposal is not clear and needs your decision.",
+        "open_other": "{{count}} proposals are not clear and need your decision.",
+        "entries": "Individual activities",
+        "all": "Select all in the period",
+        "select": "{{title}}, {{date}}",
+        "parts_one": "also counts for {{count}} part",
+        "parts_other": "also counts for {{count}} parts",
+        "counts": "Each activity counts once for {{gear}} and once for every part mounted at the time.",
+        "withoutStatus_one": "{{count}} selected activity can only be assigned once the equipment was active at that time. Correct the status first.",
+        "withoutStatus_other": "{{count}} selected activities can only be assigned once the equipment was active at that time. Correct the status first.",
+        "limit": "At most {{max}} at a time. The others stay open afterwards.",
+        "chooseOne": "Select at least one activity.",
+        "approve": "Assign selection ({{count}})",
+        "reject": "Reject selection ({{count}})",
+        "reason": {
+          "ambiguous": "Several pieces of equipment are possible, also: {{others}}",
+          "timeChanged": "The start time of the activity has changed. The proposal was made for {{date}}.",
+          "statusUnknown": "The status of the equipment at this time is not known.",
+          "inactive": "The equipment was not active then. Status: {{state}}",
+          "unconfirmed": "Clear, but not confirmed yet"
+        }
       },
       "rotation": {
+        "concerns": "Concerns {{name}}",
+        "addMounting": "Add past mounting for {{name}}",
+        "dismiss": "Dismiss",
         "dismissed": "Dismiss case: {{point}}",
         "dismissEffect": "The case counts as settled. The rotation, mountings and measurements stay as they are. You can cancel this in the history."
       },
       "problems": {
+        "start": "Enter a start in the past.",
+        "end": "Enter an end in the past.",
+        "typeSince": "Enter when the part type applies from.",
+        "value": "Enter the value as a number of zero or more.",
+        "nothing": "Choose at least one part, or change the type or status of the equipment.",
+        "positions": "Choose a position for every selected part.",
+        "gearType": "Choose an equipment type.",
+        "destination": "Choose the destination part.",
+        "sameIdentity": "Confirm that both entries describe the same part.",
         "mounts": "Enter the place, position and period of every mounting.",
         "readings": "Choose a reading for every metric."
       }
@@ -7987,10 +8176,58 @@
       }
     },
     "parts": {
+      "unknownCount_other": "{{count}} unknown statuses",
+      "unknownCount_one": "{{count}} unknown status",
+      "rotationCount_other": "{{count}} rotations due",
+      "rotationCount_one": "{{count}} rotation due",
+      "measurementCount_other": "{{count}} measurement warnings",
+      "measurementCount_one": "{{count}} measurement warning",
+      "maintenanceCount_other": "{{count}} open maintenance tasks",
+      "maintenanceCount_one": "{{count}} open maintenance task",
+      "title": "Parts",
+      "search": "Part, model or number",
+      "filterMount": "Mounting status",
+      "filterPosition": "Position",
+      "allPositions": "All positions",
+      "withoutPosition": "Without position",
+      "positionInLayout": "{{position}} ({{layout}})",
+      "filterMaintenance": "Maintenance status",
+      "columns": "Visible metrics",
+      "layoutTitle": "Parts layout",
+      "layout": {
+        "groups": "Groups",
+        "table": "Table",
+        "split": "With details"
+      },
+      "mount": {
+        "all": "All parts",
+        "current": "Currently mounted",
+        "period": "Mounted in period",
+        "former": "Previously mounted",
+        "asOf": "Mounted on snapshot date"
+      },
+      "maintenanceFilter": {
+        "all": "All maintenance statuses",
+        "due": "Due",
+        "warning": "Due soon",
+        "measurement": "Measurement warning",
+        "unknown": "Unknown status",
+        "none": "Without regular maintenance"
+      },
+      "matches_one": "{{count}} part",
+      "matches_other": "{{count}} parts",
+      "inStoredAssemblies_one": "{{count}} part is in a stored assembly.",
+      "inStoredAssemblies_other": "{{count}} parts are in stored assemblies.",
       "loading": "Loading parts…",
       "loadMore": "Load more",
+      "noMatches": "No parts match these filters.",
+      "empty": "No parts to show.",
+      "clearFilters": "Clear filters",
       "otherGroup": "Other parts",
       "unnamedPart": "Part",
+      "toggleChildren": "Subparts of {{name}}",
+      "todayAt": "Today on {{name}}",
+      "todayState": "Status today",
       "status": {
         "new": "Never mounted",
         "mounted": "Mounted",
@@ -8029,12 +8266,34 @@
         "install": "Fit {{type}}",
         "pour": "Fill with {{type}}"
       },
+      "moreActions": "More actions for {{name}}",
+      "back": "Back to parts",
+      "detailTitle": "Part details",
+      "detailTabs": "Part detail sections",
+      "tabs": {
+        "maintenance": "Maintenance",
+        "usage": "Usage",
+        "history": "History",
+        "measurements": "Measurements",
+        "documents": "Photos and documents"
+      },
       "noDocuments": "No documents",
       "downloadDocument": "Download {{name}}",
       "downloadFailed": "The document could not be downloaded.",
       "attachDocument": "Add document",
       "uploadFailed": "The document could not be uploaded.",
+      "usage": {
+        "period": "In period",
+        "lifetime": "Lifetime",
+        "mount": "Since mounting",
+        "direct": "Since attachment"
+      },
+      "opening": "Opening balance {{value}} on {{date}}",
+      "unattributed": "{{value}} unattributed",
+      "confirmed": "{{value}} confirmed",
       "noEvidence": "No matching activities",
+      "evidence": "Show activities",
+      "evidenceFor": "Show activities for {{metric}}",
       "evidenceCount_one": "{{count}} activity found",
       "evidenceCount_other": "{{count}} activities found",
       "source": {
@@ -8049,8 +8308,21 @@
       "countedAtFirstActivity": "Open first counted leg",
       "overrides": "Assignment corrections",
       "fill": {
-        "initialUnknown": "Unknown"
+        "initial": "Initial fill",
+        "initialUnknown": "Unknown",
+        "refilled": "Total added",
+        "lastRefill": "Last refill",
+        "since": "Filled since {{date}} ({{ago}})",
+        "refills_one": "{{count}} refill since",
+        "refills_other": "{{count}} refills since",
+        "noRefills": "not refilled since",
+        "sinceUnknown": "Fill date unknown",
+        "refillCount_one": "{{count}} refill",
+        "refillCount_other": "{{count}} refills",
+        "noRefillCount": "no refills"
       },
+      "events": "Changes",
+      "noEvents": "No changes in this period",
       "timeline": {
         "title": "Mounting timeline",
         "chart": "Timeline",
@@ -8080,9 +8352,16 @@
         "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
         "legendOpen": "Start or end open"
       },
+      "filterGroup": "Part type",
+      "allGroups": "All part types",
+      "filterStatus": "Where the parts are",
+      "statusChip": "{{label}} · {{count}}",
       "recordFor": "Log maintenance for {{name}}",
       "recordReadingFor": "Record a reading for {{name}}",
       "editFor": "Edit {{name}}",
+      "lastMeasurement": "Latest reading",
+      "showAllMeasurements": "Show all",
+      "lifetimeUsage": "Total usage",
       "measurements": {
         "title": "Measurement series",
         "addSeries": "New series",
@@ -8090,6 +8369,16 @@
         "editReading": "Edit reading from {{date}}",
         "chart": "Trend of {{name}}",
         "beyondLimit": "{{value}} · wear limit reached"
+      },
+      "usageByEquipment": "Usage per equipment",
+      "otherEquipment": "Other equipment",
+      "editMasterData": "Edit master data",
+      "openSetupPart": "{{value}}: open {{name}}",
+      "assembly": {
+        "title": "Assembly",
+        "empty": "No parts attached yet.",
+        "attachStored": "Attach from stock",
+        "createNew": "Add a new part"
       },
       "attach": {
         "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
@@ -8099,6 +8388,16 @@
         "next": "Next",
         "fromStock": "Fit a part from storage"
       },
+      "work": {
+        "title": "Work on the assembly",
+        "lastRefill": "Last refilled · {{date}}",
+        "lastRefillVolume": "Last refilled · {{volume}} · {{date}}"
+      },
+      "since": "Since {{date}}",
+      "searchPlaceholder": "Search parts",
+      "filters": "Filters",
+      "filtersActive": "Filters · {{count}}",
+      "showResults": "Show results",
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",
@@ -8122,9 +8421,31 @@
         },
         "bought": "bought {{ago}}"
       },
+      "latestReading": "{{name}}: {{value}}",
+      "mountedNow": "Mounted now",
       "places": {
         "stored": "Used and stored",
-        "archive": "Archive"
+        "archive": "Archive",
+        "free": "Free parts",
+        "freeAll": "No restriction",
+        "showAll_one": "Show the one part",
+        "showAll_other": "Show all {{count}} parts",
+        "mountedInstead_one": "{{count}} part is mounted.",
+        "mountedInstead_other": "{{count}} parts are mounted.",
+        "empty": {
+          "available": "No free parts.",
+          "new": "Every part has been mounted before.",
+          "stored": "No used part is stored.",
+          "mounted": "No part is mounted.",
+          "retired": "No part has been retired yet.",
+          "unknown": "No part has an unclear mounting."
+        }
+      },
+      "condition": {
+        "label": "Condition when bought",
+        "all": "New and used",
+        "new": "Bought new",
+        "used": "Bought used"
       },
       "positions": {
         "front": "{{part}}, front",
@@ -8168,6 +8489,8 @@
       "equipmentOn": "Equipment on {{date}}",
       "snapshotDay": "Snapshot date",
       "currentEquipment": "Current equipment",
+      "partOn": "State of this part on {{date}}",
+      "leavePartDay": "Leave this date",
       "activityStart": "Equipment at activity start",
       "invalidRange": "Enter a valid start and end date in chronological order.",
       "invalidSnapshot": "Choose today or an earlier date.",
@@ -8204,9 +8527,19 @@
       },
       "zone": {
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
+      },
+      "errors": {
+        "openingValues": "Opening balances must be zero or greater. Enter the activity count as a whole number."
       }
     },
     "history": {
+      "title": "History",
+      "tabs": {
+        "intervals": "Mounting history",
+        "operations": "Operations",
+        "evidence": "Activities",
+        "audit": "Correction trail"
+      },
       "actions": {
         "retroactive": "Add a past operation",
         "snapshot": "Show equipment at this time",
@@ -8223,7 +8556,15 @@
         "partialReplacement": "Partial replacement",
         "repair": "Repair"
       },
+      "filters": {
+        "all": "All operations",
+        "mounts": "Mounts and status",
+        "wear": "Work and measurements",
+        "costs": "Costs",
+        "other": "Other operations"
+      },
       "event": {
+        "filter": "Operation type",
         "order": "Entry {{order}} at this time",
         "others_one": "and {{count}} more part",
         "others_other": "and {{count}} more parts",
@@ -8239,6 +8580,20 @@
         "readingValue": "Reading · {{value}}",
         "stockCost": "Booked to stock",
         "mergedCosts": "Duplicate bookings were merged",
+        "empty": "No operations in this selection.",
+        "noLoadedMatches": "No matching operations in the records loaded so far.",
+        "swap": "Replacement",
+        "mounting": "Mounting",
+        "removal": "Removal",
+        "replacedBy": "replaced by",
+        "inPart": "in {{name}}",
+        "gearReading": "Total for {{name}} · {{value}}",
+        "removedUsage": "{{name}} since {{date}} · {{value}}",
+        "before": "Last activity before",
+        "after": "First activity after",
+        "details_one": "Details and correction",
+        "details_other": "Details and correction · {{count}} entries",
+        "showMore": "Show {{count}} more",
         "movedTo": "to",
         "unchangedValues": "No displayed detail changed.",
         "rotation": {
@@ -8247,16 +8602,95 @@
           "dissolve": "Group dissolved"
         }
       },
+      "interval": {
+        "empty": "No mounting periods in this selection.",
+        "details": "Mounting period",
+        "open": "Still mounted",
+        "openDetails": "Open period details",
+        "selectedUsage": "Usage in the selected range",
+        "wholeUsage": "Usage over the whole mounting period",
+        "showWhole": "Show whole mounting period",
+        "limitToSelection": "Limit to selected range",
+        "removalReason": "Removal reason · {{reason}}",
+        "unknownCount_one": "{{count}} historical record to clarify",
+        "unknownCount_other": "{{count}} historical records to clarify",
+        "resolveInReview": "Resolve under “Check assignments”"
+      },
+      "usage": {
+        "opening": "Includes opening balance"
+      },
       "activity": {
         "before": "Before the activity",
         "after": "After the activity",
-        "untitled": "Activity"
+        "empty": "No activity evidence in this selection.",
+        "suppressed": "Excluded because a more specific recording is assigned.",
+        "provisional": "Provisional assignment",
+        "countedAt": "The use is counted with its first eligible recording.",
+        "driftTitle": "Activity time changed",
+        "driftHelp": "The recorded workshop time stays fixed until you confirm a correction.",
+        "lostTitle": "Linked activity missing",
+        "lostHelp": "These operations are tied to an activity that no longer exists or has no time. Their recorded time still applies. Keep it without the activity or correct it.",
+        "recorded": "Recorded · {{at}}",
+        "current": "Current activity boundary · {{at}}",
+        "chooseDrifts": "Select the operations to align with their current activity boundaries.",
+        "chooseOne": "Choose at least one operation.",
+        "untitled": "Activity",
+        "choose": "Whose activities do you want to see?",
+        "choosePlaceholder": "Choose equipment or a part"
+      },
+      "audit": {
+        "empty": "No recorded corrections or cancellations in this selection.",
+        "entry": "Entry {{number}}",
+        "cancelled": "Cancellation recorded",
+        "recordedVersion": "Saved version",
+        "relatesTo": "Refers to",
+        "viewOriginal": "Open earlier version",
+        "order": "The entries recorded last come first. The date of an entry says when the change applies.",
+        "tookBack": "Taken back"
       },
       "correction": {
+        "editTitle": "Correct operation",
+        "cancelTitle": "Cancel operation",
+        "cancelHelp": "The preview checks the entire operation and its later effects.",
+        "related": "Related operations",
+        "relatedHelp": "Choose any related changes explicitly. The preview checks the resulting history.",
+        "disposition": "Action for this operation",
+        "keep": "Keep operation",
         "readOnly": "Recorded for reference",
-        "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link."
+        "specialized": "Open the original feature to edit this operation.",
+        "intervening": "Recorded between the two times",
+        "relationships": {
+          "reference": "Direct reference",
+          "batch": "Recorded together",
+          "later": "Later related operation"
+        },
+        "orderPreserved": "The original order applies at the same instant unless you choose an operation to precede.",
+        "keepAnchor": "Keep the activity link for this time",
+        "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link.",
+        "state": "Recorded state",
+        "reason": "Reason",
+        "notIncluded": "Was not part of this operation",
+        "noPart": "Keep at least one part in the operation, or cancel the whole operation.",
+        "count": "Number of pieces",
+        "volume": "Quantity in {{unit}}",
+        "note": "Note",
+        "description": "Work performed",
+        "measurement": "Reading",
+        "loading": "The details of this operation have not loaded yet.",
+        "loadingCosts": "Loading bookings for this cancellation…",
+        "decideCostBelow": "Decide the fate of this booking below.",
+        "replacementFollower": "This later operation affects the replacement or fill. Decide in the preview how to handle it if it remains dependent.",
+        "remains": "“{{name}}” stays in your inventory. Only the mounting is undone.",
+        "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone.",
+        "seriesCancelled": "This reading belongs to “{{name}}”. Keep the series to correct it, or cancel the reading as well.",
+        "shareAboveOpening": "{{value}} of it are recorded since {{date}}, more than this opening balance. Correct or cancel the entry “{{entry}}” as well."
       },
       "route": {
+        "previousSelection": "Showing the last valid selection.",
+        "finding": "Finding the linked operation…",
+        "missing": "The linked operation is unavailable in this history.",
+        "outsideRange": "The linked operation is outside the selected period.",
+        "moreConflicts": "Show more records to clarify",
         "loadFailed": "This could not be loaded."
       }
     },

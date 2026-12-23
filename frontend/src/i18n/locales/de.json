@@ -6661,13 +6661,26 @@
     },
     "review": {
       "title": "Zuordnungen prüfen",
+      "loading": "Prüffälle werden geladen …",
+      "empty": "Keine offenen Prüffälle.",
+      "retry": "Prüffälle neu laden",
       "select": "Auswählen …",
+      "later": "Später prüfen",
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",
       "openTasks": "Wartungsplan öffnen",
+      "openHistory": "Historie öffnen",
       "openActivity": "Aktivität öffnen",
       "openRules": "Regel öffnen",
+      "openDocuments": "Belegprüfung öffnen",
+      "documents": "Belegvorschläge",
       "documentNumber": "Beleg {{number}}",
+      "approveDocument": "Vorschlag zur Freigabe prüfen",
+      "proposals": "Zuordnungsvorschläge",
+      "assignmentConflicts": "Widersprüchliche Zuordnungen",
+      "historyConflicts": "Historische Prüffälle",
+      "legacyCount_one": "{{count}} Eintrag",
+      "legacyCount_other": "{{count}} Einträge",
       "legacyHelp": {
         "balance_conflict": "Der gespeicherte Gesamtwert passt nicht zur Nutzung aus deinen Aktivitäten. Lege fest, ab wann welcher Stand gilt.",
         "invalid_total": "Der gespeicherte Gesamtwert war ungültig, zum Beispiel negativ, und wurde nicht übernommen. Bis du einen Anfangsstand erfasst, zählt nur die Nutzung aus deinen Aktivitäten.",
@@ -6701,9 +6714,71 @@
         "positions_unresolved": "Einige montierte Teile haben noch keine Position. Ordne sie in der Teileliste zu."
       },
       "openBookings": "Buchungen öffnen",
+      "anchorChanged": "Die Aktivitätszeit weicht vom erfassten Werkstattvorgang ab.",
+      "anchorLost": "Die Aktivität, an der dieser Werkstattvorgang hängt, fehlt oder hat keine Zeit mehr.",
       "gear": "Ausrüstung",
       "position": "Position",
       "noSlots": "Hier gibt es keine passende Position für diese Teileart.",
+      "metric": "Kennzahl",
+      "currentStatus": "Status der Ausrüstung oder des Teils",
+      "classification": {
+        "componentOnly": "Teiletyp als Ausrüstung erfasst",
+        "ambiguous": "Mehrdeutiger Typ",
+        "unknown": "Unbekannter Typ"
+      },
+      "takeover": {
+        "completed": "Werkstatthistorie aktiv seit {{date}} ({{zone}})",
+        "impact": "Übernahmebericht",
+        "reportAt": "Übernahme am {{date}} ({{zone}})",
+        "completedCurrency_one": "{{count}} Betrag ohne Währung in {{currency}} übernommen, der einzigen Währung deines Kontos.",
+        "completedCurrency_other": "{{count}} Beträge ohne Währung in {{currency}} übernommen, der einzigen Währung deines Kontos.",
+        "completedPayers_one": "{{count}} Buchung (Kauf oder Service) der einzigen Ausrüstung des Teils oder dem Lager zugeordnet.",
+        "completedPayers_other": "{{count}} Buchungen (Käufe oder Services) der einzigen Ausrüstung des Teils oder dem Lager zugeordnet.",
+        "templates_one": "{{count}} Eintrag hat die einzige passende Vorlage seines Typs erhalten.",
+        "templates_other": "{{count}} Einträge haben die einzige passende Vorlage ihres Typs erhalten.",
+        "costCurrency": "Betrag in {{currency}}",
+        "gearUsage": "Ausrüstung · {{metric}}",
+        "partUsage": "Teile · {{metric}}",
+        "counts": {
+          "gear": "Ausrüstungsstücke",
+          "parts": "Teilexemplare",
+          "assignments": "Datierte Montagen (alt)",
+          "activityAssignments": "Aktivitätszuordnungen",
+          "swaps": "Wechselnachweise",
+          "rotations": "Rotationsgruppen",
+          "members": "Rotationsmitglieder",
+          "costs": "Buchungen für Käufe und Service",
+          "unknownCurrency": "Buchungen mit unbekannter Währung"
+        },
+        "automatic": "Automatisch übernommen. Verglichen werden deine bisherigen Summen mit denen der Werkstatthistorie.",
+        "explanations": {
+          "rotation_double_count_removed": "Rotation: doppelt gezählte Nutzung entfernt ({{delta}}, {{entries}})",
+          "recorded_usage_added": "Erfasste Aktivitäten übernommen ({{delta}}, {{entries}})",
+          "invalid_total_removed": "Ungültige Gesamtwerte durch erfasste Aktivitäten ersetzt ({{delta}}, {{entries}})",
+          "time_recounted": "Betriebsstunden ohne Pausen neu berechnet ({{delta}}, {{entries}})"
+        },
+        "entries": {
+          "part_one": "{{count}} Teil",
+          "part_other": "{{count}} Teile",
+          "gear_one": "{{count}} Ausrüstungsstück",
+          "gear_other": "{{count}} Ausrüstungsstücke"
+        },
+        "fills_one": "{{count}} Füllung übernommen, {{inAssembly}} davon im Teil, Erstfüllung unbekannt.",
+        "fills_other": "{{count}} Füllungen übernommen, {{inAssembly}} davon im Teil, Erstfüllung unbekannt.",
+        "positionsPlaced_one": "{{count}} Position zugeordnet.",
+        "positionsPlaced_other": "{{count}} Positionen zugeordnet.",
+        "additions": "Ergänzt und geändert",
+        "unchanged": "Alle Summen sind gleich geblieben.",
+        "openTitle": "Offene Fälle",
+        "openCases_one": "{{count}} Fall aus deinen bisherigen Daten braucht noch deine Entscheidung. Du findest ihn weiter unten.",
+        "openCases_other": "{{count}} Fälle aus deinen bisherigen Daten brauchen noch deine Entscheidung. Du findest sie weiter unten.",
+        "casesSettled_one": "Der Fall aus der Übernahme ist geklärt.",
+        "casesSettled_other": "Alle {{count}} Fälle aus der Übernahme sind geklärt.",
+        "noCases": "Aus deinen bisherigen Daten ist nichts offen.",
+        "allTotals": "Alle Summen vergleichen",
+        "sharedActivities": "Eine Aktivität zählt bei jeder Ausrüstung und jedem Teil mit, das dabei war. Die Summen sind deshalb höher als das, was du tatsächlich zurückgelegt hast.",
+        "changeZone": "Zeitzone ändern"
+      },
       "time": {
         "start": "Beginn",
         "end": "Ende",
@@ -6746,7 +6821,12 @@
       "fact": {
         "status": "Status korrigieren",
         "opening": "Anfangsstand erfassen",
-        "estimated": "Geschätzt"
+        "explain": "Gib einen belegten Zeitpunkt in {{zone}} ein. Prüfe die Folgen in der Vorschau.",
+        "endState": "Status nach diesem Zeitraum",
+        "amount": "Wert",
+        "amountUnit": "Wert ({{unit}})",
+        "estimated": "Geschätzt",
+        "alsoApprove": "Auch diese Aktivität der Ausrüstung zuordnen"
       },
       "legacy": {
         "unknownName": "Bestandseintrag",
@@ -6809,19 +6889,128 @@
         "conversionStaleMount": "Der Montagenachweis hat sich geändert",
         "conversionStaleEvent": "Der Ereignisnachweis hat sich geändert"
       },
+      "restore": {
+        "title": "Wiederherstellung aus einem Backup",
+        "reasons": {
+          "history_differs": {
+            "title": "Ausrüstung aus dem Backup nicht übernommen",
+            "text": "Die Werkstatthistorie im Backup weicht von der Historie dieses Kontos ab. Die vorhandene Historie wurde behalten, alles andere aus dem Backup wurde wiederhergestellt."
+          },
+          "legacy_into_history": {
+            "title": "Ausrüstung aus dem Backup nicht übernommen",
+            "text": "Das Backup stammt aus der Zeit vor der Werkstatthistorie, dieses Konto führt seine Ausrüstung aber schon darin. Die vorhandene Historie wurde behalten, alles andere aus dem Backup wurde wiederhergestellt."
+          },
+          "own_equipment": {
+            "title": "Ausrüstung aus dem Backup nicht übernommen",
+            "text": "Dieses Konto hat eigene Ausrüstung, die noch umgestellt wird; die Werkstatthistorie aus dem Backup lässt sich damit nicht zusammenführen. Die vorhandene Ausrüstung wurde behalten, alles andere aus dem Backup wurde wiederhergestellt."
+          },
+          "incomplete_archive": {
+            "title": "Werkstatthistorie aus dem Backup unvollständig",
+            "text": "Einige Werkstatteinträge des Backups ließen sich nicht übernehmen. Die Ausrüstung aus dem Backup wurde behalten und wie bei einem älteren Backup umgestellt, ohne ihre bisherige Werkstatthistorie."
+          },
+          "other": {
+            "title": "Backup nicht vollständig übernommen",
+            "text": "Ein Teil der Werkstattdaten aus dem Backup wurde nicht übernommen. Die vorhandene Historie wurde behalten."
+          }
+        },
+        "recordedAt": "Wiederhergestellt am {{date}}",
+        "exportedAt": "Backup vom {{date}}",
+        "skipped_one": "{{count}} Eintrag aus dem Backup nicht übernommen",
+        "skipped_other": "{{count}} Einträge aus dem Backup nicht übernommen",
+        "failed_one": "{{count}} Eintrag ließ sich nicht übernehmen",
+        "failed_other": "{{count}} Einträge ließen sich nicht übernehmen",
+        "dismiss": "Erledigt",
+        "dismissFor": "Hinweis „{{reason}}“ als erledigt markieren",
+        "dismissFailed": "Der Hinweis ließ sich nicht schließen. Versuche es noch einmal."
+      },
       "unproven": {
-        "place": "Einbau unklar"
+        "place": "Einbau unklar",
+        "unknownType": "Unbekannte Teileart: „{{text}}“",
+        "chooseType": "Teileart wählen",
+        "typeTitle": "Teileart für {{name}} wählen",
+        "original": "Text aus dem Import: „{{text}}“",
+        "afterType": "Danach steht das Teil bei {{gear}} als unklar, bis du die Montage prüfst.",
+        "list": "Teile ohne erkannte Teileart"
       },
       "holder": "Ausrüstung oder Baugruppe",
       "assemblies": "Baugruppen",
       "mounting": {
-        "add": "Montage nachtragen"
+        "add": "Montage nachtragen",
+        "addTitle": "Montage nachtragen: {{name}}",
+        "correctTitle": "Montage korrigieren: {{name}}",
+        "explain": "Gib an, wo das Teil war und ab wann.",
+        "presumed": "Vermutlich an {{gear}}: So steht es in den bisherigen Daten. Der Zeitraum ist nicht belegt.",
+        "recorded": "Eingetragen: {{place}}, {{period}}",
+        "type": "Teileart",
+        "typeSince": "Teileart gilt ab",
+        "sinceMounting": "Beginn dieser Montage",
+        "sinceDate": "Früheres Datum",
+        "typeLate": "Die Teileart muss spätestens ab dem Beginn der Montage gelten.",
+        "reversed": "Das Ende muss nach dem Beginn liegen.",
+        "neighbours": "Teile direkt davor und danach",
+        "together": "Wechsel gemeinsam verschieben",
+        "gap": "Nur dieses Teil ändern; dazwischen kann eine Lücke bleiben",
+        "preview": "Zeiten gelten in {{zone}}. Die Vorschau zeigt die Folgen und die Nutzung je Montage.",
+        "previewOpen": "Ohne Ende gilt die Montage bis zum nächsten eingetragenen Wechsel. Zeiten gelten in {{zone}}. Die Vorschau zeigt die Folgen und die Nutzung je Montage.",
+        "changeType": "Teileart ändern"
+      },
+      "start": {
+        "title": "Beginn festlegen: {{name}}",
+        "explain": "Lege fest, ab wann die Ausrüstung mit den gewählten Teilen in Gebrauch war. Spätere Einträge bleiben erhalten.",
+        "earliest": "Früheste erfasste Nutzung: {{date}}",
+        "noEvidence": "Für diese Ausrüstung ist noch keine Nutzung erfasst.",
+        "type": "Art der Ausrüstung",
+        "active": "Ausrüstung ist ab diesem Zeitpunkt aktiv",
+        "parts": "Teile, die von Beginn an montiert waren",
+        "all": "Alle mit bekannter Position auswählen",
+        "recorded": "Bisher ab {{date}} eingetragen",
+        "positionOf": "Position von {{name}}",
+        "noPosition": "Keine passende Position. Trage die Montage einzeln nach.",
+        "untyped_one": "{{count}} weiteres Teil braucht zuerst eine Teileart.",
+        "untyped_other": "{{count}} weitere Teile brauchen zuerst eine Teileart."
+      },
+      "assignment": {
+        "selected_one": "{{selected}} von {{count}} Aktivität ausgewählt",
+        "selected_other": "{{selected}} von {{count}} Aktivitäten ausgewählt",
+        "open_one": "{{count}} Vorschlag ist nicht eindeutig und braucht deine Entscheidung.",
+        "open_other": "{{count}} Vorschläge sind nicht eindeutig und brauchen deine Entscheidung.",
+        "entries": "Einzelne Aktivitäten",
+        "all": "Alle im Zeitraum auswählen",
+        "select": "{{title}}, {{date}}",
+        "parts_one": "zählt auch für {{count}} Teil",
+        "parts_other": "zählt auch für {{count}} Teile",
+        "counts": "Jede Aktivität zählt einmal für {{gear}} und einmal für jedes Teil, das dabei montiert war.",
+        "withoutStatus_one": "{{count}} ausgewählte Aktivität lässt sich erst zuordnen, wenn die Ausrüstung zu dieser Zeit aktiv war. Korrigiere dafür den Status.",
+        "withoutStatus_other": "{{count}} ausgewählte Aktivitäten lassen sich erst zuordnen, wenn die Ausrüstung zu dieser Zeit aktiv war. Korrigiere dafür den Status.",
+        "limit": "Höchstens {{max}} auf einmal. Die übrigen bleiben danach offen.",
+        "chooseOne": "Wähle mindestens eine Aktivität aus.",
+        "approve": "Auswahl zuordnen ({{count}})",
+        "reject": "Auswahl ablehnen ({{count}})",
+        "reason": {
+          "ambiguous": "Mehrere Ausrüstungen kommen infrage, auch: {{others}}",
+          "timeChanged": "Die Startzeit der Aktivität hat sich geändert. Vorgeschlagen wurde für {{date}}.",
+          "statusUnknown": "Für diesen Zeitpunkt ist kein Status der Ausrüstung bekannt.",
+          "inactive": "Die Ausrüstung war da nicht aktiv. Status: {{state}}",
+          "unconfirmed": "Eindeutig, aber noch nicht bestätigt"
+        }
       },
       "rotation": {
+        "concerns": "Betrifft {{name}}",
+        "addMounting": "Montage für {{name}} nachtragen",
+        "dismiss": "Verwerfen",
         "dismissed": "Prüffall verwerfen: {{point}}",
         "dismissEffect": "Der Fall gilt als erledigt. Rotation, Montagen und Messungen bleiben, wie sie sind. In der Historie kannst du das stornieren."
       },
       "problems": {
+        "start": "Gib einen Beginn in der Vergangenheit an.",
+        "end": "Gib ein Ende in der Vergangenheit an.",
+        "typeSince": "Gib an, ab wann die Teileart gilt.",
+        "value": "Gib den Wert als Zahl ab null an.",
+        "nothing": "Wähle mindestens ein Teil aus oder ändere Art oder Status der Ausrüstung.",
+        "positions": "Wähle für jedes ausgewählte Teil eine Position.",
+        "gearType": "Wähle einen Ausrüstungstyp.",
+        "destination": "Wähle das Zielteil.",
+        "sameIdentity": "Bestätige, dass beide Einträge dasselbe Teil bezeichnen.",
         "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an.",
         "readings": "Wähle für jede Kennzahl einen Stand."
       }
@@ -7987,10 +8176,58 @@
       }
     },
     "parts": {
+      "unknownCount_other": "{{count}} unklare Stände",
+      "unknownCount_one": "{{count}} unklarer Stand",
+      "rotationCount_other": "{{count}} Rotationen fällig",
+      "rotationCount_one": "{{count}} Rotation fällig",
+      "measurementCount_other": "{{count}} Messhinweise",
+      "measurementCount_one": "{{count}} Messhinweis",
+      "maintenanceCount_other": "{{count}} offene Wartungen",
+      "maintenanceCount_one": "{{count}} offene Wartung",
+      "title": "Teile",
+      "search": "Teil, Modell oder Nummer",
+      "filterMount": "Montagezustand",
+      "filterPosition": "Position",
+      "allPositions": "Alle Positionen",
+      "withoutPosition": "Ohne Position",
+      "positionInLayout": "{{position}} ({{layout}})",
+      "filterMaintenance": "Wartungsstand",
+      "columns": "Kennzahlen einblenden",
+      "layoutTitle": "Teileansicht",
+      "layout": {
+        "groups": "Gruppen",
+        "table": "Tabelle",
+        "split": "Mit Details"
+      },
+      "mount": {
+        "all": "Alle Teile",
+        "current": "Aktuell montiert",
+        "period": "Im Zeitraum montiert",
+        "former": "Früher montiert",
+        "asOf": "Am Stichtag montiert"
+      },
+      "maintenanceFilter": {
+        "all": "Alle Wartungsstände",
+        "due": "Fällig",
+        "warning": "Bald fällig",
+        "measurement": "Messwarnung",
+        "unknown": "Stand unklar",
+        "none": "Ohne regelmäßige Wartung"
+      },
+      "matches_one": "{{count}} Teil",
+      "matches_other": "{{count}} Teile",
+      "inStoredAssemblies_one": "{{count}} Teil steckt in einer eingelagerten Baugruppe.",
+      "inStoredAssemblies_other": "{{count}} Teile stecken in eingelagerten Baugruppen.",
       "loading": "Teile werden geladen …",
       "loadMore": "Mehr laden",
+      "noMatches": "Keine Teile passen zu diesen Filtern.",
+      "empty": "Keine Teile vorhanden.",
+      "clearFilters": "Filter aufheben",
       "otherGroup": "Weitere Teile",
       "unnamedPart": "Teil",
+      "toggleChildren": "Unterteile von {{name}}",
+      "todayAt": "Heute an {{name}}",
+      "todayState": "Stand heute",
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",
@@ -8029,12 +8266,34 @@
         "install": "{{type}} einbauen",
         "pour": "{{type}} einfüllen"
       },
+      "moreActions": "Weitere Aktionen für {{name}}",
+      "back": "Zurück zu den Teilen",
+      "detailTitle": "Teiledetails",
+      "detailTabs": "Bereiche der Teiledetails",
+      "tabs": {
+        "maintenance": "Wartung",
+        "usage": "Nutzung",
+        "history": "Historie",
+        "measurements": "Messwerte",
+        "documents": "Fotos und Dokumente"
+      },
       "noDocuments": "Keine Dokumente",
       "downloadDocument": "{{name}} herunterladen",
       "downloadFailed": "Das Dokument konnte nicht heruntergeladen werden.",
       "attachDocument": "Dokument hinzufügen",
       "uploadFailed": "Das Dokument konnte nicht hochgeladen werden.",
+      "usage": {
+        "period": "Im Zeitraum",
+        "lifetime": "Insgesamt",
+        "mount": "Seit Montage",
+        "direct": "Seit direkter Montage"
+      },
+      "opening": "Anfangsstand {{value}} am {{date}}",
+      "unattributed": "{{value}} ohne Zuordnung",
+      "confirmed": "{{value}} bestätigt",
       "noEvidence": "Keine passenden Aktivitäten",
+      "evidence": "Aktivitäten anzeigen",
+      "evidenceFor": "Aktivitäten für {{metric}} anzeigen",
       "evidenceCount_one": "{{count}} passende Aktivität",
       "evidenceCount_other": "{{count}} passende Aktivitäten",
       "source": {
@@ -8049,8 +8308,21 @@
       "countedAtFirstActivity": "Ersten gezählten Abschnitt öffnen",
       "overrides": "Korrekturen der Zuordnung",
       "fill": {
-        "initialUnknown": "Unbekannt"
+        "initial": "Erstfüllung",
+        "initialUnknown": "Unbekannt",
+        "refilled": "Insgesamt nachgefüllt",
+        "lastRefill": "Zuletzt nachgefüllt",
+        "since": "Befüllt seit {{date}} ({{ago}})",
+        "refills_one": "seither {{count}}× nachgefüllt",
+        "refills_other": "seither {{count}}× nachgefüllt",
+        "noRefills": "seither nicht nachgefüllt",
+        "sinceUnknown": "Füllbeginn unbekannt",
+        "refillCount_one": "{{count}}× nachgefüllt",
+        "refillCount_other": "{{count}}× nachgefüllt",
+        "noRefillCount": "nicht nachgefüllt"
       },
+      "events": "Änderungen",
+      "noEvents": "Keine Änderungen im Zeitraum",
       "timeline": {
         "title": "Montagezeitleiste",
         "chart": "Zeitleiste",
@@ -8080,9 +8352,16 @@
         "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
         "legendOpen": "Beginn oder Ende offen"
       },
+      "filterGroup": "Teiletyp",
+      "allGroups": "Alle Teiletypen",
+      "filterStatus": "Wo die Teile sind",
+      "statusChip": "{{label}} · {{count}}",
       "recordFor": "Wartung für {{name}} erfassen",
       "recordReadingFor": "Messwert für {{name}} erfassen",
       "editFor": "{{name}} bearbeiten",
+      "lastMeasurement": "Letzte Messung",
+      "showAllMeasurements": "Alle ansehen",
+      "lifetimeUsage": "Gesamtnutzung",
       "measurements": {
         "title": "Messreihen",
         "addSeries": "Neue Messreihe",
@@ -8090,6 +8369,16 @@
         "editReading": "Messwert vom {{date}} bearbeiten",
         "chart": "Verlauf von {{name}}",
         "beyondLimit": "{{value}} · Verschleißgrenze erreicht"
+      },
+      "usageByEquipment": "Nutzung je Ausrüstung",
+      "otherEquipment": "Andere Ausrüstung",
+      "editMasterData": "Stammdaten bearbeiten",
+      "openSetupPart": "{{value}}: {{name}} öffnen",
+      "assembly": {
+        "title": "Baugruppe",
+        "empty": "Noch keine Teile angebracht.",
+        "attachStored": "Aus dem Lager anbringen",
+        "createNew": "Neues Teil anlegen"
       },
       "attach": {
         "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
@@ -8099,6 +8388,16 @@
         "next": "Weiter",
         "fromStock": "Teil aus dem Lager montieren"
       },
+      "work": {
+        "title": "Arbeiten an der Baugruppe",
+        "lastRefill": "Zuletzt nachgefüllt · {{date}}",
+        "lastRefillVolume": "Zuletzt nachgefüllt · {{volume}} · {{date}}"
+      },
+      "since": "Seit {{date}}",
+      "searchPlaceholder": "Teile suchen",
+      "filters": "Filter",
+      "filtersActive": "Filter · {{count}}",
+      "showResults": "Ergebnisse zeigen",
       "age": {
         "label": "Alter: {{age}}",
         "years_one": "{{count}} Jahr",
@@ -8122,9 +8421,31 @@
         },
         "bought": "gekauft {{ago}}"
       },
+      "latestReading": "{{name}}: {{value}}",
+      "mountedNow": "Jetzt montiert",
       "places": {
         "stored": "Benutzt und eingelagert",
-        "archive": "Archiv"
+        "archive": "Archiv",
+        "free": "Freie Teile",
+        "freeAll": "Keine Einschränkung",
+        "showAll_one": "Das eine Teil anzeigen",
+        "showAll_other": "Alle {{count}} Teile anzeigen",
+        "mountedInstead_one": "{{count}} Teil ist montiert.",
+        "mountedInstead_other": "{{count}} Teile sind montiert.",
+        "empty": {
+          "available": "Keine freien Teile.",
+          "new": "Alle Teile waren schon einmal montiert.",
+          "stored": "Kein benutztes Teil ist eingelagert.",
+          "mounted": "Kein Teil ist montiert.",
+          "retired": "Noch kein Teil ist ausgemustert.",
+          "unknown": "Bei keinem Teil ist der Einbau unklar."
+        }
+      },
+      "condition": {
+        "label": "Kaufzustand",
+        "all": "Neu und gebraucht",
+        "new": "Neu gekauft",
+        "used": "Gebraucht gekauft"
       },
       "positions": {
         "front": "{{part}} vorne",
@@ -8168,6 +8489,8 @@
       "equipmentOn": "Ausstattung am {{date}}",
       "snapshotDay": "Stichtag",
       "currentEquipment": "Aktuelle Ausstattung",
+      "partOn": "Stand dieses Teils am {{date}}",
+      "leavePartDay": "Stichtag verlassen",
       "activityStart": "Ausstattung beim Aktivitätsstart",
       "invalidRange": "Gib ein gültiges Anfangs- und Enddatum in dieser Reihenfolge ein.",
       "invalidSnapshot": "Wähle heute oder einen früheren Tag.",
@@ -8204,9 +8527,19 @@
       },
       "zone": {
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
+      },
+      "errors": {
+        "openingValues": "Anfangsstände müssen mindestens null betragen. Gib die Anzahl der Aktivitäten als ganze Zahl an."
       }
     },
     "history": {
+      "title": "Historie",
+      "tabs": {
+        "intervals": "Montageverlauf",
+        "operations": "Vorgänge",
+        "evidence": "Aktivitäten",
+        "audit": "Korrekturverlauf"
+      },
       "actions": {
         "retroactive": "Nachtrag erfassen",
         "snapshot": "Ausstattung zu diesem Zeitpunkt zeigen",
@@ -8223,7 +8556,15 @@
         "partialReplacement": "Teilersatz",
         "repair": "Reparatur"
       },
+      "filters": {
+        "all": "Alle Vorgänge",
+        "mounts": "Montage und Status",
+        "wear": "Arbeiten und Messungen",
+        "costs": "Kosten",
+        "other": "Weitere Vorgänge"
+      },
       "event": {
+        "filter": "Vorgangsart",
         "order": "{{order}}. Eintrag zu dieser Uhrzeit",
         "others_one": "und {{count}} weiteres Teil",
         "others_other": "und {{count}} weitere Teile",
@@ -8239,6 +8580,20 @@
         "readingValue": "Messwert · {{value}}",
         "stockCost": "Ans Lager gebucht",
         "mergedCosts": "Doppelte Buchungen wurden zusammengeführt",
+        "empty": "Keine Vorgänge in dieser Auswahl.",
+        "noLoadedMatches": "Unter den bisher geladenen Vorgängen gibt es keine Treffer.",
+        "swap": "Wechsel",
+        "mounting": "Montage",
+        "removal": "Ausbau",
+        "replacedBy": "ersetzt durch",
+        "inPart": "in {{name}}",
+        "gearReading": "Gesamtstand {{name}} · {{value}}",
+        "removedUsage": "{{name}} seit {{date}} · {{value}}",
+        "before": "Letzte Aktivität davor",
+        "after": "Erste Aktivität danach",
+        "details_one": "Details und Korrektur",
+        "details_other": "Details und Korrektur · {{count}} Einträge",
+        "showMore": "{{count}} weitere anzeigen",
         "movedTo": "nach",
         "unchangedValues": "Keine angezeigte Angabe geändert.",
         "rotation": {
@@ -8247,16 +8602,95 @@
           "dissolve": "Gruppe aufgelöst"
         }
       },
+      "interval": {
+        "empty": "Keine Montageabschnitte in dieser Auswahl.",
+        "details": "Montageabschnitt",
+        "open": "Weiterhin montiert",
+        "openDetails": "Abschnitt öffnen",
+        "selectedUsage": "Nutzung im gewählten Zeitraum",
+        "wholeUsage": "Nutzung im gesamten Montageabschnitt",
+        "showWhole": "Ganzen Abschnitt zeigen",
+        "limitToSelection": "Auf gewählten Zeitraum begrenzen",
+        "removalReason": "Ausbaugrund · {{reason}}",
+        "unknownCount_one": "{{count}} Historieneintrag zur Klärung",
+        "unknownCount_other": "{{count}} Historieneinträge zur Klärung",
+        "resolveInReview": "Unter „Zuordnungen prüfen“ klären"
+      },
+      "usage": {
+        "opening": "Mit Anfangsstand"
+      },
       "activity": {
         "before": "Vor der Aktivität",
         "after": "Nach der Aktivität",
-        "untitled": "Aktivität"
+        "empty": "Keine Aktivitätsnachweise in dieser Auswahl.",
+        "suppressed": "Wegen einer genauer zugeordneten Aufzeichnung nicht mitgezählt.",
+        "provisional": "Vorläufige Zuordnung",
+        "countedAt": "Der Einsatz zählt bei der ersten passenden Aufzeichnung.",
+        "driftTitle": "Zeit der Aktivität geändert",
+        "driftHelp": "Der erfasste Werkstattzeitpunkt bleibt bestehen, bis du eine Korrektur bestätigst.",
+        "lostTitle": "Verknüpfte Aktivität fehlt",
+        "lostHelp": "Diese Vorgänge hängen an einer Aktivität, die es nicht mehr gibt oder der die Zeit fehlt. Ihr erfasster Zeitpunkt gilt weiter. Behalte ihn ohne die Aktivität bei oder korrigiere ihn.",
+        "recorded": "Erfasst · {{at}}",
+        "current": "Aktuelle Aktivitätsgrenze · {{at}}",
+        "chooseDrifts": "Wähle die Vorgänge, die wieder an ihrer aktuellen Aktivitätsgrenze liegen sollen.",
+        "chooseOne": "Wähle mindestens einen Vorgang.",
+        "untitled": "Aktivität",
+        "choose": "Wessen Aktivitäten möchtest du sehen?",
+        "choosePlaceholder": "Ausrüstung oder Teil wählen"
+      },
+      "audit": {
+        "empty": "Keine Korrekturen oder Stornos in dieser Auswahl.",
+        "entry": "Eintrag {{number}}",
+        "cancelled": "Storno erfasst",
+        "recordedVersion": "Gespeicherter Stand",
+        "relatesTo": "Bezieht sich auf",
+        "viewOriginal": "Früheren Stand öffnen",
+        "order": "Zuletzt erfasste Einträge stehen oben. Das Datum am Eintrag sagt, wann die Änderung gilt.",
+        "tookBack": "Zurückgenommen"
       },
       "correction": {
+        "editTitle": "Vorgang korrigieren",
+        "cancelTitle": "Vorgang stornieren",
+        "cancelHelp": "Die Vorschau prüft den gesamten Vorgang und seine späteren Auswirkungen.",
+        "related": "Zugehörige Vorgänge",
+        "relatedHelp": "Wähle alle zugehörigen Änderungen ausdrücklich. Die Vorschau prüft die daraus entstehende Historie.",
+        "disposition": "Entscheidung zu diesem Vorgang",
+        "keep": "Vorgang beibehalten",
         "readOnly": "Nur zur Nachverfolgung",
-        "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug."
+        "specialized": "Öffne die zugehörige Funktion, um diesen Vorgang zu ändern.",
+        "intervening": "Zwischen den beiden Zeitpunkten erfasst",
+        "relationships": {
+          "reference": "Direkter Bezug",
+          "batch": "Gemeinsam erfasst",
+          "later": "Späterer zugehöriger Vorgang"
+        },
+        "orderPreserved": "Zur selben Uhrzeit gilt die ursprüngliche Reihenfolge, sofern du keinen Vorgang auswählst, vor dem die Änderung stehen soll.",
+        "keepAnchor": "Aktivitätsbezug für diesen Zeitpunkt beibehalten",
+        "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug.",
+        "state": "Erfasster Status",
+        "reason": "Grund",
+        "notIncluded": "War nicht Teil dieses Vorgangs",
+        "noPart": "Lass mindestens ein Teil im Vorgang oder storniere den ganzen Vorgang.",
+        "count": "Stückzahl",
+        "volume": "Menge in {{unit}}",
+        "note": "Notiz",
+        "description": "Durchgeführte Arbeit",
+        "measurement": "Messwert",
+        "loading": "Die Angaben zu diesem Vorgang sind noch nicht geladen.",
+        "loadingCosts": "Buchungen für das Storno werden geladen…",
+        "decideCostBelow": "Entscheide unten, was mit dieser Buchung geschehen soll.",
+        "replacementFollower": "Dieser spätere Vorgang betrifft das Ersatzteil oder die Füllung. Über verbleibende Abhängigkeiten entscheidest du in der Vorschau.",
+        "remains": "„{{name}}“ bleibt in deinem Bestand. Zurückgenommen wird nur die Montage.",
+        "remainAll": "Alle {{count}} Teile bleiben in deinem Bestand. Zurückgenommen wird nur die Montage.",
+        "seriesCancelled": "Dieser Messwert gehört zu „{{name}}“. Behalte die Messreihe, um ihn zu korrigieren, oder storniere ihn ebenfalls.",
+        "shareAboveOpening": "Seit {{date}} sind davon {{value}} vermerkt, mehr als dieser Anfangsstand. Korrigiere oder storniere auch den Eintrag „{{entry}}“."
       },
       "route": {
+        "previousSelection": "Die letzte gültige Auswahl bleibt sichtbar.",
+        "finding": "Verknüpfter Vorgang wird gesucht…",
+        "missing": "Der verknüpfte Vorgang ist in dieser Historie nicht verfügbar.",
+        "outsideRange": "Der verknüpfte Vorgang liegt außerhalb des gewählten Zeitraums.",
+        "moreConflicts": "Weitere Einträge zur Klärung anzeigen",
         "loadFailed": "Das konnte nicht geladen werden."
       }
     },

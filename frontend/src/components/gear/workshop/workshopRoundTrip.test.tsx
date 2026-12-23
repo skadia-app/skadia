@@ -42,6 +42,8 @@ import {
 import { i18n } from '@/i18n/i18n'
 import { authSession, resetAuthSession } from '@/lib/authSession'
 import { gearSchema } from '@/lib/generatedGearSchema'
+import { ReviewCenter } from './review/ReviewCenter'
+import { reviewChange } from './review/reviewModel'
 import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/workshopFakeServer'
 import { usePartDefaults } from './apply/usePartDefaults'
 import { ApplyTemplate } from './apply/ApplyTemplate'
@@ -188,6 +190,7 @@ const mounted = (gearId: string, parentId?: string, slot?: string) => {
   const location = { state: 'mounted', free: false, active: true, reminders: true, gearId, parentId, slot } as const
   return { today: location, at: location }
 }
+const activeState = { state: 'active', free: false, active: true, reminders: true } as const
 const bike = fakeRow('gear', 'bike', 'Tourenrad', 'bike', { scope: 'bike' })
 const wheel = fakeRow('part', 'wheel', 'Laufrad alt', 'bike.wheel', { number: 1, ...mounted('bike') })
 const cassette = fakeRow('part', 'cassette', 'Kassette', 'bike.cassette', { number: 2, ...mounted('bike', 'wheel') })
@@ -620,6 +623,145 @@ describe('personal catalog round trips', () => {
       expect(await screen.findAllByText('Antrieb')).toHaveLength(1)
       editor.unmount()
     }
+  })
+})
+
+describe('review round trips', () => {
+  const t = (key: string, options: Record<string, unknown> = {}) => i18n.t(key, options) as string
+  const legacy = fakeRow('gear', 'legacy-chain', 'Kette alt', 'bike.chain', {
+    classification: 'componentOnly',
+    ...{ today: activeState, at: activeState },
+  })
+  const chain = fakeRow('part', 'chain', 'Kette', 'bike.chain', { number: 1 })
+  const center = ({ view, start }: EditorContext) => (
+    <ReviewCenter view={view} inventory={view.items} onReview={start} />
+  )
+  const openLegacy = async () => {
+    const editor = mount(<Page editor={center} />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: t('workshop.review.conversion.reviewFor', { name: 'Kette alt' }) }),
+    )
+    return editor
+  }
+  const choose = (name: string) => fireEvent.click(within(screen.getByRole('dialog')).getByRole('radio', { name }))
+  const preview = () =>
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: t('workshop.editor.review') }))
+
+  it('converts an entry to a stored part exactly once, also after an unverified save', async () => {
+    connect({ a: { rows: [bike, chain, legacy] } })
+    const editor = await openLegacy()
+    choose(t('workshop.review.conversion.convert'))
+    preview()
+    await screen.findByRole('button', { name: t('workshop.changes.preview.confirm') })
+    back()
+    editor.unmount()
+    const unchanged = await reload()
+    expect(persisted()).toEqual(['Tourenrad|active|-', 'Kette #1|stored|-', 'Kette alt|active|-'])
+    expect(operations()).toEqual([])
+    unchanged.unmount()
+
+    const again = await openLegacy()
+    choose(t('workshop.review.conversion.convert'))
+    preview()
+    await screen.findByRole('button', { name: t('workshop.changes.preview.confirm') })
+    server.loseNextCommitResponse()
+    await apply()
+    fireEvent.click(await screen.findByRole('button', { name: t('workshop.changes.preview.retrySave') }))
+    await waitFor(() => expect(server.operations()).toHaveLength(2))
+    again.unmount()
+    await reload()
+    expect(persisted()).toEqual(['Tourenrad|active|-', 'Kette #1|stored|-', 'Kette alt #2|stored|-'])
+    expect(
+      screen.queryByRole('button', { name: t('workshop.review.conversion.reviewFor', { name: 'Kette alt' }) }),
+    ).toBeNull()
+  })
+
+  it('rejects changes before the takeover and accepts them once it was confirmed', async () => {
+    connect({ a: { rows: [bike], activated: false, zone: 'UTC' } })
+    const both = (context: EditorContext) => (
+      <>
+        {center(context)}
+        {partEditor()(context)}
+        <button
+          type="button"
+          onClick={() => context.start([reviewChange('takeover', { kind: 'account' }, { zone: 'Europe/Berlin' })])}
+        >
+          Switch to the workshop history
+        </button>
+      </>
+    )
+    const editor = mount(<Page editor={both} />)
+    await screen.findByRole('list', { name: 'Persisted' })
+    type('Rim tape')
+    set('Name', 'Road')
+    review()
+    expect(await screen.findByRole('alert')).toHaveTextContent('not kept in the workshop yet')
+    expect(server.operations()).toEqual([])
+    back()
+    // The install switches accounts to the workshop history; the fake server takes the same request.
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to the workshop history' }))
+    await apply()
+    await waitFor(() => expect(screen.getByLabelText('Activated')).toHaveTextContent('true'))
+    editor.unmount()
+    const reloaded = await reload()
+    expect(screen.getByLabelText('Activated')).toHaveTextContent('true')
+    expect(persisted()).toEqual(['Tourenrad|active|-'])
+    expect(operations()).toEqual(['takeover||Europe/Berlin'])
+    reloaded.unmount()
+  })
+
+  it('keeps a conflicting opening balance blocked until one source was chosen, then links the entries', async () => {
+    await i18n.changeLanguage('de')
+    connect({ a: { rows: [bike, chain, legacy] } })
+    const opening = {
+      target: { kind: 'gear', id: 'legacy-chain' },
+      at,
+      estimated: false,
+      source: 'manual',
+      value: 300_000,
+    }
+    server.reportIssues(request =>
+      request.changes.some(change => JSON.stringify(change.data).includes('"openingChoices"'))
+        ? []
+        : [
+            {
+              key: 'opening',
+              code: 'conversionOpening',
+              severity: 'blocking',
+              target: { kind: 'gear', id: 'legacy-chain' },
+              parameters: {
+                source: { distance_m: opening },
+                target: { distance_m: { ...opening, target: { kind: 'part', id: 'chain' }, value: 320_000 } },
+              },
+            },
+          ],
+    )
+    const editor = await openLegacy()
+    choose(t('workshop.review.conversion.link'))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByRole('combobox', { name: t('workshop.review.conversion.destination') }), {
+      target: { value: 'chain' },
+    })
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('workshop.review.conversion.sameIdentity') }))
+    preview()
+    const confirm = await screen.findByRole('button', { name: t('workshop.changes.preview.confirm') })
+    expect(confirm).toBeDisabled()
+    fireEvent.click(screen.getByRole('radio', { name: /Zielteil.*320/ }))
+    // The editor stays open beneath the preview.
+    const review = within(screen.getByRole('dialog', { name: t('workshop.editor.review') }))
+    fireEvent.click(review.getByRole('button', { name: 'Änderungen prüfen' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: t('workshop.changes.preview.confirm') })).toBeEnabled(),
+    )
+    expect(server.operations()).toEqual([])
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    editor.unmount()
+    const reloaded = await reload()
+    expect(persisted()).toEqual(['Tourenrad|active|-', 'Kette #1|stored|-'])
+    expect(operations()).toEqual(['conversion|legacy-chain|link {"distance_m":"target"}'])
+    reloaded.unmount()
   })
 })
 
