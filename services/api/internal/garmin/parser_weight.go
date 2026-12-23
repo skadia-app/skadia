@@ -144,11 +144,12 @@ func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 			writes.record(upsertErr)
 			continue
 		}
+		writes.record(nil)
 		count++
 	}
 
 	if count > 0 {
 		slog.Info("processWeightFIT: upserted entries", "user_id", userID, "count", count)
 	}
-	return writes.err
+	return writes.err()
 }

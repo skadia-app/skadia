@@ -24,6 +24,8 @@ var (
 	ErrStorageMaintenance         = errors.New("shadowfs: storage maintenance active")
 	ErrActivityPhotoLimitExceeded = errors.New("activity photo limit exceeded")
 	ErrFileTooLarge               = errors.New("file too large")
+	// ErrSomeRecordsFailed marks an import that stored only a part of its file.
+	ErrSomeRecordsFailed = errors.New("some records failed")
 )
 
 const fallback = "processing failed"
@@ -42,15 +44,28 @@ func knownReason(s string) bool {
 	return false
 }
 
+type someRecordsFailed struct{ cause error }
+
+// SomeRecordsFailed wraps the cause for an import that stored only a part of
+// its file.
+func SomeRecordsFailed(cause error) error { return someRecordsFailed{cause} }
+
+func (e someRecordsFailed) Error() string        { return ErrSomeRecordsFailed.Error() }
+func (e someRecordsFailed) Unwrap() error        { return e.cause }
+func (e someRecordsFailed) Is(target error) bool { return target == ErrSomeRecordsFailed }
+
 type sqlStateError interface {
 	error
 	SQLState() string
 }
 
-// LogReason adds the database's error code to SafeErrorReason. It is meant for
-// operator logs only.
+// LogReason adds the cause of a partial failure and the database's error code to
+// SafeErrorReason. It is meant for operator logs only.
 func LogReason(err error) string {
 	reason := SafeErrorReason(err)
+	if partial, ok := errors.AsType[someRecordsFailed](err); ok && reason == ErrSomeRecordsFailed.Error() {
+		reason += ": " + SafeErrorReason(partial.cause)
+	}
 	if dbErr, ok := errors.AsType[sqlStateError](err); ok {
 		reason += " (SQLSTATE " + dbErr.SQLState() + ")"
 	}
@@ -75,6 +90,8 @@ func SafeErrorReason(err error) string {
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
+	case errors.Is(err, ErrSomeRecordsFailed):
+		return "some records failed"
 	case errors.Is(err, fs.ErrNotExist):
 		return "file not found"
 	case errors.Is(err, fs.ErrPermission):

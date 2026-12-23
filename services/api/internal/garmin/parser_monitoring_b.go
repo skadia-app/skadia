@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -426,14 +425,15 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 
 	if len(parsed.Samples) > 0 {
 		if err := db.InsertMonitoringSamples(ctx, parsed.Samples); err != nil {
-			return fmt.Errorf("insert monitoring samples: %w", err)
+			writes.record(fmt.Errorf("insert monitoring samples: %w", err))
+		} else {
+			writes.record(nil)
+			window.include(parsed.Samples)
 		}
-		window.include(parsed.Samples)
-		slog.Info("processMonitoringBFIT: inserted samples", "user_id", userID, "count", len(parsed.Samples))
 	}
 
 	parsed.RestingHR.store(ctx, db, userID, &writes)
-	return writes.err
+	return writes.err()
 }
 
 // hsaInterval returns the processing interval as a time.Duration.

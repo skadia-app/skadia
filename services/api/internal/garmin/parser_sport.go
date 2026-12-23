@@ -218,5 +218,5 @@ func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		upsert("thresholds", nil, nil)
 	}
 
-	return writes.err
+	return writes.err()
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -514,7 +515,7 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		writes.record(db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues))
 	}
 	result.RestingHR.store(ctx, db, userID, &writes)
-	return writes.err
+	return writes.err()
 }
 
 func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
@@ -541,7 +542,7 @@ func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 	for _, readiness := range result.TrainingReadiness {
 		writes.record(db.UpsertHealthReadinessScore(ctx, readiness))
 	}
-	return writes.err
+	return writes.err()
 }
 
 // hrvStatusExtra holds the extra HRV-status fields stored in health_snapshots.extra_data.
@@ -830,13 +831,27 @@ func importTypeForFIT(ftype uint8) (importType string, known bool) {
 	return "", false
 }
 
-// Continue independent upserts, retaining one failure even for large files.
-type fitWrites struct{ err error }
+// fitWrites collects the outcome of the independent writes of one file. A
+// failed one does not stop the others.
+type fitWrites struct {
+	stored bool
+	failed error // the first failure, or a later interruption
+}
 
 func (w *fitWrites) record(err error) {
-	if w.err == nil {
-		w.err = err
+	if err == nil {
+		w.stored = true
+	} else if w.failed == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		w.failed = err
 	}
+}
+
+// err distinguishes a file of which a part was stored from a failed one.
+func (w *fitWrites) err() error {
+	if w.failed != nil && w.stored {
+		return importdiag.SomeRecordsFailed(w.failed)
+	}
+	return w.failed
 }
 
 // monitoringWindow covers only successfully committed sample batches.

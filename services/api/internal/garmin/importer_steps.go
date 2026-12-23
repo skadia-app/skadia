@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -598,7 +599,7 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, stat
 		case fileImported == 0:
 			tracker.Error(ctx, failure)
 		default:
-			tracker.Error(ctx, errors.New("some records failed"))
+			tracker.Error(ctx, importdiag.ErrSomeRecordsFailed)
 		}
 	}
 	slog.Info("garmin health: imported daily summaries", "count", total)

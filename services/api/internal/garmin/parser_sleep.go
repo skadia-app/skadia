@@ -151,23 +151,24 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		if err := db.InsertMonitoringSamples(ctx, parsed.SleepLevels); err != nil {
 			writes.record(err)
 		} else {
+			writes.record(nil)
 			window.include(parsed.SleepLevels)
 		}
 	}
 
 	if parsed.Assessment == nil {
-		return writes.err
+		return writes.err()
 	}
 	if parsed.SleepEndUTC.IsZero() {
 		// Without the end the day of the night is unknown.
 		writes.record(fmt.Errorf("processSleepFIT: %w", database.ErrIncompleteSleep))
-		return writes.err
+		return writes.err()
 	}
 
 	account, err := loadUserLocation(ctx, db, userID)
 	if err != nil {
 		writes.record(err)
-		return writes.err
+		return writes.err()
 	}
 	sleep := &model.HealthSleep{
 		UserID:       userID,
@@ -202,11 +203,8 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		sleep.AvgSleepStress = &v
 	}
 
-	if err := db.UpsertHealthSleep(ctx, sleep); err != nil {
-		return fmt.Errorf("processSleepFIT: UpsertHealthSleep: %w", err)
-	}
-
-	return writes.err
+	writes.record(db.UpsertHealthSleep(ctx, sleep))
+	return writes.err()
 }
 
 // uint8PtrToIntPtr converts a uint8 value to *int, returning nil if invalid (255).
