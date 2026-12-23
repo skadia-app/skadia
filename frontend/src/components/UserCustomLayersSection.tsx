@@ -8,7 +8,6 @@ import { useSettingsLimits } from '@/hooks/useSettingsLimits'
 import type { UserMapLayer } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
-import { ApiError } from '@/api/client'
 import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
 import MapCategoryField from '@/components/MapCategoryField'
@@ -25,11 +24,10 @@ import {
   addressMissing,
   changedValues,
   emptyLayerForm,
-  layerConflictText,
   layerFormProblems,
   layerFormValues,
   newLayerFormValues,
-  layerSaveErrorText,
+  layerSaveError,
   layerToForm,
   type MapLayerForm,
   testableProxiedTiles,
@@ -79,13 +77,6 @@ function useCustomLayerLabels() {
     toastUpdated: t('components.userCustomLayers.toasts.updated'),
     toastDeleted: t('components.userCustomLayers.toasts.deleted'),
     toastError: t('common.error'),
-    saveError: (code: string, form: MapLayerForm) => layerSaveErrorText(code, form, t),
-    conflict: (err: unknown) => layerConflictText(err, t),
-    toast409Duplicate: t('components.userCustomLayers.toasts.duplicate'),
-    toastFieldImmutable: t('components.userCustomLayers.toasts.fieldImmutable'),
-    toast422LimitReached: (used: number, max: number) =>
-      t('components.userCustomLayers.toasts.limitReached', { used, max }),
-    toast429RateLimit: (retryAfter: string) => t('components.userCustomLayers.toasts.rateLimit', { retryAfter }),
     limitReachedHint: t('components.userCustomLayers.limitReachedHint'),
     toggleActiveLabel: (name: string) => t('components.userCustomLayers.toggleActive', { name }),
     badgeBase: t('components.userCustomLayers.badges.base'),
@@ -104,83 +95,17 @@ function useCustomLayerLabels() {
 
 type LayerFormState = MapLayerForm<UserMapLayer['source_kind']>
 
-// ── Error classification ──────────────────────────────────────────────────────
-
-// Server error-body shape produced by `mapLayerErrBody` and the limit_reached
-// handler in services/api/internal/handler/user_map_layers.go: the discriminator
-// lives in the `error` field, not `error_code`.
-interface MapLayerErrorBody {
-  error?: string
-  limit?: number
-  message?: string
-}
-
-function classifyError(err: unknown): {
-  kind: 'refused' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
-  /** Error code of a layer the server refused. */
-  code?: string
-  retryAfter?: string
-  limit?: number
-} {
-  // Preferred path: ApiError carries structured `status` + parsed `json` body.
-  if (err instanceof ApiError) {
-    const body = (err.json ?? {}) as MapLayerErrorBody
-    const code = typeof body.error === 'string' ? body.error : ''
-    if (err.status === 409 || code === 'duplicate_name') {
-      return { kind: 'duplicate' }
-    }
-    if (err.status === 422 && code === 'limit_reached') {
-      return {
-        kind: 'limit_reached',
-        limit: typeof body.limit === 'number' ? body.limit : undefined,
-      }
-    }
-    if (err.status === 422 && code === 'field_immutable') {
-      return { kind: 'field_immutable' }
-    }
-    if (err.status === 429) {
-      // Retry-After header isn't currently exposed on ApiError; fall back to
-      // a sane default. If/when the client surfaces headers, plumb it here.
-      return { kind: 'rate_limit', retryAfter: '60' }
-    }
-    return { kind: 'refused', code }
-  }
-  // Fallback for non-ApiError throws (network errors, legacy call sites that
-  // wrap with plain Error). Keep the substring matchers so we degrade
-  // gracefully rather than swallowing the signal.
-  const msg = err instanceof Error ? err.message : String(err)
-  const refused = ['private_address_blocked', 'https_required'].find(code => msg.includes('422') && msg.includes(code))
-  if (refused) {
-    return { kind: 'refused', code: refused }
-  }
-  if (msg.includes('409') || msg.includes('duplicate_name') || msg.includes('Name bereits')) {
-    return { kind: 'duplicate' }
-  }
-  if (msg.includes('422') && msg.includes('limit_reached')) {
-    return { kind: 'limit_reached' }
-  }
-  if (msg.includes('field_immutable')) {
-    return { kind: 'field_immutable' }
-  }
-  if (msg.includes('429') || msg.includes('rate limit')) {
-    const m = msg.match(/Retry-After[:\s]+(\d+)/i)
-    return { kind: 'rate_limit', retryAfter: m ? m[1] : '60' }
-  }
-  return { kind: 'generic' }
-}
-
 // ── Layer modal ───────────────────────────────────────────────────────────────
 
 interface LayerModalProps {
   layer: UserMapLayer | null
-  usedCount: number
-  maxCount: number
   /** Where a new layer is listed. */
   position: number
   onClose: () => void
 }
 
-function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModalProps) {
+function LayerModal({ layer, position, onClose }: LayerModalProps) {
+  const { t } = useTranslation()
   const LABELS = useCustomLayerLabels()
   const { addToast } = useToast()
   const qc = useQueryClient()
@@ -192,45 +117,10 @@ function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModa
   }
 
   function handleError(err: unknown) {
-    const conflict = layer && LABELS.conflict(err)
-    if (conflict) {
-      // The mutation reloads the list; the form still shows the old layer.
-      addToast({ type: 'error', title: conflict, duration: 0 })
-      onClose()
-      return
-    }
-    const classification = classifyError(err)
-    switch (classification.kind) {
-      case 'duplicate':
-        addToast({ type: 'error', title: LABELS.toast409Duplicate, duration: 0 })
-        break
-      case 'limit_reached': {
-        const lim = classification.limit ?? maxCount
-        addToast({ type: 'error', title: LABELS.toast422LimitReached(usedCount, lim), duration: 0 })
-        onClose()
-        break
-      }
-      case 'rate_limit':
-        addToast({
-          type: 'error',
-          title: LABELS.toast429RateLimit(classification.retryAfter ?? '60'),
-          duration: 0,
-        })
-        break
-      case 'field_immutable':
-        addToast({ type: 'error', title: LABELS.toastFieldImmutable, duration: 0 })
-        break
-      default: {
-        const reason = LABELS.saveError(classification.code ?? '', form)
-        const msg = err instanceof Error ? err.message : String(err)
-        addToast({
-          type: 'error',
-          title: reason ?? LABELS.toastError,
-          message: reason === null ? msg : undefined,
-          duration: 0,
-        })
-      }
-    }
+    const { text, closesForm } = layerSaveError(err, form, layer, t)
+    addToast({ type: 'error', title: text, duration: 0 })
+    // The mutation reloads the list; the form still shows the old layer.
+    if (closesForm) onClose()
   }
 
   const isPending = mutations.create.isPending || mutations.update.isPending
@@ -501,6 +391,7 @@ function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModa
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function UserCustomLayersSection() {
+  const { t } = useTranslation()
   const LABELS = useCustomLayerLabels()
   const { addToast } = useToast()
   const qc = useQueryClient()
@@ -538,14 +429,7 @@ export function UserCustomLayersSection() {
       { id: layer.id, body: { enabled } },
       {
         onError: (err: unknown) => {
-          const reason = LABELS.conflict(err) ?? LABELS.saveError(classifyError(err).code ?? '', layerToForm(layer))
-          const msg = err instanceof Error ? err.message : String(err)
-          addToast({
-            type: 'error',
-            title: reason ?? LABELS.toastError,
-            message: reason === null ? msg : undefined,
-            duration: 0,
-          })
+          addToast({ type: 'error', title: layerSaveError(err, layerToForm(layer), layer, t).text, duration: 0 })
         },
       },
     )
@@ -666,13 +550,7 @@ export function UserCustomLayersSection() {
 
       {/* Add / Edit modal */}
       {showModal && (
-        <LayerModal
-          layer={editingLayer}
-          usedCount={usedCount}
-          maxCount={maxCount}
-          position={lastPosition(userLayers)}
-          onClose={() => setShowModal(false)}
-        />
+        <LayerModal layer={editingLayer} position={lastPosition(userLayers)} onClose={() => setShowModal(false)} />
       )}
 
       {/* Delete confirm */}

@@ -380,7 +380,10 @@
       "secret_missing": "Inserisci la chiave. Senza di essa la mappa non può essere attiva",
       "secret_not_used": "La mappa non usa una chiave. Indica l'header che la trasmette o scrivi {secret} nell'indirizzo",
       "secret_required_for_new_host": "La chiave salvata vale solo per il server precedente. Inserisci la chiave per il nuovo indirizzo",
-      "encryption_not_configured": "Skadia non può salvare la chiave in modo sicuro. Un amministratore deve impostare la variabile d'ambiente SETTINGS_ENCRYPTION_KEY e riavviare Skadia"
+      "encryption_not_configured": "Skadia non può salvare la chiave in modo sicuro. Un amministratore deve impostare la variabile d'ambiente SETTINGS_ENCRYPTION_KEY e riavviare Skadia",
+      "duplicate_name": "Nome già in uso",
+      "rate_limited": "Troppe richieste in poco tempo. Aspetta un attimo e riprova.",
+      "unknown": "Impossibile salvare il layer. Riprova più tardi."
     },
     "tileSize": {
       "label": "Dimensione dei riquadri",
@@ -9799,11 +9802,7 @@
       "toasts": {
         "created": "Layer aggiunto",
         "updated": "Layer salvato",
-        "deleted": "Layer eliminato",
-        "duplicate": "Nome già in uso",
-        "fieldImmutable": "Questi campi non possono più essere modificati dopo la creazione",
-        "limitReached": "Limite raggiunto ({{used}} di {{max}})",
-        "rateLimit": "Troppe richieste, Retry-After: {{retryAfter}} s"
+        "deleted": "Layer eliminato"
       },
       "badges": {
         "base": "Mappa",

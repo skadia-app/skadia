@@ -380,7 +380,10 @@
       "secret_missing": "Saisis la clé. Sans elle, la carte ne peut pas être activée",
       "secret_not_used": "La carte n'utilise pas de clé. Indique l'en-tête qui la transmet ou écris {secret} dans l'adresse",
       "secret_required_for_new_host": "La clé enregistrée ne vaut que pour le serveur précédent. Saisis la clé pour la nouvelle adresse",
-      "encryption_not_configured": "Skadia ne peut pas enregistrer la clé de façon sûre. Un administrateur doit définir la variable d'environnement SETTINGS_ENCRYPTION_KEY et redémarrer Skadia"
+      "encryption_not_configured": "Skadia ne peut pas enregistrer la clé de façon sûre. Un administrateur doit définir la variable d'environnement SETTINGS_ENCRYPTION_KEY et redémarrer Skadia",
+      "duplicate_name": "Nom déjà utilisé",
+      "rate_limited": "Trop de requêtes en peu de temps. Attends un instant et réessaie.",
+      "unknown": "Le layer n'a pas pu être enregistré. Réessaie plus tard."
     },
     "tileSize": {
       "label": "Taille des tuiles",
@@ -9799,11 +9802,7 @@
       "toasts": {
         "created": "Couche ajoutée",
         "updated": "Couche enregistrée",
-        "deleted": "Couche supprimée",
-        "duplicate": "Nom déjà utilisé",
-        "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
-        "limitReached": "Limite atteinte ({{used}} sur {{max}})",
-        "rateLimit": "Trop de requêtes, Retry-After : {{retryAfter}} s"
+        "deleted": "Couche supprimée"
       },
       "badges": {
         "base": "Carte",

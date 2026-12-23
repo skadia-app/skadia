@@ -765,6 +765,17 @@ describe('MapLayersAdminSection', () => {
     expect(screen.queryByText('internal resolver detail')).not.toBeInTheDocument()
   })
 
+  it('shows a neutral text instead of an unknown answer', async () => {
+    mockPatchMapLayer.mockRejectedValue(new ApiError(500, 'raw answer', { detail: 'raw answer' }))
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[1])
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Other' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/^Der Layer konnte nicht gespeichert werden/)).toBeInTheDocument()
+    expect(screen.queryByText(/raw answer/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Other')
+  })
+
   it('does not send edited raster metadata when creating an external vector style', async () => {
     render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
     fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))

@@ -380,7 +380,10 @@
       "secret_missing": "Trage den Schlüssel ein. Ohne ihn kann die Karte nicht eingeschaltet sein",
       "secret_not_used": "Die Karte verwendet keinen Schlüssel. Nenne den Header, in dem er gesendet wird, oder schreibe {secret} in die Adresse",
       "secret_required_for_new_host": "Der gespeicherte Schlüssel gilt nur für den bisherigen Server. Trage den Schlüssel für die neue Adresse ein",
-      "encryption_not_configured": "Skadia kann den Schlüssel nicht sicher speichern. Ein Administrator muss die Umgebungsvariable SETTINGS_ENCRYPTION_KEY setzen und Skadia neu starten"
+      "encryption_not_configured": "Skadia kann den Schlüssel nicht sicher speichern. Ein Administrator muss die Umgebungsvariable SETTINGS_ENCRYPTION_KEY setzen und Skadia neu starten",
+      "duplicate_name": "Name bereits vergeben",
+      "rate_limited": "Zu viele Anfragen in kurzer Zeit. Warte kurz und versuche es noch einmal.",
+      "unknown": "Der Layer konnte nicht gespeichert werden. Versuche es später noch einmal."
     },
     "tileSize": {
       "label": "Kachelgröße",
@@ -9799,11 +9802,7 @@
       "toasts": {
         "created": "Layer hinzugefügt",
         "updated": "Layer gespeichert",
-        "deleted": "Layer gelöscht",
-        "duplicate": "Name bereits vergeben",
-        "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
-        "limitReached": "Limit erreicht ({{used}} von {{max}})",
-        "rateLimit": "Zu viele Anfragen, Retry-After: {{retryAfter}}s"
+        "deleted": "Layer gelöscht"
       },
       "badges": {
         "base": "Karte",

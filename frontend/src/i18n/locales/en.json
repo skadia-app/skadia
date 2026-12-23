@@ -380,7 +380,10 @@
       "secret_missing": "Enter the key. The map cannot be turned on without it",
       "secret_not_used": "The map does not use a key. Name the header that carries it, or write {secret} in the address",
       "secret_required_for_new_host": "The saved key is only meant for the previous server. Enter the key for the new address",
-      "encryption_not_configured": "Skadia cannot store the key securely. An administrator has to set the environment variable SETTINGS_ENCRYPTION_KEY and restart Skadia"
+      "encryption_not_configured": "Skadia cannot store the key securely. An administrator has to set the environment variable SETTINGS_ENCRYPTION_KEY and restart Skadia",
+      "duplicate_name": "Name already in use",
+      "rate_limited": "Too many requests in a short time. Wait a moment and try again.",
+      "unknown": "The layer could not be saved. Try again later."
     },
     "tileSize": {
       "label": "Tile size",
@@ -9799,11 +9802,7 @@
       "toasts": {
         "created": "Layer added",
         "updated": "Layer saved",
-        "deleted": "Layer deleted",
-        "duplicate": "Name already in use",
-        "fieldImmutable": "These fields cannot be changed after creation",
-        "limitReached": "Limit reached ({{used}} of {{max}})",
-        "rateLimit": "Too many requests, Retry-After: {{retryAfter}}s"
+        "deleted": "Layer deleted"
       },
       "badges": {
         "base": "Map",

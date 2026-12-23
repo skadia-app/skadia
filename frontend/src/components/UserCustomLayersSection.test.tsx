@@ -322,7 +322,7 @@ describe('UserCustomLayersSection', () => {
 
   it('409 duplicate name shows toast', async () => {
     mockFetchUserMapLayers.mockResolvedValue([])
-    mockCreateUserMapLayer.mockRejectedValue(new Error('409 duplicate_name already have a layer'))
+    mockCreateUserMapLayer.mockRejectedValue(new ApiError(409, '', { error: 'duplicate_name' }))
 
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     await waitFor(() => screen.getByRole('button', { name: /Layer hinzufügen/ }))
@@ -344,7 +344,7 @@ describe('UserCustomLayersSection', () => {
 
   it('422 private_address_blocked suggests to load through Skadia', async () => {
     mockFetchUserMapLayers.mockResolvedValue([])
-    mockCreateUserMapLayer.mockRejectedValue(new Error('422 private_address_blocked'))
+    mockCreateUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'private_address_blocked' }))
 
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     await waitFor(() => screen.getByRole('button', { name: /Layer hinzufügen/ }))
@@ -700,6 +700,34 @@ describe('UserCustomLayersSection', () => {
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Renamed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['too many requests', new ApiError(429, 'raw answer', { error: 'rate limit exceeded' }), /^Zu viele Anfragen/],
+    ['an unknown code', new ApiError(409, 'raw answer', { error: 'other' }), /konnte nicht gespeichert werden/],
+    ['a lost connection', new Error('raw answer'), /konnte nicht gespeichert werden/],
+  ])('explains %s without the raw answer, in the form and in the list', async (_name, error, text) => {
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
+    mockPatchUserMapLayer.mockRejectedValue(error)
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('checkbox'))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(screen.getAllByText(text)).toHaveLength(2))
+    expect(screen.queryByText(/raw answer/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Renamed')
+  })
+
+  it('closes the form when there is no room for another layer', async () => {
+    mockCreateUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'limit_reached', limit: 2 }))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
+    fireEvent.change(screen.getByLabelText('Aus Vorlage (optional)'), { target: { value: 'bavariaAerial' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/^Limit erreicht/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Speichern' })).not.toBeInTheDocument()
   })
 
   it('saves tile size and area and explains an area that cannot be saved', async () => {

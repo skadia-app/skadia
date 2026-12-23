@@ -150,6 +150,7 @@ const SAVE_ERROR_CODES = [
   'secret_not_used',
   'secret_required_for_new_host',
   'encryption_not_configured',
+  'duplicate_name',
 ] as const
 
 /** True while the address that belongs to the kind of source is missing. */
@@ -213,13 +214,23 @@ export function layerSaveErrorText(code: string, form: MapLayerForm, t: TFunctio
 }
 
 /**
- * Explains that somebody else has deleted or changed the layer meanwhile, so
- * its form shows old values. Null for every other error.
+ * Explains why saving a layer failed. `closesForm` is set when the form cannot
+ * be saved at all: it shows old values, or there is no room for another layer.
  */
-export function layerConflictText(err: unknown, t: TFunction): string | null {
-  if (!(err instanceof ApiError)) return null
-  if (err.status === 404) return t('mapLayers.deletedMeanwhile')
-  return err.status === 412 || err.status === 428 ? t('mapLayers.changedMeanwhile') : null
+export function layerSaveError(
+  err: unknown,
+  form: MapLayerForm,
+  stored: MapLayer | UserMapLayer | null,
+  t: TFunction,
+): { text: string; closesForm: boolean } {
+  const status = err instanceof ApiError ? err.status : null
+  const code = err instanceof ApiError && typeof err.json?.error === 'string' ? err.json.error : ''
+  // Somebody else has deleted or changed the layer meanwhile.
+  if (stored && status === 404) return { text: t('mapLayers.deletedMeanwhile'), closesForm: true }
+  if (stored && (status === 412 || status === 428)) return { text: t('mapLayers.changedMeanwhile'), closesForm: true }
+  if (code === 'limit_reached') return { text: t('components.userCustomLayers.limitReachedHint'), closesForm: true }
+  if (status === 429) return { text: t('mapLayers.saveErrors.rate_limited'), closesForm: false }
+  return { text: layerSaveErrorText(code, form, t) ?? t('mapLayers.saveErrors.unknown'), closesForm: false }
 }
 
 /** The area entered in a form. Only raster tiles have one. */

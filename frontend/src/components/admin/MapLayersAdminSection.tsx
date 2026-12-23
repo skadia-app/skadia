@@ -17,7 +17,6 @@ import {
 } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
-import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
@@ -35,11 +34,10 @@ import {
   addressMissing,
   changedValues,
   emptyLayerForm,
-  layerConflictText,
   layerFormProblems,
   layerFormValues,
   newLayerFormValues,
-  layerSaveErrorText,
+  layerSaveError,
   layerToForm,
   type MapLayerForm,
   testableProxiedTiles,
@@ -71,8 +69,6 @@ function mapLayerLabels(t: TFunction) {
     toastDeleted: t('mapLayersAdmin.toasts.deleted'),
     toastSortSaved: t('mapLayersAdmin.toasts.sortSaved'),
     toastError: t('common.viewLoadError'),
-    conflict: (err: unknown) => layerConflictText(err, t),
-    saveError: (code: string, form: MapLayerForm) => layerSaveErrorText(code, form, t),
     fieldName: t('mapLayersAdmin.fields.name'),
     fieldRole: t('mapLayersAdmin.fields.role'),
     fieldRoleBase: t('mapLayersAdmin.fields.roleBase'),
@@ -153,6 +149,7 @@ interface LayerModalProps {
 }
 
 function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved }: LayerModalProps) {
+  const { t } = useTranslation()
   const { addToast } = useToast()
   const qc = useQueryClient()
   const [form, setForm] = useState<AdminLayerForm>(() => (layer ? adminLayerToForm(layer) : emptyForm()))
@@ -185,28 +182,12 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
       onClose()
     },
     onError: (err: unknown) => {
-      if (err instanceof ApiError) {
-        // Use structured JSON body for precise discrimination
-        const code = typeof err.json?.error === 'string' ? err.json.error : ''
-        const conflict = layer && labels.conflict(err)
-        if (conflict) {
-          addToast({ type: 'error', title: conflict, duration: 0 })
-          qc.invalidateQueries({ queryKey: ['map-layers'] })
-          qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
-          onClose()
-          return
-        }
-        const saveError = labels.saveError(code, form)
-        if (saveError) {
-          addToast({ type: 'error', title: saveError, duration: 0 })
-          return
-        }
-        addToast({ type: 'error', title: labels.toastError, message: err.body, duration: 0 })
-        return
-      }
-      // Fallback: string-match for non-ApiError throws (network errors etc.)
-      const msg = err instanceof Error ? err.message : String(err)
-      addToast({ type: 'error', title: labels.toastError, message: msg, duration: 0 })
+      const { text, closesForm } = layerSaveError(err, form, layer, t)
+      addToast({ type: 'error', title: text, duration: 0 })
+      if (!closesForm) return
+      qc.invalidateQueries({ queryKey: ['map-layers'] })
+      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
+      onClose()
     },
   })
 
