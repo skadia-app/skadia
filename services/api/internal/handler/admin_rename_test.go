@@ -348,21 +348,7 @@ func requireRenameStartedAndEnded(t *testing.T, pool *pgxpool.Pool, rr *httptest
 	if body.Status != "ok" || body.JobID == "" {
 		t.Fatalf("status = %d, body = %s; want 200 with status ok and a job id", rr.Code, raw)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		var status string
-		if err := pool.QueryRow(context.Background(),
-			`SELECT status FROM background_jobs WHERE id = $1`, body.JobID).Scan(&status); err != nil {
-			t.Fatalf("read rename job %s: %v", body.JobID, err)
-		}
-		if status != "running" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("rename job %s is still running; nothing ended it", body.JobID)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	waitForJobEnd(t, pool, body.JobID)
 }
 
 // The rename an administrator starts for one user registers its job without

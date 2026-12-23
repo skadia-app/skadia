@@ -458,7 +458,7 @@ func (h *Handler) RecomputePhotoPreviews(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "photo_preview_recompute", nil, nil, int64(len(photos)))
+	jobID, err := h.registerJob(r.Context(), userID, "photo_preview_recompute", nil, nil, int64(len(photos)))
 	if err != nil {
 		slog.Error("recompute previews: create job failed", "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)
@@ -556,7 +556,7 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "photo_thumb_recompute", nil, nil, int64(len(photos)))
+	jobID, err := h.registerJob(r.Context(), userID, "photo_thumb_recompute", nil, nil, int64(len(photos)))
 	if err != nil {
 		slog.Error("recompute thumbs: create job failed", "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)
@@ -653,16 +653,17 @@ func (h *Handler) RecomputePhotoEmbeddings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "photo_embed_backfill", nil, nil, int64(len(photos)))
+	// Read before the job is registered: afterwards the request may be gone.
+	clipFrames := 4
+	if s, err := h.DB.GetEnrichmentSettings(r.Context(), userID); err == nil && s.VideoClipFrames > 0 {
+		clipFrames = s.VideoClipFrames
+	}
+
+	jobID, err := h.registerJob(r.Context(), userID, "photo_embed_backfill", nil, nil, int64(len(photos)))
 	if err != nil {
 		slog.Error("recompute embeddings: failed to create background job", "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)
 		return
-	}
-
-	clipFrames := 4
-	if s, err := h.DB.GetEnrichmentSettings(r.Context(), userID); err == nil && s.VideoClipFrames > 0 {
-		clipFrames = s.VideoClipFrames
 	}
 
 	shutdown.Go("photo-embeddings-recompute", func(ctx context.Context) {

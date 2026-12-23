@@ -229,7 +229,7 @@ func (h *Handler) UpdateTrainingZones(w http.ResponseWriter, r *http.Request) {
 	// Trigger background TSS recompute so historical PMC values reflect the new thresholds.
 	if h.PMC != nil {
 		entityName := "TSS-Neuberechnung"
-		jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID,
+		jobID, created, err := h.registerJobGuarded(r.Context(), userID,
 			"recompute_all_tss", nil, &entityName, 0)
 		if err != nil {
 			slog.Error("failed to create TSS recompute job", "err", err, "user_id", userID)

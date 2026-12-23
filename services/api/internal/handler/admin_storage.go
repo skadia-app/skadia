@@ -203,7 +203,7 @@ func (h *Handler) StartReconciliation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, inserted, err := h.DB.InsertBackgroundJobGuarded(
+	jobID, inserted, err := h.registerJobGuarded(
 		r.Context(),
 		userID,
 		"shadowfs_reconcile",
@@ -286,7 +286,7 @@ func (h *Handler) BackfillThumbnails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "thumbnail_backfill", nil, nil, int64(len(missing)))
+	jobID, err := h.registerJob(r.Context(), userID, "thumbnail_backfill", nil, nil, int64(len(missing)))
 	if err != nil {
 		slog.Error("thumbnail backfill: insert job failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create job", r.URL.Path)
@@ -494,7 +494,7 @@ func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "meta_backfill", nil, nil, int64(total))
+	jobID, err := h.registerJob(r.Context(), userID, "meta_backfill", nil, nil, int64(total))
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not create job", r.URL.Path)
 		return

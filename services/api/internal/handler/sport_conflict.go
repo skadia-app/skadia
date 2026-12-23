@@ -76,7 +76,7 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 			activityTitle = *activity.TitleAuto
 		}
 		entityName := fmt.Sprintf("Sport-Konflikt: %s", activityTitle)
-		jobID, jobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute", &entityID, &entityName, 1)
+		jobID, jobErr := h.registerJob(r.Context(), userID, "activity_recompute", &entityID, &entityName, 1)
 		if jobErr != nil {
 			slog.Warn("sport conflict: failed to create background job", "error", jobErr)
 		}

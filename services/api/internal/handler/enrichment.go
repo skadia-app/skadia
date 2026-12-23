@@ -50,7 +50,7 @@ func (h *Handler) BackfillWeather(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "weather_backfill", nil, nil, 0)
+	jobID, err := h.registerJob(r.Context(), userID, "weather_backfill", nil, nil, 0)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
 		return
@@ -146,7 +146,7 @@ func (h *Handler) BackfillEnrichment(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) reserveEnrichmentBackfill(ctx context.Context, userID string, total int64) (string, bool, error) {
 	const jobType = "enrichment_backfill"
 	for range 2 {
-		id, started, err := h.DB.InsertBackgroundJobGuarded(ctx, userID, jobType, nil, nil, total)
+		id, started, err := h.registerJobGuarded(ctx, userID, jobType, nil, nil, total)
 		if err != nil || started {
 			return id, started, err
 		}
@@ -547,7 +547,7 @@ func (h *Handler) GeocodingBackfill(w http.ResponseWriter, r *http.Request) {
 	// when a geocoding_backfill job is already running for this user. Returning 409
 	// prevents double-click from spawning a second goroutine that would race over the
 	// same candidates list.
-	jobID, inserted, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID, "geocoding_backfill", nil, nil, int64(total))
+	jobID, inserted, err := h.registerJobGuarded(r.Context(), userID, "geocoding_backfill", nil, nil, int64(total))
 	if err != nil {
 		slog.Error("geocoding backfill: insert job failed", "error", err, "user_id", userID)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)

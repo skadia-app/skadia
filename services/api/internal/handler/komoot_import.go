@@ -255,7 +255,7 @@ func (h *Handler) KomootStartImport(w http.ResponseWriter, r *http.Request) {
 
 	// Create background job
 	entityName := "Komoot Import"
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "komoot_import", nil, &entityName, 0)
+	jobID, err := h.registerJob(r.Context(), userID, "komoot_import", nil, &entityName, 0)
 	if err != nil {
 		slog.Error("komoot: create background job failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create import job", r.URL.Path)

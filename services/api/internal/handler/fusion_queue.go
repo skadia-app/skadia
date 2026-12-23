@@ -316,7 +316,7 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 		}
 	}
 
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	jobID, created, err := h.registerJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
 	if err != nil {
 		slog.Warn("fusion queue compute: insert job failed", "user_id", userID, "error", err)
 		return false

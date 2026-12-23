@@ -33,10 +33,15 @@ func fusionTestPool(t *testing.T) *pgxpool.Pool {
 // queryHook is a pgx tracer for tests: it calls onStart before and onEnd
 // after every Query, QueryRow or Exec whose statement text contains text.
 // Either may be nil. Batches and COPY do not pass through it.
+//
+// fail, when set, is asked for each of these statements. One it accepts ends
+// with context.Canceled before it is sent, so a single database call of a
+// handler fails while its request stays open.
 type queryHook struct {
 	text    string
 	onStart func()
 	onEnd   func()
+	fail    func(sql string) bool
 }
 
 type queryHookMatch struct{}
@@ -48,7 +53,13 @@ func (h queryHook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.Tr
 	if h.onStart != nil {
 		h.onStart()
 	}
-	return context.WithValue(ctx, queryHookMatch{}, true)
+	ctx = context.WithValue(ctx, queryHookMatch{}, true)
+	if h.fail != nil && h.fail(data.SQL) {
+		stopped, cancel := context.WithCancel(ctx)
+		cancel()
+		return stopped
+	}
+	return ctx
 }
 
 func (h queryHook) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
@@ -251,4 +262,25 @@ func randomHex(n int) string {
 	buf := make([]byte, n)
 	_, _ = rand.Read(buf)
 	return hex.EncodeToString(buf)
+}
+
+// waitForJobEnd waits until the background run of jobID has ended its row
+// and returns the final status.
+func waitForJobEnd(t *testing.T, pool *pgxpool.Pool, jobID string) string {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var status string
+		if err := pool.QueryRow(context.Background(),
+			`SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+			t.Fatalf("read job %s: %v", jobID, err)
+		}
+		if status != "running" {
+			return status
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job %s is still running; nothing ended it", jobID)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }

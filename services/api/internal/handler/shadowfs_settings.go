@@ -577,9 +577,7 @@ const renameJobType = "shadowfs_rename"
 // the insert does not end with ctx, see jobInsertContext; a caller that
 // must not start new jobs once ctx is done checks that itself.
 func (h *Handler) registerRenameJob(ctx context.Context, userID string) (jobID string, registered bool, err error) {
-	insertCtx, cancel := jobInsertContext(ctx)
-	defer cancel()
-	return h.DB.InsertBackgroundJobGuarded(insertCtx, userID, renameJobType, nil, nil, 0)
+	return h.registerJobGuarded(ctx, userID, renameJobType, nil, nil, 0)
 }
 
 // executeFileRenameBackground performs the actual file rename work in a background goroutine.

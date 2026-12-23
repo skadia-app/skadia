@@ -42,7 +42,7 @@ func (h *Handler) AdminBackfillActivityEnrichments(w http.ResponseWriter, r *htt
 	}
 
 	entityName := "Track-Anreicherungen"
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(
+	jobID, created, err := h.registerJobGuarded(
 		r.Context(),
 		adminID,
 		backfill.ActivityEnrichmentsJobType,

@@ -21,3 +21,26 @@ const jobInsertTimeout = 10 * time.Second
 func jobInsertContext(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(parent), jobInsertTimeout)
 }
+
+// registerJob registers a background job that the caller then starts. The
+// insert does not end with ctx, see jobInsertContext. Handlers register
+// their jobs here or through registerJobGuarded; one that needs another
+// insert function runs it with jobInsertContext itself
+// (TestHandlersRegisterJobsIndependentlyOfTheRequest).
+//
+// What stays possible: when the time limit passes or the connection is lost
+// while the row is committed, the caller gets an error for a row that may
+// exist.
+func (h *Handler) registerJob(ctx context.Context, userID, jobType string, entityID, entityName *string, total int64) (string, error) {
+	insertCtx, cancel := jobInsertContext(ctx)
+	defer cancel()
+	return h.DB.InsertBackgroundJob(insertCtx, userID, jobType, entityID, entityName, total)
+}
+
+// registerJobGuarded is registerJob for a job type of which one may run per
+// user; registered is false when one is already running.
+func (h *Handler) registerJobGuarded(ctx context.Context, userID, jobType string, entityID, entityName *string, total int64) (jobID string, registered bool, err error) {
+	insertCtx, cancel := jobInsertContext(ctx)
+	defer cancel()
+	return h.DB.InsertBackgroundJobGuarded(insertCtx, userID, jobType, entityID, entityName, total)
+}
