@@ -109,14 +109,21 @@ func testImportedSegmentMatching(t *testing.T, importFile func(t *testing.T, h *
 	importFile(t, h, userID, file.Bytes())
 
 	var status string
-	var efforts int
 	for deadline := time.Now().Add(20 * time.Second); status != "completed" && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if err := h.DB.Pool.QueryRow(ctx, `
-			SELECT COALESCE((SELECT r.status FROM segment_recalculation_runs r JOIN segments s ON s.id = r.segment_id WHERE s.created_by = $1), ''),
-			       (SELECT count(*) FROM segment_efforts e JOIN segments s ON s.id = e.segment_id
-			        WHERE s.created_by = $1 AND e.activity_id = $2 AND e.superseded_at IS NULL)`, userID, activity.ActivityID).Scan(&status, &efforts); err != nil {
+			SELECT COALESCE((SELECT r.status FROM segment_recalculation_runs r JOIN segments s ON s.id = r.segment_id WHERE s.created_by = $1), '')`,
+			userID).Scan(&status); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Count in a statement of its own: the chunks of a hypertable are chosen
+	// when a statement is planned. One that also reads the status can see the
+	// finished run and still miss the chunk that the run has just created.
+	var efforts int
+	if err := h.DB.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM segment_efforts e JOIN segments s ON s.id = e.segment_id
+		WHERE s.created_by = $1 AND e.activity_id = $2 AND e.superseded_at IS NULL`, userID, activity.ActivityID).Scan(&efforts); err != nil {
+		t.Fatal(err)
 	}
 	if status != "completed" || efforts != 1 {
 		t.Fatalf("run %q, efforts = %d, want the stored ride matched", status, efforts)
