@@ -42,3 +42,20 @@ type LegacyServiceEvent struct {
 	CreatedAt      time.Time       `json:"createdAt,omitzero"`
 	ReceiptIDs     []string        `json:"receiptIds,omitempty"`
 }
+
+func (s *LegacyServices) Remap(resolve ReferenceMapper) error {
+	r := remapper{resolve: resolve}
+	for i := range s.Intervals {
+		v := &s.Intervals[i]
+		r.ref(legacyInterval, &v.ID)
+		r.ref(PartTarget, &v.PartID)
+	}
+	for i := range s.Events {
+		v := &s.Events[i]
+		r.ref(legacyEvent, &v.ID)
+		r.ref(PartTarget, &v.PartID)
+		r.ref(legacyInterval, &v.IntervalID)
+		r.refs(legacyDocument, v.ReceiptIDs)
+	}
+	return r.err
+}

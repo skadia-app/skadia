@@ -86,3 +86,77 @@ func (t *Takeover) presumedGear() map[string]string {
 	}
 	return out
 }
+
+// remap only follows typed identity fields. A label, serial number or note
+// happens to resemble an ID in some archives and must survive unchanged.
+func (t *Takeover) remap(resolve ReferenceMapper) error {
+	r := remapper{resolve: resolve}
+	for i := range t.Inventory {
+		r.target(&t.Inventory[i].Definition.Target)
+	}
+	if t.Rotations != nil {
+		r.nested(t.Rotations.Remap)
+	}
+	e := &t.Evidence
+	r.nested(e.Services.Remap)
+	for i := range e.Items {
+		v := &e.Items[i]
+		r.target(&v.Target)
+		r.ref(GearTarget, &v.GearID)
+		r.ref(PartTarget, &v.ParentID)
+	}
+	for i := range e.Locations {
+		v := &e.Locations[i]
+		r.ref(legacyLocation, &v.ID)
+		r.ref(PartTarget, &v.PartID)
+		r.ref(GearTarget, &v.GearID)
+	}
+	for i := range e.Swaps {
+		v := &e.Swaps[i]
+		r.ref(legacySwap, &v.ID)
+		r.ref(GearTarget, &v.GearID)
+		r.ref(PartTarget, &v.OldPartID, &v.NewPartID)
+	}
+	for i := range e.Rotations {
+		v := &e.Rotations[i]
+		r.ref(legacyRotationGroup, &v.ID)
+		r.ref(GearTarget, &v.GearID)
+	}
+	for i := range e.Members {
+		v := &e.Members[i]
+		r.ref(legacyRotationMember, &v.ID)
+		r.ref(legacyRotationGroup, &v.GroupID)
+		r.ref(PartTarget, &v.PartID)
+	}
+	r.refs(PartTarget, e.Fills)
+	for i := range e.Costs {
+		v := &e.Costs[i]
+		r.records(&v.Record)
+		r.ref(GearTarget, &v.GearID)
+		r.ref(PartTarget, &v.PartID)
+		r.ref(legacyEvent, &v.ServiceID)
+	}
+	for i := range t.CostDefaults {
+		v := &t.CostDefaults[i]
+		r.records(&v.Record)
+		r.ref(GearTarget, &v.PayerGearID)
+	}
+	for _, change := range t.Baseline {
+		for i := range change.Moves {
+			m := &change.Moves[i]
+			r.ref(PartTarget, &m.PartID, &m.ParentID)
+			r.ref(GearTarget, &m.GearID)
+		}
+	}
+	for i := range t.Openings {
+		r.target(&t.Openings[i].Target)
+	}
+	for i := range t.Statuses {
+		r.target(&t.Statuses[i].Target)
+	}
+	for i := range t.Conflicts {
+		r.target(&t.Conflicts[i].Target)
+		r.records(&t.Conflicts[i].Record)
+	}
+	return r.err
+}

@@ -183,3 +183,64 @@ func DecodeEffects(op Operation) (Effects, error) {
 	}
 	return e, nil
 }
+
+func RemapOperation(op Operation, resolve ReferenceMapper) (Operation, error) {
+	e, err := DecodeEffects(op)
+	if err != nil {
+		return op, err
+	}
+	r := remapper{resolve: resolve}
+	r.required(op.Target.Kind, &op.Target.ID)
+	if i := e.Identity; i != nil {
+		i.Definition.Target = op.Target
+		r.ref(GearTarget, &i.PresumedGearID)
+	}
+	if e.Rotation != nil {
+		r.nested(e.Rotation.Remap)
+	}
+	if e.Service != nil {
+		r.nested(e.Service.Remap)
+	}
+	if e.Cost != nil {
+		r.nested(e.Cost.Remap)
+	}
+	if m := e.Merge; m != nil {
+		r.ref(op.Target.Kind, &m.PrimaryID)
+		r.refs(activityRecord, m.ActivityIDs)
+		r.refs(legacyDocument, m.DocumentIDs)
+		r.choices(m.EventChoices)
+	}
+	if e.Conversion != nil {
+		r.nested(e.Conversion.Remap)
+	}
+	if e.Anchor != nil {
+		r.ref(activityRecord, &e.Anchor.ActivityID)
+	}
+	if e.Review != nil {
+		r.ref(activityRecord, &e.Review.ActivityID)
+	}
+	for i := range e.Actions {
+		a := &e.Actions[i]
+		r.ref(PartTarget, &a.PartID, &a.ParentID, &a.ReplacementPartID)
+		r.ref(GearTarget, &a.PurchaseGearID)
+		r.tasks(a.TaskIDs)
+		r.postings(&a.FundingPostingID)
+		for j := range a.PostingIDs {
+			r.postings(&a.PostingIDs[j])
+		}
+	}
+	for i := range e.Moves {
+		m := &e.Moves[i]
+		r.required(PartTarget, &m.PartID)
+		r.ref(PartTarget, &m.ParentID)
+		r.ref(GearTarget, &m.GearID)
+	}
+	if e.Legacy != nil {
+		r.nested(e.Legacy.remap)
+	}
+	if r.err != nil {
+		return op, r.err
+	}
+	op.Data, err = json.Marshal(e)
+	return op, err
+}

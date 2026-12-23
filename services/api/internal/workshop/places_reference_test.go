@@ -270,6 +270,36 @@ type lateAccount struct {
 
 var lateBikes = []string{"plain", "laid", "mixed"}
 
+func newLateAccount(t *testing.T, seed uint64) *lateAccount {
+	t.Helper()
+	a := &lateAccount{t: t, r: rand.New(rand.NewPCG(seed, 11)), start: time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC), kinds: map[string][3]string{}}
+	a.identity("create", a.start, Target{GearTarget, "plain"}, "bike.road", "")
+	a.identity("create", a.start, Target{GearTarget, "laid"}, "bike.road", "bike")
+	a.identity("create", a.start, Target{GearTarget, "mixed"}, "bike.mtb", a.pick("", "bike"))
+	for n := range 3 {
+		for kind, k := range map[string][3]string{"wheel": {"bike.wheel", "", "wheel_front"}, "tire": {"bike.tire", "tire", "tire_front"}} {
+			a.kinds[fmt.Sprint(kind, n)] = k
+		}
+	}
+	for n := range 2 {
+		a.kinds[fmt.Sprint("cassette", n)] = [3]string{"bike.cassette", "cassette", "drivetrain"}
+		a.kinds[fmt.Sprint("spoke", n)] = [3]string{"bike.individual_spoke", "individual_spoke", "individual_spoke_rear"}
+	}
+	a.kinds["liner"] = [3]string{"bike.tube", "inside", ""}
+	for _, id := range a.parts() {
+		layout := ""
+		if a.kinds[id][0] == "bike.wheel" {
+			layout = a.pick("", "bike.wheel")
+		}
+		a.identity("create", a.start, Target{PartTarget, id}, a.kinds[id][0], layout)
+	}
+	var err error
+	if a.p, err = Replay(a.history); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
 func (a *lateAccount) pick(s ...string) string { return s[a.r.IntN(len(s))] }
 
 func (a *lateAccount) parts() []string {
@@ -334,6 +364,92 @@ func (a *lateAccount) moves(at time.Time) []Move {
 		add(m)
 	}
 	return out
+}
+
+// next proposes an entry. It says "others" for a new mounting, which leaves
+// the parts it does not name alone, and "all" for one saved again as it is.
+func (a *lateAccount) next() (Operation, string) {
+	seq := int64(len(a.history) + 1)
+	id := fmt.Sprint("entry", seq)
+	at := a.when()
+	move := func(at time.Time, moves []Move) Operation {
+		return mergeTestOp(a.t, seq, id, at, "move", Target{PartTarget, moves[0].PartID}, Effects{Moves: moves})
+	}
+	var recorded []Operation
+	for _, op := range a.p.Operations {
+		if op.Kind == "move" {
+			recorded = append(recorded, op)
+		}
+	}
+	n := a.r.IntN(20)
+	if n < 10 || len(recorded) == 0 {
+		return move(at, a.moves(at)), "others"
+	}
+	if n == 10 {
+		target := Target{PartTarget, a.pick(a.parts()...)}
+		return mergeTestOp(a.t, seq, id, at, "status", target, Effects{State: a.pick(StatusRetired, StatusStored)}), ""
+	}
+	if n == 11 {
+		scratch := mountAccount{t: a.t, history: slices.Clone(a.history)}
+		if a.r.IntN(2) == 0 {
+			scratch.identity("edit", at, Target{GearTarget, "mixed"}, "bike.mtb", a.pick("", "bike"))
+		} else {
+			scratch.identity("edit", at, Target{PartTarget, "wheel1"}, "bike.wheel", a.pick("", "bike.wheel"))
+		}
+		return scratch.history[len(scratch.history)-1], ""
+	}
+	op := recorded[a.r.IntN(len(recorded))]
+	e, err := DecodeEffects(op)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	again, keeps := op, ""
+	switch n {
+	case 12, 13:
+		again = mergeTestOp(a.t, seq, id, op.At, "cancel", op.Target, Effects{})
+		again.Data = []byte(`{}`)
+	case 14, 15:
+		again.At = op.At.AddDate(0, 0, a.r.IntN(9)-4)
+	case 16:
+		i := a.r.IntN(len(e.Moves))
+		e.Moves[i] = a.place(e.Moves[i].PartID)
+		again = move(op.At, e.Moves)
+	case 17:
+		i := a.r.IntN(len(e.Moves))
+		if e.Moves = slices.Delete(e.Moves, i, i+1); len(e.Moves) == 0 {
+			e.Moves = []Move{a.place(op.Target.ID)}
+		}
+		again = move(op.At, e.Moves)
+	default:
+		keeps = "all"
+	}
+	again.ID, again.RequestID, again.Sequence, again.Supersedes, again.Order = id, id, seq, op.ID, 0
+	return again, keeps
+}
+
+// record adds what a client could propose as long as it can be replayed.
+func (a *lateAccount) record(op Operation) bool {
+	history := append(slices.Clone(a.history), op)
+	if _, err := ActiveOperations(history); err != nil {
+		return false
+	}
+	p, err := Replay(history)
+	if err != nil || p.Assembly.Blocked() {
+		return false
+	}
+	a.history, a.p = history, p
+	return true
+}
+
+// lateHistory is an account after a number of proposed entries.
+func lateHistory(t *testing.T, seed uint64, steps int) *lateAccount {
+	t.Helper()
+	a := newLateAccount(t, seed)
+	for range steps {
+		op, _ := a.next()
+		a.record(op)
+	}
+	return a
 }
 
 // checkEnds makes sure that no use gets lost: whatever a part loses, an entry

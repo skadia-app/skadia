@@ -169,7 +169,30 @@ type workbench struct {
 	start time.Time
 }
 
+func newWorkbench(t *testing.T) *workbench {
+	t.Helper()
+	b := &workbench{mountAccount{t: t}, time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)}
+	for _, id := range []string{"bike", "dup"} {
+		b.identity("create", b.start, Target{GearTarget, id}, "bike.road", "bike")
+	}
+	for typeKey, ids := range map[string][]string{"bike.wheel": {"w1", "w2"}, "bike.tire": {"a", "b", "d"}, "bike.chain": {"k1", "k2", "k3"}} {
+		for _, id := range ids {
+			b.identity("create", b.start, Target{PartTarget, id}, typeKey, "")
+		}
+	}
+	return b
+}
+
 func (b *workbench) day(n int) time.Time { return b.start.AddDate(0, 0, n) }
+
+// move records an entry, in place of another one if that is given.
+func (b *workbench) move(supersedes string, day int, moves ...Move) string {
+	b.t.Helper()
+	b.add("move", b.day(day), Target{PartTarget, moves[0].PartID}, Effects{Moves: moves})
+	op := &b.history[len(b.history)-1]
+	op.Supersedes = supersedes
+	return op.ID
+}
 
 // mounts lists where the parts were, by day.
 func (b *workbench) mounts(p Projection) (out []string) {
