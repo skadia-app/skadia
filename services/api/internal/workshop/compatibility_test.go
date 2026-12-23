@@ -10,7 +10,7 @@ import (
 )
 
 func replayChanges(r catalog.Registry, changes []AssemblyChange) (AssemblyHistory, error) {
-	return replayAssemblies(r, r, changes, map[Target]AssemblyDefinition{}, nil)
+	return replayAssemblies(r, r, changes, map[Target]AssemblyDefinition{}, nil, nil)
 }
 
 func TestAssemblyCompatibilityAtEveryBoundary(t *testing.T) {
@@ -154,6 +154,24 @@ func TestAssemblyProjectionUsesAppliedVersionAndPreservesUsage(t *testing.T) {
 	}
 }
 
+func TestAssemblyLegacyConflictIsVisibleUntilChanged(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	bike := r.Templates["bike"]
+	start := AssemblyChange{Legacy: true, ID: "baseline", At: time.Unix(1, 0), Moves: []Move{{PartID: "other", GearID: "bike", Slot: "historical"}}, Definitions: []AssemblyDefinition{
+		{Target: Target{GearTarget, "bike"}, TypeKey: "bike", Template: &bike},
+		{Target: Target{PartTarget, "other"}, TypeKey: "unknown"},
+	}}
+	h, err := replayChanges(r, []AssemblyChange{start})
+	if err != nil || h.Blocked() || len(h.Issues) == 0 || len(h.Timeline.Direct) != 1 {
+		t.Fatalf("legacy = %+v, %v", h, err)
+	}
+	move := AssemblyChange{ID: "move", At: time.Unix(2, 0), Moves: []Move{{PartID: "other", GearID: "bike", Slot: "chain"}}}
+	h, err = replayChanges(r, []AssemblyChange{start, move})
+	if err != nil || !h.Blocked() {
+		t.Fatalf("new move %+v, %v", h.Issues, err)
+	}
+}
+
 func TestAssemblyRechecksProjectedSlotWhenRootChanges(t *testing.T) {
 	r := gear.Schema.WorkshopCatalog()
 	root, wheel := r.Templates["bike"], r.Templates["bike.wheel"]
@@ -199,6 +217,55 @@ func TestAssemblyStoredParentAllowsMultipleButRejectsAlternative(t *testing.T) {
 	}
 }
 
+// Legacy parts carry no layout. A fill recorded inside such a part needs no
+// slot check, a fill recorded on the equipment itself stays a review point,
+// and a new move into a part without a layout is still rejected. As at a
+// takeover, the definitions precede the baseline.
+func TestAssemblyLegacyFillWithoutLayout(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	initial := func() map[Target]AssemblyDefinition {
+		defs := map[Target]AssemblyDefinition{}
+		for _, d := range []AssemblyDefinition{
+			{Target: Target{GearTarget, "bike"}, TypeKey: "bike"},
+			{Target: Target{PartTarget, "wheel"}, TypeKey: "bike.wheel"},
+			{Target: Target{PartTarget, "fill"}, TypeKey: "bike.tubeless_sealant"},
+			{Target: Target{PartTarget, "loose"}, TypeKey: "bike.tubeless_sealant"},
+		} {
+			defs[d.Target] = d.resolve(r)
+		}
+		return defs
+	}
+	baseline := AssemblyChange{Legacy: true, ID: "baseline", At: time.Unix(1, 0), Moves: []Move{
+		{PartID: "wheel", GearID: "bike", Slot: "wheel_front"},
+		{PartID: "fill", ParentID: "wheel", Slot: "sealant"},
+		{PartID: "loose", GearID: "bike", Slot: "sealant_front"},
+	}}
+	h, err := replayAssemblies(r, r, []AssemblyChange{baseline}, initial(), nil, nil)
+	if err != nil || h.Blocked() || slices.ContainsFunc(h.Issues, func(i AssemblyIssue) bool { return i.PartID != "loose" }) ||
+		!slices.ContainsFunc(h.Issues, func(i AssemblyIssue) bool { return i.PartID == "loose" && i.Code == "fillRequiresAssembly" }) {
+		t.Fatalf("legacy fills = %+v, %v", h.Issues, err)
+	}
+	move := AssemblyChange{ID: "move", At: time.Unix(2, 0), Moves: []Move{{PartID: "loose", ParentID: "wheel", Slot: "second_sealant"}}}
+	h, err = replayAssemblies(r, r, []AssemblyChange{baseline, move}, initial(), nil, nil)
+	if err != nil || !slices.ContainsFunc(h.Issues, func(i AssemblyIssue) bool {
+		return i.ChangeID == "move" && i.PartID == "loose" && i.Code == "fillRequiresAssembly" && i.Blocking
+	}) {
+		t.Fatalf("new fill move = %+v, %v", h.Issues, err)
+	}
+	// In a wheel that received its layout only the fill's position is open.
+	defs := initial()
+	wheel := defs[Target{PartTarget, "wheel"}]
+	layout := r.Templates["bike.wheel"]
+	wheel.Template = &layout
+	defs[wheel.Target] = wheel
+	unplaced := baseline
+	unplaced.Moves = []Move{{PartID: "wheel", GearID: "bike", Slot: "wheel_front"}, {PartID: "fill", ParentID: "wheel"}}
+	h, err = replayAssemblies(r, r, []AssemblyChange{unplaced}, defs, nil, nil)
+	if err != nil || h.Blocked() || len(h.Issues) != 1 || h.Issues[0].Code != "chooseSlot" || h.Issues[0].PartID != "fill" {
+		t.Fatalf("unplaced fill in laid out wheel = %+v, %v", h.Issues, err)
+	}
+}
+
 // A part without an applied layout cannot check slots, but the catalog
 // still knows where a part type belongs.
 func TestAssemblyCompatibilityOfUntemplatedParts(t *testing.T) {
@@ -235,6 +302,18 @@ func TestAssemblyCompatibilityOfUntemplatedParts(t *testing.T) {
 	}
 	if got := CheckCompatibility(r, wheel, pedals, "tire"); len(got) != 1 || got[0].Code != "incompatibleType" || !got[0].Blocking {
 		t.Fatalf("pedals in tyre slot = %+v", got)
+	}
+	// A legacy child keeps its parent; the takeover only warns.
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mount := AssemblyChange{ID: "legacy", At: at, Moves: []Move{{PartID: "pedals", ParentID: "wheel"}, {PartID: "wheel", GearID: "bike"}}, Legacy: true,
+		Definitions: []AssemblyDefinition{wheel, pedals, {Target: Target{GearTarget, "bike"}, TypeKey: "bike"}}}
+	h, err := replayChanges(r, []AssemblyChange{mount})
+	if err != nil || h.Blocked() || !slices.ContainsFunc(h.Issues, func(i AssemblyIssue) bool { return i.Code == "incompatibleType" }) {
+		t.Fatalf("legacy child %+v, %v", h.Issues, err)
+	}
+	mount.Legacy = false
+	if h, err = replayChanges(r, []AssemblyChange{mount}); err != nil || !h.Blocked() {
+		t.Fatalf("new child %+v, %v", h.Issues, err)
 	}
 	// A part type no layout places may sit anywhere.
 	delete(r.Templates, "bike")

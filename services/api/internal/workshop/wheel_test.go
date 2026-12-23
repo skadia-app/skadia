@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"testing"
@@ -330,5 +331,36 @@ func TestFillAtAnEarlierInstant(t *testing.T) {
 		if !ok || *fill.InitialML != 90 || fill.RefilledML != want.refilled || fill.RefillCount != want.count || last != want.last {
 			t.Fatalf("at %d: %+v", want.at, fill)
 		}
+	}
+}
+
+// Legacy records carry no initial fill. The fill continues with an unknown
+// initial volume and accepts refills, while a new fill still needs one.
+func TestLegacyFillContinuesWithoutInitialFill(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	initial := map[Target]AssemblyDefinition{}
+	for _, d := range []AssemblyDefinition{
+		{Target: Target{GearTarget, "bike"}, TypeKey: "bike"},
+		{Target: Target{PartTarget, "wheel"}, TypeKey: "bike.wheel"},
+		{Target: Target{PartTarget, "fill"}, TypeKey: "bike.tubeless_sealant"},
+	} {
+		initial[d.Target] = d.resolve(r)
+	}
+	baseline := AssemblyChange{Legacy: true, ID: "baseline", At: time.Unix(1, 0), Moves: []Move{
+		{PartID: "wheel", GearID: "bike", Slot: "wheel_front"},
+		{PartID: "fill", ParentID: "wheel", Slot: "sealant"},
+	}}
+	refill := AssemblyChange{ID: "refill", At: time.Unix(2, 0), Actions: []AssemblyAction{{Kind: Refill, PartID: "fill", ParentID: "wheel", Volume: 30, Unit: "ml"}}}
+	h, err := replayAssemblies(r, r, []AssemblyChange{baseline, refill}, maps.Clone(initial), nil, nil)
+	if err != nil || len(h.Issues) != 0 {
+		t.Fatalf("legacy fill %+v, %v", h.Issues, err)
+	}
+	if s, ok := h.Fills["fill"]; !ok || s.InitialML != nil || s.RefilledML != 30 || s.LastRefill == nil {
+		t.Fatalf("fill = %+v", h.Fills)
+	}
+	baseline.Legacy = false
+	h, err = replayAssemblies(r, r, []AssemblyChange{baseline}, maps.Clone(initial), nil, nil)
+	if err != nil || !slices.ContainsFunc(h.Issues, func(i AssemblyIssue) bool { return i.Code == "initialFillRequired" && i.Blocking }) {
+		t.Fatalf("new fill %+v, %v", h.Issues, err)
 	}
 }

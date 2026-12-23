@@ -1,0 +1,133 @@
+package workshop
+
+import (
+	"time"
+)
+
+type LegacyEvidence struct {
+	Services  LegacyServices   `json:"services,omitzero"`
+	Items     []LegacyItem     `json:"items"`
+	Locations []LegacyLocation `json:"locations"`
+	Swaps     []LegacySwap     `json:"swaps"`
+	Rotations []LegacyRotation `json:"rotations"`
+	Members   []LegacyMember   `json:"members"`
+	Costs     []LegacyCost     `json:"costs"`
+	// Fills names the parts whose type was a fill in the account catalog
+	// at takeover. A fill cannot leave its assembly, so its dated
+	// location lies inside its current parent.
+	Fills []string `json:"fills,omitempty"`
+	// Currencies lists every currency the account stated anywhere: on its
+	// gear, whose currency also covered the parts and services listed there,
+	// and on its documents.
+	Currencies []string `json:"currencies,omitempty"`
+}
+
+type LegacyItem struct {
+	Target      Target              `json:"target"`
+	Number      int64               `json:"number,omitempty"`
+	GearID      string              `json:"gearId,omitempty"`
+	ParentID    string              `json:"parentId,omitempty"`
+	Slot        string              `json:"slot,omitempty"`
+	State       string              `json:"state"`
+	Retired     *bool               `json:"retired"`
+	Review      string              `json:"review"`
+	InstalledAt time.Time           `json:"installedAt,omitzero"`
+	RemovedAt   time.Time           `json:"removedAt,omitzero"`
+	RetiredAt   time.Time           `json:"retiredAt,omitzero"`
+	Values      map[Metric]*float64 `json:"values"`
+}
+
+type LegacyLocation struct {
+	ID     string              `json:"id"`
+	PartID string              `json:"partId"`
+	GearID string              `json:"gearId"`
+	Start  time.Time           `json:"start"`
+	End    time.Time           `json:"end,omitzero"`
+	Values map[Metric]*float64 `json:"values"`
+}
+
+type LegacySwap struct {
+	ID        string    `json:"id"`
+	GearID    string    `json:"gearId"`
+	OldPartID string    `json:"oldPartId,omitempty"`
+	NewPartID string    `json:"newPartId,omitempty"`
+	Slot      string    `json:"slot"`
+	At        time.Time `json:"at"`
+}
+
+type LegacyRotation struct {
+	ID         string   `json:"id"`
+	GearID     string   `json:"gearId"`
+	Name       string   `json:"name"`
+	IntervalKM *float64 `json:"intervalKm"`
+	IntervalHM *float64 `json:"intervalHm"`
+	Metric     Metric   `json:"metric,omitempty"`
+	Interval   *float64 `json:"interval"`
+}
+
+type LegacyMember struct {
+	ID            string              `json:"id"`
+	GroupID       string              `json:"groupId"`
+	PartID        string              `json:"partId"`
+	Position      int                 `json:"position"`
+	Active        *bool               `json:"active"`
+	LastSwappedAt time.Time           `json:"lastSwappedAt,omitzero"`
+	Values        map[Metric]*float64 `json:"values"`
+}
+
+// Amounts are raw evidence in hundredths, not ledger postings. An invoice
+// can document a purchase already in the inventory.
+type LegacyCost struct {
+	Record     LegacyReference `json:"record"`
+	GearID     string          `json:"gearId,omitempty"`
+	PartID     string          `json:"partId,omitempty"`
+	ServiceID  string          `json:"serviceId,omitempty"`
+	Currency   string          `json:"currency,omitempty"`
+	Hundredths int64           `json:"hundredths"`
+	Date       string          `json:"date,omitempty"`
+	// Storage marks a part purchase booked as stock. Source rows never set
+	// it; ApplyLegacyCostDefaults does for a part never at any gear.
+	Storage bool `json:"-" db:"-"`
+}
+
+// LegacyCostDefault completes a legacy amount from other evidence of the
+// same account. The source row stays unchanged in the evidence. Basis
+// names the evidence: "account" for the only currency the account ever
+// used, "gear" for the only gear a part was ever recorded at, "stock" for
+// a part never recorded at any gear.
+type LegacyCostDefault struct {
+	Record        LegacyReference `json:"record"`
+	Currency      string          `json:"currency,omitempty"`
+	PayerGearID   string          `json:"payerGearId,omitempty"`
+	Storage       bool            `json:"storage,omitempty"`
+	CurrencyBasis string          `json:"currencyBasis,omitempty"`
+	PayerBasis    string          `json:"payerBasis,omitempty"`
+}
+
+type LegacyStatus struct {
+	Target Target    `json:"target"`
+	At     time.Time `json:"at"`
+	Order  int64     `json:"order"`
+	State  string    `json:"state"`
+	Source string    `json:"source"`
+	// Reserve marks a rotation member that the swaps prove is not mounted.
+	Reserve bool `json:"reserve,omitempty"`
+}
+
+type LegacyOpening struct {
+	Metric Metric `json:"metric"`
+	Opening
+}
+
+type LegacyConflict struct {
+	Target Target          `json:"target"`
+	Record LegacyReference `json:"record"`
+	Code   string          `json:"code"`
+	Source string          `json:"source"`
+	Metric Metric          `json:"metric,omitempty"`
+	// Subject, Action and Rotation are derived when a point is shown (see
+	// Described); the stored takeover leaves them out.
+	Subject  string               `json:"subject,omitempty"`
+	Action   string               `json:"action,omitempty"`
+	Rotation *LegacyPointRotation `json:"rotation,omitempty"`
+}

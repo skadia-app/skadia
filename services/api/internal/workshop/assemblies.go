@@ -10,12 +10,13 @@ import (
 )
 
 // AssemblyChange shares the operation boundary with all of its definitions,
-// moves and statuses.
+// moves and statuses. Legacy is set by the importer only, never by a client.
 type AssemblyChange struct {
 	Change
 	Definitions []AssemblyDefinition `json:"definitions,omitempty"`
 	Actions     []AssemblyAction     `json:"actions,omitempty"`
 	Statuses    []StatusChange       `json:"statuses,omitempty"`
+	Legacy      bool                 `json:"-"`
 }
 
 type AssemblyHistory struct {
@@ -45,18 +46,25 @@ type assemblyReplay struct {
 	// stated holds the projections a journal states itself. Those that follow
 	// from a layout end with the place they were derived for.
 	stated   map[string]map[string]string
-	placed   map[string]ContradictingEntry     // change that last moved each part
-	children map[Target]map[string]bool        // direct mounts by parent
+	placed   map[string]ContradictingEntry // change that last moved each part
+	children map[Target]map[string]bool    // direct mounts by parent
+	legacy   map[string]bool
 	issues   map[string]map[AssemblyIssue]bool // findings of each mounted part
 	// recheck holds the mounted parts to check at every change: those whose
 	// findings depend on their siblings or are reported each time.
 	recheck map[string]bool
+	// unfit names the parts the takeover kept where their type does not go;
+	// the review asks about each of them.
+	unfit map[string]bool
+	// oldFills names the fills from before the takeover. Nobody recorded what
+	// was filled in first, or that the assembly was closed.
+	oldFills map[string]bool
 }
 
 func newAssemblyReplay(registry, layouts catalog.Registry, initial map[Target]AssemblyDefinition) assemblyReplay {
 	r := assemblyReplay{
 		registry: registry, layouts: layouts, definitions: initial, mounts: map[string]Move{}, stated: map[string]map[string]string{}, placed: map[string]ContradictingEntry{}, children: map[Target]map[string]bool{},
-		issues: map[string]map[AssemblyIssue]bool{}, recheck: map[string]bool{},
+		legacy: map[string]bool{}, issues: map[string]map[AssemblyIssue]bool{}, recheck: map[string]bool{},
 	}
 	r.history.Fills = map[string]FillSummary{}
 	r.work.known = map[localPosition]bool{}
@@ -66,11 +74,18 @@ func newAssemblyReplay(registry, layouts catalog.Registry, initial map[Target]As
 // replayAssemblies takes effective versions for a single account. Structural
 // errors invalidate replay. Semantic issues retain the offending operation
 // IDs for correction previews. A caller must check both err and Blocked().
-func replayAssemblies(registry, layouts catalog.Registry, changes []AssemblyChange, initial map[Target]AssemblyDefinition, statuses []StatusChange) (AssemblyHistory, error) {
+// takeover is the account's, or nil without one.
+func replayAssemblies(registry, layouts catalog.Registry, changes []AssemblyChange, initial map[Target]AssemblyDefinition, statuses []StatusChange, takeover *Takeover) (AssemblyHistory, error) {
 	ordered := slices.Clone(changes)
 	slices.SortFunc(ordered, func(a, b AssemblyChange) int { return compareBoundary(a.At, a.Order, b.At, b.Order) })
 	r := newAssemblyReplay(registry, layouts, initial)
 	r.history.Statuses = slices.Clone(statuses)
+	if takeover != nil {
+		r.unfit, r.oldFills = takeover.unfitParts(), map[string]bool{}
+		for _, id := range takeover.Evidence.Fills {
+			r.oldFills[id] = true
+		}
+	}
 	seen := map[string]int{}
 	for i, op := range ordered {
 		if j, dup := seen[op.ID]; dup {
@@ -128,7 +143,7 @@ func (r *assemblyReplay) apply(op AssemblyChange) error {
 		r.history.Statuses = append(r.history.Statuses, s)
 	}
 	if len(c.Moves) != 0 || len(op.Definitions) != 0 {
-		if err := r.resolveMounts(&c, op.Definitions); err != nil {
+		if err := r.resolveMounts(&c, op.Definitions, op.Legacy); err != nil {
 			return err
 		}
 	}
@@ -151,7 +166,7 @@ func directParent(parentID, gearID string) Target {
 // even if neither the child nor its own slot moved. Emit those updates in
 // the same atomic change. BuildTimeline preserves continuous direct spans.
 // Only the changed items and all that sits in them are resolved again.
-func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition) error {
+func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition, legacy bool) error {
 	moved := map[string]int{}
 	for i, m := range c.Moves {
 		if err := m.validate(); err != nil {
@@ -161,6 +176,7 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition) 
 			return fmt.Errorf("part %q moved twice", m.PartID)
 		}
 		moved[m.PartID] = i
+		r.legacy[m.PartID] = legacy
 		r.stated[m.PartID] = m.Positions
 		if old := r.mounts[m.PartID]; directParent(old.ParentID, old.GearID) != directParent(m.ParentID, m.GearID) || old.Slot != m.Slot {
 			r.placed[m.PartID] = entryAt(c.At, c.Order, Target{PartTarget, m.PartID})
@@ -204,6 +220,7 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition) 
 			}
 			current[issue] = true
 		}
+		unfit := r.legacy[id] && r.unfit[id]
 		check := func(d AssemblyDefinition, slot string) {
 			issues := CheckCompatibility(r.registry, d, part, slot)
 			if s, ok := d.slot(slot); ok && s.Alternative != "" {
@@ -215,6 +232,31 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition) 
 				r.recheck[id] = true
 			}
 			for _, issue := range issues {
+				if r.legacy[id] {
+					switch issue.Code {
+					case "fillRequiresAssembly":
+						// Legacy parts carry no layout. A fill inside one sits in a
+						// known assembly whose slot, like that of any other legacy
+						// child, cannot be checked. Inside an assembly with a
+						// layout only its position is open.
+						if d.Target.Kind == PartTarget && d.Template == nil {
+							continue
+						}
+						if d.Target.Kind == PartTarget {
+							issue.Code = "chooseSlot"
+						}
+						issue.Blocking = false
+					case "unknownPartType", "unknownParentType", "unknownGearType", "unknownSlot", "chooseSlot":
+						issue.Blocking = false
+					case "incompatibleType", "incompatibleBehavior", "incompatibleTemplate", "excludedSlot", "exclusiveAlternative", "invalidSpeed", "incompatibleSpeed":
+						// Legacy layouts were never checked. A layout inferred at
+						// the takeover shows the mismatch; the user moves the part.
+						issue.Blocking = false
+					}
+				}
+				if unfit {
+					issue.Blocking = false
+				}
 				report(issue)
 			}
 		}
@@ -224,8 +266,14 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition) 
 			if _, ok := gear.slot(pos.slot); ok && len(pos.positions) > 0 {
 				check(gear, pos.slot)
 			} else if code := outerGearIssue(r.registry, gear, part); code != "" {
-				r.history.Issues = append(r.history.Issues, AssemblyIssue{ChangeID: c.ID, PartID: id, Parent: gear.Target, Slot: pos.slot, Code: code, Blocking: true})
-				r.recheck[id] = true
+				issue := AssemblyIssue{PartID: id, Parent: gear.Target, Slot: pos.slot, Code: code, Blocking: !unfit}
+				if unfit {
+					report(issue)
+				} else {
+					issue.ChangeID = c.ID
+					r.history.Issues = append(r.history.Issues, issue)
+					r.recheck[id] = true
+				}
 			}
 		}
 

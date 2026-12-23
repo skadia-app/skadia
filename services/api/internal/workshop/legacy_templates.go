@@ -4,6 +4,17 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
+// unfitParts names the parts reviewUnfitPlaces reported.
+func (t *Takeover) unfitParts() map[string]bool {
+	out := map[string]bool{}
+	for _, c := range t.Conflicts {
+		if c.Code == LegacyUnfitPlace {
+			out[c.Target.ID] = true
+		}
+	}
+	return out
+}
+
 // catalogLayout is the one layout the catalog has for a type, if there is
 // exactly one. Layouts the account added are further choices: they do not
 // make the shared layout of a type ambiguous, and one of them only counts for

@@ -117,8 +117,15 @@ func (r *assemblyReplay) checkFills(c Change, actions map[string]AssemblyAction)
 		next := current[id]
 		prev, existing := r.work.active[id]
 		a := actions[id]
+		old := r.legacy[id] || r.oldFills[id]
 		switch {
 		case existing || a.Kind == InitialFill:
+		case old:
+			// Legacy records predate initial fills. The fill continues with
+			// an unknown initial volume and can be refilled.
+			if _, ok := r.history.Fills[id]; !ok {
+				r.history.Fills[id] = FillSummary{}
+			}
 		default:
 			r.blockWork(c.ID, id, next.parent, "initialFillRequired")
 		}
@@ -135,9 +142,9 @@ func (r *assemblyReplay) checkFills(c Change, actions map[string]AssemblyAction)
 			if len(now) == 0 {
 				if r.work.known[key] {
 					open = true
-				} else if a.ConfirmedClosed || slices.Contains(prev.confirmed, k) {
+				} else if a.ConfirmedClosed || slices.Contains(prev.confirmed, k) || old {
 					// An earlier confirmation cannot stand in for a newly required
-					// sibling.
+					// sibling. A legacy fill was in use, so its assembly was closed.
 					next.confirmed = append(next.confirmed, k)
 				} else {
 					unknown = true

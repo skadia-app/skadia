@@ -55,6 +55,7 @@ type AssemblyEvent struct {
 }
 
 // Supplied volumes describe work, never an estimate of remaining material.
+// InitialML is nil for a fill taken over from records without an initial fill.
 // Started is the initial fill's instant; the view shows it as Since, the
 // local date. RefillCount counts refills of this fill. A renewal starts a
 // new fill part with its own summary.
