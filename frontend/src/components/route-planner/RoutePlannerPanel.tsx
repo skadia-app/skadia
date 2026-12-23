@@ -869,6 +869,7 @@ export default function RoutePlannerPanel({
             <RouteFailureNotice
               error={calculationError}
               waypoints={waypoints}
+              segments={segments}
               onMakeSegmentOffroad={onMakeSegmentOffroad}
               onRetry={onRetryFailedLegs}
               onDismiss={onClearError}

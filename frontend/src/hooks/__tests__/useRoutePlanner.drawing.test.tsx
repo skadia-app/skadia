@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { act } from '@testing-library/react'
 import type { RouteSegment } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
@@ -194,6 +194,97 @@ describe('useRoutePlanner keeps drawn legs', () => {
       await act(async () => result.current.moveWaypoint('a', [47.01, 11.01]))
       const { coordinates, forest_ranges } = result.current.routeStats!
       expect(forest_ranges!.map(({ from, to }) => coordinates.slice(from, to))).toEqual([lines[1]])
+    })
+
+    it('leave out a new way in the middle of a range', async () => {
+      const route = routeOf(routed(0), drawn(1), routed(2))
+      const vertices = route.segments.reduce((sum, { geometry }) => sum + geometry!.coordinates.length, 0)
+      route.enrichment = { enrichment_version: 1, forest_ranges: [{ from: 0, to: vertices - 2 }] }
+      const { result } = await renderReady()
+      await act(async () => result.current.loadRoute(route))
+      await act(async () => result.current.putSegmentOnWays(key('b', 'c')))
+      const { coordinates, forest_ranges } = result.current.routeStats!
+      expect(forest_ranges!.map(({ from, to }) => rounded(coordinates.slice(from, to)))).toEqual([lines[0], lines[1]])
+    })
+  })
+
+  describe('while it is replaced by a way', () => {
+    async function startReplacing(...segments: RouteSegment[]) {
+      const result = await renderWith(...segments)
+      const answers: ((value: unknown) => Promise<void>)[] = []
+      computeInternalRouteMock.mockImplementation(
+        () => new Promise(resolve => answers.push(value => act(async () => resolve(value)))),
+      )
+      await act(async () => result.current.putSegmentOnWays(key('a', 'b')))
+      return { result, answers }
+    }
+
+    it('stays until the way is there', async () => {
+      const { result, answers } = await startReplacing(drawn(0))
+      expect(result.current.segments[0]).toMatchObject({ mode: 'offroad', elevation_gain: 40 })
+      expect(result.current).toMatchObject({ isCalculating: true, canSave: false })
+      await answers[0](wayBetween(PLACES[0].latlng, PLACES[1].latlng))
+      expect(result.current.segments[0]).toMatchObject({ mode: 'routed', control_points: [] })
+    })
+
+    it('stays with its shape when there is no way, and can be edited and tried again', async () => {
+      const { result, answers } = await startReplacing(drawn(0))
+      const drawing = result.current.segments[0]
+      await answers[0]({ status: 'no_route' })
+      expect(result.current.segments[0]).toBe(drawing)
+      expect(result.current.calculationError).toMatchObject({ status: 'no_route' })
+
+      await act(() => result.current.retryFailedLegs())
+      await answers[1]({ status: 'no_route' })
+      await act(async () => result.current.updateControlPoint(key('a', 'b'), 1, [47.06, 11.02]))
+      expect(result.current.segments[0].control_points).toEqual([PLACES[0].latlng, [47.06, 11.02], PLACES[1].latlng])
+      expect(result.current).toMatchObject({ calculationError: null, isCalculating: false })
+    })
+
+    it('stays with its shape when the user wants it drawn, during the calculation and after a failure', async () => {
+      const { result, answers } = await startReplacing(drawn(0))
+      const drawing = result.current.segments[0]
+      await act(async () => result.current.makeSegmentOffroad(key('a', 'b')))
+      expect(result.current).toMatchObject({ isCalculating: false, segments: [drawing] })
+
+      await act(async () => result.current.putSegmentOnWays(key('a', 'b')))
+      await answers[1]({ status: 'no_route' })
+      await act(async () => result.current.makeSegmentOffroad(key('a', 'b')))
+      expect(result.current).toMatchObject({ calculationError: null, segments: [drawing] })
+    })
+
+    it('does not start again when the user asks for the way twice', async () => {
+      const { result, answers } = await startReplacing(drawn(0))
+      await act(async () => result.current.putSegmentOnWays(key('a', 'b')))
+      expect(answers).toHaveLength(1)
+      await answers[0](wayBetween(PLACES[0].latlng, PLACES[1].latlng))
+      await act(async () => result.current.putSegmentOnWays(key('a', 'b')))
+      expect(answers).toHaveLength(1)
+      expect(result.current.segments[0].mode).toBe('routed')
+    })
+
+    it('leaves nothing to calculate for a router whose last way was replaced by a drawing', async () => {
+      const brouter = vi.spyOn(await import('@/api/routes'), 'computeRoute')
+      brouter.mockClear()
+      const { result } = await startReplacing(drawn(0), routed(1))
+      await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+      await act(async () => result.current.makeSegmentOffroad(key('a', 'b')))
+      await act(async () => result.current.makeSegmentOffroad(key('b', 'c')))
+      computeInternalRouteMock.mockClear()
+      await act(async () => result.current.setRoutingEngine('brouter'))
+      await act(async () => result.current.setRoutingEngine('badrouter'))
+      expect(brouter).not.toHaveBeenCalled()
+      expect(computeInternalRouteMock).not.toHaveBeenCalled()
+    })
+
+    it('is named after a gap in the notice, which offers to draw the first leg', async () => {
+      const { result, answers } = await startReplacing(drawn(0), routed(1))
+      await answers[0]({ status: 'timeout' })
+      await act(async () => result.current.moveWaypoint('c', [47.22, 11.22]))
+      await answers[1]({ status: 'no_route' })
+      expect(result.current.calculationError).toMatchObject({ status: 'no_route', fromWaypointId: 'b' })
+      await act(async () => result.current.makeSegmentOffroad(key('b', 'c')))
+      expect(result.current.calculationError).toMatchObject({ status: 'timeout', fromWaypointId: 'a' })
     })
   })
 })

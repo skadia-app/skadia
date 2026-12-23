@@ -60,7 +60,8 @@ export interface RoutePlannerState {
   removeWaypoint: (id: string) => void
   insertWaypoint: (afterId: string, latlng: [number, number]) => string | null
   setWaypointType: (id: string, type: RouteWaypoint['type']) => void
-  toggleOffroad?: (key: SegmentKey) => void
+  makeSegmentOffroad?: (key: SegmentKey) => void
+  putSegmentOnWays?: (key: SegmentKey) => void
   updateControlPoint?: (key: SegmentKey, cpIndex: number, latlng: [number, number]) => void
   insertControlPoint?: (key: SegmentKey, afterCpIndex: number, latlng: [number, number]) => void
   removeControlPoint?: (key: SegmentKey, cpIndex: number) => void
@@ -917,7 +918,10 @@ export function useRouteEditor(
       btn.className =
         'text-sm px-3 py-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700 text-left whitespace-nowrap cursor-pointer'
       btn.addEventListener('click', () => {
-        plannerRef.current.toggleOffroad?.({ from: segFrom, to: segTo })
+        const key = { from: segFrom, to: segTo }
+        // The segment may have changed while the menu was open.
+        if (mode === 'routed') plannerRef.current.makeSegmentOffroad?.(key)
+        else plannerRef.current.putSegmentOnWays?.(key)
         segmentPopupRef.current?.remove()
         segmentPopupRef.current = null
       })

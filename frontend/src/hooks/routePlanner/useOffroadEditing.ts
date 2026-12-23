@@ -1,36 +1,36 @@
 import { useCallback } from 'react'
 import type { RouteSegment } from '@/api/routes'
 import { isDrawn, legEnds, type ControlPoint } from './geometry'
-import { legKey, withDrawnLeg, withPendingLegs } from './legWork'
+import { isRouting, legKey, withDrawnLeg, withKeptDrawing, withPendingLegs } from './legWork'
 import type { PlannerActions, SegmentKey } from './state'
 
 const matches = (key: SegmentKey) => (seg: RouteSegment) => seg.from_waypoint === key.from && seg.to_waypoint === key.to
 
-export function useOffroadEditing({ getState, updateState }: PlannerActions) {
-  // Also usable after a failed calculation, when the segment has no geometry yet.
+export function useOffroadEditing({ updateState }: PlannerActions) {
+  /** Draws a leg, also after a failed calculation without a line. An existing drawing stays, even if a way was to replace it. */
   const makeSegmentOffroad = useCallback(
     (key: SegmentKey) => {
       updateState(s => {
         const ends = legEnds(s.waypoints, key.from, key.to)
-        return ends ? withDrawnLeg(s, ends) : s
+        if (!ends) return s
+        const isKept = s.segments.some(segment => matches(key)(segment) && isDrawn(segment))
+        return isKept ? withKeptDrawing(s, legKey(...ends)) : withDrawnLeg(s, ends)
       })
     },
     [updateState],
   )
 
-  const toggleOffroad = useCallback(
+  /** Lets a way replace a drawing, which stays until the way is there. */
+  const putSegmentOnWays = useCallback(
     (key: SegmentKey) => {
-      const s = getState()
-      const segment = s.segments.find(matches(key))
-      const ends = legEnds(s.waypoints, key.from, key.to)
-      if (!segment || !ends) return
-      if (!isDrawn(segment)) return makeSegmentOffroad(key)
-      const routed: RouteSegment = { ...segment, mode: 'routed', control_points: [] }
-      updateState(prev =>
-        withPendingLegs({ ...prev, segments: prev.segments.map(x => (x === segment ? routed : x)) }, [legKey(...ends)]),
-      )
+      updateState(s => {
+        const ends = legEnds(s.waypoints, key.from, key.to)
+        const segment = s.segments.find(matches(key))
+        if (!ends || !segment || !isDrawn(segment) || isRouting(s, legKey(...ends))) return s
+        return withPendingLegs(s, [legKey(...ends)])
+      })
     },
-    [getState, updateState, makeSegmentOffroad],
+    [updateState],
   )
 
   const editControlPoints = useCallback(
@@ -78,5 +78,5 @@ export function useOffroadEditing({ getState, updateState }: PlannerActions) {
     [editControlPoints],
   )
 
-  return { toggleOffroad, makeSegmentOffroad, updateControlPoint, insertControlPoint, removeControlPoint }
+  return { putSegmentOnWays, makeSegmentOffroad, updateControlPoint, insertControlPoint, removeControlPoint }
 }

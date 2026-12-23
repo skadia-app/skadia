@@ -120,41 +120,36 @@ describe('offroad elevation after segment edits', () => {
     expect(getElevationAtVerticesChunkedMock).toHaveBeenCalled()
   })
 
-  it.each(['toggleOffroad', 'makeSegmentOffroad'] as const)(
-    '%s drops what belonged to the routed line',
-    async action => {
-      const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-      await waitFor(() => expect(result.current.capabilities).not.toBeNull())
-      const route = makeOffroadRoute('wp1', 'wp2')
-      route.segments = [
-        {
-          ...route.segments[0],
-          mode: 'routed',
-          control_points: [],
-          total_distance_m: 90000,
-          approach_from: [
-            [11, 47],
-            [11.01, 47],
-          ],
-          sub_segments: [
-            { from_idx: 0, to_idx: 2, highway: 'track', surface: 'gravel' },
-          ] as RouteSegment['sub_segments'],
-        },
-      ]
-      act(() => result.current.loadRoute(route))
-      getElevationAtVerticesChunkedMock.mockReturnValue(new Promise(() => {}))
+  it('drops what belonged to the routed line', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.capabilities).not.toBeNull())
+    const route = makeOffroadRoute('wp1', 'wp2')
+    route.segments = [
+      {
+        ...route.segments[0],
+        mode: 'routed',
+        control_points: [],
+        total_distance_m: 90000,
+        approach_from: [
+          [11, 47],
+          [11.01, 47],
+        ],
+        sub_segments: [{ from_idx: 0, to_idx: 2, highway: 'track', surface: 'gravel' }] as RouteSegment['sub_segments'],
+      },
+    ]
+    act(() => result.current.loadRoute(route))
+    getElevationAtVerticesChunkedMock.mockReturnValue(new Promise(() => {}))
 
-      await act(async () => result.current[action]({ from: 'wp1', to: 'wp2' }))
+    await act(async () => result.current.makeSegmentOffroad({ from: 'wp1', to: 'wp2' }))
 
-      const [segment] = result.current.segments
-      expect(segment).toMatchObject({ mode: 'offroad', sub_segments: [] })
-      expect(segment.approach_from).toBeUndefined()
-      expect(segment.elevation_profile).toBeUndefined()
-      expect(result.current.totals.distance_m).toBe(segment.distance_m)
-      expect(segment.distance_m).toBeLessThan(20000)
-      expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
-    },
-  )
+    const [segment] = result.current.segments
+    expect(segment).toMatchObject({ mode: 'offroad', sub_segments: [] })
+    expect(segment.approach_from).toBeUndefined()
+    expect(segment.elevation_profile).toBeUndefined()
+    expect(result.current.totals.distance_m).toBe(segment.distance_m)
+    expect(segment.distance_m).toBeLessThan(20000)
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
+  })
 
   /** A saved route of a drawn leg of 5 km and another one, both with elevations. */
   function makeTwoLegRoute(): PlannedRoute {
@@ -192,7 +187,7 @@ describe('offroad elevation after segment edits', () => {
       drawnM = cumulativeDistancesM(line.coordinates).at(-1)!
       return [500, 520, 510].map((ele_m, i) => ({ dist_m: (drawnM * i) / 2, ele_m }))
     })
-    act(() => result.current.toggleOffroad({ from: 'wp1', to: 'wp2' }))
+    act(() => result.current.makeSegmentOffroad({ from: 'wp1', to: 'wp2' }))
     // Three samples of the drawn leg and one more of the next.
     await waitFor(() => expect(result.current.elevationProfile!.map(p => p.ele_m)).toEqual([500, 520, 510, 510]))
 
@@ -228,7 +223,7 @@ describe('offroad elevation after segment edits', () => {
     act(() => result.current.loadRoute(makeTwoLegRoute()))
     getElevationAtVerticesChunkedMock.mockRejectedValue(new Error('unavailable'))
 
-    await act(async () => result.current.toggleOffroad({ from: 'wp1', to: 'wp2' }))
+    await act(async () => result.current.makeSegmentOffroad({ from: 'wp1', to: 'wp2' }))
 
     const { segments, elevationProfile } = result.current
     const drawnM = segments[0].distance_m

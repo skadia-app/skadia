@@ -89,10 +89,16 @@ export function hasOpenLegs(s: RoutePlannerState): boolean {
   return isRouting(s) || Object.values(s.failedLegs).some(failure => !failure.dismissed)
 }
 
-/** Hides the failures. They stay known, since their legs do not match the current settings. */
+const drawnKeys = (s: RoutePlannerState) => new Set(s.segments.filter(isDrawn).map(segmentKey))
+
+/**
+ * Hides the failures. Those of ways stay known, since their legs do not match
+ * the current settings. A drawing that could not be replaced simply stays.
+ */
 export function withDismissedFailures(s: RoutePlannerState): RoutePlannerState {
-  const dismissed = Object.entries(s.failedLegs).map(([key, failure]) => [key, { ...failure, dismissed: true }])
-  return { ...s, failedLegs: Object.fromEntries(dismissed), calculationError: null }
+  const failures = Object.entries(without(s.failedLegs, drawnKeys(s)))
+  const failedLegs = Object.fromEntries(failures.map(([key, failure]) => [key, { ...failure, dismissed: true }]))
+  return withSettledRouter({ ...s, failedLegs, calculationError: null })
 }
 
 /** Calculates the legs again whose failure is shown. */
@@ -172,6 +178,13 @@ export function withDrawnLeg(
   return withPendingElevations(withSettledRouter({ ...next, statsCache, routeStats }), [key])
 }
 
+/** The current drawing of a leg instead of the way that was to replace it. */
+export function withKeptDrawing(s: RoutePlannerState, key: string): RoutePlannerState {
+  const elevationsDue = s.pendingLegs[key]?.elevationsDue
+  const kept = withSettledRouter(withoutLegWork(s, [key]))
+  return elevationsDue ? withPendingElevations(kept, [key]) : kept
+}
+
 const isPending = (s: RoutePlannerState, key: string, token: symbol) => s.pendingLegs[key]?.token === token
 
 /** The state with the calculated line of a leg, unless the leg no longer waits for this answer. */
@@ -230,12 +243,20 @@ export function withFailedLeg(
   return elevationsDue && hasLine ? withPendingElevations(failed, [key]) : withMissingElevations(failed, [key])
 }
 
-/** Why the route has gaps or an old line: its failed legs, else the error of another calculation. */
+/**
+ * Why the route has gaps or an old line: its failed legs, else the error of
+ * another calculation. Kept drawings come last, since the notice offers to draw
+ * its first leg.
+ */
 export function calculationErrorOf(s: RoutePlannerState): RouteCalculationError | null {
+  const drawn = drawnKeys(s)
   const failed = s.waypoints.slice(1).flatMap((to, i) => {
     const from = s.waypoints[i]
     const failure = s.failedLegs[legKey(from, to)]
     return failure && !failure.dismissed ? [{ from, to, failure }] : []
   })
-  return legFailureError(failed) ?? s.calculationError
+  const [gaps, drawings] = [false, true].map(isKept =>
+    failed.filter(({ from, to }) => drawn.has(legKey(from, to)) === isKept),
+  )
+  return legFailureError([...gaps, ...drawings]) ?? s.calculationError
 }
