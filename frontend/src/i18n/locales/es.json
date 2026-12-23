@@ -961,12 +961,24 @@
         "current": "Actual",
         "earlier": "{{name}}: fecha anterior",
         "later": "{{name}}: fecha siguiente",
+        "slider": "{{name}}: línea de tiempo",
+        "play": "{{name}}: reproducir las fechas",
+        "pause": "{{name}}: pausar",
+        "showCurrent": "{{name}}: mostrar el estado actual",
         "loading": "Cargando las fechas…",
         "unreachable": "Ahora mismo no se pueden cargar las fechas disponibles.",
         "none": "El servicio no indica ninguna fecha.",
-        "drawing": "Cargando el mapa para esta fecha…",
+        "drawing": "Cargando el mapa…",
+        "outdated": "Aún no hay un estado más reciente. Última carga: {{time}}.",
         "noData": "No hay datos para esta fecha (comprobado en el centro del mapa).",
         "failed": "El servicio no entrega ahora mismo el mapa para esta fecha."
+      },
+      "legend": {
+        "show": "Leyenda",
+        "of": "Leyenda de {{name}}",
+        "loading": "Cargando la leyenda…",
+        "none": "El servicio no ofrece ninguna leyenda.",
+        "unreachable": "Ahora mismo no se puede cargar la leyenda."
       }
     },
     "customMapPanel": {

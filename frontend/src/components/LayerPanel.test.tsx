@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { BrowserRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
@@ -51,6 +53,11 @@ function userLayer(defaultOpacity: number): UserMapLayer {
   }
 }
 
+const queries = new QueryClient()
+const WithQueries = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={queries}>{children}</QueryClientProvider>
+)
+
 function renderPanel(
   defaultOpacity: number,
   onPatch = vi.fn(),
@@ -82,6 +89,7 @@ function renderPanel(
         onChangeZone={vi.fn()}
       />
     </BrowserRouter>,
+    { wrapper: WithQueries },
   )
 }
 
@@ -216,5 +224,21 @@ describe('LayerPanel overlay with a vector style', () => {
   it('says nothing about an overlay that is switched off', () => {
     show({ problem: 'refused' }, false)
     expect(screen.queryByRole('status')).toBeNull()
+  })
+})
+
+describe('LayerPanel legend', () => {
+  it('offers the legend only for maps whose service can be asked', () => {
+    const wms = { url_template: 'https://maps.example.test/wms?REQUEST=GetMap&LAYERS=a&BBOX={bbox-epsg-3857}' }
+    const legend = () => screen.queryByRole('button', { name: 'Legende zu User Overlay' })
+    const expand = () => fireEvent.click(screen.getByRole('button', { name: 'Optionen ausklappen' }))
+    const { unmount } = renderPanel(80)
+    expand()
+    expect(legend()).not.toBeInTheDocument()
+    unmount()
+    renderPanel(80, vi.fn(), vi.fn(), wms)
+    expect(legend()).not.toBeInTheDocument()
+    expand()
+    expect(legend()).toBeInTheDocument()
   })
 })

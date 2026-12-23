@@ -43,11 +43,31 @@ describe('OverlayTime', () => {
     vi.unstubAllGlobals()
   })
 
-  function Row({ of = layer, slow = false }: { of?: UserMapLayer; slow?: boolean }) {
+  interface RowProps {
+    of?: UserMapLayer
+    slow?: boolean
+    /** Whether the map has the images of the chosen time. */
+    loaded?: boolean
+    /** Whether some of them are missing. */
+    incomplete?: boolean
+    outdated?: number
+  }
+  function Row({ of = layer, slow = false, loaded = true, incomplete = false, outdated }: RowProps) {
     const [time, setTime] = useState<TimeStep | null>(null)
+    const [open, setOpen] = useState(false)
     return (
       <>
-        <OverlayTime layer={of} time={time} onChange={setTime} slow={slow} />
+        <OverlayTime
+          layer={of}
+          open={open}
+          onToggle={() => setOpen(!open)}
+          time={time}
+          onChange={setTime}
+          slow={slow}
+          inView={loaded ? time?.value : undefined}
+          incomplete={incomplete}
+          outdated={outdated}
+        />
         <output>{time?.value ?? 'current'}</output>
       </>
     )
@@ -55,11 +75,11 @@ describe('OverlayTime', () => {
   /** The button that says what is shown and folds the choice in and out. */
   const summary = () => screen.getByRole('button', { name: /^Regen (?:Aktuell|\d)/ })
   const fold = () => fireEvent.click(summary())
-  const show = (of?: UserMapLayer) => {
+  const show = (props: RowProps = {}) => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
     )
-    const page = render(<Row of={of} />, { wrapper })
+    const page = render(<Row {...props} />, { wrapper })
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
     fold()
     return page
@@ -116,7 +136,7 @@ describe('OverlayTime', () => {
     click('Regen: frühere Zeit')
     expect(await screen.findByText(/^Für diese Zeit keine Daten/)).toBeInTheDocument()
     rerender(<Row slow />)
-    expect(screen.getByText('Die Karte für diese Zeit wird geladen …')).toBeInTheDocument()
+    expect(screen.getByText('Die Karte wird geladen …')).toBeInTheDocument()
     expect(screen.queryByText(/^Für diese Zeit keine Daten/)).not.toBeInTheDocument()
   })
 
@@ -127,14 +147,14 @@ describe('OverlayTime', () => {
     await waitFor(() => expect(requested).toHaveLength(1))
     expect(screen.queryByText(/keine Daten|liefert die Karte/)).not.toBeInTheDocument()
     unmount()
-    show({ ...layer, bounds_west: -60, bounds_south: -40, bounds_east: -50, bounds_north: -30 })
+    show({ of: { ...layer, bounds_west: -60, bounds_south: -40, bounds_east: -50, bounds_north: -30 } })
     await listed(3)
     click('Regen: frühere Zeit')
     await Promise.resolve()
     expect(requested).toHaveLength(1)
   })
 
-  it('reads the times again when it is opened and keeps a chosen one that is gone', async () => {
+  it('reads the times again when it is opened after some minutes and keeps a chosen one that is gone', async () => {
     show()
     await listed(3)
     expect(summary()).toHaveAccessibleName('Regen Aktuell')
@@ -145,10 +165,183 @@ describe('OverlayTime', () => {
     expect(summary()).toHaveAccessibleName(`Regen ${shown}`)
     times = '2031-05-01T12:30:00Z'
     fold()
+    await listed(3)
+    fold()
+    vi.setSystemTime(Date.UTC(2031, 4, 1, 12, 8))
+    fold()
     await listed(2)
     expect(list()).toHaveValue('2031-05-01T12:00:00Z')
     click('Regen: spätere Zeit')
     expect(chosen()).toBe('2031-05-01T12:30:00Z')
+  })
+
+  const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Regen: Zeitleiste' })
+  const at = (hour: number, minute: number) =>
+    timeFormatter('de')({ value: '', at: Date.UTC(2031, 4, 1, hour, minute), precision: 'time' })
+
+  it('changes the map when the slider rests on a time', async () => {
+    show()
+    await listed(3)
+    // The present is between the second and the last time.
+    expect(slider()).toHaveValue('1')
+    expect(slider()).toHaveAttribute('aria-valuetext', 'Aktuell')
+    fireEvent.change(slider(), { target: { value: '2' } })
+    expect(summary()).toHaveAccessibleName(`Regen ${at(12, 10)}`)
+    fireEvent.change(slider(), { target: { value: '0' } })
+    expect(slider()).toHaveAttribute('aria-valuetext', at(11, 50))
+    expect(chosen()).toBe('current')
+    await waitFor(() => expect(chosen()).toBe('2031-05-01T11:50:00Z'))
+    expect(requested.filter(address => address.includes('12:10') || address.includes('12%3A10'))).toEqual([])
+    const current = screen.getByRole('button', { name: 'Regen: aktuellen Stand zeigen' })
+    current.focus()
+    fireEvent.click(current)
+    expect(chosen()).toBe('current')
+    // The keyboard stays where it is.
+    expect(current).toHaveFocus()
+    expect(current).toHaveAttribute('aria-disabled', 'true')
+    expect(slider()).toHaveValue('1')
+  })
+
+  it('shows the times around the present on the slider, or around a chosen one far from it', async () => {
+    times = '2031-05-01T00:00:00Z/2031-05-01T23:00:00Z/PT10M'
+    show()
+    await listed(139)
+    const hour = (hours: number, minutes: number) => at(hours, minutes).split(', ')[1]
+    const section = () => [...slider().parentElement!.querySelectorAll('span')].map(end => end.textContent)
+    expect(section()).toEqual([hour(10, 10), hour(14, 0)])
+    // Within the section it stays where it is.
+    fireEvent.change(list(), { target: { value: '2031-05-01T14:00:00Z' } })
+    expect(section()).toEqual([hour(10, 10), hour(14, 0)])
+    click('Regen: spätere Zeit')
+    expect(section()).toEqual([hour(12, 20), hour(16, 10)])
+    fireEvent.change(list(), { target: { value: '2031-05-01T00:20:00Z' } })
+    expect(section()).toEqual([hour(0, 0), hour(3, 50)])
+    fireEvent.change(list(), { target: { value: '' } })
+    expect(section()).toEqual([hour(10, 10), hour(14, 0)])
+  })
+
+  it('has no slider for a single time', async () => {
+    times = '2031-05-01T12:00:00Z'
+    show()
+    await listed(1)
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument()
+  })
+
+  it('plays the times without checking or announcing each of them, also folded', async () => {
+    const { rerender } = show()
+    await listed(3)
+    rerender(<Row loaded={false} slow />)
+    click('Regen: Zeiten abspielen')
+    expect(chosen()).toBe('2031-05-01T11:50:00Z')
+    expect(screen.queryByText('Die Karte wird geladen …')).not.toBeInTheDocument()
+    fold()
+    rerender(<Row />)
+    await waitFor(() => expect(chosen()).toBe('2031-05-01T12:10:00Z'), { timeout: 3000 })
+    expect(requested).toEqual([])
+    fold()
+    // The last one stays and is checked.
+    expect(await screen.findByRole('button', { name: 'Regen: Zeiten abspielen' })).toBeInTheDocument()
+    await waitFor(() => expect(requested).toHaveLength(1))
+  })
+
+  it('stops playing when the user chooses a time', async () => {
+    show()
+    await listed(3)
+    click('Regen: Zeiten abspielen')
+    click('Regen: Abspielen anhalten')
+    expect(chosen()).toBe('2031-05-01T11:50:00Z')
+    click('Regen: Zeiten abspielen')
+    click('Regen: spätere Zeit')
+    expect(chosen()).toBe('2031-05-01T12:00:00Z')
+    expect(screen.getByRole('button', { name: 'Regen: Zeiten abspielen' })).toBeInTheDocument()
+  })
+
+  it('loads the list again when it is used after some minutes', async () => {
+    show()
+    await listed(3)
+    times = '2031-05-01T11:50:00Z/2031-05-01T12:20:00Z/PT10M'
+    click('Regen: frühere Zeit')
+    vi.setSystemTime(Date.UTC(2031, 4, 1, 12, 8))
+    expect(list().options).toHaveLength(4)
+    fireEvent.change(list(), { target: { value: '2031-05-01T12:10:00Z' } })
+    expect(chosen()).toBe('2031-05-01T12:10:00Z')
+    await listed(4)
+  })
+
+  it('steps and plays only through times the service still has', async () => {
+    show()
+    await listed(3)
+    times = '2031-05-01T14:00:00Z/2031-05-01T14:20:00Z/PT10M'
+    vi.setSystemTime(Date.UTC(2031, 4, 1, 14, 12))
+    click('Regen: frühere Zeit')
+    expect(chosen()).toBe('current')
+    expect(screen.getByText('Zeiten werden geladen …')).toBeInTheDocument()
+    await waitFor(() => expect(chosen()).toBe('2031-05-01T14:10:00Z'))
+    expect(screen.queryByText('Zeiten werden geladen …')).not.toBeInTheDocument()
+    fireEvent.change(list(), { target: { value: '' } })
+    times = '2031-05-01T15:00:00Z/2031-05-01T15:20:00Z/PT10M'
+    vi.setSystemTime(Date.UTC(2031, 4, 1, 15, 12))
+    click('Regen: Zeiten abspielen')
+    // What the user does meanwhile counts.
+    click('Regen: spätere Zeit')
+    await waitFor(() => expect(chosen()).toBe('2031-05-01T15:20:00Z'))
+    expect(screen.getByRole('button', { name: 'Regen: Zeiten abspielen' })).toBeInTheDocument()
+    fireEvent.change(list(), { target: { value: '' } })
+    click('Regen: Zeiten abspielen')
+    expect(chosen()).toBe('2031-05-01T15:00:00Z')
+  })
+
+  it('does not begin to play in the background, and a button without a time does not stop it', async () => {
+    show()
+    await listed(3)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    vi.setSystemTime(Date.UTC(2031, 4, 1, 12, 8))
+    click('Regen: Zeiten abspielen')
+    expect(screen.getByText('Zeiten werden geladen …')).toBeInTheDocument()
+    visibility.mockReturnValue('hidden')
+    await waitFor(() => expect(screen.queryByText('Zeiten werden geladen …')).not.toBeInTheDocument())
+    expect(chosen()).toBe('current')
+    expect(screen.getByRole('button', { name: 'Regen: Zeiten abspielen' })).toBeInTheDocument()
+    visibility.mockRestore()
+    click('Regen: Zeiten abspielen')
+    click('Regen: frühere Zeit')
+    expect(chosen()).toBe('2031-05-01T11:50:00Z')
+    expect(screen.getByRole('button', { name: 'Regen: Abspielen anhalten' })).toBeInTheDocument()
+  })
+
+  it('does not ask again at once for a list the service refuses', async () => {
+    show()
+    await listed(3)
+    let asked = 0
+    vi.stubGlobal('fetch', async (address: string) => {
+      if (address.includes('GetCapabilities')) asked++
+      return new Response('', { status: 503 })
+    })
+    vi.setSystemTime(Date.UTC(2031, 4, 1, 12, 8))
+    click('Regen: frühere Zeit')
+    await waitFor(() => expect(chosen()).toBe('2031-05-01T12:00:00Z'))
+    expect(await screen.findByText(/lassen sich gerade nicht laden/)).toBeInTheDocument()
+    click('Regen: frühere Zeit')
+    expect(chosen()).toBe('2031-05-01T11:50:00Z')
+    expect(asked).toBe(1)
+  })
+
+  it.each([
+    ['ends when the service has no images', () => new Response('', { status: 503 }), '2031-05-01T12:00:00Z'],
+    ['goes on when only some are missing', image, '2031-05-01T12:10:00Z'],
+  ])('playing %s', async (_, answer, last) => {
+    tile = answer
+    show({ incomplete: true })
+    await listed(3)
+    click('Regen: Zeiten abspielen')
+    await waitFor(() => expect(chosen()).toBe('2031-05-01T12:00:00Z'), { timeout: 3000 })
+    expect(await screen.findByRole('button', { name: 'Regen: Zeiten abspielen' }, { timeout: 3000 })).toBeVisible()
+    expect(chosen()).toBe(last)
+  })
+
+  it('says how old the current state is when it cannot be renewed', () => {
+    show({ outdated: Date.UTC(2031, 4, 1, 11, 40, 12) })
+    expect(screen.getByText(`Noch kein neuer Stand. Zuletzt geladen: ${at(11, 40)}.`)).toBeInTheDocument()
   })
 
   it('says when there are no times or the service does not answer', async () => {
@@ -162,5 +355,17 @@ describe('OverlayTime', () => {
     show()
     expect(await screen.findByText(/lassen sich gerade nicht laden/)).toBeInTheDocument()
     expect(list()).toHaveDisplayValue('Aktuell')
+  })
+
+  it('offers the legend of the service, if it has one', async () => {
+    const { unmount } = show()
+    await listed(3)
+    expect(screen.queryByRole('button', { name: /^Legende/ })).not.toBeInTheDocument()
+    unmount()
+    times += `</Dimension><Style><Name>s</Name><LegendURL><Format>image/png</Format><OnlineResource
+      xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://maps.example.org/l.png"/></LegendURL></Style><Dimension name="x">`
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Legende zu Regen' }))
+    expect(screen.getByRole('img')).toHaveAttribute('src', 'https://maps.example.org/l.png')
   })
 })

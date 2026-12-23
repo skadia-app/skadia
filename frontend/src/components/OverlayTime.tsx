@@ -1,35 +1,28 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
-import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
-import { checkOverlayTime } from '@/lib/overlayTimeCheck'
-import { loadTimes, neighbours, type TimeStep, timeFormatter } from '@/lib/wmsTime'
-
-/** Asked again each time it is needed: a service adds new times and drops old ones. */
-const ALWAYS_FRESH = {
-  staleTime: 0,
-  gcTime: 0,
-  retry: false,
-  refetchOnWindowFocus: false,
-  // Without a network it says so at once instead of loading later.
-  networkMode: 'always',
-} as const
+import { type OverlayTimeState, useTimeChoice } from '@/hooks/useTimeChoice'
+import { neighbours, type TimeStep, timeFormatter } from '@/lib/wmsTime'
+import OverlayLegend from './OverlayLegend'
+import OverlayTimeSlider from './OverlayTimeSlider'
+import { Spinner } from './ui/Spinner'
 
 const STEP_CLASS =
   'shrink-0 rounded p-1 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/60 cursor-pointer aria-disabled:opacity-40 aria-disabled:cursor-not-allowed'
 
 interface TimeSelectProps {
-  layer: MapLayer | UserMapLayer
+  /** Of the overlay. */
+  name: string
   /** Null for the current state. */
   time: TimeStep | null
   onChange: (time: TimeStep | null) => void
+  onStep: (direction: 'earlier' | 'later') => void
   steps: TimeStep[]
   format: (step: TimeStep) => string
 }
 
 /** Lists the times of the service and steps through them. */
-function TimeSelect({ layer, time, onChange, steps, format }: TimeSelectProps) {
+function TimeSelect({ name, time, onChange, onStep, steps, format }: TimeSelectProps) {
   const { t } = useTranslation()
   // Formatting up to a thousand times takes a moment.
   const options = useMemo(
@@ -43,24 +36,19 @@ function TimeSelect({ layer, time, onChange, steps, format }: TimeSelectProps) {
   )
   const near = neighbours(steps, time, Date.now())
 
-  function step(direction: 'earlier' | 'later') {
-    const next = neighbours(steps, time, Date.now())[direction]
-    if (next) onChange(next)
-  }
-
   return (
     <div className="flex items-center gap-1">
       <button
         type="button"
-        onClick={() => step('earlier')}
+        onClick={() => onStep('earlier')}
         aria-disabled={!near.earlier}
-        aria-label={t('map.layers.time.earlier', { name: layer.name })}
+        aria-label={t('map.layers.time.earlier', { name })}
         className={STEP_CLASS}
       >
         <ChevronLeft className="h-4 w-4" aria-hidden="true" />
       </button>
       <select
-        aria-label={t('map.layers.time.label', { name: layer.name })}
+        aria-label={t('map.layers.time.label', { name })}
         value={time?.value ?? ''}
         onChange={e => onChange(steps.find(({ value }) => value === e.target.value) ?? null)}
         className="min-w-0 flex-1 rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-1 py-0.5 text-neutral-700 dark:text-neutral-200"
@@ -70,9 +58,9 @@ function TimeSelect({ layer, time, onChange, steps, format }: TimeSelectProps) {
       </select>
       <button
         type="button"
-        onClick={() => step('later')}
+        onClick={() => onStep('later')}
         aria-disabled={!near.later}
-        aria-label={t('map.layers.time.later', { name: layer.name })}
+        aria-label={t('map.layers.time.later', { name })}
         className={STEP_CLASS}
       >
         <ChevronRight className="h-4 w-4" aria-hidden="true" />
@@ -81,9 +69,52 @@ function TimeSelect({ layer, time, onChange, steps, format }: TimeSelectProps) {
   )
 }
 
-interface OverlayTimeProps extends Omit<TimeSelectProps, 'steps' | 'format'> {
-  /** The map still shows the former time, because the images of the chosen one take long. */
+interface TimeStatusProps {
+  choice: ReturnType<typeof useTimeChoice>
+  open: boolean
+  /** The images of the chosen time take long. */
   slow: boolean
+  /** When the current state was loaded, if that is long ago. */
+  outdated: number | undefined
+  format: (step: TimeStep) => string
+}
+
+/** Says what is loading and what the map or the list of times lacks. */
+function TimeStatus({ choice, open, slow, outdated, format }: TimeStatusProps) {
+  const { t } = useTranslation()
+  const { service, playing } = choice
+  const problems = [
+    open && service.isError && t('map.layers.time.unreachable'),
+    open && service.data?.times.length === 0 && t('map.layers.time.none'),
+  ]
+  // The map still shows another time while it is loading.
+  if (!slow) {
+    problems.push(
+      choice.check === 'no_data' && t('map.layers.time.noData'),
+      choice.check === 'failed' && t('map.layers.time.failed'),
+    )
+  }
+  if (outdated !== undefined) {
+    const loadedAt = format({ value: '', at: outdated - (outdated % 60_000), precision: 'time' })
+    problems.push(t('map.layers.time.outdated', { time: loadedAt }))
+  }
+  return (
+    <div role="status" className="px-2.5 text-[11px] [&>p]:pb-1.5">
+      {choice.loading && <p>{t('map.layers.time.loading')}</p>}
+      {slow && !playing && <p>{t('map.layers.time.drawing')}</p>}
+      {problems
+        .filter(text => text !== false)
+        .map(text => (
+          <p key={text} className="text-amber-700 dark:text-amber-300">
+            {text}
+          </p>
+        ))}
+    </div>
+  )
+}
+
+interface OverlayTimeProps extends OverlayTimeState, Pick<TimeStatusProps, 'open' | 'slow' | 'outdated'> {
+  onToggle: () => void
 }
 
 /**
@@ -91,50 +122,32 @@ interface OverlayTimeProps extends Omit<TimeSelectProps, 'steps' | 'format'> {
  * data for it and, unfolded, the choice. The layer list would cover the map on
  * a phone while the user looks for a time.
  */
-export default function OverlayTime({ layer, time, onChange, slow }: OverlayTimeProps) {
+export default function OverlayTime({ open, onToggle, slow, outdated, ...state }: OverlayTimeProps) {
   const { t, i18n } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const { layer } = state
   const contentId = useId()
   const format = useMemo(() => timeFormatter(i18n.language), [i18n.language])
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ['map-times', layer.url_template],
-    queryFn: ({ signal }) => loadTimes(layer, signal),
-    enabled: open,
-    ...ALWAYS_FRESH,
-  })
-  const steps = useMemo(() => {
-    const listed = data ?? []
-    // The service may have dropped the chosen time meanwhile.
-    if (time === null || listed.some(({ value }) => value === time.value)) return listed
-    return [...listed, time].sort((a, b) => b.at - a.at)
-  }, [data, time])
-  const { data: check } = useQuery({
-    queryKey: ['map-time-check', layer.url_template, time?.value],
-    queryFn: ({ signal }) => checkOverlayTime(layer, time!.value, signal),
-    enabled: time !== null,
-    ...ALWAYS_FRESH,
-  })
-  const warnings = [
-    open && isError && t('map.layers.time.unreachable'),
-    open && data?.length === 0 && t('map.layers.time.none'),
-    !slow && check === 'no_data' && t('map.layers.time.noData'),
-    !slow && check === 'failed' && t('map.layers.time.failed'),
-  ].filter(text => text !== false)
+  const choice = useTimeChoice(state, open)
+  const { service, section, steps, named, playing } = choice
   return (
     <div
       className={`pointer-events-auto max-w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-xs text-neutral-600 dark:text-neutral-300 ${open ? 'w-80' : ''}`}
     >
       <button
         type="button"
-        onClick={() => setOpen(o => !o)}
+        onClick={onToggle}
         aria-expanded={open}
         aria-controls={contentId}
         className="flex w-full items-center gap-1.5 px-2.5 py-1 font-medium rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
       >
-        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        {playing && slow ? (
+          <Spinner className="h-3.5 w-3.5 shrink-0" />
+        ) : (
+          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        )}
         <span className="min-w-0 truncate">{layer.name}</span>{' '}
         <span className="shrink-0 tabular-nums text-neutral-900 dark:text-neutral-100">
-          {time ? format(time) : t('map.layers.time.current')}
+          {named ? format(named) : t('map.layers.time.current')}
         </span>
         <ChevronDown
           className={`ml-auto h-3.5 w-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-180'}`}
@@ -142,17 +155,38 @@ export default function OverlayTime({ layer, time, onChange, slow }: OverlayTime
         />
       </button>
       <div id={contentId} hidden={!open} className="px-1.5 pb-1.5">
-        {open && <TimeSelect layer={layer} time={time} onChange={onChange} steps={steps} format={format} />}
+        {open && (
+          <>
+            <TimeSelect
+              name={layer.name}
+              time={named}
+              onChange={choice.choose}
+              onStep={choice.step}
+              steps={steps}
+              format={format}
+            />
+            {section.length > 1 && (
+              <OverlayTimeSlider
+                name={layer.name}
+                times={section}
+                time={named}
+                onChange={choice.slide}
+                onCurrent={() => choice.choose(null)}
+                playing={playing}
+                onPlay={choice.play}
+                onPause={choice.stop}
+                format={format}
+              />
+            )}
+            {(service.data?.legends.length ?? 0) > 0 && (
+              <div className="mt-1 px-1">
+                <OverlayLegend layer={layer} />
+              </div>
+            )}
+          </>
+        )}
       </div>
-      <div role="status" className="px-2.5 text-[11px] [&>p]:pb-1.5">
-        {open && isLoading && <p>{t('map.layers.time.loading')}</p>}
-        {slow && <p>{t('map.layers.time.drawing')}</p>}
-        {warnings.map(text => (
-          <p key={text} className="text-amber-700 dark:text-amber-300">
-            {text}
-          </p>
-        ))}
-      </div>
+      <TimeStatus choice={choice} open={open} slow={slow} outdated={outdated} format={format} />
     </div>
   )
 }
