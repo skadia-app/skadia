@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -249,6 +251,38 @@ func TestIdempotencyKeyOnPostGear(t *testing.T) {
 	secondID, _ := resp2["id"].(string)
 	if secondID != firstID {
 		t.Errorf("replay returned different id: first=%q second=%q", firstID, secondID)
+	}
+}
+
+// A key that cannot be recorded fails the request before it changes anything:
+// a retry could not tell that the change was already made.
+func TestIdempotencyKeyFailureStopsMutation(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	const unstorable = "\xff" // not valid UTF-8, so the database refuses it
+
+	rr := doCreateGear(t, h, userID, map[string]any{"name": "Bike", "type": "bike"}, "Idempotency-Key", unstorable)
+	if dec := json.NewDecoder(rr.Body); rr.Code != http.StatusInternalServerError || dec.Decode(&struct{}{}) != nil || dec.More() {
+		t.Errorf("create: %d, want one error response", rr.Code)
+	}
+
+	gearID := insertTestGear(t, pool, userID, "Other bike", "bike", "bike")
+	req := httptest.NewRequest(http.MethodPost, "/api/gear/"+gearID+"/components/swap",
+		strings.NewReader(`{"slot_key":"chain","new_component_payload":{"name":"Chain","type":"bike.chain"}}`))
+	req.Header.Set("Idempotency-Key", unstorable)
+	req = injectChiURLParam(req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID)), "id", gearID)
+	rr = httptest.NewRecorder()
+	h.SwapComponent(rr, req)
+	if dec := json.NewDecoder(rr.Body); rr.Code != http.StatusInternalServerError || dec.Decode(&struct{}{}) != nil || dec.More() {
+		t.Errorf("swap: %d, want one error response", rr.Code)
+	}
+
+	var gear, parts int
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM gear WHERE user_id=$1 AND id<>$2),
+ (SELECT count(*) FROM gear_components WHERE gear_id=$2)`, userID, gearID).Scan(&gear, &parts); err != nil {
+		t.Fatal(err)
+	}
+	if gear != 0 || parts != 0 {
+		t.Errorf("created %d gear and %d parts after the failure", gear, parts)
 	}
 }
 
@@ -1644,6 +1678,86 @@ func TestGetMaintenanceAlertsValidatesAndFiltersByScope(t *testing.T) {
 	}
 	if len(allAlerts) != 2 {
 		t.Fatalf("all alerts len = %d, want 2: %#v", len(allAlerts), allAlerts)
+	}
+}
+
+func TestWorkshopGearMergeRedirect(t *testing.T) {
+	h, owner, pool := gearCRUDTestHandler(t)
+	ctx := t.Context()
+	from, to := insertTestGear(t, pool, owner, "Road", "bike", "bike"), insertTestGear(t, pool, owner, "Road 2", "bike", "bike")
+	revision := "0"
+	for _, change := range []database.WorkshopChange{
+		{Kind: "takeover", At: time.Now().UTC().Add(-time.Hour), Target: database.WorkshopRef{Kind: "account"}, Data: []byte(`{"zone":"UTC"}`)},
+		{Kind: "merge", At: time.Now().UTC(), Target: database.WorkshopRef{Kind: "gear", ID: from}, Data: []byte(fmt.Sprintf(`{"primaryId":%q}`, to))},
+	} {
+		req := database.WorkshopRequest{RequestID: uuid.NewString(), Revision: revision, Changes: []database.WorkshopChange{change}}
+		p, err := h.DB.PreviewWorkshop(ctx, owner, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Digest = p.Digest
+		result, err := h.DB.CommitWorkshop(ctx, owner, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revision = result.Revision
+	}
+	get := func(user string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(withUserAndAdmin(ctx, user, false), http.MethodGet, "/api/v1/gear/"+from, nil)
+		w := httptest.NewRecorder()
+		h.GetGear(w, injectChiURLParam(r, "id", from))
+		return w
+	}
+	if w := get(owner); w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/api/v1/gear/"+to {
+		t.Fatalf("owner redirect %d %v", w.Code, w.Header())
+	}
+	if w := get(uuid.NewString()); w.Code != http.StatusNotFound || w.Header().Get("Location") != "" {
+		t.Fatalf("foreign redirect %d %v", w.Code, w.Header())
+	}
+	if w := doUpdateGear(t, h, owner, from, map[string]any{"name": "Changed"}); w.Code != http.StatusNotFound {
+		t.Fatalf("source editable: %d", w.Code)
+	}
+}
+
+func TestComponentWritesRejectNonFinitePurchaseDates(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	gearID := insertTestGear(t, pool, userID, "Road", "bike", "bike")
+	do := func(method, path, pattern string, handler http.HandlerFunc, body string) *httptest.ResponseRecorder {
+		r := chi.NewRouter()
+		r.Method(method, pattern, handler)
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		return rr
+	}
+
+	rr := do(http.MethodPost, "/gear/"+gearID+"/components", "/gear/{id}/components", h.CreateComponent,
+		`{"name":"Wheel","type":"wheel","purchase_date":"infinity"}`)
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "gear.invalid_purchase_date") {
+		t.Fatalf("create with infinity: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = do(http.MethodPost, "/gear/"+gearID+"/components", "/gear/{id}/components", h.CreateComponent,
+		`{"name":"Wheel","type":"wheel","purchase_date":"2025-03-30"}`)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create with valid date: %d %s", rr.Code, rr.Body.String())
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("decode created component: %v %s", err, rr.Body.String())
+	}
+	rr = do(http.MethodPut, "/gear/components/"+created.ID, "/gear/components/{id}", h.UpdateComponent,
+		`{"purchase_date":"-infinity"}`)
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "gear.invalid_purchase_date") {
+		t.Fatalf("update with -infinity: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = do(http.MethodPut, "/gear/components/"+created.ID, "/gear/components/{id}", h.UpdateComponent,
+		`{"purchase_date":"2025-04-01"}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("update with valid date: %d %s", rr.Code, rr.Body.String())
 	}
 }
 
