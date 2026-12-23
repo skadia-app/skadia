@@ -111,6 +111,25 @@ func normalizePlannedRouteSportTuple(sportType string, subType *string) (string,
 	return tuple.SportType, &tuple.SubType, patch, nil
 }
 
+// normalizeStoredRouteSportTuple also accepts the open sport of an imported
+// route, so that it can be edited and copied before its sport is assigned.
+func normalizeStoredRouteSportTuple(sportType string, subType *string) (string, *string, sport.ModifierPatch, error) {
+	if sport.CanonicalSportTypeID(sportType) == sport.UnknownSportType {
+		return sport.UnknownSportType, nil, sport.ModifierPatch{}, nil
+	}
+	return normalizePlannedRouteSportTuple(sportType, subType)
+}
+
+// normalizeImportedRouteSportTuple never rejects a route: a sport that cannot
+// be planned with is stored as open and assigned by the user afterwards.
+func normalizeImportedRouteSportTuple(sportType string, subType *string) (string, *string, sport.ModifierPatch) {
+	normalizedType, normalizedSub, patch, err := normalizeStoredRouteSportTuple(sportType, subType)
+	if err != nil {
+		return sport.UnknownSportType, nil, sport.ModifierPatch{}
+	}
+	return normalizedType, normalizedSub, patch
+}
+
 func applyPlannedRouteModifierPatch(route *model.PlannedRoute, patch sport.ModifierPatch) {
 	if patch.IsElectric != nil && *patch.IsElectric {
 		route.IsElectric = true
@@ -137,16 +156,23 @@ func applyRouteImportModifierPatch(route *model.RouteImportData, patch sport.Mod
 
 // CreateRoute inserts a new planned route and returns its UUID.
 func (db *DB) CreateRoute(ctx context.Context, route *model.PlannedRoute) (string, error) {
-	return db.createRouteOn(ctx, db.Pool, route)
+	return db.createRouteOn(ctx, db.Pool, route, normalizePlannedRouteSportTuple)
 }
 
 // CreateRouteTx inserts a planned route using an existing transaction.
 func (db *DB) CreateRouteTx(ctx context.Context, tx pgx.Tx, route *model.PlannedRoute) (string, error) {
-	return db.createRouteOn(ctx, tx, route)
+	return db.createRouteOn(ctx, tx, route, normalizePlannedRouteSportTuple)
 }
 
-func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.PlannedRoute) (string, error) {
-	sportType, subType, patch, err := normalizePlannedRouteSportTuple(route.SportType, route.SubType)
+// copyRouteTx creates a route from a stored one, whose sport may still be open.
+func (db *DB) copyRouteTx(ctx context.Context, tx pgx.Tx, route *model.PlannedRoute) (string, error) {
+	return db.createRouteOn(ctx, tx, route, normalizeStoredRouteSportTuple)
+}
+
+type routeSportNormalizer func(sportType string, subType *string) (string, *string, sport.ModifierPatch, error)
+
+func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.PlannedRoute, normalizeSport routeSportNormalizer) (string, error) {
+	sportType, subType, patch, err := normalizeSport(route.SportType, route.SubType)
 	if err != nil {
 		return "", fmt.Errorf("normalize route sport tuple: %w", err)
 	}
@@ -346,7 +372,7 @@ func (db *DB) ListRoutes(ctx context.Context, userID string, limit, offset int, 
 //
 // On success, route.Version is updated to the new (incremented) value.
 func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expectedVersion int64) error {
-	sportType, subType, patch, err := normalizePlannedRouteSportTuple(route.SportType, route.SubType)
+	sportType, subType, patch, err := normalizeStoredRouteSportTuple(route.SportType, route.SubType)
 	if err != nil {
 		return fmt.Errorf("normalize route sport tuple: %w", err)
 	}
@@ -746,10 +772,7 @@ func (db *DB) CreateRouteFromImport(ctx context.Context, userID string, r *model
 }
 
 func (db *DB) createRouteFromImport(ctx context.Context, userID string, r *model.RouteImportData, skipSourceConflict bool) (string, error) {
-	sportType, subType, patch, err := normalizePlannedRouteSportTuple(r.SportType, r.SubType)
-	if err != nil {
-		return "", fmt.Errorf("normalize route import sport tuple: %w", err)
-	}
+	sportType, subType, patch := normalizeImportedRouteSportTuple(r.SportType, r.SubType)
 	r.SportType = sportType
 	r.SubType = subType
 	applyRouteImportModifierPatch(r, patch)
@@ -767,7 +790,7 @@ func (db *DB) createRouteFromImport(ctx context.Context, userID string, r *model
 	}
 
 	var id string
-	err = db.Pool.QueryRow(ctx, `
+	err := db.Pool.QueryRow(ctx, `
 		INSERT INTO planned_routes (
 			user_id, name, description, sport_type, sub_type,
 			is_electric, is_indoor, is_virtual, is_commute,

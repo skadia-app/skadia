@@ -106,6 +106,9 @@ func (db *DB) publishRouteSnapshotAsCourseTx(ctx context.Context, tx pgx.Tx, inp
 	if snapshot.SourceRouteVersion != input.SourceRouteVersion {
 		return nil, ErrVersionMismatch
 	}
+	if snapshot.SportType == sport.UnknownSportType {
+		return nil, fmt.Errorf("%w: route has no sport yet", ErrRoutePublicationValidation)
+	}
 
 	publishPolicy := strings.TrimSpace(input.PublishPolicy)
 	if publishPolicy == "" {
