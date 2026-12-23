@@ -6785,6 +6785,7 @@
       "time": "Zeit"
     },
     "costs": {
+      "mixedCurrencies": "Die Kosten liegen in mehreren Währungen vor. Deshalb gibt es keine gemeinsame Summe.",
       "perHour": "Kosten pro Stunde",
       "perDistanceUnit": "Kosten pro {{unit}}",
       "title": "Kosten",

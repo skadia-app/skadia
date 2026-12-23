@@ -95,7 +95,7 @@ export default function GearDetailPage() {
           />
           <GearDetailTabs
             gear={gear}
-            costSummary={typeof costSummary === 'object' ? costSummary : null}
+            costSummary={costSummary ?? null}
             onSportsSave={predicates => updateMutation.mutate({ applicable_sport_predicates: predicates })}
           />
         </>

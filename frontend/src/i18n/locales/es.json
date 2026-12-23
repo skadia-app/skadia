@@ -6785,6 +6785,7 @@
       "time": "Tiempo"
     },
     "costs": {
+      "mixedCurrencies": "Los costes están en varias monedas, por eso no hay un total común.",
       "perHour": "Coste por hora",
       "perDistanceUnit": "Coste por {{unit}}",
       "title": "Costes",

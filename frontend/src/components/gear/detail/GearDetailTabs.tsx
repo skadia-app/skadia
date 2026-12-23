@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearTypeAttributes, gearTypeScope } from '@/lib/gearSchemaHelpers'
-import type { Gear, GearCostSummary, GearDefaultSportPredicate } from '@/api/types'
+import type { Gear, GearCosts, GearDefaultSportPredicate } from '@/api/types'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import GearGeometryTab from '@/components/gear/GearGeometryTab'
 import GearSportsTab from '@/components/gear/GearSportsTab'
@@ -17,7 +17,7 @@ const TABS = ['stammdaten', 'geometry', 'sports', 'components', 'setups', 'wear'
 
 interface GearDetailTabsProps {
   gear: Gear
-  costSummary: GearCostSummary | null
+  costSummary: GearCosts | null
   onSportsSave: (predicates: GearDefaultSportPredicate[]) => void
 }
 
@@ -82,6 +82,7 @@ export default function GearDetailTabs({ gear, costSummary, onSportsSave }: Gear
           <ComponentsList
             gearId={gear.id}
             gearType={gear.type}
+            currency={gear.currency}
             components={components}
             focusComponentId={focusComponentId}
           />
