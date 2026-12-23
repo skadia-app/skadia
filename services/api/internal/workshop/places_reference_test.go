@@ -671,6 +671,83 @@ func TestNewEntryTakesNoPlaceUnasked(t *testing.T) {
 	}
 }
 
+// statedMounting proposes a mounting with its period, or other limits for a
+// recorded one.
+func (a *lateAccount) statedMounting() (Mounting, bool) {
+	var m Mounting
+	if recorded := a.p.Timeline.Direct; a.r.IntN(2) == 0 && len(recorded) > 0 {
+		s := recorded[a.r.IntN(len(recorded))]
+		m = Mounting{PartID: s.PartID, Start: s.Start, GearID: s.GearID, ParentID: s.ParentID, Slot: s.Slot, From: s.Start.AddDate(0, 0, a.r.IntN(7)-3), Until: s.End, Separate: a.r.IntN(3) == 0}
+		if s.Start.Equal(s.End) {
+			return m, false
+		}
+	} else {
+		to := a.place(a.pick(a.parts()...))
+		m = Mounting{PartID: to.PartID, GearID: to.GearID, ParentID: to.ParentID, Slot: to.Slot, From: a.when()}
+		if a.r.IntN(3) > 0 {
+			m.Until = m.From.AddDate(0, 0, 1+a.r.IntN(8))
+		}
+	}
+	return m, (m.GearID != "" || m.ParentID != "") && (m.Until.IsZero() || m.From.Before(m.Until))
+}
+
+// The entries planned for a stated mounting are taken where every part ends up
+// as planned. A part that one of them takes off although the plan neither says
+// so nor asks about it is a reason to refuse them.
+func TestStatedMountingTakesNoPlaceUnasked(t *testing.T) {
+	const accounts, mountings = 30, 40
+	taken, refused := 0, 0
+	for seed := range uint64(accounts) {
+		a := lateHistory(t, seed, 30)
+		for range mountings {
+			m, ok := a.statedMounting()
+			if !ok {
+				continue
+			}
+			changes, findings, err := a.p.PlanMountings(a.history, []Mounting{m}, a.start.AddDate(0, 0, 90))
+			if err != nil || len(changes) == 0 {
+				continue
+			}
+			history := slices.Clone(a.history)
+			plan := PlannedEntries{IDs: map[string]bool{}, Asked: map[string]bool{}, Recorded: a.p.Timeline}
+			for i, c := range changes {
+				op := Operation{ID: fmt.Sprint("planned", i), RequestID: "plan", Sequence: int64(len(history) + 1), At: c.At, Kind: c.Kind, Version: 1, Source: "manual",
+					Target: Target{PartTarget, c.PartID}, Data: c.Data, Supersedes: c.Supersedes, BeforeID: c.BeforeID}
+				history, plan.IDs[op.ID] = append(history, op), true
+			}
+			for _, f := range findings {
+				plan.Asked[f.PartID], plan.Asked[f.Other] = true, true
+			}
+			p, err := Replay(history)
+			if err != nil {
+				continue
+			}
+			x := newMountingPlan(a.p)
+			if err := x.state(a.p, m); err != nil {
+				t.Fatal(err)
+			}
+			got := joinedSpans(p.Timeline.Direct)
+			asPlanned := func(part string) bool { return slices.EqualFunc(joinMounts(x.spans(part)), got[part], mountSpan.equal) }
+			unasked := ""
+			for _, d := range p.Assembly.displaced {
+				if plan.IDs[d.change] && !plan.Asked[d.part] && !asPlanned(d.part) {
+					unasked = d.part
+				}
+			}
+			err = p.CheckPlaces(p, history[len(a.history):], plan)
+			if whole := !slices.ContainsFunc(a.parts(), func(id string) bool { return !asPlanned(id) }); whole && err != nil || unasked != "" && err == nil {
+				t.Fatalf("account %d, %+v takes off %q: %v\n%s%s", seed, m, unasked, err, journalText(history), spanText(p.Timeline.Direct))
+			}
+			if taken++; unasked != "" {
+				refused++
+			}
+		}
+	}
+	if taken < 10*accounts || refused == 0 {
+		t.Errorf("%d mountings planned, %d of them refused", taken, refused)
+	}
+}
+
 func journalText(history []Operation) string {
 	var s strings.Builder
 	for _, op := range history {
