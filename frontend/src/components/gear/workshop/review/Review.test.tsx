@@ -875,6 +875,17 @@ it('assigns an ambiguous activity only when it is chosen, and none without a val
   expect(review.mock.lastCall?.[0]).toHaveLength(2)
 })
 
+it('corrects a status without assigning the activity unless asked to', () => {
+  const review = showProposals([{ ...proposal, state: 'unknown', reason: 'statusUnknown' }])
+  fireEvent.click(screen.getByRole('button', { name: 'Status korrigieren' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Status korrigieren: Trail bike' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(review.mock.lastCall?.[0].map((change: ReviewChange) => change.kind)).toEqual(['status'])
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Auch diese Aktivität der Ausrüstung zuordnen' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(review.mock.lastCall?.[0].map((change: ReviewChange) => change.kind)).toEqual(['status', 'assignmentReview'])
+})
+
 it('offers to add the missing mounting of a review point under one name', () => {
   const unclear = { state: 'unknown', active: false, free: false, reminders: true, presumedGearId: 'trail' } as const
   const bike = { ...fixture, target: { kind: 'gear', id: 'trail' }, name: 'Trail bike', typeKey: 'bike' }

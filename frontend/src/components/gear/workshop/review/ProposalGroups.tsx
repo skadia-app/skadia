@@ -20,6 +20,8 @@ export interface ProposalGroupsProps {
   disabled: boolean
   gearName: (id: string) => string
   onActivity?: (id: string) => void
+  /** Corrects the status the equipment had when the activity started. */
+  onStatus: (proposal: WorkshopProposal) => void
   onReview: ReviewStart
 }
 
@@ -68,6 +70,7 @@ function ProposalGroup({
   gearName,
   others,
   onActivity,
+  onStatus,
   onReview,
 }: ProposalGroupsProps & { gearId: string; others: (proposal: WorkshopProposal) => string[] }) {
   const { t, i18n } = useTranslation()
@@ -205,6 +208,16 @@ function ProposalGroup({
                     })}
                   </p>
                 </div>
+                {proposal.state !== 'active' && (
+                  <button
+                    type="button"
+                    className={secondaryClass}
+                    disabled={disabled}
+                    onClick={() => onStatus(proposal)}
+                  >
+                    {t('workshop.review.fact.status')}
+                  </button>
+                )}
               </li>
             )
           })}

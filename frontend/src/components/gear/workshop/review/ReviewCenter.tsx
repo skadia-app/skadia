@@ -227,6 +227,14 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
             disabled={guarded}
             gearName={id => name(id, 'gear')}
             onActivity={links.onActivity}
+            onStatus={proposal =>
+              setFact({
+                target: { kind: 'gear', id: proposal.gearId },
+                mode: 'status',
+                initialAt: proposal.startedAt,
+                activityId: proposal.activityId,
+              })
+            }
             onReview={onReview}
           />
           <LoadReview state={proposals} />

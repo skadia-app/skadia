@@ -24,6 +24,8 @@ export interface ReviewFact {
   mode: 'status' | 'opening'
   metric?: CounterMetric
   initialAt?: string
+  /** A proposed activity whose assignment can be confirmed along with the status. */
+  activityId?: string
 }
 
 export function ReviewFactEditor({
@@ -58,6 +60,7 @@ export function ReviewFactEditor({
     fact.metric && !balanceMetrics.includes(fact.metric) ? [...balanceMetrics, fact.metric] : balanceMetrics
   const input = metricInput(metric, units)
   const value = input.value(reading)
+  const [approve, setApprove] = useState(false)
   const validValue =
     reading !== '' && Number.isFinite(value) && value >= 0 && (!isWholeMetric(metric) || Number.isSafeInteger(value))
   const problem = !isPastInstant(at)
@@ -82,6 +85,12 @@ export function ReviewFactEditor({
     if (fact.mode === 'status') {
       changes.push(reviewChange('status', fact.target, { state }, at))
       if (hasEnd) changes.push(reviewChange('status', fact.target, { state: endState }, end))
+      if (fact.activityId && approve)
+        changes.push(
+          reviewChange('assignmentReview', fact.target, {
+            review: { activityId: fact.activityId, decision: 'approve' },
+          }),
+        )
     }
     onReview(changes, onClose)
   }
@@ -157,6 +166,17 @@ export function ReviewFactEditor({
                   </select>
                 </label>
               </>
+            )}
+            {fact.activityId && (
+              <label className="flex items-baseline gap-2 text-sm">
+                <input
+                  className="accent-accent-DEFAULT"
+                  type="checkbox"
+                  checked={approve}
+                  onChange={event => setApprove(event.target.checked)}
+                />
+                {t('workshop.review.fact.alsoApprove')}
+              </label>
             )}
           </>
         )}
