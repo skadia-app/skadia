@@ -75,7 +75,11 @@ vi.mock('@/api/client', async () => {
   }
 })
 
-import AccountSettingsTab, { formatDataImportProgressMessage } from './AccountSettingsTab'
+import AccountSettingsTab, {
+  formatDataImportFailure,
+  formatDataImportProgressMessage,
+  parseImportResult,
+} from './AccountSettingsTab'
 
 function renderSettings() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -300,6 +304,24 @@ describe('AccountSettingsTab multipart GDPR import', () => {
         i18n.t,
       ),
     ).toBeNull()
+  })
+
+  it('shows the import error or a generic message', () => {
+    expect(formatDataImportFailure({ job_id: 'import-1', status: 'failed', error: 'import_failed' }, i18n.t)).toBe(
+      'import_failed',
+    )
+    expect(formatDataImportFailure({ job_id: 'import-1', status: 'failed' }, i18n.t)).toBe(
+      'Bitte versuche es später erneut.',
+    )
+  })
+
+  it('reads the workshop notice of a completed restore', () => {
+    const status = { job_id: 'import-1', status: 'completed', entities_imported: 3 } as const
+    expect(parseImportResult({ ...status, workshop_notice: 'history_differs' })).toMatchObject({
+      imported: 3,
+      workshopNotice: true,
+    })
+    expect(parseImportResult({ ...status, workshop_notice: '' }).workshopNotice).toBe(false)
   })
 })
 
