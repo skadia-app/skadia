@@ -117,6 +117,31 @@ describe('Application and replacement flow', () => {
     select('Apply to', 'new')
     expect((screen.getByRole('combobox', { name: /Frame$/ }) as HTMLSelectElement).value).toBe('new')
     expect((screen.getByRole('combobox', { name: /Shock$/ }) as HTMLSelectElement).value).toBe('skip')
+    // Everything left depends on a setting, so there is nothing to take blindly.
+    expect(screen.queryByRole('button', { name: /open position/ })).toBeNull()
+  })
+  it.each([
+    [undefined, 'skip'],
+    ['full_suspension', 'new'],
+  ])('takes the open positions that fit a frame design of %s', (design, shock) => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    const bike = { ...item('bike', 'bike'), target: { kind: 'gear', id: 'bike' } }
+    bike.at = { state: 'active', active: true, free: false, reminders: true }
+    bike.attributes = { 'bike.frame_design': design }
+    show(
+      <ApplyTemplate
+        {...setup}
+        equipment={[bike]}
+        inventory={[]}
+        target={bike}
+        template={template}
+        onReview={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /^Take all \d+ open positions$/ }))
+    expect((screen.getByRole('combobox', { name: /Frame$/ }) as HTMLSelectElement).value).toBe('new')
+    expect((screen.getByRole('combobox', { name: /Shock$/ }) as HTMLSelectElement).value).toBe(shock)
+    expect(screen.queryByRole('button', { name: /open position/ })).toBeNull()
   })
   it('says that no part is created while no position is chosen', () => {
     const template = gearSchema.templates!.find(v => v.key === 'bike')!
@@ -154,6 +179,8 @@ describe('Application and replacement flow', () => {
     )
     const notes = screen.getAllByText('Mounted without a position, possibly here: Rear brake')
     expect(notes).toHaveLength(2)
+    const takeAll = screen.getByRole('button', { name: /open position/ })
+    fireEvent.click(takeAll)
     expect((screen.getByRole('combobox', { name: /Front brake$/ }) as HTMLSelectElement).value).toBe('skip')
     expect((screen.getByRole('combobox', { name: /Rear brake$/ }) as HTMLSelectElement).value).toBe('skip')
   })
@@ -223,6 +250,11 @@ describe('Application and replacement flow', () => {
     expect(box(/Rear tire \(Rear wheel\)$/)?.value).toBe('keep')
     expect(box(/Rear tire$/)).toBeNull()
     expect(box(/Front tire$/)?.value).toBe('skip')
+    fireEvent.click(screen.getByRole('button', { name: /open position/ }))
+    // The new front wheel gets the front tire; none is created next to it.
+    expect(box(/Rear tire \(Rear wheel\)$/)?.value).toBe('keep')
+    expect(box(/Front tire \(Front wheel\)$/)?.value).toBe('new')
+    expect(box(/Front tire$/)).toBeNull()
     // Without its wheel in the template the tire is a part of the bike again.
     fireEvent.change(box(/Rear wheel$/)!, { target: { value: 'store' } })
     expect(screen.getByText('Mounted through an assembly: Grippy (Back wheel)')).toBeTruthy()

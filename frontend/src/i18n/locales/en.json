@@ -6619,6 +6619,8 @@
         "multiple": "Several parts share this position. Replace them individually in the workshop.",
         "open": "Close the assembly or discard the fill before leaving a required position empty."
       },
+      "takeAll_one": "Take the open position",
+      "takeAll_other": "Take all {{count}} open positions",
       "chooseSource": "Choose a source…",
       "unplaced_one": "Mounted without a position, possibly here: {{names}}",
       "unplaced_other": "Mounted without a position, possibly here: {{names}}",

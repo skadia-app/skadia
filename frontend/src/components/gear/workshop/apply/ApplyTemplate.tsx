@@ -20,7 +20,7 @@ import { fieldClass, FormActions, inputClass, linkButtonClass, mutedClass, secon
 import { path } from '../editor/catalog'
 import { type Icon, type Template, title } from '../catalog/model'
 import { useLabels } from '../catalog/controls'
-import { applies, planApplication, type Node } from './plan'
+import { applies, planApplication, staysEmpty, type Node } from './plan'
 import { deepEqual } from '@/lib/deepEqual'
 import { hasTransfers, Transfers } from './Transfers'
 import { type Picks, type PickSlot, switchMode } from './types'
@@ -363,6 +363,17 @@ function Form({
     select.scrollIntoView?.({ block: 'center' })
   }
   const nodeOf = (id: string) => slots.filter(node => node.id === id)
+  // Empty positions that can simply be created; alternatives and fillings need a choice. A position whose
+  // setting is still open, like the shock before the frame design is known, may not exist at all.
+  const openIn = (nodes: Node[]) =>
+    nodes.filter(s => staysEmpty(s) && !s.awaitsSetting && !s.slot?.alternative && !s.fill)
+  const open = openIn(positions)
+  const taken = (nodes: Node[]): Picks => Object.fromEntries(nodes.map(s => [s.id, { ...s.pick, mode: 'new' }]))
+  function takeAll() {
+    // The assemblies first: what fits inside them goes there and not next to them.
+    const assembled = { ...picks, ...taken(open.filter(s => s.slot?.projects)) }
+    setPicks({ ...assembled, ...taken(openIn(planApplication(application, assembled).nodes)) })
+  }
   const problemsInside = (node: Node) =>
     plan.problems.some(
       problem => (attempted || problem.code === 'occupied') && problem.nodes.some(id => id.startsWith(node.id + '/')),
@@ -419,7 +430,14 @@ function Form({
       <Details node={owner} schema={schema} update={patch => setPicks({ ...picks, '': { ...picks[''], ...patch } })} />
       {slots.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-base font-semibold">{t('workshop.catalog.positions')}</h3>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-base font-semibold">{t('workshop.catalog.positions')}</h3>
+            {open.length > 0 && (
+              <button type="button" data-edits className={linkButtonClass} onClick={takeAll}>
+                {t('workshop.apply.takeAll', { count: open.length })}
+              </button>
+            )}
+          </div>
           <p className={mutedClass}>{t('workshop.apply.positionsHelp')}</p>
           <div>{renderSlots(owner)}</div>
         </div>

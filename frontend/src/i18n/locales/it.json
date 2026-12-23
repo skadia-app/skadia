@@ -6619,6 +6619,8 @@
         "multiple": "Più componenti occupano la stessa posizione. Sostituiscili singolarmente in officina.",
         "open": "Chiudi il gruppo o elimina il riempimento prima di lasciare vuota una posizione obbligatoria."
       },
+      "takeAll_one": "Prendi la posizione libera",
+      "takeAll_other": "Prendi tutte le {{count}} posizioni libere",
       "chooseSource": "Scegli una fonte…",
       "unplaced_one": "Componente montato senza posizione, forse qui: {{names}}",
       "unplaced_other": "Componenti montati senza posizione, forse qui: {{names}}",

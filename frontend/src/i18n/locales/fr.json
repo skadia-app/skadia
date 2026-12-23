@@ -6619,6 +6619,8 @@
         "multiple": "Plusieurs pièces occupent cette position. Remplace-les séparément dans l’atelier.",
         "open": "Referme l’ensemble ou élimine le remplissage avant de laisser une position obligatoire vide."
       },
+      "takeAll_one": "Reprendre l’emplacement libre",
+      "takeAll_other": "Reprendre les {{count}} emplacements libres",
       "chooseSource": "Choisir une source…",
       "unplaced_one": "Pièce montée sans position, peut-être ici : {{names}}",
       "unplaced_other": "Pièces montées sans position, peut-être ici : {{names}}",

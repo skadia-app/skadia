@@ -6619,6 +6619,8 @@
         "multiple": "Varias piezas comparten esta posición. Sustitúyelas por separado en el taller.",
         "open": "Cierra el conjunto o desecha el relleno antes de dejar vacía una posición obligatoria."
       },
+      "takeAll_one": "Tomar la posición libre",
+      "takeAll_other": "Tomar las {{count}} posiciones libres",
       "chooseSource": "Elegir un origen…",
       "unplaced_one": "Pieza montada sin posición, quizá aquí: {{names}}",
       "unplaced_other": "Piezas montadas sin posición, quizá aquí: {{names}}",

@@ -6619,6 +6619,8 @@
         "multiple": "Mehrere Teile teilen sich diesen Platz. Wechsle sie einzeln in der Werkstatt.",
         "open": "Schließe die Baugruppe oder verwirf die Füllung, bevor du einen erforderlichen Platz leer lässt."
       },
+      "takeAll_one": "Offene Position übernehmen",
+      "takeAll_other": "Alle {{count}} offenen Positionen übernehmen",
       "chooseSource": "Quelle auswählen…",
       "unplaced_one": "Ohne Position montiert, vielleicht hier: {{names}}",
       "unplaced_other": "Ohne Position montiert, vielleicht hier: {{names}}",
