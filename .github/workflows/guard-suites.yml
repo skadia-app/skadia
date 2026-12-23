@@ -9,6 +9,7 @@ on:
     paths:
       - .githooks/**
       - scripts/guard_internal/**
+      - .github/pull_request_template.md
       - scripts/dev/install-guard.sh
       - scripts/dev/gh-launcher.sh
       - .github/workflows/guard-suites.yml
@@ -17,6 +18,7 @@ on:
     paths:
       - .githooks/**
       - scripts/guard_internal/**
+      - .github/pull_request_template.md
       - scripts/dev/install-guard.sh
       - scripts/dev/gh-launcher.sh
       - .github/workflows/guard-suites.yml
