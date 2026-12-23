@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Name",
+      "attribution": "Attribution",
+      "defaultOpacity": "Standard-Deckkraft (%)",
+      "rasterTiles": "Raster-Tiles (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Kategorie",
       "hint": "Die Kartenauswahl und die Einstellungen ordnen die Karten danach."
@@ -373,14 +379,16 @@
       "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein.",
       "proxy_target_not_allowed": "Skadia darf von diesem Server nicht laden. Ein Administrator muss ihn in die Umgebungsvariable MAP_PROXY_ALLOWED_ENDPOINTS eintragen und Skadia neu starten",
       "proxy_target_blocked": "Skadia lädt nie vom eigenen Rechner, aus den eigenen Containern oder von technischen Adressen wie 169.254.169.254. Verwende die Adresse des Servers im Heimnetz",
-      "private_address_blocked": "Private Adressen sind nicht erlaubt",
       "auth_header_not_allowed": "Diesen Header kann Skadia nicht verwenden. Trage den Namen ein, den der Anbieter für den Schlüssel nennt, zum Beispiel Authorization",
       "auth_ambiguous": "Der Schlüssel kann nur an einer Stelle stehen: Leere das Feld für den Header oder nimm {secret} aus der Adresse",
       "invalid_secret": "Der Schlüssel darf höchstens 1024 Zeichen haben und keine Umlaute, keine Zeilenumbrüche und am Anfang und Ende keine Leerzeichen enthalten",
       "secret_missing": "Trage den Schlüssel ein. Ohne ihn kann die Karte nicht eingeschaltet sein",
       "secret_not_used": "Die Karte verwendet keinen Schlüssel. Nenne den Header, in dem er gesendet wird, oder schreibe {secret} in die Adresse",
       "secret_required_for_new_host": "Der gespeicherte Schlüssel gilt nur für den bisherigen Server. Trage den Schlüssel für die neue Adresse ein",
-      "encryption_not_configured": "Skadia kann den Schlüssel nicht sicher speichern. Ein Administrator muss die Umgebungsvariable SETTINGS_ENCRYPTION_KEY setzen und Skadia neu starten"
+      "encryption_not_configured": "Skadia kann den Schlüssel nicht sicher speichern. Ein Administrator muss die Umgebungsvariable SETTINGS_ENCRYPTION_KEY setzen und Skadia neu starten",
+      "duplicate_name": "Name bereits vergeben",
+      "rate_limited": "Zu viele Anfragen in kurzer Zeit. Warte kurz und versuche es noch einmal.",
+      "unknown": "Der Layer konnte nicht gespeichert werden. Versuche es später noch einmal."
     },
     "tileSize": {
       "label": "Kachelgröße",
@@ -418,6 +426,7 @@
       "invalid_time_placeholder": "{time} darf nur einmal vorkommen, als Parameter TIME={time} eines Kartendienstes mit {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Eine Zeitauswahl mit {time} gibt es nur für Overlays, die der Browser selbst lädt. Wähle „Overlay“ und schalte „Über Skadia laden“ aus, oder nimm TIME={time} aus der Adresse",
       "https_required": "Die Adresse muss mit https:// beginnen",
+      "private_address_blocked": "Private Adressen sind nicht erlaubt",
       "proxy_required": "Der Browser kann diese Adresse nicht laden. Schalte „Über Skadia laden“ ein oder verwende eine öffentliche Adresse mit https://",
       "secret_requires_proxy": "Den Schlüssel {secret} kann nur Skadia einsetzen. Schalte „Über Skadia laden“ ein oder nimm {secret} aus der Adresse",
       "invalid_url": "Die Adresse ist ungültig"
@@ -527,15 +536,12 @@
     "systemDeleteDisabled": "Layer, die zu Skadia gehören, können nicht gelöscht werden",
     "loading": "Lade Layer...",
     "fields": {
-      "name": "Name",
       "role": "Rolle",
       "roleBase": "Basiskarte",
       "roleOverlay": "Überlagerung",
       "sourceKind": "Quelle",
       "urlTemplate": "URL-Vorlage (Tile-URL)",
       "styleUrl": "Style-URL (externe Vektorkarte)",
-      "attribution": "Attribution",
-      "defaultOpacity": "Standard-Deckkraft (%)",
       "enabled": "Aktiviert",
       "requiresCapability": "Benötigt Fähigkeit",
       "capabilityNone": "(keine)",
@@ -555,7 +561,6 @@
       "groupCoverage": "Ebenen für Umgebungsdaten",
       "colEnabled": "Aktiv",
       "colDefaultNew": "Standard für neue Nutzer",
-      "colOpacity": "Deckkraft",
       "colLabel": "Label",
       "colOpacityAndLabel": "Deckkraft / Label",
       "placeholderLabel": "Label überschreiben",
@@ -570,7 +575,6 @@
       "loading": "Lade System-Layer..."
     },
     "sourceKinds": {
-      "rasterTiles": "Raster-Tiles (XYZ, TMS, WMS)",
       "vectorStyle": "Vector Style (MapLibre)",
       "protomapsOffline": "Protomaps Offline"
     },
@@ -9762,13 +9766,10 @@
         "saving": "Speichere..."
       },
       "fields": {
-        "name": "Name",
         "role": "Typ",
         "sourceKind": "Format",
         "urlTemplate": "Tile-URL-Vorlage",
-        "styleUrl": "Style-URL",
-        "attribution": "Attribution",
-        "defaultOpacity": "Standard-Deckkraft (%)"
+        "styleUrl": "Style-URL"
       },
       "roles": {
         "base": "Karte (Basis)",
@@ -9777,11 +9778,7 @@
         "overlayHint": "Legt sich über die Hintergrundkarte."
       },
       "sourceKinds": {
-        "raster": "Raster-Tiles (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style-URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "URL darf nicht leer sein."
@@ -9799,11 +9796,7 @@
       "toasts": {
         "created": "Layer hinzugefügt",
         "updated": "Layer gespeichert",
-        "deleted": "Layer gelöscht",
-        "duplicate": "Name bereits vergeben",
-        "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
-        "limitReached": "Limit erreicht ({{used}} von {{max}})",
-        "rateLimit": "Zu viele Anfragen, Retry-After: {{retryAfter}}s"
+        "deleted": "Layer gelöscht"
       },
       "badges": {
         "base": "Karte",

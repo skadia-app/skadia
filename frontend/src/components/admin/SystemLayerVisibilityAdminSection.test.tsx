@@ -25,7 +25,6 @@ vi.mock('react-i18next', async importOriginal => {
           'mapLayersAdmin.systemVisibility.groupCoverage': 'Coverage layers',
           'mapLayersAdmin.systemVisibility.colEnabled': 'Enabled',
           'mapLayersAdmin.systemVisibility.colDefaultNew': 'Default for new users',
-          'mapLayersAdmin.systemVisibility.colOpacity': 'Default opacity (%)',
           'mapLayersAdmin.systemVisibility.colLabel': 'Label override',
           'mapLayersAdmin.systemVisibility.colOpacityAndLabel': 'Default opacity (%) / Label override',
           'mapLayersAdmin.systemVisibility.placeholderLabel': '(Default label)',

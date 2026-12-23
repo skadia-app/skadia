@@ -312,6 +312,56 @@ describe('UserCustomLayersSection', () => {
     },
   )
 
+  it.each([
+    [
+      'adding',
+      async () => {
+        fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
+        fireEvent.change(screen.getByLabelText('Aus Vorlage (optional)'), { target: { value: 'bavariaAerial' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      },
+    ],
+    [
+      'changing',
+      async () => {
+        fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      },
+    ],
+    [
+      'deleting',
+      async () => {
+        fireEvent.click((await screen.findAllByRole('button', { name: 'Löschen' }))[0])
+        fireEvent.click(screen.getAllByRole('button', { name: 'Löschen' }).at(-1)!)
+      },
+    ],
+  ])('reloads the list once after %s a layer', async (_name, act) => {
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    await act()
+    // The dialog closes and the message appears after the answer.
+    expect(await screen.findByText(/^Layer (?:hinzugefügt|gespeichert|gelöscht)$/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mockFetchUserMapLayers).toHaveBeenCalledTimes(2)
+  })
+
+  it('empties the address for another kind of source and marks a missing style address', async () => {
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])
+    const source = screen.getByLabelText('Format')
+    fireEvent.change(source, { target: { value: 'vector_style' } })
+    const address = screen.getByLabelText('Style-URL')
+    expect(address).toHaveAttribute('aria-invalid', 'true')
+    expect(address).toHaveAccessibleDescription(/URL darf nicht leer sein/)
+    fireEvent.change(address, { target: { value: 'https://maps.example.org/style.json' } })
+    expect(address).toHaveAttribute('aria-invalid', 'false')
+    expect(address).not.toHaveAccessibleDescription(/leer/)
+    fireEvent.change(source, { target: { value: 'raster_tiles' } })
+    expect(screen.getByLabelText(/URL/)).toHaveValue('')
+    expect(screen.getByRole('slider', { name: /^Standard-Deckkraft/ })).toBeInTheDocument()
+  })
+
   it('offers templates only for new layers', async () => {
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])
@@ -322,7 +372,7 @@ describe('UserCustomLayersSection', () => {
 
   it('409 duplicate name shows toast', async () => {
     mockFetchUserMapLayers.mockResolvedValue([])
-    mockCreateUserMapLayer.mockRejectedValue(new Error('409 duplicate_name already have a layer'))
+    mockCreateUserMapLayer.mockRejectedValue(new ApiError(409, '', { error: 'duplicate_name' }))
 
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     await waitFor(() => screen.getByRole('button', { name: /Layer hinzufügen/ }))
@@ -342,9 +392,9 @@ describe('UserCustomLayersSection', () => {
     })
   })
 
-  it('422 private_address_blocked suggests to load through Skadia', async () => {
+  it('422 proxy_required suggests to load through Skadia', async () => {
     mockFetchUserMapLayers.mockResolvedValue([])
-    mockCreateUserMapLayer.mockRejectedValue(new Error('422 private_address_blocked'))
+    mockCreateUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'proxy_required' }))
 
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     await waitFor(() => screen.getByRole('button', { name: /Layer hinzufügen/ }))
@@ -700,6 +750,36 @@ describe('UserCustomLayersSection', () => {
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Renamed' } })
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['too many requests', new ApiError(429, 'raw answer', { error: 'rate limit exceeded' }), /^Zu viele Anfragen/],
+    ['an unknown code', new ApiError(409, 'raw answer', { error: 'other' }), /konnte nicht gespeichert werden/],
+    ['a lost connection', new Error('raw answer'), /konnte nicht gespeichert werden/],
+  ])('explains %s without the raw answer, in the form and in the list', async (_name, error, text) => {
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
+    mockPatchUserMapLayer.mockRejectedValue(error)
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('checkbox'))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(screen.getAllByText(text)).toHaveLength(2))
+    expect(screen.queryByText(/raw answer/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Renamed')
+  })
+
+  it('closes the form when there is no room for another layer', async () => {
+    mockCreateUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'limit_reached', limit: 2 }))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
+    fireEvent.change(screen.getByLabelText('Aus Vorlage (optional)'), { target: { value: 'bavariaAerial' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/^Limit erreicht/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Speichern' })).not.toBeInTheDocument()
+    // Another tab may have added the last one.
+    await waitFor(() => expect(mockFetchUserMapLayers).toHaveBeenCalledTimes(2))
   })
 
   it('saves tile size and area and explains an area that cannot be saved', async () => {

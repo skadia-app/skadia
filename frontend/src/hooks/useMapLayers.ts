@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { type QueryClient, useQuery } from '@tanstack/react-query'
 import {
   fetchAdminMapLayers,
   fetchMapLayers,
@@ -156,4 +156,12 @@ export function useAdminMapLayers(): UseMapLayersResult {
     () => buildResult(data, isLoading, isSuccess, caps, capsLoading),
     [data, isLoading, isSuccess, caps, capsLoading],
   )
+}
+
+/** Reloads both lists of the maps of the installation: the one for all users and the one for administrators. */
+export function invalidateMapLayers(queryClient: QueryClient): Promise<unknown> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['map-layers'] }),
+    queryClient.invalidateQueries({ queryKey: ['admin-map-layers'] }),
+  ])
 }

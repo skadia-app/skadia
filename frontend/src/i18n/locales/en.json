@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Name",
+      "attribution": "Attribution",
+      "defaultOpacity": "Default opacity (%)",
+      "rasterTiles": "Raster tiles (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Category",
       "hint": "The map selection and the settings group the maps by it."
@@ -373,14 +379,16 @@
       "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1.",
       "proxy_target_not_allowed": "Skadia may not load from this server. An administrator has to add it to the environment variable MAP_PROXY_ALLOWED_ENDPOINTS and restart Skadia",
       "proxy_target_blocked": "Skadia never loads from its own computer, its own containers or technical addresses such as 169.254.169.254. Use the address of the server in the home network",
-      "private_address_blocked": "Private addresses are not allowed",
       "auth_header_not_allowed": "Skadia cannot use this header. Enter the name the provider gives for the key, for example Authorization",
       "auth_ambiguous": "The key can only be in one place: clear the field for the header or remove {secret} from the address",
       "invalid_secret": "The key can have at most 1024 characters, no accented letters or line breaks, and no spaces at the start or end",
       "secret_missing": "Enter the key. The map cannot be turned on without it",
       "secret_not_used": "The map does not use a key. Name the header that carries it, or write {secret} in the address",
       "secret_required_for_new_host": "The saved key is only meant for the previous server. Enter the key for the new address",
-      "encryption_not_configured": "Skadia cannot store the key securely. An administrator has to set the environment variable SETTINGS_ENCRYPTION_KEY and restart Skadia"
+      "encryption_not_configured": "Skadia cannot store the key securely. An administrator has to set the environment variable SETTINGS_ENCRYPTION_KEY and restart Skadia",
+      "duplicate_name": "Name already in use",
+      "rate_limited": "Too many requests in a short time. Wait a moment and try again.",
+      "unknown": "The layer could not be saved. Try again later."
     },
     "tileSize": {
       "label": "Tile size",
@@ -418,6 +426,7 @@
       "invalid_time_placeholder": "{time} may occur only once, as the parameter TIME={time} of a map service with {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Only overlays that the browser loads itself can have a choice of times with {time}. Choose \"Overlay\" and turn off \"Load through Skadia\", or remove TIME={time} from the address",
       "https_required": "The address must start with https://",
+      "private_address_blocked": "Private addresses are not allowed",
       "proxy_required": "The browser cannot load this address. Turn on \"Load through Skadia\" or use a public address with https://",
       "secret_requires_proxy": "Only Skadia can fill in the key {secret}. Turn on \"Load through Skadia\" or remove {secret} from the address",
       "invalid_url": "The address is invalid"
@@ -527,15 +536,12 @@
     "systemDeleteDisabled": "Layers that are part of Skadia cannot be deleted",
     "loading": "Loading layers...",
     "fields": {
-      "name": "Name",
       "role": "Role",
       "roleBase": "Base map",
       "roleOverlay": "Overlay",
       "sourceKind": "Source",
       "urlTemplate": "URL template (tile URL)",
       "styleUrl": "External vector style URL",
-      "attribution": "Attribution",
-      "defaultOpacity": "Default opacity (%)",
       "enabled": "Enabled",
       "requiresCapability": "Requires capability",
       "capabilityNone": "(none)",
@@ -555,7 +561,6 @@
       "groupCoverage": "Surroundings data layers",
       "colEnabled": "Enabled",
       "colDefaultNew": "Default for new users",
-      "colOpacity": "Opacity",
       "colLabel": "Label",
       "colOpacityAndLabel": "Opacity / label",
       "placeholderLabel": "Override label",
@@ -570,7 +575,6 @@
       "loading": "Loading system layers..."
     },
     "sourceKinds": {
-      "rasterTiles": "Raster tiles (XYZ, TMS, WMS)",
       "vectorStyle": "Vector style (MapLibre)",
       "protomapsOffline": "Protomaps offline"
     },
@@ -9762,13 +9766,10 @@
         "saving": "Saving..."
       },
       "fields": {
-        "name": "Name",
         "role": "Type",
         "sourceKind": "Format",
         "urlTemplate": "Tile URL template",
-        "styleUrl": "Style URL",
-        "attribution": "Attribution",
-        "defaultOpacity": "Default opacity (%)"
+        "styleUrl": "Style URL"
       },
       "roles": {
         "base": "Map (base)",
@@ -9777,11 +9778,7 @@
         "overlayHint": "Draws over the background map."
       },
       "sourceKinds": {
-        "raster": "Raster tiles (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "URL must not be empty."
@@ -9799,11 +9796,7 @@
       "toasts": {
         "created": "Layer added",
         "updated": "Layer saved",
-        "deleted": "Layer deleted",
-        "duplicate": "Name already in use",
-        "fieldImmutable": "These fields cannot be changed after creation",
-        "limitReached": "Limit reached ({{used}} of {{max}})",
-        "rateLimit": "Too many requests, Retry-After: {{retryAfter}}s"
+        "deleted": "Layer deleted"
       },
       "badges": {
         "base": "Map",

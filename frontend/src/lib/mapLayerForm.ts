@@ -5,6 +5,7 @@ import { AREA_FIELDS, type AreaField, parseArea } from '@/lib/mapLayerArea'
 import { layerTileSize, layerTileTemplate } from '@/lib/mapLayerSource'
 import {
   addressErrorCode,
+  changedTileTemplateError,
   hasSecretPlaceholder,
   lowestTileZoom,
   MAX_ZOOM_LIMIT,
@@ -141,7 +142,6 @@ const SAVE_ERROR_CODES = [
   'proxy_target_not_allowed',
   'proxy_target_blocked',
   'host_resolution_failed',
-  'private_address_blocked',
   'auth_header_not_allowed',
   'auth_ambiguous',
   'invalid_secret',
@@ -149,6 +149,7 @@ const SAVE_ERROR_CODES = [
   'secret_not_used',
   'secret_required_for_new_host',
   'encryption_not_configured',
+  'duplicate_name',
 ] as const
 
 /** True while the address that belongs to the kind of source is missing. */
@@ -200,11 +201,8 @@ export function secretProblem(
 }
 
 /** Explains the code with which the API refused the values of a form, null for codes without a text. */
-export function layerSaveErrorText(code: string, form: MapLayerForm, t: TFunction): string | null {
-  // The browser never loads from the home network, but the Skadia server may.
-  const throughServer =
-    code === 'private_address_blocked' && form.source_kind === 'raster_tiles' && !form.proxy_through_backend
-  const addressError = addressErrorCode(throughServer ? 'proxy_required' : code)
+export function layerSaveErrorText(code: string, t: TFunction): string | null {
+  const addressError = addressErrorCode(code)
   if (addressError) return t(`mapLayers.addressErrors.${addressError}`)
   if (code === 'invalid_bounds') return t('mapLayers.area.invalid')
   const known = SAVE_ERROR_CODES.find(candidate => candidate === code)
@@ -212,13 +210,22 @@ export function layerSaveErrorText(code: string, form: MapLayerForm, t: TFunctio
 }
 
 /**
- * Explains that somebody else has deleted or changed the layer meanwhile, so
- * its form shows old values. Null for every other error.
+ * Explains why saving a layer failed. `closesForm` is set when the form cannot
+ * be saved at all: it shows old values, or there is no room for another layer.
  */
-export function layerConflictText(err: unknown, t: TFunction): string | null {
-  if (!(err instanceof ApiError)) return null
-  if (err.status === 404) return t('mapLayers.deletedMeanwhile')
-  return err.status === 412 || err.status === 428 ? t('mapLayers.changedMeanwhile') : null
+export function layerSaveError(
+  err: unknown,
+  stored: MapLayer | UserMapLayer | null,
+  t: TFunction,
+): { text: string; closesForm: boolean } {
+  const status = err instanceof ApiError ? err.status : null
+  const code = err instanceof ApiError && typeof err.json?.error === 'string' ? err.json.error : ''
+  // Somebody else has deleted or changed the layer meanwhile.
+  if (stored && status === 404) return { text: t('mapLayers.deletedMeanwhile'), closesForm: true }
+  if (stored && (status === 412 || status === 428)) return { text: t('mapLayers.changedMeanwhile'), closesForm: true }
+  if (code === 'limit_reached') return { text: t('components.userCustomLayers.limitReachedHint'), closesForm: true }
+  if (status === 429) return { text: t('mapLayers.saveErrors.rate_limited'), closesForm: false }
+  return { text: layerSaveErrorText(code, t) ?? t('mapLayers.saveErrors.unknown'), closesForm: false }
 }
 
 /** The area entered in a form. Only raster tiles have one. */
@@ -270,14 +277,38 @@ export function newLayerFormValues<SourceKind extends MapLayerSourceKind>(form: 
   return form.source_kind === 'vector_style' ? { ...values, attribution: null, min_zoom: null, max_zoom: null } : values
 }
 
+/**
+ * What keeps a form from being saved. `any` also covers what the fields of
+ * name, address and area explain on their own. `enabled` tells whether the map
+ * will be on.
+ */
+export function layerFormProblems(form: MapLayerForm, stored: MapLayer | UserMapLayer | null, enabled: boolean) {
+  const zoom = form.source_kind !== 'vector_style' && zoomLimitsInvalid(form, stored)
+  const secret = secretProblem(form, stored, enabled)
+  const any =
+    form.name.trim() === '' ||
+    addressMissing(form) ||
+    (form.source_kind === 'raster_tiles' && changedTileTemplateError(form, stored) !== null) ||
+    zoom ||
+    secret !== null ||
+    formArea(form).problem !== null
+  return { zoom, secret, any }
+}
+
 type ComparedValues = Record<AreaField, number | null> &
-  Partial<Pick<ReturnType<typeof layerFormValues>, 'url_template' | 'time_mode' | 'auth_secret'>>
+  Partial<
+    Pick<
+      ReturnType<typeof layerFormValues>,
+      'source_kind' | 'url_template' | 'time_mode' | 'auth_secret' | 'attribution' | 'min_zoom' | 'max_zoom'
+    >
+  >
 
 /**
  * The values that differ, so a form does not overwrite what somebody else
  * changed meanwhile. The API takes the sides of the area only together, and a
  * key is meant for the server the form shows, so its address comes along. A map
- * cannot stay on without its key.
+ * cannot stay on without its key. A vector style brings its attribution and zoom
+ * range itself, so what a temporary choice of another source left there is not sent.
  */
 export function changedValues<Values extends ComparedValues>(
   values: Values,
@@ -294,6 +325,11 @@ export function changedValues<Values extends ComparedValues>(
   // Whether a map has a choice of times follows from its address.
   if (changes.url_template !== undefined) changes.time_mode = values.time_mode
   if (changes.auth_secret === null) changes.enabled = false
+  if (values.source_kind === 'vector_style' && before.source_kind === 'vector_style') {
+    delete changes.attribution
+    delete changes.min_zoom
+    delete changes.max_zoom
+  }
   return changes
 }
 

@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Nome",
+      "attribution": "Attribuzione",
+      "defaultOpacity": "Opacità predefinita (%)",
+      "rasterTiles": "Tile raster (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Categoria",
       "hint": "La scelta delle mappe e le impostazioni raggruppano le mappe per categoria."
@@ -373,14 +379,16 @@
       "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1.",
       "proxy_target_not_allowed": "Skadia non può caricare da questo server. Un amministratore deve aggiungerlo alla variabile d'ambiente MAP_PROXY_ALLOWED_ENDPOINTS e riavviare Skadia",
       "proxy_target_blocked": "Skadia non carica mai dal proprio computer, dai propri container o da indirizzi tecnici come 169.254.169.254. Usa l'indirizzo del server nella rete domestica",
-      "private_address_blocked": "Gli indirizzi privati non sono consentiti",
       "auth_header_not_allowed": "Skadia non può usare questo header. Inserisci il nome indicato dal fornitore per la chiave, per esempio Authorization",
       "auth_ambiguous": "La chiave può stare in un solo posto: svuota il campo dell'header o togli {secret} dall'indirizzo",
       "invalid_secret": "La chiave può avere al massimo 1024 caratteri, senza lettere accentate, interruzioni di riga né spazi all'inizio o alla fine",
       "secret_missing": "Inserisci la chiave. Senza di essa la mappa non può essere attiva",
       "secret_not_used": "La mappa non usa una chiave. Indica l'header che la trasmette o scrivi {secret} nell'indirizzo",
       "secret_required_for_new_host": "La chiave salvata vale solo per il server precedente. Inserisci la chiave per il nuovo indirizzo",
-      "encryption_not_configured": "Skadia non può salvare la chiave in modo sicuro. Un amministratore deve impostare la variabile d'ambiente SETTINGS_ENCRYPTION_KEY e riavviare Skadia"
+      "encryption_not_configured": "Skadia non può salvare la chiave in modo sicuro. Un amministratore deve impostare la variabile d'ambiente SETTINGS_ENCRYPTION_KEY e riavviare Skadia",
+      "duplicate_name": "Nome già in uso",
+      "rate_limited": "Troppe richieste in poco tempo. Aspetta un attimo e riprova.",
+      "unknown": "Impossibile salvare il layer. Riprova più tardi."
     },
     "tileSize": {
       "label": "Dimensione dei riquadri",
@@ -418,6 +426,7 @@
       "invalid_time_placeholder": "{time} può comparire una sola volta, come parametro TIME={time} di un servizio cartografico con {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Solo gli overlay che il browser carica direttamente possono offrire la scelta della data con {time}. Scegli «Overlay» e disattiva «Carica tramite Skadia», oppure togli TIME={time} dall'indirizzo",
       "https_required": "L'indirizzo deve iniziare con https://",
+      "private_address_blocked": "Gli indirizzi privati non sono consentiti",
       "proxy_required": "Il browser non può caricare questo indirizzo. Attiva «Carica tramite Skadia» o usa un indirizzo pubblico con https://",
       "secret_requires_proxy": "Solo Skadia può inserire la chiave {secret}. Attiva «Carica tramite Skadia» o togli {secret} dall'indirizzo",
       "invalid_url": "L'indirizzo non è valido"
@@ -527,15 +536,12 @@
     "systemDeleteDisabled": "I layer che fanno parte di Skadia non possono essere eliminati",
     "loading": "Caricamento layer...",
     "fields": {
-      "name": "Nome",
       "role": "Ruolo",
       "roleBase": "Mappa base",
       "roleOverlay": "Overlay",
       "sourceKind": "Fonte",
       "urlTemplate": "Template URL (tile URL)",
       "styleUrl": "URL dello stile vettoriale esterno",
-      "attribution": "Attribuzione",
-      "defaultOpacity": "Opacità predefinita (%)",
       "enabled": "Attivo",
       "requiresCapability": "Richiede capacità",
       "capabilityNone": "(nessuna)",
@@ -555,7 +561,6 @@
       "groupCoverage": "Layer dei dati ambientali",
       "colEnabled": "Attivo",
       "colDefaultNew": "Predefinito per nuovi utenti",
-      "colOpacity": "Opacità",
       "colLabel": "Etichetta",
       "colOpacityAndLabel": "Opacità / etichetta",
       "placeholderLabel": "Sostituisci etichetta",
@@ -570,7 +575,6 @@
       "loading": "Caricamento layer di sistema..."
     },
     "sourceKinds": {
-      "rasterTiles": "Tile raster (XYZ, TMS, WMS)",
       "vectorStyle": "Stile vettoriale (MapLibre)",
       "protomapsOffline": "Protomaps offline"
     },
@@ -9762,13 +9766,10 @@
         "saving": "Salvataggio..."
       },
       "fields": {
-        "name": "Nome",
         "role": "Tipo",
         "sourceKind": "Formato",
         "urlTemplate": "Modello URL tile",
-        "styleUrl": "URL stile",
-        "attribution": "Attribuzione",
-        "defaultOpacity": "Opacità predefinita (%)"
+        "styleUrl": "URL stile"
       },
       "roles": {
         "base": "Mappa (base)",
@@ -9777,11 +9778,7 @@
         "overlayHint": "Si sovrappone alla mappa di sfondo."
       },
       "sourceKinds": {
-        "raster": "Tile raster (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "L’URL non può essere vuoto."
@@ -9799,11 +9796,7 @@
       "toasts": {
         "created": "Layer aggiunto",
         "updated": "Layer salvato",
-        "deleted": "Layer eliminato",
-        "duplicate": "Nome già in uso",
-        "fieldImmutable": "Questi campi non possono più essere modificati dopo la creazione",
-        "limitReached": "Limite raggiunto ({{used}} di {{max}})",
-        "rateLimit": "Troppe richieste, Retry-After: {{retryAfter}} s"
+        "deleted": "Layer eliminato"
       },
       "badges": {
         "base": "Mappa",

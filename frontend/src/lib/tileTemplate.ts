@@ -204,6 +204,7 @@ const TILE_TEMPLATE_ERROR_CODES = [
   'invalid_time_placeholder',
   'time_requires_direct_overlay',
   'https_required',
+  'private_address_blocked',
   'proxy_required',
   'secret_requires_proxy',
   'invalid_url',
@@ -285,14 +286,25 @@ const AMBIGUOUS_CHARACTERS = /[\\\x00-\x1f\x7f]|%(?![0-9a-f]{2})/i
 const HOST =
   /^https?:\/\/(?:\[[0-9a-f:.]+\]|(?!\.+(?::|[/?#]|$))[^\s[\]:%<>^|"`/?#]+)(?::(?!0+(?:[/?#]|$))[0-9]*)?(?:[/?#]|$)/i
 
+/**
+ * The usual names of the own machine, from which neither the browser nor the
+ * Skadia server loads maps. The API knows all such addresses.
+ */
+const OWN_MACHINE = /^(?:localhost|.+\.localhost|127\.[0-9.]+|0\.0\.0\.0|\[::1?\])\.?$/
+
+const isOnOwnMachine = (address: string): boolean =>
+  URL.canParse(address) && OWN_MACHINE.test(new URL(address).hostname)
+
 function checkAddress(template: string, proxied: boolean): TileTemplateErrorCode | null {
   const [, scheme, host] = template.match(/^(https?):\/\/(?=[^/])([^/\\?#]*)/i) ?? []
   if (scheme === undefined) return 'invalid_url'
   if (host.match(PLACEHOLDER)?.some(placeholder => !isSwitch(placeholder))) return 'placeholder_in_host'
   if (host.includes('@')) return 'credentials_in_url'
-  if (scheme.toLowerCase() === 'http' && !proxied) return 'proxy_required'
-  if (AMBIGUOUS_CHARACTERS.test(template)) return 'invalid_url'
   const samples = expandSwitch(template).map(server => fillTileTemplate(server, { z: 1, x: 0, y: 0 }, TILE_SIZE) ?? '')
+  if (scheme.toLowerCase() === 'http' && !proxied) {
+    return samples.some(isOnOwnMachine) ? 'private_address_blocked' : 'proxy_required'
+  }
+  if (AMBIGUOUS_CHARACTERS.test(template)) return 'invalid_url'
   if (!samples.every(sample => HOST.test(sample) && URL.canParse(sample))) return 'invalid_url'
   if (usesTileExtent(template) && samples.some(sample => hasOtherProjection(new URL(sample)))) {
     return 'unsupported_projection'

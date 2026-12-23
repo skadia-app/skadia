@@ -175,3 +175,61 @@ func TestLayerAddressChecker_ProxiedURLTemplate(t *testing.T) {
 		}
 	})
 }
+
+// Only a server in a private network can be loaded through the Skadia server, so
+// a name counts as one only if nothing else speaks against its addresses.
+func TestLayerAddressChecker_TellsPrivateNetworksApart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		addresses []string
+		private   bool
+	}{
+		"private":              {[]string{"192.168.1.50"}, true},
+		"private and public":   {[]string{"fd00::50", "203.0.113.7"}, true},
+		"loopback":             {[]string{"127.0.0.1"}, false},
+		"private and loopback": {[]string{"192.168.1.50", "127.0.0.1"}, false},
+		"metadata":             {[]string{"169.254.169.254"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := model.NewLayerAddressChecker(t.Context(), func(context.Context, string) ([]net.IPAddr, error) {
+				var found []net.IPAddr
+				for _, address := range tc.addresses {
+					found = append(found, net.IPAddr{IP: net.ParseIP(address)})
+				}
+				return found, nil
+			})
+			err := c.URLTemplate("https://maps.example.org/{z}/{x}/{y}.png")
+			if !errors.Is(err, model.ErrPrivateIPBlocked) || errors.Is(err, model.ErrPrivateNetwork) != tc.private {
+				t.Errorf("got %v, private network %v", err, tc.private)
+			}
+		})
+	}
+}
+
+// The order of the servers must not decide which error is reported.
+func TestLayerAddressChecker_PrivateNetworkAmongTheServers(t *testing.T) {
+	addresses := map[string]string{"lan.example.org": "192.168.1.50", "self.example.org": "127.0.0.1", "open.example.org": "203.0.113.7"}
+	c := model.NewLayerAddressChecker(t.Context(), func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP(addresses[host])}}, nil
+	})
+	for servers, private := range map[string]bool{"lan,self": false, "self,lan": false, "lan,open": true, "open,lan": true} {
+		err := c.URLTemplate("https://{switch:" + servers + "}.example.org/{z}/{x}/{y}.png")
+		if !errors.Is(err, model.ErrPrivateIPBlocked) || errors.Is(err, model.ErrPrivateNetwork) != private {
+			t.Errorf("%s: got %v, private network %v", servers, err, private)
+		}
+	}
+}
+
+func TestNewLayerAddress_BlockedProxyTargetAmongTheServers(t *testing.T) {
+	address := model.NewLayerAddress{Context: t.Context(), ProxyTarget: func(_ context.Context, server model.TileServer) error {
+		if server.Host == "127.0.0.5" {
+			return model.ErrProxyTargetBlocked
+		}
+		return model.ErrProxyTargetNotAllowed
+	}}
+	for _, servers := range []string{"10,127", "127,10"} {
+		err := address.ProxiedURLTemplate("http://{switch:" + servers + "}.0.0.5/{z}/{x}/{y}.png")
+		if !errors.Is(err, model.ErrProxyTargetBlocked) {
+			t.Errorf("%s: got %v", servers, err)
+		}
+	}
+}

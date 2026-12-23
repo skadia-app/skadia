@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useToast } from '@/lib/toast'
-import { useAdminMapLayers } from '@/hooks/useMapLayers'
+import { invalidateMapLayers, useAdminMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import {
   createMapLayer,
@@ -12,43 +12,43 @@ import {
   deleteMapLayer,
   bulkSortMapLayers,
   type MapLayer,
-  type MapLayerRole,
   type MapLayerSourceKind,
 } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
-import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
 import MapCategoryField from '@/components/MapCategoryField'
+import {
+  MapAttributionField,
+  MapNameField,
+  MapOpacityField,
+  MapPeakNamesField,
+  MapRoleField,
+  MapSourceKindField,
+  MapStyleAddressField,
+} from '@/components/MapLayerFormFields'
 import MapLayerList from '@/components/MapLayerList'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
-import VectorOverlayHint from '@/components/VectorOverlayHint'
 import MapServiceField from '@/components/MapServiceField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
-import { AREA_FIELDS } from '@/lib/mapLayerArea'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
-  addressMissing,
   changedValues,
   emptyLayerForm,
-  formArea,
-  layerConflictText,
+  layerFormProblems,
   layerFormValues,
   newLayerFormValues,
-  layerSaveErrorText,
+  layerSaveError,
   layerToForm,
   type MapLayerForm,
-  secretProblem,
   testableProxiedTiles,
-  zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
 import { lastPosition } from '@/lib/mapLayerPositions'
-import { changedTileTemplateError } from '@/lib/tileTemplate'
 
 function mapLayerLabels(t: TFunction) {
   return {
@@ -75,28 +75,20 @@ function mapLayerLabels(t: TFunction) {
     toastDeleted: t('mapLayersAdmin.toasts.deleted'),
     toastSortSaved: t('mapLayersAdmin.toasts.sortSaved'),
     toastError: t('common.viewLoadError'),
-    conflict: (err: unknown) => layerConflictText(err, t),
-    saveError: (code: string, form: MapLayerForm) => layerSaveErrorText(code, form, t),
-    fieldName: t('mapLayersAdmin.fields.name'),
     fieldRole: t('mapLayersAdmin.fields.role'),
     fieldRoleBase: t('mapLayersAdmin.fields.roleBase'),
     fieldRoleOverlay: t('mapLayersAdmin.fields.roleOverlay'),
     fieldSourceKind: t('mapLayersAdmin.fields.sourceKind'),
-    sourceKindRasterTiles: t('mapLayersAdmin.sourceKinds.rasterTiles'),
+    sourceKindRasterTiles: t('mapLayers.fields.rasterTiles'),
     sourceKindVectorStyle: t('mapLayersAdmin.sourceKinds.vectorStyle'),
     sourceKindProtomapsOffline: t('mapLayersAdmin.sourceKinds.protomapsOffline'),
     fieldUrlTemplate: t('mapLayersAdmin.fields.urlTemplate'),
     fieldStyleUrl: t('mapLayersAdmin.fields.styleUrl'),
-    fieldUrlEmptyHint: t('components.userCustomLayers.validation.urlRequired'),
-    fieldAttribution: t('mapLayersAdmin.fields.attribution'),
-    fieldDefaultOpacity: t('mapLayersAdmin.fields.defaultOpacity'),
     fieldEnabled: t('mapLayersAdmin.fields.enabled'),
     fieldRequiresCap: t('mapLayersAdmin.fields.requiresCapability'),
     fieldCapNone: t('mapLayersAdmin.fields.capabilityNone'),
     fixedAfterCreate: t('mapLayersAdmin.fields.fixedAfterCreate'),
     fixedShipped: t('mapLayersAdmin.fields.fixedShipped'),
-    fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
-    fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     loading: t('mapLayersAdmin.loading'),
     systemDeleteDisabled: t('mapLayersAdmin.systemDeleteDisabled'),
     requiresCapabilityTitle: (capability: string | null | undefined) =>
@@ -141,17 +133,6 @@ function formChanges(form: AdminLayerForm, layer: MapLayer) {
     source_kind: _kind,
     ...changes
   } = changedValues(formToBody(form, layer), formToBody(adminLayerToForm(layer), layer))
-  // A style owns these fields, even after a temporary source selection.
-  if (layer.source_kind === 'vector_style' && form.source_kind === 'vector_style') {
-    delete changes.attribution
-    delete changes.min_zoom
-    delete changes.max_zoom
-  }
-  // System tile size and area are supplied by the catalog, not this form.
-  if (layer.is_system) {
-    delete changes.tile_size
-    for (const field of AREA_FIELDS) delete changes[field]
-  }
   return changes
 }
 
@@ -164,10 +145,10 @@ interface LayerModalProps {
   /** Where a new layer is listed. */
   position: number
   onClose: () => void
-  onSaved: () => void
 }
 
-function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved }: LayerModalProps) {
+function LayerModal({ layer, capabilityKeys, labels, position, onClose }: LayerModalProps) {
+  const { t } = useTranslation()
   const { addToast } = useToast()
   const qc = useQueryClient()
   const [form, setForm] = useState<AdminLayerForm>(() => (layer ? adminLayerToForm(layer) : emptyForm()))
@@ -194,43 +175,22 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
     },
     onSuccess: () => {
       addToast({ type: 'success', title: layer ? labels.toastUpdated : labels.toastCreated })
-      qc.invalidateQueries({ queryKey: ['map-layers'] })
-      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
-      onSaved()
+      void invalidateMapLayers(qc)
       onClose()
     },
     onError: (err: unknown) => {
-      if (err instanceof ApiError) {
-        // Use structured JSON body for precise discrimination
-        const code = typeof err.json?.error === 'string' ? err.json.error : ''
-        const conflict = layer && labels.conflict(err)
-        if (conflict) {
-          addToast({ type: 'error', title: conflict, duration: 0 })
-          qc.invalidateQueries({ queryKey: ['map-layers'] })
-          qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
-          onClose()
-          return
-        }
-        const saveError = labels.saveError(code, form)
-        if (saveError) {
-          addToast({ type: 'error', title: saveError, duration: 0 })
-          return
-        }
-        addToast({ type: 'error', title: labels.toastError, message: err.body, duration: 0 })
-        return
-      }
-      // Fallback: string-match for non-ApiError throws (network errors etc.)
-      const msg = err instanceof Error ? err.message : String(err)
-      addToast({ type: 'error', title: labels.toastError, message: msg, duration: 0 })
+      const { text, closesForm } = layerSaveError(err, layer, t)
+      addToast({ type: 'error', title: text, duration: 0 })
+      if (!closesForm) return
+      void invalidateMapLayers(qc)
+      onClose()
     },
   })
 
   const isRaster = form.source_kind === 'raster_tiles'
   const isVectorStyle = form.source_kind === 'vector_style'
   const shipped = layer?.is_system ?? false
-  const zoomInvalid = !isVectorStyle && zoomLimitsInvalid(form, layer)
-  const addressInvalid = addressMissing(form) || (isRaster && changedTileTemplateError(form, layer) !== null)
-  const keyProblem = secretProblem(form, layer, form.enabled)
+  const problems = layerFormProblems(form, layer, form.enabled)
   // Explains why fields of a shipped layer are disabled.
   const fixedHint = shipped ? 'layer-modal-fixed' : undefined
 
@@ -245,77 +205,41 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
         {layer === null && <MapServiceField id="layer-modal-service" form={form} onChange={patch} />}
         {layer === null && <ImageryIndexField form={form} onChange={patch} />}
 
-        {/* Name */}
-        <div className="space-y-1">
-          <label
-            htmlFor="layer-modal-name"
-            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-          >
-            {labels.fieldName}
-          </label>
-          <input
-            id="layer-modal-name"
-            type="text"
-            value={form.name}
-            onChange={e => patch({ name: e.target.value })}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-          />
-        </div>
+        <MapNameField id="layer-modal-name" form={form} onChange={patch} />
 
         <MapCategoryField id="layer-modal-category" form={form} onChange={patch} />
 
-        {/* Role */}
-        <fieldset
-          className="space-y-1 disabled:opacity-50"
-          disabled={layer !== null}
-          aria-describedby={layer ? 'layer-modal-fixed' : undefined}
-        >
-          <legend className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{labels.fieldRole}</legend>
-          <div className="flex gap-4">
-            {(['base', 'overlay'] as MapLayerRole[]).map(r => (
-              <label key={r} className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="role"
-                  value={r}
-                  checked={form.role === r}
-                  onChange={() => patch({ role: r })}
-                  className="accent-accent-DEFAULT"
-                />
-                <span className="text-sm text-neutral-700 dark:text-neutral-300">
-                  {r === 'base' ? labels.fieldRoleBase : labels.fieldRoleOverlay}
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <MapRoleField
+          id="layer-modal-role"
+          form={form}
+          label={labels.fieldRole}
+          options={[
+            { value: 'base', label: labels.fieldRoleBase },
+            { value: 'overlay', label: labels.fieldRoleOverlay },
+          ]}
+          fixedHint={layer ? 'layer-modal-fixed' : undefined}
+          onChange={patch}
+        />
 
-        {/* Source kind */}
-        <div className="space-y-1">
-          <label
-            htmlFor="layer-modal-source-kind"
-            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-          >
-            {labels.fieldSourceKind}
-          </label>
-          <select
-            id="layer-modal-source-kind"
-            disabled={layer !== null}
-            aria-describedby={layer ? 'layer-modal-fixed' : undefined}
-            value={form.source_kind}
-            onChange={e => patch({ source_kind: e.target.value as MapLayerSourceKind })}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
-          >
-            <option value="raster_tiles">{labels.sourceKindRasterTiles}</option>
-            <option value="vector_style">{labels.sourceKindVectorStyle}</option>
-            <option value="protomaps_offline">{labels.sourceKindProtomapsOffline}</option>
-          </select>
+        {/* The addresses stay when the kind of source changes. */}
+        <MapSourceKindField<MapLayerSourceKind>
+          id="layer-modal-source-kind"
+          value={form.source_kind}
+          label={labels.fieldSourceKind}
+          options={[
+            { value: 'raster_tiles', label: labels.sourceKindRasterTiles },
+            { value: 'vector_style', label: labels.sourceKindVectorStyle },
+            { value: 'protomaps_offline', label: labels.sourceKindProtomapsOffline },
+          ]}
+          fixedHint={layer ? 'layer-modal-fixed' : undefined}
+          onChange={source_kind => patch({ source_kind })}
+        >
           {layer && (
             <p id="layer-modal-fixed" className="text-xs text-neutral-500 dark:text-neutral-400">
               {shipped ? labels.fixedShipped : labels.fixedAfterCreate}
             </p>
           )}
-        </div>
+        </MapSourceKindField>
 
         {/* URL — conditional on source_kind */}
         {isRaster && (
@@ -340,75 +264,36 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
           />
         )}
         {!shipped && (
-          <MapSecretField id="layer-modal-secret" form={form} stored={layer} problem={keyProblem} onChange={patch} />
+          <MapSecretField
+            id="layer-modal-secret"
+            form={form}
+            stored={layer}
+            problem={problems.secret}
+            onChange={patch}
+          />
         )}
         {isVectorStyle && (
-          <div className="space-y-1">
-            <label
-              htmlFor="layer-modal-style-url"
-              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-            >
-              {labels.fieldStyleUrl}
-            </label>
-            <input
-              id="layer-modal-style-url"
-              disabled={shipped}
-              aria-describedby={fixedHint ?? 'layer-modal-style-url-empty layer-modal-overlay-hint'}
-              type="url"
-              required
-              aria-invalid={addressMissing(form)}
-              value={form.style_url}
-              onChange={e => patch({ style_url: e.target.value })}
-              placeholder="https://example.com/style.json"
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
-            />
-            <VectorOverlayHint id="layer-modal-overlay-hint" form={form} />
-            <p id="layer-modal-style-url-empty" role="status" className="text-xs text-red-500 dark:text-red-400">
-              {addressMissing(form) && labels.fieldUrlEmptyHint}
-            </p>
-          </div>
+          <MapStyleAddressField
+            id="layer-modal-style-url"
+            label={labels.fieldStyleUrl}
+            form={form}
+            fixedHint={fixedHint}
+            onChange={patch}
+          />
         )}
 
         {/* A vector style supplies its own attribution and zoom range. */}
         {!isVectorStyle && (
           <>
-            <div className="space-y-1">
-              <label
-                htmlFor="layer-modal-attribution"
-                className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-              >
-                {labels.fieldAttribution}
-              </label>
-              <textarea
-                id="layer-modal-attribution"
-                value={form.attribution}
-                onChange={e => patch({ attribution: e.target.value })}
-                rows={2}
-                className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT resize-none"
-              />
-            </div>
+            <MapAttributionField id="layer-modal-attribution" form={form} onChange={patch} />
 
-            <MapZoomFields id="layer-modal" form={form} invalid={zoomInvalid} onChange={patch} />
+            <MapZoomFields id="layer-modal" form={form} invalid={problems.zoom} onChange={patch} />
           </>
         )}
 
         {isRaster && !shipped && <MapTileFields id="layer-modal" form={form} onChange={patch} />}
 
-        {/* Default opacity */}
-        <div className="space-y-1">
-          <label className="flex items-center justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            <span>{labels.fieldDefaultOpacity}</span>
-            <span className="tabular-nums text-neutral-500">{form.default_opacity_pct}%</span>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={form.default_opacity_pct}
-            onChange={e => patch({ default_opacity_pct: e.target.value })}
-            className="w-full accent-accent-DEFAULT"
-          />
-        </div>
+        <MapOpacityField id="layer-modal-opacity" form={form} onChange={patch} />
 
         {/* Requires capability */}
         <div className="space-y-1">
@@ -432,24 +317,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
           </select>
         </div>
 
-        {/* Base map writes its own summit names (not evaluated for the offline map) */}
-        {form.role === 'base' && form.source_kind !== 'protomaps_offline' && (
-          <div className="space-y-1">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={form.labels_peaks}
-                onChange={e => patch({ labels_peaks: e.target.checked })}
-                aria-describedby="layer-modal-labels-peaks-hint"
-                className="h-4 w-4 rounded border-neutral-300 accent-accent-DEFAULT"
-              />
-              <span className="text-sm text-neutral-700 dark:text-neutral-300">{labels.fieldLabelsPeaks}</span>
-            </label>
-            <p id="layer-modal-labels-peaks-hint" className="text-xs text-neutral-400 dark:text-neutral-500">
-              {labels.fieldLabelsPeaksHint}
-            </p>
-          </div>
-        )}
+        <MapPeakNamesField id="layer-modal-labels-peaks" form={form} onChange={patch} />
 
         {/* Enabled */}
         <label className="flex items-center gap-2 cursor-pointer">
@@ -467,14 +335,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
           <button
             type="button"
             onClick={() => saveMut.mutate()}
-            disabled={
-              saveMut.isPending ||
-              !form.name.trim() ||
-              addressInvalid ||
-              keyProblem !== null ||
-              zoomInvalid ||
-              formArea(form).problem !== null
-            }
+            disabled={saveMut.isPending || problems.any}
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {saveMut.isPending ? labels.modalSaving : labels.modalSave}
@@ -517,8 +378,7 @@ export function MapLayersAdminSection() {
     mutationFn: (id: number) => deleteMapLayer(id),
     onSuccess: () => {
       addToast({ type: 'success', title: labels.toastDeleted })
-      qc.invalidateQueries({ queryKey: ['map-layers'] })
-      qc.invalidateQueries({ queryKey: ['admin-map-layers'] })
+      void invalidateMapLayers(qc)
       setDeleteTarget(null)
     },
     onError: (err: unknown) => {
@@ -533,10 +393,7 @@ export function MapLayersAdminSection() {
     onSuccess: () => {
       addToast({ type: 'success', title: labels.toastSortSaved })
       // The next move starts from the list this one has led to.
-      return Promise.all([
-        qc.invalidateQueries({ queryKey: ['map-layers'] }),
-        qc.invalidateQueries({ queryKey: ['admin-map-layers'] }),
-      ])
+      return invalidateMapLayers(qc)
     },
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err)
@@ -663,7 +520,6 @@ export function MapLayersAdminSection() {
           labels={labels}
           position={lastPosition(layers)}
           onClose={() => setShowModal(false)}
-          onSaved={() => setShowModal(false)}
         />
       )}
 

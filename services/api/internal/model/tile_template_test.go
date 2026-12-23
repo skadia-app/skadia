@@ -303,7 +303,7 @@ func TestTileTemplate_OlderForm(t *testing.T) {
 		"https://{switch:a,inside}.example.org/{switch:c,d}/{z}/{x}/{y}": model.ErrPrivateIPBlocked,
 		"https://{switch:a,localhost}/{z}/{x}/{y}.png?x=%":               model.ErrBlockedHostname,
 		"https://{switch:2130706433}/{z}/{x}/{y}.png?x=%":                model.ErrPrivateIPBlocked,
-		"https://10.0.0.{switch:1,256}/{z}/{x}/{y}.png":                  model.ErrPrivateIPBlocked,
+		"https://10.0.0.{switch:1,256}/{z}/{x}/{y}.png":                  model.ErrInvalidHost,
 	} {
 		if err := imported(tpl); !errors.Is(err, want) {
 			t.Errorf("imported %s: got %v, want %v", tpl, err, want)

@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Nom",
+      "attribution": "Attribution",
+      "defaultOpacity": "Opacité par défaut (%)",
+      "rasterTiles": "Tuiles raster (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Catégorie",
       "hint": "Le choix des cartes et les paramètres regroupent les cartes par catégorie."
@@ -373,14 +379,16 @@
       "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1.",
       "proxy_target_not_allowed": "Skadia n'est pas autorisé à charger depuis ce serveur. Un administrateur doit l'ajouter à la variable d'environnement MAP_PROXY_ALLOWED_ENDPOINTS et redémarrer Skadia",
       "proxy_target_blocked": "Skadia ne charge jamais depuis son propre ordinateur, ses propres conteneurs ou des adresses techniques comme 169.254.169.254. Utilise l'adresse du serveur sur le réseau domestique",
-      "private_address_blocked": "Les adresses privées ne sont pas autorisées",
       "auth_header_not_allowed": "Skadia ne peut pas utiliser cet en-tête. Saisis le nom indiqué par le fournisseur pour la clé, par exemple Authorization",
       "auth_ambiguous": "La clé ne peut se trouver qu'à un seul endroit : vide le champ de l'en-tête ou retire {secret} de l'adresse",
       "invalid_secret": "La clé peut contenir au plus 1024 caractères, sans lettres accentuées, sans retours à la ligne et sans espaces au début ou à la fin",
       "secret_missing": "Saisis la clé. Sans elle, la carte ne peut pas être activée",
       "secret_not_used": "La carte n'utilise pas de clé. Indique l'en-tête qui la transmet ou écris {secret} dans l'adresse",
       "secret_required_for_new_host": "La clé enregistrée ne vaut que pour le serveur précédent. Saisis la clé pour la nouvelle adresse",
-      "encryption_not_configured": "Skadia ne peut pas enregistrer la clé de façon sûre. Un administrateur doit définir la variable d'environnement SETTINGS_ENCRYPTION_KEY et redémarrer Skadia"
+      "encryption_not_configured": "Skadia ne peut pas enregistrer la clé de façon sûre. Un administrateur doit définir la variable d'environnement SETTINGS_ENCRYPTION_KEY et redémarrer Skadia",
+      "duplicate_name": "Nom déjà utilisé",
+      "rate_limited": "Trop de requêtes en peu de temps. Attends un instant et réessaie.",
+      "unknown": "Le layer n'a pas pu être enregistré. Réessaie plus tard."
     },
     "tileSize": {
       "label": "Taille des tuiles",
@@ -418,6 +426,7 @@
       "invalid_time_placeholder": "{time} ne peut figurer qu'une seule fois, comme paramètre TIME={time} d'un service cartographique avec {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Seules les superpositions que le navigateur charge lui-même peuvent proposer un choix de dates avec {time}. Choisis « Superposition » et désactive « Charger via Skadia », ou retire TIME={time} de l'adresse",
       "https_required": "L'adresse doit commencer par https://",
+      "private_address_blocked": "Les adresses privées ne sont pas autorisées",
       "proxy_required": "Le navigateur ne peut pas charger cette adresse. Active « Charger via Skadia » ou utilise une adresse publique en https://",
       "secret_requires_proxy": "Seul Skadia peut insérer la clé {secret}. Active « Charger via Skadia » ou retire {secret} de l'adresse",
       "invalid_url": "L'adresse n'est pas valide"
@@ -527,15 +536,12 @@
     "systemDeleteDisabled": "Les layers qui font partie de Skadia ne peuvent pas être supprimés",
     "loading": "Chargement des layers...",
     "fields": {
-      "name": "Nom",
       "role": "Rôle",
       "roleBase": "Carte de base",
       "roleOverlay": "Overlay",
       "sourceKind": "Source",
       "urlTemplate": "Modèle d'URL (tile URL)",
       "styleUrl": "URL du style vectoriel externe",
-      "attribution": "Attribution",
-      "defaultOpacity": "Opacité par défaut (%)",
       "enabled": "Activé",
       "requiresCapability": "Capacité requise",
       "capabilityNone": "(aucune)",
@@ -555,7 +561,6 @@
       "groupCoverage": "Couches de données d’environnement",
       "colEnabled": "Actif",
       "colDefaultNew": "Par défaut pour les nouveaux utilisateurs",
-      "colOpacity": "Opacité",
       "colLabel": "Label",
       "colOpacityAndLabel": "Opacité / label",
       "placeholderLabel": "Remplacer le label",
@@ -570,7 +575,6 @@
       "loading": "Chargement des layers système..."
     },
     "sourceKinds": {
-      "rasterTiles": "Tuiles raster (XYZ, TMS, WMS)",
       "vectorStyle": "Style vectoriel (MapLibre)",
       "protomapsOffline": "Protomaps hors ligne"
     },
@@ -9762,13 +9766,10 @@
         "saving": "Enregistrement..."
       },
       "fields": {
-        "name": "Nom",
         "role": "Type",
         "sourceKind": "Format",
         "urlTemplate": "Modèle d’URL de tuile",
-        "styleUrl": "URL du style",
-        "attribution": "Attribution",
-        "defaultOpacity": "Opacité par défaut (%)"
+        "styleUrl": "URL du style"
       },
       "roles": {
         "base": "Carte (fond)",
@@ -9777,11 +9778,7 @@
         "overlayHint": "S’affiche au-dessus de la carte de fond."
       },
       "sourceKinds": {
-        "raster": "Tuiles raster (XYZ, TMS, WMS)",
         "vector": "Style vectoriel (URL du style MapLibre)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "L’URL ne doit pas être vide."
@@ -9799,11 +9796,7 @@
       "toasts": {
         "created": "Couche ajoutée",
         "updated": "Couche enregistrée",
-        "deleted": "Couche supprimée",
-        "duplicate": "Nom déjà utilisé",
-        "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
-        "limitReached": "Limite atteinte ({{used}} sur {{max}})",
-        "rateLimit": "Trop de requêtes, Retry-After : {{retryAfter}} s"
+        "deleted": "Couche supprimée"
       },
       "badges": {
         "base": "Carte",

@@ -4,13 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // MapLayerFields are the settings that map layers of the instance and map
@@ -562,10 +559,14 @@ func checkProxyKind(f *MapLayerFields, _ MapLayerScope) error {
 		errors.New("only raster_tiles can be loaded through the Skadia server")}
 }
 
-// checkDirectAddress refuses addresses that only the Skadia server could load:
-// plain http and private IP addresses. Whether it may is checked once the layer
-// asks for it. A name that leads to a private address is left to the check of
-// the address.
+// errProxyRequired refuses an address that only the Skadia server could load.
+var errProxyRequired = &MapLayerFieldError{"proxy_through_backend", "proxy_required",
+	errors.New("a browser does not load an address with http or in a private network, only proxy_through_backend allows it")}
+
+// checkDirectAddress refuses plain http and private IP addresses, which only the
+// Skadia server could load. Whether it may is checked once the layer asks for it.
+// With http it also refuses the addresses nobody loads from; checkAddresses does
+// that for https, and it judges names by the addresses they lead to.
 func checkDirectAddress(f *MapLayerFields, _ MapLayerScope) error {
 	if f.URLTemplate == nil || f.ProxyThroughBackend {
 		return nil
@@ -574,14 +575,16 @@ func checkDirectAddress(f *MapLayerFields, _ MapLayerScope) error {
 	if err != nil {
 		return nil //nolint:nilerr // the check of the address reports the form
 	}
-	for _, server := range servers {
-		addr, _ := netip.ParseAddr(server.Host)
-		if server.Scheme == "http" || outbound.Private.Contain(addr) {
-			return &MapLayerFieldError{"proxy_through_backend", "proxy_required",
-				errors.New("a browser does not load an address with http or a private IP address, only proxy_through_backend allows it")}
-		}
+	blocked := checkAll(servers, func(server TileServer) error { return blockPrivateHostLiteral(server.Host) })
+	private := errors.Is(blocked, ErrPrivateNetwork)
+	if !private && !slices.ContainsFunc(servers, func(server TileServer) bool { return server.Scheme == "http" }) {
+		return nil
 	}
-	return nil
+	if blocked != nil && !private {
+		// The Skadia server does not load from there either.
+		return &MapLayerFieldError{"url_template", layerAddressErrorCode(blocked, "invalid_url"), blocked}
+	}
+	return errProxyRequired
 }
 
 func checkTimeMode(f *MapLayerFields, _ MapLayerScope) error {
@@ -609,7 +612,11 @@ func (f *MapLayerFields) checkAddresses(validator LayerAddressValidator) error {
 		if f.ProxyThroughBackend {
 			check = validator.ProxiedURLTemplate
 		}
-		if err := check(*f.URLTemplate); err != nil {
+		err := check(*f.URLTemplate)
+		if !f.ProxyThroughBackend && errors.Is(err, ErrPrivateNetwork) {
+			return errProxyRequired
+		}
+		if err != nil {
 			return &MapLayerFieldError{"url_template", layerAddressErrorCode(err, "invalid_url"), err}
 		}
 	}

@@ -4,6 +4,7 @@ import {
   changedValues,
   emptyLayerForm,
   formArea,
+  layerFormProblems,
   layerFormValues,
   layerToForm,
   layerSaveErrorText,
@@ -218,6 +219,28 @@ describe('mapLayerForm', () => {
     expect(changedValues(layerFormValues({ ...form, name: 'Renamed' }), layerFormValues(form))).toEqual({
       name: 'Renamed',
     })
+    // Left over from a temporary choice of another source.
+    const touched = { ...form, attribution: 'Other', min_zoom: '1', max_zoom: '2' }
+    expect(changedValues(layerFormValues(touched), layerFormValues(form))).toEqual({})
+  })
+
+  it('names what keeps a form from being saved', () => {
+    const form = layerToForm(layer)
+    const problems = (update: object, enabled = true) => layerFormProblems({ ...form, ...update }, layer, enabled)
+    const none = { zoom: false, secret: null, any: false }
+    expect(problems({})).toEqual(none)
+    expect(problems({ name: ' ' })).toEqual({ ...none, any: true })
+    expect(problems({ url_template: '' })).toEqual({ ...none, any: true })
+    expect(problems({ url_template: 'https://tiles.example.org/{z}.png' })).toEqual({ ...none, any: true })
+    expect(problems({ bounds_west: '10' })).toEqual({ ...none, any: true })
+    expect(problems({ min_zoom: '9', max_zoom: '3' })).toEqual({ ...none, zoom: true, any: true })
+    const keyed = { proxy_through_backend: true, auth_header: 'X-Api-Key' }
+    expect(problems(keyed)).toEqual({ ...none, secret: 'secret_missing', any: true })
+    expect(problems(keyed, false)).toEqual(none)
+    // Fields of raster tiles do not matter for a style.
+    const style = { source_kind: 'vector_style', style_url: 'https://maps.example.org/style.json' }
+    expect(problems({ ...style, url_template: 'x', min_zoom: '9', max_zoom: '3', bounds_west: '10' })).toEqual(none)
+    expect(problems({ ...style, style_url: '' })).toEqual({ ...none, any: true })
   })
 
   it.each(Object.entries({ de: deLocale, en: enLocale, fr: frLocale, it: itLocale, es: esLocale }))(
@@ -225,11 +248,7 @@ describe('mapLayerForm', () => {
     async (language, resource) => {
       const translator = createInstance()
       await translator.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: resource } } })
-      const message = layerSaveErrorText(
-        'host_resolution_failed',
-        emptyLayerForm('base'),
-        translator.t.bind(translator),
-      )
+      const message = layerSaveErrorText('host_resolution_failed', translator.t.bind(translator))
       expect(message).toBe(resource.mapLayers.saveErrors.host_resolution_failed)
       expect(message).not.toBe('mapLayers.saveErrors.host_resolution_failed')
       expect(message?.length).toBeGreaterThan(20)

@@ -324,6 +324,12 @@
     }
   },
   "mapLayers": {
+    "fields": {
+      "name": "Nombre",
+      "attribution": "Atribución",
+      "defaultOpacity": "Opacidad predeterminada (%)",
+      "rasterTiles": "Teselas ráster (XYZ, TMS, WMS)"
+    },
     "category": {
       "label": "Categoría",
       "hint": "La selección de mapas y los ajustes agrupan los mapas por categoría."
@@ -373,14 +379,16 @@
       "invalid_zoom_range": "Los niveles de zoom deben ser números enteros de 0 a 24 y el mínimo no puede superar al máximo. Las direcciones quadkey empiezan en el nivel de zoom 1, por lo que el zoom máximo debe ser al menos 1.",
       "proxy_target_not_allowed": "Skadia no puede cargar datos de este servidor. Un administrador debe añadirlo a la variable de entorno MAP_PROXY_ALLOWED_ENDPOINTS y reiniciar Skadia",
       "proxy_target_blocked": "Skadia nunca carga datos de su propio equipo, de sus propios contenedores ni de direcciones técnicas como 169.254.169.254. Usa la dirección del servidor en la red doméstica",
-      "private_address_blocked": "Las direcciones privadas no están permitidas",
       "auth_header_not_allowed": "Skadia no puede usar esta cabecera. Introduce el nombre que indica el proveedor para la clave, por ejemplo Authorization",
       "auth_ambiguous": "La clave solo puede estar en un lugar: vacía el campo de la cabecera o quita {secret} de la dirección",
       "invalid_secret": "La clave puede tener como máximo 1024 caracteres, sin letras acentuadas, saltos de línea ni espacios al principio o al final",
       "secret_missing": "Introduce la clave. Sin ella el mapa no puede estar activado",
       "secret_not_used": "El mapa no usa ninguna clave. Indica la cabecera que la transmite o escribe {secret} en la dirección",
       "secret_required_for_new_host": "La clave guardada solo vale para el servidor anterior. Introduce la clave para la nueva dirección",
-      "encryption_not_configured": "Skadia no puede guardar la clave de forma segura. Un administrador debe definir la variable de entorno SETTINGS_ENCRYPTION_KEY y reiniciar Skadia"
+      "encryption_not_configured": "Skadia no puede guardar la clave de forma segura. Un administrador debe definir la variable de entorno SETTINGS_ENCRYPTION_KEY y reiniciar Skadia",
+      "duplicate_name": "El nombre ya está en uso",
+      "rate_limited": "Demasiadas solicitudes en poco tiempo. Espera un momento e inténtalo de nuevo.",
+      "unknown": "No se pudo guardar la capa. Inténtalo de nuevo más tarde."
     },
     "tileSize": {
       "label": "Tamaño de las teselas",
@@ -418,6 +426,7 @@
       "invalid_time_placeholder": "{time} solo puede aparecer una vez, como parámetro TIME={time} de un servicio de mapas con {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Solo las superposiciones que carga el propio navegador pueden ofrecer una selección de fechas con {time}. Elige «Superposición» y desactiva «Cargar a través de Skadia», o quita TIME={time} de la dirección",
       "https_required": "La dirección debe empezar por https://",
+      "private_address_blocked": "Las direcciones privadas no están permitidas",
       "proxy_required": "El navegador no puede cargar esta dirección. Activa «Cargar a través de Skadia» o usa una dirección pública con https://",
       "secret_requires_proxy": "Solo Skadia puede insertar la clave {secret}. Activa «Cargar a través de Skadia» o quita {secret} de la dirección",
       "invalid_url": "La dirección no es válida"
@@ -527,15 +536,12 @@
     "systemDeleteDisabled": "Las capas que forman parte de Skadia no se pueden eliminar",
     "loading": "Cargando capas...",
     "fields": {
-      "name": "Nombre",
       "role": "Rol",
       "roleBase": "Mapa base",
       "roleOverlay": "Capa superpuesta",
       "sourceKind": "Fuente",
       "urlTemplate": "Plantilla de URL de teselas",
       "styleUrl": "URL del estilo vectorial externo",
-      "attribution": "Atribución",
-      "defaultOpacity": "Opacidad predeterminada (%)",
       "enabled": "Activado",
       "requiresCapability": "Requiere capacidad",
       "capabilityNone": "(ninguna)",
@@ -555,7 +561,6 @@
       "groupCoverage": "Capas de datos del entorno",
       "colEnabled": "Activo",
       "colDefaultNew": "Predeterminado para nuevos usuarios",
-      "colOpacity": "Opacidad",
       "colLabel": "Etiqueta",
       "colOpacityAndLabel": "Opacidad / etiqueta",
       "placeholderLabel": "Sobrescribir etiqueta",
@@ -570,7 +575,6 @@
       "loading": "Cargando capas del sistema..."
     },
     "sourceKinds": {
-      "rasterTiles": "Teselas ráster (XYZ, TMS, WMS)",
       "vectorStyle": "Estilo vectorial (MapLibre)",
       "protomapsOffline": "Protomaps sin conexión"
     },
@@ -9762,13 +9766,10 @@
         "saving": "Guardando..."
       },
       "fields": {
-        "name": "Nombre",
         "role": "Tipo",
         "sourceKind": "Formato",
         "urlTemplate": "Plantilla de URL de teselas",
-        "styleUrl": "URL de estilo",
-        "attribution": "Atribución",
-        "defaultOpacity": "Opacidad predeterminada (%)"
+        "styleUrl": "URL de estilo"
       },
       "roles": {
         "base": "Mapa (base)",
@@ -9777,11 +9778,7 @@
         "overlayHint": "Se dibuja sobre el mapa de fondo."
       },
       "sourceKinds": {
-        "raster": "Teselas ráster (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
-      },
-      "placeholders": {
-        "styleUrl": "https://example.com/style.json"
       },
       "validation": {
         "urlRequired": "La URL no puede estar vacía."
@@ -9799,11 +9796,7 @@
       "toasts": {
         "created": "Capa añadida",
         "updated": "Capa guardada",
-        "deleted": "Capa eliminada",
-        "duplicate": "El nombre ya está en uso",
-        "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
-        "limitReached": "Límite alcanzado ({{used}} de {{max}})",
-        "rateLimit": "Demasiadas solicitudes, Retry-After: {{retryAfter}} s"
+        "deleted": "Capa eliminada"
       },
       "badges": {
         "base": "Mapa",

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,10 @@ var (
 	// ErrPrivateIPBlocked is returned when blockPrivateIPs=true and the URL resolves
 	// to an address in mapLayerBlocked.
 	ErrPrivateIPBlocked = errors.New("tile-URL on private network address blocked")
+	// ErrPrivateNetwork is the ErrPrivateIPBlocked for a server in a private
+	// network, which the Skadia server may load tiles from once the operator has
+	// opened it. The other blocked addresses stay closed to it as well.
+	ErrPrivateNetwork = fmt.Errorf("%w: private network", ErrPrivateIPBlocked)
 	// ErrProxyTargetNotAllowed is returned when the Skadia server must not load
 	// tiles from the server of an address.
 	ErrProxyTargetNotAllowed = errors.New("the Skadia server may not load this map: the operator has not opened its server")
@@ -181,19 +186,24 @@ func validateURLTemplate(tpl string, check hostCheck) error {
 }
 
 // checkAll checks every server. A blocked one decides, also when another one
-// cannot be resolved: an import keeps layers whose host does not resolve.
+// cannot be resolved: an import keeps layers whose host does not resolve. One
+// for which there is a remedy, loading through the Skadia server or opening it
+// for that, only decides if no other is refused for another reason.
 func checkAll[Server any](servers []Server, check func(Server) error) error {
-	var unresolved error
+	var unresolved, curable error
 	for _, server := range servers {
 		switch err := check(server); {
 		case err == nil:
 		case errors.Is(err, ErrHostResolutionFailed):
 			unresolved = err
+		case errors.Is(err, ErrPrivateNetwork),
+			errors.Is(err, ErrProxyTargetNotAllowed) && !errors.Is(err, ErrProxyTargetBlocked):
+			curable = err
 		default:
 			return err
 		}
 	}
-	return unresolved
+	return cmp.Or(curable, unresolved)
 }
 
 var (
@@ -281,7 +291,10 @@ const mapLayerBlocked = outbound.Invalid | outbound.Unspecified | outbound.Loopb
 func checkIPBlocked(ip net.IP) error {
 	// An unreadable address becomes the zero address, which is Invalid.
 	addr, _ := netip.AddrFromSlice(ip)
-	if mapLayerBlocked.Contain(addr) {
+	switch {
+	case outbound.Private.Contain(addr):
+		return ErrPrivateNetwork
+	case mapLayerBlocked.Contain(addr):
 		return ErrPrivateIPBlocked
 	}
 	return nil
@@ -351,7 +364,8 @@ func (e *hostResolutionError) Error() string   { return ErrHostResolutionFailed.
 func (e *hostResolutionError) Unwrap() []error { return []error{ErrHostResolutionFailed, e.err} }
 
 // blockResolvedHost looks the host name up (bounded by
-// hostnameLookupTimeout) and rejects it when any address is blocked.
+// hostnameLookupTimeout) and rejects it when any address is blocked, with
+// ErrPrivateNetwork only if all blocked ones are in a private network.
 func blockResolvedHost(ctx context.Context, host string, lookup HostLookup) error {
 	if lookup == nil {
 		lookup = net.DefaultResolver.LookupIPAddr
@@ -366,12 +380,15 @@ func blockResolvedHost(ctx context.Context, host string, lookup HostLookup) erro
 		// generic "invalid_url".
 		return &hostResolutionError{err: err}
 	}
+	var blocked error
 	for _, a := range addrs {
-		if err := checkIPBlocked(a.IP); err != nil {
+		err := checkIPBlocked(a.IP)
+		if err != nil && !errors.Is(err, ErrPrivateNetwork) {
 			return err
 		}
+		blocked = cmp.Or(blocked, err)
 	}
-	return nil
+	return blocked
 }
 
 // ValidateStyleURL checks a vector_style / protomaps_offline style document URL.
