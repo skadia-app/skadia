@@ -9,6 +9,7 @@ import {
   type WorkshopFilters,
   type WorkshopQuery,
   type WorkshopRow,
+  type WorkshopStatusFilter,
   type WorkshopView,
 } from '@/api/workshop'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -20,6 +21,7 @@ import { useCurrentUserId } from '@/providers/UserProvider'
 import { gearTemplate } from './editor/catalog'
 import { PartDetail } from './PartDetail'
 import { PartGroups, PartTable, type PartSort } from './PartRows'
+import { freePlaces, type PartPlace, partPlace, placeChips, placeLabels } from './partPlace'
 import {
   partPositionLabel,
   preferredPartMetrics,
@@ -36,6 +38,7 @@ import { stickyBars, stickyHeaderOffset } from './stickyOffset'
 import { LoadFailed, Loading, LoadMore } from './readState'
 import { useAllPages } from './useRecords'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { ScrollFade } from './ScrollFade'
 
 export interface PartsProps {
   query: WorkshopFilters
@@ -54,6 +57,9 @@ export interface PartsProps {
     select: (partId: string) => void,
   ) => ReactNode
   renderImage?: (part: WorkshopRow) => ReactNode
+  /** Offers the choice where parts are, with counts (account inventory); equipment pages leave it out. */
+  place?: PartPlace
+  onPlaceChange?: (place: PartPlace) => void
   /** Opens the list of an equipment on its parts without a position, e.g. from the review. */
   unplaced?: boolean
   /** Reports turning the filter for parts without a position on or off, e.g. to keep it in the address. */
@@ -133,6 +139,8 @@ function ScopedParts({
   equipmentNames,
   renderDetail,
   renderImage,
+  place,
+  onPlaceChange,
   unplaced: initialUnplaced = false,
   onUnplacedChange,
   onBesideChange,
@@ -154,6 +162,7 @@ function ScopedParts({
   const [typeGroup, setTypeGroup] = useState('')
   const [usage, setUsage] = useState<PartUsage | ''>('')
   const [condition, setCondition] = useState<PurchaseCondition | ''>('')
+  const setPlace = (next: PartPlace) => next !== place && onPlaceChange?.(next)
   const [detailClosed, setDetailClosed] = useState(false)
   // Equipment opened on its parts without a position shows the filter that is set.
   const [panelOpen, setPanelOpen] = useState(!!query.gear && initialUnplaced)
@@ -162,8 +171,9 @@ function ScopedParts({
   const deferredSearch = useDeferredValue(search.trim())
   const wide = useMediaQuery(splitScreen)
   const layout = prefs.layout ?? (wide ? 'split' : 'groups')
+  // The choice of the place already says where parts are, so it has no mounting filter beside it.
   const mount =
-    prefs.mount ??
+    (place ? undefined : prefs.mount) ??
     query.mount ??
     (selection.historical ? 'asOf' : query.gear ? (selection.range.from ? 'period' : 'current') : 'all')
   const effectiveMount = (query.gear || position) && mount === 'all' ? 'period' : mount
@@ -177,6 +187,7 @@ function ScopedParts({
     section: 'items',
     position: position || undefined,
     typeGroup: typeGroup || undefined,
+    status: place && place !== 'all' ? (place satisfies WorkshopStatusFilter) : undefined,
     mount: effectiveMount,
     search: deferredSearch || undefined,
     limit: 100,
@@ -185,12 +196,18 @@ function ScopedParts({
   const page = useWorkshopPages(request, enabled)
   const aliasPages = useWorkshopPages({ ...request, search: undefined }, enabled && matchingTypes.size > 0)
   const first = page.data?.pages[0]
-  const serverFilters = !!(position || deferredSearch || typeGroup || prefs.mount !== undefined)
+  const serverFilters = !!(
+    position ||
+    deferredSearch ||
+    typeGroup ||
+    request.status ||
+    (!place && prefs.mount !== undefined)
+  )
   const currentView = first ?? (enabled && !serverFilters ? view : undefined)
   // Keep the last choices while another selection loads, so the controls do not jump.
   const [lastPage, setLastPage] = useState(first)
   if (first && first !== lastPage) setLastPage(first)
-  const { typeGroups } = first ?? lastPage ?? {}
+  const { typeGroups, statusCounts } = first ?? lastPage ?? {}
   const searched = page.data?.pages.flatMap(page => page.items) ?? currentView?.items ?? []
   const aliases = aliasPages.data?.pages.flatMap(page => page.items.filter(row => matchingTypes.has(row.typeKey))) ?? []
   const uniqueRows = new Map([...searched, ...aliases].map(row => [row.target.id, row]))
@@ -219,7 +236,8 @@ function ScopedParts({
     groupOptions.map(option => option.group),
     { t, language, fallback: t('workshop.parts.otherGroup') },
   )
-  const hasFilters = !!(search || position || unplaced || filter !== 'all' || typeGroup || usage || condition)
+  const narrowed = !!(search || position || unplaced || filter !== 'all' || typeGroup || usage || condition)
+  const hasFilters = narrowed || (!!place && place !== 'all')
   const completeList =
     filter !== 'all' || !!usage || !!condition || unplaced || (layout === 'table' && !!sort) || matchingTypes.size > 0
   const fullyPaged = !page.hasNextPage && (!matchingTypes.size || (aliasPages.isSuccess && !aliasPages.hasNextPage))
@@ -287,6 +305,7 @@ function ScopedParts({
     setTypeGroup('')
     setUsage('')
     setCondition('')
+    setPlace('all')
   }
   function select(id: string | null) {
     setDetailClosed(!id)
@@ -338,6 +357,7 @@ function ScopedParts({
       )),
   )
 
+  const freePlace = freePlaces.find(value => value === place)
   // A position of an assembly may share its name with one of the equipment, e.g. the cassette on a wheel and the
   // cassette of the bike; such a position is named with the layout it belongs to.
   const positionLabels = new Map(positions.map(item => [item, partPositionLabel(item, template, language, schema)]))
@@ -352,7 +372,7 @@ function ScopedParts({
   }
   const mounts: WorkshopMount[] =
     !query.gear && !position ? ['all', ...mountFilters.filter(mount => mount !== 'former')] : mountFilters
-  const mountFilter: FilterChoice = {
+  const mountFilter: FilterChoice | false = !place && {
     label: t('workshop.parts.filterMount'),
     value: effectiveMount,
     onChange: value => setPrefs(previous => ({ ...previous, mount: value as WorkshopMount })),
@@ -397,6 +417,15 @@ function ScopedParts({
       options: [
         { value: '', label: t('workshop.parts.condition.all') },
         ...purchaseConditions.map(value => ({ value, label: t(`workshop.parts.condition.${value}`) })),
+      ],
+    },
+    !!place && {
+      label: t('workshop.parts.places.free'),
+      value: freePlace ?? '',
+      onChange: value => setPlace(value ? partPlace(value) : 'available'),
+      options: [
+        { value: '', label: t('workshop.parts.places.freeAll') },
+        ...freePlaces.map(value => ({ value, label: t(placeLabels[value]) })),
       ],
     },
     !!maintenance && {
@@ -451,7 +480,9 @@ function ScopedParts({
       ))}
     </fieldset>
   )
-  const activeFilters = [typeGroup, usage, condition, position, unplaced, filter !== 'all'].filter(Boolean).length
+  const activeFilters = [typeGroup, usage, condition, freePlace, position, unplaced, filter !== 'all'].filter(
+    Boolean,
+  ).length
   const canAdd = !!onChange && !selection.historical
   const addButton = canAdd && (
     <button type="button" className={`${primaryClass} shrink-0 whitespace-nowrap`} onClick={() => onChange('create')}>
@@ -475,45 +506,96 @@ function ScopedParts({
       />
     </label>
   )
+  const chips: PartPlace[] = [
+    // Parts with an unclear mounting get their own choice, but only while there are any.
+    ...placeChips.filter(value => value !== 'unknown' || place === value || !!statusCounts?.unknown),
+    ...(freePlace ? [freePlace] : []),
+  ]
+  const placeChoice = place && (
+    <ScrollFade className="min-w-0 max-w-full">
+      <div className={cn(partSegment, 'w-max max-w-none')} role="group" aria-label={t('workshop.parts.filterStatus')}>
+        {chips.map(value => {
+          const label = t(placeLabels[value])
+          const count = statusCounts?.[value]
+          return (
+            <button
+              type="button"
+              key={value}
+              className={partSegmentItem(place === value)}
+              aria-pressed={place === value}
+              onClick={() => setPlace(value)}
+            >
+              {count === undefined ? label : t('workshop.parts.statusChip', { label, count })}
+            </button>
+          )
+        })}
+      </div>
+    </ScrollFade>
+  )
+
+  // Neither mounted nor free: without them the places would not add up to all parts.
+  const inAssemblies =
+    place === 'all' || place === 'available'
+      ? (statusCounts?.new ?? 0) + (statusCounts?.stored ?? 0) - (statusCounts?.available ?? 0)
+      : 0
+
+  // Only the chosen place is empty: say why, and lead to the parts there are.
+  const emptyPlace = !narrowed && place && place !== 'all' ? place : undefined
+  // An account without any part needs no search or filters; the empty note offers adding the first one.
+  const bare = !!place && statusCounts?.all === 0 && !hasFilters
+
   return (
     <section className="min-w-0 space-y-3" aria-label={t('workshop.parts.title')}>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {searchField}
-        <FilterSelect {...mountFilter} />
-        <button
-          type="button"
-          className={cn(secondaryClass, activeFilters > 0 && 'border-accent-DEFAULT dark:border-accent-DEFAULT')}
-          aria-expanded={panelOpen}
-          aria-controls={filtersId}
-          onClick={() => setPanelOpen(value => !value)}
-        >
-          <SlidersHorizontal className="size-4" aria-hidden="true" />
-          {activeFilters ? t('workshop.parts.filtersActive', { count: activeFilters }) : t('workshop.parts.filters')}
-        </button>
-        {activeFilters > 0 && (
-          <button type="button" className={`px-1 py-1.5 text-sm ${inlineLinkClass}`} onClick={clearFilters}>
-            {t('workshop.parts.clearFilters')}
-          </button>
-        )}
-        {layoutSwitch}
-        {addButton}
-      </div>
-      {panelOpen && (
-        <div
-          id={filtersId}
-          className="space-y-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900/60"
-        >
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3 [&_select]:w-full">
-            {filterFields(filters)}
+      {!bare && (
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {searchField}
+            {mountFilter && <FilterSelect {...mountFilter} />}
+            <button
+              type="button"
+              className={cn(secondaryClass, activeFilters > 0 && 'border-accent-DEFAULT dark:border-accent-DEFAULT')}
+              aria-expanded={panelOpen}
+              aria-controls={filtersId}
+              onClick={() => setPanelOpen(value => !value)}
+            >
+              <SlidersHorizontal className="size-4" aria-hidden="true" />
+              {activeFilters
+                ? t('workshop.parts.filtersActive', { count: activeFilters })
+                : t('workshop.parts.filters')}
+            </button>
+            {activeFilters > 0 && (
+              <button type="button" className={`px-1 py-1.5 text-sm ${inlineLinkClass}`} onClick={clearFilters}>
+                {t('workshop.parts.clearFilters')}
+              </button>
+            )}
+            {layoutSwitch}
+            {!place && addButton}
           </div>
-          {metricChoices}
-        </div>
+          {place && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {placeChoice}
+              {addButton}
+            </div>
+          )}
+          {panelOpen && (
+            <div
+              id={filtersId}
+              className="space-y-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900/60"
+            >
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3 [&_select]:w-full">
+                {filterFields(filters)}
+              </div>
+              {metricChoices}
+            </div>
+          )}
+        </>
       )}
       <div className="flex min-w-0 items-center gap-2 empty:hidden">
-        {!!count && (
-          <p role="status" className="text-xs text-neutral-500 dark:text-neutral-400">
-            {t('workshop.parts.matches', { count })}
-          </p>
+        {(!!count || inAssemblies > 0) && (
+          <div className="flex min-w-0 flex-wrap gap-x-2 text-xs text-neutral-500 dark:text-neutral-400">
+            {!!count && <p role="status">{t('workshop.parts.matches', { count })}</p>}
+            {inAssemblies > 0 && <p>{t('workshop.parts.inStoredAssemblies', { count: inAssemblies })}</p>}
+          </div>
         )}
       </div>
       <div className={showSplit ? 'grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]' : 'min-w-0'}>
@@ -528,11 +610,25 @@ function ScopedParts({
             )}
           {enabled && !rows.length && fullyPaged && !page.isPending && !page.isError && !aliasPages.isError && (
             <div className="space-y-2 rounded-lg border border-neutral-200 px-4 py-4 text-sm dark:border-neutral-800">
-              <p>{t(hasFilters ? 'workshop.parts.noMatches' : 'workshop.parts.empty')}</p>
-              {!hasFilters && firstParts}
+              <p>
+                {emptyPlace
+                  ? [
+                      t(`workshop.parts.places.empty.${emptyPlace}`),
+                      emptyPlace !== 'mounted' &&
+                        !!statusCounts?.mounted &&
+                        t('workshop.parts.places.mountedInstead', { count: statusCounts.mounted }),
+                    ]
+                      .filter(Boolean)
+                      .join(' ')
+                  : t(hasFilters ? 'workshop.parts.noMatches' : 'workshop.parts.empty')}
+              </p>
+              {bare && addButton}
+              {!hasFilters && !place && firstParts}
               {hasFilters && (
                 <button type="button" className={secondaryClass} onClick={clearFilters}>
-                  {t('workshop.parts.clearFilters')}
+                  {emptyPlace && statusCounts?.all
+                    ? t('workshop.parts.places.showAll', { count: statusCounts.all })
+                    : t('workshop.parts.clearFilters')}
                 </button>
               )}
             </div>

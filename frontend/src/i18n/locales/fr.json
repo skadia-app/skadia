@@ -8216,6 +8216,8 @@
       },
       "matches_one": "{{count}} pièce",
       "matches_other": "{{count}} pièces",
+      "inStoredAssemblies_one": "{{count}} pièce se trouve dans un ensemble stocké.",
+      "inStoredAssemblies_other": "{{count}} pièces se trouvent dans des ensembles stockés.",
       "loading": "Chargement des pièces…",
       "loadMore": "Afficher la suite",
       "noMatches": "Aucune pièce ne correspond à ces filtres.",
@@ -8352,6 +8354,8 @@
       },
       "filterGroup": "Type de pièce",
       "allGroups": "Tous les types de pièces",
+      "filterStatus": "Emplacement des pièces",
+      "statusChip": "{{label}} · {{count}}",
       "recordFor": "Enregistrer un entretien pour {{name}}",
       "recordReadingFor": "Enregistrer une mesure pour {{name}}",
       "editFor": "Modifier {{name}}",
@@ -8420,7 +8424,21 @@
       "mountedNow": "Montée actuellement",
       "places": {
         "stored": "Utilisées et stockées",
-        "archive": "Archives"
+        "archive": "Archives",
+        "free": "Pièces libres",
+        "freeAll": "Aucune restriction",
+        "showAll_one": "Afficher la seule pièce",
+        "showAll_other": "Afficher les {{count}} pièces",
+        "mountedInstead_one": "{{count}} pièce est montée.",
+        "mountedInstead_other": "{{count}} pièces sont montées.",
+        "empty": {
+          "available": "Aucune pièce libre.",
+          "new": "Toutes les pièces ont déjà été montées.",
+          "stored": "Aucune pièce utilisée n’est stockée.",
+          "mounted": "Aucune pièce n’est montée.",
+          "retired": "Aucune pièce n’a encore été retirée.",
+          "unknown": "Aucune pièce n’a un montage à clarifier."
+        }
       },
       "condition": {
         "label": "État à l’achat",

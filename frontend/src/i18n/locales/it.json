@@ -8216,6 +8216,8 @@
       },
       "matches_one": "{{count}} componente",
       "matches_other": "{{count}} componenti",
+      "inStoredAssemblies_one": "{{count}} componente si trova in un gruppo in magazzino.",
+      "inStoredAssemblies_other": "{{count}} componenti si trovano in gruppi in magazzino.",
       "loading": "Caricamento dei componenti…",
       "loadMore": "Carica altro",
       "noMatches": "Nessun componente corrisponde a questi filtri.",
@@ -8352,6 +8354,8 @@
       },
       "filterGroup": "Tipo di componente",
       "allGroups": "Tutti i tipi di componente",
+      "filterStatus": "Dove sono i componenti",
+      "statusChip": "{{label}} · {{count}}",
       "recordFor": "Registra manutenzione per {{name}}",
       "recordReadingFor": "Registra una misura per {{name}}",
       "editFor": "Modifica {{name}}",
@@ -8420,7 +8424,21 @@
       "mountedNow": "Ora montato",
       "places": {
         "stored": "Usati e in magazzino",
-        "archive": "Archivio"
+        "archive": "Archivio",
+        "free": "Componenti liberi",
+        "freeAll": "Nessuna restrizione",
+        "showAll_one": "Mostra l’unico componente",
+        "showAll_other": "Mostra tutti i {{count}} componenti",
+        "mountedInstead_one": "{{count}} componente è montato.",
+        "mountedInstead_other": "{{count}} componenti sono montati.",
+        "empty": {
+          "available": "Nessun componente libero.",
+          "new": "Tutti i componenti sono già stati montati.",
+          "stored": "Nessun componente usato è in magazzino.",
+          "mounted": "Nessun componente è montato.",
+          "retired": "Nessun componente è ancora stato dismesso.",
+          "unknown": "Nessun componente ha un montaggio da chiarire."
+        }
       },
       "condition": {
         "label": "Stato all’acquisto",

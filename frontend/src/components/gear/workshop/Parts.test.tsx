@@ -299,6 +299,26 @@ function SelectableParts() {
   )
 }
 
+it('says in the place of the list that it is empty while a part is open beside it', () => {
+  hooks.pages.mockReturnValue(success(view({ items: [] })))
+  screenWidth(true)
+  function Page() {
+    return (
+      <Parts
+        query={{ mount: 'all' }}
+        place="unknown"
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        selectedPartId="wheel"
+        onSelect={vi.fn()}
+        renderDetail={id => <p>Detail {id}</p>}
+      />
+    )
+  }
+  render(<Page />, { wrapper: MemoryRouter })
+  const columns = screen.getByText('Detail wheel').closest('aside')!.parentElement!
+  expect(columns).toContainElement(screen.getByText('Bei keinem Teil ist der Einbau unklar.', { exact: false }))
+})
+
 it('shows the ways to the first parts only while the equipment has none', () => {
   function Page() {
     return (
@@ -369,6 +389,41 @@ it('keeps the detail beside the list in view below the sticky headers, scrolling
   expect(aside.style.maxHeight).toBe('calc(100dvh - 220px)')
 })
 
+it('opens the parts of the account on all of them and offers the places and adding a part in one row', () => {
+  hooks.pages.mockReturnValue(success(view({ statusCounts: { all: 3, available: 1 } } as Partial<WorkshopView>)))
+  screenWidth(true)
+  function Stock() {
+    return (
+      <Parts
+        query={{ view: 'inventory', kind: 'part' }}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        onSelect={vi.fn()}
+        onChange={vi.fn()}
+        place="all"
+      />
+    )
+  }
+  render(
+    <MemoryRouter>
+      <Stock />
+    </MemoryRouter>,
+  )
+  expect(hooks.pages.mock.calls.map(([query]) => (query as WorkshopQuery).status)).toEqual(
+    hooks.pages.mock.calls.map(() => undefined),
+  )
+  const chips = screen.getByRole('group', { name: /where the parts are|wo die teile sind/i })
+  expect(within(chips).getByRole('button', { pressed: true })).toHaveTextContent(/^(all|alle) · 3$/i)
+  // The chips scroll sideways without a native scrollbar.
+  expect(chips.parentElement).toHaveClass('overflow-x-auto', '[scrollbar-width:none]')
+  const add = screen.getByRole('button', { name: /add part|teil hinzufügen/i })
+  expect(add.parentElement).toBe(chips.parentElement?.parentElement)
+  expect(add).toHaveClass('whitespace-nowrap')
+  // The full description stays the accessible name; the visible hint is short enough to fit.
+  const search = screen.getByRole('searchbox')
+  expect(search).toHaveAccessibleName(/part, model or number|teil, modell oder nummer/i)
+  expect(search.getAttribute('placeholder')).toMatch(/^(search parts|teile suchen)$/i)
+})
+
 it('names a position of an assembly that shares its name with one of the equipment by its layout', async () => {
   const { gearSchema } = await import('@/lib/generatedGearSchema')
   hooks.schema.current = gearSchema
@@ -392,6 +447,65 @@ it('names a position of an assembly that shares its name with one of the equipme
   expect(new Set(labels).size).toBe(labels.length)
   // Only the cassette of the wheel is named with its layout; the equipment's own stays plain.
   expect(labels.filter(label => /\(.+\)$/.test(label ?? ''))).toHaveLength(1)
+})
+
+it('leaves the mounting filter to the choice of places', () => {
+  screenWidth(true)
+  function Stock() {
+    return (
+      <Parts
+        query={{ view: 'inventory', kind: 'part' }}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        onSelect={vi.fn()}
+        onChange={vi.fn()}
+        place="all"
+      />
+    )
+  }
+  hooks.pages.mockReturnValue(success(view({ statusCounts: { all: 3, available: 1 } } as Partial<WorkshopView>)))
+  render(
+    <MemoryRouter>
+      <Stock />
+    </MemoryRouter>,
+  )
+  expect(screen.queryByRole('combobox', { name: /mounting|montagezustand/i })).toBeNull()
+  expect(screen.getByRole('group', { name: /where the parts are|wo die teile sind/i })).toBeTruthy()
+})
+
+it('hides search and filters while the stock is empty and offers adding the first part', () => {
+  screenWidth(true)
+  const onChange = vi.fn()
+  function Stock() {
+    return (
+      <Parts
+        query={{ view: 'inventory', kind: 'part' }}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        onSelect={vi.fn()}
+        onChange={onChange}
+        place="all"
+      />
+    )
+  }
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        items: [],
+        positions: [],
+        statusCounts: { all: 0, available: 0 },
+        counts: { ...view().counts, items: 0 },
+      } as Partial<WorkshopView>),
+    ),
+  )
+  render(
+    <MemoryRouter>
+      <Stock />
+    </MemoryRouter>,
+  )
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  expect(screen.queryByRole('group', { name: /where the parts are|wo die teile sind/i })).toBeNull()
+  expect(screen.getByText(/no parts to show|keine teile vorhanden/i)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /add part|teil hinzufügen/i }))
+  expect(onChange).toHaveBeenCalledWith('create')
 })
 
 it('lists the parts that still need a position and reports the filter', () => {

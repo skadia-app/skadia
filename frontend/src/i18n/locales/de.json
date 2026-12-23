@@ -8216,6 +8216,8 @@
       },
       "matches_one": "{{count}} Teil",
       "matches_other": "{{count}} Teile",
+      "inStoredAssemblies_one": "{{count}} Teil steckt in einer eingelagerten Baugruppe.",
+      "inStoredAssemblies_other": "{{count}} Teile stecken in eingelagerten Baugruppen.",
       "loading": "Teile werden geladen …",
       "loadMore": "Mehr laden",
       "noMatches": "Keine Teile passen zu diesen Filtern.",
@@ -8352,6 +8354,8 @@
       },
       "filterGroup": "Teiletyp",
       "allGroups": "Alle Teiletypen",
+      "filterStatus": "Wo die Teile sind",
+      "statusChip": "{{label}} · {{count}}",
       "recordFor": "Wartung für {{name}} erfassen",
       "recordReadingFor": "Messwert für {{name}} erfassen",
       "editFor": "{{name}} bearbeiten",
@@ -8420,7 +8424,21 @@
       "mountedNow": "Jetzt montiert",
       "places": {
         "stored": "Benutzt und eingelagert",
-        "archive": "Archiv"
+        "archive": "Archiv",
+        "free": "Freie Teile",
+        "freeAll": "Keine Einschränkung",
+        "showAll_one": "Das eine Teil anzeigen",
+        "showAll_other": "Alle {{count}} Teile anzeigen",
+        "mountedInstead_one": "{{count}} Teil ist montiert.",
+        "mountedInstead_other": "{{count}} Teile sind montiert.",
+        "empty": {
+          "available": "Keine freien Teile.",
+          "new": "Alle Teile waren schon einmal montiert.",
+          "stored": "Kein benutztes Teil ist eingelagert.",
+          "mounted": "Kein Teil ist montiert.",
+          "retired": "Noch kein Teil ist ausgemustert.",
+          "unknown": "Bei keinem Teil ist der Einbau unklar."
+        }
       },
       "condition": {
         "label": "Kaufzustand",

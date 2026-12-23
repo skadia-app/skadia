@@ -8216,6 +8216,8 @@
       },
       "matches_one": "{{count}} part",
       "matches_other": "{{count}} parts",
+      "inStoredAssemblies_one": "{{count}} part is in a stored assembly.",
+      "inStoredAssemblies_other": "{{count}} parts are in stored assemblies.",
       "loading": "Loading parts…",
       "loadMore": "Load more",
       "noMatches": "No parts match these filters.",
@@ -8352,6 +8354,8 @@
       },
       "filterGroup": "Part type",
       "allGroups": "All part types",
+      "filterStatus": "Where the parts are",
+      "statusChip": "{{label}} · {{count}}",
       "recordFor": "Log maintenance for {{name}}",
       "recordReadingFor": "Record a reading for {{name}}",
       "editFor": "Edit {{name}}",
@@ -8420,7 +8424,21 @@
       "mountedNow": "Mounted now",
       "places": {
         "stored": "Used and stored",
-        "archive": "Archive"
+        "archive": "Archive",
+        "free": "Free parts",
+        "freeAll": "No restriction",
+        "showAll_one": "Show the one part",
+        "showAll_other": "Show all {{count}} parts",
+        "mountedInstead_one": "{{count}} part is mounted.",
+        "mountedInstead_other": "{{count}} parts are mounted.",
+        "empty": {
+          "available": "No free parts.",
+          "new": "Every part has been mounted before.",
+          "stored": "No used part is stored.",
+          "mounted": "No part is mounted.",
+          "retired": "No part has been retired yet.",
+          "unknown": "No part has an unclear mounting."
+        }
       },
       "condition": {
         "label": "Condition when bought",
