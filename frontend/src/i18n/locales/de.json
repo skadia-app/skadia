@@ -3982,6 +3982,12 @@
       "updateFailed": "Ausrüstungszuordnung konnte nicht geändert werden.",
       "endpointUnavailable": "Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.",
       "retry": "Bitte erneut versuchen."
+    },
+    "blocked": {
+      "stored": "„{{name}}“ war beim Start dieser Aktivität eingelagert. Wähle eine andere Ausrüstung oder berichtige ihren Verlauf.",
+      "retired": "„{{name}}“ war beim Start dieser Aktivität ausgemustert. Wähle eine andere Ausrüstung oder berichtige ihren Verlauf.",
+      "other": "„{{name}}“ war beim Start dieser Aktivität nicht im Einsatz. Wähle eine andere Ausrüstung oder berichtige ihren Verlauf.",
+      "open": "„{{name}}“ öffnen"
     }
   },
   "activityQuickEdit": {
@@ -6559,6 +6565,11 @@
     },
     "editor": {
       "decimalReading": "Gelesen als {{value}}"
+    },
+    "identity": {
+      "links": {
+        "newTab": "(öffnet in neuem Tab)"
+      }
     }
   },
   "gearPages": {

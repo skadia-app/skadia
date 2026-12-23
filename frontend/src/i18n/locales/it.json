@@ -3982,6 +3982,12 @@
       "updateFailed": "Impossibile modificare l’assegnazione dell’attrezzatura.",
       "endpointUnavailable": "L'endpoint API non è ancora disponibile nel backend in esecuzione.",
       "retry": "Riprova."
+    },
+    "blocked": {
+      "stored": "«{{name}}» era in deposito all'inizio di questa attività. Scegli un'altra attrezzatura o correggi la sua cronologia.",
+      "retired": "«{{name}}» era dismessa all'inizio di questa attività. Scegli un'altra attrezzatura o correggi la sua cronologia.",
+      "other": "«{{name}}» non era in uso all'inizio di questa attività. Scegli un'altra attrezzatura o correggi la sua cronologia.",
+      "open": "Apri «{{name}}»"
     }
   },
   "activityQuickEdit": {
@@ -6559,6 +6565,11 @@
     },
     "editor": {
       "decimalReading": "Letto come {{value}}"
+    },
+    "identity": {
+      "links": {
+        "newTab": "(si apre in una nuova scheda)"
+      }
     }
   },
   "gearPages": {

@@ -3982,6 +3982,12 @@
       "updateFailed": "No se pudo actualizar la asignación del equipo.",
       "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",
       "retry": "Inténtalo de nuevo."
+    },
+    "blocked": {
+      "stored": "«{{name}}» estaba guardado al empezar esta actividad. Elige otro equipamiento o corrige su historial.",
+      "retired": "«{{name}}» estaba retirado al empezar esta actividad. Elige otro equipamiento o corrige su historial.",
+      "other": "«{{name}}» no estaba en uso al empezar esta actividad. Elige otro equipamiento o corrige su historial.",
+      "open": "Abrir «{{name}}»"
     }
   },
   "activityQuickEdit": {
@@ -6559,6 +6565,11 @@
     },
     "editor": {
       "decimalReading": "Leído como {{value}}"
+    },
+    "identity": {
+      "links": {
+        "newTab": "(se abre en una pestaña nueva)"
+      }
     }
   },
   "gearPages": {

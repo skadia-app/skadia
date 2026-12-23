@@ -3982,6 +3982,12 @@
       "updateFailed": "Impossible de modifier l’affectation du matériel.",
       "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",
       "retry": "Réessaie."
+    },
+    "blocked": {
+      "stored": "« {{name}} » était rangé au début de cette activité. Choisis un autre équipement ou corrige son historique.",
+      "retired": "« {{name}} » était retiré au début de cette activité. Choisis un autre équipement ou corrige son historique.",
+      "other": "« {{name}} » n'était pas en service au début de cette activité. Choisis un autre équipement ou corrige son historique.",
+      "open": "Ouvrir « {{name}} »"
     }
   },
   "activityQuickEdit": {
@@ -6559,6 +6565,11 @@
     },
     "editor": {
       "decimalReading": "Lu comme {{value}}"
+    },
+    "identity": {
+      "links": {
+        "newTab": "(s’ouvre dans un nouvel onglet)"
+      }
     }
   },
   "gearPages": {

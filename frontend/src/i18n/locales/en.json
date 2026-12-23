@@ -3982,6 +3982,12 @@
       "updateFailed": "Gear assignment could not be updated.",
       "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
       "retry": "Please try again."
+    },
+    "blocked": {
+      "stored": "“{{name}}” was in storage when this activity started. Choose other gear or correct its history.",
+      "retired": "“{{name}}” was retired when this activity started. Choose other gear or correct its history.",
+      "other": "“{{name}}” was not in use when this activity started. Choose other gear or correct its history.",
+      "open": "Open “{{name}}”"
     }
   },
   "activityQuickEdit": {
@@ -6559,6 +6565,11 @@
     },
     "editor": {
       "decimalReading": "Read as {{value}}"
+    },
+    "identity": {
+      "links": {
+        "newTab": "(opens in a new tab)"
+      }
     }
   },
   "gearPages": {

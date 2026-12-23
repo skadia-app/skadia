@@ -116,3 +116,21 @@ export function workshopWriteProblem(err: unknown): WorkshopWriteProblem | undef
       return undefined
   }
 }
+
+const assignmentCode = 'workshop_assignment_'
+
+/** What the history of a piece of gear says about the start of an activity that it cannot be assigned to. */
+export type GearAssignmentBlock = 'stored' | 'retired' | 'other'
+
+/**
+ * Why the server refused to assign gear to an activity: its history records
+ * that it was not in use then. Repeating the request cannot help; only other
+ * gear or a corrected history does.
+ */
+export function gearAssignmentBlock(err: unknown): GearAssignmentBlock | undefined {
+  if (!(err instanceof ApiError) || err.status !== 409) return undefined
+  const code = err.json?.code
+  if (typeof code !== 'string' || !code.startsWith(assignmentCode)) return undefined
+  const state = code.slice(assignmentCode.length)
+  return state === 'stored' || state === 'retired' ? state : 'other'
+}
