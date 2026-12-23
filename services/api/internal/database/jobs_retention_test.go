@@ -410,10 +410,16 @@ func TestAcquireSessionAdvisoryLockWaitsAndReleases(t *testing.T) {
 		}
 		if acquired {
 			again()
-			return
+			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("lock still held after unlock")
+		}
+	}
+	// The pool has the connection of that waiter back as well.
+	for deadline := time.Now().Add(5 * time.Second); db.Pool.Stat().AcquiredConns() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("connections still acquired = %d", db.Pool.Stat().AcquiredConns())
 		}
 	}
 }
