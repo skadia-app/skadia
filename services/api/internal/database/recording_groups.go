@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -679,20 +678,13 @@ func (db *DB) SetRecordingGroupPrimary(ctx context.Context, userID, groupID, act
 	return nil
 }
 
-// lockRecordingGroupForUpdate takes the per-user fusion advisory lock (the
-// same key AddGroupMember, FusionMerge and RevertFusion use), then locks the
+// lockRecordingGroupForUpdate takes the per-user fusion lock, then locks the
 // group row and its member activities in id order so concurrent group
 // operations cannot deadlock. Returns ErrFusionOperationInProgress on lock
 // contention and ErrNotFound when the group does not belong to userID.
 func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID string) error {
-	var acquired bool
-	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`,
-		dbutil.AdvisoryLockKey("fusion:"+userID),
-	).Scan(&acquired); err != nil {
-		return fmt.Errorf("fusion advisory lock: %w", err)
-	}
-	if !acquired {
-		return ErrFusionOperationInProgress
+	if err := requireFusionLockTx(ctx, tx, userID); err != nil {
+		return err
 	}
 	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false)
 }

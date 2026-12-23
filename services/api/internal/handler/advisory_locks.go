@@ -21,8 +21,7 @@ package handler
 //	handler/advisory_locks.go                   | bulkRenameAdvisoryLockKey (fixed constant) | serializes global admin bulk-rename runs
 //	handler/shadowfs_settings.go                | derived: dbutil.AdvisoryLockKey(userID+":"+fileType)    | per-user/type rename run (renameRunLockKey); session-level on a connection of its own
 //	handler/commute_rule.go                     | derived: dbutil.AdvisoryLockKey(userID+"_commute_rule") | per-user commute rule update
-//	handler/fusion_merge.go (tryFusionLockTx)   | derived: dbutil.AdvisoryLockKey("fusion:"+userID)       | per-user fusion merge and revert serialization
-//	handler/recording_groups.go                 | derived: dbutil.AdvisoryLockKey("fusion:"+userID)       | per-user recording-group update (same key range as fusion)
+//	database/recording_group_join.go (TryFusionLockTx) | derived: dbutil.AdvisoryLockKey("fusion:"+userID) | per-user serialization of fusion merge, revert and recording group changes
 //	handler/media_limits.go                      | derived: hashtextextended("activity_photo_limit:"+userID+":"+activityID, 0) | per-activity media-count limit
 //	handler/media_limits.go                      | derived: hashtextextended("route_photo_limit:"+userID+":"+routeID, 0)       | per-route media-count limit
 //	shadowfs/unified.go                         | derived: advisoryLockKey("shadowfs:"+userID)             | per-user ShadowFS reconciliation

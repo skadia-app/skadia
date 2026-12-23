@@ -11,9 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -145,16 +143,7 @@ func (h *Handler) DissolveRecordingGroup(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.DB.DissolveRecordingGroup(r.Context(), userID, groupID); err != nil {
-		if errors.Is(err, database.ErrNotFound) {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
-			return
-		}
-		if errors.Is(err, database.ErrFusionOperationInProgress) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", "another fusion operation is in progress for this user", r.URL.Path)
-			return
-		}
-		slog.Error("dissolve recording group", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to dissolve recording group", r.URL.Path)
+		writeRecordingGroupError(w, r, "dissolve recording group", err)
 		return
 	}
 
@@ -185,20 +174,7 @@ func (h *Handler) SetRecordingGroupPrimary(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := h.DB.SetRecordingGroupPrimary(r.Context(), userID, groupID, body.ActivityID); err != nil {
-		if errors.Is(err, database.ErrNotFound) {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
-			return
-		}
-		if errors.Is(err, database.ErrNotGroupMember) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity is not a member of this recording group", r.URL.Path)
-			return
-		}
-		if errors.Is(err, database.ErrFusionOperationInProgress) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", "another fusion operation is in progress for this user", r.URL.Path)
-			return
-		}
-		slog.Error("set recording group primary", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to set primary activity", r.URL.Path)
+		writeRecordingGroupError(w, r, "set recording group primary", err)
 		return
 	}
 
@@ -270,13 +246,8 @@ func (h *Handler) SetRecordingGroupSportType(w http.ResponseWriter, r *http.Requ
 	}
 
 	before, err := h.DB.SetRecordingGroupSportType(r.Context(), userID, groupID, tuple)
-	if errors.Is(err, database.ErrNotFound) {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
-		return
-	}
 	if err != nil {
-		slog.Error("set recording group sport type", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to set sport type", r.URL.Path)
+		writeRecordingGroupError(w, r, "set recording group sport type", err)
 		return
 	}
 	if err := h.reconcileGroupSportChange(r.Context(), userID, before, deferActivityFileRefresh(r)); err != nil {
@@ -308,6 +279,8 @@ type addGroupMemberRequest struct {
 // Returns 409 Conflict if the activity already belongs to a different group, and
 // with the code multisport_leg if it is a leg of a multisport activity. That
 // also applies to a leg that has been a member since before legs were rejected.
+// Returns 400 with the code fusion_source if the activity was merged into
+// another one.
 func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -345,129 +318,36 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Acquire the same advisory lock that FusionMerge holds for this user.
-	// This closes the TOCTOU window between the fusion-source EXISTS check below
-	// and the INSERT: without this lock, a concurrent /fusion-merge could mark
-	// the activity as a source between the check and the insert, producing a
-	// zombie (activity simultaneously in recording_group_members and
-	// activity_fusion_memberships.source_id).  R4-4.
-	//
-	// Using the same "fusion:"+userID key as FusionMerge means the two handlers
-	// are mutually exclusive per user — they will never overlap.
-	lockKey := dbutil.AdvisoryLockKey("fusion:" + userID)
-	tx, err := h.DB.Pool.Begin(r.Context())
-	if err != nil {
-		slog.Error("add group member: begin tx", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to begin transaction", r.URL.Path)
+	if _, err := h.DB.JoinRecordingGroup(r.Context(), userID, groupID, body.ActivityID); err != nil {
+		writeRecordingGroupError(w, r, "add recording group member", err)
 		return
 	}
-	defer tx.Rollback(r.Context()) //nolint:errcheck
-
-	var lockAcquired bool
-	if err := tx.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock($1)`, lockKey).Scan(&lockAcquired); err != nil {
-		slog.Error("add group member: advisory lock query", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "advisory lock: "+err.Error(), r.URL.Path)
-		return
-	}
-	if !lockAcquired {
-		slog.Warn("add group member: advisory lock contention — fusion operation in progress for this user", "user_id", userID)
-		httputil.WriteError(w, http.StatusConflict, "Conflict", "another fusion operation is in progress for this user", r.URL.Path)
-		return
-	}
-
-	// Reject fusion-source activities: once an activity is a merge-source it is
-	// hidden from the activities list (source_id IS NOT NULL in
-	// activity_fusion_memberships).  Adding it back to a recording group would
-	// regenerate the zombie state that trigger 000313 prevents on the merge path.
-	// The trigger is defence-in-depth; this check produces a clear 400 for callers
-	// instead of a silent FK anomaly.  (R3-3)
-	// Runs INSIDE the advisory lock so FusionMerge cannot insert a membership row
-	// between this check and the INSERT below.
-	var isFusionSource bool
-	if err := tx.QueryRow(r.Context(),
-		`SELECT EXISTS(SELECT 1 FROM activity_fusion_memberships WHERE source_id = $1)`,
-		body.ActivityID,
-	).Scan(&isFusionSource); err != nil {
-		slog.Error("add group member: check fusion-source", "activity_id", body.ActivityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to check fusion source state", r.URL.Path)
-		return
-	}
-	if isFusionSource {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request",
-			"cannot add a fusion-source activity to a recording group", r.URL.Path)
-		return
-	}
-
-	// Snapshot is_group_secondary before the insert; the deferred membership
-	// trigger settles the flags at commit, so the refresh compares after commit.
-	flagsBefore, err := database.SnapshotRecordingGroupFlags(r.Context(), tx, userID, []string{groupID}, []string{body.ActivityID})
-	if err != nil {
-		slog.Error("add group member: snapshot group flags", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add group member", r.URL.Path)
-		return
-	}
-
-	if _, err := tx.Exec(r.Context(), "SAVEPOINT sp_add_member"); err != nil {
-		slog.Error("add group member: savepoint", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add group member", r.URL.Path)
-		return
-	}
-	writeMultisportLeg := func() {
-		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrMultisportLeg.Error(), "multisport_leg", r.URL.Path)
-	}
-	if err := h.DB.AddRecordingGroupMemberTx(r.Context(), tx, groupID, body.ActivityID); err != nil {
-		if errors.Is(err, database.ErrMultisportLeg) {
-			writeMultisportLeg()
-			return
-		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			// unique_violation: activity is already a member of some group.
-			// Roll back to the SAVEPOINT to un-abort the transaction, then check
-			// whether it is *this* group (idempotent 200) or a different group (409).
-			// Without the ROLLBACK TO SAVEPOINT the TX stays in aborted state and
-			// the follow-up SELECT would fail with "transaction aborted".
-			if _, rollErr := tx.Exec(r.Context(), "ROLLBACK TO SAVEPOINT sp_add_member"); rollErr != nil {
-				slog.Error("add group member: rollback savepoint", "error", rollErr)
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add group member", r.URL.Path)
-				return
-			}
-			var alreadyInThisGroup bool
-			if qErr := tx.QueryRow(r.Context(),
-				`SELECT EXISTS(SELECT 1 FROM recording_group_members WHERE group_id = $1 AND activity_id = $2)`,
-				groupID, body.ActivityID,
-			).Scan(&alreadyInThisGroup); qErr != nil {
-				slog.Error("add group member: check existing membership", "error", qErr)
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to check group membership", r.URL.Path)
-				return
-			}
-			if alreadyInThisGroup {
-				// Already a member of this group — idempotent success.
-				httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-				return
-			}
-			// Activity belongs to a different group.
-			httputil.WriteError(w, http.StatusConflict, "Conflict", "activity already belongs to another recording group", r.URL.Path)
-			return
-		}
-		slog.Error("add group member", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add group member", r.URL.Path)
-		return
-	}
-
-	if err := database.AsMultisportLegError(tx.Commit(r.Context())); err != nil {
-		if errors.Is(err, database.ErrMultisportLeg) {
-			writeMultisportLeg()
-			return
-		}
-		slog.Error("add group member: commit tx", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to commit transaction", r.URL.Path)
-		return
-	}
-
-	h.DB.ScheduleRecordingGroupFlagRefresh(flagsBefore, "source", "add group member", "group_id", groupID, "activity_id", body.ActivityID)
-	// AddRecordingGroupMemberTx queued a re-check of the members.
-	h.DB.StartQueuedRecompute(r.Context(), userID)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// writeRecordingGroupError answers a request that could not change a recording
+// group. The code fusion_busy means that another fusion operation of the
+// user runs and the request can be repeated after it. action names the request
+// in the log.
+func writeRecordingGroupError(w http.ResponseWriter, r *http.Request, action string, err error) {
+	switch {
+	case errors.Is(err, database.ErrFusionOperationInProgress):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrFusionOperationInProgress.Error(), fusionCodeBusy, r.URL.Path)
+	case errors.Is(err, database.ErrNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
+	case errors.Is(err, database.ErrActivityNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+	case errors.Is(err, database.ErrNotGroupMember):
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity is not a member of this recording group", r.URL.Path)
+	case errors.Is(err, database.ErrFusionSource):
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", "cannot add a fusion-source activity to a recording group", "fusion_source", r.URL.Path)
+	case errors.Is(err, database.ErrMultisportLeg):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrMultisportLeg.Error(), "multisport_leg", r.URL.Path)
+	case errors.Is(err, database.ErrInOtherRecordingGroup):
+		httputil.WriteError(w, http.StatusConflict, "Conflict", database.ErrInOtherRecordingGroup.Error(), r.URL.Path)
+	default:
+		slog.Error(action, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to "+action, r.URL.Path)
+	}
 }

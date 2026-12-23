@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -403,10 +404,10 @@ func TestTimezoneChangeMovesMultisportParent(t *testing.T) {
 }
 
 // waitForBlocked waits until another backend waits for a lock that pid holds.
-func waitForBlocked(t *testing.T, e *trainingDayEnv, pid uint32) (blocked uint32) {
+func waitForBlocked(t *testing.T, pool *pgxpool.Pool, pid uint32) (blocked uint32) {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		err := e.h.DB.Pool.QueryRow(t.Context(), `SELECT pid FROM pg_stat_activity
+		err := pool.QueryRow(t.Context(), `SELECT pid FROM pg_stat_activity
 			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)) LIMIT 1`, int32(pid)).Scan(&blocked)
 		if err == nil {
 			return blocked
@@ -456,9 +457,9 @@ func TestUpdateMeTimezoneNextToOtherWriters(t *testing.T) {
 		}
 		deleted := make(chan error, 1)
 		go func() { deleted <- e.h.DB.DeleteActivity(t.Context(), e.uid, e.fixed) }()
-		deleting := waitForBlocked(t, e, gate.Conn().PgConn().PID())
+		deleting := waitForBlocked(t, e.h.DB.Pool, gate.Conn().PgConn().PID())
 		changed := changeZone(t, e)
-		waitForBlocked(t, e, deleting)
+		waitForBlocked(t, e.h.DB.Pool, deleting)
 		if err := gate.Rollback(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -479,7 +480,7 @@ func TestUpdateMeTimezoneNextToOtherWriters(t *testing.T) {
 			t.Fatal(err)
 		}
 		changed := changeZone(t, e)
-		waitForBlocked(t, e, tx.Conn().PgConn().PID())
+		waitForBlocked(t, e.h.DB.Pool, tx.Conn().PgConn().PID())
 		if _, err := tx.Exec(t.Context(), `DELETE FROM activities WHERE id = $1`, e.moving); err != nil {
 			t.Errorf("delete: %v", err)
 		}
@@ -501,7 +502,7 @@ func TestUpdateMeTimezoneNextToOtherWriters(t *testing.T) {
 			t.Fatal(err)
 		}
 		changed := changeZone(t, e)
-		waitForBlocked(t, e, tx.Conn().PgConn().PID())
+		waitForBlocked(t, e.h.DB.Pool, tx.Conn().PgConn().PID())
 		if _, err := database.QueueWindowChangeTx(t.Context(), tx, database.TotalsChange{ActivityID: e.moving, UserID: e.uid}); err != nil {
 			t.Errorf("queue the changed window: %v", err)
 		}

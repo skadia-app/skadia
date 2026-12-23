@@ -412,9 +412,9 @@ func TestAddGroupMember_RejectsFusionSource(t *testing.T) {
 	}
 
 	// Attempt to add actA (a fusion-source) to group G → must fail with 400.
-	code := doAddGroupMember(t, h, userID, group.ID, actA)
-	if code != http.StatusBadRequest {
-		t.Errorf("R3-3: expected 400 for fusion-source, got %d", code)
+	rr := requestRecordingGroup(t, h.AddGroupMember, userID, group.ID, map[string]any{"activity_id": actA})
+	if code := problemCode(t, rr); rr.Code != http.StatusBadRequest || code != "fusion_source" {
+		t.Errorf("R3-3: status = %d, code = %q for a fusion source; want 400 fusion_source", rr.Code, code)
 	}
 
 	// Verify actA is not a member of G.
