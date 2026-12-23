@@ -43,6 +43,29 @@ func effortNotHeldSQL(effort string) string {
 	return effort + `.user_id <> ALL (ARRAY(SELECT DISTINCT user_id FROM segment_effort_zone_checks WHERE hold))`
 }
 
+// effortOrderSQL is the order on a leaderboard. Of equal times, the earlier ride
+// comes first.
+const effortOrderSQL = `elapsed_time_s, started_at, id`
+
+// effortRanksSQL ranks the efforts of one segment. public_rank covers the
+// efforts everyone may see, own_rank all efforts of one rider: they see their
+// own best time even if others do not see the effort. Efforts that do not count
+// have no rank. It expects the columns counts, counts_publicly,
+// equivalence_group_id, leaderboard_sport_type, leaderboard_direction, user_id
+// and those of effortOrderSQL.
+//
+// Ranking takes a single pass. If the ranks were joined to the efforts, the
+// planner would misjudge the size and take minutes for a large segment.
+const effortRanksSQL = `
+	CASE WHEN counts AND counts_publicly THEN ROW_NUMBER() OVER (
+		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts AND counts_publicly
+		ORDER BY ` + effortOrderSQL + `
+	) END AS public_rank,
+	CASE WHEN counts THEN ROW_NUMBER() OVER (
+		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts, user_id
+		ORDER BY ` + effortOrderSQL + `
+	) END AS own_rank`
+
 // ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
 // segment: ridden_count counts all of them, private_ridden_count those that
 // segments.effort_count leaves out. Only the user themselves may see it.

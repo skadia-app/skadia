@@ -1,7 +1,9 @@
 package database
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -183,4 +185,89 @@ func TestSegmentCountsFollowTheCountingRecording(t *testing.T) {
 	}
 	f.wantCounts(f.ownerID, 1, 1, 0)
 	f.wantCounts(riderID, 1, 1, 1)
+}
+
+// Leaderboard and stored ranks agree with counting by hand, per direction:
+// everyone sees the public efforts, a rider is ranked among all their own.
+func TestEffortRanks(t *testing.T) {
+	type effort struct {
+		id, rider             string
+		reverse, public       bool
+		elapsed               int
+		publicRank, ownRank   int
+		storedRank, storedOwn *int
+		record, best          bool
+	}
+	f := newEffortCountingFixture(t)
+	riders := []string{f.user(), f.user(), f.user()}
+	var efforts []*effort
+	for i := range 36 {
+		e := &effort{rider: riders[i%3], reverse: i%4 == 1, public: i%5 != 0 && i%7 != 0, elapsed: 60 + i*23%11}
+		visibility := "public"
+		if i%5 == 0 {
+			visibility = "private"
+		}
+		start := effortTestStart.Add(time.Duration(i) * time.Hour)
+		e.id = f.effort(f.activity(e.rider, visibility, start), start, e.elapsed)
+		f.exec(`UPDATE segment_efforts SET is_reverse = $2, in_privacy_zone = $3 WHERE id = $1`, e.id, e.reverse, i%7 == 0)
+		efforts = append(efforts, e)
+	}
+	// Several have the same time. The earlier ones come first.
+	slices.SortStableFunc(efforts, func(a, b *effort) int { return cmp.Compare(a.elapsed, b.elapsed) })
+	public, own := map[bool]int{}, map[string]int{}
+	for _, e := range efforts {
+		if e.public {
+			public[e.reverse]++
+			e.publicRank = public[e.reverse]
+		}
+		direction := e.rider + map[bool]string{true: "reverse", false: "forward"}[e.reverse]
+		own[direction]++
+		e.ownRank = own[direction]
+	}
+
+	f.rank()
+	rank := func(value *int) int {
+		if value == nil {
+			return 0
+		}
+		return *value
+	}
+	podium := func(ownRank int) int {
+		if ownRank > 3 {
+			return 0
+		}
+		return ownRank
+	}
+	for _, e := range efforts {
+		if err := f.db.Pool.QueryRow(t.Context(), `
+			SELECT rank_overall, personal_rank, is_segment_record, is_personal_best FROM segment_efforts WHERE id = $1`, e.id).
+			Scan(&e.storedRank, &e.storedOwn, &e.record, &e.best); err != nil {
+			t.Fatal(err)
+		}
+		if rank(e.storedRank) != e.publicRank || rank(e.storedOwn) != podium(e.ownRank) || e.record != (e.publicRank == 1) || e.best != (e.ownRank == 1) {
+			t.Errorf("stored for %+v: rank %d, own %d", *e, rank(e.storedRank), rank(e.storedOwn))
+		}
+	}
+	for _, viewer := range append([]string{""}, riders...) {
+		var want []*effort
+		for _, e := range efforts {
+			if viewer == e.rider || viewer == "" && e.public {
+				want = append(want, e)
+			}
+		}
+		shown, err := f.db.GetSegmentLeaderboard(t.Context(), f.segmentID, "", nil, "", viewer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(shown) != len(want) {
+			t.Fatalf("%d efforts shown to %q, want %d", len(shown), viewer, len(want))
+		}
+		for i, e := range want {
+			got := shown[i]
+			if got.ID != e.id || rank(got.RankOverall) != e.publicRank || rank(got.PersonalRank) != podium(e.ownRank) ||
+				got.IsSegmentRecord != (e.publicRank == 1) || got.IsPersonalBest != (e.ownRank == 1) {
+				t.Errorf("place %d of %q: %+v, want %+v", i, viewer, got, *e)
+			}
+		}
+	}
 }
