@@ -130,6 +130,56 @@ it('explains a restore that kept the history and closes the notice', () => {
   expect(hooks.dismiss).toHaveBeenCalledWith('notice-1')
 })
 
+it('shows the totals an automatic takeover compared, read-only', () => {
+  const totals = {
+    gear: 2,
+    parts: 5,
+    assignments: 3,
+    activityAssignments: 40,
+    swaps: 1,
+    rotations: 0,
+    members: 0,
+    costs: 2,
+    unknownCurrency: 0,
+    amounts: { EUR: 12345 },
+    gearUsage: { distance_m: 1500000 },
+    partUsage: null,
+  }
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        takenOverAt: at,
+        takeover: {
+          state: 'activated',
+          reconciliation: { at, before: totals, after: { ...totals, parts: 6 }, conflicts: 2 },
+        },
+      }),
+    ),
+  )
+  render(<ReviewCenter onReview={vi.fn()} />)
+  const record = screen.getByText('Übernahmebericht').closest('details') as HTMLElement
+  expect(within(record).getByText(/Automatisch übernommen/)).toBeInTheDocument()
+  // What changed comes first and alone; the complete comparison stays behind its own switch.
+  const [changed, complete] = within(record).getAllByRole('table')
+  expect(within(changed).getAllByRole('rowheader')).toHaveLength(1)
+  expect(within(complete).getByRole('rowheader', { name: 'Buchungen für Käufe und Service' })).toBeInTheDocument()
+  expect(complete.closest('details')).not.toBe(record)
+  const parts = within(changed).getByRole('row', { name: /Teilexemplare/ })
+  expect(
+    within(parts)
+      .getAllByRole('cell')
+      .map(cell => cell.textContent),
+  ).toEqual(['5', '6'])
+  expect(within(record).getByText('Alle 2 Fälle aus der Übernahme sind geklärt.')).toBeInTheDocument()
+  expect(within(record).queryByRole('button')).toBeNull()
+})
+
+it('shows no takeover record for a switch started by hand', () => {
+  hooks.pages.mockReturnValue(success(view({ takenOverAt: at, takeover: { state: 'activated' } })))
+  render(<ReviewCenter onReview={vi.fn()} />)
+  expect(screen.queryByText('Übernahmebericht')).toBeNull()
+})
+
 it('offers no manual switch to the workshop history', () => {
   // Accounts move to the workshop history automatically after the install.
   hooks.pages.mockReturnValue(success(view({ activated: false })))

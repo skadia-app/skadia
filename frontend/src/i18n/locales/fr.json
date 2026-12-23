@@ -6707,8 +6707,33 @@
       "gear": "Équipement",
       "position": "Position",
       "noSlots": "Il n’y a pas ici de position adaptée à ce type de pièce.",
+      "metric": "Indicateur",
       "takeover": {
         "completed": "Historique de l’atelier actif depuis le {{date}} ({{zone}})",
+        "impact": "Rapport de reprise",
+        "reportAt": "Reprise le {{date}} ({{zone}})",
+        "costCurrency": "Montant en {{currency}}",
+        "counts": {
+          "gear": "Équipements",
+          "parts": "Pièces individuelles",
+          "assignments": "Montages datés (anciens)",
+          "activityAssignments": "Attributions d’activités",
+          "swaps": "Enregistrements de remplacement",
+          "rotations": "Groupes de rotation",
+          "members": "Membres des rotations",
+          "costs": "Écritures d’achats et d’entretiens",
+          "unknownCurrency": "Écritures à devise inconnue"
+        },
+        "automatic": "Repris automatiquement. Tes totaux précédents sont comparés à ceux de l’historique de l’atelier.",
+        "additions": "Ajouts et modifications",
+        "unchanged": "Tous les totaux sont restés identiques.",
+        "openTitle": "Cas ouverts",
+        "openCases_one": "{{count}} cas issu de tes données précédentes attend encore ta décision. Tu le trouveras plus bas.",
+        "openCases_other": "{{count}} cas issus de tes données précédentes attendent encore ta décision. Tu les trouveras plus bas.",
+        "casesSettled_one": "Le cas issu de la reprise est réglé.",
+        "casesSettled_other": "Les {{count}} cas issus de la reprise sont réglés.",
+        "noCases": "Rien n’est en attente dans tes données précédentes.",
+        "allTotals": "Comparer tous les totaux",
         "changeZone": "Modifier le fuseau horaire"
       },
       "time": {

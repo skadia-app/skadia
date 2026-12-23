@@ -6707,8 +6707,33 @@
       "gear": "Equipamiento",
       "position": "Posición",
       "noSlots": "Aquí no hay ninguna posición adecuada para este tipo de pieza.",
+      "metric": "Indicador",
       "takeover": {
         "completed": "Historial del taller activo desde el {{date}} ({{zone}})",
+        "impact": "Informe de incorporación",
+        "reportAt": "Incorporación el {{date}} ({{zone}})",
+        "costCurrency": "Importe en {{currency}}",
+        "counts": {
+          "gear": "Elementos de equipamiento",
+          "parts": "Piezas individuales",
+          "assignments": "Montajes con fecha (anteriores)",
+          "activityAssignments": "Asignaciones de actividades",
+          "swaps": "Registros de cambios",
+          "rotations": "Grupos de rotación",
+          "members": "Miembros de rotación",
+          "costs": "Apuntes de compras y servicios",
+          "unknownCurrency": "Apuntes con moneda desconocida"
+        },
+        "automatic": "Incorporado automáticamente. Se comparan tus totales anteriores con los del historial del taller.",
+        "additions": "Añadido y modificado",
+        "unchanged": "Todos los totales siguen igual.",
+        "openTitle": "Casos abiertos",
+        "openCases_one": "{{count}} caso de tus datos anteriores aún necesita tu decisión. Lo encuentras más abajo.",
+        "openCases_other": "{{count}} casos de tus datos anteriores aún necesitan tu decisión. Los encuentras más abajo.",
+        "casesSettled_one": "El caso de la incorporación está resuelto.",
+        "casesSettled_other": "Los {{count}} casos de la incorporación están resueltos.",
+        "noCases": "No queda nada pendiente de tus datos anteriores.",
+        "allTotals": "Comparar todos los totales",
         "changeZone": "Cambiar la zona horaria"
       },
       "time": {

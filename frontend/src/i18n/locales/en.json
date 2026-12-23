@@ -6707,8 +6707,33 @@
       "gear": "Equipment",
       "position": "Position",
       "noSlots": "There is no matching position for this part type here.",
+      "metric": "Metric",
       "takeover": {
         "completed": "Workshop history active since {{date}} ({{zone}})",
+        "impact": "Activation report",
+        "reportAt": "Transfer at {{date}} ({{zone}})",
+        "costCurrency": "Amount in {{currency}}",
+        "counts": {
+          "gear": "Equipment items",
+          "parts": "Part instances",
+          "assignments": "Dated mountings (old)",
+          "activityAssignments": "Activity assignments",
+          "swaps": "Swap records",
+          "rotations": "Rotation groups",
+          "members": "Rotation members",
+          "costs": "Bookings for purchases and services",
+          "unknownCurrency": "Bookings with unknown currency"
+        },
+        "automatic": "Transferred automatically. Your earlier totals are compared with those of the workshop history.",
+        "additions": "Added and changed",
+        "unchanged": "All totals stayed the same.",
+        "openTitle": "Open cases",
+        "openCases_one": "{{count}} case from your earlier data still needs your decision. You can find it further down.",
+        "openCases_other": "{{count}} cases from your earlier data still need your decision. You can find them further down.",
+        "casesSettled_one": "The case from the transfer is settled.",
+        "casesSettled_other": "All {{count}} cases from the transfer are settled.",
+        "noCases": "Nothing is open from your earlier data.",
+        "allTotals": "Compare all totals",
         "changeZone": "Change time zone"
       },
       "time": {

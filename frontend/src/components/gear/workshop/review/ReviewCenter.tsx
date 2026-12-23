@@ -5,6 +5,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { linkClass } from '../controls'
 import { partDate } from '../dates'
 import { RestoreNotices } from './RestoreNotices'
+import { TakeoverReport } from './TakeoverReport'
 import type { ReviewCenterProps } from './reviewTypes'
 import { LoadFailed, Loading } from '../readState'
 import { useAllPages } from '../useRecords'
@@ -40,6 +41,14 @@ export function ReviewCenter({ view, inventory, moreCases, onChangeZone }: Revie
           )}
         </p>
       )}
+      {active && live?.takeover?.reconciliation && (
+        <TakeoverReport
+          record={live.takeover.reconciliation}
+          open={live.counts.legacyConflicts}
+          date={date}
+          zone={workshopZone}
+        />
+      )}
       <RestoreNotices notices={restores} date={date} />
       {items.isFetching && <Loading text={t('workshop.review.loading')} />}
       {items.isError && <LoadFailed retryText={t('workshop.review.retry')} onRetry={items.refetch} />}
@@ -49,3 +58,5 @@ export function ReviewCenter({ view, inventory, moreCases, onChangeZone }: Revie
     </section>
   )
 }
+
+/** The totals an automatic takeover compared, read-only. */

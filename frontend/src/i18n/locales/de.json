@@ -6707,8 +6707,33 @@
       "gear": "Ausrüstung",
       "position": "Position",
       "noSlots": "Hier gibt es keine passende Position für diese Teileart.",
+      "metric": "Kennzahl",
       "takeover": {
         "completed": "Werkstatthistorie aktiv seit {{date}} ({{zone}})",
+        "impact": "Übernahmebericht",
+        "reportAt": "Übernahme am {{date}} ({{zone}})",
+        "costCurrency": "Betrag in {{currency}}",
+        "counts": {
+          "gear": "Ausrüstungsstücke",
+          "parts": "Teilexemplare",
+          "assignments": "Datierte Montagen (alt)",
+          "activityAssignments": "Aktivitätszuordnungen",
+          "swaps": "Wechselnachweise",
+          "rotations": "Rotationsgruppen",
+          "members": "Rotationsmitglieder",
+          "costs": "Buchungen für Käufe und Service",
+          "unknownCurrency": "Buchungen mit unbekannter Währung"
+        },
+        "automatic": "Automatisch übernommen. Verglichen werden deine bisherigen Summen mit denen der Werkstatthistorie.",
+        "additions": "Ergänzt und geändert",
+        "unchanged": "Alle Summen sind gleich geblieben.",
+        "openTitle": "Offene Fälle",
+        "openCases_one": "{{count}} Fall aus deinen bisherigen Daten braucht noch deine Entscheidung. Du findest ihn weiter unten.",
+        "openCases_other": "{{count}} Fälle aus deinen bisherigen Daten brauchen noch deine Entscheidung. Du findest sie weiter unten.",
+        "casesSettled_one": "Der Fall aus der Übernahme ist geklärt.",
+        "casesSettled_other": "Alle {{count}} Fälle aus der Übernahme sind geklärt.",
+        "noCases": "Aus deinen bisherigen Daten ist nichts offen.",
+        "allTotals": "Alle Summen vergleichen",
         "changeZone": "Zeitzone ändern"
       },
       "time": {

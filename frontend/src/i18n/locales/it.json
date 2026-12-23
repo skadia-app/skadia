@@ -6707,8 +6707,33 @@
       "gear": "Attrezzatura",
       "position": "Posizione",
       "noSlots": "Qui non c’è una posizione adatta a questo tipo di componente.",
+      "metric": "Indicatore",
       "takeover": {
         "completed": "Cronologia del Workshop attiva dal {{date}} ({{zone}})",
+        "impact": "Rapporto di trasferimento",
+        "reportAt": "Trasferimento il {{date}} ({{zone}})",
+        "costCurrency": "Importo in {{currency}}",
+        "counts": {
+          "gear": "Attrezzature",
+          "parts": "Componenti individuali",
+          "assignments": "Montaggi datati (precedenti)",
+          "activityAssignments": "Assegnazioni alle attività",
+          "swaps": "Registrazioni di sostituzione",
+          "rotations": "Gruppi di rotazione",
+          "members": "Componenti nelle rotazioni",
+          "costs": "Registrazioni di acquisti e interventi",
+          "unknownCurrency": "Registrazioni con valuta sconosciuta"
+        },
+        "automatic": "Trasferito automaticamente. I tuoi totali precedenti sono confrontati con quelli della cronologia del Workshop.",
+        "additions": "Aggiunte e modifiche",
+        "unchanged": "Tutti i totali sono rimasti uguali.",
+        "openTitle": "Casi aperti",
+        "openCases_one": "{{count}} caso dei tuoi dati precedenti richiede ancora una tua decisione. Lo trovi più in basso.",
+        "openCases_other": "{{count}} casi dei tuoi dati precedenti richiedono ancora una tua decisione. Li trovi più in basso.",
+        "casesSettled_one": "Il caso del trasferimento è risolto.",
+        "casesSettled_other": "Tutti i {{count}} casi del trasferimento sono risolti.",
+        "noCases": "Non c’è nulla in sospeso dai tuoi dati precedenti.",
+        "allTotals": "Confronta tutti i totali",
         "changeZone": "Modifica fuso orario"
       },
       "time": {
