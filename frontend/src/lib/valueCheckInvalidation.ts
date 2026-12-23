@@ -153,6 +153,7 @@ export const CROSS_ACTIVITY_QUERY_KEYS: readonly string[] = [
   'gear-detail',
   'gear-costs',
   'maintenance-alerts',
+  'workshop',
   'lifetime-stats',
   'eddington',
   'distributions',

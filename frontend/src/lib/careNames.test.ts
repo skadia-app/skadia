@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest'
-import type { WorkshopView } from '@/api/workshopTypes'
+import type { WorkshopView } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { careName, localizeCareNames } from './careNames'
 

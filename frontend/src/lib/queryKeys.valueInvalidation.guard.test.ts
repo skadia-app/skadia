@@ -122,6 +122,7 @@ const ACCOUNT_WIDE = [
   'gear-detail',
   'lifetime-stats',
   'maintenance-alerts',
+  'workshop',
   'personal-records',
   'pmc',
   'pr-history',
