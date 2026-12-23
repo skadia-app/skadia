@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
+import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { PartEditor, type PartEditorProps } from './PartEditor'
 import type { WorkshopRow } from '@/api/workshop'
@@ -10,9 +11,10 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
 })
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ units: 'imperial', locale: 'en' }) }))
-function show(props: Partial<PartEditorProps> = {}) {
+function show(props: Partial<PartEditorProps> = {}, schema?: EffectiveGearSchema) {
   const review = vi.fn()
   const client = new QueryClient()
+  if (schema) client.setQueryData(['gear-schema', 0], { schema, etag: 'w1' })
   render(
     <QueryClientProvider client={client}>
       <PartEditor
@@ -92,7 +94,7 @@ describe('PartEditor', () => {
       },
     ])
   })
-  it('records trade item numbers and links of a part', () => {
+  it('records trade item numbers and links of a part and keeps them through a type change', () => {
     const linked = { ...part, identity: { ...part.identity!, links: [{ url: 'https://shop.example/spokes' }] } }
     const { review } = show({ intent: 'edit', row: linked, inventory: [linked] })
     set('EAN/GTIN', '4006381333931')
@@ -116,5 +118,36 @@ describe('PartEditor', () => {
     submit()
     expect(review).not.toHaveBeenCalled()
     expect(screen.getByLabelText('EAN/GTIN').closest('details')?.open).toBe(true)
+  })
+  it('gives up the defaults of the former type and asks only about entered values', () => {
+    const defaults = {
+      'bike.spacer': { quantity: 4, dimensions: '10 mm' },
+      'bike.thru_axle': { dimensions: '12 mm' },
+    }
+    const { review } = show({}, { ...gearSchema, componentAttributeDefaults: defaults })
+    type('Spacer')
+    set('Name', 'Axle')
+    type('Thru axle')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    submit()
+    expect(review.mock.calls[0][0][0].data.identity).toMatchObject({
+      typeKey: 'bike.thru_axle',
+      attributes: { dimensions: '12 mm' },
+    })
+    type('Spacer')
+    set('Quantity', '6')
+    type('Thru axle')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Quantity')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Dimensions')
+  })
+  it('keeps entered values until the new type is confirmed', () => {
+    const { review } = show({ intent: 'edit', row: part, inventory: [part] })
+    type('Rim tape')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' }).at(-1)!)
+    submit()
+    expect(review.mock.calls[0][0][0].data.identity).toMatchObject({
+      typeKey: 'bike.spoke',
+      attributes: { quantity: 32 },
+    })
   })
 })

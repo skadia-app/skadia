@@ -1,20 +1,30 @@
 import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { deepEqual } from '@/lib/deepEqual'
 import { isEmptyValue } from '@/lib/emptyValue'
 import { weightLabel } from '@/lib/technicalUnits'
 import { useUser } from '@/providers/UserProvider'
 import type { WorkshopIdentityInput } from '@/api/workshop'
+import ConfirmModal from '@/components/ConfirmModal'
 import WeightInput from '@/components/gear/inputs/WeightInput'
 import SearchableEnumInput from '@/components/gear/inputs/SearchableEnumInput'
 import RecursiveSubfieldRenderer from '@/components/gear/RecursiveSubfieldRenderer'
-import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { gearSchemaLabel, optionSetOptions } from '@/lib/gearSchemaHelpers'
-import { partDefaults, partTypeOptions, technicalFields, withRecorded, withType } from './catalog'
+import { supportedLanguageFrom, localizeString } from '@/i18n/localizedString'
+import { gearSchemaLabel, offered, optionSetOptions } from '@/lib/gearSchemaHelpers'
+import {
+  partDefaults,
+  partTypeOptions,
+  technicalFields,
+  templatesFor,
+  typeDefaults,
+  withRecorded,
+  withType,
+} from './catalog'
 import { grid, Section, SelectField, type FieldsProps } from './fields'
 import { fieldClass, inputClass } from '../controls'
 import { formatLocalDay } from '../dates'
 import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
-import { identityCodeLabels, identityCodesFor } from '../identityCodes'
+import { identityCodeLabels, identityCodesFor, isIdentityCodeKey } from '../identityCodes'
 
 export function IdentityFields({
   schema,
@@ -30,6 +40,7 @@ export function IdentityFields({
   const language = supportedLanguageFrom(i18n.language)
   const { units } = useUser()
   const uid = useId()
+  const [confirm, setConfirm] = useState<{ next: WorkshopIdentityInput; lost: string[]; kept: string[] }>()
   const identity = draft.identity
   const attributes = identity.attributes ?? {}
   const patch = (changes: Partial<WorkshopIdentityInput>) => update({ identity: { ...identity, ...changes } })
@@ -39,11 +50,12 @@ export function IdentityFields({
   const catalogFor = (input: WorkshopIdentityInput) => withRecorded(schema, plan.isNew ? undefined : plan.source, input)
   const catalog = catalogFor(identity)
   const fields = technicalFields(catalog, { ...identity, attributes: { ...attributes, ...stored } })
+  const templates = offered(templatesFor(catalog, identity.typeKey), identity.templateKey)
   const types = partTypeOptions(schema, language, t, identity.typeKey)
   function choose(key: string) {
     if (key === identity.typeKey) return
     const next = withType(schema, key)
-    apply({
+    request({
       ...identity,
       ...next,
       name: identity.name,
@@ -54,7 +66,39 @@ export function IdentityFields({
   }
   function apply(next: WorkshopIdentityInput) {
     update({ identity: next, children: {}, slot: '', copy: [], copyIntervals: undefined, setupConfirmed: false })
+    setConfirm(undefined)
   }
+  function request(next: WorkshopIdentityInput) {
+    const allowed = technicalFields(catalogFor(next), {
+      ...next,
+      attributes: { ...attributes, ...next.attributes },
+    }).map(a => a.key)
+    const lost: string[] = []
+    const kept: string[] = []
+    const values = { ...next.attributes }
+    // What the catalog filled in for the former type was never entered; the new type brings its own.
+    const prefilled = plan.isNew && next.typeKey !== identity.typeKey ? typeDefaults(schema, identity.typeKey) : {}
+    for (const [key, value] of Object.entries(attributes)) {
+      if (isEmptyValue(value) || key === 'serial_number') continue
+      if (Object.hasOwn(prefilled, key) && deepEqual(value, prefilled[key])) continue
+      // Trade item and part numbers belong to every part type.
+      if (isIdentityCodeKey(key)) {
+        values[key] = value
+        continue
+      }
+      const field = fields.find(a => a.key === key) ?? schema.attributes.find(a => a.key === key)
+      const label = field ? gearSchemaLabel(field, language) : key
+      if (allowed.includes(key)) {
+        values[key] = value
+        kept.push(label)
+      } else lost.push(label)
+    }
+    if (identity.presetGearTypeKey && !next.presetGearTypeKey) lost.push(t('gearPages.components.preset'))
+    const candidate = { ...next, attributes: values }
+    if (lost.length || kept.length) setConfirm({ next: candidate, lost, kept })
+    else apply(candidate)
+  }
+  const typeLabel = (key: string) => types.find(t => t.key === key)?.displayLabel ?? t('workshop.parts.unknownType')
   const codes = identityCodesFor('part')
   const summary = [
     identity.brand,
@@ -92,6 +136,20 @@ export function IdentityFields({
       {children}
       <div>
         <Section title={t('workshop.editor.technical')} summary={summary}>
+          {templates.length > 0 && (
+            <SelectField
+              label={t('workshop.editor.template')}
+              value={identity.templateKey ?? ''}
+              onChange={v => request({ ...identity, templateKey: v || undefined, attributes: {} })}
+            >
+              <option value="">{t('workshop.editor.noTemplate')}</option>
+              {templates.map(template => (
+                <option key={template.key} value={template.key}>
+                  {localizeString(template.labels, language)}
+                </option>
+              ))}
+            </SelectField>
+          )}
           <div className={grid}>
             {(['brand', 'model'] as const).map(key => (
               <label key={key} className={fieldClass}>
@@ -183,6 +241,18 @@ export function IdentityFields({
           </div>
         </Section>
       </div>
+      {confirm && (
+        <ConfirmModal
+          title={t('workshop.editor.changeType', { type: typeLabel(confirm.next.typeKey) })}
+          message={[
+            ...(confirm.kept.length ? [t('workshop.editor.kept', { fields: confirm.kept.join(', ') })] : []),
+            ...(confirm.lost.length ? [t('workshop.editor.lost', { fields: confirm.lost.join(', ') })] : []),
+          ]}
+          confirmClass={confirm.lost.length ? undefined : 'bg-accent-DEFAULT hover:bg-accent-600'}
+          onConfirm={() => apply(confirm.next)}
+          onClose={() => setConfirm(undefined)}
+        />
+      )}
     </>
   )
 }
