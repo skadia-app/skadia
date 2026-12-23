@@ -6738,6 +6738,12 @@
       "componentTypes": "Teiletypen",
       "gearTypes": "Ausrüstungstypen",
       "attributes": "Felder",
+      "new": {
+        "templates": "Neue Vorlage",
+        "componentTypes": "Neuer Teiletyp",
+        "gearTypes": "Neuer Ausrüstungstyp",
+        "attributes": "Neues Feld"
+      },
       "addAlternative": "Neue Alternativgruppe anlegen",
       "addCondition": "Bedingung hinzufügen",
       "addDefault": "Vorgabewert festlegen",
@@ -6824,6 +6830,24 @@
       "unitGroup": "Einheitengruppe",
       "visibility": "Anzeigen, wenn",
       "warning": "Vorwarnung (%)",
+      "errors": {
+        "reference": "Noch in Verwendung oder nicht verfügbar. Prüfe verknüpfte Felder, Typen und Vorlagen.",
+        "cycle": "Löse den Kreis in der Typ- oder Vorlagenhierarchie auf.",
+        "key": "Ein Schlüssel ist belegt oder geschützt. Erstelle eine neue Kopie.",
+        "name": "Gib einen Namen ein und prüfe die Übersetzungen.",
+        "position": "Prüfe Namen und Gruppe der Position.",
+        "condition": "Prüfe die Bedingungen und biete die Position für mindestens einen Wert an.",
+        "unit": "Wähle eine passende Einheit.",
+        "quantity": "Wähle ein passendes Feld für Stückzahl oder Volumen.",
+        "target": "Wähle ein gültiges Ziel oder gib Bereich und Zuordnungsrolle an.",
+        "task": "Prüfe den Aufgabennamen, positive Grenzen und Vorwarnungen.",
+        "closure": "Wähle die weiteren Positionen zum Schließen dieser Baugruppe.",
+        "alternative": "Ergänze die Alternativgruppe um eine zweite Position.",
+        "defaults": "Der Vorgabewert passt nicht zu diesem Feld. Ergänze oder entferne ihn.",
+        "nesting": "Prüfe die Untervorlage und ihre verknüpften Positionen.",
+        "options": "Lege mindestens eine Option an.",
+        "rotation": "Die Verschleißmessung für die Rotation passt nicht mehr. Wähle eine andere oder übernimm die Vorgabe."
+      },
       "promote": "Vorgaben für {{type}}",
       "promoteField": "{{name}} als Vorgabe speichern",
       "promoted": "Neue Exemplare des Typs {{type}} übernehmen den Wert von {{name}}.",
@@ -7042,7 +7066,8 @@
         "setLimit": "Grenze festlegen"
       },
       "fields": {
-        "series": "Messreihe"
+        "series": "Messreihe",
+        "remindBefore": "Erinnerung vorher ({{unit}})"
       },
       "filters": {
         "all": "Alle",
@@ -7138,6 +7163,10 @@
         "point": "Messwert erfasst",
         "event": "Wartung erfasst",
         "removed": "Früheren Eintrag entfernt"
+      },
+      "units": {
+        "activity_count": "Einsätze",
+        "elapsed_days": "Tage"
       },
       "rule": {
         "single": "Nach {{limits}}",
@@ -7788,6 +7817,13 @@
       "equipment": "Ausstattung",
       "general": "Teile und Zubehör",
       "inSport": "{{sport}} · {{group}}"
+    },
+    "partUsage": {
+      "label": "Verschleiß und Verbrauch",
+      "all": "Verschleiß und Verbrauch: alle",
+      "any": "Alle Teile",
+      "wear": "Verschleißteile",
+      "consumable": "Verbrauchsmaterial"
     },
     "problems": {
       "busy": "Gerade wird eine andere Änderung an deiner Ausrüstung gespeichert. Deine Eingaben bleiben erhalten – versuche es in einem Moment noch einmal.",

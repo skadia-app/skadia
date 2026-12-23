@@ -6738,6 +6738,12 @@
       "componentTypes": "Tipos de piezas",
       "gearTypes": "Tipos de equipamiento",
       "attributes": "Campos",
+      "new": {
+        "templates": "Nueva plantilla",
+        "componentTypes": "Nuevo tipo de pieza",
+        "gearTypes": "Nuevo tipo de equipamiento",
+        "attributes": "Nuevo campo"
+      },
       "addAlternative": "Crear grupo de alternativas",
       "addCondition": "Añadir condición",
       "addDefault": "Definir valor predeterminado",
@@ -6824,6 +6830,24 @@
       "unitGroup": "Grupo de unidades",
       "visibility": "Mostrar si",
       "warning": "Umbral de aviso (%)",
+      "errors": {
+        "reference": "Elemento en uso o ausente. Revisa los campos, tipos y plantillas vinculados.",
+        "cycle": "Elimina el enlace circular entre tipos o plantillas.",
+        "key": "Una clave está en uso o reservada. Crea una copia nueva.",
+        "name": "Indica un nombre y revisa las traducciones.",
+        "position": "Revisa el nombre y el grupo de la posición.",
+        "condition": "Revisa las condiciones y ofrece la posición para al menos un valor.",
+        "unit": "Elige una unidad compatible.",
+        "quantity": "Elige un campo de cantidad o volumen adecuado.",
+        "target": "Elige un destino válido o indica categoría y rol.",
+        "task": "Revisa el nombre, los límites positivos y los avisos.",
+        "closure": "Elige las demás posiciones necesarias para cerrar este conjunto.",
+        "alternative": "Añade una segunda posición al grupo de alternativas.",
+        "defaults": "El valor predeterminado no encaja con este campo. Complétalo o quítalo.",
+        "nesting": "Revisa la plantilla anidada y las posiciones vinculadas.",
+        "options": "Añade al menos una opción.",
+        "rotation": "La medición de desgaste para la rotación ya no encaja. Elige otra o usa el valor predeterminado."
+      },
       "promote": "Valores predeterminados para {{type}}",
       "promoteField": "Usar {{name}} como valor predeterminado",
       "promoted": "Los nuevos ejemplares del tipo {{type}} usarán el valor de {{name}}.",
@@ -7042,7 +7066,8 @@
         "setLimit": "Definir un límite"
       },
       "fields": {
-        "series": "Serie de mediciones"
+        "series": "Serie de mediciones",
+        "remindBefore": "Aviso antes del límite ({{unit}})"
       },
       "filters": {
         "all": "Todos",
@@ -7138,6 +7163,10 @@
         "point": "Medición registrada",
         "event": "Mantenimiento registrado",
         "removed": "Entrada anterior eliminada"
+      },
+      "units": {
+        "activity_count": "usos",
+        "elapsed_days": "días"
       },
       "rule": {
         "single": "Después de {{limits}}",
@@ -7788,6 +7817,13 @@
       "equipment": "Equipamiento",
       "general": "Piezas y accesorios",
       "inSport": "{{sport}} · {{group}}"
+    },
+    "partUsage": {
+      "label": "Desgaste y consumo",
+      "all": "Desgaste y consumo: todos",
+      "any": "Todas las piezas",
+      "wear": "Piezas de desgaste",
+      "consumable": "Consumibles"
     },
     "problems": {
       "busy": "Ahora mismo se está guardando otro cambio de tu equipamiento. Lo que has escrito se conserva: inténtalo de nuevo en un momento.",

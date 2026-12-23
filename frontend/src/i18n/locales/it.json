@@ -6738,6 +6738,12 @@
       "componentTypes": "Tipi di componenti",
       "gearTypes": "Tipi di attrezzatura",
       "attributes": "Campi",
+      "new": {
+        "templates": "Nuovo modello",
+        "componentTypes": "Nuovo tipo di componente",
+        "gearTypes": "Nuovo tipo di attrezzatura",
+        "attributes": "Nuovo campo"
+      },
       "addAlternative": "Crea gruppo di alternative",
       "addCondition": "Aggiungi condizione",
       "addDefault": "Imposta un valore predefinito",
@@ -6824,6 +6830,24 @@
       "unitGroup": "Gruppo di unità",
       "visibility": "Mostra se",
       "warning": "Soglia di preavviso (%)",
+      "errors": {
+        "reference": "Voce in uso o mancante. Controlla campi, tipi e modelli collegati.",
+        "cycle": "Rimuovi il collegamento circolare tra tipi o modelli.",
+        "key": "Una chiave è in uso o riservata. Crea una nuova copia.",
+        "name": "Inserisci un nome e verifica le traduzioni.",
+        "position": "Verifica nome e gruppo della posizione.",
+        "condition": "Verifica le condizioni e proponi la posizione per almeno un valore.",
+        "unit": "Scegli un’unità compatibile.",
+        "quantity": "Scegli un campo adatto per quantità o volume.",
+        "target": "Scegli una destinazione valida o indica categoria e ruolo.",
+        "task": "Verifica il nome, i limiti positivi e il preavviso.",
+        "closure": "Seleziona le altre posizioni necessarie per chiudere il gruppo.",
+        "alternative": "Aggiungi una seconda posizione al gruppo di alternative.",
+        "defaults": "Il valore predefinito non è adatto a questo campo. Completalo o rimuovilo.",
+        "nesting": "Verifica il modello annidato e le posizioni collegate.",
+        "options": "Aggiungi almeno un’opzione.",
+        "rotation": "La misura dell’usura per la rotazione non è più adatta. Scegline un’altra o riprendi il valore predefinito."
+      },
       "promote": "Valori predefiniti per {{type}}",
       "promoteField": "Usa {{name}} come predefinito",
       "promoted": "I nuovi esemplari di tipo {{type}} useranno il valore di {{name}}.",
@@ -7042,7 +7066,8 @@
         "setLimit": "Imposta una soglia"
       },
       "fields": {
-        "series": "Serie di misurazioni"
+        "series": "Serie di misurazioni",
+        "remindBefore": "Avviso prima della soglia ({{unit}})"
       },
       "filters": {
         "all": "Tutti",
@@ -7138,6 +7163,10 @@
         "point": "Misurazione registrata",
         "event": "Manutenzione registrata",
         "removed": "Voce precedente rimossa"
+      },
+      "units": {
+        "activity_count": "utilizzi",
+        "elapsed_days": "giorni"
       },
       "rule": {
         "single": "Dopo {{limits}}",
@@ -7788,6 +7817,13 @@
       "equipment": "Accessori",
       "general": "Componenti e accessori",
       "inSport": "{{sport}} · {{group}}"
+    },
+    "partUsage": {
+      "label": "Usura e consumo",
+      "all": "Usura e consumo: tutti",
+      "any": "Tutti i componenti",
+      "wear": "Componenti soggetti a usura",
+      "consumable": "Materiali di consumo"
     },
     "problems": {
       "busy": "È in corso il salvataggio di un’altra modifica alla tua attrezzatura. I dati inseriti restano: riprova tra un momento.",
