@@ -1,7 +1,9 @@
 package workshop
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -9,10 +11,50 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
+const serialAttribute = "serial_number"
+
+// NormalizeSerial moves a serial number recorded as an attribute, as for
+// equipment and older parts, into SerialNumber, the only place an identity
+// keeps it. Two different numbers stay as recorded and return an error.
+func (in *IdentityInput) NormalizeSerial() error {
+	value, recorded := in.Attributes[serialAttribute]
+	if !recorded {
+		return nil
+	}
+	serial, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("invalid serial number")
+	}
+	if in.SerialNumber != "" && serial != "" && serial != in.SerialNumber {
+		return fmt.Errorf("conflicting serial numbers")
+	}
+	in.SerialNumber = cmp.Or(in.SerialNumber, serial)
+	in.Attributes = maps.Clone(in.Attributes)
+	delete(in.Attributes, serialAttribute)
+	return nil
+}
+
+// RecordAttributes returns the attributes for the stored record of target,
+// never nil. Equipment has no column for a serial number and keeps it as an
+// attribute.
+func (in IdentityInput) RecordAttributes(target Target) map[string]any {
+	out := maps.Clone(in.Attributes)
+	if out == nil {
+		out = map[string]any{}
+	}
+	if target.Kind == GearTarget && in.SerialNumber != "" {
+		out[serialAttribute] = in.SerialNumber
+	}
+	return out
+}
+
 // A template can expose additional inputs such as a drive's speed count.
 // Validate the union as a single field set, including cross-field conditions,
 // without extending the type on unrelated instances.
 func (i *Identity) snapshotFields(c gear.AccountCatalog) error {
+	if err := i.NormalizeSerial(); err != nil {
+		return err
+	}
 	var keys []string
 	if i.Definition.Target.Kind == GearTarget {
 		for _, t := range c.GearTypes {

@@ -208,6 +208,39 @@ func TestIdentityRecordsReplayDefaultsOnly(t *testing.T) {
 	}
 }
 
+func TestIdentityKeepsOneSerialNumber(t *testing.T) {
+	c := gear.AccountCatalog{GearSchema: gear.Schema}
+	for _, tc := range []struct {
+		target Target
+		input  IdentityInput
+		stored any
+	}{
+		{Target{GearTarget, "tank"}, IdentityInput{TypeKey: "dive_tank", Name: "Tank", Attributes: map[string]any{"serial_number": "T1"}}, "T1"},
+		{Target{PartTarget, "wheel"}, IdentityInput{TypeKey: "bike.wheel", Name: "Wheel", SerialNumber: "T1", Attributes: map[string]any{"serial_number": "T1"}}, nil},
+	} {
+		item, err := ResolveIdentity(c, tc.target, tc.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, doubled := item.Attributes["serial_number"]; doubled || item.SerialNumber != "T1" {
+			t.Errorf("%s: %+v", tc.target.Kind, item.IdentityInput)
+		}
+		if got := item.RecordAttributes(tc.target)["serial_number"]; got != tc.stored {
+			t.Errorf("%s: stored attribute %v", tc.target.Kind, got)
+		}
+		if tc.input.Attributes["serial_number"] != "T1" {
+			t.Errorf("%s: input changed", tc.target.Kind)
+		}
+	}
+	two := IdentityInput{TypeKey: "bike.wheel", Name: "Wheel", SerialNumber: "A", Attributes: map[string]any{"serial_number": "B"}}
+	if _, err := ResolveIdentity(c, Target{PartTarget, "wheel"}, two); err == nil {
+		t.Error("accepted two serial numbers")
+	}
+	if two.SerialNumber != "A" || two.Attributes["serial_number"] != "B" {
+		t.Errorf("changed the recorded numbers: %+v", two)
+	}
+}
+
 func TestConfirmedReviewStates(t *testing.T) {
 	for review, want := range map[string]bool{ReviewNone: true, ReviewConfirmed: true, ReviewPending: false, ReviewRejected: false, ReviewConverted: false, "": false} {
 		if Confirmed(review) != want {

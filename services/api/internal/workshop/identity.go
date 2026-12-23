@@ -53,6 +53,7 @@ type IdentityInput struct {
 	Model                     string                      `json:"model,omitempty"`
 	PurchasedAt               string                      `json:"purchasedAt,omitempty"`
 	Notes                     string                      `json:"notes,omitempty"`
+	SerialNumber              string                      `json:"serialNumber,omitempty"`
 	WeightG                   *int                        `json:"weightG,omitempty"`
 	ApplicableSportPredicates []gear.GearDefaultPredicate `json:"applicableSportPredicates,omitzero"`
 	Modifiers                 map[string]any              `json:"modifiers,omitempty"`
