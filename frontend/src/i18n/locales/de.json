@@ -6632,6 +6632,9 @@
       "continues": "Läuft unverändert weiter.",
       "restarts": "Beginnt mit dieser Arbeit neu.",
       "completes": "Ist mit dieser Arbeit erledigt.",
+      "rival": "„{{name}}“ braucht denselben Platz.",
+      "goTo": "Zu {{name}}",
+      "leaveOut": "{{name}} auslassen",
       "summary": {
         "title": "Ergebnis",
         "nothing": "So wird kein Teil angelegt. Wähle bei den Positionen, was dazukommen soll.",

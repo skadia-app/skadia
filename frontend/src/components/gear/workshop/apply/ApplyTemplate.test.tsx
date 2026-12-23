@@ -287,6 +287,53 @@ describe('Application and replacement flow', () => {
     expect(screen.getAllByText(/: After .* · Reminder .* earlier$/).length).toBeGreaterThan(0)
     expect(screen.queryByText(/No reminder beforehand/)).toBeNull()
   })
+  it('sums up the result and names both positions that need the same place, keeping what was entered', () => {
+    const review = vi.fn()
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    const bike = { ...item('bike', 'bike'), target: { kind: 'gear', id: 'bike' } }
+    bike.at = { state: 'active', active: true, free: false, reminders: true }
+    const saddle = item('Old saddle', 'bike.saddle')
+    saddle.at = { ...saddle.at, gearId: 'bike', slot: 'saddle' }
+    show(
+      <ApplyTemplate
+        {...setup}
+        equipment={[bike]}
+        inventory={[saddle]}
+        target={bike}
+        template={template}
+        onReview={review}
+      />,
+    )
+    const box = (name: RegExp) => screen.getByRole('combobox', { name }) as HTMLSelectElement
+    const choose = (name: RegExp, value: string) => fireEvent.change(box(name), { target: { value } })
+    expect(screen.getByText('0 new parts · 0 replaced · 1 unchanged')).toBeTruthy()
+    choose(/Front tire$/, 'new')
+    choose(/Front wheel$/, 'new')
+    choose(/Front tire \(Front wheel\)$/, 'new')
+    choose(/Saddle$/, 'new')
+    expect(screen.getByText('3 new parts · 1 replaced · 0 unchanged')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: /Old saddle/ }))
+    fireEvent.change(screen.getByDisplayValue('Saddle'), { target: { value: 'Soft saddle' } })
+    choose(/Saddle$/, 'keep')
+    choose(/Saddle$/, 'new')
+    expect(screen.getByText('Replaced: Saddle: Soft saddle instead of Old saddle')).toBeTruthy()
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('alert')).getAllByRole('button')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Front tire (Front wheel)' }))
+    expect(document.activeElement).toBe(box(/Front tire \(Front wheel\)$/))
+    fireEvent.click(screen.getByRole('button', { name: 'Leave out Front tire' }))
+    submit()
+    expect(review).toHaveBeenCalledOnce()
+    expect(review.mock.calls[0][0]).toContainEqual(
+      expect.objectContaining({
+        kind: 'create',
+        data: expect.objectContaining({ identity: expect.objectContaining({ name: 'Soft saddle' }) }),
+      }),
+    )
+    // What the template was applied to is shown afterwards.
+    expect(review.mock.calls[0][1]).toEqual(bike.target)
+  })
   it('adds just the chosen recurring task to a replacement and keeps the editor fields', () => {
     const review = vi.fn(),
       parent = item('wheel', 'bike.wheel'),

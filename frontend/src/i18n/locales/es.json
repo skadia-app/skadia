@@ -6632,6 +6632,9 @@
       "continues": "Continúa sin cambios.",
       "restarts": "Se reinicia con este trabajo.",
       "completes": "Queda terminada con este trabajo.",
+      "rival": "«{{name}}» necesita el mismo lugar.",
+      "goTo": "Ir a {{name}}",
+      "leaveOut": "Omitir {{name}}",
       "summary": {
         "title": "Resultado",
         "nothing": "Así no se crea ninguna pieza. Elige en las posiciones qué añadir.",

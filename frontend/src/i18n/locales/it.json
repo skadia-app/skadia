@@ -6632,6 +6632,9 @@
       "continues": "Prosegue invariato.",
       "restarts": "Riparte con questo intervento.",
       "completes": "Si conclude con questo intervento.",
+      "rival": "“{{name}}” richiede lo stesso posto.",
+      "goTo": "Vai a {{name}}",
+      "leaveOut": "Ometti {{name}}",
       "summary": {
         "title": "Risultato",
         "nothing": "Così non viene creato nessun componente. Scegli nelle posizioni che cosa aggiungere.",

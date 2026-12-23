@@ -160,7 +160,9 @@ function SlotEditor({
   picks,
   change,
   inventory,
+  rivals,
   selectId,
+  onGo,
   PartIcon,
   parts,
   trouble,
@@ -171,7 +173,10 @@ function SlotEditor({
   parts: { nodes: Node[]; content: ReactNode }
   /** Something about a position inside this assembly keeps the template from being applied. */
   trouble: boolean
+  /** Other positions whose parts need the same place. */
+  rivals: Node[]
   selectId: string
+  onGo: (node: Node) => void
   picks: Picks
   change: (p: Picks) => void
   inventory: readonly WorkshopRow[]
@@ -263,6 +268,24 @@ function SlotEditor({
           )}
         </select>
       </div>
+      {rivals.map(rival => (
+        <div key={rival.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-amber-800 dark:text-amber-200">
+          <p>{t('workshop.apply.rival', { name: rival.label })}</p>
+          <button type="button" className={linkButtonClass} onClick={() => onGo(rival)}>
+            {t('workshop.apply.goTo', { name: rival.label })}
+          </button>
+          {!rival.occupant && (
+            <button
+              type="button"
+              data-edits
+              className={linkButtonClass}
+              onClick={() => change({ ...picks, [rival.id]: switchMode(rival.pick, rival.mode, 'skip') })}
+            >
+              {t('workshop.apply.leaveOut', { name: rival.label })}
+            </button>
+          )}
+        </div>
+      ))}
       {!active && descendants.length > 0 && (
         <button
           type="button"
@@ -363,6 +386,12 @@ function Form({
     select.scrollIntoView?.({ block: 'center' })
   }
   const nodeOf = (id: string) => slots.filter(node => node.id === id)
+  const rivalsOf = (node: Node) =>
+    plan.problems.flatMap(problem =>
+      problem.code === 'occupied' && problem.nodes.includes(node.id)
+        ? problem.nodes.filter(id => id !== node.id).flatMap(nodeOf)
+        : [],
+    )
   // Empty positions that can simply be created; alternatives and fillings need a choice. A position whose
   // setting is still open, like the shock before the frame design is known, may not exist at all.
   const openIn = (nodes: Node[]) =>
@@ -390,7 +419,9 @@ function Form({
           picks={picks}
           change={setPicks}
           inventory={inventory}
+          rivals={rivalsOf(node)}
           selectId={prefix + node.id}
+          onGo={goTo}
           parts={{ nodes: slots.filter(part => part.parent === node), content: renderSlots(node) }}
           trouble={problemsInside(node)}
         />

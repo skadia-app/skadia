@@ -6632,6 +6632,9 @@
       "continues": "Keeps running unchanged.",
       "restarts": "Restarts with this work.",
       "completes": "Is completed with this work.",
+      "rival": "“{{name}}” needs the same place.",
+      "goTo": "Go to {{name}}",
+      "leaveOut": "Leave out {{name}}",
       "summary": {
         "title": "Result",
         "nothing": "No part will be created like this. Choose at the positions what to add.",

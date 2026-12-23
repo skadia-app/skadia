@@ -6632,6 +6632,9 @@
       "continues": "Continue sans changement.",
       "restarts": "Redémarre avec cette intervention.",
       "completes": "Est terminée avec cette intervention.",
+      "rival": "« {{name}} » a besoin du même emplacement.",
+      "goTo": "Aller à {{name}}",
+      "leaveOut": "Omettre {{name}}",
       "summary": {
         "title": "Résultat",
         "nothing": "Aucune pièce ne sera créée ainsi. Choisis aux positions ce qu’il faut ajouter.",
