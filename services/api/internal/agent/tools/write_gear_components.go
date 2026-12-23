@@ -346,8 +346,8 @@ func executeUpdateGearComponentStatus(ctx context.Context, deps *WriteExecutionD
 	if err != nil {
 		return nil, err
 	}
-	if err := updateGearComponentStatusTx(ctx, deps, in.ComponentID, userID, in.Status); err != nil {
-		return nil, err
+	if err := database.UpdateComponentStatusTx(ctx, deps.Tx, in.ComponentID, userID, in.Status); err != nil {
+		return nil, ownedComponentError(err)
 	}
 	return map[string]any{"affected_id": in.ComponentID, "gear_id": gearID, "component_id": in.ComponentID, "component_status": in.Status, "status": "ok"}, nil
 }
@@ -367,7 +367,7 @@ func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps
 	if strings.TrimSpace(in.PerformedAt) == "" {
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
-	event, err := createServiceEventTx(ctx, deps, in.ComponentID, &database.ServiceEventCreate{
+	event, err := database.InsertServiceEventOwnerVerified(ctx, deps.Tx, in.ComponentID, &database.ServiceEventCreate{
 		IntervalID:  trimPtr(in.IntervalID),
 		PerformedAt: strings.TrimSpace(in.PerformedAt),
 		DistanceAtM: in.DistanceAtM,
@@ -427,9 +427,12 @@ func executeCreateChainRotation(ctx context.Context, deps *WriteExecutionDeps, u
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
-	groupID, err := createChainRotationTx(ctx, deps, userID, in)
+	groupID, err := database.CreateChainRotationTx(ctx, deps.Tx, userID, in.GearID, &database.ChainRotationGroupCreate{
+		Name: in.Name, ComponentIDs: in.ComponentIDs, SwapIntervalKM: in.SwapIntervalKM, SwapIntervalHM: in.SwapIntervalHM,
+		SwapIntervalMetricKey: in.SwapIntervalMetricKey, SwapIntervalValue: in.SwapIntervalValue,
+	})
 	if err != nil {
-		return nil, err
+		return nil, ownedComponentError(err)
 	}
 	return map[string]any{"affected_id": groupID, "chain_rotation_id": groupID, "gear_id": in.GearID, "member_count": len(in.ComponentIDs), "status": "ok"}, nil
 }
@@ -743,147 +746,11 @@ func validateChainRotationOwnership(ctx context.Context, deps *Deps, userID stri
 	return gearName, names, nil
 }
 
-func createChainRotationTx(ctx context.Context, deps *WriteExecutionDeps, userID string, in createChainRotationArgs) (string, error) {
-	var groupID string
-	err := deps.Tx.QueryRow(ctx, `
-		INSERT INTO chain_rotation_groups (user_id, gear_id, name, swap_interval_km, swap_interval_hm, swap_interval_metric_key, swap_interval_value)
-		SELECT $1, g.id, $3, $4, $5, $6, $7
-		FROM gear g
-		WHERE g.id = $2 AND g.user_id = $1
-		RETURNING id::text`,
-		userID, in.GearID, in.Name, in.SwapIntervalKM, in.SwapIntervalHM, in.SwapIntervalMetricKey, in.SwapIntervalValue,
-	).Scan(&groupID)
-	if err != nil {
-		return "", fmt.Errorf("create chain rotation: %w", err)
-	}
-	var validComponentCount int
-	if err := deps.Tx.QueryRow(ctx, `
-		SELECT count(*)
-		FROM gear_components
-		WHERE gear_id = $1 AND id = ANY($2::uuid[])`,
-		in.GearID, in.ComponentIDs,
-	).Scan(&validComponentCount); err != nil {
-		return "", fmt.Errorf("validate chain rotation components: %w", err)
-	}
-	if validComponentCount != len(in.ComponentIDs) {
-		return "", fmt.Errorf("FORBIDDEN")
-	}
-	for i, componentID := range in.ComponentIDs {
-		if _, err := deps.Tx.Exec(ctx, `
-			INSERT INTO chain_rotation_members (group_id, component_id, position, is_active)
-			VALUES ($1, $2, $3, $4)`,
-			groupID, componentID, i+1, i == 0,
-		); err != nil {
-			return "", fmt.Errorf("create chain rotation member: %w", err)
-		}
-	}
-	return groupID, nil
-}
-
-func updateGearComponentStatusTx(ctx context.Context, deps *WriteExecutionDeps, componentID, userID, status string) error {
-	tag, err := deps.Tx.Exec(ctx, `
-		UPDATE gear_components gc
-		SET status = $2,
-		    is_retired = $3,
-		    removed_at = CASE
-		        WHEN $2 IN ('stored', 'retired') THEN COALESCE(gc.removed_at, NOW())
-		        WHEN $2 = 'active' THEN NULL
-		        ELSE gc.removed_at
-		    END
-		FROM gear g
-		WHERE gc.id = $1 AND gc.gear_id = g.id AND g.user_id = $4`,
-		componentID, status, status == "retired", userID,
-	)
-	if err != nil {
-		return fmt.Errorf("update component status: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+// ownedComponentError answers a part that is missing or not the user's the way
+// the other ownership checks do.
+func ownedComponentError(err error) error {
+	if errors.Is(err, database.ErrComponentNotFound) {
 		return fmt.Errorf("FORBIDDEN")
 	}
-	if status == "stored" || status == "retired" {
-		if _, err := deps.Tx.Exec(ctx, `
-			UPDATE component_assignments
-			SET removed_at = NOW()
-			WHERE component_id = $1 AND removed_at IS NULL`,
-			componentID,
-		); err != nil {
-			return fmt.Errorf("close component assignment: %w", err)
-		}
-	}
-	if status == "active" {
-		if _, err := deps.Tx.Exec(ctx, `
-			INSERT INTO component_assignments (component_id, gear_id, installed_at)
-			SELECT gc.id, gc.gear_id, NOW()
-			FROM gear_components gc
-			JOIN gear g ON g.id = gc.gear_id
-			WHERE gc.id = $1 AND g.user_id = $2
-			  AND NOT EXISTS (
-			    SELECT 1 FROM component_assignments ca
-			    WHERE ca.component_id = gc.id AND ca.removed_at IS NULL
-			  )`,
-			componentID, userID,
-		); err != nil {
-			return fmt.Errorf("open component assignment: %w", err)
-		}
-	}
-	return nil
-}
-
-func createServiceEventTx(ctx context.Context, deps *WriteExecutionDeps, componentID string, create *database.ServiceEventCreate) (*model.GearServiceEvent, error) {
-	var event model.GearServiceEvent
-	var metricKey *string
-	if create.IntervalID != nil {
-		var key string
-		if err := deps.Tx.QueryRow(ctx, `
-			SELECT gsi.metric_key
-			FROM gear_service_intervals gsi
-			WHERE gsi.id = $1 AND gsi.component_id = $2`,
-			*create.IntervalID, componentID,
-		).Scan(&key); err != nil {
-			return nil, fmt.Errorf("verify service interval: %w", err)
-		}
-		metricKey = &key
-	}
-
-	err := deps.Tx.QueryRow(ctx, `
-		WITH snapshot AS (
-		     SELECT jsonb_build_object(
-		         'distance_m', COALESCE(total_distance_m, 0),
-		         'moving_time_s', COALESCE(total_moving_time_s, 0),
-		         'elapsed_time_s', COALESCE(total_time_s, 0),
-		         'activity_count', COALESCE(total_activities, 0),
-		         'elevation_gain_m', COALESCE(total_elevation_gain_m, 0),
-		         'elevation_loss_m', COALESCE(total_elevation_loss_m, 0)
-		     ) AS value
-		     FROM gear_components
-		     WHERE id = $1
-		 )
-		 INSERT INTO gear_service_events (component_id, interval_id, performed_at, distance_at_m, description, cost, notes, metric_snapshot)
-		 SELECT $1, $2, $3, $4, $5, $6, $7, value FROM snapshot
-		 RETURNING id, component_id, interval_id, performed_at::text, distance_at_m,
-		   description, cost, notes, metric_snapshot, created_at::text`,
-		componentID, create.IntervalID, create.PerformedAt, create.DistanceAtM,
-		create.Description, create.Cost, create.Notes,
-	).Scan(
-		&event.ID, &event.ComponentID, &event.IntervalID, &event.PerformedAt, &event.DistanceAtM,
-		&event.Description, &event.Cost, &event.Notes, &event.MetricSnapshot, &event.CreatedAt,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create service event: %w", err)
-	}
-
-	if metricKey != nil {
-		value := event.MetricSnapshot[*metricKey]
-		if _, err := deps.Tx.Exec(ctx, `
-			UPDATE gear_service_intervals
-			SET last_service_at = $1,
-			    last_service_metric_value = $2,
-			    last_service_distance_m = CASE WHEN metric_key = 'distance_m' THEN $2 ELSE last_service_distance_m END
-			WHERE id = $3 AND component_id = $4`,
-			create.PerformedAt, value, *create.IntervalID, componentID,
-		); err != nil {
-			return nil, fmt.Errorf("reset service interval: %w", err)
-		}
-	}
-	return &event, nil
+	return err
 }
