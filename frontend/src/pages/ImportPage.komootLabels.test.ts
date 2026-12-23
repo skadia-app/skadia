@@ -42,7 +42,12 @@ describe('generic import labels', () => {
 
     expect(importCategoryLabel('gear', t)).toBe('Gear')
     expect(importCategoryLabel('new_backend_category', t)).toBe('Unknown import category')
-    expect(importFoundLabel(2, t)).toBe('2 found')
+    const kinds = [
+      { kind: 'gear', found: 1 },
+      { kind: 'parts', found: 3 },
+    ]
+    expect(importFoundLabel({ found: 2, existing: 0, new: 2 }, t)).toBe('2 found')
+    expect(importFoundLabel({ found: 4, existing: 0, new: 4, kinds }, t)).toBe('4 found · Gear: 1 · Parts: 3')
     expect(importJobStatusLabel('completed', t)).toBe('Completed')
     expect(importConflictStrategyOptions(t).map(option => option.value)).toEqual([
       'enrich_missing',

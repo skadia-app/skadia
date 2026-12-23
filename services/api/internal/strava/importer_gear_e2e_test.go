@@ -242,7 +242,8 @@ func TestGearImporterE2E_CountsEveryRow(t *testing.T) {
 		"shoes.csv":      nil,
 		"components.csv": parts,
 	}}
-	if found := registry.Detect(source); !found[0].Available || found[0].ItemCount != 4 {
+	found := registry.Detect(source)
+	if want := []importutil.KindCount{{Kind: "gear", Found: 1}, {Kind: "parts", Found: 3}}; !found[0].Available || found[0].ItemCount != 4 || !reflect.DeepEqual(found[0].Kinds, want) {
 		t.Fatalf("found: %+v", found)
 	}
 	owner := insertStravaTestUser(t, db)

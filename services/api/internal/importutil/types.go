@@ -54,6 +54,18 @@ type ImportParams[S any] struct {
 	Options          importer.ImportOptions
 }
 
+// KindCounter is implemented by modules that import several kinds of items.
+type KindCounter[S any] interface {
+	// CountKinds counts the items of the source per kind.
+	CountKinds(src S) []KindCount
+}
+
+// KindCount is the number of items of one kind in a source.
+type KindCount struct {
+	Kind  string `json:"kind"`
+	Found int    `json:"found"`
+}
+
 // ImportResult summarises the outcome of a single module run.
 type ImportResult struct {
 	Imported int
@@ -178,6 +190,8 @@ type DetectedModule struct {
 	Description string `json:"description"`
 	Available   bool   `json:"available"`
 	ItemCount   int    `json:"item_count"`
+	// Kinds splits the count if the module imports several kinds of items.
+	Kinds []KindCount `json:"kinds,omitempty"`
 }
 
 // ImportRegistry holds all registered importers and dispatches them.
@@ -203,12 +217,16 @@ func (r *ImportRegistry[S]) Detect(src S) []DetectedModule {
 		// Detect errors are intentionally ignored — a failing detector means
 		// the module is not available for this export, not a fatal error.
 		available, count, _ := imp.Detect(src)
-		modules = append(modules, DetectedModule{
+		module := DetectedModule{
 			Name:        imp.Name(),
 			Description: imp.Description(),
 			Available:   available,
 			ItemCount:   count,
-		})
+		}
+		if counter, ok := imp.(KindCounter[S]); ok && available {
+			module.Kinds = counter.CountKinds(src)
+		}
+		modules = append(modules, module)
 	}
 	return modules
 }

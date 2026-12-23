@@ -4302,6 +4302,7 @@
     },
     "found_one": "1 trovato",
     "found_other": "{{count}} trovati",
+    "foundKind": "{{kind}}: {{count}}",
     "noImportableData": "Nessun dato importabile trovato.",
     "continueToConfig": "Vai alla configurazione →",
     "whatToImport": "Cosa importare?",

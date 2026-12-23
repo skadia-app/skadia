@@ -34,6 +34,8 @@ type categoryStats struct {
 	Found    int `json:"found"`
 	Existing int `json:"existing"`
 	New      int `json:"new"`
+	// Kinds splits the found items if the module imports several kinds.
+	Kinds []importutil.KindCount `json:"kinds,omitempty"`
 }
 
 // startImportAsync creates the job row, starts the async goroutine via runFn and writes
@@ -127,7 +129,7 @@ func buildScanResult(
 		if !m.Available {
 			continue
 		}
-		stats := categoryStats{Found: m.ItemCount}
+		stats := categoryStats{Found: m.ItemCount, Kinds: m.Kinds}
 		existing, err := existingFn(ctx, m.Name)
 		if err != nil {
 			slog.Warn(logPrefix+": existence check failed", "module", importdiag.Module(m.Name), "reason", importdiag.LogReason(err))

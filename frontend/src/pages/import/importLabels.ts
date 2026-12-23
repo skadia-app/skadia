@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 import { importReasonLabel, isImportReason } from '@/lib/importDiagnostics'
-import type { ConflictStrategy } from '@/api/importWizard'
+import type { CategoryStats, ConflictStrategy } from '@/api/importWizard'
 
 function safeBackendIdentifier(value: string): string {
   return /^[A-Za-z0-9_.:-]+$/.test(value) ? value : 'unknown'
@@ -92,8 +92,11 @@ export function importCategoryLabel(cat: string, t: TFunction): string {
     : t('importsPage.categories.unknown')
 }
 
-export function importFoundLabel(count: number, t: TFunction): string {
-  return t('importsPage.found', { count })
+export function importFoundLabel({ found, kinds = [] }: CategoryStats, t: TFunction): string {
+  return [
+    t('importsPage.found', { count: found }),
+    ...kinds.map(kind => t('importsPage.foundKind', { kind: importCategoryLabel(kind.kind, t), count: kind.found })),
+  ].join(' · ')
 }
 
 export function importJobStatusLabel(status: string | null | undefined, t: TFunction): string {

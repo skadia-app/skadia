@@ -47,6 +47,18 @@ func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
 	return found, count, firstErr
 }
 
+// CountKinds counts the gear and the parts of the export.
+func (g *GearImporter) CountKinds(src ExportSource) []importutil.KindCount {
+	count := func(file string) int {
+		rows, _ := exportRows(src, file)
+		return max(len(rows)-1, 0)
+	}
+	return []importutil.KindCount{
+		{Kind: "gear", Found: count(gearFiles[0].file) + count(gearFiles[1].file)},
+		{Kind: "parts", Found: count(partsFile)},
+	}
+}
+
 func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
 	// On a switched account each new item becomes a workshop entry from this import.
 	ctx = database.WithWorkshopSource(ctx, database.WorkshopSourceImport)
