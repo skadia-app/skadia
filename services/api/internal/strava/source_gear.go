@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 // sourceGear is one row of bikes.csv or shoes.csv with the gear it stands for.
@@ -122,4 +124,36 @@ func gearNamed(ctx context.Context, db *database.DB, userID, scope, name string,
 	var err error
 	named.ids, err = db.GearIDsByName(ctx, userID, scope, name)
 	return named, err
+}
+
+// stravaGearLookup returns a lookup of all gear that a gear name of an
+// activity can stand for.
+func stravaGearLookup(ctx context.Context, params ImportParams) (func(name string) (namedGear, error), error) {
+	var gears []sourceGear
+	for i, f := range gearFiles {
+		rows, err := exportRows(params.Source, f.file)
+		if err != nil {
+			// The gear import reports the file. The names can still be
+			// looked up in the account.
+			slog.Warn("strava activities: cannot read gear", "module", "activities", "file_index", i+1, "reason", importutil.LogReason(err))
+			continue
+		}
+		found, err := matchSourceGear(ctx, params.DB, params.UserID, f, rows)
+		if err != nil {
+			return nil, err
+		}
+		gears = append(gears, found...)
+	}
+	known := map[string]namedGear{}
+	return func(name string) (namedGear, error) {
+		named, ok := known[name]
+		if !ok {
+			var err error
+			if named, err = gearNamed(ctx, params.DB, params.UserID, "", name, gears); err != nil {
+				return named, err
+			}
+			known[name] = named
+		}
+		return named, nil
+	}, nil
 }

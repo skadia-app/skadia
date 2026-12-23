@@ -3,11 +3,14 @@ package strava
 import (
 	"maps"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
@@ -198,6 +201,73 @@ func TestGearImporterMissingColumns(t *testing.T) {
 		result, err = (&GearImporter{}).Import(t.Context(), ImportParams{Source: source, UserID: owner, DB: db})
 		if _, count := partTypes(t, db, owner); err != nil || result.Kinds[1].Failed != 1 || count != 1 {
 			t.Fatalf("import without part types: %d parts, %+v %v", count, result, err)
+		}
+	})
+}
+
+// A value the export does not list stays unknown. It is never read from the
+// first column.
+func TestActivitiesImportMissingColumns(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	owner := insertStravaTestUser(t, db)
+	svc := importer.NewService(db, nil, nil)
+	defer svc.Close()
+	source := memorySource{files: map[string][][]string{
+		"activities.csv": {{"Activity ID", "Activity Date", "Activity Type"}, {"101", "13.08.2019, 09:00:00", "Ride"}},
+	}}
+	result, err := (&ActivitiesImporter{}).Import(t.Context(), ImportParams{Source: source, UserID: owner, DB: db, ImportService: svc, Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip}})
+	if err != nil || len(result.Errors) != 0 || result.Imported != 1 {
+		t.Fatalf("import: %+v %v", result, err)
+	}
+	var values []float64
+	var title string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT ARRAY[coalesce(distance_m,0),coalesce(elevation_gain_m,0),coalesce(max_elevation_m,0),coalesce(max_speed_ms,0),
+ coalesce(avg_heart_rate,0),coalesce(max_heart_rate,0),coalesce(avg_cadence,0),coalesce(total_calories,0)]::float8[], coalesce(title,'')
+ FROM activities WHERE user_id=$1`, owner).Scan(&values, &title); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Max(values) != 0 || title == "101" {
+		t.Fatalf("values of missing columns: %v, title %q", values, title)
+	}
+}
+
+// An activity that holds only the number of its gear gets the gear that other
+// activities name together with this number.
+func TestActivitiesImportResolvesGearNumber(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	eachWorkshopState(t, db, func(t *testing.T, owner string) {
+		day := func(offset int) string {
+			return time.Now().UTC().AddDate(0, 0, offset).Format("02.01.2006, 15:04:05")
+		}
+		source := memorySource{files: map[string][][]string{
+			"bikes.csv": {{"Bike Name"}, {"Gravel"}, {"Road"}},
+			"activities.csv": {{"Activity ID", "Activity Date", "Activity Type", "Activity Name", "Activity Gear", "Gear"},
+				{"101", day(1), "Ride", "Number", "", "4711.0"},
+				{"102", day(2), "Ride", "Both", "Gravel", "4711.0"},
+				{"103", day(3), "Ride", "Other number", "", "4712.0"},
+				{"104", day(4), "Ride", "Unknown number", "", "4713.0"},
+				{"105", day(5), "Ride", "Both", "Road", "4712.0"}},
+		}}
+		svc := importer.NewService(db, nil, nil)
+		defer svc.Close()
+		params := ImportParams{Source: source, UserID: owner, DB: db, ImportService: svc, Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip}}
+		if result, err := (&GearImporter{}).Import(t.Context(), params); err != nil || result.Imported != 2 {
+			t.Fatalf("gear: %+v %v", result, err)
+		}
+		result, err := (&ActivitiesImporter{}).Import(t.Context(), params)
+		if err != nil || len(result.Errors) != 0 || result.Imported != 5 {
+			t.Fatalf("activities: %+v %v", result, err)
+		}
+		if notice := []importutil.ReviewNote{{Reason: importutil.ReviewActivityGear, Count: 1, Names: []string{"Unknown number"}}}; !reflect.DeepEqual(result.Review, notice) {
+			t.Fatalf("review: %+v", result.Review)
+		}
+		var got string
+		if err := db.Pool.QueryRow(t.Context(), `SELECT string_agg(a.title||'='||g.name,',' ORDER BY a.started_at) FROM activity_gear_assignments s
+ JOIN activities a ON a.id=s.activity_id JOIN gear g ON g.id=s.gear_id WHERE s.user_id=$1`, owner).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != "Number=Gravel,Both=Gravel,Other number=Road,Both=Road" {
+			t.Fatalf("gear of the activities: %s", got)
 		}
 	})
 }
