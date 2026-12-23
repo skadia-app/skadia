@@ -6574,6 +6574,9 @@
     },
     "editor": {
       "review": "Änderungen prüfen",
+      "errors": {
+        "above": "Kläre zuerst die Hinweise oben im Formular."
+      },
       "decimalReading": "Gelesen als {{value}}"
     },
     "identity": {
@@ -6700,6 +6703,7 @@
       "name": "Name",
       "nameRequired": "Name *",
       "nameRequiredError": "Name ist erforderlich.",
+      "typeRequiredError": "Wähle einen Typ.",
       "no": "Nein",
       "noMatches": "Keine Treffer",
       "notes": "Notizen",

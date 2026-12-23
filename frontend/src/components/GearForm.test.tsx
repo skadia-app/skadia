@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import GearForm from './GearForm'
 import type { Gear } from '@/api/types'
+import { inputClass } from './gear/workshop/controls'
 
 describe('GearForm', () => {
   it('hides custom subtype input until a type is selected in scoped create forms', () => {
@@ -163,6 +164,23 @@ describe('GearForm', () => {
     expect(screen.getByRole('option', { name: 'Fliegen (Fallschirm)' })).toBeInTheDocument()
     expect(sportSelect.querySelector('option[value="hang_gliding"]')).not.toBeInTheDocument()
     expect(sportSelect.querySelector('option[value="sky_diving"]')).not.toBeInTheDocument()
+  })
+
+  it.each(['bike.mtb', 'climbing.shoes'])('gives every field of %s the height and frame of the other forms', type => {
+    const { container } = render(
+      <GearForm
+        gear={gearFixture({ type, applicable_sport_predicates: [{ sport_type: 'cycling' }] })}
+        onSave={vi.fn()}
+        onCancel={() => {}}
+      />,
+    )
+    const fields = [...container.querySelectorAll('input:not([type=checkbox]), select, textarea')]
+    expect(fields.length).toBeGreaterThan(8)
+    const missing = fields.filter(field => inputClass.split(' ').some(name => !field.classList.contains(name)))
+    expect(missing.map(field => field.id || field.getAttribute('aria-label'))).toEqual([])
+    // The names of the fields share one size and colour.
+    const labels = [...container.querySelectorAll('label, label > span')].filter(label => !label.closest('fieldset'))
+    expect(labels.map(label => label.className).filter(name => /text-neutral|text-xs/.test(name))).toEqual([])
   })
 
   it('hides consumables from the bike type picker', () => {

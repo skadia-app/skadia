@@ -19,6 +19,13 @@ import type { SupportedLanguage } from '@/i18n/languages'
 import ComponentSlotList from '@/components/gear/ComponentSlotList'
 import { isAttributeVisible, type EvalContext } from '@/lib/gearConditionEval'
 import SearchableEnumInput from '@/components/gear/inputs/SearchableEnumInput'
+import {
+  fieldClass,
+  FormActions,
+  inputClass,
+  linkButtonClass,
+  secondaryClass,
+} from '@/components/gear/workshop/controls'
 
 // ── Scope-aware placeholders ──────────────────────────────────────────────────
 
@@ -255,20 +262,22 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     })
   }
 
+  const problem =
+    (!name.trim() && t('gearPages.form.nameRequiredError')) ||
+    (!type && !customTypeLabel.trim() && t('gearPages.form.typeRequiredError')) ||
+    (hasDuplicateDefaultPredicates ? t('workshop.editor.errors.above') : undefined)
+
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {/* Name */}
-      <div>
-        <label htmlFor="gear-name" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-          {t('gearPages.form.nameRequired')}
-        </label>
+      <div className={fieldClass}>
+        <label htmlFor="gear-name">{t('gearPages.form.nameRequired')}</label>
         <input
           id="gear-name"
           type="text"
           value={name}
           onChange={e => setName(e.target.value)}
           required
-          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+          className={inputClass}
           placeholder={t(`gearPages.form.placeholders.name.${scope}`)}
         />
       </div>
@@ -286,19 +295,14 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
       {/* Custom sub-type for schema-unknown types */}
       {showCustomSubType && (
-        <div>
-          <label
-            htmlFor="gear-sub-type"
-            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1"
-          >
-            {t('gearPages.form.subType')}
-          </label>
+        <div className={fieldClass}>
+          <label htmlFor="gear-sub-type">{t('gearPages.form.subType')}</label>
           <input
             id="gear-sub-type"
             type="text"
             value={subType}
             onChange={e => setSubType(e.target.value)}
-            className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+            className={inputClass}
             placeholder={t(`gearPages.form.placeholders.subType.${scope}`)}
           />
         </div>
@@ -308,63 +312,49 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
       {/* Brand & Model */}
       <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="gear-brand" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-            {t('gearPages.form.brand')}
-          </label>
+        <div className={fieldClass}>
+          <label htmlFor="gear-brand">{t('gearPages.form.brand')}</label>
           <input
             id="gear-brand"
             type="text"
             value={brand}
             onChange={e => setBrand(e.target.value)}
-            className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+            className={inputClass}
           />
         </div>
-        <div>
-          <label htmlFor="gear-model" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-            {t('gearPages.form.model')}
-          </label>
+        <div className={fieldClass}>
+          <label htmlFor="gear-model">{t('gearPages.form.model')}</label>
           <input
             id="gear-model"
             type="text"
             value={model}
             onChange={e => setModel(e.target.value)}
-            className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+            className={inputClass}
           />
         </div>
       </div>
 
       {/* Purchased at & Weight */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label
-            htmlFor="gear-purchased-at"
-            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1"
-          >
-            {t('gearPages.form.purchaseDate')}
-          </label>
+        <div className={fieldClass}>
+          <label htmlFor="gear-purchased-at">{t('gearPages.form.purchaseDate')}</label>
           <input
             id="gear-purchased-at"
             type="date"
             value={purchasedAt}
             onChange={e => setPurchasedAt(e.target.value)}
-            className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+            className={inputClass}
           />
         </div>
-        <div>
-          <label
-            htmlFor="gear-weight"
-            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1"
-          >
-            {t('gearPages.form.weightG')}
-          </label>
+        <div className={fieldClass}>
+          <label htmlFor="gear-weight">{t('gearPages.form.weightG')}</label>
           <input
             id="gear-weight"
             type="number"
             min={0}
             value={weightG}
             onChange={e => setWeightG(e.target.value)}
-            className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+            className={inputClass}
             placeholder={t(`gearPages.form.placeholders.weight.${scope}`)}
           />
         </div>
@@ -385,9 +375,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       {/* Slot-aware component list — only for gear types that define slots (e.g. bikes) */}
       {hasSlots && selectedSchemaType && (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {t('gearPages.components.title')}
-          </p>
+          <p className="text-sm font-medium">{t('gearPages.components.title')}</p>
           <ComponentSlotList
             gearType={selectedSchemaType}
             schema={schema}
@@ -399,26 +387,24 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       )}
 
       {/* Sport predicate assignment (Plan-1 predicate-based, GearApplicableModifierKeys) */}
-      <div>
-        <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+      <div role="group" aria-labelledby="gear-default-sports" className="space-y-2">
+        <p id="gear-default-sports" className="text-sm font-medium">
           {t('gearPages.form.defaultSports')}
-        </label>
+        </p>
         <div className="space-y-2">
           {defaultPredicateRows.map((row, index) => {
             const duplicated = duplicateDefaultRowIds.has(row.id)
             return (
               <div key={row.id} className="space-y-1">
                 <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(7rem,0.8fr))_auto] gap-2 items-end">
-                  <label className="block">
-                    <span className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                      {t('gearPages.form.sportType')}
-                    </span>
+                  <label className={fieldClass}>
+                    {t('gearPages.form.sportType')}
                     <select
                       aria-label={t('gearPages.form.defaultSportAria', { index: index + 1 })}
                       value={row.sportKey}
                       onChange={e => updateDefaultPredicate(index, { sportKey: e.target.value })}
                       aria-invalid={duplicated}
-                      className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+                      className={inputClass}
                     >
                       {sportOptions.map(option => (
                         <option key={option.value} value={option.value}>
@@ -447,7 +433,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
                     type="button"
                     aria-label={t('gearPages.form.removeDefaultAria', { index: index + 1 })}
                     onClick={() => removeDefaultPredicate(index)}
-                    className="h-10 px-3 rounded-lg text-sm text-neutral-600 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 cursor-pointer"
+                    className={secondaryClass}
                   >
                     {t('gearPages.actions.remove')}
                   </button>
@@ -458,47 +444,31 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
               </div>
             )
           })}
-          <button
-            type="button"
-            onClick={addDefaultPredicate}
-            className="text-sm font-medium text-accent-600 dark:text-orange-400 hover:underline cursor-pointer"
-          >
+          <button type="button" data-edits onClick={addDefaultPredicate} className={linkButtonClass}>
             {t('gearPages.form.addDefault')}
           </button>
         </div>
       </div>
 
       {/* Notes */}
-      <div>
-        <label htmlFor="gear-notes" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-          {t('gearPages.form.notes')}
-        </label>
+      <div className={fieldClass}>
+        <label htmlFor="gear-notes">{t('gearPages.form.notes')}</label>
         <textarea
           id="gear-notes"
           value={notes}
           onChange={e => setNotes(e.target.value)}
           rows={3}
-          className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent resize-none"
+          className={`${inputClass} resize-none`}
         />
       </div>
 
       {/* Actions */}
-      <div className="flex gap-3 justify-end pt-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="cursor-pointer px-4 py-2 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors"
-        >
-          {t('gearPages.actions.cancel')}
-        </button>
-        <button
-          type="submit"
-          disabled={isSaving || !name.trim() || (!type && !customTypeLabel.trim()) || hasDuplicateDefaultPredicates}
-          className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
-        >
-          {isSaving ? t('gearPages.actions.saving') : t('gearPages.actions.save')}
-        </button>
-      </div>
+      <FormActions
+        problem={problem}
+        busy={isSaving && t('gearPages.actions.saving')}
+        label={t('gearPages.actions.save')}
+        onClose={onCancel}
+      />
     </form>
   )
 }
@@ -513,15 +483,10 @@ function GearModifierToggles({
   const { t } = useTranslation()
   return (
     <fieldset className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 px-3 py-3">
-      <legend className="px-1 text-sm font-medium text-neutral-700 dark:text-neutral-300">
-        {t('gearPages.form.features')}
-      </legend>
+      <legend className="px-1 text-sm font-medium">{t('gearPages.form.features')}</legend>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
         {GEAR_DEFAULT_MODIFIER_KEYS.map(key => (
-          <label
-            key={key}
-            className="inline-flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300 cursor-pointer"
-          >
+          <label key={key} className="inline-flex items-center gap-2 text-sm cursor-pointer">
             <input
               type="checkbox"
               checked={values[key] === true}
@@ -780,31 +745,30 @@ function GearAttributeInput({ schema, language, attr, values, recommendedValues,
 
   if (hasOptions) {
     return (
-      <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+      <label className={fieldClass}>
         {attrLabel}
-        <div className="mt-1">
-          <SearchableEnumInput
-            id={inputId}
-            value={currentValue}
-            options={inputOptions}
-            onChange={v => onChange(attr.key, v)}
-            allowFreeText
-          />
-        </div>
+        <SearchableEnumInput
+          id={inputId}
+          value={currentValue}
+          options={inputOptions}
+          onChange={v => onChange(attr.key, v)}
+          allowFreeText
+          compact
+        />
       </label>
     )
   }
 
   // No options: text / number input
   return (
-    <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+    <label className={fieldClass}>
       {attrLabel}
       <input
         id={inputId}
         type={attr.valueType === 'number' ? 'number' : 'text'}
         value={currentValue}
         onChange={e => onChange(attr.key, e.target.value)}
-        className="mt-1 w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+        className={inputClass}
       />
     </label>
   )
@@ -870,35 +834,35 @@ function SearchableOptionSelect({
         if (!nextFocus || !e.currentTarget.contains(nextFocus)) setOpen(false)
       }}
     >
-      <label htmlFor={inputId} className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-        {label} *
-      </label>
-      <input
-        id={inputId}
-        role="combobox"
-        aria-label={label}
-        aria-expanded={open}
-        aria-controls={`${inputId}-listbox`}
-        aria-autocomplete="list"
-        value={query}
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
-        onKeyDown={e => {
-          if (e.key === 'Escape') {
-            setOpen(false)
-            e.currentTarget.blur()
-          }
-        }}
-        onChange={e => {
-          const nextQuery = e.target.value
-          setQuery(nextQuery)
-          setOpen(true)
-          if (value) onChange('')
-          onCustomValueChange?.(nextQuery.trim())
-        }}
-        placeholder={placeholder}
-        className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
-      />
+      <div className={fieldClass}>
+        <label htmlFor={inputId}>{label} *</label>
+        <input
+          id={inputId}
+          role="combobox"
+          aria-label={label}
+          aria-expanded={open}
+          aria-controls={`${inputId}-listbox`}
+          aria-autocomplete="list"
+          value={query}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onKeyDown={e => {
+            if (e.key === 'Escape') {
+              setOpen(false)
+              e.currentTarget.blur()
+            }
+          }}
+          onChange={e => {
+            const nextQuery = e.target.value
+            setQuery(nextQuery)
+            setOpen(true)
+            if (value) onChange('')
+            onCustomValueChange?.(nextQuery.trim())
+          }}
+          placeholder={placeholder}
+          className={inputClass}
+        />
+      </div>
       {open && (
         <div
           id={`${inputId}-listbox`}
@@ -958,13 +922,13 @@ function ModifierSelect({
 }) {
   const { t } = useTranslation()
   return (
-    <label className="block">
-      <span className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">{label}</span>
+    <label className={fieldClass}>
+      {label}
       <select
         aria-label={ariaLabel}
         value={value}
         onChange={e => onChange(e.target.value as ModifierChoice)}
-        className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+        className={inputClass}
       >
         <option value="any">{t('gearPages.form.modifierAny')}</option>
         <option value="true">{t('gearPages.form.yes')}</option>
