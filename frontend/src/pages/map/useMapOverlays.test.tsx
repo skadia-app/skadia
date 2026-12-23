@@ -28,7 +28,7 @@ function fakeMap() {
   const loading = new Set<string>()
   const unasked = new Set<string>()
   const events = new EventEmitter()
-  const camera = { lng: 11 }
+  const camera = { lng: 11, zoom: 9 }
   let layers: Layer[] = []
   const byId = (id: string) => layers.find(layer => layer.id === id)
   const insert = (layer: Layer, before?: string) => {
@@ -59,12 +59,13 @@ function fakeMap() {
       unasked.add(source)
       requestAnimationFrame(() => unasked.delete(source))
     },
+    getLayoutProperty: (id: string) => byId(id)!.layout.visibility,
     setPaintProperty: (id: string, name: string, value: unknown) => {
       byId(id)!.paint[name] = value
     },
     getSource: (id: string) => sources.get(id),
     getCenter: () => ({ lng: camera.lng, lat: 48 }),
-    getZoom: () => 9,
+    getZoom: () => camera.zoom,
     isSourceLoaded: (id: string) => unasked.has(id) || !loading.has(id),
     on: (event: string, listener: () => void) => events.on(event, listener),
     off: (event: string, listener: () => void) => events.off(event, listener),
@@ -100,6 +101,10 @@ function fakeMap() {
     moveTo: (lng: number) => {
       camera.lng = lng
       events.emit('moveend')
+    },
+    zoomTo: (zoom: number) => {
+      camera.zoom = zoom
+      events.emit('zoomend')
     },
     /** A new base map: everything else is gone. */
     reset: (...ids: string[]) => {
@@ -216,6 +221,41 @@ describe('overlays on the main map', () => {
     await setOwn([own(2, { enabled: false })])
     expect(order()).toEqual(['land', 'heatmap-lines'])
     expect(sources.size).toBe(0)
+  })
+
+  it('names the layers that show nothing until the map is closer', async () => {
+    const raster = { source_kind: 'raster_tiles', url_template: 'https://tiles.example.org/{z}/{x}/{y}.png' } as const
+    const near = { ...raster, min_zoom: 12 }
+    const { sources, panel, zoomTo, setOwn } = setup({
+      catalog: [instance(3, near)],
+      mine: [own(1, near), own(2, { ...raster, min_zoom: 5 }), own(4, { ...near, enabled: false })],
+    })
+    await waitFor(() => expect(sources.size).toBe(3))
+    // The map library fills in the size of the images.
+    for (const source of sources.values()) Object.assign(source, { roundZoom: true })
+    act(() => zoomTo(8))
+    expect([...panel().tooFarOut]).toEqual(['user-1'])
+    await act(async () => panel().onToggleSystemOverlay('style-3', true))
+    act(() => zoomTo(10))
+    expect([...panel().tooFarOut]).toEqual(['user-1', 'instance-style-3'])
+    const before = panel().tooFarOut
+    act(() => zoomTo(10.4))
+    expect(panel().tooFarOut).toBe(before)
+    act(() => zoomTo(10.5))
+    expect(panel().tooFarOut.size).toBe(0)
+    act(() => zoomTo(8))
+    await setOwn([])
+    act(() => zoomTo(9))
+    expect([...panel().tooFarOut]).toEqual(['instance-style-3'])
+  })
+
+  it('names a group of coverage maps that shows nothing until the map is closer', async () => {
+    const { panel, zoomTo } = setup({ caps: { coverage_tiles: true } })
+    act(() => panel().onCoverageUpdate('nature', { enabled: true }))
+    act(() => zoomTo(6))
+    expect([...panel().tooFarOut]).toEqual(['coverage-nature'])
+    act(() => zoomTo(8))
+    expect(panel().tooFarOut.size).toBe(0)
   })
 
   it('moves all layers of an own overlay together', async () => {

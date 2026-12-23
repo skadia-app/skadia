@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LayerNote } from './LayerNote'
 import { rowDragHandlers, type RowDragProps } from './useLayerDrag'
 
 function DragHandle({ dragging }: { dragging?: boolean }) {
@@ -144,6 +145,7 @@ export function LayerRow({
   opacity,
   expanded = false,
   onToggleOptions,
+  tooFarOut = false,
 }: {
   /** Missing for layers that cannot be dragged. */
   drag?: RowDragProps
@@ -159,20 +161,30 @@ export function LayerRow({
   expanded?: boolean
   /** Missing for layers without options. */
   onToggleOptions?: () => void
+  /** The layer shows nothing until the map is closer. */
+  tooFarOut?: boolean
 }) {
+  const { t } = useTranslation()
   return (
-    <div className={rowClasses(drag)} {...(drag && rowDragHandlers(drag))}>
-      {drag ? <DragHandle dragging={drag.isDragging} /> : <span className="w-3 flex-shrink-0" aria-hidden="true" />}
-      <ColorDot className={dot} />
-      <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
-        <LayerCheckbox checked={checked} onChange={onChange} />
-        <span className="truncate text-neutral-700 dark:text-neutral-200">{label}</span>
-      </label>
-      {mark}
-      {opacity !== undefined && (
-        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacity}%</span>
+    <>
+      <div className={rowClasses(drag)} {...(drag && rowDragHandlers(drag))}>
+        {drag ? <DragHandle dragging={drag.isDragging} /> : <span className="w-3 flex-shrink-0" aria-hidden="true" />}
+        <ColorDot className={dot} />
+        <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
+          <LayerCheckbox checked={checked} onChange={onChange} />
+          <span className="truncate text-neutral-700 dark:text-neutral-200">{label}</span>
+        </label>
+        {mark}
+        {opacity !== undefined && (
+          <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacity}%</span>
+        )}
+        {onToggleOptions && <OptionsButton expanded={expanded} onToggle={onToggleOptions} />}
+      </div>
+      {checked && tooFarOut && (
+        <LayerNote>
+          <p className="pb-1">{t('map.layers.zoomIn')}</p>
+        </LayerNote>
       )}
-      {onToggleOptions && <OptionsButton expanded={expanded} onToggle={onToggleOptions} />}
-    </div>
+    </>
   )
 }

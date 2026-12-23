@@ -11,12 +11,14 @@ export function CoverageRow({
   state,
   onUpdate,
   onToggleLayer,
+  tooFarOut,
 }: {
   drag: RowDragProps
   group: CoverageGroup
   state: CoverageCompositeState
   onUpdate: (key: keyof CoverageOverlayState, update: Partial<CoverageCompositeState>) => void
   onToggleLayer: (composite: keyof CoverageOverlayState, layer: string, enabled: boolean) => void
+  tooFarOut: boolean
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
@@ -44,6 +46,7 @@ export function CoverageRow({
         opacity={state.opacity}
         expanded={expanded}
         onToggleOptions={() => setExpanded(e => !e)}
+        tooFarOut={tooFarOut}
       />
       {expanded && (
         <div className="mb-1">

@@ -10,11 +10,13 @@ export function SummitsRow({
   overlayState,
   onOverlayChange,
   label,
+  tooFarOut,
 }: {
   drag: RowDragProps
   overlayState: MapOverlayState
   onOverlayChange: (key: keyof MapOverlayState, value: boolean) => void
   label: string
+  tooFarOut: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const navigate = useNavigate()
@@ -29,6 +31,7 @@ export function SummitsRow({
         label={label}
         expanded={expanded}
         onToggleOptions={() => setExpanded(e => !e)}
+        tooFarOut={tooFarOut}
       />
       {expanded && (
         <div className="ml-9 mr-2 mb-1 border-l border-neutral-200 dark:border-neutral-700 pl-3 py-1 space-y-1">

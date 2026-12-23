@@ -19,6 +19,7 @@ import type * as maplibregl from '@/lib/maplibre'
 import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 import type { TimeProgress } from './drawOverlays'
+import { useLayersTooFarOut } from './useLayersTooFarOut'
 import { useMapOverlays } from './useMapOverlays'
 
 const defaultOverlayState: MapOverlayState = {
@@ -167,6 +168,16 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
       .forEach(e => removeUserEntry(e.key))
   }, [userLayersData, userOverlaysForPicker, addUserEntry, removeUserEntry])
 
+  const idsOnMap = useMemo(
+    () =>
+      Object.fromEntries([
+        ...layerEntries.map(({ key, maplibreIds }) => [key, maplibreIds]),
+        ...overlayLayers.filter(layer => !isOwnMapLayer(layer)).map(layer => [mapLayerId(layer), [mapLayerId(layer)]]),
+      ]) as Record<string, string[]>,
+    [layerEntries, overlayLayers],
+  )
+  const tooFarOut = useLayersTooFarOut(mapRef, styleVersion, idsOnMap)
+
   const panel: LayerPanelState = {
     overlayState,
     onOverlayChange: updateOverlay,
@@ -177,6 +188,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     systemOverlayEnabled: sysOverlayEnabled,
     systemOverlayOpacity: sysOverlayOpacity,
     overlayStatus,
+    tooFarOut,
     onToggleSystemOverlay: handleToggleSystemOverlay,
     onSetSystemOverlayOpacity: handleSetSystemOverlayOpacity,
     userOverlays: userOverlaysForPicker,

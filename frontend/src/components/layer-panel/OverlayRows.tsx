@@ -41,12 +41,14 @@ export function UserLayerRow({
   status,
   onPatch,
   onLiveOpacity,
+  tooFarOut,
 }: {
   drag: RowDragProps
   layer: UserMapLayer
   status: OverlayStatus | undefined
   onPatch: (id: number, patch: UserMapLayerDisplay) => void
   onLiveOpacity: (id: number, opacity: number) => void
+  tooFarOut: boolean
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
@@ -112,6 +114,7 @@ export function UserLayerRow({
         opacity={opacityLocal}
         expanded={expanded}
         onToggleOptions={() => setExpanded(e => !e)}
+        tooFarOut={tooFarOut}
       />
       {expanded && (
         <OpacityRow
@@ -134,6 +137,7 @@ export function InstanceOverlayRow({
   opacity,
   onToggle,
   onSetOpacity,
+  tooFarOut,
 }: {
   layer: MapLayer
   status: OverlayStatus | undefined
@@ -141,6 +145,7 @@ export function InstanceOverlayRow({
   opacity: number
   onToggle: (key: string, enabled: boolean) => void
   onSetOpacity: (key: string, opacity: number) => void
+  tooFarOut: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const opacityId = useId()
@@ -155,6 +160,7 @@ export function InstanceOverlayRow({
         opacity={opacity}
         expanded={expanded}
         onToggleOptions={() => setExpanded(e => !e)}
+        tooFarOut={tooFarOut}
       />
       {expanded && (
         <OpacityRow

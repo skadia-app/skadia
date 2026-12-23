@@ -867,6 +867,7 @@
       "open": "Abrir capas",
       "close": "Cerrar capas",
       "manageLayers": "Gestionar capas",
+      "zoomIn": "Solo visible al acercar más el mapa.",
       "opacity": "Opacidad",
       "collapseOptions": "Contraer opciones",
       "expandOptions": "Expandir opciones",

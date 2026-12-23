@@ -6,7 +6,7 @@ import { lastCamera } from '@/lib/mapViewport'
 import { NO_TILE_STATUSES } from '@/lib/offlineFallbackProbe'
 import { isAuthenticatedTilePath } from '@/lib/mapRequestTransform'
 import { type MapArea, tileInMiddle } from '@/lib/mapLayerArea'
-import { clampTileZoom, fillTileTemplate, TILE_SIZE, type TileCoordinate } from '@/lib/tileTemplate'
+import { clampTileZoom, fillTileTemplate, shownZoomLevel, type TileCoordinate } from '@/lib/tileTemplate'
 import { tileAt } from '@/lib/webMercator'
 
 const TIMEOUT_MS = 15_000
@@ -53,8 +53,7 @@ export interface TestedTiles {
 
 /** The zoom level of the tiles that the main map showed last. */
 export function shownTileZoom(tileSize: number): number {
-  // The zoom of the map counts in tiles of 512 pixels, the one of smaller tiles is one higher.
-  return Math.round(lastCamera().zoom) + (tileSize === TILE_SIZE ? 1 : 0)
+  return shownZoomLevel(lastCamera().zoom, tileSize, true)
 }
 
 /** Tile in the middle of the area, or of the section the main map showed last. */

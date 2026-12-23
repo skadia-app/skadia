@@ -145,6 +145,12 @@ export function lowestTileZoom(template: string, minZoom: number | null | undefi
   return Math.max(tileAddressingPart(template).includes('{quadkey}') ? 1 : 0, minZoom ?? 0)
 }
 
+/** The zoom level of the tiles a map shows at `mapZoom`, which counts in tiles of 512 pixels. Images round it. */
+export function shownZoomLevel(mapZoom: number, tileSize: number, round: boolean): number {
+  const zoom = mapZoom + Math.log2(512 / tileSize)
+  return round ? Math.round(zoom) : Math.floor(zoom)
+}
+
 /** Whether the explicit range contains a zoom this template can request. */
 export function hasTileZoomRange(
   template: string,

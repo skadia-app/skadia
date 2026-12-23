@@ -38,6 +38,11 @@ export interface LayerPanelState {
   onSetSystemOverlayOpacity: (key: string, opacity: number) => void
   /** Of the overlays with an external vector style, by the id of the overlay on the map. */
   overlayStatus: Record<string, OverlayStatus>
+  /**
+   * The layers that show nothing until the map is closer: keys of
+   * `layerEntries`, and for the overlays of the instance their id on the map.
+   */
+  tooFarOut: ReadonlySet<string>
   userOverlays: UserMapLayer[]
   onPatchUserLayer: (id: number, patch: UserMapLayerDisplay) => void
   /** Live-preview hook: writes opacity into the local query cache
@@ -101,6 +106,7 @@ function renderLayerRow(
   visibility: (key: string) => { enabled: boolean; label: string | null },
   t: (key: string) => string,
 ): ReactNode {
+  const tooFarOut = panel.tooFarOut.has(entry.key)
   if ((SYSTEM_ABOVE_KEYS as readonly string[]).includes(entry.key)) {
     const meta = SYSTEM_ABOVE_META[entry.key as SystemAboveKey]
     const vis = visibility(meta.visKey)
@@ -113,6 +119,7 @@ function renderLayerRow(
           overlayState={panel.overlayState}
           onOverlayChange={panel.onOverlayChange}
           label={vis.label ?? t(meta.fallbackKey)}
+          tooFarOut={tooFarOut}
         />
       )
     }
@@ -123,6 +130,7 @@ function renderLayerRow(
         checked={Boolean(panel.overlayState[meta.flag])}
         onChange={v => panel.onOverlayChange(meta.flag, v)}
         label={vis.label ?? t(meta.fallbackKey)}
+        tooFarOut={tooFarOut}
       />
     )
   }
@@ -138,6 +146,7 @@ function renderLayerRow(
         state={panel.coverageState[coverageGroup.key]}
         onUpdate={panel.onCoverageUpdate}
         onToggleLayer={panel.onCoverageToggleLayer}
+        tooFarOut={tooFarOut}
       />
     )
   }
@@ -152,6 +161,7 @@ function renderLayerRow(
         status={panel.overlayStatus[userMapLayerId(userOverlay)]}
         onPatch={panel.onPatchUserLayer}
         onLiveOpacity={panel.onLiveOpacityPreview}
+        tooFarOut={tooFarOut}
       />
     )
   }
@@ -213,6 +223,7 @@ function InstanceOverlays({ panel }: { panel: LayerPanelState }) {
             opacity={panel.systemOverlayOpacity[layer.key] ?? layer.default_opacity}
             onToggle={panel.onToggleSystemOverlay}
             onSetOpacity={panel.onSetSystemOverlayOpacity}
+            tooFarOut={panel.tooFarOut.has(mapLayerId(layer))}
           />
         )}
       </MapLayerSections>
