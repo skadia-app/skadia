@@ -314,6 +314,16 @@ type MonitoringSample struct {
 	WristTemperatureC *float64  `json:"wrist_temperature_c,omitempty"`
 }
 
+// ZoneSourceManual is the source of training zones the user entered.
+const ZoneSourceManual = "manual_override"
+
+// Types of training zones.
+const (
+	ZoneTypeHR    = "hr"
+	ZoneTypePower = "power"
+	ZoneTypeSpeed = "speed"
+)
+
 // TrainingZone represents a zone configuration for a sport.
 type TrainingZone struct {
 	ID                       string    `json:"id"`

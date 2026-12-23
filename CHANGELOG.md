@@ -143,6 +143,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - Restored workout templates without a source hash can be listed and opened again.
+- An import no longer changes training zones you entered yourself. Before, a device file replaced the values, and the zones were still marked as manual. Values replaced this way cannot be recovered, so check your own zones once. Saving zones also keeps the thresholds a device stored with them.
 - When the same sensor file, course, workout or segment is imported twice at the same time, its original file is stored once. An import no longer fails because another one takes the same file name at that moment.
 - If the measurements of a Garmin sensor file cannot be stored completely, the import keeps the rest, such as the resting heart rate of the day, and the import history says that some records failed.
 - Restoring an account export keeps the saved edits of an activity available in the editor, and they can be applied right away. Before, the editor showed none. Accounts restored earlier stay as they are.
