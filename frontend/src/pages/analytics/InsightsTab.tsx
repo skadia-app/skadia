@@ -7,11 +7,13 @@ import FitnessProjection from '@/components/analytics/insights/FitnessProjection
 import TrainingClusters from '@/components/analytics/insights/TrainingClusters'
 import CorrelationsPanel from '@/components/analytics/insights/CorrelationsPanel'
 import ReadinessCardFull from '@/components/analytics/ReadinessCard'
+import { useAccountToday } from '@/providers/UserProvider'
 
 export default function InsightsTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const today = useAccountToday()
 
   const refreshMutation = useMutation({
     mutationFn: refreshInsights,
@@ -78,7 +80,7 @@ export default function InsightsTab() {
       {/* Ask the assistant */}
       <div className="flex justify-end">
         <button
-          onClick={() => navigate(`/chat?context=readiness&date=${new Date().toISOString().slice(0, 10)}`)}
+          onClick={() => navigate(`/chat?context=readiness&date=${today}`)}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium
                      hover:bg-accent/90 cursor-pointer transition-colors"
         >

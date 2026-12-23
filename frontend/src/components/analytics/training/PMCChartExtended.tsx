@@ -15,7 +15,9 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { fetchAnalyticsPMC, fetchAnalyticsPMCSplit, type PMCDay } from '@/api/analytics'
-import { toLocalISO } from '@/lib/dateUtils'
+import { presetToRange, yearOf } from '@/lib/accountDay'
+import { parseLocalISO } from '@/lib/dateUtils'
+import { useAccountToday } from '@/providers/UserProvider'
 import { useChangepoints, changepointsToMarkLines } from '@/components/analytics/ChangepointMarkers'
 import { useECharts } from '@/hooks/useECharts'
 import { cn } from '@/lib/utils'
@@ -62,35 +64,6 @@ function getSportGroupLabel(key: string, t: ReturnType<typeof useTranslation>['t
 
 function getSportGroupColor(key: string): string {
   return SPORT_GROUP_COLORS[key] ?? '#6b7280'
-}
-
-function getDateRange(range: TimeRange): { from: string; to: string } {
-  if (range === 'ly') {
-    const year = new Date().getFullYear() - 1
-    return { from: `${year}-01-01`, to: `${year}-12-31` }
-  }
-  const to = new Date()
-  const from = new Date()
-  switch (range) {
-    case '1m':
-      from.setMonth(from.getMonth() - 1)
-      break
-    case '3m':
-      from.setMonth(from.getMonth() - 3)
-      break
-    case '6m':
-      from.setMonth(from.getMonth() - 6)
-      break
-    case '1y':
-      from.setFullYear(from.getFullYear() - 1)
-      break
-    case 'all':
-      return { from: '0001-01-01', to: toLocalISO(to) }
-  }
-  return {
-    from: toLocalISO(from),
-    to: toLocalISO(to),
-  }
 }
 
 function acwrStatusColor(status: string): string {
@@ -170,7 +143,7 @@ export default function PMCChartExtended() {
   const [isCustomRange, setIsCustomRange] = useState(false)
   const [isZoomed, setIsZoomed] = useState(false)
   const chartInstanceRef = useRef<echarts.ECharts | null>(null)
-  const today = toLocalISO(new Date())
+  const today = useAccountToday()
   const ctlCombinedLabel = t('analyticsPmc.series.ctlCombined')
   const ctlFitnessLabel = t('analyticsPmc.series.ctlFitness')
   const atlFatigueLabel = t('analyticsPmc.series.atlFatigue')
@@ -188,8 +161,8 @@ export default function PMCChartExtended() {
     if (isCustomRange && localFrom && localTo) {
       return { from: localFrom, to: localTo }
     }
-    return getDateRange(range)
-  }, [range, isCustomRange, localFrom, localTo])
+    return presetToRange(range, today)
+  }, [range, isCustomRange, localFrom, localTo, today])
 
   const handleRangeClick = (r: TimeRange) => {
     setRange(r)
@@ -683,7 +656,7 @@ export default function PMCChartExtended() {
               <button
                 key={r}
                 onClick={() => handleRangeClick(r)}
-                title={t(`analyticsPmc.rangeTooltips.${r}`, { year: new Date().getFullYear() - 1 })}
+                title={t(`analyticsPmc.rangeTooltips.${r}`, { year: yearOf(today) - 1 })}
                 className={
                   r === range && !isCustomRange
                     ? 'px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
@@ -775,9 +748,8 @@ export default function PMCChartExtended() {
         (() => {
           const days = effectiveCombinedData?.days ?? []
           const lastDate = days[days.length - 1]?.date
-          const todayISO = new Date().toISOString().slice(0, 10)
-          const isHistorical = lastDate && lastDate !== todayISO
-          const dateSuffix = isHistorical ? ` (${new Date(lastDate).toLocaleDateString(locale)})` : ''
+          const isHistorical = lastDate && lastDate !== today
+          const dateSuffix = isHistorical ? ` (${parseLocalISO(lastDate).toLocaleDateString(locale)})` : ''
           return (
             <div className="flex items-center gap-2 flex-wrap">
               {/* CTL / ATL / TSB badges */}

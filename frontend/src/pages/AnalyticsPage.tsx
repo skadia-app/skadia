@@ -12,7 +12,8 @@ import TagFilterInput from '@/components/TagFilterInput'
 import type { TagFilter } from '@/components/TagFilterInput'
 import GearFilterInput from '@/components/GearFilterInput'
 import type { GearFilter } from '@/components/GearFilterInput'
-import { toLocalISO } from '@/lib/dateUtils'
+import { addDays } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, type CapabilityKey } from '@/lib/deploymentCapabilities'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -34,10 +35,6 @@ const DATE_PRESETS: { labelKey: string; days: number | null }[] = [
   { labelKey: 'year1', days: 365 },
   { labelKey: 'all', days: null },
 ]
-
-function toISODate(d: Date): string {
-  return toLocalISO(d)
-}
 
 // ── Sport Type Selector (checkbox tree — matches ActivityFilters layout) ─────
 
@@ -340,14 +337,12 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
     setPresets(getPresets())
   }
 
+  const today = useAccountToday()
   const applyDatePreset = (days: number | null) => {
     if (days === null) {
       onFilterChange({ from: '', to: '' })
     } else {
-      const to = new Date()
-      const from = new Date()
-      from.setDate(from.getDate() - days)
-      onFilterChange({ from: toISODate(from), to: toISODate(to) })
+      onFilterChange({ from: addDays(today, -days), to: today })
     }
   }
 

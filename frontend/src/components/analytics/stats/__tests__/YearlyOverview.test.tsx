@@ -11,6 +11,7 @@ const mockUserPrefs = vi.hoisted(() => ({ locale: 'en', units: 'imperial' }))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
+  useAccountToday: () => '2031-06-15',
 }))
 
 vi.mock('@/lib/analyticsFilters', () => ({
@@ -51,8 +52,8 @@ describe('YearlyOverview unit preferences', () => {
     mockUserPrefs.units = 'imperial'
     const rows: YearlyOverviewRow[] = [
       {
-        year: new Date().getFullYear(),
-        month: new Date().getMonth() + 1,
+        year: 2031,
+        month: 6,
         count: 1,
         distance_m: 1609.344,
         elevation_m: 100,

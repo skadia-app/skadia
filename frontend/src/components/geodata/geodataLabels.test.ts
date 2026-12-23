@@ -2,10 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import {
   REGION_NAME_KEY_IDS,
-  addDays,
   areaErrorText,
   areaName,
-  dayIn,
   earliestPlanDay,
   expertActionErrorText,
   featureHelp,
@@ -22,6 +20,7 @@ import {
   stepLabel,
 } from './geodataLabels'
 import { ApiError } from '@/api/client'
+import { addDays, dayIn } from '@/lib/accountDay'
 import {
   BACKEND_API_ERROR_CODES,
   BACKEND_AREA_ERROR_CODES,

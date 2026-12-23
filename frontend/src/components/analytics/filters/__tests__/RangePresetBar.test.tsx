@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom'
-import RangePresetBar, { type Preset, type DateRange, type PresetValue } from '../RangePresetBar'
+import RangePresetBar, { type Preset, type PresetValue } from '../RangePresetBar'
+import type { DateRange } from '@/lib/accountDay'
 
 // Mock DateRangePicker so we can assert it mounts without running the real calendar.
 vi.mock('@/components/DateRangePicker', () => ({

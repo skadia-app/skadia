@@ -3,9 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { fetchYearlyOverview } from '@/api/analytics'
 import type { YearlyOverviewRow } from '@/api/analytics'
+import { yearOf } from '@/lib/accountDay'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { fmtDuration } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useAccountToday } from '@/providers/UserProvider'
 
 const MONTH_LABEL_KEYS = [
   'analyticsTrainingStats.months.short.jan',
@@ -70,8 +72,9 @@ export default function YearlyOverview() {
   const { options, formatDistance, formatElevation } = useUnitFormatters()
   const { toQueryString } = useAnalyticsFilters()
   const params = toQueryString()
-  const currentYear = new Date().getFullYear()
-  const currentMonth = new Date().getMonth() + 1
+  const today = useAccountToday()
+  const currentYear = yearOf(today)
+  const currentMonth = Number(today.slice(5, 7))
 
   const { data, isLoading, isError } = useQuery<YearlyOverviewRow[]>({
     queryKey: ['yearly-overview', params],

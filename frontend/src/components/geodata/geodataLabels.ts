@@ -14,7 +14,7 @@ import {
   geodataApiErrorDetails,
   geodataApiStatus,
 } from '@/api/geodata'
-import { browserTimeZone, isValidTimeZone, zonedDate } from '@/lib/taskSchedule'
+import { addDays, dayIn, knownZone } from '@/lib/accountDay'
 
 function locale(): string {
   return i18n.language || 'de'
@@ -78,22 +78,6 @@ export function formatDateTime(iso: string | null | undefined, now: Date = new D
 const DAY_MS = 86_400_000
 
 // ── Days of planned changes ──────────────────────────────────────────────────
-
-/** A time zone the browser knows, else undefined (the browser's own zone). */
-function knownZone(timeZone: string | null | undefined): string | undefined {
-  return timeZone && isValidTimeZone(timeZone) ? timeZone : undefined
-}
-
-/** Calendar day `YYYY-MM-DD` of `at` in `timeZone` (the browser's zone when absent or unknown). */
-export function dayIn(at: Date, timeZone?: string | null): string {
-  return zonedDate(at, knownZone(timeZone) ?? browserTimeZone())
-}
-
-/** The day `days` after `day` (`YYYY-MM-DD`). */
-export function addDays(day: string, days: number): string {
-  const [y, m, d] = day.split('-').map(Number)
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
-}
 
 /** Earliest day a change can be planned for: tomorrow in the zone of the tasks. */
 export function earliestPlanDay(now: Date = new Date(), timeZone?: string | null): string {

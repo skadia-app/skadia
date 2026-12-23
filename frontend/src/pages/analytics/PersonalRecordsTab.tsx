@@ -27,6 +27,8 @@ import {
   matchesSportGroup,
   type MainCategory,
 } from '@/lib/recordsConstants'
+import { yearOf } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { HighlightBanner } from '@/components/records/HighlightBanner'
 import { SportCard } from '@/components/records/SportCard'
@@ -37,14 +39,6 @@ import { SubFilterPills } from '@/components/records/SubFilterPills'
 import { PowerDurationChart } from '@/components/records/PowerDurationChart'
 import { SegmentSection } from '@/components/records/SegmentSection'
 import { PRProgressionChart } from '@/components/records/PRProgressionChart'
-
-const CURRENT_YEAR = new Date().getFullYear()
-const YEAR_OPTIONS = [
-  { value: '' },
-  { value: String(CURRENT_YEAR) },
-  { value: String(CURRENT_YEAR - 1) },
-  { value: String(CURRENT_YEAR - 2) },
-]
 
 // ── Excluded List ──────────────────────────────────────────────────────────
 
@@ -122,6 +116,7 @@ export default function PersonalRecordsTab() {
   const mainCategory = (searchParams.get('sport') as MainCategory) ?? null
   const rawSubFilter = searchParams.get('sub') ?? null
   const year = searchParams.get('year') ?? ''
+  const thisYear = yearOf(useAccountToday())
   const categoryTab = searchParams.get('tab') ?? 'distanz'
 
   const subFilter = useMemo(() => {
@@ -398,9 +393,10 @@ export default function PersonalRecordsTab() {
             'focus:outline-none focus:ring-2 focus:ring-orange-500/30',
           )}
         >
-          {YEAR_OPTIONS.map(opt => (
-            <option key={opt.value} value={opt.value}>
-              {opt.value || t('analyticsTrainingStats.records.allYears')}
+          <option value="">{t('analyticsTrainingStats.records.allYears')}</option>
+          {[thisYear, thisYear - 1, thisYear - 2].map(y => (
+            <option key={y} value={String(y)}>
+              {y}
             </option>
           ))}
         </select>

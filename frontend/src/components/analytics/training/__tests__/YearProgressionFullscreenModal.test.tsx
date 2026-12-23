@@ -8,6 +8,7 @@ const userPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' as 'metric' 
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => userPrefs,
+  useAccountToday: () => '2026-06-15',
 }))
 
 // ── ResizeObserver stub (not available in jsdom) ──────────────────────────────

@@ -1,28 +1,20 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
-import { toLocalISO } from '@/lib/dateUtils'
-
-interface HealthRange {
-  from: string
-  to: string
-}
+import { presetToRange, type DateRange } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 
 interface HealthRangeContextValue {
   from: string
   to: string
-  setRange: (r: HealthRange) => void
+  setRange: (r: DateRange) => void
 }
 
 const HealthRangeContext = createContext<HealthRangeContextValue | null>(null)
 
-function defaultRange(): HealthRange {
-  const to = new Date()
-  const from = new Date()
-  from.setDate(from.getDate() - 30)
-  return { from: toLocalISO(from), to: toLocalISO(to) }
-}
-
 export function HealthRangeProvider({ children }: { children: ReactNode }) {
-  const [range, setRange] = useState<HealthRange>(defaultRange)
+  const today = useAccountToday()
+  // The default follows the day. A chosen range stays as chosen.
+  const [chosen, setRange] = useState<DateRange | null>(null)
+  const range = chosen ?? presetToRange('30d', today)
 
   return (
     <HealthRangeContext.Provider value={{ from: range.from, to: range.to, setRange }}>

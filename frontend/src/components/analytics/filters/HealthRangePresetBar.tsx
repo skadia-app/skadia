@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import RangePresetBar, { type Preset, type PresetValue, type DateRange } from './RangePresetBar'
+import type { DateRange } from '@/lib/accountDay'
+import RangePresetBar, { type Preset, type PresetValue } from './RangePresetBar'
 import { useHealthRange } from './HealthRangeContext'
 
 const HEALTH_PRESETS: { value: PresetValue; labelKey: string }[] = [

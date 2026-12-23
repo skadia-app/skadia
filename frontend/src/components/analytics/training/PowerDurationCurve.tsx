@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQueries } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
@@ -15,6 +15,8 @@ import { getPowerCurve } from '@/api/activities'
 import type { PDCParams } from '@/api/activities'
 import type { PowerCurvePoint } from '@/api/types'
 import { useECharts } from '@/hooks/useECharts'
+import { presetToRange } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
 import { escapeHtml } from '@/lib/html'
 
@@ -29,19 +31,10 @@ echarts.use([
   CanvasRenderer,
 ])
 
-const currentYear = new Date().getFullYear()
-
-const DEFAULT_CURVES: Array<{ labelKey: string; color: string; params: PDCParams }> = [
-  { labelKey: 'analyticsTrainingStats.powerDuration.curves.thisYear', color: '#F59E0B', params: { period: 'ytd' } },
-  {
-    labelKey: 'analyticsTrainingStats.powerDuration.curves.lastYear',
-    color: '#6366F1',
-    params: {
-      from: `${currentYear - 1}-01-01`,
-      to: `${currentYear - 1}-12-31`,
-    },
-  },
-  { labelKey: 'analyticsTrainingStats.powerDuration.curves.last90Days', color: '#10B981', params: { period: '90d' } },
+const CURVES = [
+  { labelKey: 'analyticsTrainingStats.powerDuration.curves.thisYear', color: '#F59E0B' },
+  { labelKey: 'analyticsTrainingStats.powerDuration.curves.lastYear', color: '#6366F1' },
+  { labelKey: 'analyticsTrainingStats.powerDuration.curves.last90Days', color: '#10B981' },
 ]
 
 const DURATION_LABELS: Record<number, string> = {
@@ -65,23 +58,15 @@ function formatDuration(s: number): string {
 
 export default function PowerDurationCurve() {
   const { t } = useTranslation()
-  const query0 = useQuery({
-    queryKey: ['power-curve', DEFAULT_CURVES[0].labelKey, DEFAULT_CURVES[0].params],
-    queryFn: () => getPowerCurve(DEFAULT_CURVES[0].params),
-    staleTime: 5 * 60 * 1000,
+  const today = useAccountToday()
+  const curveParams: PDCParams[] = [{ period: 'ytd' }, presetToRange('ly', today), { period: '90d' }]
+  const queries = useQueries({
+    queries: CURVES.map((curve, i) => ({
+      queryKey: ['power-curve', curve.labelKey, curveParams[i]],
+      queryFn: () => getPowerCurve(curveParams[i]),
+      staleTime: 5 * 60 * 1000,
+    })),
   })
-  const query1 = useQuery({
-    queryKey: ['power-curve', DEFAULT_CURVES[1].labelKey, DEFAULT_CURVES[1].params],
-    queryFn: () => getPowerCurve(DEFAULT_CURVES[1].params),
-    staleTime: 5 * 60 * 1000,
-  })
-  const query2 = useQuery({
-    queryKey: ['power-curve', DEFAULT_CURVES[2].labelKey, DEFAULT_CURVES[2].params],
-    queryFn: () => getPowerCurve(DEFAULT_CURVES[2].params),
-    staleTime: 5 * 60 * 1000,
-  })
-
-  const queries = [query0, query1, query2]
   const isLoading = queries.some(q => q.isLoading)
   const hasData = queries.some(q => (q.data?.points?.length ?? 0) > 0)
 
@@ -89,7 +74,7 @@ export default function PowerDurationCurve() {
     () => {
       if (!hasData) return { series: [] }
 
-      const series = DEFAULT_CURVES.map((curve, i) => {
+      const series = CURVES.map((curve, i) => {
         const points = queries[i].data?.points
         if (!points?.length) return null
         return {
@@ -150,10 +135,7 @@ export default function PowerDurationCurve() {
         xAxis: {
           type: 'log',
           min: 1,
-          max: Math.max(
-            3600,
-            ...[query0, query1, query2].flatMap(q => q.data?.points?.map((p: PowerCurvePoint) => p.duration_s) ?? []),
-          ),
+          max: Math.max(3600, ...queries.flatMap(q => q.data?.points?.map((p: PowerCurvePoint) => p.duration_s) ?? [])),
           name: t('analyticsTrainingStats.metrics.duration'),
           nameTextStyle: { fontSize: 10, color: '#6b7280' },
           nameLocation: 'end',
@@ -175,7 +157,7 @@ export default function PowerDurationCurve() {
         series,
       }
     },
-    [query0.data, query1.data, query2.data, hasData, t], // eslint-disable-line react-hooks/exhaustive-deps
+    [...queries.map(q => q.data), hasData, t], // eslint-disable-line react-hooks/exhaustive-deps
     chart => {
       const maxDuration = Math.max(
         3600,
