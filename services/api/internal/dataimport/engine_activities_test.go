@@ -3,6 +3,7 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -254,13 +255,13 @@ func TestActivityLiftCandidatesImportRoundtripPreservesRejectedByUser(t *testing
 
 	var rejected bool
 	var source string
-	var activityID string
+	var activityID, candidateID string
 	if err := pool.QueryRow(ctx, `
-		SELECT lc.rejected_by_user, lc.source, lc.activity_id::text
+		SELECT lc.rejected_by_user, lc.source, lc.activity_id::text, lc.id::text
 		FROM activity_lift_candidates lc
 		JOIN activities a ON a.id = lc.activity_id
 		WHERE a.user_id = $1 AND a.title = 'Rejected Lift Import'
-	`, userID).Scan(&rejected, &source, &activityID); err != nil {
+	`, userID).Scan(&rejected, &source, &activityID, &candidateID); err != nil {
 		t.Fatalf("query imported lift candidate: %v", err)
 	}
 	if !rejected {
@@ -271,6 +272,36 @@ func TestActivityLiftCandidatesImportRoundtripPreservesRejectedByUser(t *testing
 	}
 	if activityID == actOldID {
 		t.Fatal("activity_id was not remapped from the source export UUID")
+	}
+
+	// Verify the imported row through the same account-bound reader as the API.
+	// A successful owner read prevents a missing grant from passing as isolation.
+	db := &database.DB{Pool: pool}
+	filter := database.LiftCandidateFilter{IncludeRejected: true}
+	candidates, err := db.GetLiftCandidates(ctx, activityID, userID, filter)
+	if err != nil {
+		t.Fatalf("read imported lift candidate as owner: %v", err)
+	}
+	if len(candidates) != 1 {
+		t.Fatalf("owner read returned %d candidates, want 1", len(candidates))
+	}
+	candidate := candidates[0]
+	if candidate.ID != candidateID || candidate.ActivityID != activityID ||
+		!candidate.RejectedByUser || candidate.Confirmed || candidate.Source != "heuristic" ||
+		candidate.DurationS != 300 || candidate.AscentM != 42.5 {
+		t.Fatalf("account reader changed the imported candidate: %+v", candidate)
+	}
+	if candidate.SegmentEffortID != nil || candidate.OsmName != nil || candidate.OsmAerialway != nil {
+		t.Fatalf("imported candidate gained an absent segment reference or label: %+v", candidate)
+	}
+	visible, err := db.GetLiftCandidates(ctx, activityID, userID, database.LiftCandidateFilter{})
+	if err != nil || len(visible) != 0 {
+		t.Fatalf("default filter exposed a rejected imported candidate: %d rows, error %v", len(visible), err)
+	}
+	foreign := createTestUser(t, pool)
+	visible, err = db.GetLiftCandidates(ctx, activityID, foreign, filter)
+	if !errors.Is(err, database.ErrActivityNotFound) || len(visible) != 0 {
+		t.Fatalf("foreign read after import: %d rows, error %v, want activity not found", len(visible), err)
 	}
 }
 

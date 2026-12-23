@@ -2,12 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
@@ -40,31 +42,23 @@ func (h *Handler) GetLiftDetectionConfig(w http.ResponseWriter, r *http.Request)
 	}
 	activityID := chi.URLParam(r, "id")
 
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
-	if err != nil {
-		slog.Error("GetLiftDetectionConfig: get activity failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
-		return
-	}
-	if activity == nil || activity.UserID != userID {
+	settings, err := h.DB.GetOwnedActivityLiftSettings(r.Context(), userID, activityID)
+	if errors.Is(err, database.ErrActivityNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
-
-	settings, err := h.DB.GetEnrichmentSettings(r.Context(), userID)
 	if err != nil {
-		slog.Error("GetLiftDetectionConfig: get enrichment settings failed", "error", err)
+		slog.Error("GetLiftDetectionConfig: read activity settings failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-
-	overrideOSM := activity.LiftDetectionOSMOverride
-	overrideHeuristic := activity.LiftDetectionHeuristicOverride
+	overrideOSM := settings.OSMOverride
+	overrideHeuristic := settings.HeuristicOverride
 
 	effective := lifts.EffectiveLiftDetectionOpts(
-		settings.EnableLiftDetection,
-		settings.EnableLiftDetectionOSM,
-		settings.EnableLiftDetectionHeuristic,
+		settings.Enabled,
+		settings.OSM,
+		settings.Heuristic,
 		overrideOSM,
 		overrideHeuristic,
 	)
@@ -73,10 +67,10 @@ func (h *Handler) GetLiftDetectionConfig(w http.ResponseWriter, r *http.Request)
 	}
 
 	resp := liftDetectionConfigResponse{
-		MasterEnabled: settings.EnableLiftDetection,
+		MasterEnabled: settings.Enabled,
 		UserSetting: liftDetectionPair{
-			OSM:       settings.EnableLiftDetectionOSM,
-			Heuristic: settings.EnableLiftDetectionHeuristic,
+			OSM:       settings.OSM,
+			Heuristic: settings.Heuristic,
 		},
 		Override: liftDetectionOverride{
 			OSM:       overrideOSM,

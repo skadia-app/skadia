@@ -62,6 +62,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Lift candidates and effective lift settings are read in one account-bound snapshot. Reading default settings no longer creates a settings row. Optional lift labels require a matching own effort and a visible segment.
 - A new privacy zone also covers segments you have already published or shared. When you add, enlarge, move, switch on or import a zone, your segments in the added area become private. Skadia names them after saving and in a notification, and the segment list has a filter for them. On the page of each segment you can share it again or keep it private. Deleting a zone does not show a segment again.
 - `POST` and `PUT /api/v1/privacy-zones` name the segments that became private in `hidden_segments`. Your own segments contain `zone_hidden_at` while a zone keeps them private, and `GET /api/v1/segments?zone_hidden=true` lists them.
 - Skadia asks for a confirmation when a segment that others will see lies in one of your active privacy zones: when you create, share or publish it, and when you change its course or restore an earlier version. The course and checkpoints of the segment itself count, no matter which activity they came from. The confirmation holds for one request. Without it the API returns `409` with the code `segment_publish_privacy_confirmation_required`; the field that confirms is `privacy_zone_confirmed` everywhere, and `source_activity_publish_confirmed` still works for creating and publishing.

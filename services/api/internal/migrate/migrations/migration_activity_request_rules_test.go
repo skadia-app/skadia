@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
+	exec(liftDown)
 	_, recordingsDown := migrationSQLFilesByTopic(t, "activity_recordings_view")
 	exec(recordingsDown) // The view grants read access to the request role.
 	_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
@@ -95,6 +97,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
+			exec("later lift reads downgrade", liftDown)
 			_, recordingsDown := migrationSQLFilesByTopic(t, "activity_recordings_view")
 			exec("later recordings view downgrade", recordingsDown)
 			_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
@@ -207,6 +211,10 @@ func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testin
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
+			if _, err := tx.Exec(ctx, liftDown); err != nil {
+				t.Fatal(err)
+			}
 			_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
 			if _, err := tx.Exec(ctx, bestEffortDown); err != nil {
 				t.Fatal(err)

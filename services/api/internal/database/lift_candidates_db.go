@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // DeleteActivityLiftCandidates removes all lift candidates for an activity (Stage 2 data).
@@ -14,10 +16,10 @@ func (db *DB) DeleteActivityLiftCandidates(ctx context.Context, activityID strin
 
 // LiftCandidate represents an unconfirmed lift ride detected by ML.
 //
-// OsmName / OsmAerialway are populated only when source='osm' and the row
-// chains through segment_efforts → segments → osm_lifts. They are nil for
-// heuristic candidates and for OSM rows whose segment_effort_id has been
-// detached. Frontend filters on a whitelist of known aerialway values; raw
+// OsmName / OsmAerialway are optional for either source. They are populated
+// only through a visible, same-account segment effort and segment. Missing
+// or detached references retain the candidate with no labels. The frontend
+// filters a whitelist of known aerialway values; raw
 // values are forwarded as-is so the whitelist can evolve without a backend
 // release.
 type LiftCandidate struct {
@@ -44,9 +46,21 @@ type LiftCandidateFilter struct {
 }
 
 func (db *DB) GetLiftCandidates(ctx context.Context, activityID, userID string, filter LiftCandidateFilter) ([]LiftCandidate, error) {
-	// LEFT JOINs so heuristic candidates (segment_effort_id IS NULL) and OSM
-	// rows whose segments / osm_lifts row was meanwhile dropped still come
-	// back with NULL osm_name / osm_aerialway rather than being filtered out.
+	var result []LiftCandidate
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := db.withRequestTxOptions(ctx, userID, opts, activityID, readOwnedActivity(ctx, activityID, func(tx pgx.Tx) error {
+		var err error
+		result, err = getLiftCandidates(ctx, tx, activityID, filter)
+		return err
+	}))
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func getLiftCandidates(ctx context.Context, tx pgx.Tx, activityID string, filter LiftCandidateFilter) ([]LiftCandidate, error) {
+	// Labels are optional and never decide whether a visible candidate exists.
 	query := `
 		SELECT
 			alc.id::text,
@@ -62,22 +76,13 @@ func (db *DB) GetLiftCandidates(ctx context.Context, activityID, userID string, 
 			alc.rejected_by_user,
 			alc.source,
 			alc.segment_effort_id::text,
-			ol.name,
-			ol.aerialway
-		FROM activity_lift_candidates alc
-		JOIN activities a ON a.id = alc.activity_id
-		LEFT JOIN segment_efforts se ON se.id = alc.segment_effort_id
-		LEFT JOIN segments s ON s.id = se.segment_id
-		LEFT JOIN LATERAL (
-			SELECT name, aerialway
-			FROM osm_lifts
-			WHERE osm_id = s.osm_lift_id
-			ORDER BY (name IS NULL), (aerialway IS NULL), ST_Length(geom) DESC, COALESCE(source_region, '')
-			LIMIT 1
-		) ol ON true
-		WHERE alc.activity_id = $1 AND a.user_id = $2
+			label.osm_name,
+			label.osm_aerialway
+		FROM public.activity_lift_candidates alc
+		LEFT JOIN public.skadia_activity_lift_labels AS label ON label.candidate_id = alc.id
+		WHERE alc.activity_id = $1
 	`
-	args := []any{activityID, userID}
+	args := []any{activityID}
 	if filter.Source != "" {
 		args = append(args, filter.Source)
 		query += fmt.Sprintf(" AND alc.source = $%d", len(args))
@@ -87,7 +92,7 @@ func (db *DB) GetLiftCandidates(ctx context.Context, activityID, userID string, 
 	}
 	query += " ORDER BY alc.started_at"
 
-	rows, err := db.Pool.Query(ctx, query, args...)
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

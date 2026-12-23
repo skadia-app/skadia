@@ -84,19 +84,13 @@ func (h *Handler) GetLiftCandidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	activityID := chi.URLParam(r, "id")
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get activity for lift candidates failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
-		return
-	}
-	if activity == nil || activity.UserID != userID {
+	candidates, err := h.DB.GetLiftCandidates(r.Context(), activityID, userID, filter)
+	if errors.Is(err, database.ErrActivityNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
-
-	candidates, err := h.DB.GetLiftCandidates(r.Context(), activityID, userID, filter)
 	if err != nil {
+		slog.Error("get activity lift candidates failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}

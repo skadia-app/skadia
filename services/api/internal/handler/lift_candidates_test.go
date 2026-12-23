@@ -387,3 +387,104 @@ func TestGetUnifiedLiftCandidates_DefaultReturnsOnlyNonRejected(t *testing.T) {
 		t.Errorf("default response returned a rejected candidate")
 	}
 }
+
+func TestGetLiftCandidates_LabelsRequireMatchingVisibleEffort(t *testing.T) {
+	h, db := liftCandidatesHandlerSetup(t)
+	owner := insertTestUser(t, db.Pool)
+	other := insertTestUser(t, db.Pool)
+	activity := insertMinimalActivity(t, db, owner)
+	foreign := insertMinimalActivity(t, db, other)
+	start := time.Now().UTC().Truncate(time.Second)
+	effort := insertLiftSegmentEffort(t, db, owner, activity, start)
+	foreignEffort := insertLiftSegmentEffort(t, db, other, foreign, start)
+	var segment string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT segment_id FROM segment_efforts WHERE id=$1`, effort).Scan(&segment); err != nil {
+		t.Fatal(err)
+	}
+	const osmID = 780002
+	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO osm_lifts(osm_id,name,aerialway,geom,source_region)
+        VALUES($1,'Synthetic gondola','gondola',ST_GeomFromText('LINESTRING(1 1,1.01 1.01)',4326),$2)`, osmID, segment); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM osm_lifts WHERE source_region=$1`, segment)
+	})
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET osm_lift_id=$1 WHERE id=$2`, osmID, segment); err != nil {
+		t.Fatal(err)
+	}
+	own := insertUnifiedLiftCandidate(t, db, activity, start, "heuristic", false, &effort)
+	detached := uuid.NewString()
+	insertUnifiedLiftCandidate(t, db, activity, start.Add(time.Minute), "osm", false, &detached)
+	insertUnifiedLiftCandidate(t, db, activity, start.Add(2*time.Minute), "osm", false, &foreignEffort)
+	response := callUnifiedLiftCandidates(t, h, owner, activity, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("candidate read: HTTP %d", response.Code)
+	}
+	rows := decodeUnifiedLiftCandidates(t, response)
+	if len(rows) != 3 || rows[0].ID != own || rows[0].OsmName == nil || *rows[0].OsmName != "Synthetic gondola" {
+		t.Fatalf("linked heuristic candidate lost label: %+v", rows)
+	}
+	for _, row := range rows[1:] {
+		if row.OsmName != nil || row.OsmAerialway != nil || row.SegmentEffortID == nil {
+			t.Fatalf("optional reference changed candidate contract: %+v", row)
+		}
+	}
+	// Effort UUIDs alone are not unique on the time-partitioned table.
+	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO segment_efforts(id,segment_id,segment_version_id,activity_id,user_id,started_at,elapsed_time_s)
+        SELECT id,segment_id,segment_version_id,activity_id,user_id,started_at+interval '1 second',elapsed_time_s
+        FROM segment_efforts WHERE id=$1 AND activity_id=$2`, effort, activity); err != nil {
+		t.Fatal(err)
+	}
+	response = callUnifiedLiftCandidates(t, h, owner, activity, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("ambiguous effort read: HTTP %d", response.Code)
+	}
+	rows = decodeUnifiedLiftCandidates(t, response)
+	if len(rows) != 3 || rows[0].ID != own || rows[0].OsmName != nil || rows[0].OsmAerialway != nil || rows[0].SegmentEffortID == nil || *rows[0].SegmentEffortID != effort {
+		t.Fatal("ambiguous effort must retain exactly one candidate and its raw reference without a label")
+	}
+	if _, err := db.Pool.Exec(t.Context(), `DELETE FROM segment_efforts WHERE id=$1 AND activity_id=$2 AND started_at=$3`, effort, activity, start.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// A linked segment can cease to be visible without hiding its candidate.
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility='private',created_by=$1 WHERE id=$2`, other, segment); err != nil {
+		t.Fatal(err)
+	}
+	response = callUnifiedLiftCandidates(t, h, owner, activity, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("private segment read: HTTP %d", response.Code)
+	}
+	rows = decodeUnifiedLiftCandidates(t, response)
+	if len(rows) != 3 || rows[0].OsmName != nil || rows[0].OsmAerialway != nil {
+		t.Fatal("private segment label should be absent, candidate retained")
+	}
+	scope := uuid.NewString()
+	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO object_access_scopes(id,owner_kind,owner_user_id,scope_kind) VALUES($1,'user',$2,'manual')`, scope, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO object_access_grants(access_scope_id,principal_kind,principal_user_id,permission) VALUES($1,'user',$2,'view')`, scope, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE segments SET visibility='shared',access_scope_id=$1 WHERE id=$2`, scope, segment); err != nil {
+		t.Fatal(err)
+	}
+	response = callUnifiedLiftCandidates(t, h, owner, activity, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("shared segment read: HTTP %d", response.Code)
+	}
+	rows = decodeUnifiedLiftCandidates(t, response)
+	if len(rows) != 3 || rows[0].OsmName == nil || *rows[0].OsmName != "Synthetic gondola" {
+		t.Fatal("active personal grant must preserve the label")
+	}
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE object_access_grants SET revoked_at=now() WHERE access_scope_id=$1`, scope); err != nil {
+		t.Fatal(err)
+	}
+	response = callUnifiedLiftCandidates(t, h, owner, activity, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("revoked segment read: HTTP %d", response.Code)
+	}
+	rows = decodeUnifiedLiftCandidates(t, response)
+	if len(rows) != 3 || rows[0].OsmName != nil {
+		t.Fatal("revoked personal grant must hide only the label")
+	}
+}

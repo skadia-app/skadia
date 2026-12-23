@@ -857,3 +857,27 @@ func TestRecalculateActivityLifts_F17_QueuedJobAlsoBlocks(t *testing.T) {
 		t.Fatalf("status=%d, want 409 (queued job must block); body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestLiftDetectionConfig_GetDoesNotCreateDefaults(t *testing.T) {
+	h, db := liftDetectionConfigSetup(t)
+	account := insertTestUser(t, db.Pool)
+	activity := insertMinimalActivity(t, db, account)
+	if _, err := db.Pool.Exec(t.Context(), `DELETE FROM user_enrichment_settings WHERE user_id=$1`, account); err != nil {
+		t.Fatal(err)
+	}
+	response := callGetDetectionConfig(t, h, account, activity)
+	if response.Code != http.StatusOK {
+		t.Fatalf("default config: HTTP %d", response.Code)
+	}
+	var body detectionConfigResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.MasterEnabled || !body.UserSetting.OSM || !body.UserSetting.Heuristic || body.Override.OSM != nil || body.Override.Heuristic != nil {
+		t.Fatalf("unexpected defaults: %+v", body)
+	}
+	var exists bool
+	if err := db.Pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT FROM user_enrichment_settings WHERE user_id=$1)`, account).Scan(&exists); err != nil || exists {
+		t.Fatalf("GET must not insert default settings: %v (%v)", exists, err)
+	}
+}
