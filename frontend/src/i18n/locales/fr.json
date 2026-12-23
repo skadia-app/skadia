@@ -7172,6 +7172,8 @@
       "title": "Plan d’entretien",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "complete": "Enregistrer",
+        "completeFor": "Enregistrer l’exécution : {{name}}",
         "addTask": "Planifier un entretien",
         "addWork": "Consigner un entretien",
         "addSeries": "Nouvelle série de mesures",
@@ -7179,7 +7181,8 @@
         "setLimit": "Définir un seuil",
         "addCondition": "Ajouter une condition",
         "removeCondition": "Supprimer la condition",
-        "clarify": "Clarifier l’état"
+        "clarify": "Clarifier l’état",
+        "clarifyFor": "Clarifier l’état : {{name}}"
       },
       "fields": {
         "name": "Nom de la tâche",
@@ -7282,6 +7285,7 @@
         "estimateProgress": "Environ {{value}} sur {{limit}}"
       },
       "empty": {
+        "tasks": "Aucune tâche dans cette sélection.",
         "measurements": "Aucune série de mesures pour le moment.",
         "readings": "Aucune mesure enregistrée pour le moment.",
         "log": "Aucune intervention enregistrée sur cette période."
@@ -7324,6 +7328,12 @@
         "unclear_one": "{{count}} à clarifier",
         "unclear_other": "{{count}} à clarifier",
         "stored": "{{count}} en stock"
+      },
+      "nothingDue": "Rien à faire aujourd’hui",
+      "nothingDueInUse": "Rien à faire aujourd’hui sur l’équipement utilisé",
+      "sections": {
+        "next": "À venir",
+        "stored": "En stock"
       },
       "targetMissing": "Cette pièce n’est pas disponible ici. Ouvre-la dans le stock ou sur son équipement, puis réessaie.",
       "origin": {

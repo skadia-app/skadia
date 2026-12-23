@@ -7172,6 +7172,8 @@
       "title": "Plan de mantenimiento",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "complete": "Registrar",
+        "completeFor": "Registrar la finalización: {{name}}",
         "addTask": "Planificar mantenimiento",
         "addWork": "Registrar mantenimiento",
         "addSeries": "Nueva serie de mediciones",
@@ -7179,7 +7181,8 @@
         "setLimit": "Definir un límite",
         "addCondition": "Añadir condición",
         "removeCondition": "Quitar condición",
-        "clarify": "Aclarar el estado"
+        "clarify": "Aclarar el estado",
+        "clarifyFor": "Aclarar el estado: {{name}}"
       },
       "fields": {
         "name": "Nombre de la tarea",
@@ -7282,6 +7285,7 @@
         "estimateProgress": "Aproximadamente {{value}} de {{limit}}"
       },
       "empty": {
+        "tasks": "No hay tareas en esta selección.",
         "measurements": "Aún no hay series de mediciones.",
         "readings": "Aún no hay mediciones registradas.",
         "log": "No hay trabajos registrados en este periodo."
@@ -7324,6 +7328,12 @@
         "unclear_one": "{{count}} por aclarar",
         "unclear_other": "{{count}} por aclarar",
         "stored": "{{count}} en almacén"
+      },
+      "nothingDue": "Hoy no hay nada pendiente",
+      "nothingDueInUse": "Hoy no hay nada pendiente en el equipamiento en uso",
+      "sections": {
+        "next": "A continuación",
+        "stored": "En almacén"
       },
       "targetMissing": "Esta pieza no está disponible aquí. Ábrela en el almacén o en su equipamiento e inténtalo de nuevo.",
       "origin": {

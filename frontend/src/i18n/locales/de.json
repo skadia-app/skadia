@@ -7172,6 +7172,8 @@
       "title": "Wartungsplan",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "complete": "Erfassen",
+        "completeFor": "Erledigung erfassen: {{name}}",
         "addTask": "Wartung planen",
         "addWork": "Wartung erfassen",
         "addSeries": "Neue Messreihe",
@@ -7179,7 +7181,8 @@
         "setLimit": "Grenze festlegen",
         "addCondition": "Bedingung hinzufügen",
         "removeCondition": "Bedingung entfernen",
-        "clarify": "Stand klären"
+        "clarify": "Stand klären",
+        "clarifyFor": "Stand klären: {{name}}"
       },
       "fields": {
         "name": "Name der Aufgabe",
@@ -7282,6 +7285,7 @@
         "estimateProgress": "Etwa {{value}} von {{limit}}"
       },
       "empty": {
+        "tasks": "Keine Aufgaben in dieser Auswahl.",
         "measurements": "Noch keine Messreihen vorhanden.",
         "readings": "Noch keine Messwerte erfasst.",
         "log": "In diesem Zeitraum sind keine Arbeiten erfasst."
@@ -7324,6 +7328,12 @@
         "unclear_one": "{{count}} zu klären",
         "unclear_other": "{{count}} zu klären",
         "stored": "{{count}} im Lager"
+      },
+      "nothingDue": "Heute ist nichts fällig",
+      "nothingDueInUse": "An genutzter Ausrüstung ist heute nichts fällig",
+      "sections": {
+        "next": "Als Nächstes",
+        "stored": "Im Lager"
       },
       "targetMissing": "Dieses Teil ist hier nicht verfügbar. Öffne es im Lager oder an seiner Ausrüstung und versuche es dort erneut.",
       "origin": {

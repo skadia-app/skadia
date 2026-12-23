@@ -7172,6 +7172,8 @@
       "title": "Maintenance plan",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "complete": "Record",
+        "completeFor": "Record completion: {{name}}",
         "addTask": "Plan maintenance",
         "addWork": "Log maintenance",
         "addSeries": "New measurement series",
@@ -7179,7 +7181,8 @@
         "setLimit": "Set a limit",
         "addCondition": "Add condition",
         "removeCondition": "Remove condition",
-        "clarify": "Clarify status"
+        "clarify": "Clarify status",
+        "clarifyFor": "Clarify status: {{name}}"
       },
       "fields": {
         "name": "Task name",
@@ -7282,6 +7285,7 @@
         "estimateProgress": "About {{value}} of {{limit}}"
       },
       "empty": {
+        "tasks": "No tasks in this selection.",
         "measurements": "No measurement series yet.",
         "readings": "No readings recorded yet.",
         "log": "No work recorded in this period."
@@ -7324,6 +7328,12 @@
         "unclear_one": "{{count}} to clarify",
         "unclear_other": "{{count}} to clarify",
         "stored": "{{count}} in stock"
+      },
+      "nothingDue": "Nothing is due today",
+      "nothingDueInUse": "Nothing is due today on equipment in use",
+      "sections": {
+        "next": "Up next",
+        "stored": "In stock"
       },
       "targetMissing": "This part is not available here. Open it in the stock or on its equipment and try again there.",
       "origin": {

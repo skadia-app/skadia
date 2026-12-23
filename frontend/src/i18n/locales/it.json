@@ -7172,6 +7172,8 @@
       "title": "Piano di manutenzione",
       "stateHeading": "{{state}} · {{count}}",
       "actions": {
+        "complete": "Registra",
+        "completeFor": "Registra il completamento: {{name}}",
         "addTask": "Pianifica manutenzione",
         "addWork": "Registra manutenzione",
         "addSeries": "Nuova serie di misurazioni",
@@ -7179,7 +7181,8 @@
         "setLimit": "Imposta una soglia",
         "addCondition": "Aggiungi condizione",
         "removeCondition": "Rimuovi condizione",
-        "clarify": "Chiarisci lo stato"
+        "clarify": "Chiarisci lo stato",
+        "clarifyFor": "Chiarisci lo stato: {{name}}"
       },
       "fields": {
         "name": "Nome dell’intervento",
@@ -7282,6 +7285,7 @@
         "estimateProgress": "Circa {{value}} di {{limit}}"
       },
       "empty": {
+        "tasks": "Nessun intervento in questa selezione.",
         "measurements": "Nessuna serie di misurazioni.",
         "readings": "Ancora nessuna misurazione registrata.",
         "log": "Nessun lavoro registrato in questo periodo."
@@ -7324,6 +7328,12 @@
         "unclear_one": "{{count}} da chiarire",
         "unclear_other": "{{count}} da chiarire",
         "stored": "{{count}} in magazzino"
+      },
+      "nothingDue": "Oggi non c’è nulla da fare",
+      "nothingDueInUse": "Oggi non c’è nulla da fare sull’attrezzatura in uso",
+      "sections": {
+        "next": "Prossimamente",
+        "stored": "In magazzino"
       },
       "targetMissing": "Questo componente non è disponibile qui. Aprilo dal magazzino o dalla sua attrezzatura e riprova.",
       "origin": {
