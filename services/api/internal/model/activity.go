@@ -968,6 +968,17 @@ type MaintenanceAlert struct {
 	IsOverdue      bool    `json:"is_overdue"`
 	CurrentValue   float64 `json:"current_value"`
 	ThresholdValue float64 `json:"threshold_value"`
+	// Unconfirmed marks a value from earlier records whose interval start is
+	// not proven; the reminder waits for clarification.
+	Unconfirmed bool `json:"unconfirmed,omitempty" db:"-"`
+	// IntervalKey names the catalog default behind the interval, so that its
+	// name can follow the display language.
+	IntervalKey string `json:"interval_key,omitempty" db:"-"`
+	// DueOn is the calendar date of a deadline, which counts no usage.
+	DueOn string `json:"due_on,omitempty" db:"-"`
+	// Unit belongs to the values of a measurement; those of a usage metric
+	// follow from the metric.
+	Unit string `json:"unit,omitempty" db:"-"`
 }
 
 // AutomationRule represents a user-defined automation rule.
