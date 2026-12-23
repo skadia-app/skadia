@@ -6781,6 +6781,12 @@
         "unclear": "To clarify"
       },
       "states": {
+        "current": "On schedule",
+        "dueSoon": "Due soon",
+        "due": "Due",
+        "overdue": "Overdue",
+        "unclear": "Unclear",
+        "completed": "Completed",
         "wearLimit": "Wear limit reached"
       },
       "metrics": {
@@ -6824,6 +6830,12 @@
         "insufficientForecast": "Not enough uses yet for an estimate",
         "estimateProgress": "About {{value}} of {{limit}}"
       },
+      "reported": {
+        "dueSoon": "Due soon by earlier records",
+        "due": "Due by earlier records",
+        "overdue": "Overdue by earlier records",
+        "help": "Your earlier records state {{value}} but no last service. Record the work or clarify the status."
+      },
       "counts": {
         "due_one": "{{count}} due now",
         "due_other": "{{count}} due now",
@@ -6832,6 +6844,10 @@
         "unclear_one": "{{count}} to clarify",
         "unclear_other": "{{count}} to clarify",
         "stored": "{{count}} in stock"
+      },
+      "origin": {
+        "default": "From the defaults",
+        "earlier": "From earlier entries"
       },
       "rule": {
         "single": "After {{limits}}",

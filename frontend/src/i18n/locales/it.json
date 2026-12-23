@@ -6781,6 +6781,12 @@
         "unclear": "Da chiarire"
       },
       "states": {
+        "current": "Nei tempi",
+        "dueSoon": "In scadenza a breve",
+        "due": "In scadenza",
+        "overdue": "In ritardo",
+        "unclear": "Incerto",
+        "completed": "Completato",
         "wearLimit": "Soglia di usura raggiunta"
       },
       "metrics": {
@@ -6824,6 +6830,12 @@
         "insufficientForecast": "Ancora troppo pochi utilizzi per una stima",
         "estimateProgress": "Circa {{value}} di {{limit}}"
       },
+      "reported": {
+        "dueSoon": "In scadenza a breve secondo i dati precedenti",
+        "due": "In scadenza secondo i dati precedenti",
+        "overdue": "In ritardo secondo i dati precedenti",
+        "help": "I tuoi dati precedenti indicano {{value}}, ma nessuna ultima manutenzione. Registra la manutenzione o chiarisci lo stato."
+      },
       "counts": {
         "due_one": "{{count}} da fare ora",
         "due_other": "{{count}} da fare ora",
@@ -6832,6 +6844,10 @@
         "unclear_one": "{{count}} da chiarire",
         "unclear_other": "{{count}} da chiarire",
         "stored": "{{count}} in magazzino"
+      },
+      "origin": {
+        "default": "Dalle impostazioni predefinite",
+        "earlier": "Da voci precedenti"
       },
       "rule": {
         "single": "Dopo {{limits}}",

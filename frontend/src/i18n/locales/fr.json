@@ -6781,6 +6781,12 @@
         "unclear": "À clarifier"
       },
       "states": {
+        "current": "Dans les temps",
+        "dueSoon": "Bientôt à échéance",
+        "due": "À échéance",
+        "overdue": "En retard",
+        "unclear": "Incertain",
+        "completed": "Terminée",
         "wearLimit": "Seuil d’usure atteint"
       },
       "metrics": {
@@ -6824,6 +6830,12 @@
         "insufficientForecast": "Pas encore assez d’utilisations pour une estimation",
         "estimateProgress": "Environ {{value}} sur {{limit}}"
       },
+      "reported": {
+        "dueSoon": "Bientôt à échéance selon l’ancien état",
+        "due": "À échéance selon l’ancien état",
+        "overdue": "En retard selon l’ancien état",
+        "help": "Tes anciennes données indiquent {{value}}, mais aucun dernier entretien. Consigne l’intervention ou clarifie l’état."
+      },
       "counts": {
         "due_one": "{{count}} à faire maintenant",
         "due_other": "{{count}} à faire maintenant",
@@ -6832,6 +6844,10 @@
         "unclear_one": "{{count}} à clarifier",
         "unclear_other": "{{count}} à clarifier",
         "stored": "{{count}} en stock"
+      },
+      "origin": {
+        "default": "Issue des réglages par défaut",
+        "earlier": "Issue d’anciennes entrées"
       },
       "rule": {
         "single": "Après {{limits}}",

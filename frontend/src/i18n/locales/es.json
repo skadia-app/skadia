@@ -6781,6 +6781,12 @@
         "unclear": "Por aclarar"
       },
       "states": {
+        "current": "Al día",
+        "dueSoon": "Próxima a vencer",
+        "due": "Vencida",
+        "overdue": "Atrasada",
+        "unclear": "Incierto",
+        "completed": "Finalizada",
         "wearLimit": "Límite de desgaste alcanzado"
       },
       "metrics": {
@@ -6824,6 +6830,12 @@
         "insufficientForecast": "Aún hay muy pocos usos para una estimación",
         "estimateProgress": "Aproximadamente {{value}} de {{limit}}"
       },
+      "reported": {
+        "dueSoon": "Próxima a vencer según los datos anteriores",
+        "due": "Vencida según los datos anteriores",
+        "overdue": "Atrasada según los datos anteriores",
+        "help": "Tus datos anteriores indican {{value}}, pero ningún último mantenimiento. Registra el mantenimiento o aclara el estado."
+      },
       "counts": {
         "due_one": "{{count}} pendiente ahora",
         "due_other": "{{count}} pendientes ahora",
@@ -6832,6 +6844,10 @@
         "unclear_one": "{{count}} por aclarar",
         "unclear_other": "{{count}} por aclarar",
         "stored": "{{count}} en almacén"
+      },
+      "origin": {
+        "default": "De los valores predeterminados",
+        "earlier": "De entradas anteriores"
       },
       "rule": {
         "single": "Después de {{limits}}",

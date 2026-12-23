@@ -6781,6 +6781,12 @@
         "unclear": "Stand klären"
       },
       "states": {
+        "current": "Im Plan",
+        "dueSoon": "Bald fällig",
+        "due": "Fällig",
+        "overdue": "Überfällig",
+        "unclear": "Unklar",
+        "completed": "Erledigt",
         "wearLimit": "Verschleißgrenze erreicht"
       },
       "metrics": {
@@ -6824,6 +6830,12 @@
         "insufficientForecast": "Noch zu wenig Einsätze für eine Schätzung",
         "estimateProgress": "Etwa {{value}} von {{limit}}"
       },
+      "reported": {
+        "dueSoon": "Nach altem Stand bald fällig",
+        "due": "Nach altem Stand fällig",
+        "overdue": "Nach altem Stand überfällig",
+        "help": "Deine früheren Einträge nennen {{value}}, aber keine letzte Wartung. Erfasse die Wartung oder klär den Stand."
+      },
       "counts": {
         "due_one": "{{count}} jetzt fällig",
         "due_other": "{{count}} jetzt fällig",
@@ -6832,6 +6844,10 @@
         "unclear_one": "{{count}} zu klären",
         "unclear_other": "{{count}} zu klären",
         "stored": "{{count}} im Lager"
+      },
+      "origin": {
+        "default": "Aus den Vorgaben",
+        "earlier": "Aus früheren Einträgen"
       },
       "rule": {
         "single": "Nach {{limits}}",
