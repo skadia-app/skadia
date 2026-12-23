@@ -63,7 +63,7 @@ export function PartComparison({ rows, zone, query, onTargetSelect }: WorkshopCo
   const [type, setType] = useState(() =>
     family(rows.find(row => row.target.kind === 'part' && row.target.id === query.part)?.typeKey ?? ''),
   )
-  const comparison = useWorkshop({ view: 'compare', gear: gear || undefined })
+  const comparison = useWorkshop({ view: 'compare', gear: gear || undefined, position: query.position })
   const costs = comparison.data?.costs
   const report = costs?.lifetimes
   const entries = report?.rows ?? []

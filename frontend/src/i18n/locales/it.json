@@ -7228,7 +7228,9 @@
         "details": "Tutti i valori e le posizioni",
         "averageParts": "Inclusi: {{names}}",
         "averageBasis": "{{known}} componenti su {{count}}",
-        "averageMounted": "Durata del montaggio Ø {{duration}}"
+        "averageMounted": "Durata del montaggio Ø {{duration}}",
+        "clearPosition": "Rimuovi filtro",
+        "positionFilter": "Posizione: {{position}}"
       },
       "impact": {
         "title": "Effetti sui costi"

@@ -1347,6 +1347,21 @@ describe('Workshop cost allocations and reports', () => {
       await waitFor(() => expect(String(api.mock.calls.at(-1)?.[0])).toContain('gear=second'))
     })
 
+    it('shows the position the comparison is limited to and takes it away', async () => {
+      const clear = vi.fn()
+      answer(chains)
+      show(
+        <WorkshopComparisons
+          rows={rows}
+          zone="Europe/Berlin"
+          query={{ gear: 'bike', position: 'chain' }}
+          onPositionClear={clear}
+        />,
+      )
+      fireEvent.click(await screen.findByRole('button', { name: 'Position: Kette Filter entfernen' }))
+      expect(clear).toHaveBeenCalledOnce()
+    })
+
     it('leaves the section out for equipment without parts', async () => {
       answer([])
       open()

@@ -1,7 +1,11 @@
+import { X } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useWorkshop } from '@/api/workshop'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
 import { fieldClass, inputClass, mutedClass, PrimaryAction, secondaryClass } from '../controls'
+import { positionLabels } from '../positionLabels'
 import { validWorkshopDates } from '../selection'
 import { workshopDay } from '../dates'
 import { PartComparison } from './WorkshopComparisonsParts'
@@ -26,10 +30,11 @@ function Comparisons(props: WorkshopComparisonsProps) {
   const { t } = useTranslation()
   // A result belongs to the subject and periods it was asked for; editing any of them takes it away.
   const [compared, setCompared] = useState<Compared | null>(() => comparedFrom(props.query))
-  const local = useWorkshop({ view: 'compare', ...compared }, !!compared)
+  const local = useWorkshop({ view: 'compare', ...compared, position: props.query.position }, !!compared)
   const periods = compared ? local.data?.costs?.periods : undefined
   return (
     <div className="space-y-8">
+      {props.query.position && <PositionFilter {...props} position={props.query.position} />}
       <section className="space-y-5">
         <h3 className="text-lg font-semibold">{t('workshop.costs.comparison.title')}</h3>
         <PeriodEditor {...props} onCompare={setCompared} onEdit={() => setCompared(null)} />
@@ -38,6 +43,22 @@ function Comparisons(props: WorkshopComparisonsProps) {
       </section>
       <PartComparison {...props} />
     </div>
+  )
+}
+
+/** The position an address limits the comparisons to, with a way to take it away. */
+function PositionFilter({ rows, position, onPositionClear }: WorkshopComparisonsProps & { position: string }) {
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const label = positionLabels(rows, schema, supportedLanguageFrom(i18n.language))(position)
+  return (
+    <button type="button" className={secondaryClass} onClick={onPositionClear}>
+      <span className="min-w-0 wrap-anywhere">
+        {t('workshop.costs.comparison.positionFilter', { position: label })}
+      </span>
+      <X className="size-4 shrink-0" aria-hidden="true" />{' '}
+      <span className="sr-only">{t('workshop.costs.comparison.clearPosition')}</span>
+    </button>
   )
 }
 

@@ -7228,7 +7228,9 @@
         "details": "All values and places",
         "averageParts": "Included: {{names}}",
         "averageBasis": "{{known}} of {{count}} parts",
-        "averageMounted": "Ø time mounted {{duration}}"
+        "averageMounted": "Ø time mounted {{duration}}",
+        "clearPosition": "Remove filter",
+        "positionFilter": "Position: {{position}}"
       },
       "impact": {
         "title": "Effects on costs"
