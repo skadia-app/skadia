@@ -7033,6 +7033,7 @@
       "postings": {
         "title": "Bookings",
         "empty": "No bookings in this selection.",
+        "noTotals": "No total is available for this selection.",
         "partialTotal": "Known amounts only",
         "dateRule": "Bookings follow their booking date. If you transfer a part, its costs still count towards the original equipment or stock.",
         "paidBy": "Costs count towards {{payer}}",
@@ -7096,6 +7097,15 @@
       "issues": {
         "unknownDate": "Booking date unknown",
         "unknownPayer": "Unknown what the costs count towards"
+      },
+      "overview": {
+        "spending": "Spending",
+        "categories": {
+          "purchase": "Equipment purchase",
+          "parts": "Parts purchase",
+          "service": "Service",
+          "other": "Other expenses with receipt"
+        }
       },
       "receipts": {
         "title": "Receipts",

@@ -1,12 +1,20 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { type WorkshopTarget, type CostKind, type CostPosting } from '@/api/workshop'
+import { type WorkshopTarget, type CostKind, type CostPosting, type WorkshopCostView } from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { compareChangeInstants } from '../changeTimeValue'
 import { CostNames } from './costNames'
 import { inputClass, linkClass, mutedClass } from '../controls'
-import { categoryTotal, isPartialSum, sumPostings, unitsToAmount } from './costBreakdown'
+import {
+  breakdownOf,
+  categoryTotal,
+  type CostCategory,
+  costCategories,
+  isPartialSum,
+  sumPostings,
+  unitsToAmount,
+} from './costBreakdown'
 import { useCurrencyOrder } from './currencyOrder'
 import { formatCostAmount } from './ledgerCommands'
 import { type PostingFacts, usePostingFacts } from './PostingFacts'
@@ -54,7 +62,11 @@ function CostsPanel(props: WorkshopCostsProps) {
   return (
     <section className="space-y-5">
       <h3 className="text-lg font-semibold">{t('workshop.costs.title')}</h3>
-      {!costs && props.pending && <Loading text={t('workshop.costs.loading')} rows={5} />}
+      {costs ? (
+        <CostOverview costs={costs} bounded={!!(query.from || query.through)} />
+      ) : (
+        props.pending && <Loading text={t('workshop.costs.loading')} rows={5} />
+      )}
       {costs && (
         <section ref={postingList} className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -209,6 +221,81 @@ function PostingRow({
 function byBookingDate(a: CostPosting, b: CostPosting) {
   if (a.at && b.at) return compareChangeInstants(b.at, a.at) || a.id.localeCompare(b.id)
   return Number(!!b.at) - Number(!!a.at)
+}
+
+const categoryColor: Record<CostCategory, string> = {
+  purchase: 'bg-accent-DEFAULT',
+  parts: 'bg-teal-600',
+  service: 'bg-amber-500',
+  other: 'bg-neutral-400',
+}
+
+/** Total per currency with its split into purchase, parts and service. */
+function CostOverview({ costs, bounded }: { costs?: WorkshopCostView | null; bounded: boolean }) {
+  const { t, i18n } = useTranslation()
+  const order = useCurrencyOrder()
+  if (!costs?.totals?.length) return <p className={mutedClass}>{t('workshop.costs.postings.noTotals')}</p>
+  const sums = sumPostings(costs.postings, bounded)
+  const totals = [...costs.totals].sort((a, b) => order(a.currency, b.currency))
+  return (
+    <div className="space-y-3">
+      {totals.map(total => {
+        const split = breakdownOf(total, sums)
+        const used = split ? costCategories.filter(category => split[category] > 0n) : []
+        const whole = split && categoryTotal(split)
+        return (
+          <div key={total.currency} className="grid gap-3 md:grid-cols-2">
+            <section
+              className="space-y-3 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800"
+              aria-label={t('workshop.costs.overview.spending')}
+            >
+              <h4 className="text-sm font-semibold text-neutral-600 dark:text-neutral-400">
+                {t('workshop.costs.overview.spending')}
+              </h4>
+              <p className="text-2xl font-semibold tabular-nums">
+                {formatCostAmount(total.amount, total.currency, i18n.language)}
+              </p>
+              {!total.complete && <p className={mutedClass}>{t('workshop.costs.postings.partialTotal')}</p>}
+              {/* With a single kind of cost a bar and a second amount would only repeat the total. */}
+              {used.length === 1 && <p className={mutedClass}>{t(`workshop.costs.overview.categories.${used[0]}`)}</p>}
+              {split && whole && used.length > 1 && (
+                <>
+                  <div
+                    className="flex h-2.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700"
+                    aria-hidden="true"
+                  >
+                    {used.map(category => (
+                      <div
+                        key={category}
+                        className={categoryColor[category]}
+                        style={{ width: `${(Number((split[category] * 10000n) / whole) / 100).toFixed(2)}%` }}
+                      />
+                    ))}
+                  </div>
+                  <ul className="space-y-1 text-sm">
+                    {used.map(category => (
+                      <li key={category} className="flex items-center justify-between gap-3">
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={`inline-block size-2.5 shrink-0 rounded-full ${categoryColor[category]}`}
+                            aria-hidden="true"
+                          />
+                          {t(`workshop.costs.overview.categories.${category}`)}
+                        </span>
+                        <span className="font-medium tabular-nums">
+                          {formatCostAmount(unitsToAmount(split[category]), total.currency, i18n.language)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 /** Sum of the listed postings per currency, so a filtered list can be checked against the receipts. */

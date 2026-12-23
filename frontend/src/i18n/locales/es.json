@@ -7033,6 +7033,7 @@
       "postings": {
         "title": "Apuntes",
         "empty": "No hay apuntes en esta selección.",
+        "noTotals": "No hay un total para esta selección.",
         "partialTotal": "Solo importes conocidos",
         "dateRule": "La fecha del apunte determina el periodo. Si transfieres una pieza, se conserva la asignación original de los costes.",
         "paidBy": "Costes asignados a {{payer}}",
@@ -7096,6 +7097,15 @@
       "issues": {
         "unknownDate": "Fecha del apunte desconocida",
         "unknownPayer": "Asignación de los costes desconocida"
+      },
+      "overview": {
+        "spending": "Gastos",
+        "categories": {
+          "purchase": "Compra de equipamiento",
+          "parts": "Compra de piezas",
+          "service": "Mantenimiento",
+          "other": "Otros gastos con justificante"
+        }
       },
       "receipts": {
         "title": "Justificantes",

@@ -7033,6 +7033,7 @@
       "postings": {
         "title": "Écritures",
         "empty": "Aucune écriture dans cette sélection.",
+        "noTotals": "Aucun total pour cette sélection.",
         "partialTotal": "Uniquement les montants connus",
         "dateRule": "La date d’écriture détermine la période. Si tu transfères une pièce, l’imputation d’origine des coûts est conservée.",
         "paidBy": "Coûts imputés à {{payer}}",
@@ -7096,6 +7097,15 @@
       "issues": {
         "unknownDate": "Date d’écriture inconnue",
         "unknownPayer": "Imputation des coûts inconnue"
+      },
+      "overview": {
+        "spending": "Dépenses",
+        "categories": {
+          "purchase": "Achat d’équipement",
+          "parts": "Achat de pièces",
+          "service": "Entretien",
+          "other": "Autres dépenses avec justificatif"
+        }
       },
       "receipts": {
         "title": "Justificatifs",

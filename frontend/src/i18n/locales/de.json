@@ -7033,6 +7033,7 @@
       "postings": {
         "title": "Buchungen",
         "empty": "Keine Buchungen in dieser Auswahl.",
+        "noTotals": "Für diese Auswahl liegt keine Summe vor.",
         "partialTotal": "Nur bekannte Beträge",
         "dateRule": "Für Buchungen zählt das Buchungsdatum. Überträgst du ein Teil, bleibt die ursprüngliche Zuordnung der Kosten erhalten.",
         "paidBy": "Kosten zählen zu {{payer}}",
@@ -7096,6 +7097,15 @@
       "issues": {
         "unknownDate": "Buchungsdatum unbekannt",
         "unknownPayer": "Zuordnung der Kosten unbekannt"
+      },
+      "overview": {
+        "spending": "Ausgaben",
+        "categories": {
+          "purchase": "Kauf von Ausrüstung",
+          "parts": "Kauf von Teilen",
+          "service": "Wartung",
+          "other": "Sonstige Ausgaben mit Beleg"
+        }
       },
       "receipts": {
         "title": "Belege",

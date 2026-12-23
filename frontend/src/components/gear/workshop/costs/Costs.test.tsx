@@ -47,6 +47,13 @@ const base: WorkshopCostView = {
   operations: {},
   receiptOperations: {},
 }
+const currencyTotal = (currency: string, amount: string) => ({
+  currency,
+  amount,
+  complete: true,
+  perKm: null,
+  perMovingHour: null,
+})
 const review = vi.fn()
 
 beforeEach(() => {
@@ -226,6 +233,26 @@ describe('Workshop cost allocations and reports', () => {
     expect(currency().value).toBe('US-Dollar (USD)')
   })
 
+  it('lists the account currency first in cards and sums and names the currency of each sum', () => {
+    account.currency = 'EUR'
+    const postings: CostPosting[] = (['CHF', 'EUR'] as const).map(currency => ({
+      id: currency,
+      kind: 'purchase',
+      state: 'booked',
+      target,
+      payerGearId: 'bike',
+      at,
+      amount: '10',
+      currency,
+    }))
+    const costs = { ...base, postings, totals: [currencyTotal('CHF', '10'), currencyTotal('EUR', '10')] }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+    const cards = screen.getAllByRole('region', { name: 'Ausgaben' }).map(card => card.textContent)
+    expect(cards[0]).toContain('€')
+    expect(cards[1]).toContain('CHF')
+    expect(screen.getAllByText(/^Summe/).map(term => term.textContent)).toEqual(['Summe EUR', 'Summe CHF'])
+  })
+
   it('says nothing about bookings while they are read', () => {
     const view = (props: object) => (
       <WorkshopCosts rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} {...props} />
@@ -304,6 +331,62 @@ describe('Workshop cost allocations and reports', () => {
     expect(screen.getByRole('option', { name: /^Kette · 19\.03\.2025 · 60,00/ })).toHaveValue('paid')
   })
 
+  it('shows each currency independently and no invented zero price for an included part', () => {
+    const costs = {
+      ...base,
+      totals: [currencyTotal('EUR', '60'), currencyTotal('USD', '10')],
+      postings: [{ kind: 'purchase', id: 'included', target, state: 'included', at, payerGearId: 'bike' } as const],
+    }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+    expect(screen.getByText(/60,00\s€/)).toBeTruthy()
+    expect(screen.getByText(/10,00\s\$/)).toBeTruthy()
+    expect(screen.getByText('Im Kaufpreis enthalten')).toBeTruthy()
+    expect(screen.queryByText(/^0,00\s€$/)).toBeNull()
+  })
+
+  it('splits the total into acquisition, parts and service and sums the listed postings', () => {
+    const posting = (id: string, kind: CostPosting['kind'], subject: typeof target, amount: string): CostPosting => ({
+      id,
+      kind,
+      state: 'booked',
+      target: subject,
+      payerGearId: 'bike',
+      at,
+      amount,
+      currency: 'EUR',
+    })
+    const costs = {
+      ...base,
+      totals: [currencyTotal('EUR', '1000.50')],
+      postings: [
+        posting('bike-price', 'purchase', target, '900'),
+        posting('chain-price', 'purchase', part, '60.25'),
+        posting('wax', 'service', part, '40.25'),
+      ],
+    }
+    show(
+      <WorkshopCosts
+        costs={costs}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{ gear: 'bike', from: '2025-01-01' }}
+        onReview={review}
+      />,
+    )
+    const spending = screen.getByRole('region', { name: 'Ausgaben' })
+    expect(within(spending).getByText(/1\.000,50\s€/)).toBeTruthy()
+    const legend = within(spending).getAllByRole('listitem')
+    expect(legend.map(item => item.textContent)).toEqual([
+      expect.stringMatching(/^Kauf von Ausrüstung900,00\s€$/),
+      expect.stringMatching(/^Kauf von Teilen60,25\s€$/),
+      expect.stringMatching(/^Wartung40,25\s€$/),
+    ])
+    expect(screen.getByText('Summe').nextElementSibling?.textContent).toMatch(/1\.000,50\s€/)
+    fireEvent.change(screen.getByLabelText('Buchungsart'), { target: { value: 'service' } })
+    expect(screen.getByText('Summe').nextElementSibling?.textContent).toMatch(/40,25\s€/)
+    expect(screen.queryByText('Nur bekannte Beträge')).toBeNull()
+  })
+
   it('marks the sum of the listed postings when one of them lacks a price or currency', () => {
     const posting: CostPosting = { id: 'known', kind: 'purchase', state: 'booked', target, at, amount: '900' }
     const sumOf = (other: Partial<CostPosting>, query = {}) => {
@@ -345,6 +428,7 @@ describe('Workshop cost allocations and reports', () => {
     const costs = {
       ...base,
       receipts: [],
+      totals: [currencyTotal('EUR', '28')],
       postings: [posting('own', {}), posting('stock', { payerGearId: undefined, storage: true, amount: '5' })],
     }
     show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
@@ -438,5 +522,26 @@ describe('Workshop cost allocations and reports', () => {
     expect(focused).toHaveAttribute('aria-current', 'true')
     expect(focused).toHaveFocus()
     expect(document.querySelector('[data-posting="other"]')).not.toHaveAttribute('aria-current')
+  })
+
+  it('shows no split when the postings do not add up to the reported total', () => {
+    const costs = {
+      ...base,
+      totals: [currencyTotal('EUR', '100')],
+      postings: [
+        { id: 'p', kind: 'service', state: 'booked', target, payerGearId: 'bike', at, amount: '60', currency: 'EUR' },
+        { id: 'undated', kind: 'service', state: 'booked', target, payerGearId: 'bike', amount: '40', currency: 'EUR' },
+      ] as CostPosting[],
+    }
+    show(
+      <WorkshopCosts
+        costs={costs}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{ gear: 'bike', from: '2025-01-01' }}
+        onReview={review}
+      />,
+    )
+    expect(within(screen.getByRole('region', { name: 'Ausgaben' })).queryAllByRole('listitem')).toHaveLength(0)
   })
 })

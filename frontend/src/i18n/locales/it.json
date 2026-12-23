@@ -7033,6 +7033,7 @@
       "postings": {
         "title": "Registrazioni",
         "empty": "Nessuna registrazione in questa selezione.",
+        "noTotals": "Nessun totale disponibile per questa selezione.",
         "partialTotal": "Solo importi noti",
         "dateRule": "La data di registrazione determina il periodo. Se trasferisci un componente, l’attribuzione originale dei costi resta invariata.",
         "paidBy": "Costi attribuiti a {{payer}}",
@@ -7096,6 +7097,15 @@
       "issues": {
         "unknownDate": "Data di registrazione sconosciuta",
         "unknownPayer": "Attribuzione dei costi sconosciuta"
+      },
+      "overview": {
+        "spending": "Spese",
+        "categories": {
+          "purchase": "Acquisto di attrezzatura",
+          "parts": "Acquisto di componenti",
+          "service": "Manutenzione",
+          "other": "Altre spese con giustificativo"
+        }
       },
       "receipts": {
         "title": "Giustificativi",
