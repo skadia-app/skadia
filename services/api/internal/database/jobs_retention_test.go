@@ -341,6 +341,83 @@ func TestRunBackgroundJobRetentionSkipsWhileAnotherInstanceHoldsTheLock(t *testi
 	unlock()
 }
 
+// The waiting variant holds the lock until unlock, hands it to a waiter
+// then, and a waiter that gives up with its context leaves nothing behind.
+func TestAcquireSessionAdvisoryLockWaitsAndReleases(t *testing.T) {
+	ctx := context.Background()
+	db := &DB{Pool: testdb.Open(t)}
+	key := int64(uuid.New().ID())<<8 | 0x5a
+
+	unlock, err := db.AcquireSessionAdvisoryLock(ctx, key, "test")
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	// A failed check must not leave the lock held: closing the pool would
+	// wait for its connection.
+	t.Cleanup(unlock)
+	if _, acquired, err := db.TryAcquireSessionAdvisoryLock(ctx, key, "test"); err != nil || acquired {
+		t.Fatalf("lock taken a second time: acquired=%v err=%v", acquired, err)
+	}
+	// A waiter gets the lock once it is released.
+	waited := make(chan error, 1)
+	go func() {
+		release, err := db.AcquireSessionAdvisoryLock(ctx, key, "test")
+		if err == nil {
+			release()
+		}
+		waited <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted
+			  AND (classid::bigint << 32 | objid::bigint) = $1`, key).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second caller does not wait for the lock")
+		}
+	}
+	unlock()
+	unlock() // a second call does nothing
+	if err := <-waited; err != nil {
+		t.Fatalf("waiter after the release: %v", err)
+	}
+
+	// A waiter that gives up leaves nothing behind.
+	unlock, err = db.AcquireSessionAdvisoryLock(ctx, key, "test")
+	if err != nil {
+		t.Fatalf("acquire again: %v", err)
+	}
+	t.Cleanup(unlock)
+	waitCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	_, err = db.AcquireSessionAdvisoryLock(waitCtx, key, "test")
+	cancel()
+	if err == nil {
+		t.Fatal("a second holder got the lock while it was held")
+	}
+	unlock()
+
+	// The session of that waiter may hold the lock for a moment, until its
+	// cancellation has reached the server.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		again, acquired, err := db.TryAcquireSessionAdvisoryLock(ctx, key, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acquired {
+			again()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("lock still held after unlock")
+		}
+	}
+}
+
 func TestBackgroundJobRetentionRejectsOutOfRangeDays(t *testing.T) {
 	db := &DB{}
 	for _, p := range []BackgroundJobRetention{

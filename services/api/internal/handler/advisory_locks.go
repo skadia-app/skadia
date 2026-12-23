@@ -19,7 +19,7 @@ package handler
 //	Location                                    | Key / Derivation                           | Purpose
 //	────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //	handler/advisory_locks.go                   | bulkRenameAdvisoryLockKey (fixed constant) | serializes global admin bulk-rename runs
-//	handler/shadowfs_settings.go                | derived: fnv64a(userID+":"+fileType)       | per-user/type rename; session-level on pinned conn
+//	handler/shadowfs_settings.go                | derived: dbutil.AdvisoryLockKey(userID+":"+fileType)    | per-user/type rename run (renameRunLockKey); session-level on a connection of its own
 //	handler/commute_rule.go                     | derived: dbutil.AdvisoryLockKey(userID+"_commute_rule") | per-user commute rule update
 //	handler/fusion_merge.go (tryFusionLockTx)   | derived: dbutil.AdvisoryLockKey("fusion:"+userID)       | per-user fusion merge and revert serialization
 //	handler/recording_groups.go                 | derived: dbutil.AdvisoryLockKey("fusion:"+userID)       | per-user recording-group update (same key range as fusion)
