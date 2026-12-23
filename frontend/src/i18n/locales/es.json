@@ -8191,6 +8191,7 @@
       "unnamedPart": "Pieza",
       "toggleChildren": "Subpiezas de {{name}}",
       "todayAt": "Hoy en {{name}}",
+      "todayState": "Estado actual",
       "status": {
         "new": "Nunca montada",
         "mounted": "Montada",

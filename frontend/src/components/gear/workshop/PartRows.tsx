@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronDown, ChevronRight } from 'lucide-react'
+import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopMetric, WorkshopMount, WorkshopRow } from '@/api/workshop'
@@ -7,6 +7,7 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { ComponentType, WorkshopTemplate } from '@/lib/generatedGearSchema'
 import { type EffectiveGearSchema, useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { formatWorkshopTotal } from './format'
 import { PartFacts } from './PartFacts'
 import { countTexts } from './maintenance/noticeState'
 import { PartIcon, resolvePartIcon } from './PartIcon'
@@ -70,6 +71,8 @@ function listNames({ rows, template }: RowProps, schema: EffectiveGearSchema, la
 }
 
 type ListProps = RowProps & { names: ReturnType<typeof listNames> }
+
+export type PartSort = { by: 'name' | WorkshopMetric; direction: 'ascending' | 'descending' }
 
 export function PartGroups({
   isCollapsed,
@@ -258,7 +261,7 @@ function PartTreeRow({
             </span>
           )}
           <div className="min-w-0 grow">
-            <PartName row={row} props={props} nested={depth > 0}>
+            <PartName row={row} props={props} stretched nested={depth > 0}>
               {parents.length > 0 && (
                 // The tree lines show the assembly; screen readers get it by name.
                 <p className="sr-only">{parents.join(' › ')}</p>
@@ -311,11 +314,13 @@ function PartTreeRow({
 function PartName({
   row,
   props,
+  stretched,
   nested,
   children,
 }: {
   row: WorkshopRow
   props: ListProps
+  stretched?: boolean
   /** Shown below its assembly, which then need not be named again. */
   nested?: boolean
   /** Further lines below the name. */
@@ -364,7 +369,7 @@ function PartName({
       <div className="min-w-0">
         <button
           type="button"
-          className={`wrap-anywhere text-start text-sm font-semibold ${row.target.id === props.selectedPartId ? inlineLinkClass : 'cursor-pointer rounded hover:underline focus-visible:outline-2 focus-visible:outline-accent-DEFAULT'} after:absolute after:inset-0 after:content-['']`}
+          className={`wrap-anywhere text-start text-sm font-semibold ${row.target.id === props.selectedPartId ? inlineLinkClass : 'cursor-pointer rounded hover:underline focus-visible:outline-2 focus-visible:outline-accent-DEFAULT'} ${stretched ? "after:absolute after:inset-0 after:content-['']" : ''}`}
           aria-current={row.target.id === props.selectedPartId ? 'true' : undefined}
           onClick={() => props.onSelect(row.target.id)}
         >
@@ -413,6 +418,101 @@ function PartToday({ row, props }: { row: WorkshopRow; props: RowProps }) {
         </p>
       )}
       <PartMaintenance value={maintenance} />
+    </div>
+  )
+}
+
+export function PartTable({
+  sort,
+  onSort,
+  ...props
+}: RowProps & { sort?: PartSort; onSort: (sort: PartSort) => void }) {
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const list = { ...props, names: listNames(props, schema, supportedLanguageFrom(i18n.language)) }
+  const collator = new Intl.Collator(i18n.language, { numeric: true })
+  const units = useUnitFormatters()
+  const rows = [...props.rows].sort((a, b) => {
+    if (!sort) return 0
+    const byName = collator.compare(a.name, b.name)
+    if (sort.by === 'name') return sort.direction === 'ascending' ? byName : -byName
+    const valueA = a.totals[sort.by]?.value
+    const valueB = b.totals[sort.by]?.value
+    if (valueA === undefined || valueB === undefined) return valueA === valueB ? byName : valueA === undefined ? 1 : -1
+    return (sort.direction === 'ascending' ? valueA - valueB : valueB - valueA) || byName
+  })
+  function sortHeading(by: PartSort['by'], label: string) {
+    const active = sort?.by === by
+    const direction = active ? sort.direction : undefined
+    const Icon = !direction ? ArrowUpDown : direction === 'ascending' ? ArrowUp : ArrowDown
+    return (
+      <th
+        className={`px-3 py-2 font-semibold ${by === 'name' ? 'sticky start-0 z-10 bg-neutral-50 text-start dark:bg-neutral-900' : 'text-end'}`}
+        aria-sort={direction}
+        key={by}
+      >
+        <button
+          type="button"
+          className={`inline-flex cursor-pointer items-center gap-1 rounded text-sm focus-visible:outline-2 focus-visible:outline-accent-DEFAULT ${active ? 'text-accent-DEFAULT' : ''}`}
+          onClick={() => onSort({ by, direction: active && direction === 'ascending' ? 'descending' : 'ascending' })}
+        >
+          {label}
+          <Icon className="size-3 shrink-0" aria-hidden="true" />
+        </button>
+      </th>
+    )
+  }
+  return (
+    <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
+      <table className="w-full text-sm">
+        <thead className="bg-neutral-50 dark:bg-neutral-900">
+          <tr>
+            {sortHeading('name', t('workshop.parts.title'))}
+            {props.metrics.map(metric => sortHeading(metric, t(usageMetricLabels[metric])))}
+            {props.maintenance && (
+              <th className="px-3 py-2 text-start font-semibold">{t('workshop.parts.todayState')}</th>
+            )}
+            {props.gearId && props.onChange && (
+              <th className="px-3 py-2">
+                <span className="sr-only">{t('workshop.parts.actions.swap')}</span>
+              </th>
+            )}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+          {rows.map(row => (
+            <tr
+              key={row.target.id}
+              className={row.target.id === props.selectedPartId ? 'bg-accent-DEFAULT/10' : undefined}
+            >
+              <th
+                scope="row"
+                className="sticky start-0 z-10 min-w-32 max-w-52 bg-white px-3 py-2 text-start font-normal dark:bg-neutral-950"
+              >
+                <PartName row={row} props={list} />
+                <p className="flex flex-wrap gap-x-2 text-xs font-medium tabular-nums">
+                  <PartFacts row={row} zone={props.zone} />
+                </p>
+              </th>
+              {props.metrics.map(metric => (
+                <td key={metric} className="whitespace-nowrap px-3 py-2 text-end tabular-nums">
+                  {formatWorkshopTotal(metric, row.totals, units)}
+                </td>
+              ))}
+              {props.maintenance && (
+                <td className="min-w-44 px-3 py-2">
+                  <PartToday row={row} props={props} />
+                </td>
+              )}
+              {props.gearId && props.onChange && (
+                <td className="px-3 py-2 text-end">
+                  <SwapAction row={row} props={props} />
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }

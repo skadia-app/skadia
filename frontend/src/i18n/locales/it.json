@@ -8191,6 +8191,7 @@
       "unnamedPart": "Componente",
       "toggleChildren": "Sottocomponenti di {{name}}",
       "todayAt": "Oggi su {{name}}",
+      "todayState": "Stato attuale",
       "status": {
         "new": "Mai montato",
         "mounted": "Montato",

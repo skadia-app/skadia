@@ -8191,6 +8191,7 @@
       "unnamedPart": "Teil",
       "toggleChildren": "Unterteile von {{name}}",
       "todayAt": "Heute an {{name}}",
+      "todayState": "Stand heute",
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",

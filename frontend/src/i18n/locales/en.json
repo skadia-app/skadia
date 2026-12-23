@@ -8191,6 +8191,7 @@
       "unnamedPart": "Part",
       "toggleChildren": "Subparts of {{name}}",
       "todayAt": "Today on {{name}}",
+      "todayState": "Status today",
       "status": {
         "new": "Never mounted",
         "mounted": "Mounted",

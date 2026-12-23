@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { WorkshopCounter, WorkshopLocation, WorkshopMetric, WorkshopRow } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import type { ComponentType } from '@/lib/generatedGearSchema'
-import { PartGroups } from './PartRows'
+import { PartGroups, PartTable } from './PartRows'
 import type { WorkshopTemplate } from '@/lib/generatedGearSchema'
 
 vi.mock('@/lib/gearSchema', async () => {
@@ -123,6 +123,25 @@ it('says what the figures without a heading count', () => {
   }
   show([{ ...lace, totals }], { metrics: ['activity_count', 'elevation_gain_m', 'elevation_loss_m'] })
   for (const text of ['8 runs', '↑ 500 m', '↓ ≥ 500 m']) expect(screen.getByText(text)).toBeInTheDocument()
+})
+
+it('names the assembly of a mounted part in the table', () => {
+  render(
+    <PartTable
+      rows={[
+        part('wheel', 'Front wheel', 'bike.wheel', { state: 'stored', free: true }),
+        part('tire', 'Rear tire', 'bike.tire', { state: 'stored', parentId: 'wheel' }),
+      ]}
+      onSelect={vi.fn()}
+      metrics={[]}
+      types={types}
+      zone="UTC"
+      mount="current"
+      template={undefined}
+      onSort={vi.fn()}
+    />,
+  )
+  expect(screen.getByText('Tire · Stored · Front wheel')).toBeInTheDocument()
 })
 
 it('names a position from the template that has it on lists across equipment', () => {
