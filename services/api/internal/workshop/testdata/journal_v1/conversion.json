@@ -1,0 +1,209 @@
+{
+ "operations": [
+  {
+   "id": "a13c1693-5a09-5c85-b384-206e22fe353e",
+   "requestId": "e694e877-f710-4588-afe0-e917add87205",
+   "sequence": 1,
+   "at": "2026-12-19T14:35:22.694638Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "6fa06550-fa53-4eb6-a236-d571cfad1745"
+   },
+   "data": {
+    "zone": "UTC",
+    "legacy": {
+     "at": "2026-12-19T14:35:22.694638Z",
+     "baseline": [],
+     "evidence": {
+      "costs": [],
+      "items": [
+       {
+        "state": "active",
+        "review": "none",
+        "target": {
+         "id": "e3eb5cba-ca50-4214-b5b7-e3bda87af214",
+         "kind": "gear"
+        },
+        "values": {
+         "distance_m": 0,
+         "moving_time_s": 0,
+         "activity_count": 0,
+         "elapsed_time_s": 0,
+         "elevation_gain_m": 0,
+         "elevation_loss_m": 0
+        },
+        "retired": false
+       }
+      ],
+      "swaps": [],
+      "members": [],
+      "services": {
+       "zone": "UTC",
+       "events": [],
+       "intervals": []
+      },
+      "locations": [],
+      "rotations": [],
+      "currencies": [
+       "EUR"
+      ]
+     },
+     "openings": [],
+     "statuses": [
+      {
+       "at": "2026-12-19T14:35:22.694638Z",
+       "order": 0,
+       "state": "active",
+       "source": "takeover",
+       "target": {
+        "id": "e3eb5cba-ca50-4214-b5b7-e3bda87af214",
+        "kind": "gear"
+       }
+      }
+     ],
+     "conflicts": [],
+     "inventory": [
+      {
+       "name": "Chain",
+       "brand": "Maker",
+       "notes": "Used",
+       "scope": "bike",
+       "typeKey": "bike.chain",
+       "condition": "used",
+       "definition": {
+        "scope": "bike",
+        "target": {
+         "id": "e3eb5cba-ca50-4214-b5b7-e3bda87af214",
+         "kind": "gear"
+        },
+        "typeKey": "bike.chain"
+       },
+       "applicableSportPredicates": []
+      }
+     ],
+     "rotations": {
+      "at": "2026-12-19T14:35:22.694638Z",
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "id": "8cde4f8e-da1d-5d0d-9cb7-9fd12491b392",
+   "requestId": "c3f4d8ff-8b72-489e-8aec-952941c918fc",
+   "sequence": 2,
+   "at": "2026-12-19T14:35:22.694638Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "f028a8cc-9161-5d6b-b868-ee5c835c836b"
+   },
+   "data": {
+    "identity": {
+     "name": "Chain",
+     "brand": "Maker",
+     "notes": "Used",
+     "labels": {
+      "de": "Kette",
+      "en": "Chain",
+      "es": "Cadena",
+      "fr": "Cha\u00eene",
+      "it": "Catena"
+     },
+     "labelDe": "Kette",
+     "typeKey": "bike.chain",
+     "condition": "used",
+     "definition": {
+      "target": {
+       "id": "f028a8cc-9161-5d6b-b868-ee5c835c836b",
+       "kind": "part"
+      },
+      "typeKey": "bike.chain",
+      "defaults": {
+       "icon": "chain",
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "reusable",
+       "synonyms": [
+        {
+         "de": "Fahrradkette",
+         "en": "Drive chain",
+         "es": "Cadena de bicicleta",
+         "fr": "Cha\u00eene de v\u00e9lo",
+         "it": "Catena della bici"
+        }
+       ],
+       "measurements": [
+        {
+         "key": "chain_elongation",
+         "unit": "%",
+         "labels": {
+          "de": "L\u00e4ngung",
+          "en": "Elongation",
+          "es": "Elongaci\u00f3n",
+          "fr": "Allongement",
+          "it": "Allungamento"
+         },
+         "direction": "increasing",
+         "unitGroup": "percent"
+        }
+       ],
+       "speedAttribute": "bike.speeds",
+       "rotationMeasurement": "chain_elongation"
+      },
+      "typePath": [
+       "bike.chain"
+      ]
+     },
+     "unitGroups": {
+      "percent": {
+       "key": "percent",
+       "labels": {
+        "de": "Prozent",
+        "en": "Percent",
+        "es": "Porcentaje",
+        "fr": "Pourcentage",
+        "it": "Percentuale"
+       },
+       "labelDe": "Prozent",
+       "allowedUnits": [
+        "%"
+       ],
+       "canonicalUnit": "%"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "96aa168b-0183-5445-bd8f-698f59d0e9ec",
+   "requestId": "c3f4d8ff-8b72-489e-8aec-952941c918fc",
+   "sequence": 3,
+   "at": "2026-12-19T14:35:22.694638Z",
+   "order": 0,
+   "kind": "conversion",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "gear",
+    "id": "e3eb5cba-ca50-4214-b5b7-e3bda87af214"
+   },
+   "data": {
+    "conversion": {
+     "action": "convert",
+     "partId": "f028a8cc-9161-5d6b-b868-ee5c835c836b",
+     "sourceGearId": "e3eb5cba-ca50-4214-b5b7-e3bda87af214",
+     "sourceTypeKey": "bike.chain"
+    }
+   }
+  }
+ ]
+}

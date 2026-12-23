@@ -1,0 +1,89 @@
+{
+ "operations": [
+  {
+   "id": "536306ad-64fb-568f-a8a2-0dbea14a500c",
+   "requestId": "be38fbdc-4bdb-4045-9681-f4d69ed65935",
+   "sequence": 1,
+   "at": "2026-12-19T15:35:21.390689707Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "4c279c5d-3d80-425d-993d-bb8c2ae6bf14"
+   },
+   "data": {
+    "zone": "UTC",
+    "legacy": {
+     "at": "2026-12-19T15:35:21.390689707Z",
+     "baseline": [],
+     "evidence": {
+      "costs": [],
+      "items": [],
+      "swaps": [],
+      "members": [],
+      "services": {
+       "zone": "UTC",
+       "events": [],
+       "intervals": []
+      },
+      "locations": [],
+      "rotations": []
+     },
+     "openings": [],
+     "statuses": [],
+     "conflicts": [],
+     "rotations": {
+      "at": "2026-12-19T15:35:21.390689707Z",
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "id": "a550196b-91f3-5837-bf3b-9905428888f8",
+   "requestId": "be38fbdc-4bdb-4045-9681-f4d69ed65935",
+   "sequence": 2,
+   "at": "2026-12-19T15:35:21.390689707Z",
+   "order": 0,
+   "kind": "catalog",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "account",
+    "id": "4c279c5d-3d80-425d-993d-bb8c2ae6bf14"
+   },
+   "data": {
+    "catalog": {
+     "componentTypes": [
+      {
+       "key": "personal.seat",
+       "labels": {
+        "en": "Custom seat"
+       },
+       "labelDe": "",
+       "parentKey": "watercraft.seat"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "3c9e38a5-12ab-51b1-8f79-f627ae2e2d20",
+   "requestId": "d5253e83-7fca-4299-8b6f-ccc2d4f8a654",
+   "sequence": 3,
+   "at": "2026-12-19T15:35:21.390689707Z",
+   "order": 0,
+   "kind": "cancel",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "account",
+    "id": "4c279c5d-3d80-425d-993d-bb8c2ae6bf14"
+   },
+   "data": {},
+   "supersedes": "a550196b-91f3-5837-bf3b-9905428888f8"
+  }
+ ]
+}

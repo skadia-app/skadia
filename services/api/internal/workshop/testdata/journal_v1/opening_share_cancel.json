@@ -1,0 +1,205 @@
+{
+ "operations": [
+  {
+   "id": "1161d32f-ad5d-53f7-9092-55e1d7fcc796",
+   "requestId": "3cd6c648-6817-48b2-be2d-f54fd4676104",
+   "sequence": 1,
+   "at": "2026-12-19T14:35:23.636127Z",
+   "order": 0,
+   "kind": "takeover",
+   "version": 1,
+   "source": "legacy",
+   "target": {
+    "kind": "account",
+    "id": "8835a2b7-e9cb-4b94-83fe-d74f9a1fd696"
+   },
+   "data": {
+    "zone": "UTC",
+    "legacy": {
+     "at": "2026-12-19T14:35:23.636127Z",
+     "baseline": [],
+     "evidence": {
+      "costs": [],
+      "items": [],
+      "swaps": [],
+      "members": [],
+      "services": {
+       "zone": "UTC",
+       "events": [],
+       "intervals": []
+      },
+      "locations": [],
+      "rotations": []
+     },
+     "openings": [],
+     "statuses": [],
+     "conflicts": [],
+     "rotations": {
+      "at": "2026-12-19T14:35:23.636127Z",
+      "groups": []
+     }
+    }
+   }
+  },
+  {
+   "id": "b3aa9ac6-2b02-503c-9868-ed898ffe5636",
+   "requestId": "3cd6c648-6817-48b2-be2d-f54fd4676104",
+   "sequence": 2,
+   "at": "2026-12-19T14:35:23.636127Z",
+   "order": 0,
+   "kind": "create",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "849cca5d-b736-59d8-a748-4f95d23a7314"
+   },
+   "data": {
+    "identity": {
+     "name": "Chain",
+     "labels": {
+      "de": "Kette",
+      "en": "Chain",
+      "es": "Cadena",
+      "fr": "Cha\u00eene",
+      "it": "Catena"
+     },
+     "labelDe": "Kette",
+     "typeKey": "bike.chain",
+     "condition": "new",
+     "definition": {
+      "target": {
+       "id": "849cca5d-b736-59d8-a748-4f95d23a7314",
+       "kind": "part"
+      },
+      "typeKey": "bike.chain",
+      "defaults": {
+       "icon": "chain",
+       "scopes": [
+        "bike"
+       ],
+       "behavior": "reusable",
+       "synonyms": [
+        {
+         "de": "Fahrradkette",
+         "en": "Drive chain",
+         "es": "Cadena de bicicleta",
+         "fr": "Cha\u00eene de v\u00e9lo",
+         "it": "Catena della bici"
+        }
+       ],
+       "measurements": [
+        {
+         "key": "chain_elongation",
+         "unit": "%",
+         "labels": {
+          "de": "L\u00e4ngung",
+          "en": "Elongation",
+          "es": "Elongaci\u00f3n",
+          "fr": "Allongement",
+          "it": "Allungamento"
+         },
+         "direction": "increasing",
+         "unitGroup": "percent"
+        }
+       ],
+       "speedAttribute": "bike.speeds",
+       "rotationMeasurement": "chain_elongation"
+      },
+      "typePath": [
+       "bike.chain"
+      ]
+     },
+     "unitGroups": {
+      "percent": {
+       "key": "percent",
+       "labels": {
+        "de": "Prozent",
+        "en": "Percent",
+        "es": "Porcentaje",
+        "fr": "Pourcentage",
+        "it": "Percentuale"
+       },
+       "labelDe": "Prozent",
+       "allowedUnits": [
+        "%"
+       ],
+       "canonicalUnit": "%"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "0e881d8d-fa8a-5c0c-bec3-b411b055064d",
+   "requestId": "3cd6c648-6817-48b2-be2d-f54fd4676104",
+   "sequence": 3,
+   "at": "2026-12-19T14:35:23.636127Z",
+   "order": 0,
+   "kind": "opening",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "849cca5d-b736-59d8-a748-4f95d23a7314"
+   },
+   "data": {
+    "balances": {
+     "distance_m": 500000
+    }
+   }
+  },
+  {
+   "id": "bdf58314-21c3-5023-846e-79a629890856",
+   "requestId": "3cd6c648-6817-48b2-be2d-f54fd4676104",
+   "sequence": 4,
+   "at": "2026-12-19T14:35:23.636127Z",
+   "order": 0,
+   "kind": "share",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "849cca5d-b736-59d8-a748-4f95d23a7314"
+   },
+   "data": {
+    "since": "2026-12-18T14:35:23.636127Z",
+    "balances": {
+     "distance_m": 35000
+    }
+   }
+  },
+  {
+   "id": "5d562a92-064f-54ab-858b-fb030d6de263",
+   "requestId": "926a86ee-1dee-443a-818b-2b174d0a1284",
+   "sequence": 5,
+   "at": "2026-12-19T14:36:23.636127Z",
+   "order": 0,
+   "kind": "cancel",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "849cca5d-b736-59d8-a748-4f95d23a7314"
+   },
+   "data": {},
+   "supersedes": "0e881d8d-fa8a-5c0c-bec3-b411b055064d"
+  },
+  {
+   "id": "ab9da4c1-7e2a-5158-8c4d-af967bf4579d",
+   "requestId": "926a86ee-1dee-443a-818b-2b174d0a1284",
+   "sequence": 6,
+   "at": "2026-12-19T14:36:23.636127Z",
+   "order": 0,
+   "kind": "cancel",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "part",
+    "id": "849cca5d-b736-59d8-a748-4f95d23a7314"
+   },
+   "data": {},
+   "supersedes": "bdf58314-21c3-5023-846e-79a629890856"
+  }
+ ]
+}
