@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,15 +82,7 @@ WITH matched_gear AS (
 )`
 
 func withMaintenanceReader(ctx context.Context, pool *pgxpool.Pool, userID string, read func(pgx.Tx) error) error {
-	if strings.TrimSpace(userID) == "" {
-		return fmt.Errorf("RLS context not initialized: userID is required")
-	}
-	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-			return fmt.Errorf("set local rls context: %w", err)
-		}
-		return read(tx)
-	})
+	return withUserTx(ctx, pool, userID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, read)
 }
 
 func (db *DB) GetMaintenanceAlerts(ctx context.Context, userID, scope string) ([]model.MaintenanceAlert, error) {
