@@ -134,6 +134,29 @@ func TestRoutePublicationRejectsInvalidEquivalenceAndOpenLap(t *testing.T) {
 	if !errors.Is(err, ErrSegmentValidation) {
 		t.Fatalf("open lap error = %v, want ErrSegmentValidation", err)
 	}
+
+	first := publishSearchTestCourse(t, db, userID, "course with a sport", "publish-with-sport")
+	if _, err := db.Pool.Exec(ctx, `UPDATE planned_route_snapshots SET sport_type = 'generic', sub_type = NULL WHERE id = $1`, snapshot.ID); err != nil {
+		t.Fatal(err)
+	}
+	input := model.PublishRouteSnapshotInput{
+		RouteSnapshotID:     snapshot.ID,
+		ActorUserID:         userID,
+		SourceRouteVersion:  snapshot.SourceRouteVersion,
+		PublishPolicy:       "new_course",
+		EquivalenceDecision: "version_specific",
+		Visibility:          "private",
+		CompatibilityPreset: "standard",
+		OperationID:         "publish-without-sport",
+	}
+	if _, err := db.PublishRouteSnapshotAsCourse(ctx, input); !errors.Is(err, ErrSegmentValidation) {
+		t.Fatalf("generic sport error = %v, want ErrSegmentValidation", err)
+	}
+	input.PublishPolicy, input.EquivalenceDecision, input.OperationID = "new_version_same_course", "", "publish-version-without-sport"
+	input.TargetPublicationID, input.TargetCourseSegmentID, input.TargetCourseSegmentVersionID = &first.ID, &first.CourseSegmentID, &first.CourseSegmentVersionID
+	if _, err := db.PublishRouteSnapshotAsCourse(ctx, input); !errors.Is(err, ErrSegmentValidation) {
+		t.Fatalf("generic sport of a new version: error = %v, want ErrSegmentValidation", err)
+	}
 }
 
 func TestRoutePublicationExistingCoursePoliciesCreateVersions(t *testing.T) {

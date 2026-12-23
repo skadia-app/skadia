@@ -291,6 +291,21 @@ func loadRoutePublicationTargetForUpdateTx(ctx context.Context, tx pgx.Tx, input
 	return target, nil
 }
 
+// routeCoursePredicates returns the sports of a course published from a route.
+// A route can have a sport that no course of the type accepts, for example a
+// generic activity.
+func routeCoursePredicates(segmentType string, snapshot *routePublicationSnapshot) ([]sport.Predicate, any, error) {
+	predicates := []sport.Predicate{{Sport: snapshot.SportType, SubType: snapshot.SubType}}
+	if err := validateSegmentPredicatesForType(segmentType, predicates); err != nil {
+		return nil, nil, err
+	}
+	raw, err := marshalSegmentPredicates(predicates)
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal route course predicates: %w", err)
+	}
+	return predicates, raw, nil
+}
+
 func (db *DB) CreateRouteDerivedCourseTx(ctx context.Context, tx pgx.Tx, input RouteDerivedCourseInput) (string, string, error) {
 	if input.Snapshot == nil {
 		return "", "", fmt.Errorf("%w: snapshot is required", ErrRoutePublicationValidation)
@@ -302,10 +317,9 @@ func (db *DB) CreateRouteDerivedCourseTx(ctx context.Context, tx pgx.Tx, input R
 	if segmentType != "standard" && segmentType != "trail" && segmentType != "lap" {
 		return "", "", fmt.Errorf("%w: unsupported compatibility preset %q", ErrRoutePublicationValidation, segmentType)
 	}
-	predicates := []sport.Predicate{{Sport: input.Snapshot.SportType, SubType: input.Snapshot.SubType}}
-	predicatesJSON, err := marshalSegmentPredicates(predicates)
+	predicates, predicatesJSON, err := routeCoursePredicates(segmentType, input.Snapshot)
 	if err != nil {
-		return "", "", fmt.Errorf("marshal route course predicates: %w", err)
+		return "", "", err
 	}
 	sportGroup := segmentSportGroupFromPredicates(predicates)
 
@@ -371,10 +385,9 @@ func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, 
 	if segmentType != "standard" && segmentType != "trail" && segmentType != "lap" {
 		return "", nil, fmt.Errorf("%w: unsupported compatibility preset %q", ErrRoutePublicationValidation, segmentType)
 	}
-	predicates := []sport.Predicate{{Sport: input.Snapshot.SportType, SubType: input.Snapshot.SubType}}
-	predicatesJSON, err := marshalSegmentPredicates(predicates)
+	predicates, predicatesJSON, err := routeCoursePredicates(segmentType, input.Snapshot)
 	if err != nil {
-		return "", nil, fmt.Errorf("marshal route course predicates: %w", err)
+		return "", nil, err
 	}
 	trackGeoJSON, err := normalizeSegmentTrackForTypeTx(ctx, tx, segmentType, input.Snapshot.GeometryGeoJSON)
 	if err != nil {
