@@ -29,26 +29,22 @@ import VectorOverlayHint from '@/components/VectorOverlayHint'
 import MapServiceField from '@/components/MapServiceField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
-import { AREA_FIELDS } from '@/lib/mapLayerArea'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
   addressMissing,
   changedValues,
   emptyLayerForm,
-  formArea,
   layerConflictText,
+  layerFormProblems,
   layerFormValues,
   newLayerFormValues,
   layerSaveErrorText,
   layerToForm,
   type MapLayerForm,
-  secretProblem,
   testableProxiedTiles,
-  zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
 import { lastPosition } from '@/lib/mapLayerPositions'
-import { changedTileTemplateError } from '@/lib/tileTemplate'
 
 function mapLayerLabels(t: TFunction) {
   return {
@@ -141,17 +137,6 @@ function formChanges(form: AdminLayerForm, layer: MapLayer) {
     source_kind: _kind,
     ...changes
   } = changedValues(formToBody(form, layer), formToBody(adminLayerToForm(layer), layer))
-  // A style owns these fields, even after a temporary source selection.
-  if (layer.source_kind === 'vector_style' && form.source_kind === 'vector_style') {
-    delete changes.attribution
-    delete changes.min_zoom
-    delete changes.max_zoom
-  }
-  // System tile size and area are supplied by the catalog, not this form.
-  if (layer.is_system) {
-    delete changes.tile_size
-    for (const field of AREA_FIELDS) delete changes[field]
-  }
   return changes
 }
 
@@ -228,9 +213,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
   const isRaster = form.source_kind === 'raster_tiles'
   const isVectorStyle = form.source_kind === 'vector_style'
   const shipped = layer?.is_system ?? false
-  const zoomInvalid = !isVectorStyle && zoomLimitsInvalid(form, layer)
-  const addressInvalid = addressMissing(form) || (isRaster && changedTileTemplateError(form, layer) !== null)
-  const keyProblem = secretProblem(form, layer, form.enabled)
+  const problems = layerFormProblems(form, layer, form.enabled)
   // Explains why fields of a shipped layer are disabled.
   const fixedHint = shipped ? 'layer-modal-fixed' : undefined
 
@@ -340,7 +323,13 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
           />
         )}
         {!shipped && (
-          <MapSecretField id="layer-modal-secret" form={form} stored={layer} problem={keyProblem} onChange={patch} />
+          <MapSecretField
+            id="layer-modal-secret"
+            form={form}
+            stored={layer}
+            problem={problems.secret}
+            onChange={patch}
+          />
         )}
         {isVectorStyle && (
           <div className="space-y-1">
@@ -388,7 +377,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
               />
             </div>
 
-            <MapZoomFields id="layer-modal" form={form} invalid={zoomInvalid} onChange={patch} />
+            <MapZoomFields id="layer-modal" form={form} invalid={problems.zoom} onChange={patch} />
           </>
         )}
 
@@ -467,14 +456,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose, onSaved 
           <button
             type="button"
             onClick={() => saveMut.mutate()}
-            disabled={
-              saveMut.isPending ||
-              !form.name.trim() ||
-              addressInvalid ||
-              keyProblem !== null ||
-              zoomInvalid ||
-              formArea(form).problem !== null
-            }
+            disabled={saveMut.isPending || problems.any}
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {saveMut.isPending ? labels.modalSaving : labels.modalSave}

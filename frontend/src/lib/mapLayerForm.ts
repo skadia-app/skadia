@@ -5,6 +5,7 @@ import { AREA_FIELDS, type AreaField, parseArea } from '@/lib/mapLayerArea'
 import { layerTileSize, layerTileTemplate } from '@/lib/mapLayerSource'
 import {
   addressErrorCode,
+  changedTileTemplateError,
   hasSecretPlaceholder,
   lowestTileZoom,
   MAX_ZOOM_LIMIT,
@@ -270,14 +271,38 @@ export function newLayerFormValues<SourceKind extends MapLayerSourceKind>(form: 
   return form.source_kind === 'vector_style' ? { ...values, attribution: null, min_zoom: null, max_zoom: null } : values
 }
 
+/**
+ * What keeps a form from being saved. `any` also covers what the fields of
+ * name, address and area explain on their own. `enabled` tells whether the map
+ * will be on.
+ */
+export function layerFormProblems(form: MapLayerForm, stored: MapLayer | UserMapLayer | null, enabled: boolean) {
+  const zoom = form.source_kind !== 'vector_style' && zoomLimitsInvalid(form, stored)
+  const secret = secretProblem(form, stored, enabled)
+  const any =
+    form.name.trim() === '' ||
+    addressMissing(form) ||
+    (form.source_kind === 'raster_tiles' && changedTileTemplateError(form, stored) !== null) ||
+    zoom ||
+    secret !== null ||
+    formArea(form).problem !== null
+  return { zoom, secret, any }
+}
+
 type ComparedValues = Record<AreaField, number | null> &
-  Partial<Pick<ReturnType<typeof layerFormValues>, 'url_template' | 'time_mode' | 'auth_secret'>>
+  Partial<
+    Pick<
+      ReturnType<typeof layerFormValues>,
+      'source_kind' | 'url_template' | 'time_mode' | 'auth_secret' | 'attribution' | 'min_zoom' | 'max_zoom'
+    >
+  >
 
 /**
  * The values that differ, so a form does not overwrite what somebody else
  * changed meanwhile. The API takes the sides of the area only together, and a
  * key is meant for the server the form shows, so its address comes along. A map
- * cannot stay on without its key.
+ * cannot stay on without its key. A vector style brings its attribution and zoom
+ * range itself, so what a temporary choice of another source left there is not sent.
  */
 export function changedValues<Values extends ComparedValues>(
   values: Values,
@@ -294,6 +319,11 @@ export function changedValues<Values extends ComparedValues>(
   // Whether a map has a choice of times follows from its address.
   if (changes.url_template !== undefined) changes.time_mode = values.time_mode
   if (changes.auth_secret === null) changes.enabled = false
+  if (values.source_kind === 'vector_style' && before.source_kind === 'vector_style') {
+    delete changes.attribution
+    delete changes.min_zoom
+    delete changes.max_zoom
+  }
   return changes
 }
 

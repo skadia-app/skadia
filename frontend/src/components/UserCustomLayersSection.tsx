@@ -25,19 +25,16 @@ import {
   addressMissing,
   changedValues,
   emptyLayerForm,
-  formArea,
   layerConflictText,
+  layerFormProblems,
   layerFormValues,
   newLayerFormValues,
   layerSaveErrorText,
   layerToForm,
   type MapLayerForm,
-  secretProblem,
   testableProxiedTiles,
-  zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
 import { lastPosition } from '@/lib/mapLayerPositions'
-import { changedTileTemplateError } from '@/lib/tileTemplate'
 import { userLayerToMapLayer } from '@/lib/userMapLayer'
 
 // ── i18n-ready labels ─────────────────────────────────────────────────────────
@@ -238,30 +235,13 @@ function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModa
 
   const isPending = mutations.create.isPending || mutations.update.isPending
 
-  // Determine which URL field is active and whether it's filled.
   const isVectorSource = form.source_kind === 'vector_style'
-  const addressInvalid = !isVectorSource && changedTileTemplateError(form, layer) !== null
-  const zoomInvalid = !isVectorSource && zoomLimitsInvalid(form, layer)
   // New layers are turned on.
-  const keyProblem = secretProblem(form, layer, layer?.enabled ?? true)
-  const canSubmit =
-    !isPending &&
-    keyProblem === null &&
-    form.name.trim().length > 0 &&
-    !addressMissing(form) &&
-    !addressInvalid &&
-    !zoomInvalid &&
-    formArea(form).problem === null
+  const problems = layerFormProblems(form, layer, layer?.enabled ?? true)
 
   const stored = layer?.url_template
   const body = layer ? layerFormValues(form, stored) : newLayerFormValues(form)
   const changes = layer && changedValues(body, layerFormValues(layerToForm(layer), stored))
-  // A style owns these fields, even after a temporary source selection.
-  if (changes && layer.source_kind === 'vector_style' && isVectorSource) {
-    delete changes.attribution
-    delete changes.min_zoom
-    delete changes.max_zoom
-  }
 
   function handleSave() {
     if (changes) {
@@ -426,7 +406,13 @@ function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModa
             onChange={patch}
           />
         )}
-        <MapSecretField id="user-layer-modal-secret" form={form} stored={layer} problem={keyProblem} onChange={patch} />
+        <MapSecretField
+          id="user-layer-modal-secret"
+          form={form}
+          stored={layer}
+          problem={problems.secret}
+          onChange={patch}
+        />
 
         {/* A vector style supplies its own attribution and zoom range. */}
         {!isVectorSource && (
@@ -447,7 +433,7 @@ function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModa
               />
             </div>
 
-            <MapZoomFields id="user-layer-modal" form={form} invalid={zoomInvalid} onChange={patch} />
+            <MapZoomFields id="user-layer-modal" form={form} invalid={problems.zoom} onChange={patch} />
           </>
         )}
 
@@ -493,7 +479,7 @@ function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModa
           <button
             type="button"
             onClick={handleSave}
-            disabled={!canSubmit}
+            disabled={isPending || problems.any}
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {isPending ? LABELS.modalSaving : LABELS.modalSave}
