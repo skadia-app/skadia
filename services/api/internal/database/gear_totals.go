@@ -22,6 +22,7 @@ var (
 
 // metricObjectSQL reads stored columns as one object keyed by metric. The
 // caller decides whether a missing total stays null or, with zero, counts as 0.
+// A total that is no finite number is null either way.
 func metricObjectSQL(columns map[workshop.Metric]string, alias string, zero bool) string {
 	var b strings.Builder
 	for i, metric := range workshop.UsageMetrics() {
@@ -32,9 +33,15 @@ func metricObjectSQL(columns map[workshop.Metric]string, alias string, zero bool
 		if zero {
 			column = "COALESCE(" + column + ",0)"
 		}
-		b.WriteString("'" + string(metric) + "'," + column)
+		b.WriteString("'" + string(metric) + "'," + finiteSQL(column))
 	}
 	return "jsonb_build_object(" + b.String() + ")"
+}
+
+// finiteSQL reads a stored number, or NULL for NaN and the infinities, which
+// imports of earlier versions stored. JSON has neither.
+func finiteSQL(column string) string {
+	return "CASE WHEN abs(" + column + "::float8) < 'Infinity' THEN " + column + " END"
 }
 
 // storedTotals are the values of those columns. They hold only the supported

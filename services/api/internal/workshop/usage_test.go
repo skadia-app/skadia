@@ -178,6 +178,39 @@ func TestResolveUsageRejectsInvalidEvidence(t *testing.T) {
 	}
 }
 
+// A reading no activity can have is missing evidence for its metric only.
+func TestAssignmentPossibleReadings(t *testing.T) {
+	for _, distance := range []float64{math.NaN(), math.Inf(1), -1, 1e308} {
+		row := usageRow("trip", "bike", 1, distance)
+		row.MovingTimeS, row.ElapsedTimeS = new(int64(-1)), new(int64(600))
+		row.DistanceMOverride = new(math.NaN())
+		if _, err := ResolveUsage([]Assignment{row}, nil); err == nil {
+			t.Errorf("distance %v: accepted unread evidence", distance)
+		}
+		got, err := ResolveUsage([]Assignment{row.PossibleReadings()}, nil)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("distance %v: got %v, %v", distance, got, err)
+		}
+		for metric, want := range map[Metric]Reading{DistanceM: {}, MovingTimeS: {}, ElapsedTimeS: {600, Recorded}, Uses: got[0].Reading(Uses)} {
+			if reading := got[0].Reading(metric); reading != want {
+				t.Errorf("distance %v: %s %+v, want %+v", distance, metric, reading, want)
+			}
+		}
+		if got[0].Reading(Uses).Value != 1 {
+			t.Errorf("distance %v: the activity does not count", distance)
+		}
+	}
+	// An unknown lift share leaves the own share unknown, unless the lift counts.
+	for exclude, want := range map[bool]Reading{false: {}, true: {9000, Recorded}} {
+		row := usageRow("ski day", "skis", 1, 9000)
+		row.LiftDistanceM, row.ExcludeLiftSubtraction = new(math.NaN()), exclude
+		got, err := ResolveUsage([]Assignment{row.PossibleReadings()}, nil)
+		if err != nil || len(got) != 1 || got[0].Reading(DistanceM) != want {
+			t.Errorf("lift subtraction excluded %t: got %+v, %v, want %+v", exclude, got, err, want)
+		}
+	}
+}
+
 func BenchmarkResolveUsage(b *testing.B) {
 	rows := make([]Assignment, 10000)
 	for i := range rows {

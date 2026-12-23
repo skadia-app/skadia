@@ -231,6 +231,38 @@ func (r Assignment) validMeasurements() bool {
 	return true
 }
 
+// maxReading bounds a single stored reading. Up to here seconds are exact, and
+// no sum of readings can overflow.
+const maxReading = 1 << 53
+
+// PossibleReadings leaves out readings no activity can have, such as NaN from
+// an imported file. Stored rows pass through it, so that such a reading is
+// missing evidence for its metric and does not stop the whole account.
+func (r Assignment) PossibleReadings() Assignment {
+	possible := func(v **float64) bool {
+		if *v == nil || validAmount(**v) && **v <= maxReading {
+			return true
+		}
+		*v = nil
+		return false
+	}
+	for _, m := range []struct{ total, lift **float64 }{
+		{&r.DistanceM, &r.LiftDistanceM}, {&r.ElevationGainM, &r.LiftAscentM}, {&r.ElevationLossM, &r.LiftDescentM},
+	} {
+		// Without its lift part, a total would count the lift as own usage.
+		if possible(m.total); !possible(m.lift) && !r.ExcludeLiftSubtraction {
+			*m.total = nil
+		}
+	}
+	possible(&r.DistanceMOverride)
+	for _, v := range []**int64{&r.MovingTimeS, &r.ElapsedTimeS, &r.MovingTimeSOverride} {
+		if *v != nil && (**v < 0 || **v > maxReading) {
+			*v = nil
+		}
+	}
+	return r
+}
+
 func validAmount(v float64) bool { return v >= 0 && !math.IsInf(v, 1) }
 
 func netReading(v, lift *float64, exclude bool) Reading {

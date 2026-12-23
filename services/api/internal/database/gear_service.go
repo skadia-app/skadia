@@ -96,7 +96,7 @@ func InsertServiceEventOwnerVerified(ctx context.Context, q Querier, componentID
 
 	err := scanServiceEventRow(&e, q.QueryRow(ctx,
 		`WITH snapshot AS (
-		     SELECT `+metricObjectSQL(gearTotalColumns, "", true)+` AS value
+		     SELECT jsonb_strip_nulls(`+metricObjectSQL(gearTotalColumns, "", true)+`) AS value
 		     FROM gear_components
 		     WHERE id = $1
 		 )
@@ -112,12 +112,16 @@ func InsertServiceEventOwnerVerified(ctx context.Context, q Querier, componentID
 
 	// Reset the interval's last_service_metric_value to the snapshot value for that metric.
 	if metricKey != nil {
-		value := e.MetricSnapshot[*metricKey]
+		// An unknown total leaves the last known reading in place.
+		var value *float64
+		if v, ok := e.MetricSnapshot[*metricKey]; ok {
+			value = &v
+		}
 		_, err = q.Exec(ctx, `
 			UPDATE gear_service_intervals
 			SET last_service_at = $1,
-			    last_service_metric_value = $2,
-			    last_service_distance_m = CASE WHEN metric_key = 'distance_m' THEN $2 ELSE last_service_distance_m END
+			    last_service_metric_value = COALESCE($2, last_service_metric_value),
+			    last_service_distance_m = CASE WHEN metric_key = 'distance_m' AND $2 IS NOT NULL THEN $2 ELSE last_service_distance_m END
 			WHERE id = $3 AND component_id = $4`,
 			create.PerformedAt, value, *create.IntervalID, componentID,
 		)

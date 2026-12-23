@@ -331,6 +331,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - API instances that start at the same time apply pending migrations one after the other. Before, two of them could run the same migration. Instances of an earlier version do not take part.
 - A migration that the database server aborts to resolve a deadlock now runs again. Before, the upgrade stopped right away and left the database marked as dirty. If the deadlock keeps returning, the upgrade stops as before.
 - The documents of an item load again if one of them was saved with an amount that is not a number, which the API accepted in earlier versions. The amount is removed, the document stays. Restoring an older data export does the same and says so.
+- Impossible values that earlier versions stored, such as an infinite distance from a faulty file or a service date without a calendar day, no longer keep the totals of an item from being updated. The value counts as unknown, the activity or part still counts, and a service is dated to the day it was entered.
 
 ### Security
 

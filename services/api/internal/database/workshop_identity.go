@@ -29,15 +29,16 @@ const pendingWorkshopPart = pendingWorkshopProposal + `
 // It has two: purchased_at is the date entered with the equipment and dates
 // its identity; purchase_date came with the price and dates the purchase
 // booking, see legacyCostsSQL. Each stands in where the other is missing.
-const recordedGearDateSQL = `coalesce(purchased_at,purchase_date)`
+var recordedGearDateSQL = `coalesce(` + knownDateSQL("purchased_at") + `,` + knownDateSQL("purchase_date") + `)`
 
 // recordedGearIdentitySQL and recordedPartIdentitySQL read the identity a
 // legacy record states, as workshop.IdentityInput. Every takeover, approval
 // and conversion starts from them.
-const recordedGearIdentitySQL = `jsonb_build_object('name',name,'typeKey',type,'scope',scope,'subType',sub_type,
+var recordedGearIdentitySQL = `jsonb_build_object('name',name,'typeKey',type,'scope',scope,'subType',sub_type,
  'brand',brand,'model',model,'notes',notes,'weightG',weight_g,'attributes',attributes,
  'purchasedAt',` + recordedGearDateSQL + `,'modifiers',modifiers,
  'applicableSportPredicates',applicable_sport_predicates)`
+
 const recordedPartIdentitySQL = `jsonb_build_object('name',name,'typeKey',coalesce(nullif(type_key,''),type),
  'brand',brand,'model',model,'notes',notes,'weightG',weight_g,'attributes',attributes,
  'purchasedAt',purchase_date,'serialNumber',serial_number,'presetGearTypeKey',preset_gear_type_key)`
