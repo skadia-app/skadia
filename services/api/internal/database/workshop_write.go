@@ -1,0 +1,34 @@
+package database
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
+)
+
+var (
+	ErrWorkshopStale   = errors.New("workshop data changed")
+	ErrWorkshopTarget  = errors.New("workshop target not found")
+	ErrWorkshopInvalid = errors.New("invalid workshop change")
+	// ErrWorkshopBusy: another transaction holds the account's workshop
+	// lock and the caller asked not to wait for it.
+	ErrWorkshopBusy = errors.New("workshop is being changed")
+	// ErrWorkshopServerOnly: a client request contains an operation kind
+	// only the server creates. It is also an ErrWorkshopInvalid.
+	ErrWorkshopServerOnly = fmt.Errorf("%w: operation kind is created by the server only", ErrWorkshopInvalid)
+)
+
+type WorkshopIssue struct {
+	Key      string          `json:"key"`
+	Code     string          `json:"code"`
+	Target   workshop.Target `json:"target"`
+	Severity string          `json:"severity"`
+	// Scope is WorkshopIssueChange for an issue the previewed changes
+	// raise, also at a later change they affect, and WorkshopIssueExisting
+	// for one the account had before. Those belong to the review; a
+	// blocking one still prevents the commit.
+	Scope      string         `json:"scope,omitempty"`
+	Parameters map[string]any `json:"parameters,omitempty"`
+	Choices    []string       `json:"choices,omitempty"`
+}
