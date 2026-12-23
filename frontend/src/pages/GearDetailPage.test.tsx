@@ -186,7 +186,7 @@ describe('GearDetailPage tabs', () => {
     await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
     await user.click(screen.getByRole('button', { name: 'Einlagern' }))
 
-    expect(await screen.findByText('Gelagert')).toBeInTheDocument()
+    expect(await screen.findByText('Eingelagert')).toBeInTheDocument()
     expect(updateGearStatus).toHaveBeenCalledWith('g1', 'stored')
     expect(client.getQueryData(['gear-detail', 'g1'])).toEqual(stored)
   })
@@ -201,7 +201,7 @@ describe('GearDetailPage tabs', () => {
     expect(uploadGearDocument).toHaveBeenCalledWith('g1', file)
     expect(uploadComponentDocument).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('tab', { name: 'Komponenten' }))
+    await user.click(screen.getByRole('tab', { name: 'Teile' }))
     await user.click(await screen.findByRole('button', { name: /Testkette/ }))
     await user.upload(await screen.findByLabelText('+ Foto'), file)
     await waitFor(() => expect(listComponentDocuments).toHaveBeenCalledTimes(2))
@@ -287,7 +287,7 @@ describe('GearDetailPage tabs', () => {
   it('TestComponentsTabShowsEditableComponentsWithoutChainRotationOrSetups', async () => {
     renderPage('/gear/g1?tab=components')
 
-    expect(await screen.findByRole('heading', { name: 'Komponenten' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Teile' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Kettenrotation' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Setups' })).not.toBeInTheDocument()
   })
@@ -351,7 +351,7 @@ describe('GearDetailPage tabs', () => {
     renderPage('/gear/g1?tab=setups')
 
     expect(await screen.findByTestId('components-crud')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Komponenten' })).toHaveAttribute('data-state', 'active')
+    expect(screen.getByRole('tab', { name: 'Teile' })).toHaveAttribute('data-state', 'active')
     expect(screen.queryByRole('tab', { name: 'Setups' })).not.toBeInTheDocument()
   })
 
@@ -562,7 +562,7 @@ describe('Component transfer', () => {
     renderPage('/gear/g1?tab=components')
 
     const crudSection = await screen.findByTestId('components-crud')
-    await user.click(within(crudSection).getByRole('button', { name: 'Transfer' }))
+    await user.click(within(crudSection).getByRole('button', { name: 'Übertragen' }))
 
     const select = within(crudSection).getByDisplayValue('Zielausrüstung wählen...')
     expect(
@@ -1043,7 +1043,7 @@ describe('BikeSetupsSection — Setup tab', () => {
     })
 
     // No component-mutation prompt / dialog should have appeared.
-    expect(screen.queryByText(/Komponenten.*geändert/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Teile.*geändert/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

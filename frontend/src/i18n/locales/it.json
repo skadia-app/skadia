@@ -6605,7 +6605,7 @@
     "status": {
       "all": "Tutti",
       "active": "Attivo",
-      "stored": "In deposito",
+      "stored": "In magazzino",
       "retired": "Dismesso",
       "unknown": "Stato sconosciuto"
     },
