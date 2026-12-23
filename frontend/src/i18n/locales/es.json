@@ -7642,6 +7642,11 @@
       },
       "noActivitiesYet": "Aún no hay actividades asignadas."
     },
+    "equipment": {
+      "zone": {
+        "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
+      }
+    },
     "history": {
       "actions": {
         "retroactive": "Registrar una operación pasada",

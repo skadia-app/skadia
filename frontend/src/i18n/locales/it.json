@@ -7642,6 +7642,11 @@
       },
       "noActivitiesYet": "Nessuna attività ancora assegnata."
     },
+    "equipment": {
+      "zone": {
+        "effect": "I momenti registrati restano gli stessi, ma il loro giorno di calendario può spostarsi. I piani di manutenzione esistenti mantengono il loro fuso orario."
+      }
+    },
     "history": {
       "actions": {
         "retroactive": "Registra un’operazione passata",

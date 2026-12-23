@@ -7642,6 +7642,11 @@
       },
       "noActivitiesYet": "No activities assigned yet."
     },
+    "equipment": {
+      "zone": {
+        "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
+      }
+    },
     "history": {
       "actions": {
         "retroactive": "Add a past operation",

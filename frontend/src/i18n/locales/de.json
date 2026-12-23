@@ -7642,6 +7642,11 @@
       },
       "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
     },
+    "equipment": {
+      "zone": {
+        "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
+      }
+    },
     "history": {
       "actions": {
         "retroactive": "Nachtrag erfassen",

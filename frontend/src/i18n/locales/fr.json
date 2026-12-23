@@ -7642,6 +7642,11 @@
       },
       "noActivitiesYet": "Aucune activité attribuée pour l’instant."
     },
+    "equipment": {
+      "zone": {
+        "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."
+      }
+    },
     "history": {
       "actions": {
         "retroactive": "Consigner une opération passée",
