@@ -63,12 +63,16 @@ function CostsPanel(props: WorkshopCostsProps) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const { costs, rows, documents, query, zone, onTargetSelect, allCosts } = props
   const postings = costs?.postings ?? []
+  const undated = costs?.undated ?? []
+  const listed = [...postings, ...undated]
   const ledger = allCosts ?? costs
   const visible = postings.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
+  const visibleUndated = undated.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const listProps = { rows, documents, zone, onTargetSelect, receipts: ledger?.receipts }
   const tableProps = { listProps, ledger: ledger?.postings ?? [], onEdit: setEditor, ownerId: query.gear }
   const postingList = useRef<HTMLElement>(null)
-  const focused = props.focus && visible.some(item => item.id === props.focus) ? props.focus : undefined
+  const focused =
+    props.focus && [...visible, ...visibleUndated].some(item => item.id === props.focus) ? props.focus : undefined
 
   useEffect(() => {
     if (!focused) return
@@ -93,6 +97,34 @@ function CostsPanel(props: WorkshopCostsProps) {
         <CostOverview costs={costs} bounded={!!(query.from || query.through)} />
       ) : (
         props.pending && <Loading text={t('workshop.costs.loading')} rows={5} />
+      )}
+      {!!costs?.issues?.length && (
+        <details className="rounded-lg border border-amber-200 px-3 py-2 text-sm dark:border-amber-800">
+          <summary className="cursor-pointer rounded font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT">
+            {t('workshop.costs.issues.count', { count: costs.issues.length })}
+          </summary>
+          <ul className="mt-2 space-y-2">
+            {costs.issues.map(issue => {
+              const posting = listed.find(item => item.id === issue.postingId)
+              return (
+                <li
+                  key={`${issue.code}:${issue.postingId ?? issue.receiptId}`}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <span>{t(`workshop.costs.issues.${issue.code}`)}</span>
+                  {posting && (
+                    <button type="button" className={linkClass} onClick={() => setEditor({ kind: 'posting', posting })}>
+                      {t('workshop.costs.actions.reviewPosting')}
+                    </button>
+                  )}
+                  {issue.receiptId && (
+                    <ReceiptLinks ids={[issue.receiptId]} documents={documents} receipts={ledger?.receipts} />
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </details>
       )}
       {costs && (
         <section ref={postingList} className="space-y-3">
@@ -122,6 +154,13 @@ function CostsPanel(props: WorkshopCostsProps) {
             <p className={mutedClass}>{t('workshop.costs.postings.empty')}</p>
           )}
           <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.costs.postings.dateRule')}</p>
+          {!!visibleUndated.length && (
+            <section className="space-y-2" aria-label={t('workshop.costs.postings.undated.title')}>
+              <h4 className="text-sm font-semibold">{t('workshop.costs.postings.undated.title')}</h4>
+              <p className={mutedClass}>{t('workshop.costs.postings.undated.help')}</p>
+              <PostingTable postings={visibleUndated} focused={focused} {...tableProps} />
+            </section>
+          )}
         </section>
       )}
       {editor &&

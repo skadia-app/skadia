@@ -7031,6 +7031,7 @@
         "editNamed": "{{name}}: Buchung bearbeiten",
         "moreNamed": "{{name}}: weitere Aktionen",
         "create": "Buchung erfassen",
+        "reviewPosting": "Buchung prüfen",
         "changeSplit": "Aufteilung ändern",
         "merge": "Dubletten zusammenführen"
       },
@@ -7043,7 +7044,11 @@
         "paidBy": "Kosten zählen zu {{payer}}",
         "sum": "Summe",
         "sumIn": "Summe {{currency}}",
-        "bareAmount": "{{amount}} · Betrag ohne Währung"
+        "bareAmount": "{{amount}} · Betrag ohne Währung",
+        "undated": {
+          "title": "Ohne Datum",
+          "help": "Diese Buchungen haben kein Datum und zählen deshalb in keinem Zeitraum mit. Gib ein Buchungsdatum an, um sie einem Zeitraum zuzuordnen."
+        }
       },
       "fields": {
         "amountInvalid": "Gib einen Betrag wie 12,50 ein.",
@@ -7099,8 +7104,14 @@
         "unknownPriceHelp": "Die Kosten bleiben als offen vermerkt. Summen zeigen dann nur die bekannten Beträge."
       },
       "issues": {
+        "count_one": "{{count}} Angabe zur Prüfung",
+        "count_other": "{{count}} Angaben zur Prüfung",
+        "ambiguousPosting": "Betrag oder Einordnung der Buchung sind zu klären.",
+        "ambiguousReceipt": "Verwendung des Belegs unklar",
         "unknownDate": "Buchungsdatum unbekannt",
-        "unknownPayer": "Zuordnung der Kosten unbekannt"
+        "unknownCurrency": "Währung unbekannt",
+        "unknownPayer": "Zuordnung der Kosten unbekannt",
+        "unknownPrice": "Preis unbekannt"
       },
       "ratios": {
         "perDistance": "Pro {{distance}}",

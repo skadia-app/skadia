@@ -7031,6 +7031,7 @@
         "editNamed": "{{name}}: edit booking",
         "moreNamed": "{{name}}: more actions",
         "create": "Add booking",
+        "reviewPosting": "Review booking",
         "changeSplit": "Change the split",
         "merge": "Merge duplicates"
       },
@@ -7043,7 +7044,11 @@
         "paidBy": "Costs count towards {{payer}}",
         "sum": "Total",
         "sumIn": "Total {{currency}}",
-        "bareAmount": "{{amount}} · amount without currency"
+        "bareAmount": "{{amount}} · amount without currency",
+        "undated": {
+          "title": "No date",
+          "help": "These bookings have no date, so they count towards no period. Add a booking date to place them in one."
+        }
       },
       "fields": {
         "amountInvalid": "Enter an amount such as 12.50.",
@@ -7099,8 +7104,14 @@
         "unknownPriceHelp": "The costs stay marked as open. Totals then show known amounts only."
       },
       "issues": {
+        "count_one": "{{count}} item to review",
+        "count_other": "{{count}} items to review",
+        "ambiguousPosting": "The booking needs a confirmed amount or classification.",
+        "ambiguousReceipt": "Receipt allocation unclear",
         "unknownDate": "Booking date unknown",
-        "unknownPayer": "Unknown what the costs count towards"
+        "unknownCurrency": "Currency unknown",
+        "unknownPayer": "Unknown what the costs count towards",
+        "unknownPrice": "Price unknown"
       },
       "ratios": {
         "perDistance": "Per {{distance}}",

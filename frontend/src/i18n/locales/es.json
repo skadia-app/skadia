@@ -7031,6 +7031,7 @@
         "editNamed": "{{name}}: editar apunte",
         "moreNamed": "{{name}}: más acciones",
         "create": "Registrar apunte",
+        "reviewPosting": "Revisar apunte",
         "changeSplit": "Cambiar la división",
         "merge": "Fusionar duplicados"
       },
@@ -7043,7 +7044,11 @@
         "paidBy": "Costes asignados a {{payer}}",
         "sum": "Total",
         "sumIn": "Total {{currency}}",
-        "bareAmount": "{{amount}} · importe sin moneda"
+        "bareAmount": "{{amount}} · importe sin moneda",
+        "undated": {
+          "title": "Sin fecha",
+          "help": "Estos apuntes no tienen fecha, así que no cuentan en ningún periodo. Indica una fecha del apunte para situarlos en uno."
+        }
       },
       "fields": {
         "amountInvalid": "Introduce un importe, por ejemplo 12,50.",
@@ -7099,8 +7104,14 @@
         "unknownPriceHelp": "Los costes quedan marcados como pendientes. Los totales muestran entonces solo los importes conocidos."
       },
       "issues": {
+        "count_one": "{{count}} elemento por revisar",
+        "count_other": "{{count}} elementos por revisar",
+        "ambiguousPosting": "Falta confirmar el importe o la clasificación del apunte.",
+        "ambiguousReceipt": "Asignación del justificante incierta",
         "unknownDate": "Fecha del apunte desconocida",
-        "unknownPayer": "Asignación de los costes desconocida"
+        "unknownCurrency": "Moneda desconocida",
+        "unknownPayer": "Asignación de los costes desconocida",
+        "unknownPrice": "Precio desconocido"
       },
       "ratios": {
         "perDistance": "Por {{distance}}",

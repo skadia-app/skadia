@@ -7031,6 +7031,7 @@
         "editNamed": "{{name}}: modifica registrazione",
         "moreNamed": "{{name}}: altre azioni",
         "create": "Aggiungi registrazione",
+        "reviewPosting": "Controlla la registrazione",
         "changeSplit": "Modifica la ripartizione",
         "merge": "Unisci i duplicati"
       },
@@ -7043,7 +7044,11 @@
         "paidBy": "Costi attribuiti a {{payer}}",
         "sum": "Totale",
         "sumIn": "Totale {{currency}}",
-        "bareAmount": "{{amount}} · importo senza valuta"
+        "bareAmount": "{{amount}} · importo senza valuta",
+        "undated": {
+          "title": "Senza data",
+          "help": "Queste registrazioni non hanno una data e quindi non contano in nessun periodo. Indica una data di registrazione per collocarle in un periodo."
+        }
       },
       "fields": {
         "amountInvalid": "Inserisci un importo, ad esempio 12,50.",
@@ -7099,8 +7104,14 @@
         "unknownPriceHelp": "I costi restano segnati come aperti. I totali mostrano quindi solo gli importi noti."
       },
       "issues": {
+        "count_one": "{{count}} elemento da controllare",
+        "count_other": "{{count}} elementi da controllare",
+        "ambiguousPosting": "Conferma l’importo o la classificazione della registrazione.",
+        "ambiguousReceipt": "Assegnazione del giustificativo incerta",
         "unknownDate": "Data di registrazione sconosciuta",
-        "unknownPayer": "Attribuzione dei costi sconosciuta"
+        "unknownCurrency": "Valuta sconosciuta",
+        "unknownPayer": "Attribuzione dei costi sconosciuta",
+        "unknownPrice": "Prezzo sconosciuto"
       },
       "ratios": {
         "perDistance": "Per {{distance}}",

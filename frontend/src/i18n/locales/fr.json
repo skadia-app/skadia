@@ -7031,6 +7031,7 @@
         "editNamed": "{{name}} : modifier l’écriture",
         "moreNamed": "{{name}} : autres actions",
         "create": "Enregistrer une écriture",
+        "reviewPosting": "Vérifier l’écriture",
         "changeSplit": "Modifier la répartition",
         "merge": "Fusionner les doublons"
       },
@@ -7043,7 +7044,11 @@
         "paidBy": "Coûts imputés à {{payer}}",
         "sum": "Total",
         "sumIn": "Total {{currency}}",
-        "bareAmount": "{{amount}} · montant sans devise"
+        "bareAmount": "{{amount}} · montant sans devise",
+        "undated": {
+          "title": "Sans date",
+          "help": "Ces écritures n’ont pas de date et ne comptent donc dans aucune période. Indique une date d’écriture pour les placer dans une période."
+        }
       },
       "fields": {
         "amountInvalid": "Saisis un montant, par exemple 12,50.",
@@ -7099,8 +7104,14 @@
         "unknownPriceHelp": "Les coûts restent signalés comme ouverts. Les totaux n’affichent alors que les montants connus."
       },
       "issues": {
+        "count_one": "{{count}} élément à vérifier",
+        "count_other": "{{count}} éléments à vérifier",
+        "ambiguousPosting": "Le montant ou la catégorie de l’écriture reste à confirmer.",
+        "ambiguousReceipt": "Affectation du justificatif incertaine",
         "unknownDate": "Date d’écriture inconnue",
-        "unknownPayer": "Imputation des coûts inconnue"
+        "unknownCurrency": "Devise inconnue",
+        "unknownPayer": "Imputation des coûts inconnue",
+        "unknownPrice": "Prix inconnu"
       },
       "ratios": {
         "perDistance": "Pour {{distance}}",

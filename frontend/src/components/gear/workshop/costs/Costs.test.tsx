@@ -571,6 +571,53 @@ describe('Workshop cost allocations and reports', () => {
     expect(document.querySelector('[data-posting="other"]')).not.toHaveAttribute('aria-current')
   })
 
+  it('lists the undated postings of a period in their own group and offers them for review', () => {
+    const costs = {
+      ...base,
+      totals: [currencyTotal('EUR', '60')],
+      postings: [
+        {
+          id: 'dated',
+          kind: 'service',
+          state: 'booked',
+          target,
+          payerGearId: 'bike',
+          at,
+          amount: '60',
+          currency: 'EUR',
+        },
+      ] as CostPosting[],
+      undated: [
+        {
+          id: 'loose',
+          kind: 'service',
+          state: 'booked',
+          target,
+          payerGearId: 'bike',
+          amount: '40',
+          currency: 'EUR',
+        },
+      ] as CostPosting[],
+      issues: [{ code: 'unknownDate', postingId: 'loose' }] as WorkshopCostView['issues'],
+    }
+    show(
+      <WorkshopCosts
+        costs={costs}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{ gear: 'bike', from: '2025-01-01' }}
+        onReview={review}
+      />,
+    )
+    const group = screen.getByRole('region', { name: 'Ohne Datum' })
+    expect(group.querySelector('[data-posting="loose"]')).not.toBeNull()
+    expect(group.querySelector('[data-posting="dated"]')).toBeNull()
+    expect(group).toHaveTextContent('zählen deshalb in keinem Zeitraum mit')
+    // The listed sum stays the dated one; the issue links to the undated posting.
+    expect(screen.getByText('Summe').nextElementSibling).toHaveTextContent('60,00')
+    expect(screen.getByRole('button', { name: 'Buchung prüfen' })).toBeInTheDocument()
+  })
+
   it('shows no split when the postings do not add up to the reported total', () => {
     const costs = {
       ...base,
