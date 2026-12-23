@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, recordingsDown := migrationSQLFilesByTopic(t, "activity_recordings_view")
+	exec(recordingsDown) // The view grants read access to the request role.
 	_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
 	exec(bestEffortDown)
 	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
@@ -93,6 +95,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, recordingsDown := migrationSQLFilesByTopic(t, "activity_recordings_view")
+			exec("later recordings view downgrade", recordingsDown)
 			_, bestEffortDown := migrationSQLFilesByTopic(t, "best_effort_request_rules")
 			exec("later best effort request rules downgrade", bestEffortDown)
 			_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
