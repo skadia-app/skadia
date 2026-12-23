@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -161,3 +162,28 @@ func TestInsertChangePreservesNewAssemblyOnDisplacement(t *testing.T) {
 		t.Fatalf("direct mount lost on displacement: %+v, %v", timeline, err)
 	}
 }
+
+// workbench is an account with a bike, wheels, tires and chains.
+type workbench struct {
+	mountAccount
+	start time.Time
+}
+
+func (b *workbench) day(n int) time.Time { return b.start.AddDate(0, 0, n) }
+
+// mounts lists where the parts were, by day.
+func (b *workbench) mounts(p Projection) (out []string) {
+	for _, s := range p.Timeline.Direct {
+		span := fmt.Sprintf("%s@%s%s/%s %d-", s.PartID, s.GearID, s.ParentID, s.Slot, int(s.Start.Sub(b.start).Hours()/24))
+		if !s.End.IsZero() {
+			span += fmt.Sprint(int(s.End.Sub(b.start).Hours() / 24))
+		}
+		out = append(out, span)
+	}
+	return out
+}
+
+func off(part string) Move         { return Move{PartID: part} }
+func chain(part string) Move       { return Move{PartID: part, GearID: "bike", Slot: "chain"} }
+func tireOn(part, on string) Move  { return Move{PartID: part, ParentID: on, Slot: "tire"} }
+func wheelOn(part, on string) Move { return Move{PartID: part, GearID: on, Slot: "wheel_front"} }

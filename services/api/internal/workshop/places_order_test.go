@@ -1,10 +1,21 @@
 package workshop
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 	"time"
 )
+
+func ridesOn(gears []string, start time.Time, days int) (out []Assignment) {
+	for n := range days {
+		for _, id := range gears {
+			ride := fmt.Sprint(id, n)
+			out = append(out, Assignment{AssignmentID: ride, ActivityID: ride, GearID: id, RoleKey: "primary", StartedAt: start.AddDate(0, 0, n).Add(30 * time.Minute), DistanceM: new(10000.0)})
+		}
+	}
+	return out
+}
 
 // Two assemblies that each take the place of the other with a part they just
 // got both leave.
