@@ -16,6 +16,7 @@ type SidebarProps = Planner['sidebar'] & { viewMode: ViewMode; setViewMode: (mod
 
 export function PlannerSidebar({
   planner,
+  undoControls,
   plannerActive,
   plannerPanelOpen,
   togglePlanner,
@@ -80,6 +81,7 @@ export function PlannerSidebar({
             onMakeSegmentOffroad={planner.makeSegmentOffroad}
             onToggleHeatmap={enabled => setViewMode(enabled ? 'heatmap' : 'off')}
             onClearRoute={planner.clear}
+            undoControls={plannerPanelOpen ? undoControls : undefined}
             onSave={() => {
               if (planner.editingRouteId) {
                 // Loaded route: always silent-PATCH, never open dialog (would create duplicate).

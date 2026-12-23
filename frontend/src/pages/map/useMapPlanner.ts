@@ -19,6 +19,7 @@ import { useToast } from '@/lib/toast'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { MapRef } from './mapRef'
+import { usePlannerUndo } from './usePlannerUndo'
 import { useRouteDescriptorLayers } from './useRouteDescriptorLayers'
 import { useSuggestionLayers } from './useSuggestionLayers'
 
@@ -259,7 +260,9 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   )
 
   // Register MapLibre click handlers for route editing
-  useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion)
+  const drag = useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion)
+  const dialogOpen = showSaveDialog || showSuggestionDialog
+  const undoControls = usePlannerUndo({ planner, drag, enabled: plannerActive && !dialogOpen })
   const summit = useRouteDescriptorLayers({
     mapRef,
     styleVersion,
@@ -297,9 +300,11 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     togglePlanner,
     scale: planner.scaleEffective,
     hasUnknownVf: Boolean(planner.routeStats?.vf_unknown_ranges?.length),
-    dialogOpen: showSaveDialog || showSuggestionDialog,
+    dialogOpen,
+    undoControls,
     sidebar: {
       planner,
+      undoControls,
       plannerActive,
       plannerPanelOpen,
       togglePlanner,

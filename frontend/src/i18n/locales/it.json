@@ -2627,7 +2627,6 @@
       "profilesNotImported_one": "1 profilo non importato",
       "profilesNotImported_other": "{{count}} profili non importati",
       "importFailed": "Import non riuscito",
-      "routeCleared": "Percorso svuotato",
       "editingRoute": "Percorso: {{name}}",
       "planRoute": "Pianifica percorso",
       "close": "Chiudi",
@@ -2934,6 +2933,26 @@
         "bicycle_repair_station": "Riparazione bici",
         "viewpoint": "Punto panoramico",
         "unknown": "POI sconosciuto"
+      }
+    },
+    "history": {
+      "undo": "Annulla",
+      "redo": "Ripeti",
+      "undoStep": "Annulla: {{step}}",
+      "redoStep": "Ripeti: {{step}}",
+      "steps": {
+        "addWaypoint": "Waypoint aggiunto",
+        "insertWaypoint": "Waypoint inserito",
+        "moveWaypoint": "Waypoint spostato",
+        "removeWaypoint": "Waypoint eliminato",
+        "reorderWaypoints": "Ordine modificato",
+        "drawLeg": "Segmento disegnato",
+        "routeLeg": "Segmento calcolato",
+        "shapeLeg": "Segmento modellato",
+        "changeProfile": "Profilo modificato",
+        "changeEngine": "Router cambiato",
+        "clear": "Percorso svuotato",
+        "applySuggestion": "Suggerimento applicato"
       }
     }
   },

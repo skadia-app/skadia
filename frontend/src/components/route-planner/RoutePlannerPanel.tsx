@@ -16,6 +16,7 @@ import type { RouteCalculationError, SegmentKey } from '@/hooks/useRoutePlanner'
 import ProfileEditor from './ProfileEditor'
 import RouteFailureNotice from './RouteFailureNotice'
 import { useSliderValue } from './useSliderValue'
+import { UndoRedoButtons, type UndoControls } from '@/components/shared/UndoRedoButtons'
 import {
   fetchAllProfiles,
   createProfile,
@@ -267,6 +268,8 @@ export interface RoutePlannerPanelProps {
   onMakeSegmentOffroad: (key: SegmentKey) => void
   onToggleHeatmap: (enabled: boolean) => void
   onClearRoute: () => void
+  /** Left out while the panel is folded away. */
+  undoControls?: UndoControls
   onSave: () => void // opens RouteSaveDialog in parent
   onSuggest: () => void // opens RouteSuggestionDialog in parent
   onClose: () => void
@@ -303,6 +306,7 @@ export default function RoutePlannerPanel({
   onMakeSegmentOffroad,
   onToggleHeatmap,
   onClearRoute,
+  undoControls,
   onSave,
   onSuggest,
   onClose,
@@ -511,9 +515,8 @@ export default function RoutePlannerPanel({
   const handleClear = useCallback(() => {
     if (waypoints.length > 0) {
       onClearRoute()
-      addToast({ type: 'info', title: t('routePlanner.panel.routeCleared') })
     }
-  }, [waypoints.length, onClearRoute, addToast, t])
+  }, [waypoints.length, onClearRoute])
 
   const anyElevationEstimated = segments.some(s => s.elevation_estimated === true)
 
@@ -554,6 +557,13 @@ export default function RoutePlannerPanel({
                 : t('routePlanner.panel.planRoute')}
             </span>
           </div>
+          {/* Next to the open panel, a narrow map has no room for them. */}
+          {undoControls && (
+            <UndoRedoButtons
+              {...undoControls}
+              className="ml-2 flex-shrink-0 border-0 [@media(width>=40rem)_and_(height>=30rem)]:hidden"
+            />
+          )}
           <button
             onClick={onClose}
             className="ml-2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer flex-shrink-0"

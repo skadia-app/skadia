@@ -1,7 +1,7 @@
 import { Redo2, Undo2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-interface UndoRedoButtonsProps {
+export interface UndoControls {
   onUndo: () => void
   onRedo: () => void
   canUndo: boolean
@@ -9,6 +9,9 @@ interface UndoRedoButtonsProps {
   /** Translated tooltip and accessible name, ideally with the step, such as "Undo: point moved". */
   undoText: string
   redoText: string
+}
+
+interface UndoRedoButtonsProps extends UndoControls {
   /** Side by side by default; pass `flex-col` to stack the buttons. */
   className?: string
 }

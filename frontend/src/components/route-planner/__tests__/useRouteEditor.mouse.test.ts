@@ -20,13 +20,14 @@ const popups = vi.hoisted((): HTMLElement[] => [])
 
 type Handler = (event: unknown) => void
 type Button = { button?: number; ctrlKey?: boolean }
-type Press = { to: number[]; menuAt: 'press' | 'release'; during: () => void }
+type Press = { to: number[]; menuAt: 'press' | 'release'; during: () => void; clickedOn: Hit[] }
 type Hit = { layer: string; properties: Record<string, unknown> }
 
 /** A map where one pixel is a thousandth of a degree. */
 function createMap() {
   const handlers: { event: string; layer: string | null; handler: Handler }[] = []
   const canvas = document.createElement('canvas')
+  const drawn = new Map<string, GeoJSON.FeatureCollection>()
   const known: Record<string, unknown> = {
     on: (event: string, layer: string | Handler, handler?: Handler) =>
       handlers.push(
@@ -34,7 +35,7 @@ function createMap() {
       ),
     isStyleLoaded: () => true,
     getCanvas: () => canvas,
-    getSource: () => ({ setData: vi.fn() }),
+    getSource: (id: string) => ({ setData: (data: GeoJSON.FeatureCollection) => drawn.set(id, data) }),
     getLayer: () => ({}),
     project: ([lng, lat]: number[]) => ({ x: lng * 1000, y: lat * 1000 }),
     dragPan: { enable: vi.fn(), disable: vi.fn() },
@@ -62,12 +63,14 @@ function createMap() {
     act(() => void window.dispatchEvent(new MouseEvent('mouseup', originalEvent)))
   /**
    * A press at a place with these features, optionally moved before the
-   * release. Systems open the menu at the press or at the release.
+   * release. Systems open the menu at the press or at the release. A map that
+   * changes its size meanwhile forgets the press and reports a click after a
+   * long way too, here on the features `clickedOn`.
    */
   const press = (
     at: number[],
     under: Hit[],
-    { to = at, menuAt = 'press', during, ...originalEvent }: Button & Partial<Press> = {},
+    { to = at, menuAt = 'press', during, clickedOn, ...originalEvent }: Button & Partial<Press> = {},
   ) => {
     hits = under
     fire('mousedown', at, originalEvent)
@@ -78,9 +81,15 @@ function createMap() {
     fire('mouseup', to, originalEvent)
     release(originalEvent)
     if (isMenu && menuAt === 'release') fire('contextmenu', to, originalEvent)
-    if (!isMenu && Math.hypot(to[0] - at[0], to[1] - at[1]) < DRAG_START_PX) fire('click', to, originalEvent)
+    hits = clickedOn ?? hits
+    const isClick = clickedOn || Math.hypot(to[0] - at[0], to[1] - at[1]) < DRAG_START_PX
+    if (!isMenu && isClick) fire('click', to, originalEvent)
   }
-  return { map: map as unknown as maplibregl.Map, press, release, fire }
+  /** A new style of the map drops what the editor has added. */
+  const loseSources = () => {
+    known.getSource = () => undefined
+  }
+  return { map: map as unknown as maplibregl.Map, press, release, fire, drawn, loseSources }
 }
 
 // a and b are joined by a way, b and c by a drawn line with one point in between.
@@ -151,8 +160,8 @@ describe('useRouteEditor mouse', () => {
       ],
     }
     const mapRef = { current: map }
-    renderHook(() => useRouteEditor(mapRef, planner, true, 0, { onContextMenu }))
-    return mouse
+    const { result } = renderHook(() => useRouteEditor(mapRef, planner, true, 0, { onContextMenu }))
+    return { ...mouse, editor: result }
   }
 
   /** The actions of the planner that have been called, with their arguments. */
@@ -230,6 +239,37 @@ describe('useRouteEditor mouse', () => {
     expect(popups).toHaveLength(0)
   })
 
+  it.each([
+    ['a waypoint', B, waypoint('b'), 'route-planner-waypoints-source'],
+    ['a control point', SHAPE, shapePoint, 'route-planner-control-points-source'],
+    ['a waypoint that was just inserted', [1100, 1000], way, 'route-planner-waypoints-source'],
+  ])('puts %s back when the drag is cancelled, and ignores the release', (_, at, under, source) => {
+    const { press, editor, drawn } = setup()
+    const before = JSON.stringify(drawn.get(source))
+    expect(editor.current.isDragging).toBe(false)
+    expect(editor.current.cancelDrag()).toBe(false)
+    const during = () => {
+      expect(editor.current.isDragging).toBe(true)
+      act(() => void expect(editor.current.cancelDrag()).toBe(true))
+      expect(editor.current.isDragging).toBe(false)
+      expect(JSON.stringify(drawn.get(source))).toBe(before)
+    }
+    press(at, [under], { to: [at[0], 1080], during })
+    expect(done().filter(([name]) => name !== 'insertWaypoint')).toEqual([])
+  })
+
+  it.each([
+    ['the map', [], 'addWaypoint'],
+    ['a drawn line', [drawing], 'insertControlPoint'],
+  ])('does not take the end of a cancelled drag for a click on %s', (_, clickedOn, onClick) => {
+    const { press, editor } = setup()
+    const during = () => act(() => void editor.current.cancelDrag())
+    press([1100, 1000], [way], { to: [1300, 1080], during, clickedOn })
+    expect(done().map(([name]) => name)).toEqual(['insertWaypoint'])
+    press([1300, 1080], clickedOn)
+    expect(done().map(([name]) => name)).toContain(onClick)
+  })
+
   it('ends the drag at the last place when the button is released outside the map', () => {
     const { fire, release, press } = setup()
     press([1500, 1000], [waypoint('b')], { ...RIGHT })
@@ -238,6 +278,26 @@ describe('useRouteEditor mouse', () => {
     release()
     fire('mousemove', [1290, 1000], {})
     expect(done()).toEqual([['moveWaypoint', 'b', [1, 1.25]]])
+  })
+
+  it('ends the drag at the last place when the window loses the focus', () => {
+    const { press, editor } = setup()
+    const during = () => {
+      act(() => void window.dispatchEvent(new Event('blur')))
+      expect(editor.current.isDragging).toBe(false)
+    }
+    press(B, [waypoint('b')], { to: [1250, 1000], during })
+    expect(done()).toEqual([['moveWaypoint', 'b', [1, 1.25]]])
+  })
+
+  it('cancels a drag while the map loads a new style', () => {
+    const { press, editor, loseSources } = setup()
+    const during = () => {
+      loseSources()
+      act(() => void expect(editor.current.cancelDrag()).toBe(true))
+    }
+    press(B, [waypoint('b')], { to: [1250, 1000], during })
+    expect(done()).toEqual([])
   })
 
   it('prefers a waypoint to the control point below it', () => {
