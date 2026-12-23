@@ -37,13 +37,9 @@ func (h *Handler) ListImportQueue(w http.ResponseWriter, r *http.Request) {
 		status = "pending"
 	}
 
-	items, err := h.DB.ListImportQueue(r.Context(), userID, status)
+	response, err := h.importQueueReviews(r.Context(), userID, status)
 	if httputil.HandleImportDBErr(w, r, err, "queue item not found") {
 		return
-	}
-	response := make([]importQueueReview, len(items))
-	for i, item := range items {
-		response[i] = queueReview(item)
 	}
 	httputil.WriteJSON(w, http.StatusOK, response)
 }
@@ -60,6 +56,9 @@ type importQueueReview struct {
 	CreatedAt     time.Time      `json:"created_at"`
 	ResolvedAt    *time.Time     `json:"resolved_at,omitempty"`
 	Metadata      map[string]any `json:"metadata"`
+	// Activity is the activity a sport conflict or duplicate is about, as far
+	// as the user has it.
+	Activity *model.ActivityPreview `json:"activity_summary,omitempty"`
 }
 
 func queueReview(item database.ImportQueueItem) importQueueReview {

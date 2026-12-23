@@ -31,3 +31,9 @@ type ActivitySummary struct {
 	AvgHeartRate   *float64  `json:"avg_heart_rate,omitempty"`
 	AvgPowerW      *float64  `json:"avg_power_w,omitempty"`
 }
+
+// ActivityPreview is a summary with the track for a small picture.
+type ActivityPreview struct {
+	ActivitySummary
+	TrackGeoJSON *string `json:"track_geojson,omitempty"`
+}
