@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getActiveSchema } from '@/lib/gearSchema'
@@ -44,6 +44,29 @@ function useWorkshopMode(gearId?: string) {
   return { mode, view } as const
 }
 
+/**
+ * Where an address of merged or converted equipment now leads: merged
+ * equipment continues as the kept record, equipment converted into a part
+ * opens that part. Undefined when the address is current.
+ */
+function redirectLocation(view: WorkshopView | undefined, gearId: string | undefined, search: URLSearchParams) {
+  if (!view?.redirectedFrom) return undefined
+  if (view.view === 'part' && view.part) {
+    const next = new URLSearchParams()
+    for (const key of ['period', 'from', 'through', 'asOf']) {
+      const value = search.get(key)
+      if (value) next.set(key, value)
+    }
+    next.set('tab', 'components')
+    next.set('component', view.part.target.id)
+    return `/gear?${next}`
+  }
+  const target = view.gear?.target.id
+  if (!target || target === gearId) return undefined
+  const params = search.toString()
+  return `/gear/${encodeURIComponent(target)}${params ? `?${params}` : ''}`
+}
+
 export default function GearDetailPage() {
   const { id } = useParams<{ id: string }>()
   const user = useCurrentUserId()
@@ -54,6 +77,7 @@ function GearDetail({ id }: { id?: string }) {
   const queryClient = useQueryClient()
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
+  const [search] = useSearchParams()
   const workshop = useWorkshopMode(id)
 
   const { data: gear, isLoading } = useQuery({
@@ -71,6 +95,8 @@ function GearDetail({ id }: { id?: string }) {
 
   // A total that could not be refreshed may be wrong by now.
   const costSummary = costs.isError ? undefined : costs.data
+
+  const redirect = redirectLocation(workshop.view, id, search)
 
   function cacheGear(updated: Gear) {
     queryClient.setQueryData(['gear-detail', id], updated)
@@ -90,6 +116,9 @@ function GearDetail({ id }: { id?: string }) {
     onSuccess: cacheGear,
   })
 
+  if (redirect) return <Navigate to={redirect} replace />
+
+  // The legacy record of merged or converted equipment is gone; wait for the workshop to name its successor.
   if (isLoading || workshop.mode === 'pending') {
     return <PageSkeleton />
   }

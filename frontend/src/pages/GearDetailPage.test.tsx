@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import GearDetailPage from './GearDetailPage'
+import { ApiError } from '@/api/client'
 import type { Gear, GearComponent, ChainRotationGroup, BikeSetup, ComponentTypePreset } from '@/api/types'
 import { noticeCounts } from '@/test/noticeCounts'
 import {
@@ -129,6 +130,8 @@ const mockWorkshop = vi.hoisted(() => ({
   user: 'owner-a',
   activated: {} as Record<string, boolean>,
   notices: {} as Record<string, unknown>,
+  // Merged or converted equipment: the workshop names its successor.
+  redirects: {} as Record<string, { kind: 'gear' | 'part'; id: string }>,
   requests: [] as { user: string; path: string }[],
 }))
 
@@ -139,7 +142,19 @@ vi.mock('@/api/client', async importOriginal => ({
     mockWorkshop.requests.push({ user, path })
     if (!path.startsWith('/gear/workshop')) return Promise.reject(new Error(`unexpected request ${path}`))
     const query = new URLSearchParams(path.split('?')[1] ?? '')
-    return Promise.resolve(workshopView(query, !!mockWorkshop.activated[user], mockWorkshop.notices[user]))
+    const requested = query.get('gear') ?? ''
+    const successor = mockWorkshop.redirects[requested]
+    if (successor?.kind === 'gear') query.set('gear', successor.id)
+    const view = workshopView(query, !!mockWorkshop.activated[user], mockWorkshop.notices[user])
+    if (!successor) return Promise.resolve(view)
+    if (successor.kind === 'gear') return Promise.resolve({ ...view, redirectedFrom: requested })
+    const { gear, ...rest } = view
+    return Promise.resolve({
+      ...rest,
+      redirectedFrom: requested,
+      view: 'part',
+      part: { ...gear, target: { kind: 'part', id: successor.id }, typeKey: 'chain' },
+    })
   }),
 }))
 
@@ -200,7 +215,12 @@ function workshopView(query: URLSearchParams, activated: boolean, notices?: unkn
 
 function LocationProbe() {
   const location = useLocation()
-  return <output data-testid="location">{location.search}</output>
+  return (
+    <>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="pathname">{location.pathname}</output>
+    </>
+  )
 }
 
 function renderPage(
@@ -212,6 +232,7 @@ function renderPage(
       <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route path="/gear/:id" element={<GearDetailPage />} />
+          <Route path="/gear" element={<p>workshop overview page</p>} />
         </Routes>
         <LocationProbe />
       </MemoryRouter>
@@ -237,6 +258,7 @@ beforeEach(() => {
   mockWorkshop.user = 'owner-a'
   mockWorkshop.activated = {}
   mockWorkshop.notices = {}
+  mockWorkshop.redirects = {}
   mockWorkshop.requests = []
   mockUserPrefs.locale = 'de'
   mockUserPrefs.units = 'metric'
@@ -1314,5 +1336,37 @@ describe('GearDetailPage before and after the workshop takeover', () => {
     expect(screen.queryByText(/Vorderreifen prüfen/)).not.toBeInTheDocument()
     expect(screen.queryByText('workshop parts body')).not.toBeInTheDocument()
     expect(mockWorkshop.requests.some(request => request.user === 'owner-b')).toBe(true)
+  })
+})
+
+describe('GearDetailPage for merged or converted equipment', () => {
+  it('opens the kept equipment for an address of merged equipment', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.redirects['g-old'] = { kind: 'gear', id: 'g1' }
+    vi.mocked(fetchGearDetail).mockImplementation(id =>
+      id === 'g1' ? Promise.resolve(MOCK_GEAR) : Promise.reject(new ApiError(404, 'not found')),
+    )
+    renderPage('/gear/g-old?tab=history&period=thisYear')
+    expect(await screen.findByText('workshop history body')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/gear/g1')
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=history&period=thisYear')
+    expect(screen.queryByText(/Ausrüstung nicht gefunden/)).not.toBeInTheDocument()
+  })
+
+  it('opens the part for an address of equipment converted into a part', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    mockWorkshop.redirects['g-old'] = { kind: 'part', id: 'p-chain' }
+    vi.mocked(fetchGearDetail).mockRejectedValue(new ApiError(404, 'not found'))
+    renderPage('/gear/g-old?period=thisYear&tab=costs')
+    expect(await screen.findByText('workshop overview page')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/gear$/)
+    expect(screen.getByTestId('location')).toHaveTextContent('?period=thisYear&tab=components&component=p-chain')
+  })
+
+  it('still reports equipment that does not exist', async () => {
+    mockWorkshop.activated['owner-a'] = true
+    vi.mocked(fetchGearDetail).mockRejectedValue(new ApiError(404, 'not found'))
+    renderPage('/gear/missing')
+    expect(await screen.findByText(/Ausrüstung nicht gefunden/)).toBeInTheDocument()
   })
 })
