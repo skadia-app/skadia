@@ -6716,6 +6716,29 @@
         "mounted": "Montada",
         "consumed": "Consumida"
       },
+      "age": {
+        "label": "Antigüedad: {{age}}",
+        "years_one": "{{count}} año",
+        "years_other": "{{count}} años",
+        "months_one": "{{count}} mes",
+        "months_other": "{{count}} meses",
+        "days_one": "{{count}} día",
+        "days_other": "{{count}} días",
+        "yearsMonths": "{{years}} y {{months}}",
+        "purchase": "comprado el {{date}}",
+        "firstMount": "montado por primera vez el {{date}}",
+        "ago": {
+          "years_one": "{{count}} año",
+          "years_other": "{{count}} años",
+          "months_one": "{{count}} mes",
+          "months_other": "{{count}} meses",
+          "days_one": "{{count}} día",
+          "days_other": "{{count}} días",
+          "phrase": "hace {{age}}",
+          "today": "hoy"
+        },
+        "bought": "comprado {{ago}}"
+      },
       "positions": {
         "front": "{{part}}, delante",
         "rear": "{{part}}, detrás",
