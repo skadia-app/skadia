@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"fmt"
 	"maps"
 	"math"
 	"math/big"
@@ -58,6 +59,36 @@ type CostReport struct {
 	Undated          []CostPosting  `json:"undated"`
 	RelatedPurchases []CostPosting  `json:"relatedPurchases"`
 	Issues           []CostIssue    `json:"issues"`
+}
+
+// Costs sums only known charges in each currency. A bounded report lists
+// undated charges separately and excludes them from its totals. A metric
+// without a complete positive denominator cannot produce a ratio.
+func (l Ledger) Costs(q CostQuery, usages UsageIndex) (CostReport, error) {
+	if q.Target != (Target{}) && !q.Target.valid() {
+		return CostReport{}, fmt.Errorf("invalid cost target")
+	}
+	if !q.End.IsZero() && q.End.Before(q.Start) {
+		return CostReport{}, fmt.Errorf("invalid cost interval")
+	}
+	if len(q.RelatedParts) != 0 && q.Target.Kind != GearTarget {
+		return CostReport{}, fmt.Errorf("related purchase selection requires gear")
+	}
+	mode := Period
+	if q.Start.IsZero() && q.End.IsZero() {
+		mode = Lifetime
+	}
+	var counters map[Metric]Counter
+	if q.Target != (Target{}) {
+		var err error
+		counters, err = usages.Counters(CounterQuery{
+			Target: q.Target, Mode: mode, Start: q.Start, End: q.End, Gaps: q.Gaps, Openings: q.Openings,
+		})
+		if err != nil {
+			return CostReport{}, err
+		}
+	}
+	return l.costReport(q, counters), nil
 }
 
 func (l Ledger) costReport(q CostQuery, counters map[Metric]Counter) CostReport {
