@@ -334,6 +334,32 @@ func (p *Projection) settlePlaces(recorded []Operation, effects map[string]Effec
 	})
 }
 
+// CheckShares refuses entries about to be saved that leave a share above the
+// opening it is a part of. A counter with such a share contradicts itself. The
+// error names the share, also when only its opening is corrected.
+func (p Projection) CheckShares(added []Operation) error {
+	for _, share := range p.Operations {
+		if share.Kind != "share" {
+			continue
+		}
+		e, target := p.journal.effects[share.ID], p.holder(share.Target)
+		for _, m := range slices.Sorted(maps.Keys(e.Balances)) {
+			opening, value := p.Openings[target][m], e.Balances[m]
+			kept, ok := p.Confirmed(target, e.Since)[m]
+			if !ok || kept != value || value <= opening.Value {
+				continue
+			}
+			if slices.ContainsFunc(added, func(op Operation) bool {
+				_, states := p.journal.effects[op.ID].Balances[m]
+				return op.ID == share.ID || op.Kind == "opening" && states && p.holder(op.Target) == target
+			}) {
+				return &DependentOperationError{OperationID: share.ID, Reason: fmt.Sprintf("share for %s on %s exceeds its opening", m, target.ID)}
+			}
+		}
+	}
+	return nil
+}
+
 type identityVersion struct {
 	at       time.Time
 	identity *Identity

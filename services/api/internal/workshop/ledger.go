@@ -412,6 +412,40 @@ func (l Ledger) openRest(r CostReceipt) (rest *big.Rat, shares int) {
 	return rest, shares
 }
 
+// CheckSplits refuses entries about to be saved that leave a part of a split
+// receipt open without cancelling a share of it. An entry that splits the
+// receipt states all of its shares.
+func (p Projection) CheckSplits(before Projection, added []Operation) error {
+	split := map[string]Operation{}
+	for _, op := range added {
+		if c := p.journal.effects[op.ID].Cost; c != nil && c.Receipt != nil {
+			split[c.Receipt.ID] = op
+		}
+	}
+	for _, r := range p.Costs.Receipts() {
+		if !r.Split {
+			continue
+		}
+		rest, shares := p.Costs.openRest(r)
+		if op, ok := split[r.ID]; ok {
+			if rest.Sign() != 0 || shares < 2 {
+				return contradiction(fmt.Errorf("split receipt %q needs at least two shares that equal its amount", r.ID), op.entry())
+			}
+			continue
+		}
+		allowed, _ := before.Costs.openRest(r)
+		for _, share := range before.Costs.postings {
+			if p.Costs.reversed[share.ID] && !before.Costs.reversed[share.ID] && slices.Contains(share.ReceiptIDs, r.ID) && r.counts(share) {
+				allowed.Add(allowed, costAmount(share.Amount))
+			}
+		}
+		if rest.Cmp(allowed) > 0 {
+			return fmt.Errorf("split receipt %q shares do not equal its amount", r.ID)
+		}
+	}
+	return nil
+}
+
 // Receipts includes documents whose bookings were reversed or whose services
 // were deleted. No ledger operation deletes a file.
 func (l Ledger) Receipts() []CostReceipt {
