@@ -205,12 +205,10 @@ func scanServiceIntervalRow(interval *model.GearServiceInterval, row pgx.Row) er
 	)
 }
 
+// CreateServiceInterval plans recurring or single work on a part.
 func (db *DB) CreateServiceInterval(ctx context.Context, componentID string, create *model.GearServiceIntervalCreate) (*model.GearServiceInterval, error) {
-	if !gearmetrics.Metric(create.MetricKey).Is(gearmetrics.Interval) {
-		return nil, fmt.Errorf("unsupported service metric %q", create.MetricKey)
-	}
-	if create.IntervalValue <= 0 {
-		return nil, fmt.Errorf("interval value must be positive")
+	if err := checkServiceInterval(&create.MetricKey, &create.IntervalValue); err != nil {
+		return nil, err
 	}
 	isRecurring := true
 	if create.IsRecurring != nil {
@@ -228,22 +226,21 @@ func (db *DB) CreateServiceInterval(ctx context.Context, componentID string, cre
 	return interval, nil
 }
 
-func (db *DB) UpdateServiceInterval(ctx context.Context, intervalID string, update *model.GearServiceIntervalUpdate) (*model.GearServiceInterval, error) {
+// UpdateServiceInterval changes the stated settings of the user's interval.
+// It returns nil for an unknown one.
+func (db *DB) UpdateServiceInterval(ctx context.Context, userID, intervalID string, update *model.GearServiceIntervalUpdate) (*model.GearServiceInterval, error) {
+	if err := checkServiceInterval(update.MetricKey, update.IntervalValue); err != nil {
+		return nil, err
+	}
 	b := newSetBuilder(1)
 	if update.Name != nil {
 		b.Set("name", *update.Name)
 	}
 	if update.MetricKey != nil {
-		if !gearmetrics.Metric(*update.MetricKey).Is(gearmetrics.Interval) {
-			return nil, fmt.Errorf("unsupported service metric %q", *update.MetricKey)
-		}
 		b.Set("metric_key", *update.MetricKey)
 		b.Set("interval_type", *update.MetricKey)
 	}
 	if update.IntervalValue != nil {
-		if *update.IntervalValue <= 0 {
-			return nil, fmt.Errorf("interval value must be positive")
-		}
 		b.Set("interval_value", *update.IntervalValue)
 	}
 	if update.IsRecurring != nil {
@@ -252,11 +249,12 @@ func (db *DB) UpdateServiceInterval(ctx context.Context, intervalID string, upda
 	if update.LastServiceAt != nil {
 		b.Set("last_service_at", *update.LastServiceAt)
 	}
+	const owned = `component_id IN (SELECT id FROM gear_components WHERE user_id = $%d)`
 	if !b.HasSets() {
-		return scanServiceInterval(db.Pool.QueryRow(ctx, `SELECT `+serviceIntervalSelectCols+` FROM gear_service_intervals WHERE id = $1`, intervalID))
+		return scanServiceInterval(db.Pool.QueryRow(ctx, `SELECT `+serviceIntervalSelectCols+` FROM gear_service_intervals WHERE id = $1 AND `+fmt.Sprintf(owned, 2), intervalID, userID))
 	}
-	args := append(b.Args(), intervalID)
-	query := fmt.Sprintf(`UPDATE gear_service_intervals SET %s WHERE id = $%d RETURNING `+serviceIntervalSelectCols, b.Clause(), b.NextIdx())
+	args := append(b.Args(), intervalID, userID)
+	query := fmt.Sprintf(`UPDATE gear_service_intervals SET %s WHERE id = $%d AND `+owned+` RETURNING `+serviceIntervalSelectCols, b.Clause(), b.NextIdx(), b.NextIdx()+1)
 	interval, err := scanServiceInterval(db.Pool.QueryRow(ctx, query, args...))
 	if err != nil {
 		return nil, fmt.Errorf("update service interval: %w", err)
@@ -264,8 +262,11 @@ func (db *DB) UpdateServiceInterval(ctx context.Context, intervalID string, upda
 	return interval, nil
 }
 
-func (db *DB) DeleteServiceInterval(ctx context.Context, intervalID string) error {
-	tag, err := db.Pool.Exec(ctx, `DELETE FROM gear_service_intervals WHERE id = $1`, intervalID)
+// DeleteServiceInterval deletes the user's interval and keeps the work done
+// for it.
+func (db *DB) DeleteServiceInterval(ctx context.Context, userID, intervalID string) error {
+	tag, err := db.Pool.Exec(ctx, `DELETE FROM gear_service_intervals i USING gear_components c
+ WHERE i.id = $1 AND c.id = i.component_id AND c.user_id = $2`, intervalID, userID)
 	if err != nil {
 		return fmt.Errorf("delete service interval: %w", err)
 	}
@@ -275,25 +276,13 @@ func (db *DB) DeleteServiceInterval(ctx context.Context, intervalID string) erro
 	return nil
 }
 
-// VerifyServiceEventOwnership returns nil if the service event's component's gear belongs to the user.
+// VerifyServiceEventOwnership returns nil if the service event's component belongs to the user.
 func (db *DB) VerifyServiceEventOwnership(ctx context.Context, eventID, userID string) error {
 	var id string
 	return db.Pool.QueryRow(ctx,
 		`SELECT gse.id FROM gear_service_events gse
 		 JOIN gear_components gc ON gse.component_id = gc.id
-		 JOIN gear g ON gc.gear_id = g.id
-		 WHERE gse.id = $1 AND g.user_id = $2`, eventID, userID,
-	).Scan(&id)
-}
-
-// VerifyServiceIntervalOwnership returns nil if the service interval's component's gear belongs to the user.
-func (db *DB) VerifyServiceIntervalOwnership(ctx context.Context, intervalID, userID string) error {
-	var id string
-	return db.Pool.QueryRow(ctx,
-		`SELECT gsi.id FROM gear_service_intervals gsi
-		 JOIN gear_components gc ON gsi.component_id = gc.id
-		 JOIN gear g ON gc.gear_id = g.id
-		 WHERE gsi.id = $1 AND g.user_id = $2`, intervalID, userID,
+		 WHERE gse.id = $1 AND gc.user_id = $2`, eventID, userID,
 	).Scan(&id)
 }
 
@@ -340,4 +329,14 @@ func readServiceIntervals(ctx context.Context, tx pgx.Tx, owner, componentID str
 	return scanList(rows, func(interval *model.GearServiceInterval, row pgx.Row) error {
 		return row.Scan(append(serviceIntervalFields(interval), &interval.CurrentValue)...)
 	}, "service interval", "service intervals")
+}
+
+func checkServiceInterval(metric *string, value *float64) error {
+	if metric != nil && !gearmetrics.Metric(*metric).Is(gearmetrics.Interval) {
+		return fmt.Errorf("unsupported service metric %q", *metric)
+	}
+	if value != nil && *value <= 0 {
+		return fmt.Errorf("interval value must be positive")
+	}
+	return nil
 }

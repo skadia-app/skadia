@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
@@ -66,6 +67,10 @@ func (h *Handler) CreateChainRotation(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "chain rotation members must belong to this gear", r.URL.Path)
 			return
 		}
+		if errors.Is(err, database.ErrRotationMetric) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			return
+		}
 		slog.Error("create chain rotation failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create chain rotation", r.URL.Path)
 		return
@@ -120,11 +125,6 @@ func (h *Handler) UpdateChainRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groupID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyChainRotationOwnership(r.Context(), groupID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
-		return
-	}
-
 	req, ok := httputil.DecodeJSON[struct {
 		Name                  *string  `json:"name,omitempty"`
 		SwapIntervalKM        *float64 `json:"swap_interval_km"`
@@ -152,7 +152,15 @@ func (h *Handler) UpdateChainRotation(w http.ResponseWriter, r *http.Request) {
 		req.Name = &trimmed
 	}
 
-	if err := h.DB.UpdateChainRotation(r.Context(), groupID, req.Name, req.SwapIntervalKM, req.SwapIntervalHM, req.SwapIntervalMetricKey, req.SwapIntervalValue); err != nil {
+	if err := h.DB.UpdateChainRotation(r.Context(), userID, groupID, req.Name, req.SwapIntervalKM, req.SwapIntervalHM, req.SwapIntervalMetricKey, req.SwapIntervalValue); err != nil {
+		if errors.Is(err, database.ErrRotationMetric) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrChainRotationNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
+			return
+		}
 		slog.Error("update chain rotation failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update chain rotation", r.URL.Path)
 		return
@@ -167,12 +175,7 @@ func (h *Handler) DeleteChainRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groupID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyChainRotationOwnership(r.Context(), groupID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
-		return
-	}
-
-	if err := h.DB.DeleteChainRotation(r.Context(), groupID); err != nil {
+	if err := h.DB.DeleteChainRotation(r.Context(), userID, groupID); err != nil {
 		if errors.Is(err, database.ErrChainRotationNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
 			return

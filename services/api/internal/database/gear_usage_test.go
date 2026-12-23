@@ -490,7 +490,7 @@ func TestUpdateChainRotationPersistsMetricInterval(t *testing.T) {
 
 	metric := "elevation_loss_m"
 	value := 12000.0
-	if err := db.UpdateChainRotation(ctx, group.ID, nil, nil, nil, &metric, &value); err != nil {
+	if err := db.UpdateChainRotation(ctx, userID, group.ID, nil, nil, nil, &metric, &value); err != nil {
 		t.Fatalf("UpdateChainRotation: %v", err)
 	}
 	updated, err := db.GetChainRotation(ctx, gearID)
@@ -528,7 +528,7 @@ func TestUpdateChainRotationRenamesGroup(t *testing.T) {
 
 	// Rename.
 	newName := "Renamed"
-	if err := db.UpdateChainRotation(ctx, group.ID, &newName, nil, nil, nil, nil); err != nil {
+	if err := db.UpdateChainRotation(ctx, userID, group.ID, &newName, nil, nil, nil, nil); err != nil {
 		t.Fatalf("UpdateChainRotation rename: %v", err)
 	}
 	got, err := db.GetChainRotation(ctx, gearID)
@@ -541,7 +541,7 @@ func TestUpdateChainRotationRenamesGroup(t *testing.T) {
 
 	// nil name must NOT clobber existing name.
 	km := 750.0
-	if err := db.UpdateChainRotation(ctx, group.ID, nil, &km, nil, nil, nil); err != nil {
+	if err := db.UpdateChainRotation(ctx, userID, group.ID, nil, &km, nil, nil, nil); err != nil {
 		t.Fatalf("UpdateChainRotation intervals only: %v", err)
 	}
 	got, err = db.GetChainRotation(ctx, gearID)

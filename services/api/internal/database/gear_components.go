@@ -132,8 +132,7 @@ func requireParentComponent(ctx context.Context, q Querier, gearID, componentID 
 	if err := q.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT FROM gear_components p
-			  JOIN gear pg ON pg.id = p.gear_id
-			  JOIN gear g ON g.user_id = pg.user_id
+			  JOIN gear g ON g.user_id = p.user_id
 			 WHERE p.id = $1 AND g.id = $2)`, *parentID, gearID).Scan(&owned); err != nil {
 		return fmt.Errorf("check parent component: %w", err)
 	}
@@ -447,12 +446,12 @@ func (db *DB) ListComponentPresets(ctx context.Context, gearType string) ([]mode
 	return items, nil
 }
 
-// VerifyComponentOwnership returns nil if the component's gear belongs to the user.
+// VerifyComponentOwnership returns nil if the component belongs to the user.
 func (db *DB) VerifyComponentOwnership(ctx context.Context, componentID, userID string) error {
 	var id string
 	return db.Pool.QueryRow(ctx,
-		`SELECT gc.id FROM gear_components gc JOIN gear g ON gc.gear_id = g.id
-		 WHERE gc.id = $1 AND g.user_id = $2`, componentID, userID,
+		`SELECT gc.id FROM gear_components gc
+		 WHERE gc.id = $1 AND gc.user_id = $2`, componentID, userID,
 	).Scan(&id)
 }
 
