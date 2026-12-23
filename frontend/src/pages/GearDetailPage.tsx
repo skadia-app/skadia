@@ -24,10 +24,10 @@ import { useWorkshopSelection } from '@/components/gear/workshop/selection'
 import { useRecords } from '@/components/gear/workshop/useRecords'
 import { useWorkshopNotice } from '@/components/gear/workshop/useWorkshopNotice'
 import { useWorkshopEditors } from '@/components/gear/workshop/WorkshopEditors'
-import { WorkshopTakeoverNotice } from '@/components/gear/workshop/WorkshopTakeoverNotice'
 import { ScrollFade } from '@/components/gear/workshop/ScrollFade'
 import { WorkshopHeader } from '@/components/gear/workshop/WorkshopHeader'
 import { normalizeDetailSearch, useWorkshopLinks } from '@/components/gear/workshop/workshopLinks'
+import { useWorkshopRequired, WorkshopAccountNotice } from '@/components/gear/workshop/WorkshopRequired'
 import { useCurrentUserId } from '@/providers/UserProvider'
 
 const workshopTabs = ['components', 'wear', 'history', 'costs', 'setups', 'data'] as const
@@ -45,7 +45,7 @@ function useWorkshopMode(gearId?: string) {
   const view = base.data?.activated ? base.data : undefined
   const mode = view ? 'workshop' : base.data || base.isError || !enabled ? 'legacy' : 'pending'
   const unavailable = base.isError && !(base.error instanceof ApiError && base.error.status === 404)
-  return { mode, view, takeover: base.data?.takeover, unavailable } as const
+  return { mode, view, takeover: base.data?.takeover, unavailable, retry: () => void base.refetch() } as const
 }
 
 /**
@@ -83,6 +83,8 @@ function GearDetail({ id }: { id?: string }) {
   const [editing, setEditing] = useState(false)
   const [search, setSearch] = useSearchParams()
   const workshop = useWorkshopMode(id)
+  // Original editors can meet an account that was taken over meanwhile, e.g. in another tab.
+  const required = useWorkshopRequired(workshop.mode === 'legacy')
 
   const { data: gear, isLoading } = useQuery({
     queryKey: ['gear-detail', id],
@@ -158,7 +160,11 @@ function GearDetail({ id }: { id?: string }) {
         <span>&#8592;</span> {t('gearPages.detail.allGear')}
       </Link>
 
-      <WorkshopTakeoverNotice takeover={workshop.takeover} />
+      <WorkshopAccountNotice
+        required={required}
+        onRetry={workshop.unavailable ? workshop.retry : undefined}
+        takeover={workshop.takeover}
+      />
 
       {editing ? (
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">

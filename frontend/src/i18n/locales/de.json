@@ -8792,14 +8792,17 @@
       },
       "required": {
         "message": "Diese Ausrüstung wird inzwischen in der Werkstatt geführt. Die Änderung wurde nicht gespeichert – erfasse sie dort mit Vorschau.",
+        "open": "In der Werkstatt öffnen",
         "reasons": {
           "history": "Diese Änderung betrifft die erfasste Historie der Ausrüstung und wurde nicht gespeichert. Erfasse sie in der Werkstatt mit Vorschau.",
           "mount": "Für diese Änderung muss in der Werkstatt eine Position oder Baugruppe gewählt werden. Sie wurde nicht gespeichert.",
           "cost": "Ein Kaufpreis braucht eine Währung und die Angabe, wozu er zählt. Die Änderung wurde nicht gespeichert – erfasse den Kauf in der Werkstatt als Buchung.",
           "review": "Diese Änderung widerspricht der erfassten Historie und wurde nicht gespeichert. Prüfe die betroffenen Einträge in der Werkstatt.",
           "rotation": "Diese Ausrüstung hat mehrere Kettenrotationen. Wähle in der Werkstatt, welche du meinst."
-        }
+        },
+        "reload": "Neu laden"
       },
+      "unavailable": "Die Werkstatt lässt sich gerade nicht laden. Du siehst die bisher gespeicherten Angaben; sie können veraltet sein.",
       "held": {
         "title": "Deine Ausrüstung wird jetzt in der Werkstatt geführt",
         "carry": "Deine Eingaben sind noch da. Du kannst sie übernehmen und dort weitermachen.",

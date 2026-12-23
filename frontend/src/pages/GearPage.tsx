@@ -30,7 +30,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useWorkshop, type WorkshopTakeoverState } from '@/api/workshop'
 import { WorkshopGear } from '@/components/gear/workshop/account/WorkshopGear'
 import { PageSkeleton } from '@/components/gear/workshop/PageSkeleton'
-import { WorkshopTakeoverNotice } from '@/components/gear/workshop/WorkshopTakeoverNotice'
+import { useWorkshopRequired, WorkshopAccountNotice } from '@/components/gear/workshop/WorkshopRequired'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { useGearDocuments } from '@/components/gear/useDocuments'
 
@@ -53,12 +53,18 @@ function AccountGearPage({ user }: { user: string }) {
   if (user !== 'anon' && !head.data && !head.isError) {
     return <PageSkeleton />
   }
-  return <LegacyGearPage takeover={head.data?.takeover} />
+  return (
+    <LegacyGearPage takeover={head.data?.takeover} onRetry={head.isError ? () => void head.refetch() : undefined} />
+  )
 }
 
-/** The original overview. */
-function LegacyGearPage({ takeover }: { takeover?: WorkshopTakeoverState }) {
-  const notice = <WorkshopTakeoverNotice takeover={takeover} />
+/**
+ * The original overview. `onRetry` is set when the workshop could not be
+ * read; writes the server already expects in the workshop offer to open it.
+ */
+function LegacyGearPage({ takeover, onRetry }: { takeover?: WorkshopTakeoverState; onRetry?: () => void }) {
+  const required = useWorkshopRequired()
+  const notice = <WorkshopAccountNotice required={required} onRetry={onRetry} takeover={takeover} />
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const { t, i18n } = useTranslation()

@@ -8792,14 +8792,17 @@
       },
       "required": {
         "message": "Cet équipement est désormais géré dans l’atelier. La modification n’a pas été enregistrée – consigne-la là-bas avec un aperçu.",
+        "open": "Ouvrir dans l’atelier",
         "reasons": {
           "history": "Cette modification touche l’historique enregistré de l’équipement et n’a pas été enregistrée. Consigne-la dans l’atelier avec un aperçu.",
           "mount": "Pour cette modification, il faut choisir une position ou un assemblage dans l’atelier. Elle n’a pas été enregistrée.",
           "cost": "Un prix d’achat nécessite une devise et une imputation. La modification n’a pas été enregistrée – consigne l’achat comme écriture dans l’atelier.",
           "review": "Cette modification contredit l’historique enregistré et n’a pas été enregistrée. Vérifie les entrées concernées dans l’atelier.",
           "rotation": "Cet équipement a plusieurs rotations de chaînes. Choisis dans l’atelier celle qui est concernée."
-        }
+        },
+        "reload": "Recharger"
       },
+      "unavailable": "L’atelier ne peut pas être chargé pour le moment. Tu vois les informations enregistrées auparavant, qui peuvent être obsolètes.",
       "held": {
         "title": "Ton équipement est désormais géré dans l’atelier",
         "carry": "Tes saisies sont toujours là. Tu peux les reprendre et continuer là-bas.",

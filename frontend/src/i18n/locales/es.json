@@ -8792,14 +8792,17 @@
       },
       "required": {
         "message": "Este equipamiento ahora se gestiona en el taller. El cambio no se ha guardado: regístralo allí con una vista previa.",
+        "open": "Abrir en el taller",
         "reasons": {
           "history": "Este cambio afecta al historial registrado del equipamiento y no se ha guardado. Regístralo en el taller con una vista previa.",
           "mount": "Para este cambio hay que elegir en el taller una posición o un conjunto. No se ha guardado.",
           "cost": "Un precio de compra necesita moneda y asignación. El cambio no se ha guardado: registra la compra como apunte en el taller.",
           "review": "Este cambio contradice el historial registrado y no se ha guardado. Revisa las entradas afectadas en el taller.",
           "rotation": "Este equipamiento tiene varias rotaciones de cadenas. Elige en el taller a cuál te refieres."
-        }
+        },
+        "reload": "Volver a cargar"
       },
+      "unavailable": "El taller no se puede cargar ahora. Ves los datos guardados anteriormente, que pueden estar desactualizados.",
       "held": {
         "title": "Tu equipamiento ahora se gestiona en el taller",
         "carry": "Lo que has escrito sigue aquí. Puedes llevártelo y continuar allí.",

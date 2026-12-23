@@ -8792,14 +8792,17 @@
       },
       "required": {
         "message": "Questa attrezzatura è ora gestita nel Workshop. La modifica non è stata salvata: registrala lì con un’anteprima.",
+        "open": "Apri nel Workshop",
         "reasons": {
           "history": "Questa modifica riguarda la cronologia registrata dell’attrezzatura e non è stata salvata. Registrala nel Workshop con un’anteprima.",
           "mount": "Per questa modifica occorre scegliere nel Workshop una posizione o un assemblaggio. Non è stata salvata.",
           "cost": "Un prezzo d’acquisto richiede valuta e attribuzione. La modifica non è stata salvata: aggiungi l’acquisto come registrazione nel Workshop.",
           "review": "Questa modifica contraddice la cronologia registrata e non è stata salvata. Controlla le voci interessate nel Workshop.",
           "rotation": "Questa attrezzatura ha più rotazioni delle catene. Scegli nel Workshop quale intendi."
-        }
+        },
+        "reload": "Ricarica"
       },
+      "unavailable": "Al momento il workshop non si può caricare. Vedi i dati salvati in precedenza, che potrebbero non essere aggiornati.",
       "held": {
         "title": "La tua attrezzatura è ora gestita nel Workshop",
         "carry": "I dati inseriti sono ancora qui. Puoi riprenderli e continuare lì.",

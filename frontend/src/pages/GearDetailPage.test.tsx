@@ -133,6 +133,8 @@ const mockWorkshop = vi.hoisted(() => ({
   takeover: {} as Record<string, unknown>,
   // Merged or converted equipment: the workshop names its successor.
   redirects: {} as Record<string, { kind: 'gear' | 'part'; id: string }>,
+  // Workshop reads that fail before answering again.
+  failures: [] as ApiError[],
   requests: [] as { user: string; path: string }[],
 }))
 
@@ -142,6 +144,8 @@ vi.mock('@/api/client', async importOriginal => ({
     const user = mockWorkshop.user
     mockWorkshop.requests.push({ user, path })
     if (!path.startsWith('/gear/workshop')) return Promise.reject(new Error(`unexpected request ${path}`))
+    const failure = mockWorkshop.failures.shift()
+    if (failure) return Promise.reject(failure)
     const query = new URLSearchParams(path.split('?')[1] ?? '')
     const requested = query.get('gear') ?? ''
     const successor = mockWorkshop.redirects[requested]
@@ -264,6 +268,7 @@ beforeEach(() => {
   mockWorkshop.notices = {}
   mockWorkshop.takeover = {}
   mockWorkshop.redirects = {}
+  mockWorkshop.failures = []
   mockWorkshop.requests = []
   mockUserPrefs.locale = 'de'
   mockUserPrefs.units = 'metric'
@@ -1423,5 +1428,58 @@ describe('GearDetailPage for merged or converted equipment', () => {
     vi.mocked(fetchGearDetail).mockRejectedValue(new ApiError(404, 'not found'))
     renderPage('/gear/missing')
     expect(await screen.findByText(/Ausrüstung nicht gefunden/)).toBeInTheDocument()
+  })
+})
+
+describe('GearDetailPage when the workshop cannot be read', () => {
+  it('keeps the address and loads the workshop again on request', async () => {
+    const user = userEvent.setup()
+    mockWorkshop.activated['owner-a'] = true
+    // The first read and both retries fail.
+    mockWorkshop.failures = [0, 1, 2].map(() => new ApiError(503, 'unavailable'))
+    renderPage('/gear/g1?tab=history')
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('Die Werkstatt lässt sich gerade nicht laden.')
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=history')
+    await user.click(within(notice).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText('workshop history body')).toBeInTheDocument()
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=history')
+  })
+
+  it('keeps the original page without a notice for equipment the workshop does not list', async () => {
+    mockWorkshop.failures = [new ApiError(404, 'not found')]
+    renderPage('/gear/g1')
+    expect(await screen.findByRole('button', { name: 'Status ändern' })).toBeInTheDocument()
+    expect(screen.queryByText(/Die Werkstatt lässt sich gerade nicht laden/)).not.toBeInTheDocument()
+  })
+})
+
+describe('GearDetailPage writes that now belong in the workshop', () => {
+  it('offers to open the workshop when the server requires a preview', async () => {
+    const user = userEvent.setup()
+    const problem = { status: 409, code: 'workshop_preview_required', title: 'Workshop preview required' }
+    vi.mocked(updateGearStatus).mockRejectedValueOnce(new ApiError(409, JSON.stringify(problem), problem))
+    renderPage('/gear/g1')
+
+    await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
+    // The account was taken over meanwhile, e.g. in another tab.
+    mockWorkshop.activated['owner-a'] = true
+    await user.click(screen.getByRole('button', { name: 'Einlagern' }))
+
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('Die Änderung wurde nicht gespeichert')
+    await user.click(within(notice).getByRole('button', { name: 'In der Werkstatt öffnen' }))
+    expect(await screen.findByText('workshop parts body')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps other failed writes out of the workshop notice', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateGearStatus).mockRejectedValueOnce(new ApiError(409, '{}', { code: 'gear.name_ambiguous' }))
+    renderPage('/gear/g1')
+    await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
+    await user.click(screen.getByRole('button', { name: 'Einlagern' }))
+    await waitFor(() => expect(updateGearStatus).toHaveBeenCalled())
+    expect(screen.queryByText(/In der Werkstatt öffnen/)).not.toBeInTheDocument()
   })
 })

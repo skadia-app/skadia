@@ -8792,14 +8792,17 @@
       },
       "required": {
         "message": "This equipment is now kept in the workshop. The change was not saved – record it there with a preview.",
+        "open": "Open in the workshop",
         "reasons": {
           "history": "This change affects the equipment’s recorded history and was not saved. Record it in the workshop with a preview.",
           "mount": "This change needs a position or assembly chosen in the workshop. It was not saved.",
           "cost": "A purchase price needs a currency and what it counts towards. The change was not saved – record the purchase as a booking in the workshop.",
           "review": "This change conflicts with the recorded history and was not saved. Review the affected entries in the workshop.",
           "rotation": "This equipment has several chain rotations. Choose in the workshop which one you mean."
-        }
+        },
+        "reload": "Reload"
       },
+      "unavailable": "The workshop cannot be loaded right now. You are seeing the previously stored details, which may be out of date.",
       "held": {
         "title": "Your equipment is now kept in the workshop",
         "carry": "Your entries are still here. You can take them along and continue there.",

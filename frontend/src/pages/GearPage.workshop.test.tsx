@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import { row, workshopResponse, type HomeAccount } from '@/test/workshopHomeFixtures'
 import { downloadGearDocument } from '@/api/gear'
+import { ApiError } from '@/api/client'
 import type { GearMergePanelProps } from '@/components/GearMergePanel'
 import { useCatalogDrafts } from '@/components/gear/workshop/catalog/drafts'
 import GearPage from './GearPage'
@@ -15,6 +16,8 @@ const server = vi.hoisted(() => ({
   user: 'owner-a',
   accounts: {} as Record<string, HomeAccount>,
   requests: [] as { user: string; path: string; body?: unknown }[],
+  // Workshop reads that fail with a server error before answering again.
+  failures: 0,
   // Merges the panel was told about.
   merged: 0,
   // Pairs of equipment that may be the same, and the equipment they name.
@@ -50,6 +53,10 @@ vi.mock('@/api/client', async importOriginal => ({
     if (path === '/gear/workshop/commit')
       return Promise.resolve({ requestId: 'x', revision: 'r2', operationIds: ['m1'] })
     if (!path.startsWith('/gear/workshop')) return Promise.reject(new Error(`unexpected request ${path}`))
+    if (server.failures > 0) {
+      server.failures--
+      return Promise.reject(new ApiError(503, 'unavailable'))
+    }
     return Promise.resolve(workshopResponse(server.accounts[server.user], path))
   }),
 }))
@@ -118,6 +125,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
   server.user = 'owner-a'
   server.requests = []
+  server.failures = 0
   server.merged = 0
   server.duplicates = []
   server.gear = []
@@ -181,6 +189,37 @@ describe('GearPage in the workshop', () => {
     renderPage()
     expect(await screen.findByText('legacy alerts')).toBeInTheDocument()
     expect(screen.queryByText('The switch to the workshop history is waiting')).not.toBeInTheDocument()
+  })
+
+  it('says when the workshop cannot be read and loads it again on request', async () => {
+    const user = userEvent.setup()
+    // The first read and both retries fail.
+    server.failures = 3
+    renderPage()
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('The workshop cannot be loaded right now.')
+    expect(screen.getByText('legacy alerts')).toBeInTheDocument()
+    await user.click(within(notice).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Alpha bike')).toBeInTheDocument()
+    expect(screen.queryByText('legacy alerts')).not.toBeInTheDocument()
+  })
+
+  it('offers the workshop when the original page writes to a taken-over account', async () => {
+    const user = userEvent.setup()
+    server.user = 'legacy'
+    const { client } = renderPage()
+    await screen.findByText('legacy alerts')
+    // The account was taken over meanwhile, e.g. in another tab.
+    server.accounts.legacy.activated = true
+    const problem = { status: 409, code: 'workshop_preview_required' }
+    await client
+      .getMutationCache()
+      .build(client, { mutationFn: () => Promise.reject(new ApiError(409, JSON.stringify(problem), problem)) })
+      .execute(undefined)
+      .catch(() => undefined)
+    const notice = await screen.findByRole('alert')
+    await user.click(within(notice).getByRole('button', { name: 'Open in the workshop' }))
+    expect(await screen.findByRole('tablist', { name: 'Equipment sections' })).toBeInTheDocument()
   })
 
   it('never shows the previous account after an account switch', async () => {
