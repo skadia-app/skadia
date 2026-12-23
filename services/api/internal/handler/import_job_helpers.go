@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"syscall"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -20,8 +21,8 @@ type importJobCallbacks struct {
 	createJob func(ctx context.Context, userID, sourcePath string) (string, error)
 	// failJob marks a job as failed with all diagnostics up to the fatal error.
 	failJob func(ctx context.Context, jobID string, errs []string) error
-	// completeJob marks a job as completed with the collected non-fatal errors.
-	completeJob func(ctx context.Context, jobID string, errs []string) error
+	// completeJob ends a job with its counts and the collected errors.
+	completeJob func(ctx context.Context, jobID string, outcome database.ImportJobOutcome) error
 	// updateCurrentModule updates the "current_module" field of the job row.
 	updateCurrentModule func(ctx context.Context, jobID, module string) error
 	// updateModuleProgress updates the completed/total counters of the job row.
@@ -84,18 +85,26 @@ func makeProgressCallbacks(cb importJobCallbacks, logTag, jobID string) (
 	return
 }
 
-// finish keeps the fatal classification separate from the safe messages.
-// RunModules includes the terminal failure in errs, after any earlier warnings.
-func (cb importJobCallbacks) finish(ctx context.Context, jobID string, errs []string, runErr error) bool {
-	finish := cb.completeJob
+// finish stores the outcome of a run and reports whether the run came to its
+// end. It keeps the fatal classification separate from the safe messages: the
+// report ends with the terminal failure, after any earlier errors. A run with
+// errors that achieved nothing is a failed job as well.
+func (cb importJobCallbacks) finish(ctx context.Context, jobID string, report importutil.RunReport, runErr error) bool {
+	ctx = context.WithoutCancel(ctx)
+	var err error
 	if runErr != nil {
-		finish = cb.failJob
+		errs := report.Errors
 		if len(errs) == 0 {
 			errs = []string{importdiag.SafeErrorReason(runErr)}
 		}
 		slog.Error(cb.label+" import failed", "job_id", jobID, "reason", importdiag.JobError(errs[len(errs)-1]))
+		err = cb.failJob(ctx, jobID, errs)
+	} else {
+		outcome := database.ImportJobOutcome{Failed: report.Failed(), Results: report.Kinds, Errors: report.Errors}
+		slog.Info(cb.label+" import finished", "job_id", jobID, "failed", outcome.Failed, "errors", len(report.Errors))
+		err = cb.completeJob(ctx, jobID, outcome)
 	}
-	if err := finish(context.WithoutCancel(ctx), jobID, errs); err != nil {
+	if err != nil {
 		slog.Warn(cb.label+" import: failed to record job result", "job_id", jobID, "reason", importdiag.LogReason(err))
 		return false
 	}

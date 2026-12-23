@@ -66,7 +66,8 @@ func TestUnreadableColumnsStopTheExportOrTheirModule(t *testing.T) {
 			} {
 				reg.Register(checkedModule{DataImporter: imp, ran: &ran})
 			}
-			errs, err := reg.RunModules(t.Context(), tc.modules, ImportParams{Source: memorySource{files: tc.files}})
+			report, err := reg.RunModules(t.Context(), tc.modules, ImportParams{Source: memorySource{files: tc.files}})
+			errs := report.Errors
 			if tc.want == "" {
 				if err != nil || len(errs) != 0 {
 					t.Fatalf("readable export stopped: %v, %v", errs, err)

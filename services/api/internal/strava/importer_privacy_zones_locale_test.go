@@ -113,7 +113,8 @@ func TestPrivacyZoneUnreadableStopsBeforeActivities(t *testing.T) {
 			reg.Register(probe)
 			reg.Register(&PrivacyZonesImporter{})
 			src := writeTestStravaExport(t, "Activity ID,Activity Date,Activity Type\n1,,\n", tc.csv, nil)
-			reasons, err := reg.RunModules(t.Context(), tc.modules, ImportParams{Source: src})
+			report, err := reg.RunModules(t.Context(), tc.modules, ImportParams{Source: src})
+			reasons := report.Errors
 			if tc.abort {
 				if !errors.Is(err, importutil.ErrFatalImport) || probe.called || len(reasons) == 0 ||
 					reasons[len(reasons)-1] != "privacy_zones: privacy zones not recognized" || err.Error() != reasons[len(reasons)-1] {

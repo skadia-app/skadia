@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { ExportImportJob } from './exportImportApi'
 import { ImportJobLog, type ImportLogEntry } from './ImportJobLog'
 import { ImportJobProgress } from './ImportJobProgress'
+import { ImportResults } from './ImportResults'
 import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
 
 interface ImportPhaseProps {
@@ -16,6 +17,8 @@ interface ImportPhaseProps {
 export function ExportImportProgress({ jobId, job, importing, importError, log, fusionCount }: ImportPhaseProps) {
   const { t } = useTranslation()
   const progress = job && job.total_modules > 0 ? Math.round((job.completed_modules / job.total_modules) * 100) : 0
+  const results = job?.module_results ?? []
+  const activitiesImported = results.length === 0 || results.some(row => row.kind === 'activities' && row.created > 0)
   return (
     <ImportJobProgress
       jobId={jobId}
@@ -61,15 +64,17 @@ export function ExportImportProgress({ jobId, job, importing, importError, log, 
             })}
             {job.errors && job.errors.length > 0 && t('importsPage.summary.errorCount', { count: job.errors.length })}
           </p>
-          <p
-            className={`text-xs mt-1 ${
-              job.errors && job.errors.length > 0
-                ? 'text-yellow-700 dark:text-yellow-400'
-                : 'text-green-700 dark:text-green-400'
-            }`}
-          >
-            {t('importsPage.summary.activitiesVisible')}
-          </p>
+          {activitiesImported && (
+            <p
+              className={`text-xs mt-1 ${
+                job.errors && job.errors.length > 0
+                  ? 'text-yellow-700 dark:text-yellow-400'
+                  : 'text-green-700 dark:text-green-400'
+              }`}
+            >
+              {t('importsPage.summary.activitiesVisible')}
+            </p>
+          )}
           {job.errors && job.errors.length > 0 && (
             <details className="mt-2">
               <summary className="text-xs text-yellow-700 dark:text-yellow-400 cursor-pointer hover:underline">
@@ -87,6 +92,29 @@ export function ExportImportProgress({ jobId, job, importing, importError, log, 
         </div>
       )}
 
+      {/* Failure summary */}
+      {job?.status === 'failed' && (
+        <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-3 space-y-1">
+          <p className="text-sm font-medium text-red-800 dark:text-red-300">{t('importsPage.summary.failed')}</p>
+          {job.errors && job.errors.length > 0 && (
+            <details open>
+              <summary className="text-xs text-red-700 dark:text-red-400 cursor-pointer hover:underline">
+                {t('importsPage.summary.showErrors')}
+              </summary>
+              <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto">
+                {job.errors.map((err, i) => (
+                  <li key={i} className="text-xs text-red-700 dark:text-red-400 font-mono break-all">
+                    {importJobErrorLabel(err, t)}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
+      {results.length > 0 && <ImportResults results={results} />}
+
       {/* Fusion candidates hint */}
       {job?.status === 'completed' && fusionCount !== null && fusionCount > 0 && (
         <div className="rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 p-3 mt-3">
@@ -103,22 +131,6 @@ export function ExportImportProgress({ jobId, job, importing, importError, log, 
           >
             {t('importsPage.fusion.review')}
           </a>
-        </div>
-      )}
-
-      {/* Failure summary */}
-      {job?.status === 'failed' && (
-        <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-3 space-y-1">
-          <p className="text-sm font-medium text-red-800 dark:text-red-300">{t('importsPage.summary.failed')}</p>
-          {job.errors && job.errors.length > 0 && (
-            <ul className="mt-1 space-y-0.5">
-              {job.errors.map((err, i) => (
-                <li key={i} className="text-xs text-red-700 dark:text-red-400 font-mono">
-                  {importJobErrorLabel(err, t)}
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       )}
     </ImportJobProgress>

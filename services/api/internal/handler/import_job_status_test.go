@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -81,5 +84,48 @@ func TestExportImportJobFoundAndMissing(t *testing.T) {
 				t.Fatalf("found status = %d, want 200; body %s", rr.Code, rr.Body.String())
 			}
 		})
+	}
+}
+
+// A run with errors that achieved nothing is a failed job, and the counts per
+// kind of item stay readable either way.
+func TestExportImportJobReportsOutcome(t *testing.T) {
+	pool := testdb.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool}}
+	ctx := t.Context()
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, username, email, email_verified, registration_source)
+ VALUES ($1, $2, $3, true, 'test')`, userID, "import-"+userID, "import-"+userID+"@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
+	for source, cb := range map[string]importJobCallbacks{"garmin": h.garminJobCallbacks(), "strava": h.stravaJobCallbacks()} {
+		for _, tc := range []struct {
+			status string
+			report importutil.RunReport
+		}{
+			{"completed", importutil.RunReport{Kinds: []importutil.KindResult{{Kind: "gear", Failed: 1}, {Kind: "parts", Created: 2}}, Errors: []string{"gear/gear row 1: database error"}}},
+			{"failed", importutil.RunReport{Kinds: []importutil.KindResult{{Kind: "gear", Failed: 1}}, Errors: []string{"gear/gear row 1: database error"}}},
+			{"completed", importutil.RunReport{Kinds: []importutil.KindResult{{Kind: "gear"}}}},
+		} {
+			id, err := cb.createJob(ctx, userID, "synthetic-export")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cb.finish(ctx, id, tc.report, nil) {
+				t.Fatal("run did not end")
+			}
+			var job struct {
+				Status  string                  `json:"status"`
+				Results []importutil.KindResult `json:"module_results"`
+				Errors  []string                `json:"errors"`
+			}
+			if err := json.Unmarshal(importJobStatusRequest(h, source, userID, id).Body.Bytes(), &job); err != nil {
+				t.Fatal(err)
+			}
+			if job.Status != tc.status || !reflect.DeepEqual(job.Results, tc.report.Kinds) || !reflect.DeepEqual(job.Errors, tc.report.Errors) {
+				t.Fatalf("%s job: %+v, want %s %+v", source, job, tc.status, tc.report)
+			}
+		}
 	}
 }

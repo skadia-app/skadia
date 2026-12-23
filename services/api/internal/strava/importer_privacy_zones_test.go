@@ -196,7 +196,7 @@ func TestPrivacyZonesImportRunsBeforeActivitiesAndMasksTracks(t *testing.T) {
 	var zonesExistBeforeFirstActivity bool
 	var existingMaskedBeforeFirstActivity bool
 
-	errs, err := reg.RunModules(ctx, []string{"activities", "privacy_zones"}, ImportParams{
+	report, err := reg.RunModules(ctx, []string{"activities", "privacy_zones"}, ImportParams{
 		Source:        src,
 		UserID:        userID,
 		DB:            db,
@@ -217,8 +217,8 @@ func TestPrivacyZonesImportRunsBeforeActivitiesAndMasksTracks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunModules: %v", err)
 	}
-	if len(errs) > 0 {
-		t.Fatalf("RunModules returned non-fatal errors: %v", errs)
+	if len(report.Errors) > 0 {
+		t.Fatalf("RunModules returned non-fatal errors: %v", report.Errors)
 	}
 
 	if len(moduleOrder) != 2 || moduleOrder[0] != "privacy_zones" || moduleOrder[1] != "activities" {
@@ -385,7 +385,8 @@ func TestPrivacyZonesInsertAndPointFailure(t *testing.T) {
 			t.Cleanup(drop)
 			reg := NewRegistry()
 			reg.Register(&PrivacyZonesImporter{})
-			diagnostics, err := reg.RunModules(ctx, []string{"privacy_zones"}, params)
+			report, err := reg.RunModules(ctx, []string{"privacy_zones"}, params)
+			diagnostics := report.Errors
 			if !errors.Is(err, importutil.ErrFatalImport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 				len(diagnostics) != 1 || diagnostics[0] != "privacy_zones: database error" || strings.Contains(err.Error(), "synthetic secret") {
 				t.Fatalf("diagnostics=%v err=%v", diagnostics, err)

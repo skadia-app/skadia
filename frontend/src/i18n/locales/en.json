@@ -4290,13 +4290,14 @@
     "categories": {
       "activities": "Activities",
       "gear": "Gear",
+      "parts": "Parts",
       "profile": "Profile",
       "privacy_zones": "Privacy zones",
       "media": "Photos",
       "health": "Health (steps, sleep, weight)",
       "monitoring": "Sensor raw data (HRV, resting HR, SpO₂)",
       "courses": "Planned routes",
-      "routes": "Routes",
+      "routes": "Planned routes",
       "unknown": "Unknown import category"
     },
     "found_one": "1 found",
@@ -4339,8 +4340,17 @@
       "errorCount_one": " (1 error)",
       "errorCount_other": " ({{count}} errors)",
       "activitiesVisible": "The imported activities are now visible in the activity list.",
-      "showErrors": "Show errors",
+      "showErrors": "Show technical details",
       "failed": "Import failed."
+    },
+    "results": {
+      "title": "Import result",
+      "kind": "Type",
+      "created": "Created",
+      "updated": "Updated",
+      "skipped": "Skipped",
+      "open": "Open",
+      "failed": "Errors"
     },
     "fusion": {
       "found": "{{displayCount}} fusion candidates found",

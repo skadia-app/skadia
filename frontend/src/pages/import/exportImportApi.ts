@@ -3,6 +3,16 @@ import { scanGarminExport, scanStravaExport, type ImportOptions, type ScanResult
 
 export type ExportImportSource = 'garmin' | 'strava'
 
+/** What became of the items of one kind. */
+export interface ImportKindResult {
+  kind: string
+  created: number
+  updated?: number
+  skipped: number
+  open: number
+  failed: number
+}
+
 export interface ExportImportJob {
   id: string
   status: string
@@ -13,6 +23,7 @@ export interface ExportImportJob {
   completed_at: string | null
   created_at: string
   errors?: string[] | null
+  module_results?: ImportKindResult[]
 }
 
 function createExportImportApi(source: ExportImportSource, scan: (sourcePath: string) => Promise<ScanResult>) {

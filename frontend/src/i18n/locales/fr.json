@@ -4290,13 +4290,14 @@
     "categories": {
       "activities": "Activités",
       "gear": "Équipement",
+      "parts": "Pièces",
       "profile": "Profil",
       "privacy_zones": "Zones de confidentialité",
       "media": "Photos",
       "health": "Santé (pas, sommeil, poids)",
       "monitoring": "Données brutes de capteurs (HRV, HR au repos, SpO₂)",
-      "courses": "Routes planifiées",
-      "routes": "Routes",
+      "courses": "Itinéraires planifiés",
+      "routes": "Itinéraires planifiés",
       "unknown": "Catégorie d'import inconnue"
     },
     "found_one": "1 trouvé",
@@ -4339,8 +4340,17 @@
       "errorCount_one": " (1 erreur)",
       "errorCount_other": " ({{count}} erreurs)",
       "activitiesVisible": "Les activités importées sont maintenant visibles dans la liste des activités.",
-      "showErrors": "Afficher les erreurs",
+      "showErrors": "Afficher les détails techniques",
       "failed": "L'import a échoué."
+    },
+    "results": {
+      "title": "Résultat de l'import",
+      "kind": "Type",
+      "created": "Créés",
+      "updated": "Mis à jour",
+      "skipped": "Ignorés",
+      "open": "À clarifier",
+      "failed": "Erreurs"
     },
     "fusion": {
       "found": "{{displayCount}} candidats de fusion trouvés",

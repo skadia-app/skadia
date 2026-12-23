@@ -129,7 +129,7 @@ func TestImportJobDiagnosticsRejectUntrustedModuleOutput(t *testing.T) {
 	}, err: importutil.FatalError(fmt.Errorf("private: %w", shadowfs.ErrStorageMaintenance))})
 	registry.Register(diagnosticModule{name: "media", priority: 3})
 	var starts, completed []string
-	errs, err := registry.RunModules(t.Context(), nil, importutil.ImportParams[string]{
+	report, err := registry.RunModules(t.Context(), nil, importutil.ImportParams[string]{
 		OnProgress:       func(_, _ int, module string) { starts = append(starts, module) },
 		OnModuleComplete: func(_, _ int, module string) { completed = append(completed, module) },
 	})
@@ -149,8 +149,8 @@ func TestImportJobDiagnosticsRejectUntrustedModuleOutput(t *testing.T) {
 		"activities: unsupported format",
 		"activities: storage maintenance active",
 	}
-	if !slices.Equal(errs, want) {
-		t.Fatalf("diagnostics = %q, want %q", errs, want)
+	if !slices.Equal(report.Errors, want) {
+		t.Fatalf("diagnostics = %q, want %q", report.Errors, want)
 	}
 }
 
@@ -159,12 +159,12 @@ func TestImportJobCancellationDuringLastModule(t *testing.T) {
 	defer cancel()
 	registry := importutil.NewRegistry[string]()
 	registry.Register(diagnosticModule{name: "health"})
-	errs, err := registry.RunModules(ctx, nil, importutil.ImportParams[string]{
+	report, err := registry.RunModules(ctx, nil, importutil.ImportParams[string]{
 		OnProgress:       func(_, _ int, _ string) { cancel() },
 		OnModuleComplete: func(_, _ int, _ string) { t.Error("canceled module counted as completed") },
 	})
-	if !errors.Is(err, context.Canceled) || !slices.Equal(errs, []string{"health: canceled"}) {
-		t.Fatalf("errors = %v, %v, want canceled", errs, err)
+	if !errors.Is(err, context.Canceled) || !slices.Equal(report.Errors, []string{"health: canceled"}) {
+		t.Fatalf("errors = %v, %v, want canceled", report.Errors, err)
 	}
 }
 

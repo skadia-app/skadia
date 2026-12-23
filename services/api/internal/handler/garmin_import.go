@@ -8,7 +8,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -30,12 +29,10 @@ func (h *Handler) buildGarminRegistry() *garmin.ImportRegistry {
 // garminJobCallbacks returns the importJobCallbacks wired to the Garmin DB methods.
 func (h *Handler) garminJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
-		label:     "garmin",
-		createJob: h.DB.CreateGarminImportJob,
-		failJob:   h.DB.FailGarminImportJob,
-		completeJob: func(ctx context.Context, jobID string, errs []string) error {
-			return h.DB.CompleteGarminImportJob(ctx, jobID, database.ImportJobOutcome{Errors: errs})
-		},
+		label:                "garmin",
+		createJob:            h.DB.CreateGarminImportJob,
+		failJob:              h.DB.FailGarminImportJob,
+		completeJob:          h.DB.CompleteGarminImportJob,
 		updateCurrentModule:  h.DB.UpdateGarminImportCurrentModule,
 		updateModuleProgress: h.DB.UpdateGarminImportModuleProgress,
 	}
@@ -122,9 +119,9 @@ func (h *Handler) StartGarminImport(w http.ResponseWriter, r *http.Request) {
 				params.Options = *req.Options
 			}
 
-			allErrors, err := registry.RunModules(ctx, req.Modules, params)
+			report, err := registry.RunModules(ctx, req.Modules, params)
 			h.startSegmentRecalculationRuns("garmin-import")
-			if !cb.finish(ctx, jobID, allErrors, err) {
+			if !cb.finish(ctx, jobID, report, err) {
 				return
 			}
 			if h.AnalyticsInvalidator != nil {
@@ -132,7 +129,6 @@ func (h *Handler) StartGarminImport(w http.ResponseWriter, r *http.Request) {
 					slog.Warn("garmin import: analytics invalidate failed", "user_id", userID, "reason", importutil.LogReason(err))
 				}
 			}
-			slog.Info("garmin import completed", "job_id", jobID, "errors", len(allErrors))
 		},
 	)
 }
@@ -178,9 +174,9 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 				OnModuleComplete: onModuleComplete,
 			}
 
-			allErrors, err := registry.RunModules(ctx, moduleNames, params)
+			report, err := registry.RunModules(ctx, moduleNames, params)
 			h.startSegmentRecalculationRuns("garmin-import")
-			if !cb.finish(ctx, jobID, allErrors, err) {
+			if !cb.finish(ctx, jobID, report, err) {
 				return
 			}
 			if h.AnalyticsInvalidator != nil {
@@ -188,7 +184,6 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 					slog.Warn("garmin import (zip): analytics invalidate failed", "user_id", userID, "reason", importutil.LogReason(err))
 				}
 			}
-			slog.Info("garmin import (zip) completed", "job_id", jobID, "errors", len(allErrors))
 		},
 	)
 }

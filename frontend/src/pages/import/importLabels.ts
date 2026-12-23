@@ -15,6 +15,7 @@ const IMPORT_CATEGORY_KEYS = new Set([
   'media',
   'health',
   'monitoring',
+  'parts',
   'courses',
   'routes',
 ])

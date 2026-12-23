@@ -4289,14 +4289,15 @@
     },
     "categories": {
       "activities": "Actividades",
-      "gear": "Equipo",
+      "gear": "Equipamiento",
+      "parts": "Piezas",
       "profile": "Perfil",
       "privacy_zones": "Zonas de privacidad",
       "media": "Fotos",
       "health": "Salud (pasos, sueño, peso)",
       "monitoring": "Datos brutos de sensores (HRV, HR en reposo, SpO₂)",
       "courses": "Rutas planificadas",
-      "routes": "Rutas",
+      "routes": "Rutas planificadas",
       "unknown": "Categoría de importación desconocida"
     },
     "found_one": "1 encontrado",
@@ -4339,8 +4340,17 @@
       "errorCount_one": " (1 error)",
       "errorCount_other": " ({{count}} errores)",
       "activitiesVisible": "Las actividades importadas ya son visibles en la lista de actividades.",
-      "showErrors": "Mostrar errores",
+      "showErrors": "Mostrar detalles técnicos",
       "failed": "La importación falló."
+    },
+    "results": {
+      "title": "Resultado de la importación",
+      "kind": "Tipo",
+      "created": "Creados",
+      "updated": "Actualizados",
+      "skipped": "Omitidos",
+      "open": "Por aclarar",
+      "failed": "Errores"
     },
     "fusion": {
       "found": "{{displayCount}} candidatos de fusión encontrados",
