@@ -942,6 +942,7 @@ func mountAPIRoutes(
 			// Planned Routes (CRUD)
 			r.Get("/routes", h.ListRoutes)
 			r.Post("/routes", h.CreateRoute)
+			r.Post("/routes/sport-assignments", h.AssignRouteSports)
 			r.Get("/routes/{id}", h.GetRoute)
 			r.Patch("/routes/{id}", h.UpdateRoute)
 			r.Delete("/routes/{id}", h.DeleteRoute)

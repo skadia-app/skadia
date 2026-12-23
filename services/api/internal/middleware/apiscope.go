@@ -468,6 +468,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	// Explicitly excludes /routes/from-activity/*, /routes/{id}/publish-course,
 	// /routes/{id}/publication-privacy-review, and /route-publications/{id}/relationships.
 	add(http.MethodPost, "/api/v1/routes", userScope(ScopeRoutesWrite))
+	add(http.MethodPost, "/api/v1/routes/sport-assignments", userScope(ScopeRoutesWrite))
 	add(http.MethodPatch, "/api/v1/routes/{id}", userScope(ScopeRoutesWrite))
 	add(http.MethodDelete, "/api/v1/routes/{id}", userScope(ScopeRoutesWrite))
 	add(http.MethodPost, "/api/v1/routes/{id}/duplicate", userScope(ScopeRoutesWrite))
