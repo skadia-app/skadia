@@ -8470,6 +8470,7 @@
       "navigation": "Navigation de l’atelier",
       "selectEquipment": "Changer d’équipement",
       "today": "Aujourd’hui",
+      "noNotices": "Aucun entretien en attente",
       "activities": {
         "bike": "Sorties",
         "shoes": "Courses",
@@ -8806,9 +8807,35 @@
       }
     },
     "home": {
+      "filterCategory": "Filtrer par catégorie",
+      "allCategories": "Toutes les catégories",
+      "filterStatus": "Filtrer par statut",
+      "search": "Rechercher un équipement",
+      "layoutTitle": "Affichage de l’équipement",
+      "layout": {
+        "cards": "Cartes",
+        "list": "Liste"
+      },
+      "noMatches": "Aucun équipement correspondant.",
+      "empty": "Aucun équipement enregistré pour l’instant.",
+      "openMaintenance": "Entretiens ouverts",
+      "toPlan": "Vers le plan d’entretien",
+      "toStock": "Vers le stock de pièces",
       "inStock": "En stock",
+      "stock": "Disponible en stock",
+      "stockEmpty": "Aucune pièce libre en stock.",
+      "stockEmptyCategory": "Aucune pièce libre de cette catégorie en stock.",
+      "recent": "Récemment effectué",
+      "moreCategories": "Autres catégories et appareils",
       "openNotice": "Voir",
+      "addPart": "Ajouter une pièce au stock",
+      "allWork": "Journal d’entretien complet",
       "noWork": "Aucun travail enregistré pour l’instant.",
+      "welcome": {
+        "title": "Bienvenue : voici ton équipement",
+        "addGear": "Ajouter ton premier équipement"
+      },
+      "devices": "Appareils",
       "emptyAnalysis": "Les comparaisons apparaissent dès que tu as ajouté un équipement ou des pièces."
     },
     "stock": {

@@ -8470,6 +8470,7 @@
       "navigation": "Workshop navigation",
       "selectEquipment": "Switch equipment",
       "today": "Today",
+      "noNotices": "No open maintenance",
       "activities": {
         "bike": "Rides",
         "shoes": "Runs",
@@ -8806,9 +8807,35 @@
       }
     },
     "home": {
+      "filterCategory": "Filter by category",
+      "allCategories": "All categories",
+      "filterStatus": "Filter by status",
+      "search": "Search equipment",
+      "layoutTitle": "Equipment layout",
+      "layout": {
+        "cards": "Cards",
+        "list": "List"
+      },
+      "noMatches": "No matching equipment.",
+      "empty": "No equipment recorded yet.",
+      "openMaintenance": "Open maintenance",
+      "toPlan": "Maintenance plan",
+      "toStock": "Parts in stock",
       "inStock": "In storage",
+      "stock": "Available in stock",
+      "stockEmpty": "No free parts in stock.",
+      "stockEmptyCategory": "No free parts of this category in stock.",
+      "recent": "Recently done",
+      "moreCategories": "More categories and devices",
       "openNotice": "View",
+      "addPart": "Add part to stock",
+      "allWork": "Full service log",
       "noWork": "No work recorded yet.",
+      "welcome": {
+        "title": "Welcome to your gear",
+        "addGear": "Add your first gear"
+      },
+      "devices": "Devices",
       "emptyAnalysis": "Comparisons appear once you have added gear or parts."
     },
     "stock": {

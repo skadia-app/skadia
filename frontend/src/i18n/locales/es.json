@@ -8470,6 +8470,7 @@
       "navigation": "Navegación del taller",
       "selectEquipment": "Cambiar de equipamiento",
       "today": "Hoy",
+      "noNotices": "Ningún mantenimiento pendiente",
       "activities": {
         "bike": "Salidas",
         "shoes": "Carreras",
@@ -8806,9 +8807,35 @@
       }
     },
     "home": {
+      "filterCategory": "Filtrar por categoría",
+      "allCategories": "Todas las categorías",
+      "filterStatus": "Filtrar por estado",
+      "search": "Buscar equipamiento",
+      "layoutTitle": "Vista del equipamiento",
+      "layout": {
+        "cards": "Tarjetas",
+        "list": "Lista"
+      },
+      "noMatches": "Ningún equipamiento coincide.",
+      "empty": "Aún no hay equipamiento registrado.",
+      "openMaintenance": "Mantenimientos abiertos",
+      "toPlan": "Al plan de mantenimiento",
+      "toStock": "Al almacén de piezas",
       "inStock": "En el almacén",
+      "stock": "Disponible en el almacén",
+      "stockEmpty": "No hay piezas libres en el almacén.",
+      "stockEmptyCategory": "No hay piezas libres de esta categoría en el almacén.",
+      "recent": "Hecho recientemente",
+      "moreCategories": "Más categorías y dispositivos",
       "openNotice": "Ver",
+      "addPart": "Añadir pieza al almacén",
+      "allWork": "Registro de mantenimiento completo",
       "noWork": "Todavía no hay trabajos registrados.",
+      "welcome": {
+        "title": "Te damos la bienvenida: este es tu equipamiento",
+        "addGear": "Añadir tu primer equipamiento"
+      },
+      "devices": "Dispositivos",
       "emptyAnalysis": "Las comparaciones aparecen en cuanto hayas añadido equipamiento o piezas."
     },
     "stock": {

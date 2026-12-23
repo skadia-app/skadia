@@ -8470,6 +8470,7 @@
       "navigation": "Werkstattnavigation",
       "selectEquipment": "Ausrüstung wechseln",
       "today": "Heute",
+      "noNotices": "Keine Wartung offen",
       "activities": {
         "bike": "Fahrten",
         "shoes": "Läufe",
@@ -8806,9 +8807,35 @@
       }
     },
     "home": {
+      "filterCategory": "Bereich filtern",
+      "allCategories": "Alle Bereiche",
+      "filterStatus": "Status filtern",
+      "search": "Ausrüstung suchen",
+      "layoutTitle": "Darstellung der Ausrüstung",
+      "layout": {
+        "cards": "Karten",
+        "list": "Liste"
+      },
+      "noMatches": "Keine passende Ausrüstung.",
+      "empty": "Noch keine Ausrüstung erfasst.",
+      "openMaintenance": "Offene Wartungen",
+      "toPlan": "Zum Wartungsplan",
+      "toStock": "Zum Teilelager",
       "inStock": "Im Lager",
+      "stock": "Im Lager verfügbar",
+      "stockEmpty": "Keine freien Teile im Lager.",
+      "stockEmptyCategory": "Keine freien Teile dieser Kategorie im Lager.",
+      "recent": "Zuletzt erledigt",
+      "moreCategories": "Weitere Bereiche und Geräte",
       "openNotice": "Ansehen",
+      "addPart": "Teil einlagern",
+      "allWork": "Ganzes Protokoll",
       "noWork": "Noch keine Arbeiten erfasst.",
+      "welcome": {
+        "title": "Willkommen bei deiner Ausrüstung",
+        "addGear": "Erste Ausrüstung anlegen"
+      },
+      "devices": "Geräte",
       "emptyAnalysis": "Vergleiche erscheinen, sobald du Ausrüstung oder Teile erfasst hast."
     },
     "stock": {

@@ -8470,6 +8470,7 @@
       "navigation": "Navigazione del Workshop",
       "selectEquipment": "Cambia attrezzatura",
       "today": "Oggi",
+      "noNotices": "Nessuna manutenzione in sospeso",
       "activities": {
         "bike": "Uscite",
         "shoes": "Corse",
@@ -8806,9 +8807,35 @@
       }
     },
     "home": {
+      "filterCategory": "Filtra per categoria",
+      "allCategories": "Tutte le categorie",
+      "filterStatus": "Filtra per stato",
+      "search": "Cerca attrezzatura",
+      "layoutTitle": "Visualizzazione dell’attrezzatura",
+      "layout": {
+        "cards": "Schede",
+        "list": "Elenco"
+      },
+      "noMatches": "Nessuna attrezzatura corrispondente.",
+      "empty": "Nessuna attrezzatura registrata.",
+      "openMaintenance": "Manutenzioni aperte",
+      "toPlan": "Al piano di manutenzione",
+      "toStock": "Al magazzino componenti",
       "inStock": "In magazzino",
+      "stock": "Disponibile in magazzino",
+      "stockEmpty": "Nessun componente libero in magazzino.",
+      "stockEmptyCategory": "Nessun componente libero di questa categoria in magazzino.",
+      "recent": "Completato di recente",
+      "moreCategories": "Altre categorie e dispositivi",
       "openNotice": "Apri",
+      "addPart": "Aggiungi componente al magazzino",
+      "allWork": "Registro di manutenzione completo",
       "noWork": "Nessun intervento registrato finora.",
+      "welcome": {
+        "title": "Ti diamo il benvenuto: ecco la tua attrezzatura",
+        "addGear": "Aggiungi la prima attrezzatura"
+      },
+      "devices": "Dispositivi",
       "emptyAnalysis": "I confronti compaiono appena hai aggiunto attrezzatura o componenti."
     },
     "stock": {
