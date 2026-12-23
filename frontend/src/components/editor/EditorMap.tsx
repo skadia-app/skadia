@@ -1,4 +1,5 @@
 import { useRef, useEffect, useState } from 'react'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
@@ -231,10 +232,7 @@ export function EditorMap({
   }, [trackGeoJSON, hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // Update trim / split region without recreating map

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
 import { apiClient } from '@/api/client'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
 import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
 import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
@@ -186,10 +187,9 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   // and bumps styleVersion, which triggers the layer-rebuild effect below.
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    pendingCameraRestoreRef.current = { center: map.getCenter(), zoom: map.getZoom() }
-    map.setStyle(resolvedStyle)
+    applyMapStyle(map, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef, () => {
+      pendingCameraRestoreRef.current = { center: map!.getCenter(), zoom: map!.getZoom() }
+    })
   }, [resolvedStyle, resolvedStyleKey])
 
   // ── Layer rebuild after style switch (A4) ─────────────────────────────────

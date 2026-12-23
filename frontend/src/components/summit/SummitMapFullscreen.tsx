@@ -1,6 +1,7 @@
 import { useRef, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -111,10 +112,7 @@ export default function SummitMapFullscreen({
   }, [hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapStyle || !styleKey || appliedStyleKeyRef.current === styleKey) return
-    appliedStyleKeyRef.current = styleKey
-    map.setStyle(mapStyle)
+    applyMapStyle(mapRef.current, mapStyle, styleKey, appliedStyleKeyRef)
   }, [mapStyle, styleKey])
 
   // Update the drawn entries when filters or the selection change

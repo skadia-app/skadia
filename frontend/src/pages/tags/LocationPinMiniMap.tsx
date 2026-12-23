@@ -1,4 +1,5 @@
 import { useRef, useEffect } from 'react'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import * as maplibregl from '@/lib/maplibre'
@@ -75,10 +76,7 @@ export function LocationPinMiniMap({
   }, [hasStyle]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // Sync marker when lat/lng changes externally (e.g., user types in inputs)

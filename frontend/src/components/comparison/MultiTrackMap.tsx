@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import type { LngLatLike } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -133,13 +134,13 @@ export default function MultiTrackMap({
   // ── Style switcher ──────────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    pendingCameraRestoreRef.current = {
-      center: map.getCenter() as LngLatLike,
-      zoom: map.getZoom(),
-    }
-    map.setStyle(resolvedStyle)
+    if (!map) return
+    applyMapStyle(map, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef, () => {
+      pendingCameraRestoreRef.current = {
+        center: map.getCenter() as LngLatLike,
+        zoom: map.getZoom(),
+      }
+    })
   }, [resolvedStyle, resolvedStyleKey])
 
   // ── Heatmap ─────────────────────────────────────────────────────────────────

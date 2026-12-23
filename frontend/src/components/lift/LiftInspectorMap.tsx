@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { HelpCircle, Flame } from 'lucide-react'
@@ -548,11 +549,7 @@ export default function LiftInspectorMap({
   // skips because the style isn't ready. So on the first render after the map
   // exists we just snapshot the initial style key and bail.
   useEffect(() => {
-    const m = mapRef.current
-    if (!m || !resolvedStyle || !resolvedStyleKey) return
-    if (appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    m.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // ── Effect 2: candidates — re-renders lift polylines when the prop changes ────
