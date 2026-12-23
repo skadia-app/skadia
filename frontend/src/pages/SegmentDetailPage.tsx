@@ -137,14 +137,14 @@ export default function SegmentDetailPage() {
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/segments"
           className="flex items-center gap-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
         >
           <ArrowLeft size={16} /> {t('navigation.segments')}
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* #2 fix: only DateRangePicker here — ActivityFilters removed */}
           <DateRangePicker
             dateFrom={dateFrom ?? ''}
