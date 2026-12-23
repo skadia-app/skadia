@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -641,7 +639,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 
 	// Query all active files not currently being renamed.
 	fileRows, queryErr := h.DB.Pool.Query(ctx,
-		`SELECT id, storage_path, file_name, has_sidecar
+		`SELECT id, storage_path, file_name
 		 FROM user_files
 		 WHERE user_id = $1 AND file_type = $2 AND storage_backend = 'local' AND status = 'active' AND NOT is_renaming`,
 		userID, fileType,
@@ -655,12 +653,11 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 		id          string
 		storagePath string
 		fileName    string
-		hasSidecar  bool
 	}
 	var files []fileRow
 	for fileRows.Next() {
 		var f fileRow
-		if err := fileRows.Scan(&f.id, &f.storagePath, &f.fileName, &f.hasSidecar); err != nil {
+		if err := fileRows.Scan(&f.id, &f.storagePath, &f.fileName); err != nil {
 			slog.Warn("rename-execute: scan row", "error", err)
 			continue
 		}
@@ -776,65 +773,11 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 			continue
 		}
 
-		// Resolve collision so we never silently overwrite another file.
-		newRelPath = shadowfs.ResolveCollision(basePath, newRelPath)
-
-		// Security: validate both source and target paths for traversal and symlink escapes.
-		if err := shadowfs.ValidateRelPath(basePath, f.storagePath); err != nil {
-			slog.Error("rename-execute: old path failed validation", "error", err, "rel", f.storagePath)
+		file := shadowfs.LocalFile{BasePath: basePath, ID: f.id, UserID: userID, Path: f.storagePath}
+		if _, err := file.Relocate(ctx, h.DB.Pool, newRelPath, ""); err != nil {
+			slog.Error("rename-execute: move file", "error", err, "id", f.id)
 			continue
 		}
-		if err := shadowfs.ValidateRelPath(basePath, newRelPath); err != nil {
-			slog.Error("rename-execute: new path failed validation", "error", err, "rel", newRelPath)
-			continue
-		}
-
-		root, err := os.OpenRoot(basePath)
-		if err != nil {
-			slog.Error("rename-execute: open basePath", "error", err)
-			continue
-		}
-
-		oldRel := filepath.Clean(f.storagePath)
-		newRel := filepath.Clean(newRelPath)
-
-		if dir := filepath.Dir(newRel); dir != "." {
-			if err := root.MkdirAll(dir, 0o755); err != nil {
-				slog.Error("rename-execute: mkdir", "error", err, "path", newRel)
-				_ = root.Close()
-				continue
-			}
-		}
-
-		// Atomic strategy: copy → update DB → delete old.
-		if err := copyFileRenameInRoot(root, oldRel, newRel); err != nil {
-			slog.Error("rename-execute: copy file", "error", err, "from", oldRel, "to", newRel)
-			_ = root.Remove(newRel)
-			_ = root.Close()
-			continue
-		}
-
-		if _, err := h.DB.Pool.Exec(ctx,
-			`UPDATE user_files SET storage_path = $1, is_renaming = false, updated_at = NOW()
-			 WHERE id = $2`,
-			newRelPath, f.id,
-		); err != nil {
-			slog.Error("rename-execute: update storage_path", "error", err, "id", f.id)
-			_ = root.Remove(newRel)
-			_ = root.Close()
-			continue
-		}
-
-		// Remove old file only after DB is updated.
-		if err := root.Remove(oldRel); err != nil && !os.IsNotExist(err) {
-			slog.Warn("rename-execute: remove old file", "error", err, "path", oldRel)
-		}
-
-		// Move sidecars best-effort (no rollback on failure).
-		if f.hasSidecar {
-			moveRenameSidecarInRoot(root, oldRel, newRel, fileType)
-		}
-		_ = root.Close()
 
 		renamed++
 		lastFileDone = true
@@ -847,54 +790,6 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 	}
 	runErr = nil
 	slog.Info("rename-execute: done", "user_id", userID, "file_type", fileType, "renamed", renamed)
-}
-
-// copyFileRenameInRoot copies srcRel to dstRel inside root using O_EXCL — never overwrites an existing file.
-func copyFileRenameInRoot(root *os.Root, srcRel, dstRel string) (retErr error) {
-	in, err := root.Open(srcRel)
-	if err != nil {
-		return fmt.Errorf("open src: %w", err)
-	}
-	defer in.Close()
-
-	out, err := root.OpenFile(dstRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return fmt.Errorf("create dst: %w", err)
-	}
-	defer func() {
-		if cerr := out.Close(); retErr == nil {
-			retErr = cerr
-		}
-	}()
-
-	if _, err = io.Copy(out, in); err != nil {
-		return fmt.Errorf("copy: %w", err)
-	}
-	return nil
-}
-
-// moveRenameSidecarInRoot moves a sidecar file alongside the renamed main file inside root (best-effort).
-func moveRenameSidecarInRoot(root *os.Root, oldMainRel, newMainRel, fileType string) {
-	var oldSidecar, newSidecar string
-	switch fileType {
-	case "media", "activity":
-		oldSidecar = oldMainRel + ".meta"
-		newSidecar = newMainRel + ".meta"
-	default:
-		return
-	}
-	if _, err := root.Stat(oldSidecar); os.IsNotExist(err) {
-		return
-	}
-	if dir := filepath.Dir(newSidecar); dir != "." {
-		if err := root.MkdirAll(dir, 0o755); err != nil {
-			slog.Warn("moveRenameSidecar: mkdir", "error", err)
-			return
-		}
-	}
-	if err := root.Rename(oldSidecar, newSidecar); err != nil {
-		slog.Warn("moveRenameSidecar: rename failed", "error", err, "from", oldSidecar, "to", newSidecar)
-	}
 }
 
 // extractTagsFromPath tries to recover schema variable values from an existing

@@ -285,7 +285,6 @@ func TestPutOncePerContentRaces(t *testing.T) {
 		// The confirmation of a commit got lost while the database still works on it.
 		t.Run("registered after all/"+target, func(t *testing.T) {
 			r := start(t)
-			store := onceTestStore(t, target, r.base, r.backend, 0)
 			rec := mustPut(t, r, target)
 			if _, err := pool.Exec(t.Context(), `DELETE FROM user_files WHERE id = $1`, rec.ID); err != nil {
 				t.Fatal(err)
@@ -306,9 +305,7 @@ func TestPutOncePerContentRaces(t *testing.T) {
 				time.Sleep(200 * time.Millisecond)
 				return tx.Commit(t.Context())
 			})
-			distinct := r.entry
-			distinct.DistinctUpload = true
-			store.discardWritten(t.Context(), r.backend, target, distinct, rec.StoragePath, nil)
+			discardUnregistered(t.Context(), pool, r.backend, target, r.entry.UserID, rec.StoragePath, false, nil)
 			if err := group.Wait(); err != nil {
 				t.Fatal(err)
 			}

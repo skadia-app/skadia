@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -839,19 +840,22 @@ func TestRenameRunEndsItsJobWithItsOutcome(t *testing.T) {
 
 // A stop ends the job as failed when it keeps a file from being renamed,
 // the last one included; a stop after the last file leaves the run completed.
-// In every case the run gives its lock back.
+// The new path counts once it is committed. In every case each file is only at
+// the place its record names, and the run gives its lock back.
 func TestRenameRunStoppedAtAFile(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
-		stopAt      int  // the stop comes with this update of a file path
-		afterUpdate bool // after that update instead of before it
+		statement   string // the stop comes with this statement
+		stopAt      int    // of the file with this number
+		afterwards  bool   // after that statement instead of before it
 		wantStatus  string
 		wantError   string
 		wantRenamed int
 	}{
-		{"in the first file", 1, false, "failed", tasks.CodeCancelled, 0},
-		{"in the last file", 2, false, "failed", tasks.CodeCancelled, 1},
-		{"after the last file", 2, true, "completed", "", 2},
+		{"in the first file", "SET storage_path", 1, false, "failed", tasks.CodeCancelled, 0},
+		{"in the last file", "SET storage_path", 2, false, "failed", tasks.CodeCancelled, 1},
+		{"before the last file is committed", "SET storage_path", 2, true, "failed", tasks.CodeCancelled, 1},
+		{"after the last file", "commit", 2, true, "completed", "", 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, stop := context.WithCancel(context.Background())
@@ -859,14 +863,14 @@ func TestRenameRunStoppedAtAFile(t *testing.T) {
 			// The hook runs on the goroutine of the run, so plain counters do.
 			var started, ended int
 			pool := hookedTestPool(t, queryHook{
-				text: "SET storage_path",
+				text: tt.statement,
 				onStart: func() {
-					if started++; !tt.afterUpdate && started == tt.stopAt {
+					if started++; !tt.afterwards && started == tt.stopAt {
 						stop()
 					}
 				},
 				onEnd: func() {
-					if ended++; tt.afterUpdate && ended == tt.stopAt {
+					if ended++; tt.afterwards && ended == tt.stopAt {
 						stop()
 					}
 				},
@@ -904,6 +908,7 @@ func TestRenameRunStoppedAtAFile(t *testing.T) {
 				t.Fatalf("register rename job: registered=%v err=%v", registered, err)
 			}
 
+			started, ended = 0, 0 // Only the statements of the run count.
 			h.executeFileRenameBackground(ctx, userID, "document", base, jobID, "{title}", "library")
 
 			var status, errText string
@@ -925,6 +930,24 @@ func TestRenameRunStoppedAtAFile(t *testing.T) {
 			}
 			if renamed != tt.wantRenamed || renaming != 0 {
 				t.Errorf("%d file(s) renamed, %d left marked as renaming; want %d and 0", renamed, renaming, tt.wantRenamed)
+			}
+			var recorded, stored []string
+			if err := pool.QueryRow(context.Background(),
+				`SELECT array_agg(storage_path) FROM user_files WHERE user_id = $1`, userID).Scan(&recorded); err != nil {
+				t.Fatal(err)
+			}
+			if err := filepath.WalkDir(base, func(path string, entry os.DirEntry, err error) error {
+				if err == nil && !entry.IsDir() {
+					stored = append(stored, strings.TrimPrefix(path, base+string(filepath.Separator)))
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(recorded)
+			slices.Sort(stored)
+			if !slices.Equal(recorded, stored) {
+				t.Errorf("files at %v, the records name %v", stored, recorded)
 			}
 			// Asked from another pool: the connections of the run are still open.
 			other := &database.DB{Pool: fusionTestPool(t)}

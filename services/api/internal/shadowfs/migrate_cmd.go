@@ -910,10 +910,7 @@ func verifyExistingMigrateTarget(ctx context.Context, target StorageBackend, tar
 
 func resolveMigrateLocalTargetPath(ctx context.Context, pool *pgxpool.Pool, target StorageBackend, currentID, targetName, initialPath string, opts *BackendOpts, expectedHash string) (string, error) {
 	for attempt := range 1000 {
-		candidate := initialPath
-		if attempt > 0 {
-			candidate = migrateCollisionCandidate(initialPath, attempt)
-		}
+		candidate := numberedName(initialPath, attempt)
 
 		if err := ensureMigrateTargetRegistryPathFree(ctx, pool, currentID, targetName, candidate); err != nil {
 			if attempt == 999 {
@@ -936,12 +933,6 @@ func resolveMigrateLocalTargetPath(ctx context.Context, pool *pgxpool.Pool, targ
 		}
 	}
 	return "", fmt.Errorf("exhausted local target collision candidates for %q", initialPath)
-}
-
-func migrateCollisionCandidate(path string, index int) string {
-	ext := filepath.Ext(path)
-	stem := strings.TrimSuffix(path, ext)
-	return fmt.Sprintf("%s_%d%s", stem, index, ext)
 }
 
 func writeMigrateTarget(ctx context.Context, target StorageBackend, targetPath string, data io.Reader, contentType, expectedHash string, opts *BackendOpts) (int64, string, error) {

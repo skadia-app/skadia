@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 
@@ -69,21 +70,61 @@ func (b *LocalBackend) WriteStream(ctx context.Context, path string, data io.Rea
 // written. nextName returns a free name in the directory of path. If another
 // process takes it first, it is asked again.
 func (b *LocalBackend) WriteNew(ctx context.Context, path string, data io.Reader, expectedHash string, nextName func() (string, error)) (storagePath string, written int64, hash string, err error) {
-	written, hash, err = b.writeAndPlace(ctx, path, data, expectedHash, func(root *os.Root, tmpRel string) error {
-		for range 100 {
-			if storagePath, err = nextName(); err != nil {
+	written, hash, err = b.writeAndPlace(ctx, path, data, expectedHash, func(root *os.Root, tmpRel string) (err error) {
+		storagePath, err = b.placeNew(nextName, func(name string) error {
+			if err := root.Link(tmpRel, name); !cannotLink(err) {
 				return err
 			}
-			if err := ValidateRelPath(b.basePath, storagePath); err != nil {
-				return err
-			}
-			if err := root.Link(tmpRel, filepath.Clean(storagePath)); !errors.Is(err, os.ErrExist) {
-				return err
-			}
-		}
-		return os.ErrExist
+			return replaceReserved(root, tmpRel, name)
+		})
+		return err
 	})
 	return storagePath, written, hash, err
+}
+
+// placeNew calls place with names of nextName until one is not taken by
+// another process in the meantime. It returns that name.
+func (b *LocalBackend) placeNew(nextName func() (string, error), place func(name string) error) (string, error) {
+	for range 100 {
+		name, err := nextName()
+		if err != nil {
+			return "", err
+		}
+		if err := ValidateRelPath(b.basePath, name); err != nil {
+			return "", err
+		}
+		if err := place(filepath.Clean(name)); !errors.Is(err, os.ErrExist) {
+			return name, err
+		}
+	}
+	return "", os.ErrExist
+}
+
+// cannotLink tells whether a file cannot get a second name at that place,
+// because the file systems differ or do not support it.
+func cannotLink(err error) bool {
+	for _, unsupported := range []error{syscall.EXDEV, syscall.EPERM, syscall.EMLINK, syscall.ENOSYS, errors.ErrUnsupported} {
+		if errors.Is(err, unsupported) {
+			return true
+		}
+	}
+	return false
+}
+
+// replaceReserved renames a file to a name that it takes with an empty file
+// first, so that it never replaces the file of another process.
+func replaceReserved(root *os.Root, rel, name string) error {
+	reserved, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if err = reserved.Close(); err == nil {
+		err = root.Rename(rel, name)
+	}
+	if err != nil {
+		return errors.Join(err, root.Remove(name))
+	}
+	return nil
 }
 
 // writeAndPlace writes data to a temporary file next to path. Once it is

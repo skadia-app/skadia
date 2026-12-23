@@ -275,9 +275,11 @@ func (j *ReconcileJob) checkDanglingRecords(ctx context.Context, r *ReconcileRes
 		slog.Warn("shadowfs reconcile: dangling record (no physical file), deleting",
 			"file_id", d.id, "path", d.path, "user_id", d.userID)
 		// L60: Include user_id as defense-in-depth to prevent accidental cross-user
-		// deletion if the id column ever has an unexpected collision.
+		// deletion if the id column ever has an unexpected collision. The file may have
+		// been moved since the check above; its record then has another path.
 		if _, err := j.pool.Exec(ctx,
-			`DELETE FROM user_files WHERE id = $1 AND user_id = $2`, d.id, d.userID); err != nil {
+			`DELETE FROM user_files WHERE id = $1 AND user_id = $2 AND storage_path = $3 AND NOT is_renaming`,
+			d.id, d.userID, d.path); err != nil {
 			slog.Error("shadowfs reconcile: failed to delete dangling record",
 				"file_id", d.id, "error", err)
 			continue
@@ -634,7 +636,8 @@ func (j *ReconcileJob) checkPurgingCleanup(ctx context.Context, r *ReconcileResu
 // ---------- Check 8: Rename cleanup ----------
 // Records with is_renaming=true: re-render the path from current schema,
 // retry the rename, or finalize if already at target.
-// NOTE: Crashed renames may leave orphaned files at old paths. These are detected by checkOrphanedFiles (Check 1) and logged. The is_renaming flag is cleared here, and the file at the new path is the authoritative version.
+// NOTE: Crashed renames may leave a second name of a file. These are detected
+// by checkOrphanedFiles (Check 1) and logged. The name in the record counts.
 func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResult) error {
 	if j.local == nil {
 		return nil
@@ -710,47 +713,15 @@ func (j *ReconcileJob) checkRenameCleanup(ctx context.Context, r *ReconcileResul
 
 		// Case 2: Source file exists — attempt the move.
 		if _, err := os.Stat(currentFull); err == nil {
-			targetRel = ResolveCollision(j.basePath, targetRel)
-			targetFull = filepath.Join(j.basePath, targetRel)
-
-			if err := os.MkdirAll(filepath.Dir(targetFull), 0o755); err != nil {
-				slog.Error("shadowfs reconcile: mkdir for rename retry",
-					"file_id", item.id, "target", targetFull, "error", err)
-				continue
-			}
-
-			// Store intended target in storage_path BEFORE rename so a crash
-			// between rename and finalize can still be recovered (Case 3 catches it).
-			if _, err := j.pool.Exec(ctx,
-				`UPDATE user_files SET storage_path = $1, updated_at = NOW() WHERE id = $2`,
-				targetRel, item.id); err != nil {
-				slog.Error("shadowfs reconcile: failed to store rename target",
-					"file_id", item.id, "error", err)
-				continue
-			}
-
-			if err := os.Rename(currentFull, targetFull); err != nil {
-				// M43: Revert storage_path on failure and log revert errors.
-				if _, revertErr := j.pool.Exec(ctx,
-					`UPDATE user_files SET storage_path = $1, updated_at = NOW() WHERE id = $2`,
-					item.storagePath, item.id); revertErr != nil {
-					slog.Error("shadowfs reconcile: failed to revert storage_path after rename failure",
-						"file_id", item.id, "revert_error", revertErr)
-				}
+			file := LocalFile{BasePath: j.basePath, ID: item.id, UserID: item.userID, Path: item.storagePath}
+			newRel, err := file.Relocate(ctx, j.pool, targetRel, "")
+			if err != nil {
 				slog.Error("shadowfs reconcile: rename retry failed",
 					"file_id", item.id, "from", currentFull, "to", targetFull, "error", err)
 				continue
 			}
-			cleanEmptyDirs(filepath.Dir(currentFull), j.basePath)
-			if _, err := j.pool.Exec(ctx,
-				`UPDATE user_files SET is_renaming = false, updated_at = NOW()
-				 WHERE id = $1`, item.id); err != nil {
-				slog.Error("shadowfs reconcile: failed to finalize renamed path",
-					"file_id", item.id, "error", err)
-				continue
-			}
 			slog.Info("shadowfs reconcile: rename retry succeeded",
-				"file_id", item.id, "from", item.storagePath, "to", targetRel)
+				"file_id", item.id, "from", item.storagePath, "to", newRel)
 			r.RenameFixed++
 			continue
 		}
@@ -1033,7 +1004,7 @@ func (j *ReconcileJob) allBuckets() []string {
 // RenderPath to leave some variables unreplaced (rendered as empty strings or their
 // literal placeholder). This is acceptable — the rename reconciler's Case 1 handles
 // "already at target" and Case 3 handles "file already moved"; only Case 2 relies on
-// tags for path rendering, and a wrong-but-unique path is resolved by ResolveCollision.
+// tags for path rendering, and a path that is taken is resolved by Relocate.
 func extractTagsFromPath(storagePath, fileType string) map[string]string {
 	tags := make(map[string]string)
 	parts := strings.Split(filepath.Clean(storagePath), string(filepath.Separator))
