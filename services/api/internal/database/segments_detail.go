@@ -109,8 +109,7 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
 	                       ON cp.segment_id = s.id
 	                      AND s.course_kind = 'checkpoint_sequence'
                 WHERE s.id = $1
-                  AND (`+visibleSegmentAccessWithScopesSQL("s", "NULLIF($2::text, '')::uuid", "$3", resolvedScopesExpr)+`
-                       OR `+governanceTargetVisibleSQL("'course'", "s.id", "NULLIF($2::text, '')::uuid")+`)`,
+                  AND `+readableSegmentSQL("s", "NULLIF($2::text, '')::uuid", "$3", resolvedScopesExpr),
 		trackSelect,
 		activeSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "id, track"),
 	)

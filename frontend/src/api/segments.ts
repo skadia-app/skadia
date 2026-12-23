@@ -289,6 +289,8 @@ export interface UpdateSegmentPayload {
   allowed_predicates?: SportPredicate[] | null
   /** absent = unchanged */
   bidirectional?: boolean
+  /** answers the 409 that sharing with more people can return; holds for this request only */
+  privacy_zone_confirmed?: boolean
 }
 
 export async function fetchSegmentLeaderboard(

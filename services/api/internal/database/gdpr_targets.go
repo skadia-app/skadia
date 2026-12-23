@@ -417,35 +417,10 @@ func deleteUserTargetObjectsTx(ctx context.Context, tx pgx.Tx, userID string, re
 		recordPurgeFailure("phase2_target_place_creator", err.Error())
 		return fmt.Errorf("GDPR: anonymize target place creators: %w", err)
 	}
-	if err := rebuildAllTargetCollectionSummariesTx(ctx, tx); err != nil {
+	if err := rebuildTargetCollectionSummariesTx(ctx, tx, `archived_at IS NULL`); err != nil {
 		recordPurgeFailure("phase2_target_collection_summaries", err.Error())
 		return fmt.Errorf("GDPR: rebuild target collection summaries: %w", err)
 	}
 
-	return nil
-}
-
-func rebuildAllTargetCollectionSummariesTx(ctx context.Context, tx pgx.Tx) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM target_collections WHERE archived_at IS NULL`)
-	if err != nil {
-		return fmt.Errorf("query target collections for summary rebuild: %w", err)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return fmt.Errorf("scan target collection summary rebuild id: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate target collection summary rebuild ids: %w", err)
-	}
-	for _, id := range ids {
-		if err := rebuildTargetCollectionSummaryTx(ctx, tx, id); err != nil {
-			return err
-		}
-	}
 	return nil
 }

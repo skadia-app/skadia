@@ -6113,7 +6113,7 @@
       "exportFailedMessage": "No se pudo crear el archivo de exportación."
     },
     "modals": {
-      "privacyTitle": "¿Publicar aunque el recorrido atraviese una zona de privacidad?",
+      "privacyTitle": "¿Confirmar la zona de privacidad?",
       "privacyMessage": "La actividad de origen cruza una zona de privacidad activa. Publica el segmento solo si quieres que la geometría actual del segmento o del recorrido siga siendo visible para todo el mundo.",
       "publishAnyway": "Publicar de todos modos",
       "publishTitle": "¿Publicar segmento?",
@@ -6163,7 +6163,6 @@
     },
     "toasts": {
       "updated": "Segmento actualizado",
-      "publishStarted": "Cálculo iniciado.",
       "reversedTitle": "Segmento invertido",
       "reversedMessage": "Los intentos anteriores siguen asignados a su versión original.",
       "reverseFailed": "Error al invertir"
@@ -6172,7 +6171,8 @@
       "reverseTitle": "¿Invertir dirección?",
       "reverseWithEfforts": "El cambio de sentido se guardará como una nueva versión del segmento. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer.",
       "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?",
-      "publishMessage": "Después todos los usuarios podrán ver el segmento. Se iniciará un recálculo."
+      "sharePrivacyMessage": "La actividad de origen cruza una zona de privacidad activa. Comparte el segmento solo si quienes tienen acceso pueden ver igualmente la geometría actual del segmento o del recorrido.",
+      "shareAnyway": "Compartir de todos modos"
     },
     "errors": {
       "forbidden": "Sin permiso: no eres el propietario de este segmento.",

@@ -1,4 +1,4 @@
-import { SURFACE_DROPDOWN_OPTIONS, type SegType } from './constants'
+import { SURFACE_DROPDOWN_OPTIONS, SURFACE_SEGMENT_TYPES, type SegType } from './constants'
 import { ColoredSelect, type ColoredSelectOption } from '@/components/ui/ColoredSelect'
 import { useTranslation } from 'react-i18next'
 
@@ -9,17 +9,12 @@ interface SurfaceDropdownProps {
   disabled?: boolean
 }
 
-// Surface is relevant only for land-based seg types. Hidden for:
-//  - wintersport: snow/ice implicit
-//  - wassersport: water is the surface by definition
-//  - lift: trivial infrastructure, no meaningful surface choice
-// Parent (SegmentSidebar.handleSegTypeChange) already clears meta.surface on
-// transitions into any of these, so values do not silently persist.
-const SURFACE_HIDDEN_FOR: readonly SegType[] = ['wintersport', 'wassersport', 'lift']
+// The parent clears the surface when the type changes to one without it, so
+// values do not silently persist.
 
 export function SurfaceDropdown({ segType, value, onChange, disabled }: SurfaceDropdownProps) {
   const { t } = useTranslation()
-  if (SURFACE_HIDDEN_FOR.includes(segType)) return null
+  if (!SURFACE_SEGMENT_TYPES.includes(segType)) return null
   const hasKnownSurface = value == null || value === '' || SURFACE_DROPDOWN_OPTIONS.includes(value)
   const surfaceOptions: ReadonlyArray<ColoredSelectOption> = [
     ...SURFACE_DROPDOWN_OPTIONS.map(opt => ({

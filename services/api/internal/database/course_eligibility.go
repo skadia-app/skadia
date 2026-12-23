@@ -62,7 +62,6 @@ func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.T
 			       allowed_predicates,
 			       (allowed_predicates IS NOT NULL) AS allowed_predicates_set,
 			       bidirectional,
-			       COALESCE(visibility, 'public') AS visibility,
 			       elevation_kind
 			FROM segments
 			WHERE id = $1
@@ -86,7 +85,6 @@ func syncActiveSegmentVersionEligibilitySnapshotTx(ctx context.Context, tx pgx.T
 		    eligibility_allowed_predicates = cs.allowed_predicates,
 		    eligibility_allowed_predicates_set = cs.allowed_predicates_set,
 		    eligibility_bidirectional = cs.bidirectional,
-		    eligibility_visibility = cs.visibility,
 		    eligibility_elevation_kind = cs.elevation_kind
 		FROM current_segment cs, active_version av
 		WHERE sv.id = av.id

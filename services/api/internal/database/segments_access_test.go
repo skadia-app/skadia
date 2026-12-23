@@ -107,3 +107,21 @@ func TestSegmentSharedVisibilityClearsScopeWhenMadePrivate(t *testing.T) {
 		t.Fatalf("make segment private: got %v, error %v, want private without a scope", got, err)
 	}
 }
+
+func TestCreateSegmentReturnsStoredSegment(t *testing.T) {
+	db, owner := segmentPRTestDB(t)
+	created, err := db.CreateSegment(t.Context(), owner, objectAccessSegmentCreate("create response", "private", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", created.ID)
+	})
+	stored, err := db.GetSegment(t.Context(), created.ID, owner, false, false)
+	if err != nil || stored == nil {
+		t.Fatalf("load segment: %v, error %v", stored, err)
+	}
+	if !created.Bidirectional || created.Bidirectional != stored.Bidirectional || created.CourseKind != stored.CourseKind {
+		t.Fatalf("created = %t/%q, stored = %t/%q", created.Bidirectional, created.CourseKind, stored.Bidirectional, stored.CourseKind)
+	}
+}

@@ -16,6 +16,9 @@ export const CLIMB_TYPE_LABELS: Record<ClimbType, string> = {
   bergab: 'Bergab',
 }
 
+/** Segment types with a surface: snow, water and lift infrastructure have none to choose. */
+export const SURFACE_SEGMENT_TYPES: readonly SegType[] = ['standard', 'trail', 'lap']
+
 export const BIDIRECTIONAL_DEFAULT: Record<SegType, boolean> = {
   standard: true,
   trail: false,

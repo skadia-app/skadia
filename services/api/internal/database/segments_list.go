@@ -254,10 +254,10 @@ func (q *segmentListQuery) visibility(p model.ListSegmentsParams) string {
 		}
 		return scopes
 	}
-	governance := governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid")
 	if p.VisibilityFilter == "" {
-		return "(" + visibleSegmentAccessWithScopesSQL("s", "$1", adminExpr(), scopesExpr()) + " OR " + governance + ")"
+		return readableSegmentSQL("s", "$1::uuid", adminExpr(), scopesExpr())
 	}
+	governance := governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid")
 	var parts []string
 	for token := range strings.SplitSeq(p.VisibilityFilter, ",") {
 		switch strings.TrimSpace(token) {

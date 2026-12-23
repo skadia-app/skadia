@@ -110,9 +110,7 @@ func TestMigration000384PlacesRegionsCollectionsGovernance(t *testing.T) {
 			"access_scope_id",
 			"bounds",
 			"owner_member_count",
-			"public_member_count",
 			"owner_counts_by_kind",
-			"public_counts_by_kind",
 			"updated_at",
 		},
 		"governance_scopes": {
