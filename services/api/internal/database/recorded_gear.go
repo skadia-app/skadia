@@ -281,6 +281,207 @@ func applyRecordedGearTx(ctx context.Context, tx pgx.Tx, userID, activityID stri
 	return nil
 }
 
+// GearInheritance describes an activity that was made from others.
+type GearInheritance struct {
+	ActivityID string
+	// PrimaryGearID is the primary gear chosen for the activity, also if it
+	// could not be assigned; "" for none.
+	PrimaryGearID string
+	// GearSourceID is the source whose gear was asked for, "" for any.
+	GearSourceID string
+	SourceIDs    []string
+	// Source is recorded with the assignments: "fusion" or "split".
+	Source string
+}
+
+// InheritGearTx gives a merged or split activity what its sources have next to
+// the primary gear chosen for it: every item a source lists in another role, and
+// worn gear another source has in first place, such as the shoes of one
+// recording next to the bike of the other. Gear that competes with the chosen
+// item stays with its source. Each item is taken over once, whatever the number
+// of sources that have it.
+//
+// What the account has not decided at a source remains a question here. Without
+// a chosen item, planRecordedGear decides which of it is proposed as the primary
+// gear; items that can stand in for each other are all proposed, unless a gear
+// source was named. Open questions about a leg have no place at the merged
+// activity and are reported as missing.
+func InheritGearTx(ctx context.Context, q Querier, g GearInheritance) (outcome model.GearOutcome, err error) {
+	err = withAssignmentTx(ctx, q, func(tx pgx.Tx) error {
+		return pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+			userID, err := assignmentOwnerTx(ctx, tx, g.ActivityID)
+			if err != nil {
+				return err
+			}
+			listed, open, err := inheritableGearTx(ctx, tx, userID, g)
+			if err != nil {
+				return err
+			}
+			if len(listed)+len(open) > 0 {
+				if outcome, err = settleInheritedGearTx(ctx, tx, userID, g, listed, open); err != nil {
+					return err
+				}
+			}
+			if g.Source != "fusion" {
+				return nil
+			}
+			err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM workshop_assignment_reviews r JOIN activities a ON a.user_id=r.user_id AND a.id=r.activity_id
+ WHERE r.user_id=$1 AND a.parent_id=ANY($3::uuid[]) AND `+openProposalSQL+`
+   AND NOT EXISTS (SELECT FROM activity_gear_assignments s WHERE s.user_id=$1 AND s.activity_id=$2 AND s.gear_id=r.gear_id)
+   AND NOT EXISTS (SELECT FROM workshop_assignment_reviews s WHERE s.user_id=$1 AND s.activity_id=$2 AND s.gear_id=r.gear_id))`,
+				userID, g.ActivityID, g.SourceIDs).Scan(&outcome.Missing)
+			if err != nil {
+				return fmt.Errorf("check proposals of legs: %w", err)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return model.GearOutcome{}, fmt.Errorf("inherit gear: %w", err)
+	}
+	return outcome, nil
+}
+
+// settleInheritedGearTx assigns and proposes what inheritableGearTx selected.
+func settleInheritedGearTx(ctx context.Context, tx pgx.Tx, userID string, g GearInheritance, listed, open []inheritedGear) (outcome model.GearOutcome, err error) {
+	var gear RecordedGear
+	var assignments []string
+	known := map[string]inheritedGear{}
+	proposedBy := map[string]string{}
+	for _, item := range slices.Concat(listed, open) {
+		known[item.GearID] = item
+		if item.Proposed {
+			proposedBy[item.GearID] = item.Source
+		} else {
+			assignments = append(assignments, item.AssignmentID)
+		}
+	}
+	for _, item := range listed {
+		gear.Items = append(gear.Items, item.GearID)
+	}
+	for _, item := range open {
+		gear.Candidates = append(gear.Candidates, item.GearID)
+	}
+	lifecycle, err := assignmentLifecycle(ctx, tx, userID)
+	if err != nil {
+		return outcome, err
+	}
+	activity, err := loadRecordedActivity(ctx, tx, userID, g.ActivityID)
+	if err != nil {
+		return outcome, err
+	}
+	items, err := loadRecordedItems(ctx, tx, userID, g.ActivityID, gear, lifecycle, activity.started)
+	if err != nil {
+		return outcome, err
+	}
+	var preferred, candidates []recordedItem
+	for _, item := range items {
+		if item.candidate {
+			candidates = append(candidates, item)
+			if !item.gone() && known[item.ID].ActivityID == g.GearSourceID {
+				preferred = append(preferred, item)
+			}
+		}
+	}
+	candidates = slices.DeleteFunc(candidates, func(item recordedItem) bool {
+		return known[item.ID].ActivityID != g.GearSourceID && slices.ContainsFunc(preferred, func(p recordedItem) bool {
+			return comparablePrimaryGear(p.Type, item.Type)
+		})
+	})
+	plan := planRecordedGear(candidates, activity.hasPrimary, offerOpenGear, activity.sportType, activity.subType, activity.modifiers)
+	for _, item := range items {
+		if item.candidate {
+			continue
+		}
+		from := known[item.ID]
+		switch planned := (plannedGear{item.ID, from.Role}); {
+		case item.gone():
+			plan.inactive = plan.inactive || item.inactive() && !item.removed && !item.elsewhere
+		case item.assigned:
+		case from.Proposed || item.waits():
+			plan.proposals = append(plan.proposals, planned)
+		default:
+			plan.secondary = append(plan.secondary, planned)
+		}
+	}
+	if err := applyRecordedGearTx(ctx, tx, userID, g.ActivityID, activity.started, g.Source, proposedBy, plan, &outcome); err != nil {
+		return outcome, err
+	}
+	if g.Source == "fusion" && outcome.Linked {
+		// Usage recorded for the item itself applies to the merged activity too.
+		if _, err := tx.Exec(ctx, `UPDATE activity_gear_assignments t SET slot_key=s.slot_key, quantity=s.quantity, attributes=s.attributes,
+			distance_m_override=s.distance_m_override, moving_time_s_override=s.moving_time_s_override
+			FROM activity_gear_assignments s WHERE s.user_id=$1 AND s.id=ANY($3::uuid[])
+			 AND t.user_id=$1 AND t.activity_id=$2 AND t.gear_id=s.gear_id AND t.role_key<>'primary'`, userID, g.ActivityID, assignments); err != nil {
+			return outcome, fmt.Errorf("copy usage of inherited gear: %w", err)
+		}
+	}
+	return outcome, nil
+}
+
+// inheritedGear is an assignment or an open proposal of a source, with its role
+// at the new activity.
+type inheritedGear struct {
+	AssignmentID, ActivityID, GearID, Type, Role string
+	Source                                       string // what assigned or proposed it
+	Proposed                                     bool
+}
+
+// inheritableGearTx returns the gear an activity takes over next to its chosen
+// primary gear, and separately the proposals for the primary role if none was
+// chosen. The named gear source comes first, then the order of the sources.
+// Gear the user took off one of the sources is not proposed.
+func inheritableGearTx(ctx context.Context, tx pgx.Tx, userID string, g GearInheritance) (listed, open []inheritedGear, err error) {
+	rows, err := tx.Query(ctx, `SELECT s.id::text, s.activity_id::text, s.gear_id::text, g.type, s.role_key, s.source, false
+		  FROM activity_gear_assignments s JOIN gear g ON g.id=s.gear_id AND g.user_id=s.user_id
+		 WHERE s.user_id=$1 AND s.activity_id=ANY($2::uuid[])
+		 ORDER BY (s.role_key='primary'), array_position($2::uuid[], s.activity_id), s.created_at, s.id`, userID, g.SourceIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load gear to inherit: %w", err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[inheritedGear])
+	if err != nil {
+		return nil, nil, fmt.Errorf("load gear to inherit: %w", err)
+	}
+	// Of several proposals for an item, one for the primary role and one that
+	// rests on a recording count first.
+	rows, err = tx.Query(ctx, `SELECT '', r.activity_id::text, r.gear_id::text, g.type, r.role_key, r.source, true
+		  FROM workshop_assignment_reviews r JOIN gear g ON g.id=r.gear_id AND g.user_id=r.user_id
+		  JOIN activities a ON a.id=r.activity_id AND a.user_id=r.user_id
+		 WHERE r.user_id=$1 AND r.activity_id=ANY($2::uuid[]) AND `+inheritableProposalSQL+`
+		 ORDER BY (r.role_key='primary') DESC, (r.activity_id::text=$3) DESC, (r.source IN ('rule','default')),
+		          array_position($2::uuid[], r.activity_id), r.gear_id`, userID, g.SourceIDs, g.GearSourceID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load proposals to inherit: %w", err)
+	}
+	proposals, err := pgx.CollectRows(rows, pgx.RowToStructByPos[inheritedGear])
+	if err != nil {
+		return nil, nil, fmt.Errorf("load proposals to inherit: %w", err)
+	}
+	all = append(all, proposals...)
+	chosen := slices.IndexFunc(all, func(item inheritedGear) bool { return item.GearID == g.PrimaryGearID })
+	seen := map[string]bool{g.PrimaryGearID: true}
+	for _, item := range all {
+		if seen[item.GearID] {
+			continue
+		}
+		if item.Role == "primary" {
+			if chosen < 0 {
+				if item.Proposed {
+					open, seen[item.GearID] = append(open, item), true
+				}
+				continue
+			}
+			item.Role = defaultActivityGearRole(item.Type)
+			if item.Role == "primary" || comparablePrimaryGear(all[chosen].Type, item.Type) {
+				continue
+			}
+		}
+		listed, seen[item.GearID] = append(listed, item), true
+	}
+	return listed, open, nil
+}
+
 // inheritableProposalSQL is the condition that a proposal r for one of the
 // activities $2 moves on with them. What the user took off one of them does not.
 var inheritableProposalSQL = undecidedProposalSQL + `
