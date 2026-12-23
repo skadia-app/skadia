@@ -7174,6 +7174,7 @@
       "actions": {
         "addTask": "Pianifica manutenzione",
         "addWork": "Registra manutenzione",
+        "addSeries": "Nuova serie di misurazioni",
         "addReading": "Registra misurazione",
         "setLimit": "Imposta una soglia",
         "addCondition": "Aggiungi condizione",
@@ -7199,6 +7200,18 @@
         "description": "Lavoro svolto",
         "notes": "Note",
         "series": "Serie di misurazioni",
+        "chooseSeries": "Scegli una serie di misurazioni",
+        "seriesPreset": "Modello di misurazione",
+        "custom": "Personalizzato",
+        "quantity": "Nome della misurazione",
+        "unit": "Unità",
+        "direction": "Direzione dell’usura",
+        "decreasing": "L’usura aumenta quando il valore scende",
+        "increasing": "L’usura aumenta quando il valore sale",
+        "measurementLimit": "Soglia di usura (facoltativa)",
+        "reading": "Misurazione",
+        "missingLimit": "Questa serie di misurazioni non ha una soglia di usura. Nulla ti avviserà quando il componente sarà usurato.",
+        "readingUnit": "Misurazione in {{unit}}",
         "unknownStart": "L’inizio è ancora sconosciuto",
         "unknownStartHelp": "Senza un inizio, lo stato precedente resta visibile come avviso.",
         "calendarStart": "I giorni di calendario contano dal primo montaggio del componente, finché non registri una manutenzione. Scegli una data per contare da un altro giorno.",
@@ -7341,7 +7354,12 @@
         "deadline": "Indica una data di scadenza.",
         "leadDays": "Indica l’avviso in giorni interi.",
         "limit": "Indica una soglia maggiore di zero per ogni metrica.",
-        "reminder": "L’avviso deve precedere la soglia."
+        "reminder": "L’avviso deve precedere la soglia.",
+        "series": "Scegli una serie di misurazioni.",
+        "quantity": "Indica che cosa viene misurato.",
+        "unit": "Indica un’unità.",
+        "measurementLimit": "Indica la soglia di usura come numero.",
+        "reading": "Indica la misurazione come numero."
       }
     },
     "editor": {

@@ -7174,6 +7174,7 @@
       "actions": {
         "addTask": "Wartung planen",
         "addWork": "Wartung erfassen",
+        "addSeries": "Neue Messreihe",
         "addReading": "Messwert erfassen",
         "setLimit": "Grenze festlegen",
         "addCondition": "Bedingung hinzufügen",
@@ -7199,6 +7200,18 @@
         "description": "Durchgeführte Arbeit",
         "notes": "Notizen",
         "series": "Messreihe",
+        "chooseSeries": "Messreihe auswählen",
+        "seriesPreset": "Messvorlage",
+        "custom": "Benutzerdefiniert",
+        "quantity": "Messgröße",
+        "unit": "Einheit",
+        "direction": "Verschleißrichtung",
+        "decreasing": "Verschleiß bei sinkendem Wert",
+        "increasing": "Verschleiß bei steigendem Wert",
+        "measurementLimit": "Verschleißgrenze (optional)",
+        "reading": "Messwert",
+        "missingLimit": "Diese Messreihe hat keine Verschleißgrenze. Deshalb weist dich nichts darauf hin, wenn das Teil verschlissen ist.",
+        "readingUnit": "Messwert in {{unit}}",
         "unknownStart": "Beginn ist noch unbekannt",
         "unknownStartHelp": "Ohne Beginn bleibt der alte Stand als Hinweis sichtbar.",
         "calendarStart": "Kalendertage zählen ab der ersten Montage des Teils, bis du eine Wartung erfasst. Wähle ein Datum, wenn sie ab einem anderen Tag zählen sollen.",
@@ -7341,7 +7354,12 @@
         "deadline": "Gib ein Fälligkeitsdatum an.",
         "leadDays": "Gib die Erinnerung in ganzen Tagen an.",
         "limit": "Gib für jede Kennzahl einen Grenzwert über null an.",
-        "reminder": "Die Erinnerung muss vor dem Grenzwert liegen."
+        "reminder": "Die Erinnerung muss vor dem Grenzwert liegen.",
+        "series": "Wähle eine Messreihe.",
+        "quantity": "Gib an, was gemessen wird.",
+        "unit": "Gib eine Einheit an.",
+        "measurementLimit": "Gib die Verschleißgrenze als Zahl an.",
+        "reading": "Gib den Messwert als Zahl an."
       }
     },
     "editor": {

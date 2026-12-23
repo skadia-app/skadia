@@ -7174,6 +7174,7 @@
       "actions": {
         "addTask": "Planifier un entretien",
         "addWork": "Consigner un entretien",
+        "addSeries": "Nouvelle série de mesures",
         "addReading": "Consigner une mesure",
         "setLimit": "Définir un seuil",
         "addCondition": "Ajouter une condition",
@@ -7199,6 +7200,18 @@
         "description": "Intervention effectuée",
         "notes": "Notes",
         "series": "Série de mesures",
+        "chooseSeries": "Choisis une série de mesures",
+        "seriesPreset": "Modèle de mesure",
+        "custom": "Personnalisé",
+        "quantity": "Nom de la mesure",
+        "unit": "Unité",
+        "direction": "Sens de l’usure",
+        "decreasing": "L’usure augmente quand la mesure baisse",
+        "increasing": "L’usure augmente quand la mesure monte",
+        "measurementLimit": "Seuil d’usure (facultatif)",
+        "reading": "Mesure",
+        "missingLimit": "Cette série de mesures n’a pas de seuil d’usure. Rien ne te préviendra donc quand la pièce sera usée.",
+        "readingUnit": "Mesure en {{unit}}",
         "unknownStart": "Le début est encore inconnu",
         "unknownStartHelp": "Sans début, l’ancien état reste visible comme remarque.",
         "calendarStart": "Les jours calendaires comptent à partir du premier montage de la pièce, jusqu’à ce que tu enregistres un entretien. Choisis une date pour compter à partir d’un autre jour.",
@@ -7341,7 +7354,12 @@
         "deadline": "Indique une date d’échéance.",
         "leadDays": "Indique le rappel en jours entiers.",
         "limit": "Indique un seuil supérieur à zéro pour chaque indicateur.",
-        "reminder": "Le rappel doit précéder le seuil."
+        "reminder": "Le rappel doit précéder le seuil.",
+        "series": "Choisis une série de mesures.",
+        "quantity": "Indique ce qui est mesuré.",
+        "unit": "Indique une unité.",
+        "measurementLimit": "Indique le seuil d’usure sous forme de nombre.",
+        "reading": "Indique la mesure sous forme de nombre."
       }
     },
     "editor": {

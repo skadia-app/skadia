@@ -7174,6 +7174,7 @@
       "actions": {
         "addTask": "Planificar mantenimiento",
         "addWork": "Registrar mantenimiento",
+        "addSeries": "Nueva serie de mediciones",
         "addReading": "Registrar medición",
         "setLimit": "Definir un límite",
         "addCondition": "Añadir condición",
@@ -7199,6 +7200,18 @@
         "description": "Trabajo realizado",
         "notes": "Notas",
         "series": "Serie de mediciones",
+        "chooseSeries": "Elige una serie de mediciones",
+        "seriesPreset": "Plantilla de medición",
+        "custom": "Personalizada",
+        "quantity": "Nombre de la medición",
+        "unit": "Unidad",
+        "direction": "Dirección del desgaste",
+        "decreasing": "El desgaste aumenta cuando baja el valor",
+        "increasing": "El desgaste aumenta cuando sube el valor",
+        "measurementLimit": "Límite de desgaste (opcional)",
+        "reading": "Valor medido",
+        "missingLimit": "Esta serie de mediciones no tiene límite de desgaste. Nada te avisará cuando la pieza esté gastada.",
+        "readingUnit": "Valor medido en {{unit}}",
         "unknownStart": "El inicio aún se desconoce",
         "unknownStartHelp": "Sin un inicio, el estado anterior sigue visible como aviso.",
         "calendarStart": "Los días naturales cuentan desde el primer montaje de la pieza hasta que registres un mantenimiento. Elige una fecha si deben contar desde otro día.",
@@ -7341,7 +7354,12 @@
         "deadline": "Indica una fecha de vencimiento.",
         "leadDays": "Indica el aviso en días enteros.",
         "limit": "Indica un límite superior a cero para cada métrica.",
-        "reminder": "El aviso debe ser anterior al límite."
+        "reminder": "El aviso debe ser anterior al límite.",
+        "series": "Elige una serie de mediciones.",
+        "quantity": "Indica qué se mide.",
+        "unit": "Indica una unidad.",
+        "measurementLimit": "Indica el límite de desgaste como número.",
+        "reading": "Indica el valor medido como número."
       }
     },
     "editor": {

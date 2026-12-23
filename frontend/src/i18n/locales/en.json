@@ -7174,6 +7174,7 @@
       "actions": {
         "addTask": "Plan maintenance",
         "addWork": "Log maintenance",
+        "addSeries": "New measurement series",
         "addReading": "Record reading",
         "setLimit": "Set a limit",
         "addCondition": "Add condition",
@@ -7199,6 +7200,18 @@
         "description": "Work performed",
         "notes": "Notes",
         "series": "Measurement series",
+        "chooseSeries": "Choose a measurement series",
+        "seriesPreset": "Measurement preset",
+        "custom": "Custom",
+        "quantity": "Measurement name",
+        "unit": "Unit",
+        "direction": "Wear direction",
+        "decreasing": "Wear increases as the reading falls",
+        "increasing": "Wear increases as the reading rises",
+        "measurementLimit": "Wear limit (optional)",
+        "reading": "Reading",
+        "missingLimit": "This measurement series has no wear limit, so nothing will tell you when the part is worn.",
+        "readingUnit": "Reading in {{unit}}",
         "unknownStart": "The start is still unknown",
         "unknownStartHelp": "Without a start, the earlier status stays visible as a notice.",
         "calendarStart": "Calendar days count from when the part was first mounted, until you record maintenance. Choose a date if they should count from another day.",
@@ -7341,7 +7354,12 @@
         "deadline": "Enter a due date.",
         "leadDays": "Enter the reminder in whole days.",
         "limit": "Enter a limit above zero for every metric.",
-        "reminder": "The reminder must come before the limit."
+        "reminder": "The reminder must come before the limit.",
+        "series": "Choose a measurement series.",
+        "quantity": "Enter what is measured.",
+        "unit": "Enter a unit.",
+        "measurementLimit": "Enter the wear limit as a number.",
+        "reading": "Enter the reading as a number."
       }
     },
     "editor": {
