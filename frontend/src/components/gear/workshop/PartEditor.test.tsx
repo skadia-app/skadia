@@ -296,6 +296,23 @@ describe('Replacing a part taken over without a position', () => {
     const choices = (label: string) =>
       [...screen.getByLabelText<HTMLSelectElement>(label).options].slice(1).map(o => [o.text, o.disabled])
 
+    it('names them and goes on with one of them instead of asking for a position', () => {
+      const onSwap = vi.fn()
+      const inventory = [brakeA, front, rear, spare]
+      const { review } = show({ intent: 'swap', row: brakeA, equipment: [bike], inventory, onSwap })
+      set('Replacement part', 'spareBrake')
+      expect(screen.queryByLabelText('Position')).toBeNull()
+      expect(screen.getByText(/occupied by frontBrake/)).toBeInTheDocument()
+      expect(screen.getByText(/occupied by rearBrake/)).toBeInTheDocument()
+      submit()
+      expect(review).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Replace rearBrake with brakeA' }))
+      expect(onSwap.mock.calls[0].map(row => row.name)).toEqual(['rearBrake', 'brakeA'])
+      fireEvent.click(screen.getByRole('button', { name: 'Swap frontBrake' }))
+      expect(onSwap.mock.calls[1][0].name).toBe('frontBrake')
+      expect(onSwap.mock.calls[1][1]).toBeUndefined()
+    })
+
     it('shows a taken position with the part there and does not offer it', () => {
       show({ intent: 'transfer', row: spare, equipment: [bike], inventory: [front, spare], initialParent: 'gear:bike' })
       expect(choices('Position')).toEqual([

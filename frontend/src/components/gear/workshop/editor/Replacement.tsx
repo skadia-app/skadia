@@ -8,7 +8,7 @@ import { fieldValueText } from '../partFields'
 import { acceptsReplacement, parentKey, removalDisposition } from './catalog'
 import type { WorkshopRow } from '@/api/workshop'
 import { Destination } from './Destination'
-import { PositionSelect } from './PositionFields'
+import { OccupiedPositions, PositionSelect, type SwapOther } from './PositionFields'
 import { Choice, placedTitle, Section, SelectField, type FieldsProps } from './fields'
 
 export function Replacement({
@@ -18,7 +18,8 @@ export function Replacement({
   update,
   inventory,
   equipment,
-}: FieldsProps & { inventory: readonly WorkshopRow[]; equipment: readonly WorkshopRow[] }) {
+  onSwap,
+}: FieldsProps & { inventory: readonly WorkshopRow[]; equipment: readonly WorkshopRow[]; onSwap?: SwapOther }) {
   const { t } = useTranslation()
   const rows = [...equipment, ...inventory]
   const stock = t('workshop.editor.stock')
@@ -104,6 +105,16 @@ export function Replacement({
             onChange={swapSlot => update({ swapSlot })}
           />
         </div>
+      )}
+      {plan.occupied && (
+        <OccupiedPositions
+          schema={schema}
+          holder={plan.parent}
+          positions={plan.occupied}
+          part={plan.source}
+          rows={rows}
+          onSwap={onSwap}
+        />
       )}
       {!plan.sourceFill && (
         <div data-error="exchange">

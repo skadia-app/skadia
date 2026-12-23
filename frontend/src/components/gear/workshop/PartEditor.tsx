@@ -14,6 +14,7 @@ import { reportInvalidField, revealField } from '../formValidity'
 import { IdentityFields } from './editor/IdentityFields'
 import type { CatalogChange } from './editor/OwnType'
 import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext } from './editor/plan'
+import { OccupiedPositions, type SwapOther } from './editor/PositionFields'
 import { nameOf } from './rows'
 import { CopyChoices, Replacement } from './editor/Replacement'
 
@@ -24,6 +25,8 @@ export interface PartEditorProps extends EditorInput {
   onCancel: () => void
   /** Saves a personal part type or remembered field names from inside the editor. */
   onCatalog?: CatalogChange
+  /** Goes on with the swap of the part that holds the position in question. */
+  onSwap?: SwapOther
   pending?: boolean
   /** The workshop zone; it decides the day ages are counted to. */
   zone?: string
@@ -76,21 +79,33 @@ function EditorForm(props: PartEditorProps) {
   }
   const rows = [...equipment, ...inventory]
   const destination = (
-    <Destination
-      schema={schema}
-      parents={plan.parents}
-      rows={rows}
-      typeKey={plan.typeKey}
-      selected={draft.parent}
-      positions={plan.positions}
-      occupantOf={plan.occupantOf}
-      slotKey={plan.slotKey}
-      stock={registering && !plan.fill}
-      currentSlot={source?.at.slot}
-      onParent={(parent, slot) => update({ parent, slot, children: {} })}
-      onSlot={slot => update({ slot, children: {} })}
-      onPlace={(parent, slot) => update({ parent, slot, children: {} })}
-    />
+    <>
+      <Destination
+        schema={schema}
+        parents={plan.parents}
+        rows={rows}
+        typeKey={plan.typeKey}
+        selected={draft.parent}
+        positions={plan.positions}
+        occupantOf={plan.occupantOf}
+        slotKey={plan.slotKey}
+        stock={registering && !plan.fill}
+        currentSlot={source?.at.slot}
+        onParent={(parent, slot) => update({ parent, slot, children: {} })}
+        onSlot={slot => update({ slot, children: {} })}
+        onPlace={(parent, slot) => update({ parent, slot, children: {} })}
+      />
+      {plan.occupied && (
+        <OccupiedPositions
+          schema={schema}
+          holder={plan.parent}
+          positions={plan.occupied}
+          part={source}
+          rows={rows}
+          onSwap={props.onSwap}
+        />
+      )}
+    </>
   )
   // A new part shows the time only once it goes somewhere.
   const timed = !registering || !!draft.parent || problem === 'time' || Object.keys(draft.balances).length > 0
@@ -122,7 +137,7 @@ function EditorForm(props: PartEditorProps) {
           </div>
         )}
         {moving && destination}
-        {swapping && <Replacement {...fields} inventory={inventory} equipment={equipment} />}
+        {swapping && <Replacement {...fields} inventory={inventory} equipment={equipment} onSwap={props.onSwap} />}
         {!registering && time}
         {(editing || plan.isNew) && (
           <IdentityFields {...fields} onCatalog={props.onCatalog}>
@@ -143,7 +158,7 @@ function EditorForm(props: PartEditorProps) {
             <input className={inputClass} value={draft.note} onChange={e => update({ note: e.target.value })} />
           </label>
         )}
-        {problem && (attempted || problem === 'history') && (
+        {problem && problem !== 'occupied' && (attempted || problem === 'history') && (
           <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
             {t('workshop.editor.errors.' + problem, {
               name: source && nameOf(source),
