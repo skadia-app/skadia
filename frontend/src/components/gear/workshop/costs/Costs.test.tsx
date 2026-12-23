@@ -1281,6 +1281,37 @@ describe('Workshop cost allocations and reports', () => {
       expect(screen.getByText('Durchschnitt aus 1 abgeschlossenen Teil')).toBeTruthy()
     })
 
+    it('puts the types with something to compare first and folds the ones with a single part', async () => {
+      const group = (label: string) => screen.getByText(label, { selector: 'summary > span' }).closest('details')!
+      const fold = () => screen.queryByText(/mit nur einem Teil$/)?.closest('details') ?? null
+      answer([life('chain', 'bike.chain'), life('front', 'bike.tire'), life('rear', 'bike.tire')])
+      open()
+      const line = await screen.findByText('1 Teileart mit nur einem Teil')
+      expect(fold()).not.toHaveAttribute('open')
+      expect(fold()).toContainElement(group('Kette'))
+      expect(group('Reifen').compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      // Choosing the type shows its one part as before.
+      fireEvent.change(screen.getByLabelText('Teileart'), { target: { value: 'bike.chain' } })
+      expect(fold()).toBeNull()
+      expect(group('Kette')).toHaveAttribute('open')
+      cleanup()
+      // An average is worth comparing with, whatever the number of parts.
+      answer(
+        [life('worn', 'bike.chain', { status: 'retired', completed: true, end: at }), life('tyre', 'bike.tire')],
+        [average],
+      )
+      open()
+      await screen.findByText('1 Teileart mit nur einem Teil')
+      expect(fold()).toContainElement(group('Reifen'))
+      expect(fold()).not.toContainElement(group('Kette'))
+      cleanup()
+      // Nothing to compare at all: the list stays open.
+      answer([life('chain', 'bike.chain'), life('tyre', 'bike.tire')])
+      open()
+      await screen.findByText('2 Teilearten mit nur einem Teil')
+      expect(fold()).toHaveAttribute('open')
+    })
+
     it('marks unfinished and incomplete lives and names the parts behind the average', async () => {
       answer(chains, [{ ...average, count: 2, partIds: ['worn', 'older'] }], {
         worn: 'Kette alt',

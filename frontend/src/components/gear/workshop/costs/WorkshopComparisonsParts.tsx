@@ -82,11 +82,27 @@ export function PartComparison({ rows, zone, query, onTargetSelect }: WorkshopCo
     entries: entries.filter(row => lineage(row.typeId).includes(id)),
     average: report?.averages?.find(average => average.typeId === id),
   }))
+  // A single part without an average has nothing to compare with, unless it is all there is.
+  const single = shown.length > 1 ? groups.filter(group => group.entries.length < 2 && !group.average) : []
   const names: Names = (kind, id) => {
     const row = rows.find(row => row.target.kind === kind && row.target.id === id)
     return row ? nameOf(row) : costs?.names?.[id] || costName(kind, id)
   }
   const order = compareEntries(names, i18n.language)
+  const typeGroup = ({ id, entries, average }: (typeof groups)[number]) => (
+    <TypeGroup
+      key={id}
+      label={typeLabel(id)}
+      open={shown.length === 1}
+      entries={entries.sort(order)}
+      average={average}
+      names={names}
+      rows={rows}
+      zone={zone}
+      gear={gear}
+      onTargetSelect={onTargetSelect}
+    />
+  )
   // Equipment without parts, such as shoes, has nothing to compare; the section appears once there is something.
   if (query.gear && equipment.length < 2 && !entries.length && !comparison.isError) return null
   return (
@@ -127,20 +143,21 @@ export function PartComparison({ rows, zone, query, onTargetSelect }: WorkshopCo
       {groups.some(group => !group.average) && <p className={mutedClass}>{t('workshop.costs.comparison.noAverage')}</p>}
       {!!shown.length && (
         <div className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-          {groups.map(({ id, entries, average }) => (
-            <TypeGroup
-              key={id}
-              label={typeLabel(id)}
-              open={shown.length === 1}
-              entries={entries.sort(order)}
-              average={average}
-              names={names}
-              rows={rows}
-              zone={zone}
-              gear={gear}
-              onTargetSelect={onTargetSelect}
-            />
-          ))}
+          {groups.filter(group => !single.includes(group)).map(typeGroup)}
+          {!!single.length && (
+            <details className="group/single" open={single.length === groups.length}>
+              <summary className={summaryClass}>
+                <ChevronRight
+                  className={`${chevronClass} group-open/single:rotate-90 rtl:group-open/single:rotate-90`}
+                  aria-hidden="true"
+                />
+                {t('workshop.costs.comparison.singles', { count: single.length })}
+              </summary>
+              <div className="divide-y divide-neutral-200 border-t border-neutral-200 ps-3 sm:ps-6 dark:divide-neutral-800 dark:border-neutral-800">
+                {single.map(typeGroup)}
+              </div>
+            </details>
+          )}
         </div>
       )}
     </section>

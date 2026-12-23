@@ -7218,6 +7218,8 @@
         "difference": "Difference (1 − 2)",
         "generations_one": "{{count}} part",
         "generations_other": "{{count}} parts",
+        "singles_one": "{{count}} part type with only one part",
+        "singles_other": "{{count}} part types with only one part",
         "noAverage": "Only retired or used-up parts with a complete history count towards an average.",
         "parts": "Compare parts",
         "allGear": "All equipment",

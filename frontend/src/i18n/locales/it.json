@@ -7218,6 +7218,8 @@
         "difference": "Differenza (1 − 2)",
         "generations_one": "{{count}} componente",
         "generations_other": "{{count}} componenti",
+        "singles_one": "{{count}} tipo di componente con un solo componente",
+        "singles_other": "{{count}} tipi di componenti con un solo componente",
         "noAverage": "In una media contano solo i componenti dismessi o consumati con cronologia completa.",
         "parts": "Confronta i componenti",
         "allGear": "Tutta l’attrezzatura",

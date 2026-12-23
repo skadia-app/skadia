@@ -7218,6 +7218,8 @@
         "difference": "Differenz (1 − 2)",
         "generations_one": "{{count}} Teil",
         "generations_other": "{{count}} Teile",
+        "singles_one": "{{count}} Teileart mit nur einem Teil",
+        "singles_other": "{{count}} Teilearten mit nur einem Teil",
         "noAverage": "In einen Durchschnitt zählen nur ausgemusterte oder verbrauchte Teile mit vollständiger Historie.",
         "parts": "Teile vergleichen",
         "allGear": "Gesamte Ausrüstung",

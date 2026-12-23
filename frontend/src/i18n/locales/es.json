@@ -7218,6 +7218,8 @@
         "difference": "Diferencia (1 − 2)",
         "generations_one": "{{count}} pieza",
         "generations_other": "{{count}} piezas",
+        "singles_one": "{{count}} tipo de pieza con una sola pieza",
+        "singles_other": "{{count}} tipos de pieza con una sola pieza",
         "noAverage": "En una media solo cuentan las piezas retiradas o consumidas con historial completo.",
         "parts": "Comparar piezas",
         "allGear": "Todo el equipamiento",
