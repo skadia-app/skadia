@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
-import { fetchSegment, recomputeSegment, deleteSegment, exportSegment } from '@/api/segments'
+import { fetchSegment, recomputeSegment, deleteSegment, exportSegment, isImportedLift } from '@/api/segments'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useActiveJobs } from '@/lib/useActiveJobs'
@@ -73,7 +73,10 @@ export default function SegmentDetailPage() {
 
   const deleteMut = useMutation({
     mutationFn: () => deleteSegment(id!),
-    onSuccess: () => navigate('/segments'),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['segments'] })
+      navigate('/segments')
+    },
     onError: () => addToast({ type: 'error', title: t('segmentDetail.toasts.deleteFailed'), duration: 0 }),
   })
 
@@ -150,7 +153,7 @@ export default function SegmentDetailPage() {
               setDateTo(to || undefined)
             }}
           />
-          {segment.segment_type !== 'lift' && canManageSegment && (
+          {!isImportedLift(segment) && canManageSegment && (
             <button
               onClick={() => setShowEdit(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
@@ -207,7 +210,7 @@ export default function SegmentDetailPage() {
             )}
 
           {/* Delete: visible for creator or admin, not for OSM lift segments */}
-          {segment.segment_type !== 'lift' && canManageSegment && (
+          {!isImportedLift(segment) && canManageSegment && (
             <button
               onClick={() =>
                 openModal({

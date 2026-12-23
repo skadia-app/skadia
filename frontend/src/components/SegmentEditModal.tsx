@@ -99,7 +99,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
   const [climbType, setClimbType] = useState<ClimbType>(initialClimbType)
   const [climbTypeTouched, setClimbTypeTouched] = useState(false)
 
-  const [visibility, setVisibility] = useState<SegmentVisibility>(initialSegment.visibility ?? 'public')
+  const [visibility, setVisibility] = useState<SegmentVisibility>(initialSegment.visibility)
   const [accessScopeId, setAccessScopeId] = useState<string | null>(initialSegment.access_scope_id ?? null)
   const [allowedSportTypes, setAllowedSportTypes] = useState<string[] | null>(() => {
     if (initialSegment.allowed_predicates != null) {
@@ -261,7 +261,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
     <ModalShell
       onClose={handleClose}
       maxWidth="max-w-md"
-      className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-4"
+      className="mx-3 max-h-[90dvh] overflow-y-auto bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-4"
     >
       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('segmentEdit.title')}</h2>
 
@@ -417,20 +417,17 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         </div>
       )}
 
-      {/* Visibility — not for lift segments */}
-      {segType !== 'lift' && (
-        <div className="space-y-2">
-          <VisibilityAccessField
-            visibility={visibility}
-            accessScopeId={accessScopeId}
-            onChange={next => {
-              setVisibility(next.visibility as SegmentVisibility)
-              setAccessScopeId(next.access_scope_id ?? null)
-            }}
-          />
-          {publishes && <p className="text-xs text-amber-400">{t('segmentEdit.publishHint')}</p>}
-        </div>
-      )}
+      <div className="space-y-2">
+        <VisibilityAccessField
+          visibility={visibility}
+          accessScopeId={accessScopeId}
+          onChange={next => {
+            setVisibility(next.visibility as SegmentVisibility)
+            setAccessScopeId(next.access_scope_id ?? null)
+          }}
+        />
+        {publishes && <p className="text-xs text-amber-400">{t('segmentEdit.publishHint')}</p>}
+      </div>
 
       {!isCheckpointCourse && (
         <label className="flex items-start gap-3 cursor-pointer">

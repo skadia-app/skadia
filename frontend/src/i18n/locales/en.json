@@ -8359,7 +8359,7 @@
     },
     "empty": {
       "default": "No segments found.",
-      "completedOnly": "No completed segments found."
+      "riddenOrOwn": "No segments found that you have ridden or created."
     },
     "cards": {
       "ownEfforts_one": "{{count}} own",

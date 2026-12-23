@@ -4,6 +4,7 @@ import { useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import 'maplibre-gl-draw/dist/mapbox-gl-draw.css'
+import type { Segment } from '@/api/segments'
 import { SegmentSidebar } from './segment-editor/SegmentSidebar'
 import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeBottomBar'
 import { DrawModeBottomBar } from './segment-editor/DrawModeBottomBar'
@@ -33,7 +34,7 @@ export interface SegmentEditorModalProps {
   mode: 'track' | 'draw' | 'lap' | 'checkpoint'
   trackPoints?: TrackPoint[]
   sourceActivityId?: string
-  onSuccess: (segmentId?: string) => void
+  onSuccess: (created: Segment) => void
   onClose: () => void
 }
 
@@ -44,7 +45,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { mode, trackPoints = EMPTY_TRACK_POINTS, sourceActivityId, onSuccess, onClose } = props
   const { t } = useTranslation()
 
-  const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode, sourceActivityId)
+  const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode)
 
   const { drawRef, drawnCoords, setDrawnCoords, drawUndoLast, drawReverse, drawClear } = useSegmentDrawing()
 
@@ -88,7 +89,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   // ── Dirty state + close logic ─────────────────────────────────────────────
   // Checks all meta fields (name, sacScale, mtbScale, surface, difficultyColor,
-  // sportTypes, segType, bidirectional, isPublic) via JSON deep-compare, plus
+  // sportTypes, segType, bidirectional, visibility) via JSON deep-compare, plus
   // mode-specific coordinate/range changes.
   const isDirty =
     metadataDirty ||

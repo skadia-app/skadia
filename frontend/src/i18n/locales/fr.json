@@ -8359,7 +8359,7 @@
     },
     "empty": {
       "default": "Aucun segment trouvé.",
-      "completedOnly": "Aucun segment terminé trouvé."
+      "riddenOrOwn": "Aucun segment parcouru ou créé par toi."
     },
     "cards": {
       "ownEfforts_one": "{{count}} personnel",

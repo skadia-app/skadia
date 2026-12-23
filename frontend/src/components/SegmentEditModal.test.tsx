@@ -160,9 +160,9 @@ describe('SegmentEditModal', () => {
     })
   })
 
-  it('withdraws a shared segment without a new version', async () => {
+  it.each(['standard', 'lift'])('withdraws a shared segment of type %s without a new version', async segment_type => {
     mocks.updateSegment.mockResolvedValue(segmentFixture())
-    renderModal(segmentFixture({ visibility: 'shared', access_scope_id: 'scope-1' }))
+    renderModal(segmentFixture({ segment_type, visibility: 'shared', access_scope_id: 'scope-1' }))
 
     fireEvent.click(await screen.findByRole('button', { name: 'Privat wählen' }))
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))

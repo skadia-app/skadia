@@ -8359,7 +8359,7 @@
     },
     "empty": {
       "default": "Nessun segmento trovato.",
-      "completedOnly": "Nessun segmento completato trovato."
+      "riddenOrOwn": "Nessun segmento percorso o creato da te."
     },
     "cards": {
       "ownEfforts_one": "{{count}} tuo",

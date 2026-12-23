@@ -8359,7 +8359,7 @@
     },
     "empty": {
       "default": "Keine Segmente gefunden.",
-      "completedOnly": "Keine abgeschlossenen Segmente gefunden."
+      "riddenOrOwn": "Keine gefahrenen oder eigenen Segmente gefunden."
     },
     "cards": {
       "ownEfforts_one": "{{count}} eigener",

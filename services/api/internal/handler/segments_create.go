@@ -41,12 +41,8 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 		if create.SportGroup == "" {
 			create.SportGroup = "generic"
 		}
-		if create.Visibility == "" {
-			create.Visibility = "public"
-			if create.SourceActivityID != nil {
-				create.Visibility = "private"
-			}
-		} else if create.Visibility != "public" && create.Visibility != "private" && create.Visibility != "shared" {
+		create.Visibility = model.SegmentVisibilityOrDefault(create.Visibility)
+		if create.Visibility != "public" && create.Visibility != "private" && create.Visibility != "shared" {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "visibility must be 'public', 'private', or 'shared'", r.URL.Path)
 			return
 		}
@@ -116,9 +112,8 @@ func (h *Handler) CreateSegment(w http.ResponseWriter, r *http.Request) {
 		create.ClimbType = "standard"
 	}
 
-	if create.Visibility == "" {
-		create.Visibility = "public"
-	} else if create.Visibility != "public" && create.Visibility != "private" && create.Visibility != "shared" {
+	create.Visibility = model.SegmentVisibilityOrDefault(create.Visibility)
+	if create.Visibility != "public" && create.Visibility != "private" && create.Visibility != "shared" {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "visibility must be 'public', 'private', or 'shared'", r.URL.Path)
 		return
 	}
