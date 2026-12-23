@@ -23,6 +23,10 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, workoutDown := migrationSQLFilesByTopic(t, "workout_request_reads")
+	if _, err := tx.Exec(ctx, workoutDown); err != nil {
+		t.Fatal(err)
+	}
 	_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
 	exec(liftDown)
 	_, recordingsDown := migrationSQLFilesByTopic(t, "activity_recordings_view")
@@ -97,6 +101,10 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, workoutDown := migrationSQLFilesByTopic(t, "workout_request_reads")
+			if _, err := tx.Exec(ctx, workoutDown); err != nil {
+				t.Fatal(err)
+			}
 			_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
 			exec("later lift reads downgrade", liftDown)
 			_, recordingsDown := migrationSQLFilesByTopic(t, "activity_recordings_view")
@@ -211,6 +219,10 @@ func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testin
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			_, workoutDown := migrationSQLFilesByTopic(t, "workout_request_reads")
+			if _, err := tx.Exec(ctx, workoutDown); err != nil {
+				t.Fatal(err)
+			}
 			_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
 			if _, err := tx.Exec(ctx, liftDown); err != nil {
 				t.Fatal(err)
