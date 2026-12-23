@@ -11,9 +11,11 @@ import {
 import { WORKSHOP_PAGE_LIMIT } from '@/api/workshopGuard'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { anchorDrifts } from '../activityAnchors'
+import { statusLabel } from '../partPresentation'
 import { linkClass, secondaryClass } from '../controls'
 import { partDate } from '../dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { ActivityName } from './ActivityName'
 import { ReviewFactEditor, type ReviewFact } from './ReviewFactEditor'
 import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
 import { RestoreNotices } from './RestoreNotices'
@@ -36,7 +38,9 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       : { view: 'inventory', section: 'items', limit: 1 },
   )
   const live = items.data?.pages[0] ?? view
+  const hasConflicts = !!live?.counts.conflicts
   const hasLegacy = !!live?.counts.legacyConflicts
+  const conflicts = useWorkshopPages({ view: 'inventory', section: 'conflicts' }, hasConflicts)
   const legacy = useWorkshopPages({ view: 'inventory', section: 'legacyConflicts' }, hasLegacy)
   const [fact, setFact] = useState<ReviewFact>()
   const workshopZone = live?.zone ?? 'UTC'
@@ -48,6 +52,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       ...(inventory ?? emptyInventory),
     ].map((row: WorkshopRow) => [row.target.id, row]),
   )
+  const conflictsList = hasConflicts ? (conflicts.data?.pages.flatMap(page => page.conflicts) ?? []) : []
   const legacyList = hasLegacy ? (legacy.data?.pages.flatMap(page => page.legacyConflicts) ?? []) : []
   const anchors = live?.anchorIssues ?? []
   const restores = live?.restoreNotices ?? view?.restoreNotices ?? []
@@ -75,7 +80,8 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   /** The step that settles a point, here or on the page that holds it; undefined where only the item itself helps. */
   function settle(issue: WorkshopLegacyConflict) {
     const { target, metric, action } = issue
-    if (action === 'opening') return () => setFact({ target, metric })
+    if (action === 'status' || action === 'opening')
+      return () => setFact({ target, mode: action as ReviewFact['mode'], metric })
     const open = legacyPointLink(issue, gearOf(target), links)
     return open ?? (action === 'positions' ? () => openTarget(target, links) : undefined)
   }
@@ -102,8 +108,42 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
         />
       )}
       <RestoreNotices notices={restores} date={date} />
-      {(items.isFetching || (hasLegacy && legacy.isPending)) && <Loading text={t('workshop.review.loading')} />}
+      {(items.isFetching || (hasConflicts && conflicts.isPending) || (hasLegacy && legacy.isPending)) && (
+        <Loading text={t('workshop.review.loading')} />
+      )}
       {items.isError && <LoadFailed retryText={t('workshop.review.retry')} onRetry={items.refetch} />}
+      {(conflictsList.length > 0 || conflicts.isError) && (
+        <ReviewList title={t('workshop.review.assignmentConflicts')}>
+          {conflictsList.map(conflict => (
+            <li
+              key={`${conflict.activityId}:${conflict.gearId}`}
+              className="flex flex-wrap items-center justify-between gap-2 py-2"
+            >
+              <div>
+                <ActivityName title={date(conflict.startedAt)} id={conflict.activityId} onActivity={links.onActivity} />
+                <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                  {name(conflict.gearId, 'gear')} · {t(statusLabel(conflict.state))}
+                </p>
+              </div>
+              <button
+                type="button"
+                className={secondaryClass}
+                disabled={guarded}
+                onClick={() =>
+                  setFact({
+                    target: { kind: 'gear', id: conflict.gearId },
+                    mode: 'status',
+                    initialAt: conflict.startedAt,
+                  })
+                }
+              >
+                {t('workshop.review.fact.status')}
+              </button>
+            </li>
+          ))}
+          <LoadReview state={conflicts} />
+        </ReviewList>
+      )}
       {(legacyList.length > 0 || anchors.length > 0 || legacy.isError) && (
         <ReviewList title={t('workshop.review.historyConflicts')}>
           {legacyGroups(legacyList, t).map(({ label, help, points }) => (
@@ -154,8 +194,10 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       )}
       {active &&
         items.isSuccess &&
+        (!hasConflicts || conflicts.isSuccess) &&
         (!hasLegacy || legacy.isSuccess) &&
         (!paging || !items.hasNextPage) &&
+        !conflictsList.length &&
         !legacyList.length &&
         !anchors.length &&
         !restores.length &&

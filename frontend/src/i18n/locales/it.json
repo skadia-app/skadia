@@ -6672,6 +6672,7 @@
       "openActivity": "Apri attività",
       "openRules": "Apri regola",
       "documentNumber": "Documento {{number}}",
+      "assignmentConflicts": "Assegnazioni in conflitto",
       "historyConflicts": "Voci storiche da verificare",
       "legacyCount_one": "{{count}} voce",
       "legacyCount_other": "{{count}} voci",
@@ -6714,6 +6715,7 @@
       "position": "Posizione",
       "noSlots": "Qui non c’è una posizione adatta a questo tipo di componente.",
       "metric": "Indicatore",
+      "currentStatus": "Stato dell’attrezzatura o del componente",
       "takeover": {
         "completed": "Cronologia del Workshop attiva dal {{date}} ({{zone}})",
         "impact": "Rapporto di trasferimento",
@@ -6810,9 +6812,11 @@
         "status": "Correggi lo stato",
         "opening": "Registra un valore iniziale",
         "explain": "Inserisci un orario verificabile in {{zone}}. Controlla gli effetti nell’anteprima.",
+        "endState": "Stato dopo questo periodo",
         "amount": "Valore",
         "amountUnit": "Valore ({{unit}})",
-        "estimated": "Stimato"
+        "estimated": "Stimato",
+        "alsoApprove": "Assegna anche questa attività all’attrezzatura"
       },
       "legacy": {
         "unknownName": "Voce dell’inventario",
@@ -6915,7 +6919,8 @@
       "holder": "Attrezzatura o gruppo",
       "assemblies": "Gruppi",
       "mounting": {
-        "add": "Aggiungi montaggio passato"
+        "add": "Aggiungi montaggio passato",
+        "reversed": "La fine deve essere successiva all’inizio."
       },
       "rotation": {
         "dismissed": "Ignora il caso: {{point}}",
@@ -6923,6 +6928,7 @@
       },
       "problems": {
         "start": "Indica un inizio nel passato.",
+        "end": "Indica una fine nel passato.",
         "value": "Indica il valore come numero a partire da zero.",
         "mounts": "Indica luogo, posizione e periodo di ogni montaggio.",
         "readings": "Scegli un valore per ogni indicatore."

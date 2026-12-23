@@ -6672,6 +6672,7 @@
       "openActivity": "Abrir actividad",
       "openRules": "Abrir regla",
       "documentNumber": "Documento {{number}}",
+      "assignmentConflicts": "Asignaciones contradictorias",
       "historyConflicts": "Elementos del historial para revisar",
       "legacyCount_one": "{{count}} entrada",
       "legacyCount_other": "{{count}} entradas",
@@ -6714,6 +6715,7 @@
       "position": "Posición",
       "noSlots": "Aquí no hay ninguna posición adecuada para este tipo de pieza.",
       "metric": "Indicador",
+      "currentStatus": "Estado del equipamiento o la pieza",
       "takeover": {
         "completed": "Historial del taller activo desde el {{date}} ({{zone}})",
         "impact": "Informe de incorporación",
@@ -6810,9 +6812,11 @@
         "status": "Corregir estado",
         "opening": "Registrar un valor inicial",
         "explain": "Introduce una hora comprobada en {{zone}}. Comprueba los efectos en la vista previa.",
+        "endState": "Estado posterior al período",
         "amount": "Valor",
         "amountUnit": "Valor ({{unit}})",
-        "estimated": "Estimado"
+        "estimated": "Estimado",
+        "alsoApprove": "Asignar también esta actividad al equipamiento"
       },
       "legacy": {
         "unknownName": "Registro del inventario",
@@ -6915,7 +6919,8 @@
       "holder": "Equipamiento o conjunto",
       "assemblies": "Conjuntos",
       "mounting": {
-        "add": "Añadir montaje pasado"
+        "add": "Añadir montaje pasado",
+        "reversed": "El final debe ser posterior al inicio."
       },
       "rotation": {
         "dismissed": "Descartar el caso: {{point}}",
@@ -6923,6 +6928,7 @@
       },
       "problems": {
         "start": "Indica un inicio en el pasado.",
+        "end": "Indica un final en el pasado.",
         "value": "Indica el valor como número a partir de cero.",
         "mounts": "Indica lugar, posición y periodo de cada montaje.",
         "readings": "Elige un valor para cada indicador."

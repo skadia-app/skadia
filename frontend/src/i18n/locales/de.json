@@ -6672,6 +6672,7 @@
       "openActivity": "Aktivität öffnen",
       "openRules": "Regel öffnen",
       "documentNumber": "Beleg {{number}}",
+      "assignmentConflicts": "Widersprüchliche Zuordnungen",
       "historyConflicts": "Historische Prüffälle",
       "legacyCount_one": "{{count}} Eintrag",
       "legacyCount_other": "{{count}} Einträge",
@@ -6714,6 +6715,7 @@
       "position": "Position",
       "noSlots": "Hier gibt es keine passende Position für diese Teileart.",
       "metric": "Kennzahl",
+      "currentStatus": "Status der Ausrüstung oder des Teils",
       "takeover": {
         "completed": "Werkstatthistorie aktiv seit {{date}} ({{zone}})",
         "impact": "Übernahmebericht",
@@ -6810,9 +6812,11 @@
         "status": "Status korrigieren",
         "opening": "Anfangsstand erfassen",
         "explain": "Gib einen belegten Zeitpunkt in {{zone}} ein. Prüfe die Folgen in der Vorschau.",
+        "endState": "Status nach diesem Zeitraum",
         "amount": "Wert",
         "amountUnit": "Wert ({{unit}})",
-        "estimated": "Geschätzt"
+        "estimated": "Geschätzt",
+        "alsoApprove": "Auch diese Aktivität der Ausrüstung zuordnen"
       },
       "legacy": {
         "unknownName": "Bestandseintrag",
@@ -6915,7 +6919,8 @@
       "holder": "Ausrüstung oder Baugruppe",
       "assemblies": "Baugruppen",
       "mounting": {
-        "add": "Montage nachtragen"
+        "add": "Montage nachtragen",
+        "reversed": "Das Ende muss nach dem Beginn liegen."
       },
       "rotation": {
         "dismissed": "Prüffall verwerfen: {{point}}",
@@ -6923,6 +6928,7 @@
       },
       "problems": {
         "start": "Gib einen Beginn in der Vergangenheit an.",
+        "end": "Gib ein Ende in der Vergangenheit an.",
         "value": "Gib den Wert als Zahl ab null an.",
         "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an.",
         "readings": "Wähle für jede Kennzahl einen Stand."

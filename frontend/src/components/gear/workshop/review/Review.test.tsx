@@ -521,6 +521,8 @@ it('offers the step the server names for a point next to its details', () => {
   expect(openPart).toHaveBeenCalledWith(part.id)
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(entry('Reihenfolge der Rotation unklar').getAllByRole('button')).toHaveLength(1)
+  fireEvent.click(entry('Widersprüchliche Statusangaben').getByRole('button', { name: 'Status korrigieren' }))
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
 })
 
 it('shows no takeover record for a switch started by hand', () => {

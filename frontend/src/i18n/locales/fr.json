@@ -6672,6 +6672,7 @@
       "openActivity": "Ouvrir l’activité",
       "openRules": "Ouvrir la règle",
       "documentNumber": "Document {{number}}",
+      "assignmentConflicts": "Attributions contradictoires",
       "historyConflicts": "Éléments d’historique à vérifier",
       "legacyCount_one": "{{count}} entrée",
       "legacyCount_other": "{{count}} entrées",
@@ -6714,6 +6715,7 @@
       "position": "Position",
       "noSlots": "Il n’y a pas ici de position adaptée à ce type de pièce.",
       "metric": "Indicateur",
+      "currentStatus": "État de l’équipement ou de la pièce",
       "takeover": {
         "completed": "Historique de l’atelier actif depuis le {{date}} ({{zone}})",
         "impact": "Rapport de reprise",
@@ -6810,9 +6812,11 @@
         "status": "Corriger l’état",
         "opening": "Consigner une valeur initiale",
         "explain": "Saisis une heure attestée dans {{zone}}. Vérifie les effets dans l’aperçu.",
+        "endState": "État après cette période",
         "amount": "Valeur",
         "amountUnit": "Valeur ({{unit}})",
-        "estimated": "Estimé"
+        "estimated": "Estimé",
+        "alsoApprove": "Attribuer aussi cette activité à l’équipement"
       },
       "legacy": {
         "unknownName": "Entrée d’inventaire",
@@ -6915,7 +6919,8 @@
       "holder": "Équipement ou ensemble",
       "assemblies": "Ensembles",
       "mounting": {
-        "add": "Ajouter un montage passé"
+        "add": "Ajouter un montage passé",
+        "reversed": "La fin doit être postérieure au début."
       },
       "rotation": {
         "dismissed": "Ignorer ce cas : {{point}}",
@@ -6923,6 +6928,7 @@
       },
       "problems": {
         "start": "Indique un début dans le passé.",
+        "end": "Indique une fin dans le passé.",
         "value": "Indique la valeur sous forme de nombre à partir de zéro.",
         "mounts": "Indique le lieu, l’emplacement et la période de chaque montage.",
         "readings": "Choisis un relevé pour chaque indicateur."

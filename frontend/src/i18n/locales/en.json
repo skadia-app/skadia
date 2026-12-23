@@ -6672,6 +6672,7 @@
       "openActivity": "Open activity",
       "openRules": "Open rule",
       "documentNumber": "Document {{number}}",
+      "assignmentConflicts": "Conflicting assignments",
       "historyConflicts": "Historical review items",
       "legacyCount_one": "{{count}} entry",
       "legacyCount_other": "{{count}} entries",
@@ -6714,6 +6715,7 @@
       "position": "Position",
       "noSlots": "There is no matching position for this part type here.",
       "metric": "Metric",
+      "currentStatus": "Equipment or part status",
       "takeover": {
         "completed": "Workshop history active since {{date}} ({{zone}})",
         "impact": "Activation report",
@@ -6810,9 +6812,11 @@
         "status": "Correct status",
         "opening": "Record an opening balance",
         "explain": "Enter a factual time in {{zone}}. Check the effect in the preview.",
+        "endState": "Status after this period",
         "amount": "Value",
         "amountUnit": "Value ({{unit}})",
-        "estimated": "Estimated"
+        "estimated": "Estimated",
+        "alsoApprove": "Also assign this activity to the equipment"
       },
       "legacy": {
         "unknownName": "Inventory entry",
@@ -6915,7 +6919,8 @@
       "holder": "Equipment or assembly",
       "assemblies": "Assemblies",
       "mounting": {
-        "add": "Add past mounting"
+        "add": "Add past mounting",
+        "reversed": "The end must be after the start."
       },
       "rotation": {
         "dismissed": "Dismiss case: {{point}}",
@@ -6923,6 +6928,7 @@
       },
       "problems": {
         "start": "Enter a start in the past.",
+        "end": "Enter an end in the past.",
         "value": "Enter the value as a number of zero or more.",
         "mounts": "Enter the place, position and period of every mounting.",
         "readings": "Choose a reading for every metric."
