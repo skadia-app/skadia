@@ -50,7 +50,10 @@ interface PredicateRow {
 
 interface GearSportsTabProps {
   item: Gear
-  onSave: (predicates: GearDefaultSportPredicate[]) => void
+  /** Without it the sports are only shown. */
+  onSave?: (predicates: GearDefaultSportPredicate[]) => void
+  /** Names the button when it leads to a review instead of saving. */
+  submitLabel?: string
   /** Gear type key (e.g. "bike.mtb.enduro"). Used to render modifier hints. */
   gearType?: string
 }
@@ -133,7 +136,7 @@ function rowsFromGear(gear: Gear): PredicateRow[] {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function GearSportsTab({ item, onSave, gearType }: GearSportsTabProps) {
+export default function GearSportsTab({ item, onSave, submitLabel, gearType }: GearSportsTabProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const strings = {
@@ -143,7 +146,7 @@ export default function GearSportsTab({ item, onSave, gearType }: GearSportsTabP
     removeSportAria: (index: number) => t('gearZones.sportsTab.removeSportAria', { index }),
     remove: t('gearZones.sportsTab.remove'),
     addSport: t('gearZones.sportsTab.addSport'),
-    save: t('gearZones.sportsTab.save'),
+    save: submitLabel ?? t('gearZones.sportsTab.save'),
     modifiers: {
       any: t('gearZones.sportsTab.modifiers.any'),
       yes: t('gearZones.sportsTab.modifiers.yes'),
@@ -184,7 +187,7 @@ export default function GearSportsTab({ item, onSave, gearType }: GearSportsTabP
 
   function handleSave() {
     const predicates = rows.map(r => predicateFromRow(r)).filter((p): p is GearDefaultSportPredicate => p !== null)
-    onSave(predicates)
+    onSave?.(predicates)
   }
 
   return (
@@ -207,7 +210,7 @@ export default function GearSportsTab({ item, onSave, gearType }: GearSportsTabP
               aria-label={strings.sportLabel(index + 1)}
               value={row.sportKey}
               onChange={e => updateRow(index, { sportKey: e.target.value })}
-              className="flex-1 rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100"
+              className="min-w-0 flex-1 rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100"
             >
               {sportOptions.map(opt => (
                 <option key={opt.value} value={opt.value}>
@@ -215,14 +218,16 @@ export default function GearSportsTab({ item, onSave, gearType }: GearSportsTabP
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={() => removeRow(index)}
-              className="text-xs text-rose-500 hover:text-rose-700 cursor-pointer"
-              aria-label={strings.removeSportAria(index + 1)}
-            >
-              {strings.remove}
-            </button>
+            {onSave && (
+              <button
+                type="button"
+                onClick={() => removeRow(index)}
+                className="text-xs text-rose-500 hover:text-rose-700 cursor-pointer"
+                aria-label={strings.removeSportAria(index + 1)}
+              >
+                {strings.remove}
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -246,22 +251,24 @@ export default function GearSportsTab({ item, onSave, gearType }: GearSportsTabP
         </div>
       ))}
 
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={addRow}
-          className="px-3 py-1.5 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors cursor-pointer"
-        >
-          {strings.addSport}
-        </button>
-        <button
-          type="button"
-          onClick={handleSave}
-          className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors cursor-pointer"
-        >
-          {strings.save}
-        </button>
-      </div>
+      {onSave && (
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={addRow}
+            className="px-3 py-1.5 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors cursor-pointer"
+          >
+            {strings.addSport}
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors cursor-pointer"
+          >
+            {strings.save}
+          </button>
+        </div>
+      )}
     </div>
   )
 }
