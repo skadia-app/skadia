@@ -716,6 +716,9 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 	}{
 		{"cycle", func(r *catalog.Registry) { r.ComponentTypes["bike.tire"] = catalog.Type{ParentKey: "bike.front_tire"} }, "cyclic parent"},
 		{"unknown parent", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"] = catalog.Type{ParentKey: "missing"} }, "parent"},
+		{"invalid unit", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"].Workshop.Measurements[0].Unit = "ml" }, "unit"},
+		{"invalid rotation", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"].Workshop.RotationMeasurement = "unknown" }, "rotation"},
+		{"speed text", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"].Workshop.SpeedAttribute = "dimensions" }, "speed"},
 		{"invalid set", func(r *catalog.Registry) {
 			r.ComponentTypes["bike.spoke"].Workshop.QuantityAttribute = "bike.spoke_type"
 		}, "quantity"},

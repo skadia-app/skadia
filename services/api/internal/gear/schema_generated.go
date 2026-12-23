@@ -5,6 +5,7 @@ package gear
 import "github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 
 type PartDefaults = catalog.PartDefaults
+type MeasurementDefault = catalog.MeasurementDefault
 
 // ShowWhenSpec describes the condition under which a field is visible and validated.
 type ShowWhenSpec struct {
@@ -1226,6 +1227,7 @@ var Schema = GearSchema{
 		}},
 	},
 	UnitGroups: []UnitGroup{
+		{Key: "percent", LabelDE: "Prozent", Labels: localizedLabels("Prozent", map[string]string{"de": "Prozent", "en": "Percent", "es": "Porcentaje", "fr": "Pourcentage", "it": "Percentuale"}), AllowedUnits: []string{"%"}, CanonicalUnit: "%"},
 		{Key: "length", LabelDE: "Länge", Labels: localizedLabels("Länge", map[string]string{"de": "Länge", "en": "Length", "es": "Longitud", "fr": "Longueur", "it": "Lunghezza"}), AllowedUnits: []string{"mm", "cm", "in"}, CanonicalUnit: "mm"},
 		{Key: "length_angle", LabelDE: "Länge & Winkel", Labels: localizedLabels("Länge & Winkel", map[string]string{"de": "Länge & Winkel", "en": "Length & angle", "es": "Longitud y ángulo", "fr": "Longueur et angle", "it": "Lunghezza e angolo"}), AllowedUnits: []string{"mm", "deg"}},
 		{Key: "weight", LabelDE: "Gewicht", Labels: localizedLabels("Gewicht", map[string]string{"de": "Gewicht", "en": "Weight", "es": "Peso", "fr": "Poids", "it": "Peso"}), AllowedUnits: []string{"kg"}, CanonicalUnit: "kg"},
@@ -1238,6 +1240,10 @@ var Schema = GearSchema{
 		{Key: "count", LabelDE: "Anzahl", Labels: localizedLabels("Anzahl", map[string]string{"de": "Anzahl", "en": "Count", "es": "Cantidad", "fr": "Nombre", "it": "Quantità"}), AllowedUnits: []string{"clicks", "turns", "pieces"}, CanonicalUnit: "pieces"},
 	},
 	Attributes: []Attribute{
+		{
+			Key: "bike.speeds", LabelDE: "Gangzahl", ValueType: "number",
+			Labels: localizedLabels("Gangzahl", map[string]string{"de": "Gangzahl", "en": "Number of speeds", "es": "Número de velocidades", "fr": "Nombre de vitesses", "it": "Numero di velocità"}),
+		},
 		{
 			Key: "bike.frame_material", LabelDE: "Rahmenmaterial", ValueType: "search_enum",
 			Labels:       localizedLabels("Rahmenmaterial", map[string]string{"de": "Rahmenmaterial", "en": "Frame material", "es": "Material del cuadro", "fr": "Matériau du cadre", "it": "Materiale del telaio"}),
@@ -4168,7 +4174,7 @@ var Schema = GearSchema{
 			Key:           "bike.chain",
 			LabelDE:       "Kette",
 			Labels:        localizedLabels("Kette", map[string]string{"de": "Kette", "en": "Chain", "es": "Cadena", "fr": "Chaîne", "it": "Catena"}),
-			AttributeKeys: []string{"dimensions"},
+			AttributeKeys: []string{"dimensions", "bike.speeds"},
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "chain",
@@ -4176,6 +4182,17 @@ var Schema = GearSchema{
 				Synonyms: []catalog.Labels{
 					catalog.Labels{"de": "Fahrradkette", "en": "Drive chain", "es": "Cadena de bicicleta", "fr": "Chaîne de vélo", "it": "Catena della bici"},
 					catalog.Labels{"de": "Ketten", "en": "Chains", "es": "Cadenas", "fr": "Chaînes", "it": "Catene"},
+				},
+				SpeedAttribute:      "bike.speeds",
+				RotationMeasurement: "chain_elongation",
+				Measurements: []catalog.MeasurementDefault{
+					catalog.MeasurementDefault{
+						Key:       "chain_elongation",
+						Labels:    catalog.Labels{"de": "Längung", "en": "Elongation", "es": "Elongación", "fr": "Allongement", "it": "Allungamento"},
+						UnitGroup: "percent",
+						Unit:      "%",
+						Direction: "increasing",
+					},
 				},
 			},
 		},
@@ -4478,6 +4495,15 @@ var Schema = GearSchema{
 					catalog.Labels{"de": "Fahrradreifen", "en": "Tires", "es": "Neumáticos", "fr": "Pneus", "it": "Pneumatici"},
 					catalog.Labels{"de": "Mäntel", "en": "Tyres", "es": "Cubiertas", "fr": "Pneumatiques", "it": "Copertoni"},
 				},
+				Measurements: []catalog.MeasurementDefault{
+					catalog.MeasurementDefault{
+						Key:       "tread_depth",
+						Labels:    catalog.Labels{"de": "Profiltiefe", "en": "Tread depth", "es": "Profundidad del dibujo", "fr": "Profondeur de sculpture", "it": "Profondità del battistrada"},
+						UnitGroup: "length",
+						Unit:      "mm",
+						Direction: "decreasing",
+					},
+				},
 			},
 		},
 		{
@@ -4590,6 +4616,15 @@ var Schema = GearSchema{
 				MountsOn: []string{"bike.brake"},
 				Synonyms: []catalog.Labels{
 					catalog.Labels{"de": "Bremsbelag", "en": "Brake pad", "es": "Pastilla de freno", "fr": "Plaquette de frein", "it": "Pastiglia freno"},
+				},
+				Measurements: []catalog.MeasurementDefault{
+					catalog.MeasurementDefault{
+						Key:       "pad_thickness",
+						Labels:    catalog.Labels{"de": "Belagstärke", "en": "Pad thickness", "es": "Grosor de la pastilla", "fr": "Épaisseur de la garniture", "it": "Spessore della pastiglia"},
+						UnitGroup: "length",
+						Unit:      "mm",
+						Direction: "decreasing",
+					},
 				},
 			},
 		},

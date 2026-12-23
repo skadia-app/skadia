@@ -10,17 +10,21 @@ import (
 
 type Labels map[string]string
 
-// PartDefaults are suggestions for a new instance.
+// PartDefaults are suggestions for a new instance. RotationMeasurement
+// opts a type into rotation and names the wear series used by that rotation.
 type PartDefaults struct {
 	Behavior string   `yaml:"behavior" json:"behavior,omitempty"`
 	Icon     string   `yaml:"icon" json:"icon,omitempty"`
 	Scopes   []string `yaml:"scopes" json:"scopes,omitempty"`
 	// MountsOn names part types it also sits on directly, without a layout
 	// that offers a position there, e.g. a chainring on crank arms.
-	MountsOn          []string `yaml:"mounts_on" json:"mountsOn,omitempty"`
-	Synonyms          []Labels `yaml:"synonyms" json:"synonyms,omitempty"`
-	QuantityAttribute string   `yaml:"quantity_attribute" json:"quantityAttribute,omitempty"`
-	SourceGearType    string   `yaml:"source_gear_type" json:"sourceGearType,omitempty"`
+	MountsOn            []string             `yaml:"mounts_on" json:"mountsOn,omitempty"`
+	Synonyms            []Labels             `yaml:"synonyms" json:"synonyms,omitempty"`
+	QuantityAttribute   string               `yaml:"quantity_attribute" json:"quantityAttribute,omitempty"`
+	SourceGearType      string               `yaml:"source_gear_type" json:"sourceGearType,omitempty"`
+	SpeedAttribute      string               `yaml:"speed_attribute" json:"speedAttribute,omitempty"`
+	RotationMeasurement string               `yaml:"rotation_measurement" json:"rotationMeasurement,omitempty"`
+	Measurements        []MeasurementDefault `yaml:"measurements" json:"measurements,omitempty"`
 }
 
 // Values of PartDefaults.Behavior.
@@ -34,10 +38,22 @@ const (
 // attribute has depth 0, its immediate subfields have depth 1.
 const MaxSubfieldDepth = 5
 
-// Inherit fills missing defaults without changing either source.
+type MeasurementDefault struct {
+	Key       string   `yaml:"key" json:"key"`
+	Labels    Labels   `yaml:"labels" json:"labels"`
+	UnitGroup string   `yaml:"unit_group" json:"unitGroup"`
+	Unit      string   `yaml:"unit" json:"unit"`
+	Direction string   `yaml:"direction" json:"direction"`
+	Limit     *float64 `yaml:"limit" json:"limit,omitempty"`
+}
+
+// Inherit fills missing defaults without changing either source. Named
+// measurements are independently replaceable by stable key.
 func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 	p.Behavior = cmp.Or(p.Behavior, parent.Behavior)
 	p.Icon = cmp.Or(p.Icon, parent.Icon)
+	p.SpeedAttribute = cmp.Or(p.SpeedAttribute, parent.SpeedAttribute)
+	p.RotationMeasurement = cmp.Or(p.RotationMeasurement, parent.RotationMeasurement)
 	p.SourceGearType = cmp.Or(p.SourceGearType, parent.SourceGearType)
 	p.QuantityAttribute = cmp.Or(p.QuantityAttribute, parent.QuantityAttribute)
 	if p.Scopes == nil {
@@ -54,5 +70,19 @@ func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 			}
 		}
 	}
+	p.Measurements = inheritNamed(p.Measurements, parent.Measurements, func(m MeasurementDefault) string { return m.Key })
 	return p
+}
+
+func inheritNamed[T any](items, base []T, key func(T) string) []T {
+	if len(base) == 0 {
+		return items
+	}
+	result := slices.Clone(items)
+	for _, item := range base {
+		if !slices.ContainsFunc(items, func(i T) bool { return key(i) == key(item) }) {
+			result = append(result, item)
+		}
+	}
+	return result
 }

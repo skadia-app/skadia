@@ -113,6 +113,15 @@ export interface GearType {
   recommended?: RecommendedConstraints;
 }
 
+export interface MeasurementDefault {
+  key: string;
+  labels: LocalizedString;
+  unitGroup: string;
+  unit: string;
+  direction: 'increasing' | 'decreasing';
+  limit?: number;
+}
+
 export interface PartDefaults {
   behavior?: 'reusable' | 'set' | 'fill';
   icon?: string;
@@ -121,6 +130,9 @@ export interface PartDefaults {
   synonyms?: LocalizedString[];
   quantityAttribute?: string;
   sourceGearType?: string;
+  speedAttribute?: string;
+  rotationMeasurement?: string;
+  measurements?: MeasurementDefault[];
 }
 
 export interface ComponentType {

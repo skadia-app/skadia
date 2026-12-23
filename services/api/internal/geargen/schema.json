@@ -271,7 +271,23 @@
         "mounts_on": {"$ref": "#/$defs/keys"},
         "synonyms": {"type": "array", "items": {"$ref": "#/$defs/workshop_labels"}},
         "quantity_attribute": {"$ref": "#/$defs/key"},
-        "source_gear_type": {"$ref": "#/$defs/key"}
+        "source_gear_type": {"$ref": "#/$defs/key"},
+        "speed_attribute": {"$ref": "#/$defs/key"},
+        "rotation_measurement": {"$ref": "#/$defs/key"},
+        "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement_default"}}
+      }
+    },
+    "measurement_default": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "labels", "unit_group", "unit", "direction"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "labels": {"$ref": "#/$defs/workshop_labels"},
+        "unit_group": {"$ref": "#/$defs/key"},
+        "unit": {"type": "string", "minLength": 1},
+        "direction": {"enum": ["increasing", "decreasing"]},
+        "limit": {"type": "number"}
       }
     },
     "locale_map": {

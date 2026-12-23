@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 )
 
@@ -87,6 +89,31 @@ func (r Registry) validatePart(key string, p PartDefaults) error {
 	default:
 		return fmt.Errorf("unknown behavior %q", p.Behavior)
 	}
+	if p.SpeedAttribute != "" && (!attributes[p.SpeedAttribute] || r.Attributes[p.SpeedAttribute].ValueType != "number") {
+		return fmt.Errorf("invalid speed attribute %q", p.SpeedAttribute)
+	}
+	seen := map[string]bool{}
+	for _, m := range p.Measurements {
+		if m.Key == "" || seen[m.Key] || !validLabels(m.Labels) {
+			return fmt.Errorf("invalid or duplicate measurement %q", m.Key)
+		}
+		seen[m.Key] = true
+		if !slices.Contains(r.Units[m.UnitGroup], m.Unit) {
+			return fmt.Errorf("unknown measurement unit %q in %q", m.Unit, m.UnitGroup)
+		}
+		if m.Direction != "increasing" && m.Direction != "decreasing" {
+			return fmt.Errorf("invalid measurement direction %q", m.Direction)
+		}
+		if m.Limit != nil && !finite(*m.Limit) {
+			return fmt.Errorf("invalid measurement limit")
+		}
+		if m.Key == p.RotationMeasurement && (m.Unit != "%" || m.Direction != "increasing") {
+			return fmt.Errorf("rotation requires increasing percent wear")
+		}
+	}
+	if p.RotationMeasurement != "" && (p.Behavior != BehaviorReusable || !seen[p.RotationMeasurement] || p.SpeedAttribute == "") {
+		return fmt.Errorf("invalid rotation measurement or speed")
+	}
 	for _, synonym := range p.Synonyms {
 		if !validLabels(synonym) {
 			return fmt.Errorf("invalid synonym")
@@ -118,3 +145,5 @@ func Unique(keys []string) bool {
 	}
 	return true
 }
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }

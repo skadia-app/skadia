@@ -18,6 +18,7 @@ func RenderGo(schema *Schema) ([]byte, error) {
 	buf.WriteString(`import "github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 
 type PartDefaults = catalog.PartDefaults
+type MeasurementDefault = catalog.MeasurementDefault
 
 `)
 

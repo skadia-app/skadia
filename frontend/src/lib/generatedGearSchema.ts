@@ -96,6 +96,15 @@ export interface GearType {
   recommended?: RecommendedConstraints;
 }
 
+export interface MeasurementDefault {
+  key: string;
+  labels: LocalizedString;
+  unitGroup: string;
+  unit: string;
+  direction: 'increasing' | 'decreasing';
+  limit?: number;
+}
+
 export interface PartDefaults {
   behavior?: 'reusable' | 'set' | 'fill';
   icon?: string;
@@ -104,6 +113,9 @@ export interface PartDefaults {
   synonyms?: LocalizedString[];
   quantityAttribute?: string;
   sourceGearType?: string;
+  speedAttribute?: string;
+  rotationMeasurement?: string;
+  measurements?: MeasurementDefault[];
 }
 
 export interface ComponentType {
@@ -9642,6 +9654,21 @@ export const gearSchema: GearSchema = {
   ],
   "unitGroups": [
     {
+      "key": "percent",
+      "labelDe": "Prozent",
+      "labels": {
+        "de": "Prozent",
+        "en": "Percent",
+        "es": "Porcentaje",
+        "fr": "Pourcentage",
+        "it": "Percentuale"
+      },
+      "allowedUnits": [
+        "%"
+      ],
+      "canonicalUnit": "%"
+    },
+    {
       "key": "length",
       "labelDe": "Länge",
       "labels": {
@@ -9800,6 +9827,18 @@ export const gearSchema: GearSchema = {
     }
   ],
   "attributes": [
+    {
+      "key": "bike.speeds",
+      "labelDe": "Gangzahl",
+      "labels": {
+        "de": "Gangzahl",
+        "en": "Number of speeds",
+        "es": "Número de velocidades",
+        "fr": "Nombre de vitesses",
+        "it": "Numero di velocità"
+      },
+      "valueType": "number"
+    },
     {
       "key": "bike.frame_material",
       "labelDe": "Rahmenmaterial",
@@ -17223,6 +17262,23 @@ export const gearSchema: GearSchema = {
             "fr": "Chaînes",
             "it": "Catene"
           }
+        ],
+        "speedAttribute": "bike.speeds",
+        "rotationMeasurement": "chain_elongation",
+        "measurements": [
+          {
+            "key": "chain_elongation",
+            "labels": {
+              "de": "Längung",
+              "en": "Elongation",
+              "es": "Elongación",
+              "fr": "Allongement",
+              "it": "Allungamento"
+            },
+            "unitGroup": "percent",
+            "unit": "%",
+            "direction": "increasing"
+          }
         ]
       },
       "key": "bike.chain",
@@ -17235,7 +17291,8 @@ export const gearSchema: GearSchema = {
         "it": "Catena"
       },
       "attributeKeys": [
-        "dimensions"
+        "dimensions",
+        "bike.speeds"
       ]
     },
     {
@@ -17985,6 +18042,21 @@ export const gearSchema: GearSchema = {
             "fr": "Pneumatiques",
             "it": "Copertoni"
           }
+        ],
+        "measurements": [
+          {
+            "key": "tread_depth",
+            "labels": {
+              "de": "Profiltiefe",
+              "en": "Tread depth",
+              "es": "Profundidad del dibujo",
+              "fr": "Profondeur de sculpture",
+              "it": "Profondità del battistrada"
+            },
+            "unitGroup": "length",
+            "unit": "mm",
+            "direction": "decreasing"
+          }
         ]
       },
       "key": "bike.tire",
@@ -18275,6 +18347,21 @@ export const gearSchema: GearSchema = {
             "es": "Pastilla de freno",
             "fr": "Plaquette de frein",
             "it": "Pastiglia freno"
+          }
+        ],
+        "measurements": [
+          {
+            "key": "pad_thickness",
+            "labels": {
+              "de": "Belagstärke",
+              "en": "Pad thickness",
+              "es": "Grosor de la pastilla",
+              "fr": "Épaisseur de la garniture",
+              "it": "Spessore della pastiglia"
+            },
+            "unitGroup": "length",
+            "unit": "mm",
+            "direction": "decreasing"
           }
         ]
       },

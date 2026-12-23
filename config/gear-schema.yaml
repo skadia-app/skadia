@@ -1111,6 +1111,11 @@ option_sets:
 # `allowed_units` as a subset of the registry entry's `allowed_units`.
 # Unit keys are English schema-keys; user-facing labels live in the frontend.
 unit_groups:
+  - key: percent
+    label_de: Prozent
+    labels: {de: Prozent, en: Percent, fr: Pourcentage, it: Percentuale, es: Porcentaje}
+    allowed_units: ["%"]
+    canonical_unit: "%"
   - key: length
     label_de: Länge
     labels: {de: Länge, en: Length, fr: Longueur, it: Lunghezza, es: Longitud}
@@ -1162,6 +1167,10 @@ unit_groups:
     canonical_unit: pieces
 
 attributes:
+  - key: bike.speeds
+    label_de: Gangzahl
+    labels: {de: Gangzahl, en: Number of speeds, fr: Nombre de vitesses, it: Numero di velocità, es: Número de velocidades}
+    value_type: number
   # ---- Bike: frame & geometry ----
   - key: bike.frame_material
     label_de: Rahmenmaterial
@@ -2567,12 +2576,20 @@ component_types:
       behavior: reusable
       scopes: [bike]
       icon: chain
+      speed_attribute: bike.speeds
+      rotation_measurement: chain_elongation
       synonyms:
         - {de: Fahrradkette, en: Drive chain, fr: Chaîne de vélo, it: Catena della bici, es: Cadena de bicicleta}
         - {de: Ketten, en: Chains, fr: Chaînes, it: Catene, es: Cadenas}
+      measurements:
+        - key: chain_elongation
+          labels: {de: Längung, en: Elongation, fr: Allongement, it: Allungamento, es: Elongación}
+          unit_group: percent
+          unit: "%"
+          direction: increasing
     label_de: Kette
     labels: {de: Kette, en: Chain, fr: Chaîne, it: Catena, es: Cadena}
-    attribute_keys: [dimensions]
+    attribute_keys: [dimensions, bike.speeds]
   - key: bike.belt
     workshop:
       behavior: reusable
@@ -2780,6 +2797,12 @@ component_types:
         - {de: Mantel, en: Tyre, fr: Pneumatique, it: Copertone, es: Cubierta}
         - {de: Fahrradreifen, en: Tires, fr: Pneus, it: Pneumatici, es: Neumáticos}
         - {de: Mäntel, en: Tyres, fr: Pneumatiques, it: Copertoni, es: Cubiertas}
+      measurements:
+        - key: tread_depth
+          labels: {de: Profiltiefe, en: Tread depth, fr: Profondeur de sculpture, it: Profondità del battistrada, es: Profundidad del dibujo}
+          unit_group: length
+          unit: mm
+          direction: decreasing
     label_de: Reifen
     labels: {de: Reifen, en: Tire, fr: Pneu, it: Pneumatico, es: Neumático}
     subtype_keys: [bike.front_tire, bike.rear_tire]
@@ -2859,6 +2882,13 @@ component_types:
       icon: brake_pads
       synonyms:
         - {de: Bremsbelag, en: Brake pad, fr: Plaquette de frein, it: Pastiglia freno, es: Pastilla de freno}
+      # Wear depends on descents and weather, so pads are measured and inspected instead of replaced by distance.
+      measurements:
+        - key: pad_thickness
+          labels: {de: Belagstärke, en: Pad thickness, fr: Épaisseur de la garniture, it: Spessore della pastiglia, es: Grosor de la pastilla}
+          unit_group: length
+          unit: mm
+          direction: decreasing
     label_de: Bremsbeläge
     labels: {de: Bremsbeläge, en: Brake pads, fr: Plaquettes de frein, it: Pastiglie freno, es: Pastillas de freno}
     subtype_keys: [bike.front_brake_pads, bike.rear_brake_pads]

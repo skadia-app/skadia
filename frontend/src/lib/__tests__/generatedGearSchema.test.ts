@@ -43,7 +43,7 @@ describe('generatedGearSchema drift guard', () => {
 })
 
 describe('workshop catalog', () => {
-  it('keeps display independent of behavior', () => {
+  it('keeps search and display independent of behavior and rotation eligibility', () => {
     const defaults = (key: string) => gearSchema.componentTypes?.find(type => type.key === key)?.workshop
     const icons = ['wheel', 'tire', 'tube', 'rim_tape', 'spoke', 'tubeless_sealant'].map(
       key => defaults(`bike.${key}`)?.icon,
@@ -56,6 +56,11 @@ describe('workshop catalog', () => {
       behavior: 'fill',
       quantityAttribute: 'volume',
       sourceGearType: 'bike.consumable.tire_sealant',
+    })
+    expect(defaults('bike.chain')).toMatchObject({
+      speedAttribute: 'bike.speeds',
+      rotationMeasurement: 'chain_elongation',
+      measurements: [{ key: 'chain_elongation', unit: '%', direction: 'increasing' }],
     })
   })
 })
