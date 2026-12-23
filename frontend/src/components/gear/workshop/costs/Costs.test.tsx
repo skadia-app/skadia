@@ -1031,15 +1031,20 @@ describe('Workshop cost allocations and reports', () => {
       historyGap: certainty !== 'exact',
       missingReadings: 0,
     })
-    const period = (from: string, through: string, values: Record<string, ReturnType<typeof usage>>) => ({
+    const period = (
+      from: string,
+      through: string,
+      values: Record<string, ReturnType<typeof usage>>,
+      totals: ReturnType<typeof currencyTotal>[] = [],
+    ) => ({
       period: { from, through },
       start: `${from}T00:00:00Z`,
       end: `${through}T00:00:00Z`,
       calendarDays: 79,
       usage: values,
       costs: {
-        totals: [],
-        postings: [],
+        totals,
+        postings: totals.map(({ currency }) => ({ id: currency })),
         relatedPurchases: [],
         issues: [],
       },
@@ -1121,6 +1126,47 @@ describe('Workshop cost allocations and reports', () => {
       const [estimate, , climbed] = cells('Höhenmeter')
       expect(estimate).toHaveTextContent(/≈ 900.*Belegt sind mindestens 700/)
       expect(climbed.textContent).toMatch(/^≈ \+500/)
+    })
+
+    it('sets the costs of each currency into the same columns', async () => {
+      api.mockResolvedValue({
+        costs: {
+          ...base,
+          periods: [
+            period('2025-01-01', '2025-03-20', {}, [
+              { ...currencyTotal('EUR', '20.1'), perKm: '0.02' as never },
+              { ...currencyTotal('CHF', '5'), complete: false },
+            ]),
+            period('2024-01-01', '2024-02-29', {}, [{ ...currencyTotal('EUR', '50.3'), perKm: '0.05' as never }]),
+          ],
+        },
+      })
+      show(<WorkshopComparisons rows={rows} zone="Europe/Berlin" query={asked} />)
+      await screen.findByRole('table')
+      const texts = (name: string) => cells(name).map(cell => cell.textContent?.replaceAll('\u00a0', ' '))
+      expect(texts('Kosten (EUR)')).toEqual(['20,10 €', '50,30 €', '−30,20 €'])
+      expect(texts('Pro 100 km (EUR)')).toEqual(['2,00 €', '5,00 €', '−3,00 €'])
+      // Bookings in another currency only: whether francs were spent is not known.
+      expect(texts('Kosten (CHF)')).toEqual(['5,00 CHFNur bekannte Beträge', '—', '—'])
+    })
+
+    it('counts a period without any booking as no costs', async () => {
+      api.mockResolvedValue({
+        costs: {
+          ...base,
+          periods: [
+            period('2025-01-01', '2025-03-20', {}, [currencyTotal('EUR', '20')]),
+            period('2024-01-01', '2024-02-29', {}),
+          ],
+        },
+      })
+      show(<WorkshopComparisons rows={rows} zone="Europe/Berlin" query={asked} />)
+      await screen.findByRole('table')
+      expect(cells('Kosten').map(cell => cell.textContent?.replaceAll('\u00a0', ' '))).toEqual([
+        '20,00 €',
+        '0,00 €',
+        '+20,00 €',
+      ])
     })
 
     it('writes out the chosen dates in the language of the page before comparing', () => {
