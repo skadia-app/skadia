@@ -317,6 +317,10 @@ func (db *DB) DeleteBestEffortsForActivity(ctx context.Context, userID, activity
 // value_numeric alone. Rows that compare equal are the same performance.
 const bestEffortPerformanceOrderSQL = `be.elapsed_time_s ASC NULLS LAST, be.value_numeric DESC NULLS LAST`
 
+// bestEffortRankingOrderSQL gives every effort its own rank. Of equal
+// performances the earlier one ranks first, as nobody had beaten it.
+const bestEffortRankingOrderSQL = bestEffortPerformanceOrderSQL + `, be.achieved_at ASC, be.activity_id ASC`
+
 const sharedBestEffortActivityEligibilitySQL = `
 		      AND NOT COALESCE(%s.exclude_from_stats, false)
 		      AND NOT COALESCE(%s.is_group_secondary, false)
@@ -425,7 +429,7 @@ func getBestEffortsForActivity(ctx context.Context, q dbQueryer, activityID, use
 		        be.suspicious,
 		        ROW_NUMBER() OVER (
 		            PARTITION BY be.user_id, be.sport_group, be.category
-		            ORDER BY `+bestEffortPerformanceOrderSQL+`
+		            ORDER BY `+bestEffortRankingOrderSQL+`
 		        ) AS rank
 		    FROM public.best_efforts be
 		    JOIN public.activities a ON a.id = be.activity_id
@@ -490,7 +494,7 @@ func getBestEffortPersonalRecords(ctx context.Context, q dbQueryer, userID strin
 		        be.suspicious,
 		        ROW_NUMBER() OVER (
 		            PARTITION BY be.user_id, be.sport_group, be.category
-		            ORDER BY `+bestEffortPerformanceOrderSQL+`
+		            ORDER BY `+bestEffortRankingOrderSQL+`
 		        ) AS rank
 		    FROM public.best_efforts be
 		    JOIN public.activities a ON a.id = be.activity_id
