@@ -1,0 +1,235 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WorkshopRow, WorkshopView } from '@/api/workshop'
+import { i18n } from '@/i18n/i18n'
+import { useWorkshopEditors, type WorkshopEditorsInput } from './WorkshopEditors'
+import { useWorkshopLinks } from './workshopLinks'
+
+const { records, start, partEditor, review } = vi.hoisted(() => ({
+  // The part the part editor's change keeps working on, e.g. the replacement of a swap.
+  review: {
+    target: { kind: 'part', localRef: 'newPart' } as { kind: string; id?: string; localRef?: string },
+  },
+  records: vi.fn(),
+  start: vi.fn(),
+  partEditor: vi.fn(),
+}))
+
+vi.mock('@/lib/gearSchema', async importOriginal => {
+  const { gearSchema } = await import('@/lib/generatedGearSchema')
+  return { ...(await importOriginal<typeof import('@/lib/gearSchema')>()), useGearSchema: () => gearSchema }
+})
+vi.mock('./useRecords', async importOriginal => ({
+  ...(await importOriginal<typeof import('./useRecords')>()),
+  useRecords: records,
+}))
+vi.mock('./WorkshopConfirmation', () => ({
+  useConfirmation: () => ({ start, confirmation: <div data-testid="confirmation" /> }),
+}))
+vi.mock('./catalog/useCatalogAddition', () => ({ useCatalogAddition: () => vi.fn() }))
+vi.mock('./editor/PartEditorHost', () => ({
+  PartEditorHost: (props: {
+    intent: string
+    at: string
+    row?: WorkshopRow
+    onReview: (changes: unknown[], context: object) => void
+  }) => {
+    partEditor(props)
+    const context = { intent: props.intent, source: props.row, target: review.target }
+    return (
+      <button type="button" onClick={() => props.onReview([{ kind: 'part' }], context)}>
+        part editor {props.intent}
+      </button>
+    )
+  },
+}))
+vi.mock('@/providers/UserProvider', () => ({
+  useCurrentUserId: () => 'owner',
+  useUser: () => ({ locale: 'en', units: 'metric' }),
+}))
+
+const where = { state: 'active', free: false, active: true, reminders: true } as const
+const row = (kind: string, id: string, name: string): WorkshopRow => ({
+  target: { kind, id },
+  name,
+  typeKey: kind === 'gear' ? 'bike' : 'bike.chain',
+  review: 'none',
+  today: where,
+  at: where,
+  totals: {},
+  lifetime: {},
+})
+const bike = row('gear', 'bike', 'Trail bike')
+const chain = row('part', 'chain', 'Chain #3')
+const spare = row('part', 'spare', 'Spare chain')
+const view = {
+  revision: 'r1',
+  zone: 'UTC',
+  now: '2026-03-02T10:00:00Z',
+  asOf: '2026-03-02T10:00:00Z',
+} as WorkshopView
+
+/** The confirmation gets the state the editor opened with. */
+const opened = expect.objectContaining({ revision: 'r1' })
+
+function Host(props: Partial<WorkshopEditorsInput>) {
+  const links = useWorkshopLinks('bike')
+  const editors = useWorkshopEditors({ view, gearRow: bike, rows: [chain], links, ...props })
+  const { pathname, search } = useLocation()
+  return (
+    <>
+      <p data-testid="path">{pathname}</p>
+      <p data-testid="search">{search}</p>
+      <button type="button" onClick={() => editors.open('swap', chain)}>
+        swap
+      </button>
+      {editors.element}
+    </>
+  )
+}
+
+function show(props: Partial<WorkshopEditorsInput> = {}) {
+  return render(
+    <MemoryRouter initialEntries={['/gear/bike?period=thisYear']}>
+      <Host {...props} />
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en')
+  vi.clearAllMocks()
+  review.target = { kind: 'part', localRef: 'newPart' }
+  records.mockImplementation((_query, enabled: boolean) => ({
+    view: enabled ? { items: [bike, chain, spare] } : undefined,
+    pending: false,
+    failed: false,
+    more: false,
+    load: vi.fn(),
+    retry: vi.fn(),
+  }))
+})
+
+describe('useWorkshopEditors', () => {
+  it('loads the complete inventory only while an editor is open', () => {
+    const inventory = () => records.mock.calls.filter(([query]) => query.view === 'inventory').at(-1)
+    show()
+    expect(inventory()).toEqual([{ view: 'inventory', mount: 'all', detail: true }, false, true])
+    fireEvent.click(screen.getByRole('button', { name: 'swap' }))
+    expect(inventory()).toEqual([{ view: 'inventory', mount: 'all', detail: true }, true, true])
+  })
+
+  it('offers to load the inventory again in place of an editor that cannot choose from it', () => {
+    const retry = vi.fn()
+    records.mockImplementation(() => ({ pending: false, failed: true, more: false, load: vi.fn(), retry }))
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'swap' }))
+    expect(partEditor).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button'))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('goes on from a taken position with the swap of the part there', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'swap' }))
+    act(() => partEditor.mock.lastCall?.[0].onSwap(spare, chain))
+    expect(partEditor.mock.lastCall?.[0]).toMatchObject({
+      intent: 'swap',
+      row: { target: spare.target },
+      initialReplacement: 'chain',
+    })
+  })
+
+  it('opens the part editor with equipment and parts split and confirms through the host', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'swap' }))
+    expect(screen.getByRole('heading', { name: 'Swap' })).toBeInTheDocument()
+    const props = partEditor.mock.lastCall?.[0]
+    expect(props.intent).toBe('swap')
+    expect(props.row.target).toEqual(chain.target)
+    expect(props.gearId).toBe('bike')
+    expect(props.equipment.map((item: WorkshopRow) => item.name)).toEqual(['Trail bike'])
+    expect(props.inventory.map((item: WorkshopRow) => item.name)).toEqual(['Chain #3', 'Spare chain'])
+    expect(Date.parse(props.at)).not.toBeNaN()
+
+    fireEvent.click(screen.getByRole('button', { name: 'part editor swap' }))
+    expect(start.mock.lastCall?.slice(0, 3)).toEqual([[{ kind: 'part' }], expect.any(Function), opened])
+    expect(screen.getByTestId('confirmation')).toBeInTheDocument()
+    // The form stays open behind the confirmation and closes once committed.
+    act(() => start.mock.lastCall?.[1]())
+    expect(screen.queryByRole('button', { name: 'part editor swap' })).not.toBeInTheDocument()
+  })
+
+  it('moves the part panel from a swapped-out part to its replacement once the swap is committed', () => {
+    const search = () => new URLSearchParams(screen.getByTestId('search').textContent ?? '')
+    const swap = (initial: string, result: object) => {
+      const view = render(
+        <MemoryRouter initialEntries={[initial]}>
+          <Host />
+        </MemoryRouter>,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'swap' }))
+      fireEvent.click(screen.getByRole('button', { name: 'part editor swap' }))
+      act(() => start.mock.lastCall?.[1](result))
+      const component = search().get('component')
+      view.unmount()
+      return component
+    }
+    // A new replacement is named by the server's reference for it.
+    expect(swap('/gear/bike?component=chain', { references: { newPart: { kind: 'part', id: 'new-chain' } } })).toBe(
+      'new-chain',
+    )
+    // A replacement from the stock keeps its id.
+    review.target = { kind: 'part', id: 'spare' }
+    expect(swap('/gear/bike?component=chain', { references: {} })).toBe('spare')
+    // A fill that is only discarded leaves nothing to show: the panel closes.
+    review.target = { kind: 'part', id: 'chain' }
+    expect(swap('/gear/bike?component=chain', { references: {} })).toBeNull()
+    // A panel showing another part stays where it is.
+    review.target = { kind: 'part', id: 'spare' }
+    expect(swap('/gear/bike?component=other', { references: {} })).toBe('other')
+  })
+
+  it('stacks an editor above the full-screen detail sheet that opened it', () => {
+    function Sheet({ onOpen }: { onOpen: () => void }) {
+      return createPortal(
+        <div role="dialog" aria-label="part sheet" className="fixed inset-0 z-50">
+          <button type="button" onClick={onOpen}>
+            swap from sheet
+          </button>
+        </div>,
+        document.body,
+      )
+    }
+    function Page() {
+      const links = useWorkshopLinks('bike')
+      const editors = useWorkshopEditors({ view, gearRow: bike, rows: [chain], links })
+      const [sheet, setSheet] = useState(false)
+      return (
+        <main>
+          <button type="button" onClick={() => setSheet(true)}>
+            open sheet
+          </button>
+          {editors.element}
+          {sheet && <Sheet onOpen={() => editors.open('swap', chain)} />}
+        </main>
+      )
+    }
+    const { container } = render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'open sheet' }))
+    fireEvent.click(screen.getByRole('button', { name: 'swap from sheet' }))
+    const sheet = screen.getByRole('dialog', { name: 'part sheet' })
+    const editor = screen.getByRole('dialog', { name: 'Swap' })
+    // Both are fixed layers of the same depth: the later one in the document wins.
+    expect(container.contains(editor)).toBe(false)
+    expect(sheet.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(editor.closest('[role="dialog"]')?.parentElement).toBe(document.body)
+  })
+})

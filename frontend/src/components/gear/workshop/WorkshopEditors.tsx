@@ -1,0 +1,207 @@
+import { useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { type WorkshopResult, type WorkshopRow, type WorkshopView } from '@/api/workshop'
+import { useCatalogAddition } from './catalog/useCatalogAddition'
+import { ChangeTime, type ChangeTimeValue } from './ChangeTime'
+import { resolveChangeTime } from './changeTimeValue'
+import { PartEditorHost } from './editor/PartEditorHost'
+import { WorkshopDialog } from './WorkshopDialog'
+import { isPartIntent, type PartEditorContext, type PartEditorIntent } from './editor/plan'
+import { type WorkshopPartChange } from './partPresentation'
+import { usePartActionLabel } from './usePartActionLabel'
+import { useRecords } from './useRecords'
+import { InventoryAt, inventoryQuery, type DatedInventory } from './InventoryAt'
+import { oldestRevision, type DraftBase } from './rebase'
+import { lookup, uniqueRows } from './rows'
+import { useConfirmation } from './WorkshopConfirmation'
+import type { useWorkshopLinks } from './workshopLinks'
+import { LoadFailed, ReadState } from './readState'
+
+type Editor = {
+  kind: 'part'
+  intent: PartEditorIntent
+  row?: WorkshopRow
+  time: ChangeTimeValue
+  initialTypeKey?: string
+  initialSlot?: string
+  initialReplacement?: string
+  /** The editor went on to the other way of dealing with a fill or set. */
+  mode?: 'swap' | 'work'
+}
+
+export interface WorkshopEditorsInput {
+  /** The view whose revision and zone the confirmation starts from. */
+  view: WorkshopView
+  /** The equipment row of the page, with its identity. */
+  gearRow?: WorkshopRow
+  /** Parts of the page, used for names in previews. */
+  rows: readonly WorkshopRow[]
+  links: ReturnType<typeof useWorkshopLinks>
+  /** Load the complete account inventory, e.g. while a rotation needs spare parts. */
+  inventoryNeeded?: boolean
+}
+
+/** What an open editor works on: the entries as they were when it opened. */
+interface EditorBase extends DraftBase {
+  inventory: readonly WorkshopRow[]
+}
+
+/** The state a change was built from: what the editor opened with, or the records of the earlier time chosen in it. */
+function builtFrom(base: EditorBase, { past, rows }: DatedInventory, now?: string): DraftBase {
+  if (!past) return { ...base, now }
+  return { ...base, revision: oldestRevision(base.revision, past.revision), rows, asOf: past.at }
+}
+
+/**
+ * One editor host per page: it owns which editor is open, the change time of
+ * part editors and the confirmation of every workshop change.
+ */
+export function useWorkshopEditors({ view, gearRow, rows, links, inventoryNeeded = false }: WorkshopEditorsInput) {
+  const actionLabel = usePartActionLabel()
+  const [editor, setEditor] = useState<Editor>()
+  // Editors need the frozen definitions (templates, slots, fields) of every
+  // possible parent and replacement; the server sends them only on request.
+  const inventory = useRecords(inventoryQuery, inventoryNeeded || !!editor, true)
+  const inventoryRows = inventory.view?.items ?? []
+  const all = uniqueRows(gearRow && [gearRow], rows, inventoryRows)
+  const { start, confirmation } = useConfirmation(view, all, links.reviewLinks, inventory.view?.revision)
+  const addToCatalog = useCatalogAddition(start)
+  const zone = view.zone
+  // What the user edits stays as it was when the editor opened, with its revision. Rows that arrive later belong to a
+  // newer state; the confirmation applies the entries to that one.
+  const [base, setBase] = useState<EditorBase>()
+  const complete = !!inventory.view && !inventory.pending && !inventory.failed
+  if (!base && editor?.kind === 'part' && complete)
+    setBase({
+      revision: oldestRevision(view.revision, inventory.view?.revision),
+      rows: uniqueRows(editor.row && [editor.row], all),
+      rotations: view.rotations,
+      inventory: inventoryRows,
+    })
+  function show(next?: Editor) {
+    setEditor(next)
+    setBase(undefined)
+  }
+  const close = () => show()
+  const now = (): ChangeTimeValue => ({ mode: 'now' })
+
+  const open: WorkshopPartChange = (intent, row, _taskId, options) => {
+    if (isPartIntent(intent)) show({ kind: 'part', intent, row, time: now(), initialTypeKey: options?.typeKey })
+  }
+
+  function openNewPart(typeKey: string, slot?: string) {
+    show({ kind: 'part', intent: 'create', time: now(), initialTypeKey: typeKey, initialSlot: slot })
+  }
+
+  /**
+   * A swap takes the part it was opened on out of service: a detail panel showing that
+   * part moves on to the replacement, or closes when the old part was only discarded.
+   */
+  function followSwap(context: PartEditorContext, result: WorkshopResult) {
+    const old = context.source?.target.id
+    if (context.intent !== 'swap' || !old || links.partId !== old) return
+    const next = context.target.id ? context.target : result.references?.[context.target.localRef ?? '']
+    links.edit({ component: next?.id && next.id !== old ? next.id : null })
+  }
+
+  function time(value: ChangeTimeValue, update: (value: ChangeTimeValue) => void) {
+    const resolved = resolveChangeTime(value, { zone })
+    return {
+      resolved,
+      /** What stands for "now" while the editor is open; the changes count from the moment they are sent. */
+      now: value.mode === 'now' && resolved.ok ? resolved.at : undefined,
+      /** The instant whose records count for the change; none for now, empty while the time is not valid. */
+      recordsAt: value.mode === 'now' ? undefined : resolved.ok ? resolved.at : '',
+      render: (inventory?: DatedInventory) => (
+        <>
+          <ChangeTime zone={zone} value={value} onChange={update} loading={inventory?.pending} />
+          {inventory?.failed && <LoadFailed className="mt-2" onRetry={inventory.retry} />}
+        </>
+      ),
+    }
+  }
+
+  function updateTime(value: ChangeTimeValue) {
+    setEditor(current => (current?.kind === 'part' ? { ...current, time: value } : current))
+  }
+
+  let dialog: ReactNode = null
+  if (editor?.kind === 'part') {
+    const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
+    const row = editor.row && (lookup(base?.inventory ?? inventoryRows, editor.row.target) ?? editor.row)
+    dialog = (
+      <WorkshopDialog
+        title={actionLabel(editor.mode ?? editor.intent, row, editor.mode ? undefined : editor.initialTypeKey)}
+        maxWidth="max-w-3xl"
+        onClose={close}
+      >
+        {base ? (
+          <InventoryAt today={base.inventory} at={recordsAt}>
+            {dated => (
+              <PartEditorHost
+                key={[editor.intent, row?.target.id].join('/')}
+                intent={editor.intent}
+                row={row && (lookup(dated.rows, row.target) ?? row)}
+                gearId={gearRow?.target.id}
+                initialTypeKey={editor.initialTypeKey}
+                initialSlot={editor.initialSlot}
+                initialReplacement={editor.initialReplacement}
+                inventory={dated.parts}
+                equipment={dated.equipment}
+                at={resolved.ok ? resolved.at : ''}
+                pastAt={recordsAt}
+                renderTime={() => render(dated)}
+                waiting={dated.pending || dated.failed}
+                zone={zone}
+                onCancel={close}
+                onMode={mode => setEditor(current => (current?.kind === 'part' ? { ...current, mode } : current))}
+                onSwap={(occupant, replacement) =>
+                  setEditor({
+                    kind: 'part',
+                    intent: 'swap',
+                    row: occupant,
+                    time: editor.time,
+                    initialReplacement: replacement?.target.id,
+                  })
+                }
+                onReview={(changes, context, refused) =>
+                  start(
+                    changes,
+                    result => {
+                      close()
+                      followSwap(context, result)
+                    },
+                    builtFrom(base, dated, now),
+                    refused,
+                  )
+                }
+                onCatalog={addToCatalog}
+              />
+            )}
+          </InventoryAt>
+        ) : (
+          <ReadState pending failed={inventory.failed} onRetry={inventory.retry} />
+        )}
+      </WorkshopDialog>
+    )
+  }
+
+  return {
+    open,
+    openNewPart,
+    start,
+    inventory: inventoryRows,
+    inventoryPending: inventory.pending,
+    // Editors open from places that are dialogs themselves, e.g. the part
+    // detail sheet on narrow screens, which lives at the end of the body.
+    // Dialogs of equal depth stack in document order, so an editor gets a
+    // portal of its own: it is appended after the dialog that opened it and
+    // covers it. The confirmation brings its own portal.
+    element: (
+      <>
+        {dialog && createPortal(dialog, document.body)}
+        {confirmation}
+      </>
+    ),
+  }
+}
