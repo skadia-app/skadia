@@ -29,6 +29,7 @@ from analytics.readiness import (
     _apply_bonus_modifiers,
     _check_refusal,
     _compute_composite,
+    _hrv_baseline_days_geq,
     _load_dfa_alpha1,
     _load_hrv_status,
     _load_manufacturer_factors,
@@ -429,6 +430,34 @@ async def test_load_hrv_status_no_baseline(conn):
     assert f.missing_reason == "no_baseline"
 
 
+async def test_load_hrv_status_prefers_the_night_and_counts_a_day_once(conn):
+    uid = await seed_user(conn)
+    # The night of the current day starts the evening before.
+    await conn.execute(
+        """
+        INSERT INTO health_hrv_night_values (user_id, ts, rmssd_ms, source_type)
+        SELECT $1::uuid, date_trunc('day', NOW(), 'UTC') - n * INTERVAL '5 minutes', 60 + n, 'garmin_fit'
+          FROM generate_series(1, 3) n
+        """,
+        uid,
+    )
+    await conn.execute(
+        """
+        INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
+        SELECT $1::uuid, date_trunc('day', NOW(), 'UTC') - d * INTERVAL '1 day' + h * INTERVAL '1 hour', 40 + d, source
+          FROM generate_series(1, 6) d, (VALUES (6, 'garmin'), (7, 'manual')) r(h, source)
+        """,
+        uid,
+    )
+
+    f = await _load_hrv_status(conn, uid, "UTC")
+    assert f.raw_value == 62
+    # Twelve readings on six days are not enough for a baseline.
+    assert f.missing_reason == "no_baseline"
+    assert await _hrv_baseline_days_geq(conn, uid, 7, "UTC")
+    assert not await _hrv_baseline_days_geq(conn, uid, 8, "UTC")
+
+
 async def test_load_sleep_fresh(conn):
     uid = await seed_user(conn)
     await _insert_sleep(conn, uid, score=82, recorded_s=7 * 3600, hours_ago_end=2.0)
@@ -462,6 +491,19 @@ async def test_load_sleep_short_duration(conn):
     f = await _load_sleep_factor(conn, uid, "UTC")
     assert f.missing
     assert f.missing_reason == "stale"
+
+
+async def test_load_sleep_without_stages(conn):
+    uid = await seed_user(conn)
+    await _insert_sleep(conn, uid, score=80, hours_ago_end=2.0)
+    await conn.execute(
+        """UPDATE health_sleep SET deep_seconds = NULL, light_seconds = NULL, rem_seconds = NULL
+            WHERE user_id = $1::uuid""",
+        uid,
+    )
+    f = await _load_sleep_factor(conn, uid, "UTC")
+    assert not f.missing
+    assert f.value == 80
 
 
 async def test_load_training_load_no_data(conn):

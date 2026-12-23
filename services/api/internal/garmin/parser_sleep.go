@@ -15,19 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
-
-// loadUserTimezone loads the timezone string for a user from the database.
-// Returns "UTC" as fallback if the query fails or the value is empty.
-func loadUserTimezone(ctx context.Context, db *database.DB, userID string) string {
-	var tz string
-	err := db.Pool.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&tz)
-	if err != nil || tz == "" {
-		return "UTC"
-	}
-	return tz
-}
 
 // parsedSleepData holds the pure decode output of a sleep FIT file.
 type parsedSleepData struct {
@@ -35,7 +23,8 @@ type parsedSleepData struct {
 	Assessment    *mesgdef.SleepAssessment // nil when absent
 	SleepStartUTC time.Time
 	SleepEndUTC   time.Time
-	FirstTS       time.Time // earliest valid SleepLevel timestamp, used for ShadowFS naming
+	FirstTS       time.Time      // earliest valid SleepLevel timestamp, used for ShadowFS naming
+	Local         *time.Location // offset of the file at waking, nil when absent
 }
 
 // decodeSleep decodes a raw sleep FIT payload into typed data without any I/O.
@@ -128,7 +117,14 @@ func decodeSleep(raw []byte, userID string) (parsedSleepData, error) {
 		SleepStartUTC: sleepStartUTC,
 		SleepEndUTC:   sleepEndUTC,
 		FirstTS:       firstTS,
+		Local:         collectFITOffsets(fit.Messages).at(sleepEndUTC),
 	}, nil
+}
+
+// calendarDate returns the local day of waking, the same day under which the
+// platform export lists the night.
+func (p parsedSleepData) calendarDate(account *time.Location) string {
+	return localDay(p.SleepEndUTC, p.Local, account)
 }
 
 // processSleepFIT decodes a Garmin sleep FIT file (type 49) and persists:
@@ -158,27 +154,26 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 	if parsed.Assessment == nil {
 		return writes.err
 	}
-
-	_, loc := timezone.Resolve(loadUserTimezone(ctx, db, userID))
-
-	// calendar_date = sleep start in local time
-	calDate := parsed.SleepStartUTC.In(loc).Format("2006-01-02")
-	if parsed.SleepStartUTC.IsZero() {
-		calDate = parsed.FirstTS.In(loc).Format("2006-01-02")
+	if parsed.SleepEndUTC.IsZero() {
+		// Without the end the day of the night is unknown.
+		writes.record(fmt.Errorf("processSleepFIT: %w", database.ErrIncompleteSleep))
+		return writes.err
 	}
 
+	account, err := loadUserLocation(ctx, db, userID)
+	if err != nil {
+		writes.record(err)
+		return writes.err
+	}
 	sleep := &model.HealthSleep{
 		UserID:       userID,
-		CalendarDate: calDate,
+		CalendarDate: parsed.calendarDate(account),
 		SourceType:   "garmin_fit",
 	}
 
-	// Set timestamps only if non-zero (COALESCE preserves existing values on conflict).
+	sleep.SleepEndUTC = &parsed.SleepEndUTC
 	if !parsed.SleepStartUTC.IsZero() {
 		sleep.SleepStartUTC = &parsed.SleepStartUTC
-	}
-	if !parsed.SleepEndUTC.IsZero() {
-		sleep.SleepEndUTC = &parsed.SleepEndUTC
 	}
 
 	// Map SleepAssessment fields — all uint8, 255 = invalid → nil.

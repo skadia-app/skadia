@@ -8,10 +8,36 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/muktihari/fit/kit/datetime"
+	"github.com/muktihari/fit/profile/basetype"
+	"github.com/muktihari/fit/proto"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
+
+// fitTimestamp reads the timestamp field (253), zero if missing or implausible.
+func fitTimestamp(msg *proto.Message) time.Time {
+	v := msg.FieldValueByNum(253)
+	if v.Type() == proto.TypeUint32 && v.Valid(basetype.Uint32) {
+		if ts := datetime.ToTime(v.Uint32()); !ts.Before(minSaneTimestamp) {
+			return ts
+		}
+	}
+	return time.Time{}
+}
+
+// firstFITTimestamp returns the first timestamp of a file, which names its
+// archived copy, or the present time.
+func firstFITTimestamp(messages []proto.Message) time.Time {
+	for i := range messages {
+		if ts := fitTimestamp(&messages[i]); !ts.IsZero() {
+			return ts
+		}
+	}
+	return time.Now().UTC()
+}
 
 // storeHealthFIT stores a health FIT file in ShadowFS for GDPR export and storage migration.
 // Skips storage if fs is nil or file already exists (file_hash dedup).

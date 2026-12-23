@@ -229,3 +229,22 @@ func TestMonitoringProgressIsThrottled(t *testing.T) {
 		t.Errorf("reports = %v, want %v", reports, want)
 	}
 }
+
+// Device files are found with and without the enclosing export directory.
+func TestMonitoringImportFindsExtractedArchives(t *testing.T) {
+	db := monitoringTestDB(t)
+	dir := t.TempDir()
+	zipDir := filepath.Join(dir, "DI-Connect-Uploaded-Files")
+	if err := os.MkdirAll(zipDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeActivityTestZip(t, filepath.Join(zipDir, "UploadedFiles_0.zip"), [][2]string{{"a.fit", monitoringFixture(t)}})
+	src := NewDirSource(dir)
+	if available, count, err := (&MonitoringFITImporter{}).Detect(src); err != nil || !available || count != 1 {
+		t.Errorf("detect: %v, %d, %v", available, count, err)
+	}
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, UserID: insertGarminProgressTestUser(t, db), DB: db})
+	if err != nil || result.Imported != 1 || len(result.Errors) > 0 {
+		t.Errorf("import: %+v, %v", result, err)
+	}
+}

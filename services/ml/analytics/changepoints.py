@@ -7,11 +7,14 @@ Results stored in analytics_cache as JSONB.
 import asyncio
 import json
 import logging
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import ruptures as rpt
+
+from .readiness_loaders import _load_user_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -31,28 +34,31 @@ async def detect_changepoints(
     lookback_days: int = 180,
 ) -> list[dict]:
     """Detect changepoints in a user's time series."""
-    since = date.today() - timedelta(days=lookback_days)
+    zone = await _load_user_timezone(pool, user_id)
+    today = datetime.now(ZoneInfo(zone)).date()
+    since = today - timedelta(days=lookback_days)
 
     if metric == "hrv_rmssd":
         rows = await pool.fetch(
             """
-            SELECT date, value_num FROM user_daily_features
-            WHERE user_id = $1 AND feature_key = 'hrv.HRV_RMSSD'
-              AND date >= $2 AND value_num IS NOT NULL
-            ORDER BY date
+            SELECT calendar_date AS date, rmssd_ms AS value_num
+            FROM health_hrv_days($1::uuid, $2::date, $3::date, $4)
+            WHERE rmssd_ms IS NOT NULL
+            ORDER BY calendar_date
             """,
             user_id,
             since,
+            today,
+            zone,
         )
     elif metric == "resting_hr":
         rows = await pool.fetch(
             """
-            SELECT measured_at_utc::date AS date,
-                   (extra_data->>'resting_hr')::float AS value_num
-            FROM health_snapshots
-            WHERE user_id = $1 AND measured_at_utc::date >= $2
-              AND extra_data->>'resting_hr' IS NOT NULL
-            ORDER BY measured_at_utc::date
+            SELECT calendar_date AS date, resting_heart_rate AS value_num
+            FROM health_daily_summary
+            WHERE user_id = $1 AND calendar_date >= $2
+              AND resting_heart_rate IS NOT NULL
+            ORDER BY calendar_date
             """,
             user_id,
             since,
@@ -61,7 +67,7 @@ async def detect_changepoints(
         rows = await pool.fetch(
             """
             SELECT date, ctl AS value_num FROM pmc_daily
-            WHERE user_id = $1 AND date >= $2 AND ctl IS NOT NULL
+            WHERE user_id = $1 AND date >= $2 AND sport_group = '__combined__' AND ctl IS NOT NULL
             ORDER BY date
             """,
             user_id,

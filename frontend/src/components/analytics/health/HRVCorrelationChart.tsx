@@ -6,6 +6,7 @@ import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { fetchHRVCorrelation } from '@/api/analytics'
+import { escapeHtml } from '@/lib/html'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { toLocalISO } from '@/lib/dateUtils'
 import { useECharts } from '@/hooks/useECharts'
@@ -111,7 +112,7 @@ export default function HRVCorrelationChart() {
           const date = data.points[p.dataIndex]?.date ?? ''
           return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${date}</div>
               <div>TSS: <strong style="color:#f9fafb">${formatNumber.format(p.value[0])}</strong></div>
-              <div>RMSSD: <strong style="color:#f9fafb">${formatOneDecimal.format(p.value[1])} ms</strong></div>`
+              <div>${escapeHtml(t('healthCharts.hrvKinds.weeklyAverage'))}: <strong style="color:#f9fafb">${formatOneDecimal.format(p.value[1])} ms</strong></div>`
         },
       },
       xAxis: {
@@ -126,7 +127,7 @@ export default function HRVCorrelationChart() {
       },
       yAxis: {
         type: 'value',
-        name: 'RMSSD (ms)',
+        name: `${t('healthCharts.hrvKinds.weeklyAverage')} (ms)`,
         nameLocation: 'center',
         nameGap: 42,
         nameTextStyle: { fontSize: 11, color: '#6b7280' },

@@ -137,3 +137,21 @@ describe('renderWriteSummary', () => {
     }
   })
 })
+
+it('distinguishes confirmed health overrides and explains calendar changes in every locale', () => {
+  for (const [lang, load] of Object.entries({
+    en: 'training load',
+    de: 'Trainingsbelastung',
+    it: 'carico di allenamento',
+    es: 'carga de entrenamiento',
+    fr: 'charge d’entraînement',
+  })) {
+    const t = i18n.getFixedT(lang)
+    expect(t('account.preferences.timezoneHint')).toContain(load)
+    for (const metric of ['hrv_rmssd', 'weight_kg', 'sleep_hours']) {
+      const key = 'chatPage.confirm.summaryValues.metric.'
+      expect(i18n.exists(key + metric + '_override', { lng: lang, fallbackLng: false })).toBe(true)
+      expect(t(key + metric + '_override')).not.toBe(t(key + metric))
+    }
+  }
+})

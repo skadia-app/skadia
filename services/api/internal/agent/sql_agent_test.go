@@ -475,6 +475,7 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 	userB := uuid.NewString()
 	userC := uuid.NewString()
 	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM health_sleep WHERE user_id = $1`, userA)
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by IN ($1, $2, $3)`, userA, userB, userC)
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM object_access_scopes WHERE owner_user_id IN ($1, $2, $3)`, userA, userB, userC)
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id IN ($1, $2, $3)`, userA, userB, userC)
@@ -554,6 +555,16 @@ func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 	}
 	if got, _, err := agent.ExecuteSQL(ctx, wQuery, userB, 10); err != nil || len(got) != 0 {
 		t.Fatalf("ExecuteSQL workouts (other): got %d, err=%v, want 0", len(got), err)
+	}
+
+	// The model may use the rule for the time asleep.
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO health_sleep (user_id, calendar_date, sleep_start_utc, sleep_end_utc)
+		VALUES ($1, '2026-06-15', '2026-06-14T22:00:00Z', '2026-06-15T05:00:00Z')`, userA); err != nil {
+		t.Fatalf("insert sleep: %v", err)
+	}
+	got, _, err := agent.ExecuteSQL(ctx, `SELECT health_sleep_seconds(deep_seconds, light_seconds, rem_seconds, sleep_start_utc, sleep_end_utc) / 3600 AS hours FROM health_sleep`, userA, 10)
+	if err != nil || len(got) != 1 || fmt.Sprint(got[0]["hours"]) != "7" {
+		t.Fatalf("ExecuteSQL sleep = %v, %v, want 7 hours", got, err)
 	}
 }
 

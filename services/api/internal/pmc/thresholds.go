@@ -51,7 +51,8 @@ func (t *Thresholds) DefaultFields() []string {
 // 4. heuristics (LTHR=88% MaxHR, FTP=200W, MaxHR=190, RestingHR=60)
 //
 // Resting HR special rule: between levels 2 and 3, health_daily_summary
-// for the activity date is checked (daily RHR has priority over profile).
+// for the activity date is checked: the daily value, then the platform's
+// seven-day mean, both before the profile.
 //
 // SpeedThreshold (CSS/FTPace) has NO level 3+4 fallback — nil if not set.
 func EffectiveThresholds(ctx context.Context, db *database.DB, userID string,
@@ -88,9 +89,14 @@ func activityThresholds(ctx context.Context, db *database.DB, userID, activityID
 			return nil, err
 		}
 		summaries, err := db.GetHealthDailySummaries(ctx, userID, dateStr, dateStr)
-		if err == nil && len(summaries) > 0 && summaries[0].RestingHeartRate != nil && *summaries[0].RestingHeartRate > 0 {
-			t.RestingHR = *summaries[0].RestingHeartRate
-			t.Sources["resting_hr"] = "health_daily_summary:" + dateStr
+		if err == nil && len(summaries) > 0 {
+			if daily := summaries[0].RestingHeartRate; daily != nil && *daily > 0 {
+				t.RestingHR = *daily
+				t.Sources["resting_hr"] = "health_daily_summary:" + dateStr
+			} else if mean := summaries[0].RestingHeartRate7dAvg; mean != nil && *mean > 0 {
+				t.RestingHR = *mean
+				t.Sources["resting_hr"] = "health_daily_summary_7d_avg:" + dateStr
+			}
 		}
 	}
 

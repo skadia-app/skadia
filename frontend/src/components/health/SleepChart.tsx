@@ -52,7 +52,7 @@ export default function SleepChart({ data }: Props) {
             if (!Array.isArray(items) || items.length === 0) return ''
             const idx = data.findIndex(d => d.calendar_date === items[0].axisValueLabel)
             const entry = idx >= 0 ? data[idx] : null
-            const totalSec = (entry?.deep_seconds ?? 0) + (entry?.light_seconds ?? 0) + (entry?.rem_seconds ?? 0)
+            const totalSec = entry?.sleep_seconds ?? 0
             let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${escapeHtml(items[0].axisValueLabel)}</strong>`
             if (totalSec > 0) html += ` · ${fmtHHmm(totalSec)}`
             if (entry?.score_overall != null) html += ` · ${t('healthCharts.score', { value: entry.score_overall })}`

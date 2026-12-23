@@ -284,6 +284,7 @@ export interface Warning {
   type: string
   severity: 'info' | 'warning' | 'danger' | 'critical'
   message: string
+  message_params?: { date?: string; baseline_mean?: number; baseline_std?: number }
   value: number
   threshold: number
   explanation: string | null
@@ -311,11 +312,13 @@ export interface ActivityCluster {
 }
 
 export interface CorrelationInsight {
-  factor_a: string
-  factor_b: string
-  correlation: number
-  direction: 'positive' | 'negative' | 'neutral'
-  explanation: string | null
+  feature_a: string
+  feature_b: string
+  /** feature_b is read this many days after feature_a. */
+  lag_days: number
+  r_pearson: number
+  /** Number of days with both values. */
+  n: number
 }
 
 // === Health Data Types (from /health/* endpoints) ===
@@ -338,6 +341,7 @@ export interface HealthSpO2Entry {
 
 export interface HealthBloodPressureEntry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   systolic: number | null
   diastolic: number | null
@@ -473,7 +477,9 @@ export async function fetchInsightsClusters(params: string): Promise<ActivityClu
   return apiClient(`/analytics/insights/clusters?${params}`)
 }
 
-export async function fetchInsightsCorrelations(params: string): Promise<CorrelationInsight[]> {
+export async function fetchInsightsCorrelations(
+  params: string,
+): Promise<{ correlations: CorrelationInsight[] | null }> {
   return apiClient(`/analytics/insights/correlations?${params}`)
 }
 

@@ -23,7 +23,7 @@ func FuzzDecodeMonitoringB(f *testing.F) {
 	f.Add([]byte{0x0E, 0x10}) // truncated FIT header
 
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		_, _ = decodeMonitoringB(raw, "fuzz-user")
+		_, _ = decodeMonitoringB(raw, "fuzz-user", nil)
 		// No panic = pass
 	})
 }

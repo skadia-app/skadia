@@ -11,6 +11,8 @@ export interface HealthDailySummary {
   active_seconds: number | null
   highly_active_seconds: number | null
   resting_heart_rate: number | null
+  resting_heart_rate_origin?: 'measured' | 'unknown'
+  resting_heart_rate_7d_avg?: number
   min_heart_rate: number | null
   max_heart_rate: number | null
   total_calories: number | null
@@ -34,6 +36,8 @@ export interface HealthSleep {
   light_seconds: number | null
   rem_seconds: number | null
   awake_seconds: number | null
+  /** Time asleep. A night without stages counts from falling asleep to waking. */
+  sleep_seconds: number | null
   score_overall: number | null
   score_quality: number | null
   score_duration: number | null
@@ -47,18 +51,25 @@ export interface HealthSleep {
   created_at: string
 }
 
-export interface HealthHRVSnapshot {
+export interface HealthHRVEntry {
+  calendar_date: string
+  /** weekly_avg is the platform's weekly mean and has no rmssd_ms. */
+  series_kind: 'snapshot' | 'night_avg' | 'weekly_avg'
+  weekly_avg_ms?: number
+  /** True for the entry that counts as the value of its calendar day. */
+  is_day_value: boolean
   user_id: string
   measured_at_utc: string
   rmssd_ms: number | null
   sdrr_ms: number | null
-  time_of_day: string | null // MORNING/AFTERNOON/EVENING/NIGHT
+  time_of_day: string | null // morning/afternoon/evening/night
   source_type: string
-  created_at: string
+  created_at?: string
 }
 
 export interface HealthWeightEntry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   weight_g: number
   bmi: number | null
@@ -71,6 +82,7 @@ export interface HealthWeightEntry {
 
 export interface HealthBloodPressureEntry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   systolic: number | null
   diastolic: number | null
@@ -108,11 +120,11 @@ export interface HealthTrainingLoad {
 }
 
 export interface HealthOverview {
-  daily_summary?: HealthDailySummary
-  sleep?: HealthSleep
-  hrv?: HealthHRVSnapshot
-  weight?: HealthWeightEntry
-  readiness?: HealthReadinessScore
+  latest_daily_summary?: HealthDailySummary | null
+  latest_sleep?: HealthSleep | null
+  latest_hrv?: HealthHRVEntry | null
+  latest_weight?: HealthWeightEntry | null
+  latest_readiness?: HealthReadinessScore | null
 }
 
 // ── API Functions ─────────────────────────────────────────────────────────────
@@ -141,9 +153,9 @@ export async function fetchHealthSleep(from: string, to: string): Promise<Health
   }
 }
 
-export async function fetchHealthHRV(from: string, to: string): Promise<HealthHRVSnapshot[]> {
+export async function fetchHealthHRV(from: string, to: string): Promise<HealthHRVEntry[]> {
   try {
-    return await apiClient<HealthHRVSnapshot[]>(`/health/hrv?from=${from}&to=${to}`)
+    return await apiClient<HealthHRVEntry[]>(`/health/hrv?from=${from}&to=${to}`)
   } catch {
     return []
   }

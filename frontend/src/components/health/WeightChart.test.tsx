@@ -32,6 +32,7 @@ vi.mock('@/providers/UserProvider', () => ({
 function entry(weightG: number): HealthWeightEntry {
   return {
     user_id: 'user-1',
+    calendar_date: '2026-05-31',
     measured_at_utc: '2026-05-31T00:00:00Z',
     weight_g: weightG,
     bmi: 22.5,
