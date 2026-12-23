@@ -8343,7 +8343,8 @@
         "decideCostBelow": "Decide the fate of this booking below.",
         "replacementFollower": "This later operation affects the replacement or fill. Decide in the preview how to handle it if it remains dependent.",
         "remains": "“{{name}}” stays in your inventory. Only the mounting is undone.",
-        "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone."
+        "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone.",
+        "seriesCancelled": "This reading belongs to “{{name}}”. Keep the series to correct it, or cancel the reading as well."
       },
       "route": {
         "loadFailed": "This could not be loaded."

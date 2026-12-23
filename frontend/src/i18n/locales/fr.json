@@ -8343,7 +8343,8 @@
         "decideCostBelow": "Décide ci-dessous du sort de cette écriture.",
         "replacementFollower": "Cette opération ultérieure concerne la pièce de remplacement ou le liquide. L’aperçu te permet de traiter les dépendances restantes.",
         "remains": "« {{name}} » reste dans ton stock. Seul le montage est annulé.",
-        "remainAll": "Les {{count}} pièces restent dans ton stock. Seul le montage est annulé."
+        "remainAll": "Les {{count}} pièces restent dans ton stock. Seul le montage est annulé.",
+        "seriesCancelled": "Ce relevé appartient à « {{name}} ». Conserve la série pour le corriger ou annule aussi le relevé."
       },
       "route": {
         "loadFailed": "Le chargement a échoué."

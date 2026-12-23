@@ -8343,7 +8343,8 @@
         "decideCostBelow": "Scegli qui sotto cosa fare della registrazione.",
         "replacementFollower": "Questa operazione successiva riguarda il ricambio o il liquido. Decidi nell’anteprima come gestire le dipendenze rimanenti.",
         "remains": "«{{name}}» resta nel tuo inventario. Viene annullato solo il montaggio.",
-        "remainAll": "Tutti i {{count}} componenti restano nel tuo inventario. Viene annullato solo il montaggio."
+        "remainAll": "Tutti i {{count}} componenti restano nel tuo inventario. Viene annullato solo il montaggio.",
+        "seriesCancelled": "Questa misurazione appartiene a «{{name}}». Mantieni la serie per correggerla oppure annulla anche la misurazione."
       },
       "route": {
         "loadFailed": "Caricamento non riuscito."

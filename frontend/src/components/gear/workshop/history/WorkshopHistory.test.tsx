@@ -328,6 +328,30 @@ describe('Workshop history', () => {
     ])
   })
 
+  it('says why a reading cannot be corrected while its series is cancelled with it', () => {
+    const service = (id: string, sequence: number, data: object) =>
+      operation({ id, sequence, kind: 'service', data: { service: data } })
+    const series = service('tread', 10, {
+      series: { name: 'Profiltiefe', unit: 'mm', direction: 'decreasing', start: instant },
+    })
+    const reading = service('reading', 11, { point: { seriesId: 'tread', value: 3.5 } })
+    const careRecords = { tasks: [], series: [], events: [], points: [], operations: [series, reading], drifts: [] }
+    show({ operations: [series, reading], section: 'operations', careRecords })
+    const entry = document.querySelector<HTMLElement>('[data-operation="reading"]')!
+    fireEvent.click(within(entry).getByRole('button', { name: /Korrigieren/ }))
+    expect(confirm()).toBeEnabled()
+    const value = dialog().getByRole('textbox', { name: /Messwert/ })
+    fireEvent.change(value, { target: { value: '' } })
+    expect(confirm()).toHaveAccessibleDescription('Gib den Messwert als Zahl an.')
+    fireEvent.change(value, { target: { value: '3.5' } })
+    const decision = dialog().getByLabelText('Entscheidung zu diesem Vorgang')
+    fireEvent.change(decision, { target: { value: 'cancel' } })
+    expect(confirm()).toBeDisabled()
+    expect(confirm()).toHaveAccessibleDescription(/Dieser Messwert gehört zu „Profiltiefe“/)
+    fireEvent.change(decision, { target: { value: '' } })
+    expect(confirm()).toBeEnabled()
+  })
+
   it('leaves the later service decision to the shared preview while showing the follower', () => {
     const swap = operation({
       kind: 'move',

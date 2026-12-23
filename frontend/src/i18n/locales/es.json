@@ -8343,7 +8343,8 @@
         "decideCostBelow": "Decide más abajo qué hacer con este apunte.",
         "replacementFollower": "Esta operación posterior afecta al repuesto o al líquido. Decide en la vista previa cómo tratar las dependencias pendientes.",
         "remains": "«{{name}}» permanece en tu inventario. Solo se anula el montaje.",
-        "remainAll": "Las {{count}} piezas permanecen en tu inventario. Solo se anula el montaje."
+        "remainAll": "Las {{count}} piezas permanecen en tu inventario. Solo se anula el montaje.",
+        "seriesCancelled": "Esta medición pertenece a «{{name}}». Conserva la serie para corregirla o anula también la medición."
       },
       "route": {
         "loadFailed": "No se ha podido cargar."

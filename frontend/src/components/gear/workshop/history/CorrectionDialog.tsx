@@ -21,10 +21,14 @@ import {
   operationServices,
   relatedHistory,
   relatedPostings,
+  removedCare,
   replacementFollower,
   servicePayload,
 } from './historyModel'
 import type { HistoryChange, HistoryEdit, WorkshopHistoryProps } from './types'
+import { withoutTasks } from '../maintenance/careDependents'
+import { deletableEvent } from '../maintenance/commands'
+import { useDependentCare } from '../maintenance/useDependentCare'
 import { WorkshopDialog } from '../WorkshopDialog'
 
 type RelatedEdit = { mode: 'correct'; draft: CorrectionDraft } | { mode: 'cancel' }
@@ -50,6 +54,7 @@ interface Props
     | 'editorReadState'
     | 'editorReady'
     | 'onNeedCancellationContext'
+    | 'careRecords'
   > {
   editor: HistoryEdit
   operations: readonly WorkshopOperation[]
@@ -77,13 +82,27 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
     resolvedCorrection(item, draft, context, setSizes, now)
   const correction = mode === 'correct' ? resolve(operation, draft) : undefined
   const time = correction?.problem === undefined ? correction?.time : undefined
-  const selectedOperations = operations.filter(item => selected[item.id])
+  const [openedAt] = useState(() => new Date().toISOString())
+  // Tasks and series depend on nothing, so their removal is known before what depends on them.
+  const removed = removedCare(
+    operations.filter(item => (item.id === operation.id ? mode === 'cancel' : selected[item.id]?.mode === 'cancel')),
+    props.careRecords,
+  )
+  const removesCare = removed.tasks.length + removed.series.length > 0
+  const dependent = useDependentCare({
+    removed,
+    records: removesCare ? props.careRecords : undefined,
+    at: openedAt,
+    except: operation.id,
+  })
+  const removedWork = dependent.settled?.removedWork ?? []
+  const selectedOperations = operations.filter(item => selected[item.id] && !dependent.operationIds.has(item.id))
   const sources = [operation, ...selectedOperations]
   const related = [
     ...new Map(
       sources
         .flatMap(source => relatedHistory(source, operations, props.costs))
-        .filter(item => item.operation.id !== operation.id)
+        .filter(item => item.operation.id !== operation.id && !dependent.operationIds.has(item.operation.id))
         .map(item => [item.operation.id, item]),
     ).values(),
   ].sort((a, b) => chronological(a.operation, b.operation))
@@ -95,41 +114,54 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
   const followsReplacement = (candidate: WorkshopOperation) =>
     cancelled.some(item => replacementFollower(item, candidate))
   const knownCosts = props.costs
-  const needsCosts = cancelled.some(
-    item =>
-      !!servicePayload(item)?.event ||
-      item.data?.actions?.some(action => action.postingIds?.length || action.taskIds?.length) ||
-      !!costPayload(item)?.posting ||
-      operations.some(candidate => candidate.requestId === item.requestId && !!costPayload(candidate)?.posting),
-  )
+  const needsCosts =
+    removedWork.length > 0 ||
+    cancelled.some(
+      item =>
+        !!servicePayload(item)?.event ||
+        item.data?.actions?.some(action => action.postingIds?.length || action.taskIds?.length) ||
+        !!costPayload(item)?.posting ||
+        operations.some(candidate => candidate.requestId === item.requestId && !!costPayload(candidate)?.posting),
+    )
   const requestContext = props.onNeedCancellationContext
   useEffect(() => {
-    requestContext?.(needsCosts, false)
-  }, [needsCosts, requestContext])
+    requestContext?.(needsCosts, removesCare)
+  }, [needsCosts, removesCare, requestContext])
 
   const linked = knownCosts
     ? [
         ...new Map(
-          cancelled
-            .flatMap(item => relatedPostings(item, knownCosts, props.serviceEvents, operations))
-            .map(posting => [posting.id, posting]),
+          [
+            ...cancelled.flatMap(item => relatedPostings(item, knownCosts, props.serviceEvents, operations)),
+            ...(knownCosts.postings ?? []).filter(({ serviceId }) => removedWork.some(event => event.id === serviceId)),
+          ].map(posting => [posting.id, posting]),
         ).values(),
       ]
     : []
   const accountedFor = new Set(linked.map(posting => knownCosts?.operations?.[posting.id]))
-  const removedServices = new Set(cancelled.flatMap(item => [...operationServices(item, props.serviceEvents)]))
+  const removedServices = new Set([
+    ...cancelled.flatMap(item => [...operationServices(item, props.serviceEvents)]),
+    ...removedWork.map(event => event.id),
+  ])
   const cannotKeep = ({ serviceId }: CostPosting) =>
     !!serviceId &&
-    cancelled.some(item => item.data?.actions?.some(action => serviceId === `${item.id}:${action.partId}`))
+    (removedWork.some(event => event.id === serviceId && !deletableEvent(event)) ||
+      cancelled.some(item => item.data?.actions?.some(action => serviceId === `${item.id}:${action.partId}`)))
   const resolutionNeeded = linked.some(
     posting => !choices[posting.id] || (choices[posting.id] === 'keep' && cannotKeep(posting)),
   )
   const editable = historyEditability(operation)
+  // A corrected reading needs its series, so cancelling that here leaves nothing to correct.
+  const readingSeries = mode === 'correct' ? servicePayload(operation)?.point?.seriesId : undefined
+  const lostSeries = removed.series.find(series => series.id === readingSeries)
   function problem() {
     if (editable === 'recorded') return t('workshop.history.correction.readOnly')
     if (mode === 'correct' && editable !== 'editable') return t('workshop.history.correction.specialized')
     if (props.editorReady === false) return t('workshop.history.correction.loading')
     if (needsCosts && !knownCosts) return t('workshop.history.correction.loadingCosts')
+    if (removesCare && !dependent.settled) return t('workshop.history.correction.loading')
+    if (dependent.settled?.fixed.length) return t('workshop.care.dependents.fixed')
+    if (lostSeries) return t('workshop.history.correction.seriesCancelled', { name: lostSeries.name })
     if (correction?.problem) return t(correction.problem)
     for (const item of related) {
       const current = selected[item.operation.id]
@@ -174,9 +206,10 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
       } else {
         const resolved = resolve(operation, current.draft, now)
         if (resolved.problem !== undefined) return
-        changes.push(correctHistory(operation, resolved.time, resolved.data))
+        changes.push(correctHistory(operation, resolved.time, withoutTasks(resolved.data, removed)))
       }
     }
+    changes.push(...(dependent.settled?.changes ?? []))
     for (const posting of linked) {
       const choice = choices[posting.id]
       if (!choice) return
@@ -331,6 +364,7 @@ export function CorrectionDialog({ editor, operations, onClose, ...props }: Prop
             )}
           </section>
         )}
+        {dependent.fields}
         {props.editorReadState}
         {!!linked.length && (
           <CostDecisionFields
