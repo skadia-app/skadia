@@ -16,8 +16,8 @@ import (
 
 // fusionRefSQL is the condition for an activity a to look for partners: it has
 // GPS and is neither absorbed into a fusion nor the result of one.
-const fusionRefSQL = `a.has_gps = TRUE
-		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
+var fusionRefSQL = `a.has_gps = TRUE
+		  AND ` + NotFusionSourceSQL("a") + `
 		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id)`
 
 // fusionEffectiveEndSQL is the stored end of an activity (activitytime), or
@@ -26,44 +26,41 @@ func fusionEffectiveEndSQL(alias string) string {
 	return `NULLIF(` + strings.ReplaceAll(activitytime.StoredEndSQL, "a.", alias+".") + `, ` + alias + `.started_at)`
 }
 
-// GetFusionQueueActivities gibt Aktivitäten eines Users zurück
-// die GPS-Daten haben und noch nicht als Fusion-Quelle oder Merge-Ziel bekannt sind.
-// limit <= 0 gibt alle zurück; limit > 0 beschränkt auf die neuesten N.
-//
-// Phase 4a workshop-gate confirmed (avg 98.5% GPS overlap on group-pairs): include
-// is_group_secondary rows — they're often legitimate fusion candidates where two
-// devices recorded the same ride. User-visible outcome: group → fusion resolution
-// from the workshop queue.
-func (db *DB) GetFusionQueueActivities(ctx context.Context, userID string, limit int) ([]string, error) {
-	query := `
-		SELECT a.id
-		FROM activities a
-		WHERE a.user_id = $1
-		  AND ` + fusionRefSQL + `
-		ORDER BY a.started_at DESC`
-	var rows pgx.Rows
-	var err error
-	if limit > 0 {
-		rows, err = db.Pool.Query(ctx, query+" LIMIT $2", userID, limit)
-	} else {
-		rows, err = db.Pool.Query(ctx, query, userID)
-	}
+// fusionPartnerEligibleSQL is the condition for an activity b to be offered as
+// a partner: it has GPS and is not absorbed into a fusion. The result of a
+// fusion stays eligible, so a recording imported later joins its group. Two
+// results are not compared with each other, because a result does not look for
+// partners itself (fusionRefSQL).
+var fusionPartnerEligibleSQL = `b.has_gps = TRUE AND ` + NotFusionSourceSQL("b")
+
+// NotFusionSourceSQL is the condition for the activity alias not to be hidden
+// behind the result of a fusion.
+func NotFusionSourceSQL(alias string) string {
+	return `NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = ` + alias + `.id)`
+}
+
+// HasFusionPartners reports whether a user has an activity that looks for
+// partners and another one that could be its partner. Without both, a candidate
+// pass finds nothing.
+func (db *DB) HasFusionPartners(ctx context.Context, userID string) (bool, error) {
+	return hasFusionPartnersOn(ctx, db.Pool, userID)
+}
+
+func hasFusionPartnersOn(ctx context.Context, q Querier, userID string) (bool, error) {
+	var found bool
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM activities a
+			WHERE a.user_id = $1 AND `+fusionRefSQL+`
+			  AND EXISTS (
+			      SELECT 1 FROM activities b
+			      WHERE b.user_id = a.user_id AND b.id <> a.id AND `+fusionPartnerEligibleSQL+`
+			  )
+		)`, userID).Scan(&found)
 	if err != nil {
-		return nil, err
+		return false, fmt.Errorf("check for fusion partners: %w", err)
 	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return ids, nil
+	return found, nil
 }
 
 // GetFusionTrackIDs resolves the raw recordings of a route. A multisport
@@ -113,10 +110,8 @@ var fusionReferenceSQL = `
 // ref (see fusionReferenceSQL): GPS activities that temporally overlap with it,
 // or start within the time window when either side has no effective end.
 // Sport type is intentionally unfiltered because dual-device recordings may log
-// different sport types. Already-merged activities (merged_id) remain eligible
-// so a third device imported later can still be paired; absorbed source
-// activities (source_id) are excluded. It lists up to 10 activities, the
-// closest start time first.
+// different sport types. It lists up to 10 activities, the closest start time
+// first.
 // $2 is the time window and $3 the result of maxFusionDurationSec, in seconds.
 var fusionPartnersSQL = `
         SELECT b.id
@@ -125,7 +120,7 @@ var fusionPartnersSQL = `
         WHERE b.user_id = ref.user_id
           -- Never compare a recording with itself, its legs or their siblings.
           AND COALESCE(b.parent_id, b.id) <> ref.recording_id
-          AND b.has_gps = TRUE
+          AND ` + fusionPartnerEligibleSQL + `
           -- Lossless index range bounds on (user_id, started_at):
           -- no activity with duration <= $3 can overlap ref if it started earlier
           -- than ref.started_at - max($3, $2), and no activity can overlap ref or
@@ -135,7 +130,6 @@ var fusionPartnersSQL = `
               COALESCE(ref.eff_end, ref.started_at),
               ref.started_at + ($2::bigint * INTERVAL '1 second')
           )
-          AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
           AND (
             -- Temporal overlap when both activities have an effective end.
             -- Require at least 25% overlap of the shorter activity AND a minimum absolute
@@ -405,9 +399,9 @@ func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limi
 	return result, nil
 }
 
-// SyncEmptyFusionCandidatesIfUnchanged applies an empty pass when a user has
-// fewer than two eligible GPS activities, no running fusion_queue_compute job,
-// and no newer invalidation has occurred since expectedInvalidationSeq.
+// SyncEmptyFusionCandidatesIfUnchanged applies an empty pass when a user has no
+// possible pair (HasFusionPartners), no running fusion_queue_compute job, and
+// no newer invalidation has occurred since expectedInvalidationSeq.
 // Returns true if the cache is computed now, or false if skipped because state
 // changed concurrently or locked rows prevented a full sync.
 func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID string, expectedInvalidationSeq int64) (bool, error) {
@@ -449,21 +443,9 @@ func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID s
 		return false, nil
 	}
 
-	var eligibleCount int
-	if err := tx.QueryRow(ctx,
-		`SELECT COUNT(*) FROM (
-			SELECT 1
-			FROM activities a
-			WHERE a.user_id = $1
-			  AND `+fusionRefSQL+`
-			LIMIT 2
-		) s`,
-		userID,
-	).Scan(&eligibleCount); err != nil {
-		return false, fmt.Errorf("count eligible fusion activities: %w", err)
-	}
-	if eligibleCount >= 2 {
-		return false, nil
+	possible, err := hasFusionPartnersOn(ctx, tx, userID)
+	if err != nil || possible {
+		return false, err
 	}
 
 	outcome, err := applyFusionPassTx(ctx, tx, userID, FusionPass{InvalidationSeq: expectedInvalidationSeq}, nil)

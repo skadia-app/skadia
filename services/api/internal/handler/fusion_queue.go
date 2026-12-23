@@ -274,23 +274,22 @@ func (h *Handler) MaybeTriggerFusionQueueCompute(ctx context.Context, userID str
 
 // triggerFusionQueueCompute enqueues a background fusion-queue recompute job using an
 // already-loaded FusionCacheState. It returns true when a recompute job is running
-// (newly started or already in progress), and false when skipped, fast-pathed (< 2
-// eligible activities), or deferred by the trailing debounce window.
+// (newly started or already in progress), and false when skipped, fast-pathed (no
+// possible pair), or deferred by the trailing debounce window.
 func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, state database.FusionCacheState, forceImmediate bool) bool {
 	if !state.Stale || shutdown.IsClosed() {
 		return false
 	}
 
-	// Fast-path when fewer than 2 eligible GPS activities exist: no fusion pair can
-	// exist, so atomically clear any stale non-dismissed cache entries and advance
-	// fusion_computed_seq synchronously without creating a background_jobs row or
-	// notification.
-	sampleIDs, err := h.DB.GetFusionQueueActivities(ctx, userID, 2)
+	// Fast-path when no pair can exist: atomically clear any stale non-dismissed
+	// cache entries and advance fusion_computed_seq synchronously without creating
+	// a background_jobs row or notification.
+	hasPartners, err := h.DB.HasFusionPartners(ctx, userID)
 	if err != nil {
-		slog.Warn("fusion queue compute: count candidate activities failed", "user_id", userID, "error", err)
+		slog.Warn("fusion queue compute: check for partners failed", "user_id", userID, "error", err)
 		return false
 	}
-	if len(sampleIDs) < 2 {
+	if !hasPartners {
 		running, err := h.DB.HasRunningJob(ctx, userID, "fusion_queue_compute")
 		if err != nil {
 			slog.Warn("fusion queue compute: check running job failed", "user_id", userID, "error", err)
@@ -834,8 +833,8 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 //
 // Answers 202 {"computing": bool} like GetFusionQueue. A job that is already
 // running does the rescan in its next pass or leaves it to a job that follows;
-// no second one runs at the same time. With
-// fewer than two recordings there is nothing to compare and computing is false.
+// no second one runs at the same time. Without a possible pair there is
+// nothing to compare and computing is false.
 func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {

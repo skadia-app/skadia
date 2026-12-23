@@ -59,6 +59,8 @@ func (h *Handler) GetFusionCandidates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The user picks from this list, so it is wider than the candidate search:
+	// also recordings without GPS and without overlap, by start time only.
 	rows, err := h.DB.Pool.Query(r.Context(), `
 		SELECT
 			b.id,
@@ -93,7 +95,7 @@ func (h *Handler) GetFusionCandidates(w http.ResponseWriter, r *http.Request) {
 			ON b.user_id = a.user_id
 			AND b.id != a.id
 			AND ABS(EXTRACT(EPOCH FROM (b.started_at - a.started_at))) <= $4
-			AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
+			AND `+database.NotFusionSourceSQL("b")+`
 			AND b.is_group_secondary = FALSE
 		WHERE a.id = $1 AND a.user_id = $5
 		ORDER BY ABS(EXTRACT(EPOCH FROM (b.started_at - a.started_at)))
