@@ -178,3 +178,44 @@ func TestSwapGivesPosition(t *testing.T) {
 		})
 	}
 }
+
+// Gear with a layout names the position of a part itself when only one takes
+// it. Where it offers several, or another part is there, the user chooses.
+func TestWorkshopCompatSettlesPosition(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	ctx := t.Context()
+	f.exec(t, `UPDATE gear SET attributes='{"bike.speeds":12,"bike.drivetrain_type":"chain_derailleur"}' WHERE id=$1`, f.gear)
+	chains := []string{insertComponentForUsageTest(t, db, f.gear, "Chain A"), insertComponentForUsageTest(t, db, f.gear, "Chain B")}
+	f.exec(t, `UPDATE gear_components SET type_key='bike.chain',attributes='{"bike.speeds":12}' WHERE gear_id=$1`, f.gear)
+	// A rotation makes the takeover record the layout of the gear.
+	if _, err := db.CreateChainRotation(ctx, f.owner, f.gear, &ChainRotationGroupCreate{Name: "Road", ComponentIDs: chains}); err != nil {
+		t.Fatal(err)
+	}
+	other := insertGearForUsageTest(t, db, f.owner, "Reserve")
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	if f.snapshot(t).projection.DefinitionAt(workshopGear(f.gear), time.Now()).Template == nil {
+		t.Fatal("the gear has no layout")
+	}
+	saddle := f.part(t, f.gear, "Saddle", "bike.saddle")
+	slot := f.place(t, saddle).Slot
+	if slot == "" {
+		t.Fatal("no position for the saddle")
+	}
+	_, err := db.CreateComponent(ctx, f.gear, &model.GearComponentCreate{Name: "Saddle B", Type: "bike.saddle"})
+	wantConflict(t, WorkshopConflictMount, err)
+	spare := f.part(t, other, "Saddle C", "bike.saddle")
+	wantConflict(t, WorkshopConflictMount, db.TransferComponent(ctx, spare, other, f.gear))
+	if err := db.RemoveComponent(ctx, saddle); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TransferComponent(ctx, spare, other, f.gear); err != nil || f.place(t, spare).Slot != slot {
+		t.Fatalf("transfer to the free position: %+v %v", f.place(t, spare), err)
+	}
+	_, err = db.CreateComponent(ctx, f.gear, &model.GearComponentCreate{Name: "Tyre", Type: "bike.tire"})
+	if !IsWorkshopPreviewRequired(err) {
+		t.Fatalf("two positions for a tyre: %v", err)
+	}
+}
