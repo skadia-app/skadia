@@ -128,6 +128,8 @@ export interface MeData {
   registration_source?: string
   locale: SupportedLanguage
   units: UnitSystem
+  /** ISO code offered for new amounts, if the account sets one. */
+  currency?: string | null
   timezone?: string
 }
 
@@ -509,6 +511,8 @@ export interface UpdateMeData {
   display_name?: string
   locale?: SupportedLanguage
   units?: UnitSystem
+  /** An empty code removes the default. */
+  currency?: string
   timezone?: string
 }
 
