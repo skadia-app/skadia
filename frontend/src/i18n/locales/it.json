@@ -7096,6 +7096,8 @@
         "loadFailed": "Impossibile caricare i documenti disponibili.",
         "downloading": "Download in corso…",
         "downloadFailed": "Impossibile scaricare il giustificativo.",
+        "evidenceOnly": "Il collegamento giustifica una registrazione esistente senza aggiungere una spesa.",
+        "requiresSplit": "Ripartisci il giustificativo per riconciliare più importi registrati.",
         "split": "Giustificativo ripartito",
         "deleted": "Giustificativo eliminato",
         "unnamed": "Giustificativo senza nome"
@@ -7128,7 +7130,9 @@
         "receiptUsed": "Questo giustificativo appartiene già a un’altra registrazione. Ripartiscilo o scegline un altro.",
         "splitRest": "Del giustificativo ripartito restano {{amount}}. L’importo non può essere più alto e deve essere nella stessa valuta.",
         "splitUnpriced": "Un giustificativo ripartito è adatto solo a una registrazione con importo. Inserisci l’importo o deseleziona il giustificativo.",
-        "posting": "Scegli la registrazione."
+        "receiptCurrency": "L’importo sul giustificativo non ha una valuta.",
+        "posting": "Scegli la registrazione.",
+        "linked": "Il giustificativo appartiene già a questa registrazione."
       }
     },
     "rotation": {

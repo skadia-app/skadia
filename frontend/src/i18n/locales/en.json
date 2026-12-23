@@ -7096,6 +7096,8 @@
         "loadFailed": "Could not load available documents.",
         "downloading": "Downloading…",
         "downloadFailed": "Could not download the receipt.",
+        "evidenceOnly": "This link provides evidence for an existing booking without adding an expense.",
+        "requiresSplit": "Use a split to reconcile multiple booked amounts on this receipt.",
         "split": "Allocated receipt",
         "deleted": "Receipt deleted",
         "unnamed": "Receipt without a name"
@@ -7128,7 +7130,9 @@
         "receiptUsed": "This receipt already belongs to another booking. Split it or choose a different receipt.",
         "splitRest": "The split receipt has {{amount}} left. The amount cannot be higher and needs the same currency.",
         "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt.",
-        "posting": "Choose the booking."
+        "receiptCurrency": "The amount on the receipt has no currency.",
+        "posting": "Choose the booking.",
+        "linked": "The receipt already belongs to this booking."
       }
     },
     "rotation": {

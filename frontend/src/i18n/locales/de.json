@@ -7096,6 +7096,8 @@
         "loadFailed": "Die verfügbaren Dokumente konnten nicht geladen werden.",
         "downloading": "Download läuft…",
         "downloadFailed": "Der Beleg konnte nicht heruntergeladen werden.",
+        "evidenceOnly": "Diese Verknüpfung belegt eine bestehende Buchung, ohne eine Ausgabe hinzuzufügen.",
+        "requiresSplit": "Verwende die Aufteilung, um mehrere gebuchte Beträge auf diesem Beleg abzugleichen.",
         "split": "Aufgeteilter Beleg",
         "deleted": "Beleg gelöscht",
         "unnamed": "Beleg ohne Namen"
@@ -7128,7 +7130,9 @@
         "receiptUsed": "Dieser Beleg gehört schon zu einer anderen Buchung. Teile ihn auf oder wähle einen anderen Beleg.",
         "splitRest": "Von dem aufgeteilten Beleg sind noch {{amount}} offen. Der Betrag darf nicht höher sein und braucht dieselbe Währung.",
         "splitUnpriced": "Ein aufgeteilter Beleg passt nur zu einer Buchung mit Betrag. Gib den Betrag an oder wähle den Beleg ab.",
-        "posting": "Wähle eine Buchung aus."
+        "receiptCurrency": "Der Betrag auf dem Beleg hat keine Währung.",
+        "posting": "Wähle eine Buchung aus.",
+        "linked": "Der Beleg gehört schon zu dieser Buchung."
       }
     },
     "rotation": {

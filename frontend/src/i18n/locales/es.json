@@ -7096,6 +7096,8 @@
         "loadFailed": "No se han podido cargar los documentos disponibles.",
         "downloading": "Descargando…",
         "downloadFailed": "No se ha podido descargar el justificante.",
+        "evidenceOnly": "Este vínculo justifica un apunte existente sin añadir un gasto.",
+        "requiresSplit": "Divide el justificante para cuadrar los distintos importes registrados.",
         "split": "Justificante dividido",
         "deleted": "Justificante eliminado",
         "unnamed": "Justificante sin nombre"
@@ -7128,7 +7130,9 @@
         "receiptUsed": "Este justificante ya pertenece a otro apunte. Divídelo o elige otro.",
         "splitRest": "Del justificante dividido quedan {{amount}}. El importe no puede ser mayor y debe estar en la misma moneda.",
         "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante.",
-        "posting": "Elige el apunte."
+        "receiptCurrency": "El importe del justificante no tiene moneda.",
+        "posting": "Elige el apunte.",
+        "linked": "El justificante ya pertenece a este apunte."
       }
     },
     "rotation": {

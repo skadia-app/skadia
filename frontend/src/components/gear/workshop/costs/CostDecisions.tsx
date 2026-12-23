@@ -1,10 +1,20 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { GearDocument } from '@/api/types'
-import { compareChangeInstants } from '../changeTimeValue'
-import type { CostPosting, CostReceipt } from '@/api/workshop'
+import { parseCurrency } from '@/lib/currency'
+import { compareChangeInstants, keptTime } from '../changeTimeValue'
+import type { CostPosting, CostReceipt, WorkshopCostView } from '@/api/workshop'
 import { CareForm, fieldClass, inputClass, mutedClass } from '../controls'
-import { costCommand, costTarget, costTargetKey, formatCostAmount, postingDecision } from './ledgerCommands'
+import {
+  costCommand,
+  costTarget,
+  costTargetKey,
+  createReceipt,
+  editPosting,
+  formatCostAmount,
+  postingDecision,
+  postingTime,
+} from './ledgerCommands'
 import { usePostingLabel } from './PostingEditor'
 import { ReceiptLinks } from './ReceiptControls'
 import type { CostCancellation, CostChange, CostRow } from './types'
@@ -154,6 +164,89 @@ export function MergeDuplicate({
           ))}
         </select>
       </label>
+    </CareForm>
+  )
+}
+
+export function AttachEvidence({
+  receiptId,
+  ledger,
+  rows,
+  zone,
+  documents,
+  onReview,
+  onClose,
+}: Actions & {
+  receiptId: string
+  ledger: WorkshopCostView
+  rows: readonly CostRow[]
+  zone: string
+  documents?: readonly GearDocument[]
+}) {
+  const { t } = useTranslation()
+  const postingLabel = usePostingLabel(rows, zone)
+  const [id, setId] = useState('')
+  const receipt = ledger.receipts?.find(item => item.id === receiptId)
+  const postings = ledger.postings ?? []
+  const activeCharges = postings.filter(item => item.state === 'booked' && item.receiptIds?.includes(receiptId))
+  const candidates = postings.filter(
+    item =>
+      !!item.at &&
+      item.state !== 'ambiguous' &&
+      (item.state !== 'booked' ||
+        (!!item.at &&
+          !!item.currency &&
+          !!(item.payerGearId || item.storage) &&
+          (activeCharges.length === 0 || (activeCharges.length === 1 && activeCharges[0].id === item.id)))),
+  )
+  const selected = candidates.find(item => item.id === id)
+  const alreadyLinked = selected?.receiptIds?.includes(receiptId)
+  const currency = parseCurrency(receipt?.currency ?? '')
+  const canClassify = !receipt?.amount || !!currency
+  const needsSplit = !!receipt?.split || (!!receipt?.ambiguous && activeCharges.length > 1)
+  const problem = needsSplit
+    ? t('workshop.costs.receipts.requiresSplit')
+    : !selected
+      ? t('workshop.costs.problems.posting')
+      : alreadyLinked && !(receipt?.ambiguous && canClassify)
+        ? t(receipt?.ambiguous ? 'workshop.costs.problems.receiptCurrency' : 'workshop.costs.problems.linked')
+        : undefined
+
+  return (
+    <CareForm
+      problem={problem}
+      onClose={onClose}
+      onSubmit={event => {
+        event.preventDefault()
+        if (problem || !selected) return
+        const now = new Date().toISOString()
+        const recorded = postingTime(selected, ledger)
+        const changes: CostChange[] = []
+        if (!receipt || (receipt.ambiguous && canClassify)) {
+          changes.push(createReceipt({ id: receiptId, amount: receipt?.amount, currency }, now, ledger))
+        }
+        if (!alreadyLinked) {
+          changes.push(editPosting(ledger, selected, { receiptIds: [receiptId] }, recorded ? keptTime(recorded) : now))
+        }
+        onReview(changes)
+      }}
+    >
+      <ReceiptLinks ids={[receiptId]} documents={documents} />
+      <p className={mutedClass}>{t('workshop.costs.receipts.evidenceOnly')}</p>
+      <label className={fieldClass}>
+        {t('workshop.costs.fields.posting')}
+        <select className={inputClass} required value={id} onChange={event => setId(event.target.value)}>
+          <option value="">{t('workshop.costs.fields.choosePosting')}</option>
+          {candidates.map(item => (
+            <option key={item.id} value={item.id}>
+              {postingLabel(item)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {activeCharges.length > 1 && !needsSplit && (
+        <p className={mutedClass}>{t('workshop.costs.receipts.requiresSplit')}</p>
+      )}
     </CareForm>
   )
 }
