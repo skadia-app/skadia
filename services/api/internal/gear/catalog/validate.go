@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
 func (r Registry) Validate() error {
@@ -119,7 +121,7 @@ func (r Registry) validatePart(key string, p PartDefaults) error {
 			return fmt.Errorf("invalid synonym")
 		}
 	}
-	return nil
+	return validateDefaults(p.Metrics, p.Tasks)
 }
 
 func validLabels(labels Labels) bool {
@@ -147,3 +149,39 @@ func Unique(keys []string) bool {
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+func validateDefaults(metrics []string, tasks []TaskDefault) error {
+	if !Unique(metrics) {
+		return fmt.Errorf("invalid or duplicate metrics")
+	}
+	for _, metric := range metrics {
+		// Elapsed days are no reading to show, but recorded catalogs may list them.
+		if !gearmetrics.Metric(metric).Is(gearmetrics.Counter | gearmetrics.Derived | gearmetrics.Interval) {
+			return fmt.Errorf("unknown metric %q", metric)
+		}
+	}
+	seen := map[string]bool{}
+	for _, t := range tasks {
+		if seen[t.Key] || t.Key == "" || !validLabels(t.Labels) || len(t.Conditions) == 0 {
+			return fmt.Errorf("invalid or duplicate task %q", t.Key)
+		}
+		seen[t.Key] = true
+		if !ValidWarningPercent(t.WarningPercent) {
+			return fmt.Errorf("invalid warning percent on %q", t.Key)
+		}
+		limits := map[string]bool{}
+		for _, c := range t.Conditions {
+			lead := 0
+			if c.Lead != nil {
+				if lead = *c.Lead; lead == 0 {
+					return fmt.Errorf("empty lead on %q", t.Key)
+				}
+			}
+			if err := ValidateCondition(c.Metric, c.Limit, lead); err != nil || limits[c.Metric] {
+				return fmt.Errorf("invalid or duplicate condition %q on %q: %w", c.Metric, t.Key, err)
+			}
+			limits[c.Metric] = true
+		}
+	}
+	return nil
+}

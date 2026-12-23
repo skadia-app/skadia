@@ -6,6 +6,8 @@ import "github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 
 type PartDefaults = catalog.PartDefaults
 type MeasurementDefault = catalog.MeasurementDefault
+type TaskDefault = catalog.TaskDefault
+type TaskCondition = catalog.TaskCondition
 
 // ShowWhenSpec describes the condition under which a field is visible and validated.
 type ShowWhenSpec struct {
@@ -4504,6 +4506,18 @@ var Schema = GearSchema{
 						Direction: "decreasing",
 					},
 				},
+				Tasks: []catalog.TaskDefault{
+					catalog.TaskDefault{
+						Key:    "inspect",
+						Labels: catalog.Labels{"de": "Prüfen", "en": "Inspect", "es": "Inspeccionar", "fr": "Contrôler", "it": "Controllare"},
+						Conditions: []catalog.TaskCondition{
+							catalog.TaskCondition{
+								Metric: "moving_time_s",
+								Limit:  108000,
+							},
+						},
+					},
+				},
 			},
 		},
 		{
@@ -4624,6 +4638,18 @@ var Schema = GearSchema{
 						UnitGroup: "length",
 						Unit:      "mm",
 						Direction: "decreasing",
+					},
+				},
+				Tasks: []catalog.TaskDefault{
+					catalog.TaskDefault{
+						Key:    "inspect",
+						Labels: catalog.Labels{"de": "Prüfen", "en": "Inspect", "es": "Inspeccionar", "fr": "Contrôler", "it": "Controllare"},
+						Conditions: []catalog.TaskCondition{
+							catalog.TaskCondition{
+								Metric: "elapsed_days",
+								Limit:  90,
+							},
+						},
 					},
 				},
 			},
@@ -5073,6 +5099,18 @@ var Schema = GearSchema{
 				},
 				QuantityAttribute: "volume",
 				SourceGearType:    "bike.consumable.tire_sealant",
+				Tasks: []catalog.TaskDefault{
+					catalog.TaskDefault{
+						Key:    "check_level",
+						Labels: catalog.Labels{"de": "Füllstand prüfen", "en": "Check level", "es": "Comprobar el nivel", "fr": "Vérifier le niveau", "it": "Controllare il livello"},
+						Conditions: []catalog.TaskCondition{
+							catalog.TaskCondition{
+								Metric: "elapsed_days",
+								Limit:  90,
+							},
+						},
+					},
+				},
 			},
 		},
 		{

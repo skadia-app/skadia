@@ -19,6 +19,8 @@ func RenderGo(schema *Schema) ([]byte, error) {
 
 type PartDefaults = catalog.PartDefaults
 type MeasurementDefault = catalog.MeasurementDefault
+type TaskDefault = catalog.TaskDefault
+type TaskCondition = catalog.TaskCondition
 
 `)
 

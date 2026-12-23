@@ -2803,6 +2803,10 @@ component_types:
           unit_group: length
           unit: mm
           direction: decreasing
+      tasks:
+        - key: inspect
+          labels: {de: Prüfen, en: Inspect, fr: Contrôler, it: Controllare, es: Inspeccionar}
+          conditions: [{metric: moving_time_s, limit: 108000}]
     label_de: Reifen
     labels: {de: Reifen, en: Tire, fr: Pneu, it: Pneumatico, es: Neumático}
     subtype_keys: [bike.front_tire, bike.rear_tire]
@@ -2889,6 +2893,10 @@ component_types:
           unit_group: length
           unit: mm
           direction: decreasing
+      tasks:
+        - key: inspect
+          labels: {de: Prüfen, en: Inspect, fr: Contrôler, it: Controllare, es: Inspeccionar}
+          conditions: [{metric: elapsed_days, limit: 90}]
     label_de: Bremsbeläge
     labels: {de: Bremsbeläge, en: Brake pads, fr: Plaquettes de frein, it: Pastiglie freno, es: Pastillas de freno}
     subtype_keys: [bike.front_brake_pads, bike.rear_brake_pads]
@@ -3158,6 +3166,10 @@ component_types:
       source_gear_type: bike.consumable.tire_sealant
       synonyms:
         - {de: Tubeless Milch, en: Sealant fluid, fr: Liquide préventif, it: Liquido sigillante, es: Líquido sellante}
+      tasks:
+        - key: check_level
+          labels: {de: Füllstand prüfen, en: Check level, fr: Vérifier le niveau, it: Controllare il livello, es: Comprobar el nivel}
+          conditions: [{metric: elapsed_days, limit: 90}]
     label_de: Dichtmilch
     labels: {de: Dichtmilch, en: Tubeless sealant, fr: Préventif tubeless, it: Sigillante tubeless, es: Sellante tubeless}
     attribute_keys: [quantity, volume]

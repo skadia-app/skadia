@@ -105,17 +105,32 @@ export interface MeasurementDefault {
   limit?: number;
 }
 
+export interface TaskCondition {
+  metric: string;
+  limit: number;
+  lead?: number;
+}
+
+export interface TaskDefault {
+  key: string;
+  labels: LocalizedString;
+  conditions: TaskCondition[];
+  warningPercent?: number;
+}
+
 export interface PartDefaults {
   behavior?: 'reusable' | 'set' | 'fill';
   icon?: string;
   scopes?: string[];
   mountsOn?: string[];
   synonyms?: LocalizedString[];
+  metrics?: string[];
   quantityAttribute?: string;
   sourceGearType?: string;
   speedAttribute?: string;
   rotationMeasurement?: string;
   measurements?: MeasurementDefault[];
+  tasks?: TaskDefault[];
 }
 
 export interface ComponentType {
@@ -18057,6 +18072,24 @@ export const gearSchema: GearSchema = {
             "unit": "mm",
             "direction": "decreasing"
           }
+        ],
+        "tasks": [
+          {
+            "key": "inspect",
+            "labels": {
+              "de": "Prüfen",
+              "en": "Inspect",
+              "es": "Inspeccionar",
+              "fr": "Contrôler",
+              "it": "Controllare"
+            },
+            "conditions": [
+              {
+                "metric": "moving_time_s",
+                "limit": 108000
+              }
+            ]
+          }
         ]
       },
       "key": "bike.tire",
@@ -18362,6 +18395,24 @@ export const gearSchema: GearSchema = {
             "unitGroup": "length",
             "unit": "mm",
             "direction": "decreasing"
+          }
+        ],
+        "tasks": [
+          {
+            "key": "inspect",
+            "labels": {
+              "de": "Prüfen",
+              "en": "Inspect",
+              "es": "Inspeccionar",
+              "fr": "Contrôler",
+              "it": "Controllare"
+            },
+            "conditions": [
+              {
+                "metric": "elapsed_days",
+                "limit": 90
+              }
+            ]
           }
         ]
       },
@@ -19368,7 +19419,25 @@ export const gearSchema: GearSchema = {
           }
         ],
         "quantityAttribute": "volume",
-        "sourceGearType": "bike.consumable.tire_sealant"
+        "sourceGearType": "bike.consumable.tire_sealant",
+        "tasks": [
+          {
+            "key": "check_level",
+            "labels": {
+              "de": "Füllstand prüfen",
+              "en": "Check level",
+              "es": "Comprobar el nivel",
+              "fr": "Vérifier le niveau",
+              "it": "Controllare il livello"
+            },
+            "conditions": [
+              {
+                "metric": "elapsed_days",
+                "limit": 90
+              }
+            ]
+          }
+        ]
       },
       "key": "bike.tubeless_sealant",
       "labelDe": "Dichtmilch",

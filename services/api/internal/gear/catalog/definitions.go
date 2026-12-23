@@ -20,11 +20,13 @@ type PartDefaults struct {
 	// that offers a position there, e.g. a chainring on crank arms.
 	MountsOn            []string             `yaml:"mounts_on" json:"mountsOn,omitempty"`
 	Synonyms            []Labels             `yaml:"synonyms" json:"synonyms,omitempty"`
+	Metrics             []string             `yaml:"metrics" json:"metrics,omitempty"`
 	QuantityAttribute   string               `yaml:"quantity_attribute" json:"quantityAttribute,omitempty"`
 	SourceGearType      string               `yaml:"source_gear_type" json:"sourceGearType,omitempty"`
 	SpeedAttribute      string               `yaml:"speed_attribute" json:"speedAttribute,omitempty"`
 	RotationMeasurement string               `yaml:"rotation_measurement" json:"rotationMeasurement,omitempty"`
 	Measurements        []MeasurementDefault `yaml:"measurements" json:"measurements,omitempty"`
+	Tasks               []TaskDefault        `yaml:"tasks" json:"tasks,omitempty"`
 }
 
 // Values of PartDefaults.Behavior.
@@ -47,8 +49,21 @@ type MeasurementDefault struct {
 	Limit     *float64 `yaml:"limit" json:"limit,omitempty"`
 }
 
+type TaskDefault struct {
+	Key            string          `yaml:"key" json:"key"`
+	Labels         Labels          `yaml:"labels" json:"labels"`
+	Conditions     []TaskCondition `yaml:"conditions" json:"conditions"`
+	WarningPercent *float64        `yaml:"warning_percent" json:"warningPercent,omitempty"`
+}
+
+type TaskCondition struct {
+	Metric string  `yaml:"metric" json:"metric"`
+	Limit  float64 `yaml:"limit" json:"limit"`
+	Lead   *int    `yaml:"lead" json:"lead,omitempty"`
+}
+
 // Inherit fills missing defaults without changing either source. Named
-// measurements are independently replaceable by stable key.
+// measurements and tasks are independently replaceable by stable key.
 func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 	p.Behavior = cmp.Or(p.Behavior, parent.Behavior)
 	p.Icon = cmp.Or(p.Icon, parent.Icon)
@@ -62,6 +77,9 @@ func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 	if p.MountsOn == nil {
 		p.MountsOn = parent.MountsOn
 	}
+	if p.Metrics == nil {
+		p.Metrics = parent.Metrics
+	}
 	if len(parent.Synonyms) > 0 {
 		p.Synonyms = slices.Clone(p.Synonyms)
 		for _, label := range parent.Synonyms {
@@ -71,6 +89,7 @@ func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 		}
 	}
 	p.Measurements = inheritNamed(p.Measurements, parent.Measurements, func(m MeasurementDefault) string { return m.Key })
+	p.Tasks = inheritNamed(p.Tasks, parent.Tasks, func(t TaskDefault) string { return t.Key })
 	return p
 }
 

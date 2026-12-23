@@ -122,17 +122,32 @@ export interface MeasurementDefault {
   limit?: number;
 }
 
+export interface TaskCondition {
+  metric: string;
+  limit: number;
+  lead?: number;
+}
+
+export interface TaskDefault {
+  key: string;
+  labels: LocalizedString;
+  conditions: TaskCondition[];
+  warningPercent?: number;
+}
+
 export interface PartDefaults {
   behavior?: 'reusable' | 'set' | 'fill';
   icon?: string;
   scopes?: string[];
   mountsOn?: string[];
   synonyms?: LocalizedString[];
+  metrics?: string[];
   quantityAttribute?: string;
   sourceGearType?: string;
   speedAttribute?: string;
   rotationMeasurement?: string;
   measurements?: MeasurementDefault[];
+  tasks?: TaskDefault[];
 }
 
 export interface ComponentType {
