@@ -19,7 +19,7 @@ import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import ColorPicker from '@/components/ColorPicker'
-import { customMarkerColor } from '@/lib/cssColor'
+import { customMarkerColor, isHexColor } from '@/lib/cssColor'
 import { ModalShell } from '@/components/ui/ModalShell'
 
 interface Props {
@@ -37,7 +37,8 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
   const [editingMarker, setEditingMarker] = useState<CustomMapMarker | null>(null)
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
-  const [editColor, setEditColor] = useState<string>('')
+  // null: the marker has no color of its own.
+  const [editColor, setEditColor] = useState<string | null>(null)
   const [editSaving, setEditSaving] = useState(false)
   const [expandedMapID, setExpandedMapID] = useState<string | null>(null)
   const [showNewForm, setShowNewForm] = useState(false)
@@ -55,6 +56,9 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
     enabled: !!expandedMapID,
   })
   const imageFileID = expandedMarkers.find(marker => marker.id === editingMarker?.id)?.image_file_id
+  const editingMapColor = maps.find(map => map.id === editingMarker?.map_id)?.color
+  // A stored value that is not a hex color is shown like no color.
+  const storedColor = isHexColor(editingMarker?.color) ? editingMarker.color : null
 
   const createMapMutation = useMutation({
     mutationFn: (req: { name: string; color: string }) => createCustomMap(req),
@@ -267,8 +271,7 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
                             setEditingMarker(marker)
                             setEditName(marker.name)
                             setEditDescription(marker.description ?? '')
-                            // A stored value that is not a hex color starts as the default.
-                            setEditColor(customMarkerColor(marker.color, map.color))
+                            setEditColor(isHexColor(marker.color) ? marker.color : null)
                           }}
                         >
                           {marker.name}
@@ -397,8 +400,17 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
 
           <div className="flex items-center gap-2">
             <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('map.customMapPanel.color')}:</span>
-            <ColorPicker value={editColor} onChange={setEditColor} />
+            <ColorPicker value={customMarkerColor(editColor, editingMapColor)} onChange={setEditColor} />
           </div>
+          <label className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 cursor-pointer">
+            <input
+              type="checkbox"
+              className="accent-accent-DEFAULT"
+              checked={editColor === null}
+              onChange={e => setEditColor(e.target.checked ? null : customMarkerColor(storedColor, editingMapColor))}
+            />
+            {t('map.customMapPanel.useMapColor')}
+          </label>
 
           <label className="flex items-center gap-1.5 text-xs text-neutral-500 hover:text-accent-DEFAULT cursor-pointer">
             <input
@@ -430,7 +442,9 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
                   await updateCustomMapMarker(editingMarker.map_id, editingMarker.id, {
                     name: editName.trim(),
                     description: editDescription.trim() || undefined,
-                    color: editColor,
+                    // Sent only when it differs from the stored value, so saving never pins the
+                    // map color. A stored value that is not a hex color is removed.
+                    color: editColor === (editingMarker.color ?? null) ? undefined : editColor,
                   })
                   queryClient.invalidateQueries({ queryKey: ['custom-map-markers', editingMarker.map_id] })
                   queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
