@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -103,6 +104,35 @@ func TestBuildAllTilesStoppedKeepsOldTile(t *testing.T) {
 	}
 	if matches, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(matches) != 0 {
 		t.Fatalf("temporary files left: %v", matches)
+	}
+}
+
+// unreadableCoverage stands for coverage files that exist but are damaged.
+type unreadableCoverage struct{}
+
+func (unreadableCoverage) SampleWay(orb.LineString) CoverageData { return CoverageData{} }
+func (unreadableCoverage) PreloadTile(context.Context, uint32) error {
+	return errUnreadableCoverage
+}
+
+var errUnreadableCoverage = errors.New("damaged file")
+
+// Without readable coverage a tile would lose its weights, so the old one
+// stays.
+func TestBuildAllTilesUnreadableCoverageKeepsOldTile(t *testing.T) {
+	pool := testdb.Open(t)
+	tileID, bbox := insertTestWay(t)
+	dir := t.TempDir()
+	path := TileFilePath(dir, tileID)
+	if err := os.WriteFile(path, []byte("old tile"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := BuildAllTilesOpts(t.Context(), pool, dir, nil, unreadableCoverage{}, TileBuildOptions{FilterBBox: bbox, Force: true, Workers: 1})
+	if !errors.Is(err, errUnreadableCoverage) {
+		t.Fatalf("err = %v, want the coverage error", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "old tile" {
+		t.Fatalf("old tile lost: %q %v", got, err)
 	}
 }
 

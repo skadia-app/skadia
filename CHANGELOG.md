@@ -213,6 +213,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When you choose the sport of a group of recordings or mark it as virtual, also while merging them, the heatmap, records and library files of its recordings follow.
 - Publishing a route as a course answers with `400` instead of a server error if no course accepts its sport.
 - Processing a manually entered activity again keeps a description you changed or removed. Descriptions removed before this update cannot be told apart from missing ones, so they come back once.
+- Building routing tiles stops with an error when the surroundings data of an area is damaged. Before, the tiles lost the weights for forest, water, noise and traffic without a message. The existing tiles stay in use.
 
 ### Security
 
