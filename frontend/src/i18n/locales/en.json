@@ -8807,7 +8807,8 @@
     },
     "home": {
       "inStock": "In storage",
-      "openNotice": "View"
+      "openNotice": "View",
+      "noWork": "No work recorded yet."
     },
     "names": {
       "purchased": "bought {{date}}",

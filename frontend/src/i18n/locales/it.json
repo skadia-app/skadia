@@ -8807,7 +8807,8 @@
     },
     "home": {
       "inStock": "In magazzino",
-      "openNotice": "Apri"
+      "openNotice": "Apri",
+      "noWork": "Nessun intervento registrato finora."
     },
     "names": {
       "purchased": "acquistato il {{date}}",

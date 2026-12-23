@@ -8807,7 +8807,8 @@
     },
     "home": {
       "inStock": "Im Lager",
-      "openNotice": "Ansehen"
+      "openNotice": "Ansehen",
+      "noWork": "Noch keine Arbeiten erfasst."
     },
     "names": {
       "purchased": "gekauft {{date}}",
