@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
-import { haversineM } from '@/lib/geoUtils'
 import { moveRangeEnd } from '@/hooks/useRangeBrush'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import { EDIT_COLOR } from './editorColors'
 import { editLineLayers } from './editorLayers'
+import { clickedTrackPoint } from './trackClicks'
 import type { TrackPoint } from './TrackModeBottomBar'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
@@ -160,36 +160,20 @@ export function useSegmentTrackMap(
   }, [mapRef, mode, hoverIndex, editedTrackPoints, styleVersion])
 
   // Click effects rerun when a delayed basemap allows map creation above.
-  // ── Click-to-place: lat-corrected nearest-point (track) ──────────────────
+  // ── Click-to-place: nearest point (track) ──────────────────
   useEffect(() => {
     if (!hasStyle || mode !== 'track' || editedTrackPoints.length < 2) return
     const map = mapRef.current
     if (!map) return
     const handler = (e: maplibregl.MapMouseEvent) => {
-      const { lng, lat } = e.lngLat
-      const coslat = Math.cos((lat * Math.PI) / 180) ** 2
-      let bestIdx = 0
-      let bestDist = Infinity
-      for (let i = 0; i < editedTrackPoints.length; i++) {
-        const dLat = editedTrackPoints[i].lat - lat
-        const dLng = editedTrackPoints[i].lng - lng
-        const d = dLat * dLat + coslat * dLng * dLng
-        if (d < bestDist) {
-          bestDist = d
-          bestIdx = i
-        }
-      }
-      // Guard: don't hijack clicks that are far from the track (e.g. map panning).
-      // Compute true metric distance to the best candidate point.
-      const MAX_CLICK_DISTANCE_M = 200
-      const bestPointDistM = haversineM(editedTrackPoints[bestIdx].lat, editedTrackPoints[bestIdx].lng, lat, lng)
-      if (bestPointDistM > MAX_CLICK_DISTANCE_M) return
+      const index = clickedTrackPoint(map, editedTrackPoints, e)
+      if (index === null) return
       setHasUserSelection(true)
       setRange(prev => {
-        const distStart = Math.abs(bestIdx - prev[0])
-        const distEnd = Math.abs(bestIdx - prev[1])
+        const distStart = Math.abs(index - prev[0])
+        const distEnd = Math.abs(index - prev[1])
         // Move the start when both endpoints are equally close.
-        return moveRangeEnd(prev, distStart <= distEnd ? 'start' : 'end', bestIdx, editedTrackPoints.length)
+        return moveRangeEnd(prev, distStart <= distEnd ? 'start' : 'end', index, editedTrackPoints.length)
       })
     }
     map.on('click', handler)
