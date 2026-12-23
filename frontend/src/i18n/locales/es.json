@@ -1137,7 +1137,9 @@
       "resultEnrichmentHint": "Los datos derivados (Best Efforts, PMC, segmentos) se calculan en segundo plano - puede tardar unos minutos.",
       "resultOAuthHint": "Las conexiones a servicios externos (Garmin, Wahoo etc.) deben volver a vincularse después de la importación.",
       "newImport": "Nueva importación",
-      "zipRequired": "Selecciona un archivo .zip."
+      "zipRequired": "Selecciona un archivo .zip.",
+      "workshopNotice": "El equipamiento y el historial del taller del Backup no se han recuperado por completo; se conserva el historial existente de esta cuenta.",
+      "workshopNoticeLink": "Detalles en Equipamiento › Revisar"
     },
     "delete": {
       "title": "Eliminar cuenta",

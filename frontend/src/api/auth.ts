@@ -634,6 +634,11 @@ export interface DataImportStatus {
   job_id: string
   status: 'uploading' | 'queued' | 'running' | 'completed' | 'failed'
   error?: string
+  /**
+   * Set when a restore left the backup's equipment records out and kept the
+   * account's own history; the workshop review explains the reason.
+   */
+  workshop_notice?: string
   progress_current?: number
   progress_total?: number
   phase?: number

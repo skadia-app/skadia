@@ -1137,7 +1137,9 @@
       "resultEnrichmentHint": "Derived data (Best Efforts, PMC, segments) is calculated in the background - this can take a few minutes.",
       "resultOAuthHint": "Connections to external services (Garmin, Wahoo etc.) must be reconnected after the import.",
       "newImport": "New import",
-      "zipRequired": "Please select a .zip file."
+      "zipRequired": "Please select a .zip file.",
+      "workshopNotice": "Equipment and workshop history from the backup were not fully restored; this account's existing history is kept.",
+      "workshopNoticeLink": "Details under Gear › Review"
     },
     "delete": {
       "title": "Delete account",
