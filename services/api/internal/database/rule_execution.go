@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 var ErrGearDefinitionChanged = errors.New("gear rule changed or no longer eligible")
@@ -56,7 +57,7 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 			}
 			continue
 		case "gear":
-			query = "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2"
+			query = "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2 AND " + workshop.NotConvertedSQL
 			if r.TriggerEvent == "on_gear_usage_update" {
 				query += " AND NOT is_retired AND status<>'retired'"
 			}
@@ -194,7 +195,7 @@ func readUsage(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map
 // lockGear locks the union in one order and returns only owned requested IDs,
 // not lock-only rows that a later assignment trigger can need.
 func lockGear(ctx context.Context, tx pgx.Tx, userID string, ids []string, lockOnly ...string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text, COALESCE(id=ANY($2::uuid[]), false)
+	rows, err := tx.Query(ctx, `SELECT id::text, COALESCE(id=ANY($2::uuid[]), false) AND `+workshop.NotConvertedSQL+`
 		FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[] || $3::uuid[]) ORDER BY id FOR UPDATE`, userID, ids, lockOnly)
 	if err != nil {
 		return nil, err

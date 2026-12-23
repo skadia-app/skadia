@@ -812,6 +812,30 @@ func TestMaintenanceAlertsFiltersByScopeAndAvoidsGlobalLimitStarvation(t *testin
 	}
 }
 
+// Equipment that became a part keeps no totals of its own. An assignment left
+// to it does not stop the refresh of the other equipment of the activity.
+func TestGearUsageRefreshSkipsConvertedGear(t *testing.T) {
+	db := mapLayerTestDB(t)
+	userID := insertTestUser(t, db)
+	bikeID, wheelID := insertGearForUsageTest(t, db, userID, "Bike"), insertGearForUsageTest(t, db, userID, "Wheel")
+	activityID := insertActivityForUsageTest(t, db, userID, bikeID, 5000, 600, 900, 100, 800)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source) VALUES ($1, $2, $3, 'additional', 'user')`, []any{userID, activityID, wheelID}},
+		{`UPDATE gear SET review_status = 'converted' WHERE id = $1`, []any{wheelID}},
+	} {
+		if _, err := db.Pool.Exec(t.Context(), q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	impacted, err := db.RefreshGearUsageForActivityMetricChange(t.Context(), activityID, userID)
+	if err != nil || len(impacted) != 1 || impacted[0] != bikeID {
+		t.Fatalf("refreshed %v, %v; want %s", impacted, err, bikeID)
+	}
+}
+
 // TestGearUsageRuleFailsafeOnMalformedConditions verifies that a malformed
 // rule does not abort RefreshGearUsageForActivityMetricChange. The gear stats
 // must still be updated and the function must return nil.

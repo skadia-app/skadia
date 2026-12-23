@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 func activityGearRoleLabel(roleKey string) string {
@@ -118,7 +119,7 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 	var result *model.ActivityGearAssignment
 	err := db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
 		var gearType string
-		if err := tx.QueryRow(ctx, "SELECT type FROM gear WHERE id=$1 AND user_id=$2", gearID, userID).Scan(&gearType); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT type FROM gear WHERE id=$1 AND user_id=$2 AND "+workshop.NotConvertedSQL, gearID, userID).Scan(&gearType); err != nil {
 			return false, fmt.Errorf("load gear for assignment: %w", err)
 		}
 		explicit := role != ""

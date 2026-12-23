@@ -10,6 +10,7 @@ import (
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // UpdateGearReviewStatus updates the review_status of a gear item.
@@ -19,9 +20,13 @@ func (db *DB) UpdateGearReviewStatus(ctx context.Context, gearID, userID, status
 	var modifiers map[string]any
 	err := db.Pool.QueryRow(ctx,
 		`UPDATE gear SET review_status = $1 WHERE id = $2 AND user_id = $3
+		   AND `+workshop.NotConvertedSQL+` AND $1 IN ('confirmed','rejected')
 		 RETURNING id, name, type, review_status, created_at, applicable_sport_predicates, modifiers`,
 		status, gearID, userID,
 	).Scan(&g.ID, &g.Name, &g.Type, &g.ReviewStatus, &g.CreatedAt, &preds, &modifiers)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGearNotFound
+	}
 	if err != nil {
 		return nil, fmt.Errorf("update gear review status: %w", err)
 	}

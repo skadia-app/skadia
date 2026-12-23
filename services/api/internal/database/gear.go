@@ -82,11 +82,11 @@ func (db *DB) ListGear(ctx context.Context, userID string, status string) ([]mod
 	var err error
 	if status != "" {
 		rows, err = db.Pool.Query(ctx,
-			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 AND status = $2 ORDER BY name`,
+			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 AND `+workshop.NotConvertedSQL+` AND status = $2 ORDER BY name`,
 			userID, status)
 	} else {
 		rows, err = db.Pool.Query(ctx,
-			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 ORDER BY name`,
+			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 AND `+workshop.NotConvertedSQL+` ORDER BY name`,
 			userID)
 	}
 	if err != nil {
@@ -202,7 +202,7 @@ func gearWithComponents(ctx context.Context, q Querier, g *model.Gear) (*model.G
 
 func (db *DB) GetGear(ctx context.Context, id string) (*model.Gear, error) {
 	g, err := scanGear(db.Pool.QueryRow(ctx,
-		`SELECT `+gearSelectCols+` FROM gear WHERE id = $1`, id,
+		`SELECT `+gearSelectCols+` FROM gear WHERE id = $1 AND `+workshop.NotConvertedSQL, id,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("get gear: %w", err)
@@ -230,6 +230,8 @@ func (db *DB) UpdateGear(ctx context.Context, id string, update *model.GearUpdat
 	return g, nil
 }
 
+// UpdateGearTx is UpdateGear in the caller's transaction, for accounts
+// without a workshop journal and for proposals.
 func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *model.GearUpdate) (*model.Gear, error) {
 	b, err := gearUpdateFields(update)
 	if err != nil {
@@ -239,7 +241,7 @@ func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *mo
 	if b.HasSets() {
 		args := append(b.Args(), id)
 		query := fmt.Sprintf(
-			`UPDATE gear SET %s WHERE id = $%d RETURNING `+gearSelectCols,
+			`UPDATE gear SET %s WHERE id = $%d AND `+workshop.NotConvertedSQL+` RETURNING `+gearSelectCols,
 			b.Clause(), b.NextIdx(),
 		)
 		g, err = scanGear(tx.QueryRow(ctx, query, args...))
@@ -250,7 +252,7 @@ func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *mo
 		// No top-level fields changed — just look up the row inside the tx so
 		// downstream component-apply still has a consistent owner snapshot.
 		g, err = scanGear(tx.QueryRow(ctx,
-			`SELECT `+gearSelectCols+` FROM gear WHERE id = $1`, id,
+			`SELECT `+gearSelectCols+` FROM gear WHERE id = $1 AND `+workshop.NotConvertedSQL, id,
 		))
 		if err != nil {
 			return nil, fmt.Errorf("update gear: lookup: %w", err)
@@ -339,9 +341,7 @@ func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 		b.Set("weight_g", *update.WeightG)
 	}
 	if len(reclassified) > 0 {
-		// The user's own classification of imported gear is final.
-		b.SetExpr("garmin_type_settled = garmin_type_settled OR (garmin_gear_id IS NOT NULL AND (" +
-			strings.Join(reclassified, " OR ") + "))")
+		b.SetExpr("garmin_type_settled = " + garminTypeSettledSQL(strings.Join(reclassified, " OR ")))
 	}
 	return b, nil
 }
@@ -402,7 +402,7 @@ func (db *DB) UpdateGearStatus(ctx context.Context, id, userID, status string) e
 func (db *DB) UpdateGearStatusTx(ctx context.Context, tx pgx.Tx, id, userID, status string) error {
 	isRetired := status == "retired"
 	tag, err := tx.Exec(ctx,
-		`UPDATE gear SET status = $1, is_retired = $2 WHERE id = $3 AND user_id = $4`,
+		`UPDATE gear SET status = $1, is_retired = $2 WHERE id = $3 AND user_id = $4 AND `+workshop.NotConvertedSQL,
 		status, isRetired, id, userID,
 	)
 	if err != nil {
@@ -414,11 +414,12 @@ func (db *DB) UpdateGearStatusTx(ctx context.Context, tx pgx.Tx, id, userID, sta
 	return nil
 }
 
-// VerifyGearOwnership returns nil if the gear belongs to the user, pgx.ErrNoRows otherwise.
+// A converted row is kept for historical references only. The equipment
+// APIs cannot use it as an owned gear item, even for an earlier date.
 func (db *DB) VerifyGearOwnership(ctx context.Context, gearID, userID string) error {
 	var id string
 	return db.Pool.QueryRow(ctx,
-		`SELECT id FROM gear WHERE id = $1 AND user_id = $2`, gearID, userID,
+		`SELECT id FROM gear WHERE id = $1 AND user_id = $2 AND `+workshop.NotConvertedSQL, gearID, userID,
 	).Scan(&id)
 }
 
@@ -428,7 +429,7 @@ func (db *DB) GearOwnedBy(ctx context.Context, gearID, userID string) (bool, err
 	}
 	var owned bool
 	if err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM gear WHERE id = $1 AND user_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM gear WHERE id = $1 AND user_id = $2 AND `+workshop.NotConvertedSQL+`)`,
 		gearID, userID,
 	).Scan(&owned); err != nil {
 		return false, err
@@ -450,7 +451,7 @@ func (db *DB) FindGearByName(ctx context.Context, userID, name string) ([]GearNa
 	rows, err := db.Pool.Query(ctx,
 		`SELECT id, name, type, purchased_at
 		 FROM gear
-		 WHERE user_id = $1 AND name = $2
+		 WHERE user_id = $1 AND name = $2 AND `+workshop.NotConvertedSQL+`
 		 ORDER BY created_at`,
 		userID, name,
 	)
