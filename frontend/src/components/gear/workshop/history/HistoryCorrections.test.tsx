@@ -173,6 +173,17 @@ describe('Corrections in the history', () => {
       },
     }
   }
+  async function correctMounting(account = mountedTogether()) {
+    show(account)
+    fireEvent.click((await entry('mounting')).getByRole('button', { name: 'Korrigieren' }))
+    return async (name: string) => within(await dialog().findByRole('group', { name }))
+  }
+  const optionsOf = (select: HTMLElement) =>
+    within(select)
+      .getAllByRole<HTMLOptionElement>('option')
+      .filter(option => !option.disabled)
+      .map(option => option.textContent)
+
   it('says how many parts a mounting concerns, and once that they stay', async () => {
     show(mountedTogether())
     const listed = await entry('mounting')
@@ -180,6 +191,93 @@ describe('Corrections in the history', () => {
     expect(dialog().getByText('und 2 weitere Teile')).toBeInTheDocument()
     expect(dialog().getAllByText(/in deinem Bestand/)).toHaveLength(1)
     expect(dialog().getByText(/^Alle 3 Teile bleiben in deinem Bestand/)).toBeInTheDocument()
+  })
+
+  it('offers the places and positions a transfer offers', async () => {
+    const part = await correctMounting()
+    const wheel = await part('Hinterrad')
+    expect(optionsOf(wheel.getByRole('combobox', { name: 'Montageort' }))).toEqual([
+      'Im Lager',
+      'Tourenrad',
+      'Stadtrad',
+    ])
+    const positions = wheel.getByRole('combobox', { name: 'Position' })
+    expect(positions).toHaveValue('wheel_rear')
+    expect(within(positions).getByRole('option', { name: /Vorderrad/ })).toBeDisabled()
+
+    fireEvent.change(wheel.getByRole('combobox', { name: 'Montageort' }), { target: { value: '' } })
+    expect(wheel.queryByRole('combobox', { name: 'Position' })).toBeNull()
+    expect(dialog().getByRole('button', { name: 'Änderungen prüfen' })).toBeEnabled()
+
+    // The chain has one position on the other bike, so it is chosen; the front wheel there is free as well.
+    fireEvent.change((await part('Kette')).getByRole('combobox', { name: 'Montageort' }), {
+      target: { value: 'gear:other' },
+    })
+    expect((await part('Kette')).getByRole('combobox', { name: 'Position' })).toHaveValue('chain')
+
+    fireEvent.change(wheel.getByRole('combobox', { name: 'Montageort' }), { target: { value: 'gear:other' } })
+    expect(wheel.getByRole('combobox', { name: 'Position' })).toHaveValue('wheel_rear')
+    fireEvent.change(wheel.getByRole('combobox', { name: 'Position' }), { target: { value: 'wheel_front' } })
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      {
+        data: {
+          moves: [
+            { partId: 'front', gearId: 'bike', slot: 'wheel_front' },
+            { partId: 'rear', gearId: 'other', slot: 'wheel_front' },
+            { partId: 'chain', gearId: 'other', slot: 'chain' },
+          ],
+        },
+      },
+    ])
+  })
+
+  it('asks for the position where the new place needs one', async () => {
+    const account = mountedTogether()
+    // Taken over without a position.
+    delete account.records!.operations![0].data!.moves![1].slot
+    const wheel = await (await correctMounting(account))('Hinterrad')
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    expect(button).toBeEnabled()
+    fireEvent.change(wheel.getByRole('combobox', { name: 'Montageort' }), { target: { value: 'gear:other' } })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription('Wähle eine zum Aufbau passende Position.')
+    fireEvent.change(wheel.getByRole('combobox', { name: 'Position' }), { target: { value: 'wheel_rear' } })
+    expect(button).toBeEnabled()
+  })
+
+  it('questions a new place again when the time of the correction changes', async () => {
+    const account = mountedTogether()
+    const spare = { ...account.rows!.find(row => row.target.id === 'rear')!, name: 'Ersatzrad' }
+    spare.target = { kind: 'part', id: 'spare' }
+    spare.at = spare.today = { state: 'stored', free: true, active: false, reminders: true }
+    account.rows = [...account.rows!, spare]
+    const part = await correctMounting(account)
+    // Until the end of April the other bike had the spare wheel.
+    const answer = apiClient.getMockImplementation()!
+    apiClient.mockImplementation(async (path: string, options?: object) => {
+      const view = await answer(path, options)
+      const asOf = new URL(path, 'http://test').searchParams.get('asOf')
+      if (asOf && asOf < '2025-05-01')
+        for (const row of view.items ?? [])
+          if (row.target.id === 'spare') row.at = { ...row.at, state: 'mounted', gearId: 'other', slot: 'wheel_rear' }
+      return view
+    })
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    fireEvent.change((await part('Hinterrad')).getByRole('combobox', { name: 'Montageort' }), {
+      target: { value: 'gear:other' },
+    })
+    expect((await part('Hinterrad')).getByRole('combobox', { name: 'Position' })).toHaveValue('wheel_rear')
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    fireEvent.change(dialog().getByRole('combobox', { name: 'Zeitpunkt' }), {
+      target: { value: 'dateOnly' },
+    })
+    const day = (value: string) => fireEvent.change(dialog().getByLabelText('Datum'), { target: { value } })
+    day('2025-04-20')
+    await vi.waitFor(() => expect(button).toHaveAccessibleDescription(/^Die Position ist belegt/), 3000)
+    expect(button).toBeDisabled()
+    day('2025-05-09')
+    await vi.waitFor(() => expect(button).toBeEnabled(), 3000)
   })
 
   it('corrects a recorded opening balance in the units of the account', async () => {

@@ -26,6 +26,7 @@ import { validBalance } from '../openingShare'
 import type { AnchorDrift } from '../activityAnchors'
 import { servicePayload } from './historyModel'
 import { targetKey } from '../rows'
+import { MoveCorrections, type MoveProblems } from './MoveCorrections'
 import { statusLabel } from '../partPresentation'
 
 export interface CorrectionDraft {
@@ -35,6 +36,8 @@ export interface CorrectionDraft {
   /** What is typed for the recorded usage; a metric nobody touched is missing. */
   balances: Partial<Record<CounterMetric, string>>
   pointValue?: string
+  /** What keeps corrected parts from their places. */
+  moveProblems?: MoveProblems
   keepAnchor: boolean
 }
 
@@ -131,6 +134,8 @@ export function resolvedCorrection(
 ): Correction {
   const resolved = resolveChangeTime(draft.time, correctionTimeContext(operation, draft, base, drift), now)
   if (!resolved.ok) return { problem: 'workshop.editor.errors.time' }
+  const misplaced = draft.data.moves?.map(move => draft.moveProblems?.[move.partId]).find(Boolean)
+  if (misplaced) return { problem: misplaced }
   for (const [index, action] of (draft.data.actions ?? []).entries()) {
     const problem = amountProblem(action, draft.quantities[index], setSizes(action.partId))
     if (problem) return { problem }
@@ -226,6 +231,17 @@ export function CorrectionFields({
         </label>
       )}
       <BalanceCorrections operation={operation} entries={entries} draft={draft} update={update} />
+      {!!operation.data?.moves?.length && (
+        <MoveCorrections
+          operation={operation}
+          moves={draft.data.moves ?? []}
+          at={resolved.ok ? resolved.at : ''}
+          {...props}
+          problems={draft.moveProblems}
+          onChange={moves => update({ ...draft, data: { ...draft.data, moves } })}
+          onProblems={moveProblems => update({ ...draft, moveProblems })}
+        />
+      )}
       {draft.data.actions?.map((action, index) => (
         <ActionCorrection
           key={`${action.partId}:${action.kind}:${index}`}
