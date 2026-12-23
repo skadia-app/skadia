@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Randonnée",
-        "trekking": "Trekking",
         "fastbike": "Vélo de route",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2508,9 +2507,7 @@
       "difficulty": "Difficulté",
       "difficultyPlaceholder": "p. ex. T3, difficile",
       "eDrive": "Assistance électrique",
-      "tags": "Tags",
-      "routingProfile": "Profil de routage",
-      "profileOverrideHint": "Différent du profil actuel du planificateur ({{profile}})"
+      "tags": "Tags"
     },
     "save": {
       "title": "Enregistrer l'itinéraire",
@@ -2521,9 +2518,9 @@
       "updated": "Itinéraire mis à jour",
       "saveFailed": "Échec de l'enregistrement",
       "tryAgain": "Réessaie plus tard.",
-      "errors": {
-        "missingGeometry": "L’itinéraire n’a pas de géométrie. Place d’abord des points de passage et calcule un itinéraire."
-      }
+      "tagsFailed": "Les tags n’ont pas été enregistrés",
+      "tagsFailedMessage": "L’itinéraire est enregistré, mais sans les tags. Enregistre à nouveau pour les ajouter.",
+      "savedWithoutTags": "L’itinéraire est enregistré, mais sans les tags."
     },
     "routeCard": {
       "difficulty": {

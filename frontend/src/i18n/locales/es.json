@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Senderismo",
-        "trekking": "Trekking",
         "fastbike": "Bicicleta de carretera",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2508,9 +2507,7 @@
       "difficulty": "Dificultad",
       "difficultyPlaceholder": "p. ej. T3, difícil",
       "eDrive": "Asistencia eléctrica",
-      "tags": "Tags",
-      "routingProfile": "Perfil de routing",
-      "profileOverrideHint": "Distinto del perfil actual del planificador ({{profile}})"
+      "tags": "Tags"
     },
     "save": {
       "title": "Guardar ruta",
@@ -2521,9 +2518,9 @@
       "updated": "Ruta actualizada",
       "saveFailed": "Error al guardar",
       "tryAgain": "Inténtalo de nuevo más tarde.",
-      "errors": {
-        "missingGeometry": "La ruta no tiene geometría. Primero coloca waypoints y calcula una ruta."
-      }
+      "tagsFailed": "Los tags no se guardaron",
+      "tagsFailedMessage": "La ruta está guardada, pero sin los tags. Guarda de nuevo para añadirlos.",
+      "savedWithoutTags": "La ruta está guardada, pero sin los tags."
     },
     "routeCard": {
       "difficulty": {

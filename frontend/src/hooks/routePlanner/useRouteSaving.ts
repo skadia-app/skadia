@@ -8,7 +8,7 @@ import { migrateRoute } from '../migrateRoute'
 import { combinedCoordinates, segmentsInWaypointOrder, segmentTotals } from './geometry'
 import { routeElevationProfile } from './legElevations'
 import { withReplacedSegments } from './legWork'
-import type { PlannerActions, RoutePlannerState } from './state'
+import { savedRouteState, type PlannerActions, type RoutePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
 /** Messages about the latest attempt to save. The next one replaces them. */
@@ -67,8 +67,8 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
         const savedSegments = overrides.segments ?? state.segments
         return {
           ...s,
-          editingRouteId: saved.id,
-          editingRouteVersion: saved.version ?? s.editingRouteVersion,
+          // The sport can be chosen while saving, and the server may complete it.
+          ...savedRouteState(saved),
           routeSchemaVersion: saved.route_schema_version ?? 1,
           lazyFillPendingSave: s.lazyFillPendingSave && s.segments !== savedSegments,
         }
@@ -156,9 +156,7 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
     }))
 
     // A failure has been reported by then.
-    const saved = await saveRouteAsync({ route_schema_version: 1 }).catch(() => null)
-    if (saved) updateState(s => (s.editSession === editSession ? { ...s, loadedRoute: saved } : s))
-    return saved
+    return saveRouteAsync({ route_schema_version: 1 }).catch(() => null)
   }, [getState, updateState, saveRouteAsync, addToast, clearGroup, t])
 
   return { saveRoute, saveRouteAsync, isSaving: isPending, saveError: error, forceMigrateAndSave }

@@ -2,80 +2,29 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { createRoute, setRouteTags, type PlannedRoute, type RouteSegment, type RouteWaypoint } from '@/api/routes'
+import { refusalDetail } from '@/api/client'
+import { setRouteTags, type PlannedRoute } from '@/api/routes'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
+import { SAVE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
+import { useIsMounted } from '@/hooks/useIsMounted'
 import { useToast } from '@/lib/toast'
 import RouteMetadataForm, { type RouteMetadataValues } from './RouteMetadataForm'
 
-type RouteModifiers = Pick<PlannedRoute, 'is_indoor' | 'is_virtual' | 'is_commute'>
-
 interface Props {
-  waypoints: RouteWaypoint[]
-  segments: RouteSegment[]
-  currentProfile: string
   sportType: string
   subType: string | null
   isElectric: boolean
-  /** Settings of the planned route that the dialog does not ask for. */
-  modifiers: RouteModifiers
+  /** Saves the planned route with these details. Reports its errors itself. */
+  onSave: (details: Partial<PlannedRoute>) => Promise<PlannedRoute>
   onClose: () => void
-  /** Called after a successful save with the saved route */
-  onSaved: (route: PlannedRoute) => void
-}
-
-export const ROUTE_SAVE_ERROR_MISSING_GEOMETRY = 'route_save_missing_geometry'
-
-export function buildRouteSavePayload({
-  metadata,
-  modifiers,
-  waypoints,
-  segments,
-}: {
-  metadata: RouteMetadataValues
-  modifiers: RouteModifiers
-  waypoints: RouteWaypoint[]
-  segments: RouteSegment[]
-}): Partial<PlannedRoute> {
-  const combinedCoords = segments.flatMap(seg => seg.geometry?.coordinates ?? [])
-  if (combinedCoords.length < 2) {
-    throw new Error(ROUTE_SAVE_ERROR_MISSING_GEOMETRY)
-  }
-  const geometry_geojson = JSON.stringify({
-    type: 'LineString',
-    coordinates: combinedCoords,
-  })
-
-  return {
-    name: metadata.name.trim(),
-    description: metadata.description.trim() || undefined,
-    sport_type: metadata.sport_type,
-    sub_type: metadata.sub_type || null,
-    is_electric: metadata.is_electric,
-    ...modifiers,
-    difficulty: metadata.difficulty.trim() || undefined,
-    profile: metadata.profile_override,
-    waypoints,
-    segments,
-    geometry_geojson,
-  }
 }
 
 /** Asks for the details of a new route and saves it. */
-export default function RouteSaveDialog({
-  waypoints,
-  segments,
-  currentProfile,
-  sportType,
-  subType,
-  isElectric,
-  modifiers,
-  onClose,
-  onSaved,
-}: Props) {
+export default function RouteSaveDialog({ sportType, subType, isElectric, onSave, onClose }: Props) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { addToast } = useToast()
+  const { addToast, clearGroup } = useToast()
 
   const [metadata, setMetadata] = useState<RouteMetadataValues>({
     name: '',
@@ -85,39 +34,52 @@ export default function RouteSaveDialog({
     is_electric: isElectric,
     difficulty: '',
     tag_ids: [],
-    profile_override: currentProfile,
   })
 
+  const reportTagsFailed = (message: string) =>
+    addToast({ type: 'error', title: t('routePlanner.save.tagsFailed'), message, duration: 0, group: SAVE_TOASTS })
+
+  const mounted = useIsMounted()
+  const [tagsFailed, setTagsFailed] = useState(false)
   const { mutate: save, isPending } = useMutation({
     mutationFn: async () => {
-      const saved = await createRoute(buildRouteSavePayload({ metadata, modifiers, waypoints, segments }))
-      await setRouteTags(saved.id, metadata.tag_ids)
-      return saved
-    },
-    onSuccess: saved => {
-      void queryClient.invalidateQueries({ queryKey: ['routes'] })
-      void queryClient.invalidateQueries({ queryKey: ['route', saved.id] })
-      onSaved(saved)
-      onClose()
-    },
-    onError: err => {
-      const message =
-        err instanceof Error && err.message === ROUTE_SAVE_ERROR_MISSING_GEOMETRY
-          ? t('routePlanner.save.errors.missingGeometry')
-          : err instanceof Error
-            ? err.message
-            : t('auth.errors.unknown_error')
-      addToast({
-        type: 'error',
-        title: t('routePlanner.save.saveFailed'),
-        message,
-        duration: 0,
+      setTagsFailed(false)
+      const { tag_ids, ...details } = metadata
+      const route = await onSave({
+        ...details,
+        name: details.name.trim(),
+        description: details.description.trim() || null,
+        sub_type: details.sub_type || null,
+        difficulty: details.difficulty.trim() || null,
       })
+      try {
+        await setRouteTags(route.id, tag_ids)
+      } catch (err) {
+        // The planner knows the route by now, so saving once more updates it.
+        reportTagsFailed(
+          mounted.current
+            ? (refusalDetail(err) ?? t('routePlanner.save.tagsFailedMessage'))
+            : t('routePlanner.save.savedWithoutTags'),
+        )
+        setTagsFailed(true)
+        throw err
+      }
+      void queryClient.invalidateQueries({ queryKey: ['routes'] })
+      void queryClient.invalidateQueries({ queryKey: ['route', route.id] })
     },
+    onSuccess: onClose,
   })
 
   const isValid = metadata.name.trim().length > 0
-  const handleClose = isPending ? () => {} : onClose
+  const handleClose = () => {
+    if (isPending) return
+    if (tagsFailed) {
+      // The message about the failure advises to save here once more.
+      clearGroup(SAVE_TOASTS)
+      reportTagsFailed(t('routePlanner.save.savedWithoutTags'))
+    }
+    onClose()
+  }
 
   return (
     <ModalShell onClose={handleClose} maxWidth="max-w-lg" className="p-0 flex flex-col max-h-[90vh]">
@@ -137,7 +99,7 @@ export default function RouteSaveDialog({
       </div>
 
       <div className="flex-1 overflow-y-auto px-6 py-5">
-        <RouteMetadataForm values={metadata} currentProfile={currentProfile} onChange={setMetadata} />
+        <RouteMetadataForm values={metadata} onChange={setMetadata} />
       </div>
 
       <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-neutral-200 dark:border-neutral-800 flex-shrink-0">

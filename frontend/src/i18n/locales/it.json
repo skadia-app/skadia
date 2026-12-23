@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Escursionismo",
-        "trekking": "Trekking",
         "fastbike": "Bici da strada",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2508,9 +2507,7 @@
       "difficulty": "Difficoltà",
       "difficultyPlaceholder": "ad es. T3, difficile",
       "eDrive": "Assistenza elettrica",
-      "tags": "Tag",
-      "routingProfile": "Profilo di routing",
-      "profileOverrideHint": "Diverso dal profilo attuale del planner ({{profile}})"
+      "tags": "Tag"
     },
     "save": {
       "title": "Salva percorso",
@@ -2521,9 +2518,9 @@
       "updated": "Percorso aggiornato",
       "saveFailed": "Salvataggio non riuscito",
       "tryAgain": "Riprova più tardi.",
-      "errors": {
-        "missingGeometry": "Il percorso non ha geometria. Imposta prima i waypoint e calcola un percorso."
-      }
+      "tagsFailed": "I tag non sono stati salvati",
+      "tagsFailedMessage": "Il percorso è salvato, ma senza i tag. Salva di nuovo per aggiungerli.",
+      "savedWithoutTags": "Il percorso è salvato, ma senza i tag."
     },
     "routeCard": {
       "difficulty": {

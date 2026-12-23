@@ -24,9 +24,7 @@ function renderForm() {
           is_electric: false,
           difficulty: '',
           tag_ids: [],
-          profile_override: 'hiking-mountain',
         }}
-        currentProfile="hiking-mountain"
         onChange={vi.fn()}
       />
     </QueryClientProvider>,
@@ -41,7 +39,6 @@ describe('RouteMetadataForm standard route UI', () => {
     expect(screen.queryByText('Indoor')).not.toBeInTheDocument()
     expect(screen.queryByText('Virtuell')).not.toBeInTheDocument()
     expect(screen.queryByText('Pendeln')).not.toBeInTheDocument()
-    expect(screen.getByText('Routing-Profil')).toBeInTheDocument()
-    expect(screen.queryByText('Routing-Profil (Override)')).not.toBeInTheDocument()
+    expect(screen.queryByText('Routing-Profil')).not.toBeInTheDocument()
   })
 })

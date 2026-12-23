@@ -48,14 +48,14 @@ export interface RoutePhoto {
 export interface PlannedRoute {
   id: string
   name: string
-  description?: string // Markdown
+  description?: string | null // Markdown
   sport_type: string
   sub_type?: string | null
   is_electric?: boolean
   is_indoor?: boolean
   is_virtual?: boolean
   is_commute?: boolean
-  difficulty?: string
+  difficulty?: string | null
   profile: string // BRouter profile
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]

@@ -27,26 +27,18 @@ import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
-import type { PlannerActions, RoutePlannerState } from './state'
+import { NO_SAVED_ROUTE, savedRouteState, sportOf, type PlannerActions, type RoutePlannerState } from './state'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 
 function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
   return {
     ...state,
     editSession: Symbol(),
-    loadedRoute: saved ? route : null,
-    editingRouteId: saved ? route.id : null,
-    editingRouteVersion: saved ? (route.version ?? null) : null,
+    ...(saved ? savedRouteState(route) : { ...NO_SAVED_ROUTE, ...sportOf(route) }),
     routeSchemaVersion: saved ? (route.route_schema_version ?? 0) : null,
     waypoints: route.waypoints,
     segments: route.segments,
     profileConfig: { profile: profileNameForRoute(route) },
-    sportType: route.sport_type,
-    subType: route.sub_type ?? null,
-    isElectric: route.is_electric ?? false,
-    isIndoor: route.is_indoor ?? false,
-    isVirtual: route.is_virtual ?? false,
-    isCommute: route.is_commute ?? false,
     pendingLegs: {},
     failedLegs: {},
     calculationError: null,
@@ -183,7 +175,7 @@ export function useRouteLoading(
       updateState(s => ({
         ...s,
         editSession: Symbol(),
-        loadedRoute: null,
+        ...NO_SAVED_ROUTE,
         pendingFill: null,
         lazyFillPendingSave: false,
         waypoints,
@@ -191,8 +183,6 @@ export function useRouteLoading(
         pendingLegs: {},
         failedLegs: {},
         calculationError: null,
-        editingRouteId: null,
-        editingRouteVersion: null,
         savedProfile: null,
         routeStats: null,
         statsCache: {},
@@ -247,15 +237,13 @@ export function useRouteLoading(
       const load = (st: RoutePlannerState): RoutePlannerState => ({
         ...st,
         editSession: Symbol(),
-        loadedRoute: null,
+        ...NO_SAVED_ROUTE,
         pendingFill: null,
         lazyFillPendingSave: false,
         waypoints: [startWp, endWp],
         segments: [segment],
         statsCache: { [segmentKey(segment)]: stats },
         routeStats: stats,
-        editingRouteId: null,
-        editingRouteVersion: null,
         routeSchemaVersion: null,
         calculationError: null,
         pendingLegs: {},

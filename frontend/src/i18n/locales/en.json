@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Hiking",
-        "trekking": "Trekking",
         "fastbike": "Road bike",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2508,9 +2507,7 @@
       "difficulty": "Difficulty",
       "difficultyPlaceholder": "e.g. T3, hard",
       "eDrive": "E-drive",
-      "tags": "Tags",
-      "routingProfile": "Routing profile",
-      "profileOverrideHint": "Different from the current planner profile ({{profile}})"
+      "tags": "Tags"
     },
     "save": {
       "title": "Save route",
@@ -2521,9 +2518,9 @@
       "updated": "Route updated",
       "saveFailed": "Save failed",
       "tryAgain": "Try again later.",
-      "errors": {
-        "missingGeometry": "The route has no geometry. Set waypoints and calculate a route first."
-      }
+      "tagsFailed": "Tags were not saved",
+      "tagsFailedMessage": "The route is saved, but without the tags. Save again to add them.",
+      "savedWithoutTags": "The route is saved, but without the tags."
     },
     "routeCard": {
       "difficulty": {

@@ -92,4 +92,32 @@ export function usePlannerState() {
   return { state, getState, updateState }
 }
 
+/** A route that has not been saved yet. */
+export const NO_SAVED_ROUTE = {
+  loadedRoute: null,
+  editingRouteId: null,
+  editingRouteVersion: null,
+} satisfies Partial<RoutePlannerState>
+
+/** What the planner takes from the route it edits, after loading and after saving it. */
+export function savedRouteState(route: PlannedRoute) {
+  return {
+    loadedRoute: route,
+    editingRouteId: route.id,
+    editingRouteVersion: route.version ?? null,
+    ...sportOf(route),
+  } satisfies Partial<RoutePlannerState>
+}
+
+export function sportOf(route: PlannedRoute) {
+  return {
+    sportType: route.sport_type,
+    subType: route.sub_type ?? null,
+    isElectric: route.is_electric ?? false,
+    isIndoor: route.is_indoor ?? false,
+    isVirtual: route.is_virtual ?? false,
+    isCommute: route.is_commute ?? false,
+  } satisfies Partial<RoutePlannerState>
+}
+
 export type PlannerActions = Pick<ReturnType<typeof usePlannerState>, 'getState' | 'updateState'>

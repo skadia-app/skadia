@@ -195,18 +195,11 @@ export function PlannerDialogs({
       {/* Route Save Dialog */}
       {showSaveDialog && (
         <RouteSaveDialog
-          waypoints={planner.waypoints}
-          segments={planner.segments}
-          currentProfile={planner.profile.name}
           sportType={planner.sportType}
           subType={planner.subType}
           isElectric={planner.isElectric}
-          modifiers={{ is_indoor: planner.isIndoor, is_virtual: planner.isVirtual, is_commute: planner.isCommute }}
+          onSave={planner.profile.saveRouteAsync}
           onClose={() => setShowSaveDialog(false)}
-          onSaved={saved => {
-            planner.loadRoute(saved)
-            setShowSaveDialog(false)
-          }}
         />
       )}
     </>

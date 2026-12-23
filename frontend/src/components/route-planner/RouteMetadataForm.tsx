@@ -6,17 +6,6 @@ import { OPEN_SPORT_TYPE, routeSportOptions } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { Tag } from '@/api/tags'
 
-// ─── BRouter profiles ─────────────────────────────────────────────────────────
-
-export const BROUTER_PROFILES: { value: string; labelKey: string }[] = [
-  { value: 'hiking-mountain', labelKey: 'routePlanner.metadata.brouterProfiles.hikingMountain' },
-  { value: 'trekking', labelKey: 'routePlanner.metadata.brouterProfiles.trekking' },
-  { value: 'fastbike', labelKey: 'routePlanner.metadata.brouterProfiles.fastbike' },
-  { value: 'mtb', labelKey: 'routePlanner.metadata.brouterProfiles.mtb' },
-  { value: 'gravel', labelKey: 'routePlanner.metadata.brouterProfiles.gravel' },
-  { value: 'shortest', labelKey: 'routePlanner.metadata.brouterProfiles.shortest' },
-]
-
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface RouteMetadataValues {
@@ -27,12 +16,10 @@ export interface RouteMetadataValues {
   is_electric: boolean
   difficulty: string
   tag_ids: string[]
-  profile_override: string
 }
 
 interface Props {
   values: RouteMetadataValues
-  currentProfile: string
   onChange: (values: RouteMetadataValues) => void
 }
 
@@ -151,7 +138,7 @@ function TagMultiSelect({ selected, onChange }: { selected: string[]; onChange: 
 
 // ─── RouteMetadataForm ────────────────────────────────────────────────────────
 
-export default function RouteMetadataForm({ values, currentProfile, onChange }: Props) {
+export default function RouteMetadataForm({ values, onChange }: Props) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const sportOptions = routeSportOptions(language)
@@ -247,27 +234,6 @@ export default function RouteMetadataForm({ values, currentProfile, onChange }: 
       <div>
         <label className={labelClass}>{t('routePlanner.metadata.tags')}</label>
         <TagMultiSelect selected={values.tag_ids} onChange={tag_ids => update({ tag_ids })} />
-      </div>
-
-      {/* Profile override */}
-      <div>
-        <label className={labelClass}>{t('routePlanner.metadata.routingProfile')}</label>
-        <select
-          value={values.profile_override}
-          onChange={e => update({ profile_override: e.target.value })}
-          className={inputClass}
-        >
-          {BROUTER_PROFILES.map(({ value, labelKey }) => (
-            <option key={value} value={value}>
-              {t(labelKey)}
-            </option>
-          ))}
-        </select>
-        {values.profile_override !== currentProfile && (
-          <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-            {t('routePlanner.metadata.profileOverrideHint', { profile: currentProfile })}
-          </p>
-        )}
       </div>
     </div>
   )
