@@ -14,7 +14,7 @@ import {
   Snowflake,
   Waves,
 } from 'lucide-react'
-import { fetchGear, createGear, fetchGearDocuments, downloadGearDocumentBlob } from '@/api/gear'
+import { fetchGear, createGear, downloadGearDocumentBlob } from '@/api/gear'
 import { fetchDevices } from '@/api/hardware'
 import type { Gear, GearStatus } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -27,6 +27,7 @@ import GearForm from '@/components/GearForm'
 import MaintenanceAlerts from '@/components/MaintenanceAlerts'
 import GearMergePanel from '@/components/GearMergePanel'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useGearDocuments } from '@/components/gear/useDocuments'
 
 function parseGearScope(raw: string | null): GearCategoryScope | null {
   return isGearCategoryScope(raw) ? raw : null
@@ -313,10 +314,7 @@ function GearCardImage({ gearId }: { gearId: string }) {
   const { t } = useTranslation()
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
-  const { data: docs } = useQuery({
-    queryKey: ['gear-documents', gearId],
-    queryFn: () => fetchGearDocuments(gearId),
-  })
+  const { data: docs } = useGearDocuments(gearId)
   const firstPhoto = docs?.find(d => d.content_type.startsWith('image/'))
 
   useEffect(() => {
