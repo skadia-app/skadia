@@ -18,6 +18,7 @@ const workshopOtherGroup = "other"
 
 // Build the part indexes once. Each slice remains in timeline order.
 type workshopSelection struct {
+	workshopCareIndex
 	typeMatches map[workshopTypeKey]bool
 	// catalog and registry also know the deleted types of recorded items.
 	catalog    gear.AccountCatalog
@@ -138,6 +139,9 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 			x.activityGear = nil
 		}
 	}
+	if err = x.today(); err != nil {
+		return empty, err
+	}
 	if q.View == "costs" || q.View == "compare" {
 		v.Costs, err = s.costView(q, v, usage, s.projection.Costs)
 		if err != nil {
@@ -170,6 +174,7 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		}
 		v.AnchorIssues = append(v.AnchorIssues, issue)
 	}
+	x.serviceHistory()
 	x.operations()
 	if err := x.audit(); err != nil {
 		return empty, err
@@ -339,6 +344,16 @@ func (x *workshopSelection) matches(row *WorkshopRow, search string) bool {
 	if q.Kind != "" && row.Target.Kind != q.Kind {
 		return false
 	}
+	if q.Category != "" && !slices.Contains(x.locations[row.Target].Categories, q.Category) {
+		return false
+	}
+	if q.Maintenance == "withoutInterval" {
+		if !x.board.WithoutInterval(row.Target) {
+			return false
+		}
+	} else if q.Maintenance != "" && q.Maintenance != "all" && !x.board.MatchesTarget(row.Target, workshop.NoticeFilter(q.Maintenance)) {
+		return false
+	}
 	if row.Target.Kind == workshop.GearTarget {
 		if q.Gear != "" || q.Part != "" || q.Position != "" || !x.matchGear(row.Target.ID) {
 			return false
@@ -388,7 +403,12 @@ func (x *workshopSelection) rows() error {
 	for _, status := range workshopStatuses {
 		v.StatusCounts[status] = 0
 	}
-	for _, item := range x.items {
+	items := x.items
+	if q.Maintenance == "due" {
+		items = slices.Clone(items)
+		slices.SortStableFunc(items, func(a, b WorkshopItem) int { return x.rank[a.Target] - x.rank[b.Target] })
+	}
+	for _, item := range items {
 		if item.Review == workshop.ReviewConverted {
 			continue
 		}
@@ -462,7 +482,11 @@ func (x *workshopSelection) rows() error {
 			}
 			row.Fill = &fill
 		}
+		row.Care = x.care[t]
 		row.PhotoDocumentID = x.photos[t]
+		if t.Kind == workshop.GearTarget {
+			row.Notices = x.cards[t.ID]
+		}
 		if header || q.Detail == "true" {
 			if identity != nil {
 				// Display defaults come from today's catalog; the recorded

@@ -24,7 +24,7 @@ import (
 // parts: new or stored, and not kept inside another part.
 // Order "desc" lists operations newest first, before paging.
 type WorkshopQuery struct {
-	Detail, Kind, Order, TypeGroup                             string
+	Maintenance, Category, Detail, Kind, Order, TypeGroup      string
 	View, Gear, Part, From, Through, AsOf, Activity            string
 	SecondFrom, SecondThrough, Position, Mount, Status, Search string
 	Cursor, Section, Interval                                  string
@@ -35,8 +35,11 @@ type WorkshopQuery struct {
 // Section names the one collection requested by the caller.
 type WorkshopView struct {
 	Audit          []workshop.Operation    `json:"audit"`
+	Notices        workshop.NoticePage     `json:"notices"`
 	Rotations      []workshop.RotationView `json:"rotations"`
 	Costs          *WorkshopCostView       `json:"costs,omitempty"`
+	Events         []workshop.ServiceEvent `json:"events"`
+	Points         []workshop.ServicePoint `json:"points"`
 	RedirectedFrom string                  `json:"redirectedFrom,omitempty"`
 	Proposals      []WorkshopProposal      `json:"proposals"`
 	AnchorIssues   []WorkshopIssue         `json:"anchorIssues,omitempty"`
@@ -90,6 +93,9 @@ type WorkshopView struct {
 
 type WorkshopCounts struct {
 	Audit           int `json:"audit"`
+	Events          int `json:"events"`
+	Points          int `json:"points"`
+	Notices         int `json:"notices"`
 	Proposals       int `json:"proposals"`
 	Items           int `json:"items"`
 	Intervals       int `json:"intervals"`
@@ -119,8 +125,10 @@ type WorkshopTotals map[workshop.Metric]workshop.Counter
 // any, for a thumbnail. Old clients ignore the field, which is omitted
 // without a photo.
 type WorkshopRow struct {
-	PhotoDocumentID string `json:"photoDocumentId,omitempty"`
-	Classification  string `json:"classification,omitempty"`
+	Care            *WorkshopCare        `json:"care,omitempty"`
+	PhotoDocumentID string               `json:"photoDocumentId,omitempty"`
+	Notices         *workshop.NoticePage `json:"notices,omitempty"`
+	Classification  string               `json:"classification,omitempty"`
 	// Condition tells whether a part was bought "new" or "used". It says
 	// nothing about where the part is today.
 	Condition  string                       `json:"condition,omitempty"`
@@ -389,12 +397,13 @@ func (q *WorkshopQuery) normalize() error {
 		}
 	}
 	if !slices.Contains([]string{"inventory", "equipment", "part", "compare", "history", "costs"}, q.View) ||
-		!slices.Contains([]string{"items", "intervals", "operations", "audit", "evidence", "conflicts", "legacyConflicts", "proposals"}, q.Section) ||
+		!slices.Contains([]string{"items", "intervals", "operations", "audit", "evidence", "conflicts", "legacyConflicts", "proposals", "notices", "events", "points"}, q.Section) ||
 		!slices.Contains([]string{"all", "current", "period", "former", "asOf", "presumed"}, q.Mount) ||
 		q.Mount == "presumed" && q.View != "equipment" ||
 		!slices.Contains([]string{"", workshop.GearTarget, workshop.PartTarget}, q.Kind) ||
 		!slices.Contains([]string{"", "asc", "desc"}, q.Order) || q.Order != "" && q.Section != "operations" && q.Section != "evidence" ||
 		q.Status != "" && (q.Status == "all" || !slices.Contains(workshopStatuses, q.Status)) ||
+		!slices.Contains([]string{"", "open", "due", "dueSoon", "measurement", "unclear", "withoutInterval", "all"}, q.Maintenance) ||
 		(q.Detail != "" && q.Detail != "true") ||
 		q.Limit < 1 || q.Limit > 200 || q.Activity != "" && q.AsOf != "" ||
 		q.View == "equipment" && q.Gear == "" || q.View == "part" && q.Part == "" ||
