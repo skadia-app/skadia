@@ -62,6 +62,9 @@ describe('usage metrics', () => {
     // A share equal to the opening balance it belongs to, entered by the text shown for that.
     expect(input.value(input.text(750_000), undefined, 750_000)).toBe(750_000)
     expect(formatMetricInput('distance_m', 750_000, { units: 'imperial', locale: 'en' })).toBe('466.028\u00a0mi')
+    // Without grouping, which the field would read as a decimal separator.
+    expect(formatMetricInput('distance_m', 2_000_000, { units: 'metric', locale: 'de' })).toBe('2000\u00a0km')
+    expect(formatMetricInput('distance_m', 1_234_567, { units: 'metric', locale: 'en' })).toBe('1234.567\u00a0km')
   })
 
   it('keeps a short duration readable in hours', () => {
