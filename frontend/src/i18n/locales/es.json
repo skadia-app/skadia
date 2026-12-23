@@ -11859,9 +11859,12 @@
       "gpsSimilarityPairs": "Pares de similitud GPS",
       "computing": "Calculando...",
       "noGpsPairs": "No se detectaron pares de similitud GPS.",
+      "rescan": "Volver a comparar todas las grabaciones",
       "toasts": {
         "dismissFailedTitle": "No se pudo ignorar",
-        "dismissFailedMessage": "No se pudo ignorar el candidato."
+        "dismissFailedMessage": "No se pudo ignorar el candidato.",
+        "rescanFailedTitle": "Comparación no iniciada",
+        "rescanFailedMessage": "No se pudieron volver a comparar las grabaciones. Inténtalo de nuevo más tarde."
       }
     },
     "fusion": {

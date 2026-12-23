@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   fetchRecordingGroupMembers: vi.fn(),
   getFusionQueue: vi.fn(),
   dismissFusionCandidate: vi.fn(),
+  rescanFusionQueue: vi.fn(),
   fetchActivity: vi.fn(),
   fetchActivityStreams: vi.fn(),
   executeFusionMerge: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@/api/recordingGroups', () => ({
 vi.mock('@/api/importWizard', () => ({
   getFusionQueue: mocks.getFusionQueue,
   dismissFusionCandidate: mocks.dismissFusionCandidate,
+  rescanFusionQueue: mocks.rescanFusionQueue,
 }))
 
 vi.mock('@/api/activities', () => ({
@@ -221,6 +223,53 @@ describe('Fusion unit formatting', () => {
     expect(
       screen.queryByText((content, element) => element?.tagName === 'OPTION' && content.includes('1.6 km')),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('Comparing all recordings again', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.fetchRecordingGroups.mockResolvedValue([])
+    mocks.getFusionQueue.mockResolvedValue({ items: [queueEntry], computing: false })
+  })
+
+  async function clickRescan() {
+    render(
+      <>
+        <FusionQueuePage />
+        <ToastContainer />
+      </>,
+      { wrapper: wrapper() },
+    )
+    await screen.findByText('Morning Ride')
+    const button = screen.getByRole('button', { name: i18n.t('workshopOperations.fusionQueue.rescan') })
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    return button
+  }
+
+  it('cannot be started twice and shows the running comparison', async () => {
+    let answer: (value: { computing: boolean }) => void = () => {}
+    mocks.rescanFusionQueue.mockReturnValue(new Promise(resolve => (answer = resolve)))
+    const button = await clickRescan()
+    await waitFor(() => expect(button).toBeDisabled())
+    expect(screen.queryByText(i18n.t('workshopOperations.fusionQueue.computing'))).not.toBeInTheDocument()
+
+    mocks.getFusionQueue.mockResolvedValue({ items: [queueEntry], computing: true })
+    answer({ computing: true })
+    expect(await screen.findByText(i18n.t('workshopOperations.fusionQueue.computing'))).toBeInTheDocument()
+    expect(button).toBeDisabled()
+    expect(screen.getByText('Morning Ride')).toBeInTheDocument()
+    expect(mocks.rescanFusionQueue).toHaveBeenCalledOnce()
+  })
+
+  it('reports a failed start and can be tried again', async () => {
+    mocks.rescanFusionQueue.mockRejectedValue(new Error('failed'))
+    const button = await clickRescan()
+    expect(
+      await screen.findByText(i18n.t('workshopOperations.fusionQueue.toasts.rescanFailedMessage')),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(button).toBeEnabled())
   })
 })
 

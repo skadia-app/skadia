@@ -900,6 +900,35 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 	return nil
 }
 
+// RescanFusionQueue compares all recordings of the user again, also the pairs
+// whose result is stored. Dismissed pairs stay dismissed.
+//
+// POST /api/v1/fusion-queue/rescan
+//
+// Answers 202 {"computing": bool} like GetFusionQueue. A job that is already
+// running does the rescan in its next pass or leaves it to a job that follows;
+// no second one runs at the same time. With
+// fewer than two recordings there is nothing to compare and computing is false.
+func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	var state database.FusionCacheState
+	err := h.DB.RequestFusionRescan(r.Context(), userID)
+	if err == nil {
+		state, err = h.DB.GetFusionCacheState(r.Context(), userID)
+	}
+	if err != nil {
+		slog.Error("fusion queue: rescan failed", "user_id", userID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start the rescan", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]bool{
+		"computing": h.triggerFusionQueueCompute(r.Context(), userID, state, true),
+	})
+}
+
 // DismissFusionCandidate markiert ein Fusion-Kandidatenpaar als ignoriert,
 // sodass es nicht mehr in der Queue auftaucht.
 //

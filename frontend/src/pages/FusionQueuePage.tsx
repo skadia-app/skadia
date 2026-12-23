@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchRecordingGroups } from '@/api/recordingGroups'
 import { type RecordingGroup } from '@/api/types'
-import { getFusionQueue, dismissFusionCandidate, type FusionQueueEntry } from '@/api/importWizard'
+import {
+  dismissFusionCandidate,
+  getFusionQueue,
+  rescanFusionQueue,
+  type FusionQueueEntry,
+  type FusionQueueResponse,
+} from '@/api/importWizard'
 import { useToast } from '@/lib/toast'
 import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
 import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDialog'
@@ -134,6 +140,7 @@ function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: ()
 
 export default function FusionQueuePage() {
   const { t } = useTranslation()
+  const { addToast } = useToast()
   const queryClient = useQueryClient()
 
   const { data, isLoading, refetch } = useQuery<RecordingGroup[]>({
@@ -173,21 +180,47 @@ export default function FusionQueuePage() {
     queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
   }
 
+  const rescan = useMutation({
+    mutationFn: rescanFusionQueue,
+    onSuccess: ({ computing }) => {
+      // Shows the running comparison and starts the polling at once.
+      queryClient.setQueryData<FusionQueueResponse>(['fusion-queue'], old => old && { ...old, computing })
+      return queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
+    },
+    onError: () =>
+      addToast({
+        type: 'error',
+        title: t('workshopOperations.fusionQueue.toasts.rescanFailedTitle'),
+        message: t('workshopOperations.fusionQueue.toasts.rescanFailedMessage'),
+        duration: 0,
+      }),
+  })
+
   return (
     <div className="max-w-5xl mx-auto space-y-6 py-8 px-6">
-      <div>
-        <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
-          {t('workshopOperations.fusionQueue.title')}
-        </h1>
-        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-          {t('workshopOperations.fusionQueue.description')}
-        </p>
-        {!isLoading && groups.length > 0 && (
-          <p className="mt-0.5 text-sm text-neutral-400 dark:text-neutral-500">
-            {t('workshopOperations.duplicateReview.groupCount', { count: groups.length })}{' '}
-            {t('workshopOperations.duplicateReview.reviewInstruction')}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
+            {t('workshopOperations.fusionQueue.title')}
+          </h1>
+          <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+            {t('workshopOperations.fusionQueue.description')}
           </p>
-        )}
+          {!isLoading && groups.length > 0 && (
+            <p className="mt-0.5 text-sm text-neutral-400 dark:text-neutral-500">
+              {t('workshopOperations.duplicateReview.groupCount', { count: groups.length })}{' '}
+              {t('workshopOperations.duplicateReview.reviewInstruction')}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => rescan.mutate()}
+          disabled={rescan.isPending || queueComputing}
+          className="px-3 py-1.5 rounded-lg text-sm font-medium border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        >
+          {t('workshopOperations.fusionQueue.rescan')}
+        </button>
       </div>
 
       {isLoading ? (

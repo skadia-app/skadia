@@ -3,10 +3,13 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +21,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 func compareFusionTestPairs(t *testing.T, db *database.DB, userID string, pass database.FusionPass, pairs []database.FusionPair) []database.FusionPairResult {
@@ -557,6 +561,99 @@ func TestFusionQueue_ConcurrentWriters(t *testing.T) {
 	invalidateFusionTestCache(t, db, userID)
 	runFusionJob(t, h, userID)
 	assertFusionCandidatesComplete(t, db, userID, "after all writers")
+}
+
+func TestRescanFusionQueue(t *testing.T) {
+	h, db, userID := fusionIncrementalSetup(t)
+	rescan := func(userID string) (int, bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-queue/rescan", nil)
+		if userID != "" {
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		}
+		rr := httptest.NewRecorder()
+		h.RescanFusionQueue(rr, req)
+		var body struct {
+			Computing bool `json:"computing"`
+		}
+		if rr.Code == http.StatusAccepted {
+			if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rr.Code, body.Computing
+	}
+	if code, _ := rescan(""); code != http.StatusUnauthorized {
+		t.Errorf("without a user = %d, want 401", code)
+	}
+	if code, computing := rescan(userID); code != http.StatusAccepted || computing {
+		t.Errorf("without recordings = %d, computing %v, want 202 and false", code, computing)
+	}
+
+	fusionDays(t, db, userID, 2)
+	runFusionJob(t, h, userID)
+	keys := fusionKeys(loadFusionTestPass(t, db, userID).Pairs)
+	execFusionTestSQL(t, db, `UPDATE fusion_candidates SET dismissed_at = now() WHERE user_id = $1`, userID)
+
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	var mu sync.Mutex
+	var compared []string
+	h.fusionCompare = func(ctx context.Context, a, b string) (*importer.FusionCandidate, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		mu.Lock()
+		compared = append(compared, fusionPairKey(a, b))
+		mu.Unlock()
+		return importer.NewTier2Comparer(db, userID, 75).Compare(ctx, a, b)
+	}
+	// The job starts at once, whatever the debounce of the imports.
+	h.FusionQueueDebounce = time.Hour
+	jobs := func() int {
+		return countUserRows(t, db, "background_jobs", userID)
+	}
+	before := jobs()
+	for i := range 2 { // the second one meets the running job
+		if code, computing := rescan(userID); code != http.StatusAccepted || !computing {
+			t.Fatalf("rescan %d = %d, computing %v, want 202 and true", i, code, computing)
+		}
+		if i == 0 {
+			<-entered
+		}
+	}
+	if n := jobs() - before; n != 1 {
+		t.Errorf("%d jobs started, want 1", n)
+	}
+	h.StopPendingTimers()
+	close(release)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		running, err := db.HasRunningJob(context.Background(), userID, "fusion_queue_compute")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the job did not end")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, key := range keys {
+		if !slices.Contains(compared, key) {
+			t.Errorf("pair %s was not compared again", key)
+		}
+	}
+	for key, c := range storedFusionCandidates(t, db, userID) {
+		if !c.Dismissed {
+			t.Errorf("dismissed pair %s came back", key)
+		}
+	}
 }
 
 func TestIsTransientFusionError(t *testing.T) {
