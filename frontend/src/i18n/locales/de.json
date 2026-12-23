@@ -10325,6 +10325,7 @@
       "turns": "Umdrehungen",
       "pieces": "Stück"
     },
+    "reenter": "Der Wert lässt sich nicht umrechnen. Gib ihn in {{unit}} neu ein.",
     "invalid": "Gib eine Zahl ein.",
     "invalidWhole": "Gib eine ganze Zahl ohne Punkt oder Komma ein."
   },

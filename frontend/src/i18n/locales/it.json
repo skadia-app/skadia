@@ -10325,6 +10325,7 @@
       "turns": "giri",
       "pieces": "pezzi"
     },
+    "reenter": "Questo valore non si può convertire. Inseriscilo di nuovo in {{unit}}.",
     "invalid": "Inserisci un numero.",
     "invalidWhole": "Inserisci un numero intero senza separatori."
   },

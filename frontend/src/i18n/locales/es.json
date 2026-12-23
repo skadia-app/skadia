@@ -10325,6 +10325,7 @@
       "turns": "vueltas",
       "pieces": "piezas"
     },
+    "reenter": "Este valor no se puede convertir. Introdúcelo de nuevo en {{unit}}.",
     "invalid": "Introduce un número.",
     "invalidWhole": "Introduce un número entero sin separadores."
   },

@@ -1,4 +1,9 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { convertUnit, unitLabel } from '@/lib/technicalUnits'
+import { cn } from '@/lib/utils'
+import { inputClass } from '../workshop/controls'
+import DecimalInput from './DecimalInput'
 
 const STRINGS = {
   numberPlaceholder: '0',
@@ -24,54 +29,55 @@ export default function UnitNumberInput({ id, value, allowedUnits, onChange, dis
   const currentNumber = value?.value ?? null
   const isSingleUnit = allowedUnits.length === 1
 
-  function handleNumberChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const raw = e.target.value
-    if (raw === '') {
-      onChange({ value: null, unit: currentUnit })
-      return
-    }
-    const parsed = parseFloat(raw)
-    // Treat NaN (non-numeric input) as null — browser number inputs coerce these
-    // to '' in real use, but we guard here for robustness.
-    onChange({ value: isNaN(parsed) ? null : parsed, unit: currentUnit })
-  }
+  // Set after a switch between units that do not convert, until a value is entered again.
+  const [reenterIn, setReenterIn] = useState<string>()
+  const reenter = currentNumber === null && reenterIn === currentUnit
+  const hintId = `${inputId}-hint`
 
-  function handleUnitChange(e: React.ChangeEvent<HTMLSelectElement>) {
-    onChange({ value: currentNumber, unit: e.target.value })
+  function handleUnitChange(unit: string) {
+    const converted = currentNumber === null ? null : convertUnit(currentNumber, currentUnit, unit)
+    if (currentNumber !== null) setReenterIn(converted === null ? unit : undefined)
+    else if (reenter) setReenterIn(unit)
+    onChange({ value: converted, unit })
   }
 
   return (
-    <div className="flex gap-2">
-      <input
+    <div className="flex flex-wrap gap-2">
+      <DecimalInput
         id={inputId}
-        type="number"
-        value={currentNumber === null ? '' : String(currentNumber)}
+        value={currentNumber}
         disabled={disabled}
         placeholder={STRINGS.numberPlaceholder}
-        onChange={handleNumberChange}
-        className="min-w-0 flex-1 rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50"
+        describedBy={reenter ? hintId : undefined}
+        onChange={number => onChange({ value: number, unit: currentUnit })}
+        className={inputClass}
       />
       {isSingleUnit ? (
         <span
-          aria-label={t('unitNumberInput.unitLabel', { unit: currentUnit })}
-          className="flex items-center px-3 py-2 text-sm text-neutral-500 dark:text-neutral-400 border border-neutral-300 dark:border-neutral-600 rounded bg-neutral-50 dark:bg-neutral-800 select-none"
+          aria-label={t('unitNumberInput.unitLabel', { unit: unitLabel(currentUnit, t) })}
+          className="flex items-center px-2.5 py-1.5 text-sm text-neutral-500 dark:text-neutral-400 border border-neutral-300 dark:border-neutral-700 rounded-lg bg-neutral-50 dark:bg-neutral-800 select-none"
         >
-          {currentUnit}
+          {unitLabel(currentUnit, t)}
         </span>
       ) : (
         <select
           aria-label={t('unitNumberInput.unit')}
           value={currentUnit}
           disabled={disabled}
-          onChange={handleUnitChange}
-          className="rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50"
+          onChange={e => handleUnitChange(e.target.value)}
+          className={cn(inputClass, 'w-auto')}
         >
           {allowedUnits.map(u => (
             <option key={u} value={u}>
-              {u}
+              {unitLabel(u, t)}
             </option>
           ))}
         </select>
+      )}
+      {reenter && (
+        <p id={hintId} role="status" className="w-full text-xs text-amber-700 dark:text-amber-300">
+          {t('unitNumberInput.reenter', { unit: unitLabel(currentUnit, t) })}
+        </p>
       )}
     </div>
   )

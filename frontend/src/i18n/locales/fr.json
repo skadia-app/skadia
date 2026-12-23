@@ -10325,6 +10325,7 @@
       "turns": "tours",
       "pieces": "pièces"
     },
+    "reenter": "Cette valeur ne peut pas être convertie. Saisis-la à nouveau en {{unit}}.",
     "invalid": "Saisis un nombre.",
     "invalidWhole": "Saisis un nombre entier sans séparateur."
   },
