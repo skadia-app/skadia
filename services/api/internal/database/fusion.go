@@ -5,12 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// fusionRefSQL is the condition for an activity a to look for partners: it has
+// GPS and is neither absorbed into a fusion nor the result of one.
+const fusionRefSQL = `a.has_gps = TRUE
+		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
+		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id)`
+
+// fusionEffectiveEndSQL is the stored end of an activity (activitytime), or
+// NULL when the row stores neither an end after the start nor a duration.
+func fusionEffectiveEndSQL(alias string) string {
+	return `NULLIF(` + strings.ReplaceAll(activitytime.StoredEndSQL, "a.", alias+".") + `, ` + alias + `.started_at)`
+}
 
 // GetFusionQueueActivities gibt Aktivitäten eines Users zurück
 // die GPS-Daten haben und noch nicht als Fusion-Quelle oder Merge-Ziel bekannt sind.
@@ -25,13 +39,7 @@ func (db *DB) GetFusionQueueActivities(ctx context.Context, userID string, limit
 		SELECT a.id
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND a.has_gps = TRUE
-		  AND NOT EXISTS (
-		      SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id
-		  )
-		  AND NOT EXISTS (
-		      SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id
-		  )
+		  AND ` + fusionRefSQL + `
 		ORDER BY a.started_at DESC`
 	var rows pgx.Rows
 	var err error
@@ -78,28 +86,15 @@ func FusionTrackIDsOn(ctx context.Context, q Querier, userID, activityID string)
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// GetMaxFusionActivityDurationSec returns the longest effective duration in
-// seconds among a user's GPS activities (using ended_at when ended_at > started_at,
-// otherwise elapsed_time_s when > 0). Callers running FindFusionCandidates across
-// many activities compute this once per run so the candidate query can use a
-// lossless index range scan on (user_id, started_at).
-func (db *DB) GetMaxFusionActivityDurationSec(ctx context.Context, userID string) (int64, error) {
+// maxFusionDurationSec returns the longest effective duration in seconds among
+// a user's GPS activities. It bounds the index range scan of fusionPartnersSQL
+// and does not affect which activities are found.
+func maxFusionDurationSec(ctx context.Context, q Querier, userID string) (int64, error) {
 	var maxSec int64
-	err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(
-			CEIL(MAX(
-				CASE
-					WHEN ended_at IS NOT NULL AND ended_at > started_at
-						THEN EXTRACT(EPOCH FROM (ended_at - started_at))
-					WHEN elapsed_time_s IS NOT NULL AND elapsed_time_s > 0
-						THEN elapsed_time_s::double precision
-					ELSE 0
-				END
-			))::bigint,
-			0
-		)
-		FROM activities
-		WHERE user_id = $1 AND has_gps = TRUE`,
+	err := q.QueryRow(ctx, `
+		SELECT COALESCE(CEIL(MAX(EXTRACT(EPOCH FROM (`+fusionEffectiveEndSQL("a")+` - a.started_at))))::bigint, 0)
+		FROM activities a
+		WHERE a.user_id = $1 AND a.has_gps = TRUE`,
 		userID,
 	).Scan(&maxSec)
 	if err != nil {
@@ -108,104 +103,62 @@ func (db *DB) GetMaxFusionActivityDurationSec(ctx context.Context, userID string
 	return maxSec, nil
 }
 
-// FindFusionCandidates finds GPS activities that temporally overlap with the
-// given activity, or start within timeWindowMin minutes when either activity
-// lacks both a valid ended_at (> started_at) and a positive elapsed_time_s.
+// fusionReferenceSQL selects the columns fusionPartnersSQL reads from ref.
+var fusionReferenceSQL = `
+	SELECT a.id, a.user_id, COALESCE(a.parent_id, a.id) AS recording_id, a.started_at,
+	       ` + fusionEffectiveEndSQL("a") + ` AS eff_end
+	FROM activities a`
+
+// fusionPartnersSQL is the lateral subquery that lists the partners of a row
+// ref (see fusionReferenceSQL): GPS activities that temporally overlap with it,
+// or start within the time window when either side has no effective end.
 // Sport type is intentionally unfiltered because dual-device recordings may log
 // different sport types. Already-merged activities (merged_id) remain eligible
 // so a third device imported later can still be paired; absorbed source
-// activities (source_id) are excluded. Returns up to 10 candidate activity IDs
-// ordered by closest start time.
-func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityID string, timeWindowMin int) ([]string, error) {
-	return db.FindFusionCandidatesWithMaxDuration(ctx, userID, activityID, timeWindowMin, 0)
-}
-
-// FindFusionCandidatesWithMaxDuration behaves like FindFusionCandidates while
-// reusing a precomputed maxDurationSec from GetMaxFusionActivityDurationSec.
-// Passing maxDurationSec <= 0 computes the user's maximum duration on demand.
-func (db *DB) FindFusionCandidatesWithMaxDuration(ctx context.Context, userID string, activityID string, timeWindowMin int, maxDurationSec int64) ([]string, error) {
-	if timeWindowMin <= 0 {
-		timeWindowMin = 30
-	}
-	if maxDurationSec <= 0 {
-		var err error
-		maxDurationSec, err = db.GetMaxFusionActivityDurationSec(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	timeWindowSec := int64(timeWindowMin * 60)
-	var candidateIDs []string
-	rows, err := db.Pool.Query(ctx, `
-        WITH ref AS (
-            SELECT
-                COALESCE(a.parent_id, a.id) AS recording_id,
-                a.user_id,
-                a.started_at,
-                CASE
-                    WHEN a.ended_at IS NOT NULL AND a.ended_at > a.started_at THEN a.ended_at
-                    WHEN a.elapsed_time_s IS NOT NULL AND a.elapsed_time_s > 0
-                        THEN a.started_at + (a.elapsed_time_s * INTERVAL '1 second')
-                    ELSE NULL
-                END AS eff_end
-            FROM activities a
-            WHERE a.id = $1 AND a.user_id = $2
-        ),
-        scoped AS (
-            SELECT
-                b.id,
-                b.started_at,
-                ref.started_at AS ref_started_at,
-                ref.eff_end AS ref_eff_end,
-                CASE
-                    WHEN b.ended_at IS NOT NULL AND b.ended_at > b.started_at THEN b.ended_at
-                    WHEN b.elapsed_time_s IS NOT NULL AND b.elapsed_time_s > 0
-                        THEN b.started_at + (b.elapsed_time_s * INTERVAL '1 second')
-                    ELSE NULL
-                END AS b_eff_end
-            FROM ref
-            JOIN activities b
-              ON b.user_id = ref.user_id
-             -- Never compare a recording with itself, its legs or their siblings.
-             AND COALESCE(b.parent_id, b.id) <> ref.recording_id
-             AND b.has_gps = TRUE
-             -- Lossless index range bounds on (user_id, started_at):
-             -- no activity with duration <= $4 can overlap ref if it started earlier
-             -- than ref.started_at - max($4, $3), and no activity can overlap ref or
-             -- satisfy the fallback window if it started after max(ref.eff_end, ref.started_at + $3).
-             AND b.started_at >= ref.started_at - (GREATEST($4::bigint, $3::bigint) * INTERVAL '1 second')
-             AND b.started_at <= GREATEST(
-                 COALESCE(ref.eff_end, ref.started_at),
-                 ref.started_at + ($3::bigint * INTERVAL '1 second')
-             )
-             AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
-        )
-        SELECT s.id
-        FROM scoped s
-        WHERE (
-            -- Temporal overlap when both activities have a valid effective end timestamp
-            -- (ended_at > started_at, or started_at + elapsed_time_s when elapsed_time_s > 0).
+// activities (source_id) are excluded. It lists up to 10 activities, the
+// closest start time first.
+// $2 is the time window and $3 the result of maxFusionDurationSec, in seconds.
+var fusionPartnersSQL = `
+        SELECT b.id
+        FROM activities b
+        CROSS JOIN LATERAL (SELECT ` + fusionEffectiveEndSQL("b") + ` AS eff_end) s
+        WHERE b.user_id = ref.user_id
+          -- Never compare a recording with itself, its legs or their siblings.
+          AND COALESCE(b.parent_id, b.id) <> ref.recording_id
+          AND b.has_gps = TRUE
+          -- Lossless index range bounds on (user_id, started_at):
+          -- no activity with duration <= $3 can overlap ref if it started earlier
+          -- than ref.started_at - max($3, $2), and no activity can overlap ref or
+          -- satisfy the fallback window if it started after max(ref.eff_end, ref.started_at + $2).
+          AND b.started_at >= ref.started_at - (GREATEST($3::bigint, $2::bigint) * INTERVAL '1 second')
+          AND b.started_at <= GREATEST(
+              COALESCE(ref.eff_end, ref.started_at),
+              ref.started_at + ($2::bigint * INTERVAL '1 second')
+          )
+          AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
+          AND (
+            -- Temporal overlap when both activities have an effective end.
             -- Require at least 25% overlap of the shorter activity AND a minimum absolute
             -- floor (up to 60s, capped at 50% of the shorter activity) to reject sequential
             -- back-to-back recordings with minor clock skew while preserving late-start or
             -- early-battery-drain dual-device recordings regardless of start-time offset.
             (
-                s.ref_eff_end IS NOT NULL
-                AND s.b_eff_end IS NOT NULL
-                AND s.started_at < s.ref_eff_end
-                AND s.b_eff_end > s.ref_started_at
-                AND EXTRACT(EPOCH FROM (LEAST(s.ref_eff_end, s.b_eff_end) - GREATEST(s.ref_started_at, s.started_at)))
+                ref.eff_end IS NOT NULL
+                AND s.eff_end IS NOT NULL
+                AND b.started_at < ref.eff_end
+                AND s.eff_end > ref.started_at
+                AND EXTRACT(EPOCH FROM (LEAST(ref.eff_end, s.eff_end) - GREATEST(ref.started_at, b.started_at)))
                     >= GREATEST(
                         LEAST(
                             60.0,
                             0.5 * LEAST(
-                                EXTRACT(EPOCH FROM (s.ref_eff_end - s.ref_started_at)),
-                                EXTRACT(EPOCH FROM (s.b_eff_end - s.started_at))
+                                EXTRACT(EPOCH FROM (ref.eff_end - ref.started_at)),
+                                EXTRACT(EPOCH FROM (s.eff_end - b.started_at))
                             )
                         ),
                         0.25 * LEAST(
-                            EXTRACT(EPOCH FROM (s.ref_eff_end - s.ref_started_at)),
-                            EXTRACT(EPOCH FROM (s.b_eff_end - s.started_at))
+                            EXTRACT(EPOCH FROM (ref.eff_end - ref.started_at)),
+                            EXTRACT(EPOCH FROM (s.eff_end - b.started_at))
                         )
                     )
             )
@@ -213,29 +166,32 @@ func (db *DB) FindFusionCandidatesWithMaxDuration(ctx context.Context, userID st
             -- Fallback to the start-time window only when either activity lacks both
             -- a valid ended_at and a positive elapsed_time_s.
             (
-                (s.ref_eff_end IS NULL OR s.b_eff_end IS NULL)
-                AND ABS(EXTRACT(EPOCH FROM (s.started_at - s.ref_started_at))) <= $3
+                (ref.eff_end IS NULL OR s.eff_end IS NULL)
+                AND ABS(EXTRACT(EPOCH FROM (b.started_at - ref.started_at))) <= $2
             )
         )
-        ORDER BY ABS(EXTRACT(EPOCH FROM (s.started_at - s.ref_started_at))) ASC, s.id ASC
-        LIMIT 10`,
-		activityID, userID, timeWindowSec, maxDurationSec,
+        ORDER BY ABS(EXTRACT(EPOCH FROM (b.started_at - ref.started_at))) ASC, b.id ASC
+        LIMIT 10`
+
+// FindFusionCandidates lists the partners of one activity by the rule of
+// fusionPartnersSQL.
+func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityID string, timeWindowMin int) ([]string, error) {
+	if timeWindowMin <= 0 {
+		timeWindowMin = model.DefaultFusionTimeWindowMin
+	}
+	maxDurationSec, err := maxFusionDurationSec(ctx, db.Pool, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Pool.Query(ctx, `
+		WITH ref AS (`+fusionReferenceSQL+` WHERE a.user_id = $1 AND a.id = $4)
+		SELECT partner.id::text FROM ref CROSS JOIN LATERAL (`+fusionPartnersSQL+`) partner`,
+		userID, int64(timeWindowMin)*60, maxDurationSec, activityID,
 	)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		candidateIDs = append(candidateIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return candidateIDs, nil
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // FusionCandidateRow ist das Ergebnis einer GetCachedFusionCandidates-Abfrage,
@@ -520,9 +476,7 @@ func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID s
 			SELECT 1
 			FROM activities a
 			WHERE a.user_id = $1
-			  AND a.has_gps = TRUE
-			  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
-			  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id)
+			  AND `+fusionRefSQL+`
 			LIMIT 2
 		) s`,
 		userID,

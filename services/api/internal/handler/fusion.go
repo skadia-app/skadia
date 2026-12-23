@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // FusionCandidate beschreibt eine Aktivität die als Fusionsquelle in Frage kommt.
@@ -46,7 +47,7 @@ func (h *Handler) GetFusionCandidates(w http.ResponseWriter, r *http.Request) {
 	activityID := chi.URLParam(r, "id")
 
 	settings, err := h.DB.GetImportSettings(r.Context(), userID)
-	timeWindowMin := 30
+	timeWindowMin := model.DefaultFusionTimeWindowMin
 	if err == nil && settings != nil && settings.FusionTimeWindowMin > 0 {
 		timeWindowMin = settings.FusionTimeWindowMin
 	}

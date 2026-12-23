@@ -482,16 +482,6 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 			}
 			lastCandidateCount = 0
 		} else {
-			maxDurationSec, err := h.DB.GetMaxFusionActivityDurationSec(ctx, userID)
-			if err != nil {
-				if isFusionCtxCancelled(ctx, err) {
-					h.completeFusionJobCancelled(jobID)
-					return
-				}
-				slog.Warn("fusion queue compute: load max activity duration failed, computing on demand", "error", err)
-				maxDurationSec = 0
-			}
-
 			h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(len(activityIDs))) //nolint:errcheck
 			if pass > 0 {
 				h.DB.UpdateBackgroundJobProgress(ctx, jobID, 0) //nolint:errcheck
@@ -507,7 +497,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 					return
 				}
 
-				matches, err := importer.CheckTier2WithMaxDuration(ctx, h.DB, userID, actID, threshold, timeWindowMin, maxDurationSec)
+				matches, err := importer.CheckTier2(ctx, h.DB, userID, actID, threshold, timeWindowMin)
 				if err != nil {
 					if isFusionCtxCancelled(ctx, err) {
 						h.completeFusionJobCancelled(jobID)
