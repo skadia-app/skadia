@@ -1,9 +1,9 @@
 import type { RouteSegment, RouteWaypoint } from '@/api/routes'
-import { assignWaypointTypes, isDrawn, segmentsInWaypointOrder } from './geometry'
+import { assignWaypointTypes, drawnSegment, isDrawn, segmentsInWaypointOrder, type ControlPoint } from './geometry'
 import { hasElevations } from './routeAxis'
 import { legFailureError, type LegFailure, type RouteCalculationError } from './routingErrors'
 import type { RoutePlannerState } from './state'
-import { mergeSegmentStatsForState, pairKey, segmentKey, type RouteStats } from './stats'
+import { mergeSegmentStatsForState, pairKey, segmentKey, withReplacedLine, type RouteStats } from './stats'
 
 /**
  * A leg waiting for its line, or for the elevations of the line it has. The
@@ -61,12 +61,18 @@ export function isRouting(s: RoutePlannerState, key?: string): boolean {
   return Object.values(s.pendingLegs).some(leg => leg.work === 'route')
 }
 
+/** When no leg waits for its line or has failed, all lines fit the settings of the current router. */
+function withSettledRouter(s: RoutePlannerState): RoutePlannerState {
+  if (!s.dirtyEngines[s.routingEngine] || isRouting(s) || Object.keys(s.failedLegs).length > 0) return s
+  return { ...s, dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: false } }
+}
+
 /** Another list of waypoints. Legs whose two waypoints no longer follow each other are dropped. */
 export function withWaypoints(s: RoutePlannerState, waypoints: RouteWaypoint[]): RoutePlannerState {
   const kept = new Set(legKeys(waypoints))
   const gone = legKeys(s.waypoints).filter(key => !kept.has(key))
   const next = withoutLines(withoutLegWork(s, gone), new Set(gone), waypoints)
-  return { ...withoutSavedLineError(next), waypoints: assignWaypointTypes(waypoints) }
+  return withSettledRouter({ ...withoutSavedLineError(next), waypoints: assignWaypointTypes(waypoints) })
 }
 
 /** The state with a new line for a leg, which ends the work on it. */
@@ -144,9 +150,26 @@ export function withReplacedSegments(
   return { ...s, segments: s.segments.map(segment => replaced.get(segment) ?? segment) }
 }
 
-/** The state with a drawn line in place of the current one. It replaces the work on the leg. */
-export function withDrawnLeg(s: RoutePlannerState, segment: RouteSegment): RoutePlannerState {
-  return withPendingElevations(withLeg(s, segment), [segmentKey(segment)])
+/**
+ * Draws a leg through control points, by default straight. This replaces the
+ * work on the leg and everything that belonged to its earlier line.
+ */
+export function withDrawnLeg(
+  s: RoutePlannerState,
+  ends: [RouteWaypoint, RouteWaypoint],
+  points: ControlPoint[] = [],
+  drawing?: Partial<RouteSegment>,
+): RoutePlannerState {
+  const key = legKey(...ends)
+  const replacesWay = s.segments.some(segment => segmentKey(segment) === key && !isDrawn(segment))
+  const next = withLeg(s, drawnSegment(ends, points, drawing))
+  const statsCache = without(s.statsCache, new Set([key]))
+  // The shares of a saved route still contain those of the replaced way.
+  const routeStats =
+    s.routeStats && !replacesWay
+      ? withReplacedLine(s.routeStats, s.segments, next.segments)
+      : completeStats(next.segments, statsCache)
+  return withPendingElevations(withSettledRouter({ ...next, statsCache, routeStats }), [key])
 }
 
 const isPending = (s: RoutePlannerState, key: string, token: symbol) => s.pendingLegs[key]?.token === token
@@ -164,16 +187,16 @@ export function withRoutedLeg(
 
   const statsCache = without(s.statsCache, new Set([key]))
   if (stats) statsCache[key] = stats
-  const finished = !isRouting(next) && Object.keys(next.failedLegs).length === 0
   const routed: RoutePlannerState = {
     ...next,
     statsCache,
     // Saved routes carry only aggregate enrichment. Keep it until the segment
     // cache covers the whole route, otherwise an edit hides the untouched legs.
-    routeStats: completeStats(next.segments, statsCache) ?? s.routeStats,
-    dirtyEngines: finished ? { ...s.dirtyEngines, [s.routingEngine]: false } : s.dirtyEngines,
+    routeStats:
+      completeStats(next.segments, statsCache) ??
+      (s.routeStats && withReplacedLine(s.routeStats, s.segments, next.segments)),
   }
-  return withMissingElevations(routed, [key])
+  return withMissingElevations(withSettledRouter(routed), [key])
 }
 
 /** The state with the loaded elevations of a leg, unless the leg no longer waits for this answer. */
@@ -186,7 +209,9 @@ export function withLoadedElevations(
 ): RoutePlannerState {
   if (!isPending(s, key, token)) return s
   // A failed calculation of the leg stays failed.
-  return withReplacedSegments({ ...s, pendingLegs: without(s.pendingLegs, new Set([key])) }, requested, loaded)
+  const next = withReplacedSegments({ ...s, pendingLegs: without(s.pendingLegs, new Set([key])) }, requested, loaded)
+  // A drawn line gets more points with its elevations.
+  return s.routeStats ? { ...next, routeStats: withReplacedLine(s.routeStats, s.segments, next.segments) } : next
 }
 
 /** The state after a failed calculation, unless the leg no longer waits for this answer. */
