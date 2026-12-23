@@ -38,6 +38,10 @@ const rows = [
 ]
 const at = '2025-03-19T10:00:00Z'
 const receipt = { id: 'invoice-60', amount: '60', currency: 'EUR' }
+const events = [
+  { id: 'cleaned', target, at, order: 1, description: 'Kette gereinigt' },
+  { id: 'waxed', target: part, at, order: 2, description: 'Kette gewachst', legacy: true },
+]
 const base: WorkshopCostView = {
   totals: [],
   postings: [],
@@ -73,6 +77,8 @@ function assign(label: RegExp, value: string, index = 0) {
 function choose(price: string | RegExp) {
   fireEvent.click(screen.getByRole('radio', { name: price }))
 }
+
+const confirm = () => screen.getByRole('button', { name: 'Änderungen prüfen' })
 
 describe('Workshop cost allocations and reports', () => {
   it('requires an explicit keep or reversal for every posting tied to a deleted service', async () => {
@@ -545,6 +551,130 @@ describe('Workshop cost allocations and reports', () => {
     expect(screen.getByRole('button', { name: 'Als Nachweis verknüpfen' })).toBeTruthy()
     expect(screen.getAllByRole('button', { name: 'Fork service invoice' }).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Beleg invoice-/ })).toBeNull()
+  })
+
+  describe('a split receipt after a cancelled share', () => {
+    const share = (id: string, amount: string): CostPosting => ({
+      id,
+      kind: 'service',
+      state: 'booked',
+      target,
+      payerGearId: 'bike',
+      at,
+      amount,
+      currency: 'EUR',
+      receiptIds: [receipt.id],
+    })
+    const ledger = (...postings: CostPosting[]): WorkshopCostView => ({
+      ...base,
+      receipts: [{ ...receipt, split: true, title: 'Rechnung' }],
+      receiptOperations: { [receipt.id]: 'receipt-op' },
+      postings,
+    })
+    const page = (costs: WorkshopCostView, query = {}) => {
+      account.currency = 'EUR'
+      api.mockResolvedValue({ costs })
+      show(
+        <WorkshopCosts
+          costs={costs}
+          rows={rows}
+          events={events}
+          zone="Europe/Berlin"
+          query={query}
+          onReview={review}
+        />,
+      )
+    }
+    const dialog = () => within(screen.getByRole('dialog'))
+    const withReceipt = async () => {
+      const box = dialog().getByRole('checkbox', { name: 'Rechnung' })
+      await waitFor(() => expect(box).toBeEnabled())
+      fireEvent.click(box)
+    }
+
+    it('takes the booking that was recorded anew, up to the rest', async () => {
+      page(ledger(share('left', '40')), { gear: 'bike' })
+      fireEvent.click(screen.getByRole('button', { name: 'Buchung erfassen' }))
+      await withReceipt()
+      assign(/^Betrag$/, '21')
+      expect(confirm()).toHaveAccessibleDescription(/^Von dem aufgeteilten Beleg sind noch 20,00\s€ offen\./)
+      assign(/^Betrag$/, '20')
+      fireEvent.click(confirm())
+      expect(review.mock.calls[0][0]).toMatchObject([
+        { data: { cost: { posting: { amount: '20', currency: 'EUR', receiptIds: [receipt.id] } } } },
+      ])
+    })
+
+    it('takes no further booking once it is used up', async () => {
+      page(ledger(share('small', '20'), share('large', '40')), { gear: 'bike' })
+      fireEvent.click(screen.getByRole('button', { name: 'Buchung erfassen' }))
+      await waitFor(() => expect(api).toHaveBeenCalled())
+      expect(dialog().getByRole('checkbox', { name: 'Rechnung' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Als Ausgabe buchen' })).toBeNull()
+    })
+
+    it('is booked in one piece when no share is left', async () => {
+      page(ledger())
+      fireEvent.click(await screen.findByRole('button', { name: 'Als Ausgabe buchen' }))
+      assign(/^Ausrüstung oder Teil$/, 'gear:bike')
+      fireEvent.click(confirm())
+      expect(review.mock.calls[0][0]).toMatchObject([
+        { supersedes: 'receipt-op', data: { cost: { receipt: { id: receipt.id, amount: '60', split: false } } } },
+        { data: { cost: { posting: { kind: 'document', chargeReceiptId: receipt.id, amount: '60' } } } },
+      ])
+    })
+
+    it('needs a booking with an amount', async () => {
+      page(ledger(share('left', '40')), { gear: 'bike' })
+      fireEvent.click(screen.getByRole('button', { name: 'Buchung erfassen' }))
+      await withReceipt()
+      choose('Betrag nicht bekannt')
+      expect(confirm()).toHaveAccessibleDescription(/^Ein aufgeteilter Beleg passt nur zu einer Buchung mit Betrag/)
+    })
+  })
+
+  it('says at the receipt when the bookings of the account could not be read', async () => {
+    api.mockRejectedValue(new Error('offline'))
+    const costs = { ...base, receipts: [{ ...receipt, split: true }] }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{}} onReview={review} />)
+    expect(await screen.findByText(/^Es ließ sich nicht prüfen/, undefined, { timeout: 5000 })).toBeVisible()
+  })
+
+  it('names what a cancelled share leaves of a split receipt, at the receipt and in the preview', async () => {
+    const share = (id: string, amount: string, payerGearId: string): CostPosting => ({
+      id,
+      kind: 'service',
+      state: 'booked',
+      target,
+      payerGearId,
+      at,
+      amount,
+      currency: 'EUR',
+      receiptIds: [receipt.id],
+    })
+    const own = share('own', '20.5', 'bike')
+    // The page lists only its own bookings; the share of other equipment is known from the whole account.
+    const other = share('other', '39.5', 'other')
+    const costs = { ...base, receipts: [{ ...receipt, split: true }], postings: [own] }
+    const inAccount = (postings: CostPosting[]) => api.mockResolvedValue({ costs: { ...costs, postings } })
+    const list = <WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{}} onReview={review} />
+
+    inAccount([own, other])
+    const { unmount } = show(list)
+    await waitFor(() => expect(api).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText('Aufgeteilter Beleg')).toBeVisible())
+    expect(screen.queryByText(/^Noch aufzuteilen/)).toBeNull()
+    unmount()
+
+    show(
+      <CostImpactView impact={[{ postingId: 'own', before: own }]} operations={[]} rows={rows} zone="Europe/Berlin" />,
+    )
+    expect(await screen.findByText(/^Noch aufzuteilen: 20,50/)).toBeVisible()
+    cleanup()
+
+    inAccount([other])
+    show(list)
+    expect(await screen.findByText(/^Noch aufzuteilen: 20,50/)).toBeVisible()
   })
 
   it('names the receipts of a preview by the titles the preview sends', () => {

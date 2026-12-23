@@ -30,6 +30,8 @@ import { formatCostAmount } from './ledgerCommands'
 import { PostingEditor } from './PostingEditor'
 import { type PostingFacts, usePostingFacts, withoutCurrency } from './PostingFacts'
 import { ReceiptLinks } from './ReceiptControls'
+import { ReceiptRest } from './ReceiptRest'
+import { useSplitRest } from './splitReceipts'
 import { useUsageRatio } from './usageRatio'
 import type { CostChange, WorkshopCostsProps } from './types'
 import { WorkshopDialog } from '../WorkshopDialog'
@@ -79,6 +81,7 @@ function CostsPanel(props: WorkshopCostsProps) {
   const receipts = [...relevantIds].sort()
   const visible = postings.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const visibleUndated = undated.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
+  const restOf = useSplitRest(ledger?.receipts)
   const listProps = { rows, documents, zone, onTargetSelect, receipts: ledger?.receipts }
   const tableProps = { listProps, ledger: ledger?.postings ?? [], onEdit: setEditor, ownerId: query.gear }
   const postingList = useRef<HTMLElement>(null)
@@ -189,7 +192,9 @@ function CostsPanel(props: WorkshopCostsProps) {
             {receipts.map(id => {
               const receipt = ledger?.receipts?.find(item => item.id === id)
               const attached = ledger?.postings?.filter(posting => posting.receiptIds?.includes(id)) ?? []
-              const charged = attached.some(posting => posting.state === 'booked')
+              const charged = receipt?.split
+                ? !restOf(id)?.unshared
+                : attached.some(posting => posting.state === 'booked')
               return (
                 <li key={id} className="flex flex-wrap items-start justify-between gap-3 py-2">
                   <div className="min-w-0 space-y-1">
@@ -198,7 +203,12 @@ function CostsPanel(props: WorkshopCostsProps) {
                       <p className={mutedClass}>{formatCostAmount(receipt.amount, receipt.currency, i18n.language)}</p>
                     )}
                     {receipt?.ambiguous && <p className={mutedClass}>{t('workshop.costs.issues.ambiguousReceipt')}</p>}
-                    {receipt?.split && <p className={mutedClass}>{t('workshop.costs.receipts.split')}</p>}
+                    {receipt?.split && (
+                      <>
+                        <p className={mutedClass}>{t('workshop.costs.receipts.split')}</p>
+                        <ReceiptRest id={id} />
+                      </>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {ledger && !receipt?.split && !receipt?.deleted && (
