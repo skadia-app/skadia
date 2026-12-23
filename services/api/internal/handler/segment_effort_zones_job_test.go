@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -96,6 +97,8 @@ func TestSegmentEffortZonesJob(t *testing.T) {
 	if e.shown() != 0 || e.queued() != 5 {
 		t.Fatalf("%d efforts shown, %d checks queued; want 0 and 5", e.shown(), e.queued())
 	}
+	// The one-time check of the segments does not change that.
+	e.exec(`UPDATE segment_effort_zone_checks SET check_segments = true WHERE user_id = $1`, e.userID)
 	setLeaseShortRunItems(t, 2)
 	for i, want := range []int64{3, 1, 0} {
 		job := e.work("worker")
@@ -143,6 +146,16 @@ func TestSegmentEffortZonesJobTakeover(t *testing.T) {
 		t.Fatalf("check %v, error %v", check, err)
 	}
 	e.exec(`UPDATE segment_effort_zone_checks SET hold = false WHERE segment_id = $1`, e.segments[0])
+	// The other two segments belong to the rider and are due for their one-time
+	// check. Nobody knows whether the one that kept ending the process lies in a
+	// zone; the other one does not.
+	e.exec(`UPDATE segments SET created_by = $1 WHERE id = ANY($2::uuid[])`, e.userID, e.segments[1:])
+	e.exec(`UPDATE segment_effort_zone_checks SET check_segments = true WHERE segment_id = ANY($1::uuid[])`, e.segments[1:])
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = e.pool.Exec(ctx, `DELETE FROM segment_efforts WHERE segment_id = ANY($1::uuid[])`, e.segments)
+		_, _ = e.pool.Exec(ctx, `DELETE FROM segments WHERE id = ANY($1::uuid[])`, e.segments)
+	})
 	for range database.LeaseJobMaxCrashes {
 		die("dead", e.segments[1])
 	}
@@ -159,5 +172,13 @@ func TestSegmentEffortZonesJobTakeover(t *testing.T) {
 	}
 	if inZone != e.segments[1] {
 		t.Errorf("marked on %s, want %s", inZone, e.segments[1])
+	}
+	var visibilities []string
+	if err := e.pool.QueryRow(e.ctx, `SELECT array_agg(visibility ORDER BY array_position($1::uuid[], id)) FROM segments WHERE id = ANY($1::uuid[])`,
+		e.segments[1:]).Scan(&visibilities); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(visibilities, []string{"private", "public"}) {
+		t.Errorf("segments of the rider are %v, want the unchecked one private", visibilities)
 	}
 }

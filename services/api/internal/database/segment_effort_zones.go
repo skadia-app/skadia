@@ -28,11 +28,15 @@ const effortZoneCheckMaxAttempts = 3
 var errEffortZoneRanks = errors.New("update segment ranks")
 
 // EffortZoneCheck is a queued check of the efforts a user has on one segment.
-// RequestedAt identifies the request: a later one keeps the row.
+// RequestedAt identifies the request: a later one keeps the row. With
+// CheckSegments, the segment of the user is checked once as well: segments
+// that others could see in a zone before new zones did that become private
+// (ChangePrivacyZonesTx).
 type EffortZoneCheck struct {
-	UserID      string
-	SegmentID   string
-	RequestedAt time.Time
+	UserID        string
+	SegmentID     string
+	RequestedAt   time.Time
+	CheckSegments bool
 }
 
 // enqueueEffortZoneChecksTx queues all segments the user rode. The caller holds
@@ -121,14 +125,14 @@ func refreshEffortZonesOfActivityTx(ctx context.Context, tx pgx.Tx, activityID s
 }
 
 // ClaimEffortZoneChecks returns up to limit queued checks of the user, oldest
-// first, without the segments in skip. Only the single running job of the user
-// drains them.
+// first, without the segments in skip. Only the single running job of the
+// user drains them.
 func (db *DB) ClaimEffortZoneChecks(ctx context.Context, userID string, limit int, skip []string) ([]EffortZoneCheck, error) {
 	if skip == nil {
 		skip = []string{}
 	}
 	rows, err := db.Pool.Query(ctx, `
-		SELECT user_id::text, segment_id::text, requested_at
+		SELECT user_id::text, segment_id::text, requested_at, check_segments
 		FROM segment_effort_zone_checks
 		WHERE user_id = $1 AND segment_id <> ALL ($3::uuid[])
 		ORDER BY hold DESC, requested_at, segment_id
@@ -147,8 +151,8 @@ func (db *DB) ClaimEffortZoneChecks(ctx context.Context, userID string, limit in
 func (db *DB) GetEffortZoneCheck(ctx context.Context, userID, segmentID string) (*EffortZoneCheck, error) {
 	check := EffortZoneCheck{UserID: userID, SegmentID: segmentID}
 	err := db.Pool.QueryRow(ctx, `
-		SELECT requested_at FROM segment_effort_zone_checks
-		WHERE user_id = $1 AND segment_id = $2`, userID, segmentID).Scan(&check.RequestedAt)
+		SELECT requested_at, check_segments FROM segment_effort_zone_checks
+		WHERE user_id = $1 AND segment_id = $2`, userID, segmentID).Scan(&check.RequestedAt, &check.CheckSegments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -159,11 +163,17 @@ func (db *DB) GetEffortZoneCheck(ctx context.Context, userID, segmentID string) 
 }
 
 // RunEffortZoneCheck stores the marks of the efforts, then the ranks if a mark
-// changed. A process that ends in between leaves ranks_due behind.
+// changed. A process that ends in between leaves ranks_due behind. With
+// CheckSegments, it first makes the segment private if others could see it in
+// a zone; that takes the zones exclusively.
 func (db *DB) RunEffortZoneCheck(ctx context.Context, check EffortZoneCheck) error {
 	var ranksDue bool
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		if err := LockZonesForEffortsTx(ctx, tx, check.UserID); err != nil {
+		if check.CheckSegments {
+			if err := hideSegmentInZonesTx(ctx, tx, check); err != nil {
+				return err
+			}
+		} else if err := LockZonesForEffortsTx(ctx, tx, check.UserID); err != nil {
 			return err
 		}
 		changed, err := markEffortsInZonesTx(ctx, tx, `se.segment_id = $1 AND se.user_id = $2`, check.SegmentID, check.UserID)
@@ -192,7 +202,7 @@ func releaseEffortZoneCheckTx(ctx context.Context, tx pgx.Tx, check EffortZoneCh
 	var ranksDue bool
 	err := tx.QueryRow(ctx, `
 		UPDATE segment_effort_zone_checks
-		SET hold = false, ranks_due = ranks_due OR $3
+		SET hold = false, check_segments = false, ranks_due = ranks_due OR $3
 		WHERE user_id = $1 AND segment_id = $2
 		RETURNING ranks_due`, check.UserID, check.SegmentID, changed).Scan(&ranksDue)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -215,7 +225,8 @@ func (db *DB) dropEffortZoneCheck(ctx context.Context, check EffortZoneCheck) er
 
 // FailEffortZoneCheck records a failed run. A transient error says nothing
 // about the efforts and counts for nothing. After effortZoneCheckMaxAttempts
-// others the check is given up (GiveUpEffortZoneCheck).
+// others the check is given up (GiveUpEffortZoneCheck); a transient error of
+// that is returned, and the check waits for the next run.
 func (db *DB) FailEffortZoneCheck(ctx context.Context, check EffortZoneCheck, cause error) error {
 	if IsTransientDBError(cause) {
 		return nil
@@ -240,9 +251,20 @@ func (db *DB) FailEffortZoneCheck(ctx context.Context, check EffortZoneCheck, ca
 
 // GiveUpEffortZoneCheck drops a check that keeps failing, so that it does not
 // hold back the other efforts of the account forever. Efforts nobody could
-// check count as inside a zone. The next change of the segment updates its
-// ranks.
+// check count as inside a zone. If the segment still waited for CheckSegments,
+// it becomes private (hideUncheckedSegment). The next change of the segment
+// updates its ranks.
 func (db *DB) GiveUpEffortZoneCheck(ctx context.Context, check EffortZoneCheck, cause error) error {
+	// Before the marks: storing them ends CheckSegments. A transient error
+	// keeps the check for the next run. A lasting one leaves the segment as it
+	// is, as nothing else could change it either.
+	if err := db.hideUncheckedSegment(ctx, check); err != nil {
+		if IsTransientDBError(err) || ctx.Err() != nil {
+			return err
+		}
+		slog.Error("segment of a given-up privacy zone check could not be made private",
+			"segment_id", check.SegmentID, "user_id", check.UserID, "error", err)
+	}
 	slog.Error("privacy zone check of segment efforts given up",
 		"segment_id", check.SegmentID, "user_id", check.UserID, "error", cause)
 	if !errors.Is(cause, errEffortZoneRanks) {
@@ -265,6 +287,63 @@ func (db *DB) GiveUpEffortZoneCheck(ctx context.Context, check EffortZoneCheck, 
 		}
 	}
 	return db.dropEffortZoneCheck(ctx, check)
+}
+
+// hideSegmentInZonesTx runs the check of CheckSegments. It takes the zones
+// exclusively, which also covers the efforts.
+func hideSegmentInZonesTx(ctx context.Context, tx pgx.Tx, check EffortZoneCheck) error {
+	if err := lockPrivacyZonesTx(ctx, tx, check.UserID, true); err != nil {
+		return err
+	}
+	var zones []byte
+	if err := tx.QueryRow(ctx, `SELECT ST_AsEWKB(skadia_privacy_zones_geom($1))`, check.UserID).Scan(&zones); err != nil {
+		return fmt.Errorf("load privacy zones: %w", err)
+	}
+	if zones == nil {
+		return nil
+	}
+	_, err := hideSegmentsInAreaTx(ctx, tx, check.UserID, zones, true, check.SegmentID)
+	return err
+}
+
+// hideUncheckedSegment makes the segment of a given-up check private if it was
+// still due for CheckSegments and the user has a zone: nobody knows whether the
+// segment lies in it.
+func (db *DB) hideUncheckedSegment(ctx context.Context, check EffortZoneCheck) error {
+	if !check.CheckSegments {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockPrivacyZonesTx(ctx, tx, check.UserID, true); err != nil {
+			return err
+		}
+		var due bool
+		if err := tx.QueryRow(ctx, `
+			SELECT check_segments FROM segment_effort_zone_checks
+			WHERE user_id = $1 AND segment_id = $2
+			FOR UPDATE`, check.UserID, check.SegmentID).Scan(&due); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("load check of the segment: %w", err)
+		}
+		if !due {
+			return nil
+		}
+		var zoned bool
+		if err := tx.QueryRow(ctx, `SELECT skadia_privacy_zones_geom($1) IS NOT NULL`, check.UserID).Scan(&zoned); err != nil {
+			return fmt.Errorf("look for privacy zones: %w", err)
+		}
+		if zoned {
+			if _, err := hideSegmentsInAreaTx(ctx, tx, check.UserID, nil, true, check.SegmentID); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE segment_effort_zone_checks SET check_segments = false
+			WHERE user_id = $1 AND segment_id = $2`, check.UserID, check.SegmentID)
+		return err
+	})
 }
 
 // CountEffortZoneChecks returns the number of queued checks of the user.

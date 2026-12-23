@@ -90,11 +90,29 @@ func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change 
 	if err := enqueueEffortZoneChecksTx(ctx, tx, userID, added != nil); err != nil || added == nil {
 		return nil, err
 	}
+	return hideSegmentsInAreaTx(ctx, tx, userID, added, false, "")
+}
+
+// hideSegmentsInAreaTx makes the visible segments of the user that touch the
+// area private and notifies the user. The caller holds the zones exclusively.
+// With unconfirmedOnly, segments the owner showed despite a zone stay. With a
+// segmentID, only that segment is looked at, and without an area, it counts as
+// touching it.
+func hideSegmentsInAreaTx(ctx context.Context, tx pgx.Tx, userID string, area []byte, unconfirmedOnly bool, segmentID string) ([]model.SegmentRef, error) {
+	if area == nil && segmentID == "" {
+		return nil, errors.New("hide segments: no area and no segment")
+	}
+	var only *string
+	if segmentID != "" {
+		only = &segmentID
+	}
 	// Private segments too: one of them may be about to become public.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE created_by = $1 ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM segments WHERE created_by = $1 AND ($2::uuid IS NULL OR id = $2::uuid)
+		ORDER BY id FOR NO KEY UPDATE`, userID, only); err != nil {
 		return nil, fmt.Errorf("lock segments of the zone owner: %w", err)
 	}
-	hidden, err := visibleSegmentsInAreaTx(ctx, tx, userID, added)
+	hidden, err := visibleSegmentsInAreaTx(ctx, tx, userID, area, unconfirmedOnly, only)
 	if err != nil || len(hidden) == 0 {
 		return nil, err
 	}
@@ -105,12 +123,44 @@ func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change 
 	if err := hideSegmentsForZoneTx(ctx, tx, segmentIDs); err != nil {
 		return nil, err
 	}
-	if err := NotifyUserKeyed(ctx, tx, userID, "privacy", "Segments are private now",
-		fmt.Sprintf("Segments in a private zone that are no longer shown to others: %d", len(hidden)),
-		"notifications.privacy.segmentsHidden", map[string]any{"count": len(hidden)}); err != nil {
+	if err := notifySegmentsHiddenTx(ctx, tx, userID, len(hidden)); err != nil {
 		return nil, err
 	}
 	return hidden, nil
+}
+
+// segmentsHiddenMessage is the notification of hideSegmentsInAreaTx.
+const segmentsHiddenMessage = "notifications.privacy.segmentsHidden"
+
+// notifySegmentsHiddenTx tells the user that n more segments are private now.
+// Until they read it, one notification adds them all up: checks in the
+// background hide one segment at a time.
+func notifySegmentsHiddenTx(ctx context.Context, tx pgx.Tx, userID string, n int) error {
+	const body = "Segments in a private zone that are no longer shown to others: "
+	tag, err := tx.Exec(ctx, `
+		WITH unread AS (
+			SELECT id, (data->'params'->>'count')::int + $2 AS count
+			FROM notifications
+			WHERE user_id = $1 AND NOT read AND data->>'message_key' = $3
+			  AND jsonb_typeof(data->'params'->'count') = 'number'
+			ORDER BY created_at DESC
+			LIMIT 1
+			FOR UPDATE
+		)
+		UPDATE notifications n
+		SET data = jsonb_set(jsonb_set(n.data, '{params,count}', to_jsonb(unread.count)), '{message_params,count}', to_jsonb(unread.count)),
+		    body = $4 || unread.count,
+		    created_at = NOW()
+		FROM unread
+		WHERE n.id = unread.id`, userID, n, segmentsHiddenMessage, body)
+	if err != nil {
+		return fmt.Errorf("add to the notification about hidden segments: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	return NotifyUserKeyed(ctx, tx, userID, "privacy", "Segments are private now",
+		fmt.Sprintf("%s%d", body, n), segmentsHiddenMessage, map[string]any{"count": n})
 }
 
 // changePrivacyZones is ChangePrivacyZonesTx in a transaction of its own and
@@ -172,8 +222,9 @@ func addedZoneAreaTx(ctx context.Context, tx pgx.Tx, changed, before [][]byte) (
 }
 
 // visibleSegmentsInAreaTx finds the segments of the user that others can see
-// and that touch the area.
-func visibleSegmentsInAreaTx(ctx context.Context, tx pgx.Tx, userID string, area []byte) ([]model.SegmentRef, error) {
+// and that touch the area, all of them without an area. With only set, it
+// looks at that segment alone.
+func visibleSegmentsInAreaTx(ctx context.Context, tx pgx.Tx, userID string, area []byte, unconfirmedOnly bool, only *string) ([]model.SegmentRef, error) {
 	rows, err := tx.Query(ctx, `
 		WITH area AS MATERIALIZED (SELECT ST_GeomFromEWKB($2) AS geom)
 		SELECT s.id::text, s.name
@@ -181,9 +232,11 @@ func visibleSegmentsInAreaTx(ctx context.Context, tx pgx.Tx, userID string, area
 		JOIN segments s ON s.created_by = $1
 		WHERE COALESCE(s.visibility, 'public') <> 'private'
 		  AND NOT `+importedLiftSQL("s")+`
-		  AND skadia_segment_touches(s.id, area.geom)
+		  AND ($4::uuid IS NULL OR s.id = $4::uuid)
+		  AND NOT ($3 AND EXISTS (SELECT 1 FROM segment_zone_confirmations c WHERE c.segment_id = s.id))
+		  AND (area.geom IS NULL OR skadia_segment_touches(s.id, area.geom))
 		ORDER BY s.name, s.id
-	`, userID, area)
+	`, userID, area, unconfirmedOnly, only)
 	if err != nil {
 		return nil, fmt.Errorf("find segments in the zone area: %w", err)
 	}
