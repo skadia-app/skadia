@@ -223,6 +223,55 @@ func TestMobileHealthKeepsBetterSources(t *testing.T) {
 	}
 }
 
+func TestIngestHealthDataTimes(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+	later := time.Now().UTC().AddDate(0, 0, 2).Format(time.RFC3339)
+	for _, tc := range []struct {
+		name, kind, date, data, table string
+		code                          int
+		notStored                     []string
+		rows                          int
+	}{
+		{"weight in a mistyped year", "weight", "0026-01-02T07:00:00Z", `{"weight_g":70000,"bmi":22.5}`, "health_weight_entries", 200, []string{"bmi", "weight_g"}, 0},
+		{"weight in the future", "weight", later, `{"weight_g":70000}`, "health_weight_entries", 200, []string{"weight_g"}, 0},
+		{"weight on a future day", "weight", "2999-01-02", `{"weight_g":70000}`, "health_weight_entries", 200, []string{"weight_g"}, 0},
+		{"blood pressure", "blood_pressure", later, `{"systolic":120,"diastolic":80,"pulse":55}`, "health_blood_pressure", 200, []string{"diastolic", "pulse", "systolic"}, 0},
+		{"variability", "hrv", "2999-01-02", `{"rmssd_ms":40,"time_of_day":"night"}`, "health_snapshots", 200, []string{"rmssd_ms"}, 0},
+		{"resting heart rate", "resting_hr", "0026-01-02", `{"resting_hr_bpm":50}`, "health_daily_summary", 200, []string{"resting_heart_rate"}, 0},
+		{"sleep on a future day", "sleep", "2999-01-02", `{"deep_seconds":3600}`, "health_sleep", 200, []string{"deep_seconds"}, 0},
+		{"sleep with a future end", "sleep", "2025-01-02", `{"sleep_start_utc":"2025-01-01T22:00:00Z","sleep_end_utc":"2999-01-02T06:00:00Z"}`, "health_sleep", 200, []string{"sleep_end_utc", "sleep_start_utc"}, 0},
+		{"no date", "resting_hr", "2025-13-40", `{"resting_hr_bpm":50}`, "health_daily_summary", 400, nil, 0},
+		{"invalid value", "weight", "2999-01-02", `{"weight_g":0}`, "health_weight_entries", 400, nil, 0},
+		{"clock slightly ahead", "weight", time.Now().UTC().Add(30 * time.Minute).Format(time.RFC3339), `{"weight_g":70000}`, "health_weight_entries", 200, nil, 1},
+		{"present day furthest east", "resting_hr", time.Now().UTC().Add(14*time.Hour - time.Minute).Format(time.DateOnly), `{"resting_hr_bpm":50}`, "health_daily_summary", 200, nil, 1},
+		{"resting heart rate without a zone", "resting_hr", "2025-01-02T23:30:00", `{"resting_hr_bpm":49}`, "(SELECT * FROM health_daily_summary WHERE calendar_date = '2025-01-02') AS d", 200, nil, 1},
+		{"resting heart rate with a time", "resting_hr", "2025-01-02T23:30:00-05:00", `{"resting_hr_bpm":50}`, "(SELECT * FROM health_daily_summary WHERE calendar_date = '2025-01-02') AS d", 200, nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(healthIngestRequest{Type: tc.kind, Date: tc.date, Data: json.RawMessage(tc.data)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			h.ingestHealthDataInner(rr, req, uid)
+			var got struct {
+				NotStored []string `json:"not_stored"`
+			}
+			if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || rr.Code != tc.code || !slices.Equal(got.NotStored, tc.notStored) {
+				t.Fatalf("want %d with not_stored %v: %d %s %v", tc.code, tc.notStored, rr.Code, rr.Body, err)
+			}
+			var rows int
+			if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM "+tc.table+" WHERE user_id=$1", uid).Scan(&rows); err != nil || rows != tc.rows {
+				t.Fatalf("stored rows: %d, want %d %v", rows, tc.rows, err)
+			}
+		})
+	}
+}
+
 func TestCreateHealthRestingHeartRate(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)

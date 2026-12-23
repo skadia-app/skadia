@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -30,7 +32,9 @@ type healthIngestResponse struct {
 
 // IngestHealthData accepts health data payloads from the mobile app and stores
 // them by the same rule as every import. Fields that already hold a value from a
-// better source are kept and named in not_stored.
+// better source are kept and named in not_stored, and so is everything measured
+// at a time that cannot be real. That is no error: the app would send the
+// reading again and again.
 //
 // POST /api/v1/import/health-data
 func (h *Handler) IngestHealthData(w http.ResponseWriter, r *http.Request) {
@@ -56,31 +60,36 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 
 	const source = "mobile"
 	var measured time.Time
+	var valid bool // the reading can have been taken at its time
 	origin := model.HealthOrigin{DateOnly: true}
-	if req.Type == "hrv" || req.Type == "weight" || req.Type == "blood_pressure" {
-		instant, err := time.Parse(time.RFC3339, req.Date)
-		if err == nil && req.Type != "hrv" {
-			measured = instant.UTC()
-			origin.DateOnly = false
-		} else {
-			// Date-only readings retain their original UTC day, including
-			// replays after an account time zone change.
-			day, err := time.Parse(time.DateOnly, req.Date)
-			if err != nil {
-				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid measurement date", r.URL.Path)
-				return
-			}
-			measured = day
-			if req.Type != "hrv" {
-				// Weight and blood pressure allow multiple daily readings.
-				now := time.Now().UTC()
-				measured = day.Add(now.Truncate(time.Second).Sub(now.Truncate(24 * time.Hour)))
-			}
+	severalPerDay := req.Type == "weight" || req.Type == "blood_pressure"
+	if req.Type == "resting_hr" {
+		// A resting heart rate belongs to the written day, also of a timestamp.
+		req.Date, _, _ = strings.Cut(req.Date, "T")
+	}
+	if instant, err := time.Parse(time.RFC3339, req.Date); err == nil && severalPerDay {
+		measured = instant.UTC()
+		origin.DateOnly = false
+		valid = model.ValidMeasurementTime(measured)
+	} else {
+		// Date-only readings retain their original UTC day, including
+		// replays after an account time zone change.
+		day, err := time.Parse(time.DateOnly, req.Date)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid measurement date", r.URL.Path)
+			return
+		}
+		measured = day
+		valid = model.ValidMeasurementDay(day)
+		if severalPerDay {
+			now := time.Now().UTC()
+			measured = day.Add(now.Truncate(time.Second).Sub(now.Truncate(24 * time.Hour)))
 		}
 	}
 
-	var saveErr error
-	var notStored []string // values that lost to a better source
+	var submitted any              // the decoded data
+	var save func() error          // stores the reading
+	var stored *model.HealthOrigin // names the values that lost to a better source
 	var hasPulse bool
 
 	switch req.Type {
@@ -108,8 +117,8 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			TimeOfDay:     &timeOfDay,
 			SourceType:    source,
 		}
-		saveErr = h.DB.UpsertHealthHRVSnapshot(r.Context(), snap)
-		notStored = snap.Origin.NotStored
+		submitted, stored = d, &snap.Origin
+		save = func() error { return h.DB.UpsertHealthHRVSnapshot(r.Context(), snap) }
 
 	case "sleep":
 		var d struct {
@@ -125,10 +134,6 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid sleep data", r.URL.Path)
 			return
 		}
-		if _, err := time.Parse(time.DateOnly, req.Date); err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid sleep date", r.URL.Path)
-			return
-		}
 		var start, end *time.Time
 		for i, raw := range []string{d.SleepStartUTC, d.SleepEndUTC} {
 			if raw == "" {
@@ -139,6 +144,7 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid sleep timestamp", r.URL.Path)
 				return
 			}
+			valid = valid && model.ValidMeasurementTime(at)
 			if i == 0 {
 				start = &at
 			} else {
@@ -157,8 +163,8 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			ScoreOverall:  d.ScoreOverall,
 			SourceType:    source,
 		}
-		saveErr = h.DB.UpsertMobileSleep(r.Context(), sleep)
-		notStored = sleep.Origin.NotStored
+		submitted, stored = d, &sleep.Origin
+		save = func() error { return h.DB.UpsertMobileSleep(r.Context(), sleep) }
 
 	case "blood_pressure":
 		var d struct {
@@ -183,8 +189,8 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			Pulse:         d.Pulse,
 			SourceType:    source,
 		}
-		saveErr = h.DB.UpsertHealthBloodPressure(r.Context(), bp)
-		notStored = bp.Origin.NotStored
+		submitted, stored = d, &bp.Origin
+		save = func() error { return h.DB.UpsertHealthBloodPressure(r.Context(), bp) }
 		hasPulse = d.Pulse != nil
 
 	case "weight":
@@ -214,8 +220,8 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			BoneMassG:     d.BoneMassG,
 			SourceType:    source,
 		}
-		saveErr = h.DB.UpsertHealthWeightEntry(r.Context(), entry)
-		notStored = entry.Origin.NotStored
+		submitted, stored = d, &entry.Origin
+		save = func() error { return h.DB.UpsertHealthWeightEntry(r.Context(), entry) }
 
 	case "resting_hr":
 		var d struct {
@@ -231,20 +237,25 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			RestingHeartRate: d.RestingHR,
 			SourceType:       source,
 		}
-		saveErr = h.DB.UpsertHealthDailySummary(r.Context(), summary)
-		notStored = summary.Origin.NotStored
+		submitted, stored = d, &summary.Origin
+		save = func() error { return h.DB.UpsertHealthDailySummary(r.Context(), summary) }
 
 	default:
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "unknown health data type: "+req.Type, r.URL.Path)
 		return
 	}
 
-	if saveErr != nil {
-		if errors.Is(saveErr, database.ErrIncompleteSleep) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", saveErr.Error(), r.URL.Path)
+	if !valid {
+		slog.Info("health ingest: reading with an impossible time not stored", "type", req.Type)
+		httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: submittedValues(submitted)})
+		return
+	}
+	if err := save(); err != nil {
+		if errors.Is(err, database.ErrIncompleteSleep) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
 		}
-		slog.Error("health ingest failed", "type", req.Type, "error", saveErr)
+		slog.Error("health ingest failed", "type", req.Type, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save health data", r.URL.Path)
 		return
 	}
@@ -254,7 +265,32 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 		h.invalidateHealthAnalytics(userID, req.Type)
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: notStored})
+	httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: stored.NotStored})
+}
+
+// submittedValues names the values of a reading like not_stored does for stored
+// readings: by column, without the label of the time of day.
+func submittedValues(data any) []string {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil
+	}
+	var names []string
+	for name, value := range fields {
+		switch {
+		case value == nil || value == "" || name == "time_of_day":
+		case name == "resting_hr_bpm":
+			names = append(names, "resting_heart_rate")
+		default:
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // invalidateHealthAnalytics has the scores that use a new health value
