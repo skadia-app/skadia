@@ -559,6 +559,7 @@ func mountAPIRoutes(
 			geodataH.UserRoutes(r)
 
 			r.Get("/gear/schema", h.GetGearSchema)
+			r.Get("/gear/workshop", h.GetWorkshop)
 			r.Get("/gear/summary", h.GetGearSummary)
 			r.Get("/gear", h.ListGear)
 			r.Post("/gear", h.CreateGear)

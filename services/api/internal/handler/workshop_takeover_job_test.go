@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -115,6 +117,57 @@ func TestWorkshopAutoTakeoverSetting(t *testing.T) {
 		h := &Handler{Settings: settings.NewStoreForTest(map[string]string{settings.WorkshopAutoTakeoverKey: value})}
 		if h.workshopAutoTakeover() != want {
 			t.Fatalf("%s: want %v", value, want)
+		}
+	}
+}
+
+// An account with equipment waits for the background job, a new one starts
+// in the workshop with its first request; switched off, both stay as they are.
+func TestGetWorkshopSwitchesNewAccounts(t *testing.T) {
+	ctx := t.Context()
+	db := &database.DB{Pool: testdb.Open(t)}
+	account := func(sql ...string) string {
+		t.Helper()
+		owner := uuid.NewString()
+		for _, sql := range append([]string{
+			`INSERT INTO users (id,username,email,email_verified,registration_source) VALUES ($1::uuid,'takeover_'||left($1::text,8),left($1::text,8)||'@example.com',true,'test')`,
+			`INSERT INTO activities (id,user_id,sport_type,started_at,distance_m,moving_time_s,elapsed_time_s,is_group_secondary) VALUES (gen_random_uuid(),$1,'cycling',now()-interval '1 day',10000,1800,2000,false)`,
+		}, sql...) {
+			if _, err := db.Pool.Exec(ctx, sql, owner); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, owner) })
+		return owner
+	}
+	state := func(owner, value string) (string, bool) {
+		t.Helper()
+		h := &Handler{DB: db, Settings: settings.NewStoreForTest(map[string]string{settings.WorkshopAutoTakeoverKey: value})}
+		rec := httptest.NewRecorder()
+		h.GetWorkshop(rec, httptest.NewRequestWithContext(withUserAndAdmin(ctx, owner, false), http.MethodGet, "/gear/workshop", nil))
+		var body struct {
+			Activated bool                            `json:"activated"`
+			Takeover  *database.WorkshopTakeoverState `json:"takeover"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Takeover == nil {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+		}
+		return body.Takeover.State, body.Activated
+	}
+	equipped := account(`INSERT INTO gear (user_id,name,type,scope,sub_type) VALUES ($1,'Bike','bike','bike','road')`)
+	fresh := account()
+	for _, c := range []struct {
+		name, owner, setting, state string
+		active                      bool
+	}{
+		{"equipped, on", equipped, "true", database.WorkshopTakeoverStateChecking, false},
+		{"equipped, off", equipped, "false", database.WorkshopTakeoverStateDisabled, false},
+		{"new, off", fresh, "false", database.WorkshopTakeoverStateDisabled, false},
+		{"new, on", fresh, "true", database.WorkshopTakeoverStateActivated, true},
+		{"new, off again", fresh, "false", database.WorkshopTakeoverStateActivated, true},
+	} {
+		if got, active := state(c.owner, c.setting); got != c.state || active != c.active {
+			t.Fatalf("%s: %s, active %v", c.name, got, active)
 		}
 	}
 }

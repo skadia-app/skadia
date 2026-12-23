@@ -237,6 +237,19 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 			t.Errorf("user geodata route %s %s must stay session only", rk.Method, rk.Pattern)
 		}
 	}
+
+	// 8. Workshop: the combined view exposes activity evidence and cost data
+	// and stays session only.
+	for _, rk := range []middleware.RouteKey{
+		route(http.MethodGet, "/api/v1/gear/workshop"),
+	} {
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("workshop route %s %s is not registered", rk.Method, rk.Pattern)
+		}
+		if _, ok := policy[rk]; ok {
+			t.Errorf("workshop route %s %s must stay session only", rk.Method, rk.Pattern)
+		}
+	}
 }
 
 // Tiles loaded through the server are for the maps of the web interface only.
@@ -303,6 +316,7 @@ func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 		method string
 		path   string
 	}{
+		{http.MethodGet, "/api/v1/gear/workshop"},
 		{http.MethodPost, "/api/v1/auth/change-password"},
 		{http.MethodGet, "/api/v1/auth/sessions"},
 		{http.MethodPost, "/api/v1/auth/sessions/00000000-0000-0000-0000-000000000001/revoke"},
