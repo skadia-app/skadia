@@ -149,3 +149,12 @@ describe('CalendarPage maintenance', () => {
     expect(mocks.pages).toHaveBeenLastCalledWith(expect.anything(), false)
   })
 })
+
+describe('CalendarPage week navigation', () => {
+  it('names how far the arrows move: one full view of eight weeks', () => {
+    setup()
+    const back = screen.getByRole('button', { name: '8 Wochen zurück' })
+    expect(back).toHaveAttribute('title', '8 Wochen zurück')
+    expect(screen.getByRole('button', { name: '8 Wochen vor' })).toBeInTheDocument()
+  })
+})

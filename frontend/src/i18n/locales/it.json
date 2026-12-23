@@ -11113,7 +11113,11 @@
     },
     "navigation": {
       "previousYear": "Anno precedente",
-      "nextYear": "Anno successivo"
+      "nextYear": "Anno successivo",
+      "previousWeeks_one": "Indietro di {{count}} settimana",
+      "previousWeeks_other": "Indietro di {{count}} settimane",
+      "nextWeeks_one": "Avanti di {{count}} settimana",
+      "nextWeeks_other": "Avanti di {{count}} settimane"
     },
     "summary": {
       "distance": "Distanza",

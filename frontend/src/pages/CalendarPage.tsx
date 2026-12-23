@@ -436,18 +436,24 @@ export default function CalendarPage() {
           <div className={`flex items-center gap-2 ml-auto ${tab !== 'weeks' ? 'hidden' : ''}`}>
             <div className="flex items-center gap-1">
               <button
+                type="button"
                 onClick={goBack}
+                aria-label={t('calendar.navigation.previousWeeks', { count: weekCount })}
+                title={t('calendar.navigation.previousWeeks', { count: weekCount })}
                 className="px-2.5 py-1.5 text-xs rounded-md border border-neutral-200 dark:border-neutral-700
                            text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
               >
-                ‹
+                <span aria-hidden="true">‹</span>
               </button>
               <button
+                type="button"
                 onClick={goForward}
+                aria-label={t('calendar.navigation.nextWeeks', { count: weekCount })}
+                title={t('calendar.navigation.nextWeeks', { count: weekCount })}
                 className="px-2.5 py-1.5 text-xs rounded-md border border-neutral-200 dark:border-neutral-700
                            text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
               >
-                ›
+                <span aria-hidden="true">›</span>
               </button>
             </div>
             <DateRangePopover anchorDate={anchorDate} onSelect={setAnchorDate} tab={tab} />
