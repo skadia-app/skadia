@@ -12,7 +12,8 @@ import { compareChangeInstants, type ResolvedChangeTime } from '../changeTimeVal
 import type { CostPayload } from '../costs/types'
 import { postingDecision } from '../costs/ledgerCommands'
 import { cancelCare, eventLegacy } from '../maintenance/commands'
-import type { HistoryChange } from './types'
+import type { RemovedCare } from '../maintenance/careDependents'
+import type { HistoryChange, RemovableCare } from './types'
 import { targetKey } from '../rows'
 
 const generic = new Set(['move', 'work', 'status', 'opening', 'share'])
@@ -42,6 +43,29 @@ export function serviceKind(operation: WorkshopOperation) {
   if (service.series) return 'series'
   if (service.point) return 'point'
   return service.event ? 'event' : 'removed'
+}
+
+/** The tasks and measurement series among cancelled operations. */
+export function removedCare(
+  operations: readonly WorkshopOperation[],
+  known?: Pick<RemovableCare, 'tasks' | 'series'>,
+): RemovedCare {
+  const definitions = operations.map(operation => ({ operation, service: servicePayload(operation) }))
+  return {
+    tasks: definitions.flatMap(({ operation, service }) =>
+      service?.task
+        ? (known?.tasks.find(task => task.operationId === operation.id) ?? {
+            id: operation.id,
+            name: service.task.name,
+          })
+        : [],
+    ),
+    series: definitions.flatMap(({ operation, service }) =>
+      service?.series
+        ? (known?.series.find(series => series.operationId === operation.id) ?? { ...service.series, id: operation.id })
+        : [],
+    ),
+  }
 }
 
 export function costPayload(operation: WorkshopOperation) {

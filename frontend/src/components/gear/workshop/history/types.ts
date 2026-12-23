@@ -14,8 +14,17 @@ import type {
   SeriesDefinition,
   ServiceEvent,
   ServicePoint,
+  ServiceSeries,
+  ServiceTask,
 } from '@/api/workshop'
 import type { ChangeTimeActivity } from '../changeTimeValue'
+import type { CareRecords } from '../maintenance/careDependents'
+
+/** The tasks and series of the account and every entry that can depend on them. */
+export interface RemovableCare extends CareRecords {
+  tasks: readonly ServiceTask[]
+  series: readonly ServiceSeries[]
+}
 
 export type HistoryChange = WorkshopChange<object> & { ref?: string }
 export interface HistoryEdit {
@@ -112,8 +121,10 @@ export interface WorkshopHistoryProps {
   /** Opens an entry of the history that is not among the loaded ones. */
   onOperationFocus?: (id: string) => void
   onEditingChange?: (editor: HistoryEdit | null) => void
-  /** Says whether a cancellation depends on bookings. */
-  onNeedCancellationContext?: (bookings: boolean) => void
+  /** Says what a cancellation depends on: bookings, and the entries of a removed task or series. */
+  onNeedCancellationContext?: (bookings: boolean, care: boolean) => void
+  /** What was recorded in the account, once a cancellation asked for it. */
+  careRecords?: RemovableCare
   onIntervalClose?: () => void
   onServiceCosts?: (operation: WorkshopOperation) => void
   onSectionChange?: (section: HistorySection) => void
