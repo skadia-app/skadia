@@ -934,7 +934,7 @@ jobs:
                   (
                       "photo embedding lifecycle",
                       [c for c in cases if c.get("classname") == "tests.test_photo_embedding_jobs"],
-                      21,
+                      24,
                   ),
                   (
                       "missing local photo mount",
