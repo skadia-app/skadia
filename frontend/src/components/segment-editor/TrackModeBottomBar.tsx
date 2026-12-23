@@ -15,6 +15,7 @@ import { ArrowLeftRight, ZoomIn } from 'lucide-react'
 import { useRangeBrush } from '@/hooks/useRangeBrush'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn, findClosestIdx } from '@/lib/utils'
+import { EDIT_COLOR } from './editorColors'
 
 echarts.use([
   LineChart,
@@ -199,16 +200,16 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
         brushType: 'lineX',
         brushMode: 'single',
         // inBrush/outOfBrush: while dragging, the selected area stays fully
-        // opaque (accent orange) and the rest dims to 30 % — gives clear
+        // opaque and the rest dims to 30 % — gives clear
         // "dimming" feedback analogous to ActivityCharts brush behaviour.
-        inBrush: { colorAlpha: 1, color: '#F97316' },
+        inBrush: { colorAlpha: 1, color: EDIT_COLOR },
         outOfBrush: { colorAlpha: 0.25 },
         brushStyle: {
           // Raised border contrast (1→2 px, full opacity) so the brush
           // selection is clearly visible even on very short track segments.
           borderWidth: 2,
-          borderColor: '#F97316',
-          color: 'rgba(249,115,22,0.18)',
+          borderColor: EDIT_COLOR,
+          color: `${EDIT_COLOR}2E`,
         },
       },
       // DataZoom component: allows X-axis to zoom into the selected brush region.
@@ -230,13 +231,12 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
           data: elevationSeries.map((y, i) => [cumulativeKm[i] ?? i, y ?? 0]),
           showSymbol: false,
           smooth: 0.2,
-          // Orange accent line to match the sub-segment color on the map.
-          lineStyle: { color: '#F97316', width: 2.0 },
+          lineStyle: { color: EDIT_COLOR, width: 2.0 },
           areaStyle: {
             color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: 'rgba(249,115,22,0.35)' },
-              { offset: 0.6, color: 'rgba(249,115,22,0.12)' },
-              { offset: 1, color: 'rgba(249,115,22,0.02)' },
+              { offset: 0, color: `${EDIT_COLOR}59` },
+              { offset: 0.6, color: `${EDIT_COLOR}1F` },
+              { offset: 1, color: `${EDIT_COLOR}05` },
             ]),
           },
           emphasis: { disabled: true },

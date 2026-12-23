@@ -94,9 +94,13 @@ class TestMap {
     }
     this.sources.delete(id)
   }
-  addLayer(layer: LayerSpecification) {
+  addLayer(layer: LayerSpecification, before?: string) {
     if (this.layers.has(layer.id)) throw new Error(`Layer "${layer.id}" already exists.`)
-    this.layers.set(layer.id, layer)
+    const entries = [...this.layers]
+    const index = entries.findIndex(([id]) => id === before)
+    if (before !== undefined && index < 0) throw new Error(`Layer "${before}" does not exist.`)
+    entries.splice(index < 0 ? entries.length : index, 0, [layer.id, layer])
+    this.layers = new Map(entries)
   }
 
   addSource(id: string, source: SourceSpecification | { data: GeoJSON.GeoJSON }) {
