@@ -614,3 +614,30 @@ func gearWriteEnvelope(t *testing.T, fx gearToolFixture, allowedTools ...string)
 		}},
 	})
 }
+
+func TestAddGearComponentRejectsNonFinitePurchaseDate(t *testing.T) {
+	fx := newGearToolFixture(t)
+	ctx := context.Background()
+	envelope := gearWriteEnvelope(t, fx, "add_gear_component")
+	sessionID := uuid.NewString()
+	run := func(callID, date string) error {
+		args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Wheel","type":"wheel","purchase_date":"` + date + `"}`)
+		req := ToolExecutionRequest{UserID: fx.userID, SessionID: sessionID, ToolCallID: callID, ToolName: "add_gear_component", Args: args}
+		if _, err := envelope.PrepareConfirmation(ctx, req); err != nil {
+			t.Fatalf("PrepareConfirmation: %v", err)
+		}
+		confirmEnvelopeTool(t, envelope, sessionID, callID)
+		_, err := envelope.ExecuteConfirmed(ctx, req)
+		return err
+	}
+	if err := run("call-bad-date", "infinity"); err == nil || !strings.Contains(err.Error(), "INVALID_ARGUMENT") {
+		t.Fatalf("infinity purchase date: err = %v, want INVALID_ARGUMENT", err)
+	}
+	if err := run("call-good-date", "2025-03-30"); err != nil {
+		t.Fatalf("valid purchase date: %v", err)
+	}
+	var n int
+	if err := fx.pool.QueryRow(ctx, `SELECT count(*) FROM gear_components WHERE gear_id = $1`, fx.gearID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("components = %d (%v), want 1", n, err)
+	}
+}

@@ -322,6 +322,9 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 	if strings.TrimSpace(in.GearID) == "" || in.Name == "" || in.Type == "" {
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
+	if err := database.ValidatePurchaseDate(trimPtr(in.PurchaseDate)); err != nil {
+		return nil, fmt.Errorf("INVALID_ARGUMENT")
+	}
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
