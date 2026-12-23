@@ -8,11 +8,13 @@ import { i18n } from '@/i18n/i18n'
 import { useWorkshopEditors, type WorkshopEditorsInput } from './WorkshopEditors'
 import { useWorkshopLinks } from './workshopLinks'
 
-const { records, start, partEditor, equipmentEditor, careDialog, review } = vi.hoisted(() => ({
+const { records, start, partEditor, equipmentEditor, careDialog, applyTemplate, review } = vi.hoisted(() => ({
   // The part the part editor's change keeps working on, e.g. the replacement of a swap.
   review: {
     target: { kind: 'part', localRef: 'newPart' } as { kind: string; id?: string; localRef?: string },
+    followUp: undefined as object | undefined,
   },
+  applyTemplate: vi.fn(),
   records: vi.fn(),
   start: vi.fn(),
   partEditor: vi.fn(),
@@ -51,10 +53,20 @@ vi.mock('./editor/PartEditorHost', () => ({
 vi.mock('./equipment/EquipmentEditor', () => ({
   EquipmentEditor: (props: { intent: string; onReview: (changes: unknown[], context?: object) => void }) => {
     equipmentEditor(props)
-    const context = props.intent === 'create' ? { gearRef: 'equipment' } : undefined
+    const context = props.intent === 'create' ? { gearRef: 'equipment', followUp: review.followUp } : undefined
     return (
       <button type="button" onClick={() => props.onReview([{ kind: 'gear' }], context)}>
         equipment editor {props.intent}
+      </button>
+    )
+  },
+}))
+vi.mock('./apply/ApplyTemplate', () => ({
+  ApplyTemplate: (props: { onReview: (changes: unknown[], target?: object) => void }) => {
+    applyTemplate(props)
+    return (
+      <button type="button" onClick={() => props.onReview([{ kind: 'apply' }], { kind: 'gear', id: 'other-bike' })}>
+        apply template
       </button>
     )
   },
@@ -124,6 +136,9 @@ function Host(props: Partial<WorkshopEditorsInput>) {
       </button>
       <button type="button" onClick={() => editors.openEquipment('status', 'stored')}>
         status
+      </button>
+      <button type="button" onClick={() => editors.openTemplate({ key: 'trail-kit' } as never)}>
+        template
       </button>
       <button type="button" onClick={() => editors.open('attach', chain)}>
         attach
@@ -381,9 +396,39 @@ describe('useWorkshopEditors', () => {
     expect(start).toHaveBeenCalledWith([{ kind: 'gear' }], expect.any(Function), opened)
   })
 
+  it('applies a template with the inventory split and confirms through the host', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'template' }))
+    const props = applyTemplate.mock.lastCall?.[0]
+    expect(props.template).toEqual({ key: 'trail-kit' })
+    expect(props.equipment.map((item: WorkshopRow) => item.name)).toEqual(['Trail bike'])
+    expect(props.inventory.map((item: WorkshopRow) => item.name)).toEqual(['Chain #3', 'Spare chain'])
+    expect(Date.parse(props.at)).not.toBeNaN()
+    fireEvent.click(screen.getByRole('button', { name: 'apply template' }))
+    expect(start).toHaveBeenCalledWith([{ kind: 'apply' }], expect.any(Function), opened)
+    act(() => start.mock.lastCall?.[1]({ references: { templateRoot: { kind: 'gear', id: 'new-bike' } } }))
+    expect(screen.queryByRole('button', { name: 'apply template' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('path')).toHaveTextContent('/gear/new-bike')
+  })
+
+  it('opens a new assembly a template built, or else what it was applied to', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'template' }))
+    fireEvent.click(screen.getByRole('button', { name: 'apply template' }))
+    act(() => start.mock.lastCall?.[1]({ references: { templateRoot: { kind: 'part', id: 'new-wheel' } } }))
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/gear$/)
+    expect(screen.getByTestId('search')).toHaveTextContent('component=new-wheel')
+
+    fireEvent.click(screen.getByRole('button', { name: 'template' }))
+    fireEvent.click(screen.getByRole('button', { name: 'apply template' }))
+    act(() => start.mock.lastCall?.[1]({ references: {} }))
+    expect(screen.getByTestId('path')).toHaveTextContent('/gear/other-bike')
+  })
+
   describe('after new equipment was saved', () => {
     const created = { kind: 'gear', id: 'new-bike' }
-    function create() {
+    function create(followUp?: object) {
+      review.followUp = followUp
       show()
       fireEvent.click(screen.getByRole('button', { name: 'create' }))
       fireEvent.click(screen.getByRole('button', { name: 'equipment editor create' }))
@@ -395,6 +440,23 @@ describe('useWorkshopEditors', () => {
     it('opens its page', () => {
       create()
       expect(screen.getByTestId('path')).toHaveTextContent('/gear/new-bike')
+    })
+
+    it('applies the chosen template to it first, and still opens it when that is cancelled', () => {
+      const newBike = { ...bike, target: created, name: 'New bike' }
+      records.mockReturnValue({ view: { items: [bike, newBike] }, pending: false, failed: false })
+      create({ kind: 'template', key: 'bike' })
+      const props = applyTemplate.mock.lastCall?.[0]
+      expect(props).toMatchObject({ fresh: true, target: { target: created }, template: { key: 'bike' } })
+      expect(screen.getByTestId('path')).toHaveTextContent('/gear/bike')
+      act(() => props.onCancel())
+      expect(screen.getByTestId('path')).toHaveTextContent('/gear/new-bike')
+    })
+
+    it('goes on to building a template from other equipment', () => {
+      create({ kind: 'capture' })
+      expect(screen.getByTestId('path')).toHaveTextContent(/^\/gear$/)
+      expect(screen.getByTestId('search')).toHaveTextContent('tab=templates')
     })
   })
 })

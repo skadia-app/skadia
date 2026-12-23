@@ -2,13 +2,18 @@ import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { Gear, GearStatus } from '@/api/types'
-import { type WorkshopResult, type WorkshopRow, type WorkshopView } from '@/api/workshop'
+import { type WorkshopResult, type WorkshopRow, type WorkshopTarget, type WorkshopView } from '@/api/workshop'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
+import { useGearSchema } from '@/lib/gearSchema'
+import { useOptionalToast } from '@/lib/toast'
+import { ApplyTemplate } from './apply/ApplyTemplate'
+import { startCapture } from './catalog/drafts'
+import type { Template } from './catalog/model'
 import { useCatalogAddition } from './catalog/useCatalogAddition'
 import { ChangeTime, type ChangeTimeValue } from './ChangeTime'
 import { resolveChangeTime } from './changeTimeValue'
 import { EquipmentEditor } from './equipment/EquipmentEditor'
-import type { EquipmentEditorProps, EquipmentIntent } from './equipment/equipmentTypes'
+import type { EquipmentEditorProps, EquipmentFollowUp, EquipmentIntent } from './equipment/equipmentTypes'
 import { EditorDialog } from './maintenance/Maintenance'
 import { CareCost } from './maintenance/CareCost'
 import type { CareCostContext, CareEditor, MaintenanceProps } from './maintenance/types'
@@ -50,6 +55,13 @@ type Editor =
       time: ChangeTimeValue
     }
   | { kind: 'care'; editor: CareEditor; row?: WorkshopRow }
+  | {
+      kind: 'template'
+      template: Template
+      time: ChangeTimeValue
+      /** Equipment that was just created and gets its parts from the template. */
+      created?: WorkshopTarget
+    }
 
 export interface WorkshopEditorsInput {
   /** The view whose revision and zone the confirmation starts from. */
@@ -98,7 +110,9 @@ export function useWorkshopEditors({
   renderCostFields,
 }: WorkshopEditorsInput) {
   const { t } = useTranslation()
+  const schema = useGearSchema()
   const actionLabel = usePartActionLabel()
+  const toast = useOptionalToast()
   const [editor, setEditor] = useState<Editor>()
   // Editors need the frozen definitions (templates, slots, fields) of every
   // possible parent and replacement; the server sends them only on request.
@@ -118,6 +132,7 @@ export function useWorkshopEditors({
   // What the user edits stays as it was when the editor opened, with its revision. Rows that arrive later belong to a
   // newer state; the confirmation applies the entries to that one.
   const [base, setBase] = useState<EditorBase>()
+  const wanted = editor?.kind === 'template' ? editor.created : undefined
   const complete = !!inventory.view && !inventory.pending && !inventory.failed
   if (!base && editor?.kind === 'equipment')
     setBase({
@@ -128,11 +143,17 @@ export function useWorkshopEditors({
       gearRow,
       inventory: [],
     })
-  else if (!base && editor?.kind === 'part' && complete)
+  else if (
+    !base &&
+    (editor?.kind === 'part' || editor?.kind === 'template') &&
+    complete &&
+    (!wanted || lookup(inventoryRows, wanted))
+  )
     setBase({
       revision: oldestRevision(view.revision, inventory.view?.revision),
-      rows: uniqueRows(editor.row && [editor.row], all),
+      rows: uniqueRows(editor.kind === 'part' && editor.row ? [editor.row] : undefined, all),
       rotations: view.rotations,
+      gearRow,
       inventory: inventoryRows,
     })
   function show(next?: Editor) {
@@ -187,6 +208,33 @@ export function useWorkshopEditors({
     show({ kind: 'care', editor })
   }
 
+  function openTemplate(template: Template) {
+    show({ kind: 'template', template, time: now() })
+  }
+
+  /** Goes on after new equipment was saved: to its page, unless a template comes first. */
+  function equipmentCreated(target: WorkshopTarget, time: ChangeTimeValue, followUp?: EquipmentFollowUp) {
+    const template =
+      followUp?.kind === 'template' ? schema.templates?.find(item => item.key === followUp.key) : undefined
+    if (template) {
+      show({ kind: 'template', template, time, created: target })
+      return
+    }
+    close()
+    if (followUp?.kind === 'capture') {
+      startCapture()
+      links.navigate(links.url(undefined, { tab: 'templates' }))
+    } else links.openTarget(target)
+  }
+
+  /** Shows what the template built: new equipment or a new assembly, otherwise what it was applied to. */
+  function templateApplied(result: WorkshopResult, target?: WorkshopTarget) {
+    close()
+    const built = result.references?.templateRoot ?? target
+    if (built) links.openTarget(built)
+    toast?.addToast({ type: 'success', title: t('workshop.catalog.applied') })
+  }
+
   /**
    * A swap takes the part it was opened on out of service: a detail panel showing that
    * part moves on to the replacement, or closes when the old part was only discarded.
@@ -217,7 +265,9 @@ export function useWorkshopEditors({
 
   function updateTime(value: ChangeTimeValue) {
     setEditor(current =>
-      current && (current.kind === 'part' || current.kind === 'equipment') ? { ...current, time: value } : current,
+      current && (current.kind === 'part' || current.kind === 'equipment' || current.kind === 'template')
+        ? { ...current, time: value }
+        : current,
     )
   }
 
@@ -327,6 +377,39 @@ export function useWorkshopEditors({
         </EditorInventory>
       </WorkshopDialog>
     )
+  } else if (editor?.kind === 'template') {
+    const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
+    const { created } = editor
+    const target = created ? lookup(base?.rows ?? [], created) : base?.gearRow
+    // Without the template the new equipment still opens.
+    const cancel = () => (created ? equipmentCreated(created, editor.time) : close())
+    dialog = (
+      <WorkshopDialog title={t('workshop.catalog.apply')} maxWidth="max-w-3xl" onClose={cancel}>
+        {base ? (
+          <InventoryAt today={base.inventory} at={recordsAt}>
+            {dated => (
+              <ApplyTemplate
+                template={editor.template}
+                target={recordsAt === undefined ? target : (lookup(dated.rows, target?.target) ?? target)}
+                fresh={!!created}
+                equipment={dated.equipment}
+                inventory={dated.parts}
+                at={resolved.ok ? resolved.at : ''}
+                zone={zone}
+                renderTime={() => render(dated)}
+                waiting={dated.pending || dated.failed}
+                onCancel={cancel}
+                onReview={(changes, applied) =>
+                  start(changes, result => templateApplied(result, applied), builtFrom(base, dated, now))
+                }
+              />
+            )}
+          </InventoryAt>
+        ) : (
+          <EditorInventory inventory={inventory} waiting />
+        )}
+      </WorkshopDialog>
+    )
   } else if (editor?.kind === 'equipment') {
     const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
     // Only retiring asks for the parts, those mounted at the time of the change.
@@ -351,8 +434,8 @@ export function useWorkshopEditors({
               changes,
               result => {
                 const created = context?.gearRef ? result.references?.[context.gearRef] : undefined
-                close()
-                if (created?.kind === 'gear') links.openTarget(created)
+                if (created?.kind === 'gear') equipmentCreated(created, editor.time, context?.followUp)
+                else close()
               },
               // The form shows the details of the page's time; only what was changed goes into those of the change's time.
               { ...base, now, asOf: recordsAt, rowsOfOtherTime: !!asOf || !!recordsAt },
@@ -384,6 +467,7 @@ export function useWorkshopEditors({
     openEquipment,
     openNewPart,
     openCare,
+    openTemplate,
     start,
     inventory: inventoryRows,
     inventoryPending: inventory.pending,
@@ -408,7 +492,7 @@ function EditorInventory({
   children,
 }: {
   inventory: ReturnType<typeof useRecords>
-  /** The state the editor works on is not taken yet. */
+  /** The loaded inventory does not contain just created equipment yet. */
   waiting?: boolean
   children?: ReactNode
 }) {
