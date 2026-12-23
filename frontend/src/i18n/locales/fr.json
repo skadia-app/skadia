@@ -7019,11 +7019,21 @@
       "freePositions": "Positions libres conservées dans le modèle : {{positions}}"
     },
     "costs": {
+      "table": {
+        "date": "Date",
+        "item": "Pour",
+        "kind": "Type",
+        "amount": "Montant"
+      },
       "title": "Coûts",
+      "loading": "Chargement des écritures…",
       "actions": {
         "changeSplit": "Modifier la répartition"
       },
       "postings": {
+        "title": "Écritures",
+        "empty": "Aucune écriture dans cette sélection.",
+        "dateRule": "La date d’écriture détermine la période. Si tu transfères une pièce, l’imputation d’origine des coûts est conservée.",
         "paidBy": "Coûts imputés à {{payer}}",
         "bareAmount": "{{amount}} · montant sans devise"
       },

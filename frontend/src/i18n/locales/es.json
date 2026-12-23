@@ -7019,11 +7019,21 @@
       "freePositions": "Posiciones libres que conserva la plantilla: {{positions}}"
     },
     "costs": {
+      "table": {
+        "date": "Fecha",
+        "item": "Para",
+        "kind": "Tipo",
+        "amount": "Importe"
+      },
       "title": "Costes",
+      "loading": "Cargando los apuntes…",
       "actions": {
         "changeSplit": "Cambiar la división"
       },
       "postings": {
+        "title": "Apuntes",
+        "empty": "No hay apuntes en esta selección.",
+        "dateRule": "La fecha del apunte determina el periodo. Si transfieres una pieza, se conserva la asignación original de los costes.",
         "paidBy": "Costes asignados a {{payer}}",
         "bareAmount": "{{amount}} · importe sin moneda"
       },

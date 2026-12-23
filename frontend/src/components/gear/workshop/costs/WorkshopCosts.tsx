@@ -1,0 +1,204 @@
+import { useContext, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { type WorkshopTarget, type CostKind, type CostPosting } from '@/api/workshop'
+import { useAuthSessionRevision } from '@/lib/authSession'
+import { useCurrentUserId } from '@/providers/UserProvider'
+import { compareChangeInstants } from '../changeTimeValue'
+import { CostNames } from './costNames'
+import { inputClass, linkClass, mutedClass } from '../controls'
+import { type PostingFacts, usePostingFacts } from './PostingFacts'
+import { ReceiptLinks } from './ReceiptControls'
+import type { WorkshopCostsProps } from './types'
+import { Loading } from '../readState'
+
+export function WorkshopCosts(props: WorkshopCostsProps) {
+  const user = useCurrentUserId()
+  const session = useAuthSessionRevision()
+  const known = useContext(CostNames)
+  const names = new Map([
+    ...known,
+    ...Object.entries(props.allCosts?.names ?? {}),
+    ...Object.entries(props.costs?.names ?? {}),
+  ])
+  return (
+    <CostNames value={names}>
+      <CostsPanel key={`${user}:${session}`} {...props} />
+    </CostNames>
+  )
+}
+
+function CostsPanel(props: WorkshopCostsProps) {
+  const { t } = useTranslation()
+  const [filter, setFilter] = useState<CostKind | 'all'>('all')
+  const { costs, rows, documents, query, zone, onTargetSelect, allCosts } = props
+  const postings = costs?.postings ?? []
+  const ledger = allCosts ?? costs
+  const visible = postings.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
+  const listProps = { rows, documents, zone, onTargetSelect, receipts: ledger?.receipts }
+  const tableProps = { listProps, ownerId: query.gear }
+  const postingList = useRef<HTMLElement>(null)
+  const focused = props.focus && visible.some(item => item.id === props.focus) ? props.focus : undefined
+
+  useEffect(() => {
+    if (!focused) return
+    const item = [...(postingList.current?.querySelectorAll<HTMLElement>('[data-posting]') ?? [])].find(
+      node => node.dataset.posting === focused,
+    )
+    item?.focus({ preventScroll: true })
+    item?.scrollIntoView?.({ block: 'center' })
+  }, [focused])
+
+  return (
+    <section className="space-y-5">
+      <h3 className="text-lg font-semibold">{t('workshop.costs.title')}</h3>
+      {!costs && props.pending && <Loading text={t('workshop.costs.loading')} rows={5} />}
+      {costs && (
+        <section ref={postingList} className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h4 className="text-sm font-semibold">{t('workshop.costs.postings.title')}</h4>
+            <label className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-400">
+              <span className="whitespace-nowrap">{t('workshop.costs.fields.kind')}</span>
+              <select
+                className={`${inputClass} w-auto`}
+                value={filter}
+                onChange={event => setFilter(event.target.value as CostKind | 'all')}
+              >
+                <option value="all">{t('workshop.costs.fields.allPostings')}</option>
+                {(['purchase', 'service', 'document'] as const).map(item => (
+                  <option key={item} value={item}>
+                    {t(`workshop.costs.kinds.${item}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {visible.length ? (
+            <PostingTable postings={visible} focused={focused} {...tableProps} />
+          ) : (
+            <p className={mutedClass}>{t('workshop.costs.postings.empty')}</p>
+          )}
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.costs.postings.dateRule')}</p>
+        </section>
+      )}
+    </section>
+  )
+}
+
+const postingLine =
+  'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 @2xl:grid-cols-[7rem_minmax(0,1fr)_minmax(0,14rem)_minmax(6rem,auto)]'
+
+interface PostingListProps extends Omit<Parameters<typeof PostingFacts>[0], 'posting'> {
+  onTargetSelect?: (target: WorkshopTarget) => void
+}
+
+/**
+ * Postings with one line each: date, item, kind and amount in aligned columns where there is room; in a
+ * narrow box date and kind share the second line.
+ */
+function PostingTable({
+  postings,
+  focused,
+  ownerId,
+  listProps,
+}: {
+  postings: readonly CostPosting[]
+  focused?: string
+  /** The equipment of the page; only postings that count towards something else name it. */
+  ownerId?: string
+  listProps: PostingListProps
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="@container">
+      <div className="rounded-xl border border-neutral-200 dark:border-neutral-800">
+        <div
+          className={`${postingLine} hidden rounded-t-xl border-b border-neutral-200 bg-neutral-50 px-4 py-2 text-xs text-neutral-600 @2xl:grid dark:border-neutral-800 dark:bg-neutral-800/40 dark:text-neutral-400`}
+          aria-hidden="true"
+        >
+          <span>{t('workshop.costs.table.date')}</span>
+          <span>{t('workshop.costs.table.item')}</span>
+          <span>{t('workshop.costs.table.kind')}</span>
+          <span className="text-end">{t('workshop.costs.table.amount')}</span>
+        </div>
+        <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
+          {postings.map(posting => (
+            <PostingRow
+              key={posting.id}
+              posting={posting}
+              focused={posting.id === focused}
+              ownerId={ownerId}
+              listProps={listProps}
+            />
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+function PostingRow({
+  posting,
+  focused,
+  ownerId,
+  listProps,
+}: {
+  posting: CostPosting
+  focused: boolean
+  ownerId?: string
+  listProps: PostingListProps
+}) {
+  const { t } = useTranslation()
+  const { rows, zone, documents, receipts, onTargetSelect } = listProps
+  const facts = usePostingFacts(posting, rows, zone)
+  const kind = t(`workshop.costs.kinds.${posting.kind}`)
+  const date = posting.at ? <time dateTime={posting.at}>{facts.date}</time> : t('workshop.costs.issues.unknownDate')
+  // Without an owner, as in the account's list, every posting names what it counts towards.
+  const elsewhere = facts.payer !== undefined && (!ownerId || posting.payerGearId !== ownerId)
+  const name = facts.name ?? kind
+  return (
+    <li
+      data-posting={posting.id}
+      tabIndex={focused ? -1 : undefined}
+      aria-current={focused ? 'true' : undefined}
+      className={`${postingLine} px-4 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-accent-DEFAULT ${focused ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : ''}`}
+    >
+      <span
+        className={`hidden text-neutral-600 tabular-nums @2xl:block dark:text-neutral-400 ${posting.at ? 'whitespace-nowrap' : ''}`}
+      >
+        {date}
+      </span>
+      <div className="min-w-0 space-y-0.5 wrap-anywhere">
+        {facts.name && onTargetSelect && posting.target?.kind === 'part' ? (
+          <button
+            className={`${linkClass} text-start font-medium`}
+            type="button"
+            onClick={() => posting.target && onTargetSelect(posting.target)}
+          >
+            {facts.name}
+          </button>
+        ) : (
+          <p className="font-medium">{name}</p>
+        )}
+        <p className="text-xs text-neutral-600 @2xl:hidden dark:text-neutral-400">
+          {date} · {kind}
+        </p>
+        {elsewhere && (
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            {t('workshop.costs.postings.paidBy', { payer: facts.payer })}
+          </p>
+        )}
+        {posting.fundingPostingId && (
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.costs.fields.fundingHelp')}</p>
+        )}
+        <ReceiptLinks ids={posting.receiptIds} documents={documents} receipts={receipts} />
+      </div>
+      <span className="hidden text-neutral-600 @2xl:block dark:text-neutral-400">{kind}</span>
+      <p className="max-w-40 text-end font-semibold tabular-nums">{facts.amount}</p>
+    </li>
+  )
+}
+
+function byBookingDate(a: CostPosting, b: CostPosting) {
+  if (a.at && b.at) return compareChangeInstants(b.at, a.at) || a.id.localeCompare(b.id)
+  return Number(!!b.at) - Number(!!a.at)
+}

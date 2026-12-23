@@ -6,6 +6,7 @@ import { PartCostFields, ServiceCostFields } from './CostAttachments'
 import { offeredMoney, receiptMoney, stockPayer } from './ledgerCommands'
 import { PostingEditor } from './PostingEditor'
 import { CostImpactView } from './CostImpactView'
+import { WorkshopCosts } from './WorkshopCosts'
 import type { CostRow } from './types'
 import type { CostPosting, WorkshopCostView } from '@/api/workshop'
 
@@ -225,6 +226,19 @@ describe('Workshop cost allocations and reports', () => {
     expect(currency().value).toBe('US-Dollar (USD)')
   })
 
+  it('says nothing about bookings while they are read', () => {
+    const view = (props: object) => (
+      <WorkshopCosts rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} {...props} />
+    )
+    show(view({ pending: true }))
+    expect(screen.getByRole('status')).toHaveTextContent('Buchungen werden geladen')
+    expect(screen.queryByText('Keine Buchungen in dieser Auswahl.')).toBeNull()
+    cleanup()
+    show(view({ costs: base }))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByText('Keine Buchungen in dieser Auswahl.')).toBeTruthy()
+  })
+
   it('says why fields of a recorded booking are locked', () => {
     const booked: CostPosting = {
       id: 'share',
@@ -290,6 +304,29 @@ describe('Workshop cost allocations and reports', () => {
     expect(screen.getByRole('option', { name: /^Kette · 19\.03\.2025 · 60,00/ })).toHaveValue('paid')
   })
 
+  it('names only costs that count towards other equipment', () => {
+    const posting = (id: string, extra: Partial<CostPosting>): CostPosting => ({
+      id,
+      kind: 'purchase',
+      state: 'booked',
+      target: part,
+      payerGearId: 'bike',
+      at,
+      amount: '28',
+      currency: 'EUR',
+      ...extra,
+    })
+    const costs = {
+      ...base,
+      receipts: [],
+      postings: [posting('own', {}), posting('stock', { payerGearId: undefined, storage: true, amount: '5' })],
+    }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+    const line = (id: string) => within(document.querySelector<HTMLElement>(`[data-posting="${id}"]`)!)
+    expect(line('own').queryByText(/Kosten zählen zu/)).toBeNull()
+    expect(line('stock').getByText(/Kosten zählen zu/)).toBeTruthy()
+  })
+
   it('names the receipts of a preview by the titles the preview sends', () => {
     const linked: CostPosting = {
       id: 'p-linked',
@@ -349,5 +386,31 @@ describe('Workshop cost allocations and reports', () => {
     )
     expect(screen.getByText('Kassette 11-34')).toBeTruthy()
     expect(screen.getByText('Kosten zählen zu Stadtrad')).toBeTruthy()
+  })
+
+  it('highlights and focuses the posting a review case links to', () => {
+    const posting = (id: string): CostPosting => ({
+      id,
+      kind: 'purchase',
+      state: 'booked',
+      target: part,
+      amount: '12',
+      currency: 'EUR',
+    })
+    const costs = { ...base, receipts: [], postings: [posting('other'), posting('legacy:gear_components:chain')] }
+    show(
+      <WorkshopCosts
+        costs={costs}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{ gear: 'bike' }}
+        focus="legacy:gear_components:chain"
+        onReview={review}
+      />,
+    )
+    const focused = document.querySelector('[data-posting="legacy:gear_components:chain"]')
+    expect(focused).toHaveAttribute('aria-current', 'true')
+    expect(focused).toHaveFocus()
+    expect(document.querySelector('[data-posting="other"]')).not.toHaveAttribute('aria-current')
   })
 })

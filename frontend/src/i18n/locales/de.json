@@ -7019,11 +7019,21 @@
       "freePositions": "Freie Positionen, die die Vorlage behält: {{positions}}"
     },
     "costs": {
+      "table": {
+        "date": "Datum",
+        "item": "Wofür",
+        "kind": "Art",
+        "amount": "Betrag"
+      },
       "title": "Kosten",
+      "loading": "Buchungen werden geladen …",
       "actions": {
         "changeSplit": "Aufteilung ändern"
       },
       "postings": {
+        "title": "Buchungen",
+        "empty": "Keine Buchungen in dieser Auswahl.",
+        "dateRule": "Für Buchungen zählt das Buchungsdatum. Überträgst du ein Teil, bleibt die ursprüngliche Zuordnung der Kosten erhalten.",
         "paidBy": "Kosten zählen zu {{payer}}",
         "bareAmount": "{{amount}} · Betrag ohne Währung"
       },
