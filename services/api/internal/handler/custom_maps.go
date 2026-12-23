@@ -134,6 +134,9 @@ func (h *Handler) CreateCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 	httputil.WriteJSON(w, http.StatusCreated, mk)
 }
 
+// UpdateCustomMapMarker changes the fields present in the body. "color": null
+// removes the marker's own color; a missing, empty or blank color leaves it
+// unchanged, as for every other color field.
 func (h *Handler) UpdateCustomMapMarker(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -145,8 +148,12 @@ func (h *Handler) UpdateCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if req.Color, ok = requestColorPtr(w, r, "color", req.Color); !ok {
-		return
+	if req.Color.Value != nil {
+		color, ok := requestColorPtr(w, r, "color", req.Color.Value)
+		if !ok {
+			return
+		}
+		req.Color = model.Optional[string]{Set: color != nil, Value: color}
 	}
 	mk, err := h.DB.UpdateCustomMapMarker(r.Context(), markerID, mapID, userID, req)
 	if err != nil {
