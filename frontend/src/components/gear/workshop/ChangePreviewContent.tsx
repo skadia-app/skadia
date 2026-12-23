@@ -7,6 +7,7 @@ import { useGearSchema } from '@/lib/gearSchema'
 import { gearSchemaLabel } from '@/lib/gearSchemaHelpers'
 import { counterMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { MergeComparison, type MergeNames } from '../merge/MergeComparison'
 import { compareChangeInstants } from './changeTimeValue'
 import { formatChangeInstant } from './dates'
 import { formatWorkshopTotal } from './format'
@@ -22,14 +23,19 @@ import { partActivityHref, operationKindLabel, statusLabel, targetKindLabel } fr
 interface PreviewContentProps {
   preview: WorkshopPreview
   zone: string
+  /** Names of both records when the change merges them. */
+  mergeNames?: MergeNames
   targetLabel?: (target: WorkshopTarget) => string | undefined
 }
 
-export function ChangePreviewContent({ preview, zone, targetLabel }: PreviewContentProps) {
+export function ChangePreviewContent({ preview, zone, mergeNames, targetLabel }: PreviewContentProps) {
   const { t, i18n } = useTranslation()
   const { shown: issues, reviewed } = previewIssues(preview)
   const volume = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 12 })
-  const impacts = preview.impact ?? []
+  // The comparison states what happens to both merged records; only effects on others stay in the lists.
+  const merge = mergeNames && preview.merge
+  const merged = merge ? [merge.source.target.id, merge.primary.target.id] : []
+  const impacts = (preview.impact ?? []).filter(impact => !merged.includes(impact.target.id))
   const operations = [...(preview.operations ?? [])].sort(
     (a, b) => compareChangeInstants(a.at, b.at) || a.order - b.order,
   )
@@ -81,7 +87,8 @@ export function ChangePreviewContent({ preview, zone, targetLabel }: PreviewCont
           {t('workshop.changes.preview.existingIssues', { review: t('workshop.review.title') })}
         </p>
       )}
-      {!!shownOperations.length && (
+      {merge && <MergeComparison summary={merge} names={mergeNames} zone={zone} />}
+      {!merge && !!shownOperations.length && (
         <section>
           <h3 className="mb-1 text-sm font-medium">{t('workshop.changes.preview.operations')}</h3>
           <ol className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">

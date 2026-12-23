@@ -111,6 +111,51 @@ describe('Workshop change confirmation', () => {
     expect(apiClient).toHaveBeenCalledTimes(1)
   })
 
+  it('compares both records of a merge and names the one that stays', async () => {
+    const counter = (value: number) => ({ value, minimum: value, certainty: 'exact' })
+    const side = (id: string, number: number, distance: number) => ({
+      target: { kind: 'part', id },
+      number,
+      name: 'Kette',
+      typeKey: 'bike.chain',
+      totals: { distance_m: counter(distance) },
+    })
+    const impact = (id: string) => ({ target: { kind: 'part', id }, activities: [], before: {}, after: {} })
+    apiClient.mockResolvedValueOnce({
+      ...preview,
+      operations: [{ ...preview.operations![0], kind: 'merge', data: { primaryId: 'kept' } }],
+      impact: [impact('chain'), impact('kept')],
+      merge: {
+        source: side('chain', 3, 40_000),
+        primary: side('kept', 7, 100_000),
+        result: { totals: { distance_m: counter(140_000) } },
+        sharedActivities: 0,
+        moved: { maintenance: 2 },
+        keepsAlias: true,
+      },
+    })
+    const request = createWorkshopRequest('1', changes)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChangePreview
+          request={request}
+          zone="Europe/Berlin"
+          onBack={vi.fn()}
+          onCommitted={vi.fn()}
+          refreshRequest={() => Promise.resolve(request)}
+        />
+      </QueryClientProvider>,
+    )
+    const title = '„Kette #3“ mit „Kette #7“ zusammenführen'
+    expect(await screen.findByRole('dialog', { name: title })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Zusammenführen' })).toHaveProperty('disabled', false)
+    expect(screen.getByRole('columnheader', { name: /^Kette #7\s*bleibt$/ })).toBeTruthy()
+    expect(screen.getByRole('row', { name: 'Distanz 40,0 km 100,0 km 140,0 km' })).toBeTruthy()
+    expect(screen.getByText(/„Kette #7“ übernimmt: 2 Wartungseinträge/)).toBeTruthy()
+    expect(screen.getByText(/„Kette #3“ bleibt als stillgelegter Eintrag/)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Änderungen der Nutzung' })).toBeNull()
+  })
+
   it('requires a new review after a stale commit and uses the refreshed digest', async () => {
     apiClient
       .mockResolvedValueOnce(preview)

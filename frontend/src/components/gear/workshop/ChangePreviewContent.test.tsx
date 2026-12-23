@@ -82,6 +82,30 @@ describe('ChangePreviewContent', () => {
     expect(container.textContent).not.toMatch(/5a1f|9be0/)
   })
 
+  it('shows the last use of merged equipment on its day in the workshop zone', () => {
+    const record = (id: string) => ({
+      target: { kind: 'gear', id },
+      name: id,
+      totals: {},
+      lastUsedAt: '2026-04-01T11:30:00Z',
+    })
+    const merge = {
+      source: record('old'),
+      primary: record('kept'),
+      sharedActivities: 0,
+      moved: {},
+      keepsAlias: true,
+    } as unknown as WorkshopPreview['merge']
+    render(
+      <ChangePreviewContent
+        zone="Pacific/Kiritimati"
+        mergeNames={{ source: 'Old', primary: 'Kept' }}
+        preview={{ ...preview([]), merge }}
+      />,
+    )
+    expect(screen.getAllByText('Apr 2, 2026')).toHaveLength(2)
+  })
+
   it('names equipment and parts created in the same preview', () => {
     const identity = (name: string) => ({ name, typeKey: 'chain' }) as never
     render(

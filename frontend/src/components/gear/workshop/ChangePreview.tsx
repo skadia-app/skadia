@@ -13,6 +13,7 @@ import {
 } from '@/api/workshop'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
+import { useMergeNames } from '../merge/MergeComparison'
 import { ChangePreviewContent } from './ChangePreviewContent'
 import { choiceIssues, IssueChoice } from './IssueChoice'
 import { previewIssues } from './previewIssues'
@@ -192,6 +193,8 @@ function PreviewDialog({
   const preview = stage.kind === 'review' ? stage.preview : undefined
   const label = preview ? previewLabel(preview, targetLabel) : targetLabel
   const blocked = !!preview && previewIssues(preview).blocked
+  const mergeNames = useMergeNames(preview?.merge)
+  const mergeTitle = mergeNames && t('gearPages.merge.title', { ...mergeNames })
 
   return createPortal(
     <ModalShell
@@ -201,7 +204,7 @@ function PreviewDialog({
       className="mx-3 flex max-h-[90dvh] w-full flex-col overflow-hidden p-0"
     >
       <h2 id={titleId} className="px-4 pt-4 text-lg font-semibold wrap-anywhere sm:px-6 sm:pt-6">
-        {t('workshop.editor.review')}
+        {mergeTitle ?? t('workshop.editor.review')}
       </h2>
       {/* Texts for screen readers are placed absolutely; they belong to the area that scrolls, not to the dialog. */}
       <div className="relative min-h-0 overflow-y-auto px-4 py-4 sm:px-6">
@@ -235,7 +238,7 @@ function PreviewDialog({
         )}
         {preview && (
           <div className="space-y-4">
-            <ChangePreviewContent preview={preview} zone={zone} targetLabel={targetLabel} />
+            <ChangePreviewContent preview={preview} mergeNames={mergeNames} zone={zone} targetLabel={targetLabel} />
             {preview.issues?.map(issue =>
               choiceIssues.has(issue.code) && issue.choices?.length ? (
                 <IssueChoice
@@ -270,7 +273,7 @@ function PreviewDialog({
         <PrimaryAction
           hidden={!preview}
           problem={blocked ? t('workshop.changes.preview.blockedConfirm') : undefined}
-          label={t('workshop.changes.preview.confirm')}
+          label={t(mergeTitle ? 'gearPages.merge.confirm' : 'workshop.changes.preview.confirm')}
           onAction={() => preview && void commit({ ...batch.current, digest: preview.digest })}
         >
           <button type="button" className={secondaryClass} disabled={!canGoBack} onClick={goBack}>
