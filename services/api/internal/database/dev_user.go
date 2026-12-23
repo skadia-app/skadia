@@ -137,6 +137,12 @@ BEGIN
 				)$q$,
 				fk_rec.nspname, fk_rec.relname, fk_rec.attname
 			) INTO has_ref USING dev_id;
+		ELSIF fk_rec.relname = 'workshop_takeover_checks' AND fk_rec.attname = 'user_id' THEN
+			-- Outcome of the automatic workshop switch. Its migration and a
+			-- trigger on users give every account a pending row. It describes
+			-- the account's data, which other tables hold, and is none itself;
+			-- deleting the user removes it.
+			has_ref := false;
 		ELSE
 			EXECUTE format(
 				'SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I = $1)',
