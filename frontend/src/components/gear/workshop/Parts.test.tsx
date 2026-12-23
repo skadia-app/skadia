@@ -95,6 +95,7 @@ function view(overrides: Partial<WorkshopView> = {}): WorkshopView {
 const success = (page: WorkshopView) => ({ data: { pages: [page] }, isSuccess: true, isPending: false })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   localStorage.clear()
   hooks.pages.mockReset()
   hooks.workshop.mockReset()
@@ -102,6 +103,8 @@ afterEach(() => {
 })
 
 it('filters by current maintenance without dropping other intervals or the part’s current equipment', () => {
+  // The grouped layout opens details in a dialog even on a wide screen.
+  localStorage.setItem('skadia-workshop-parts:synthetic-owner:original-gear', JSON.stringify({ layout: 'groups' }))
   hooks.pages.mockReturnValue(success(view()))
   const warning = vi.fn()
   function Page() {
@@ -275,6 +278,13 @@ it('opens each current tire task at its actual equipment from a previous install
   expect(screen.getAllByRole('progressbar')).toHaveLength(2)
 })
 
+function screenWidth(wide: boolean) {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches: wide, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+  )
+}
+
 function SelectableParts() {
   const [selected, setSelected] = useState<string | null>(null)
   return (
@@ -310,15 +320,23 @@ it('shows the ways to the first parts only while the equipment has none', () => 
   expect(screen.queryByRole('button', { name: 'First parts' })).toBeNull()
 })
 
-it('keeps the layout that was chosen', () => {
+it('shows details next to the list on wide screens unless a layout was chosen', () => {
   hooks.pages.mockReturnValue(success(view()))
+  screenWidth(true)
   const { unmount } = render(
     <MemoryRouter>
       <SelectableParts />
     </MemoryRouter>,
   )
   const layouts = within(screen.getByRole('group', { name: /parts layout|teileansicht/i }))
-  expect(layouts.getByRole('button', { name: /groups|gruppen/i })).toHaveAttribute('aria-pressed', 'true')
+  expect(layouts.getByRole('button', { name: /with details|mit details/i })).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'Front tire' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByText('Detail tire')).toBeTruthy()
+  // The default is not stored, so it can follow the screen; a choice is kept.
+  expect(JSON.parse(localStorage.getItem('skadia-workshop-parts:synthetic-owner:original-gear') ?? '{}').layout).toBe(
+    undefined,
+  )
   fireEvent.click(layouts.getByRole('button', { name: /table|tabelle/i }))
   unmount()
   render(
@@ -327,6 +345,28 @@ it('keeps the layout that was chosen', () => {
     </MemoryRouter>,
   )
   expect(screen.getByRole('button', { name: /table|tabelle/i })).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('keeps the detail beside the list in view below the sticky headers, scrolling on its own', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  screenWidth(true)
+  render(
+    <MemoryRouter>
+      <header
+        style={{ position: 'sticky', top: '56px' }}
+        ref={element => {
+          if (element) Object.defineProperty(element, 'offsetHeight', { configurable: true, value: 140 })
+        }}
+      />
+      <header style={{ position: 'static' }} />
+      <SelectableParts />
+    </MemoryRouter>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Front tire' }))
+  const aside = screen.getByText('Detail tire').closest('aside') as HTMLElement
+  expect(aside).toHaveClass('sticky', 'overflow-y-auto')
+  expect(aside.style.top).toBe('208px')
+  expect(aside.style.maxHeight).toBe('calc(100dvh - 220px)')
 })
 
 it('names a position of an assembly that shares its name with one of the equipment by its layout', async () => {
@@ -383,6 +423,32 @@ it('lists the parts that still need a position and reports the filter', () => {
   expect(screen.getByRole('button', { name: /Placed wheel/ })).toBeTruthy()
 })
 
+it('opens equipment on its most pressing part beside the list until the panel is closed', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  screenWidth(true)
+  render(
+    <MemoryRouter>
+      <PartsWithSelection
+        query={{ gear: 'original-gear' }}
+        onSelect={vi.fn()}
+        maintenance={
+          new Map([
+            [wheel.target.id, { tasks: [{ id: 'a', label: 'True the wheel', state: 'warning', ratio: 0.95 }] }],
+            [tire.target.id, { tasks: [{ id: 'b', label: 'Inspect tread', state: 'overdue', ratio: 1.2 }] }],
+          ])
+        }
+        renderDetail={(partId, close) => (
+          <button type="button" onClick={close}>
+            {`Close ${partId}`}
+          </button>
+        )}
+      />
+    </MemoryRouter>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: `Close ${tire.target.id}` }))
+  expect(screen.queryByRole('button', { name: /^Close/ })).toBeNull()
+})
+
 function PartsWithSelection(props: Omit<Parameters<typeof Parts>[0], 'selection'>) {
   return (
     <Parts
@@ -392,3 +458,23 @@ function PartsWithSelection(props: Omit<Parameters<typeof Parts>[0], 'selection'
     />
   )
 }
+
+it('shows the part clicked at once while the address still names the one before', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  screenWidth(true)
+  const onSelect = vi.fn()
+  const page = (selectedPartId: string) => (
+    <MemoryRouter>
+      <PartsWithSelection query={{ mount: 'all' }} selectedPartId={selectedPartId} onSelect={onSelect} />
+    </MemoryRouter>
+  )
+  const { rerender } = render(page(wheel.target.id))
+  fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^${tire.name}`) })[0])
+  expect(onSelect).toHaveBeenCalledWith(tire.target.id)
+  expect(screen.getByText(`Detail ${tire.target.id}`)).toBeInTheDocument()
+  expect(screen.queryByText(`Detail ${wheel.target.id}`)).toBeNull()
+  // The address decides again as soon as it has followed, also on the way back.
+  rerender(page(tire.target.id))
+  rerender(page(wheel.target.id))
+  expect(screen.getByText(`Detail ${wheel.target.id}`)).toBeInTheDocument()
+})

@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ListTree, Plus, Search, SlidersHorizontal, Table2 } from 'lucide-react'
+import { Columns2, ListTree, Plus, Search, SlidersHorizontal, Table2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   useWorkshopPages,
@@ -30,8 +30,9 @@ import { secondaryClass, inlineLinkClass, partSegment, partSegmentItem, primaryC
 import { readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { title } from './catalog/model'
 import { comparePartGroups, type PartUsage, partGroup, partGroupNamer, partUsage, partUsages } from './partGroups'
-import { includePartRows, partSearchTypes, type PartMaintenanceFilter } from './partTree'
+import { includePartRows, mostUrgentPart, partSearchTypes, type PartMaintenanceFilter } from './partTree'
 import type { useWorkshopSelection } from './selection'
+import { stickyBars, stickyHeaderOffset } from './stickyOffset'
 import { LoadFailed, Loading, LoadMore } from './readState'
 import { useAllPages } from './useRecords'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
@@ -48,6 +49,7 @@ export interface PartsProps {
   renderDetail?: (
     partId: string,
     close: () => void,
+    beside: boolean,
     /** Shows another part instead. */
     select: (partId: string) => void,
   ) => ReactNode
@@ -56,6 +58,8 @@ export interface PartsProps {
   unplaced?: boolean
   /** Reports turning the filter for parts without a position on or off, e.g. to keep it in the address. */
   onUnplacedChange?: (unplaced: boolean) => void
+  /** Reports whether a part's detail is open beside the list; it then names what is due itself. */
+  onBesideChange?: (open: boolean) => void
   /** Ways to get the first parts, shown where there are none yet. */
   firstParts?: ReactNode
 }
@@ -63,15 +67,16 @@ export interface PartsProps {
 /** The position filter's choice for parts without a position; a position key never starts with a space. */
 const unplacedChoice = ' unplaced'
 
-const layouts = { groups: ListTree, table: Table2 }
+const layouts = { groups: ListTree, table: Table2, split: Columns2 }
 type Layout = keyof typeof layouts
 
 const maintenanceFilters: PartMaintenanceFilter[] = ['all', 'due', 'warning', 'measurement', 'unknown', 'none']
 const mountFilters: WorkshopMount[] = ['current', 'period', 'former', 'asOf']
-const wideScreen = '(min-width: 64rem)'
+const splitScreen = '(min-width: 64rem)'
 type PurchaseCondition = NonNullable<WorkshopRow['condition']>
 const purchaseConditions: PurchaseCondition[] = ['new', 'used']
 
+// Without a stored layout, wide screens open parts next to the list.
 type PartPreferences = { layout?: Layout; collapsed: string[]; metrics?: WorkshopMetric[]; mount?: WorkshopMount }
 
 function readPartPreferences(key: string): PartPreferences {
@@ -92,6 +97,25 @@ function readPartPreferences(key: string): PartPreferences {
   }
 }
 
+const asideGap = 12
+
+function useStickyHeaderOffset(enabled: boolean) {
+  const [offset, setOffset] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    const measure = () => setOffset(stickyHeaderOffset(document))
+    measure()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+    for (const header of document.querySelectorAll(stickyBars)) observer?.observe(header)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [enabled])
+  return offset
+}
+
 export function Parts(props: PartsProps) {
   const user = useCurrentUserId()
   const storageKey = `skadia-workshop-parts:${user}:${props.query.gear ?? 'inventory'}`
@@ -102,7 +126,7 @@ function ScopedParts({
   query,
   view,
   selection,
-  selectedPartId,
+  selectedPartId: chosenPartId,
   onSelect,
   onChange,
   maintenance,
@@ -111,6 +135,7 @@ function ScopedParts({
   renderImage,
   unplaced: initialUnplaced = false,
   onUnplacedChange,
+  onBesideChange,
   firstParts,
   storageKey,
 }: PartsProps & { storageKey: string }) {
@@ -129,13 +154,14 @@ function ScopedParts({
   const [typeGroup, setTypeGroup] = useState('')
   const [usage, setUsage] = useState<PartUsage | ''>('')
   const [condition, setCondition] = useState<PurchaseCondition | ''>('')
+  const [detailClosed, setDetailClosed] = useState(false)
   // Equipment opened on its parts without a position shows the filter that is set.
   const [panelOpen, setPanelOpen] = useState(!!query.gear && initialUnplaced)
   const filtersId = useId()
   const [sort, setSort] = useState<PartSort>()
   const deferredSearch = useDeferredValue(search.trim())
-  const wide = useMediaQuery(wideScreen)
-  const layout = prefs.layout ?? 'groups'
+  const wide = useMediaQuery(splitScreen)
+  const layout = prefs.layout ?? (wide ? 'split' : 'groups')
   const mount =
     prefs.mount ??
     query.mount ??
@@ -197,6 +223,22 @@ function ScopedParts({
   const completeList =
     filter !== 'all' || !!usage || !!condition || unplaced || (layout === 'table' && !!sort) || matchingTypes.size > 0
   const fullyPaged = !page.hasNextPage && (!matchingTypes.size || (aliasPages.isSuccess && !aliasPages.hasNextPage))
+  // The address follows a click only once the whole page is ready for it. Until then the part clicked is shown already,
+  // so no action can meet the part shown before.
+  const [picked, setPicked] = useState<{ before: string | null; id: string | null }>()
+  const inAddress = chosenPartId ?? null
+  if (picked && picked.before !== inAddress) setPicked(undefined)
+  const chosen = picked?.before === inAddress ? picked.id : inAddress
+  // Beside the list, equipment opens on the part that needs attention first until the panel is closed.
+  const suggested = layout === 'split' && wide && !!query.gear && !detailClosed && !chosen
+  const selectedPartId = chosen ?? (suggested ? mostUrgentPart(rows, maintenance) : undefined)
+  const showSplit = layout === 'split' && wide && !!selectedPartId
+  const headerOffset = useStickyHeaderOffset(showSplit)
+  useEffect(() => {
+    if (!showSplit) return
+    onBesideChange?.(true)
+    return () => onBesideChange?.(false)
+  }, [showSplit, onBesideChange])
   const count =
     filter !== 'all' || usage || condition || unplaced || matchingTypes.size
       ? fullyPaged
@@ -246,15 +288,22 @@ function ScopedParts({
     setUsage('')
     setCondition('')
   }
-  const closePart = () => onSelect(null)
+  function select(id: string | null) {
+    setDetailClosed(!id)
+    if (id !== inAddress) setPicked({ before: inAddress, id })
+    onSelect(id)
+  }
+  const openPart = (id: string) => select(id)
+  const closePart = () => select(null)
   const detail = selectedPartId
-    ? (renderDetail?.(selectedPartId, closePart, onSelect) ?? (
+    ? (renderDetail?.(selectedPartId, closePart, showSplit, openPart) ?? (
         <PartDetail
           key={selectedPartId}
           partId={selectedPartId}
           query={request}
           selection={selection}
           onClose={closePart}
+          beside={showSplit}
           onChange={onChange}
           maintenance={maintenance?.get(selectedPartId)}
           equipmentNames={equipmentNames}
@@ -266,7 +315,7 @@ function ScopedParts({
   const rowProps = {
     rows,
     selectedPartId,
-    onSelect,
+    onSelect: openPart,
     metrics,
     maintenance,
     equipmentNames,
@@ -467,39 +516,55 @@ function ScopedParts({
           </p>
         )}
       </div>
-      <div className="min-w-0 space-y-2">
-        {enabled &&
-          ((page.isPending && (!currentView || (!rows.length && !!currentView.counts.items))) ||
-            // Drawing a long list follows a moment after its parts are there.
-            (!!rows.length && !list) ||
-            (matchingTypes.size > 0 && aliasPages.isPending) ||
-            (completeList && !fullyPaged && !page.isError && !aliasPages.isError)) && (
-            <Loading rows={list ? undefined : 6} />
-          )}
-        {enabled && !rows.length && fullyPaged && !page.isPending && !page.isError && !aliasPages.isError && (
-          <div className="space-y-2 rounded-lg border border-neutral-200 px-4 py-4 text-sm dark:border-neutral-800">
-            <p>{t(hasFilters ? 'workshop.parts.noMatches' : 'workshop.parts.empty')}</p>
-            {!hasFilters && firstParts}
-            {hasFilters && (
-              <button type="button" className={secondaryClass} onClick={clearFilters}>
-                {t('workshop.parts.clearFilters')}
-              </button>
+      <div className={showSplit ? 'grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]' : 'min-w-0'}>
+        <div className="min-w-0 space-y-2">
+          {enabled &&
+            ((page.isPending && (!currentView || (!rows.length && !!currentView.counts.items))) ||
+              // Drawing a long list follows a moment after its parts are there.
+              (!!rows.length && !list) ||
+              (matchingTypes.size > 0 && aliasPages.isPending) ||
+              (completeList && !fullyPaged && !page.isError && !aliasPages.isError)) && (
+              <Loading rows={list ? undefined : 6} />
             )}
-          </div>
-        )}
-        {list}
-        {page.isError || aliasPages.isError ? (
-          <LoadFailed
-            onRetry={() => {
-              void page.refetch()
-              if (matchingTypes.size) void aliasPages.refetch()
+          {enabled && !rows.length && fullyPaged && !page.isPending && !page.isError && !aliasPages.isError && (
+            <div className="space-y-2 rounded-lg border border-neutral-200 px-4 py-4 text-sm dark:border-neutral-800">
+              <p>{t(hasFilters ? 'workshop.parts.noMatches' : 'workshop.parts.empty')}</p>
+              {!hasFilters && firstParts}
+              {hasFilters && (
+                <button type="button" className={secondaryClass} onClick={clearFilters}>
+                  {t('workshop.parts.clearFilters')}
+                </button>
+              )}
+            </div>
+          )}
+          {list}
+          {page.isError || aliasPages.isError ? (
+            <LoadFailed
+              onRetry={() => {
+                void page.refetch()
+                if (matchingTypes.size) void aliasPages.refetch()
+              }}
+            />
+          ) : (
+            !completeList && <LoadMore query={page} />
+          )}
+        </div>
+        {showSplit && detail && (
+          // The detail stays in view below the sticky headers while the list scrolls,
+          // and scrolls on its own when it is taller than the space left.
+          <aside
+            className="sticky min-w-0 self-start overflow-y-auto overscroll-contain rounded-xl border border-neutral-200 p-3 dark:border-neutral-800 sm:p-4"
+            style={{
+              top: headerOffset + asideGap,
+              maxHeight: `calc(100dvh - ${headerOffset + 2 * asideGap}px)`,
             }}
-          />
-        ) : (
-          !completeList && <LoadMore query={page} />
+          >
+            {detail}
+          </aside>
         )}
       </div>
-      {detail &&
+      {!showSplit &&
+        detail &&
         createPortal(
           <ModalShell
             onClose={closePart}
