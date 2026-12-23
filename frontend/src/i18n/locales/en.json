@@ -8192,6 +8192,13 @@
       "withoutPosition": "Without position",
       "positionInLayout": "{{position}} ({{layout}})",
       "filterMaintenance": "Maintenance status",
+      "columns": "Visible metrics",
+      "layoutTitle": "Parts layout",
+      "layout": {
+        "groups": "Groups",
+        "table": "Table",
+        "split": "With details"
+      },
       "mount": {
         "all": "All parts",
         "current": "Currently mounted",

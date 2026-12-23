@@ -8192,6 +8192,13 @@
       "withoutPosition": "Sin posición",
       "positionInLayout": "{{position}} ({{layout}})",
       "filterMaintenance": "Estado del mantenimiento",
+      "columns": "Indicadores visibles",
+      "layoutTitle": "Vista de piezas",
+      "layout": {
+        "groups": "Grupos",
+        "table": "Tabla",
+        "split": "Con detalles"
+      },
       "mount": {
         "all": "Todas las piezas",
         "current": "Montadas actualmente",

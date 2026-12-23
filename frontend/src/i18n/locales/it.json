@@ -8192,6 +8192,13 @@
       "withoutPosition": "Senza posizione",
       "positionInLayout": "{{position}} ({{layout}})",
       "filterMaintenance": "Stato della manutenzione",
+      "columns": "Indicatori visibili",
+      "layoutTitle": "Vista componenti",
+      "layout": {
+        "groups": "Gruppi",
+        "table": "Tabella",
+        "split": "Con dettagli"
+      },
       "mount": {
         "all": "Tutti i componenti",
         "current": "Montati attualmente",

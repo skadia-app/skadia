@@ -8192,6 +8192,13 @@
       "withoutPosition": "Ohne Position",
       "positionInLayout": "{{position}} ({{layout}})",
       "filterMaintenance": "Wartungsstand",
+      "columns": "Kennzahlen einblenden",
+      "layoutTitle": "Teileansicht",
+      "layout": {
+        "groups": "Gruppen",
+        "table": "Tabelle",
+        "split": "Mit Details"
+      },
       "mount": {
         "all": "Alle Teile",
         "current": "Aktuell montiert",

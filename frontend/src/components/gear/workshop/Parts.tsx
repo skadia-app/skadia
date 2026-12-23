@@ -1,9 +1,10 @@
 import { useDeferredValue, useEffect, useId, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Search, SlidersHorizontal } from 'lucide-react'
+import { ListTree, Plus, Search, SlidersHorizontal, Table2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   useWorkshopPages,
+  type WorkshopMetric,
   type WorkshopMount,
   type WorkshopFilters,
   type WorkshopQuery,
@@ -18,14 +19,15 @@ import { cn } from '@/lib/utils'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { gearTemplate } from './editor/catalog'
 import { PartDetail } from './PartDetail'
-import { PartGroups } from './PartRows'
+import { PartGroups, PartTable, type PartSort } from './PartRows'
 import {
   partPositionLabel,
   preferredPartMetrics,
   type WorkshopPartChange,
   type WorkshopPartMaintenance,
 } from './partPresentation'
-import { secondaryClass, inlineLinkClass, primaryClass } from './controls'
+import { secondaryClass, inlineLinkClass, partSegment, partSegmentItem, primaryClass } from './controls'
+import { readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { title } from './catalog/model'
 import { comparePartGroups, type PartUsage, partGroup, partGroupNamer, partUsage, partUsages } from './partGroups'
 import { includePartRows, partSearchTypes, type PartMaintenanceFilter } from './partTree'
@@ -61,20 +63,28 @@ export interface PartsProps {
 /** The position filter's choice for parts without a position; a position key never starts with a space. */
 const unplacedChoice = ' unplaced'
 
+const layouts = { groups: ListTree, table: Table2 }
+type Layout = keyof typeof layouts
+
 const maintenanceFilters: PartMaintenanceFilter[] = ['all', 'due', 'warning', 'measurement', 'unknown', 'none']
 const mountFilters: WorkshopMount[] = ['current', 'period', 'former', 'asOf']
 const wideScreen = '(min-width: 64rem)'
 type PurchaseCondition = NonNullable<WorkshopRow['condition']>
 const purchaseConditions: PurchaseCondition[] = ['new', 'used']
 
-type PartPreferences = { collapsed: string[]; mount?: WorkshopMount }
+type PartPreferences = { layout?: Layout; collapsed: string[]; metrics?: WorkshopMetric[]; mount?: WorkshopMount }
 
 function readPartPreferences(key: string): PartPreferences {
   try {
     const stored = JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<PartPreferences> | null
+    const layout = stored?.layout
     const mount = stored?.mount
     return {
+      layout: layout && Object.hasOwn(layouts, layout) ? layout : undefined,
       collapsed: Array.isArray(stored?.collapsed) ? stored.collapsed.filter(key => typeof key === 'string') : [],
+      metrics: Array.isArray(stored?.metrics)
+        ? stored.metrics.filter(metric => readingMetrics.includes(metric))
+        : undefined,
       mount: mount && (mount === 'all' || mountFilters.includes(mount)) ? mount : undefined,
     }
   } catch {
@@ -122,8 +132,10 @@ function ScopedParts({
   // Equipment opened on its parts without a position shows the filter that is set.
   const [panelOpen, setPanelOpen] = useState(!!query.gear && initialUnplaced)
   const filtersId = useId()
+  const [sort, setSort] = useState<PartSort>()
   const deferredSearch = useDeferredValue(search.trim())
   const wide = useMediaQuery(wideScreen)
+  const layout = prefs.layout ?? 'groups'
   const mount =
     prefs.mount ??
     query.mount ??
@@ -168,7 +180,7 @@ function ScopedParts({
       (!usage || partUsage(types, row.typeKey) === usage) &&
       (!condition || row.condition === condition),
   )
-  const metrics = preferredPartMetrics(template?.metrics)
+  const metrics = prefs.metrics ?? preferredPartMetrics(template?.metrics)
   const positions = first?.positions ?? view?.positions ?? []
   const groupOptions = [...new Set([...(typeGroups ?? []), ...(typeGroup ? [typeGroup] : [])])]
     .map(key => {
@@ -182,7 +194,8 @@ function ScopedParts({
     { t, language, fallback: t('workshop.parts.otherGroup') },
   )
   const hasFilters = !!(search || position || unplaced || filter !== 'all' || typeGroup || usage || condition)
-  const completeList = filter !== 'all' || !!usage || !!condition || unplaced || matchingTypes.size > 0
+  const completeList =
+    filter !== 'all' || !!usage || !!condition || unplaced || (layout === 'table' && !!sort) || matchingTypes.size > 0
   const fullyPaged = !page.hasNextPage && (!matchingTypes.size || (aliasPages.isSuccess && !aliasPages.hasNextPage))
   const count =
     filter !== 'all' || usage || condition || unplaced || matchingTypes.size
@@ -214,6 +227,15 @@ function ScopedParts({
         ? previous.collapsed.filter(item => item !== key)
         : [...previous.collapsed, key],
     }))
+  }
+  function toggleMetric(metric: WorkshopMetric) {
+    setPrefs(previous => {
+      const current = previous.metrics ?? metrics
+      return {
+        ...previous,
+        metrics: current.includes(metric) ? current.filter(item => item !== metric) : [...current, metric],
+      }
+    })
   }
   function clearFilters() {
     setSearch('')
@@ -259,9 +281,12 @@ function ScopedParts({
 
   // Typing in the search field does not wait until a long list is drawn again.
   const list = useDeferredValue(
-    !!rows.length && (
-      <PartGroups {...rowProps} isCollapsed={isCollapsed} onToggle={toggleGroup} expandResults={hasFilters} />
-    ),
+    !!rows.length &&
+      (layout === 'table' ? (
+        <PartTable {...rowProps} sort={sort} onSort={setSort} />
+      ) : (
+        <PartGroups {...rowProps} isCollapsed={isCollapsed} onToggle={toggleGroup} expandResults={hasFilters} />
+      )),
   )
 
   // A position of an assembly may share its name with one of the equipment, e.g. the cassette on a wheel and the
@@ -342,6 +367,41 @@ function ScopedParts({
           </div>
         ),
     )
+  const layoutSwitch = (
+    <div className={cn(partSegment, 'ms-auto')} role="group" aria-label={t('workshop.parts.layoutTitle')}>
+      {(Object.keys(layouts) as Layout[]).map(id => {
+        const Icon = layouts[id]
+        return (
+          <button
+            type="button"
+            key={id}
+            className={partSegmentItem(layout === id)}
+            aria-pressed={layout === id}
+            onClick={() => setPrefs(previous => ({ ...previous, layout: id }))}
+          >
+            <Icon className="size-4" aria-hidden="true" />
+            {t(`workshop.parts.layout.${id}`)}
+          </button>
+        )
+      })}
+    </div>
+  )
+  const metricChoices = (
+    <fieldset className="flex flex-wrap gap-x-3 gap-y-2 rounded-lg border border-neutral-200 px-3 py-2 text-sm dark:border-neutral-800">
+      <legend className="px-1 font-medium">{t('workshop.parts.columns')}</legend>
+      {readingMetrics.map(metric => (
+        <label key={metric} className="inline-flex cursor-pointer items-center gap-1.5">
+          <input
+            type="checkbox"
+            className="accent-accent-DEFAULT"
+            checked={metrics.includes(metric)}
+            onChange={() => toggleMetric(metric)}
+          />
+          {t(usageMetricLabels[metric])}
+        </label>
+      ))}
+    </fieldset>
+  )
   const activeFilters = [typeGroup, usage, condition, position, unplaced, filter !== 'all'].filter(Boolean).length
   const canAdd = !!onChange && !selection.historical
   const addButton = canAdd && (
@@ -386,6 +446,7 @@ function ScopedParts({
             {t('workshop.parts.clearFilters')}
           </button>
         )}
+        {layoutSwitch}
         {addButton}
       </div>
       {panelOpen && (
@@ -396,6 +457,7 @@ function ScopedParts({
           <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3 [&_select]:w-full">
             {filterFields(filters)}
           </div>
+          {metricChoices}
         </div>
       )}
       <div className="flex min-w-0 items-center gap-2 empty:hidden">

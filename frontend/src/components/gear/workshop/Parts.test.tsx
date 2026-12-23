@@ -275,6 +275,20 @@ it('opens each current tire task at its actual equipment from a previous install
   expect(screen.getAllByRole('progressbar')).toHaveLength(2)
 })
 
+function SelectableParts() {
+  const [selected, setSelected] = useState<string | null>(null)
+  return (
+    <Parts
+      query={{ gear: 'original-gear', mount: 'period' }}
+      view={view()}
+      selection={useWorkshopSelection('UTC', new Date(now))}
+      selectedPartId={selected}
+      onSelect={setSelected}
+      renderDetail={id => <p>Detail {id}</p>}
+    />
+  )
+}
+
 it('shows the ways to the first parts only while the equipment has none', () => {
   function Page() {
     return (
@@ -294,6 +308,25 @@ it('shows the ways to the first parts only while the equipment has none', () => 
   hooks.pages.mockReturnValue(success(view()))
   render(<Page />, { wrapper: MemoryRouter })
   expect(screen.queryByRole('button', { name: 'First parts' })).toBeNull()
+})
+
+it('keeps the layout that was chosen', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  const { unmount } = render(
+    <MemoryRouter>
+      <SelectableParts />
+    </MemoryRouter>,
+  )
+  const layouts = within(screen.getByRole('group', { name: /parts layout|teileansicht/i }))
+  expect(layouts.getByRole('button', { name: /groups|gruppen/i })).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(layouts.getByRole('button', { name: /table|tabelle/i }))
+  unmount()
+  render(
+    <MemoryRouter>
+      <SelectableParts />
+    </MemoryRouter>,
+  )
+  expect(screen.getByRole('button', { name: /table|tabelle/i })).toHaveAttribute('aria-pressed', 'true')
 })
 
 it('names a position of an assembly that shares its name with one of the equipment by its layout', async () => {
