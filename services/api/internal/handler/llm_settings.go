@@ -96,7 +96,7 @@ func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, update *mode
 	if !model.IsValidLLMBackendType(update.BackendType) {
 		return fmt.Errorf("invalid backend_type")
 	}
-	if update.ReasoningEffort != nil && !model.IsValidLLMReasoningEffort(update.BackendType, *update.ReasoningEffort) {
+	if effort := update.ReasoningEffort.Value; effort != nil && !model.IsValidLLMReasoningEffort(update.BackendType, *effort) {
 		return fmt.Errorf("invalid reasoning_effort for backend")
 	}
 	if update.APIKeyState == "" {
@@ -127,8 +127,7 @@ func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, update *mode
 	if update.BackendType == model.LLMBackendDisabled {
 		update.APIBase = nil
 		update.ModelName = nil
-		update.ContextWindow = nil
-		update.ContextWindowSet = true
+		update.ContextWindow = model.OptionalNull[int]()
 		update.APIKey = nil
 		update.APIKeyState = model.LLMAPIKeyStateClear
 	} else {
@@ -147,8 +146,8 @@ func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, update *mode
 		if update.Enabled && (update.ModelName == nil || *update.ModelName == "") {
 			return fmt.Errorf("model_name is required for enabled LLM roles")
 		}
-		if update.ContextWindow != nil {
-			if *update.ContextWindow < model.LLMContextWindowMin || *update.ContextWindow > model.LLMContextWindowMax {
+		if window := update.ContextWindow.Value; window != nil {
+			if *window < model.LLMContextWindowMin || *window > model.LLMContextWindowMax {
 				return fmt.Errorf("context_window must be between %d and %d", model.LLMContextWindowMin, model.LLMContextWindowMax)
 			}
 		}

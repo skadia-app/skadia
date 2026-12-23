@@ -242,7 +242,7 @@ func TestUpsertLLMSystemConfigStoresContextWindowAndResetsEval(t *testing.T) {
 		BackendType:   "llama_server",
 		APIBase:       &apiBase,
 		ModelName:     &modelName,
-		ContextWindow: &contextWindow,
+		ContextWindow: model.OptionalValue(contextWindow),
 		APIKeyState:   model.LLMAPIKeyStateUnchanged,
 		Enabled:       true,
 	}, nil); err != nil {
@@ -630,7 +630,7 @@ func TestLLMRoleOriginAndEffortChanges(t *testing.T) {
 	ctx := t.Context()
 	role := newLLMTestRole(t, db)
 	base, primary, key, effort := "https://llm.example/v1", "primary", "encrypted", "high"
-	update := model.LLMSystemConfigUpdate{BackendType: model.LLMBackendOpenAI, APIBase: &base, ModelName: &primary, Enabled: true, APIKeyState: model.LLMAPIKeyStateSet, ReasoningEffort: &effort}
+	update := model.LLMSystemConfigUpdate{BackendType: model.LLMBackendOpenAI, APIBase: &base, ModelName: &primary, Enabled: true, APIKeyState: model.LLMAPIKeyStateSet, ReasoningEffort: model.OptionalValue(effort)}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -639,7 +639,7 @@ func TestLLMRoleOriginAndEffortChanges(t *testing.T) {
 	}
 	must(db.UpsertLLMSystemConfig(ctx, role, update, &key))
 	update.APIKeyState = model.LLMAPIKeyStateUnchanged
-	update.ReasoningEffort = nil
+	update.ReasoningEffort = model.Optional[string]{}
 	base = "https://LLM.EXAMPLE:443/"
 	must(db.UpsertLLMSystemConfig(ctx, role, update, nil))
 	if got := readLLMRole(t, db, role).EffectiveReasoningEffort(); got != effort {
@@ -672,13 +672,12 @@ func TestLLMRoleOriginAndEffortChanges(t *testing.T) {
 	base = "http://llm.example/v1"
 	checkReset(effort)
 	seed()
-	update.ReasoningEffortSet = true
+	update.ReasoningEffort = model.OptionalNull[string]()
 	checkReset("")
-	update.ReasoningEffort = &effort
+	update.ReasoningEffort = model.OptionalValue(effort)
 	must(db.UpsertLLMSystemConfig(ctx, role, update, nil))
 	seed()
-	update.ReasoningEffort = nil
-	update.ReasoningEffortSet = false
+	update.ReasoningEffort = model.Optional[string]{}
 	update.BackendType = model.LLMBackendOllama
 	checkReset("")
 }
