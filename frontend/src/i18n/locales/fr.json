@@ -7028,7 +7028,11 @@
       "title": "Coûts",
       "loading": "Chargement des écritures…",
       "actions": {
-        "changeSplit": "Modifier la répartition"
+        "editNamed": "{{name}} : modifier l’écriture",
+        "moreNamed": "{{name}} : autres actions",
+        "create": "Enregistrer une écriture",
+        "changeSplit": "Modifier la répartition",
+        "merge": "Fusionner les doublons"
       },
       "postings": {
         "title": "Écritures",
@@ -7146,6 +7150,13 @@
         "duplicate": "Écriture correspondante",
         "duplicateHelp": "Confirme que les deux écritures décrivent la même dépense. L’écriture conservée garde les justificatifs des deux.",
         "assemblyCost": "Cette écriture se rapporte à une intervention créée par l’opération sur l’ensemble."
+      },
+      "editor": {
+        "posting": "Écriture",
+        "split": "Répartir un justificatif",
+        "evidence": "Lier un justificatif",
+        "reverse": "Contrepasser l’écriture",
+        "duplicate": "Fusionner des écritures en double"
       },
       "impact": {
         "title": "Effets sur les coûts"

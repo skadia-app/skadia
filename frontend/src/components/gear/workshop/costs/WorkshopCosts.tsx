@@ -1,4 +1,6 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Ellipsis, Pencil } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   type WorkshopTarget,
@@ -7,11 +9,13 @@ import {
   type CurrencyCost,
   type WorkshopCostView,
 } from '@/api/workshop'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { compareChangeInstants } from '../changeTimeValue'
 import { CostNames } from './costNames'
-import { inputClass, linkClass, mutedClass } from '../controls'
+import { inputClass, linkClass, mutedClass, primaryClass } from '../controls'
+import { exactDuplicate, MergeDuplicate, ReversePosting } from './CostDecisions'
 import {
   breakdownOf,
   categoryTotal,
@@ -23,11 +27,19 @@ import {
 } from './costBreakdown'
 import { useCurrencyOrder } from './currencyOrder'
 import { formatCostAmount } from './ledgerCommands'
+import { PostingEditor } from './PostingEditor'
 import { type PostingFacts, usePostingFacts } from './PostingFacts'
 import { ReceiptLinks } from './ReceiptControls'
 import { useUsageRatio } from './usageRatio'
-import type { WorkshopCostsProps } from './types'
+import type { CostChange, WorkshopCostsProps } from './types'
+import { WorkshopDialog } from '../WorkshopDialog'
 import { Loading } from '../readState'
+import { useTimeRecords } from '../useTimeRecords'
+
+type Editor =
+  | { kind: 'posting'; posting?: CostPosting }
+  | { kind: 'reverse'; posting: CostPosting }
+  | { kind: 'duplicate'; posting: CostPosting }
 
 export function WorkshopCosts(props: WorkshopCostsProps) {
   const user = useCurrentUserId()
@@ -48,12 +60,13 @@ export function WorkshopCosts(props: WorkshopCostsProps) {
 function CostsPanel(props: WorkshopCostsProps) {
   const { t } = useTranslation()
   const [filter, setFilter] = useState<CostKind | 'all'>('all')
+  const [editor, setEditor] = useState<Editor | null>(null)
   const { costs, rows, documents, query, zone, onTargetSelect, allCosts } = props
   const postings = costs?.postings ?? []
   const ledger = allCosts ?? costs
   const visible = postings.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const listProps = { rows, documents, zone, onTargetSelect, receipts: ledger?.receipts }
-  const tableProps = { listProps, ownerId: query.gear }
+  const tableProps = { listProps, ledger: ledger?.postings ?? [], onEdit: setEditor, ownerId: query.gear }
   const postingList = useRef<HTMLElement>(null)
   const focused = props.focus && visible.some(item => item.id === props.focus) ? props.focus : undefined
 
@@ -68,7 +81,14 @@ function CostsPanel(props: WorkshopCostsProps) {
 
   return (
     <section className="space-y-5">
-      <h3 className="text-lg font-semibold">{t('workshop.costs.title')}</h3>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h3 className="text-lg font-semibold">{t('workshop.costs.title')}</h3>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primaryClass} onClick={() => setEditor({ kind: 'posting' })}>
+            {t('workshop.costs.actions.create')}
+          </button>
+        </div>
+      </div>
       {costs ? (
         <CostOverview costs={costs} bounded={!!(query.from || query.through)} />
       ) : (
@@ -104,12 +124,16 @@ function CostsPanel(props: WorkshopCostsProps) {
           <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.costs.postings.dateRule')}</p>
         </section>
       )}
+      {editor &&
+        createPortal(<CostDialog editor={editor} props={props} onClose={() => setEditor(null)} />, document.body)}
     </section>
   )
 }
 
 const postingLine =
-  'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 @2xl:grid-cols-[7rem_minmax(0,1fr)_minmax(0,14rem)_minmax(6rem,auto)]'
+  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-3 @2xl:grid-cols-[7rem_minmax(0,1fr)_minmax(0,14rem)_minmax(6rem,auto)_4rem]'
+const iconClass =
+  'inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'
 
 interface PostingListProps extends Omit<Parameters<typeof PostingFacts>[0], 'posting'> {
   onTargetSelect?: (target: WorkshopTarget) => void
@@ -124,6 +148,8 @@ function PostingTable({
   focused,
   ownerId,
   listProps,
+  ledger,
+  onEdit,
   children,
 }: {
   postings: readonly CostPosting[]
@@ -131,6 +157,8 @@ function PostingTable({
   /** The equipment of the page; only postings that count towards something else name it. */
   ownerId?: string
   listProps: PostingListProps
+  ledger: readonly CostPosting[]
+  onEdit: (editor: Editor) => void
   children?: ReactNode
 }) {
   const { t } = useTranslation()
@@ -145,6 +173,7 @@ function PostingTable({
           <span>{t('workshop.costs.table.item')}</span>
           <span>{t('workshop.costs.table.kind')}</span>
           <span className="text-end">{t('workshop.costs.table.amount')}</span>
+          <span />
         </div>
         <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
           {postings.map(posting => (
@@ -154,6 +183,8 @@ function PostingTable({
               focused={posting.id === focused}
               ownerId={ownerId}
               listProps={listProps}
+              duplicate={ledger.some(item => exactDuplicate(posting, item))}
+              onEdit={onEdit}
             />
           ))}
         </ul>
@@ -168,11 +199,15 @@ function PostingRow({
   focused,
   ownerId,
   listProps,
+  duplicate,
+  onEdit,
 }: {
   posting: CostPosting
   focused: boolean
   ownerId?: string
   listProps: PostingListProps
+  duplicate: boolean
+  onEdit: (editor: Editor) => void
 }) {
   const { t } = useTranslation()
   const { rows, zone, documents, receipts, onTargetSelect } = listProps
@@ -221,7 +256,63 @@ function PostingRow({
       </div>
       <span className="hidden text-neutral-600 @2xl:block dark:text-neutral-400">{kind}</span>
       <p className="max-w-40 text-end font-semibold tabular-nums">{facts.amount}</p>
+      <div className="-my-1.5 flex justify-end">
+        <button
+          type="button"
+          className={`${iconClass} @max-2xl:hidden`}
+          aria-label={t('workshop.costs.actions.editNamed', { name })}
+          title={t('gearPages.actions.edit')}
+          onClick={() => onEdit({ kind: 'posting', posting })}
+        >
+          <Pencil className="size-4" aria-hidden="true" />
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className={iconClass} aria-label={t('workshop.costs.actions.moreNamed', { name })}>
+              <Ellipsis className="size-4" aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => onEdit({ kind: 'posting', posting })}>
+              {t('gearPages.actions.edit')}
+            </DropdownMenuItem>
+            {duplicate && (
+              <DropdownMenuItem onSelect={() => onEdit({ kind: 'duplicate', posting })}>
+                {t('workshop.costs.actions.merge')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => onEdit({ kind: 'reverse', posting })}>
+              {t('workshop.costs.decisions.reverse')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </li>
+  )
+}
+
+function CostDialog({ editor, props, onClose }: { editor: Editor; props: WorkshopCostsProps; onClose: () => void }) {
+  const { t } = useTranslation()
+  const ledger = props.allCosts ?? props.costs
+  const onReview = (changes: CostChange[]) => props.onReview(changes, onClose)
+  const actions = { onReview, onClose }
+  const { gear, part } = props.query
+  const { records } = useTimeRecords(
+    part ? { kind: 'part', id: part } : gear ? { kind: 'gear', id: gear } : undefined,
+    gear,
+    editor.kind === 'posting',
+  )
+
+  return (
+    <WorkshopDialog title={t(`workshop.costs.editor.${editor.kind}`)} onClose={onClose}>
+      {editor.kind === 'posting' && <PostingEditor {...props} {...records} {...actions} posting={editor.posting} />}
+      {editor.kind === 'reverse' && (
+        <ReversePosting {...props} {...actions} posting={editor.posting} receipts={ledger?.receipts} />
+      )}
+      {editor.kind === 'duplicate' && (
+        <MergeDuplicate {...props} {...actions} posting={editor.posting} postings={ledger?.postings ?? []} />
+      )}
+    </WorkshopDialog>
   )
 }
 
@@ -324,7 +415,7 @@ function PostingSum({ postings, bounded }: { postings: readonly CostPosting[]; b
   return (
     <dl className="space-y-1 rounded-b-xl border-t border-neutral-200 bg-neutral-50 px-4 py-2.5 text-sm font-semibold dark:border-neutral-800 dark:bg-neutral-800/40">
       {sums.map(([currency, entry]) => (
-        <div key={currency} className="flex justify-between gap-3">
+        <div key={currency} className="flex justify-between gap-3 pe-11 @2xl:pe-19">
           <dt>
             {sums.length > 1 ? t('workshop.costs.postings.sumIn', { currency }) : t('workshop.costs.postings.sum')}
             {partial && (

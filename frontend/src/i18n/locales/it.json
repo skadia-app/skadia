@@ -7028,7 +7028,11 @@
       "title": "Costi",
       "loading": "Caricamento delle registrazioni…",
       "actions": {
-        "changeSplit": "Modifica la ripartizione"
+        "editNamed": "{{name}}: modifica registrazione",
+        "moreNamed": "{{name}}: altre azioni",
+        "create": "Aggiungi registrazione",
+        "changeSplit": "Modifica la ripartizione",
+        "merge": "Unisci i duplicati"
       },
       "postings": {
         "title": "Registrazioni",
@@ -7146,6 +7150,13 @@
         "duplicate": "Registrazione corrispondente",
         "duplicateHelp": "Conferma che entrambe le registrazioni descrivono la stessa spesa. La registrazione mantenuta conserva i giustificativi di entrambe.",
         "assemblyCost": "Questa registrazione si riferisce al lavoro creato dall’operazione sul gruppo."
+      },
+      "editor": {
+        "posting": "Registrazione",
+        "split": "Ripartisci un giustificativo",
+        "evidence": "Collega un giustificativo",
+        "reverse": "Storna la registrazione",
+        "duplicate": "Unisci registrazioni duplicate"
       },
       "impact": {
         "title": "Effetti sui costi"

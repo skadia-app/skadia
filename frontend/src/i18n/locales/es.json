@@ -7028,7 +7028,11 @@
       "title": "Costes",
       "loading": "Cargando los apuntes…",
       "actions": {
-        "changeSplit": "Cambiar la división"
+        "editNamed": "{{name}}: editar apunte",
+        "moreNamed": "{{name}}: más acciones",
+        "create": "Registrar apunte",
+        "changeSplit": "Cambiar la división",
+        "merge": "Fusionar duplicados"
       },
       "postings": {
         "title": "Apuntes",
@@ -7146,6 +7150,13 @@
         "duplicate": "Apunte coincidente",
         "duplicateHelp": "Confirma que ambos apuntes corresponden al mismo gasto. El apunte conservado mantiene los justificantes de los dos.",
         "assemblyCost": "Este apunte se refiere a un trabajo generado por la operación del conjunto."
+      },
+      "editor": {
+        "posting": "Apunte",
+        "split": "Dividir un justificante",
+        "evidence": "Vincular un justificante",
+        "reverse": "Anular apunte",
+        "duplicate": "Fusionar apuntes duplicados"
       },
       "impact": {
         "title": "Efectos sobre los costes"

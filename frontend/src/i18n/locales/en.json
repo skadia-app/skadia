@@ -7028,7 +7028,11 @@
       "title": "Costs",
       "loading": "Loading bookings…",
       "actions": {
-        "changeSplit": "Change the split"
+        "editNamed": "{{name}}: edit booking",
+        "moreNamed": "{{name}}: more actions",
+        "create": "Add booking",
+        "changeSplit": "Change the split",
+        "merge": "Merge duplicates"
       },
       "postings": {
         "title": "Bookings",
@@ -7146,6 +7150,13 @@
         "duplicate": "Matching booking",
         "duplicateHelp": "Confirm that both bookings describe the same expense. The retained booking keeps the evidence from both.",
         "assemblyCost": "This booking refers to work created by the assembly operation."
+      },
+      "editor": {
+        "posting": "Booking",
+        "split": "Split a receipt",
+        "evidence": "Link a receipt",
+        "reverse": "Reverse booking",
+        "duplicate": "Merge duplicate bookings"
       },
       "impact": {
         "title": "Effects on costs"

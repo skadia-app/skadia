@@ -233,6 +233,25 @@ describe('Workshop cost allocations and reports', () => {
     expect(currency().value).toBe('US-Dollar (USD)')
   })
 
+  it.each(['Buchung erfassen'])('offers the activities of the equipment as the time in „%s“', async action => {
+    api.mockImplementation(async (path: string) =>
+      path.includes('section=evidence')
+        ? {
+            revision: '1',
+            section: 'evidence',
+            evidence: [{ activityId: 'ride', activityTitle: 'Abendrunde', startedAt: at, endedAt: at }],
+          }
+        : { revision: '1', section: 'operations', operations: [] },
+    )
+    show(<WorkshopCosts costs={base} rows={rows} zone="Europe/Berlin" query={{ gear: 'bike' }} onReview={review} />)
+    fireEvent.click(screen.getByRole('button', { name: action }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(await dialog.findByRole('combobox', { name: 'Zeitpunkt' }), {
+      target: { value: (await dialog.findByRole<HTMLOptionElement>('option', { name: /Vor einer/ })).value },
+    })
+    expect(dialog.getByRole('option', { name: /Abendrunde/ })).toBeVisible()
+  })
+
   it('lists the account currency first in cards and sums and names the currency of each sum', () => {
     account.currency = 'EUR'
     const postings: CostPosting[] = (['CHF', 'EUR'] as const).map(currency => ({
@@ -414,7 +433,7 @@ describe('Workshop cost allocations and reports', () => {
     expect(sumOf({ currency: 'EUR', at: undefined }, { from: '2025-01-01' })).toBe('Summe')
   })
 
-  it('names only costs that count towards other equipment', () => {
+  it('names only costs that count towards other equipment and keeps every action per line', async () => {
     const posting = (id: string, extra: Partial<CostPosting>): CostPosting => ({
       id,
       kind: 'purchase',
@@ -436,6 +455,14 @@ describe('Workshop cost allocations and reports', () => {
     const line = (id: string) => within(document.querySelector<HTMLElement>(`[data-posting="${id}"]`)!)
     expect(line('own').queryByText(/Kosten zählen zu/)).toBeNull()
     expect(line('stock').getByText(/Kosten zählen zu/)).toBeTruthy()
+
+    fireEvent.pointerDown(line('own').getByRole('button', { name: 'Kette: weitere Aktionen' }), {
+      button: 0,
+      pointerType: 'mouse',
+    })
+    expect(await screen.findByRole('menuitem', { name: 'Bearbeiten' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Buchung stornieren' }))
+    expect(await screen.findByRole('dialog')).toBeTruthy()
   })
 
   it('rounds the cost per use and refers every distance to 100 km', () => {

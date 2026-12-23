@@ -7028,7 +7028,11 @@
       "title": "Kosten",
       "loading": "Buchungen werden geladen …",
       "actions": {
-        "changeSplit": "Aufteilung ändern"
+        "editNamed": "{{name}}: Buchung bearbeiten",
+        "moreNamed": "{{name}}: weitere Aktionen",
+        "create": "Buchung erfassen",
+        "changeSplit": "Aufteilung ändern",
+        "merge": "Dubletten zusammenführen"
       },
       "postings": {
         "title": "Buchungen",
@@ -7146,6 +7150,13 @@
         "duplicate": "Übereinstimmende Buchung",
         "duplicateHelp": "Bestätige, dass beide Buchungen dieselbe Ausgabe beschreiben. Die verbleibende Buchung behält die Nachweise beider Einträge.",
         "assemblyCost": "Diese Buchung bezieht sich auf Arbeit aus dem Baugruppenvorgang."
+      },
+      "editor": {
+        "posting": "Buchung",
+        "split": "Beleg aufteilen",
+        "evidence": "Beleg verknüpfen",
+        "reverse": "Buchung stornieren",
+        "duplicate": "Doppelte Buchungen zusammenführen"
       },
       "impact": {
         "title": "Folgen für die Kosten"
