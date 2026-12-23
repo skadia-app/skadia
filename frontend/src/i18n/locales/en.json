@@ -7175,9 +7175,23 @@
         "addTask": "Plan maintenance",
         "addWork": "Log maintenance",
         "addReading": "Record reading",
-        "setLimit": "Set a limit"
+        "setLimit": "Set a limit",
+        "addCondition": "Add condition",
+        "removeCondition": "Remove condition"
       },
       "fields": {
+        "name": "Task name",
+        "taskType": "Task type",
+        "recurring": "Recurring",
+        "oneOff": "One-time",
+        "fixedDate": "One-time, fixed date",
+        "start": "Start of the task",
+        "deadline": "Due date",
+        "leadDays": "Reminder before the date (days)",
+        "firstLimit": "Due at the first limit reached",
+        "metric": "Metric",
+        "limitUnit": "Limit ({{unit}})",
+        "warning": "Remind me before the limit is reached",
         "completedTasks": "Completed tasks",
         "resetSelected": "Recurring intervals restart for the selected tasks. One-time tasks close.",
         "freeEntry": "This entry will be recorded without resetting a task.",
@@ -7185,6 +7199,9 @@
         "description": "Work performed",
         "notes": "Notes",
         "series": "Measurement series",
+        "unknownStart": "The start is still unknown",
+        "unknownStartHelp": "Without a start, the earlier status stays visible as a notice.",
+        "calendarStart": "Calendar days count from when the part was first mounted, until you record maintenance. Choose a date if they should count from another day.",
         "remindBefore": "Reminder before the limit ({{unit}})"
       },
       "filters": {
@@ -7320,7 +7337,11 @@
       "problems": {
         "work": "Choose a completed task or describe the work.",
         "share": "The share must be between zero and the opening balance.",
-        "costs": "Complete the cost details."
+        "costs": "Complete the cost details.",
+        "deadline": "Enter a due date.",
+        "leadDays": "Enter the reminder in whole days.",
+        "limit": "Enter a limit above zero for every metric.",
+        "reminder": "The reminder must come before the limit."
       }
     },
     "editor": {

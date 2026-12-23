@@ -7175,9 +7175,23 @@
         "addTask": "Pianifica manutenzione",
         "addWork": "Registra manutenzione",
         "addReading": "Registra misurazione",
-        "setLimit": "Imposta una soglia"
+        "setLimit": "Imposta una soglia",
+        "addCondition": "Aggiungi condizione",
+        "removeCondition": "Rimuovi condizione"
       },
       "fields": {
+        "name": "Nome dell’intervento",
+        "taskType": "Tipo di intervento",
+        "recurring": "Ricorrente",
+        "oneOff": "Singolo",
+        "fixedDate": "Singolo, a data fissa",
+        "start": "Inizio dell’intervento",
+        "deadline": "Data di scadenza",
+        "leadDays": "Avviso prima della data (giorni)",
+        "firstLimit": "Scadenza alla prima soglia raggiunta",
+        "metric": "Metrica",
+        "limitUnit": "Soglia ({{unit}})",
+        "warning": "Avvisami prima che la soglia sia raggiunta",
         "completedTasks": "Interventi completati",
         "resetSelected": "Gli intervalli degli interventi ricorrenti selezionati ripartono. Gli interventi singoli si chiudono.",
         "freeEntry": "Questa voce libera viene registrata senza reimpostare alcun intervento.",
@@ -7185,6 +7199,9 @@
         "description": "Lavoro svolto",
         "notes": "Note",
         "series": "Serie di misurazioni",
+        "unknownStart": "L’inizio è ancora sconosciuto",
+        "unknownStartHelp": "Senza un inizio, lo stato precedente resta visibile come avviso.",
+        "calendarStart": "I giorni di calendario contano dal primo montaggio del componente, finché non registri una manutenzione. Scegli una data per contare da un altro giorno.",
         "remindBefore": "Avviso prima della soglia ({{unit}})"
       },
       "filters": {
@@ -7320,7 +7337,11 @@
       "problems": {
         "work": "Scegli un intervento completato o descrivi il lavoro.",
         "share": "La quota deve essere compresa tra zero e il valore iniziale.",
-        "costs": "Completa i dati sui costi."
+        "costs": "Completa i dati sui costi.",
+        "deadline": "Indica una data di scadenza.",
+        "leadDays": "Indica l’avviso in giorni interi.",
+        "limit": "Indica una soglia maggiore di zero per ogni metrica.",
+        "reminder": "L’avviso deve precedere la soglia."
       }
     },
     "editor": {

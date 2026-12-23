@@ -7175,9 +7175,23 @@
         "addTask": "Planificar mantenimiento",
         "addWork": "Registrar mantenimiento",
         "addReading": "Registrar medición",
-        "setLimit": "Definir un límite"
+        "setLimit": "Definir un límite",
+        "addCondition": "Añadir condición",
+        "removeCondition": "Quitar condición"
       },
       "fields": {
+        "name": "Nombre de la tarea",
+        "taskType": "Tipo de tarea",
+        "recurring": "Recurrente",
+        "oneOff": "Puntual",
+        "fixedDate": "Puntual, en fecha fija",
+        "start": "Inicio de la tarea",
+        "deadline": "Fecha de vencimiento",
+        "leadDays": "Aviso antes de la fecha (días)",
+        "firstLimit": "Vence al alcanzar el primer límite",
+        "metric": "Métrica",
+        "limitUnit": "Límite ({{unit}})",
+        "warning": "Avisarme antes de llegar al límite",
         "completedTasks": "Tareas realizadas",
         "resetSelected": "Los intervalos de las tareas recurrentes seleccionadas vuelven a empezar. Las tareas puntuales se cierran.",
         "freeEntry": "Esta entrada libre se registra sin reiniciar ninguna tarea.",
@@ -7185,6 +7199,9 @@
         "description": "Trabajo realizado",
         "notes": "Notas",
         "series": "Serie de mediciones",
+        "unknownStart": "El inicio aún se desconoce",
+        "unknownStartHelp": "Sin un inicio, el estado anterior sigue visible como aviso.",
+        "calendarStart": "Los días naturales cuentan desde el primer montaje de la pieza hasta que registres un mantenimiento. Elige una fecha si deben contar desde otro día.",
         "remindBefore": "Aviso antes del límite ({{unit}})"
       },
       "filters": {
@@ -7320,7 +7337,11 @@
       "problems": {
         "work": "Elige una tarea realizada o describe el trabajo.",
         "share": "La parte debe estar entre cero y el valor inicial.",
-        "costs": "Completa los datos de los costes."
+        "costs": "Completa los datos de los costes.",
+        "deadline": "Indica una fecha de vencimiento.",
+        "leadDays": "Indica el aviso en días enteros.",
+        "limit": "Indica un límite superior a cero para cada métrica.",
+        "reminder": "El aviso debe ser anterior al límite."
       }
     },
     "editor": {

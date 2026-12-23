@@ -7175,9 +7175,23 @@
         "addTask": "Wartung planen",
         "addWork": "Wartung erfassen",
         "addReading": "Messwert erfassen",
-        "setLimit": "Grenze festlegen"
+        "setLimit": "Grenze festlegen",
+        "addCondition": "Bedingung hinzufügen",
+        "removeCondition": "Bedingung entfernen"
       },
       "fields": {
+        "name": "Name der Aufgabe",
+        "taskType": "Aufgabentyp",
+        "recurring": "Wiederkehrend",
+        "oneOff": "Einmalig",
+        "fixedDate": "Einmalig, festes Datum",
+        "start": "Beginn der Aufgabe",
+        "deadline": "Fälligkeitsdatum",
+        "leadDays": "Erinnerung vorher (Tage)",
+        "firstLimit": "Fällig beim ersten erreichten Grenzwert",
+        "metric": "Kennzahl",
+        "limitUnit": "Grenzwert ({{unit}})",
+        "warning": "Erinnern, bevor der Grenzwert erreicht ist",
         "completedTasks": "Erledigte Aufgaben",
         "resetSelected": "Für die ausgewählten Aufgaben beginnen wiederkehrende Intervalle neu. Einmalige Aufgaben werden abgeschlossen.",
         "freeEntry": "Dieser freie Eintrag wird erfasst, ohne eine Aufgabe zurückzusetzen.",
@@ -7185,6 +7199,9 @@
         "description": "Durchgeführte Arbeit",
         "notes": "Notizen",
         "series": "Messreihe",
+        "unknownStart": "Beginn ist noch unbekannt",
+        "unknownStartHelp": "Ohne Beginn bleibt der alte Stand als Hinweis sichtbar.",
+        "calendarStart": "Kalendertage zählen ab der ersten Montage des Teils, bis du eine Wartung erfasst. Wähle ein Datum, wenn sie ab einem anderen Tag zählen sollen.",
         "remindBefore": "Erinnerung vorher ({{unit}})"
       },
       "filters": {
@@ -7320,7 +7337,11 @@
       "problems": {
         "work": "Wähle eine erledigte Aufgabe oder beschreibe die Arbeit.",
         "share": "Der Anteil muss zwischen null und dem Anfangsstand liegen.",
-        "costs": "Vervollständige die Angaben zu den Kosten."
+        "costs": "Vervollständige die Angaben zu den Kosten.",
+        "deadline": "Gib ein Fälligkeitsdatum an.",
+        "leadDays": "Gib die Erinnerung in ganzen Tagen an.",
+        "limit": "Gib für jede Kennzahl einen Grenzwert über null an.",
+        "reminder": "Die Erinnerung muss vor dem Grenzwert liegen."
       }
     },
     "editor": {

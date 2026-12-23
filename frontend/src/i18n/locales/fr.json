@@ -7175,9 +7175,23 @@
         "addTask": "Planifier un entretien",
         "addWork": "Consigner un entretien",
         "addReading": "Consigner une mesure",
-        "setLimit": "Définir un seuil"
+        "setLimit": "Définir un seuil",
+        "addCondition": "Ajouter une condition",
+        "removeCondition": "Supprimer la condition"
       },
       "fields": {
+        "name": "Nom de la tâche",
+        "taskType": "Type de tâche",
+        "recurring": "Récurrente",
+        "oneOff": "Ponctuelle",
+        "fixedDate": "Ponctuelle, à date fixe",
+        "start": "Début de la tâche",
+        "deadline": "Date d’échéance",
+        "leadDays": "Rappel avant la date (jours)",
+        "firstLimit": "Échéance au premier seuil atteint",
+        "metric": "Indicateur",
+        "limitUnit": "Seuil ({{unit}})",
+        "warning": "Me prévenir avant que le seuil soit atteint",
         "completedTasks": "Tâches effectuées",
         "resetSelected": "Les intervalles des tâches récurrentes sélectionnées redémarrent. Les tâches ponctuelles se terminent.",
         "freeEntry": "Cette entrée libre est enregistrée sans redémarrer de tâche.",
@@ -7185,6 +7199,9 @@
         "description": "Intervention effectuée",
         "notes": "Notes",
         "series": "Série de mesures",
+        "unknownStart": "Le début est encore inconnu",
+        "unknownStartHelp": "Sans début, l’ancien état reste visible comme remarque.",
+        "calendarStart": "Les jours calendaires comptent à partir du premier montage de la pièce, jusqu’à ce que tu enregistres un entretien. Choisis une date pour compter à partir d’un autre jour.",
         "remindBefore": "Rappel avant le seuil ({{unit}})"
       },
       "filters": {
@@ -7320,7 +7337,11 @@
       "problems": {
         "work": "Choisis une tâche effectuée ou décris le travail.",
         "share": "La part doit être comprise entre zéro et le relevé initial.",
-        "costs": "Complète les informations sur les coûts."
+        "costs": "Complète les informations sur les coûts.",
+        "deadline": "Indique une date d’échéance.",
+        "leadDays": "Indique le rappel en jours entiers.",
+        "limit": "Indique un seuil supérieur à zéro pour chaque indicateur.",
+        "reminder": "Le rappel doit précéder le seuil."
       }
     },
     "editor": {
