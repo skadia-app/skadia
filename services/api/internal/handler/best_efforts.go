@@ -41,12 +41,8 @@ func (h *Handler) GetActivityBestEfforts(w http.ResponseWriter, r *http.Request)
 
 	result, err := h.DB.GetOwnedActivityBestEffortDetail(r.Context(), userID, activityID)
 	if err != nil {
-		detail := "failed to get best efforts"
-		if errors.Is(err, database.ErrBestEffortNearMissRead) {
-			detail = "failed to get near misses"
-		}
-		slog.Error(detail, "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
+		slog.Error("get activity best efforts failed", "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get best efforts", r.URL.Path)
 		return
 	}
 	if result.PercentileError != nil {
