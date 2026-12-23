@@ -7309,6 +7309,13 @@
         "positionFrom": "Location verified from {{at}}",
         "affectedActivities_one": "{{count}} affected activity",
         "affectedActivities_other": "{{count}} affected activities",
+        "errors": {
+          "unauthorized": "The current session cannot make this change.",
+          "failed": "Could not load the preview. Try again.",
+          "uncertain": "The save could not be verified. Retry to recover the result.",
+          "uncertainClose": "If you close, check the history to see whether the change was already saved before you enter it again.",
+          "outdated": "The workshop has changed. Go back to check your change against the current state."
+        },
         "transferGroup": "Confirm group change for {{part}}",
         "existingIssues": "Earlier notices are listed under “{{review}}”.",
         "dependentEntry": "Affected entry: {{entry}}",

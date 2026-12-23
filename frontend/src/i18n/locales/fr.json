@@ -7309,6 +7309,13 @@
         "positionFrom": "Emplacement vérifié à partir du {{at}}",
         "affectedActivities_one": "{{count}} activité concernée",
         "affectedActivities_other": "{{count}} activités concernées",
+        "errors": {
+          "unauthorized": "La session actuelle ne permet pas cette modification.",
+          "failed": "L’aperçu n’a pas pu être chargé. Réessaie.",
+          "uncertain": "L’enregistrement n’a pas pu être vérifié. Réessaie pour récupérer le résultat.",
+          "uncertainClose": "Si tu fermes, vérifie dans l’historique si la modification est déjà enregistrée avant de la saisir à nouveau.",
+          "outdated": "L’état de l’atelier a changé. Reviens en arrière pour comparer ta modification avec l’état actuel."
+        },
         "transferGroup": "Confirmer le changement de groupe pour {{part}}",
         "existingIssues": "Les avertissements antérieurs figurent sous « {{review}} ».",
         "dependentEntry": "Entrée concernée : {{entry}}",
