@@ -88,7 +88,6 @@ describe('useBaseMapStyle', () => {
   it('returns null style while map layers or capabilities are loading', () => {
     mapLayersMock.mockReturnValue({
       isLoading: true,
-      capabilitiesLoading: true,
       base: [osmLayer],
       overlay: [],
       disabled: [],
@@ -108,7 +107,6 @@ describe('useBaseMapStyle', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
       overlay: [],
       disabled: [],
@@ -128,7 +126,6 @@ describe('useBaseMapStyle', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
       overlay: [],
       disabled: [],
@@ -146,7 +143,6 @@ describe('useBaseMapStyle', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'local' }))
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
       overlay: [],
       disabled: [],
@@ -166,7 +162,6 @@ describe('useBaseMapStyle', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
     mapLayersMock.mockReturnValue({
       isLoading: true,
-      capabilitiesLoading: true,
       base: [osmLayer],
       overlay: [],
       disabled: [],
@@ -180,7 +175,6 @@ describe('useBaseMapStyle', () => {
 
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
       overlay: [],
       disabled: [],
@@ -204,7 +198,6 @@ describe('useBaseMapStyle', () => {
     })
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, offlineLayer],
       overlay: [],
       disabled: [],
@@ -237,7 +230,6 @@ describe('useBaseMapStyle', () => {
 
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, offlineLayer],
       overlay: [],
       disabled: [],
@@ -286,7 +278,6 @@ describe('useBaseMapStyle', () => {
       vi.stubGlobal('fetch', fetchMock)
       mapLayersMock.mockReturnValue({
         isLoading: false,
-        capabilitiesLoading: false,
         base: [osmLayer, offlineLayer],
         overlay: [],
         disabled: [],
@@ -335,7 +326,6 @@ describe('useBaseMapStyle', () => {
     it('checks each layer of two maps on one host once, then only at the regular interval', async () => {
       mapLayersMock.mockImplementation(() => ({
         isLoading: false,
-        capabilitiesLoading: false,
         // New objects on every render, like a refetched catalog.
         base: [{ ...osmLayer }, { ...topoLayer }, { ...offlineLayer }],
         overlay: [],
@@ -361,7 +351,6 @@ describe('useBaseMapStyle', () => {
     it('checks the address of a layer picked later on the same host', async () => {
       mapLayersMock.mockReturnValue({
         isLoading: false,
-        capabilitiesLoading: false,
         base: [osmLayer, topoLayer, offlineLayer],
         overlay: [],
         disabled: [],
@@ -417,7 +406,6 @@ describe('useBaseMapStyle', () => {
 
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, topoLayer, offlineLayer],
       overlay: [],
       disabled: [],
@@ -491,7 +479,6 @@ describe('useBaseMapStyle', () => {
 
     mapLayersMock.mockReturnValue({
       isLoading: false,
-      capabilitiesLoading: false,
       base: [osmLayer, otherHostLayer, offlineLayer],
       overlay: [],
       disabled: [],
@@ -530,7 +517,6 @@ describe('useBaseMapStyle', () => {
     function provide(...base: MapLayer[]) {
       mapLayersMock.mockReturnValue({
         isLoading: false,
-        capabilitiesLoading: false,
         base,
         overlay: [],
         disabled: [],
@@ -596,7 +582,6 @@ describe('useBaseMapStyle', () => {
     ) {
       mapLayersMock.mockReturnValue({
         isLoading: false,
-        capabilitiesLoading: false,
         userLayersLoading: false,
         base,
         overlay: [],

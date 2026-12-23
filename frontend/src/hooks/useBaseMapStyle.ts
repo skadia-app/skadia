@@ -27,8 +27,6 @@ export interface UseBaseMapStyleOptions {
    * the user's stored default (`skadia-map-defaults.defaultBaseStyle`) is used.
    */
   selectedKey?: string | null
-  /** Optional filter applied to candidate base layers (e.g. while a consumer restricts source kinds). */
-  filterBaseLayers?: (layers: MapLayer[]) => MapLayer[]
 }
 
 export interface UseBaseMapStyleResult {
@@ -50,7 +48,7 @@ export interface UseBaseMapStyleResult {
    * offline fallback.
    */
   selectedKey: string
-  /** Available base layers (after optional filterBaseLayers). */
+  /** Available base layers. */
   baseLayers: MapLayer[]
   /** Capability-blocked enabled layers from the catalog. */
   disabledLayers: DisabledLayer[]
@@ -79,18 +77,14 @@ export function useBaseMapStyle(options?: UseBaseMapStyleOptions): UseBaseMapSty
   const toast = useOptionalToast()
   const flavor = theme === 'dark' ? 'dark' : 'light'
   const lang = normalizeBasemapLang(i18n.language)
-  const filterFn = options?.filterBaseLayers
-  const rawBase = layersResult.base ?? []
+  const baseLayers = layersResult.base
   const disabledLayers = layersResult.disabled ?? []
-
-  const baseLayers = useMemo(() => (filterFn ? filterFn(rawBase) : rawBase), [filterFn, rawBase])
 
   const requestedKey = options?.selectedKey ?? loadDefaultBaseStyle()
   // Wait for both map layers and capabilities before returning a style so maps
   // never initialize on the wrong layer during a cold-load race.
   const catalogLoading = Boolean(
     layersResult.isLoading ||
-      layersResult.capabilitiesLoading ||
       capsLoading ||
       (layersResult.userLayersLoading && isOwnBaseMapKey(requestedKey, layersResult.raw)),
   )

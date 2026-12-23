@@ -24,6 +24,7 @@ export interface DisabledLayer {
 }
 
 export interface UseMapLayersResult {
+  /** True while the layers or the capabilities they depend on are loading. */
   isLoading: boolean
   /** True once the layers and the capabilities they depend on were loaded successfully. */
   isLoaded: boolean
@@ -39,7 +40,6 @@ export interface UseMapLayersResult {
   /** Unfiltered list — admin views need this to show grayed-out entries. */
   raw: MapLayer[]
   systemVisibility: Record<string, SystemLayerVisibility>
-  capabilitiesLoading: boolean
 }
 
 function buildResult(
@@ -81,7 +81,6 @@ function buildResult(
     disabled,
     raw: data?.layers ?? [],
     systemVisibility: data?.system_visibility ?? {},
-    capabilitiesLoading: capsLoading,
   }
 }
 

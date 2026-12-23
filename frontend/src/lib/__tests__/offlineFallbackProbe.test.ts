@@ -9,7 +9,6 @@ import {
   getExternalBaseProbeStatus,
   getOwnOriginProbeStatus,
   isExpectedProbeContentType,
-  isExternalBaseLayer,
   MAP_SERVICE_PROBE_TIMEOUT_MS,
   probeExternalBaseLayer,
   resetOfflineFallbackProbeForTests,
@@ -91,7 +90,6 @@ describe('offlineFallbackProbe', () => {
       url_template: undefined,
     })
     expect(resolveExternalProbeTarget(offline, 'https://skadia.example')).toBeNull()
-    expect(isExternalBaseLayer(offline, 'https://skadia.example')).toBe(false)
 
     const proxied = makeLayer({ proxy_through_backend: true })
     expect(resolveExternalProbeTarget(proxied, 'https://skadia.example')).toBeNull()

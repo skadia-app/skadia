@@ -30,10 +30,6 @@ export function setGeodataVersion(value: unknown): void {
   geodataVersion = parseGeodataVersion(value)
 }
 
-export function getGeodataVersion(): number | null {
-  return geodataVersion
-}
-
 /**
  * Returns the absolute base URL of the authenticated tile proxy on the current
  * origin. MapLibre tile workers and TileJSON rewriting require absolute URLs.
