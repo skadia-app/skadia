@@ -20,15 +20,32 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 	return err
 }
 
-// DeleteRevertedFusionResult deletes a result after its source links were
-// restored. Snapshot its current gear too: it may have been reassigned since
-// fusion, and deleting its assignment must reset that gear's usage.
-func (db *DB) DeleteRevertedFusionResult(ctx context.Context, userID, id string, sourceIDs []string) error {
-	deleted, err := db.deleteActivities(ctx, userID, []string{id}, activityDeleteOptions{restoredSourceIDs: sourceIDs})
-	if err == nil && deleted == 0 {
+// LockRevertedFusionTx locks what reverting the fusion id changes: the stream
+// of the result first, then the result and its sources in ID order. It returns
+// ErrActivityNotFound when the result no longer exists.
+func LockRevertedFusionTx(ctx context.Context, tx pgx.Tx, userID, id string, sourceIDs []string) error {
+	if err := LockActivityStreamsTx(ctx, tx, id); err != nil {
+		return err
+	}
+	locked, err := lockOwnedActivityDeleteTargets(ctx, tx, userID, append([]string{id}, sourceIDs...))
+	if err != nil {
+		return fmt.Errorf("lock reverted fusion: %w", err)
+	}
+	if !slices.Contains(locked, id) {
 		return ErrActivityNotFound
 	}
-	return err
+	return nil
+}
+
+// DeleteRevertedFusionTx deletes a result in the transaction that restored its
+// source links. The result's own gear counts too: it may have been reassigned
+// since the merge.
+func DeleteRevertedFusionTx(ctx context.Context, tx pgx.Tx, userID, id string, sourceIDs []string) (ActivityDeletion, error) {
+	deletion, err := deleteActivitiesTx(ctx, tx, userID, []string{id}, sourceIDs)
+	if err == nil && len(deletion.deletedIDs) == 0 {
+		err = ErrActivityNotFound
+	}
+	return deletion, err
 }
 
 // DeleteMultisportParent deletes the multisport group parent parentID of
@@ -95,9 +112,6 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 type activityDeleteOptions struct {
 	// selectedIDs, if set, must still resolve to expectedIDs.
 	selectedIDs, expectedIDs []string
-	// restoredSourceIDs became visible because of the deletion, but no longer
-	// have a link to the deleted activities.
-	restoredSourceIDs []string
 }
 
 func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string, opt activityDeleteOptions) (int64, error) {
@@ -114,20 +128,20 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string,
 			return 0, err
 		}
 	}
-	deletion, err := deleteActivitiesTx(ctx, tx, userID, ids, opt.restoredSourceIDs)
+	deletion, err := deleteActivitiesTx(ctx, tx, userID, ids, nil)
 	if err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("delete activities: commit: %w", err)
 	}
-	db.finishActivityDeletion(ctx, deletion)
+	db.FinishActivityDeletion(ctx, deletion)
 	return int64(len(deletion.deletedIDs)), nil
 }
 
-// activityDeletion holds what finishActivityDeletion needs once the
+// ActivityDeletion holds what FinishActivityDeletion needs once the
 // transaction of deleteActivitiesTx has committed.
-type activityDeletion struct {
+type ActivityDeletion struct {
 	userID       string
 	deletedIDs   []string
 	usage        activityDeleteGearSnapshot
@@ -138,9 +152,11 @@ type activityDeletion struct {
 // deleteActivitiesTx deletes single recordings, selections and reverted fusion
 // results. DeleteMultisportParent has its own path. Files are not touched: the
 // caller lists them before and removes them after the commit, when it also calls
-// finishActivityDeletion.
-func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, restoredSourceIDs []string) (activityDeletion, error) {
-	deletion := activityDeletion{userID: userID}
+// FinishActivityDeletion.
+// restoredSourceIDs become visible with the deletion, but no longer have a link
+// to the deleted activities.
+func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, restoredSourceIDs []string) (ActivityDeletion, error) {
+	deletion := ActivityDeletion{userID: userID}
 	// Custom plans keep the cascade to activity_streams a direct delete of the
 	// activity's compressed batches (see forceCustomPlanTx).
 	if err := forceCustomPlanTx(ctx, tx); err != nil {
@@ -211,8 +227,8 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 	return deletion, nil
 }
 
-// finishActivityDeletion refreshes what the committed deletion affects.
-func (db *DB) finishActivityDeletion(ctx context.Context, d activityDeletion) {
+// FinishActivityDeletion refreshes what the committed deletion affects.
+func (db *DB) FinishActivityDeletion(ctx context.Context, d ActivityDeletion) {
 	db.refreshGearAfterActivityDelete(ctx, d.userID, d.usage)
 	db.refreshGroupsAfterActivityDelete(d.userID, d.deletedIDs, d.groupFlags)
 	db.StartQueuedRecompute(ctx, d.recheckUsers...)

@@ -55,7 +55,7 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 
-	fileIDs, err := h.collectBulkActivityFiles(lockCtx, userID, ids)
+	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, ids)
 	if err != nil {
 		slog.Error("bulk delete activities: collect files failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)
@@ -97,11 +97,11 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 // before cascading rows disappear. A directly referenced shared file may still
 // name a previously deleted parent; do not mistake that obsolete link for live
 // ownership. Refuse partial discovery on any query error.
-func (h *Handler) collectBulkActivityFiles(ctx context.Context, userID string, ids []string) ([]string, error) {
+func (h *Handler) collectBulkActivityFiles(ctx context.Context, q database.Querier, userID string, ids []string) ([]string, error) {
 	if h.ShadowFS == nil {
 		return nil, nil
 	}
-	rows, err := h.DB.Pool.Query(ctx, `WITH selected AS (
+	rows, err := q.Query(ctx, `WITH selected AS (
 		SELECT id, file_id, sidecar_file_id FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[])
 	), photos AS (
 		SELECT id, file_id FROM activity_photos WHERE user_id = $1 AND activity_id IN (SELECT id FROM selected)
