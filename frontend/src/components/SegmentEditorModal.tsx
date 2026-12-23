@@ -1,9 +1,8 @@
 // frontend/src/components/SegmentEditorModal.tsx
 import { createPortal } from 'react-dom'
-import { useCallback, useId } from 'react'
+import { useCallback, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import 'maplibre-gl-draw/dist/mapbox-gl-draw.css'
 import type { Segment } from '@/api/segments'
 import { SegmentSidebar } from './segment-editor/SegmentSidebar'
 import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeBottomBar'
@@ -12,6 +11,7 @@ import { LapModeBottomBar } from './segment-editor/LapModeBottomBar'
 import { CheckpointModeBottomBar } from './segment-editor/CheckpointModeBottomBar'
 import { CheckpointEditorPanel } from './segment-editor/CheckpointEditorPanel'
 import GeoSearch from '@/components/map/GeoSearch'
+import { useUndoShortcuts } from '@/hooks/useUndoShortcuts'
 import { useSegmentPublication } from './segment-editor/useSegmentPublication'
 import { useSegmentEnrichment } from './segment-editor/useSegmentEnrichment'
 import { useSegmentMetadata } from './segment-editor/useSegmentMetadata'
@@ -20,6 +20,7 @@ import { SegmentEditorToolbar } from './segment-editor/SegmentEditorToolbar'
 import { SegmentEditorConfirmationDialog } from './segment-editor/SegmentEditorConfirmationDialog'
 import { useSegmentEditorMap } from './segment-editor/useSegmentEditorMap'
 import { useSegmentDrawing } from './segment-editor/useSegmentDrawing'
+import { useSegmentDrawingKeys, useSegmentDrawingMap } from './segment-editor/useSegmentDrawingMap'
 import { useSegmentEditorInfo } from './segment-editor/useSegmentEditorInfo'
 import { useSegmentTrackMap, useSegmentTrackState } from './segment-editor/trackEditing'
 import { useSegmentCourseMap, useSegmentCourseState } from './segment-editor/courseEditing'
@@ -47,10 +48,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode)
 
-  const { drawRef, drawnCoords, setDrawnCoords, drawUndoLast, drawReverse, drawClear } = useSegmentDrawing()
+  const drawing = useSegmentDrawing()
+  const drawnCoords = drawing.smooth.coords
 
   const track = useSegmentTrackState(trackPoints)
-  const { editedTrackPoints, range, initialRange, handleRangeReset } = track
+  const { editedTrackPoints, range, handleRangeReset, handleTrackReset } = track
 
   const discardDialogId = useId()
   const privacyConfirmDialogId = useId()
@@ -69,21 +71,23 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       geometry: { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls },
     })
 
-  const editorMap = useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords })
+  const editorMap = useSegmentEditorMap({ mode, trackPoints: editedTrackPoints })
   const { mapContainerRef, mapRef, selectedKey, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
 
-  const { commitRangeToMap, handleTrackReverse } = useSegmentTrackMap(mode, editorMap, track)
+  const { commitRangeToMap } = useSegmentTrackMap(mode, editorMap, track)
+
+  const { cancelDrag, nudgeSelected } = useSegmentDrawingMap(mode === 'draw', editorMap, drawing)
 
   useSegmentCourseMap(mode, editorMap, trackPoints, course, t)
 
   // handleFullReset: resets both geometry selection and all form fields.
   // The initial meta shape mirrors the useState initializer at mount.
   const handleFullReset = useCallback(() => {
-    handleRangeReset()
+    handleTrackReset()
     clearCheckpoints()
     resetPublicationConsent()
     resetMetadata()
-  }, [handleRangeReset, clearCheckpoints, resetPublicationConsent, resetMetadata])
+  }, [handleTrackReset, clearCheckpoints, resetPublicationConsent, resetMetadata])
 
   const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
 
@@ -93,14 +97,22 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // mode-specific coordinate/range changes.
   const isDirty =
     metadataDirty ||
-    (mode === 'track' && (range[0] !== initialRange[0] || range[1] !== initialRange[1])) ||
-    (mode === 'draw' && drawnCoords.length > 0) ||
+    (mode === 'track' && track.changed) ||
+    (mode === 'draw' && drawing.changed) ||
     (mode === 'checkpoint' && checkpointControls.length > 0)
 
   const { modalRootRef, handleClose, discardDialogOpen, cancelDiscard, confirmDiscard } = useSegmentDismissal(
     isDirty,
     onClose,
+    {
+      cancelDialog: privacyConfirmOpen ? cancelPublication : null,
+      stepBack: () => mode === 'draw' && (cancelDrag() || drawing.finishDrawing() || drawing.deselect()),
+    },
   )
+  const drawingKeysOn = mode === 'draw' && !discardDialogOpen && !privacyConfirmOpen
+  const workAreaRef = useRef<HTMLDivElement | null>(null)
+  useSegmentDrawingKeys(drawingKeysOn, drawing, nudgeSelected, workAreaRef)
+  useUndoShortcuts({ undo: drawing.undo, redo: drawing.redo, enabled: drawingKeysOn })
 
   // ── Render ────────────────────────────────────────────────────────────────
   const content = (
@@ -141,7 +153,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         </div>
 
         {/* Right column: Map (flex-1) + BottomBar (intrinsic height) */}
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div ref={workAreaRef} className="flex min-h-0 flex-1 flex-col">
           {/* Map container — fills remaining vertical space */}
           <div className="relative min-h-0 flex-1">
             <div ref={mapContainerRef} className="h-full w-full" />
@@ -167,7 +179,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
               range={range}
               onRangeChange={track.selectRange}
               onCommitRange={commitRangeToMap}
-              onReverse={handleTrackReverse}
+              onReverse={track.handleTrackReverse}
               onReset={handleRangeReset}
               onResetAll={handleFullReset}
               onPreviewOrSave={handleSave}
@@ -175,14 +187,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             />
           )}
           {mode === 'draw' && (
-            <DrawModeBottomBar
-              pointCount={drawnCoords.length}
-              onUndo={drawUndoLast}
-              onClear={drawClear}
-              onReverse={drawReverse}
-              onReset={drawClear}
-              onPreviewOrSave={handleSave}
-            />
+            <DrawModeBottomBar drawing={drawing} distanceKm={info?.distanceKm ?? 0} onSave={handleSave} />
           )}
           {mode === 'lap' && (
             <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} onPreviewOrSave={handleSave} />

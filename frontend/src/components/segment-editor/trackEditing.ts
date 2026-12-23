@@ -2,27 +2,30 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import { haversineM } from '@/lib/geoUtils'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
+import { EDIT_COLOR } from './editorColors'
+import { editLineLayers } from './editorLayers'
 import type { TrackPoint } from './TrackModeBottomBar'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
 type TrackRange = [number, number]
-type TrackMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'trackPointsRef' | 'hasStyle' | 'styleVersion'>
+type TrackMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'hasStyle' | 'styleVersion'>
 
 export function useSegmentTrackState(trackPoints: TrackPoint[]) {
   // ── Track-mode state ──────────────────────────────────────────────────────
-  const [editedTrackPoints, setEditedTrackPoints] = useState(trackPoints)
-  useEffect(() => {
-    setEditedTrackPoints(trackPoints)
-  }, [trackPoints])
+  const [reversed, setReversed] = useState(false)
+  const editedTrackPoints = useMemo(
+    () => (reversed ? [...trackPoints].reverse() : trackPoints),
+    [trackPoints, reversed],
+  )
 
   // ── Hover-index: driven by TrackModeBottomBar chart hover ────────────────
   // Null = no hover; a number = index into editedTrackPoints.
-  // The MapLibre hover-point layer reads this to place the orange circle marker.
+  // The MapLibre hover-point layer reads this to place the circle marker.
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
 
   const initialRange = useMemo<[number, number]>(() => [0, Math.max(0, trackPoints.length - 1)], [trackPoints.length])
   const [range, setRange] = useState<[number, number]>(initialRange)
-  // hasUserSelection: false = no orange sub-segment layer rendered (e.g. after Reset).
+  // hasUserSelection: false = no highlighted sub-segment layer rendered (e.g. after Reset).
   // Becomes true on first map click-to-place or drag/brush interaction.
   const [hasUserSelection, setHasUserSelection] = useState(false)
 
@@ -36,18 +39,33 @@ export function useSegmentTrackState(trackPoints: TrackPoint[]) {
     setHasUserSelection(false)
   }, [initialRange])
 
+  /** Turns the track around and keeps the selected section. */
+  const handleTrackReverse = useCallback(() => {
+    setReversed(value => !value)
+    setRange(([start, end]) => [initialRange[1] - end, initialRange[1] - start])
+  }, [initialRange])
+
+  /** Back to the whole track in its original direction. */
+  const handleTrackReset = useCallback(() => {
+    setReversed(false)
+    handleRangeReset()
+  }, [handleRangeReset])
+
+  const changed = reversed || range[0] !== initialRange[0] || range[1] !== initialRange[1]
+
   return {
     editedTrackPoints,
-    setEditedTrackPoints,
+    changed,
     range,
     setRange,
-    initialRange,
     hasUserSelection,
     setHasUserSelection,
     hoverIndex,
     setHoverIndex,
     selectRange,
     handleRangeReset,
+    handleTrackReverse,
+    handleTrackReset,
   }
 }
 
@@ -56,23 +74,15 @@ export function useSegmentTrackMap(
   map: TrackMap,
   track: ReturnType<typeof useSegmentTrackState>,
 ) {
-  const { mapRef, trackPointsRef, hasStyle, styleVersion } = map
-  const {
-    editedTrackPoints,
-    setEditedTrackPoints,
-    range,
-    setRange,
-    hasUserSelection,
-    setHasUserSelection,
-    hoverIndex,
-  } = track
+  const { mapRef, hasStyle, styleVersion } = map
+  const { editedTrackPoints, range, setRange, hasUserSelection, setHasUserSelection, hoverIndex } = track
 
   // ── Track-mode: segment preview layer ────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
     if (!map || mode !== 'track') return
     if (styleVersion === 0) return
-    // No orange sub-segment when hasUserSelection is false (e.g. after Reset).
+    // No highlighted sub-segment when hasUserSelection is false (e.g. after Reset).
     if (!hasUserSelection) {
       const src = map.getSource('segment-preview') as maplibregl.GeoJSONSource | undefined
       if (src) {
@@ -93,14 +103,9 @@ export function useSegmentTrackMap(
       src.setData(geom)
     } else {
       map.addSource('segment-preview', { type: 'geojson', data: geom })
-      map.addLayer({
-        id: 'segment-preview-line',
-        type: 'line',
-        source: 'segment-preview',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        // Highlight the sub-segment in opaque orange with line width 4.
-        paint: { 'line-color': '#F97316', 'line-width': 4, 'line-opacity': 1.0 },
-      })
+      // The arrows of the track also show the direction of the selected section.
+      const arrows = map.getLayer('activity-track-arrows') ? 'activity-track-arrows' : undefined
+      for (const layer of editLineLayers('segment-preview-line', 'segment-preview')) map.addLayer(layer, arrows)
     }
   }, [mapRef, mode, range, editedTrackPoints, hasUserSelection, styleVersion])
 
@@ -137,7 +142,7 @@ export function useSegmentTrackMap(
           source: 'hover-point',
           paint: {
             'circle-radius': 8,
-            'circle-color': '#F97316',
+            'circle-color': EDIT_COLOR,
             'circle-stroke-color': '#ffffff',
             'circle-stroke-width': 2,
             'circle-opacity': 0.95,
@@ -207,33 +212,5 @@ export function useSegmentTrackMap(
     [mapRef, mode, editedTrackPoints],
   )
 
-  const handleTrackReverse = useCallback(() => {
-    setEditedTrackPoints(prev => {
-      const N = prev.length
-      if (N === 0) return prev
-      const reversed = [...prev].reverse()
-      // Sync ref immediately so detectLapCrossings (and any other consumer of
-      // trackPointsRef.current) sees the updated order before the next render.
-      trackPointsRef.current = reversed
-      setRange(r => [N - 1 - r[1], N - 1 - r[0]])
-      // Push reversed coords to the activity-track MapLibre source so the
-      // direction chevrons (symbol-placement: line, icon-rotation-alignment:
-      // auto) re-orient. Without this the line-geometry stays in original
-      // order and arrows keep pointing the wrong way.
-      const map = mapRef.current
-      if (map) {
-        const src = map.getSource('activity-track') as maplibregl.GeoJSONSource | undefined
-        if (src) {
-          src.setData({
-            type: 'Feature',
-            geometry: { type: 'LineString', coordinates: reversed.map(p => [p.lng, p.lat]) },
-            properties: {},
-          })
-        }
-      }
-      return reversed
-    })
-  }, [mapRef, trackPointsRef, setEditedTrackPoints, setRange])
-
-  return { commitRangeToMap, handleTrackReverse }
+  return { commitRangeToMap }
 }

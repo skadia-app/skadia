@@ -9,6 +9,7 @@ import {
   createCheckpointControlAtCoordinate,
   normalizeCheckpointControlOrder,
 } from './checkpointGeometry'
+import { EDIT_CASING_COLOR, EDIT_COLOR, EDIT_COLOR_ALTERNATE, EDIT_LABEL_COLOR } from './editorColors'
 import { detectLapCrossings } from './TrackMode'
 import type { TrackPoint } from './TrackModeBottomBar'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
@@ -96,7 +97,7 @@ export function useSegmentCourseMap(
     if (mode !== 'lap' || styleVersion === 0) return
 
     // Add colored lap segments
-    const colors = ['#f97316', '#f59e0b']
+    const colors = [EDIT_COLOR, EDIT_COLOR_ALTERNATE]
     for (let i = 1; i < lapCrossings.length; i++) {
       const start = lapCrossings[i - 1]
       const end = lapCrossings[i]
@@ -206,8 +207,8 @@ export function useSegmentCourseMap(
     const circleID = 'checkpoint-control-circles'
     const labelID = 'checkpoint-control-labels'
     const data = buildCheckpointControlPreviewData(checkpointControls, {
-      start: t('segmentDetail.controls.start'),
-      finish: t('segmentDetail.controls.finish'),
+      start: t('segmentEditor.checkpoint.startShort'),
+      finish: t('segmentEditor.checkpoint.finishShort'),
     })
     if (!map.getSource(sourceID)) {
       map.addSource(sourceID, { type: 'geojson', data })
@@ -229,7 +230,7 @@ export function useSegmentCourseMap(
         type: 'fill',
         source: sourceID,
         filter: ['==', ['get', 'kind'], 'area'],
-        paint: { 'fill-color': '#f97316', 'fill-opacity': 0.13 },
+        paint: { 'fill-color': EDIT_COLOR, 'fill-opacity': 0.13 },
       })
     }
     if (!map.getLayer(circleID)) {
@@ -240,9 +241,9 @@ export function useSegmentCourseMap(
         filter: ['==', ['get', 'kind'], 'control'],
         paint: {
           'circle-radius': 13,
-          'circle-color': '#ffffff',
+          'circle-color': EDIT_CASING_COLOR,
           'circle-stroke-width': 2,
-          'circle-stroke-color': '#f97316',
+          'circle-stroke-color': EDIT_COLOR,
         },
       })
     }
@@ -257,7 +258,7 @@ export function useSegmentCourseMap(
           'text-font': ['Noto Sans Regular'],
           'text-size': 11,
         },
-        paint: { 'text-color': '#111827' },
+        paint: { 'text-color': EDIT_LABEL_COLOR },
       })
     }
   }, [mapRef, mode, checkpointControls, styleVersion, t])

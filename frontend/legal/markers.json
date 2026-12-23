@@ -4,7 +4,6 @@
   "echarts": "5b0f8cc6fcb5b0649c77604ecb53ae7ebc713129e54d92a3dbfdf94aa2c1ef5a",
   "lucide-react": "454b5bbbaf349cdabdba7ca1e3e5b97c4a2995eea8da4a012669e95d497aaa7e",
   "maplibre-gl": "d2800ecf581b87ea73b930720b01e375607cfa56f646460e7462b43182cae224",
-  "maplibre-gl-draw": "1075a943f3e69ebbf741253ac351767f01da357f7422fb798ba441107f19fd45",
   "markdown-table": "feccbb1fef2ca96429d5e0147db87303f4172fd2ff6a3ee8e360d0b645bb09f3",
   "micromark-util-html-tag-name": "e4e074cd576c22cc73b35d195b3d6e3d13c87d86da19f6c82d0637631dea4493",
   "pdfjs-dist": "1e178f16b6fc801526cb0ec1aec114e185dca340b04ac5760c944647dda61d79",

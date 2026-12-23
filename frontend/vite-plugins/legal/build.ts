@@ -41,7 +41,7 @@ function checkPdf(root: string, dir: string, inputs: Set<string>, outputs: Set<s
 }
 
 // Fingerprint the emitted data URLs. These include artwork supplied by
-// the map, drawing and PDF style sheets with no separate emitted files.
+// the map and PDF style sheets with no separate emitted files.
 export function cssImages(css: string) {
   return [...css.matchAll(/url\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\s*\)/gi)]
     .map(m => m[1].replace(/^['"]|['"]$/g, ''))
