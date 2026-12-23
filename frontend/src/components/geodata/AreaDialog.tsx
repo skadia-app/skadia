@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { ModalHeader } from '@/components/ui/ModalHeader'
 import ConfirmModal from '@/components/ConfirmModal'
+import { formatList } from '@/lib/format'
 import { useDebounce } from '@/lib/useDebounce'
 import { useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
@@ -614,7 +615,6 @@ export default function AreaDialog({
     const entry = catalogEntry(id)
     return entry ? regionName(entry) : regionName({ id })
   }
-  const listFormat = new Intl.ListFormat(i18n.language || 'de', { style: 'long', type: 'conjunction' })
 
   const invalidateAreas = () => {
     queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
@@ -770,7 +770,7 @@ export default function AreaDialog({
       setSubmitError(
         t('geodata.dialog.addFailedAfterOthers', {
           ...failed,
-          labels: listFormat.format(err.created.map(regionLabel)),
+          labels: formatList(err.created.map(regionLabel)),
         }),
       )
     },
@@ -806,7 +806,7 @@ export default function AreaDialog({
     saveMutation.mutate()
   }
   /** Names of the areas the dialog adds, for the removal confirmation. */
-  const addedNames = () => (tab === 'bbox' ? rectName : listFormat.format(regionIds.map(regionLabel)))
+  const addedNames = () => (tab === 'bbox' ? rectName : formatList(regionIds.map(regionLabel)))
 
   const errorText = (err: unknown) => rectangleAwareErrorText(err, bbox, i18n.language || 'de')
   const areaLabel = (id: string) => {
@@ -879,7 +879,7 @@ export default function AreaDialog({
               {tab === 'catalog' && request ? (
                 // The request names the region: it is not chosen again.
                 <p className="text-sm text-neutral-800 dark:text-neutral-200">
-                  {t('geodata.dialog.requestedRegion', { label: listFormat.format(regionIds.map(regionLabel)) })}
+                  {t('geodata.dialog.requestedRegion', { label: formatList(regionIds.map(regionLabel)) })}
                 </p>
               ) : tab === 'catalog' ? (
                 <fieldset
@@ -898,7 +898,7 @@ export default function AreaDialog({
                   {selectedRegions.length > 0 && (
                     <p className="text-xs text-neutral-600 dark:text-neutral-400">
                       {t('geodata.dialog.selected', {
-                        label: listFormat.format(selectedRegions.map(r => regionName(r))),
+                        label: formatList(selectedRegions.map(r => regionName(r))),
                       })}
                     </p>
                   )}

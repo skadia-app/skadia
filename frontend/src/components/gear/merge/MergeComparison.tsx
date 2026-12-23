@@ -4,6 +4,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useDuplicateNameDetails } from '../workshop/equipmentNames'
 import { formatWorkshopTotal } from '../workshop/format'
 import { mutedClass } from '../workshop/controls'
+import { formatList } from '@/lib/format'
 import { readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { partDate } from '../workshop/dates'
 import { nameOf } from '../workshop/rows'
@@ -129,9 +130,7 @@ export function MergeComparison({
       {moved.length > 0 && (
         <p>
           {t('gearPages.merge.takesOver', { name: names.primary })}{' '}
-          {new Intl.ListFormat(i18n.language).format(
-            moved.map(kind => t(`gearPages.merge.moved.${kind}`, { count: summary.moved[kind] ?? 0 })),
-          )}
+          {formatList(moved.map(kind => t(`gearPages.merge.moved.${kind}`, { count: summary.moved[kind] ?? 0 })))}
         </p>
       )}
       <p className={mutedClass}>{t(`gearPages.merge.${keepsAlias ? 'alias' : 'removed'}`, { ...names })}</p>

@@ -416,7 +416,7 @@ function LogEntry({
 }: WorkLogProps & { event: ServiceEvent; gears: ReadonlyMap<string, string> }) {
   const { t, i18n } = useTranslation()
   const { row } = useCareRow(event.target, rows)
-  const { title, tasks } = workTitle(event, row, i18n.language, t)
+  const { title, tasks } = workTitle(event, row, t)
   const gear = row && row.target.kind !== 'gear' ? gears.get(row.today?.gearId ?? '') : undefined
   return (
     <li

@@ -21,6 +21,7 @@ import {
   putGeodataDefaults,
 } from '@/api/geodata'
 import { ApiError } from '@/api/client'
+import { formatList } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 import { areaName, geodataApiErrorText } from './geodataLabels'
 
@@ -35,11 +36,6 @@ function areasWithoutMapData(areas: readonly GeoArea[]): GeoArea[] {
     a =>
       a.features.includes('routing_brouter') && !a.features.includes('osm_data') && !a.requested_ops.includes('delete'),
   )
-}
-
-/** Names as a list in the UI language. */
-function nameList(names: string[], language: string): string {
-  return new Intl.ListFormat(language || 'de', { style: 'long', type: 'conjunction' }).format(names)
 }
 
 /** Offered values, plus the stored one when the server no longer offers it (shown, marked). */
@@ -57,7 +53,7 @@ export default function DerivedSettingsEditor({
   /** The areas, to name those without map data before segments are built here; absent while unknown. */
   areas?: readonly GeoArea[]
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
   const rebuildId = useId()
@@ -75,7 +71,7 @@ export default function DerivedSettingsEditor({
       if (known) return areaName(known)
       return typeof ref.label === 'string' ? ref.label : String(ref.id ?? '')
     })
-    return t('geodata.apiErrors.build_needs_map_data', { areas: nameList(names, i18n.language) })
+    return t('geodata.apiErrors.build_needs_map_data', { areas: formatList(names) })
   }
 
   const save = useMutation({
@@ -180,10 +176,7 @@ export default function DerivedSettingsEditor({
               <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
               {t('geodata.derivedSettings.buildNeedsMapData', {
                 count: withoutMapData.length,
-                areas: nameList(
-                  withoutMapData.map(a => areaName(a)),
-                  i18n.language,
-                ),
+                areas: formatList(withoutMapData.map(a => areaName(a))),
               })}
             </p>
           )}

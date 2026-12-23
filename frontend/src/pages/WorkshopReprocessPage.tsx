@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useToast } from '@/lib/toast'
 import { Link, useSearchParams } from 'react-router-dom'
-import { fmtDateCompact } from '@/lib/format'
+import { fmtDateCompact, formatList } from '@/lib/format'
 import { fetchActivities, fetchRecomputeStatus, startRecomputeAll } from '@/api/activities'
 import type { RecomputeStartResult, RecomputeStatus, RecomputeWaitingStatus, ReprocessFilter } from '@/api/activities'
 import {
@@ -954,7 +954,7 @@ function RecomputeStatusNote({
   onWithdraw?: () => void
   withdrawing?: boolean
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   if (status.status === 'idle') return null
 
   let state: string
@@ -991,7 +991,7 @@ function RecomputeStatusNote({
         .map(key => t(reprocessScopeLabelKey(key), { defaultValue: '' }))
         .filter(Boolean)
       if (stages.length > 0) {
-        const list = new Intl.ListFormat(i18n.language, { style: 'long', type: 'conjunction' }).format(stages)
+        const list = formatList(stages)
         partial += ` ${t('workshopOperations.reprocess.status.skippedStages', { stages: list })}`
       }
     }

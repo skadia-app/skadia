@@ -18,6 +18,7 @@ import {
   regionName,
   volumeList,
 } from './geodataLabels'
+import { formatList } from '@/lib/format'
 
 export interface PlanSummary {
   downloadBytes: number
@@ -112,7 +113,7 @@ export default function PlanPreview({
   ignoreDisk,
   onIgnoreDiskChange,
 }: PlanPreviewProps) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const overrideId = useId()
 
   if (error) {
@@ -149,7 +150,6 @@ export default function PlanPreview({
   const shownAreas = plan.areas.filter(a => a.steps.length > 0 || a.offline != null)
   const hasOffline = plan.areas.some(a => a.offline != null)
   const multipleAreas = shownAreas.length > 1
-  const listFormat = new Intl.ListFormat(i18n.language || 'de', { style: 'long', type: 'conjunction' })
   const sourceText = (src: GeoPlanSource, fetch: boolean) => {
     const details: string[] = []
     if (src.state === 'present') {
@@ -209,7 +209,7 @@ export default function PlanPreview({
               {!!area.sources?.length && !area.steps.some(step => step.step === 'source_remove') && (
                 <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
                   {t('geodata.plan.sources', {
-                    sources: listFormat.format(
+                    sources: formatList(
                       area.sources.map(src =>
                         sourceText(
                           src,

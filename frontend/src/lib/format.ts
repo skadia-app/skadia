@@ -15,6 +15,11 @@ export function activeLocale(): string {
   return localeForLanguage(isSupportedLanguage(baseLanguage) ? baseLanguage : FALLBACK_LANGUAGE)
 }
 
+/** Join names into a list such as "a, b and c" in the active language. */
+export function formatList(items: readonly string[]): string {
+  return new Intl.ListFormat(activeLocale(), { style: 'long', type: 'conjunction' }).format(items)
+}
+
 export function dateFnsLocaleForLanguage(language: SupportedLanguage): Locale {
   return DATE_FNS_LOCALES[language]
 }

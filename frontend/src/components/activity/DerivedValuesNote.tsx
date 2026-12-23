@@ -2,6 +2,7 @@ import { Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { ValueCheck } from '@/api/valueCheck'
+import { formatList } from '@/lib/format'
 
 interface Props {
   variant: 'charts' | 'laps'
@@ -18,7 +19,7 @@ const LAP_METRICS = [
 ] as const
 
 export function DerivedValuesNote({ variant, valueCheck }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   if (!valueCheck) return null
 
   let names: string[]
@@ -31,10 +32,7 @@ export function DerivedValuesNote({ variant, valueCheck }: Props) {
   }
   if (names.length === 0) return null
 
-  const fields = new Intl.ListFormat(i18n.language, {
-    style: 'long',
-    type: 'conjunction',
-  }).format(names)
+  const fields = formatList(names)
   return (
     <p className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
       <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
