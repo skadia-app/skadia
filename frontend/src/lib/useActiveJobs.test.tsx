@@ -647,6 +647,21 @@ describe('useActiveJobs job transitions', () => {
     },
   )
 
+  it.each([
+    ['running', 'completed'],
+    ['running', 'failed'],
+    ['unseen', 'completed'],
+    ['unseen', 'failed'],
+  ] as const)('refreshes the training load after a recalculation that was %s and %s', async (before, status) => {
+    const job = makeJob({ job_type: 'recompute_all_tss', status: 'running' })
+    const { invalidateSpy, push } = await setupHook(before === 'running' ? [job] : [])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status }])
+    for (const key of ['pmc', 'calendar-pmc', 'activity', 'activities']) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+    }
+  })
+
   it('refreshes statistics once more after several counting refreshes in a row', () => {
     vi.useFakeTimers()
     try {

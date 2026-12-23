@@ -258,9 +258,10 @@ function isRealValueRun(job: ActiveJob): boolean {
  *
  * - A real value run that ended, however it ended: account-wide.
  * - A dry run: nothing, it wrote nothing.
- * - A derived recompute (`stream_recompute`): account-wide only when no real
- *   value run of the user is still going (its end invalidates anyway); at most
- *   once per gap, a completion inside the gap is caught up once at its end.
+ * - A derived recompute (`stream_recompute`), and the recalculation of the
+ *   training load of all activities: account-wide only when no real value run
+ *   of the user is still going (its end invalidates anyway); at most once per
+ *   gap, a completion inside the gap is caught up once at its end.
  */
 export function invalidateForFinishedValueJob(qc: QueryClient, job: ActiveJob, jobs: readonly ActiveJob[]): boolean {
   if (VALUE_RUN_JOB_TYPES.has(job.job_type)) {
@@ -269,7 +270,7 @@ export function invalidateForFinishedValueJob(qc: QueryClient, job: ActiveJob, j
     }
     return true
   }
-  if (job.job_type === 'stream_recompute') {
+  if (job.job_type === 'stream_recompute' || job.job_type === 'recompute_all_tss') {
     // A run commits row by row: a failed one may have changed activities too.
     if (job.status !== 'completed' && job.status !== 'failed') return true
     // A running dry run invalidates nothing when it ends, so it does not hold this back.

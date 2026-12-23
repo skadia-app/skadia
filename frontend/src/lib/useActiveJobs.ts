@@ -253,11 +253,16 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'stream_recompute',
   'activity_recompute',
   'activity_recompute_all',
+  'recompute_all_tss',
   'recompute_multisport',
 ])
 
 /** Jobs that save step by step: a failed one may have changed activities or results before. */
-const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set(['counting_refresh', 'stream_recompute'])
+const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set([
+  'counting_refresh',
+  'recompute_all_tss',
+  'stream_recompute',
+])
 
 /**
  * Follow-up work of the server is no news for the user when it is done. A
