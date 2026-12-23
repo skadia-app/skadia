@@ -9,14 +9,16 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// HRVPoint is the weekly mean of the HRV on one day, for chart rendering.
+// HRVPoint is the HRV on one day, for chart rendering: the weekly mean, and the
+// value of the day itself. One of them can be missing.
 type HRVPoint struct {
-	Date  string   `json:"date"`
-	RMSSD *float64 `json:"rmssd"`
+	Date     string   `json:"date"`
+	RMSSD    *float64 `json:"rmssd"`
+	DayRMSSD *float64 `json:"day_rmssd"`
 }
 
 // GetHRVAnalysis returns the weekly mean that the platform or the device
-// reports for each day of a time range, see HRVDays.
+// reports and the value of the day for each day of a time range, see HRVDays.
 func (db *DB) GetHRVAnalysis(ctx context.Context, userID string, from, to time.Time) ([]HRVPoint, error) {
 	zone, err := db.AccountTimeZone(ctx, userID)
 	if err != nil {
@@ -28,8 +30,8 @@ func (db *DB) GetHRVAnalysis(ctx context.Context, userID string, from, to time.T
 	}
 	result := []HRVPoint{}
 	for _, d := range days {
-		if d.WeeklyAvgMS != nil {
-			result = append(result, HRVPoint{Date: d.Day.Format(time.DateOnly), RMSSD: d.WeeklyAvgMS})
+		if d.WeeklyAvgMS != nil || d.RmssdMS != nil {
+			result = append(result, HRVPoint{Date: d.Day.Format(time.DateOnly), RMSSD: d.WeeklyAvgMS, DayRMSSD: d.RmssdMS})
 		}
 	}
 	return result, nil
@@ -212,7 +214,7 @@ type HealthMetric struct {
 }
 
 // GetHealthMetrics returns aggregated health metric grid values for the given period.
-// Included metrics: RHR, HRV, sleep duration, sleep score, weight, steps, stress, body battery.
+// Included metrics: RHR, HRV of the day and weekly mean, sleep duration, sleep score, weight, steps, stress, body battery.
 // Four source-table queries run via errgroup, capped at three concurrent queries.
 func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time.Time) ([]HealthMetric, error) {
 	g, gctx := errgroup.WithContext(ctx)
@@ -220,6 +222,7 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 
 	var (
 		rhrMetric        *HealthMetric
+		hrvDayMetric     *HealthMetric
 		hrvMetric        *HealthMetric
 		sleepDurMetric   *HealthMetric
 		sleepScoreMetric *HealthMetric
@@ -231,7 +234,7 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 
 	g.Go(func() error {
 		var err error
-		hrvMetric, err = db.healthMetricFromHRV(gctx, userID, from, to)
+		hrvDayMetric, hrvMetric, err = db.healthMetricsFromHRV(gctx, userID, from, to)
 		return err
 	})
 	g.Go(func() error {
@@ -256,7 +259,7 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 
 	// Assemble result in the original stable order.
 	metrics := []HealthMetric{}
-	for _, m := range []*HealthMetric{rhrMetric, hrvMetric, sleepDurMetric, sleepScoreMetric, weightMetric, stepsMetric, stressMetric, bbMetric} {
+	for _, m := range []*HealthMetric{rhrMetric, hrvDayMetric, hrvMetric, sleepDurMetric, sleepScoreMetric, weightMetric, stepsMetric, stressMetric, bbMetric} {
 		if m != nil {
 			metrics = append(metrics, *m)
 		}
@@ -264,17 +267,23 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 	return metrics, nil
 }
 
-// healthMetricFromHRV builds a HealthMetric from the weekly means of the HRV.
-func (db *DB) healthMetricFromHRV(ctx context.Context, userID string, from, to time.Time) (*HealthMetric, error) {
+// healthMetricsFromHRV builds the series of the daily values and of the weekly
+// means of the HRV.
+func (db *DB) healthMetricsFromHRV(ctx context.Context, userID string, from, to time.Time) (day, weekly *HealthMetric, err error) {
 	days, err := db.GetHRVAnalysis(ctx, userID, from, to)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	points := make([]HealthMetricPoint, len(days))
-	for i, d := range days {
-		points[i] = HealthMetricPoint{Date: d.Date, Value: *d.RMSSD}
+	var values, means []HealthMetricPoint
+	for _, d := range days {
+		if d.DayRMSSD != nil {
+			values = append(values, HealthMetricPoint{Date: d.Date, Value: *d.DayRMSSD})
+		}
+		if d.RMSSD != nil {
+			means = append(means, HealthMetricPoint{Date: d.Date, Value: *d.RMSSD})
+		}
 	}
-	return buildMetricFromPoints(points, "hrv_rmssd", "ms"), nil
+	return buildMetricFromPoints(values, "hrv_day", "ms"), buildMetricFromPoints(means, "hrv_rmssd", "ms"), nil
 }
 
 // healthMetricsFromSleep builds the series of the sleep duration and of the

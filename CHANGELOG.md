@@ -26,6 +26,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Garmin activity imports use the activity type from Garmin Connect to fill in a missing subtype, such as mountain biking, and the electric, indoor and virtual settings, also when you import activities again that you already have. Virtual activities are left out of the heatmap. If the recording and Garmin Connect name different sports or subtypes, the import queue asks which one is right. Existing activities keep their sport unless they have none, and the queue only asks about real contradictions, never about a sport you chose yourself.
 - The system status and `/healthz` show routing segments that BRouter cannot read because their format does not match `lookups.dat`. `/healthz` has a new `brouter_segments` entry and then reports `degraded`; each server process checks at most once a minute.
 - Strava imports recognise mountain bike and electric bike rides that a recent export lists as plain rides, and take over descriptions. Activities you already have get a missing description, and the commute flag when the import first links them to Strava. A description you clear stays empty from now on.
+- You can enter weight, body values, blood pressure and resting heart rate on every page with the plus sign next to the upload button. Enter saves the values. The time is now unless you change it.
+- The health tab of the analysis starts with the latest value of each measurement and its day, now also for blood pressure. The HRV chart shows the value of each day next to the seven-day average.
+- Every point in `GET /api/v1/analytics/hrv` has the new field `day_rmssd`. The response now also contains days that only have such a value; `rmssd` is `null` there. `GET /api/v1/analytics/health-metrics` contains the daily values as `hrv_day`.
+- `POST /api/v1/health/resting-heart-rate` stores a resting heart rate you measured yourself. It counts for the day of `measured_at` in the account time zone and answers `409 Conflict` like the other health entries if it would replace a protected value. These requests now answer `400` for an invalid measurement time instead of using the present time, and for a time in the future or before 1900.
 
 ### Changed
 
@@ -56,6 +60,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If a weight or blood pressure entry would replace a protected value, `POST /api/v1/health/weight` and `POST /api/v1/health/blood-pressure` answer `409 Conflict`. Repeat the request with `"override": true` to replace the value. The chat assistant asks before it replaces one. `source_type` in weight requests is ignored. `POST /api/v1/import/health-data` keeps answering `200` and lists values it did not store in `not_stored`.
 - `GET /api/v1/health/hrv` returns every reading, also those without RMSSD, and a separate entry for each seven-day average. That average moved from `rmssd_ms` to `weekly_avg_ms`. The new fields `calendar_date`, `series_kind` and `is_day_value` tell the entries apart.
 - Every page and the chat assistant show the same sleep duration: the time asleep without the time awake, and for nights without sleep stages the time from falling asleep to waking. Nights without a duration or score no longer lower the averages of the chat assistant. `GET /api/v1/health/sleep` and `GET /api/v1/health/overview` contain the new field `sleep_seconds`.
+- Health lists such as `GET /api/v1/health/weight` contain the whole present day of your account if the request has no `to`. Before, they ended at the second of the request.
+- The chat assistant no longer stores health values for a day in the future or before 1900.
+- One date range applies to all charts of the health tab. Charts without data take one line, sleep is shown as hours and minutes, and days are written in your language.
 - Daily health summaries have the new fields `resting_heart_rate_7d_avg` and `resting_heart_rate_origin`. On days without a measured resting heart rate, the training load uses the seven-day average before the value of the profile.
 
 ### Removed
@@ -86,6 +93,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
 - The API returns the correct `route_schema_version` after creating or changing a route. After saving changes to an existing route, the route planner no longer treats it as one in an old format.
+- Open charts take on the new colors when you switch between light and dark.
 - Your own map overlays keep their place in the layer list when the map is opened again.
 - The layer list of the main map no longer opens partly outside the window when only a few base maps are offered or the window is narrow.
 - Map overlays below the activities stay below the tracks while a route is planned. In the views without activities and in Terra incognita they follow the order of the layer list.

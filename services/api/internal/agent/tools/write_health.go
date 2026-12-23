@@ -74,7 +74,7 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 			return nil, fmt.Errorf("INVALID_VALUE")
 		}
 		measuredAt, err := time.Parse(time.RFC3339, args.RecordedAtISO)
-		if err != nil {
+		if err != nil || !model.ValidMeasurementTime(measuredAt) {
 			return nil, fmt.Errorf("INVALID_RECORDED_AT")
 		}
 		title := "Manueller HRV-Eintrag"
@@ -106,7 +106,7 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 		if args.TotalMinutes == nil || *args.TotalMinutes <= 0 {
 			return nil, fmt.Errorf("INVALID_VALUE")
 		}
-		if _, err := time.Parse("2006-01-02", args.DateISO); err != nil {
+		if day, err := time.Parse(time.DateOnly, args.DateISO); err != nil || !model.ValidMeasurementDay(day) {
 			return nil, fmt.Errorf("INVALID_DATE")
 		}
 		deepSeconds := optionalMinutesToSeconds(args.DeepMinutes)
@@ -149,7 +149,7 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 			return nil, fmt.Errorf("INVALID_VALUE")
 		}
 		day, err := time.Parse(time.DateOnly, args.DateISO)
-		if err != nil {
+		if err != nil || !model.ValidMeasurementDay(day) {
 			return nil, fmt.Errorf("INVALID_DATE")
 		}
 		// Keep the same key as existing date-only manual entries.

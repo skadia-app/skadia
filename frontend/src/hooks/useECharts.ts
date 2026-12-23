@@ -57,18 +57,28 @@ export function useECharts(
     // Container not yet mounted or caller explicitly disabled init.
     if (!containerRef.current || !enabled) return
 
-    const theme = getTheme()
     const chart = echarts.init(containerRef.current, undefined, { renderer: 'canvas' })
-    chart.setOption(getOption(theme))
+    chart.setOption(getOption(getTheme()))
 
     const chartCleanup = onChart?.(chart)
 
     const observer = new ResizeObserver(() => chart.resize())
     observer.observe(containerRef.current)
 
+    // The colours in the option come from the theme, so switching it needs a new option.
+    let { isDark } = getTheme()
+    const themeObserver = new MutationObserver(() => {
+      const theme = getTheme()
+      if (theme.isDark === isDark) return
+      isDark = theme.isDark
+      chart.setOption(getOption(theme))
+    })
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+
     return () => {
       chartCleanup?.()
       observer.disconnect()
+      themeObserver.disconnect()
 
       // Guard against the case where the container div was already removed from the DOM
       // by a conditional render (e.g. isLoading swaps the div away). ECharts internally

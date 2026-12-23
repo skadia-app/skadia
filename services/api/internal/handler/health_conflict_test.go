@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -218,5 +220,94 @@ func TestMobileHealthKeepsBetterSources(t *testing.T) {
 				post(`{"sleep_end_utc":"2025-01-01T07:00:00Z"}`, "sleep_end_utc")
 			}
 		})
+	}
+}
+
+func TestCreateHealthRestingHeartRate(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM health_daily_summary WHERE user_id=$1", uid); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET timezone='Pacific/Auckland' WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.UpsertHealthDailySummary(t.Context(), &model.HealthDailySummary{UserID: uid, CalendarDate: "2025-01-02", RestingHeartRate: new(48), TotalSteps: new(9000), SourceType: "garmin"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, body string
+		code       int
+		want       map[string]any
+	}{
+		{"no value", `{}`, 400, nil},
+		{"too high", `{"resting_heart_rate":251}`, 400, nil},
+		{"invalid time", `{"measured_at":"yesterday","resting_heart_rate":50}`, 400, nil},
+		{"mistyped year", `{"measured_at":"0026-01-02T07:00:00Z","resting_heart_rate":50}`, 400, nil},
+		{"future time", `{"measured_at":"2999-01-02T07:00:00Z","resting_heart_rate":50}`, 400, nil},
+		// 20:00 UTC is already the next day in the account zone.
+		{"protected value", `{"measured_at":"2025-01-01T20:00:00Z","resting_heart_rate":52}`, 409, nil},
+		{"confirmed", `{"measured_at":"2025-01-01T20:00:00Z","resting_heart_rate":52,"override":true}`, 201,
+			map[string]any{"calendar_date": "2025-01-02", "resting_heart_rate": 52.0, "total_steps": 9000.0}},
+		{"free day", `{"measured_at":"2025-01-03T20:00:00Z","resting_heart_rate":50}`, 201,
+			map[string]any{"calendar_date": "2025-01-04", "resting_heart_rate": 50.0, "source_type": "manual"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			h.createHealthRestingHeartRateInner(rr, req, uid)
+			if rr.Code != tc.code {
+				t.Fatalf("status = %d %s, want %d", rr.Code, rr.Body, tc.code)
+			}
+			var row map[string]any
+			if err := json.Unmarshal(rr.Body.Bytes(), &row); err != nil {
+				t.Fatal(err)
+			}
+			for key, want := range tc.want {
+				if row[key] != want {
+					t.Errorf("%s = %v, want %v", key, row[key], want)
+				}
+			}
+		})
+	}
+}
+
+// Without an end the lists contain the whole present day of the account, also a
+// reading of this second or from a clock that is slightly ahead.
+func TestHealthListsIncludeTheWholePresentDay(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+	t.Cleanup(func() {
+		for _, table := range []string{"health_weight_entries", "health_blood_pressure"} {
+			if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE user_id=$1", uid); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	// Midday of the account, so that the reading stays on the present day.
+	zone := fmt.Sprintf("Etc/GMT%+d", time.Now().UTC().Hour()-12)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET timezone=$2 WHERE id=$1`, uid, zone); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(30 * time.Second)
+	if err := h.DB.UpsertHealthWeightEntry(t.Context(), &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at, WeightG: 70100, SourceType: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.UpsertHealthBloodPressure(t.Context(), &model.HealthBloodPressure{UserID: uid, MeasuredAtUTC: at, Systolic: new(121), Diastolic: new(79), SourceType: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, get := range map[string]http.HandlerFunc{"weight": h.GetHealthWeight, "blood pressure": h.GetHealthBloodPressure} {
+		req := httptest.NewRequest(http.MethodGet, "/?from="+at.AddDate(-1, 0, 0).Format(time.DateOnly), nil)
+		rr := httptest.NewRecorder()
+		get(rr, req.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, uid)))
+		var rows []map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &rows); err != nil || len(rows) != 1 {
+			t.Errorf("%s: %d %s, want one reading", name, rr.Code, rr.Body)
+		}
 	}
 }

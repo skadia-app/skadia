@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	routeActivitiesUpload    = "POST /api/v1/activities/upload"
-	routeActivitiesManual    = "POST /api/v1/activities/manual"
-	routeImportHealthData    = "POST /api/v1/import/health-data"
-	routeHealthWeight        = "POST /api/v1/health/weight"
-	routeHealthBloodPressure = "POST /api/v1/health/blood-pressure"
+	routeActivitiesUpload       = "POST /api/v1/activities/upload"
+	routeActivitiesManual       = "POST /api/v1/activities/manual"
+	routeImportHealthData       = "POST /api/v1/import/health-data"
+	routeHealthWeight           = "POST /api/v1/health/weight"
+	routeHealthBloodPressure    = "POST /api/v1/health/blood-pressure"
+	routeHealthRestingHeartRate = "POST /api/v1/health/resting-heart-rate"
 
 	maxIdempotencyJSONBodyBytes = 1 << 20 // 1 MiB
 	maxCachedResponseBytes      = 2 << 20 // 2 MiB

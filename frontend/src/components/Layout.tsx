@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Menu, Moon, Settings, Sparkles, Sun } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { ChevronDown, Menu, Moon, Plus, Settings, Sparkles, Sun } from 'lucide-react'
 import { Link, matchPath, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import ActiveJobsIndicator from '@/components/ActiveJobsIndicator'
 import { EmailVerifiedBanner } from '@/components/EmailVerifiedBanner'
+import HealthEntryDialog from '@/components/health/HealthEntryDialog'
 import ImportHub from '@/components/ImportHub'
 import NotificationCenter from '@/components/NotificationCenter'
 import { SkadiaLogo } from '@/components/SkadiaLogo'
@@ -67,6 +69,11 @@ const workshopAdminItem: NavLinkItem = {
 }
 
 const focusRingClass = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT'
+
+const headerIconButtonClass = cn(
+  'cursor-pointer p-2 rounded-lg text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors',
+  focusRingClass,
+)
 
 const navLinkClass = (isActive: boolean) =>
   cn(
@@ -402,6 +409,26 @@ function MainNavigation() {
   )
 }
 
+function HealthEntryButton() {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={t('healthDialogs.title')}
+        title={t('healthDialogs.title')}
+        className={headerIconButtonClass}
+      >
+        <Plus className="w-4 h-4" aria-hidden="true" />
+      </button>
+      {/* The blurred header would confine a dialog rendered inside it. */}
+      {open && createPortal(<HealthEntryDialog onClose={() => setOpen(false)} />, document.body)}
+    </>
+  )
+}
+
 export default function Layout() {
   const { t } = useTranslation()
   const { theme, toggle } = useTheme()
@@ -425,6 +452,8 @@ export default function Layout() {
 
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <ImportHub />
+
+            <HealthEntryButton />
 
             <ActiveJobsIndicator />
 
@@ -452,10 +481,7 @@ export default function Layout() {
               onClick={toggle}
               aria-label={t('navigation.toggleColorScheme')}
               title={t('navigation.toggleColorScheme')}
-              className={cn(
-                'cursor-pointer p-2 rounded-lg text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors',
-                focusRingClass,
-              )}
+              className={headerIconButtonClass}
             >
               {theme === 'light' ? (
                 <Moon className="w-4 h-4" aria-hidden="true" />
