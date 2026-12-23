@@ -88,10 +88,9 @@ export function useRoutePlanner() {
     isCalculating,
     calculationError: calculationErrorOf(state),
     loadedRoute: state.loadedRoute,
-    editingRouteId: state.editingRouteId,
+    editingRouteId: state.loadedRoute?.id ?? null,
     /** Changes when another route is planned, also one with the same ID. */
     editSession: state.editSession,
-    editingRouteVersion: state.editingRouteVersion,
     routeSchemaVersion: state.routeSchemaVersion,
     routingEngine: state.routingEngine,
     brouterProfile: state.brouterProfile,
@@ -107,7 +106,6 @@ export function useRoutePlanner() {
     clearError,
     retryFailedLegs,
     capabilities: capabilities.data ?? null,
-    capabilitiesLoading: capabilities.isLoading,
     elevationProfile,
     profile: {
       config: state.profileConfig,

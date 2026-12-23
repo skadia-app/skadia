@@ -94,10 +94,11 @@ export function useRouteSaving(
   // The route may have been created since the request to save it.
   const savedIdOf = (requested: RoutePlannerState) => {
     const latest = getState()
-    return latest.editSession === requested.editSession ? latest.editingRouteId : requested.editingRouteId
+    const { loadedRoute } = latest.editSession === requested.editSession ? latest : requested
+    return loadedRoute?.id ?? null
   }
 
-  const { mutate, mutateAsync, isPending, error } = useMutation({
+  const { mutate, mutateAsync, isPending } = useMutation({
     // One after another: each saves on top of the version the one before has created.
     scope: { id: 'route-planner-save' },
     mutationFn: async ({ state: requested, overrides }: SaveRequest) => {
@@ -110,7 +111,6 @@ export function useRouteSaving(
     },
     onSuccess: (saved, { state, overrides }) => {
       void queryClient.invalidateQueries({ queryKey: ['routes'] })
-      void queryClient.invalidateQueries({ queryKey: ['route', saved.id] })
       const routeId = savedIdOf(state)
       updateState(s => {
         if (s.editSession !== state.editSession) return s
@@ -212,5 +212,5 @@ export function useRouteSaving(
     return saveRouteAsync({ route_schema_version: 1 }).catch(() => null)
   }, [getState, updateState, saveRouteAsync, reportError, clearGroup, t])
 
-  return { saveRoute, saveRouteAsync, isSaving: isPending, saveError: error, forceMigrateAndSave }
+  return { saveRoute, saveRouteAsync, isSaving: isPending, forceMigrateAndSave }
 }

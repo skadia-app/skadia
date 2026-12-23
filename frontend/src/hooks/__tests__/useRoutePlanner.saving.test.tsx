@@ -125,7 +125,6 @@ describe('useRoutePlanner reads the current state in actions', () => {
       await saving
     })
     expect(result.current.editingRouteId).toBeNull()
-    expect(result.current.editingRouteVersion).toBeNull()
   })
 
   it('cannot be saved while elevations are still to come', async () => {

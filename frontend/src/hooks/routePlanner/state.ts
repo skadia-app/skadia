@@ -27,8 +27,6 @@ export interface RoutePlannerState {
   failedLegs: Record<string, LegFailure>
   /** The error of a calculation other than that of a leg, see `calculationErrorOf`. */
   calculationError: RouteCalculationError | null
-  editingRouteId: string | null
-  editingRouteVersion: number | null
   routingEngine: RoutingEngine
   brouterProfile: string
   // Each load or clear starts a new edit, even for the same object or an unsaved draft.
@@ -58,8 +56,6 @@ export const INITIAL_STATE: RoutePlannerState = {
   pendingLegs: {},
   failedLegs: {},
   calculationError: null,
-  editingRouteId: null,
-  editingRouteVersion: null,
   routingEngine: 'badrouter',
   brouterProfile: 'hiking-mountain',
   routeStats: null,
@@ -95,16 +91,12 @@ export function usePlannerState() {
 /** A route that has not been saved yet. */
 export const NO_SAVED_ROUTE = {
   loadedRoute: null,
-  editingRouteId: null,
-  editingRouteVersion: null,
 } satisfies Partial<RoutePlannerState>
 
 /** What the planner takes from the route it edits, after loading and after saving it. */
 export function savedRouteState(route: PlannedRoute) {
   return {
     loadedRoute: route,
-    editingRouteId: route.id,
-    editingRouteVersion: route.version ?? null,
     ...sportOf(route),
   } satisfies Partial<RoutePlannerState>
 }

@@ -109,11 +109,9 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
     await waitFor(() => expect(result.current.lazyFillInProgress).toBe(false))
     act(() => result.current.removeWaypoint('b'))
 
-    await act(async () => {
-      await result.current.forceMigrateAndSave()
-    })
+    const saved = await act(() => result.current.forceMigrateAndSave())
 
-    expect(result.current.profile.saveError).toBeNull()
+    expect(saved).not.toBeNull()
     expect(legs(result)).toEqual(['a-c', 'c-d'])
   })
 

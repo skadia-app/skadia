@@ -173,28 +173,6 @@ export function useRouteLoading(
   const loadRoute = useCallback((route: PlannedRoute) => load(route, 'saved'), [load])
   const loadRouteDraft = useCallback((route: PlannedRoute) => load(route, 'draft'), [load])
 
-  const loadWaypoints = useCallback(
-    (waypoints: RouteWaypoint[]) => {
-      updateState(s => ({
-        ...s,
-        editSession: Symbol(),
-        ...NO_SAVED_ROUTE,
-        pendingFill: null,
-        lazyFillPendingSave: false,
-        waypoints,
-        segments: [],
-        pendingLegs: {},
-        failedLegs: {},
-        calculationError: null,
-        savedProfile: null,
-        routeStats: null,
-        statsCache: {},
-        routeSchemaVersion: null,
-      }))
-    },
-    [updateState],
-  )
-
   // Keep the suggestion's exact line and metrics. Re-routing just its
   // endpoints can produce a completely different route.
   const loadSuggestion = useCallback(
@@ -260,5 +238,5 @@ export function useRouteLoading(
     [updateState, resetScalePin, t],
   )
 
-  return { loadRoute, loadRouteDraft, loadWaypoints, loadSuggestion }
+  return { loadRoute, loadRouteDraft, loadSuggestion }
 }

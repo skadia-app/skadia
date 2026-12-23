@@ -4,7 +4,7 @@ import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { withPendingLegs } from './legWork'
 import type { RoutePlannerState, usePlannerState } from './state'
 
-const isNewRoute = (s: RoutePlannerState) => s.editingRouteId === null && s.segments.length === 0
+const isNewRoute = (s: RoutePlannerState) => s.loadedRoute === null && s.segments.length === 0
 
 /** A new route uses BRouter when the built-in router is missing. Its pending legs stay pending. */
 export function useAvailableEngine(

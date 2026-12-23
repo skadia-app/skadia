@@ -66,7 +66,6 @@ export default function RouteSaveDialog({ sportType, subType, isElectric, onSave
         throw err
       }
       void queryClient.invalidateQueries({ queryKey: ['routes'] })
-      void queryClient.invalidateQueries({ queryKey: ['route', route.id] })
     },
     onSuccess: onClose,
   })

@@ -249,7 +249,7 @@ export function withRoutingEngine(s: RoutePlannerState, routingEngine: RoutePlan
   const next = { ...s, routingEngine }
   const replaced = replacedDrawings(s)
   const isCurrent = !s.dirtyEngines[routingEngine] && openLegs(s).length === replaced.length
-  return s.editingRouteId !== null && s.segments.length > 0 && isCurrent
+  return s.loadedRoute !== null && s.segments.length > 0 && isCurrent
     ? withPendingLegs(next, replaced)
     : withRecalculation(next, true)
 }
