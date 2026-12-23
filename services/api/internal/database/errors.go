@@ -3,6 +3,7 @@ package database
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -47,6 +48,14 @@ func isUniqueViolation(err error, constraintName string) bool {
 		return false
 	}
 	return constraintName == "" || pgErr.ConstraintName == constraintName
+}
+
+// isUnreadableValue reports whether Postgres could not read or store a
+// submitted value: malformed text, an unreadable or impossible date, a number
+// out of range or a character it does not store.
+func isUnreadableValue(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && slices.Contains([]string{"22P02", "22007", "22008", "22003", "22021", "22P05"}, pgErr.Code)
 }
 
 // isForeignKeyViolation reports whether err violates the named foreign key (SQLSTATE 23503).

@@ -374,8 +374,7 @@ func (h *Handler) UploadComponentDocument(w http.ResponseWriter, r *http.Request
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 

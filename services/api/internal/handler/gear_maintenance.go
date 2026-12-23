@@ -20,8 +20,7 @@ func (h *Handler) ListServiceEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 
@@ -41,8 +40,7 @@ func (h *Handler) CreateServiceEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 
@@ -98,8 +96,7 @@ func (h *Handler) ListServiceIntervals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 	intervals, err := h.DB.ListServiceIntervals(r.Context(), userID, componentID)
@@ -117,8 +114,7 @@ func (h *Handler) CreateServiceInterval(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 	create, ok := httputil.DecodeJSON[model.GearServiceIntervalCreate](w, r)

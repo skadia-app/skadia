@@ -61,14 +61,29 @@ func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusCreated, component)
 }
 
+// requireOwnComponent reports whether the part is the user's. Otherwise it
+// has answered the request.
+func (h *Handler) requireOwnComponent(w http.ResponseWriter, r *http.Request, componentID, userID string) bool {
+	err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, database.ErrComponentNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	default:
+		slog.Error("check component owner failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to read component", r.URL.Path)
+	}
+	return false
+}
+
 func (h *Handler) UpdateComponent(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), id, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, id, userID) {
 		return
 	}
 
@@ -141,8 +156,7 @@ func (h *Handler) RemoveComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), id, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, id, userID) {
 		return
 	}
 	if err := h.DB.RemoveComponent(r.Context(), id); err != nil {
@@ -166,8 +180,7 @@ func (h *Handler) UpdateComponentStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), id, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, id, userID) {
 		return
 	}
 	req, ok := httputil.DecodeJSON[struct {
@@ -196,8 +209,7 @@ func (h *Handler) TransferComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 
@@ -259,8 +271,7 @@ func (h *Handler) GetComponentHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	componentID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyComponentOwnership(r.Context(), componentID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
+	if !h.requireOwnComponent(w, r, componentID, userID) {
 		return
 	}
 

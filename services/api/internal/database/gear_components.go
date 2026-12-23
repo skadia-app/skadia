@@ -539,13 +539,27 @@ func (db *DB) ListComponentPresets(ctx context.Context, gearType string) ([]mode
 	return items, nil
 }
 
-// VerifyComponentOwnership returns nil if the component belongs to the user.
-func (db *DB) VerifyComponentOwnership(ctx context.Context, componentID, userID string) error {
-	var id string
-	return db.Pool.QueryRow(ctx,
-		`SELECT gc.id FROM gear_components gc
+// OwnedComponent returns the name of the user's part and the equipment it is
+// on, if any, or ErrComponentNotFound. An ID that is none names no part.
+func OwnedComponent(ctx context.Context, q rowQuerier, componentID, userID string) (gearID, name string, err error) {
+	err = q.QueryRow(ctx,
+		`SELECT coalesce(gc.gear_id::text, ''), gc.name FROM gear_components gc
 		 WHERE gc.id = $1 AND gc.user_id = $2`, componentID, userID,
-	).Scan(&id)
+	).Scan(&gearID, &name)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), isUnreadableValue(err):
+		return "", "", ErrComponentNotFound
+	case err != nil:
+		return "", "", fmt.Errorf("read owned component: %w", err)
+	}
+	return gearID, name, nil
+}
+
+// VerifyComponentOwnership returns ErrComponentNotFound unless the part is the
+// user's.
+func (db *DB) VerifyComponentOwnership(ctx context.Context, componentID, userID string) error {
+	_, _, err := OwnedComponent(ctx, db.Pool, componentID, userID)
+	return err
 }
 
 // ComponentNameCandidate is a slim component row for name-ambiguity resolution.

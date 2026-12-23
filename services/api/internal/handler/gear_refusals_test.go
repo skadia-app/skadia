@@ -71,6 +71,34 @@ func TestUpdateGearRefusesPartOfOtherEquipment(t *testing.T) {
 	})
 }
 
+// gearHandlerWithoutDatabase serves requests while the database fails.
+func gearHandlerWithoutDatabase(t *testing.T, pool *pgxpool.Pool) *Handler {
+	t.Helper()
+	closed, err := pgxpool.NewWithConfig(t.Context(), pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	return &Handler{DB: &database.DB{Pool: closed}}
+}
+
+// A part is only missing if the account does not have it, not if the
+// database fails.
+func TestMissingPartIsNoDatabaseFailure(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	for name, id := range map[string]string{"unknown": uuid.NewString(), "malformed": "not-a-uuid"} {
+		if w := gearCall(t, h.ListServiceIntervals, userID, id, ""); w.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404: %s", name, w.Code, w.Body)
+		}
+	}
+	broken := gearHandlerWithoutDatabase(t, pool)
+	for name, handle := range map[string]http.HandlerFunc{"list": broken.ListServiceIntervals, "create": broken.CreateServiceInterval, "upload": broken.UploadComponentDocument} {
+		if w := gearCall(t, handle, userID, uuid.NewString(), `{}`); w.Code != http.StatusInternalServerError {
+			t.Errorf("%s without a database: status %d, want 500: %s", name, w.Code, w.Body)
+		}
+	}
+}
+
 // Creating and renaming a rotation follow the same rule for its name.
 func TestChainRotationName(t *testing.T) {
 	gearAccounts(t, func(t *testing.T, h *Handler, userID, gearID string, _ *pgxpool.Pool) {
