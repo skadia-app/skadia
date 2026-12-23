@@ -193,7 +193,7 @@ export default function CalendarPage() {
         dateFrom: yearStart,
         dateTo: yearEnd,
       }),
-    enabled: tab === 'year',
+    enabled: tab === 'year' && yearViewMode === 'calendar',
   })
 
   const yearActivities = yearActivitiesData?.activities ?? []
@@ -217,6 +217,12 @@ export default function CalendarPage() {
   const { data: pmcData } = useQuery({
     queryKey: ['calendar-pmc', fromStr, toStr],
     queryFn: () => fetchPMC(fromStr, toStr),
+  })
+
+  const { data: yearLoad } = useQuery({
+    queryKey: ['calendar-pmc', yearStart, yearEnd],
+    queryFn: () => fetchPMC(yearStart, yearEnd),
+    enabled: tab === 'year' && yearViewMode === 'heatmap',
   })
 
   const pmcByDate = useMemo(() => {
@@ -285,6 +291,9 @@ export default function CalendarPage() {
       const weekNum = getISOWeek(monday)
 
       const totals = sumActivities(days.flatMap(day => activitiesByDate.get(dateKey(day)) ?? []))
+      // The load of a day comes from the training load curve, which also counts
+      // the parts of a multisport activity.
+      const load = days.reduce((sum, day) => sum + (pmcByDate.get(dateKey(day))?.tss ?? 0), 0)
 
       // PMC values at end of week (Sunday)
       const sundayKey = dateKey(sunday)
@@ -294,7 +303,7 @@ export default function CalendarPage() {
         weekNum,
         monday,
         sunday,
-        totalTSS: Math.round(totals.tss),
+        totalTSS: Math.round(load),
         totalDistance: totals.distanceM,
         totalTime: totals.durationS,
         actCount: totals.count,
@@ -547,7 +556,7 @@ export default function CalendarPage() {
           dateLocale={dateLocale}
         />
       ) : (
-        <YearHeatmapView activitiesByDate={yearActivitiesByDate} year={selectedYear} />
+        <YearHeatmapView load={yearLoad ?? NO_LOAD} year={selectedYear} />
       )}
     </div>
   )
@@ -1235,11 +1244,13 @@ function MonthDayCell({
 // ── Year Heatmap View (ECharts Calendar) ──────────────────────────────────────
 
 interface YearHeatmapProps {
-  activitiesByDate: Map<string, Activity[]>
+  load: PMCDataPoint[]
   year: number
 }
 
-function YearHeatmapView({ activitiesByDate, year }: YearHeatmapProps) {
+const NO_LOAD: PMCDataPoint[] = []
+
+function YearHeatmapView({ load, year }: YearHeatmapProps) {
   const isDark = useTheme().theme === 'dark'
   const { t, i18n } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1247,17 +1258,18 @@ function YearHeatmapView({ activitiesByDate, year }: YearHeatmapProps) {
 
   // Compute daily TSS sums for the year
   const heatmapData = useMemo(() => {
+    const loadByDate = new Map(load.map(day => [day.date, day.tss]))
     const data: [string, number][] = []
     const start = new Date(year, 0, 1)
     const end = new Date(year, 11, 31)
     const current = new Date(start)
     while (current <= end) {
       const key = dateKey(current)
-      data.push([key, Math.round(sumActivities(activitiesByDate.get(key) ?? []).tss)])
+      data.push([key, Math.round(loadByDate.get(key) ?? 0)])
       current.setDate(current.getDate() + 1)
     }
     return data
-  }, [activitiesByDate, year])
+  }, [load, year])
 
   const maxTSS = useMemo(() => {
     let max = 0

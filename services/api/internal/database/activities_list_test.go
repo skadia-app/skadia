@@ -112,3 +112,26 @@ func TestListActivitiesCursorOrder(t *testing.T) {
 		})
 	}
 }
+
+// The calendar loads a whole year in one page.
+func TestListActivitiesReturnsLongPages(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, username, email, registration_source)
+		VALUES ($1, $2, $3, 'test')`, userID, "long-"+userID[:8], userID+"@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", userID) })
+	if _, err := pool.Exec(ctx, `INSERT INTO activities (user_id, sport_type, started_at)
+		SELECT $1, 'running', timestamptz '2032-01-01 08:00Z' + n * interval '1 day' FROM generate_series(1, 150) n`, userID); err != nil {
+		t.Fatal(err)
+	}
+	for limit, want := range map[int]int{0: 20, 120: 120, 1000: 150, MaxActivityListLimit + 1: 150} {
+		list, err := db.ListActivities(ctx, userID, "", limit, "started_at", "desc", model.ActivityFilters{})
+		if err != nil || len(list.Activities) != want || (list.NextCursor == "") != (want == 150) {
+			t.Errorf("limit %d: %d activities, next page %q, err = %v; want %d", limit, len(list.Activities), list.NextCursor, err, want)
+		}
+	}
+}

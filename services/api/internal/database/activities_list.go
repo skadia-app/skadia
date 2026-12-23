@@ -106,10 +106,15 @@ func (o activityListOrder) cursor(last *model.Activity) string {
 	return base64.URLEncoding.EncodeToString([]byte(sortVal + "|" + last.ID))
 }
 
+// MaxActivityListLimit is the longest page of ListActivities. The calendar loads
+// a whole year at once.
+const MaxActivityListLimit = 2000
+
 func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, limit int, sortBy string, sortDir string, filters model.ActivityFilters) (*model.ActivityList, error) {
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 {
 		limit = 20
 	}
+	limit = min(limit, MaxActivityListLimit)
 
 	order := newActivityListOrder(sortBy, sortDir)
 	filterSQL, filterArgs := buildFilterSQL(filters, 1)

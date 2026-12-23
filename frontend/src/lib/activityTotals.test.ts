@@ -7,7 +7,6 @@ const ride = {
   moving_time_s: 100,
   elapsed_time_s: 150,
   elevation_gain_m: 10,
-  tss: 5,
 }
 
 describe('sumActivities', () => {
@@ -17,12 +16,11 @@ describe('sumActivities', () => {
       distanceM: 2000,
       durationS: 200,
       elevationM: 20,
-      tss: 10,
     })
   })
 
   it('uses the elapsed time without a moving time and counts missing values as zero', () => {
-    const entry = { ...ride, moving_time_s: undefined, distance_m: null, elevation_gain_m: null, tss: null }
-    expect(sumActivities([entry])).toEqual({ count: 1, distanceM: 0, durationS: 150, elevationM: 0, tss: 0 })
+    const entry = { ...ride, moving_time_s: undefined, distance_m: null, elevation_gain_m: null }
+    expect(sumActivities([entry])).toEqual({ count: 1, distanceM: 0, durationS: 150, elevationM: 0 })
   })
 })

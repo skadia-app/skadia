@@ -10,7 +10,9 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'metric' }),
   useCurrentUserId: () => 'user-1',
 }))
-vi.mock('@/api/stats', () => ({ fetchPMC: async () => [] }))
+vi.mock('@/api/stats', () => ({
+  fetchPMC: async () => [{ date: format(new Date(), 'yyyy-MM-dd'), ctl: 0, atl: 0, tsb: 0, tss: 136.6 }],
+}))
 vi.mock('@/api/health', () => ({
   fetchHealthDailySummary: async () => [],
   fetchHealthSleep: async () => [{ calendar_date: format(new Date(), 'yyyy-MM-dd'), sleep_seconds: 27_000 }],
@@ -51,4 +53,17 @@ it('shows the time asleep of a night without stages', async () => {
     </QueryClientProvider>,
   )
   expect(await screen.findByText('7.5h')).toBeTruthy()
+})
+
+// The activities of a list carry no load.
+it('takes the load of the week from the training load curve', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <CalendarPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('137')).toBeTruthy()
 })
