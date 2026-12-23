@@ -172,7 +172,7 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
   }
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-y-auto border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
+    <aside className="flex h-full w-full flex-col overflow-y-auto compact:h-auto compact:overflow-visible border-r compact:border-r-0 border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
       {info && (mode === 'track' || (mode === 'draw' && info.distanceKm > 0)) && (
         <div className="mx-3 mt-3 rounded-lg border border-neutral-200 dark:border-neutral-700/60 bg-neutral-50 dark:bg-neutral-800 p-3">
           <div className="grid grid-cols-3 gap-x-2 text-center">

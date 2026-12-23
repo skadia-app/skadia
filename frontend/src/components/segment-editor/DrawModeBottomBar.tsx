@@ -18,13 +18,7 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
   const { formatDistance } = useUnitFormatters()
   const { line, selected, undoLabel, redoLabel } = drawing
 
-  const hint = drawing.full
-    ? t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
-    : line.length === 0
-      ? t('segmentEditor.draw.hints.empty')
-      : drawing.drawing
-        ? t('segmentEditor.draw.hints.drawing')
-        : t('segmentEditor.draw.hints.editing')
+  const state = line.length === 0 ? 'empty' : drawing.drawing ? 'drawing' : 'editing'
   const step = (name: typeof undoLabel) => (name ? t(`segmentEditor.draw.steps.${name}`) : '')
 
   return (
@@ -32,21 +26,31 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
       {...actions}
       canSave={drawing.smooth.coords.length >= 2}
       header={
-        <p
-          role="status"
-          className={cn(
-            'pb-1.5 text-xs',
-            drawing.full ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400',
-          )}
-        >
-          {hint}
-        </p>
+        <div className="flex items-start gap-3 pb-1.5 text-xs">
+          <p
+            role="status"
+            className={cn(
+              'flex-1',
+              drawing.full
+                ? 'font-medium text-amber-700 dark:text-amber-400'
+                : 'text-neutral-500 dark:text-neutral-400',
+            )}
+          >
+            {drawing.full ? (
+              t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
+            ) : (
+              <>
+                <span className="pointer-coarse:hidden">{t(`segmentEditor.draw.hints.${state}`)}</span>
+                <span className="hidden pointer-coarse:inline">{t(`segmentEditor.draw.touchHints.${state}`)}</span>
+              </>
+            )}
+          </p>
+          <span className="shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300">
+            {t('segmentEditor.draw.points', { count: line.length })} · {formatDistance(distanceKm * 1000)}
+          </span>
+        </div>
       }
     >
-      <span className="shrink-0 text-xs tabular-nums text-neutral-600 dark:text-neutral-300">
-        {t('segmentEditor.draw.points', { count: line.length })} · {formatDistance(distanceKm * 1000)}
-      </span>
-
       <UndoRedoButtons
         onUndo={drawing.undo}
         onRedo={drawing.redo}
@@ -78,11 +82,20 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
         />
       )}
 
+      <BarButton
+        icon={<ArrowLeftRight />}
+        label={t('segmentEditor.common.reverse')}
+        title={t('segmentEditor.common.reverseDirection')}
+        iconOnPhone
+        onClick={drawing.reverse}
+        disabled={line.length < 2}
+      />
+
       <Divider />
 
       <fieldset className="flex items-center gap-2" disabled={!selected}>
         <legend className="sr-only">{t('segmentEditor.draw.selectedPoint')}</legend>
-        <div className="flex h-8 rounded-md border border-neutral-200 dark:border-neutral-700">
+        <div className="flex rounded-md border border-neutral-200 dark:border-neutral-700">
           {([false, true] as const).map(corner => (
             <button
               key={String(corner)}
@@ -91,7 +104,7 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
               title={corner ? t('segmentEditor.draw.cornerTitle') : t('segmentEditor.draw.roundTitle')}
               onClick={() => selected && drawing.setPointCorner(selected.id, corner)}
               className={cn(
-                'h-full px-2 text-xs transition-colors first:rounded-l-md last:rounded-r-md disabled:opacity-40',
+                'h-[30px] px-2 text-xs transition-colors first:rounded-l-md last:rounded-r-md disabled:opacity-40',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT',
                 selected?.corner === corner
                   ? 'bg-neutral-700 text-white dark:bg-neutral-200 dark:text-neutral-900'
@@ -110,18 +123,10 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
         />
       </fieldset>
 
-      <Divider />
-
-      <BarButton
-        icon={<ArrowLeftRight />}
-        label={t('segmentEditor.common.reverse')}
-        title={t('segmentEditor.common.reverseDirection')}
-        onClick={drawing.reverse}
-        disabled={line.length < 2}
-      />
       <BarButton
         icon={<Trash2 />}
-        label={t('segmentEditor.draw.clearTitle')}
+        label={t('segmentEditor.draw.clear')}
+        title={t('segmentEditor.draw.clearTitle')}
         onClick={drawing.clear}
         disabled={line.length === 0}
       />
@@ -135,5 +140,5 @@ const once = (action: () => void) => (e: MouseEvent) => {
 }
 
 function Divider() {
-  return <div className="h-4 w-px shrink-0 bg-neutral-200 dark:bg-neutral-700" />
+  return <div className="h-4 w-px shrink-0 compact:hidden bg-neutral-200 dark:bg-neutral-700" />
 }

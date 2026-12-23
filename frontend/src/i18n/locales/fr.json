@@ -10973,6 +10973,11 @@
     }
   },
   "segmentEditor": {
+    "details": {
+      "open": "Nom et détails",
+      "title": "Détails du segment",
+      "close": "Fermer les détails"
+    },
     "titles": {
       "track": "Segment depuis la trace",
       "draw": "Dessiner un segment",
@@ -11077,6 +11082,7 @@
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
+      "clear": "Tout supprimer",
       "clearTitle": "Supprimer tous les points",
       "undo": "Annuler",
       "redo": "Rétablir",
@@ -11094,6 +11100,11 @@
         "drawing": "Clique pour ajouter d’autres points. Entrée, un double-clic ou « Terminé » met fin au tracé.",
         "editing": "Fais glisser les points ou déplace-les avec les flèches du clavier. Un clic sur la ligne insère un point.",
         "full": "Il n’est pas possible de placer plus de {{max}} points."
+      },
+      "touchHints": {
+        "empty": "Touche la carte pour placer le premier point.",
+        "drawing": "Touche la carte pour ajouter d’autres points. « Terminé » met fin au tracé.",
+        "editing": "Tu peux faire glisser les points. Touche la ligne pour insérer un point."
       },
       "steps": {
         "add": "point placé",

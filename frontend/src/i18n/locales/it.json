@@ -10973,6 +10973,11 @@
     }
   },
   "segmentEditor": {
+    "details": {
+      "open": "Nome e dettagli",
+      "title": "Dettagli del segmento",
+      "close": "Chiudi i dettagli"
+    },
     "titles": {
       "track": "Segmento dalla traccia",
       "draw": "Disegna segmento",
@@ -11077,6 +11082,7 @@
     "draw": {
       "points_one": "{{count}} punto",
       "points_other": "{{count}} punti",
+      "clear": "Elimina tutti",
       "clearTitle": "Elimina tutti i punti",
       "undo": "Annulla",
       "redo": "Ripristina",
@@ -11094,6 +11100,11 @@
         "drawing": "Fai clic per aggiungere altri punti. Invio, un doppio clic o «Fine» conclude il disegno.",
         "editing": "Trascina i punti o spostali con i tasti freccia. Un clic sulla linea inserisce un punto.",
         "full": "Non sono possibili più di {{max}} punti."
+      },
+      "touchHints": {
+        "empty": "Tocca la mappa per inserire il primo punto.",
+        "drawing": "Tocca per aggiungere altri punti. «Fine» conclude il disegno.",
+        "editing": "I punti si possono trascinare. Tocca la linea per inserire un punto."
       },
       "steps": {
         "add": "punto aggiunto",

@@ -340,32 +340,32 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
         <>
           {/* Row 1 — Elevation brush chart */}
           <div className="mb-1.5">
-            <div className="flex items-center gap-2 px-0 pb-1">
-              <span className="text-[10px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
+            <div className="flex items-center gap-2 px-0 pb-1 compact:h-9">
+              <span className="text-[10px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase compact:sr-only">
                 {t('segmentEditor.sidebar.fields.elevationProfile')}
               </span>
-              <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
+              <span className="text-[10px] text-neutral-500 dark:text-neutral-400 compact:flex-1">
                 {t('segmentEditor.track.brushHint')}
               </span>
-              <div className="flex-1" />
+              <div className="flex-1 compact:hidden" />
               {isZoomed && (
                 <button
                   type="button"
                   onClick={handleZoomReset}
                   title={t('segmentEditor.track.resetZoomTitle')}
                   className={cn(
-                    'flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]',
+                    'flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-[10px] compact:-my-1',
                     'bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300',
                     'hover:bg-neutral-300 dark:hover:bg-neutral-600 transition-colors',
                   )}
                 >
-                  <ZoomOut className="size-2.5" />
-                  <span>{t('segmentEditor.track.resetZoom')}</span>
+                  <ZoomOut className="size-2.5 compact:size-4" />
+                  <span className="compact:sr-only">{t('segmentEditor.track.resetZoom')}</span>
                 </button>
               )}
             </div>
             <div className="relative">
-              <div ref={chartRef} className="h-[116px] w-full" />
+              <div ref={chartRef} className="h-[116px] w-full compact:h-20" />
               {!hasElevation && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <span className="text-xs text-neutral-400 dark:text-neutral-600">
@@ -406,16 +406,17 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
         handleRef={endRef}
         onKeyDown={handleKeyDown('end')}
       />
-      <span className="ml-1 text-xs text-neutral-400 dark:text-neutral-600 pointer-coarse:hidden">
+      <span className="ml-1 text-xs text-neutral-400 dark:text-neutral-600 compact:hidden pointer-coarse:hidden">
         {t('segmentEditor.track.keyboardHint')}
       </span>
 
-      <div className="flex-1" />
+      <div className="flex-1 compact:hidden" />
 
       <BarButton
         icon={<ArrowLeftRight />}
         label={t('segmentEditor.common.reverse')}
         title={t('segmentEditor.common.reverseDirection')}
+        iconOnPhone
         onClick={onReverse}
       />
       <BarButton
@@ -482,7 +483,7 @@ function PillGroup({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="flex items-center gap-0.5 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-1.5 py-1 pointer-coarse:py-0">
+    <div className="flex items-center gap-0.5 rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-1.5 py-1 pointer-coarse:py-0 compact:flex-1 compact:justify-between compact:pr-0">
       <span className="mr-1 text-xs text-neutral-500 dark:text-neutral-500">{label}</span>
       <button
         type="button"
@@ -499,7 +500,7 @@ function PillGroup({
         className="min-w-[3.5ch] px-0.5 text-center font-mono text-xs text-neutral-700 dark:text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-accent-DEFAULT"
       >
         {value}
-        <span className="text-neutral-400 dark:text-neutral-600"> / {totalPoints}</span>
+        <span className="text-neutral-400 dark:text-neutral-600 compact:hidden"> / {totalPoints}</span>
       </button>
       <button
         type="button"

@@ -306,8 +306,12 @@ export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing:
 
   useNoDoubleTapZoom(mapRef, enabled && hasStyle && isDrawing)
 
-  /** Puts a point that is being dragged back. Tells whether there was one. */
-  const cancelDrag = useCallback(() => dragRef.current?.cancel() ?? false, [])
+  /** Ends the first of these that is going on: a drag, drawing, a selection. Tells whether there was one. */
+  const stepBack = useCallback(() => {
+    if (!enabled) return false
+    const { finishDrawing, deselect } = latest.current
+    return dragRef.current?.cancel() || finishDrawing() || deselect()
+  }, [enabled])
 
   /** Moves the selected point by pixels, however far the map is zoomed in. */
   const nudgeSelected = useCallback(
@@ -324,7 +328,7 @@ export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing:
     [mapRef],
   )
 
-  return { cancelDrag, nudgeSelected }
+  return { stepBack, nudgeSelected }
 }
 
 /** Enter ends drawing, arrow keys move the selected point. */

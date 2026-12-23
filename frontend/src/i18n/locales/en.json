@@ -10973,6 +10973,11 @@
     }
   },
   "segmentEditor": {
+    "details": {
+      "open": "Name and details",
+      "title": "Segment details",
+      "close": "Close details"
+    },
     "titles": {
       "track": "Segment from track",
       "draw": "Draw segment",
@@ -11077,6 +11082,7 @@
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
+      "clear": "Delete all",
       "clearTitle": "Delete all points",
       "undo": "Undo",
       "redo": "Redo",
@@ -11094,6 +11100,11 @@
         "drawing": "Click to add more points. Enter, a double-click or “Done” ends drawing.",
         "editing": "Drag points or move them with the arrow keys. A click on the line inserts a point.",
         "full": "More than {{max}} points are not possible."
+      },
+      "touchHints": {
+        "empty": "Tap the map to place the first point.",
+        "drawing": "Tap to add more points. “Done” ends drawing.",
+        "editing": "Points can be dragged. Tap the line to insert a point."
       },
       "steps": {
         "add": "point placed",
