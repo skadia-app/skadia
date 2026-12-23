@@ -51,6 +51,7 @@ interface Props
     | 'onActivitySelect'
     | 'activityLabel'
     | 'measurementSeries'
+    | 'renderPostingCorrection'
     | 'onReview'
     | 'editorReadState'
     | 'editorReady'
@@ -176,6 +177,16 @@ export function CorrectionDialog({ editor, operations, drifts, onClose, ...props
     if (resolutionNeeded) return t('workshop.care.problems.bookings')
   }
 
+  // Following a moved activity changes nothing but the time.
+  const postingEditor =
+    mode === 'correct' && !editor.useCurrentAnchor && editable === 'editable' && costPayload(operation)?.posting
+      ? props.renderPostingCorrection?.({
+          operation,
+          onReview: changes => props.onReview(changes, onClose),
+          onClose,
+        })
+      : undefined
+
   const relatedIDs = new Set(related.map(item => item.operation.id))
   const between =
     time && compareChangeInstants(time.at, operation.at) !== 0
@@ -238,151 +249,153 @@ export function CorrectionDialog({ editor, operations, drifts, onClose, ...props
       <div className="border-b border-neutral-200 pb-2 dark:border-neutral-700">
         <HistoryOperationFacts operation={operation} {...props} />
       </div>
-      <CareForm
-        destructive={mode === 'cancel'}
-        problem={problem()}
-        onClose={onClose}
-        onSubmit={event => {
-          event.preventDefault()
-          submit()
-        }}
-      >
-        {mode === 'correct' && editable === 'editable' && (
-          <CorrectionFields
-            operation={operation}
-            draft={draft}
-            update={setDraft}
-            context={context}
-            drift={drift}
-            setSizes={setSizes}
-            {...props}
-          />
-        )}
-        {mode === 'cancel' && <p className={mutedClass}>{t('workshop.history.correction.cancelHelp')}</p>}
-        {remaining.length > 0 && (
-          <p className="text-sm">
-            {remaining.length > 1
-              ? t('workshop.history.correction.remainAll', { count: remaining.length })
-              : t('workshop.history.correction.remains', {
-                  name: historyTargetName({ kind: 'part', id: remaining[0] }, props.rows, props.targetLabel, t),
-                })}
-          </p>
-        )}
-        {(related.length > 0 || between.length > 0 || props.hasMore?.operations) && (
-          <section className="space-y-2 border-t border-neutral-200 pt-2 dark:border-neutral-700">
-            <h4 className="text-sm font-semibold">{t('workshop.history.correction.related')}</h4>
-            <p className={mutedClass}>{t('workshop.history.correction.relatedHelp')}</p>
-            <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
-              {related.map(item => {
-                const follower = followsReplacement(item.operation)
-                const current =
-                  accountedFor.has(item.operation.id) && selected[item.operation.id]?.mode === 'correct'
-                    ? undefined
-                    : selected[item.operation.id]
-                const editability = historyEditability(item.operation)
-                const locked = editability === 'recorded' || accountedFor.has(item.operation.id)
-                const itemDrift = driftOf(item.operation)
-                return (
-                  <li key={item.operation.id} className="space-y-2 py-2">
-                    <p className="flex flex-wrap gap-x-2 text-sm">
-                      <strong>
-                        <OperationTitle operation={item.operation} />
-                      </strong>
-                      <OperationTarget operation={item.operation} {...props} />
-                    </p>
-                    <p className={mutedClass}>
-                      {formatChangeInstant(item.operation.at, i18n.language, props.zone)} ·{' '}
-                      {t(`workshop.history.correction.relationships.${item.relationship}`)}
-                    </p>
-                    {follower && <p className={mutedClass}>{t('workshop.history.correction.replacementFollower')}</p>}
-                    {locked ? (
-                      <p className={mutedClass}>
-                        {t(
-                          accountedFor.has(item.operation.id)
-                            ? 'workshop.history.correction.decideCostBelow'
-                            : 'workshop.history.correction.readOnly',
-                        )}
+      {postingEditor ?? (
+        <CareForm
+          destructive={mode === 'cancel'}
+          problem={problem()}
+          onClose={onClose}
+          onSubmit={event => {
+            event.preventDefault()
+            submit()
+          }}
+        >
+          {mode === 'correct' && editable === 'editable' && (
+            <CorrectionFields
+              operation={operation}
+              draft={draft}
+              update={setDraft}
+              context={context}
+              drift={drift}
+              setSizes={setSizes}
+              {...props}
+            />
+          )}
+          {mode === 'cancel' && <p className={mutedClass}>{t('workshop.history.correction.cancelHelp')}</p>}
+          {remaining.length > 0 && (
+            <p className="text-sm">
+              {remaining.length > 1
+                ? t('workshop.history.correction.remainAll', { count: remaining.length })
+                : t('workshop.history.correction.remains', {
+                    name: historyTargetName({ kind: 'part', id: remaining[0] }, props.rows, props.targetLabel, t),
+                  })}
+            </p>
+          )}
+          {(related.length > 0 || between.length > 0 || props.hasMore?.operations) && (
+            <section className="space-y-2 border-t border-neutral-200 pt-2 dark:border-neutral-700">
+              <h4 className="text-sm font-semibold">{t('workshop.history.correction.related')}</h4>
+              <p className={mutedClass}>{t('workshop.history.correction.relatedHelp')}</p>
+              <ul className="divide-y divide-neutral-200 dark:divide-neutral-700">
+                {related.map(item => {
+                  const follower = followsReplacement(item.operation)
+                  const current =
+                    accountedFor.has(item.operation.id) && selected[item.operation.id]?.mode === 'correct'
+                      ? undefined
+                      : selected[item.operation.id]
+                  const editability = historyEditability(item.operation)
+                  const locked = editability === 'recorded' || accountedFor.has(item.operation.id)
+                  const itemDrift = driftOf(item.operation)
+                  return (
+                    <li key={item.operation.id} className="space-y-2 py-2">
+                      <p className="flex flex-wrap gap-x-2 text-sm">
+                        <strong>
+                          <OperationTitle operation={item.operation} />
+                        </strong>
+                        <OperationTarget operation={item.operation} {...props} />
                       </p>
-                    ) : (
-                      <label className={fieldClass}>
-                        {t('workshop.history.correction.disposition')}
-                        <select
-                          className={inputClass}
-                          value={current?.mode ?? ''}
-                          onChange={event => {
-                            const choice = event.target.value
+                      <p className={mutedClass}>
+                        {formatChangeInstant(item.operation.at, i18n.language, props.zone)} ·{' '}
+                        {t(`workshop.history.correction.relationships.${item.relationship}`)}
+                      </p>
+                      {follower && <p className={mutedClass}>{t('workshop.history.correction.replacementFollower')}</p>}
+                      {locked ? (
+                        <p className={mutedClass}>
+                          {t(
+                            accountedFor.has(item.operation.id)
+                              ? 'workshop.history.correction.decideCostBelow'
+                              : 'workshop.history.correction.readOnly',
+                          )}
+                        </p>
+                      ) : (
+                        <label className={fieldClass}>
+                          {t('workshop.history.correction.disposition')}
+                          <select
+                            className={inputClass}
+                            value={current?.mode ?? ''}
+                            onChange={event => {
+                              const choice = event.target.value
+                              setSelected(previous => ({
+                                ...previous,
+                                [item.operation.id]:
+                                  choice === 'correct'
+                                    ? { mode: 'correct', draft: startCorrection(item.operation, itemDrift) }
+                                    : choice === 'cancel'
+                                      ? { mode: 'cancel' }
+                                      : undefined,
+                              }))
+                            }}
+                          >
+                            <option value="">{t('workshop.history.correction.keep')}</option>
+                            {editability === 'editable' && (
+                              <option value="correct">{t('workshop.history.actions.correct')}</option>
+                            )}
+                            <option value="cancel">{t('workshop.history.actions.cancelOperation')}</option>
+                          </select>
+                        </label>
+                      )}
+                      {!locked && current?.mode === 'correct' && (
+                        <CorrectionFields
+                          operation={item.operation}
+                          draft={current.draft}
+                          update={draft =>
                             setSelected(previous => ({
                               ...previous,
-                              [item.operation.id]:
-                                choice === 'correct'
-                                  ? { mode: 'correct', draft: startCorrection(item.operation, itemDrift) }
-                                  : choice === 'cancel'
-                                    ? { mode: 'cancel' }
-                                    : undefined,
+                              [item.operation.id]: { mode: 'correct', draft },
                             }))
-                          }}
-                        >
-                          <option value="">{t('workshop.history.correction.keep')}</option>
-                          {editability === 'editable' && (
-                            <option value="correct">{t('workshop.history.actions.correct')}</option>
-                          )}
-                          <option value="cancel">{t('workshop.history.actions.cancelOperation')}</option>
-                        </select>
-                      </label>
-                    )}
-                    {!locked && current?.mode === 'correct' && (
-                      <CorrectionFields
-                        operation={item.operation}
-                        draft={current.draft}
-                        update={draft =>
-                          setSelected(previous => ({
-                            ...previous,
-                            [item.operation.id]: { mode: 'correct', draft },
-                          }))
-                        }
-                        context={context}
-                        drift={itemDrift}
-                        setSizes={setSizes}
-                        {...props}
-                      />
-                    )}
+                          }
+                          context={context}
+                          drift={itemDrift}
+                          setSizes={setSizes}
+                          {...props}
+                        />
+                      )}
+                    </li>
+                  )
+                })}
+                {between.map(item => (
+                  <li key={item.id} className="space-y-1 py-2 text-sm">
+                    <p className="flex flex-wrap gap-x-2">
+                      <strong>
+                        <OperationTitle operation={item} />
+                      </strong>
+                      <OperationTarget operation={item} {...props} />
+                    </p>
+                    <p className={mutedClass}>
+                      {formatChangeInstant(item.at, i18n.language, props.zone)} ·{' '}
+                      {t('workshop.history.correction.intervening')}
+                    </p>
                   </li>
-                )
-              })}
-              {between.map(item => (
-                <li key={item.id} className="space-y-1 py-2 text-sm">
-                  <p className="flex flex-wrap gap-x-2">
-                    <strong>
-                      <OperationTitle operation={item} />
-                    </strong>
-                    <OperationTarget operation={item} {...props} />
-                  </p>
-                  <p className={mutedClass}>
-                    {formatChangeInstant(item.at, i18n.language, props.zone)} ·{' '}
-                    {t('workshop.history.correction.intervening')}
-                  </p>
-                </li>
-              ))}
-            </ul>
-            {props.hasMore?.operations && props.onLoadMore && (
-              <button className={secondaryClass} type="button" onClick={() => props.onLoadMore?.('operations')}>
-                {t('workshop.history.actions.more')}
-              </button>
-            )}
-          </section>
-        )}
-        {dependent.fields}
-        {props.editorReadState}
-        {!!linked.length && (
-          <CostDecisionFields
-            postings={linked}
-            choices={choices}
-            onChange={(id, choice) => setChoices(previous => ({ ...previous, [id]: choice }))}
-            cannotKeep={cannotKeep}
-            receipts={knownCosts?.receipts}
-          />
-        )}
-      </CareForm>
+                ))}
+              </ul>
+              {props.hasMore?.operations && props.onLoadMore && (
+                <button className={secondaryClass} type="button" onClick={() => props.onLoadMore?.('operations')}>
+                  {t('workshop.history.actions.more')}
+                </button>
+              )}
+            </section>
+          )}
+          {dependent.fields}
+          {props.editorReadState}
+          {!!linked.length && (
+            <CostDecisionFields
+              postings={linked}
+              choices={choices}
+              onChange={(id, choice) => setChoices(previous => ({ ...previous, [id]: choice }))}
+              cannotKeep={cannotKeep}
+              receipts={knownCosts?.receipts}
+            />
+          )}
+        </CareForm>
+      )}
     </WorkshopDialog>
   )
 }

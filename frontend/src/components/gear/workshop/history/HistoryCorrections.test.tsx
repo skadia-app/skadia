@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WorkshopLocation } from '@/api/workshop'
+import type { CostPosting, WorkshopLocation } from '@/api/workshop'
 import { gearSchema } from '@/lib/generatedGearSchema'
-import { careAccount, careOperation, waxed, waxing } from '@/test/workshopCareAccount'
+import { careAccount, careOperation, chainTarget, ride, waxed, waxing } from '@/test/workshopCareAccount'
 import { createWorkshopServer, fakeRow, type FakeAccountSeed } from '@/test/workshopFakeServer'
 import type { StartReview } from '../WorkshopConfirmation'
 import { useWorkshopSelection } from '../selection'
@@ -87,6 +87,49 @@ describe('Corrections in the history', () => {
     expect(start.mock.lastCall?.[0]).toMatchObject([
       { kind: 'cancel', supersedes: 'waxing-op' },
       { kind: 'cancel', supersedes: 'waxed-op' },
+    ])
+  })
+
+  it('corrects the amount of a booking and keeps the activity it was recorded at', async () => {
+    const anchor = { activityId: ride.activityId, boundary: 'end' as const }
+    const posting: CostPosting = {
+      id: 'wax',
+      kind: 'service',
+      state: 'booked',
+      target: chainTarget,
+      storage: true,
+      amount: '12',
+      currency: 'EUR',
+      at: waxed.at,
+      serviceId: waxed.id,
+    }
+    const { operations = [], costs } = seed.records!
+    show({
+      ...seed,
+      records: {
+        ...seed.records,
+        operations: [
+          ...operations,
+          careOperation('wax-op', { kind: 'cost', at: waxed.at, sequence: 4, data: { anchor, cost: { posting } } }),
+        ],
+        costs: {
+          ...costs!,
+          postings: [posting],
+          operations: { wax: 'wax-op' },
+          anchors: { wax: { ...anchor, drifted: false } },
+        },
+      },
+    })
+    fireEvent.click((await entry('wax-op')).getByRole('button', { name: 'Korrigieren' }))
+    fireEvent.change(await dialog().findByRole('textbox', { name: /^Betrag/ }), { target: { value: '14,50' } })
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'cost',
+        supersedes: 'wax-op',
+        at: waxed.at,
+        data: { anchor, cost: { posting: { amount: '14.5', currency: 'EUR', serviceId: waxed.id } } },
+      },
     ])
   })
 

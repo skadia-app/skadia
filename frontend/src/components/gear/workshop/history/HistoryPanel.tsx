@@ -27,6 +27,7 @@ import { intervalGroups } from './historyGroups'
 import { positionLabels } from '../positionLabels'
 import { operationTargets } from './historyModel'
 import { legacyPointLink } from '../review/legacyPoints'
+import { PostingCorrection } from './PostingCorrection'
 import { useCorrectionRecords } from './useCorrectionRecords'
 import { WorkshopHistory } from './WorkshopHistory'
 import { LoadFailed, Loading, ReadState } from '../readState'
@@ -289,6 +290,15 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
               }),
             )
         }}
+        renderPostingCorrection={context => (
+          <PostingCorrection
+            {...context}
+            rows={rows}
+            zone={canonical?.zone ?? zone}
+            activities={correction.dialog.activities}
+            operations={correction.dialog.orderOperations}
+          />
+        )}
         onReview={(changes, done) =>
           start(changes, done, editor ? (correction.context?.revision ?? canonical?.revision) : canonical?.revision)
         }
