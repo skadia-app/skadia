@@ -215,6 +215,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'service-events',
     'service-intervals',
   ],
+  'the merge preview, read anew by every dialog and confirmed by its digest': ['gear-merge-preview'],
   'gear catalog definitions and defaults': ['gear-schema'],
   'devices, which show the activity count and not the totals': [
     'device',

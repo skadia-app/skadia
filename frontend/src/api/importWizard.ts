@@ -140,15 +140,3 @@ export async function dismissFusionCandidate(activityIdA: string, activityIdB: s
     body: { activity_id_a: activityIdA, activity_id_b: activityIdB },
   })
 }
-
-// Gear merge API, complementary to gear.ts.
-export async function getGearDuplicateCandidates(): Promise<[string, string][]> {
-  return apiClient<[string, string][]>('/gear/duplicate-candidates')
-}
-
-export async function mergeGear(primaryId: string, mergeFromId: string): Promise<void> {
-  return apiClient<void>(`/gear/${primaryId}/merge`, {
-    method: 'POST',
-    body: { merge_from_id: mergeFromId },
-  })
-}
