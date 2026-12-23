@@ -77,7 +77,7 @@ export function routeLengthM(segments: RouteSegment[]): number {
 }
 
 /** How much of a segment's length its approaches take up. */
-export function approachLengthsM(segment: RouteSegment): { beforeM: number; afterM: number; covered: boolean } {
+function approachLengthsM(segment: RouteSegment): { beforeM: number; afterM: number; covered: boolean } {
   const beforeM = lineLengthM(segment.approach_from)
   const afterM = lineLengthM(segment.approach_to)
   if (beforeM + afterM === 0) return { beforeM: 0, afterM: 0, covered: false }
@@ -114,8 +114,30 @@ export function placeSegments(ordered: RouteSegment[]): PlacedSegment[] {
   })
 }
 
+/** Distance on the route axis of every vertex of `segment.geometry`. */
+export function vertexDistancesM({ segment, lineStartM, lineLengthM }: PlacedSegment): number[] {
+  const cumulative = cumulativeDistancesM(segment.geometry?.coordinates ?? [])
+  // The axis and the drawn line differ slightly in length.
+  const scale = lineLengthM / (cumulative.at(-1) || 1)
+  return cumulative.map(distM => lineStartM + distM * scale)
+}
+
+/** Where a distance lies in an ascending list: `t` of the way from `index` to the next entry. */
+export function locateDistance(distancesM: number[], distM: number): { index: number; t: number } {
+  let lo = 0
+  let hi = distancesM.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (distancesM[mid] < distM) lo = mid + 1
+    else hi = mid
+  }
+  // `lo` is the first entry at or after the distance, or the last one.
+  if (lo === 0 || distancesM[lo] <= distM) return { index: lo, t: 0 }
+  return { index: lo - 1, t: (distM - distancesM[lo - 1]) / (distancesM[lo] - distancesM[lo - 1]) }
+}
+
 /** A point of the joined profile, with its segment and the distance from the start of that segment. */
-export interface PlacedSample {
+interface PlacedSample {
   placed: PlacedSegment
   offsetM: number
   ele_m: number | null
@@ -126,12 +148,12 @@ export interface PlacedSample {
  * a segment has no elevations, or none for its last part, a sample without a
  * value keeps the elevations on both sides apart.
  */
-export function placeSamples(route: PlacedSegment[]): PlacedSample[] {
+function placeSamples(route: PlacedSegment[]): PlacedSample[] {
   const samples: PlacedSample[] = []
   let endM = 0
-  for (const [i, placed] of route.entries()) {
+  const withLength = route.filter(({ lengthM }) => lengthM > 0)
+  for (const [i, placed] of withLength.entries()) {
     const { segment, startM, lengthM } = placed
-    if (lengthM <= 0) continue
     const profile = hasElevations(segment) ? segment.elevation_profile! : []
     // The first sample of a profile repeats the end of the profile before it.
     const repeatsEnd = samples.length > 0 && endM >= startM
@@ -142,7 +164,7 @@ export function placeSamples(route: PlacedSegment[]): PlacedSample[] {
     endM = startM + knownM
     if (knownM >= lengthM) continue
     const missing = [...(samples.length === 0 ? [0] : []), (knownM + lengthM) / 2]
-    if (i === route.length - 1) missing.push(lengthM)
+    if (i === withLength.length - 1) missing.push(lengthM)
     for (const offsetM of missing) samples.push({ placed, offsetM, ele_m: null })
   }
   return samples

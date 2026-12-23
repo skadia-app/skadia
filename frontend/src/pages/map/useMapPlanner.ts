@@ -8,12 +8,7 @@ import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
 import { ROUTE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
 import { segmentCoordinates } from '@/hooks/routePlanner/routeAxis'
-import {
-  bboxForProfileDistRange,
-  buildFallbackProfileToCoordMap,
-  buildProfileToCoordMap,
-  hoverPointAtFraction,
-} from '@/hooks/profileToCoordMap'
+import { boundsOfRange, positionAtDistance, routeLineOf } from '@/hooks/routePlanner/routeLine'
 import { useRouteEditor } from '@/components/route-planner/useRouteEditor'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
@@ -133,11 +128,9 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     return out as [number, number][]
   }, [planner.segments, planner.waypoints])
 
-  const profileCoordMap = useMemo(
-    () =>
-      buildProfileToCoordMap(planner.segments, planner.waypoints) ??
-      buildFallbackProfileToCoordMap(planner.elevationProfile, plannerCombinedCoords),
-    [planner.elevationProfile, planner.segments, planner.waypoints, plannerCombinedCoords],
+  const chartLine = useMemo(
+    () => routeLineOf(planner.segments, planner.waypoints, planner.elevationProfile),
+    [planner.elevationProfile, planner.segments, planner.waypoints],
   )
 
   const showPreT0HoverToast = useCallback(() => {
@@ -167,40 +160,28 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
         routePlannerMapRef.current?.setHoverPoint(null)
         return
       }
-      if (!profileCoordMap) {
+      if (!chartLine) {
         routePlannerMapRef.current?.setHoverPoint(null)
         if (planner.routeSchemaVersion === 0) showPreT0HoverToast()
         return
       }
-      const point = hoverPointAtFraction(
-        fraction,
-        planner.totals.distance_m,
-        profileCoordMap.profile,
-        profileCoordMap.map,
-        profileCoordMap.coords,
-      )
-      routePlannerMapRef.current?.setHoverPoint(point)
+      const [lng, lat] = positionAtDistance(chartLine, fraction * planner.totals.distance_m)
+      routePlannerMapRef.current?.setHoverPoint({ lat, lng })
     },
-    [planner.routeSchemaVersion, planner.totals.distance_m, profileCoordMap, showPreT0HoverToast],
+    [planner.routeSchemaVersion, planner.totals.distance_m, chartLine, showPreT0HoverToast],
   )
 
   const handleProfileBrushZoom = useCallback(
     (startDistM: number, endDistM: number) => {
-      if (!profileCoordMap) {
+      if (!chartLine) {
         if (planner.routeSchemaVersion === 0) showPreT0HoverToast()
         return
       }
-      const bbox = bboxForProfileDistRange(
-        startDistM,
-        endDistM,
-        profileCoordMap.profile,
-        profileCoordMap.map,
-        profileCoordMap.coords,
-      )
+      const bbox = boundsOfRange(chartLine, startDistM, endDistM)
       if (!bbox) return
       routePlannerMapRef.current?.fitBoundsToBBox(bbox, { padding: 48, animate: true, maxZoom: 15 })
     },
-    [planner.routeSchemaVersion, profileCoordMap, showPreT0HoverToast],
+    [planner.routeSchemaVersion, chartLine, showPreT0HoverToast],
   )
 
   const handleProfileBrushReset = useCallback(() => {

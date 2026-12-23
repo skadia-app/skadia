@@ -176,10 +176,12 @@ async function renderPage({ retryProfile = false, withPin = false } = {}) {
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  await waitFor(() => expect(mapOptions).toMatchObject({ center: [1, 2], zoom: 8 }))
+  // The first page of a run also compiles its code. On a busy machine that alone can take longer than a second.
+  await waitFor(() => expect(mapOptions).toMatchObject({ center: [1, 2], zoom: 8 }), { timeout: 4000 })
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   resetAuthSession()
   localStorage.clear()
@@ -194,6 +196,8 @@ it('recovers the profile via the configured API and restores activity and geogra
   map.emit('style.load')
   await waitFor(() => expect(map.getLayer('heatmap-lines')).toBe(true))
   expect(new URL(map.getSource('heatmap')!.tiles![0]).searchParams.get('user_id')).toBe(profile.user_id)
+  // The view is saved half a second after the last change, which must not use up the time to wait for it.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   fireEvent.click(screen.getByText(i18n.t('map.viewModes.heatmap')))
   expect(map.addSource.mock.calls.filter(([id]) => id === 'heatmap')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: 'second' }))
@@ -202,14 +206,13 @@ it('recovers the profile via the configured API and restores activity and geogra
   expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 1, lat: 2 }, zoom: 8 })
   expect(map.getLayer('waters-layer')).toBe(true)
   expect(map.getLayer('heatmap-base')).toBe(true)
-  await waitFor(() =>
-    expect(apiClient).toHaveBeenCalledWith(
-      '/settings/map-viewport',
-      expect.objectContaining({
-        method: 'PUT',
-        body: expect.objectContaining({ baseStyle: 'second', viewMode: 'heatmap' }),
-      }),
-    ),
+  act(() => void vi.advanceTimersByTime(500))
+  expect(apiClient).toHaveBeenCalledWith(
+    '/settings/map-viewport',
+    expect.objectContaining({
+      method: 'PUT',
+      body: expect.objectContaining({ baseStyle: 'second', viewMode: 'heatmap' }),
+    }),
   )
   expect(localStorage.getItem('skadia-map-viewport')).toBeNull()
 })

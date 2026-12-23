@@ -359,6 +359,17 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
     )
     // Chart renders — placeholder "nicht verfügbar" must NOT appear
     expect(screen.queryByText(/nicht verfügbar/i)).not.toBeInTheDocument()
+
+    const option = chartMockState.optionFactory?.() as {
+      series: { data: unknown }[]
+      tooltip: { formatter: (params: unknown) => string }
+    }
+    expect(option.series[0].data).toEqual([
+      [0, 500],
+      [3, null],
+      [6, 550],
+    ])
+    expect(option.tooltip.formatter([{ dataIndex: 1, axisValue: 3 }])).not.toContain('%')
   })
 
   it('shows placeholder when all ele_m are null (no renderable data)', () => {

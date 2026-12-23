@@ -1,8 +1,7 @@
-import type { RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
+import type { RouteElevationPoint, RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
-import { profileIdxAtDist } from '../profileToCoordMap'
 import { appendCoordinates, climbAndDescent, extractElevationProfile } from './geometry'
-import { approachLengthsM, hasElevations, joinProfiles, placeSegments, routeLengthM, segmentLengthM } from './routeAxis'
+import { hasElevations, joinProfiles, locateDistance, placeSegments, routeLengthM, vertexDistancesM } from './routeAxis'
 
 /** Vertices of a line where its interior waypoints split it into legs. */
 interface Placement {
@@ -128,6 +127,40 @@ function clipSubSegments(subs: RouteSubSegment[], from: number, to: number, from
     }))
 }
 
+/** Where a profile is cut: the sample there, and its own samples next to it. */
+interface ProfileCut {
+  sample: RouteElevationPoint
+  beforeIdx: number
+  afterIdx: number
+}
+
+/** Cuts a profile at distances, at a sample of its own where it has one, else between two of them. */
+function cutProfile(profile: RouteElevationPoint[], cutsM: number[]): ProfileCut[] {
+  const distancesM = profile.map(p => p.dist_m)
+  const atSample = (index: number) => ({ sample: profile[index], beforeIdx: index - 1, afterIdx: index + 1 })
+  const last = profile.length - 1
+  return cutsM.map((distM, i) => {
+    // The profile can end with several samples at the same distance.
+    if (i === cutsM.length - 1 && distancesM[last] - distM < 1) return atSample(last)
+    const { index, t } = locateDistance(distancesM, distM)
+    const [before, after] = [profile[index], profile[index + 1]]
+    if (!after || distM - before.dist_m < 1) return atSample(index)
+    if (after.dist_m - distM < 1) return atSample(index + 1)
+    const known = before.ele_m !== null && after.ele_m !== null
+    const ele_m = known ? before.ele_m! + (after.ele_m! - before.ele_m!) * t : null
+    return { sample: { dist_m: distM, ele_m }, beforeIdx: index, afterIdx: index + 1 }
+  })
+}
+
+/** The profile between two cuts, counted from the first. */
+function profileBetween(profile: RouteElevationPoint[], from: ProfileCut, to: ProfileCut): RouteElevationPoint[] {
+  const samples =
+    from.sample === to.sample
+      ? [from.sample]
+      : [from.sample, ...profile.slice(from.afterIdx, to.beforeIdx + 1), to.sample]
+  return samples.map(p => ({ dist_m: p.dist_m - from.sample.dist_m, ele_m: p.ele_m }))
+}
+
 /**
  * Splits a segment into one leg per pair of neighbouring waypoints. The joined
  * legs have the same line, profile and totals as the segment.
@@ -141,23 +174,23 @@ export function splitAtWaypoints(segment: RouteSegment, waypoints: RouteWaypoint
 
   // Only the outer legs have approaches.
   const profile = extractElevationProfile(segment.elevation_profile)
-  const axisEndM = segmentLengthM(segment)
-  const { beforeM, afterM } = approachLengthsM(segment)
-  const networkM = Math.max(0, axisEndM - beforeM - afterM)
+  const [placed] = placeSegments([segment])
+  const { lengthM: axisEndM, lineStartM, lineLengthM } = placed
+  const verticesM = vertexDistancesM(placed)
   const axisM = bounds.map((vertex, i) => {
     if (i === 0) return 0
     if (i === legCount) return axisEndM
-    return beforeM + (lineM > 0 ? cumulative[vertex] / lineM : i / legCount) * networkM
+    return lineM > 0 ? verticesM[vertex] : lineStartM + (i / legCount) * lineLengthM
   })
   const networkAxisM = bounds.map(vertex => (lineM > 0 ? (cumulative[vertex] / lineM) * segment.distance_m : 0))
-  const profileIdx = profile && axisM.map(distM => profileIdxAtDist(distM, profile))
+  const profileCuts = profile && cutProfile(profile, axisM)
 
   const legs = waypoints.slice(1).map((_, i) => {
-    const legProfile = profile && profileIdx ? profile.slice(profileIdx[i], profileIdx[i + 1] + 1) : null
+    const legProfile = profile && profileCuts && profileBetween(profile, profileCuts[i], profileCuts[i + 1])
     const geometry = coords.slice(bounds[i], bounds[i + 1] + 1)
     const elevations = legProfile ? legProfile.map(p => p.ele_m) : geometry.map(c => c[2])
     return {
-      profile: legProfile?.map(p => ({ dist_m: p.dist_m - legProfile[0].dist_m, ele_m: p.ele_m })) ?? null,
+      profile: legProfile ?? null,
       geometry,
       share: lineM > 0 ? (cumulative[bounds[i + 1]] - cumulative[bounds[i]]) / lineM : 1 / legCount,
       climb: climbAndDescent(elevations),

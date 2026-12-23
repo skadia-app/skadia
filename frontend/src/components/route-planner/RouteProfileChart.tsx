@@ -16,11 +16,10 @@ import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
 import type { RouteStats } from '@/hooks/useRoutePlanner'
 import { useECharts } from '@/hooks/useECharts'
 import { isDrawn } from '@/hooks/routePlanner/geometry'
-import { placeSegments } from '@/hooks/routePlanner/routeAxis'
+import { placeSegments, vertexDistancesM } from '@/hooks/routePlanner/routeAxis'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
 import { SummitBadge } from './SummitBadge'
-import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { escapeHtml } from '@/lib/html'
 import { highwayLabel, surfaceGroupKey, surfaceGroupLabel } from '@/lib/surfaceConstants'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -172,6 +171,12 @@ function formatGrade(grade: number): string {
   return `${sign}${grade.toFixed(1)} %`
 }
 
+/** The grade in the tooltip. A gap has none. */
+function gradeMarkup({ elevation, grade }: ProfilePoint): string {
+  if (elevation === null) return '<strong style="color:#f9fafb">—</strong>'
+  return `<strong style="color:${gradeColor(grade)}">${formatGrade(grade)}</strong>`
+}
+
 interface DistRangeWaySurface {
   startDistM: number
   endDistM: number
@@ -220,7 +225,9 @@ export function normalizeRouteProfileInput(
     }
     if (distM === null) continue
 
-    const elevation = finiteElevation(record.ele_m) ?? finiteElevation(record.elevation)
+    // A null is a gap and stays. Only without a usable value does the older field count.
+    let elevation = finiteElevation(record.ele_m)
+    if (elevation === undefined) elevation = finiteElevation(record.elevation)
     if (elevation === undefined) continue
 
     out.push({ dist_m: distM, ele_m: elevation })
@@ -235,18 +242,16 @@ export function normalizeRouteProfileInput(
  */
 export function buildSubSegmentRanges(segments: RouteSegment[]): DistRangeWaySurface[] {
   const out: DistRangeWaySurface[] = []
-  for (const { segment: seg, startM, lengthM, lineStartM, lineLengthM } of placeSegments(segments)) {
+  for (const placed of placeSegments(segments)) {
+    const { segment: seg, startM, lengthM, lineStartM } = placed
     const subs = seg.sub_segments
     if (subs && subs.length > 0) {
       // The stored distances of the way details leave out the first partial way.
-      const cumulative = cumulativeDistancesM(seg.geometry?.coordinates ?? [])
-      const scale = lineLengthM / (cumulative.at(-1) || 1)
+      const distancesM = vertexDistancesM(placed)
       for (const sub of subs) {
-        const from = (cumulative[sub.from_idx] ?? 0) * scale
-        const to = (cumulative[sub.to_idx] ?? cumulative.at(-1) ?? 0) * scale
         out.push({
-          startDistM: lineStartM + from,
-          endDistM: lineStartM + to,
+          startDistM: distancesM[sub.from_idx] ?? lineStartM,
+          endDistM: distancesM[sub.to_idx] ?? distancesM.at(-1) ?? lineStartM,
           highway: sub.highway,
           surface: sub.surface,
         })
@@ -395,7 +400,7 @@ function RouteProfileChart({
               <div style="font-size:11px;line-height:1.7">
                 <div style="margin-bottom:2px"><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.distance')}:</span> <strong style="color:#f9fafb">${formatDistanceCompact(pt.distanceKm * 1000)}</strong></div>
                 <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.elevation')}:</span> <strong style="color:#f9fafb">${pt.elevation !== null ? formatElevation(pt.elevation) : '—'}</strong></div>
-                <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.grade')}:</span> <strong style="color:${gradeColor(pt.grade)}">${formatGrade(pt.grade)}</strong></div>
+                <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.grade')}:</span> ${gradeMarkup(pt)}</div>
                 ${wayLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.wayType')}:</span> <strong style="color:#f9fafb">${escapeHtml(wayLabel)}</strong></div>` : ''}
                 ${surfaceLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.surface')}:</span> <strong style="color:#f9fafb">${escapeHtml(surfaceLabel)}</strong></div>` : ''}
                 ${!ws && pt.isOffroad ? `<div><span style="color:#a78bfa">${t('routePlanner.profileChart.offroad')}</span></div>` : ''}
