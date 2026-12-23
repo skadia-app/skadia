@@ -14,15 +14,18 @@ import (
 type AssemblyChange struct {
 	Change
 	Definitions []AssemblyDefinition `json:"definitions,omitempty"`
+	Actions     []AssemblyAction     `json:"actions,omitempty"`
 	Statuses    []StatusChange       `json:"statuses,omitempty"`
 }
 
 type AssemblyHistory struct {
-	Changes   []Change        `json:"changes"`
-	Statuses  []StatusChange  `json:"statuses"`
-	Timeline  Timeline        `json:"timeline"`
-	Lifecycle Lifecycle       `json:"-"`
-	Issues    []AssemblyIssue `json:"issues"`
+	Changes   []Change               `json:"changes"`
+	Statuses  []StatusChange         `json:"statuses"`
+	Timeline  Timeline               `json:"timeline"`
+	Lifecycle Lifecycle              `json:"-"`
+	Events    []AssemblyEvent        `json:"events"`
+	Fills     map[string]FillSummary `json:"fills"`
+	Issues    []AssemblyIssue        `json:"issues"`
 	displaced []displacement
 }
 
@@ -36,6 +39,7 @@ type assemblyReplay struct {
 	// a layout of its own. It never decides whether a mount is valid.
 	layouts     catalog.Registry
 	history     AssemblyHistory
+	work        assemblyWork
 	definitions map[Target]AssemblyDefinition
 	mounts      map[string]Move
 	// stated holds the projections a journal states itself. Those that follow
@@ -54,6 +58,8 @@ func newAssemblyReplay(registry, layouts catalog.Registry, initial map[Target]As
 		registry: registry, layouts: layouts, definitions: initial, mounts: map[string]Move{}, stated: map[string]map[string]string{}, placed: map[string]ContradictingEntry{}, children: map[Target]map[string]bool{},
 		issues: map[string]map[AssemblyIssue]bool{}, recheck: map[string]bool{},
 	}
+	r.history.Fills = map[string]FillSummary{}
+	r.work.known = map[localPosition]bool{}
 	return r
 }
 
@@ -87,6 +93,7 @@ func replayAssemblies(registry, layouts catalog.Registry, changes []AssemblyChan
 	if err != nil {
 		return AssemblyHistory{}, err
 	}
+	r.checkWorkAvailability()
 	return r.history, nil
 }
 
@@ -110,6 +117,7 @@ func (r *assemblyReplay) apply(op AssemblyChange) error {
 				return fmt.Errorf("template %q incompatible with %q", d.Template.Key, d.TypeKey)
 			}
 		}
+		r.checkDefinition(c, d)
 		r.definitions[d.Target] = d
 	}
 	for _, s := range op.Statuses {
@@ -123,6 +131,9 @@ func (r *assemblyReplay) apply(op AssemblyChange) error {
 		if err := r.resolveMounts(&c, op.Definitions); err != nil {
 			return err
 		}
+	}
+	if err := r.applyWork(c, op); err != nil {
+		return err
 	}
 	r.history.Changes = append(r.history.Changes, c)
 	return nil
