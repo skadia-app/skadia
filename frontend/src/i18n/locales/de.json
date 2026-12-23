@@ -6567,7 +6567,9 @@
       }
     },
     "catalog": {
-      "otherTypes": "Weitere Teiletypen"
+      "otherTypes": "Weitere Teiletypen",
+      "discardConfirm": "Verwerfen",
+      "discardCancel": "Weiter bearbeiten"
     },
     "costs": {
       "fields": {
@@ -6743,6 +6745,10 @@
         "receipt": "Beleg",
         "maintenanceTask": "Wartungsplanung",
         "serviceRemoved": "Früheren Wartungseintrag löschen"
+      },
+      "unsaved": {
+        "title": "Änderungen verwerfen?",
+        "message": "Nicht gespeicherte Eingaben gehen verloren."
       }
     },
     "parts": {

@@ -6567,7 +6567,9 @@
       }
     },
     "catalog": {
-      "otherTypes": "Otros tipos de pieza"
+      "otherTypes": "Otros tipos de pieza",
+      "discardConfirm": "Descartar",
+      "discardCancel": "Seguir editando"
     },
     "costs": {
       "fields": {
@@ -6743,6 +6745,10 @@
         "receipt": "Justificante",
         "maintenanceTask": "Planificación del mantenimiento",
         "serviceRemoved": "Eliminar entrada de mantenimiento anterior"
+      },
+      "unsaved": {
+        "title": "¿Descartar cambios?",
+        "message": "Se perderán las entradas no guardadas."
       }
     },
     "parts": {

@@ -6567,7 +6567,9 @@
       }
     },
     "catalog": {
-      "otherTypes": "Altri tipi di componenti"
+      "otherTypes": "Altri tipi di componenti",
+      "discardConfirm": "Scarta",
+      "discardCancel": "Continua a modificare"
     },
     "costs": {
       "fields": {
@@ -6743,6 +6745,10 @@
         "receipt": "Giustificativo",
         "maintenanceTask": "Pianificazione della manutenzione",
         "serviceRemoved": "Elimina voce di manutenzione precedente"
+      },
+      "unsaved": {
+        "title": "Scartare le modifiche?",
+        "message": "Gli input non salvati andranno persi."
       }
     },
     "parts": {

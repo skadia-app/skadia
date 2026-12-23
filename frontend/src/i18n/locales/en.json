@@ -6567,7 +6567,9 @@
       }
     },
     "catalog": {
-      "otherTypes": "Other part types"
+      "otherTypes": "Other part types",
+      "discardConfirm": "Discard",
+      "discardCancel": "Keep editing"
     },
     "costs": {
       "fields": {
@@ -6743,6 +6745,10 @@
         "receipt": "Receipt",
         "maintenanceTask": "Maintenance plan",
         "serviceRemoved": "Delete earlier maintenance entry"
+      },
+      "unsaved": {
+        "title": "Discard changes?",
+        "message": "Unsaved input will be lost."
       }
     },
     "parts": {
