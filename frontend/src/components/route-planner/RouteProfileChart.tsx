@@ -16,11 +16,10 @@ import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
 import type { RouteStats } from '@/hooks/useRoutePlanner'
 import { useECharts } from '@/hooks/useECharts'
 import { isDrawn } from '@/hooks/routePlanner/geometry'
-import { placeSegments } from '@/hooks/routePlanner/routeAxis'
+import { placeSegments, vertexDistancesM } from '@/hooks/routePlanner/routeAxis'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
 import { SummitBadge } from './SummitBadge'
-import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { escapeHtml } from '@/lib/html'
 import { highwayLabel, surfaceGroupKey, surfaceGroupLabel } from '@/lib/surfaceConstants'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -235,18 +234,16 @@ export function normalizeRouteProfileInput(
  */
 export function buildSubSegmentRanges(segments: RouteSegment[]): DistRangeWaySurface[] {
   const out: DistRangeWaySurface[] = []
-  for (const { segment: seg, startM, lengthM, lineStartM, lineLengthM } of placeSegments(segments)) {
+  for (const placed of placeSegments(segments)) {
+    const { segment: seg, startM, lengthM, lineStartM } = placed
     const subs = seg.sub_segments
     if (subs && subs.length > 0) {
       // The stored distances of the way details leave out the first partial way.
-      const cumulative = cumulativeDistancesM(seg.geometry?.coordinates ?? [])
-      const scale = lineLengthM / (cumulative.at(-1) || 1)
+      const distancesM = vertexDistancesM(placed)
       for (const sub of subs) {
-        const from = (cumulative[sub.from_idx] ?? 0) * scale
-        const to = (cumulative[sub.to_idx] ?? cumulative.at(-1) ?? 0) * scale
         out.push({
-          startDistM: lineStartM + from,
-          endDistM: lineStartM + to,
+          startDistM: distancesM[sub.from_idx] ?? lineStartM,
+          endDistM: distancesM[sub.to_idx] ?? distancesM.at(-1) ?? lineStartM,
           highway: sub.highway,
           surface: sub.surface,
         })

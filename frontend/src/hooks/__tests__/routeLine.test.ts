@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { buildCombinedProfileFromSegments } from '../routePlanner/geometry'
+import { boundsOfRange, positionAtDistance, routeLineOf } from '../routePlanner/routeLine'
+import { makeSegment, makeWpList } from './useRoutePlanner.test-support'
+
+// One degree of latitude along a meridian.
+const [, DEGREE_M] = cumulativeDistancesM([
+  [11, 0],
+  [11, 1],
+])
+const line = (...metres: number[]) => metres.map(m => [11, m / DEGREE_M])
+const flat = (...metres: number[]): RouteElevationPoint[] => metres.map(dist_m => ({ dist_m, ele_m: 500 }))
+const leg = (from: string, to: string, metres: number[], changes: Partial<RouteSegment> = {}) => ({
+  ...makeSegment(from, to, metres.at(-1)! - metres[0], line(...metres)),
+  ...changes,
+})
+const metresAt = (route: NonNullable<ReturnType<typeof routeLineOf>>, distM: number) =>
+  positionAtDistance(route, distM)[1] * DEGREE_M
+
+describe('routeLineOf', () => {
+  it('has no line without elevations or without a way', () => {
+    const segments = [leg('a', 'b', [0, 1000])]
+    expect(routeLineOf(segments, makeWpList('a', 'b'), null)).toBeNull()
+    expect(routeLineOf(segments, makeWpList('a', 'b'), [])).toBeNull()
+    expect(routeLineOf([], [], flat(0, 1000))).toBeNull()
+  })
+
+  it('finds places between the points of the line, no matter where the profile has samples', () => {
+    const route = routeLineOf([leg('a', 'b', [0, 100, 1000])], makeWpList('a', 'b'), flat(0, 700, 1000))!
+    for (const distM of [0, 50, 100, 640, 1000]) expect(metresAt(route, distM)).toBeCloseTo(distM, 3)
+    expect(metresAt(route, -20)).toBe(0)
+    expect(metresAt(route, 1200)).toBeCloseTo(1000, 3)
+  })
+
+  it('follows the order of the waypoints', () => {
+    const segments = [leg('b', 'c', [1000, 3000]), leg('a', 'b', [0, 1000])]
+    const route = routeLineOf(segments, makeWpList('a', 'b', 'c'), flat(0, 3000))!
+    expect(metresAt(route, 400)).toBeCloseTo(400, 3)
+    expect(metresAt(route, 2100)).toBeCloseTo(2100, 3)
+  })
+
+  it('runs over the approaches, or leaves them out when the lengths do', () => {
+    const approaches = { approach_from: line(0, 500), approach_to: line(1500, 1700) }
+    const withApproaches = leg('a', 'b', [500, 1500], { ...approaches, total_distance_m: 1700 })
+    const covered = routeLineOf([withApproaches], makeWpList('a', 'b'), flat(0, 1700))!
+    for (const distM of [0, 200, 500, 900, 1600, 1700]) expect(metresAt(covered, distM)).toBeCloseTo(distM, 3)
+
+    const onlyWay = leg('a', 'b', [500, 1500], { ...approaches, total_distance_m: 1000 })
+    const uncovered = routeLineOf([onlyWay], makeWpList('a', 'b'), flat(0, 1000))!
+    for (const distM of [0, 200, 1000]) expect(metresAt(uncovered, distM)).toBeCloseTo(500 + distM, 3)
+  })
+
+  it('runs over approaches that only the saved profile covers', () => {
+    const old = leg('a', 'b', [500, 1500], { approach_from: line(0, 500) })
+    const route = routeLineOf([old], makeWpList('a', 'b'), flat(0, 500, 1500))!
+    for (const distM of [0, 250, 500, 1000, 1500]) expect(metresAt(route, distM)).toBeCloseTo(distM, 3)
+
+    const withNext = routeLineOf([old, leg('b', 'c', [1500, 2500])], makeWpList('a', 'b', 'c'), flat(0, 2500))!
+    for (const distM of [0, 500, 2000, 2500]) expect(metresAt(withNext, distM)).toBeCloseTo(distM, 3)
+  })
+
+  it('is not stretched by a last leg without a length', () => {
+    const segments = [
+      leg('a', 'b', [0, 1000], { elevation_profile: flat(0, 1000) }),
+      leg('b', 'c', [1000, 2000]),
+      leg('c', 'd', [2000, 2000]),
+    ]
+    const places = makeWpList('a', 'b', 'c', 'd')
+    const profile = buildCombinedProfileFromSegments(segments, places)!
+    expect(profile.at(-1)).toEqual({ dist_m: expect.closeTo(2000, 3), ele_m: null })
+    const route = routeLineOf(segments, places, profile)!
+    for (const distM of [500, 1000, 1500, 2000]) expect(metresAt(route, distM)).toBeCloseTo(distM, 3)
+  })
+
+  it('spreads a saved profile of a slightly different length over the whole line', () => {
+    const route = routeLineOf([leg('a', 'b', [0, 1000])], makeWpList('a', 'b'), flat(0, 980))!
+    expect(metresAt(route, 490)).toBeCloseTo(500, 3)
+    expect(metresAt(route, 980)).toBeCloseTo(1000, 3)
+  })
+})
+
+describe('boundsOfRange', () => {
+  const corner = leg('a', 'b', [0, 1000], {
+    geometry: { type: 'LineString', coordinates: [...line(0, 500), [11.001, 500 / DEGREE_M]] },
+    distance_m: 500 + 0.001 * DEGREE_M,
+  })
+  const route = routeLineOf([corner], makeWpList('a', 'b'), flat(0, corner.distance_m))!
+
+  it('covers the line between both distances, in either order', () => {
+    const bounds = boundsOfRange(route, 200, corner.distance_m)!
+    expect(bounds[0]).toBeCloseTo(11, 9)
+    expect(bounds[1] * DEGREE_M).toBeCloseTo(200, 3)
+    expect(bounds[2]).toBeCloseTo(11.001, 9)
+    expect(bounds[3] * DEGREE_M).toBeCloseTo(500, 3)
+    expect(boundsOfRange(route, corner.distance_m, 200)).toEqual(bounds)
+  })
+
+  it('has none for a single place', () => {
+    expect(boundsOfRange(route, 300, 300)).toBeNull()
+  })
+})

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { RouteSegment } from '@/api/routes'
 import { buildProfile, buildSubSegmentRanges } from '@/components/route-planner/RouteProfileChart'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
-import { buildProfileToCoordMap } from '../profileToCoordMap'
 import { segmentsInWaypointOrder, segmentTotals } from '../routePlanner/geometry'
 import { joinProfiles, placeSegments, segmentLengthM } from '../routePlanner/routeAxis'
+import { positionAtDistance, routeLineOf } from '../routePlanner/routeLine'
 import { makeWpList } from './useRoutePlanner.test-support'
 
 // One degree of latitude along a meridian.
@@ -14,6 +14,12 @@ const DEGREE_M = cumulativeDistancesM([
 ])[1]
 const point = (metres: number) => [11, metres / DEGREE_M]
 const line = (...metres: number[]) => metres.map(point)
+/** Metres from the start to the place on the map for each distance in the chart. */
+const metresAt = (segments: RouteSegment[], ...distancesM: number[]) => {
+  const places = makeWpList('a', 'b', 'c')
+  const route = routeLineOf(segments, places, joinProfiles(placeSegments(segments)))!
+  return distancesM.map(distM => Math.round(positionAtDistance(route, distM)[1] * DEGREE_M))
+}
 const flat = (...metres: number[]) => metres.map(dist_m => ({ dist_m, ele_m: 100 + dist_m / 100 }))
 
 /** 500 m approach, 1000 m way and 500 m drawn line. */
@@ -61,9 +67,7 @@ describe('distance axis of a route', () => {
       { startDistM: 1500, endDistM: 2000, highway: 'offroad' },
     ])
 
-    const mapped = buildProfileToCoordMap(segments, makeWpList('a', 'b', 'c'))!
-    expect(mapped.profile).toEqual(profile)
-    expect(mapped.map.map(i => mapped.coords[i])).toEqual(line(0, 500, 1000, 1500, 2000))
+    expect(metresAt(segments, 0, 500, 1000, 1500, 2000)).toEqual([0, 500, 1000, 1500, 2000])
   })
 
   it('does not count approaches that the profile leaves out', () => {
@@ -76,17 +80,7 @@ describe('distance axis of a route', () => {
       [0, 0],
       [1000, 1000],
     ])
-    const mapped = buildProfileToCoordMap([routed, drawn], makeWpList('a', 'b', 'c'))!
-    expect(mapped.map.map(i => mapped.coords[i])).toEqual(line(500, 1000, 1500, 2000))
-  })
-
-  it('finds the map position by distance on a line with fewer points than the profile', () => {
-    const [, drawn] = approachWayDrawn()
-    drawn.geometry = { type: 'LineString', coordinates: line(0, 100, 1000) }
-    drawn.distance_m = 1000
-    drawn.elevation_profile = flat(0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000)
-
-    expect(buildProfileToCoordMap([drawn], makeWpList('b', 'c'))!.map).toEqual([0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2])
+    expect(metresAt([routed, drawn], 0, 500, 1000, 1500)).toEqual([500, 1000, 1500, 2000])
   })
 
   it('places way details where they lie on the line, after a partial first way', () => {
@@ -113,11 +107,7 @@ describe('distance axis of a route', () => {
       { dist_m: 1500, ele_m: 100 },
       { dist_m: 2000, ele_m: 105 },
     ])
-    const mapped = buildProfileToCoordMap(segments, makeWpList('a', 'b', 'c'))!
-    expect(mapped.profile).toEqual(profile)
-    expect(mapped.map).toHaveLength(4)
-    expect(mapped.coords[mapped.map[0]]).toEqual(point(0))
-    expect(mapped.coords[mapped.map[2]]).toEqual(point(1500))
+    expect(metresAt(segments, 0, 400, 1500, 2000)).toEqual([0, 400, 1500, 2000])
   })
 
   it('does not connect the elevations across the part of a segment that has none', () => {

@@ -153,6 +153,34 @@ describe('splitAtWaypoints', () => {
     expect(joined.sub_segments!.at(-1)!.to_dist_m).toBeCloseTo(cumulative[10], 6)
   })
 
+  it('ends the legs at their waypoints also where the profile has few samples or none', () => {
+    const profile = [0, 2, 6, 10].map((vertex, i) => ({ dist_m: cumulative[vertex], ele_m: [500, 520, null, 580][i] }))
+    const sparse = splitAtWaypoints({ ...segment, elevation_profile: profile }, waypoints, [1, 7])
+
+    const lengths = placeSegments(sparse).map(({ lengthM }) => lengthM)
+    for (const [i, lengthM] of lengths.entries()) expect(lengthM).toBeCloseTo(cumulative[[1, 6, 3][i]], 6)
+    expect(joinProfiles(placeSegments(sparse))!.map(p => p.ele_m && Math.round(p.ele_m))).toEqual([
+      500,
+      510,
+      520,
+      null,
+      null,
+      580,
+    ])
+  })
+
+  it('keeps a step in the elevations at a cut', () => {
+    const step = [500, 520, 560, 570].map((ele_m, i) => ({ dist_m: cumulative[[0, 5, 5, 10][i]], ele_m }))
+    const legsAtStep = splitAtWaypoints({ ...segment, elevation_profile: step }, makeWpList('start', 'a', 'end'), [5])
+    expect(joinProfiles(placeSegments(legsAtStep))!.map(p => p.ele_m)).toEqual([500, 520, 560, 570])
+  })
+
+  it('keeps a gap that begins with the last sample', () => {
+    const profile = [500, 520, 560, null].map((ele_m, i) => ({ dist_m: cumulative[[0, 5, 10, 10][i]], ele_m }))
+    const legs = splitAtWaypoints({ ...segment, elevation_profile: profile }, makeWpList('start', 'a', 'end'), [5])
+    expect(joinProfiles(placeSegments(legs))!.map(p => p.ele_m)).toEqual([500, 520, 560, null])
+  })
+
   it('shares the climb by distance without elevation data', () => {
     const flat = splitAtWaypoints({ ...segment, elevation_profile: null }, waypoints, [5, 6])
     expect(flat.map(leg => Math.round(leg.elevation_gain))).toEqual([50, 10, 40])
