@@ -408,13 +408,15 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 		return fmt.Errorf("update effort ranks: %w", err)
 	}
 
-	// Update effort_count and athlete_count: public canonical efforts only.
+	// Like the leaderboard, the counts leave out a traversal whose counting
+	// recording is not public, even if another recording of it is.
 	_, err = tx.Exec(ctx, `
 		WITH canonical AS (
 			SELECT se.user_id,
+			       a.visibility,
 			       `+canonicalEffortRankSQL("a", "")+` AS canonical_rank
 			FROM segment_efforts se
-			JOIN activities a ON a.id = se.activity_id AND a.visibility = 'public'
+			JOIN activities a ON a.id = se.activity_id
 			LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
 			LEFT JOIN recording_groups rg ON rg.id = rgm.group_id
 			WHERE se.segment_id = $1
@@ -422,10 +424,10 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 		)
 		UPDATE segments SET
 			effort_count = (
-				SELECT COUNT(*) FROM canonical WHERE canonical_rank = 1
+				SELECT COUNT(*) FROM canonical WHERE canonical_rank = 1 AND visibility = 'public'
 			),
 			athlete_count = (
-				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE canonical_rank = 1
+				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE canonical_rank = 1 AND visibility = 'public'
 			)
 		WHERE id = $1`, segmentID)
 	if err != nil {
