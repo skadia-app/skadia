@@ -665,31 +665,34 @@ func sanitizedSegmentRecalculationErrorMessage(errText string) string {
 	return "activity recalculation failed"
 }
 
+// listedSegmentJobsSQL selects the segment recalculations of the @users that
+// a job list may show.
+const listedSegmentJobsSQL = `
+	SELECT r.id,
+	       r.actor_user_id AS user_id,
+	       'segment_recalculation' AS job_type,
+	       r.segment_id::text AS entity_id,
+	       COALESCE(NULLIF(r.metadata->>'entity_name', ''), s.name) AS entity_name,
+	       CASE WHEN r.status = 'queued' THEN 'running' ELSE r.status END AS status,
+	       'recalculation' AS phase,
+	       LEAST(r.total_activities, r.processed_activities + r.failed_activities)::bigint AS progress_current,
+	       r.total_activities::bigint AS progress_total,
+	       COALESCE(r.started_at, r.created_at) AS started_at,
+	       r.completed_at AS finished_at,
+	       NULL::text AS error
+	FROM segment_recalculation_runs r
+	JOIN segments s ON s.id = r.segment_id
+	WHERE r.actor_user_id = ANY(@users::uuid[])
+	  AND r.metadata->>'visibility' = 'user_visible'
+	  AND (
+	        r.status IN ('queued', 'running')
+	        OR (r.status IN ('completed', 'failed')
+	            AND r.completed_at > NOW() - INTERVAL '5 minutes')
+	      )`
+
 func (db *DB) ListActiveSegmentRecalculationJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT r.id,
-		       COALESCE(r.actor_user_id, $1::uuid)::text AS user_id,
-		       'segment_recalculation' AS job_type,
-		       r.segment_id::text AS entity_id,
-		       COALESCE(NULLIF(r.metadata->>'entity_name', ''), s.name) AS entity_name,
-		       CASE WHEN r.status = 'queued' THEN 'running' ELSE r.status END AS status,
-		       'recalculation' AS phase,
-		       LEAST(r.total_activities, r.processed_activities + r.failed_activities)::bigint AS progress_current,
-		       r.total_activities::bigint AS progress_total,
-		       COALESCE(r.started_at, r.created_at) AS started_at,
-		       r.completed_at AS finished_at,
-		       NULL::text AS error
-		FROM segment_recalculation_runs r
-		JOIN segments s ON s.id = r.segment_id
-		WHERE r.actor_user_id = $1
-		  AND r.metadata->>'visibility' = 'user_visible'
-		  AND (
-		        r.status IN ('queued', 'running')
-		        OR (r.status IN ('completed', 'failed')
-		            AND r.completed_at > NOW() - INTERVAL '5 minutes')
-		      )
-		ORDER BY COALESCE(r.started_at, r.created_at) DESC
-	`, userID)
+	rows, err := db.Pool.Query(ctx, listedSegmentJobsSQL+`
+		ORDER BY COALESCE(r.started_at, r.created_at) DESC`, pgx.StrictNamedArgs{"users": []string{userID}})
 	if err != nil {
 		return nil, fmt.Errorf("list active segment recalculation jobs: %w", err)
 	}

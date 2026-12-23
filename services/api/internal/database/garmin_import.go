@@ -114,7 +114,7 @@ func (db *DB) FailGarminImportJob(ctx context.Context, jobID string, errs []stri
 // ListActiveGarminImportJobs gibt laufende (und kürzlich abgeschlossene) Garmin-Import-Jobs
 // im BackgroundJob-Format zurück, damit sie in der Statusleiste erscheinen.
 func (db *DB) ListActiveGarminImportJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
-	return db.listActiveImportJobs(ctx, userID, "garmin_import_jobs", "Garmin-Import", "garmin_import")
+	return db.listActiveImportJobs(ctx, userID, listedGarminImportJobsSQL, "Garmin-Import", "garmin_import")
 }
 
 // --- Garmin IDs on activities / gear ---

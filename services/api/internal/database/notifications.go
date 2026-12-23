@@ -135,15 +135,19 @@ func (db *DB) ListNotifications(ctx context.Context, userID string, limit int) (
 
 // GetUnreadCount returns the number of unread notifications for a user.
 func (db *DB) GetUnreadCount(ctx context.Context, userID string) (int, error) {
-	var count int
-	err := db.Pool.QueryRow(ctx,
-		"SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND NOT read",
-		userID,
-	).Scan(&count)
+	counts, err := db.UnreadCounts(ctx, []string{userID})
+	return counts[userID], err
+}
+
+// UnreadCounts returns GetUnreadCount of several users. Users without unread
+// notifications are missing from the result.
+func (db *DB) UnreadCounts(ctx context.Context, userIDs []string) (map[string]int, error) {
+	counts, err := db.countByUser(ctx,
+		"SELECT user_id::text, COUNT(*) FROM notifications WHERE user_id = ANY($1::uuid[]) AND NOT read GROUP BY user_id", userIDs)
 	if err != nil {
-		return 0, fmt.Errorf("get unread count: %w", err)
+		return nil, fmt.Errorf("get unread count: %w", err)
 	}
-	return count, nil
+	return counts, nil
 }
 
 // MarkRead marks a single notification as read, checking ownership.

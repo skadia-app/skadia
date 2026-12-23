@@ -335,8 +335,9 @@ export function useActiveJobs() {
     queryKey: ['active-jobs'],
     queryFn: fetchActiveJobs,
     select: selectDisplayJobs,
-    // SSE delivers data every 5s via setQueryData. This 120s poll is a safety net
-    // for edge cases (suspended tabs, SSE failure, leader crash).
+    // SSE delivers changes within about 5s and a full snapshot every 60s via
+    // setQueryData. This 120s poll is a safety net for edge cases (suspended
+    // tabs, SSE failure, leader crash).
     refetchInterval: 120_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
