@@ -5,6 +5,7 @@ import { DayPicker, useDayPicker } from 'react-day-picker'
 import { presetToRange, yearOf, type RangePreset } from '@/lib/accountDay'
 import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
 import { dateFnsLocaleForLanguage } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import 'react-day-picker/style.css'
 import type { DateRange } from 'react-day-picker'
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
@@ -170,6 +171,8 @@ interface DateRangePickerProps {
   /** Hide the picker's own trigger button — only the popover renders.
    *  Caller is responsible for mounting/unmounting the component to control visibility. */
   triggerless?: boolean
+  /** Side of the button the popover is anchored to on wide screens. */
+  align?: 'left' | 'right'
   /** Called when the popover closes (outside click, ESC, range completion).
    *  Lets a parent dismiss the wrapper. */
   onClose?: () => void
@@ -187,6 +190,7 @@ export default function DateRangePicker({
   onChange,
   defaultOpen,
   triggerless,
+  align = 'right',
   onClose,
 }: DateRangePickerProps) {
   const { t, i18n } = useTranslation()
@@ -236,9 +240,17 @@ export default function DateRangePicker({
       )}
 
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-20 bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-800 flex">
+        <div
+          className={cn(
+            'z-50 flex flex-col bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-800',
+            // Next to the button there is only room on wide screens.
+            'fixed inset-x-2 bottom-2 mx-auto w-fit max-h-[85dvh] overflow-y-auto',
+            'xl:absolute xl:inset-x-auto xl:bottom-auto xl:top-full xl:mt-1 xl:mx-0 xl:w-max xl:z-20 xl:max-h-none xl:overflow-visible xl:flex-row',
+            align === 'left' ? 'xl:left-0' : 'xl:right-0',
+          )}
+        >
           {/* Shortcuts */}
-          <div className="flex flex-col justify-center gap-0.5 p-2 border-r border-neutral-100 dark:border-neutral-800 min-w-36">
+          <div className="flex flex-wrap justify-center gap-0.5 p-2 border-b border-neutral-100 dark:border-neutral-800 min-w-36 xl:flex-col xl:flex-nowrap xl:border-b-0 xl:border-r">
             {SHORTCUTS.map(s => (
               <button
                 key={s.key}
@@ -273,7 +285,7 @@ export default function DateRangePicker({
               // Hide default Nav arrows — our custom MonthYearCaption renders prev/next inline.
               Nav: HiddenNav,
             }}
-            className="p-3 text-sm"
+            className="p-3 text-sm [&_.rdp-months]:justify-center"
           />
         </div>
       )}

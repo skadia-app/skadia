@@ -98,13 +98,14 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
 
           {showPicker && (
             // Render the picker popover directly — no intermediate "Zeitraum" trigger.
-            <div data-testid="date-range-picker-wrapper" className="absolute top-full mt-1 right-0 z-30">
+            <div data-testid="date-range-picker-wrapper" className="absolute top-full mt-1 left-0 z-50 xl:z-30">
               <DateRangePicker
                 dateFrom={customFrom}
                 dateTo={customTo}
                 onChange={handleCustomChange}
                 defaultOpen
                 triggerless
+                align="left"
                 onClose={() => setShowPicker(false)}
               />
             </div>
