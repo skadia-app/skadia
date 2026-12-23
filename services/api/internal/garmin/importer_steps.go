@@ -362,7 +362,7 @@ func exportState(ctx context.Context, src ExportSource, now time.Time) string {
 			CalendarDate json.RawMessage `json:"calendarDate"`
 		} `json:"metaData"`
 	}
-	calendar := func(r record) string { return exportDay(r.CalendarDate, time.UTC) }
+	calendar := func(r record) string { return exportCalendarDay(r.CalendarDate) }
 	days := map[string]func(record) string{
 		udsGlob: calendar, sleepGlob: calendar, readinessGlob: calendar, loadGlob: calendar,
 		wellnessGlob: func(r record) string { return exportDay(r.StartTimestampGMT, now.Location()) },
@@ -381,7 +381,7 @@ func exportState(ctx context.Context, src ExportSource, now time.Time) string {
 			if r.MetaData == nil {
 				return ""
 			}
-			return exportDay(r.MetaData.CalendarDate, time.UTC)
+			return exportCalendarDay(r.MetaData.CalendarDate)
 		},
 	}
 	today, latest := now.Format(time.DateOnly), ""
@@ -853,7 +853,7 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 	// across files and separate imports. Count unique days for progress.
 	days := make(map[string]bool)
 	for pos, rec := range records {
-		calDate := exportDay(rec.CalendarDate, time.UTC)
+		calDate := exportCalendarDay(rec.CalendarDate)
 		if calDate == "" || (rec.Score == nil && rec.Level == nil && rec.SleepScore == nil &&
 			rec.RecoveryTime == nil && rec.AcwrFactorPercent == nil && rec.HRVFactorPercent == nil &&
 			rec.SleepHistoryFactorPercent == nil && rec.StressHistoryFactorPercent == nil &&
@@ -892,7 +892,7 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 
 	days := make(map[string]bool)
 	for pos, rec := range records {
-		calDate := exportDay(rec.CalendarDate, time.UTC)
+		calDate := exportCalendarDay(rec.CalendarDate)
 		if calDate == "" || (rec.DailyTrainingLoadAcute == nil && rec.DailyTrainingLoadChronic == nil &&
 			rec.AcwrPercent == nil && rec.AcwrStatus == nil) {
 			continue

@@ -87,9 +87,8 @@ func localInstant(wall time.Time, loc *time.Location) time.Time {
 	return t.UTC()
 }
 
-// exportDay returns the day of a field that holds a date or a time. An instant
-// counts for its day in loc. The time of a calendar field is local already and
-// takes time.UTC.
+// exportDay returns the day of a field that holds an instant or a date. An
+// instant counts for its day in loc.
 func exportDay(raw json.RawMessage, loc *time.Location) string {
 	text := exportTimeText(raw)
 	if d, err := time.Parse(time.DateOnly, text); err == nil {
@@ -99,6 +98,15 @@ func exportDay(raw json.RawMessage, loc *time.Location) string {
 		return at.In(loc).Format(time.DateOnly)
 	}
 	return ""
+}
+
+// exportCalendarDay returns the day of a field that names a local day. A time
+// in it is local already, so its offset does not move the day.
+func exportCalendarDay(raw json.RawMessage) string {
+	if at, err := time.Parse(time.RFC3339Nano, exportTimeText(raw)); err == nil {
+		return at.Format(time.DateOnly)
+	}
+	return exportDay(raw, time.UTC)
 }
 
 func observationTime(absolute, local json.RawMessage, loc *time.Location) time.Time {

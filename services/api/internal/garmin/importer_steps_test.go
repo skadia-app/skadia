@@ -2,9 +2,11 @@ package garmin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -482,6 +484,43 @@ func TestStepsImporter_PressureCalendarValidation(t *testing.T) {
 	rows, err := p.DB.GetHealthBloodPressure(t.Context(), p.UserID, "2026-01-01T00:00:00Z", "2026-12-31T23:59:59Z")
 	if err != nil || len(rows) != 3 || !rows[0].MeasuredAtUTC.Equal(time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC)) || !rows[1].MeasuredAtUTC.Equal(time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC)) || *rows[1].Systolic != 111 || !rows[2].MeasuredAtUTC.Equal(time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC)) {
 		t.Fatalf("pressure: %+v %v", rows, err)
+	}
+}
+
+// Every daily value of an export counts for the day as written.
+func TestStepsImporter_CalendarDatesWithOffset(t *testing.T) {
+	p := healthJSONUser(t)
+	if errs := runJSONArchive(t, p, map[string]string{
+		"DI_CONNECT/DI-Connect-Metrics/TrainingReadinessDTO_A.json": `[{"calendarDate":"2026-06-15T00:00:00+02:00","timestamp":"2026-06-15T05:00:00Z","score":70}]`,
+		loadFile + "A.json": `[{"calendarDate":"2026-06-15T00:00:00+02:00","timestamp":"2026-06-15T05:00:00Z","dailyTrainingLoadAcute":300}]`,
+	}); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	readiness, err := p.DB.GetHealthReadiness(t.Context(), p.UserID, "2026-06-01", "2026-06-30")
+	if err != nil || len(readiness) != 1 || readiness[0].CalendarDate != "2026-06-15" {
+		t.Errorf("readiness: %+v %v", readiness, err)
+	}
+	load, err := p.DB.GetHealthTrainingLoad(t.Context(), p.UserID, "2026-06-01", "2026-06-30")
+	if err != nil || len(load) != 1 || load[0].CalendarDate != "2026-06-15" {
+		t.Errorf("load: %+v %v", load, err)
+	}
+}
+
+// A calendar date with an offset names the day it is written with.
+func TestExportCalendarDay(t *testing.T) {
+	midnight := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC).UnixMilli()
+	for raw, want := range map[string]string{
+		`"2026-06-15"`:                    "2026-06-15",
+		`[2026,6,15]`:                     "2026-06-15",
+		`"2026-06-15T00:00:00.0"`:         "2026-06-15",
+		`"2026-06-15T00:00:00+02:00"`:     "2026-06-15",
+		`"2026-06-15T23:30:00.000-05:00"`: "2026-06-15",
+		strconv.FormatInt(midnight, 10):   "2026-06-15",
+		`"unknown"`:                       "",
+	} {
+		if got := exportCalendarDay(json.RawMessage(raw)); got != want {
+			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
 	}
 }
 
