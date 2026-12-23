@@ -6775,7 +6775,16 @@
     "rotation": {
       "every": "Alle {{limit}}",
       "noLimit": "Kein Wechselintervall festgelegt",
-      "members": "Ketten im Wechsel"
+      "members": "Ketten im Wechsel",
+      "state": {
+        "mountedElsewhere": "Anderswo montiert",
+        "attachedToAssembly": "An einer Baugruppe montiert"
+      },
+      "join": {
+        "mountedOn": "Montiert an {{name}}",
+        "presumedOn": "Vermutlich an {{name}}",
+        "inAssembly": "Gehört zur Baugruppe {{name}}"
+      }
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",

@@ -6775,7 +6775,16 @@
     "rotation": {
       "every": "Ogni {{limit}}",
       "noLimit": "Nessun intervallo di sostituzione impostato",
-      "members": "Catene a rotazione"
+      "members": "Catene a rotazione",
+      "state": {
+        "mountedElsewhere": "Montato altrove",
+        "attachedToAssembly": "Fissato a un gruppo"
+      },
+      "join": {
+        "mountedOn": "Montata su {{name}}",
+        "presumedOn": "Probabilmente su {{name}}",
+        "inAssembly": "Fa parte del gruppo {{name}}"
+      }
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",

@@ -6775,7 +6775,16 @@
     "rotation": {
       "every": "Tous les {{limit}}",
       "noLimit": "Aucun intervalle de remplacement défini",
-      "members": "Chaînes en alternance"
+      "members": "Chaînes en alternance",
+      "state": {
+        "mountedElsewhere": "Montée ailleurs",
+        "attachedToAssembly": "Fixée à un ensemble"
+      },
+      "join": {
+        "mountedOn": "Montée sur {{name}}",
+        "presumedOn": "Probablement sur {{name}}",
+        "inAssembly": "Fait partie de l’ensemble {{name}}"
+      }
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",

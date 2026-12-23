@@ -6775,7 +6775,16 @@
     "rotation": {
       "every": "Every {{limit}}",
       "noLimit": "No change interval set",
-      "members": "Chains taking turns"
+      "members": "Chains taking turns",
+      "state": {
+        "mountedElsewhere": "Mounted elsewhere",
+        "attachedToAssembly": "Attached to an assembly"
+      },
+      "join": {
+        "mountedOn": "Mounted on {{name}}",
+        "presumedOn": "Presumably on {{name}}",
+        "inAssembly": "Part of the assembly {{name}}"
+      }
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
