@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
@@ -17,7 +18,7 @@ function show(props: Partial<PartEditorProps> = {}, schema?: EffectiveGearSchema
   const review = vi.fn()
   const client = new QueryClient()
   if (schema) client.setQueryData(['gear-schema', 0], { schema, etag: 'w1' })
-  const view = (pending = false) => (
+  const view = (pending = false, more: Partial<PartEditorProps> = {}) => (
     <QueryClientProvider client={client}>
       <PartEditor
         at="2026-03-19T13:00:00Z"
@@ -29,10 +30,11 @@ function show(props: Partial<PartEditorProps> = {}, schema?: EffectiveGearSchema
         onReview={review}
         renderTime={() => null}
         {...props}
+        {...more}
       />
     </QueryClientProvider>
   )
-  const { rerender } = render(view())
+  const { rerender } = render(view(), { wrapper: MemoryRouter })
   return { review, view, rerender }
 }
 const set = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
@@ -534,4 +536,51 @@ it('asks what is added before where it goes and names the place on a mounted whe
   fireEvent.change(position, { target: { value: front.value } })
   expect(screen.getByRole('combobox', { name: 'Mount on' })).toHaveValue('part:Wheel A')
   expect(screen.getAllByRole('combobox', { name: 'Position' })[0]).toHaveDisplayValue('Brake rotor, front')
+})
+
+describe('A change the server refused', () => {
+  const issue = (code: string) => ({ key: code, code, target, severity: 'blocking' })
+  const refuse = async (review: ReturnType<typeof vi.fn>, refusal: object) => {
+    submit()
+    await act(async () => {
+      review.mock.lastCall?.[2](refusal)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+  }
+  const renderTime = () => <input aria-label="Date" />
+
+  it('shows the reason at the field that settles it until the entries change', async () => {
+    const { review } = show({ intent: 'retire', row: part, inventory: [part], renderTime })
+    await refuse(review, { issues: [issue('dependentOperation'), issue('dependentOperation')] })
+    const reason = screen.getByText(/A later recorded entry builds on the current state/)
+    expect(reason.closest('[data-error~="time"]')).toContainElement(screen.getByLabelText('Date'))
+    expect(document.activeElement).toContainElement(reason)
+    set('Reason (optional)', 'worn')
+    expect(screen.queryByText(/A later recorded entry/)).toBeNull()
+
+    const entry = { target: part.target, operationId: 'op-7' }
+    await refuse(review, { problem: { kind: 'invalid', reason: 'history', issues: [], entry } })
+    expect(screen.getByRole('link', { name: 'View entry' })).toHaveAttribute(
+      'href',
+      `/gear?tab=history&component=${part.target.id}&focus=op-7`,
+    )
+    expect(screen.getByText(/contradicts the recorded history/).closest('[data-error~="time"]')).not.toBeNull()
+  })
+
+  it('drops the reason with another time and keeps one without a field of its own', async () => {
+    const { review, rerender, view } = show({ intent: 'retire', row: part, inventory: [part], renderTime })
+    await refuse(review, { issues: [issue('exclusiveAlternative'), issue('somethingNew')] })
+    // Retiring offers no place to choose, so the reason stands above the buttons.
+    const place = screen.getByText('Another part already occupies this exclusive position.')
+    expect(place.closest('[data-error]')).toBeNull()
+    expect(screen.getByText('Review the affected item before proceeding.')).toBeInTheDocument()
+    rerender(view(false, { pastAt: '2026-03-01T00:00:00Z' }))
+    expect(screen.queryByText('Another part already occupies this exclusive position.')).toBeNull()
+  })
+
+  it('waits with the review while the records of the chosen time are read', () => {
+    show({ intent: 'retire', row: part, inventory: [part], waiting: true })
+    expect(screen.getByRole('button', { name: 'Review changes' })).toBeDisabled()
+    expect(screen.getByLabelText('Reason (optional)')).toBeEnabled()
+  })
 })

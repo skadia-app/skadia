@@ -16,14 +16,17 @@ import { IdentityFields } from './editor/IdentityFields'
 import type { CatalogChange } from './editor/OwnType'
 import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext } from './editor/plan'
 import { OccupiedPositions, type SwapOther } from './editor/PositionFields'
-import { nameOf } from './rows'
+import { ContradictedEntry } from './ContradictedEntry'
+import { refusalMessages, type Refusal } from './refusal'
+import { lookup, nameOf } from './rows'
 import { usePartActionLabel } from './usePartActionLabel'
 import { CopyChoices, Replacement } from './editor/Replacement'
 
 export type { PartEditorContext, PartEditorIntent } from './editor/plan'
 export interface PartEditorProps extends EditorInput {
   renderTime: () => ReactNode
-  onReview: (changes: WorkshopChange[], context: PartEditorContext) => void
+  /** Hands the change over for confirmation; `refused` brings back why it cannot be recorded like this. */
+  onReview: (changes: WorkshopChange[], context: PartEditorContext, refused: (refusal: Refusal) => void) => void
   onCancel: () => void
   /** The form went from replacing a fill or set to working on it, or back. */
   onMode?: (intent: 'swap' | 'work') => void
@@ -32,12 +35,29 @@ export interface PartEditorProps extends EditorInput {
   /** Goes on with the swap of the part that holds the position in question. */
   onSwap?: SwapOther
   pending?: boolean
+  /** The chosen instant in the past, none for now; `at` moves on with the clock then. */
+  pastAt?: string
+  /** What was recorded at the chosen time is still being read; the form stays open for further entries. */
+  waiting?: boolean
   /** The workshop zone; it decides the day ages are counted to. */
   zone?: string
 }
 
 /** Problems that another field settles than the one they are named after. */
 const fieldOf: Partial<Record<string, string>> = { misfit: 'type' }
+
+/** Why the server refused the change, next to the field that settles it. */
+function Refused({ messages, children }: { messages?: readonly string[]; children?: ReactNode }) {
+  if (!messages?.length) return null
+  return (
+    <div role="alert" tabIndex={-1} data-refused className="space-y-1 text-sm text-rose-700 dark:text-rose-300">
+      {messages.map(message => (
+        <p key={message}>{message}</p>
+      ))}
+      {children}
+    </div>
+  )
+}
 
 /** The owner keeps this form mounted while reviewing the atomic request. */
 export function PartEditor(props: PartEditorProps) {
@@ -56,6 +76,20 @@ function EditorForm(props: PartEditorProps) {
   const previous = useRef<Draft | undefined>(undefined)
   const [draft, setDraft] = useState(() => initialDraft(schema, props))
   const [attempted, setAttempted] = useState(false)
+  // A refusal counts for the entries it was given for; it disappears with the next change of them.
+  const [refused, setRefused] = useState<{ refusal: Refusal; draft: Draft; pastAt?: string }>()
+  const stands = refused?.draft === draft && refused.pastAt === props.pastAt
+  const refusal = stands ? refusalMessages(refused.refusal, t) : {}
+  const contradicted = stands && 'problem' in refused.refusal && (
+    <ContradictedEntry
+      problem={refused.refusal.problem}
+      zone={props.zone}
+      targetLabel={target => {
+        const known = lookup([...equipment, ...inventory], target)
+        return known && nameOf(known)
+      }}
+    />
+  )
   const form = useRef<HTMLFormElement>(null)
 
   const plan = planPart(schema, { ...props, intent }, draft, units)
@@ -93,7 +127,13 @@ function EditorForm(props: PartEditorProps) {
         )
       return
     }
-    props.onReview(plan.changes, context)
+    props.onReview(plan.changes, context, refusal => {
+      setRefused({ refusal, draft, pastAt: props.pastAt })
+      requestAnimationFrame(() => {
+        const message = form.current?.querySelector<HTMLElement>('[data-refused]')
+        if (message) revealField(message)
+      })
+    })
   }
   const rows = [...equipment, ...inventory]
   const destination = (
@@ -123,11 +163,22 @@ function EditorForm(props: PartEditorProps) {
           onSwap={props.onSwap}
         />
       )}
+      <Refused messages={refusal.place} />
     </>
   )
-  // A new part shows the time only once it goes somewhere.
+  // A new part shows the time only once it goes somewhere, and not every change has a place to choose.
   const timed = !registering || !!draft.parent || problem === 'time' || Object.keys(draft.balances).length > 0
-  const time = <div data-error="time unavailable">{props.renderTime()}</div>
+  const elsewhere = [
+    refusal.other,
+    !timed && refusal.time,
+    !(moving || swapping || registering) && refusal.place,
+  ].flatMap(messages => messages || [])
+  const time = (
+    <div data-error="time unavailable" className="space-y-2">
+      {props.renderTime()}
+      <Refused messages={refusal.time}>{contradicted}</Refused>
+    </div>
+  )
   return (
     <form
       ref={form}
@@ -164,7 +215,12 @@ function EditorForm(props: PartEditorProps) {
           </div>
         )}
         {moving && destination}
-        {swapping && <Replacement {...fields} inventory={inventory} equipment={equipment} onSwap={props.onSwap} />}
+        {swapping && (
+          <>
+            <Replacement {...fields} inventory={inventory} equipment={equipment} onSwap={props.onSwap} />
+            <Refused messages={refusal.place} />
+          </>
+        )}
         {!registering && time}
         {(editing || plan.isNew) && (
           <IdentityFields {...fields} onCatalog={props.onCatalog}>
@@ -178,7 +234,9 @@ function EditorForm(props: PartEditorProps) {
           </IdentityFields>
         )}
         {swapping && !plan.discardOnly && <CopyChoices {...fields} />}
+        <Refused messages={refusal.identity} />
         <AssemblyFields {...fields} equipment={equipment} zone={props.zone} />
+        <Refused messages={refusal.work} />
         {(editing || plan.isNew) && !plan.fill && <Balances {...fields} units={units} zone={props.zone} />}
         {!editing && !registering && (
           <label className={fieldClass}>
@@ -201,8 +259,9 @@ function EditorForm(props: PartEditorProps) {
             {t('workshop.editor.refresh')}
           </button>
         )}
+        <Refused messages={elsewhere}>{!timed && contradicted}</Refused>
         <FormActions
-          problem={undefined}
+          problem={props.waiting ? t('workshop.editor.errors.loading') : undefined}
           label={
             <>
               {t('workshop.editor.review')}
