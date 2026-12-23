@@ -699,9 +699,11 @@ type Gear struct {
 	EffectiveSportPredicates  []gear.GearDefaultPredicate `json:"effective_sport_predicates"` // read-only, derived on read; see gear.EffectiveSportPredicates
 	Attributes                map[string]any              `json:"attributes,omitempty"`
 	Modifiers                 map[string]any              `json:"modifiers,omitempty"`
+	Currency                  string                      `json:"currency,omitempty"` // read-only: of the prices recorded with the equipment and its components; empty when unknown
 	Notes                     *string                     `json:"notes,omitempty"`
 	ReviewStatus              string                      `json:"review_status,omitempty"`
 	WeightG                   *int                        `json:"weight_g,omitempty"`
+	PurchasePrice             *float64                    `json:"purchase_price,omitempty"` // read-only: stated by the document of an item pending review, in Currency
 	SourceDocumentID          *string                     `json:"source_document_id,omitempty"`
 	Components                []GearComponent             `json:"components,omitempty"`
 	CreatedAt                 time.Time                   `json:"created_at"`
@@ -717,6 +719,8 @@ type Gear struct {
 //   - non-nil pointer to empty slice → explicitly set no sport predicates.
 //   - non-nil pointer to non-empty slice → set to the given predicates.
 type GearCreate struct {
+	// ID is chosen by the server, e.g. for an imported row. Requests cannot set it.
+	ID                        string                       `json:"-"`
 	Name                      string                       `json:"name"`
 	Type                      string                       `json:"type"`
 	Scope                     string                       `json:"scope,omitempty"`
@@ -829,6 +833,8 @@ type GearComponentInput struct {
 
 // GearComponentCreate is the request body for creating a gear component.
 type GearComponentCreate struct {
+	// ID is chosen by the server, e.g. for an imported row. Requests cannot set it.
+	ID                string   `json:"-"`
 	Name              string   `json:"name"`
 	Type              string   `json:"type"`
 	ParentComponentID *string  `json:"parent_component_id,omitempty"`
