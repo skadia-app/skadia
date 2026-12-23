@@ -6954,6 +6954,21 @@
         "previewOpen": "Ohne Ende gilt die Montage bis zum nächsten eingetragenen Wechsel. Zeiten gelten in {{zone}}. Die Vorschau zeigt die Folgen und die Nutzung je Montage.",
         "changeType": "Teileart ändern"
       },
+      "start": {
+        "title": "Beginn festlegen: {{name}}",
+        "explain": "Lege fest, ab wann die Ausrüstung mit den gewählten Teilen in Gebrauch war. Spätere Einträge bleiben erhalten.",
+        "earliest": "Früheste erfasste Nutzung: {{date}}",
+        "noEvidence": "Für diese Ausrüstung ist noch keine Nutzung erfasst.",
+        "type": "Art der Ausrüstung",
+        "active": "Ausrüstung ist ab diesem Zeitpunkt aktiv",
+        "parts": "Teile, die von Beginn an montiert waren",
+        "all": "Alle mit bekannter Position auswählen",
+        "recorded": "Bisher ab {{date}} eingetragen",
+        "positionOf": "Position von {{name}}",
+        "noPosition": "Keine passende Position. Trage die Montage einzeln nach.",
+        "untyped_one": "{{count}} weiteres Teil braucht zuerst eine Teileart.",
+        "untyped_other": "{{count}} weitere Teile brauchen zuerst eine Teileart."
+      },
       "assignment": {
         "selected_one": "{{selected}} von {{count}} Aktivität ausgewählt",
         "selected_other": "{{selected}} von {{count}} Aktivitäten ausgewählt",
@@ -6991,6 +7006,8 @@
         "end": "Gib ein Ende in der Vergangenheit an.",
         "typeSince": "Gib an, ab wann die Teileart gilt.",
         "value": "Gib den Wert als Zahl ab null an.",
+        "nothing": "Wähle mindestens ein Teil aus oder ändere Art oder Status der Ausrüstung.",
+        "positions": "Wähle für jedes ausgewählte Teil eine Position.",
         "gearType": "Wähle einen Ausrüstungstyp.",
         "destination": "Wähle das Zielteil.",
         "sameIdentity": "Bestätige, dass beide Einträge dasselbe Teil bezeichnen.",

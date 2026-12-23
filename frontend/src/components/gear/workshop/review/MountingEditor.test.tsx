@@ -2,8 +2,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkshopDirectSpan } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
-import { workshopRow } from '@/test/workshopDetailFixtures'
+import { records, workshopRow } from '@/test/workshopDetailFixtures'
 import { MountingEditor } from './MountingEditor'
+import { StartEditor } from './StartEditor'
 
 const hooks = vi.hoisted(() => ({ records: vi.fn() }))
 vi.mock('../useRecords', async importOriginal => ({
@@ -143,5 +144,49 @@ describe('MountingEditor', () => {
     fireEvent.click(submit())
     expect(sent()[0].data.mounting).toMatchObject({ parentId: 'wheel' })
     expect(sent()[0].data.mounting).not.toHaveProperty('gearId')
+  })
+})
+
+describe('StartEditor', () => {
+  it('suggests the earliest use and previews type, status and chosen parts together', () => {
+    hooks.records.mockReturnValue(records({ evidence: [{ startedAt: '2026-03-01T08:00:00Z' }] as never }))
+    const mounted = { state: 'mounted', free: false, active: true, reminders: true, gearId: 'bike' } as const
+    const saddle = workshopRow('part', 'saddle', 'Saddle', {
+      typeKey: 'bike.saddle',
+      today: { ...mounted, slot: 'saddle', directSince: '2026-04-01T08:00:00Z' },
+    })
+    const early = workshopRow('part', 'early', 'Early part', {
+      today: { ...mounted, directSince: '2026-01-01T08:00:00Z' },
+    })
+    const untyped = workshopRow('part', 'crank', 'Crank', { review: 'pending_review', today: unclear })
+    render(
+      <StartEditor
+        gear={bike}
+        zone="Europe/Berlin"
+        inventory={[bike, other, chain, saddle, early, untyped]}
+        onClose={onClose}
+        onReview={onReview}
+      />,
+    )
+    expect(hooks.records).toHaveBeenCalledWith({ view: 'equipment', gear: 'bike', section: 'evidence', limit: 1 })
+    expect(screen.getByLabelText('Start')).toHaveValue('2026-03-01')
+    expect(screen.getByText('1 more part needs a part type first.')).toBeInTheDocument()
+    // A part recorded from before the start needs nothing.
+    expect(screen.queryByText('Early part')).toBeNull()
+    field('Equipment type', 'bike.gravel')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all with a known position' }))
+    fireEvent.click(submit())
+    const at = '2026-02-28T23:00:00.000Z'
+    expect(sent()).toEqual([
+      { kind: 'retype', at, target: bike.target, data: { typeKey: 'bike.gravel' } },
+      { kind: 'status', at, target: bike.target, data: { state: 'active' } },
+      { kind: 'mounting', at, target: chain.target, data: { mounting: { gearId: 'bike', slot: 'chain' } } },
+      {
+        kind: 'mounting',
+        at,
+        target: saddle.target,
+        data: { mounting: { start: '2026-04-01T08:00:00Z', gearId: 'bike', slot: 'saddle' } },
+      },
+    ])
   })
 })

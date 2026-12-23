@@ -6954,6 +6954,21 @@
         "previewOpen": "Senza una fine, il montaggio vale fino al prossimo cambio registrato. Gli orari sono in {{zone}}. L’anteprima mostra gli effetti e l’utilizzo per montaggio.",
         "changeType": "Cambia tipo di componente"
       },
+      "start": {
+        "title": "Imposta inizio: {{name}}",
+        "explain": "Indica da quando l’attrezzatura era in uso con i componenti scelti. Le voci successive restano invariate.",
+        "earliest": "Primo utilizzo registrato: {{date}}",
+        "noEvidence": "Non è ancora registrato alcun utilizzo di questa attrezzatura.",
+        "type": "Tipo di attrezzatura",
+        "active": "L’attrezzatura è attiva da questo momento",
+        "parts": "Componenti montati dall’inizio",
+        "all": "Seleziona tutti quelli con posizione nota",
+        "recorded": "Finora registrato dal {{date}}",
+        "positionOf": "Posizione di {{name}}",
+        "noPosition": "Nessuna posizione adatta. Aggiungi il montaggio separatamente.",
+        "untyped_one": "{{count}} altro componente ha prima bisogno di un tipo.",
+        "untyped_other": "{{count}} altri componenti hanno prima bisogno di un tipo."
+      },
       "assignment": {
         "selected_one": "{{selected}} di {{count}} attività selezionata",
         "selected_other": "{{selected}} di {{count}} attività selezionate",
@@ -6991,6 +7006,8 @@
         "end": "Indica una fine nel passato.",
         "typeSince": "Indica da quando vale il tipo di componente.",
         "value": "Indica il valore come numero a partire da zero.",
+        "nothing": "Scegli almeno un componente oppure cambia il tipo o lo stato dell’attrezzatura.",
+        "positions": "Scegli una posizione per ogni componente selezionato.",
         "gearType": "Scegli un tipo di attrezzatura.",
         "destination": "Scegli il componente di destinazione.",
         "sameIdentity": "Conferma che entrambe le voci indicano lo stesso componente.",

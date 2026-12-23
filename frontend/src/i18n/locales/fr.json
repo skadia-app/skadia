@@ -6954,6 +6954,21 @@
         "previewOpen": "Sans fin, le montage dure jusqu’au prochain changement enregistré. Les heures sont en {{zone}}. L’aperçu montre les effets et l’utilisation par montage.",
         "changeType": "Changer le type de pièce"
       },
+      "start": {
+        "title": "Définir le début : {{name}}",
+        "explain": "Indique à partir de quand l’équipement était utilisé avec les pièces choisies. Les entrées ultérieures sont conservées.",
+        "earliest": "Première utilisation enregistrée : {{date}}",
+        "noEvidence": "Aucune utilisation de cet équipement n’est encore enregistrée.",
+        "type": "Type d’équipement",
+        "active": "L’équipement est actif à partir de ce moment",
+        "parts": "Pièces montées dès le début",
+        "all": "Tout sélectionner avec position connue",
+        "recorded": "Enregistré à partir du {{date}} jusqu’ici",
+        "positionOf": "Position de {{name}}",
+        "noPosition": "Aucune position adaptée. Ajoute son montage séparément.",
+        "untyped_one": "{{count}} autre pièce a d’abord besoin d’un type.",
+        "untyped_other": "{{count}} autres pièces ont d’abord besoin d’un type."
+      },
       "assignment": {
         "selected_one": "{{selected}} activité sur {{count}} sélectionnée",
         "selected_other": "{{selected}} activités sur {{count}} sélectionnées",
@@ -6991,6 +7006,8 @@
         "end": "Indique une fin dans le passé.",
         "typeSince": "Indique à partir de quand ce type de pièce s’applique.",
         "value": "Indique la valeur sous forme de nombre à partir de zéro.",
+        "nothing": "Choisis au moins une pièce ou change le type ou l’état de l’équipement.",
+        "positions": "Choisis un emplacement pour chaque pièce sélectionnée.",
         "gearType": "Choisis un type d’équipement.",
         "destination": "Choisis la pièce de destination.",
         "sameIdentity": "Confirme que les deux entrées désignent la même pièce.",

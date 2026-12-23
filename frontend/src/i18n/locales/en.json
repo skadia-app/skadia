@@ -6954,6 +6954,21 @@
         "previewOpen": "Without an end, the mounting lasts until the next recorded change. Times are in {{zone}}. The preview shows the effects and the usage of each mounting.",
         "changeType": "Change part type"
       },
+      "start": {
+        "title": "Set start: {{name}}",
+        "explain": "Set from when the equipment was in use with the selected parts. Later entries are kept.",
+        "earliest": "Earliest recorded use: {{date}}",
+        "noEvidence": "No use of this equipment is recorded yet.",
+        "type": "Equipment type",
+        "active": "Equipment is active from this time on",
+        "parts": "Parts mounted from the start",
+        "all": "Select all with a known position",
+        "recorded": "Recorded from {{date}} so far",
+        "positionOf": "Position of {{name}}",
+        "noPosition": "No matching position. Add its mounting separately.",
+        "untyped_one": "{{count}} more part needs a part type first.",
+        "untyped_other": "{{count}} more parts need a part type first."
+      },
       "assignment": {
         "selected_one": "{{selected}} of {{count}} activity selected",
         "selected_other": "{{selected}} of {{count}} activities selected",
@@ -6991,6 +7006,8 @@
         "end": "Enter an end in the past.",
         "typeSince": "Enter when the part type applies from.",
         "value": "Enter the value as a number of zero or more.",
+        "nothing": "Choose at least one part, or change the type or status of the equipment.",
+        "positions": "Choose a position for every selected part.",
         "gearType": "Choose an equipment type.",
         "destination": "Choose the destination part.",
         "sameIdentity": "Confirm that both entries describe the same part.",
