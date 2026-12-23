@@ -381,6 +381,70 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 	}
 }
 
+// TestImportRegionFromStaging_StoresWaysInSpatialOrder imports ways whose
+// osm_id jumps between two distant places. Each place must end up contiguous
+// on disk, also when a way occurs twice in staging.
+func TestImportRegionFromStaging_StoresWaysInSpatialOrder(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	const schema = "staging_test_order"
+	for _, stmt := range []string{
+		"CREATE SCHEMA " + schema,
+		`CREATE TABLE ` + schema + `.osm_ways (
+			way_id BIGINT NOT NULL,
+			osm_id BIGINT NOT NULL,
+			name TEXT,
+			highway TEXT NOT NULL,
+			geom GEOMETRY(LineString, 4326) NOT NULL
+		)`,
+		`INSERT INTO ` + schema + `.osm_ways (way_id, osm_id, name, highway, geom)
+			SELECT 777000 + i, 777000 + i, 'way', 'path',
+			       ST_SetSRID(ST_MakeLine(ST_MakePoint(x, y), ST_MakePoint(x + 0.0001, y + 0.0001)), 4326)
+			FROM generate_series(1, 200) i,
+			     LATERAL (SELECT CASE i % 2 WHEN 0 THEN 10 ELSE 20 END + i * 0.0001 AS x,
+			                     CASE i % 2 WHEN 0 THEN 40 ELSE 50 END + i * 0.0001 AS y) p`,
+		`INSERT INTO ` + schema + `.osm_ways (way_id, osm_id, name, highway, geom)
+			SELECT way_id, osm_id, 'latest', highway, geom FROM ` + schema + `.osm_ways WHERE osm_id = 777100`,
+	} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+
+	if err := importRegionFromStaging(ctx, tx, schema, "test_order"); err != nil {
+		t.Fatalf("importRegionFromStaging failed: %v", err)
+	}
+
+	var ways, placeChanges int
+	var name string
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE west <> previous),
+		       max(name) FILTER (WHERE osm_id = 777100)
+		FROM (
+			SELECT osm_id, name, west, lag(west) OVER (ORDER BY ctid) AS previous
+			FROM (
+				SELECT ctid, osm_id, name, ST_XMin(geom) < 15 AS west
+				FROM public.osm_ways WHERE osm_id BETWEEN 777001 AND 777200
+			) stored
+		) ordered`).Scan(&ways, &placeChanges, &name); err != nil {
+		t.Fatalf("read physical order: %v", err)
+	}
+	if ways != 200 || name != "latest" {
+		t.Errorf("stored %d ways, duplicate way named %q; want 200 ways and the latest duplicate", ways, name)
+	}
+	// Rows can start in a partly filled page and continue in an earlier one.
+	if placeChanges > 4 {
+		t.Errorf("place changes in physical order = %d, want a few; the staging order has 199", placeChanges)
+	}
+}
+
 func TestImportRegionFromStaging_ReturnsOriginalErrorImmediately(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
