@@ -4,6 +4,7 @@ import { useCallback, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Segment } from '@/api/segments'
+import { SegmentDetailsSheet } from './segment-editor/SegmentDetailsSheet'
 import { SegmentSidebar } from './segment-editor/SegmentSidebar'
 import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeBottomBar'
 import { DrawModeBottomBar } from './segment-editor/DrawModeBottomBar'
@@ -12,10 +13,12 @@ import { CheckpointModeBottomBar } from './segment-editor/CheckpointModeBottomBa
 import { CheckpointEditorPanel } from './segment-editor/CheckpointEditorPanel'
 import GeoSearch from '@/components/map/GeoSearch'
 import { useUndoShortcuts } from '@/hooks/useUndoShortcuts'
+import { cn } from '@/lib/utils'
 import { useSegmentPublication } from './segment-editor/useSegmentPublication'
 import { useSegmentEnrichment } from './segment-editor/useSegmentEnrichment'
 import { useSegmentMetadata } from './segment-editor/useSegmentMetadata'
 import { useSegmentDismissal } from './segment-editor/useSegmentDismissal'
+import { useDetailsSheet } from './segment-editor/useDetailsSheet'
 import { SegmentEditorToolbar } from './segment-editor/SegmentEditorToolbar'
 import { SegmentEditorConfirmationDialog } from './segment-editor/SegmentEditorConfirmationDialog'
 import { useSegmentEditorMap } from './segment-editor/useSegmentEditorMap'
@@ -38,6 +41,16 @@ export interface SegmentEditorModalProps {
   onSuccess: (created: Segment) => void
   onClose: () => void
 }
+
+/**
+ * For fingers every control is at least 44 pixels wide and high, also those of
+ * components used elsewhere. Smaller text in a field would make some browsers
+ * zoom in when it gets the focus.
+ */
+const TOUCH_SIZES = [
+  'pointer-coarse:[&_:is(button,select,input:not([type=checkbox]))]:min-h-11 pointer-coarse:[&_button]:min-w-11',
+  'pointer-coarse:[&_label:has([type=checkbox])]:min-h-11 pointer-coarse:[&_:is(select,input)]:text-base',
+].join(' ')
 
 // Draw and checkpoint callers omit track points. Keep the effect dependency stable.
 const EMPTY_TRACK_POINTS: TrackPoint[] = []
@@ -62,11 +75,22 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   const enrichment = useSegmentEnrichment({ mode, track, drawnCoords, segType: meta.segType, patchMeta })
 
-  const { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication } = useSegmentPublication({
+  const { sheetOpen, openDetails, closeDetails, toggleDetails, detailsRef, detailsButtonRef } = useDetailsSheet()
+
+  const {
+    handleSave,
+    saving,
+    privacyConfirmOpen,
+    cancelPublication,
+    confirmPublication,
+    resetPublication,
+    missingField,
+  } = useSegmentPublication({
     mode,
     meta,
     sourceActivityId,
     onSuccess,
+    onMissingField: () => openDetails('[aria-invalid="true"]'),
     geometry: { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls },
   })
 
@@ -75,7 +99,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   const { commitRangeToMap } = useSegmentTrackMap(mode, editorMap, track)
 
-  const { cancelDrag, nudgeSelected } = useSegmentDrawingMap(mode === 'draw', editorMap, drawing)
+  const { stepBack, nudgeSelected } = useSegmentDrawingMap(mode === 'draw', editorMap, drawing)
 
   useSegmentCourseMap(mode, editorMap, trackPoints, course, t)
 
@@ -84,8 +108,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const handleFullReset = useCallback(() => {
     handleTrackReset()
     clearCheckpoints()
+    resetPublication()
     resetMetadata()
-  }, [handleTrackReset, clearCheckpoints, resetMetadata])
+  }, [handleTrackReset, clearCheckpoints, resetPublication, resetMetadata])
 
   const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
 
@@ -104,19 +129,34 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     onClose,
     {
       cancelDialog: privacyConfirmOpen ? cancelPublication : null,
-      stepBack: () => mode === 'draw' && (cancelDrag() || drawing.finishDrawing() || drawing.deselect()),
+      closeSheet: sheetOpen ? closeDetails : null,
+      stepBack,
     },
   )
-  const drawingKeysOn = mode === 'draw' && !discardDialogOpen && !privacyConfirmOpen
+  const drawingKeysOn = mode === 'draw' && !discardDialogOpen && !privacyConfirmOpen && !sheetOpen
   const workAreaRef = useRef<HTMLDivElement | null>(null)
   useSegmentDrawingKeys(drawingKeysOn, drawing, nudgeSelected, workAreaRef)
   useUndoShortcuts({ undo: drawing.undo, redo: drawing.redo, enabled: drawingKeysOn })
+
+  const barActions = {
+    onSave: handleSave,
+    saving,
+    details: {
+      name: meta.name.trim(),
+      open: sheetOpen,
+      onToggle: toggleDetails,
+      buttonRef: detailsButtonRef,
+    },
+  }
 
   // ── Render ────────────────────────────────────────────────────────────────
   const content = (
     <div
       ref={modalRootRef}
-      className="fixed inset-0 z-[200] flex flex-col bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100"
+      className={cn(
+        'fixed inset-0 z-[200] flex flex-col bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100',
+        TOUCH_SIZES,
+      )}
     >
       <SegmentEditorToolbar
         mode={mode}
@@ -128,15 +168,20 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         onClose={handleClose}
       />
 
-      {/* Middle — Sidebar (full-height) + right column (Map + BottomBar) */}
-      <div className="flex min-h-0 flex-1">
-        {/* Sidebar remains editable while selecting a segment. */}
-        {/* min-h-0 is required so that div participates in flex shrinking and
-            allows the child SegmentSidebar's overflow-y-auto to actually scroll. */}
-        <div className="flex min-h-0 w-72 shrink-0 flex-col">
+      {/* The details beside map and bar. On a phone they lie above the map, and the bar stays visible:
+          below the map, or beside it when the phone lies on its side. */}
+      <div
+        className={cn(
+          'grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto]',
+          // The bar scrolls rather than leave no map.
+          'compact:grid-cols-[minmax(0,1fr)] compact:grid-rows-[minmax(min(12rem,45%),1fr)_minmax(0,auto)] low:grid-cols-[minmax(0,1fr)_19rem] low:grid-rows-[minmax(0,1fr)]',
+        )}
+      >
+        <SegmentDetailsSheet open={sheetOpen} onClose={closeDetails} sheetRef={detailsRef}>
           <SegmentSidebar
             mode={mode}
             meta={meta}
+            missingField={missingField}
             onMetaChange={patchMeta}
             info={info}
             allSportTypes={allSportTypes}
@@ -148,12 +193,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             enrichmentStatus={enrichment.status}
           />
           {mode === 'checkpoint' && <CheckpointEditorPanel editor={course} />}
-        </div>
+        </SegmentDetailsSheet>
 
-        {/* Right column: Map (flex-1) + BottomBar (intrinsic height) */}
-        <div ref={workAreaRef} className="flex min-h-0 flex-1 flex-col">
-          {/* Map container — fills remaining vertical space */}
-          <div className="relative min-h-0 flex-1">
+        {/* Not a box of its own: map and bar are cells of the grid. */}
+        <div ref={workAreaRef} className="contents">
+          <div className="relative min-h-0 compact:col-start-1 compact:row-start-1" inert={sheetOpen}>
             <div ref={mapContainerRef} className="h-full w-full" />
             <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
               <GeoSearch mapRef={mapRef} embedded />
@@ -180,21 +224,19 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
               onReverse={track.handleTrackReverse}
               onReset={handleRangeReset}
               onResetAll={handleFullReset}
-              onPreviewOrSave={handleSave}
+              {...barActions}
               onHover={track.setHoverIndex}
             />
           )}
           {mode === 'draw' && (
-            <DrawModeBottomBar drawing={drawing} distanceKm={info?.distanceKm ?? 0} onSave={handleSave} />
+            <DrawModeBottomBar drawing={drawing} distanceKm={info?.distanceKm ?? 0} {...barActions} />
           )}
-          {mode === 'lap' && (
-            <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} onPreviewOrSave={handleSave} />
-          )}
+          {mode === 'lap' && <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} {...barActions} />}
           {mode === 'checkpoint' && (
             <CheckpointModeBottomBar
               controlCount={checkpointControls.length}
               onClear={clearCheckpoints}
-              onPreviewOrSave={handleSave}
+              {...barActions}
             />
           )}
         </div>

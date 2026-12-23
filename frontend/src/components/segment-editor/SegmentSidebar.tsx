@@ -1,5 +1,5 @@
 // frontend/src/components/segment-editor/SegmentSidebar.tsx
-import { useMemo, type ReactNode } from 'react'
+import { useId, useMemo, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Check, Loader2, RefreshCw, X } from 'lucide-react'
@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { filterSegmentSportSelection, removeSegmentSportSelectionKeys } from './segmentSportSelection'
 import { segmentEligibleSelectionKeys } from '@/lib/segmentProjection'
+import type { RequiredField } from './useSegmentPublication'
 
 export interface SegmentMetadata {
   name: string
@@ -43,6 +44,8 @@ export interface LiveInfo {
 export interface SegmentSidebarProps {
   mode: 'track' | 'draw' | 'lap' | 'checkpoint'
   meta: SegmentMetadata
+  /** The field that kept the segment from being saved. */
+  missingField?: RequiredField | null
   onMetaChange: (patch: Partial<SegmentMetadata>) => void
   info: LiveInfo | null
   allSportTypes: Array<{ key: string; label: string; category: string }>
@@ -66,6 +69,7 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
   const { formatDistance, formatElevation } = useUnitFormatters()
   const {
     meta,
+    missingField,
     onMetaChange,
     info,
     mode,
@@ -78,6 +82,9 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
     enrichmentDisabledReason,
     enrichmentStatus,
   } = props
+
+  const nameErrorId = useId()
+  const scopeErrorId = useId()
 
   // difficultyColor is derived centrally in SegmentEditorModal.patchMeta (for segType=trail).
   // Sidebar handlers only set the scale value — parent re-derives color automatically.
@@ -165,7 +172,7 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
   }
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-y-auto border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
+    <aside className="flex h-full w-full flex-col overflow-y-auto compact:h-auto compact:overflow-visible border-r compact:border-r-0 border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
       {info && (mode === 'track' || (mode === 'draw' && info.distanceKm > 0)) && (
         <div className="mx-3 mt-3 rounded-lg border border-neutral-200 dark:border-neutral-700/60 bg-neutral-50 dark:bg-neutral-800 p-3">
           <div className="grid grid-cols-3 gap-x-2 text-center">
@@ -202,15 +209,22 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
             value={meta.name}
             onChange={e => onMetaChange({ name: e.target.value })}
             placeholder={t('segmentEditor.sidebar.namePlaceholder')}
+            aria-label={t('segmentEditor.sidebar.fields.name')}
+            aria-invalid={missingField === 'name'}
+            aria-describedby={missingField === 'name' ? nameErrorId : undefined}
             className={cn(
               'w-full rounded-md border border-neutral-300 dark:border-neutral-700',
               'bg-white dark:bg-neutral-800 px-3 py-1.5',
               'text-sm text-neutral-900 dark:text-neutral-100',
               'placeholder:text-neutral-400 dark:placeholder:text-neutral-500',
               'focus:outline-none focus:border-accent-DEFAULT focus:ring-1 focus:ring-accent-DEFAULT',
+              INVALID_FIELD,
             )}
             required
           />
+          {missingField === 'name' && (
+            <FieldError id={nameErrorId}>{t('segmentEditor.validation.nameRequiredMessage')}</FieldError>
+          )}
         </Field>
 
         {!checkpointMode && (
@@ -379,12 +393,15 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
           {meta.visibility === 'shared' && (
             <select
               aria-label={t('segmentEditor.sidebar.scopeAria')}
+              aria-invalid={missingField === 'scope'}
+              aria-describedby={missingField === 'scope' ? scopeErrorId : undefined}
               value={meta.accessScopeId ?? ''}
               onChange={e => onMetaChange({ accessScopeId: e.target.value || null })}
               className={cn(
                 'mt-2 w-full rounded-md border border-neutral-300 dark:border-neutral-700',
                 'bg-white dark:bg-neutral-800 px-3 py-1.5 text-sm text-neutral-900 dark:text-neutral-100',
                 'focus:outline-none focus:border-accent-DEFAULT focus:ring-1 focus:ring-accent-DEFAULT',
+                INVALID_FIELD,
               )}
             >
               <option value="">{t('segmentEditor.sidebar.chooseScope')}</option>
@@ -394,6 +411,9 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
                 </option>
               ))}
             </select>
+          )}
+          {missingField === 'scope' && (
+            <FieldError id={scopeErrorId}>{t('segmentEditor.validation.scopeRequiredMessage')}</FieldError>
           )}
         </Field>
       </div>
@@ -416,6 +436,16 @@ function MetricCell({ label, value, valueClassName }: { label: string; value: st
         {value}
       </div>
     </div>
+  )
+}
+
+const INVALID_FIELD = 'aria-invalid:border-red-500 dark:aria-invalid:border-red-500'
+
+function FieldError({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <p id={id} role="alert" className="text-xs text-red-600 dark:text-red-400">
+      {children}
+    </p>
   )
 }
 

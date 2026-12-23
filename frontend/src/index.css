@@ -4,6 +4,12 @@
 
 /* class-basiertes dark mode: dark: Klassen greifen wenn <html class="dark"> */
 @custom-variant dark (&:where(.dark, .dark *));
+/* An editor that fills the screen: no room for a column beside the map, upright or on its side. */
+@custom-variant compact (@media (width < 48rem) or (height < 30rem));
+/* The opposite of `compact`. */
+@custom-variant roomy (@media (width >= 48rem) and (height >= 30rem));
+/* No room below the map, but beside it. After `compact`, whose rules it changes. */
+@custom-variant low (@media (height < 30rem) and (width >= 36rem));
 
 @theme {
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;

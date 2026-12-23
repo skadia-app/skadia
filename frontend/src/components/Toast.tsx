@@ -13,7 +13,7 @@ function getToastStyles(type: ToastType) {
   switch (type) {
     case 'success':
       return {
-        bg: 'bg-emerald-50 dark:bg-emerald-900/20',
+        bg: 'bg-emerald-50 dark:bg-emerald-950',
         border: 'border-emerald-200 dark:border-emerald-800',
         text: 'text-emerald-800 dark:text-emerald-300',
         icon: '✓',
@@ -21,7 +21,7 @@ function getToastStyles(type: ToastType) {
       }
     case 'error':
       return {
-        bg: 'bg-rose-50 dark:bg-rose-900/20',
+        bg: 'bg-rose-50 dark:bg-rose-950',
         border: 'border-rose-200 dark:border-rose-800',
         text: 'text-rose-800 dark:text-rose-300',
         icon: '✕',
@@ -29,7 +29,7 @@ function getToastStyles(type: ToastType) {
       }
     case 'warning':
       return {
-        bg: 'bg-amber-50 dark:bg-amber-900/20',
+        bg: 'bg-amber-50 dark:bg-amber-950',
         border: 'border-amber-200 dark:border-amber-800',
         text: 'text-amber-800 dark:text-amber-300',
         icon: '⚠',
@@ -38,7 +38,7 @@ function getToastStyles(type: ToastType) {
     case 'info':
     default:
       return {
-        bg: 'bg-blue-50 dark:bg-blue-900/20',
+        bg: 'bg-blue-50 dark:bg-blue-950',
         border: 'border-blue-200 dark:border-blue-800',
         text: 'text-blue-800 dark:text-blue-300',
         icon: 'ℹ',
@@ -62,7 +62,7 @@ export function ToastItem({ toast }: ToastItemProps) {
 
   return (
     <div
-      className={`${styles.bg} ${styles.border} border rounded-lg p-4 flex items-start gap-3 min-w-[320px] max-w-[400px] shadow-lg animate-in slide-in-from-bottom-2 fade-in`}
+      className={`${styles.bg} ${styles.border} border rounded-lg p-4 flex items-start gap-3 compact:w-full min-w-[min(320px,100%)] max-w-[400px] shadow-lg animate-in slide-in-from-bottom-2 fade-in`}
       role="alert"
     >
       <span className={`${styles.iconColor} text-lg font-bold flex-shrink-0`}>{styles.icon}</span>
@@ -87,7 +87,7 @@ export function ToastItem({ toast }: ToastItemProps) {
       <button
         type="button"
         onClick={() => removeToast(toast.id)}
-        className={`${styles.iconColor} hover:opacity-70 flex-shrink-0 mt-0.5 cursor-pointer`}
+        className={`${styles.iconColor} hover:opacity-70 flex-shrink-0 mt-0.5 cursor-pointer pointer-coarse:-m-3 pointer-coarse:size-11`}
         aria-label={t('common.close')}
       >
         ✕
@@ -100,7 +100,9 @@ export function ToastContainer() {
   const { toasts } = useToast()
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-3 pointer-events-auto max-w-[500px]">
+    // In front of everything, also of the editors and dialogs that cover the page. On a phone below the
+    // header of the page, because buttons such as “Save” are at the bottom.
+    <div className="fixed bottom-4 right-4 z-[400] flex max-w-[500px] flex-col items-end gap-3 compact:bottom-auto compact:left-4 compact:top-16 compact:max-w-none compact:pointer-events-none compact:*:pointer-events-auto">
       {toasts.map(toast => (
         <ToastItem key={toast.id} toast={toast} />
       ))}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import { haversineM } from '@/lib/geoUtils'
+import { moveRangeEnd } from '@/hooks/useRangeBrush'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import { EDIT_COLOR } from './editorColors'
 import { editLineLayers } from './editorLayers'
@@ -188,8 +189,7 @@ export function useSegmentTrackMap(
         const distStart = Math.abs(bestIdx - prev[0])
         const distEnd = Math.abs(bestIdx - prev[1])
         // Move the start when both endpoints are equally close.
-        if (distStart <= distEnd) return [Math.min(bestIdx, prev[1] - 1), prev[1]]
-        return [prev[0], Math.max(bestIdx, prev[0] + 1)]
+        return moveRangeEnd(prev, distStart <= distEnd ? 'start' : 'end', bestIdx, editedTrackPoints.length)
       })
     }
     map.on('click', handler)

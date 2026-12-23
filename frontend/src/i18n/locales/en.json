@@ -10973,6 +10973,11 @@
     }
   },
   "segmentEditor": {
+    "details": {
+      "open": "Name and details",
+      "title": "Segment details",
+      "close": "Close details"
+    },
     "titles": {
       "track": "Segment from track",
       "draw": "Draw segment",
@@ -11040,7 +11045,6 @@
       "saveFailed": "Save failed"
     },
     "validation": {
-      "nameRequiredTitle": "Name required",
       "nameRequiredMessage": "Please give the segment a name.",
       "selectionTooShortTitle": "Selection too short",
       "selectionTooShortMessage": "Select at least 2 track points.",
@@ -11048,7 +11052,6 @@
       "segmentTooShortMessage": "Draw at least 2 points.",
       "checkpointsRequiredTitle": "Start and finish required",
       "checkpointsRequiredMessage": "Set at least two checkpoints.",
-      "scopeRequiredTitle": "Sharing scope required",
       "scopeRequiredMessage": "Choose a sharing scope for shared segments."
     },
     "checkpoint": {
@@ -11079,6 +11082,7 @@
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
+      "clear": "Delete all",
       "clearTitle": "Delete all points",
       "undo": "Undo",
       "redo": "Redo",
@@ -11097,6 +11101,11 @@
         "editing": "Drag points or move them with the arrow keys. A click on the line inserts a point.",
         "full": "More than {{max}} points are not possible."
       },
+      "touchHints": {
+        "empty": "Tap the map to place the first point.",
+        "drawing": "Tap to add more points. “Done” ends drawing.",
+        "editing": "Points can be dragged. Tap the line to insert a point."
+      },
       "steps": {
         "add": "point placed",
         "insert": "point inserted",
@@ -11110,16 +11119,16 @@
       "continue": "Continue drawing"
     },
     "track": {
-      "brushHint": "· Drag brush = selection · Move brush = position · Scroll = zoom",
+      "brushHint": "Move the selection: drag in the profile. Start and end: use the slider.",
       "resetZoomTitle": "Reset zoom",
       "resetZoom": "Reset zoom",
       "noElevation": "No elevation data",
       "keyboardHint": "← → fine · ⇧ ×10",
-      "resetGeometryTitle": "Reset geometry selection only (keeps form values)",
-      "geometry": "Geometry",
+      "resetSelectionTitle": "Select the whole track again. The details stay.",
+      "resetSelection": "Reset selection",
       "resetAllConfirm": "Reset everything?",
-      "resetAllTitle": "Reset geometry and all form values",
-      "everything": "Everything",
+      "resetAllTitle": "Reset selection, direction and all details",
+      "resetAll": "Reset everything",
       "startPoint": "Start point",
       "endPoint": "End point",
       "end": "End",

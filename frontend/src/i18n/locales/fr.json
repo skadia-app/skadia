@@ -10973,6 +10973,11 @@
     }
   },
   "segmentEditor": {
+    "details": {
+      "open": "Nom et détails",
+      "title": "Détails du segment",
+      "close": "Fermer les détails"
+    },
     "titles": {
       "track": "Segment depuis la trace",
       "draw": "Dessiner un segment",
@@ -11040,7 +11045,6 @@
       "saveFailed": "Échec de l’enregistrement"
     },
     "validation": {
-      "nameRequiredTitle": "Nom requis",
       "nameRequiredMessage": "Donne un nom au segment.",
       "selectionTooShortTitle": "Sélection trop courte",
       "selectionTooShortMessage": "Sélectionne au moins 2 points de la trace.",
@@ -11048,7 +11052,6 @@
       "segmentTooShortMessage": "Dessine au moins 2 points.",
       "checkpointsRequiredTitle": "Départ et arrivée requis",
       "checkpointsRequiredMessage": "Place au moins deux checkpoints.",
-      "scopeRequiredTitle": "Partage requis",
       "scopeRequiredMessage": "Choisis le mode de partage des segments partagés."
     },
     "checkpoint": {
@@ -11079,6 +11082,7 @@
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
+      "clear": "Tout supprimer",
       "clearTitle": "Supprimer tous les points",
       "undo": "Annuler",
       "redo": "Rétablir",
@@ -11097,6 +11101,11 @@
         "editing": "Fais glisser les points ou déplace-les avec les flèches du clavier. Un clic sur la ligne insère un point.",
         "full": "Il n’est pas possible de placer plus de {{max}} points."
       },
+      "touchHints": {
+        "empty": "Touche la carte pour placer le premier point.",
+        "drawing": "Touche la carte pour ajouter d’autres points. « Terminé » met fin au tracé.",
+        "editing": "Tu peux faire glisser les points. Touche la ligne pour insérer un point."
+      },
       "steps": {
         "add": "point placé",
         "insert": "point inséré",
@@ -11110,16 +11119,16 @@
       "continue": "Continuer le tracé"
     },
     "track": {
-      "brushHint": "· Glisser la brosse = sélection · Déplacer = position · Défiler = zoom",
+      "brushHint": "Déplacer la sélection : fais glisser dans le profil. Début et fin : avec le curseur.",
       "resetZoomTitle": "Réinitialiser le zoom",
       "resetZoom": "Zoom initial",
       "noElevation": "Aucune donnée d’altitude",
       "keyboardHint": "← → fin · ⇧ ×10",
-      "resetGeometryTitle": "Réinitialiser seulement la géométrie (conserve le formulaire)",
-      "geometry": "Géométrie",
+      "resetSelectionTitle": "Sélectionner à nouveau toute la trace. Les détails restent.",
+      "resetSelection": "Réinitialiser la sélection",
       "resetAllConfirm": "Tout réinitialiser ?",
-      "resetAllTitle": "Réinitialiser la géométrie et tout le formulaire",
-      "everything": "Tout",
+      "resetAllTitle": "Réinitialiser la sélection, le sens et tous les détails",
+      "resetAll": "Tout réinitialiser",
       "startPoint": "Point de départ",
       "endPoint": "Point d’arrivée",
       "end": "Fin",

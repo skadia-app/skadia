@@ -9,12 +9,14 @@ type Listener = (event: object) => void
 
 /** One degree is one pixel, and there is a single point at 100, 100. */
 function setUp() {
-  const listeners = new Map<string, Listener>()
+  const listeners = new Set<[event: string, listener: Listener]>()
   const container = document.createElement('div')
   container.getBoundingClientRect = () => new DOMRect(20, 10, 400, 400)
   const map = {
-    on: (event: string, listener: Listener) => listeners.set(event, listener),
-    off: (event: string) => listeners.delete(event),
+    on: (event: string, listener: Listener) => listeners.add([event, listener]),
+    off: (event: string, listener: Listener) => {
+      for (const entry of listeners) if (entry[0] === event && entry[1] === listener) listeners.delete(entry)
+    },
     project: ([x, y]: [number, number]) => new Point(x, y),
     unproject: ({ x, y }: Point) => ({ lng: x, lat: y }),
     getCanvasContainer: () => container,
@@ -39,7 +41,7 @@ function setUp() {
       },
       preventDefault: vi.fn(),
     }
-    listeners.get(event)?.(mapEvent)
+    for (const [name, listener] of [...listeners]) if (name === event) listener(mapEvent)
     return mapEvent
   }
   return { ...calls, pointAt, drag, emit, finger, listeners }
@@ -75,7 +77,7 @@ describe('with a mouse', () => {
     fireEvent.mouseUp(window)
     test.emit('click', 104, 100)
     expect(test.onDragStart).not.toHaveBeenCalled()
-    expect(test.onClick).toHaveBeenCalledWith(expect.anything(), 'a')
+    expect(test.onClick).toHaveBeenCalledWith(expect.anything(), 'a', false)
   })
 
   it('swallows only the click that follows a drag', () => {
@@ -88,7 +90,7 @@ describe('with a mouse', () => {
 
     test.emit('mousedown', 300, 300)
     test.emit('click', 300, 300)
-    expect(test.onClick).toHaveBeenCalledWith(expect.anything(), null)
+    expect(test.onClick).toHaveBeenCalledWith(expect.anything(), null, false)
   })
 
   it.each([
@@ -179,7 +181,7 @@ describe('with a finger', () => {
     expect(test.emit('touchend', 200, 200, { timeStamp: 5000 }).originalEvent.preventDefault).not.toHaveBeenCalled()
     test.emit('click', 200, 200, { timeStamp: 5010 })
     expect(test.pointAt).toHaveBeenLastCalledWith(expect.anything(), true)
-    expect(test.onClick).toHaveBeenCalledWith(expect.anything(), null)
+    expect(test.onClick).toHaveBeenCalledWith(expect.anything(), null, true)
   })
 })
 

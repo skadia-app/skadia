@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Point, type LayerSpecification, type SourceSpecification, type StyleSpecification } from 'maplibre-gl'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { ToastProvider } from '@/lib/toast'
+import { ToastContainer } from './Toast'
+import { COMPACT_QUERY } from './segment-editor/useDetailsSheet'
 import SegmentEditorModal, { type SegmentEditorModalProps } from './SegmentEditorModal'
 
 interface MapEvent {
@@ -52,7 +55,12 @@ class TestMap {
     this.listeners.get(event)?.delete(handler)
   }
 
-  emit(event: string, lng = 12, lat = 47, originalEvent: Partial<MouseEvent> = { button: 0, detail: 1, timeStamp: 0 }) {
+  private now = 0
+
+  /** Events are a second apart unless they bring their own time. */
+  emit(event: string, lng = 12, lat = 47, original: Partial<MouseEvent> = {}) {
+    this.now += 1000
+    const originalEvent = { button: 0, detail: 1, timeStamp: this.now, ...original }
     const point = project([lng, lat])
     const mapEvent = { lngLat: unproject(point), point, originalEvent, preventDefault: vi.fn() }
     for (const handler of [...(this.listeners.get(event) ?? [])]) handler(mapEvent)
@@ -72,6 +80,15 @@ class TestMap {
   getCenter = () => ({ lng: 12, lat: 47 })
   getZoom = () => 12
   jumpTo = vi.fn()
+  zoomsOnDoubleClick = true
+  doubleClickZoom = {
+    enable: () => {
+      this.zoomsOnDoubleClick = true
+    },
+    disable: () => {
+      this.zoomsOnDoubleClick = false
+    },
+  }
   private loadStyle(style: StyleSpecification) {
     for (const [id, source] of Object.entries(style.sources)) this.addSource(id, source)
     for (const layer of style.layers) this.addLayer(layer)
@@ -133,11 +150,11 @@ vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 // The track chart requires a canvas renderer; this test asserts the actual map preview instead.
 vi.mock('./segment-editor/TrackModeBottomBar', () => ({
-  TrackModeBottomBar: (props: { onReverse: () => void; onResetAll: () => void; onPreviewOrSave: () => void }) => (
+  TrackModeBottomBar: (props: { onReverse: () => void; onResetAll: () => void; onSave: () => void }) => (
     <>
       <button onClick={props.onReverse}>reverse</button>
       <button onClick={props.onResetAll}>reset all</button>
-      <button onClick={props.onPreviewOrSave}>save track</button>
+      <button onClick={props.onSave}>save track</button>
     </>
   ),
 }))
@@ -167,6 +184,7 @@ function openWithDeferredStyle(
             onSuccess={options.onSuccess ?? vi.fn()}
             onClose={options.onClose ?? vi.fn()}
           />
+          <ToastContainer />
         </ToastProvider>
       </QueryClientProvider>
     </MemoryRouter>
@@ -220,6 +238,26 @@ function startDrag(map: TestMap, from: [number, number], to: [number, number]) {
   fireEvent.mouseMove(window, { clientX: x, clientY: y, buttons: 1 })
 }
 
+/** A short touch. The browser sends a click after it, which not every one counts for a second tap. */
+function tap(map: TestMap, at: [number, number], timeStamp: number) {
+  act(() => {
+    map.emit('touchend', ...at, { timeStamp })
+    map.emit('click', ...at, { timeStamp: timeStamp + 1 })
+  })
+}
+
+/** jsdom has no layout. This one is as wide as a phone, or not. */
+function setPhone(phone: boolean) {
+  window.matchMedia = vi.fn(
+    (query: string) =>
+      ({
+        matches: phone && query === COMPACT_QUERY,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }) as unknown as MediaQueryList,
+  )
+}
+
 /** Like a browser, which sends a click after the button is released. */
 function dragPoint(map: TestMap, from: [number, number], to: [number, number]) {
   startDrag(map, from, to)
@@ -258,6 +296,14 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(screen.getByText('2 Checkpoints')).toBeVisible()
     const shapes = screen.getAllByRole('combobox', { name: 'Checkpoint-Form' })
     expect(shapes.map(input => (input as HTMLSelectElement).value)).toEqual(['point', 'circle'])
+  })
+
+  it('places one checkpoint with a double tap and does not zoom', () => {
+    const { map } = openWithDeferredStyle('checkpoint')
+    tap(map, [12, 47], 10_000)
+    tap(map, [12, 47], 10_200)
+    expect(screen.getByText('1 Checkpoint')).toBeVisible()
+    expect(map.zoomsOnDoubleClick).toBe(false)
   })
 
   it('lets a map click change the selected track after the basemap loads', () => {
@@ -847,7 +893,7 @@ describe('Drawing a segment', () => {
   it('asks before closing when all points were deleted or only the name changed', () => {
     const { map } = openWithDeferredStyle('draw')
     drawPoints(map, [12, 47])
-    fireEvent.click(button('Alle Punkte löschen'))
+    fireEvent.click(button('Alle löschen'))
     expect(screen.getByText(/^0 Punkte/)).toBeVisible()
     pressEscape()
     expect(discardDialog()).toBeVisible()
@@ -989,7 +1035,7 @@ describe('Drawing a segment', () => {
     const { map } = openWithDeferredStyle('draw')
     drawPoints(map, [12, 47], [12.01, 47])
     fireEvent.click(button('Fertig'))
-    fireEvent.click(button('Alle Punkte löschen'))
+    fireEvent.click(button('Alle löschen'))
     expect(isDrawing()).toBe(true)
     fireEvent.click(button(/^Rückgängig/))
     expect(isDrawing()).toBe(false)
@@ -1044,5 +1090,162 @@ describe('Drawing a segment', () => {
     drawPoints(map, [12, 47], [12.01, 47])
     changeStyle()
     expect(order()).toEqual(heatmapFirst)
+  })
+
+  it('neither zooms nor ends with a double tap while drawing', () => {
+    const { map } = openWithDeferredStyle('draw')
+    tap(map, [12, 47], 10_000)
+    tap(map, [12.01, 47], 11_000)
+    tap(map, [12.01, 47.0005], 11_200)
+    act(() => void map.emit('dblclick', 12.01, 47, { timeStamp: 11_201 }))
+    expect(map.zoomsOnDoubleClick).toBe(false)
+    expect(isDrawing()).toBe(true)
+    expect(pointPositions(map)).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fertig' }))
+    expect(map.zoomsOnDoubleClick).toBe(true)
+  })
+
+  it('takes a finger near the finished line as meant for the line, a mouse only on it', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.02, 47])
+    fireEvent.click(screen.getByRole('button', { name: 'Fertig' }))
+    // 18 pixels below the middle of the line.
+    drawPoints(map, [12.01, 46.9982])
+    expect(pointPositions(map)).toHaveLength(2)
+    tap(map, [12.01, 46.9982], 10_000)
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.01, 47],
+      [12.02, 47],
+    ])
+  })
+})
+
+describe('Saving with something missing', () => {
+  beforeEach(() => {
+    maps.length = 0
+    baseMap.style = null
+    createSegment.mockClear()
+  })
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+  const nameField = () => screen.getByRole('textbox', { name: 'Name' })
+  const detailsButton = () => screen.getByRole('button', { name: 'Name und Angaben' })
+  const layer = (element: Element) => Number(/z-\[(\d+)\]/.exec(element.className)?.[1])
+
+  it('focuses the missing name and marks it until there is one', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    expect(nameField()).toHaveAttribute('aria-invalid', 'false')
+
+    save()
+    expect(nameField()).toHaveFocus()
+    expect(nameField()).toHaveAccessibleDescription('Bitte gib dem Segment einen Namen.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Bitte gib dem Segment einen Namen.')
+    // Beside the map there is nothing to open.
+    expect(detailsButton()).toHaveAttribute('aria-expanded', 'false')
+    expect(createSegment).not.toHaveBeenCalled()
+
+    fireEvent.change(nameField(), { target: { value: 'Test line' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('focuses the missing sharing scope', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.change(nameField(), { target: { value: 'Test line' } })
+    fireEvent.change(screen.getByDisplayValue('Privat'), { target: { value: 'shared' } })
+    save()
+    const scope = screen.getByRole('combobox', { name: 'Segment-Freigabe' })
+    expect(scope).toHaveFocus()
+    expect(scope).toHaveAccessibleDescription('Wähle eine Freigabe für geteilte Segmente.')
+    expect(createSegment).not.toHaveBeenCalled()
+  })
+
+  it('shows messages in front of the editor and its questions', async () => {
+    createSegment.mockRejectedValueOnce(new Error('no connection'))
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.change(nameField(), { target: { value: 'Test line' } })
+    pressEscape()
+    pressEscape()
+    pressEscape()
+    const question = discardDialog()!.closest('[class*="z-["]')!
+    save()
+    const message = (await screen.findByRole('alert')).parentElement!
+    expect(layer(message)).toBeGreaterThan(layer(question))
+    expect(layer(question)).toBeGreaterThan(200)
+  })
+
+  it('does not send a second request while saving', async () => {
+    let finish = (_: { id: string; name: string }) => {}
+    createSegment.mockReturnValueOnce(new Promise(resolve => (finish = resolve)))
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.change(nameField(), { target: { value: 'Test line' } })
+    save()
+    const button = screen.getByRole('button', { name: 'Speichern' })
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    // A disabled button would lose the focus, and with it the keyboard would leave the editor.
+    expect(button).toBeEnabled()
+    save()
+    expect(createSegment).toHaveBeenCalledTimes(1)
+    await act(async () => finish({ id: 'segment-test', name: 'Test line' }))
+  })
+
+  it('takes the focus back into the editor with Tab', () => {
+    openWithDeferredStyle('draw')
+    expect(document.body).toHaveFocus()
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    expect(screen.getByRole('button', { name: 'Heatmap' })).toHaveFocus()
+  })
+
+  describe('on a phone', () => {
+    beforeEach(() => setPhone(true))
+    afterEach(() => setPhone(false))
+    const mapArea = () => screen.getByPlaceholderText('Ort suchen...').closest('[inert]')
+
+    it('opens the details above the map at the missing name', () => {
+      const { map } = openWithDeferredStyle('draw')
+      drawPoints(map, [12, 47], [12.01, 47])
+      save()
+      expect(detailsButton()).toHaveAttribute('aria-expanded', 'true')
+      expect(nameField()).toHaveFocus()
+      expect(mapArea()).not.toBeNull()
+    })
+
+    it('closes the details with Escape before anything else, also from a field', () => {
+      const { map } = openWithDeferredStyle('draw')
+      drawPoints(map, [12, 47], [12.01, 47])
+      save()
+      fireEvent.keyDown(nameField(), { key: 'Escape' })
+      expect(detailsButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(detailsButton()).toHaveFocus()
+      expect(mapArea()).toBeNull()
+      expect(isDrawing()).toBe(true)
+
+      pressEscape()
+      expect(isDrawing()).toBe(false)
+    })
+
+    it('opens and closes the details with their button and keeps keys away from the covered map', () => {
+      const { map } = openWithDeferredStyle('draw')
+      drawPoints(map, [12, 47], [12.01, 47])
+      fireEvent.click(detailsButton())
+      const details = screen.getByRole('region', { name: 'Angaben zum Segment' })
+      expect(details).toHaveFocus()
+      fireEvent.keyDown(details, { key: 'Enter' })
+      expect(isDrawing()).toBe(true)
+      fireEvent.click(detailsButton())
+      expect(detailsButton()).toHaveAttribute('aria-expanded', 'false')
+      expect(mapArea()).toBeNull()
+    })
+
+    it('uses the same limits as the layout', () => {
+      const css = readFileSync('src/index.css', 'utf8')
+      expect(css).toContain(`@custom-variant compact (@media ${COMPACT_QUERY});`)
+      const opposite = COMPACT_QUERY.replaceAll('<', '>=').replace('or', 'and')
+      expect(css).toContain(`@custom-variant roomy (@media ${opposite});`)
+    })
   })
 })

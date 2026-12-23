@@ -88,7 +88,7 @@ export default function GeoSearch({
             setOpen(true)
           }}
           placeholder={t('mapEditor.geoSearch.placeholder')}
-          className="w-full px-3 py-2 pr-8 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+          className="w-full px-3 py-2 pr-8 pointer-coarse:pr-12 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
         {(isLoading || search.isOnlineLoading) && (
           <div className="absolute right-8 top-1/2 -translate-y-1/2">

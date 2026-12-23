@@ -3,12 +3,10 @@
  * its points itself. Until the pointer has moved a few pixels it is a click.
  */
 import * as maplibregl from '@/lib/maplibre'
+import { attachClicks } from './mapClicks'
 
 /** From this distance on, a press is a drag. Pass it to the map as `clickTolerance` too. */
 export const DRAG_TOLERANCE_PX = 5
-
-/** Compatibility mouse events after a touch arrive within this time. */
-const AFTER_TOUCH_MS = 1000
 
 export interface PointDragOptions<Id> {
   /** The point at a position of the map in pixels, and where that point is. */
@@ -18,12 +16,14 @@ export interface PointDragOptions<Id> {
   onDragEnd: (id: Id) => void
   /** The drag was interrupted; the point belongs where it was before. */
   onDragCancel: (id: Id) => void
-  /** A click or tap anywhere on the map, with the point below it. */
-  onClick: (event: maplibregl.MapMouseEvent, id: Id | null) => void
+  /** A click or tap anywhere on the map, with the point below it. Not the second one of a double click. */
+  onClick: (event: maplibregl.MapMouseEvent, id: Id | null, touch: boolean) => void
 }
 
 export interface PointDrag {
   isDragging: () => boolean
+  /** Whether a mouse event only stands for a touch. */
+  isFromTouch: (event: maplibregl.MapMouseEvent) => boolean
   /** Interrupts a drag. Tells whether a point was pressed. */
   cancel: () => boolean
   detach: () => void
@@ -43,7 +43,6 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
   let press: Press<Id> | null = null
   // A drag that returns to its start would otherwise end with a click.
   let ignoreClick = false
-  let lastTouch = -Infinity
 
   const release = () => {
     press = null
@@ -130,19 +129,17 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     if (finger) move(positionOf(finger))
   }
   const onTouchEnd = (e: maplibregl.MapTouchEvent) => {
-    lastTouch = e.originalEvent.timeStamp
     end()
     // A short drag or an interrupted press would otherwise be followed by a click.
     if (ignoreClick && e.originalEvent.cancelable) e.originalEvent.preventDefault()
   }
 
-  const onClick = (e: maplibregl.MapMouseEvent) => {
+  const onClick = (e: maplibregl.MapMouseEvent, touch: boolean) => {
     if (ignoreClick) {
       ignoreClick = false
       return
     }
-    const touch = e.originalEvent.timeStamp - lastTouch < AFTER_TOUCH_MS
-    options.onClick(e, options.pointAt(e.point, touch)?.id ?? null)
+    options.onClick(e, options.pointAt(e.point, touch)?.id ?? null, touch)
   }
 
   map.on('mousedown', onMouseDown)
@@ -150,10 +147,11 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
   map.on('touchmove', onTouchMove)
   map.on('touchend', onTouchEnd)
   map.on('touchcancel', cancel)
-  map.on('click', onClick)
+  const clicks = attachClicks(map, onClick)
 
   return {
     isDragging: () => press?.dragging ?? false,
+    isFromTouch: clicks.isFromTouch,
     cancel,
     detach: () => {
       cancel()
@@ -162,7 +160,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
       map.off('touchmove', onTouchMove)
       map.off('touchend', onTouchEnd)
       map.off('touchcancel', cancel)
-      map.off('click', onClick)
+      clicks.detach()
     },
   }
 }

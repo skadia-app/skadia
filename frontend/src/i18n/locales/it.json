@@ -10973,6 +10973,11 @@
     }
   },
   "segmentEditor": {
+    "details": {
+      "open": "Nome e dettagli",
+      "title": "Dettagli del segmento",
+      "close": "Chiudi i dettagli"
+    },
     "titles": {
       "track": "Segmento dalla traccia",
       "draw": "Disegna segmento",
@@ -11040,7 +11045,6 @@
       "saveFailed": "Salvataggio non riuscito"
     },
     "validation": {
-      "nameRequiredTitle": "Nome richiesto",
       "nameRequiredMessage": "Assegna un nome al segmento.",
       "selectionTooShortTitle": "Selezione troppo corta",
       "selectionTooShortMessage": "Seleziona almeno 2 punti traccia.",
@@ -11048,7 +11052,6 @@
       "segmentTooShortMessage": "Disegna almeno 2 punti.",
       "checkpointsRequiredTitle": "Partenza e arrivo richiesti",
       "checkpointsRequiredMessage": "Imposta almeno due checkpoint.",
-      "scopeRequiredTitle": "Condivisione richiesta",
       "scopeRequiredMessage": "Scegli una condivisione per i segmenti condivisi."
     },
     "checkpoint": {
@@ -11079,6 +11082,7 @@
     "draw": {
       "points_one": "{{count}} punto",
       "points_other": "{{count}} punti",
+      "clear": "Elimina tutti",
       "clearTitle": "Elimina tutti i punti",
       "undo": "Annulla",
       "redo": "Ripristina",
@@ -11097,6 +11101,11 @@
         "editing": "Trascina i punti o spostali con i tasti freccia. Un clic sulla linea inserisce un punto.",
         "full": "Non sono possibili più di {{max}} punti."
       },
+      "touchHints": {
+        "empty": "Tocca la mappa per inserire il primo punto.",
+        "drawing": "Tocca per aggiungere altri punti. «Fine» conclude il disegno.",
+        "editing": "I punti si possono trascinare. Tocca la linea per inserire un punto."
+      },
       "steps": {
         "add": "punto aggiunto",
         "insert": "punto inserito",
@@ -11110,16 +11119,16 @@
       "continue": "Continua a disegnare"
     },
     "track": {
-      "brushHint": "· Trascina brush = selezione · Sposta brush = posizione · Scroll = zoom",
+      "brushHint": "Spostare la selezione: trascina nel profilo. Inizio e fine: con il cursore.",
       "resetZoomTitle": "Reimposta zoom",
       "resetZoom": "Reimposta zoom",
       "noElevation": "Nessun dato altimetrico",
       "keyboardHint": "← → fine · ⇧ ×10",
-      "resetGeometryTitle": "Reimposta solo la geometria (mantiene il modulo)",
-      "geometry": "Geometria",
+      "resetSelectionTitle": "Seleziona di nuovo tutta la traccia. I dettagli restano.",
+      "resetSelection": "Reimposta selezione",
       "resetAllConfirm": "Reimpostare tutto?",
-      "resetAllTitle": "Reimposta geometria e tutti i campi",
-      "everything": "Tutto",
+      "resetAllTitle": "Reimposta selezione, direzione e tutti i dettagli",
+      "resetAll": "Reimposta tutto",
       "startPoint": "Punto iniziale",
       "endPoint": "Punto finale",
       "end": "Fine",

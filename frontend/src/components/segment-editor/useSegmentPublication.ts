@@ -24,18 +24,43 @@ interface PublishSegmentOptions {
   meta: SegmentMetadata
   sourceActivityId: string | undefined
   onSuccess: SegmentEditorModalProps['onSuccess']
+  /** Saving stopped at a field that is now marked as missing. */
+  onMissingField: () => void
   geometry: EditorGeometry
 }
 
-export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess, geometry }: PublishSegmentOptions) {
+/** A field without which a segment cannot be saved. */
+export type RequiredField = 'name' | 'scope'
+
+function firstMissingField(meta: SegmentMetadata): RequiredField | null {
+  if (!meta.name.trim()) return 'name'
+  return meta.visibility === 'shared' && !meta.accessScopeId ? 'scope' : null
+}
+
+export function useSegmentPublication({
+  mode,
+  meta,
+  sourceActivityId,
+  onSuccess,
+  onMissingField,
+  geometry,
+}: PublishSegmentOptions) {
   const { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls } = geometry
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { addToast } = useToast()
   const [privacyConfirmOpen, setPrivacyConfirmOpen] = useState(false)
 
+  // Fields are marked only after an attempt to save.
+  const [saveAttempted, setSaveAttempted] = useState(false)
+  const missingField = saveAttempted ? firstMissingField(meta) : null
+
+  const resetPublication = useCallback(() => setSaveAttempted(false), [])
+
   // ── Save mutation ─────────────────────────────────────────────────────────
   const saveMutation = useMutation({
+    // Without a connection it fails with a message instead of waiting silently.
+    networkMode: 'always',
     mutationFn: async (zoneConfirmed: boolean) => {
       if (mode === 'checkpoint') {
         const { userEditedBidirectional, ...savePayload } = meta
@@ -127,12 +152,11 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
   // Provides immediate user feedback for missing required fields instead of
   // silently dispatching a request that the backend would reject with 4xx.
   const handleSave = useCallback(() => {
-    if (!meta.name.trim()) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.nameRequiredTitle'),
-        message: t('segmentEditor.validation.nameRequiredMessage'),
-      })
+    // The button stays enabled, because a disabled one would lose the focus.
+    if (saveMutation.isPending) return
+    if (firstMissingField(meta)) {
+      setSaveAttempted(true)
+      onMissingField()
       return
     }
     if (mode === 'track') {
@@ -162,27 +186,8 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
       })
       return
     }
-    if (meta.visibility === 'shared' && !meta.accessScopeId) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.scopeRequiredTitle'),
-        message: t('segmentEditor.validation.scopeRequiredMessage'),
-      })
-      return
-    }
     saveMutation.mutate(false)
-  }, [
-    meta.name,
-    meta.visibility,
-    meta.accessScopeId,
-    mode,
-    range,
-    drawnCoords.length,
-    checkpointControls.length,
-    saveMutation,
-    addToast,
-    t,
-  ])
+  }, [meta, onMissingField, mode, range, drawnCoords.length, checkpointControls.length, saveMutation, addToast, t])
 
   const cancelPublication = useCallback(() => setPrivacyConfirmOpen(false), [])
   const confirmPublication = useCallback(() => {
@@ -190,5 +195,13 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
     saveMutation.mutate(true)
   }, [saveMutation])
 
-  return { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication }
+  return {
+    saving: saveMutation.isPending,
+    handleSave,
+    privacyConfirmOpen,
+    cancelPublication,
+    confirmPublication,
+    resetPublication,
+    missingField,
+  }
 }
