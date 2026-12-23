@@ -57,7 +57,19 @@ type IdentityInput struct {
 	ApplicableSportPredicates []gear.GearDefaultPredicate `json:"applicableSportPredicates,omitzero"`
 	Modifiers                 map[string]any              `json:"modifiers,omitempty"`
 	Attributes                map[string]any              `json:"attributes,omitempty"`
+	FreeFields                []FreeField                 `json:"freeFields,omitempty"`
+	PreferredUnits            map[string]string           `json:"preferredUnits,omitempty"`
 	ApproveProposal           bool                        `json:"approveProposal,omitempty"`
+}
+
+// FreeField values are text, a boolean or a number with optional units.
+// They never participate in slot selection or compatibility checks.
+type FreeField struct {
+	Key       string `json:"key"`
+	Label     string `json:"label"`
+	Value     any    `json:"value"`
+	UnitGroup string `json:"unitGroup,omitempty"`
+	Unit      string `json:"unit,omitempty"`
 }
 
 // Identity retains the definitions needed to display the recorded values
@@ -129,6 +141,9 @@ func ResolveIdentity(c gear.AccountCatalog, target Target, input IdentityInput) 
 	}
 	var snapshot Identity
 	if err = json.Unmarshal(data, &snapshot); err != nil {
+		return Identity{}, err
+	}
+	if err = snapshot.validateFreeFields(r); err != nil {
 		return Identity{}, err
 	}
 	snapshot.Definition.applyValues(c.Attributes, r, snapshot.Attributes)

@@ -1,9 +1,12 @@
 package workshop
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
 // A template can expose additional inputs such as a drive's speed count.
@@ -69,6 +72,12 @@ func (i *Identity) snapshotFields(c gear.AccountCatalog) error {
 			}
 		}
 	}
+	for k := range i.PreferredUnits {
+		units[k] = true
+	}
+	for _, f := range i.FreeFields {
+		units[f.UnitGroup] = true
+	}
 	i.OptionSets = map[string]gear.OptionSet{}
 	for _, set := range c.OptionSets {
 		if sets[set.Key] {
@@ -79,6 +88,35 @@ func (i *Identity) snapshotFields(c gear.AccountCatalog) error {
 	for _, group := range c.UnitGroups {
 		if units[group.Key] {
 			i.UnitGroups[group.Key] = group
+		}
+	}
+	return nil
+}
+
+func (i Identity) validateFreeFields(r catalog.Registry) error {
+	for k, v := range i.PreferredUnits {
+		if !slices.Contains(r.Units[k], v) {
+			return fmt.Errorf("unknown unit %q for %q", v, k)
+		}
+	}
+	seen := map[string]bool{}
+	for _, f := range i.FreeFields {
+		_, reserved := r.Attributes[f.Key]
+		if f.Key == "" || strings.TrimSpace(f.Key) != f.Key || reserved || seen[f.Key] || strings.TrimSpace(f.Label) == "" {
+			return fmt.Errorf("invalid or duplicate free field %q", f.Key)
+		}
+		seen[f.Key] = true
+		switch f.Value.(type) {
+		case string, bool:
+			if f.UnitGroup != "" || f.Unit != "" {
+				return fmt.Errorf("unexpected unit on %q", f.Key)
+			}
+		case float64:
+			if (f.UnitGroup != "" || f.Unit != "") && !slices.Contains(r.Units[f.UnitGroup], f.Unit) {
+				return fmt.Errorf("invalid unit on %q", f.Key)
+			}
+		default:
+			return fmt.Errorf("invalid free field value on %q", f.Key)
 		}
 	}
 	return nil

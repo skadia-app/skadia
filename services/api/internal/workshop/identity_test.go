@@ -20,7 +20,9 @@ func TestIdentityFreezesTechnicalData(t *testing.T) {
 	}
 	input := IdentityInput{
 		Name: " Chain ", TypeKey: "personal.chain", Condition: "used", PresetGearTypeKey: "bike.road",
-		Attributes: map[string]any{"bike.speeds": 12},
+		Attributes:     map[string]any{"bike.speeds": 12},
+		FreeFields:     []FreeField{{Key: "clearance", Label: "Clearance", Value: 1.75, UnitGroup: "length", Unit: "in"}},
+		PreferredUnits: map[string]string{"length": "in"},
 	}
 	item, err := ResolveIdentity(c, Target{PartTarget, "chain"}, input)
 	if err != nil {
@@ -33,6 +35,8 @@ func TestIdentityFreezesTechnicalData(t *testing.T) {
 		!slices.Equal(d.TypePath, []string{"personal.chain", "bike.chain"}) {
 		t.Fatalf("bad resolved data %+v", item)
 	}
+	input.FreeFields[0].Label = "changed"
+	input.PreferredUnits["length"] = "mm"
 	c.ComponentTypes[len(c.ComponentTypes)-1].Labels["en"] = "renamed"
 	encoded, err := json.Marshal(item)
 	if err != nil {
@@ -43,7 +47,9 @@ func TestIdentityFreezesTechnicalData(t *testing.T) {
 		t.Fatal(err)
 	}
 	if saved.Labels["en"] != "Own chain" || saved.Fields["dimensions"].ValueType != "string" ||
-		saved.UnitGroups["percent"].CanonicalUnit != "%" {
+		saved.UnitGroups["length"].CanonicalUnit != "mm" ||
+		saved.UnitGroups["percent"].CanonicalUnit != "%" ||
+		saved.FreeFields[0].Label != "Clearance" || saved.PreferredUnits["length"] != "in" {
 		t.Fatalf("snapshot changed %+v", saved)
 	}
 	legacy := LegacyDefinition(c, Target{PartTarget, "old"}, "personal.chain", "", map[string]any{"dimensions": "12"})
@@ -105,6 +111,9 @@ func TestIdentityRejectsInvalidInput(t *testing.T) {
 		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", PurchasedAt: "2026-02-29"}},
 		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", PresetGearTypeKey: "shoes"}},
 		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", Attributes: map[string]any{"bike.speeds": "12"}}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", PreferredUnits: map[string]string{"length": "ml"}}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", FreeFields: []FreeField{{Key: "dimensions", Label: "Extra", Value: "text"}}}},
+		{PartTarget, IdentityInput{TypeKey: "bike.chain", Name: "A", FreeFields: []FreeField{{Key: "a", Label: "Extra", Value: 1, UnitGroup: "volume", Unit: "mm"}}}},
 		{GearTarget, IdentityInput{TypeKey: "bike.consumable.tire_sealant", Name: "A", TemplateKey: "bike"}},
 		{GearTarget, IdentityInput{TypeKey: "bike", Name: "A", Scope: "shoes"}},
 		{GearTarget, IdentityInput{TypeKey: "other", Name: "A", Scope: "missing"}},
