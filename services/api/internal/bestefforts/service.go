@@ -158,8 +158,9 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 		}
 		// Superlatives are ranked purely by value_numeric DESC. ComputeSuperlative
 		// fills ElapsedTimeS with the activity's total duration, which has no meaning
-		// for the ranking — and because rankingOrderExpr sorts elapsed_time_s ASC
-		// first, storing it would let the shortest activity win every superlative.
+		// for the ranking — and because bestEffortPerformanceOrderSQL sorts
+		// elapsed_time_s ASC first, storing it would let the shortest activity win
+		// every superlative.
 		// Leave NULL so the ranking falls through to value_numeric DESC.
 		if cat.Type != TypeValueSuperlative {
 			record.ElapsedTimeS = new(result.ElapsedTimeS)
