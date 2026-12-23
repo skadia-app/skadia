@@ -6562,6 +6562,7 @@
   },
   "workshop": {
     "review": {
+      "title": "Check assignments",
       "select": "Select…",
       "openDetails": "Open details",
       "openPartsList": "Open parts list",

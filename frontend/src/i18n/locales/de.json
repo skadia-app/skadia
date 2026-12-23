@@ -6562,6 +6562,7 @@
   },
   "workshop": {
     "review": {
+      "title": "Zuordnungen prüfen",
       "select": "Auswählen …",
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",

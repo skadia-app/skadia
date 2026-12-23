@@ -6562,6 +6562,7 @@
   },
   "workshop": {
     "review": {
+      "title": "Vérifier les affectations",
       "select": "Choisir…",
       "openDetails": "Ouvrir les détails",
       "openPartsList": "Ouvrir la liste des pièces",

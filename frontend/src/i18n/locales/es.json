@@ -6562,6 +6562,7 @@
   },
   "workshop": {
     "review": {
+      "title": "Revisar asignaciones",
       "select": "Seleccionar…",
       "openDetails": "Abrir detalles",
       "openPartsList": "Abrir la lista de piezas",

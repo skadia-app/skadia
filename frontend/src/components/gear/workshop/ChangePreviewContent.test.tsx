@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkshopOperation, WorkshopPreview } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
@@ -8,6 +8,15 @@ vi.mock('@/providers/UserProvider', () => ({
   useCurrentUserId: () => 'owner',
   useUser: () => ({ locale: 'en', units: 'metric' }),
 }))
+
+vi.mock('@/lib/gearSchema', async importOriginal => {
+  const { gearSchema } = await import('@/lib/generatedGearSchema')
+  const note = { key: 'personal.note', labelDe: 'Notiz', labels: { de: 'Notiz', en: 'Note' }, valueType: 'string' }
+  return {
+    ...(await importOriginal<typeof import('@/lib/gearSchema')>()),
+    useGearSchema: () => ({ ...gearSchema, attributes: [...gearSchema.attributes, note] }),
+  }
+})
 
 beforeEach(async () => {
   await i18n.changeLanguage('en')
@@ -156,6 +165,94 @@ describe('ChangePreviewContent', () => {
     expect(screen.getByText('Maintenance · Chain #3')).toBeTruthy()
   })
 
+  it('lists the issues of the change and leaves earlier ones to the review unless they block', () => {
+    const issue = (key: string, code: string, scope: 'change' | 'existing', severity = 'warning') => ({
+      key,
+      code,
+      scope,
+      severity,
+      target: { kind: 'part', id: key },
+    })
+    const labels: Record<string, string> = { new: 'New tyre', old: 'Old brake', stuck: 'Stuck chain' }
+    render(
+      <ChangePreviewContent
+        zone="Europe/Berlin"
+        targetLabel={target => labels[target.id]}
+        preview={{
+          // The change moves the brake that already lacked a position.
+          ...preview([
+            operation(1, {
+              kind: 'move',
+              target: { kind: 'gear', id: 'bike' },
+              data: { moves: [{ partId: 'old', gearId: 'bike' }] },
+            }),
+          ]),
+          issues: [
+            issue('new', 'chooseSlot', 'change'),
+            issue('old', 'chooseSlot', 'existing'),
+            issue('stuck', 'invalidParent', 'existing', 'blocking'),
+            issue('speed', 'unknownSpeed', 'existing'),
+          ],
+        }}
+      />,
+    )
+    const listed = within(screen.getByRole('list', { name: 'Issues and notices' }))
+    expect(listed.getByText(/New tyre/)).toBeTruthy()
+    expect(listed.queryByText(/Old brake/)).toBeNull()
+    expect(listed.getByText(/Stuck chain/)).toBeTruthy()
+    // The review groups positions per equipment, so the hint names no number.
+    expect(screen.getByText('Earlier notices are listed under “Check assignments”.')).toBeTruthy()
+  })
+
+  it('does not point to the review for earlier notices about equipment or parts the change leaves alone', () => {
+    render(
+      <ChangePreviewContent
+        zone="Europe/Berlin"
+        preview={{
+          ...preview([
+            operation(1, {
+              kind: 'move',
+              target: { kind: 'part', id: 'chain-a' },
+              data: { moves: [{ partId: 'chain-a', gearId: 'bike', slot: 'chain' }, { partId: 'chain-b' }] },
+            }),
+          ]),
+          issues: [
+            // Another wheel of the account still lacks a position; the review lists it, but this change is not about it.
+            {
+              key: 'wheel',
+              code: 'chooseSlot',
+              scope: 'existing',
+              severity: 'warning',
+              target: { kind: 'part', id: 'wheel' },
+            },
+          ],
+        }}
+      />,
+    )
+    expect(screen.queryByText(/Earlier notices/)).toBeNull()
+  })
+
+  it('points to the review only for earlier notices it lists', () => {
+    render(
+      <ChangePreviewContent
+        zone="Europe/Berlin"
+        preview={{
+          ...preview([]),
+          issues: [
+            {
+              key: 'speed',
+              code: 'unknownSpeed',
+              scope: 'existing',
+              severity: 'warning',
+              target: { kind: 'part', id: 'chain' },
+            },
+          ],
+        }}
+      />,
+    )
+    expect(screen.queryByText(/Review/)).toBeNull()
+  })
+
   it('shows the volume of a refill', () => {
     render(
       <ChangePreviewContent
@@ -171,6 +268,29 @@ describe('ChangePreviewContent', () => {
       />,
     )
     expect(screen.getByText('Refill · Sealant · 30 ml')).toBeTruthy()
+  })
+
+  it('names the recorded entry a change would invalidate', () => {
+    const issue = {
+      key: 'dep',
+      code: 'dependentOperation',
+      severity: 'blocking',
+      target: { kind: 'part', id: 'chain' },
+      parameters: { operationId: 'op-9', reason: 'share has no opening', kind: 'share', at: '2026-05-03T08:00:00Z' },
+    }
+    render(
+      <ChangePreviewContent
+        zone="Europe/Berlin"
+        targetLabel={() => 'Chain #12'}
+        preview={{ ...preview([]), issues: [issue] }}
+      />,
+    )
+    const item = screen.getByRole('listitem')
+    expect(item).toHaveTextContent('Requires resolution · Chain #12')
+    expect(item).toHaveTextContent('A later recorded entry builds on the current state')
+    expect(item).toHaveTextContent(/Affected entry: Previous usage · .*2026/)
+    // The server's reason is English diagnostics and stays out of the text.
+    expect(item).not.toHaveTextContent('share has no opening')
   })
 
   it('names affected activities by their titles and the others neutrally', async () => {
@@ -199,6 +319,27 @@ describe('ChangePreviewContent', () => {
       'Ride of Apr 2',
       'Open activity',
     ])
+  })
+
+  it('names what the page does not show with the names of the preview', () => {
+    const mount = operation(1, {
+      kind: 'mount',
+      target: { kind: 'part', id: 'brake' },
+      data: { moves: [{ partId: 'brake', gearId: 'tourer' }] } as never,
+    })
+    const issue = { key: 'i', code: 'mountOverlap', severity: 'confirm', target: { kind: 'part', id: 'brake' } }
+    render(
+      <ChangePreviewContent
+        zone="UTC"
+        preview={{
+          ...preview([mount]),
+          issues: [issue as never],
+          names: { brake: { name: 'Front brake' }, tourer: { name: 'Tourer' } },
+        }}
+      />,
+    )
+    expect(screen.getByText(/Front brake.*Tourer/)).toBeTruthy()
+    expect(screen.getAllByText(/· Front brake/).length).toBeGreaterThan(0)
   })
 
   it('says what a deletion takes back', () => {
@@ -230,6 +371,74 @@ describe('ChangePreviewContent', () => {
     })
     render(<ChangePreviewContent zone="UTC" targetLabel={() => 'Chain'} preview={preview([work])} />)
     expect(screen.getByText('Squeaked in the rain')).toBeTruthy()
+  })
+
+  it('names the used field whose kind cannot change and a part that uses it', () => {
+    const issue = {
+      key: 'field',
+      code: 'fieldInUse',
+      severity: 'blocking',
+      target: { kind: 'part', id: 'chain' },
+      parameters: { field: 'personal.note' },
+    }
+    render(
+      <ChangePreviewContent zone="UTC" targetLabel={() => 'Chain'} preview={{ ...preview([]), issues: [issue] }} />,
+    )
+    const item = screen.getByRole('listitem')
+    expect(item).toHaveTextContent('Chain')
+    expect(item).toHaveTextContent('recorded values that do not fit the new field type')
+    expect(within(item).getByText('Note')).toBeInTheDocument()
+  })
+
+  it('names the recorded mounting a backdated one meets, with its place and period', () => {
+    const issue = {
+      key: 'met',
+      code: 'mountShortens',
+      severity: 'warning',
+      target: { kind: 'part', id: 'pedals' },
+      parameters: {
+        partId: 'pedals',
+        gearId: 'tourer',
+        start: '2026-06-01T08:00:00Z',
+        end: '2026-08-01T08:00:00Z',
+        until: '2026-08-01T08:00:00Z',
+      },
+    }
+    const names = { pedals: { name: 'Pedals' }, tourer: { name: 'Tourer' } }
+    render(<ChangePreviewContent zone="UTC" preview={{ ...preview([]), issues: [issue], names }} />)
+    const item = screen.getByRole('listitem')
+    expect(item).toHaveTextContent(/Affected entry: Tourer · Jun 1, 2026.* – Aug 1, 2026/)
+    expect(item).toHaveTextContent(/The new mounting lasts until Aug 1, 2026/)
+  })
+
+  it('tells how long a recorded mounting lasts that ends differently because of the change', () => {
+    const issue = (key: string, until?: string) => ({
+      key,
+      code: 'mountChanges',
+      severity: 'warning',
+      target: { kind: 'part', id: key },
+      parameters: { partId: key, gearId: 'tourer', start: '2026-06-01T08:00:00Z', end: '2026-08-01T08:00:00Z', until },
+    })
+    const names = {
+      front: { name: 'Front' },
+      rear: { name: 'Rear' },
+      spare: { name: 'Spare' },
+      tourer: { name: 'Tourer' },
+    }
+    render(
+      <ChangePreviewContent
+        zone="UTC"
+        preview={{
+          ...preview([]),
+          issues: [issue('front', '2026-07-01T08:00:00Z'), issue('rear'), issue('spare', '2026-06-01T08:00:00Z')],
+          names,
+        }}
+      />,
+    )
+    const [front, rear, spare] = screen.getAllByRole('listitem')
+    expect(front).toHaveTextContent(/Front.*Tourer · Jun 1, 2026.*This mounting then lasts until Jul 1, 2026/)
+    expect(rear).toHaveTextContent(/Rear.*This mounting then continues without an end/)
+    expect(spare).toHaveTextContent(/Spare.*This mounting then no longer applies/)
   })
 
   it('names both time zones of a change and what it does to recorded days', () => {

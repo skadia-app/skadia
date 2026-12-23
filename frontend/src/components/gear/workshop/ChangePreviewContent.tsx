@@ -1,6 +1,10 @@
 import { useState } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopImpact, WorkshopOperation, WorkshopPreview, WorkshopTarget } from '@/api/workshop'
+import type { WorkshopImpact, WorkshopIssue, WorkshopOperation, WorkshopPreview, WorkshopTarget } from '@/api/workshop'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
+import { gearSchemaLabel } from '@/lib/gearSchemaHelpers'
 import { counterMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { compareChangeInstants } from './changeTimeValue'
@@ -9,7 +13,9 @@ import { formatWorkshopTotal } from './format'
 import { BalanceFacts } from './history/BalanceFacts'
 import { ServiceFacts } from './history/HistoryFacts'
 import { serviceKind, servicePayload } from './history/historyModel'
+import { previewIssues } from './previewIssues'
 import { previewLabel } from './previewNames'
+import { collidingMounting } from './IssueChoice'
 import { targetKey } from './rows'
 import { partActivityHref, operationKindLabel, statusLabel, targetKindLabel } from './partPresentation'
 
@@ -21,6 +27,7 @@ interface PreviewContentProps {
 
 export function ChangePreviewContent({ preview, zone, targetLabel }: PreviewContentProps) {
   const { t, i18n } = useTranslation()
+  const { shown: issues, reviewed } = previewIssues(preview)
   const volume = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 12 })
   const impacts = preview.impact ?? []
   const operations = [...(preview.operations ?? [])].sort(
@@ -55,6 +62,25 @@ export function ChangePreviewContent({ preview, zone, targetLabel }: PreviewCont
 
   return (
     <>
+      {issues.length ? (
+        <ul className="space-y-2" aria-label={t('workshop.changes.preview.issues')}>
+          {issues.map(issue => (
+            <Issue
+              key={issue.key}
+              issue={issue}
+              target={resolveTarget(issue.target)}
+              targetLabel={resolveTarget}
+              zone={zone}
+              titles={preview.activityTitles}
+            />
+          ))}
+        </ul>
+      ) : null}
+      {reviewed && (
+        <p className="text-sm text-neutral-600 dark:text-neutral-400">
+          {t('workshop.changes.preview.existingIssues', { review: t('workshop.review.title') })}
+        </p>
+      )}
       {!!shownOperations.length && (
         <section>
           <h3 className="mb-1 text-sm font-medium">{t('workshop.changes.preview.operations')}</h3>
@@ -197,6 +223,95 @@ function operationKind(op: WorkshopOperation) {
   const service = serviceKind(op)
   if (service === 'removed') return 'serviceRemoved'
   return (service && serviceKinds[service]) ?? op.kind
+}
+
+/**
+ * The recorded entry a dependentOperation issue names, e.g. "Mounting change · 3 May 2026, 10:00", when the
+ * server tells its kind and time.
+ */
+function dependentEntry(issue: WorkshopIssue, zone: string, language: string, t: TFunction) {
+  if (issue.code !== 'dependentOperation') return undefined
+  const { kind, at } = issue.parameters ?? {}
+  const label = typeof kind === 'string' ? t(operationKindLabel(kind)) : ''
+  const time = typeof at === 'string' && Number.isFinite(Date.parse(at)) ? formatChangeInstant(at, language, zone) : ''
+  return label || time ? [label, time].filter(Boolean).join(' · ') : undefined
+}
+
+function Issue({
+  issue,
+  target,
+  targetLabel,
+  zone,
+  titles,
+}: {
+  issue: WorkshopIssue
+  target: string
+  targetLabel: (target: WorkshopTarget) => string | undefined
+  zone: string
+  titles: WorkshopPreview['activityTitles']
+}) {
+  const { t, i18n } = useTranslation()
+  const mounting = issue.code.startsWith('mount')
+    ? collidingMounting(issue, targetLabel, zone, i18n.language, t)
+    : undefined
+  const entry = mounting
+    ? [(mounting.other || !mounting.place) && mounting.name, mounting.place, mounting.period]
+        .filter(Boolean)
+        .join(' · ')
+    : dependentEntry(issue, zone, i18n.language, t)
+  const blocked = issue.severity === 'blocking'
+  const color = blocked
+    ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200'
+    : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200'
+  const { name, activityId, id, conflict, speeds, driveSpeeds, field } = issue.parameters ?? {}
+  const linkedActivity =
+    typeof activityId === 'string'
+      ? activityId
+      : (issue.code === 'conversionProcessing' || issue.code === 'conversionPendingAssignment') &&
+          typeof id === 'string'
+        ? id
+        : conflict &&
+            typeof conflict === 'object' &&
+            'activityId' in conflict &&
+            typeof conflict.activityId === 'string'
+          ? conflict.activityId
+          : undefined
+  const outdated = issue.code.startsWith('conversionStale') || issue.code === 'conversionInvalidEventChoice'
+  const code = outdated ? 'conversionEvidenceChanged' : issue.code
+
+  return (
+    <li className={`space-y-1 rounded-lg border px-3 py-2 text-sm ${color}`}>
+      <p className="font-medium">
+        {t(blocked ? 'workshop.changes.preview.blocked' : 'workshop.changes.preview.warning')} · {target}
+      </p>
+      <p>{t([`workshop.changes.issues.${code}`, 'workshop.changes.issues.other'])}</p>
+      {typeof speeds === 'number' && typeof driveSpeeds === 'number' && issue.code === 'incompatibleSpeed' && (
+        <p>{t('workshop.changes.preview.speedMismatch', { speeds, drive: driveSpeeds })}</p>
+      )}
+      {typeof name === 'string' && <p>{name}</p>}
+      {typeof field === 'string' && <FieldName field={field} />}
+      {entry && <p>{t('workshop.changes.preview.dependentEntry', { entry })}</p>}
+      {mounting && issue.code === 'mountChanges' ? (
+        <p>
+          {mounting.none
+            ? t('workshop.changes.preview.changedNone')
+            : mounting.until
+              ? t('workshop.changes.preview.changedUntil', { at: mounting.until })
+              : t('workshop.changes.preview.changedOpen')}
+        </p>
+      ) : (
+        mounting?.until && <p>{t('workshop.changes.preview.mountedUntil', { at: mounting.until })}</p>
+      )}
+      {linkedActivity && <ActivityLink activityId={linkedActivity} title={titles?.[linkedActivity]} />}
+    </li>
+  )
+}
+
+/** The catalog field an issue is about. */
+function FieldName({ field }: { field: string }) {
+  const { i18n } = useTranslation()
+  const attribute = useGearSchema().attributes.find(item => item.key === field)
+  return attribute && <p>{gearSchemaLabel(attribute, supportedLanguageFrom(i18n.language))}</p>
 }
 
 function ActivityLink({ activityId, title }: { activityId: string; title?: string }) {
