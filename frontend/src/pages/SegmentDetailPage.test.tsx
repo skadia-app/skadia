@@ -9,6 +9,7 @@ import SegmentDetailPage from './SegmentDetailPage'
 const mocks = vi.hoisted(() => ({
   fetchSegment: vi.fn(),
   publishSegment: vi.fn(),
+  updateSegment: vi.fn(),
   getMe: vi.fn(),
   openModal: vi.fn(),
   addToast: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('@/api/segments', async () => {
     ...actual,
     fetchSegment: mocks.fetchSegment,
     publishSegment: mocks.publishSegment,
+    updateSegment: mocks.updateSegment,
     recomputeSegment: vi.fn(),
     deleteSegment: vi.fn().mockResolvedValue(undefined),
     exportSegment: vi.fn(),
@@ -77,7 +79,9 @@ vi.mock('@/components/target-overlays/TargetOverlayTabs', () => ({
   default: () => <div data-testid="target-overlay-tabs" />,
 }))
 vi.mock('@/components/SegmentEditModal', () => ({
-  default: () => <div data-testid="segment-edit-modal" />,
+  default: ({ focusVisibility }: { focusVisibility?: boolean }) => (
+    <div data-testid="segment-edit-modal" data-focus-visibility={focusVisibility} />
+  ),
 }))
 vi.mock('@/components/DifficultyBadge', () => ({
   default: () => <span data-testid="difficulty-badge" />,
@@ -282,5 +286,26 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(screen.getByText('+328 ft')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('1.61 km')
     expect(document.body).not.toHaveTextContent('+100 m')
+  })
+
+  it('explains why a private zone hid the segment and lets the owner decide', async () => {
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ zone_hidden_at: '2026-12-01T08:00:00Z' }))
+    mocks.updateSegment.mockRejectedValueOnce(new ApiError(500, '', {})).mockResolvedValueOnce(segmentFixture())
+    renderPage()
+
+    expect(await screen.findByText(/weil es eine deiner privaten Zonen berührt hat/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Wieder freigeben' }))
+    expect(screen.getByTestId('segment-edit-modal')).toHaveAttribute('data-focus-visibility', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Privat lassen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Segment konnte nicht geändert werden' }),
+      ),
+    )
+    mocks.fetchSegment.mockResolvedValue(segmentFixture())
+    fireEvent.click(screen.getByRole('button', { name: 'Privat lassen' }))
+    await waitFor(() => expect(screen.queryByText(/weil es eine deiner privaten Zonen/)).not.toBeInTheDocument())
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', { visibility: 'private' })
   })
 })

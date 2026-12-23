@@ -6,8 +6,16 @@ import { escapeHtml } from '@/lib/html'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { listPrivacyZones, deletePrivacyZone, updatePrivacyZone, type PrivacyZone } from '@/api/privacy'
+import {
+  listPrivacyZones,
+  deletePrivacyZone,
+  updatePrivacyZone,
+  type PrivacyZone,
+  type SavedPrivacyZone,
+} from '@/api/privacy'
+import type { SegmentRef } from '@/api/segments'
 import { createCommuteRuleFromZones } from '@/api/rules'
+import { HiddenSegmentsDialog } from '@/components/HiddenSegmentsDialog'
 import PrivacyZoneEditor from '@/components/PrivacyZoneEditor'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { circlePolygon } from '@/lib/geoUtils'
@@ -301,6 +309,7 @@ export default function PrivacySettingsPage() {
   const [commuteZones, setCommuteZones] = useState<{ start: string; end: string } | null>(null)
   const { addToast } = useToast()
   const { openModal } = useModal()
+  const [hiddenSegments, setHiddenSegments] = useState<SegmentRef[]>([])
 
   const commuteRuleMut = useMutation({
     mutationFn: () => createCommuteRuleFromZones(commuteZones!.start, commuteZones!.end),
@@ -333,8 +342,27 @@ export default function PrivacySettingsPage() {
 
   const toggleMutation = useMutation({
     mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) => updatePrivacyZone(id, { is_active }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['privacy-zones'] }),
+    onSuccess: handleZoneSaved,
+    onError: error => {
+      addToast({
+        type: 'error',
+        title: t('privacyZones.editor.updateFailed'),
+        message: error instanceof Error ? error.message : t('common.unknownError'),
+      })
+    },
   })
+
+  function handleZoneSaved(zone: SavedPrivacyZone) {
+    queryClient.invalidateQueries({ queryKey: ['privacy-zones'] })
+    if (zone.hidden_segments.length === 0) return
+    queryClient.invalidateQueries({ queryKey: ['segments'] })
+    queryClient.invalidateQueries({ queryKey: ['segment'] })
+    // The answer to a second change may arrive while the dialog still names the first ones.
+    setHiddenSegments(shown => [
+      ...shown.filter(segment => !zone.hidden_segments.some(({ id }) => id === segment.id)),
+      ...zone.hidden_segments,
+    ])
+  }
 
   function handleEdit(zone: PrivacyZone) {
     setEditingZone(zone)
@@ -365,7 +393,14 @@ export default function PrivacySettingsPage() {
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
           {editingZone ? t('privacyZones.editTitle') : t('privacyZones.newTitle')}
         </h1>
-        <PrivacyZoneEditor zone={editingZone} onClose={handleEditorClose} />
+        <PrivacyZoneEditor
+          zone={editingZone}
+          onClose={handleEditorClose}
+          onSaved={zone => {
+            handleEditorClose()
+            handleZoneSaved(zone)
+          }}
+        />
       </div>
     )
   }
@@ -426,6 +461,10 @@ export default function PrivacySettingsPage() {
         >
           {t('privacyZones.commute.createRoute')}
         </button>
+      )}
+
+      {hiddenSegments.length > 0 && (
+        <HiddenSegmentsDialog segments={hiddenSegments} onClose={() => setHiddenSegments([])} />
       )}
 
       {commuteZones !== null && (

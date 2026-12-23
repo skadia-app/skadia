@@ -1680,6 +1680,14 @@
     "workshopTakeoverFailed": {
       "title": "No se pudo configurar el historial del taller",
       "body": "Al menos una cuenta sigue usando sus datos de equipamiento anteriores. El registro del servidor indica la causa en «workshop_takeover». Un nuevo intento empieza automáticamente tras una actualización del servidor."
+    },
+    "privacy": {
+      "segmentsHidden": {
+        "title_one": "{{count}} segmento es ahora privado",
+        "title_other": "{{count}} segmentos son ahora privados",
+        "body_one": "Está en una de tus zonas privadas. Puedes volver a compartirlo en su página.",
+        "body_other": "Están en una de tus zonas privadas. Puedes volver a compartirlos en sus páginas."
+      }
     }
   },
   "admin": {
@@ -5419,6 +5427,13 @@
     "deactivate": "Desactivar",
     "deleteTitle": "¿Eliminar realmente \"{{name}}\"?",
     "deleteMessage": "La zona privada se eliminará de forma permanente.",
+    "hiddenSegments": {
+      "title_one": "{{count}} segmento es ahora privado",
+      "title_other": "{{count}} segmentos son ahora privados",
+      "message_one": "Está en la zona. Los demás ya no lo ven hasta que vuelvas a compartirlo.",
+      "message_other": "Están en la zona. Los demás ya no los ven hasta que vuelvas a compartirlos. Puedes hacerlo en la página de cada segmento.",
+      "showInList": "Mostrar en la lista"
+    },
     "overview": {
       "emptyMap": "Aún no hay zonas — crea tu primera zona",
       "markerHint": "Haz clic en un marcador para editar la zona."
@@ -6189,6 +6204,12 @@
     },
     "minimap": {
       "noMapData": "No hay datos de mapa disponibles"
+    },
+    "zoneHidden": {
+      "message": "El segmento pasó a ser privado porque tocaba una de tus zonas privadas. Los demás ya no lo ven.",
+      "share": "Volver a compartir",
+      "keepPrivate": "Dejar privado",
+      "keepPrivateFailed": "No se pudo modificar el segmento"
     }
   },
   "segmentEdit": {
@@ -10850,7 +10871,8 @@
       "difficultyMatchAria": "Modo de combinación de dificultad",
       "surface": "Superficie",
       "elevationProfile": "Perfil de elevación",
-      "visibility": "Visibilidad"
+      "visibility": "Visibilidad",
+      "zoneHidden": "Solo los ocultos por una zona privada"
     },
     "elevationKinds": {
       "flat": "Llano",
@@ -10892,11 +10914,13 @@
     },
     "empty": {
       "default": "No se encontraron segmentos.",
-      "riddenOrOwn": "No hay segmentos recorridos ni creados por ti."
+      "riddenOrOwn": "No hay segmentos recorridos ni creados por ti.",
+      "zoneHidden": "Ningún segmento está oculto por una zona privada."
     },
     "cards": {
       "ownEfforts_one": "{{count}} propio",
-      "ownEfforts_other": "{{count}} propios"
+      "ownEfforts_other": "{{count}} propios",
+      "zoneHidden": "Oculto por una zona privada"
     },
     "performance": {
       "title": "Evolución del rendimiento",

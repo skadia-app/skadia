@@ -16,6 +16,7 @@ import { triggerBlobDownload } from '@/lib/utils'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
 import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
 import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerformanceChart'
+import { ZoneHiddenNotice } from '@/components/SegmentDetail/ZoneHiddenNotice'
 import { FavoriteButton } from '@/components/SegmentDetail/FavoriteButton'
 import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
 import SegmentEditModal from '@/components/SegmentEditModal'
@@ -50,7 +51,7 @@ export default function SegmentDetailPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
-  const [showEdit, setShowEdit] = useState(false)
+  const [showEdit, setShowEdit] = useState<'all' | 'visibility' | null>(null)
   const [localPending, setLocalPending] = useState(false)
   const [dateFrom, setDateFrom] = useState<string | undefined>(undefined)
   const [dateTo, setDateTo] = useState<string | undefined>(undefined)
@@ -155,7 +156,7 @@ export default function SegmentDetailPage() {
           />
           {!isImportedLift(segment) && canManageSegment && (
             <button
-              onClick={() => setShowEdit(true)}
+              onClick={() => setShowEdit('all')}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
             >
               <Pencil size={14} /> {t('segmentDetail.actions.edit')}
@@ -232,6 +233,8 @@ export default function SegmentDetailPage() {
           <FavoriteButton segmentId={id!} />
         </div>
       </div>
+
+      {segment.zone_hidden_at && <ZoneHiddenNotice segmentId={segment.id} onShare={() => setShowEdit('visibility')} />}
 
       {/* Title + Metadata */}
       <div>
@@ -350,8 +353,9 @@ export default function SegmentDetailPage() {
       {showEdit && (
         <SegmentEditModal
           segment={segment}
+          focusVisibility={showEdit === 'visibility'}
           onClose={() => {
-            setShowEdit(false)
+            setShowEdit(null)
             queryClient.invalidateQueries({ queryKey: ['segment', id] })
           }}
         />

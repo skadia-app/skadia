@@ -1,4 +1,5 @@
 import { apiClient } from './client'
+import type { SegmentRef } from './segments'
 
 export interface PrivacyZone {
   id: string
@@ -13,6 +14,11 @@ export interface PrivacyZone {
   polygon?: string // GeoJSON Polygon string, set when zone_type='polygon'
 }
 
+/** A zone after saving, with the segments that became private because of it. */
+export interface SavedPrivacyZone extends PrivacyZone {
+  hidden_segments: SegmentRef[]
+}
+
 export async function listPrivacyZones(): Promise<PrivacyZone[]> {
   return apiClient<PrivacyZone[]>('/privacy-zones')
 }
@@ -25,8 +31,8 @@ export async function createPrivacyZone(zone: {
   color: string
   zone_type?: 'circle' | 'polygon'
   polygon?: string
-}): Promise<PrivacyZone> {
-  return apiClient<PrivacyZone>('/privacy-zones', { method: 'POST', body: zone })
+}): Promise<SavedPrivacyZone> {
+  return apiClient<SavedPrivacyZone>('/privacy-zones', { method: 'POST', body: zone })
 }
 
 export async function updatePrivacyZone(
@@ -34,8 +40,8 @@ export async function updatePrivacyZone(
   update: Partial<
     Pick<PrivacyZone, 'name' | 'lat' | 'lng' | 'radius_m' | 'color' | 'is_active' | 'zone_type' | 'polygon'>
   >,
-): Promise<PrivacyZone> {
-  return apiClient<PrivacyZone>(`/privacy-zones/${id}`, { method: 'PUT', body: update })
+): Promise<SavedPrivacyZone> {
+  return apiClient<SavedPrivacyZone>(`/privacy-zones/${id}`, { method: 'PUT', body: update })
 }
 
 export async function deletePrivacyZone(id: string): Promise<void> {

@@ -2,7 +2,19 @@ import { useState, useRef } from 'react'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Bell, CheckCircle2, XCircle, Settings, AlertTriangle, Wrench, MessageCircle, GitMerge, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import {
+  Bell,
+  CheckCircle2,
+  EyeOff,
+  XCircle,
+  Settings,
+  AlertTriangle,
+  Wrench,
+  MessageCircle,
+  GitMerge,
+  X,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { apiClient } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
@@ -26,9 +38,18 @@ export interface NotificationItem {
   } | null
 }
 
+/** The pages where the user can act on a notification. */
+const NOTIFICATION_LINKS: Record<string, string> = {
+  'notifications.privacy.segmentsHidden': '/segments?zone_hidden=true',
+}
+
+function notificationKey({ data }: NotificationItem): string | undefined {
+  return data?.key ?? data?.message_key
+}
+
 export function localizeNotification(notification: NotificationItem): { title: string; body: string | null } {
   const data = notification.data
-  const key = data?.key ?? data?.message_key
+  const key = notificationKey(notification)
   const params = data?.params ?? data?.message_params ?? {}
 
   if (key === 'notifications.jobs.completed' || key === 'notifications.jobs.failed') {
@@ -86,6 +107,8 @@ function NotificationIcon({ category }: { category: string }) {
       return <Wrench className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
     case 'chat':
       return <MessageCircle className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
+    case 'privacy':
+      return <EyeOff className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
     case 'fusion':
       return <GitMerge className="w-4 h-4 text-accent-DEFAULT shrink-0 mt-0.5" />
     default:
@@ -217,6 +240,7 @@ export default function NotificationCenter() {
             ) : (
               notifications.map(n => {
                 const localized = localizeNotification(n)
+                const link = NOTIFICATION_LINKS[notificationKey(n) ?? '']
                 return (
                   <div
                     key={n.id}
@@ -228,7 +252,19 @@ export default function NotificationCenter() {
                     <div className="flex items-start gap-2">
                       <NotificationIcon category={n.category} />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium line-clamp-2">{localized.title}</p>
+                        <p className="text-sm font-medium line-clamp-2">
+                          {link ? (
+                            <Link
+                              to={link}
+                              onClick={() => setOpen(false)}
+                              className="text-accent-DEFAULT hover:underline"
+                            >
+                              {localized.title}
+                            </Link>
+                          ) : (
+                            localized.title
+                          )}
+                        </p>
                         {localized.body && (
                           <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">
                             {localized.body}

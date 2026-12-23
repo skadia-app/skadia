@@ -1680,6 +1680,14 @@
     "workshopTakeoverFailed": {
       "title": "L’historique de l’atelier n’a pas pu être mis en place",
       "body": "Au moins un compte continue d’utiliser ses données d’équipement précédentes. Le journal du serveur indique la cause sous « workshop_takeover ». Une nouvelle tentative démarre automatiquement après une mise à jour du serveur."
+    },
+    "privacy": {
+      "segmentsHidden": {
+        "title_one": "{{count}} segment est maintenant privé",
+        "title_other": "{{count}} segments sont maintenant privés",
+        "body_one": "Il se trouve dans une de tes zones privées. Tu peux le partager à nouveau sur sa page.",
+        "body_other": "Ils se trouvent dans une de tes zones privées. Tu peux les partager à nouveau sur leurs pages."
+      }
     }
   },
   "admin": {
@@ -5419,6 +5427,13 @@
     "deactivate": "Désactiver",
     "deleteTitle": "Supprimer vraiment « {{name}} » ?",
     "deleteMessage": "La zone privée sera supprimée définitivement.",
+    "hiddenSegments": {
+      "title_one": "{{count}} segment est maintenant privé",
+      "title_other": "{{count}} segments sont maintenant privés",
+      "message_one": "Il se trouve dans la zone. Les autres ne le voient plus tant que tu ne le partages pas à nouveau.",
+      "message_other": "Ils se trouvent dans la zone. Les autres ne les voient plus tant que tu ne les partages pas à nouveau. Tu peux le faire sur la page de chaque segment.",
+      "showInList": "Afficher dans la liste"
+    },
     "overview": {
       "emptyMap": "Aucune zone pour le moment — crée ta première zone",
       "markerHint": "Clique sur un marqueur pour modifier la zone."
@@ -6189,6 +6204,12 @@
     },
     "minimap": {
       "noMapData": "Aucune donnée cartographique disponible"
+    },
+    "zoneHidden": {
+      "message": "Le segment a été rendu privé parce qu'il touchait une de tes zones privées. Les autres ne le voient plus.",
+      "share": "Partager à nouveau",
+      "keepPrivate": "Laisser privé",
+      "keepPrivateFailed": "Le segment n'a pas pu être modifié"
     }
   },
   "segmentEdit": {
@@ -10850,7 +10871,8 @@
       "difficultyMatchAria": "Mode de combinaison des difficultés",
       "surface": "Surface",
       "elevationProfile": "Profil altimétrique",
-      "visibility": "Visibilité"
+      "visibility": "Visibilité",
+      "zoneHidden": "Seulement ceux masqués par une zone privée"
     },
     "elevationKinds": {
       "flat": "Plat",
@@ -10892,11 +10914,13 @@
     },
     "empty": {
       "default": "Aucun segment trouvé.",
-      "riddenOrOwn": "Aucun segment parcouru ou créé par toi."
+      "riddenOrOwn": "Aucun segment parcouru ou créé par toi.",
+      "zoneHidden": "Aucun segment n'est masqué par une zone privée."
     },
     "cards": {
       "ownEfforts_one": "{{count}} personnel",
-      "ownEfforts_other": "{{count}} personnels"
+      "ownEfforts_other": "{{count}} personnels",
+      "zoneHidden": "Masqué par une zone privée"
     },
     "performance": {
       "title": "Évolution des performances",

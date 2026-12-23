@@ -1,19 +1,22 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PrivacySettingsPage from './PrivacySettingsPage'
 import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const mocks = vi.hoisted(() => ({
   listPrivacyZones: vi.fn(),
+  updatePrivacyZone: vi.fn(),
+  addToast: vi.fn(),
   popupHtml: [] as string[],
 }))
 
 vi.mock('@/api/privacy', () => ({
   listPrivacyZones: mocks.listPrivacyZones,
   deletePrivacyZone: vi.fn(),
-  updatePrivacyZone: vi.fn(),
+  updatePrivacyZone: mocks.updatePrivacyZone,
 }))
 
 vi.mock('@/api/rules', () => ({
@@ -21,11 +24,18 @@ vi.mock('@/api/rules', () => ({
 }))
 
 vi.mock('@/components/PrivacyZoneEditor', () => ({
-  default: () => <div data-testid="privacy-zone-editor" />,
+  default: ({ onSaved }: { onSaved: (zone: unknown) => void }) => (
+    <button
+      type="button"
+      onClick={() => onSaved({ id: 'zone-2', hidden_segments: [{ id: 'segment-2', name: 'Example trail' }] })}
+    >
+      Store zone
+    </button>
+  ),
 }))
 
 vi.mock('@/lib/toast', () => ({
-  useToast: () => ({ addToast: vi.fn() }),
+  useToast: () => ({ addToast: mocks.addToast }),
 }))
 
 vi.mock('@/lib/modal', () => ({
@@ -105,7 +115,9 @@ function renderPrivacySettings() {
   })
   return render(
     <QueryClientProvider client={client}>
-      <PrivacySettingsPage />
+      <MemoryRouter>
+        <PrivacySettingsPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -162,5 +174,59 @@ describe('PrivacySettingsPage', () => {
 
     await waitFor(() => expect(mocks.popupHtml.length).toBeGreaterThan(0))
     expectMarkupNameAsText(mocks.popupHtml.at(-1) ?? '')
+  })
+
+  it('names the segments that became private when a zone is switched on', async () => {
+    mocks.updatePrivacyZone.mockResolvedValue({
+      id: 'zone-1',
+      hidden_segments: [
+        { id: 'segment-1', name: 'Example climb' },
+        { id: 'segment-2', name: 'Example trail' },
+      ],
+    })
+    renderPrivacySettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Deaktivieren' }))
+
+    const dialog = await screen.findByRole('dialog', { name: /^2 / })
+    expect(within(dialog).getByRole('link', { name: 'Example climb' })).toHaveAttribute('href', '/segments/segment-1')
+    expect(within(dialog).getByRole('link', { name: 'Example trail' })).toHaveAttribute('href', '/segments/segment-2')
+    expect(dialog.querySelector('a[href="/segments?zone_hidden=true"]')).toBeInTheDocument()
+
+    // A second change that was already on its way adds its segments.
+    mocks.updatePrivacyZone.mockResolvedValue({
+      id: 'zone-1',
+      hidden_segments: [
+        { id: 'segment-2', name: 'Example trail' },
+        { id: 'segment-3', name: 'Example descent' },
+      ],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Deaktivieren', hidden: true }))
+    expect(await within(dialog).findByRole('link', { name: 'Example descent' })).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(3)
+
+    fireEvent.click(within(dialog).getByRole('button'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('names the segments that became private when a zone is stored in the editor', async () => {
+    renderPrivacySettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Neue Zone' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Store zone' }))
+    expect(await screen.findByRole('dialog', { name: /^1 / })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Store zone' })).not.toBeInTheDocument()
+  })
+
+  it('stays quiet when no segment is affected and says when switching fails', async () => {
+    mocks.updatePrivacyZone.mockResolvedValueOnce({ id: 'zone-1', hidden_segments: [] })
+    renderPrivacySettings()
+    fireEvent.click(await screen.findByRole('button', { name: 'Deaktivieren' }))
+    await waitFor(() => expect(mocks.listPrivacyZones).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    mocks.updatePrivacyZone.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(screen.getByRole('button', { name: 'Deaktivieren' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', message: 'offline' })),
+    )
   })
 })

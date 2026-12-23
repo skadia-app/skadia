@@ -62,6 +62,7 @@ vi.mock('./target-objects/VisibilityAccessField', () => ({
     onChange: (next: { visibility: string; access_scope_id?: string | null }) => void
   }) => (
     <>
+      <select aria-label="Sichtbarkeit" />
       <output aria-label="Auswahl">{options?.join(' ') ?? 'alle'}</output>
       <button type="button" onClick={() => onChange({ visibility: 'public', access_scope_id: null })}>
         Öffentlich wählen
@@ -95,14 +96,14 @@ function segmentFixture(overrides: Partial<Segment> = {}): Segment {
   }
 }
 
-function renderModal(segment: Segment = segmentFixture()) {
+function renderModal(segment: Segment = segmentFixture(), focusVisibility = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const onClose = vi.fn(() => view.unmount())
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <SegmentEditModal segment={segment} onClose={onClose} />
+      <SegmentEditModal segment={segment} onClose={onClose} focusVisibility={focusVisibility} />
     </QueryClientProvider>,
   )
   return onClose
@@ -119,6 +120,11 @@ describe('SegmentEditModal', () => {
     mocks.addToast.mockReset()
     mocks.fetchSegment.mockImplementation((id: string) => Promise.resolve(segmentFixture({ id })))
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
+  })
+
+  it('starts at the visibility on request', async () => {
+    renderModal(segmentFixture(), true)
+    expect(screen.getByRole('combobox', { name: 'Sichtbarkeit' })).toHaveFocus()
   })
 
   it('marks checkpoint controls immutable and saves only changed metadata', async () => {

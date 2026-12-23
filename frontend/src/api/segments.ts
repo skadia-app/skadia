@@ -61,6 +61,8 @@ export interface Segment {
   visibility: SegmentVisibility
   access_scope_id?: string | null
   effective_permissions?: string[]
+  /** only for the owner: a private zone made the segment private at this time */
+  zone_hidden_at?: string
   created_by: string
   created_at: string
   track_geojson?: string
@@ -227,6 +229,12 @@ export interface CreateCheckpointCoursePayload {
   privacy_zone_confirmed?: boolean
 }
 
+/** Names a segment in answers about something else. */
+export interface SegmentRef {
+  id: string
+  name: string
+}
+
 export interface SegmentsResponse {
   segments: Segment[]
   next_cursor?: string
@@ -252,6 +260,8 @@ export interface FetchSegmentsOpts {
   elevation_kind?: 'flat' | 'hilly' | 'uphill' | 'downhill'
   /** comma-separated: "public", "private", "shared", or combinations */
   visibility?: string
+  /** only own segments that a private zone made private */
+  zone_hidden?: boolean
   /** "any" = OR between SAC and MTB; "all" (default) = AND */
   difficulty_match?: 'any' | 'all'
   course_kind?: CourseKind
@@ -277,6 +287,7 @@ export async function fetchSegments(params: FetchSegmentsOpts = {}): Promise<Seg
   if (params.surface) qs.set('surface', params.surface)
   if (params.elevation_kind) qs.set('elevation_kind', params.elevation_kind)
   if (params.visibility) qs.set('visibility', params.visibility)
+  if (params.zone_hidden) qs.set('zone_hidden', 'true')
   if (params.difficulty_match) qs.set('difficulty_match', params.difficulty_match)
   if (params.course_kind) qs.set('course_kind', params.course_kind)
   if (params.course_kinds?.length) qs.set('course_kinds', params.course_kinds.join(','))

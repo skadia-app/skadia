@@ -37,3 +37,4 @@
 - elapsed time = Tiempo transcurrido, device timer = Cronómetro del dispositivo, moving time = Tiempo en movimiento.
 - Potencia: power while pedalling = potencia pedaleando (media sin rueda libre, es decir, sin 0 W).
 - Dibujo (editor de segmentos, planificador): undo = deshacer, redo = rehacer, placed point = punto colocado, round / corner (tipo de punto) = redondo / esquina, done = listo, continue drawing = seguir dibujando.
+- Zonas privadas: private zone = zona privada, hidden by a private zone = oculto por una zona privada (el segmento pasó a ser privado porque tocaba una zona), keep private = dejar privado, share again = volver a compartir.
