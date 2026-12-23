@@ -248,6 +248,9 @@ func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID string
 }
 
 func registerGear(ctx context.Context, tx pgx.Tx, userID, activityID string, extra []string) error {
+	if err := lockWorkshop(ctx, tx, userID); err != nil {
+		return err
+	}
 	var ids []string
 	err := tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(
  SELECT gear_id FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2))::text[]
@@ -391,6 +394,9 @@ func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID stri
 		ids := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { return id == "" })
 		var pendingIDs []string
 		if assign != nil {
+			if err := lockWorkshop(ctx, tx, userID); err != nil {
+				return err
+			}
 			var err error
 			ids, pendingIDs, err = lockActivityForGearChange(ctx, tx, userID, activityID, ids, resolve)
 			if err != nil {

@@ -356,7 +356,8 @@ func TestSetActivityPrimaryGearMergesPreviousPrimaryRows(t *testing.T) {
 	if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, shoes.ID, "carried"); err != nil {
 		t.Fatalf("add shoes as carried: %v", err)
 	}
-	assertGearActivities(t, db, map[string]int{shoes.ID: 2})
+	// Two roles on one activity are still one use.
+	assertGearActivities(t, db, map[string]int{shoes.ID: 1})
 
 	if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, bike.ID, "primary"); err != nil {
 		t.Fatalf("set bike as primary: %v", err)
@@ -1119,7 +1120,7 @@ func TestImportedGearJoinsProtectedPrimary(t *testing.T) {
 			}
 			chosen, imported, shoes := ids[0], ids[1], ids[2]
 			id := insertGearAssignmentTestActivity(t, db, user, "protected-primary")
-			if err := SetPrimaryGearForActivityTx(ctx, db.Pool, id, chosen, source); err != nil {
+			if _, err := SetPrimaryGearForActivityTx(ctx, db.Pool, id, chosen, source); err != nil {
 				t.Fatal(err)
 			}
 			run := func(gearIDs ...string) {

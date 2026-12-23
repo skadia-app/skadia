@@ -293,7 +293,7 @@ func TestSetActivityGearStoresUserSource(t *testing.T) {
 	ctx := context.Background()
 	activityID := fx.insertActivity(t, 1200, 600, 10, 10, 0, 0, 0)
 	previous := fx.insertGear(t, "Previous", "bike", "bike", false)
-	if err := database.SetPrimaryGearForActivityTx(ctx, fx.pool, activityID, previous, "user"); err != nil {
+	if _, err := database.SetPrimaryGearForActivityTx(ctx, fx.pool, activityID, previous, "user"); err != nil {
 		t.Fatal(err)
 	}
 	envelope := gearWriteEnvelope(t, fx, "set_activity_gear")
@@ -469,7 +469,7 @@ func TestBatchSetActivityGearSetsConcreteOwnedActivities(t *testing.T) {
 	previousA := fx.insertGear(t, "Previous A", "bike", "bike", false)
 	previousB := fx.insertGear(t, "Previous B", "bike", "bike", false)
 	for activity, gear := range map[string]string{activityA: previousA, activityB: previousB} {
-		if err := database.SetPrimaryGearForActivityTx(ctx, fx.pool, activity, gear, "user"); err != nil {
+		if _, err := database.SetPrimaryGearForActivityTx(ctx, fx.pool, activity, gear, "user"); err != nil {
 			t.Fatal(err)
 		}
 	}

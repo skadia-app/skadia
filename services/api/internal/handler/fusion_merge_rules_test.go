@@ -108,7 +108,7 @@ func TestFusionEnrichmentRulesPreserveFusionPrimaryGear(t *testing.T) {
 		VALUES($1,'cycling',$2,$3,true) RETURNING id`, owner, start, start.Add(time.Hour)).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, id, fusionGear, "fusion"); err != nil {
+	if _, err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, id, fusionGear, "fusion"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {

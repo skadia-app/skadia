@@ -2,13 +2,82 @@ package database
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
+
+func TestWorkshopReviewDecisions(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	gear := insertGearForUsageTest(t, db, owner, "Tour")
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	view := func() WorkshopView {
+		t.Helper()
+		v, err := db.WorkshopView(ctx, owner, WorkshopQuery{Section: "proposals", Gear: gear})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	send := func(save bool, changes ...WorkshopChange) WorkshopPreview {
+		t.Helper()
+		r := WorkshopRequest{RequestID: uuid.NewString(), Revision: view().Revision, Changes: changes}
+		preview, err := db.PreviewWorkshop(ctx, owner, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Digest = preview.Digest
+		if save {
+			if _, err = db.CommitWorkshop(ctx, owner, r); err != nil {
+				t.Fatalf("%v: %+v", err, preview.Issues)
+			}
+		} else if _, err = db.CommitWorkshop(ctx, owner, r); !errors.Is(err, ErrWorkshopInvalid) {
+			t.Fatalf("unproven status: %v", err)
+		}
+		return preview
+	}
+	send(true, WorkshopChange{Kind: "takeover", At: at, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)})
+	var ids []string
+	for i := range 2 {
+		id := uuid.NewString()
+		ids = append(ids, id)
+		if _, err := db.Pool.Exec(ctx, "INSERT INTO activities(id,user_id,sport_type,title,started_at,distance_m) VALUES($1,$2,'cycling','Tour',$3,1200)", id, owner, at.Add(-time.Hour-time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if block, err := db.PrepareRuleGearAssignment(ctx, id, owner, gear); err != nil || block != GearUnresolved {
+			t.Fatalf("proposal: %q %v", block, err)
+		}
+	}
+	v := view()
+	if v.Counts.Proposals != 2 || len(v.Proposals) != 2 || v.Proposals[0].State != "unknown" || v.Gear.Lifetime[workshop.DistanceM].Value != 0 {
+		t.Fatalf("initial proposals: %+v", v)
+	}
+	decision := func(i int, action string) WorkshopChange {
+		data, _ := json.Marshal(map[string]any{"review": map[string]string{"activityId": ids[i], "decision": action}})
+		return WorkshopChange{Kind: "assignmentReview", At: at, Order: int64(i + 1), Target: WorkshopRef{Kind: "gear", ID: gear}, Data: data}
+	}
+	if p := send(false, decision(0, "approve")); len(p.Issues) == 0 {
+		t.Fatal("missing explanation")
+	}
+	p := send(true, WorkshopChange{Kind: "status", At: at.Add(-2 * time.Hour), Target: WorkshopRef{Kind: "gear", ID: gear}, Data: json.RawMessage(`{"state":"active"}`)}, decision(0, "approve"), decision(1, "reject"))
+	v = view()
+	if v.Counts.Proposals != 0 || len(p.Impact) != 1 || p.Impact[0].After[workshop.DistanceM].Value != 1200 || v.Gear.Lifetime[workshop.DistanceM].Value != 1200 {
+		t.Fatalf("proposal impact %+v, totals %+v", p.Impact, v.Gear.Lifetime)
+	}
+	// Later imports neither assign nor propose what was rejected.
+	if got, err := db.BackfillActivityGear(ctx, owner, ids[1], []string{gear}); err != nil || got != (model.GearOutcome{}) {
+		t.Fatalf("import assigned rejected gear: %+v, %v", got, err)
+	}
+	if got, err := db.OfferRecordedGear(ctx, owner, ids[1], RecordedGear{Items: []string{gear}}); err != nil || got != (model.GearOutcome{}) {
+		t.Fatalf("import proposed rejected gear: %+v, %v", got, err)
+	}
+}
 
 // Every open proposal says why it was not made on its own and what it would
 // add. The reason follows today's evidence, and an activity that got its

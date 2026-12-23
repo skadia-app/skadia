@@ -468,13 +468,13 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 		}
 		if change.Field == "gear_id" {
 			gearID, _ := val.(string)
-			valid, reason, err := db.ValidateRuleGearAssignment(ctx, activityID, userID, gearID)
+			block, err := db.PrepareRuleGearAssignment(ctx, activityID, userID, gearID)
 			if err != nil {
 				return anyMutated, fmt.Errorf("validate rule gear: %w", err)
 			}
-			if !valid {
+			if block != "" {
 				skipped++
-				ac.stats.observe(database.GearRuleWarnings, ruleWarningGearReferenceInvalid, fmt.Sprintf("Skipped gear %s: %s", gearID, reason))
+				ac.stats.observe(database.GearRuleWarnings, ruleWarningGearReferenceInvalid, fmt.Sprintf("Skipped gear %s: %s", gearID, block.Message()))
 				continue
 			}
 			ac.stats.observe(database.GearRuleWarnings, "", "")

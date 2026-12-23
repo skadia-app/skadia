@@ -580,14 +580,14 @@ func TestFindDefaultGearMatchesByPredicate(t *testing.T) {
 		t.Fatalf("CreateGear road: %v", err)
 	}
 
-	got, err := db.findDefaultGearForActivity(context.Background(), userID, sport.Tuple{SportType: "cycling"}, sport.ModifierValues{})
+	got, err := db.findDefaultGearForActivity(context.Background(), userID, "", sport.Tuple{SportType: "cycling"}, sport.ModifierValues{})
 	if err != nil {
 		t.Fatalf("findDefaultGearForActivity road: %v", err)
 	}
 	if got != road.ID {
 		t.Fatalf("road match = %q, want road gear %q", got, road.ID)
 	}
-	got, err = db.findDefaultGearForActivity(context.Background(), userID, sport.Tuple{SportType: "cycling", SubType: "mountain"}, sport.ModifierValues{IsElectric: true})
+	got, err = db.findDefaultGearForActivity(context.Background(), userID, "", sport.Tuple{SportType: "cycling", SubType: "mountain"}, sport.ModifierValues{IsElectric: true})
 	if err != nil {
 		t.Fatalf("findDefaultGearForActivity e-mtb: %v", err)
 	}

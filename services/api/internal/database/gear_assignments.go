@@ -8,11 +8,13 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // SetPrimaryGearForActivityTx upserts the primary activity_gear_assignments row
@@ -27,18 +29,60 @@ import (
 // (activity_id) WHERE role_key='primary' enforces single-primary semantics.
 //
 // Caller-supplied source must be one of: 'user', 'rule', 'import', 'legacy',
-// 'fusion'. Use 'user' for direct UI assignments, 'rule' for automation,
+// 'fusion', 'split'. Use 'user' for direct UI assignments, 'rule' for automation,
 // 'fusion' for fusion-merge gear inheritance, 'import' for GDPR import.
 //
 // gearID must be a non-empty UUID string. Use ClearPrimaryGearForActivityTx
 // to remove the primary assignment.
-func SetPrimaryGearForActivityTx(ctx context.Context, q Querier, activityID, gearID, source string) error {
+//
+// assigned is false when the gear must not be assigned on its own, because its
+// status at the start of the activity needs a review.
+func SetPrimaryGearForActivityTx(ctx context.Context, q Querier, activityID, gearID, source string) (assigned bool, err error) {
 	if gearID == "" {
-		return fmt.Errorf("SetPrimaryGearForActivityTx: gearID must not be empty")
+		return false, fmt.Errorf("SetPrimaryGearForActivityTx: gearID must not be empty")
 	}
 	if source == "" {
 		source = "user"
 	}
+	err = withAssignmentTx(ctx, q, func(tx pgx.Tx) error {
+		userID, err := assignmentOwnerTx(ctx, tx, activityID)
+		if err != nil {
+			return err
+		}
+		if source == "user" {
+			assigned = true
+			_, err = SetUserPrimaryGearTx(ctx, tx, userID, gearID, []string{activityID})
+			return err
+		}
+		if source == "legacy" {
+			if err := CheckWorkshopAssignmentsTx(ctx, tx, userID, gearID, []string{activityID}, "primary"); err != nil {
+				return err
+			}
+		} else {
+			l, err := assignmentLifecycle(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			if allowed, err := automaticAssignmentAllowed(ctx, tx, l, userID, activityID, gearID, source, false); err != nil || !allowed {
+				return err
+			}
+		}
+		assigned = true
+		return upsertPrimaryGearTx(ctx, tx, activityID, gearID, source)
+	})
+	return assigned && err == nil, err
+}
+
+func assignmentOwnerTx(ctx context.Context, tx Querier, activityID string) (string, error) {
+	var owner string
+	err := tx.QueryRow(ctx, "SELECT user_id FROM activities WHERE id=$1", activityID).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return owner, err
+}
+
+func upsertPrimaryGearTx(ctx context.Context, q pgx.Tx, activityID, gearID, source string) error {
 	_, err := q.Exec(ctx, `
 		INSERT INTO activity_gear_assignments
 			(id, user_id, activity_id, gear_id, role_key, source, quantity)
@@ -74,11 +118,11 @@ func ClearPrimaryGearForActivityTx(ctx context.Context, q Querier, activityID st
 // row currently exists. Used by automation rules so manual assignments are not
 // overwritten by rule-driven defaults.
 func SetPrimaryGearForActivityIfUnsetTx(ctx context.Context, q Querier, activityID, gearID, source string) error {
-	var owner string
-	if err := q.QueryRow(ctx, `SELECT user_id::text FROM activities WHERE id=$1 FOR UPDATE`, activityID).Scan(&owner); err != nil {
-		return fmt.Errorf("lock activity for default gear: %w", err)
+	owner, err := assignmentOwnerTx(ctx, q, activityID)
+	if err != nil {
+		return err
 	}
-	_, _, err := setAutomaticPrimaryGear(ctx, q, activityID, owner, gearID, source, true)
+	_, _, err = setAutomaticPrimaryGear(ctx, q, activityID, owner, gearID, source, true)
 	return err
 }
 
@@ -154,7 +198,22 @@ func setAutomaticPrimaryGear(ctx context.Context, q Querier, activityID, userID,
 	if source == "" {
 		source = "rule"
 	}
-	// The importer and rule engine hold the activity lock. Keep the target
+	err = withAssignmentTx(ctx, q, func(tx pgx.Tx) error {
+		if err := lockWorkshop(ctx, tx, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "SELECT id FROM activities WHERE user_id=$1 AND id=$2 FOR UPDATE", userID, activityID); err != nil {
+			return err
+		}
+		var err error
+		changed, oldGearID, err = setLockedAutomaticPrimaryGear(ctx, tx, activityID, userID, gearID, source, onlyIfUnset)
+		return err
+	})
+	return changed, oldGearID, err
+}
+
+func setLockedAutomaticPrimaryGear(ctx context.Context, q pgx.Tx, activityID, userID, gearID, source string, onlyIfUnset bool) (changed bool, oldGearID string, err error) {
+	// Keep the target
 	// row (including its usage overrides) if the item is already assigned.
 	var primaryID, primaryType, existingSource string
 	err = q.QueryRow(ctx, `
@@ -185,6 +244,17 @@ func setAutomaticPrimaryGear(ctx context.Context, q Querier, activityID, userID,
 		}
 		return true, oldGearID, mergeGearAssignmentsTx(ctx, q, userID, activityID, gearID, primaryID)
 	}
+	l, err := assignmentLifecycle(ctx, q, userID)
+	if err != nil {
+		return false, oldGearID, err
+	}
+	proposalSource := source
+	if onlyIfUnset {
+		proposalSource = "default"
+	}
+	if allowed, err := automaticAssignmentAllowed(ctx, q, l, userID, activityID, gearID, proposalSource, onlyIfUnset); err != nil || !allowed {
+		return false, oldGearID, err
+	}
 	if targetID != "" && primaryID != "" {
 		demoted, err := tryAutomaticGearDemotion(ctx, q, userID, activityID, primaryID, oldGearID, primaryType)
 		if err != nil || !demoted {
@@ -193,6 +263,10 @@ func setAutomaticPrimaryGear(ctx context.Context, q Querier, activityID, userID,
 	}
 	if targetID != "" {
 		return true, oldGearID, promoteGearAssignmentTx(ctx, q, userID, activityID, gearID, targetID, source)
+	}
+	// Keep returning the displaced identity when a rule is skipped.
+	if allowed, err := automaticAssignmentAllowed(ctx, q, l, userID, activityID, gearID, source, false); err != nil || !allowed {
+		return false, oldGearID, err
 	}
 	ct, err := q.Exec(ctx, `
 		INSERT INTO activity_gear_assignments
@@ -253,16 +327,14 @@ func ClearPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier,
 	return true, oldGearID, nil
 }
 
-func (db *DB) AssignGearByRules(ctx context.Context, userID, activityID, sportType string) error {
-	return db.AssignGearByRulesForActivity(ctx, userID, activityID, sportType, "", sport.ModifierValues{})
-}
-
+// AssignGearByRulesForActivity gives an activity without primary gear the
+// default gear of its sport.
 func (db *DB) AssignGearByRulesForActivity(ctx context.Context, userID, activityID, sportType, subType string, modifiers sport.ModifierValues) error {
 	activityTuple, _, err := sport.NormalizeSportTuple(sportType, subType)
 	if err != nil {
 		return fmt.Errorf("normalize activity sport for gear: %w", err)
 	}
-	gearID, err := db.findDefaultGearForActivity(ctx, userID, activityTuple, modifiers)
+	gearID, err := db.findDefaultGearForActivity(ctx, userID, activityID, activityTuple, modifiers)
 	if err != nil {
 		return err
 	}
@@ -286,18 +358,33 @@ func (db *DB) AssignManualActivityGear(ctx context.Context, userID, activityID, 
 		if !owned {
 			return false, ErrNotFound
 		}
-		return true, SetPrimaryGearForActivityTx(ctx, tx, activityID, gearID, "user")
+		return SetPrimaryGearForActivityTx(ctx, tx, activityID, gearID, "user")
 	})
 }
 
-func (db *DB) findDefaultGearForActivity(ctx context.Context, userID string, activityTuple sport.Tuple, modifiers sport.ModifierValues) (string, error) {
+func (db *DB) findDefaultGearForActivity(ctx context.Context, userID, activityID string, activityTuple sport.Tuple, modifiers sport.ModifierValues) (string, error) {
+	var lifecycle *workshop.Lifecycle
+	var started time.Time
+	if activityID != "" {
+		err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+			var err error
+			lifecycle, err = assignmentLifecycle(ctx, tx, userID)
+			if err != nil || lifecycle == nil {
+				return err
+			}
+			return tx.QueryRow(ctx, "SELECT started_at FROM activities WHERE user_id=$1 AND id=$2", userID, activityID).Scan(&started)
+		})
+		if err != nil {
+			return "", err
+		}
+	}
 	rows, err := db.Pool.Query(ctx,
 		`SELECT id, applicable_sport_predicates
 		 FROM gear
-		 WHERE user_id = $1
-		   AND status != 'retired'
+		 WHERE user_id = $1 AND `+workshop.NotConvertedSQL+`
+		   AND ($2 OR status != 'retired')
 		   AND jsonb_array_length(COALESCE(applicable_sport_predicates, '[]'::jsonb)) > 0
-		 ORDER BY created_at`, userID,
+		 ORDER BY created_at, id`, userID, lifecycle != nil,
 	)
 	if err != nil {
 		return "", fmt.Errorf("find default gear: %w", err)
@@ -309,6 +396,12 @@ func (db *DB) findDefaultGearForActivity(ctx context.Context, userID string, act
 		var predicateJSON []byte
 		if err := rows.Scan(&gearID, &predicateJSON); err != nil {
 			return "", fmt.Errorf("scan default gear: %w", err)
+		}
+		if lifecycle != nil {
+			state := lifecycle.AssignmentState(gearID, started)
+			if state != workshop.StatusActive && state != workshop.StatusUnknown {
+				continue
+			}
 		}
 		var predicates []gearpkg.GearDefaultPredicate
 		if len(predicateJSON) > 0 {
@@ -328,45 +421,31 @@ func (db *DB) findDefaultGearForActivity(ctx context.Context, userID string, act
 	return "", nil
 }
 
-// ValidateRuleGearAssignment checks whether gearID may be assigned to
-// activityID by an automation rule. It validates ownership and that the
-// gear is not retired before the activity's started_at date. Returns
-// (valid, reason, error); reason is non-empty when valid is false.
-func (db *DB) ValidateRuleGearAssignment(ctx context.Context, activityID, userID, gearID string) (bool, string, error) {
+// PrepareRuleGearAssignment returns what keeps a rule from assigning the
+// gear, and records an unresolved match as a proposal. A successful assignment
+// revalidates under the write lock.
+func (db *DB) PrepareRuleGearAssignment(ctx context.Context, activityID, userID, gearID string) (GearBlock, error) {
 	if gearID == "" {
-		return false, "gear_id is empty", nil
+		return GearMissing, nil
 	}
-
-	var gearExists bool
-	var valid bool
-	err := db.Pool.QueryRow(ctx, `
-		SELECT
-			COUNT(g.id) > 0 AS gear_exists,
-			COALESCE(BOOL_OR(
-				g.user_id = a.user_id
-				AND (
-					NOT g.is_retired
-					OR (g.retired_at IS NOT NULL AND a.started_at::date <= g.retired_at)
-				)
-			), false) AS valid
-		FROM activities a
-		LEFT JOIN gear g ON g.id = $3 AND g.user_id = a.user_id
-		WHERE a.id = $1 AND a.user_id = $2`,
-		activityID, userID, gearID,
-	).Scan(&gearExists, &valid)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "activity no longer exists", nil
-	}
-	if err != nil {
-		return false, "", fmt.Errorf("validate rule gear assignment: %w", err)
-	}
-	if !gearExists {
-		return false, "gear no longer exists or belongs to another user", nil
-	}
-	if !valid {
-		return false, "gear is retired for this activity date", nil
-	}
-	return true, "", nil
+	var block GearBlock
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		l, err := assignmentLifecycle(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		candidate, err := readAutomaticCandidate(ctx, tx, userID, activityID, gearID, false)
+		if errors.Is(err, pgx.ErrNoRows) {
+			block = GearMissing
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		block, err = candidate.assess(ctx, tx, l, userID, "rule")
+		return err
+	})
+	return block, err
 }
 
 // ApplyImportGearChange registers both gears for the importer's final refresh.

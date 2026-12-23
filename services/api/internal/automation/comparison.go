@@ -83,11 +83,21 @@ type comparison struct {
 	Truncated bool         `json:"truncated"`
 }
 
-func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []string, states map[string]*RuleEvalState) error {
+func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []string, active []model.AutomationRule, proposals map[database.GearProposal]bool, states map[string]*RuleEvalState) error {
+	var targets []string
+	for _, r := range active {
+		// A rule with a malformed reference is skipped as invalid.
+		if _, gearIDs, _, err := rules.ExtractReferencedActionIDs(r.Actions, r.Branches); err == nil {
+			targets = append(targets, gearIDs...)
+		}
+	}
+	gearBlocks, err := database.RuleGearBlocks(ctx, tx, userID, ids, targets, proposals)
+	if err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT a.id::text,COALESCE(a.title_is_manual,false),
  EXISTS(SELECT FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key='primary' AND source = ANY($3::text[])),
- ARRAY(SELECT g.id::text FROM gear g WHERE g.user_id=a.user_id AND
- (NOT g.is_retired OR (g.retired_at IS NOT NULL AND a.started_at::date<=g.retired_at)))
+ ARRAY(SELECT gear_id::text FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key<>'primary' AND source = ANY($3::text[]))
  FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, ids, database.ProtectedPrimaryGearSources())
 	if err != nil {
 		return err
@@ -96,12 +106,12 @@ func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []
 	for rows.Next() {
 		var id string
 		var titleManual, gearProtected bool
-		var gear []string
-		if err := rows.Scan(&id, &titleManual, &gearProtected, &gear); err != nil {
+		var gearKept []string
+		if err := rows.Scan(&id, &titleManual, &gearProtected, &gearKept); err != nil {
 			return err
 		}
 		g := states[id]
-		g.titleManual, g.gearProtected, g.eligibleGear = titleManual, gearProtected, gear
+		g.titleManual, g.gearProtected, g.gearKept, g.gearBlocks = titleManual, gearProtected, gearKept, gearBlocks[id]
 	}
 	return rows.Err()
 }
@@ -234,12 +244,17 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 			}
 		case "gear_id":
 			target = "gear"
-			if id, _ := value.(string); !slices.Contains(g.eligibleGear, id) {
-				reason = "missing_target"
+			id, _ := value.(string)
+			if block, exists := g.gearBlocks[strings.ToLower(id)]; !exists {
+				reason = string(database.GearMissing)
+			} else if block != "" {
+				reason = string(block)
 			} else if g.gearProtected {
 				reason = "manual_assignment"
 			} else if g.values["gear_id"] == value {
 				reason = "unchanged"
+			} else if slices.Contains(g.gearKept, strings.ToLower(id)) {
+				reason = "gear_assigned"
 			}
 		case "set_name_template", "prepend_title", "append_title", "set_description":
 			field, edit := renderTextChange(change, input, g.templateOptions)
@@ -388,6 +403,10 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 	if err != nil {
 		return nil, err
 	}
+	proposals, err := db.OpenGearProposals(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	err = db.RulePreviewTx(ctx, userID, func(tx pgx.Tx) error {
 		candidates, err := db.PreviewRulesTx(ctx, tx, userID, ruleID)
 		if err != nil {
@@ -434,7 +453,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			guardsByActivity[id] = &RuleEvalState{lookup: lookup, overrideTagRemovals: opts.OverrideTagRemovals}
 		}
 		if len(ids) > 0 {
-			if err := loadComparisonDetails(ctx, tx, userID, ids, guardsByActivity); err != nil {
+			if err := loadComparisonDetails(ctx, tx, userID, ids, active, proposals, guardsByActivity); err != nil {
 				return err
 			}
 			assignRows, err := tx.Query(ctx, `

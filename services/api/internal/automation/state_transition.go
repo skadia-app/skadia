@@ -191,7 +191,8 @@ type RuleEvalState struct {
 	removed                                 []string
 	overrideTagRemovals                     bool
 	values                                  map[string]any
-	eligibleGear                            []string
+	gearBlocks                              map[string]database.GearBlock // by gear that rules assign
+	gearKept                                []string                      // gear the user assigned in another role
 	gearProtected, titleManual, sportManual bool
 	sunBeforeVirtual                        any
 }
