@@ -6665,6 +6665,7 @@
       "empty": "Nothing to review.",
       "retry": "Reload review items",
       "select": "Select…",
+      "later": "Review later",
       "openDetails": "Open details",
       "openPartsList": "Open parts list",
       "openTasks": "Open maintenance plan",
@@ -6716,6 +6717,11 @@
       "noSlots": "There is no matching position for this part type here.",
       "metric": "Metric",
       "currentStatus": "Equipment or part status",
+      "classification": {
+        "componentOnly": "Part type recorded as equipment",
+        "ambiguous": "Ambiguous type",
+        "unknown": "Unknown type"
+      },
       "takeover": {
         "completed": "Workshop history active since {{date}} ({{zone}})",
         "impact": "Activation report",
@@ -6951,6 +6957,9 @@
         "end": "Enter an end in the past.",
         "typeSince": "Enter when the part type applies from.",
         "value": "Enter the value as a number of zero or more.",
+        "gearType": "Choose an equipment type.",
+        "destination": "Choose the destination part.",
+        "sameIdentity": "Confirm that both entries describe the same part.",
         "mounts": "Enter the place, position and period of every mounting.",
         "readings": "Choose a reading for every metric."
       }

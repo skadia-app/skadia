@@ -6665,6 +6665,7 @@
       "empty": "Keine offenen Prüffälle.",
       "retry": "Prüffälle neu laden",
       "select": "Auswählen …",
+      "later": "Später prüfen",
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",
       "openTasks": "Wartungsplan öffnen",
@@ -6716,6 +6717,11 @@
       "noSlots": "Hier gibt es keine passende Position für diese Teileart.",
       "metric": "Kennzahl",
       "currentStatus": "Status der Ausrüstung oder des Teils",
+      "classification": {
+        "componentOnly": "Teiletyp als Ausrüstung erfasst",
+        "ambiguous": "Mehrdeutiger Typ",
+        "unknown": "Unbekannter Typ"
+      },
       "takeover": {
         "completed": "Werkstatthistorie aktiv seit {{date}} ({{zone}})",
         "impact": "Übernahmebericht",
@@ -6951,6 +6957,9 @@
         "end": "Gib ein Ende in der Vergangenheit an.",
         "typeSince": "Gib an, ab wann die Teileart gilt.",
         "value": "Gib den Wert als Zahl ab null an.",
+        "gearType": "Wähle einen Ausrüstungstyp.",
+        "destination": "Wähle das Zielteil.",
+        "sameIdentity": "Bestätige, dass beide Einträge dasselbe Teil bezeichnen.",
         "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an.",
         "readings": "Wähle für jede Kennzahl einen Stand."
       }

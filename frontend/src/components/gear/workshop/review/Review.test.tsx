@@ -539,6 +539,33 @@ it('offers no manual switch to the workshop history', () => {
   expect(screen.queryByRole('button')).toBeNull()
 })
 
+it('requires confirmed identity and selects the exact existing part number', () => {
+  hooks.pages.mockReturnValue(
+    success(
+      view({ items: [source, existing, { ...existing, target: { kind: 'part', id: 'other-chain' }, number: 43 }] }),
+    ),
+  )
+  const review = vi.fn()
+  render(<ReviewCenter onReview={review} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Test chain prüfen' }))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByRole('radio', { name: 'Vorhandenem Teil zuordnen' }))
+  fireEvent.change(dialog.getByRole('combobox', { name: 'Zielteil' }), { target: { value: part.id } })
+  expect(dialog.getByRole('button', { name: 'Änderungen prüfen' })).toBeDisabled()
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Beide Einträge bezeichnen dasselbe physische Teil.' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(review).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'conversion',
+        target: gear,
+        data: { conversion: { action: 'link', partId: part.id, confirmIdentity: true } },
+      }),
+    ],
+    expect.any(Function),
+  )
+})
+
 it('amends the existing batch with the selected duplicate-event decision', () => {
   const onAmend = vi.fn()
   const from = {
@@ -678,6 +705,31 @@ it('compares contradictory opening balances and sends only the chosen source', (
       data: { conversion: expect.objectContaining({ openingChoices: { distance_m: 'target' } }) },
     }),
   ])
+})
+
+it('seeds a new part from the original equipment and makes no mounting claims for storage', () => {
+  hooks.pages.mockReturnValue(success(view({ items: [source] })))
+  const review = vi.fn()
+  render(<ReviewCenter onReview={review} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Test chain prüfen' }))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByRole('radio', { name: 'Als Teil ins Lager übernehmen' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(review).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'create',
+        target: { kind: 'part', localRef: 'converted-part' },
+        data: { sourceGearId: gear.id },
+      }),
+      expect.objectContaining({
+        kind: 'conversion',
+        target: gear,
+        data: { conversion: { action: 'convert', partId: 'converted-part' } },
+      }),
+    ],
+    expect.any(Function),
+  )
 })
 
 it('reads only the head of the inventory when the page passes the complete inventory', () => {

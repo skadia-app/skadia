@@ -6665,6 +6665,7 @@
       "empty": "Non ci sono voci da verificare.",
       "retry": "Ricarica le voci da verificare",
       "select": "Seleziona…",
+      "later": "Verifica più tardi",
       "openDetails": "Apri dettagli",
       "openPartsList": "Apri l’elenco dei componenti",
       "openTasks": "Apri il piano di manutenzione",
@@ -6716,6 +6717,11 @@
       "noSlots": "Qui non c’è una posizione adatta a questo tipo di componente.",
       "metric": "Indicatore",
       "currentStatus": "Stato dell’attrezzatura o del componente",
+      "classification": {
+        "componentOnly": "Tipo di componente registrato come attrezzatura",
+        "ambiguous": "Tipo ambiguo",
+        "unknown": "Tipo sconosciuto"
+      },
       "takeover": {
         "completed": "Cronologia del Workshop attiva dal {{date}} ({{zone}})",
         "impact": "Rapporto di trasferimento",
@@ -6951,6 +6957,9 @@
         "end": "Indica una fine nel passato.",
         "typeSince": "Indica da quando vale il tipo di componente.",
         "value": "Indica il valore come numero a partire da zero.",
+        "gearType": "Scegli un tipo di attrezzatura.",
+        "destination": "Scegli il componente di destinazione.",
+        "sameIdentity": "Conferma che entrambe le voci indicano lo stesso componente.",
         "mounts": "Indica luogo, posizione e periodo di ogni montaggio.",
         "readings": "Scegli un valore per ogni indicatore."
       }

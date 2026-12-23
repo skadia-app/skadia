@@ -9,13 +9,17 @@ import {
   type WorkshopRow,
 } from '@/api/workshop'
 import { WORKSHOP_PAGE_LIMIT } from '@/api/workshopGuard'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { anchorDrifts } from '../activityAnchors'
-import { statusLabel } from '../partPresentation'
+import { recordedTypeLabel, statusLabel } from '../partPresentation'
 import { linkClass, secondaryClass } from '../controls'
 import { partDate } from '../dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { confirmed } from '../rows'
 import { ActivityName } from './ActivityName'
+import { ConversionEditor } from './ConversionEditor'
 import { MountingEditor } from './MountingEditor'
 import { ReviewFactEditor, type ReviewFact } from './ReviewFactEditor'
 import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
@@ -29,7 +33,9 @@ import { useAllPages } from '../useRecords'
 const emptyInventory: readonly WorkshopRow[] = []
 
 export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZone, ...links }: ReviewCenterProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
   const units = useUnitFormatters()
   // A page that already loads the complete inventory passes it in; the center
   // then reads only the head of the view for its counts and does not page again.
@@ -45,6 +51,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   const hasLegacy = !!live?.counts.legacyConflicts
   const conflicts = useWorkshopPages({ view: 'inventory', section: 'conflicts' }, hasConflicts)
   const legacy = useWorkshopPages({ view: 'inventory', section: 'legacyConflicts' }, hasLegacy)
+  const [conversion, setConversion] = useState<WorkshopRow>()
   const [fact, setFact] = useState<ReviewFact>()
   const [mounting, setMounting] = useState<WorkshopRow>()
   const workshopZone = live?.zone ?? 'UTC'
@@ -55,6 +62,9 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       ...(items.data?.pages.flatMap(page => page.items) ?? []),
       ...(inventory ?? emptyInventory),
     ].map((row: WorkshopRow) => [row.target.id, row]),
+  )
+  const gearReview = [...rows.values()].filter(
+    row => !!row.classification && row.target.kind === 'gear' && confirmed(row),
   )
   const conflictsList = hasConflicts ? (conflicts.data?.pages.flatMap(page => page.conflicts) ?? []) : []
   const legacyList = hasLegacy ? (legacy.data?.pages.flatMap(page => page.legacyConflicts) ?? []) : []
@@ -120,6 +130,37 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
         <Loading text={t('workshop.review.loading')} />
       )}
       {items.isError && <LoadFailed retryText={t('workshop.review.retry')} onRetry={items.refetch} />}
+      {gearReview.length > 0 && (
+        <ReviewList title={t('workshop.review.conversion.list')}>
+          {gearReview.map(row => (
+            <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={row.target.id}>
+              <div className="min-w-0">
+                <p className="wrap-anywhere font-semibold">{row.name}</p>
+                <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                  {t(`workshop.review.classification.${row.classification}`)} ·{' '}
+                  {recordedTypeLabel(schema, row, language)}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {links.onGear && (
+                  <button className={secondaryClass} type="button" onClick={() => links.onGear?.(row.target.id)}>
+                    {t('workshop.review.openDetails')}
+                  </button>
+                )}
+                <button
+                  className={secondaryClass}
+                  type="button"
+                  disabled={guarded}
+                  aria-label={t('workshop.review.conversion.reviewFor', { name: row.name })}
+                  onClick={() => setConversion(row)}
+                >
+                  {t('workshop.review.conversion.review')}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ReviewList>
+      )}
       {(conflictsList.length > 0 || conflicts.isError) && (
         <ReviewList title={t('workshop.review.assignmentConflicts')}>
           {conflictsList.map(conflict => (
@@ -220,11 +261,26 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
         (!hasConflicts || conflicts.isSuccess) &&
         (!hasLegacy || legacy.isSuccess) &&
         (!paging || !items.hasNextPage) &&
+        !gearReview.length &&
         !conflictsList.length &&
         !legacyList.length &&
         !anchors.length &&
         !restores.length &&
         !moreCases && <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('workshop.review.empty')}</p>}
+      {conversion &&
+        !guarded &&
+        createPortal(
+          <ConversionEditor
+            source={conversion}
+            inventory={[...rows.values()]}
+            zone={workshopZone}
+            onClose={() => setConversion(undefined)}
+            onReview={onReview}
+            onGear={links.onGear}
+            onPart={links.onPart}
+          />,
+          document.body,
+        )}
       {fact &&
         !guarded &&
         createPortal(

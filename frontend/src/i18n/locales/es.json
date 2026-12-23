@@ -6665,6 +6665,7 @@
       "empty": "No hay elementos para revisar.",
       "retry": "Volver a cargar los elementos",
       "select": "Seleccionar…",
+      "later": "Revisar más tarde",
       "openDetails": "Abrir detalles",
       "openPartsList": "Abrir la lista de piezas",
       "openTasks": "Abrir el plan de mantenimiento",
@@ -6716,6 +6717,11 @@
       "noSlots": "Aquí no hay ninguna posición adecuada para este tipo de pieza.",
       "metric": "Indicador",
       "currentStatus": "Estado del equipamiento o la pieza",
+      "classification": {
+        "componentOnly": "Tipo de pieza registrado como equipamiento",
+        "ambiguous": "Tipo ambiguo",
+        "unknown": "Tipo desconocido"
+      },
       "takeover": {
         "completed": "Historial del taller activo desde el {{date}} ({{zone}})",
         "impact": "Informe de incorporación",
@@ -6951,6 +6957,9 @@
         "end": "Indica un final en el pasado.",
         "typeSince": "Indica desde cuándo se aplica el tipo de pieza.",
         "value": "Indica el valor como número a partir de cero.",
+        "gearType": "Elige un tipo de equipamiento.",
+        "destination": "Elige la pieza de destino.",
+        "sameIdentity": "Confirma que ambas entradas se refieren a la misma pieza.",
         "mounts": "Indica lugar, posición y periodo de cada montaje.",
         "readings": "Elige un valor para cada indicador."
       }
