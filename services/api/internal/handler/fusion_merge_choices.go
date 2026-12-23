@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -45,32 +46,69 @@ func (h *Handler) applyFusionSelections(ctx context.Context, tx database.Querier
 }
 
 // applyFusionGear copies the primary gear assignment from the chosen gear
-// source to the merged activity. Unlike title and cached tag names, gear lives
-// in activity_gear_assignments and is not seeded by createMergedActivity.
-// Source assignments are read inside tx so gear edits committed before the
-// gear read are observed rather than stale pre-transaction assignments.
+// source to the merged activity, and what the sources have next to it. Unlike
+// title and cached tag names, gear lives in activity_gear_assignments and is not
+// seeded by createMergedActivity. Source assignments are read inside tx so gear
+// edits committed before the gear read are observed rather than stale
+// pre-transaction assignments.
 //
 // Default behavior:
 //   - If gear_source is omitted, the metadata source's primary gear is copied.
 //   - If gear_source points to a source without primary gear, the merged
 //     activity retains the metadata source's primary gear (if any) and emits a
 //     warning when that fallback applies.
-//   - If neither has primary gear, no assignment row is written.
+//   - If gear is only proposed for gear_source, it is proposed for the merged
+//     activity as well, and no other gear takes its place.
+//   - If neither has primary gear, the merged activity has none.
+//   - Open proposals of the sources move to the merged activity.
+//   - Shoes, helmets and other gear in a secondary role come from all sources.
 func (h *Handler) applyFusionGear(ctx context.Context, tx database.Querier, p fusionFinalizeParams) ([]fusionWarning, error) {
+	gearID, warnings, err := h.applyFusionPrimaryGear(ctx, tx, p)
+	if err != nil {
+		return nil, err
+	}
+	inherited := database.GearInheritance{ActivityID: p.merged.ID, PrimaryGearID: gearID, SourceIDs: p.allSourceIDs, Source: "fusion"}
+	if p.gearSource != nil {
+		inherited.GearSourceID = *p.gearSource
+	}
+	outcome, err := database.InheritGearTx(ctx, tx, inherited)
+	var warning *fusionWarning
+	switch {
+	case err != nil:
+		slog.Warn("fusion-merge: secondary gear copy failed",
+			"action", "fusion_merge_secondary_gear_copy_nonfatal",
+			"merged_id", p.merged.ID, "error", err)
+		warning = fusionGearNotCopied()
+	case outcome.Proposed || outcome.Inactive || outcome.Missing:
+		warning = fusionGearUnavailable(nil)
+	}
+	if warning != nil && !slices.ContainsFunc(warnings, func(w fusionWarning) bool { return w.Code == warning.Code }) {
+		warnings = append(warnings, *warning)
+	}
+	return warnings, nil
+}
+
+// applyFusionPrimaryGear returns the primary gear of the merged activity, also
+// if it could not be assigned.
+func (h *Handler) applyFusionPrimaryGear(ctx context.Context, tx database.Querier, p fusionFinalizeParams) (string, []fusionWarning, error) {
 	var chosenID, gearID string
 	fallbackFromEmpty := false
 
 	if p.gearSource != nil {
 		if src, ok := p.activities[*p.gearSource]; !ok || src == nil {
-			return nil, fmt.Errorf("gear-source %s not found in activities map", *p.gearSource)
+			return "", nil, fmt.Errorf("gear-source %s not found in activities map", *p.gearSource)
 		}
 		var err error
 		gearID, err = lookupPrimaryGearTx(ctx, tx, *p.gearSource)
 		if err != nil {
-			return nil, fmt.Errorf("lookup primary gear for source %s: %w", *p.gearSource, err)
+			return "", nil, fmt.Errorf("lookup primary gear for source %s: %w", *p.gearSource, err)
 		}
 		if gearID != "" {
 			chosenID = *p.gearSource
+		} else if waits, err := database.PrimaryGearProposedTx(ctx, tx, *p.gearSource, p.allSourceIDs); err != nil {
+			return "", nil, fmt.Errorf("gear source %s: %w", *p.gearSource, err)
+		} else if waits {
+			return "", nil, nil
 		} else if *p.gearSource != p.metadataSourceID {
 			fallbackFromEmpty = true
 		}
@@ -80,7 +118,7 @@ func (h *Handler) applyFusionGear(ctx context.Context, tx database.Querier, p fu
 		var err error
 		gearID, err = lookupPrimaryGearTx(ctx, tx, p.metadataSourceID)
 		if err != nil {
-			return nil, fmt.Errorf("lookup primary gear for metadata source %s: %w", p.metadataSourceID, err)
+			return "", nil, fmt.Errorf("lookup primary gear for metadata source %s: %w", p.metadataSourceID, err)
 		}
 		if gearID != "" {
 			chosenID = p.metadataSourceID
@@ -88,17 +126,17 @@ func (h *Handler) applyFusionGear(ctx context.Context, tx database.Querier, p fu
 	}
 
 	if gearID == "" {
-		return nil, nil
+		return gearID, nil, nil
 	}
 	if w := h.copyGearIfPresent(ctx, tx, p.merged.ID, chosenID, &gearID); w != nil {
-		return []fusionWarning{*w}, nil
+		return gearID, []fusionWarning{*w}, nil
 	}
 	if fallbackFromEmpty {
 		slog.Info("fusion-merge: gearSource has no gear_id set, merged activity retains metadata-source gear",
 			"gear_source", *p.gearSource)
-		return []fusionWarning{{Code: "gear_missing", Message: "gear-source has no gear — merged activity retains its default gear"}}, nil
+		return gearID, []fusionWarning{{Code: "gear_missing", Message: "gear-source has no gear — merged activity retains its default gear"}}, nil
 	}
-	return nil, nil
+	return gearID, nil, nil
 }
 
 func lookupPrimaryGearTx(ctx context.Context, tx database.Querier, activityID string) (string, error) {
