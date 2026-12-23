@@ -10,37 +10,32 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
-// listActiveImportJobs queries active import jobs from the given table and returns
-// them as BackgroundJob structs. Uses a switch to select the query per table name
-// rather than string interpolation, preventing SQL injection.
-func (db *DB) listActiveImportJobs(ctx context.Context, userID, tableName, entityName, jobType string) ([]BackgroundJob, error) {
-	var query string
-	switch tableName {
-	case "garmin_import_jobs":
-		query = `SELECT id, status, total_modules, completed_modules, started_at, completed_at
-		 FROM garmin_import_jobs
-		 WHERE user_id = $1
-		   AND (
-		         (status = 'running' AND started_at > NOW() - INTERVAL '2 hours')
-		         OR (status IN ('completed', 'failed')
-		             AND completed_at > NOW() - INTERVAL '5 minutes')
-		       )
-		 ORDER BY started_at DESC`
-	case "strava_import_jobs":
-		query = `SELECT id, status, total_modules, completed_modules, started_at, completed_at
-		 FROM strava_import_jobs
-		 WHERE user_id = $1
-		   AND (
-		         (status = 'running' AND started_at > NOW() - INTERVAL '2 hours')
-		         OR (status IN ('completed', 'failed')
-		             AND completed_at > NOW() - INTERVAL '5 minutes')
-		       )
-		 ORDER BY started_at DESC`
-	default:
-		return nil, fmt.Errorf("invalid import table: %s", tableName)
-	}
+// Import jobs of the @users that a job list may show.
+var (
+	listedGarminImportJobsSQL = listedImportJobsSQL("garmin_import_jobs")
+	listedStravaImportJobsSQL = listedImportJobsSQL("strava_import_jobs")
+)
 
-	rows, err := db.Pool.Query(ctx, query, userID)
+// listedImportJobsSQL is evaluated for the constant table names above only.
+func listedImportJobsSQL(table string) string {
+	return `
+	SELECT id, user_id, status, total_modules, completed_modules, started_at, completed_at
+	FROM ` + table + `
+	WHERE user_id = ANY(@users::uuid[])
+	  AND (
+	        (status = 'running' AND started_at > NOW() - INTERVAL '2 hours')
+	        OR (status IN ('completed', 'failed')
+	            AND completed_at > NOW() - INTERVAL '5 minutes')
+	      )`
+}
+
+// listActiveImportJobs returns the import jobs that listed selects as
+// BackgroundJob structs.
+func (db *DB) listActiveImportJobs(ctx context.Context, userID, listed, entityName, jobType string) ([]BackgroundJob, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT id, status, total_modules, completed_modules, started_at, completed_at
+		FROM (`+listed+`) listed
+		ORDER BY started_at DESC`, pgx.StrictNamedArgs{"users": []string{userID}})
 	if err != nil {
 		return nil, err
 	}

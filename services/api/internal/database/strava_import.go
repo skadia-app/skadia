@@ -97,7 +97,7 @@ func (db *DB) CompleteStravaImportJob(ctx context.Context, jobID string, errs []
 // ListActiveStravaImportJobs gibt laufende (und kürzlich abgeschlossene) Strava-Import-Jobs
 // im BackgroundJob-Format zurück, damit sie in der Statusleiste erscheinen.
 func (db *DB) ListActiveStravaImportJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
-	return db.listActiveImportJobs(ctx, userID, "strava_import_jobs", "Strava-Import", "strava_import")
+	return db.listActiveImportJobs(ctx, userID, listedStravaImportJobsSQL, "Strava-Import", "strava_import")
 }
 
 // FindActivityIDAtTime returns the ID of the activity that was running at the given time.

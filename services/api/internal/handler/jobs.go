@@ -121,7 +121,6 @@ func (h *Handler) ListActiveJobs(w http.ResponseWriter, r *http.Request) {
 	lists := activeJobLists{}
 	h.loadActiveJobs(r.Context(), userID, middleware.GetIsAdmin(r.Context()), lists, database.JobSources)
 	if !lists.complete() {
-		slog.Error("list active jobs failed")
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list jobs", r.URL.Path)
 		return
 	}
