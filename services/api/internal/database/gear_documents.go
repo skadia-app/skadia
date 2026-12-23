@@ -56,6 +56,8 @@ func (db *DB) GearDocumentExistsByHashAndComponent(ctx context.Context, userID, 
 	return exists, err
 }
 
+// InsertGearDocument stores a document. An amount without a currency takes the
+// currency set for the account; without one it stays unknown.
 func (db *DB) InsertGearDocument(ctx context.Context, doc *model.GearDocument) (*model.GearDocument, error) {
 	processingStatus := doc.ProcessingStatus
 	if processingStatus == "" {
@@ -63,7 +65,7 @@ func (db *DB) InsertGearDocument(ctx context.Context, doc *model.GearDocument) (
 	}
 	return scanGearDocument(db.Pool.QueryRow(ctx, `
 		INSERT INTO gear_documents (user_id, gear_id, component_id, service_event_id, doc_type, title, original_filename, content_type, file_size_bytes, file_hash, file_id, document_date, document_amount, document_currency, processing_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13, COALESCE($14, 'EUR'), $15)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13, COALESCE($14, (SELECT currency FROM users WHERE id = $1 AND $13::numeric IS NOT NULL)), $15)
 		RETURNING `+gearDocSelectCols,
 		doc.UserID, doc.GearID, doc.ComponentID, doc.ServiceEventID, doc.DocType, doc.Title, doc.OriginalFilename, doc.ContentType, doc.FileSizeBytes, doc.FileHash, doc.FileID, doc.DocumentDate, doc.DocumentAmount, doc.DocumentCurrency, processingStatus,
 	))

@@ -253,6 +253,129 @@ func TestInsertGearDocumentPersistsDocumentMetadata(t *testing.T) {
 	}
 }
 
+func TestInsertGearDocumentTakesTheAccountCurrency(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+	amount := 42.5
+	insert := func(amount *float64) *string {
+		t.Helper()
+		doc, err := db.InsertGearDocument(ctx, &model.GearDocument{
+			UserID: userID, DocType: "receipt", OriginalFilename: "receipt.pdf",
+			ContentType: "application/pdf", FileSizeBytes: 1, DocumentAmount: amount,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc.DocumentCurrency
+	}
+	if got := insert(&amount); got != nil {
+		t.Fatalf("currency without an account default = %q, want none", *got)
+	}
+	chf := "CHF"
+	if err := db.UpdateAccount(ctx, userID, AccountUpdate{Currency: &chf}); err != nil {
+		t.Fatal(err)
+	}
+	if got := insert(&amount); got == nil || *got != chf {
+		t.Fatalf("currency = %v, want CHF", got)
+	}
+	if got := insert(nil); got != nil {
+		t.Fatalf("currency without an amount = %q, want none", *got)
+	}
+}
+
+// Settings are saved together. While a workshop change runs, they wait for it
+// instead of failing on the equipment currency after the name was saved.
+func TestAccountSettingsWaitForWorkshopChange(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	gear := insertGearForUsageTest(t, db, userID, "Tour")
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := lockWorkshop(ctx, tx, userID); err != nil {
+		t.Fatal(err)
+	}
+	name, locale, currency := "Rider", "fr", "CHF"
+	done := make(chan error, 1)
+	go func() {
+		done <- db.UpdateAccount(ctx, userID, AccountUpdate{DisplayName: &name, Locale: &locale, Currency: &currency})
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("settings did not wait for the workshop: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var saved bool
+	if err := db.Pool.QueryRow(ctx, `SELECT (u.display_name,u.locale,u.currency,g.currency) IS NOT DISTINCT FROM ($3::text,$4::text,$5::text,$5::text)
+ FROM users u JOIN gear g ON g.user_id=u.id WHERE u.id=$1 AND g.id=$2`, userID, gear, name, locale, currency).Scan(&saved); err != nil || !saved {
+		t.Fatalf("settings incomplete: %v", err)
+	}
+	// A setting the database refuses leaves the others unsaved as well.
+	other, wrong := "Someone", "far too long for a currency"
+	if err := db.UpdateAccount(ctx, userID, AccountUpdate{DisplayName: &other, Currency: &wrong}); err == nil {
+		t.Fatal("invalid currency saved")
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT display_name=$2 FROM users WHERE id=$1`, userID, name).Scan(&saved); err != nil || !saved {
+		t.Fatalf("name saved without the currency: %v", err)
+	}
+}
+
+// Prices of equipment are in the currency the account sets. Choosing one later
+// also covers equipment without any amount and keeps recorded amounts as they are.
+func TestGearTakesTheAccountCurrency(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	create := func(name string) *model.Gear {
+		t.Helper()
+		g, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	choose := func(currency string) {
+		t.Helper()
+		if err := db.UpdateAccount(ctx, userID, AccountUpdate{Currency: &currency}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	price, cost := 40.0, 15.0
+	unpriced, priced, serviced := create("Unpriced"), create("Priced"), create("Serviced")
+	if unpriced.Currency != "" {
+		t.Fatalf("currency without an account default = %q", unpriced.Currency)
+	}
+	choose("CHF")
+	if _, err := db.CreateComponent(ctx, priced.ID, &model.GearComponentCreate{Name: "Chain", Type: "bike.chain", PurchasePrice: &price}); err != nil {
+		t.Fatal(err)
+	}
+	part, err := db.CreateComponent(ctx, serviced.ID, &model.GearComponentCreate{Name: "Chain", Type: "bike.chain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateServiceEvent(ctx, part.ID, &ServiceEventCreate{PerformedAt: "2026-05-01", Cost: &cost}); err != nil {
+		t.Fatal(err)
+	}
+	later := create("Later")
+	choose("SEK")
+	choose("")
+	for id, want := range map[string]string{unpriced.ID: "SEK", priced.ID: "CHF", serviced.ID: "CHF", later.ID: "SEK"} {
+		if g, err := db.GetGear(ctx, id); err != nil || g.Currency != want {
+			t.Errorf("%s in %q, want %q (%v)", g.Name, g.Currency, want, err)
+		}
+	}
+	if costs, err := db.WorkshopGearCostSummary(ctx, userID, priced.ID); err != nil || costs.Currency != "CHF" || costs.TotalCost != price {
+		t.Fatalf("costs %+v, %v", costs, err)
+	}
+}
+
 func TestInsertGearDocumentHonorsProcessingStatus(t *testing.T) {
 	db, userID := gearTestDB(t)
 	ctx := context.Background()

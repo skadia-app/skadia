@@ -580,7 +580,7 @@ func healthTables() []tableSpec {
 // profileAllowList is the set of profile columns that may be imported.
 var profileAllowList = []string{
 	"map_viewport",
-	"timezone", "display_name", "bio", "measurement_units",
+	"timezone", "display_name", "bio", "measurement_units", "currency",
 	"date_format", "week_start", "default_sport_type",
 	"height_cm", "weight_kg", "birth_year", "gender",
 	"max_hr", "resting_hr", "ftp", "run_ftp",

@@ -19,23 +19,28 @@ const gearSelectCols = `id, user_id, name, type, scope, sub_type, brand, model,
 	total_distance_m, total_time_s, total_moving_time_s,
 	total_elevation_gain_m, total_elevation_loss_m, total_activities,
 	purchased_at, retired_at, is_retired, status, applicable_sport_predicates, notes, created_at,
-	attributes, modifiers`
+	attributes, modifiers, coalesce(currency, ''), weight_g`
 
 func scanGear(row pgx.Row) (*model.Gear, error) {
 	return scanOptionalRow(row, scanGearRow)
 }
 
 func scanGearRow(g *model.Gear, row pgx.Row) error {
+	return scanGearColumns(g, row)
+}
+
+// scanGearColumns reads gearSelectCols and the columns selected after them.
+func scanGearColumns(g *model.Gear, row pgx.Row, more ...any) error {
 	// Decode binary dates before formatting them for the API.
 	var purchasedAt, retiredAt pgtype.Date
 	var predicateJSON, attributesJSON, modifiersJSON []byte
-	err := row.Scan(
+	err := row.Scan(append([]any{
 		&g.ID, &g.UserID, &g.Name, &g.Type, &g.Scope, &g.SubType, &g.Brand, &g.Model,
 		&g.TotalDistanceM, &g.TotalTimeS, &g.TotalMovingTimeS,
 		&g.TotalElevationGainM, &g.TotalElevationLossM, &g.TotalActivities,
 		&purchasedAt, &retiredAt, &g.IsRetired, &g.Status, &predicateJSON, &g.Notes, &g.CreatedAt,
-		&attributesJSON, &modifiersJSON,
-	)
+		&attributesJSON, &modifiersJSON, &g.Currency, &g.WeightG,
+	}, more...)...)
 	if err != nil {
 		return err
 	}
@@ -163,12 +168,14 @@ func (db *DB) CreateGearTx(ctx context.Context, tx pgx.Tx, userID string, create
 
 	g, err := scanGear(tx.QueryRow(ctx,
 		`INSERT INTO gear (user_id, name, type, scope, sub_type, brand, model, purchased_at,
-		                   applicable_sport_predicates, notes, attributes, modifiers)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12::jsonb)
+		                   applicable_sport_predicates, notes, attributes, modifiers, id, currency)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12::jsonb,
+		         COALESCE(NULLIF($13, '')::uuid, gen_random_uuid()),
+		         (SELECT currency FROM users WHERE id = $1))
 		 RETURNING `+gearSelectCols,
 		userID, create.Name, create.Type, scope, create.SubType, create.Brand, create.Model,
 		create.PurchasedAt, string(predicateJSON), create.Notes,
-		string(attrsJSON), string(modsJSON),
+		string(attrsJSON), string(modsJSON), create.ID,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create gear: %w", err)
