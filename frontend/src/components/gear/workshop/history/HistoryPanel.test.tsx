@@ -1,0 +1,212 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WorkshopEvidence, WorkshopInterval, WorkshopOperation, WorkshopQuery, WorkshopView } from '@/api/workshop'
+import { useWorkshopSelection } from '../selection'
+import type { StartReview } from '../WorkshopConfirmation'
+import { useWorkshopLinks } from '../workshopLinks'
+import { HistoryPanel } from './HistoryPanel'
+
+const { records, load, retry } = vi.hoisted(() => ({ records: vi.fn(), load: vi.fn(), retry: vi.fn() }))
+vi.mock('../useRecords', () => ({
+  useRecords: records,
+  nameOf: (row: { name: string }) => row.name,
+  lookup: (rows: { target: { kind: string; id: string } }[], t?: { kind: string; id: string }) =>
+    t ? rows.find(row => row.target.kind === t.kind && row.target.id === t.id) : undefined,
+}))
+vi.mock('@/providers/UserProvider', () => ({
+  useCurrentUserId: () => 'owner',
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+}))
+vi.mock('../Timeline', () => ({
+  Timeline: (props: {
+    groupOf?: unknown
+    view: { intervals: unknown[] }
+    renderList: (intervals: unknown[]) => ReactNode
+  }) => (
+    <div data-testid="history-chart" data-grouped={!!props.groupOf}>
+      {props.renderList(props.view.intervals)}
+    </div>
+  ),
+}))
+vi.mock('@/lib/gearSchema', async importOriginal => {
+  const { gearSchema } = await import('@/lib/generatedGearSchema')
+  return { ...(await importOriginal<typeof import('@/lib/gearSchema')>()), useGearSchema: () => gearSchema }
+})
+
+const target = { kind: 'part', id: 'chain' }
+const first = '2025-01-01'
+const last = '2025-01-31'
+const filters = `from=${first}&through=${last}`
+const focusId = 'c166eed2-00b1-42b9-a2e4-e6e3da83c478'
+const operation: WorkshopOperation = {
+  id: focusId,
+  requestId: 'original',
+  kind: 'status',
+  at: '2024-12-01T10:00:00Z',
+  order: 1,
+  sequence: 14,
+  source: 'manual',
+  version: 1,
+  target,
+  data: { state: 'stored' },
+}
+const interval: WorkshopInterval = {
+  partId: target.id,
+  gearId: 'bike',
+  position: 'front',
+  start: '2024-12-01T10:00:00Z',
+  end: '2025-02-01T10:00:00Z',
+  atAsOf: false,
+  totals: {},
+  visible: { start: '2025-01-01T00:00:00Z', end: '2025-02-01T00:00:00Z' },
+  continuesBefore: true,
+  continuesAfter: true,
+}
+
+function response(query: WorkshopQuery, overrides: Partial<WorkshopView> = {}) {
+  return {
+    revision: query.from ? 'range' : 'complete',
+    zone: 'Europe/Berlin',
+    intervals: [],
+    operations: [],
+    evidence: [],
+    audit: [],
+    legacyConflicts: [],
+    counts: {
+      audit: 0,
+      events: 0,
+      notices: 0,
+      points: 0,
+      items: 0,
+      intervals: 0,
+      operations: 0,
+      evidence: 0,
+      proposals: 0,
+      conflicts: 0,
+      legacyConflicts: 0,
+    },
+    range: query.from ? { start: '2025-01-01T00:00:00Z', end: '2025-02-01T00:00:00Z' } : {},
+    now: '2025-02-03T10:00:00Z',
+    asOf: '2025-02-03T10:00:00Z',
+    ...overrides,
+  }
+}
+
+function result(view?: Partial<WorkshopView>, extra = {}) {
+  return { view, load, retry, more: false, pending: false, failed: false, loadingMore: false, ...extra }
+}
+
+function Page({ start }: { start: StartReview }) {
+  const links = useWorkshopLinks('bike')
+  const selection = useWorkshopSelection('Europe/Berlin', new Date('2025-02-03'))
+  const { search } = useLocation()
+  return (
+    <>
+      <p data-testid="route-query">{search}</p>
+      <HistoryPanel
+        gearId="bike"
+        rows={[]}
+        selection={selection}
+        links={links}
+        zone="Europe/Berlin"
+        start={start}
+        onRetroactive={vi.fn()}
+      />
+    </>
+  )
+}
+
+function show(query: string) {
+  const start = vi.fn<StartReview>()
+  const rendered = render(
+    <MemoryRouter initialEntries={[`/gear/bike?tab=history&${query}`]}>
+      <Page start={start} />
+    </MemoryRouter>,
+  )
+  return { ...rendered, start }
+}
+
+beforeEach(() => {
+  load.mockClear()
+  retry.mockClear()
+  records.mockReset()
+  records.mockImplementation((query: WorkshopQuery, enabled) => result(enabled ? response(query) : undefined))
+})
+
+describe('History route', () => {
+  it('chooses the reference date in the history without touching the period', () => {
+    show('from=2025-01-01&through=2025-01-31')
+    fireEvent.click(screen.getByRole('button', { name: /^(Ausstattung an einem Stichtag|Equipment on a date)$/ }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText(/^(Stichtag|Snapshot date)$/), { target: { value: '2025-01-20' } })
+    fireEvent.click(dialog.getByRole('button', { name: /^(Anwenden|Apply)$/ }))
+    const query = new URLSearchParams(screen.getByTestId('route-query').textContent ?? '')
+    expect(Object.fromEntries(query)).toMatchObject({ from: '2025-01-01', through: '2025-01-31', asOf: '2025-01-20' })
+    // From here on the page above the tabs names the day.
+    expect(screen.queryByRole('button', { name: /Stichtag|Equipment on/ })).toBeNull()
+  })
+
+  it('shows the mounting chart without opening it first and hands it the assembly grouping', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled ? result() : result(response(query, { intervals: query.section === 'intervals' ? [interval] : [] })),
+    )
+    show(filters)
+    expect(screen.getByTestId('history-chart')).toHaveAttribute('data-grouped', 'true')
+  })
+
+  it('says once that there are no mounting intervals instead of adding an empty chart', () => {
+    show(filters)
+    expect(screen.queryByTestId('history-chart')).toBeNull()
+    expect(screen.getByText('Keine Montageabschnitte in dieser Auswahl.')).toBeTruthy()
+  })
+
+  it('keeps already loaded operations visible on a later-page failure and retries that section', () => {
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled
+        ? result()
+        : query.section === 'operations'
+          ? result(response(query, { operations: [operation] }), { more: true, failed: true })
+          : result(response(query)),
+    )
+    show(`${filters}&history=operations`)
+    expect(screen.getByText('Statuswechsel')).toBeTruthy()
+    const alert = screen.getByRole('alert')
+    fireEvent.click(within(alert).getByRole('button'))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('names the activities of evidence rows by their titles and an untitled one as such', () => {
+    const row = (activityId: string, activityTitle?: string): WorkshopEvidence => ({
+      target,
+      gearId: 'bike',
+      activityId,
+      activityTitle,
+      sessionId: activityId,
+      startedAt: '2025-01-10T08:00:00Z',
+      suppressed: false,
+      provisional: false,
+      readings: {},
+    })
+    records.mockImplementation((query: WorkshopQuery, enabled) =>
+      !enabled
+        ? result()
+        : result(
+            response(query, {
+              evidence: query.section === 'evidence' ? [row('ride-1', 'Morning loop'), row('ride-2')] : [],
+            }),
+          ),
+    )
+    show(`${filters}&history=evidence`)
+    expect(screen.getByRole('button', { name: 'Morning loop' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Aktivität' })).toBeTruthy()
+    expect(records).not.toHaveBeenCalledWith({ view: 'inventory', mount: 'all' }, true, true)
+  })
+
+  it('lists activities newest first like the operations', () => {
+    records.mockImplementation((query: WorkshopQuery) => result(response(query)))
+    show(`history=evidence&${filters}`)
+    expect(records.mock.calls.map(([query]) => query).find(query => query.section === 'evidence').order).toBe('desc')
+  })
+})

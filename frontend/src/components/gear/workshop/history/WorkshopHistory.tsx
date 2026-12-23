@@ -335,7 +335,8 @@ function HistoryPanel(props: WorkshopHistoryProps) {
           </select>
         </label>
       )}
-      {lists[activeSection]()}
+      {props.sectionPlaceholder || lists[activeSection]()}
+      {props.sectionState}
       {hasMore?.[activeSection] && onLoadMore && (
         <button
           type="button"

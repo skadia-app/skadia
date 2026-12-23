@@ -8355,6 +8355,8 @@
         "seriesCancelled": "Esta medición pertenece a «{{name}}». Conserva la serie para corregirla o anula también la medición."
       },
       "route": {
+        "previousSelection": "Se sigue mostrando la última selección válida.",
+        "moreConflicts": "Mostrar más registros por aclarar",
         "loadFailed": "No se ha podido cargar."
       }
     },

@@ -8355,6 +8355,8 @@
         "seriesCancelled": "Dieser Messwert gehört zu „{{name}}“. Behalte die Messreihe, um ihn zu korrigieren, oder storniere ihn ebenfalls."
       },
       "route": {
+        "previousSelection": "Die letzte gültige Auswahl bleibt sichtbar.",
+        "moreConflicts": "Weitere Einträge zur Klärung anzeigen",
         "loadFailed": "Das konnte nicht geladen werden."
       }
     },

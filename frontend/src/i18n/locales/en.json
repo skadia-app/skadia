@@ -8355,6 +8355,8 @@
         "seriesCancelled": "This reading belongs to “{{name}}”. Keep the series to correct it, or cancel the reading as well."
       },
       "route": {
+        "previousSelection": "Showing the last valid selection.",
+        "moreConflicts": "Show more records to clarify",
         "loadFailed": "This could not be loaded."
       }
     },

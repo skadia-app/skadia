@@ -8355,6 +8355,8 @@
         "seriesCancelled": "Ce relevé appartient à « {{name}} ». Conserve la série pour le corriger ou annule aussi le relevé."
       },
       "route": {
+        "previousSelection": "La dernière sélection valide reste affichée.",
+        "moreConflicts": "Afficher d’autres éléments à clarifier",
         "loadFailed": "Le chargement a échoué."
       }
     },
