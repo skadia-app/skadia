@@ -2,6 +2,8 @@ package workshop
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"time"
 )
 
@@ -139,4 +141,34 @@ func (a ServiceTask) evaluate(p Projection, x UsageIndex, asOf time.Time, last S
 		Openings: p.Openings[a.Target], Confirmed: p.Confirmed(a.Target, since), ConfirmedStart: since, CalendarStart: calendar,
 		UnknownStart: a.UnknownStart && last.ID == "", Reported: reported,
 	})
+}
+
+type ServiceImpact struct {
+	Target Target      `json:"target"`
+	Before ServiceView `json:"before"`
+	After  ServiceView `json:"after"`
+}
+
+// ServiceChanges compares evaluated facts, including the latest reading.
+// Evaluation instants are transient and cannot participate in preview digests.
+func ServiceChanges(before, after ServiceView) []ServiceImpact {
+	targets := map[Target]bool{}
+	for t := range before.byTarget {
+		targets[t] = true
+	}
+	for t := range after.byTarget {
+		targets[t] = true
+	}
+	var out []ServiceImpact
+	for t := range targets {
+		a, b := before.ForTarget(t), after.ForTarget(t)
+		a.Forecasts, b.Forecasts = nil, nil
+		if !reflect.DeepEqual(a, b) {
+			out = append(out, ServiceImpact{Target: t, Before: a, After: b})
+		}
+	}
+	slices.SortFunc(out, func(a, b ServiceImpact) int {
+		return compareTargets(a.Target, b.Target)
+	})
+	return out
 }

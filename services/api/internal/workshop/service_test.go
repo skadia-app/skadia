@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -47,6 +48,60 @@ func serviceViewFor(t *testing.T, l ServiceLedger, p Projection, index UsageInde
 		t.Fatal(err)
 	}
 	return v
+}
+
+func TestServiceJournalTaskSelectionAndImpact(t *testing.T) {
+	gear := Target{GearTarget, "ski"}
+	p := Projection{Zone: "UTC"}
+	var rows []Assignment
+	for i := range 6 {
+		rows = append(rows, Assignment{ActivityID: fmt.Sprint(i), GearID: gear.ID, StartedAt: serviceAt(i + 1)})
+	}
+	uses, err := ResolveUsage(rows, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := NewUsageIndex(uses, time.UTC)
+	task := func(seq int, key string) Operation {
+		d := TaskDefinition{Key: key, Name: "Check", Zone: "UTC", Start: serviceAt(0), Conditions: []MaintenanceCondition{{Metric: Uses, Limit: 6}}}
+		return serviceOp(t, seq, key, gear, 0, ServiceChange{Task: &d}, "")
+	}
+	history := []Operation{task(1, "wax"), task(2, "inspect"), task(3, "renew"), serviceOp(t, 4, "free", gear, 7, ServiceChange{Event: &ServiceWork{Description: "Check"}}, "")}
+	view := func() ServiceView { return serviceViewFor(t, serviceLedgerFor(t, history, LegacyServices{}), p, index) }
+	before := view()
+	board, err := before.Notices(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := board.Page(NoticeQuery{Target: &gear, Limit: 1})
+	if err != nil || page.Counts.Tasks != 3 || page.Matches != 3 || len(page.Rows) != 1 || page.Rows[0].State != Due {
+		t.Fatalf("%+v %v", page, err)
+	}
+	work := ServiceChange{Event: &ServiceWork{TaskIDs: []string{"wax", "inspect"}}}
+	history = append(history, serviceOp(t, 5, "both", gear, 7, work, ""), serviceOp(t, 6, "old", gear, 2, work, ""))
+	after := view()
+	changes := ServiceChanges(before, after)
+	if len(changes) != 1 || changes[0].Target != gear || len(after.ForTarget(gear).Tasks) != 3 {
+		t.Fatalf("changes %+v", changes)
+	}
+	for _, a := range after.Tasks {
+		if a.ID == "renew" {
+			if a.State != Due || a.LastServiceID != "" {
+				t.Fatalf("unselected task reset %+v", a)
+			}
+		} else if a.State != Current || a.LastServiceID != "both" || a.Conditions[0].Value != 0 {
+			t.Fatalf("selected task %+v", a)
+		}
+	}
+	history = append(history, serviceOp(t, 7, "correction", gear, 6, work, "both"))
+	l := serviceLedgerFor(t, history, LegacyServices{})
+	if l.Events[1].ID != "both" || l.Events[1].OperationID != "correction" || view().Tasks[0].Conditions[0].Value != 1 {
+		t.Fatalf("unstable correction %+v", l)
+	}
+	history = append(history, serviceOp(t, 8, "remove", gear, 9, ServiceChange{}, "correction"))
+	if a := view().Tasks[0]; a.LastServiceID != "old" || a.Conditions[0].Value != 5 {
+		t.Fatalf("did not reveal older service %+v", a)
+	}
 }
 
 func TestServiceJournalReadingsFollowOrderAndCorrections(t *testing.T) {
