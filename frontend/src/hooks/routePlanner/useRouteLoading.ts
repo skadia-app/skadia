@@ -12,7 +12,7 @@ import {
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { useToast } from '@/lib/toast'
-import { migrateRouteCached, needsMigration } from '../migrateRoute'
+import { migrateRoute, migrateRouteCached, needsMigration } from '../migrateRoute'
 import {
   appendCoordinates,
   buildCombinedProfileFromSegments,
@@ -21,7 +21,8 @@ import {
   segmentsInWaypointOrder,
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
-import { hasOpenLegs } from './legWork'
+import { hasOpenLegs, withMissingElevations, withReplacedSegments } from './legWork'
+import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
@@ -129,35 +130,38 @@ export function useRouteLoading(
       const route = { ...loaded, segments: segmentsInWaypointOrder(loaded.segments, loaded.waypoints) }
       const saved = mode === 'saved'
       updateState(s => withLoadedRoute(s, route, saved))
-      if (!saved) return
 
-      const hasSavedLine = incoming.segments.length === 0 && !badRouterMissing.current && route.segments.length > 0
-      if (!hasSavedLine && !needsMigration(route)) return
+      const hasSavedLine =
+        saved && incoming.segments.length === 0 && !badRouterMissing.current && route.segments.length > 0
+      const lacksElevations = saved ? needsMigration(route) : !route.segments.every(hasElevations)
+      if (!hasSavedLine && !lacksElevations) return
 
-      // Only the owning request can finish the pending load. Editing the
-      // segments invalidates its result but still lets it finish its own work.
+      // Only the owning request can finish the pending load.
       const token = Symbol()
-      const segmentsSnapshot = route.segments
       updateState(s => ({ ...s, pendingFill: token }))
-      const finish = (changes: Partial<RoutePlannerState>) => {
-        updateState(s => {
-          if (s.pendingFill !== token) return s
-          if (s.segments !== segmentsSnapshot) return { ...s, pendingFill: null }
-          return { ...s, ...changes, pendingFill: null }
-        })
+      const finish = (change: (s: RoutePlannerState) => RoutePlannerState) => {
+        updateState(s => (s.pendingFill === token ? { ...change(s), pendingFill: null } : s))
       }
 
       // Migration fills missing profiles in memory. Only a newly routed
       // saved line sets the pending-save hint.
       if (hasSavedLine) {
-        // Legs that are calculated meanwhile replace the saved line anyway.
-        void hydrateSavedLine(route).then(changes => finish(hasOpenLegs(getState()) ? {} : changes))
+        void hydrateSavedLine(route).then(changes =>
+          finish(s => {
+            // Legs that were edited meanwhile replace the saved line anyway.
+            const unchanged = s.segments === route.segments && !hasOpenLegs(s)
+            return withMissingElevations(unchanged ? { ...s, ...changes } : s)
+          }),
+        )
       } else {
-        void migrateRouteCached(route).then(
-          segments => finish({ segments }),
+        // The session cache knows saved routes only.
+        void (saved ? migrateRouteCached(route) : migrateRoute(route)).then(
+          segments => finish(s => withReplacedSegments(s, route.segments, segments)),
           () => {
             if (getState().pendingFill !== token) return
-            finish({})
+            finish(s => s)
+            // Reloading would discard a draft, which works without elevations too.
+            if (!saved) return
             addToast({
               type: 'error',
               title: t('routePlanner.hook.elevationMigrationFailed'),
@@ -234,10 +238,12 @@ export function useRouteLoading(
         elevation_gain: s.ascent_m,
         elevation_loss: s.descent_m,
         sub_segments: Array.isArray(properties.segments) ? (properties.segments as RouteSubSegment[]) : undefined,
-        elevation_profile: extractElevationProfile(properties.elevation_profile),
+        // The suggestion is one leg, so its profile is that of the leg.
+        elevation_profile:
+          extractElevationProfile(properties.elevation_profile) ?? extractElevationProfile(s.elevation_profile),
       }
       const stats = statsFromSuggestion(s, coords)
-      updateState(st => ({
+      const load = (st: RoutePlannerState): RoutePlannerState => ({
         ...st,
         editSession: Symbol(),
         loadedRoute: null,
@@ -257,7 +263,8 @@ export function useRouteLoading(
         dirtyEngines: { ...st.dirtyEngines, badrouter: false },
         effectiveProfile: s.elevation_profile ?? null,
         profileSource: s.elevation_profile?.length ? 'segments' : st.profileSource,
-      }))
+      })
+      updateState(st => withMissingElevations(load(st)))
     },
     [updateState, resetScalePin, t],
   )

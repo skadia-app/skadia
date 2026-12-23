@@ -376,7 +376,8 @@ describe('offroad elevation after segment edits', () => {
       expect.closeTo(47.02, 8),
     ])
     expect(original[1]).toEqual([47.05, 11.05])
-    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(3)
+    // Only the last line needs elevations.
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
   })
 
   it('applies elevation results for different segments independently', async () => {

@@ -1,38 +1,8 @@
 import { useCallback } from 'react'
 import type { RouteSegment, RouteWaypoint } from '@/api/routes'
-import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
-import { useToast } from '@/lib/toast'
-import { densifyLineString, legEnds, rebuildOffroadGeometry, withSampledElevations } from './geometry'
-import { legKey, withLeg, withPendingLegs } from './legWork'
+import { legEnds, rebuildOffroadGeometry } from './geometry'
+import { legKey, withDrawnLeg, withPendingLegs } from './legWork'
 import type { PlannerActions, SegmentKey } from './state'
-
-const OFFROAD_DENSIFY_STEP_M = 25
-
-// Keep the dense geometry and the samples together so hover positions match
-// the line. A new request supersedes only earlier fills of the same leg.
-export function useOffroadElevation({ updateState }: PlannerActions) {
-  const { addToast } = useToast()
-  return useCallback(
-    (segment: RouteSegment) => {
-      void Promise.resolve().then(async () => {
-        if (segment.mode !== 'offroad' || !segment.geometry) return
-        const geometry = densifyLineString(segment.geometry, OFFROAD_DENSIFY_STEP_M)
-        const profile = await getElevationAtVerticesChunked(geometry, addToast).catch(() => null)
-
-        updateState(s => {
-          // A new edit or a reload can replace a leg without changing its endpoints.
-          const idx = s.segments.indexOf(segment)
-          if (idx === -1) return s
-          const segments = [...s.segments]
-          segments[idx] = withSampledElevations({ ...segment, geometry }, profile)
-          // Samples of an earlier line must not stay when the request fails.
-          return { ...s, segments, effectiveProfile: profile?.length ? s.effectiveProfile : null }
-        })
-      })
-    },
-    [addToast, updateState],
-  )
-}
 
 /** A straight line between two waypoints that replaces a routed or missing one. */
 function drawnSegment(existing: RouteSegment | undefined, [from, to]: [RouteWaypoint, RouteWaypoint]): RouteSegment {
@@ -54,22 +24,19 @@ const matches = (key: SegmentKey) => (seg: RouteSegment) => seg.from_waypoint ==
 
 type ControlPoint = RouteWaypoint['latlng']
 
-export function useOffroadEditing(
-  { getState, updateState }: PlannerActions,
-  scheduleFill: (segment: RouteSegment) => void,
-) {
+export function useOffroadEditing({ getState, updateState }: PlannerActions) {
   // Also usable after a failed calculation, when the segment has no geometry yet.
   const makeSegmentOffroad = useCallback(
     (key: SegmentKey) => {
-      const s = getState()
-      const ends = legEnds(s.waypoints, key.from, key.to)
-      if (!ends) return
-      const offroad = drawnSegment(s.segments.find(matches(key)), ends)
-      // The profile of the route holds the elevations of the replaced line.
-      updateState(prev => ({ ...withLeg(prev, offroad), effectiveProfile: null }))
-      scheduleFill(offroad)
+      updateState(s => {
+        const ends = legEnds(s.waypoints, key.from, key.to)
+        if (!ends) return s
+        const drawn = withDrawnLeg(s, drawnSegment(s.segments.find(matches(key)), ends))
+        // The profile of the route holds the elevations of the replaced line.
+        return { ...drawn, effectiveProfile: null }
+      })
     },
-    [getState, updateState, scheduleFill],
+    [updateState],
   )
 
   const toggleOffroad = useCallback(
@@ -89,18 +56,15 @@ export function useOffroadEditing(
 
   const editControlPoints = useCallback(
     (key: SegmentKey, edit: (points: ControlPoint[]) => boolean) => {
-      const { segments } = getState()
-      const idx = segments.findIndex(matches(key))
-      if (idx < 0) return
-      const points = [...(segments[idx].control_points ?? [])]
-      if (!edit(points)) return
-      const updated = rebuildOffroadGeometry({ ...segments[idx], control_points: points })
-      const next = [...segments]
-      next[idx] = updated
-      updateState(s => ({ ...s, segments: next, effectiveProfile: null }))
-      scheduleFill(updated)
+      updateState(s => {
+        const segment = s.segments.find(matches(key))
+        const points = [...(segment?.control_points ?? [])]
+        if (!segment || !edit(points)) return s
+        const drawn = withDrawnLeg(s, rebuildOffroadGeometry({ ...segment, control_points: points }))
+        return { ...drawn, effectiveProfile: null }
+      })
     },
-    [getState, updateState, scheduleFill],
+    [updateState],
   )
 
   const updateControlPoint = useCallback(

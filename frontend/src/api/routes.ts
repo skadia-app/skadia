@@ -560,12 +560,12 @@ export async function queryElevation(points: [number, number][]): Promise<{ elev
 
 export async function getElevationProfile(
   geometry: GeoJSON.LineString,
-  opts: { numPoints?: number; atVertices?: boolean } = {},
+  opts: { numPoints?: number; atVertices?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ profile: ElevationPoint[] }> {
   const body: Record<string, unknown> = { geometry }
   if (opts.atVertices) body.at_vertices = true
   else body.num_points = opts.numPoints ?? 200
-  return apiClient('/elevation/profile', { method: 'POST', body })
+  return apiClient('/elevation/profile', { method: 'POST', signal: opts.signal, body })
 }
 
 // === POI Search ===

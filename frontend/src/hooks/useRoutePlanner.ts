@@ -1,9 +1,9 @@
 import { useCallback, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
-import { calculationErrorOf, withDismissedFailures } from './routePlanner/legWork'
+import { calculationErrorOf, isRouting, withDismissedFailures } from './routePlanner/legWork'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
-import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
+import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useLegQueue } from './routePlanner/useLegQueue'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
@@ -43,13 +43,12 @@ export function useRoutePlanner() {
     setScaleHover(null)
   }, [])
 
-  const scheduleFill = useOffroadElevation(planner)
   // The router is chosen before the queue asks it.
   useAvailableEngine(planner, capabilities.data)
-  const { retryFailedLegs } = useLegQueue(planner, capabilities, scheduleFill)
+  const { retryFailedLegs } = useLegQueue(planner, capabilities)
   const routing = useRouting(planner, capabilities.data)
   const waypoints = useWaypointEditing(planner)
-  const offroad = useOffroadEditing(planner, scheduleFill)
+  const offroad = useOffroadEditing(planner)
   const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
   const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute)
   const elevation = useRouteElevation(planner)
@@ -94,7 +93,7 @@ export function useRoutePlanner() {
     updateState(withDismissedFailures)
   }, [updateState])
 
-  const isCalculating = Object.keys(state.pendingLegs).length > 0
+  const isCalculating = isRouting(state)
 
   return {
     waypoints: state.waypoints,

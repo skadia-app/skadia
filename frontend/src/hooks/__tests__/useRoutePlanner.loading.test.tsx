@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import {
   useRoutePlanner,
   createPlannerFixture,
   computeInternalRouteMock,
+  getElevationAtVerticesChunkedMock,
   makeTestRoute,
   makeProfileSeg,
   makeWpList,
@@ -18,8 +19,7 @@ describe('useRoutePlanner loading', () => {
   })
 
   it('samples missing elevations along the approaches too', async () => {
-    const { getElevationProfile } = await import('@/api/routes')
-    vi.mocked(getElevationProfile).mockClear()
+    getElevationAtVerticesChunkedMock.mockClear()
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     const segment = makeProfileSeg('a', 'b', 15000)
     segment.approach_from = [
@@ -28,8 +28,8 @@ describe('useRoutePlanner loading', () => {
     ]
     act(() => result.current.loadRouteDraft(makeTestRoute({ waypoints: makeWpList('a', 'b'), segments: [segment] })))
 
-    await waitFor(() => expect(getElevationProfile).toHaveBeenCalled())
-    expect(vi.mocked(getElevationProfile).mock.lastCall![0].coordinates).toEqual([
+    await waitFor(() => expect(getElevationAtVerticesChunkedMock).toHaveBeenCalled())
+    expect(getElevationAtVerticesChunkedMock.mock.lastCall![0].coordinates).toEqual([
       [10.9, 47],
       [11, 47],
       [11.1, 47.1],

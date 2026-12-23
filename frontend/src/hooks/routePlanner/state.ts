@@ -20,7 +20,7 @@ export interface RoutePlannerState {
   isIndoor: boolean
   isVirtual: boolean
   isCommute: boolean
-  /** Legs waiting for their line, by leg key. */
+  /** Legs waiting for their line or its elevations, by leg key. */
   pendingLegs: Record<string, PendingLeg>
   /** Legs whose last calculation failed, by leg key. */
   failedLegs: Record<string, LegFailure>

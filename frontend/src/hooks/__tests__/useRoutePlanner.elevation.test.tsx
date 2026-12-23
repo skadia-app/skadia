@@ -4,70 +4,237 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   ToastProvider,
   useRoutePlanner,
-  clearMigrationCache,
   getElevationAtVerticesChunkedMock,
   addToastMock,
   computeInternalRouteMock,
-  makeProfileSeg,
+  createCurrentStateFixture,
+  makeSegment,
   makeTestRoute,
+  makeWpList,
 } from './useRoutePlanner.test-support'
-import type { RouteSegment, PlannedRoute, RouteWaypoint, ElevationPoint } from '@/api/routes'
+import type { RouteSegment, PlannedRoute, RouteWaypoint } from '@/api/routes'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
 
-describe('useRoutePlanner elevation fallback during route changes', () => {
-  let qc: QueryClient
+const samples = (line: GeoJSON.LineString, ele_m = 700) =>
+  cumulativeDistancesM(line.coordinates).map(dist_m => ({ dist_m, ele_m }))
+
+describe('useRoutePlanner keeps the elevation profile in step with the line', () => {
+  const { reset, renderReady } = createCurrentStateFixture()
 
   beforeEach(async () => {
-    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    addToastMock.mockClear()
-    localStorage.removeItem('skadia-routing-profile')
-    sessionStorage.removeItem('skadia.lazy_fill_notice_shown')
-    computeInternalRouteMock.mockReset()
-    clearMigrationCache()
+    await reset()
+    getElevationAtVerticesChunkedMock.mockReset()
+    getElevationAtVerticesChunkedMock.mockImplementation(async (line: GeoJSON.LineString) => samples(line))
+  })
+
+  const coordinates = (i: number) => [
+    [11 + i / 10, 47 + i / 10],
+    [11.1 + i / 10, 47.1 + i / 10],
+  ]
+  const LEG_M = cumulativeDistancesM(coordinates(0)).at(-1)!
+
+  /** A saved route of `legCount` legs, each with elevations unless `elevations` is false. */
+  function savedRoute(legCount: number, elevations = true): PlannedRoute {
+    const waypoints = makeWpList(...['a', 'b', 'c', 'd'].slice(0, legCount + 1))
+    const segments = waypoints.slice(1).map((to, i) => {
+      const segment = makeSegment(waypoints[i].id, to.id, LEG_M, coordinates(i))
+      return elevations ? { ...segment, elevation_profile: samples(segment.geometry!, 500 + i) } : segment
+    })
+    return makeTestRoute({ route_schema_version: 1, waypoints, segments })
+  }
+
+  it('shortens the saved profile together with the route', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const { result } = await renderReady()
+    const route = savedRoute(2)
+    route.elevation_profile = Array.from({ length: 50 }, (_, i) => ({ dist_m: (2 * LEG_M * i) / 49, ele_m: 500 }))
+    act(() => result.current.loadRoute(route))
+
+    await act(async () => result.current.removeWaypoint('c'))
+    const profile = result.current.elevationProfile!
+    expect(profile.at(-1)!.dist_m).toBeCloseTo(result.current.totals.distance_m, 3)
+    expect(profile.at(-1)!.dist_m).toBeCloseTo(LEG_M, -2)
+
+    await act(async () => result.current.profile.saveRoute())
+    expect(vi.mocked(updateRoute).mock.lastCall![1].elevation_profile).toEqual(profile)
+  })
+
+  it('loads the missing elevations of a draft', async () => {
+    const { result } = await renderReady()
+    await act(async () => result.current.loadRouteDraft(savedRoute(2, false)))
+
+    expect(result.current.segments.map(seg => seg.elevation_profile?.length)).toEqual([2, 2])
+    expect(result.current.elevationProfile!.map(p => p.ele_m)).toEqual([700, 700, 700])
+    expect(result.current.editingRouteId).toBeNull()
+  })
+
+  it('loads the elevations of a calculated leg that comes without, and asks only once', async () => {
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(savedRoute(2)))
+    await act(async () => result.current.moveWaypoint('c', [47.2, 11.2]))
+
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
+    expect(result.current.segments[1].elevation_profile!.map(p => p.ele_m)).toEqual([700, 700])
+
     getElevationAtVerticesChunkedMock.mockResolvedValue([])
+    await act(async () => result.current.moveWaypoint('c', [47.21, 11.2]))
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(2)
+    expect(result.current.elevationProfile!.map(p => p.ele_m)).toEqual([500, 500, null, null])
+    expect(result.current.isCalculating).toBe(false)
   })
 
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <ToastProvider>
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-    </ToastProvider>
-  )
+  it('still loads the elevations of the old line when a new calculation fails', async () => {
+    let finish!: () => void
+    getElevationAtVerticesChunkedMock.mockImplementationOnce(() => new Promise(() => {}))
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(savedRoute(1)))
+    await act(async () => result.current.moveWaypoint('b', [47.1, 11.1]))
+    expect(result.current.segments[0].elevation_profile).toBeUndefined()
 
-  it('ignores a late elevation query for a previously loaded route', async () => {
-    const { getElevationProfile } = await import('@/api/routes')
-    const query = vi.mocked(getElevationProfile)
-    query.mockClear()
-    let finishFirst!: () => void
-    const first = new Promise<{ profile: ElevationPoint[] }>(resolve => {
-      finishFirst = () => resolve({ profile: [{ fraction: 0, elevation: 999 }] })
-    })
-    query.mockReturnValueOnce(first).mockResolvedValueOnce({
-      profile: [
-        { fraction: 0, elevation: 100 },
-        { fraction: 1, elevation: 120 },
-      ],
-    })
-    const route = (id: string) => makeTestRoute({ id, segments: [makeProfileSeg('wp1', 'wp2', 200)] })
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    computeInternalRouteMock.mockImplementationOnce(
+      () => new Promise(resolve => (finish = () => resolve({ status: 'timeout' }))),
+    )
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+    await act(async () => finish())
 
-    act(() => result.current.loadRoute(route('r1')))
-    await waitFor(() => expect(query).toHaveBeenCalledTimes(1))
-    act(() => result.current.loadRoute(route('r2')))
-    await waitFor(() => expect(query).toHaveBeenCalledTimes(2))
-    const expected = [
-      { dist_m: 0, ele_m: 100 },
-      { dist_m: 200, ele_m: 120 },
-    ]
-    await waitFor(() => expect(result.current.elevationProfile).toEqual(expected))
+    expect(result.current.segments[0].elevation_profile).toHaveLength(2)
+    expect(result.current.calculationError).toMatchObject({ status: 'timeout' })
+  })
 
-    await act(async () => {
-      finishFirst()
-      await first
+  it('opens a draft without a message when its elevations cannot be loaded', async () => {
+    getElevationAtVerticesChunkedMock.mockRejectedValue(new Error('unavailable'))
+    addToastMock.mockClear()
+    const { result } = await renderReady()
+    await act(async () => result.current.loadRouteDraft(savedRoute(2, false)))
+    expect(result.current.lazyFillInProgress).toBe(false)
+    expect(addToastMock).not.toHaveBeenCalled()
+
+    await act(async () => result.current.loadRoute(savedRoute(2, false)))
+    expect(addToastMock).toHaveBeenCalledOnce()
+  })
+
+  it('still gets its elevations when the route is saved before they are loaded', async () => {
+    let finish!: () => void
+    getElevationAtVerticesChunkedMock.mockImplementationOnce(
+      (line: GeoJSON.LineString) => new Promise(resolve => (finish = () => resolve(samples(line)))),
+    )
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(savedRoute(1, false)))
+    await act(async () => result.current.profile.saveRoute())
+    await act(async () => finish())
+    expect(result.current.segments[0].elevation_profile!.map(p => p.ele_m)).toEqual([700, 700])
+    expect(result.current.lazyFillInProgress).toBe(false)
+  })
+
+  it('does not take heights the router has dropped as unusable for elevations', async () => {
+    const line = coordinates(0).map(place => [...place, 0])
+    computeInternalRouteMock.mockResolvedValueOnce({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } }],
     })
-    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(savedRoute(1)))
+    await act(async () => result.current.moveWaypoint('b', [47.11, 11.1]))
+    expect(result.current.segments[0].elevation_profile!.map(p => p.ele_m)).toEqual([700, 700])
+  })
+
+  it('calculates lines before it loads elevations, with two requests at a time', async () => {
+    const started: string[] = []
+    const signals: AbortSignal[] = []
+    getElevationAtVerticesChunkedMock.mockImplementation((line: GeoJSON.LineString, _toast, signal: AbortSignal) => {
+      started.push(`elevation ${line.coordinates[0][0].toFixed(1)}`)
+      signals.push(signal)
+      return new Promise(() => {})
+    })
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(savedRoute(3)))
+    act(() => {
+      result.current.makeSegmentOffroad({ from: 'b', to: 'c' })
+      result.current.makeSegmentOffroad({ from: 'c', to: 'd' })
+    })
+    // The first leg has to wait for one of the others.
+    act(() => result.current.makeSegmentOffroad({ from: 'a', to: 'b' }))
+    expect(started).toEqual(['elevation 11.1', 'elevation 11.2'])
+
+    computeInternalRouteMock.mockImplementation(() => {
+      started.push('route')
+      return new Promise(() => {})
+    })
+    // The free place goes to the line, although the first leg comes earlier on the route.
+    act(() => result.current.toggleOffroad({ from: 'c', to: 'd' }))
+    expect(signals.map(signal => signal.aborted)).toEqual([false, true])
+    expect(started).toEqual(['elevation 11.1', 'elevation 11.2', 'route'])
+  })
+
+  it('does not keep the elevations of a drawing that has changed when it cannot be put on ways', async () => {
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(savedRoute(1)))
+    await act(async () => result.current.toggleOffroad({ from: 'a', to: 'b' }))
+    getElevationAtVerticesChunkedMock.mockImplementationOnce(() => new Promise(() => {}))
+    act(() => result.current.insertControlPoint({ from: 'a', to: 'b' }, 0, [47.02, 11.08]))
+    expect(result.current.segments[0].elevation_profile![0].ele_m).toBe(700)
+
+    getElevationAtVerticesChunkedMock.mockImplementation(async (line: GeoJSON.LineString) => samples(line, 300))
+    computeInternalRouteMock.mockResolvedValueOnce({ status: 'timeout' })
+    await act(async () => result.current.toggleOffroad({ from: 'a', to: 'b' }))
+    expect(new Set(result.current.segments[0].elevation_profile!.map(p => p.ele_m))).toEqual(new Set([300]))
+  })
+
+  it('ignores late elevations for a previously loaded route', async () => {
+    const finish: (() => void)[] = []
+    getElevationAtVerticesChunkedMock.mockImplementation(
+      (line: GeoJSON.LineString) =>
+        new Promise(resolve => {
+          const ele_m = finish.length === 0 ? 999 : 100
+          finish.push(() => resolve(samples(line, ele_m)))
+        }),
+    )
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute({ ...savedRoute(1, false), id: 'r1' }))
+    act(() => result.current.loadRoute({ ...savedRoute(1, false), id: 'r2' }))
+    await act(async () => finish[1]())
+    await act(async () => finish[0]())
+
     expect(result.current.editingRouteId).toBe('r2')
-    expect(result.current.elevationProfile).toEqual(expected)
-    expect(result.current.lazyFillPendingSave).toBe(false)
+    expect(result.current.elevationProfile!.map(p => p.ele_m)).toEqual([100, 100])
   })
+
+  it.each(['moves a waypoint', 'loads another route'])(
+    'updates only what is still there when the user %s while elevations are being updated',
+    async action => {
+      const { updateRoute } = await import('@/api/routes')
+      vi.mocked(updateRoute).mockClear()
+      getElevationAtVerticesChunkedMock.mockResolvedValueOnce([])
+      const { result } = await renderReady()
+      await act(async () => result.current.loadRoute(savedRoute(2, false)))
+      let finish!: () => void
+      getElevationAtVerticesChunkedMock.mockImplementationOnce(
+        (line: GeoJSON.LineString) => new Promise(resolve => (finish = () => resolve(samples(line, 300)))),
+      )
+      let updated!: Promise<unknown>
+      act(() => {
+        updated = result.current.forceMigrateAndSave()
+      })
+      await act(async () => {
+        if (action === 'moves a waypoint') result.current.moveWaypoint('c', [47.3, 11.3])
+        else result.current.loadRoute({ ...savedRoute(1), id: 'other' })
+      })
+      await act(async () => {
+        finish()
+        await updated
+      })
+
+      if (action === 'loads another route') {
+        expect(result.current.editingRouteId).toBe('other')
+        expect(updateRoute).not.toHaveBeenCalled()
+        return
+      }
+      expect(result.current.waypoints[2].latlng).toEqual([47.3, 11.3])
+      expect(result.current.segments.map(seg => seg.elevation_profile?.[0].ele_m)).toEqual([300, 700])
+      expect(vi.mocked(updateRoute).mock.lastCall![1].segments).toEqual(result.current.segments)
+    },
+  )
 })
 
 // ── Lazy-fill geometry-inclusive distance axis ────────────────────────────

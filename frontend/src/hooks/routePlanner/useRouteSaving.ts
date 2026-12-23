@@ -11,6 +11,7 @@ import {
   segmentsInWaypointOrder,
   segmentTotals,
 } from './geometry'
+import { withReplacedSegments } from './legWork'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
@@ -76,7 +77,6 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
           editingRouteVersion: saved.version ?? s.editingRouteVersion,
           routeSchemaVersion: saved.route_schema_version ?? 1,
           lazyFillPendingSave: s.lazyFillPendingSave && s.segments !== savedSegments,
-          pendingFill: null,
         }
       })
       if (routeId !== null) {
@@ -130,13 +130,11 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
     if (getState().editSession !== editSession) return null
 
     // Edits made in the meantime win: only segments that still exist get their elevations.
-    const migrated = new Map(segments.map((segment, i) => [segment, migratedSegments[i]]))
     updateState(s => {
-      const merged = s.segments.map(segment => migrated.get(segment) ?? segment)
+      const next = withReplacedSegments(s, segments, migratedSegments)
       return {
-        ...s,
-        segments: merged,
-        effectiveProfile: buildCombinedProfileFromSegments(merged, s.waypoints),
+        ...next,
+        effectiveProfile: buildCombinedProfileFromSegments(next.segments, next.waypoints),
         routeSchemaVersion: 1,
         pendingFill: null,
       }
