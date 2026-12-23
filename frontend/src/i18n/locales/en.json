@@ -7112,6 +7112,9 @@
         "keep": "Keep booking",
         "reverse": "Reverse booking",
         "receiptsPreserved": "The receipts stay available for all choices.",
+        "reverseHelp": "Reversing removes the amount from totals and preserves the receipts.",
+        "duplicate": "Matching booking",
+        "duplicateHelp": "Confirm that both bookings describe the same expense. The retained booking keeps the evidence from both.",
         "assemblyCost": "This booking refers to work created by the assembly operation."
       },
       "impact": {
@@ -7124,7 +7127,8 @@
         "receipt": "Choose the receipt.",
         "receiptUsed": "This receipt already belongs to another booking. Split it or choose a different receipt.",
         "splitRest": "The split receipt has {{amount}} left. The amount cannot be higher and needs the same currency.",
-        "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt."
+        "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt.",
+        "posting": "Choose the booking."
       }
     },
     "rotation": {

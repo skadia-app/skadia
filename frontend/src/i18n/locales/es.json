@@ -7112,6 +7112,9 @@
         "keep": "Conservar apunte",
         "reverse": "Anular apunte",
         "receiptsPreserved": "Los justificantes se conservan con cualquier elección.",
+        "reverseHelp": "La anulación retira el importe de los totales y conserva los justificantes.",
+        "duplicate": "Apunte coincidente",
+        "duplicateHelp": "Confirma que ambos apuntes corresponden al mismo gasto. El apunte conservado mantiene los justificantes de los dos.",
         "assemblyCost": "Este apunte se refiere a un trabajo generado por la operación del conjunto."
       },
       "impact": {
@@ -7124,7 +7127,8 @@
         "receipt": "Elige el justificante.",
         "receiptUsed": "Este justificante ya pertenece a otro apunte. Divídelo o elige otro.",
         "splitRest": "Del justificante dividido quedan {{amount}}. El importe no puede ser mayor y debe estar en la misma moneda.",
-        "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante."
+        "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante.",
+        "posting": "Elige el apunte."
       }
     },
     "rotation": {

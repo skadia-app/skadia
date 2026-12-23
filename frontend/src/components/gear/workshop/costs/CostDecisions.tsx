@@ -1,10 +1,18 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { GearDocument } from '@/api/types'
+import { compareChangeInstants } from '../changeTimeValue'
 import type { CostPosting, CostReceipt } from '@/api/workshop'
-import { fieldClass, inputClass, mutedClass } from '../controls'
-import { formatCostAmount } from './ledgerCommands'
+import { CareForm, fieldClass, inputClass, mutedClass } from '../controls'
+import { costCommand, costTarget, costTargetKey, formatCostAmount, postingDecision } from './ledgerCommands'
+import { usePostingLabel } from './PostingEditor'
 import { ReceiptLinks } from './ReceiptControls'
-import type { CostCancellation } from './types'
+import type { CostCancellation, CostChange, CostRow } from './types'
+
+interface Actions {
+  onReview: (changes: CostChange[]) => void
+  onClose: () => void
+}
 
 /** What happens to each booking when the entry it belongs to is removed; open choices are missing. */
 export type CostChoices = Readonly<Record<string, CostCancellation | undefined>>
@@ -56,5 +64,96 @@ export function CostDecisionFields({
         </div>
       ))}
     </fieldset>
+  )
+}
+
+export function ReversePosting({
+  posting,
+  documents,
+  onReview,
+  onClose,
+  receipts,
+}: Actions & {
+  posting: CostPosting
+  documents?: readonly GearDocument[]
+  receipts?: readonly CostReceipt[] | null
+}) {
+  const { t } = useTranslation()
+  return (
+    <CareForm
+      destructive
+      onClose={onClose}
+      onSubmit={event => {
+        event.preventDefault()
+        onReview([postingDecision(posting, 'reverse', new Date().toISOString())])
+      }}
+    >
+      <p className={mutedClass}>{t('workshop.costs.decisions.reverseHelp')}</p>
+      <ReceiptLinks ids={posting.receiptIds} documents={documents} receipts={receipts} />
+    </CareForm>
+  )
+}
+
+export function exactDuplicate(a: CostPosting, b: CostPosting) {
+  return (
+    a.id !== b.id &&
+    a.kind === b.kind &&
+    a.state === b.state &&
+    costTargetKey(a.target) === costTargetKey(b.target) &&
+    a.payerGearId === b.payerGearId &&
+    !!a.storage === !!b.storage &&
+    a.amount === b.amount &&
+    a.currency === b.currency &&
+    a.fundingPostingId === b.fundingPostingId &&
+    (!a.serviceId || !b.serviceId || a.serviceId === b.serviceId) &&
+    (!!a.at && !!b.at ? compareChangeInstants(a.at, b.at) === 0 : a.at === b.at)
+  )
+}
+
+export function MergeDuplicate({
+  posting,
+  postings,
+  rows,
+  zone,
+  onReview,
+  onClose,
+}: Actions & {
+  posting: CostPosting
+  postings: readonly CostPosting[]
+  rows: readonly CostRow[]
+  zone: string
+}) {
+  const { t } = useTranslation()
+  const postingLabel = usePostingLabel(rows, zone)
+  const [id, setId] = useState('')
+  const possible = postings.filter(item => exactDuplicate(posting, item))
+  return (
+    <CareForm
+      problem={possible.some(item => item.id === id) ? undefined : t('workshop.costs.problems.posting')}
+      onClose={onClose}
+      onSubmit={event => {
+        event.preventDefault()
+        if (possible.some(item => item.id === id)) {
+          onReview([
+            costCommand(costTarget(posting), new Date().toISOString(), {
+              duplicate: { canonicalId: posting.id, duplicateId: id },
+            }),
+          ])
+        }
+      }}
+    >
+      <p className={mutedClass}>{t('workshop.costs.decisions.duplicateHelp')}</p>
+      <label className={fieldClass}>
+        {t('workshop.costs.decisions.duplicate')}
+        <select className={inputClass} required value={id} onChange={event => setId(event.target.value)}>
+          <option value="">{t('workshop.costs.fields.choosePosting')}</option>
+          {possible.map(item => (
+            <option key={item.id} value={item.id}>
+              {postingLabel(item)}
+            </option>
+          ))}
+        </select>
+      </label>
+    </CareForm>
   )
 }

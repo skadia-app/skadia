@@ -7112,6 +7112,9 @@
         "keep": "Conserver l’écriture",
         "reverse": "Contrepasser l’écriture",
         "receiptsPreserved": "Les justificatifs restent disponibles quel que soit ton choix.",
+        "reverseHelp": "La contrepassation retire le montant des totaux et conserve les justificatifs.",
+        "duplicate": "Écriture correspondante",
+        "duplicateHelp": "Confirme que les deux écritures décrivent la même dépense. L’écriture conservée garde les justificatifs des deux.",
         "assemblyCost": "Cette écriture se rapporte à une intervention créée par l’opération sur l’ensemble."
       },
       "impact": {
@@ -7124,7 +7127,8 @@
         "receipt": "Choisis le justificatif.",
         "receiptUsed": "Ce justificatif appartient déjà à une autre écriture. Répartis-le ou choisis-en un autre.",
         "splitRest": "Il reste {{amount}} à répartir sur ce justificatif. Le montant ne peut pas être plus élevé et doit être dans la même devise.",
-        "splitUnpriced": "Un justificatif réparti ne convient qu’à une écriture avec montant. Indique le montant ou désélectionne le justificatif."
+        "splitUnpriced": "Un justificatif réparti ne convient qu’à une écriture avec montant. Indique le montant ou désélectionne le justificatif.",
+        "posting": "Choisis l’écriture."
       }
     },
     "rotation": {

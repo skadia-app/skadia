@@ -7112,6 +7112,9 @@
         "keep": "Mantieni la registrazione",
         "reverse": "Storna la registrazione",
         "receiptsPreserved": "I giustificativi restano disponibili con qualsiasi scelta.",
+        "reverseHelp": "Lo storno rimuove l’importo dai totali e conserva i giustificativi.",
+        "duplicate": "Registrazione corrispondente",
+        "duplicateHelp": "Conferma che entrambe le registrazioni descrivono la stessa spesa. La registrazione mantenuta conserva i giustificativi di entrambe.",
         "assemblyCost": "Questa registrazione si riferisce al lavoro creato dall’operazione sul gruppo."
       },
       "impact": {
@@ -7124,7 +7127,8 @@
         "receipt": "Scegli il giustificativo.",
         "receiptUsed": "Questo giustificativo appartiene già a un’altra registrazione. Ripartiscilo o scegline un altro.",
         "splitRest": "Del giustificativo ripartito restano {{amount}}. L’importo non può essere più alto e deve essere nella stessa valuta.",
-        "splitUnpriced": "Un giustificativo ripartito è adatto solo a una registrazione con importo. Inserisci l’importo o deseleziona il giustificativo."
+        "splitUnpriced": "Un giustificativo ripartito è adatto solo a una registrazione con importo. Inserisci l’importo o deseleziona il giustificativo.",
+        "posting": "Scegli la registrazione."
       }
     },
     "rotation": {
