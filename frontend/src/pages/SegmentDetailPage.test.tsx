@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,7 +25,7 @@ vi.mock('@/api/segments', async () => {
     fetchSegment: mocks.fetchSegment,
     publishSegment: mocks.publishSegment,
     recomputeSegment: vi.fn(),
-    deleteSegment: vi.fn(),
+    deleteSegment: vi.fn().mockResolvedValue(undefined),
     exportSegment: vi.fn(),
   }
 })
@@ -114,10 +114,12 @@ function renderPage() {
       <QueryClientProvider client={queryClient}>
         <Routes>
           <Route path="/segments/:id" element={<SegmentDetailPage />} />
+          <Route path="/segments" element={<div>Segmentliste</div>} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
   )
+  return queryClient
 }
 
 describe('SegmentDetailPage publish privacy gate', () => {
@@ -206,6 +208,19 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(await screen.findByText('Checkpoint-Kurs')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Bearbeiten' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+  })
+
+  it('marks the cached segment lists as outdated after deleting', async () => {
+    const queryClient = renderPage()
+    queryClient.setQueryData(['segments', 'all-groups'], { segments: [], has_more: false })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Löschen' }))
+    await act(async () => {
+      mocks.openModal.mock.calls[0]?.[0].buttons[1].onClick()
+    })
+
+    expect(await screen.findByText('Segmentliste')).toBeInTheDocument()
+    expect(queryClient.getQueryState(['segments', 'all-groups'])?.isInvalidated).toBe(true)
   })
 
   it.each([

@@ -73,7 +73,10 @@ export default function SegmentDetailPage() {
 
   const deleteMut = useMutation({
     mutationFn: () => deleteSegment(id!),
-    onSuccess: () => navigate('/segments'),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['segments'] })
+      navigate('/segments')
+    },
     onError: () => addToast({ type: 'error', title: t('segmentDetail.toasts.deleteFailed'), duration: 0 }),
   })
 

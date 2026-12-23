@@ -184,7 +184,7 @@ export default function SegmentsPage() {
 
   // Fetch all sport groups for hideUnused filtering
   const { data: allGroupsData } = useQuery({
-    queryKey: ['segments-all-groups'],
+    queryKey: ['segments', 'all-groups'],
     queryFn: () => fetchSegments({ segment_types: 'standard,trail,lift,wintersport,wassersport', limit: 500 }),
     enabled: hideUnused,
     staleTime: 60_000,

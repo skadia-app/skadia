@@ -10,6 +10,7 @@ import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
 const mocks = vi.hoisted(() => ({
   fetchSegments: vi.fn(),
   editorProps: null as SegmentEditorModalProps | null,
+  hideUnused: false,
   capabilities: {
     features: {
       segment_recompute: { configured: true, available: true },
@@ -52,7 +53,7 @@ vi.mock('@/api/auth', () => ({
 }))
 
 vi.mock('@/lib/globalSportSettings', () => ({
-  useGlobalSportSettings: () => ({ hideUnused: false }),
+  useGlobalSportSettings: () => ({ hideUnused: mocks.hideUnused }),
 }))
 
 vi.mock('@/lib/useActiveJobs', () => ({
@@ -125,6 +126,7 @@ describe('SegmentsPage filters', () => {
         segment_enrichment_suggest: { configured: true, available: true },
       },
     }
+    mocks.hideUnused = false
     mockUserPrefs.locale = 'de'
     mockUserPrefs.units = 'metric'
   })
@@ -262,6 +264,18 @@ describe('SegmentsPage filters', () => {
     const search = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '')
     expect(Object.fromEntries(search)).toEqual(want)
     expect(screen.queryByRole('heading', { name: 'Segment zeichnen' })).not.toBeInTheDocument()
+  })
+
+  it('looks up the used sport groups again after creating a segment', async () => {
+    mocks.hideUnused = true
+    const groupFetches = () => mocks.fetchSegments.mock.calls.filter(([params]) => params.limit === 500).length
+    renderSegmentsPage('/segments')
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment zeichnen' }))
+    await waitFor(() => expect(groupFetches()).toBe(1))
+
+    act(() => mocks.editorProps?.onSuccess(listedSegment))
+
+    await waitFor(() => expect(groupFetches()).toBe(2))
   })
 
   it('migrates legacy show_lifts URLs to the global all-segments toggle', async () => {
