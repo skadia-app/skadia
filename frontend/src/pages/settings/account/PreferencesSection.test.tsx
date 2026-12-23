@@ -1,23 +1,26 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n/I18nProvider'
 
-const { setLocaleMock, setUnitsMock, setTimezoneMock, addToastMock, state } = vi.hoisted(() => ({
+const { setLocaleMock, setUnitsMock, setCurrencyMock, setTimezoneMock, addToastMock, state } = vi.hoisted(() => ({
   setLocaleMock: vi.fn(),
   setUnitsMock: vi.fn(),
+  setCurrencyMock: vi.fn(),
   setTimezoneMock: vi.fn(),
   addToastMock: vi.fn(),
-  state: { timezone: 'UTC', browser: 'Europe/Berlin' },
+  state: { timezone: 'UTC', browser: 'Europe/Berlin', currency: null as string | null },
 }))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({
+    user: { currency: state.currency },
     locale: 'en',
     units: 'metric',
     timezone: state.timezone,
     setLocale: setLocaleMock,
     setUnits: setUnitsMock,
+    setCurrency: setCurrencyMock,
     setTimezone: setTimezoneMock,
   }),
 }))
@@ -143,5 +146,50 @@ describe('PreferencesSection timezone selector', () => {
         }),
       )
     })
+  })
+})
+
+describe('PreferencesSection currency', () => {
+  const none = /^(Keine Vorgabe, jedes Mal wählen|No default, choose every time)$/
+  const choose = (name: RegExp) => {
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: /^(Währung|Currency)$/ })
+    fireEvent.focus(field)
+    fireEvent.click(field)
+    fireEvent.click(screen.getByRole('option', { name }))
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    state.currency = null
+    setCurrencyMock.mockResolvedValue(undefined)
+  })
+
+  it('starts without a currency and stores a chosen one', async () => {
+    renderSection()
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: /^(Währung|Currency)$/ }).value).toMatch(none)
+    choose(/\(CHF\)$/)
+    await waitFor(() => expect(setCurrencyMock).toHaveBeenCalledWith('CHF'))
+    expect(addToastMock).not.toHaveBeenCalled()
+  })
+
+  it('removes the stored currency', async () => {
+    state.currency = 'CHF'
+    renderSection()
+    choose(none)
+    await waitFor(() => expect(setCurrencyMock).toHaveBeenCalledWith(''))
+  })
+
+  it('shows an error toast when saving the currency fails', async () => {
+    setCurrencyMock.mockRejectedValueOnce(new Error('invalid_currency'))
+    renderSection()
+    choose(/\(EUR\)$/)
+    await waitFor(() =>
+      expect(addToastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: expect.stringMatching(/^(Nicht unterstützte Währung|Unsupported currency)\.$/),
+        }),
+      ),
+    )
   })
 })

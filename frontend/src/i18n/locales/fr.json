@@ -1,5 +1,9 @@
 {
   "common": {
+    "currency": {
+      "choose": "Rechercher une devise",
+      "unknown": "« {{value}} » n’est pas une devise connue. Choisis-en une dans la liste."
+    },
     "settings": "Paramètres",
     "logout": "Se déconnecter",
     "language": "Langue",
@@ -999,9 +1003,12 @@
     },
     "preferences": {
       "title": "Affichage",
-      "description": "Langue, unités et fuseau horaire de ton compte.",
+      "description": "Langue, unités, devise et fuseau horaire de ton compte.",
       "languageLabel": "Langue",
       "unitsLabel": "Unités",
+      "currencyLabel": "Devise",
+      "currencyNone": "Aucune par défaut, choisir à chaque fois",
+      "currencyHelp": "Présélectionnée pour les nouveaux montants. Les montants et justificatifs enregistrés gardent leur devise.",
       "timezoneLabel": "Fuseau horaire",
       "timezoneHint": "Ce fuseau horaire détermine le jour de la charge d’entraînement des activités sans fuseau enregistré, du sommeil importé et de la préparation. Tes nouvelles planifications l’utilisent aussi. Si tu le modifies, la charge est mise à jour en arrière-plan.",
       "useBrowserTimezone": "Utiliser le fuseau horaire du navigateur ({{timezone}})",

@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from 'react'
 import { Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import CountryFlag from '@/components/CountryFlag'
+import { CurrencyInput } from '@/components/ui/CurrencyInput'
 import { SettingsSection as Section } from '@/components/ui/SettingsSection'
 import { getLanguageAccessibleName, LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
 import { browserTimeZone, canonicalTimeZone, supportedTimeZones } from '@/lib/taskSchedule'
@@ -13,7 +14,10 @@ import { getAccountErrorMessage } from './accountErrorMessage'
 export default function PreferencesSection() {
   const { t } = useTranslation()
   const { addToast } = useToast()
-  const { locale, setLocale, units, setUnits, timezone, setTimezone } = useUser()
+  const { user, locale, setLocale, units, setUnits, setCurrency, timezone, setTimezone } = useUser()
+  const currency = user?.currency ?? ''
+  const currencyId = useId()
+  const [savingCurrency, setSavingCurrency] = useState(false)
   const [savingLocale, setSavingLocale] = useState<SupportedLanguage | null>(null)
   const [savingUnits, setSavingUnits] = useState<UnitSystem | null>(null)
   const [savingTimezone, setSavingTimezone] = useState(false)
@@ -22,10 +26,7 @@ export default function PreferencesSection() {
   const currentTimezone = timezone || 'UTC'
   const selectedTimezone = timezoneDraft ?? currentTimezone
   const detectedTimezone = useMemo(() => browserTimeZone(), [])
-  const zones = useMemo(() => {
-    const all = supportedTimeZones()
-    return all.includes(currentTimezone) ? all : [currentTimezone, ...all]
-  }, [currentTimezone])
+  const zones = useMemo(() => supportedTimeZones(currentTimezone), [currentTimezone])
   const unitOptions: UnitSystem[] = ['metric', 'imperial']
   const unitDetailKeys = ['distanceElevation', 'weight', 'temperature', 'speed', 'pace']
 
@@ -49,6 +50,20 @@ export default function PreferencesSection() {
     }
   }
 
+  const showSaveError = (err: unknown) => addToast({ type: 'error', title: getAccountErrorMessage(err), duration: 0 })
+
+  const handleCurrencyChange = async (code: string) => {
+    if (code === currency || savingCurrency) return
+    setSavingCurrency(true)
+    try {
+      await setCurrency(code)
+    } catch (err) {
+      showSaveError(err)
+    } finally {
+      setSavingCurrency(false)
+    }
+  }
+
   const handleTimezoneChange = async (nextTimezone: string) => {
     if (!nextTimezone || nextTimezone === currentTimezone || savingTimezone) return
     setSavingTimezone(true)
@@ -60,11 +75,7 @@ export default function PreferencesSection() {
       setTimezoneDraft(draft => (draft === nextTimezone ? null : draft))
       addToast({ type: 'success', title: t('account.preferences.timezoneSaved') })
     } catch (err) {
-      addToast({
-        type: 'error',
-        title: getAccountErrorMessage(err),
-        duration: 0,
-      })
+      showSaveError(err)
     } finally {
       setSavingTimezone(false)
     }
@@ -148,6 +159,24 @@ export default function PreferencesSection() {
       </div>
 
       <div className="space-y-2">
+        <label htmlFor={currencyId} className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          {t('account.preferences.currencyLabel')}
+        </label>
+        <div className="max-w-sm">
+          <CurrencyInput
+            id={currencyId}
+            value={currency}
+            onChange={code => void handleCurrencyChange(code)}
+            emptyLabel={t('account.preferences.currencyNone')}
+            disabled={savingCurrency}
+          />
+        </div>
+        <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+          {t('account.preferences.currencyHelp')}
+        </p>
+      </div>
+
+      <div className="space-y-2">
         <label htmlFor={timezoneId} className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
           {t('account.preferences.timezoneLabel')}
         </label>
@@ -188,7 +217,9 @@ export default function PreferencesSection() {
             </button>
           )}
         </div>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('account.preferences.timezoneHint')}</p>
+        <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+          {t('account.preferences.timezoneHint')}
+        </p>
       </div>
     </Section>
   )

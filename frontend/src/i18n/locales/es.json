@@ -1,5 +1,9 @@
 {
   "common": {
+    "currency": {
+      "choose": "Buscar una moneda",
+      "unknown": "«{{value}}» no es una moneda conocida. Elige una de la lista."
+    },
     "settings": "Ajustes",
     "logout": "Cerrar sesión",
     "language": "Idioma",
@@ -999,9 +1003,12 @@
     },
     "preferences": {
       "title": "Visualización",
-      "description": "Idioma, unidades y zona horaria de tu cuenta.",
+      "description": "Idioma, unidades, moneda y zona horaria de tu cuenta.",
       "languageLabel": "Idioma",
       "unitsLabel": "Unidades",
+      "currencyLabel": "Moneda",
+      "currencyNone": "Sin predeterminada, elegir cada vez",
+      "currencyHelp": "Se preselecciona para los importes nuevos. Los importes y recibos guardados conservan su moneda.",
       "timezoneLabel": "Zona horaria",
       "timezoneHint": "Esta zona horaria determina el día de la carga de entrenamiento de las actividades sin zona registrada, del sueño importado y de Readiness. Tus nuevas programaciones también la usan. Si la cambias, la carga se actualiza en segundo plano.",
       "useBrowserTimezone": "Usar la zona horaria del navegador ({{timezone}})",

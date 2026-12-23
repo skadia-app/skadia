@@ -1,5 +1,9 @@
 {
   "common": {
+    "currency": {
+      "choose": "Währung suchen",
+      "unknown": "„{{value}}“ ist keine bekannte Währung. Wähle eine aus der Liste."
+    },
     "settings": "Einstellungen",
     "logout": "Abmelden",
     "language": "Sprache",
@@ -999,9 +1003,12 @@
     },
     "preferences": {
       "title": "Darstellung",
-      "description": "Sprache, Einheiten und Zeitzone für dein Konto.",
+      "description": "Sprache, Einheiten, Währung und Zeitzone für dein Konto.",
       "languageLabel": "Sprache",
       "unitsLabel": "Einheiten",
+      "currencyLabel": "Währung",
+      "currencyNone": "Keine Vorgabe, jedes Mal wählen",
+      "currencyHelp": "Wird bei neuen Beträgen vorausgewählt. Gespeicherte Beträge und Belege behalten ihre Währung.",
       "timezoneLabel": "Zeitzone",
       "timezoneHint": "Diese Zeitzone bestimmt den Tag für die Trainingsbelastung von Aktivitäten ohne eigene Zeitzone, für importierten Schlaf und für die Bereitschaft. Neue eigene Zeitpläne verwenden sie ebenfalls. Änderst du sie, wird die Belastung im Hintergrund angepasst.",
       "useBrowserTimezone": "Browser-Zeitzone verwenden ({{timezone}})",

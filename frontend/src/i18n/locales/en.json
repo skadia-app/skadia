@@ -1,5 +1,9 @@
 {
   "common": {
+    "currency": {
+      "choose": "Search for a currency",
+      "unknown": "“{{value}}” is not a known currency. Choose one from the list."
+    },
     "settings": "Settings",
     "logout": "Log out",
     "language": "Language",
@@ -999,9 +1003,12 @@
     },
     "preferences": {
       "title": "Display",
-      "description": "Language, units, and time zone for your account.",
+      "description": "Language, units, currency, and time zone for your account.",
       "languageLabel": "Language",
       "unitsLabel": "Units",
+      "currencyLabel": "Currency",
+      "currencyNone": "No default, choose every time",
+      "currencyHelp": "Preselected for new amounts. Saved amounts and receipts keep their currency.",
       "timezoneLabel": "Time zone",
       "timezoneHint": "This time zone sets the day for the training load of activities without a recorded time zone, for imported sleep and for Readiness. New schedules of your own use it too. If you change it, the load is updated in the background.",
       "useBrowserTimezone": "Use browser time zone ({{timezone}})",

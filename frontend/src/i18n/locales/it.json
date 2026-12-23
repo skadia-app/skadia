@@ -1,5 +1,9 @@
 {
   "common": {
+    "currency": {
+      "choose": "Cerca una valuta",
+      "unknown": "“{{value}}” non è una valuta conosciuta. Scegline una dall’elenco."
+    },
     "settings": "Impostazioni",
     "logout": "Esci",
     "language": "Lingua",
@@ -999,9 +1003,12 @@
     },
     "preferences": {
       "title": "Visualizzazione",
-      "description": "Lingua, unità e fuso orario per il tuo account.",
+      "description": "Lingua, unità, valuta e fuso orario per il tuo account.",
       "languageLabel": "Lingua",
       "unitsLabel": "Unità",
+      "currencyLabel": "Valuta",
+      "currencyNone": "Nessuna predefinita, scegli ogni volta",
+      "currencyHelp": "Preselezionata per i nuovi importi. Gli importi e le ricevute salvati mantengono la loro valuta.",
       "timezoneLabel": "Fuso orario",
       "timezoneHint": "Questo fuso orario determina il giorno del carico di allenamento delle attività senza un fuso registrato, del sonno importato e della prontezza. Anche le tue nuove pianificazioni lo usano. Se lo modifichi, il carico viene aggiornato in background.",
       "useBrowserTimezone": "Usa il fuso orario del browser ({{timezone}})",
