@@ -7178,6 +7178,12 @@
         "setLimit": "Grenze festlegen"
       },
       "fields": {
+        "completedTasks": "Erledigte Aufgaben",
+        "resetSelected": "Für die ausgewählten Aufgaben beginnen wiederkehrende Intervalle neu. Einmalige Aufgaben werden abgeschlossen.",
+        "freeEntry": "Dieser freie Eintrag wird erfasst, ohne eine Aufgabe zurückzusetzen.",
+        "beforeStart": "Der Zeitpunkt der Wartung liegt vor dem Beginn einer ausgewählten Aufgabe.",
+        "description": "Durchgeführte Arbeit",
+        "notes": "Notizen",
         "series": "Messreihe",
         "remindBefore": "Erinnerung vorher ({{unit}})"
       },
@@ -7312,6 +7318,8 @@
         "elapsed_days_other": "{{value}} Tage"
       },
       "problems": {
+        "work": "Wähle eine erledigte Aufgabe oder beschreibe die Arbeit.",
+        "share": "Der Anteil muss zwischen null und dem Anfangsstand liegen.",
         "costs": "Vervollständige die Angaben zu den Kosten."
       }
     },

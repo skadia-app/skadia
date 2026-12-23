@@ -7178,6 +7178,12 @@
         "setLimit": "Definir un límite"
       },
       "fields": {
+        "completedTasks": "Tareas realizadas",
+        "resetSelected": "Los intervalos de las tareas recurrentes seleccionadas vuelven a empezar. Las tareas puntuales se cierran.",
+        "freeEntry": "Esta entrada libre se registra sin reiniciar ninguna tarea.",
+        "beforeStart": "El mantenimiento es anterior al inicio de una de las tareas seleccionadas.",
+        "description": "Trabajo realizado",
+        "notes": "Notas",
         "series": "Serie de mediciones",
         "remindBefore": "Aviso antes del límite ({{unit}})"
       },
@@ -7312,6 +7318,8 @@
         "elapsed_days_other": "{{value}} días"
       },
       "problems": {
+        "work": "Elige una tarea realizada o describe el trabajo.",
+        "share": "La parte debe estar entre cero y el valor inicial.",
         "costs": "Completa los datos de los costes."
       }
     },

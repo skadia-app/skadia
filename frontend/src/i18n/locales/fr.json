@@ -7178,6 +7178,12 @@
         "setLimit": "Définir un seuil"
       },
       "fields": {
+        "completedTasks": "Tâches effectuées",
+        "resetSelected": "Les intervalles des tâches récurrentes sélectionnées redémarrent. Les tâches ponctuelles se terminent.",
+        "freeEntry": "Cette entrée libre est enregistrée sans redémarrer de tâche.",
+        "beforeStart": "L’intervention précède le début d’une des tâches sélectionnées.",
+        "description": "Intervention effectuée",
+        "notes": "Notes",
         "series": "Série de mesures",
         "remindBefore": "Rappel avant le seuil ({{unit}})"
       },
@@ -7312,6 +7318,8 @@
         "elapsed_days_other": "{{value}} jours"
       },
       "problems": {
+        "work": "Choisis une tâche effectuée ou décris le travail.",
+        "share": "La part doit être comprise entre zéro et le relevé initial.",
         "costs": "Complète les informations sur les coûts."
       }
     },

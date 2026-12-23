@@ -7178,6 +7178,12 @@
         "setLimit": "Set a limit"
       },
       "fields": {
+        "completedTasks": "Completed tasks",
+        "resetSelected": "Recurring intervals restart for the selected tasks. One-time tasks close.",
+        "freeEntry": "This entry will be recorded without resetting a task.",
+        "beforeStart": "The work time falls before the start of a selected task.",
+        "description": "Work performed",
+        "notes": "Notes",
         "series": "Measurement series",
         "remindBefore": "Reminder before the limit ({{unit}})"
       },
@@ -7312,6 +7318,8 @@
         "elapsed_days_other": "{{value}} days"
       },
       "problems": {
+        "work": "Choose a completed task or describe the work.",
+        "share": "The share must be between zero and the opening balance.",
         "costs": "Complete the cost details."
       }
     },

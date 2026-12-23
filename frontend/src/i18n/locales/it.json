@@ -7178,6 +7178,12 @@
         "setLimit": "Imposta una soglia"
       },
       "fields": {
+        "completedTasks": "Interventi completati",
+        "resetSelected": "Gli intervalli degli interventi ricorrenti selezionati ripartono. Gli interventi singoli si chiudono.",
+        "freeEntry": "Questa voce libera viene registrata senza reimpostare alcun intervento.",
+        "beforeStart": "L’intervento precede l’inizio di una delle operazioni selezionate.",
+        "description": "Lavoro svolto",
+        "notes": "Note",
         "series": "Serie di misurazioni",
         "remindBefore": "Avviso prima della soglia ({{unit}})"
       },
@@ -7312,6 +7318,8 @@
         "elapsed_days_other": "{{value}} giorni"
       },
       "problems": {
+        "work": "Scegli un intervento completato o descrivi il lavoro.",
+        "share": "La quota deve essere compresa tra zero e il valore iniziale.",
         "costs": "Completa i dati sui costi."
       }
     },
