@@ -87,7 +87,6 @@ function renderPanel(
         onLiveOpacityPreview={onLiveOpacityPreview}
         layerEntries={[{ key: 'user-1', zone: 'below', maplibreIds: ['user-overlay-1'] }]}
         onMoveTo={vi.fn()}
-        onChangeZone={vi.fn()}
       />
     </BrowserRouter>,
     { wrapper: WithQueries },
@@ -127,7 +126,6 @@ describe('LayerPanel user opacity slider', () => {
           onLiveOpacityPreview={onLiveOpacityPreview}
           layerEntries={[{ key: 'user-1', zone: 'below', maplibreIds: ['user-overlay-1'] }]}
           onMoveTo={vi.fn()}
-          onChangeZone={vi.fn()}
         />
       </BrowserRouter>,
     )
@@ -169,7 +167,6 @@ describe('LayerPanel user opacity slider', () => {
           onLiveOpacityPreview={onLiveOpacityPreview}
           layerEntries={[{ key: 'user-1', zone: 'below', maplibreIds: ['user-overlay-1'] }]}
           onMoveTo={vi.fn()}
-          onChangeZone={vi.fn()}
         />
       </BrowserRouter>,
     )

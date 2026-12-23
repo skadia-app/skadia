@@ -14,7 +14,7 @@ import { useLayerOrder } from '@/hooks/useLayerOrder'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
-import type { LayerPanelProps } from '@/components/LayerPanel'
+import type { LayerPanelState } from '@/components/LayerPanel'
 import type { MapOverlayState } from '@/lib/mapFilterState'
 import type * as maplibregl from '@/lib/maplibre'
 import type { MapRef } from './mapRef'
@@ -49,15 +49,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   // The panel also lists the user's overlays that are switched off.
   const { data: userLayersData } = useUserMapLayers()
 
-  const {
-    layerEntries,
-    registerIds,
-    addUserEntry,
-    removeUserEntry,
-    moveTo: moveLayerTo,
-    changeZone: changeLayerZone,
-    applyOrder,
-  } = useLayerOrder()
+  const { layerEntries, registerIds, addUserEntry, removeUserEntry, moveTo: moveLayerTo, applyOrder } = useLayerOrder()
 
   // Ref-stable handle on applyOrder so effects can call it without taking
   // applyOrder into their dep array (which would cause re-fire loops).
@@ -195,7 +187,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
       .forEach(e => removeUserEntry(e.key))
   }, [userLayersData, userOverlaysForPicker, addUserEntry, removeUserEntry])
 
-  const panel: LayerPanelProps = {
+  const panel: LayerPanelState = {
     overlayState,
     onOverlayChange: updateOverlay,
     coverageState,
@@ -212,7 +204,6 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     onLiveOpacityPreview: handleLiveOpacityFromPicker,
     layerEntries,
     onMoveTo: moveLayerTo,
-    onChangeZone: changeLayerZone,
   }
   const times: OverlayTimesState = {
     layers: shownOverlays

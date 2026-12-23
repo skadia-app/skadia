@@ -224,7 +224,7 @@ describe('overlays on the main map', () => {
     act(() => panel().onMoveTo('user-2', 'user-1'))
     arrange()
     expect(order()).toEqual(['land', A1, B1, A2, 'heatmap-lines'])
-    act(() => panel().onChangeZone('user-1', 'above'))
+    act(() => panel().onMoveTo('user-1', null, 'above'))
     arrange()
     expect(order()).toEqual(['land', A2, 'heatmap-lines', A1, B1])
   })
@@ -233,7 +233,7 @@ describe('overlays on the main map', () => {
     const { map, order, panel, arrange } = setup({ mine: [own(2)] })
     await waitFor(() => expect(order()).toContain(A2))
     map.addLayer({ id: 'pois-layer', type: 'circle', source: 'base', layout: {}, paint: {} })
-    act(() => panel().onChangeZone('amenities', 'below'))
+    act(() => panel().onMoveTo('amenities', null, 'below'))
     act(() => panel().onMoveTo('user-2', 'amenities'))
     for (const _ of ['first', 'again']) {
       arrange()
@@ -258,7 +258,7 @@ describe('overlays on the main map', () => {
     const { byId, map, panel, setOwn } = setup({ mine: [own(1, { default_opacity: 80 })] })
     await waitFor(() => expect(byId(A1)?.paint).toEqual({ 'line-opacity': 0.4 }))
     expect(byId(B1)?.paint).toEqual({ 'line-opacity': 0.8 })
-    act(() => panel().onLiveOpacityPreview!(1, 50))
+    act(() => panel().onLiveOpacityPreview(1, 50))
     await waitFor(() => expect(byId(A1)?.paint).toEqual({ 'line-opacity': 0.25 }))
     await setOwn([own(1, { default_opacity: 100 })])
     expect(byId(B1)?.paint).toEqual({ 'line-opacity': 1 })
@@ -352,9 +352,9 @@ describe('overlays on the main map', () => {
   it('hides an overlay at no opacity', async () => {
     const { byId, panel } = setup({ mine: [own(1)] })
     await waitFor(() => expect(byId(A1)?.layout.visibility).toBe('visible'))
-    act(() => panel().onLiveOpacityPreview!(1, 0))
+    act(() => panel().onLiveOpacityPreview(1, 0))
     await waitFor(() => expect(byId(A1)?.layout.visibility).toBe('none'))
-    act(() => panel().onLiveOpacityPreview!(1, 5))
+    act(() => panel().onLiveOpacityPreview(1, 5))
     await waitFor(() => expect(byId(A1)?.layout.visibility).toBe('visible'))
   })
 
@@ -364,7 +364,7 @@ describe('overlays on the main map', () => {
     const { map, panel, setOwn } = setup({ mine: [own(1)] })
     const status = () => panel().overlayStatus['user-user-overlay-1']
     await waitFor(() => expect(status().problem).toBe('nothing_left'))
-    act(() => panel().onLiveOpacityPreview!(1, 50))
+    act(() => panel().onLiveOpacityPreview(1, 50))
     await setOwn([own(1, { default_opacity: 40 })])
     expect(map.addSource).toHaveBeenCalledTimes(1)
     // The count belongs to the old address.

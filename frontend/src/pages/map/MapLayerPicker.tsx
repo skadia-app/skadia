@@ -5,13 +5,13 @@ import type { BaseStyle } from '@/lib/mapStyles'
 import { type BaseMapChoice, baseMapChoices } from '@/lib/baseMapChoices'
 import { MapLayerRow, MapLayerSections } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
-import { LayerPanel, type LayerPanelProps } from '@/components/LayerPanel'
+import { LayerPanel, type LayerPanelState } from '@/components/LayerPanel'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 
 interface MapLayerPickerProps {
   catalog: UseBaseMapStyleResult
   setBaseStyle: (style: BaseStyle) => void
-  panel: LayerPanelProps
+  panel: LayerPanelState
   baseStylesCollapsed: boolean
   baseStylesFullRowRef: RefObject<HTMLDivElement | null>
   /** The row shown while the base styles are collapsed. */

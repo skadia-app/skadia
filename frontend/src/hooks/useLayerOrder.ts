@@ -91,48 +91,6 @@ export function useLayerOrder() {
     })
   }, [])
 
-  // Fix 4: skip admin-hidden entries when visibleKeys is provided so the user
-  // always moves to the next visible neighbour in the same zone.
-  const moveUp = useCallback((key: string, visibleKeys?: ReadonlySet<string>) => {
-    setEntries(prev => {
-      const idx = prev.findIndex(e => e.key === key)
-      if (idx <= 0) return prev
-      const zone = prev[idx].zone
-      let targetIdx = idx - 1
-      while (targetIdx >= 0) {
-        if (prev[targetIdx].zone !== zone) return prev // zone boundary
-        if (!visibleKeys || visibleKeys.has(prev[targetIdx].key)) break
-        targetIdx--
-      }
-      if (targetIdx < 0) return prev
-      const next = [...prev]
-      const [item] = next.splice(idx, 1)
-      next.splice(targetIdx, 0, item)
-      persist(next)
-      return next
-    })
-  }, [])
-
-  const moveDown = useCallback((key: string, visibleKeys?: ReadonlySet<string>) => {
-    setEntries(prev => {
-      const idx = prev.findIndex(e => e.key === key)
-      if (idx < 0 || idx >= prev.length - 1) return prev
-      const zone = prev[idx].zone
-      let targetIdx = idx + 1
-      while (targetIdx < prev.length) {
-        if (prev[targetIdx].zone !== zone) return prev // zone boundary
-        if (!visibleKeys || visibleKeys.has(prev[targetIdx].key)) break
-        targetIdx++
-      }
-      if (targetIdx >= prev.length) return prev
-      const next = [...prev]
-      const [item] = next.splice(idx, 1)
-      next.splice(targetIdx, 0, item)
-      persist(next)
-      return next
-    })
-  }, [])
-
   // Reorder to drop position. The dragged item inherits the target's zone (cross-zone drops allowed).
   // toKey === null places at the end of the given fallbackZone.
   const moveTo = useCallback((key: string, toKey: string | null, fallbackZone?: 'above' | 'below') => {
@@ -157,14 +115,6 @@ export function useLayerOrder() {
         if (toIdx < 0) return prev
         next.splice(toIdx, 0, { ...item, zone: next[toIdx].zone })
       }
-      persist(next)
-      return next
-    })
-  }, [])
-
-  const changeZone = useCallback((key: string, zone: 'above' | 'below') => {
-    setEntries(prev => {
-      const next = prev.map(e => (e.key === key ? { ...e, zone } : e))
       persist(next)
       return next
     })
@@ -207,10 +157,7 @@ export function useLayerOrder() {
     registerIds,
     addUserEntry,
     removeUserEntry,
-    moveUp,
-    moveDown,
     moveTo,
-    changeZone,
     applyOrder,
   }
 }

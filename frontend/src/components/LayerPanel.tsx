@@ -17,9 +17,8 @@ import { userMapLayerId } from '@/lib/userMapLayer'
 import type { OverlayStatus } from '@/lib/vectorOverlay'
 import { TriangleAlert } from 'lucide-react'
 
-export interface LayerPanelProps {
-  open?: boolean
-  onOpenChange?: (open: boolean) => void
+/** What the panel shows and changes, without whether it is open. */
+export interface LayerPanelState {
   overlayState: MapOverlayState
   onOverlayChange: (key: keyof MapOverlayState, value: boolean) => void
   coverageState: CoverageOverlayState
@@ -34,16 +33,21 @@ export interface LayerPanelProps {
   overlayStatus: Record<string, OverlayStatus>
   userOverlays: UserMapLayer[]
   onPatchUserLayer: (id: number, patch: Partial<Pick<UserMapLayer, 'enabled' | 'default_opacity'>>) => void
-  /** Optional live-preview hook: writes opacity into the local query cache
+  /** Live-preview hook: writes opacity into the local query cache
    * (driving the map's setPaintProperty via paint-update) without sending a
    * network PATCH. The slider uses this on every drag step and only calls
    * onPatchUserLayer on pointer-up — otherwise a fast drag spams the backend
    * and trips its rate limiter (HTTP 429), whose onError rollback then snaps
    * the controlled slider back to the pre-mutation value mid-drag. */
-  onLiveOpacityPreview?: (id: number, opacity: number) => void
+  onLiveOpacityPreview: (id: number, opacity: number) => void
   layerEntries: LayerEntry[]
   onMoveTo: (key: string, toKey: string | null, fallbackZone?: 'above' | 'below') => void
-  onChangeZone: (key: string, zone: 'above' | 'below') => void
+}
+
+export interface LayerPanelProps extends LayerPanelState {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  buttonRounded?: boolean
 }
 
 // ---------- Primitives ----------
@@ -428,7 +432,7 @@ function UserLayerRow({
   layer: UserMapLayer
   status: OverlayStatus | undefined
   onPatch: (id: number, patch: Partial<Pick<UserMapLayer, 'enabled' | 'default_opacity'>>) => void
-  onLiveOpacity?: (id: number, opacity: number) => void
+  onLiveOpacity: (id: number, opacity: number) => void
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
@@ -457,7 +461,7 @@ function UserLayerRow({
     setOpacityLocal(v)
     // Cheap optimistic-cache write so MapLibre's paint-update op runs and the
     // map opacity follows the slider in real time. No network PATCH yet.
-    onLiveOpacity?.(layer.id, v)
+    onLiveOpacity(layer.id, v)
   }
 
   const handleCommit = (v: number) => {
@@ -798,11 +802,9 @@ function BelowZone(
 
 // ---------- Panel ----------
 
-export function LayerPanel(props: LayerPanelProps & { buttonRounded?: boolean }) {
+export function LayerPanel(props: LayerPanelProps) {
   const { t } = useTranslation()
-  const [localOpen, setLocalOpen] = useState(false)
-  const open = props.open !== undefined ? props.open : localOpen
-  const setOpen = props.onOpenChange ?? setLocalOpen
+  const { open, onOpenChange: setOpen } = props
   const titleId = useId()
   const dnd = useLayerDrag(props.onMoveTo)
   const buttonRounded = props.buttonRounded ?? false
