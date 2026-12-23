@@ -6562,6 +6562,7 @@
   },
   "workshop": {
     "review": {
+      "select": "Auswählen …",
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",
       "openTasks": "Wartungsplan öffnen",
@@ -6598,6 +6599,19 @@
         "positions_unresolved": "Einige montierte Teile haben noch keine Position. Ordne sie in der Teileliste zu."
       },
       "openBookings": "Buchungen öffnen",
+      "gear": "Ausrüstung",
+      "position": "Position",
+      "noSlots": "Hier gibt es keine passende Position für diese Teileart.",
+      "time": {
+        "start": "Beginn",
+        "end": "Ende",
+        "addEnd": "Ende angeben",
+        "clock": "Uhrzeit (optional)",
+        "dayStart": "Ohne Uhrzeit gilt der Beginn dieses Tages."
+      },
+      "conversion": {
+        "overlap": "Gib Montageabschnitte in zeitlicher Reihenfolge ohne Überschneidungen ein."
+      },
       "fact": {
         "status": "Status korrigieren",
         "opening": "Anfangsstand erfassen"
@@ -6641,12 +6655,17 @@
       "unproven": {
         "place": "Einbau unklar"
       },
+      "holder": "Ausrüstung oder Baugruppe",
+      "assemblies": "Baugruppen",
       "mounting": {
         "add": "Montage nachtragen"
       },
       "rotation": {
         "dismissed": "Prüffall verwerfen: {{point}}",
         "dismissEffect": "Der Fall gilt als erledigt. Rotation, Montagen und Messungen bleiben, wie sie sind. In der Historie kannst du das stornieren."
+      },
+      "problems": {
+        "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an."
       }
     },
     "catalog": {

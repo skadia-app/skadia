@@ -6562,6 +6562,7 @@
   },
   "workshop": {
     "review": {
+      "select": "Seleccionar…",
       "openDetails": "Abrir detalles",
       "openPartsList": "Abrir la lista de piezas",
       "openTasks": "Abrir el plan de mantenimiento",
@@ -6598,6 +6599,19 @@
         "positions_unresolved": "Algunas piezas montadas aún no tienen posición. Asígnala en la lista de piezas."
       },
       "openBookings": "Abrir apuntes",
+      "gear": "Equipamiento",
+      "position": "Posición",
+      "noSlots": "Aquí no hay ninguna posición adecuada para este tipo de pieza.",
+      "time": {
+        "start": "Inicio",
+        "end": "Fin",
+        "addEnd": "Indicar un fin",
+        "clock": "Hora (opcional)",
+        "dayStart": "Sin hora, cuenta el inicio de ese día."
+      },
+      "conversion": {
+        "overlap": "Introduce intervalos de montaje en orden cronológico y sin solapamientos."
+      },
       "fact": {
         "status": "Corregir estado",
         "opening": "Registrar un valor inicial"
@@ -6641,12 +6655,17 @@
       "unproven": {
         "place": "Montaje por aclarar"
       },
+      "holder": "Equipamiento o conjunto",
+      "assemblies": "Conjuntos",
       "mounting": {
         "add": "Añadir montaje pasado"
       },
       "rotation": {
         "dismissed": "Descartar el caso: {{point}}",
         "dismissEffect": "El caso se considera resuelto. La rotación, los montajes y las mediciones no cambian. Puedes anularlo en el historial."
+      },
+      "problems": {
+        "mounts": "Indica lugar, posición y periodo de cada montaje."
       }
     },
     "catalog": {

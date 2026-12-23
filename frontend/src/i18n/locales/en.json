@@ -6562,6 +6562,7 @@
   },
   "workshop": {
     "review": {
+      "select": "Select…",
       "openDetails": "Open details",
       "openPartsList": "Open parts list",
       "openTasks": "Open maintenance plan",
@@ -6598,6 +6599,19 @@
         "positions_unresolved": "Some mounted parts have no position yet. Assign them in the parts list."
       },
       "openBookings": "Open bookings",
+      "gear": "Equipment",
+      "position": "Position",
+      "noSlots": "There is no matching position for this part type here.",
+      "time": {
+        "start": "Start",
+        "end": "End",
+        "addEnd": "Specify an end",
+        "clock": "Time (optional)",
+        "dayStart": "Without a time, the start of that day counts."
+      },
+      "conversion": {
+        "overlap": "Enter mounting intervals in chronological order without overlaps."
+      },
       "fact": {
         "status": "Correct status",
         "opening": "Record an opening balance"
@@ -6641,12 +6655,17 @@
       "unproven": {
         "place": "Mounting unclear"
       },
+      "holder": "Equipment or assembly",
+      "assemblies": "Assemblies",
       "mounting": {
         "add": "Add past mounting"
       },
       "rotation": {
         "dismissed": "Dismiss case: {{point}}",
         "dismissEffect": "The case counts as settled. The rotation, mountings and measurements stay as they are. You can cancel this in the history."
+      },
+      "problems": {
+        "mounts": "Enter the place, position and period of every mounting."
       }
     },
     "catalog": {
