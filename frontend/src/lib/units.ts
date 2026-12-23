@@ -16,17 +16,29 @@ export const FEET_PER_METER = 3.280839895
 const POUNDS_PER_KG = 2.2046226218
 const MM_PER_INCH = 25.4
 
+/**
+ * Formats a number for display with the typographic minus sign (U+2212) the UI uses for negative values; locales
+ * whose number format writes a hyphen-minus get the minus sign, others keep their own sign.
+ */
+export function formatDisplayNumber(format: Intl.NumberFormat, value: number): string {
+  return format
+    .formatToParts(value)
+    .map(part => (part.type === 'minusSign' && part.value === '-' ? '\u2212' : part.value))
+    .join('')
+}
+
 function formatNumber(value: number, locale: string, digits: number): string {
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value)
+  return formatDisplayNumber(
+    new Intl.NumberFormat(locale, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }),
+    value,
+  )
 }
 
 function formatInteger(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale, {
-    maximumFractionDigits: 0,
-  }).format(Math.round(value))
+  return formatDisplayNumber(new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), Math.round(value))
 }
 
 function formatDurationMinutes(seconds: number): string {

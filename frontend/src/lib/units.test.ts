@@ -10,6 +10,7 @@ import {
   paceDisplayUnit,
   paceToDisplayValue,
   formatDistance,
+  formatDisplayNumber,
   formatDistanceCompact,
   formatElevation,
   formatHeartRate,
@@ -129,5 +130,14 @@ describe('localized unit formatting', () => {
     expect(weightToDisplayValue(70, 'imperial')).toBeCloseTo(154.323583526)
     expect(weightFromDisplayValue(154.323583526, 'imperial')).toBeCloseTo(70)
     expect(weightInputUnit('imperial')).toBe('lb')
+  })
+
+  it('writes negative values with the typographic minus sign', () => {
+    const de = { units: 'metric' as const, locale: 'de-DE' }
+    expect(formatDistanceCompact(-1500, de)).toBe('\u22121,5 km')
+    expect(formatDistance(-1500, { units: 'metric', locale: 'en-US' })).toBe('\u22121.5 km')
+    expect(formatTemperature(-5, de)).toBe('\u22125 °C')
+    expect(formatDistance(1500, de)).toBe('1,5 km')
+    expect(formatDisplayNumber(new Intl.NumberFormat('de-DE'), -1234.5)).toBe('\u22121.234,5')
   })
 })
