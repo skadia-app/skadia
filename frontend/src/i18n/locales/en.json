@@ -7203,7 +7203,21 @@
         "first": "First period",
         "second": "Second period",
         "apply": "Compare",
-        "difference": "Difference (1 − 2)"
+        "noLifetimes": "No part histories in this selection.",
+        "incomplete": "History incomplete",
+        "ongoing": "Not finished yet",
+        "removalReason": "Removal reason · {{reason}}",
+        "mountedTime": "Time mounted",
+        "positions": "Places mounted",
+        "unspecifiedPosition": "Position unspecified",
+        "since": "Since {{date}}",
+        "difference": "Difference (1 − 2)",
+        "generations_one": "{{count}} part",
+        "generations_other": "{{count}} parts",
+        "parts": "Compare parts",
+        "position": "Position",
+        "status": "Status",
+        "details": "All values and places"
       },
       "impact": {
         "title": "Effects on costs"

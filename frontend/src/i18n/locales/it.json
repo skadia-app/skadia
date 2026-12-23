@@ -7203,7 +7203,21 @@
         "first": "Primo periodo",
         "second": "Secondo periodo",
         "apply": "Confronta",
-        "difference": "Differenza (1 − 2)"
+        "noLifetimes": "Nessuna cronologia di componenti in questa selezione.",
+        "incomplete": "Cronologia incompleta",
+        "ongoing": "Non ancora concluso",
+        "removalReason": "Motivo dello smontaggio · {{reason}}",
+        "mountedTime": "Durata del montaggio",
+        "positions": "Posizioni di montaggio",
+        "unspecifiedPosition": "Posizione non specificata",
+        "since": "Dal {{date}}",
+        "difference": "Differenza (1 − 2)",
+        "generations_one": "{{count}} componente",
+        "generations_other": "{{count}} componenti",
+        "parts": "Confronta i componenti",
+        "position": "Posizione",
+        "status": "Stato",
+        "details": "Tutti i valori e le posizioni"
       },
       "impact": {
         "title": "Effetti sui costi"

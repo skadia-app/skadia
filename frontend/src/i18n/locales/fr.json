@@ -7203,7 +7203,21 @@
         "first": "Première période",
         "second": "Deuxième période",
         "apply": "Comparer",
-        "difference": "Différence (1 − 2)"
+        "noLifetimes": "Aucun historique de pièce dans cette sélection.",
+        "incomplete": "Historique incomplet",
+        "ongoing": "Pas encore terminé",
+        "removalReason": "Motif du démontage · {{reason}}",
+        "mountedTime": "Durée de montage",
+        "positions": "Emplacements de montage",
+        "unspecifiedPosition": "Emplacement non précisé",
+        "since": "Depuis le {{date}}",
+        "difference": "Différence (1 − 2)",
+        "generations_one": "{{count}} pièce",
+        "generations_other": "{{count}} pièces",
+        "parts": "Comparer les pièces",
+        "position": "Emplacement",
+        "status": "État",
+        "details": "Toutes les valeurs et tous les emplacements"
       },
       "impact": {
         "title": "Effets sur les coûts"

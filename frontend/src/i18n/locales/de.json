@@ -7203,7 +7203,21 @@
         "first": "Erster Zeitraum",
         "second": "Zweiter Zeitraum",
         "apply": "Vergleichen",
-        "difference": "Differenz (1 − 2)"
+        "noLifetimes": "Keine Teilehistorien in dieser Auswahl.",
+        "incomplete": "Historie unvollständig",
+        "ongoing": "Noch nicht abgeschlossen",
+        "removalReason": "Ausbaugrund · {{reason}}",
+        "mountedTime": "Montagedauer",
+        "positions": "Einbauorte",
+        "unspecifiedPosition": "Position nicht angegeben",
+        "since": "Seit {{date}}",
+        "difference": "Differenz (1 − 2)",
+        "generations_one": "{{count}} Teil",
+        "generations_other": "{{count}} Teile",
+        "parts": "Teile vergleichen",
+        "position": "Position",
+        "status": "Status",
+        "details": "Alle Werte und Einbauorte"
       },
       "impact": {
         "title": "Folgen für die Kosten"

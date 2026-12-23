@@ -1177,6 +1177,76 @@ describe('Workshop cost allocations and reports', () => {
     })
   })
 
+  describe('part comparison', () => {
+    const reading = (value: number, certainty: 'exact' | 'minimum' = 'exact') => ({
+      value,
+      minimum: value,
+      complete: certainty === 'exact',
+      estimated: false,
+      provisional: false,
+      conflict: false,
+      certainty,
+      historyGap: certainty !== 'exact',
+      missingReadings: 0,
+    })
+    const life = (partId: string, typeId: string, more: object = {}) => ({
+      partId,
+      typeId,
+      status: 'active',
+      completed: false,
+      complete: true,
+      mountedSeconds: 3600 * 5,
+      positions: null,
+      usage: { distance_m: reading(1000) },
+      costs: { totals: [], postings: [], relatedPurchases: [], issues: [] },
+      ...more,
+    })
+    const answer = (lives: object[], names = {}) =>
+      api.mockResolvedValue({ costs: { ...base, names, lifetimes: { rows: lives, averages: [] } } })
+    const chains = [
+      life('chain', 'bike.chain', { mountedSeconds: 32_807_352, complete: false }),
+      life('worn', 'bike.chain', { status: 'retired', completed: true, end: at }),
+    ]
+    const open = (query: object = { gear: 'bike' }, subjects: readonly CostRow[] = rows) =>
+      show(<WorkshopComparisons rows={subjects} zone="Europe/Berlin" query={query} />)
+
+    it('opens without a period and groups the parts by type', async () => {
+      answer([...chains, life('tyre', 'bike.tire')])
+      open()
+      expect(await screen.findByRole('heading', { name: 'Teile vergleichen' })).toBeTruthy()
+      const path = String(api.mock.calls.at(-1)?.[0])
+      expect(path).toContain('view=compare')
+      expect(path).toContain('gear=bike')
+      expect(path).not.toContain('from=')
+      expect(screen.getByText(/^380\sTg\.$/)).toBeTruthy()
+    })
+
+    it('marks unfinished and incomplete lives', async () => {
+      answer(chains, { worn: 'Kette alt' })
+      open()
+      const running = (await screen.findByText('Noch nicht abgeschlossen')).closest('li') as HTMLElement
+      expect(within(running).getByText('Historie unvollständig')).toBeTruthy()
+      const ended = screen.getByText('Ausgemustert').closest('li') as HTMLElement
+      expect(within(ended).queryByText('Noch nicht abgeschlossen')).toBeNull()
+      expect(within(ended).getAllByText(/Kette alt/).length).toBeGreaterThan(0)
+    })
+
+    it('names the positions of a part instead of showing their keys', async () => {
+      answer([
+        life('chain', 'bike.chain', { positions: [{ partId: 'chain', gearId: 'bike', position: 'chain', start: at }] }),
+      ])
+      open()
+      expect(await screen.findByText('Pendlerfahrrad · Kette')).toBeTruthy()
+    })
+
+    it('leaves the section out for equipment without parts', async () => {
+      answer([])
+      open()
+      await waitFor(() => expect(api).toHaveBeenCalled())
+      expect(screen.queryByRole('heading', { name: 'Teile vergleichen' })).toBeNull()
+    })
+  })
+
   it('groups the comparison subjects into equipment and part types', () => {
     const subjects = [
       { target: { kind: 'part', id: 'tyre' }, name: 'Reifen vorne', typeKey: 'bike.tire' },

@@ -4,6 +4,7 @@ import { useWorkshop } from '@/api/workshop'
 import { fieldClass, inputClass, mutedClass, PrimaryAction, secondaryClass } from '../controls'
 import { validWorkshopDates } from '../selection'
 import { workshopDay } from '../dates'
+import { PartComparison } from './WorkshopComparisonsParts'
 import { Periods, useDaySpan } from './WorkshopComparisonsPeriods'
 import { ComparisonState } from './WorkshopComparisonsReading'
 import { subjectGroups, useComponentTypeLabel } from './WorkshopComparisonsSubjects'
@@ -15,7 +16,7 @@ import { targetKey } from '../rows'
 type Compared = Required<Pick<CostQuerySelection, 'from' | 'through' | 'secondFrom' | 'secondThrough'>> &
   Pick<CostQuerySelection, 'gear' | 'part'>
 
-/** Two periods of one piece of equipment or part. */
+/** Two periods of one piece of equipment or part, and the lives of parts of the same type. */
 export function WorkshopComparisons(props: WorkshopComparisonsProps) {
   // A different equipment starts a fresh comparison; the page range never changes because of one.
   return <Comparisons key={props.query.gear ?? ''} {...props} />
@@ -35,6 +36,7 @@ function Comparisons(props: WorkshopComparisonsProps) {
         {compared && <ComparisonState query={local} />}
         {periods?.length === 2 && <Periods first={periods[0]} second={periods[1]} />}
       </section>
+      <PartComparison {...props} />
     </div>
   )
 }
