@@ -32,6 +32,7 @@ export function GroupModal({
     } catch (e) {
       if (!(e instanceof ApiError)) setError(String(e))
       else if (e.json?.code === 'activity_in_recording_group') setError(t('activities.groupModal.severalRecordings'))
+      else if (e.json?.code === 'activity_has_legs') setError(t('activities.groupModal.alreadyMultisport'))
       else setError(t('activities.groupModal.error', { status: e.status, message: e.body }))
     } finally {
       setLoading(false)

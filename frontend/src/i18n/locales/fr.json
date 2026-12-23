@@ -707,6 +707,7 @@
       "nameLabel": "Nom du groupe (facultatif)",
       "error": "Erreur {{status}} : {{message}}",
       "severalRecordings": "Au moins une activité se compose de plusieurs enregistrements. Dissous d'abord ce groupe, puis tu pourras utiliser l'activité dans un multisport.",
+      "alreadyMultisport": "Au moins une activité est déjà un multisport. Dissous-la d'abord, puis tu pourras utiliser ses parties avec les autres.",
       "cancel": "Annuler",
       "creating": "Création...",
       "create": "Créer le groupe",

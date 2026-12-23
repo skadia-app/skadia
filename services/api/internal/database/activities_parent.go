@@ -607,6 +607,11 @@ var ErrActivityAlreadyGrouped = errors.New("one or more activities already belon
 // recordings of the same outing. See ErrMultisportLeg for the other direction.
 var ErrActivityInRecordingGroup = errors.New("one or more activities are part of a recording group")
 
+// ErrActivityHasLegs means a selected activity is a multisport activity
+// itself. Its legs would have two activities above them, but every reader
+// looks for one.
+var ErrActivityHasLegs = errors.New("one or more activities already consist of several parts")
+
 // CreateMultisportGroup commits the parent, owned child links and aggregated
 // metrics together. The locked selection must still contain every requested ID.
 func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity, activityIDs []string) error {
@@ -653,6 +658,14 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	}
 	if inRecordingGroup {
 		return ErrActivityInRecordingGroup
+	}
+	var hasLegs bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM activities a WHERE a.id = ANY($1::uuid[]) AND `+multisportParentSQL+`)`, activityIDs).Scan(&hasLegs); err != nil {
+		return err
+	}
+	if hasLegs {
+		return ErrActivityHasLegs
 	}
 	if err := insertMultisportParent(ctx, tx, parent); err != nil {
 		return err

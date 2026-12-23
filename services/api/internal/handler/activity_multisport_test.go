@@ -644,3 +644,32 @@ func TestAddGroupMemberWaitsForNewMultisportLeg(t *testing.T) {
 		t.Errorf("status = %d, want 409", code)
 	}
 }
+
+func TestGroupActivitiesRejectsMultisportAsLeg(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	w := requestMultisportGroup(t, h, userID, ids)
+	var parent model.Activity
+	if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d, err = %v", w.Code, err)
+	}
+	other := uuid.NewString()
+	if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO activities (id, user_id, sport_type, started_at)
+		VALUES ($1, $2, 'running', '2026-01-03 08:00Z')`, other, userID); err != nil {
+		t.Fatal(err)
+	}
+	w = requestMultisportGroup(t, h, userID, []string{parent.ID, other})
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusConflict || problem.Code != "activity_has_legs" {
+		t.Fatalf("status = %d, code = %q; want 409, activity_has_legs", w.Code, problem.Code)
+	}
+	var linked int
+	if err := h.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FROM activities WHERE user_id = $1 AND parent_id IS NOT NULL
+		AND id NOT IN ($2, $3)`, userID, ids[0], ids[1]).Scan(&linked); err != nil || linked != 0 {
+		t.Fatalf("newly linked activities = %d, err = %v; want 0", linked, err)
+	}
+}
