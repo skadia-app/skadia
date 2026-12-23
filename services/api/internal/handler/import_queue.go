@@ -59,6 +59,9 @@ type importQueueReview struct {
 	// Activity is the activity a sport conflict or duplicate is about, as far
 	// as the user has it.
 	Activity *model.ActivityPreview `json:"activity_summary,omitempty"`
+	// Settled marks a sport conflict that would not be asked today, see
+	// importer.SportQuestionsSettled.
+	Settled bool `json:"settled,omitempty"`
 }
 
 func queueReview(item database.ImportQueueItem) importQueueReview {

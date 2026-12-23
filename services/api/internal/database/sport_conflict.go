@@ -28,6 +28,7 @@ type SportConflictResolution struct {
 type SportConflictResult struct {
 	Resolved bool
 	Changed  bool
+	Closed   int64 // number of questions the decision has closed
 }
 
 var ErrInvalidSportConflictResolution = errors.New("invalid sport conflict resolution")
@@ -119,10 +120,78 @@ func resolveSportConflictTx(ctx context.Context, tx pgx.Tx, activityID, userID s
 	}
 	// Also close an older question on an already-resolved retry. The ID above
 	// is canonical even when the normal request used uppercase UUID text.
-	if err := resolveImportQueueByActivity(ctx, tx, userID, activityID); err != nil {
+	var err error
+	if result.Closed, err = resolveImportQueueByActivity(ctx, tx, userID, activityID); err != nil {
 		return SportConflictResult{}, nil, err
 	}
 	return result, recheckUsers, nil
+}
+
+// SportQuestionsRule decides whether the open questions about the sport of an
+// activity can be closed. A question that cannot be read is nil.
+type SportQuestionsRule func(questions []*model.SportConflictMeta, activity *model.ActivitySummary) bool
+
+// CloseSettledSportQuestions closes the open sport questions of all activities
+// of the user for which settled holds; the activities keep their sport. It
+// returns the number of closed questions, also together with an error.
+func (db *DB) CloseSettledSportQuestions(ctx context.Context, userID string, settled SportQuestionsRule) (int64, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT id::text FROM activities
+		WHERE user_id = $1 AND id::text IN (
+			SELECT metadata->>'activity_id' FROM import_queue
+			WHERE user_id = $1 AND `+openSportQuestionSQL+`)`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("query activities with a sport question: %w", err)
+	}
+	activityIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("query activities with a sport question: %w", err)
+	}
+	var closed int64
+	for _, activityID := range activityIDs {
+		var result SportConflictResult
+		var recheckUsers []string
+		if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+			var err error
+			result, recheckUsers, err = closeSettledSportQuestionsTx(ctx, tx, userID, activityID, settled)
+			return err
+		}); err != nil {
+			return closed, fmt.Errorf("close settled sport questions: %w", err)
+		}
+		closed += result.Closed
+		db.StartQueuedRecompute(ctx, recheckUsers...)
+	}
+	return closed, nil
+}
+
+// closeSettledSportQuestionsTx asks settled about the state behind the locks: a
+// sync can have replaced a question or changed the sport since any earlier read.
+func closeSettledSportQuestionsTx(ctx context.Context, tx pgx.Tx, userID, activityID string, settled SportQuestionsRule) (SportConflictResult, []string, error) {
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return SportConflictResult{}, nil, err
+	}
+	var activity model.ActivitySummary
+	if err := tx.QueryRow(ctx, `SELECT `+activitySummarySQL("a")+`
+		FROM activities a WHERE a.id = $1 AND a.user_id = $2 FOR UPDATE OF a`, activityID, userID).
+		Scan(activitySummaryDest(&activity)...); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SportConflictResult{}, nil, nil
+		}
+		return SportConflictResult{}, nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT metadata FROM import_queue WHERE `+pendingSportQuestionSQL, userID, activityID)
+	if err != nil {
+		return SportConflictResult{}, nil, err
+	}
+	questions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*model.SportConflictMeta, error) {
+		var raw []byte
+		err := row.Scan(&raw)
+		return model.ParseSportConflictMeta(raw), err
+	})
+	if err != nil || !settled(questions, &activity) {
+		return SportConflictResult{}, nil, err
+	}
+	return resolveSportConflictTx(ctx, tx, activityID, userID, nil)
 }
 
 // SportCorrection is the sport an activity keeps although its recording names

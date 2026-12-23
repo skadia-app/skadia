@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -239,14 +238,7 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 		a.DataVisibility = map[string]any{}
 	}
 	if sportConflictMeta != nil && a.SportConflictPending {
-		var meta struct {
-			model.SportConflictMeta
-			Corrected bool `json:"corrected"`
-		}
-		if json.Unmarshal(sportConflictMeta, &meta) == nil && meta.FileSport != "" {
-			a.SportConflictMeta = &meta.SportConflictMeta
-			a.SportConflictMeta.Corrected = meta.Corrected
-		}
+		a.SportConflictMeta = model.ParseSportConflictMeta(sportConflictMeta)
 	}
 	return &a, nil
 }

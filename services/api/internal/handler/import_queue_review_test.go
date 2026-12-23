@@ -116,3 +116,134 @@ func TestImportQueueReviewIgnoresUnusableActivityIDs(t *testing.T) {
 		}
 	}
 }
+
+func sportQuestion(activityID, platform, platformSub, file, fileSub string) map[string]any {
+	return map[string]any{
+		"activity_id": activityID, "platform_source": "strava", "platform_sport": platform, "platform_sub_type": platformSub,
+		"file_source": "fit", "file_sport": file, "file_sub_type": fileSub,
+	}
+}
+
+func resolveSettled(t *testing.T, h *Handler, userID string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/import-queue/resolve-settled", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rec := httptest.NewRecorder()
+	h.ResolveSettledSportConflicts(rec, req)
+	return rec
+}
+
+func TestResolveSettledSportConflictsKeepsRealQuestions(t *testing.T) {
+	h, user := sportConflictTestHandler(t)
+	_, other := sportConflictTestHandler(t)
+	ask := func(owner string, questions ...[4]string) string {
+		id := insertReviewActivity(t, h, owner, model.ActivityData{SportType: "cycling", SubType: "road", SportConflictPending: true})
+		for _, q := range questions {
+			queueReviewItem(t, h, owner, "sport_conflict", sportQuestion(id, q[0], q[1], q[2], q[3]))
+		}
+		return id
+	}
+	same := [4]string{"cycling", "road", "cycling", "road"}
+	conflict := [4]string{"running", "", "cycling", "road"}
+	// The first activity was asked twice, so three entries are closed.
+	settled := []string{ask(user, same, same), ask(user, [4]string{"cycling", "", "cycling", "road"})}
+	contradicted := ask(user, conflict)
+	mixed := ask(user, same, conflict)
+	foreign := ask(other, same)
+	// A question that names the activity of another account.
+	orphan := queueReviewItem(t, h, user, "sport_conflict", sportQuestion(foreign, "cycling", "road", "cycling", "road"))
+
+	reviews, _ := listImportQueueReviews(t, h, user)
+	marked := 0
+	for _, review := range reviews {
+		if review.Settled {
+			marked++
+		}
+	}
+	if marked != 3 {
+		t.Fatalf("%d items are marked as settled, want 3", marked)
+	}
+
+	for _, want := range []string{`{"resolved":3}`, `{"resolved":0}`} {
+		if rec := resolveSettled(t, h, user); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("resolve: %d %s, want %s", rec.Code, rec.Body, want)
+		}
+	}
+	for id, wantPending := range map[string]bool{settled[0]: false, settled[1]: false, contradicted: true, mixed: true, foreign: true} {
+		activity, err := h.DB.GetActivity(t.Context(), id)
+		if err != nil || activity.SportConflictPending != wantPending || activity.SportTypeIsManual ||
+			activity.SportType != "cycling" || activity.SubType == nil || *activity.SubType != "road" {
+			t.Errorf("activity %+v (%v), want pending %v and an unchanged sport", activity, err, wantPending)
+		}
+	}
+	reviews, _ = listImportQueueReviews(t, h, user)
+	if _, ok := reviews[orphan]; !ok || len(reviews) != 4 {
+		t.Fatalf("remaining items: %+v", reviews)
+	}
+}
+
+func TestResolveSettledSportConflictsKeepsAQuestionThatArrivesMeanwhile(t *testing.T) {
+	h, user := sportConflictTestHandler(t)
+	ctx := t.Context()
+	id := insertReviewActivity(t, h, user, model.ActivityData{SportType: "cycling", SubType: "road", SportConflictPending: true})
+	queueReviewItem(t, h, user, "sport_conflict", sportQuestion(id, "cycling", "road", "cycling", "road"))
+
+	// Hold the activity until a sync and then the request wait for it.
+	tx, err := h.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 FOR UPDATE`, id); err != nil {
+		t.Fatal(err)
+	}
+	waitForLocks := func(want int) {
+		t.Helper()
+		waiting := 0
+		for deadline := time.Now().Add(10 * time.Second); waiting < want && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if err := h.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if waiting < want {
+			t.Fatalf("%d of %d transactions wait for a lock", waiting, want)
+		}
+	}
+	synced := make(chan error, 1)
+	go func() {
+		_, err := h.DB.ReportSportConflict(ctx, user, id, sportQuestion(id, "running", "", "cycling", "road"), &database.SportCorrection{SportType: "running"})
+		synced <- err
+	}()
+	waitForLocks(1)
+	answer := make(chan *httptest.ResponseRecorder, 1)
+	go func() { answer <- resolveSettled(t, h, user) }()
+	waitForLocks(2)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	if rec := <-answer; rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"resolved":0}` {
+		t.Errorf("resolve: %d %s", rec.Code, rec.Body)
+	}
+	activity, err := h.DB.GetActivity(ctx, id)
+	if err != nil || activity.SportType != "running" || !activity.SportConflictPending || activity.SportConflictMeta == nil || activity.SportConflictMeta.PlatformSport != "running" {
+		t.Errorf("the new question is gone: %+v (%v)", activity, err)
+	}
+}
+
+func TestResolveSettledSportConflictsReachesBeyondTheList(t *testing.T) {
+	h, user := sportConflictTestHandler(t)
+	id := insertReviewActivity(t, h, user, model.ActivityData{SportType: "cycling", SportConflictPending: true})
+	queueReviewItem(t, h, user, "sport_conflict", sportQuestion(id, "cycling", "", "cycling", ""))
+	if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO import_queue (user_id, queue_type, original_filename, content_type, metadata, created_at)
+		SELECT $1, 'import_error', 'synthetic.fit', '', '{}', NOW() + INTERVAL '1 minute' FROM generate_series(1, 1000)`, user); err != nil {
+		t.Fatal(err)
+	}
+	if rec := resolveSettled(t, h, user); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"resolved":1}` {
+		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
+	}
+}

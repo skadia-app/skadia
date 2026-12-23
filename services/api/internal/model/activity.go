@@ -376,6 +376,20 @@ type SportConflictMeta struct {
 	Corrected bool `json:"-"`
 }
 
+// ParseSportConflictMeta reads the stored metadata of a sport question. It
+// returns nil if the metadata is malformed or names no sport for the file.
+func ParseSportConflictMeta(raw []byte) *SportConflictMeta {
+	var stored struct {
+		SportConflictMeta
+		Corrected bool `json:"corrected"`
+	}
+	if json.Unmarshal(raw, &stored) != nil || stored.FileSport == "" {
+		return nil
+	}
+	stored.SportConflictMeta.Corrected = stored.Corrected
+	return &stored.SportConflictMeta
+}
+
 // ActivityUpdate is the PATCH request body for updating an activity.
 type ActivityUpdate struct {
 	Title            *string         `json:"title,omitempty"`
