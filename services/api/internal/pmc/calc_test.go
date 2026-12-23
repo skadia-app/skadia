@@ -15,7 +15,7 @@ func TestCalculateMultiSport_BasicShape(t *testing.T) {
 		"2026-01-08": {"running": 50},
 	}
 
-	result := CalculateMultiSport(from, to, dailyTSSBySport, 0, 0, nil)
+	result := CalculateMultiSport(from, to, dailyTSSBySport)
 
 	// 10 days × (1 combined + 2 sport groups) = 30 rows
 	if len(result) != 30 {
@@ -30,7 +30,7 @@ func TestCalculateMultiSport_CombinedTSSMatchesSum(t *testing.T) {
 		"2026-01-02": {"cycling": 80, "running": 40},
 	}
 
-	result := CalculateMultiSport(from, to, dailyTSSBySport, 0, 0, nil)
+	result := CalculateMultiSport(from, to, dailyTSSBySport)
 
 	// Find the combined row for 2026-01-02.
 	var combinedTSS float64
@@ -53,7 +53,7 @@ func TestCalculateMultiSport_SportCTLExists(t *testing.T) {
 		"2026-01-08": {"running": 50},
 	}
 
-	result := CalculateMultiSport(from, to, dailyTSSBySport, 0, 0, nil)
+	result := CalculateMultiSport(from, to, dailyTSSBySport)
 
 	// After Jan-10, find cycling CTL > 0 and running CTL > 0.
 	var cyclingCTL, runningCTL float64
@@ -87,7 +87,7 @@ func TestCalculateMultiSport_SportTSBUsesPreUpdateATL(t *testing.T) {
 		"2026-01-01": {"cycling": 100},
 	}
 
-	result := CalculateMultiSport(from, to, dailyTSSBySport, 0, 0, nil)
+	result := CalculateMultiSport(from, to, dailyTSSBySport)
 
 	// Locate day 2 cycling row.
 	var day2CyclingTSB, day2CombinedATL float64
@@ -127,7 +127,7 @@ func TestCalculateMultiSport_SportCTLDecaysOnZeroTSS(t *testing.T) {
 		"2026-01-01": {"cycling": 100},
 	}
 
-	result := CalculateMultiSport(from, to, dailyTSSBySport, 0, 0, nil)
+	result := CalculateMultiSport(from, to, dailyTSSBySport)
 
 	var ctl1, ctl5 float64
 	for _, d := range result {
@@ -150,7 +150,7 @@ func TestCalculateMultiSport_EmptyInput(t *testing.T) {
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
 
-	result := CalculateMultiSport(from, to, nil, 0, 0, nil)
+	result := CalculateMultiSport(from, to, nil)
 
 	// No sport groups → only 3 combined rows.
 	if len(result) != 3 {
@@ -170,7 +170,7 @@ func TestCalculateMultiSport_InvalidRange(t *testing.T) {
 	from := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) // to < from
 
-	result := CalculateMultiSport(from, to, nil, 0, 0, nil)
+	result := CalculateMultiSport(from, to, nil)
 	if result != nil {
 		t.Errorf("invalid range should return nil, got %d rows", len(result))
 	}
@@ -194,7 +194,7 @@ func TestCalculateMultiSport_CombinedCTLMatchesCalculate(t *testing.T) {
 		"2026-01-08": 50,
 	}
 
-	multiResult := CalculateMultiSport(from, to, dailyTSSBySport, 0, 0, nil)
+	multiResult := CalculateMultiSport(from, to, dailyTSSBySport)
 	singleResult := Calculate(from, to, dailyTSS, 0, 0)
 
 	// Extract combined rows from multiResult.

@@ -86,14 +86,14 @@ func CalculateTRIMP(hrStream []int, restingHR, maxHR int) float64 {
 // CalculateMultiSport computes the PMC series for combined and per-sport-group in a single pass.
 //
 // dailyTSSBySport maps date strings (YYYY-MM-DD) to a map of sport_group → TSS.
-// prevCombinedCTL/ATL seed the combined EWMA; prevSportCTL seeds per-sport EWMA (nil = all zero).
+// from must lie before the first training day: every EWMA starts at zero.
 //
 // Returns interleaved PMCDay slices: one "__combined__" row per day followed by one row per
 // active sport group on that day. Sport CTL decays even on days with zero TSS.
 //
 // Sport-TSB semantics: uses the combined preUpdateATL (before today's EWMA step) to keep
 // sport-specific readiness on the same scale as combined TSB (Banister convention).
-func CalculateMultiSport(from, to time.Time, dailyTSSBySport map[string]map[string]float64, prevCombinedCTL, prevCombinedATL float64, prevSportCTL map[string]float64) []model.PMCDay {
+func CalculateMultiSport(from, to time.Time, dailyTSSBySport map[string]map[string]float64) []model.PMCDay {
 	days := int(to.Sub(from).Hours()/24) + 1
 	if days <= 0 {
 		return nil
@@ -118,17 +118,10 @@ func CalculateMultiSport(from, to time.Time, dailyTSSBySport map[string]map[stri
 		}
 	}
 
-	// Initialise per-sport CTL state.
 	sportCTL := make(map[string]float64, len(sportGroups))
-	for _, sg := range sportGroups {
-		if prevSportCTL != nil {
-			sportCTL[sg] = prevSportCTL[sg]
-		}
-	}
 
 	result := make([]model.PMCDay, 0, days*(1+len(sportGroups)))
-	combinedCTL := prevCombinedCTL
-	combinedATL := prevCombinedATL
+	var combinedCTL, combinedATL float64
 
 	for i := range days {
 		d := from.AddDate(0, 0, i)

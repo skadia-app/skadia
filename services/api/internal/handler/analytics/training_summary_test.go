@@ -62,7 +62,7 @@ func TestPMCSummaryEndpoints(t *testing.T) {
 				// A conflicting sport series must not contribute to summary metrics.
 				days = append(days, model.PMCDay{Date: "2025-01-01", SportGroup: "cycling", TSS: 900, CTL: 800, ATL: 700})
 			}
-			if err := db.UpsertPMCDays(ctx, id, days); err != nil {
+			if err := db.ReplacePMCDays(ctx, id, days); err != nil {
 				t.Fatal(err)
 			}
 			for _, split := range []bool{false, true} {
@@ -200,7 +200,7 @@ func TestPMCEndsOnAccountDay(t *testing.T) {
 	for i := -3; i <= 3; i++ {
 		days = append(days, model.PMCDay{Date: now.AddDate(0, 0, i).Format(time.DateOnly), TSS: 50, CTL: 20, ATL: 30})
 	}
-	if err := db.UpsertPMCDays(ctx, id, days); err != nil {
+	if err := db.ReplacePMCDays(ctx, id, days); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/pmc", nil)

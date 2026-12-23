@@ -129,7 +129,19 @@ func (db *DB) GetPMCRangeAllSports(ctx context.Context, userID string, from, to 
 	return days, nil
 }
 
-func (db *DB) UpsertPMCDays(ctx context.Context, userID string, days []model.PMCDay) error {
+// ReplacePMCDays stores days as the user's whole training load curve. Days the
+// stored curve had before and days lacks are gone afterwards; without days the
+// curve is empty. Readers see either the old or the new curve.
+func (db *DB) ReplacePMCDays(ctx context.Context, userID string, days []model.PMCDay) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("replace pmc days: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if _, err := tx.Exec(ctx, `DELETE FROM pmc_daily WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("replace pmc days: clear: %w", err)
+	}
 	batch := &pgx.Batch{}
 	for _, d := range days {
 		sg := d.SportGroup
@@ -138,21 +150,15 @@ func (db *DB) UpsertPMCDays(ctx context.Context, userID string, days []model.PMC
 		}
 		batch.Queue(
 			`INSERT INTO pmc_daily (user_id, date, sport_group, tss, ctl, atl, tsb, acwr_ra)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			 ON CONFLICT (user_id, date, sport_group) DO UPDATE
-			 SET tss = EXCLUDED.tss, ctl = EXCLUDED.ctl, atl = EXCLUDED.atl, tsb = EXCLUDED.tsb,
-			     acwr_ra = EXCLUDED.acwr_ra`,
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 			userID, d.Date, sg, d.TSS, d.CTL, d.ATL, d.TSB, d.ACWRRA,
 		)
 	}
-
-	br := db.Pool.SendBatch(ctx, batch)
-	defer br.Close()
-
-	for range days {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("upsert pmc batch: %w", err)
-		}
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return fmt.Errorf("replace pmc days: insert: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("replace pmc days: commit: %w", err)
 	}
 	return nil
 }
@@ -242,66 +248,4 @@ func (db *DB) GetEarliestActivityDate(ctx context.Context, userID string) (time.
 		return time.Time{}, fmt.Errorf("get earliest activity date: %w", err)
 	}
 	return *t, nil
-}
-
-// GetPMCDayBefore returns the combined PMC values for the day before `date` for seeding calculations.
-func (db *DB) GetPMCDayBefore(ctx context.Context, userID string, date time.Time) (ctl, atl float64, err error) {
-	before := date.AddDate(0, 0, -1)
-	err = db.Pool.QueryRow(ctx,
-		`SELECT ctl, atl FROM pmc_daily WHERE user_id = $1 AND date = $2 AND sport_group = '__combined__'`,
-		userID, before,
-	).Scan(&ctl, &atl)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, nil
-	}
-	if err != nil {
-		return 0, 0, fmt.Errorf("get pmc day before: %w", err)
-	}
-	return ctl, atl, nil
-}
-
-// GetPMCSportCTLBefore returns per-sport CTL values for the day before `date`.
-// Used to seed the per-sport EWMA in CalculateMultiSport.
-// Returns an empty (non-nil) map if no rows exist.
-func (db *DB) GetPMCSportCTLBefore(ctx context.Context, userID string, date time.Time) (map[string]float64, error) {
-	before := date.AddDate(0, 0, -1)
-	rows, err := db.Pool.Query(ctx,
-		`SELECT sport_group, ctl FROM pmc_daily
-		 WHERE user_id = $1 AND date = $2 AND sport_group != '__combined__'`,
-		userID, before,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get pmc sport ctl before: %w", err)
-	}
-	defer rows.Close()
-
-	result := make(map[string]float64)
-	for rows.Next() {
-		var sg string
-		var ctl float64
-		if err := rows.Scan(&sg, &ctl); err != nil {
-			return nil, fmt.Errorf("scan pmc sport ctl: %w", err)
-		}
-		result[sg] = ctl
-	}
-	return result, rows.Err()
-}
-
-// DeleteStalePMCSportRows removes per-sport pmc_daily rows (sport_group != '__combined__')
-// for the given user within [from, to]. Called by RecalculatePMC before upserting the
-// freshly computed sport-specific series to avoid stale rows for sport groups that no
-// longer have activities (e.g. after a sport-type edit or activity deletion).
-func (db *DB) DeleteStalePMCSportRows(ctx context.Context, userID string, from, to time.Time) error {
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM pmc_daily
-		 WHERE user_id = $1
-		   AND date >= $2
-		   AND date <= $3
-		   AND sport_group != '__combined__'`,
-		userID, from.Format("2006-01-02"), to.Format("2006-01-02"),
-	)
-	if err != nil {
-		return fmt.Errorf("delete stale pmc sport rows: %w", err)
-	}
-	return nil
 }
