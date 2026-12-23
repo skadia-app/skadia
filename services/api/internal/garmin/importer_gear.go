@@ -2,6 +2,7 @@ package garmin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -50,7 +52,7 @@ type garminGearDTO struct {
 	CustomMakeModel string  `json:"customMakeModel"` // "Brand Model" or just model name
 	GearTypeName    string  `json:"gearTypeName"`    // e.g. "Bike", "Shoes" (mixed case in real exports)
 	GearStatusName  string  `json:"gearStatusName"`  // "active", "retired" (mixed case in real exports)
-	DateBegin       string  `json:"dateBegin"`       // ISO date
+	DateBegin       string  `json:"dateBegin"`       // ISO date, with or without a time
 	MaximumMeters   float64 `json:"maximumMeters"`
 	// GearVersion is an integer in real Garmin exports (e.g. 0), not a string — omit to avoid unmarshal failure
 }
@@ -86,6 +88,8 @@ func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
 }
 
 func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
+	// On a switched account each new item becomes a workshop entry from this import.
+	ctx = database.WithWorkshopSource(ctx, database.WorkshopSourceImport)
 	result := &ImportResult{}
 
 	files, err := params.Source.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_gear.json")
@@ -163,7 +167,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			create.Modifiers = garminGearModifiers("E_BIKE")
 		}
 		retired := strings.EqualFold(dto.GearStatusName, "RETIRED") || strings.EqualFold(dto.GearStatusName, "NOT_ACTIVE")
-		existingID, state, err := params.DB.ImportGarminGear(ctx, params.UserID, item.keys, create, retired, classification.specific)
+		gearID, state, err := params.DB.ImportGarminGear(ctx, params.UserID, item.keys, create, retired, classification.specific)
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("garmin gear: item import failed", "row", i+1, "reason", importutil.LogReason(err))
@@ -171,30 +175,43 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			tracker.Error(ctx, err)
 			continue
 		}
-		if state != database.GarminGearNew {
-			updated, corrErr := correctExistingGarminGear(ctx, params, existingID, classification)
-			if corrErr != nil {
-				reason := importutil.SafeErrorReason(corrErr)
-				slog.Warn("garmin gear: update existing gear failed", "gear_id", existingID, "row", i+1, "reason", importutil.LogReason(corrErr))
-				result.Fail(importutil.FailedEntryNotSaved, create.Name, fmt.Sprintf("gear row %d: %s", i+1, reason))
-				tracker.Error(ctx, corrErr)
-				continue
+		switch state {
+		case database.GarminGearNew:
+			result.Imported++
+			if _, known := mapGearType(dto.GearTypeName); !known && create.Type == "other" {
+				importutil.AddReview(&result.Review, importutil.ReviewGearType, create.Name+": "+cmp.Or(dto.GearTypeName, "–"))
 			}
-			if updated {
+			if dto.DateBegin != "" && create.PurchasedAt == nil {
+				importutil.AddReview(&result.Review, importutil.ReviewPurchaseDate, create.Name+": "+dto.DateBegin)
+			}
+			tracker.Completed(ctx, "")
+		case database.GarminGearConverted:
+			result.Open++
+			importutil.AddReview(&result.Review, importutil.ReviewGearMatch, create.Name)
+			tracker.Skipped(ctx, database.ErrWorkshopPreviewRequired.Error(), nil)
+		case database.GarminGearMerged:
+			// The gear it was merged into has its own classification.
+			result.Skipped++
+			tracker.Skipped(ctx, "duplicate", nil)
+		default:
+			updated, err := correctExistingGarminGear(ctx, params, gearID, classification)
+			switch {
+			case err != nil:
+				reason := importutil.SafeErrorReason(err)
+				slog.Warn("garmin gear: update existing gear failed", "gear_id", gearID, "row", i+1, "reason", importutil.LogReason(err))
+				result.Fail(importutil.FailedEntryNotSaved, create.Name, fmt.Sprintf("gear row %d: %s", i+1, reason))
+				tracker.Error(ctx, err)
+			case updated:
 				result.Updated++
 				tracker.Skipped(ctx, "duplicate_corrected", nil)
-			} else {
+			default:
 				result.Skipped++
 				tracker.Skipped(ctx, "duplicate", nil)
 			}
-			continue
 		}
-
-		tracker.Completed(ctx, "")
-		result.Imported++
 	}
 
-	slog.Info("garmin gear import done", "imported", result.Imported, "updated", result.Updated, "skipped", result.Skipped)
+	slog.Info("garmin gear import done", "imported", result.Imported, "updated", result.Updated, "skipped", result.Skipped, "open", result.Open, "errors", len(result.Errors))
 	return result, nil
 }
 
@@ -229,9 +246,10 @@ func gearCreateFromGarminDTO(dto garminGearDTO, defaultSports map[string]garminG
 		gearName = dto.GearTypeName
 	}
 	var purchasedAt *string
-	if dto.DateBegin != "" {
-		purchasedAt = &dto.DateBegin
+	if day, ok := garminDay(dto.DateBegin); ok {
+		purchasedAt = &day
 	}
+	gearType, _ := mapGearType(dto.GearTypeName)
 	// garminDefaultPredicatesForDTO returns nil when the export lists no
 	// default sports for this item. The gear is then stored without sports,
 	// which keeps the export's "no default" signal, so automatic assignment
@@ -243,7 +261,7 @@ func gearCreateFromGarminDTO(dto garminGearDTO, defaultSports map[string]garminG
 	}
 	return &model.GearCreate{
 		Name:                      gearName,
-		Type:                      mapGearType(dto.GearTypeName),
+		Type:                      gearType,
 		PurchasedAt:               purchasedAt,
 		ApplicableSportPredicates: applicablePredicates,
 		Modifiers:                 garminGearModifiers(dto.GearTypeName),
@@ -477,33 +495,45 @@ func stringFromNested(value any, keys ...string) string {
 	}
 }
 
-// mapGearType converts Garmin gear type names to Skadia gear types.
-func mapGearType(garminType string) string {
-	switch normalizeGarminGearType(garminType) {
-	case "SHOES":
-		return "shoes"
-	case "RUNNING_SHOES":
-		return "shoes.running"
-	case "TRAIL_RUNNING_SHOES":
-		return "shoes.running.trail"
-	case "ROAD_BIKE":
-		return "bike.road"
-	case "MOUNTAIN_BIKE":
-		return "bike.mtb"
-	case "GRAVEL_BIKE":
-		return "bike.gravel"
-	case "BIKE", "E_BIKE":
-		return "bike"
-	case "WETSUIT":
-		return "wetsuit"
-	case "SKIS", "SKI":
-		return "ski"
-	case "SNOWBOARD":
-		return "snowboard"
-	default:
-		// Includes RACKET: the gear schema has no racket type.
-		return "other"
+// garminGearTypes maps the normalized type names of a Garmin export to the
+// gear catalog. The catalog has no type for rackets.
+var garminGearTypes = map[string]string{
+	"SHOES":               "shoes",
+	"RUNNING_SHOES":       "shoes.running",
+	"TRAIL_RUNNING_SHOES": "shoes.running.trail",
+	"BIKE":                "bike",
+	"ROAD_BIKE":           "bike.road",
+	"MOUNTAIN_BIKE":       "bike.mtb",
+	"GRAVEL_BIKE":         "bike.gravel",
+	"E_BIKE":              "bike",
+	"WETSUIT":             "wetsuit",
+	"SKI":                 "ski",
+	"SKIS":                "ski",
+	"SNOWBOARD":           "snowboard",
+	"OTHER":               "other",
+}
+
+// mapGearType returns the catalog type of a Garmin type name. known is false
+// for a name without a counterpart, which becomes "other".
+func mapGearType(garminType string) (key string, known bool) {
+	if key, known = garminGearTypes[normalizeGarminGearType(garminType)]; !known {
+		key = "other"
 	}
+	return key, known
+}
+
+// garminDay returns the day of a date that may carry a time. ok is false if
+// the text is no date.
+func garminDay(text string) (day string, ok bool) {
+	day = strings.TrimSpace(text)
+	if len(day) > len(time.DateOnly) && strings.ContainsRune("T ", rune(day[len(time.DateOnly)])) {
+		day = day[:len(time.DateOnly)]
+	}
+	date, err := time.Parse(time.DateOnly, day)
+	if err != nil || date.Year() == 0 {
+		return "", false
+	}
+	return day, true
 }
 
 // legacyMapGearType reproduces the gear type mapping used before schema gear
@@ -537,7 +567,8 @@ func isSpecificGarminGearType(garminType string) bool {
 	case "RACKET":
 		return true
 	default:
-		return mapGearType(garminType) != "other"
+		gearType, _ := mapGearType(garminType)
+		return gearType != "other"
 	}
 }
 
@@ -555,7 +586,7 @@ type garminGearReimportCorrection struct {
 // existing gear row for rawGarminType.
 func garminGearReimportPlan(rawGarminType string) garminGearReimportCorrection {
 	legacyTypes := []string{legacyMapGearType(normalizeGarminGearType(rawGarminType)), "other"}
-	newType := mapGearType(rawGarminType)
+	newType, _ := mapGearType(rawGarminType)
 	addElectric := normalizeGarminGearType(rawGarminType) == "E_BIKE"
 	var newScope string
 	if gt, ok := gear.LookupGearType(newType); ok {
