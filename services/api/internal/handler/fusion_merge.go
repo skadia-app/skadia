@@ -152,6 +152,13 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
+	// After the sport selection: it may lift an exclusion.
+	if err := applyFusionDisplaySettings(ctx, tx, merged.ID, ids, req.Sport != nil); err != nil {
+		slog.Error("fusion-merge: apply display settings failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to apply display settings", r.URL.Path)
+		return
+	}
+
 	if err := h.mergeFusionStreamsTx(ctx, tx, input, merged.ID); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
