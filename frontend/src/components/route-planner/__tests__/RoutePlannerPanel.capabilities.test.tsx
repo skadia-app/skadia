@@ -91,13 +91,14 @@ function renderPanel(overrides: Partial<RoutePlannerPanelProps> = {}) {
     onProfileChange: vi.fn(),
     onRemoveWaypoint: vi.fn(),
     onReorderWaypoints: vi.fn(),
-    onRecalculateAll: vi.fn(),
+    onRetryFailedLegs: vi.fn(),
     onMakeSegmentOffroad: vi.fn(),
     onToggleHeatmap: vi.fn(),
     onClearRoute: vi.fn(),
     onSave: vi.fn(),
     onSuggest: vi.fn(),
     onClose: vi.fn(),
+    canSave: true,
     ...overrides,
   }
 
@@ -171,9 +172,22 @@ describe('RoutePlannerPanel capability gates', () => {
     expect(screen.queryByLabelText('Fork-Name')).not.toBeInTheDocument()
   })
 
+  it('does not save while the route is being calculated', () => {
+    const waypoints = [
+      { id: 'a', latlng: [0, 0], type: 'start' },
+      { id: 'b', latlng: [1, 1], type: 'end' },
+    ] as RoutePlannerPanelProps['waypoints']
+    const { unmount } = renderPanel({ waypoints, canSave: false })
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    unmount()
+    renderPanel({ waypoints })
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
   it('shows why a segment could not be routed and offers to draw it offroad', () => {
     const onMakeSegmentOffroad = vi.fn()
     const onClearError = vi.fn()
+    const onRetryFailedLegs = vi.fn()
     renderPanel({
       waypoints: [
         { id: 'a', latlng: [0, 0], type: 'start' },
@@ -192,11 +206,14 @@ describe('RoutePlannerPanel capability gates', () => {
       },
       onMakeSegmentOffroad,
       onClearError,
+      onRetryFailedLegs,
     })
 
     expect(screen.getByRole('alert')).toHaveTextContent('Keine Route gefunden')
     fireEvent.click(screen.getByRole('button', { name: 'Offroad-Segment anlegen' }))
     expect(onMakeSegmentOffroad).toHaveBeenCalledWith({ from: 'a', to: 'b' })
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(onRetryFailedLegs).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
     expect(onClearError).toHaveBeenCalled()
   })

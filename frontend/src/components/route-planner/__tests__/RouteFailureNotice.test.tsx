@@ -55,7 +55,10 @@ function routingError(
   return error
 }
 
-function renderNotice(error: RouteCalculationError, props: { badRouterAvailable?: boolean } = {}) {
+function renderNotice(
+  error: RouteCalculationError,
+  props: { badRouterAvailable?: boolean; onRetry?: () => void } = {},
+) {
   const onMakeSegmentOffroad = vi.fn()
   const onDismiss = vi.fn()
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -260,8 +263,19 @@ describe('RouteFailureNotice', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Etwas ist schiefgegangen')
   })
 
-  it('shows nothing when the router is unavailable (a toast says so)', () => {
-    const { container } = renderNotice({ kind: 'unavailable' })
-    expect(container).toBeEmptyDOMElement()
+  it('says that the server has no such router', () => {
+    renderNotice(routingError('unavailable'))
+    expect(screen.getByRole('alert')).toHaveTextContent('BadRouter ist nicht verfügbar')
+  })
+
+  it('offers to calculate failed segments again, but not a saved line', () => {
+    const onRetry = vi.fn()
+    const { unmount } = renderNotice(routingError('timeout'), { onRetry })
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(onRetry).toHaveBeenCalledOnce()
+    unmount()
+
+    renderNotice(routingError('timeout', { source: 'saved_route' }), { onRetry })
+    expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).not.toBeInTheDocument()
   })
 })

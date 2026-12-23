@@ -2701,6 +2701,8 @@
       "failure": {
         "unavailableTitle": "Servizio di routing non raggiungibile",
         "unavailableDescription": "Riprova più tardi.",
+        "routerMissingTitle": "{{router}} non è disponibile",
+        "routerMissingDescription": "Riprova più tardi o scegli un altro router.",
         "timeoutTitle": "Il calcolo ha richiesto troppo tempo",
         "timeoutDescription": "Avvicina i waypoint tra loro o riprova.",
         "errorTitle": "Impossibile calcolare il percorso",
@@ -2718,7 +2720,6 @@
       "profileDefaultsLoadFailed": "Impossibile caricare i default del profilo",
       "notAvailable": "non disponibile",
       "badRouterUnavailable": "BadRouter non disponibile",
-      "recalculateUnavailable": "Questo percorso non può essere ricalcolato con questo profilo ({{reason}}).",
       "elevationMigrationFailed": "Migrazione profilo altimetrico non riuscita",
       "elevationMigrationIncomplete": "Il profilo altimetrico resta incompleto - ricarica la pagina.",
       "invalidSuggestionGeometry": "La geometria della suggestion manca o non è valida",

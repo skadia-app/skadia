@@ -1,6 +1,7 @@
 // Notice of the route planner panel when a route could not be calculated:
 // says why (no way, no routing data, routing service down, took too long,
-// other error) and, for a failed segment, offers to draw it offroad instead.
+// other error) and, for a failed segment, offers to calculate it again or to
+// draw it offroad instead.
 // Without routing data, the notice names the router that has none, and
 // admins get a link (in a new tab, so the planning stays) that adds the area
 // with that router's feature in the Daten tab.
@@ -39,12 +40,21 @@ const FAILURE_TEXT: Record<RoutingFailureStatus, { title: string; description: s
     title: 'routePlanner.panel.failure.errorTitle',
     description: 'routePlanner.panel.failure.errorDescription',
   },
+  unavailable: {
+    title: 'routePlanner.panel.failure.routerMissingTitle',
+    description: 'routePlanner.panel.failure.routerMissingDescription',
+  },
 }
+
+const SECONDARY_BUTTON =
+  'px-2 py-1.5 rounded-md border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-400 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors cursor-pointer'
 
 export interface RouteFailureNoticeProps {
   error: RouteCalculationError
   waypoints: RouteWaypoint[]
   onMakeSegmentOffroad: (key: SegmentKey) => void
+  /** Calculates the failed segments again. */
+  onRetry?: () => void
   onDismiss?: () => void
   /**
    * BadRouter is offered here: with it the planner offers two routers, and
@@ -63,6 +73,7 @@ export default function RouteFailureNotice({
   error,
   waypoints,
   onMakeSegmentOffroad,
+  onRetry,
   onDismiss,
   badRouterAvailable = false,
 }: RouteFailureNoticeProps) {
@@ -77,8 +88,6 @@ export default function RouteFailureNotice({
     enabled: offersAdminLink,
     staleTime: 60_000,
   })
-  // The router being unavailable is announced by a toast already.
-  if (error.kind === 'unavailable') return null
 
   // Admins can add the missing area: the link opens the add dialog of the
   // Daten tab on it, or the Daten tab itself when no point is named. Until
@@ -145,7 +154,7 @@ export default function RouteFailureNotice({
           {t('routePlanner.panel.failure.savedRouteKept')}
         </p>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {offroadSegment && (
           <button
             type="button"
@@ -155,11 +164,12 @@ export default function RouteFailureNotice({
             {t('routePlanner.panel.createOffroadSegment')}
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => onDismiss?.()}
-          className="px-2 py-1.5 rounded-md border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-400 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors cursor-pointer"
-        >
+        {segment && onRetry && (
+          <button type="button" onClick={onRetry} className={SECONDARY_BUTTON}>
+            {t('common.retry')}
+          </button>
+        )}
+        <button type="button" onClick={() => onDismiss?.()} className={SECONDARY_BUTTON}>
           {offroadSegment ? t('routePlanner.panel.cancel') : t('routePlanner.panel.close')}
         </button>
       </div>

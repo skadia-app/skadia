@@ -2,7 +2,8 @@ import { useState, useCallback, useRef } from 'react'
 import type { PlannedRoute, RouteWaypoint, RouteSegment, RouteElevationPoint } from '@/api/routes'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { DEFAULT_ROUTING_PROFILE, readStoredProfile } from './profileNames'
-import type { RouteCalculationError, RoutingEngine } from './routingErrors'
+import type { PendingLeg } from './legWork'
+import type { LegFailure, RouteCalculationError, RoutingEngine } from './routingErrors'
 import type { RouteStats } from './stats'
 
 /** Identifies a segment by its from/to waypoint IDs. */
@@ -19,7 +20,11 @@ export interface RoutePlannerState {
   isIndoor: boolean
   isVirtual: boolean
   isCommute: boolean
-  isCalculating: boolean
+  /** Legs waiting for their line, by leg key. */
+  pendingLegs: Record<string, PendingLeg>
+  /** Legs whose last calculation failed, by leg key. */
+  failedLegs: Record<string, LegFailure>
+  /** The error of a calculation other than that of a leg, see `calculationErrorOf`. */
   calculationError: RouteCalculationError | null
   editingRouteId: string | null
   editingRouteVersion: number | null
@@ -49,7 +54,8 @@ export const INITIAL_STATE: RoutePlannerState = {
   isIndoor: false,
   isVirtual: false,
   isCommute: false,
-  isCalculating: false,
+  pendingLegs: {},
+  failedLegs: {},
   calculationError: null,
   editingRouteId: null,
   editingRouteVersion: null,

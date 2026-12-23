@@ -1,10 +1,8 @@
 import { useCallback } from 'react'
 import type { RouteWaypoint } from '@/api/routes'
-import { assignWaypointTypes } from './geometry'
-import { errorWithoutSegments, involvesWaypoint, isSegment } from './routingErrors'
+import { legKey, legKeys, withPendingLegs, withWaypoints } from './legWork'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, segmentKey } from './stats'
-import type { useRouting } from './useRouting'
 import { joinLegs } from './waypointLegs'
 
 /**
@@ -17,10 +15,12 @@ function withoutImportedMarker(s: RoutePlannerState, wpId: string): RoutePlanner
   const waypoint = s.waypoints.find(w => w.id === wpId)
   // Places picked in the planner have an ID, and the route leads there on purpose.
   const isMarker = !!(waypoint?.poi_name || waypoint?.poi_type) && waypoint.poi_id == null
-  if (!isMarker || s.isCalculating) return null
+  if (!isMarker) return null
   const into = s.segments.find(seg => seg.to_waypoint === wpId)
   const from = s.segments.find(seg => seg.from_waypoint === wpId)
-  const joined = into && from && joinLegs(into, from)
+  // A line that is being replaced is not the current one.
+  if (!into || !from || s.pendingLegs[segmentKey(into)] || s.pendingLegs[segmentKey(from)]) return null
+  const joined = joinLegs(into, from)
   if (!joined) return null
 
   const { [segmentKey(into)]: intoStats, [segmentKey(from)]: fromStats, ...statsCache } = s.statsCache
@@ -33,105 +33,81 @@ function withoutImportedMarker(s: RoutePlannerState, wpId: string): RoutePlanner
   }
 }
 
-export function useWaypointEditing(
-  { getState, updateState }: PlannerActions,
-  { calculateSegment, routeWaypoints }: Pick<ReturnType<typeof useRouting>, 'calculateSegment' | 'routeWaypoints'>,
-) {
+/** The keys of the legs that end or start at a waypoint. */
+function legsAt(waypoints: RouteWaypoint[], wpId: string): string[] {
+  const idx = waypoints.findIndex(w => w.id === wpId)
+  return idx < 0 ? [] : legKeys(waypoints.slice(Math.max(0, idx - 1), idx + 2))
+}
+
+export function useWaypointEditing({ updateState }: PlannerActions) {
   const addWaypoint = useCallback(
-    async (latlng: [number, number], poi?: { id: number; name: string; type: string }) => {
-      const newWp: RouteWaypoint = {
+    (latlng: [number, number], poi?: { id: number; name: string; type: string }) => {
+      const added: RouteWaypoint = {
         id: crypto.randomUUID(),
         latlng,
-        type: 'end', // will be reassigned below
+        type: 'end',
         poi_id: poi?.id,
         poi_name: poi?.name,
         poi_type: poi?.type,
       }
-
-      const s = getState()
-      const updated = assignWaypointTypes([...s.waypoints, newWp])
-      updateState(prev => ({ ...prev, waypoints: updated }))
-      if (updated.length >= 2) {
-        void calculateSegment(updated[updated.length - 2], newWp)
-      }
-    },
-    [calculateSegment, getState, updateState],
-  )
-
-  const removeWaypoint = useCallback(
-    (wpId: string) => {
-      updateState(s => ({
-        // Without the legs of this waypoint when they cannot become one.
-        ...(withoutImportedMarker(s, wpId) ?? {
-          ...s,
-          segments: s.segments.filter(seg => seg.from_waypoint !== wpId && seg.to_waypoint !== wpId),
-          routeStats: null,
-          statsCache: {},
-        }),
-        waypoints: assignWaypointTypes(s.waypoints.filter(w => w.id !== wpId)),
-        // A failure of a segment that no longer exists is no longer shown.
-        calculationError: errorWithoutSegments(s.calculationError, involvesWaypoint(wpId)),
-      }))
-    },
-    [updateState],
-  )
-
-  const moveWaypoint = useCallback(
-    async (wpId: string, newLatlng: [number, number]) => {
-      const s = getState()
-      const newWaypoints = s.waypoints.map(w => (w.id === wpId ? { ...w, latlng: newLatlng } : w))
-      updateState(prev => ({ ...prev, waypoints: newWaypoints }))
-      const idx = newWaypoints.findIndex(w => w.id === wpId)
-      if (idx === -1) return
-      // Return immediately while routing the two neighbours in order.
-      const adjacent = newWaypoints.slice(Math.max(0, idx - 1), idx + 2)
-      void routeWaypoints(adjacent, { endpointsMoved: true })
-    },
-    [routeWaypoints, getState, updateState],
-  )
-
-  const reorderWaypoints = useCallback(
-    (newOrder: RouteWaypoint[]) => {
       updateState(s => {
-        const retyped = assignWaypointTypes(newOrder)
-        // The segments change, so a routing failure of the old order is stale.
-        return {
-          ...s,
-          waypoints: retyped,
-          segments: [],
-          routeStats: null,
-          statsCache: {},
-          calculationError: s.calculationError?.kind === 'routing' ? null : s.calculationError,
-        }
+        const last = s.waypoints.at(-1)
+        const next = withWaypoints(s, [...s.waypoints, added])
+        return last ? withPendingLegs(next, [legKey(last, added)]) : next
       })
     },
     [updateState],
   )
 
-  /** Insert a via waypoint after `afterId`, removing only the affected segment. */
+  const removeWaypoint = useCallback(
+    (wpId: string) => {
+      updateState(s => {
+        const idx = s.waypoints.findIndex(w => w.id === wpId)
+        if (idx < 0) return s
+        const remaining = s.waypoints.filter((_, i) => i !== idx)
+        const joined = withoutImportedMarker(s, wpId)
+        if (joined) return withWaypoints(joined, remaining)
+        const [before, after] = [s.waypoints[idx - 1], s.waypoints[idx + 1]]
+        return withPendingLegs(withWaypoints(s, remaining), before && after ? [legKey(before, after)] : [])
+      })
+    },
+    [updateState],
+  )
+
+  const moveWaypoint = useCallback(
+    (wpId: string, latlng: [number, number]) => {
+      updateState(s => {
+        const waypoints = s.waypoints.map(w => (w.id === wpId ? { ...w, latlng } : w))
+        // The old lines stay visible until the new ones arrive.
+        const legs = legsAt(waypoints, wpId)
+        return legs.length > 0 ? withPendingLegs({ ...s, waypoints }, legs, true) : { ...s, waypoints }
+      })
+    },
+    [updateState],
+  )
+
+  // Legs between waypoints that stay neighbours in the same direction keep their line.
+  const reorderWaypoints = useCallback(
+    (waypoints: RouteWaypoint[]) => {
+      updateState(s => {
+        if (waypoints.every((waypoint, i) => waypoint.id === s.waypoints[i]?.id)) return s
+        const old = new Set(legKeys(s.waypoints))
+        return withPendingLegs(
+          withWaypoints(s, waypoints),
+          legKeys(waypoints).filter(key => !old.has(key)),
+        )
+      })
+    },
+    [updateState],
+  )
+
+  /** Inserts a via waypoint after `afterId`. Placing it with `moveWaypoint` calculates the legs around it. */
   const insertViaWaypoint = useCallback(
     (afterId: string, newWp: RouteWaypoint) => {
       updateState(s => {
         const idx = s.waypoints.findIndex(w => w.id === afterId)
         if (idx < 0 || idx >= s.waypoints.length - 1) return s
-        const nextWp = s.waypoints[idx + 1]
-        const newWaypoints = assignWaypointTypes([
-          ...s.waypoints.slice(0, idx + 1),
-          newWp,
-          ...s.waypoints.slice(idx + 1),
-        ])
-        // Remove only the segment between afterId and nextWp (it will be replaced by two new ones)
-        const newSegments = s.segments.filter(seg => !(seg.from_waypoint === afterId && seg.to_waypoint === nextWp.id))
-        const newCache = { ...s.statsCache }
-        delete newCache[`${afterId}:${nextWp.id}`]
-        return {
-          ...s,
-          waypoints: newWaypoints,
-          segments: newSegments,
-          routeStats: null,
-          statsCache: newCache,
-          calculationError: errorWithoutSegments(s.calculationError, isSegment(afterId, nextWp.id)),
-        }
+        return withWaypoints(s, [...s.waypoints.slice(0, idx + 1), newWp, ...s.waypoints.slice(idx + 1)])
       })
     },
     [updateState],
