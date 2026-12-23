@@ -1025,6 +1025,9 @@ export interface PowerCurveResponse {
   weight_kg?: number | null
 }
 
+/** Costs of one piece of equipment, or the fact that they have no common total. */
+export type GearCosts = GearCostSummary | 'mixedCurrencies'
+
 export interface GearCostSummary {
   gear_id: string
   user_id: string
