@@ -2,7 +2,7 @@
 // cannot draw SVG. For a layer whose tiles the Skadia server loads, the answer
 // says what went wrong between the two servers.
 import { apiFetch } from '@/lib/auth'
-import { loadViewport, INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
+import { lastCamera } from '@/lib/mapViewport'
 import { NO_TILE_STATUSES } from '@/lib/offlineFallbackProbe'
 import { isAuthenticatedTilePath } from '@/lib/mapRequestTransform'
 import { type MapArea, tileInMiddle } from '@/lib/mapLayerArea'
@@ -57,11 +57,11 @@ export function testTileFor(
   { minZoom, maxZoom, tileSize, area }: TestedTiles,
 ): TileCoordinate | null {
   if (area) return tileInMiddle(area, template, minZoom, maxZoom)
-  const viewport = loadViewport()
+  const { center, zoom } = lastCamera()
   // The zoom of the map counts in tiles of 512 pixels, the one of smaller tiles is one higher.
-  const shown = Math.round(viewport?.zoom ?? INITIAL_MAP_ZOOM) + (tileSize === TILE_SIZE ? 1 : 0)
+  const shown = Math.round(zoom) + (tileSize === TILE_SIZE ? 1 : 0)
   const z = clampTileZoom(shown, template, minZoom, maxZoom)
-  return z === null ? null : tileAt(viewport?.center ?? INITIAL_MAP_CENTER, z)
+  return z === null ? null : tileAt(center, z)
 }
 
 function failedStatus(status: number): 'no_tile' | 'server_error' | 'refused' {

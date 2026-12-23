@@ -11,6 +11,7 @@ import {
   type Credit,
   descend,
   identifier,
+  isWebAddress,
   type LayerProblem,
   link,
   onlyOpaque,
@@ -118,7 +119,7 @@ function ownCredit(layer: Element): Credit | null {
   const title = attribution && text(attribution, 'Title')
   if (!title) return null
   const url = link(descend(attribution, 'OnlineResource'))
-  return { title, url: url && /^https?:\/\//i.test(url) && URL.canParse(url) ? url : null }
+  return { title, url: url && isWebAddress(url) ? url : null }
 }
 
 const isUsual = (code: string) => code.toUpperCase() === 'EPSG:3857'

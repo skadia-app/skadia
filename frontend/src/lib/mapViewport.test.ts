@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthSession } from '@/lib/authSession'
-import { beginViewportSession, createViewportWriter, loadViewport, type StoredViewport } from './mapViewport'
+import {
+  beginViewportSession,
+  createViewportWriter,
+  lastCamera,
+  loadViewport,
+  shownArea,
+  type StoredViewport,
+} from './mapViewport'
 
 const api = vi.hoisted(() => vi.fn())
 vi.mock('@/api/client', () => ({ apiClient: api }))
@@ -200,5 +207,24 @@ describe('account viewport', () => {
     api.mockResolvedValueOnce(value)
     await beginViewportSession('account').ready
     expect(loadViewport()).toBeNull()
+  })
+
+  it('gives the section the main map showed last, as large as the window', async () => {
+    vi.stubGlobal('innerWidth', 1024)
+    vi.stubGlobal('innerHeight', 512)
+    const round = () => shownArea().map(side => Math.round(side * 10) / 10)
+    // Without a stored one it is the first view of a new map.
+    expect(lastCamera().zoom).toBe(6)
+    expect(shownArea()[0]).toBeLessThan(10.45)
+    api.mockResolvedValueOnce({ ...viewport, center: [40, 0], zoom: 2 })
+    await beginViewportSession('account').ready
+    // The world is 2048 pixels wide at this zoom level.
+    expect(round()).toEqual([-50, -41, 130, 41])
+    const save = createViewportWriter()
+    save({ ...viewport, center: [400, 0], zoom: 2 })
+    expect(round()).toEqual([-50, -41, 130, 41])
+    save({ ...viewport, center: [170, 0], zoom: 2 })
+    expect(round()).toEqual([80, -41, 180, 41])
+    vi.unstubAllGlobals()
   })
 })

@@ -1,11 +1,19 @@
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MapArea } from '@/lib/mapLayerArea'
 import { emptyLayerForm, type MapLayerForm } from '@/lib/mapLayerForm'
 import { MAP_LAYER_TEMPLATES } from '@/lib/mapLayerTemplates'
 import { formatDateOnly } from '@/lib/taskLabels'
 import MapTemplateField from './MapTemplateField'
+
+const BAVARIA: MapArea = [10.5, 47.5, 12.5, 49]
+const shown = vi.hoisted(() => ({ area: null as MapArea | null }))
+vi.mock('@/hooks/useShownMapArea', () => ({ useShownMapArea: () => shown.area }))
+beforeEach(() => {
+  shown.area = BAVARIA
+})
 
 function Form() {
   const [form, setForm] = useState<MapLayerForm>({
@@ -19,6 +27,9 @@ function Form() {
       <MapTemplateField id="template" form={form} onChange={setForm} />
       <button type="button" onClick={() => setForm({ ...form, url_template: `${form.url_template}?key=1` })}>
         change address
+      </button>
+      <button type="button" onClick={() => setForm({ ...form })}>
+        render again
       </button>
       <output>{JSON.stringify(form)}</output>
     </>
@@ -82,5 +93,28 @@ describe('MapTemplateField', () => {
     fireEvent.click(screen.getByRole('button', { name: 'change address' }))
     expect(screen.getByLabelText('Aus Vorlage (optional)')).toHaveValue('')
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('offers nothing for a section no template covers, and says so', () => {
+    shown.area = [18, 59, 19, 60]
+    render(<Form />)
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(screen.getByText(/gibt es keine Vorlagen/)).toBeInTheDocument()
+  })
+
+  it('keeps the chosen template when the section is another one', () => {
+    render(<Form />)
+    choose('bavariaRockfall')
+    shown.area = [18, 59, 19, 60]
+    fireEvent.click(screen.getByRole('button', { name: 'render again' }))
+    expect(screen.getByRole('combobox')).toHaveValue('bavariaRockfall')
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+  })
+
+  it('claims nothing while the section is not known yet', () => {
+    shown.area = null
+    render(<Form />)
+    expect(screen.queryByText(/gibt es keine Vorlagen/)).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox')).toBeDisabled()
   })
 })

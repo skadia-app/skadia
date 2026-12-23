@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import MapSourcePanel from '@/components/MapSourcePanel'
+import { SearchList } from '@/components/ui/SearchList'
 import { Spinner } from '@/components/ui/Spinner'
 import type { MapLayerRole } from '@/api/mapLayers'
 import type { MapLayerForm } from '@/lib/mapLayerForm'
@@ -14,12 +16,6 @@ const TITLE_CLASS = 'text-sm font-medium text-neutral-700 dark:text-neutral-300'
 const LABEL_CLASS = `block ${TITLE_CLASS}`
 const BUTTON_CLASS =
   'inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed transition-colors cursor-pointer'
-
-/** Most layers shown at once. Large services have thousands. */
-const SHOWN_LAYERS = 100
-
-/** Longest list that is shown without a search field. */
-const SHORT_LIST = 8
 
 /** Problems that leave the address of a layer as the way to add the map. */
 const TRY_BY_HAND: readonly MapServiceProblem['kind'][] = ['unreachable', 'timeout', 'too_large', 'refused']
@@ -70,14 +66,6 @@ interface LayerListProps {
 function LayerList({ service, chosen, onChange }: LayerListProps) {
   const { t } = useTranslation()
   const id = useId()
-  const [query, setQuery] = useState('')
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const matches = service.layers
-    .map((layer, index) => ({ ...layer, index }))
-    .filter(({ title, name, groups }) => {
-      const text = [title, name, ...groups].join(' ').toLowerCase()
-      return words.every(word => text.includes(word))
-    })
   const single = service.layerLimit === 1
   const full = !single && chosen.length >= service.layerLimit
   const isChosen = (index: number) => chosen.some(({ layer }) => layer === index)
@@ -89,69 +77,54 @@ function LayerList({ service, chosen, onChange }: LayerListProps) {
 
   return (
     <>
-      {service.layers.length > SHORT_LIST && (
-        <div className="space-y-1">
-          <label htmlFor={`${id}-search`} className={LABEL_CLASS}>
-            {t('mapService.search')}
-          </label>
-          <input
-            id={`${id}-search`}
-            type="search"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            className={INPUT_CLASS}
-          />
-        </div>
-      )}
       {/* A fieldset otherwise grows with its longest word. */}
-      <fieldset className="min-w-0">
+      <fieldset className="min-w-0 space-y-3">
         <legend className="sr-only">{t('mapService.layers')}</legend>
-        <ul className="max-h-60 overflow-y-auto rounded-md border border-neutral-200 dark:border-neutral-700 divide-y divide-neutral-100 dark:divide-neutral-800">
-          {matches.slice(0, SHOWN_LAYERS).map(layer => {
-            const { index } = layer
+        <SearchList
+          items={service.layers.map((layer, index) => ({ ...layer, index }))}
+          searchText={({ title, name, groups }) => [title, name, ...groups].join(' ')}
+          label={t('mapService.layers')}
+          searchLabel={t('mapService.search')}
+          itemKey={({ index }) => index}
+        >
+          {({ index, ...layer }) => {
             const disabled = layer.problem !== null || (full && !isChosen(index))
             return (
-              <li key={index}>
-                <label
-                  className={`flex items-start gap-2 px-3 py-1.5 text-sm ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <input
-                    type={single ? 'radio' : 'checkbox'}
-                    name={single ? `${id}-layer` : undefined}
-                    checked={isChosen(index)}
-                    disabled={disabled}
-                    onChange={() => toggle(index)}
-                    aria-describedby={`${id}-${index}`}
-                    className="mt-1 accent-accent-DEFAULT"
-                  />
-                  <span className="min-w-0 break-words">
-                    <span
-                      className={
-                        disabled ? 'text-neutral-500 dark:text-neutral-400' : 'text-neutral-900 dark:text-neutral-100'
-                      }
-                    >
-                      {layer.title}
-                    </span>
-                    <span id={`${id}-${index}`} className="block text-xs text-neutral-500 dark:text-neutral-400">
-                      {[...layer.groups, layer.name].join(' › ')}
-                      {layer.isGroup && <span className="block">{t('mapService.group')}</span>}
-                      {layer.problem && (
-                        <span className="block text-amber-700 dark:text-amber-300">
-                          {t(`mapService.layerProblems.${layer.problem}`)}
-                        </span>
-                      )}
-                    </span>
+              <label
+                className={`flex items-start gap-2 px-3 py-1.5 text-sm ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+              >
+                <input
+                  type={single ? 'radio' : 'checkbox'}
+                  name={single ? `${id}-layer` : undefined}
+                  checked={isChosen(index)}
+                  disabled={disabled}
+                  onChange={() => toggle(index)}
+                  aria-describedby={`${id}-${index}`}
+                  className="mt-1 accent-accent-DEFAULT"
+                />
+                <span className="min-w-0 break-words">
+                  <span
+                    className={
+                      disabled ? 'text-neutral-500 dark:text-neutral-400' : 'text-neutral-900 dark:text-neutral-100'
+                    }
+                  >
+                    {layer.title}
                   </span>
-                </label>
-              </li>
+                  <span id={`${id}-${index}`} className="block text-xs text-neutral-500 dark:text-neutral-400">
+                    {[...layer.groups, layer.name].join(' › ')}
+                    {layer.isGroup && <span className="block">{t('mapService.group')}</span>}
+                    {layer.problem && (
+                      <span className="block text-amber-700 dark:text-amber-300">
+                        {t(`mapService.layerProblems.${layer.problem}`)}
+                      </span>
+                    )}
+                  </span>
+                </span>
+              </label>
             )
-          })}
-        </ul>
+          }}
+        </SearchList>
       </fieldset>
-      <p role="status" className="empty:mb-0 text-xs text-neutral-500 dark:text-neutral-400">
-        {matches.length === 0 && t('mapService.noMatch')}
-        {matches.length > SHOWN_LAYERS && t('mapService.more', { count: matches.length - SHOWN_LAYERS })}
-      </p>
       {(single || full) && (
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {t('mapService.limit', { count: service.layerLimit })}
@@ -298,12 +271,8 @@ export default function MapServiceField({ id, form, onChange }: MapServiceFieldP
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<MapServiceResult | null>(null)
   const [chosen, setChosen] = useState<ChosenLayer[]>([])
-  /** The address that was filled in. After the form is changed the note about it is gone. */
-  const [applied, setApplied] = useState<string | null>(null)
   const abort = useRef<AbortController | null>(null)
   const addressField = useRef<HTMLInputElement>(null)
-  const details = useRef<HTMLDetailsElement>(null)
-  const summary = useRef<HTMLElement>(null)
   useEffect(() => () => abort.current?.abort(), [])
 
   const service = result && 'service' in result ? result.service : null
@@ -328,20 +297,10 @@ export default function MapServiceField({ id, form, onChange }: MapServiceFieldP
     setResult(loaded)
   }
 
-  function fill(filled: MapLayerForm<'raster_tiles'>) {
-    onChange(filled)
-    setApplied(filled.url_template)
-    if (details.current) details.current.open = false
-    summary.current?.focus()
-  }
-
   return (
-    <div className="space-y-1">
-      <details ref={details}>
-        <summary ref={summary} className={`${TITLE_CLASS} cursor-pointer`}>
-          {t('mapService.title')}
-        </summary>
-        <div className="mt-2 space-y-3 rounded-lg border border-neutral-200 dark:border-neutral-700 p-3">
+    <MapSourcePanel title={t('mapService.title')} form={form} onChange={onChange}>
+      {fill => (
+        <>
           <div className="space-y-1">
             <label htmlFor={id} className={LABEL_CLASS}>
               {t('mapService.address')}
@@ -406,13 +365,8 @@ export default function MapServiceField({ id, form, onChange }: MapServiceFieldP
               )}
             </>
           )}
-        </div>
-      </details>
-      <p role="status" className="empty:mb-0 text-xs text-neutral-500 dark:text-neutral-400">
-        {applied !== null &&
-          form.url_template === applied &&
-          t('mapService.applied', { test: t('mapLayers.address.test') })}
-      </p>
-    </div>
+        </>
+      )}
+    </MapSourcePanel>
   )
 }

@@ -1,7 +1,9 @@
 import { apiClient } from '@/api/client'
 import { authSession } from '@/lib/authSession'
 import { VIEW_MODES, type ViewMode } from '@/lib/mapFilterState'
+import { type MapArea, MAX_LATITUDE, MAX_LONGITUDE } from '@/lib/mapLayerArea'
 import type { BaseStyle } from '@/lib/mapStyles'
+import { latToWorldY, lngToWorldX, worldXToLng, worldYToLat } from '@/lib/webMercator'
 
 const LEGACY_VIEWPORT_KEY = 'skadia-map-viewport'
 const ENDPOINT = '/settings/map-viewport'
@@ -62,6 +64,27 @@ function valid(value: unknown): value is StoredViewport {
 /** Account-bound, transient snapshot. Never reads coordinates from browser storage. */
 export function loadViewport(): StoredViewport | null {
   return current(active) && active.viewport ? copy(active.viewport) : null
+}
+
+/** What the main map showed last, at first what a new map shows. */
+export function lastCamera(): Pick<StoredViewport, 'center' | 'zoom'> {
+  return loadViewport() ?? { center: INITIAL_MAP_CENTER, zoom: INITIAL_MAP_ZOOM }
+}
+
+/** The section the main map showed last, as large as the window. It ends at the date line. */
+export function shownArea(): MapArea {
+  const { center, zoom } = lastCamera()
+  // The zoom of the map counts in tiles of 512 pixels, that of world pixels in smaller ones.
+  const z = zoom + 1
+  const x = lngToWorldX(((((center[0] + 180) % 360) + 360) % 360) - 180, z)
+  const y = latToWorldY(Math.min(MAX_LATITUDE, Math.max(-MAX_LATITUDE, center[1])), z)
+  const [right, down] = [window.innerWidth / 2, window.innerHeight / 2]
+  return [
+    Math.max(-MAX_LONGITUDE, worldXToLng(x - right, z)),
+    Math.max(-MAX_LATITUDE, worldYToLat(y + down, z)),
+    Math.min(MAX_LONGITUDE, worldXToLng(x + right, z)),
+    Math.min(MAX_LATITUDE, worldYToLat(y - down, z)),
+  ]
 }
 
 function scheduleSave(state: ViewportSession) {
