@@ -10,6 +10,7 @@ export interface ImportLogEntry {
   status: string
   activity_id?: string
   error_msg?: string
+  skip_reason?: string
   duration_ms?: number
   metadata?: Record<string, unknown>
   import_type?: string

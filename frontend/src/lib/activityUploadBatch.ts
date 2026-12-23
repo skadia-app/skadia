@@ -80,7 +80,7 @@ function stringField(record: Record<string, unknown> | undefined, key: string): 
  * Response shapes written by the handler:
  *  - `{status: 'duplicate', activity_id}`: file already imported
  *  - `{status: 'enriched' | 'replaced', activity_id}`: existing activity updated
- *  - `{status: 'completed', data_type: 'non_activity', fit_type}`: monitoring FIT, no activity
+ *  - `{status: 'completed', data_type: 'non_activity', fit_type, skip_reason?}`: monitoring FIT, no activity
  *  - `{activity: {id, ...}, warnings?}`: new single-session activity
  *  - activity object (`id`) or `{parent_id}`: new multisport activity
  */
@@ -91,7 +91,7 @@ export function classifyUploadResponse(response: unknown): UploadOutcome {
   }
   const status = stringField(body, 'status')
   if (status === 'completed' && stringField(body, 'data_type') === 'non_activity') {
-    return { state: 'processed' }
+    return { state: stringField(body, 'skip_reason') === 'duplicate' ? 'duplicate' : 'processed' }
   }
   if (status === 'enriched' || status === 'replaced') {
     return { state: 'updated', activityId: stringField(body, 'activity_id') }

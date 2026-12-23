@@ -37,6 +37,21 @@ const reasonKeys = new Map([
   ['source unavailable', 'sourceUnavailable'],
 ])
 
+const skipReasonKeys = new Map([
+  ['duplicate', 'alreadyPresent'],
+  ['duplicate_corrected', 'alreadyPresentCorrected'],
+  ['date_filtered', 'dateFiltered'],
+  ['date_parse_error', 'dateUnreadable'],
+  ['format_unsupported', 'formatUnsupported'],
+  ['not_activity_type', 'notActivity'],
+  ['sport_type_error', 'sportUnknown'],
+  ['limit_reached', 'limitReached'],
+  ['no_geometry', 'noGeometry'],
+  ['no_data', 'noData'],
+  ['disabled', 'disabled'],
+  ['workshop_preview_required', 'workshopReview'],
+])
+
 const problemReasons = new Map([
   ['privacy_zones_invalid', 'privacy zones not recognized'],
   ['storage_quota_exceeded', 'storage quota exceeded'],
@@ -69,6 +84,12 @@ export function importRequestReason(error: unknown): string | undefined {
   if (error instanceof TypeError || (error instanceof Error && error.message === 'Network error'))
     return 'network error'
   return undefined
+}
+
+/** Why a file was skipped, or undefined if the server gave no known reason. */
+export function importSkipReasonLabel(reason: string | undefined, t: TFunction): string | undefined {
+  const key = reason && skipReasonKeys.get(reason)
+  return key ? t(`importsPage.hub.skipReasons.${key}`) : undefined
 }
 
 export function importReasonLabel(reason: string | undefined, t: TFunction): string {

@@ -4230,10 +4230,24 @@
         "pending": "Pending",
         "processing": "Processing",
         "completed": "Done",
-        "skipped": "Duplicate",
+        "skipped": "Skipped",
         "queued": "Review",
         "error": "Error",
         "unknownCode": "Unknown status"
+      },
+      "skipReasons": {
+        "alreadyPresent": "Already present",
+        "alreadyPresentCorrected": "Already present, details corrected",
+        "dateFiltered": "Outside the selected period",
+        "dateUnreadable": "Unreadable date",
+        "formatUnsupported": "Unsupported file format",
+        "notActivity": "Not an activity",
+        "sportUnknown": "Unknown sport",
+        "limitReached": "Limit reached",
+        "noGeometry": "No track data",
+        "noData": "No usable data",
+        "disabled": "Disabled on the device",
+        "workshopReview": "Check the match in the workshop"
       },
       "elapsed": {
         "seconds": "{{count}} s ago",

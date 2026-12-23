@@ -20,7 +20,7 @@ import {
   Inbox,
 } from 'lucide-react'
 import { useImportQueue, useImportHistory } from '@/hooks/useImportLog'
-import { importReasonLabel } from '@/lib/importDiagnostics'
+import { importReasonLabel, importSkipReasonLabel } from '@/lib/importDiagnostics'
 import type { ImportLogEntry } from '@/api/imports'
 import { fetchImportQueueCount } from '@/api/importQueue'
 import { ImportUploadPanel } from '@/components/ImportHub'
@@ -577,6 +577,7 @@ interface HistoryRowProps {
 function HistoryRow({ entry, index, isExpanded, onToggleExpand }: HistoryRowProps) {
   const { t, i18n } = useTranslation()
   const hasError = !!entry.error_msg
+  const skipReason = entry.status === 'skipped' ? importSkipReasonLabel(entry.skip_reason, t) : undefined
 
   return (
     <>
@@ -607,6 +608,7 @@ function HistoryRow({ entry, index, isExpanded, onToggleExpand }: HistoryRowProp
               </button>
             )}
           </div>
+          {skipReason && <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipReason}</p>}
         </td>
 
         {/* Duration */}

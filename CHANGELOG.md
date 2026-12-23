@@ -96,6 +96,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Merging equipment shows a preview first: what moves, what is combined and what stands in the way. `POST /api/v1/gear/{id}/merge` now requires the `digest` returned by `POST /api/v1/gear/{id}/merge/preview`.
 - Equipment imports report every item, part and assignment they could not match with certainty, with the original text, instead of guessing. Same-named items stay separate, parts are offered for review, and importing the same export again creates no duplicates.
 - Imports recognise more part types and accept exports with missing columns. Shoes, helmets and other gear recorded next to a bike are offered for the activity, and an activity whose recording already has a bike does not get a second one.
+- The import history shows why a file was skipped, for example because it is already present, disabled on the device or outside the selected period. Before, every skipped file was called a duplicate.
 - FIT files that add nothing count as skipped in the import history: a course or segment that is already present, a segment that is disabled on the device, and a sensor file or workout without usable data. The response to such an upload contains `skip_reason`.
 
 ### Removed
