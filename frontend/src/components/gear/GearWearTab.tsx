@@ -5,10 +5,9 @@ import { useTranslation } from 'react-i18next'
 import { listServiceEvents, listServiceIntervals } from '@/api/gear'
 import type { Gear, GearComponent, GearServiceEvent, GearServiceInterval } from '@/api/types'
 import { formatDuration } from '@/lib/utils'
-import { formatUsageMetricValue } from '@/lib/gearUsageMetrics'
+import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import type { UnitFormatOptions } from '@/lib/units'
+import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
 
 interface GearWearTabProps {
   item: Gear
@@ -85,7 +84,7 @@ export default function GearWearTab({ item }: GearWearTabProps) {
         itemId={item.id}
         rows={intervalRows}
         isLoading={intervalsLoading}
-        unitOptions={unitFormatters.options}
+        unitFormatters={unitFormatters}
       />
       <RecentServiceEvents itemId={item.id} rows={recentEvents} isLoading={eventsLoading} locale={i18n.language} />
     </div>
@@ -96,7 +95,7 @@ function ServiceIntervalOverview({
   itemId,
   rows,
   isLoading,
-  unitOptions,
+  unitFormatters,
 }: {
   itemId: string
   rows: Array<{
@@ -106,7 +105,7 @@ function ServiceIntervalOverview({
     ratio: number
   }>
   isLoading: boolean
-  unitOptions: UnitFormatOptions
+  unitFormatters: UnitFormatters
 }) {
   const { t } = useTranslation()
   return (
@@ -142,8 +141,8 @@ function ServiceIntervalOverview({
                       {row.component.name} - {displayServiceIntervalName(row.interval.name, t)}
                     </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {formatUsageMetricValue(row.interval.metric_key, row.currentValue, unitOptions)} /{' '}
-                      {formatUsageMetricValue(row.interval.metric_key, row.interval.interval_value, unitOptions)}
+                      {formatUsageMetric(row.interval.metric_key, row.currentValue, unitFormatters)} /{' '}
+                      {formatUsageMetric(row.interval.metric_key, row.interval.interval_value, unitFormatters)}
                     </div>
                   </div>
                   <span

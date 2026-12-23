@@ -6538,6 +6538,17 @@
     }
   },
   "workshop": {
+    "care": {
+      "metrics": {
+        "distance_m": "Distanz",
+        "moving_time_s": "Bewegungszeit",
+        "elapsed_time_s": "Verstrichene Zeit",
+        "elevation_gain_m": "Höhenmeter",
+        "elevation_loss_m": "Abstieg",
+        "use_days": "Einsatztage",
+        "elapsed_days": "Kalendertage"
+      }
+    },
     "editor": {
       "decimalReading": "Gelesen als {{value}}"
     }

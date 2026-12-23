@@ -75,9 +75,9 @@ describe('MaintenanceAlerts', () => {
     expect(swapLink).toHaveAttribute('href', '/gear/g1?tab=components&component=c1')
     expect(checkLink).toHaveAttribute('href', '/gear/g1?tab=components&component=c2')
     expect(screen.getByText('Tauschen: 279.6 mi / 310.7 mi')).toBeInTheDocument()
-    expect(screen.getByText('Prüfen: 12 h / 10 h')).toBeInTheDocument()
+    expect(screen.getByText('Prüfen: 12 hr / 10 hr')).toBeInTheDocument()
     expect(swapLink).toHaveTextContent('90%')
-    expect(checkLink).toHaveTextContent('2 h überfällig')
+    expect(checkLink).toHaveTextContent('2 hr überfällig')
   })
 
   it('shows overdue amounts in the selected units and keeps a one-second threshold visible', async () => {
@@ -134,7 +134,7 @@ describe('MaintenanceAlerts', () => {
     renderAlerts()
 
     const cassette = await screen.findByRole('link', { name: /Test cassette/ })
-    expect(cassette).toHaveTextContent('1 h / 1 min')
+    expect(cassette).toHaveTextContent('1 hr / 1 min')
     expect(cassette).toHaveTextContent('Overdue by 59 min')
   })
 

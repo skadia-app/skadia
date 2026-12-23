@@ -1,4 +1,4 @@
-import { formatUsageMetricValue, type ServiceMetricKey } from '@/lib/gearUsageMetrics'
+import { formatUsageMetric, type IntervalMetric } from '@/lib/gearUsageMetrics'
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import {
   distanceFromDisplayValue,
@@ -10,6 +10,8 @@ import {
   type UnitSystem,
 } from '@/lib/units'
 import type { TFunction } from 'i18next'
+
+type ServiceMetricKey = IntervalMetric | 'elapsed_time_s'
 
 export function formatGearUsageMetricValue(
   metric: string,
@@ -28,7 +30,7 @@ export function formatGearUsageMetricValue(
     case 'lift_descent_m':
       return unitFormatters.formatElevation(value)
     default:
-      return formatUsageMetricValue(metric, value, unitFormatters.options)
+      return formatUsageMetric(metric, value, unitFormatters)
   }
 }
 

@@ -6538,6 +6538,17 @@
     }
   },
   "workshop": {
+    "care": {
+      "metrics": {
+        "distance_m": "Distanza",
+        "moving_time_s": "Tempo in movimento",
+        "elapsed_time_s": "Tempo trascorso",
+        "elevation_gain_m": "Dislivello positivo",
+        "elevation_loss_m": "Dislivello negativo",
+        "use_days": "Giorni di utilizzo",
+        "elapsed_days": "Giorni di calendario"
+      }
+    },
     "editor": {
       "decimalReading": "Letto come {{value}}"
     }

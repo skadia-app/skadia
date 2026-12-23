@@ -11,17 +11,29 @@ import {
   deleteServiceInterval,
 } from '@/api/gear'
 import type { GearStatus, GearServiceEvent, GearServiceInterval } from '@/api/types'
-import { PRODUCTIVE_SERVICE_METRICS, USAGE_METRIC_LABELS, type ServiceMetricKey } from '@/lib/gearUsageMetrics'
+import {
+  formatUsageMetric,
+  intervalMetrics,
+  isWholeMetric,
+  metricInput,
+  usageMetricLabels,
+  type IntervalMetric,
+} from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatDateShort } from './formatDate'
-import {
-  formatGearUsageMetricValue,
-  gearMetricInputPlaceholder,
-  gearMetricInputToBase,
-  gearMetricInputUnit,
-  serviceMetricInputStep,
-} from './gearMetrics'
+
+const wholeUnits = { activity_count: 'gearPages.service.units.count', elapsed_days: 'gearPages.service.units.days' }
+
+/** Example limits shown in the empty field. */
+const typicalLimits: Record<IntervalMetric, number> = {
+  distance_m: 500_000,
+  elevation_gain_m: 5000,
+  elevation_loss_m: 5000,
+  moving_time_s: 180_000,
+  activity_count: 20,
+  elapsed_days: 90,
+}
 
 export default function ServiceEventsPanel({ componentId, status }: { componentId: string; status: GearStatus }) {
   const { t, i18n } = useTranslation()
@@ -36,8 +48,9 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
   const [notes, setNotes] = useState('')
   const [selectedIntervalId, setSelectedIntervalId] = useState('')
   const [intervalName, setIntervalName] = useState('')
-  const [intervalMetric, setIntervalMetric] = useState<ServiceMetricKey>('moving_time_s')
+  const [intervalMetric, setIntervalMetric] = useState<IntervalMetric>('moving_time_s')
   const [intervalValue, setIntervalValue] = useState('')
+  const input = metricInput(intervalMetric, unitFormatters.options.units)
 
   const { data: events, isLoading } = useQuery({
     queryKey: ['service-events', componentId],
@@ -87,10 +100,10 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
   const addIntervalMut = useMutation({
     mutationFn: () =>
       createServiceInterval(componentId, {
-        name: intervalName.trim() || USAGE_METRIC_LABELS[intervalMetric],
+        name: intervalName.trim() || t(usageMetricLabels[intervalMetric]),
         metric_key: intervalMetric,
         interval_type: intervalMetric,
-        interval_value: gearMetricInputToBase(intervalMetric, intervalValue, unitFormatters.options.units),
+        interval_value: input.value(intervalValue),
         is_recurring: true,
       }),
     onSuccess: () => {
@@ -138,7 +151,7 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
               className="inline-flex items-center gap-1 rounded bg-neutral-100 dark:bg-neutral-800 px-2 py-1 text-xs text-neutral-600 dark:text-neutral-300"
             >
               {displayServiceIntervalName(interval.name, t)}:{' '}
-              {formatGearUsageMetricValue(interval.metric_key, interval.interval_value, unitFormatters)}
+              {formatUsageMetric(interval.metric_key, interval.interval_value, unitFormatters)}
               <button
                 onClick={() => deleteIntervalMut.mutate(interval.id)}
                 disabled={deleteIntervalMut.isPending}
@@ -171,12 +184,12 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
               </span>
               <select
                 value={intervalMetric}
-                onChange={e => setIntervalMetric(e.target.value as ServiceMetricKey)}
+                onChange={e => setIntervalMetric(e.target.value as IntervalMetric)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               >
-                {PRODUCTIVE_SERVICE_METRICS.map(metric => (
+                {intervalMetrics.map(metric => (
                   <option key={metric} value={metric}>
-                    {USAGE_METRIC_LABELS[metric]}
+                    {t(usageMetricLabels[metric])}
                   </option>
                 ))}
               </select>
@@ -184,15 +197,16 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
             <label className="space-y-1">
               <span className="block text-xs text-neutral-500 dark:text-neutral-400">
                 {t('gearPages.service.valueWithUnit', {
-                  unit: gearMetricInputUnit(intervalMetric, unitFormatters.options.units, t),
+                  unit:
+                    input.unit ?? t(wholeUnits[intervalMetric === 'elapsed_days' ? 'elapsed_days' : 'activity_count']),
                 })}
               </span>
               <input
                 type="number"
                 value={intervalValue}
                 onChange={e => setIntervalValue(e.target.value)}
-                placeholder={gearMetricInputPlaceholder(intervalMetric, unitFormatters.options.units)}
-                step={serviceMetricInputStep(intervalMetric)}
+                placeholder={input.text(typicalLimits[intervalMetric])}
+                step={isWholeMetric(intervalMetric) ? '1' : 'any'}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               />
             </label>
@@ -206,7 +220,7 @@ export default function ServiceEventsPanel({ componentId, status }: { componentI
             </button>
             <button
               onClick={() => addIntervalMut.mutate()}
-              disabled={!intervalValue || addIntervalMut.isPending}
+              disabled={!(input.value(intervalValue) > 0) || addIntervalMut.isPending}
               className="px-2.5 py-1 rounded text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {t('gearPages.actions.save')}

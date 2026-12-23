@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchMaintenanceAlerts } from '@/api/gear'
 import type { MaintenanceAlert } from '@/api/types'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
-import { formatUsageMetricValue } from '@/lib/gearUsageMetrics'
+import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { UnitFormatOptions } from '@/lib/units'
@@ -116,7 +116,7 @@ function formatAlertValue(metric: string, value: number, options: UnitFormatOpti
     const minutes = roundToTenth(value / 60)
     if (minutes < 60) return formatTimeUnit(minutes, 'minute', options)
   }
-  return formatUsageMetricValue(metric, value, options)
+  return formatUsageMetric(metric, value, { options })
 }
 
 function roundToTenth(value: number): number {

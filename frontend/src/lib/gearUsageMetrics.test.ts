@@ -1,31 +1,72 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { i18n } from '@/i18n/i18n'
-import { USAGE_METRIC_LABELS, formatUsageMetricValue } from './gearUsageMetrics'
+import { describe, expect, it } from 'vitest'
+import {
+  balanceMetrics,
+  counterMetrics,
+  formatUsageMetric,
+  intervalMetrics,
+  limitMetric,
+  formatMetricInput,
+  metricInput,
+  readingMetrics,
+  rotationMetrics,
+} from './gearUsageMetrics'
 
-describe('gearUsageMetrics', () => {
-  afterEach(async () => {
-    await i18n.changeLanguage('de')
+const metric = { options: { locale: 'en-US', units: 'metric' } } as const
+const imperial = { options: { locale: 'en-US', units: 'imperial' } } as const
+
+describe('usage metrics', () => {
+  it('offers calendar days as a limit only and uses not for rotations', () => {
+    expect(counterMetrics).not.toContain('elapsed_days')
+    expect(intervalMetrics).toContain('elapsed_days')
+    expect(rotationMetrics).not.toContain('activity_count')
   })
 
-  it('localizes metric labels without changing stable metric keys', async () => {
-    await i18n.changeLanguage('en')
-
-    expect(USAGE_METRIC_LABELS.distance_m).toBe('Distance')
-    expect(USAGE_METRIC_LABELS.elapsed_days).toBe('Days since service')
+  it('reports days of use without taking a balance or a limit for them', () => {
+    expect(readingMetrics).toEqual([...counterMetrics, 'use_days'])
+    for (const entered of [balanceMetrics, intervalMetrics, rotationMetrics]) expect(entered).not.toContain('use_days')
+    expect(formatUsageMetric('use_days', 12, metric)).toBe('12 days')
   })
 
-  it('formats metric values with the active language number format', async () => {
-    await i18n.changeLanguage('de')
-    expect(formatUsageMetricValue('distance_m', 1500)).toBe('1,5 km')
-
-    await i18n.changeLanguage('en')
-    expect(formatUsageMetricValue('distance_m', 1500)).toBe('1.5 km')
+  it('counts hours as moving time and keeps recorded elapsed time readable', () => {
+    for (const offered of [intervalMetrics, rotationMetrics, balanceMetrics]) {
+      expect(offered).toContain('moving_time_s')
+      expect(offered).not.toContain('elapsed_time_s')
+    }
+    expect(counterMetrics).toContain('elapsed_time_s')
+    expect(limitMetric('elapsed_time_s')).toBe('moving_time_s')
+    expect(limitMetric('distance_m')).toBe('distance_m')
   })
 
-  it('formats stored SI distance and elevation values with imperial display units when requested', async () => {
-    await i18n.changeLanguage('en')
+  it.each([
+    ['distance_m', 1609.344, metric, '1.6 km'],
+    ['distance_m', 1609.344, imperial, '1.0 mi'],
+    ['elevation_gain_m', 100, imperial, '328 ft'],
+    ['moving_time_s', 0, metric, '0 min'],
+    ['moving_time_s', 2, metric, '2 sec'],
+    ['moving_time_s', 59.96, metric, '1 min'],
+    ['moving_time_s', 1500, metric, '25 min'],
+    ['moving_time_s', 3599, metric, '1 hr'],
+    ['moving_time_s', 5400, metric, '1.5 hr'],
+    ['elapsed_days', 1, metric, '1 day'],
+    ['activity_count', 1234, metric, '1,234'],
+    ['distance_m', undefined, metric, '—'],
+  ] as const)('formats %s %s', (key, value, units, text) => {
+    expect(formatUsageMetric(key, value, units)).toBe(text)
+  })
 
-    expect(formatUsageMetricValue('distance_m', 1609.344, { locale: 'en-US', units: 'imperial' })).toBe('1.0 mi')
-    expect(formatUsageMetricValue('elevation_gain_m', 100, { locale: 'en-US', units: 'imperial' })).toBe('328 ft')
+  it('shows converted limits without conversion digits and keeps the stored value while unchanged', () => {
+    const input = metricInput('distance_m', 'imperial')
+    expect(input.text(500_000)).toBe('310.686')
+    expect(input.value('310.686', 500_000)).toBe(500_000)
+    expect(input.value('311', 500_000)).toBeCloseTo(311 * 1609.344)
+    // A share equal to the opening balance it belongs to, entered by the text shown for that.
+    expect(input.value(input.text(750_000), undefined, 750_000)).toBe(750_000)
+    expect(formatMetricInput('distance_m', 750_000, { units: 'imperial', locale: 'en' })).toBe('466.028\u00a0mi')
+  })
+
+  it('keeps a short duration readable in hours', () => {
+    const input = metricInput('moving_time_s', 'metric')
+    expect(input.text(5)).toBe('0.00139')
+    expect(input.value(input.text(5), 5)).toBe(5)
   })
 })
