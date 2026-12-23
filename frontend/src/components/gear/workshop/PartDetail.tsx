@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronLeft, Ellipsis, Link2, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronLeft, Ellipsis, Link2, Wrench, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useWorkshop, type WorkshopFilters, type WorkshopQuery, type WorkshopRow } from '@/api/workshop'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -23,6 +23,7 @@ import {
   type WorkshopPartChange,
   type WorkshopPartIntent,
   type WorkshopPartMaintenance,
+  type WorkshopPartTask,
 } from './partPresentation'
 import { secondaryClass, inlineLinkClass, primaryClass } from './controls'
 import type { WorkshopSelection } from './selection'
@@ -233,6 +234,11 @@ export function PartDetail({
                   {t('workshop.parts.actions.mount')}
                 </button>
               )}
+              <ServiceAction
+                className={`${swaps ? primaryClass : secondaryClass} ${mainAction}`}
+                tasks={maintenance?.tasks.filter(task => task.state !== 'measurement') ?? []}
+                onService={taskId => onChange?.('service', row, taskId)}
+              />
             </div>
           )}
           <DropdownMenu>
@@ -267,6 +273,47 @@ export function PartDetail({
         {row.fill && <PartFill fill={row.fill} zone={zone} />}
       </div>
     </article>
+  )
+}
+
+/** Records maintenance; with several tasks it asks which one. */
+function ServiceAction({
+  className,
+  tasks,
+  onService,
+}: {
+  className: string
+  tasks: readonly WorkshopPartTask[]
+  onService: (taskId?: string) => void
+}) {
+  const { t } = useTranslation()
+  const label = (
+    <>
+      <Wrench className="size-4" aria-hidden="true" />
+      {t('workshop.care.actions.addWork')}
+    </>
+  )
+  if (tasks.length <= 1)
+    return (
+      <button type="button" className={className} onClick={() => onService(tasks[0]?.id)}>
+        {label}
+      </button>
+    )
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className={className}>
+          {label}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {tasks.map(task => (
+          <DropdownMenuItem key={task.id} onSelect={() => onService(task.id)}>
+            {task.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

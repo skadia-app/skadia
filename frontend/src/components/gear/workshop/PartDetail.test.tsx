@@ -16,6 +16,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { i18n } from '@/i18n/i18n'
 import { PartDetail, type PartDetailProps } from './PartDetail'
 import { PartMaintenance } from './PartMaintenance'
+import type { WorkshopPartMaintenance } from './partPresentation'
 import { useWorkshopSelection } from './selection'
 
 const hooks = vi.hoisted(() => ({ workshop: vi.fn() }))
@@ -164,6 +165,28 @@ afterEach(() => {
   hooks.workshop.mockReset()
 })
 
+it('shows the part with number and current place, offering swap but no past entry in today’s view', async () => {
+  respond()
+  show('', { onChange: vi.fn() })
+  expect(screen.getByRole('heading', { name: /Front tire\s*#42/ })).toBeTruthy()
+  expect(status()).toBe('Mounted · First bicycle · Rear')
+  expect(screen.getByText(/^Since /)).toBeTruthy()
+  const actions = screen.getByRole('button', { name: /^swap$/i }).parentElement?.parentElement
+  expect(
+    [...(actions?.querySelectorAll('button') ?? [])].map(
+      button => button.getAttribute('aria-label') ?? button.textContent,
+    ),
+  ).toEqual(['Swap', 'Log maintenance', 'More actions for Front tire'])
+  // The main actions keep their labels on one line and wrap as a pair beside the menu on a narrow panel.
+  const main = screen.getByRole('button', { name: /^swap$/i }).parentElement
+  expect(main).toHaveClass('flex-wrap')
+  expect(main).not.toContainElement(screen.getByRole('button', { name: 'More actions for Front tire' }))
+  for (const name of [/^swap$/i, /^log maintenance$/i])
+    expect(screen.getByRole('button', { name })).toHaveClass('whitespace-nowrap')
+  expect(screen.queryByRole('button', { name: /add a past entry/i })).toBeNull()
+  expect(screen.queryByRole('tab', { name: /^measurements$/i })).toBeNull()
+})
+
 it('names the position with the layout of the equipment holding the part when the page names none', () => {
   const pedals: WorkshopRow = { ...tire, today: location('first-bike', mountedSecond, 'pedals') }
   respond(pedals)
@@ -243,6 +266,56 @@ it('announces loading instead of an empty detail', () => {
   hooks.workshop.mockReturnValue({ data: undefined, isError: false })
   show()
   expect(screen.getByRole('status').textContent).toMatch(/loading parts/i)
+})
+
+it('gets the service action by keyboard, choosing the task explicitly when there are several', async () => {
+  respond()
+  const onChange = vi.fn()
+  const user = userEvent.setup()
+  const maintenance: WorkshopPartMaintenance = {
+    tasks: [
+      { id: 'check', label: 'Inspect tread', state: 'overdue' },
+      { id: 'replace', label: 'Replace tire', state: 'upcoming' },
+      { id: 'tread', label: 'Tread depth', state: 'measurement' },
+    ],
+  }
+  show('', { onChange, maintenance })
+  const service = screen.getByRole('button', { name: /^log maintenance$/i })
+  service.focus()
+  await user.keyboard('{Enter}')
+  const menu = await screen.findByRole('menu')
+  expect(
+    within(menu)
+      .getAllByRole('menuitem')
+      .map(item => item.textContent),
+  ).toEqual(['Inspect tread', 'Replace tire'])
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(
+    'service',
+    expect.objectContaining({ name: 'Front tire' }),
+    'replace',
+  )
+})
+
+it('offers the single open task directly and keeps the other actions in the labelled more menu', async () => {
+  respond()
+  const onChange = vi.fn()
+  const user = userEvent.setup()
+  show('', { onChange, maintenance: { tasks: [{ id: 'check', label: 'Inspect tread', state: 'due' }] } })
+  await user.click(screen.getByRole('button', { name: /^log maintenance$/i }))
+  expect(onChange).toHaveBeenLastCalledWith('service', expect.objectContaining({ name: 'Front tire' }), 'check')
+  const more = screen.getByRole('button', { name: 'More actions for Front tire' })
+  more.focus()
+  await user.keyboard('{Enter}')
+  const menu = await screen.findByRole('menu')
+  expect(
+    within(menu)
+      .getAllByRole('menuitem')
+      .map(item => item.textContent),
+  ).toEqual(['Plan maintenance', 'Transfer', 'Put in storage', 'Retire', 'Edit'])
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(onChange).toHaveBeenLastCalledWith('transfer', expect.objectContaining({ name: 'Front tire' }))
+  await user.keyboard('{Escape}')
 })
 
 it('keeps the swap button in place so focus returns to it when the swap dialog is closed', async () => {
@@ -480,6 +553,7 @@ it('mounts a free part as its main action and offers no storage for it', async (
     expect(screen.queryByRole('button', { name: /^swap$/i })).toBeNull()
     const mount = screen.getByRole('button', { name: /^mount$/i })
     expect(mount.className).toContain('bg-accent-DEFAULT')
+    expect(screen.getByRole('button', { name: /^log maintenance$/i }).className).not.toContain('bg-accent-DEFAULT')
     await user.click(mount)
     expect(onChange).toHaveBeenLastCalledWith('mount', expect.objectContaining({ name: 'Front tire' }))
     await user.click(screen.getByRole('button', { name: 'More actions for Front tire' }))
