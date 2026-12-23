@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -16,6 +17,91 @@ func insertAndBuild(history []Change, addition Change) ([]Change, error) {
 	}
 	h, err := replayChanges(catalog.Registry{}, steps)
 	return h.Changes, err
+}
+
+// A mounting recorded for an earlier time lasts until the next entry that
+// names the part or puts another one there. That the former part was recorded
+// to leave the place later on says nothing about it.
+func TestInsertChangePreservesNextRecordedBoundary(t *testing.T) {
+	first := time.Unix(1, 123).UTC()
+	start, end, later := first.Add(time.Hour), first.Add(2*time.Hour), first.Add(3*time.Hour)
+	mount := func(part string) Move {
+		return Move{PartID: part, GearID: "gear", Slot: "front", Exclusive: true}
+	}
+	swap := Change{ID: "swap", At: start, Moves: []Move{{PartID: "old"}, mount("extra")}}
+	for _, tc := range []struct {
+		name  string
+		moves []Move
+		until time.Time
+	}{
+		{"vacated", []Move{{PartID: "old"}}, time.Time{}},
+		{"replaced", []Move{{PartID: "old"}, mount("next")}, end},
+		{"transferred", []Move{{PartID: "extra", GearID: "other"}}, end},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := []Change{
+				{ID: "last", At: later, Moves: []Move{{PartID: "unrelated", GearID: "other"}}},
+				{ID: "boundary", At: end, Moves: tc.moves},
+				{ID: "first", At: first, Moves: []Move{mount("old")}},
+			}
+			got, err := insertAndBuild(history, swap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if history[0].ID != "last" || len(history[1].Moves) != len(tc.moves) || len(got) != 4 ||
+				!reflect.DeepEqual(got[3], history[0]) || !reflect.DeepEqual(got[2].Moves[:len(tc.moves)], tc.moves) {
+				t.Fatalf("changed recorded moves: %+v", got)
+			}
+			timeline, err := BuildTimeline(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(timeline.Effective, Span{PartID: "extra", GearID: "gear", Position: "front", Start: start, End: tc.until}) {
+				t.Fatalf("unexpected bounds: %+v", timeline)
+			}
+		})
+	}
+}
+
+// Whether the wheel or the tire on its place comes later, the tire inside the
+// wheel yields to the other one, and the wheel stays.
+func TestInsertChangeBoundsProjectedSlotsInBothDirections(t *testing.T) {
+	first := time.Unix(1, 0).UTC()
+	at := first.Add(time.Hour)
+	child := Move{PartID: "child", ParentID: "wheel", Slot: "tire", Exclusive: true, Positions: map[string]string{"front": "front-tire"}}
+	wheel := Move{PartID: "wheel", GearID: "bike", Slot: "front", Exclusive: true}
+	tire := Move{PartID: "direct", GearID: "bike", Slot: "front-tire", Exclusive: true}
+	for _, tc := range []struct {
+		name             string
+		add, later, ends Move
+	}{
+		{"direct claimant", wheel, tire, child},
+		{"projected claimant", tire, wheel, tire},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := []Change{
+				{ID: "start", At: first, Moves: []Move{child}},
+				{ID: "later", At: at, Order: 3, Moves: []Move{tc.later}},
+			}
+			got, err := insertAndBuild(history, Change{ID: "earlier", At: at, Order: 2, Moves: []Move{tc.add}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			timeline, err := BuildTimeline(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range timeline.Direct {
+				if ends := s.PartID == tc.ends.PartID; ends != !s.End.IsZero() || ends && (!s.End.Equal(at) || s.EndOrder != 3) {
+					t.Fatalf("unexpected ordered mount: %+v", timeline)
+				}
+			}
+			got[0].Moves[0].Positions["front"] = "different"
+			if child.Positions["front"] != "front-tire" {
+				t.Fatal("returned projection aliases history")
+			}
+		})
+	}
 }
 
 func TestInsertChangeKeepsChildWhenParentMovesAway(t *testing.T) {
@@ -55,5 +141,23 @@ func TestInsertChangeRejectsHistoricalCycles(t *testing.T) {
 		if got, err := insertAndBuild(history, change); err == nil || got != nil {
 			t.Fatalf("invalid insertion %s: %+v, %v", change.ID, got, err)
 		}
+	}
+}
+
+func TestInsertChangePreservesNewAssemblyOnDisplacement(t *testing.T) {
+	at := time.Unix(1, 0).UTC()
+	start, later := at.Add(time.Hour), at.Add(2*time.Hour)
+	wheel := func(id string) Move { return Move{PartID: id, GearID: "bike", Slot: "wheel", Exclusive: true} }
+	tire := func(id string) Move {
+		return Move{PartID: id + "-tire", ParentID: id, Slot: "tire", Exclusive: true, Positions: map[string]string{"wheel": "front-tire"}}
+	}
+	history := []Change{{ID: "later", At: later, Moves: []Move{wheel("second"), tire("second")}}}
+	got, err := insertAndBuild(history, Change{ID: "start", At: start, Moves: []Move{tire("first"), wheel("first")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeline, err := BuildTimeline(got)
+	if err != nil || !slices.Contains(timeline.Direct, DirectSpan{PartID: "first-tire", ParentID: "first", Slot: "tire", Start: start}) {
+		t.Fatalf("direct mount lost on displacement: %+v, %v", timeline, err)
 	}
 }

@@ -23,6 +23,7 @@ type AssemblyHistory struct {
 	Timeline  Timeline        `json:"timeline"`
 	Lifecycle Lifecycle       `json:"-"`
 	Issues    []AssemblyIssue `json:"issues"`
+	displaced []displacement
 }
 
 func (h AssemblyHistory) Blocked() bool {
@@ -154,6 +155,9 @@ func (r *assemblyReplay) resolveMounts(c *Change, defined []AssemblyDefinition) 
 			r.placed[m.PartID] = entryAt(c.At, c.Order, Target{PartTarget, m.PartID})
 		}
 		r.mount(m)
+	}
+	if err := r.makeRoom(c); err != nil {
+		return err
 	}
 	changed := make([]Target, 0, len(c.Moves))
 	for _, m := range c.Moves {

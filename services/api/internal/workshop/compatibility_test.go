@@ -144,6 +144,14 @@ func TestAssemblyProjectionUsesAppliedVersionAndPreservesUsage(t *testing.T) {
 	if nest.Moves[0].Positions != nil || nest.Moves[0].Exclusive {
 		t.Fatal("mutated caller's move")
 	}
+	collision := AssemblyChange{ID: "collision", At: move.At, Order: 1, Moves: []Move{{PartID: "second", GearID: "bike", Slot: "tire_rear"}}, Definitions: []AssemblyDefinition{{Target: Target{PartTarget, "second"}, TypeKey: "bike.tire"}}}
+	h, err = replayChanges(r, []AssemblyChange{start, nest, move, collision})
+	if err != nil || h.Blocked() || len(h.displaced) != 1 || h.displaced[0].part != "tire" {
+		t.Fatalf("a direct mounting at a projected position: %v %+v %+v", err, h.Issues, h.displaced)
+	}
+	if slices.ContainsFunc(h.Timeline.Direct, func(s DirectSpan) bool { return s.PartID == "tire" && s.End.IsZero() }) {
+		t.Fatalf("overlapping direct and projected slots: %+v", h.Timeline.Direct)
+	}
 }
 
 func TestAssemblyRechecksProjectedSlotWhenRootChanges(t *testing.T) {
