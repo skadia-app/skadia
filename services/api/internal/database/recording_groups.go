@@ -560,18 +560,51 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 
 // SetRecordingGroupPrimary sets the primary activity of a recording group owned
 // by userID and stores it as PrimaryChoiceUser, so the automatic rule never
-// replaces it while the activity stays a member. Validates that activityID is an actual member of the group before
-// updating. The primary-sync trigger flips is_group_secondary for the old and
+// replaces it while the activity stays a member.
+//
+// Returns the errors of changeRecordingGroupPrimary, and ErrNotGroupMember when
+// activityID is not a member.
+func (db *DB) SetRecordingGroupPrimary(ctx context.Context, userID, groupID, activityID string) error {
+	return db.changeRecordingGroupPrimary(ctx, userID, groupID, func(tx pgx.Tx, members map[string]bool) error {
+		if _, ok := members[activityID]; !ok {
+			return fmt.Errorf("activity %s in group %s: %w", activityID, groupID, ErrNotGroupMember)
+		}
+		_, err := tx.Exec(ctx,
+			`UPDATE recording_groups SET primary_activity_id = $2, primary_choice = $3 WHERE id = $1`,
+			groupID, activityID, PrimaryChoiceUser)
+		return err
+	})
+}
+
+// SetRecordingGroupPrimaryAuto hands the choice of the primary activity of a
+// recording group owned by userID back to the automatic rule. The rule chooses
+// from the current members right away and again whenever one joins or leaves.
+//
+// Returns the errors of changeRecordingGroupPrimary.
+func (db *DB) SetRecordingGroupPrimaryAuto(ctx context.Context, userID, groupID string) error {
+	return db.changeRecordingGroupPrimary(ctx, userID, groupID, func(tx pgx.Tx, _ map[string]bool) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE recording_groups
+			   SET primary_activity_id = fn_recording_group_pick_primary(
+			           (SELECT array_agg(activity_id) FROM recording_group_members WHERE group_id = $1)),
+			       primary_choice = $2
+			 WHERE id = $1`, groupID, PrimaryChoiceAuto)
+		return err
+	})
+}
+
+// changeRecordingGroupPrimary locks a recording group owned by userID and runs
+// change, which stores a new primary and gets the members as the keys of its
+// map. The primary-sync trigger flips is_group_secondary for the old and
 // new primary, so the stored gear totals of their gear are recomputed in the
 // same transaction. Gear usage rules and the heatmap rows of the new primary
 // are refreshed after commit in the background; the demoted primary keeps its
 // rows (see #181).
 //
-// Returns ErrNotFound when the group does not exist or belongs to another user,
-// ErrNotGroupMember when activityID is not a member, and
-// ErrFusionOperationInProgress when another fusion operation of the user holds
-// the per-user fusion lock.
-func (db *DB) SetRecordingGroupPrimary(ctx context.Context, userID, groupID, activityID string) error {
+// Returns ErrNotFound when the group does not exist or belongs to another user
+// and ErrFusionOperationInProgress when another fusion operation of the user
+// holds the per-user fusion lock.
+func (db *DB) changeRecordingGroupPrimary(ctx context.Context, userID, groupID string, change func(tx pgx.Tx, members map[string]bool) error) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -586,21 +619,9 @@ func (db *DB) SetRecordingGroupPrimary(ctx context.Context, userID, groupID, act
 	if err != nil {
 		return err
 	}
-	if _, ok := before[activityID]; !ok {
-		return fmt.Errorf("activity %s in group %s: %w", activityID, groupID, ErrNotGroupMember)
-	}
-
-	tag, err := tx.Exec(ctx,
-		`UPDATE recording_groups SET primary_activity_id = $2, primary_choice = $4 WHERE id = $1 AND user_id = $3`,
-		groupID, activityID, userID, PrimaryChoiceUser,
-	)
-	if err != nil {
+	if err := change(tx, before); err != nil {
 		return fmt.Errorf("set recording group primary: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-
 	after, err := recordingGroupSecondaryFlags(ctx, tx, groupID)
 	if err != nil {
 		return err

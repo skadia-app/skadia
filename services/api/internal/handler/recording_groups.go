@@ -153,11 +153,14 @@ func (h *Handler) DissolveRecordingGroup(w http.ResponseWriter, r *http.Request)
 
 type setRecordingGroupPrimaryRequest struct {
 	ActivityID string `json:"activity_id"`
+	Automatic  bool   `json:"automatic"`
 }
 
 // SetRecordingGroupPrimary godoc
 // PATCH /api/v1/recording-groups/{id}/primary
-// Body: {"activity_id": "uuid"}
+// Body: {"activity_id": "uuid"} to keep a member as the primary, or
+// {"automatic": true} to let the automatic rule choose now and after every
+// change of the members.
 func (h *Handler) SetRecordingGroupPrimary(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -170,11 +173,22 @@ func (h *Handler) SetRecordingGroupPrimary(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if body.Automatic == (body.ActivityID != "") {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "either activity_id or automatic is required", r.URL.Path)
+		return
+	}
+
 	if _, ok := h.requireGroupOwner(w, r, userID, groupID); !ok {
 		return
 	}
 
-	if err := h.DB.SetRecordingGroupPrimary(r.Context(), userID, groupID, body.ActivityID); err != nil {
+	var err error
+	if body.Automatic {
+		err = h.DB.SetRecordingGroupPrimaryAuto(r.Context(), userID, groupID)
+	} else {
+		err = h.DB.SetRecordingGroupPrimary(r.Context(), userID, groupID, body.ActivityID)
+	}
+	if err != nil {
 		writeRecordingGroupError(w, r, "set recording group primary", err)
 		return
 	}

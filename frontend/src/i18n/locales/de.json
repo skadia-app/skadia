@@ -11968,6 +11968,14 @@
       "fieldCount_other": "{{count}} Felder",
       "primaryBadge": "★ Primär",
       "setPrimary": "Primär setzen",
+      "primaryChoice": {
+        "auto": "Automatisch gewählt",
+        "user": "Von dir gewählt",
+        "fused": "Ergebnis der Fusion",
+        "legacy": "Mit einer älteren Version gewählt"
+      },
+      "chooseAutomatically": "Automatisch wählen",
+      "chooseAutomaticallyHint": "Bevorzugt das Ergebnis einer Fusion, sonst unter den Aufnahmen der ganzen Tour die mit den meisten Daten. Gilt auch nach Änderungen an der Gruppe.",
       "sportLabel": "Sportart:",
       "maximizeTitle": "Karte & Streams maximieren",
       "maximize": "Maximieren",
@@ -11979,6 +11987,7 @@
       "dissolveGroup": "Gruppe auflösen",
       "toasts": {
         "primarySet": "Primäre Aufnahme gesetzt",
+        "primaryAutomatic": "Primäre Aufnahme wird automatisch gewählt",
         "primarySetFailed": "Fehler beim Setzen der primären Aufnahme",
         "sportUpdated": "Sportart aktualisiert",
         "sportSaveFailed": "Fehler beim Speichern der Sportart",
@@ -13077,7 +13086,9 @@
       "alreadyInOtherGroupMessage": "Diese Aktivität gehört bereits einer anderen Aufnahmegruppe an. Du kannst sie einzeln fusionieren.",
       "extendGroupFailedTitle": "Gruppe konnte nicht erweitert werden",
       "multisportLegTitle": "Teil einer Multisport-Aktivität",
-      "multisportLegMessage": "Diese Aktivität ist Teil einer Multisport-Aktivität und kann nicht in eine Aufnahmegruppe. Wähle zum Fusionieren die ganze Multisport-Aktivität."
+      "multisportLegMessage": "Diese Aktivität ist Teil einer Multisport-Aktivität und kann nicht in eine Aufnahmegruppe. Wähle zum Fusionieren die ganze Multisport-Aktivität.",
+      "fusionInProgressTitle": "Andere Fusion läuft noch",
+      "fusionInProgressMessage": "Versuche es noch einmal, sobald sie fertig ist."
     }
   },
   "tags": {

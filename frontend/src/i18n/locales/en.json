@@ -11968,6 +11968,14 @@
       "fieldCount_other": "{{count}} fields",
       "primaryBadge": "★ Primary",
       "setPrimary": "Set primary",
+      "primaryChoice": {
+        "auto": "Chosen automatically",
+        "user": "Chosen by you",
+        "fused": "Result of the fusion",
+        "legacy": "Chosen with an older version"
+      },
+      "chooseAutomatically": "Choose automatically",
+      "chooseAutomaticallyHint": "Prefers the result of a fusion, otherwise the recording with the most data among those of the whole trip. Also applies after changes to the group.",
       "sportLabel": "Sport:",
       "maximizeTitle": "Maximize map & Streams",
       "maximize": "Maximize",
@@ -11979,6 +11987,7 @@
       "dissolveGroup": "Dissolve group",
       "toasts": {
         "primarySet": "Primary recording set",
+        "primaryAutomatic": "Primary recording is chosen automatically",
         "primarySetFailed": "Error setting primary recording",
         "sportUpdated": "Sport updated",
         "sportSaveFailed": "Error saving sport",
@@ -13077,7 +13086,9 @@
       "alreadyInOtherGroupMessage": "This activity already belongs to another recording group. You can fuse it separately.",
       "extendGroupFailedTitle": "Could not extend group",
       "multisportLegTitle": "Part of a multisport activity",
-      "multisportLegMessage": "This activity is part of a multisport activity and cannot join a recording group. To fuse it, select the whole multisport activity."
+      "multisportLegMessage": "This activity is part of a multisport activity and cannot join a recording group. To fuse it, select the whole multisport activity.",
+      "fusionInProgressTitle": "Another fusion is still running",
+      "fusionInProgressMessage": "Try again once it has finished."
     }
   },
   "tags": {

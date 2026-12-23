@@ -11968,6 +11968,14 @@
       "fieldCount_other": "{{count}} campos",
       "primaryBadge": "★ Primaria",
       "setPrimary": "Establecer primaria",
+      "primaryChoice": {
+        "auto": "Elegida automáticamente",
+        "user": "Elegida por ti",
+        "fused": "Resultado de la fusión",
+        "legacy": "Elegida con una versión anterior"
+      },
+      "chooseAutomatically": "Elegir automáticamente",
+      "chooseAutomaticallyHint": "Prefiere el resultado de una fusión; si no hay, entre las grabaciones de toda la salida, la que tiene más datos. También se aplica tras cambios en el grupo.",
       "sportLabel": "Deporte:",
       "maximizeTitle": "Maximizar mapa y Streams",
       "maximize": "Maximizar",
@@ -11979,6 +11987,7 @@
       "dissolveGroup": "Separar grupo",
       "toasts": {
         "primarySet": "Grabación primaria establecida",
+        "primaryAutomatic": "La grabación primaria se elige automáticamente",
         "primarySetFailed": "Error al establecer la grabación primaria",
         "sportUpdated": "Deporte actualizado",
         "sportSaveFailed": "Error al guardar el deporte",
@@ -13077,7 +13086,9 @@
       "alreadyInOtherGroupMessage": "Esta actividad ya pertenece a otro grupo de grabaciones. Puedes fusionarla por separado.",
       "extendGroupFailedTitle": "No se pudo ampliar el grupo",
       "multisportLegTitle": "Parte de una actividad multideporte",
-      "multisportLegMessage": "Esta actividad forma parte de una actividad multideporte y no puede entrar en un grupo de grabaciones. Para fusionarla, selecciona la actividad multideporte completa."
+      "multisportLegMessage": "Esta actividad forma parte de una actividad multideporte y no puede entrar en un grupo de grabaciones. Para fusionarla, selecciona la actividad multideporte completa.",
+      "fusionInProgressTitle": "Otra fusión sigue en curso",
+      "fusionInProgressMessage": "Vuelve a intentarlo cuando termine."
     }
   },
   "tags": {

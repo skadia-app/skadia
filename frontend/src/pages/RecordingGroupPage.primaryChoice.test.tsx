@@ -1,0 +1,173 @@
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
+import {
+  dissolveRecordingGroup,
+  fetchRecordingGroup,
+  setGroupPrimary,
+  setGroupPrimaryAuto,
+} from '@/api/recordingGroups'
+import type { RecordingGroup, RecordingGroupMember, RecordingGroupPrimaryChoice } from '@/api/types'
+import { i18n } from '@/i18n/i18n'
+import RecordingGroupPage from './RecordingGroupPage'
+
+const addToast = vi.fn()
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast }) }))
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
+vi.mock('@/components/comparison/MultiTrackMap', () => ({ default: () => null }))
+vi.mock('@/components/comparison/StreamChartContainer', () => ({ default: () => null }))
+vi.mock('@/components/comparison/ComparisonSummaryTable', () => ({ default: () => null }))
+vi.mock('@/api/activities', () => ({
+  fetchActivity: vi.fn(async (id: string) => ({ id })),
+  fetchActivityStreams: vi.fn(async () => ({})),
+}))
+vi.mock('@/api/recordingGroups', () => ({
+  fetchRecordingGroup: vi.fn(),
+  setGroupPrimary: vi.fn(async () => undefined),
+  setGroupPrimaryAuto: vi.fn(async () => undefined),
+  setGroupSportType: vi.fn(),
+  dissolveRecordingGroup: vi.fn(),
+}))
+
+function member(id: string, device: string): RecordingGroupMember {
+  return {
+    activity_id: id,
+    is_fused: false,
+    fusion_source_count: 0,
+    is_primary: false,
+    title: null,
+    title_auto: null,
+    started_at: '2026-05-31T08:00:00Z',
+    sport_type: 'cycling',
+    is_electric: false,
+    is_indoor: false,
+    is_virtual: false,
+    distance_m: 1000,
+    elapsed_time_s: 600,
+    field_richness: 2,
+    source_device: device,
+    source: null,
+    original_file_format: 'fit',
+    has_gps: true,
+    elevation_gain_m: null,
+    elevation_loss_m: null,
+  }
+}
+
+function group(primary: string, choice: RecordingGroupPrimaryChoice): RecordingGroup {
+  return {
+    id: 'g',
+    user_id: 'u',
+    primary_activity_id: primary,
+    primary_choice: choice,
+    sport_type: null,
+    is_electric: false,
+    is_indoor: false,
+    is_virtual: false,
+    created_at: '2026-05-31T10:00:00Z',
+    members: [member('a', 'Device A'), member('b', 'Device B')],
+  } as RecordingGroup
+}
+
+const label = (choice: RecordingGroupPrimaryChoice) =>
+  i18n.t(`workshopOperations.recordingGroup.primaryChoice.${choice}`)
+const text = (key: string) => i18n.t(`workshopOperations.recordingGroup.${key}`)
+const automaticButton = () => ({ name: i18n.t('workshopOperations.recordingGroup.chooseAutomatically') })
+
+function renderPage() {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/groups/g']}>
+        <Routes>
+          <Route path="/groups/:groupId" element={<RecordingGroupPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe('RecordingGroupPage primary choice', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('shows an automatic choice without an action', async () => {
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))
+    renderPage()
+    expect(await screen.findByText(label('auto'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', automaticButton())).not.toBeInTheDocument()
+    expect(screen.queryByText(text('chooseAutomaticallyHint'))).not.toBeInTheDocument()
+  })
+
+  it.each(['user', 'legacy'] as const)('hands a %s choice back to the rule', async choice => {
+    vi.mocked(fetchRecordingGroup).mockResolvedValueOnce(group('a', choice)).mockResolvedValue(group('b', 'auto'))
+    renderPage()
+    expect(await screen.findByText(label(choice))).toBeInTheDocument()
+    expect(screen.getByText(text('chooseAutomaticallyHint'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', automaticButton()))
+
+    expect(await screen.findByText(label('auto'))).toBeInTheDocument()
+    expect(setGroupPrimaryAuto).toHaveBeenCalledWith('g')
+    expect(setGroupPrimary).not.toHaveBeenCalled()
+    expect(addToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: i18n.t('workshopOperations.recordingGroup.toasts.primaryAutomatic'),
+    })
+  })
+
+  it('marks a picked recording as chosen by the user at once', async () => {
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'auto'))
+    vi.mocked(setGroupPrimary).mockReturnValueOnce(new Promise(() => {}))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('workshopOperations.recordingGroup.setPrimary') }))
+    expect(await screen.findByText(label('user'))).toBeInTheDocument()
+    expect(setGroupPrimary).toHaveBeenCalledWith('g', 'b')
+  })
+
+  it('keeps the choice when the change fails', async () => {
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'user'))
+    vi.mocked(setGroupPrimaryAuto).mockRejectedValueOnce(new Error('offline'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', automaticButton()))
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })))
+    expect(screen.getByText(label('user'))).toBeInTheDocument()
+  })
+
+  it('names the result of a fusion instead of a choice of the user', async () => {
+    const fused = group('a', 'user')
+    fused.members[0].is_fused = true
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(fused)
+    renderPage()
+    expect(await screen.findByText(text('primaryChoice.fused'))).toBeInTheDocument()
+    expect(screen.queryByText(label('user'))).not.toBeInTheDocument()
+    expect(screen.getByRole('button', automaticButton())).toBeInTheDocument()
+  })
+
+  it.each([
+    ['primary', () => fireEvent.click(screen.getByRole('button', automaticButton()))],
+    [
+      'dissolve',
+      () => {
+        fireEvent.click(screen.getByRole('button', { name: text('dissolveGroup') }))
+        fireEvent.click(screen.getByRole('button', { name: text('confirmDissolveYes') }))
+      },
+    ],
+  ])('explains that another fusion is running: %s', async (_name, act) => {
+    const busy = new ApiError(409, '', { status: 409, code: 'fusion_busy' })
+    vi.mocked(setGroupPrimaryAuto).mockRejectedValueOnce(busy)
+    vi.mocked(dissolveRecordingGroup).mockRejectedValueOnce(busy)
+    vi.mocked(fetchRecordingGroup).mockResolvedValue(group('a', 'user'))
+    renderPage()
+    await screen.findByText(label('user'))
+    act()
+    await waitFor(() =>
+      expect(addToast).toHaveBeenCalledWith({
+        type: 'error',
+        title: i18n.t('fusionGroupContext.toasts.fusionInProgressTitle'),
+        message: i18n.t('fusionGroupContext.toasts.fusionInProgressMessage'),
+        duration: 0,
+      }),
+    )
+  })
+})

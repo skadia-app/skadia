@@ -36,6 +36,11 @@ export async function setGroupPrimary(groupId: string, activityId: string): Prom
   })
 }
 
+/** Lets the automatic rule choose the primary recording, now and after every change of the members. */
+export async function setGroupPrimaryAuto(groupId: string): Promise<void> {
+  return apiClient<void>(`/recording-groups/${groupId}/primary`, { method: 'PATCH', body: { automatic: true } })
+}
+
 export async function setGroupSportType(groupId: string, sport: string | RecordingGroupSportPayload): Promise<void> {
   const body = typeof sport === 'string' ? { sport_type: sport } : sport
   return apiClient<void>(`/recording-groups/${groupId}/sport-type`, {

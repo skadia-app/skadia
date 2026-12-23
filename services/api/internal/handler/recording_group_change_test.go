@@ -56,6 +56,7 @@ func TestRecordingGroupChangesDuringFusion(t *testing.T) {
 	}{
 		{"join", h.AddGroupMember, map[string]any{"activity_id": joiner}, http.StatusOK},
 		{"primary", h.SetRecordingGroupPrimary, map[string]any{"activity_id": second}, http.StatusOK},
+		{"automatic primary", h.SetRecordingGroupPrimary, map[string]any{"automatic": true}, http.StatusOK},
 		{"dissolve", h.DissolveRecordingGroup, nil, http.StatusOK},
 	}
 
@@ -182,10 +183,10 @@ func TestFusionInGroupStaysListed(t *testing.T) {
 	}
 	assertOnlyListed("after the merge", merged)
 
-	// Members come and go under the automatic rule.
-	if _, err := pool.Exec(t.Context(), `UPDATE recording_groups SET primary_choice = 'auto' WHERE id = $1`, group.ID); err != nil {
-		t.Fatal(err)
+	if rr := requestRecordingGroup(t, h.SetRecordingGroupPrimary, userID, group.ID, map[string]any{"automatic": true}); rr.Code != http.StatusOK {
+		t.Fatalf("automatic: status = %d, body = %s", rr.Code, rr.Body)
 	}
+	assertOnlyListed("chosen automatically", merged)
 	joiner := insertPrimaryChoiceActivity(t, db, userID, 100, 9000, 1)
 	if _, err := db.JoinRecordingGroup(t.Context(), userID, group.ID, joiner); err != nil {
 		t.Fatal(err)

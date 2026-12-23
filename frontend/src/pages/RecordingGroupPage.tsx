@@ -9,11 +9,15 @@ import { useTranslation } from 'react-i18next'
 import {
   fetchRecordingGroup,
   setGroupPrimary,
+  setGroupPrimaryAuto,
   setGroupSportType,
   dissolveRecordingGroup,
   type RecordingGroupSportPayload,
 } from '@/api/recordingGroups'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
+import type { RecordingGroup, RecordingGroupPrimaryChoice } from '@/api/types'
+import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
+import { recordingGroupErrorText } from '@/lib/recordingGroupError'
 import { SourcesProvider, type SourceInfo } from '@/components/comparison/SourcesContext'
 import MultiTrackMap from '@/components/comparison/MultiTrackMap'
 import StreamChartContainer from '@/components/comparison/StreamChartContainer'
@@ -41,10 +45,51 @@ function formatFileFormat(fmt: string | null | undefined): string {
 
 // ── Source Card ───────────────────────────────────────────────────────────────
 
+interface PrimaryChoiceLineProps {
+  choice: RecordingGroupPrimaryChoice
+  /** The primary recording is the result of a fusion of members. */
+  isFused: boolean
+  onChooseAutomatically: () => void
+  disabled: boolean
+}
+
+function PrimaryChoiceLine({ choice, isFused, onChooseAutomatically, disabled }: PrimaryChoiceLineProps) {
+  const { t } = useTranslation()
+  const choiceLabels: Record<RecordingGroupPrimaryChoice, string> = {
+    auto: t('workshopOperations.recordingGroup.primaryChoice.auto'),
+    // A fusion stores its result like a choice of the user.
+    user: isFused
+      ? t('workshopOperations.recordingGroup.primaryChoice.fused')
+      : t('workshopOperations.recordingGroup.primaryChoice.user'),
+    legacy: t('workshopOperations.recordingGroup.primaryChoice.legacy'),
+  }
+
+  return (
+    <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+      <p className="flex flex-wrap items-center gap-x-2">
+        <span>{choiceLabels[choice]}</span>
+        {choice !== 'auto' && (
+          <button
+            type="button"
+            onClick={onChooseAutomatically}
+            disabled={disabled}
+            className="text-accent-DEFAULT hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {t('workshopOperations.recordingGroup.chooseAutomatically')}
+          </button>
+        )}
+      </p>
+      {choice !== 'auto' && <p className="mt-0.5">{t('workshopOperations.recordingGroup.chooseAutomaticallyHint')}</p>}
+    </div>
+  )
+}
+
 interface SourceCardProps {
   activityId: string
   color: string
-  isPrimary: boolean
+  /** How the primary recording was chosen; null for the other recordings. */
+  primaryChoice: RecordingGroupPrimaryChoice | null
+  isFused: boolean
   deviceName: string
   fileFormat: string | null
   fieldCount: number
@@ -56,13 +101,15 @@ interface SourceCardProps {
   isIndoor?: boolean
   isVirtual?: boolean
   onSetPrimary: () => void
+  onChooseAutomatically: () => void
   isSettingPrimary: boolean
 }
 
 function SourceCard({
   activityId,
   color,
-  isPrimary,
+  primaryChoice,
+  isFused,
   deviceName,
   fileFormat,
   fieldCount,
@@ -74,11 +121,13 @@ function SourceCard({
   isIndoor,
   isVirtual,
   onSetPrimary,
+  onChooseAutomatically,
   isSettingPrimary,
 }: SourceCardProps) {
   const { t, i18n } = useTranslation()
   const { formatDistance } = useUnitFormatters()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
+  const isPrimary = primaryChoice !== null
   const parts: string[] = []
   if (fileFormat) parts.push(formatFileFormat(fileFormat))
   if (fieldCount > 0) parts.push(t('workshopOperations.recordingGroup.fieldCount', { count: fieldCount }))
@@ -132,6 +181,14 @@ function SourceCard({
           )}
         </span>
       </p>
+      {primaryChoice && (
+        <PrimaryChoiceLine
+          choice={primaryChoice}
+          isFused={isFused}
+          onChooseAutomatically={onChooseAutomatically}
+          disabled={isSettingPrimary}
+        />
+      )}
     </div>
   )
 }
@@ -189,7 +246,6 @@ export default function RecordingGroupPage() {
 
   // ── Mutations ─────────────────────────────────────────────────────────────
 
-  const [settingPrimaryId, setSettingPrimaryId] = useState<string | null>(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [dissolveConfirm, setDissolveConfirm] = useState(false)
 
@@ -209,30 +265,40 @@ export default function RecordingGroupPage() {
   }, [isFullscreen])
 
   const setPrimaryMutation = useMutation({
-    mutationFn: ({ activityId }: { activityId: string }) => setGroupPrimary(groupId!, activityId),
+    // Without an activity the automatic rule chooses.
+    mutationFn: ({ activityId }: { activityId: string | null }) =>
+      activityId ? setGroupPrimary(groupId!, activityId) : setGroupPrimaryAuto(groupId!),
     onMutate: async ({ activityId }) => {
-      setSettingPrimaryId(activityId)
       await queryClient.cancelQueries({ queryKey: ['recording-group', groupId] })
-      const previous = queryClient.getQueryData(['recording-group', groupId])
-      queryClient.setQueryData(['recording-group', groupId], (old: typeof group) => {
-        if (!old) return old
-        return { ...old, primary_activity_id: activityId }
-      })
+      const previous = queryClient.getQueryData<RecordingGroup>(['recording-group', groupId])
+      if (activityId) {
+        queryClient.setQueryData<RecordingGroup>(
+          ['recording-group', groupId],
+          old => old && { ...old, primary_activity_id: activityId, primary_choice: 'user' },
+        )
+      }
       return { previous }
     },
-    onSuccess: () => {
-      addToast({ type: 'success', title: t('workshopOperations.recordingGroup.toasts.primarySet') })
+    onSuccess: (_data, { activityId }) => {
+      addToast({
+        type: 'success',
+        title: activityId
+          ? t('workshopOperations.recordingGroup.toasts.primarySet')
+          : t('workshopOperations.recordingGroup.toasts.primaryAutomatic'),
+      })
     },
-    onError: (_err, _vars, context) => {
+    onError: (err, _vars, context) => {
       if (context?.previous !== undefined) {
         queryClient.setQueryData(['recording-group', groupId], context.previous)
       }
-      addToast({ type: 'error', title: t('workshopOperations.recordingGroup.toasts.primarySetFailed'), duration: 0 })
+      const text = recordingGroupErrorText(err, t, {
+        title: t('workshopOperations.recordingGroup.toasts.primarySetFailed'),
+      })
+      addToast({ type: 'error', ...text, duration: 0 })
     },
     onSettled: () => {
-      setSettingPrimaryId(null)
-      // Soft background refetch — does not block UI
-      void queryClient.invalidateQueries({ queryKey: ['recording-group', groupId] })
+      // Soft background refetch — does not block UI.
+      invalidateAfterFusion(queryClient, { recordingGroupId: groupId })
     },
   })
 
@@ -250,11 +316,17 @@ export default function RecordingGroupPage() {
   const dissolveMutation = useMutation({
     mutationFn: () => dissolveRecordingGroup(groupId!),
     onSuccess: () => {
+      invalidateAfterFusion(queryClient, { regroupedIds: group?.members.map(m => m.activity_id) })
+      // The group is gone: this page must not ask for it again.
+      void queryClient.invalidateQueries({ queryKey: ['recording-group', groupId], refetchType: 'none' })
       addToast({ type: 'success', title: t('workshopOperations.recordingGroup.toasts.groupDissolved') })
       navigate('/activities')
     },
-    onError: () => {
-      addToast({ type: 'error', title: t('workshopOperations.recordingGroup.toasts.groupDissolveFailed'), duration: 0 })
+    onError: err => {
+      const text = recordingGroupErrorText(err, t, {
+        title: t('workshopOperations.recordingGroup.toasts.groupDissolveFailed'),
+      })
+      addToast({ type: 'error', ...text, duration: 0 })
     },
   })
 
@@ -375,7 +447,8 @@ export default function RecordingGroupPage() {
                 key={member.activity_id}
                 activityId={member.activity_id}
                 color={getSourceColor(i)}
-                isPrimary={member.activity_id === group.primary_activity_id}
+                primaryChoice={member.activity_id === group.primary_activity_id ? group.primary_choice : null}
+                isFused={member.is_fused}
                 deviceName={
                   member.recording_device_name ??
                   member.source_device ??
@@ -392,7 +465,8 @@ export default function RecordingGroupPage() {
                 isIndoor={member.is_indoor}
                 isVirtual={member.is_virtual}
                 onSetPrimary={() => setPrimaryMutation.mutate({ activityId: member.activity_id })}
-                isSettingPrimary={settingPrimaryId === member.activity_id}
+                onChooseAutomatically={() => setPrimaryMutation.mutate({ activityId: null })}
+                isSettingPrimary={setPrimaryMutation.isPending}
               />
             )
           })}

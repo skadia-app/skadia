@@ -11968,6 +11968,14 @@
       "fieldCount_other": "{{count}} champs",
       "primaryBadge": "★ Primaire",
       "setPrimary": "Définir primaire",
+      "primaryChoice": {
+        "auto": "Choisi automatiquement",
+        "user": "Choisi par toi",
+        "fused": "Résultat de la fusion",
+        "legacy": "Choisi avec une version antérieure"
+      },
+      "chooseAutomatically": "Choisir automatiquement",
+      "chooseAutomaticallyHint": "Préfère le résultat d’une fusion, sinon, parmi les enregistrements de toute la sortie, celui qui a le plus de données. Vaut aussi après des changements dans le groupe.",
       "sportLabel": "Sport :",
       "maximizeTitle": "Agrandir carte & Streams",
       "maximize": "Agrandir",
@@ -11979,6 +11987,7 @@
       "dissolveGroup": "Dissoudre le groupe",
       "toasts": {
         "primarySet": "Enregistrement primaire défini",
+        "primaryAutomatic": "L’enregistrement primaire est choisi automatiquement",
         "primarySetFailed": "Erreur lors de la définition de l'enregistrement primaire",
         "sportUpdated": "Sport mis à jour",
         "sportSaveFailed": "Erreur lors de l'enregistrement du sport",
@@ -13077,7 +13086,9 @@
       "alreadyInOtherGroupMessage": "Cette activité appartient déjà à un autre groupe d’enregistrements. Tu peux la fusionner séparément.",
       "extendGroupFailedTitle": "Impossible d’étendre le groupe",
       "multisportLegTitle": "Partie d’une activité multisport",
-      "multisportLegMessage": "Cette activité fait partie d’une activité multisport et ne peut pas rejoindre un groupe d’enregistrements. Pour la fusionner, sélectionne l’activité multisport entière."
+      "multisportLegMessage": "Cette activité fait partie d’une activité multisport et ne peut pas rejoindre un groupe d’enregistrements. Pour la fusionner, sélectionne l’activité multisport entière.",
+      "fusionInProgressTitle": "Une autre fusion est en cours",
+      "fusionInProgressMessage": "Réessaie quand elle sera terminée."
     }
   },
   "tags": {

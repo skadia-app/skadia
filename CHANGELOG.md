@@ -50,6 +50,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Imports no longer ask again about a photo you discarded in the import queue. If you upload it to an activity, or an import finds its activity, it is added as usual. Photos you assigned are not asked about again either if Skadia already keeps a nearly identical one. In the API, `GET` and `DELETE /api/v1/import-queue/ignored-photos` count and clear these photos.
 - The import queue shows how many photos imports no longer ask about. “Ask again” lets the next import ask about them, after a confirmation.
 - A button on the page of the fusion candidates compares all recordings again, as does `POST /api/v1/fusion-queue/rescan`. Dismissed candidates stay dismissed.
+- The page of a recording group shows whether its primary recording was chosen automatically or by you, or is the result of a fusion. "Choose automatically" hands your choice back, and the primary recording then follows the members of the group again. In the API, send `{"automatic": true}` to `PATCH /api/v1/recording-groups/{id}/primary`.
 
 ### Changed
 
