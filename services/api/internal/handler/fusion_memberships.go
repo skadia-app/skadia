@@ -32,62 +32,47 @@ func (m *fusionMergeInput) hideFusionSourcesTx(ctx context.Context, tx pgx.Tx, m
 	return err
 }
 
-// The deferred group triggers settle only at commit. Capture the old
-// flags and remember whether the queued checks need to be started then.
-type fusionGroupChanges struct {
-	before         database.RecordingGroupFlagSnapshot
-	startRecompute bool
-}
-
-func (h *Handler) recordFusionMembershipsTx(ctx context.Context, tx pgx.Tx, input *fusionMergeInput, mergedID string) (fusionGroupChanges, error) {
-	var changes fusionGroupChanges
+// recordFusionMembershipsTx reports whether the queued checks need to be started
+// after the commit.
+func (h *Handler) recordFusionMembershipsTx(ctx context.Context, tx pgx.Tx, input *fusionMergeInput, mergedID string) (startRecompute bool, err error) {
 	req := input.req
-	var groupIDs []string
 	if req.hasGroup() {
 		// Protect the sources from the cleanup trigger on membership insert.
 		if _, err := tx.Exec(ctx, `SET LOCAL skadia.skip_rgm_cleanup = 'true'`); err != nil {
 			slog.Error("fusion-merge: set group-mode skip flag failed", "error", err)
-			return changes, fmt.Errorf("set group-mode flag: %w", err)
+			return false, fmt.Errorf("set group-mode flag: %w", err)
 		}
-		groupIDs = []string{*req.GroupID}
 	}
-	before, err := database.SnapshotRecordingGroupFlags(ctx, tx, input.userID, groupIDs, req.Sources)
-	if err != nil {
-		slog.Error("fusion-merge: snapshot group flags failed", "error", err)
-		return changes, fmt.Errorf("snapshot group flags: %w", err)
-	}
-	changes.before = before
 	if !req.hasGroup() {
 		// Queue peers while the sources still belong to their old groups.
 		users, err := database.EnqueueGroupPeersValueRecheckTx(ctx, tx, req.Sources)
 		if err != nil {
 			slog.Error("fusion-merge: queue re-check of group members failed", "error", err)
-			return changes, fmt.Errorf("queue group re-check: %w", err)
+			return false, fmt.Errorf("queue group re-check: %w", err)
 		}
-		changes.startRecompute = len(users) > 0
+		startRecompute = len(users) > 0
 	}
 
 	memberships := deriveFusionMemberships(mergedID, input.userID, req.FieldMap, req.Sources)
 	if err := database.InsertFusionMemberships(ctx, tx, memberships); err != nil {
 		slog.Error("fusion-merge: insert memberships failed", "error", err)
-		return changes, fmt.Errorf("insert memberships: %w", err)
+		return false, fmt.Errorf("insert memberships: %w", err)
 	}
 	if !req.hasGroup() {
-		return changes, nil
+		return startRecompute, nil
 	}
 
 	// Group updates queue their own recheck and must commit with the merge.
 	groupID := *req.GroupID
 	if err := h.DB.AddRecordingGroupMemberFusedTx(ctx, tx, groupID, mergedID); err != nil {
 		slog.Error("fusion-merge: add fused member to group (in tx) failed", "group", groupID, "error", err)
-		return changes, fmt.Errorf("add fused group member: %w", err)
+		return false, fmt.Errorf("add fused group member: %w", err)
 	}
 	if err := h.DB.SetRecordingGroupPrimaryTx(ctx, tx, groupID, mergedID); err != nil {
 		slog.Error("fusion-merge: set group primary (in tx) failed", "group", groupID, "error", err)
-		return changes, fmt.Errorf("set group primary: %w", err)
+		return false, fmt.Errorf("set group primary: %w", err)
 	}
-	changes.startRecompute = true
-	return changes, nil
+	return true, nil
 }
 
 // Stitched GPS uses every source. Record a sentinel for recordings without

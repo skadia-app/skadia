@@ -37,23 +37,21 @@ func (db *DB) GroupMatchingRecordings(ctx context.Context, userID string, sets [
 	}
 
 	changed := 0
-	before := RecordingGroupFlagSnapshot{userID: userID, flags: map[string]bool{}}
 	// One refresh for the whole run, also for the part before an error.
 	defer func() {
 		if changed > 0 {
-			db.refreshAfterGroupMemberChange(ctx, before, "group matching recordings")
+			db.StartQueuedRecompute(ctx, userID)
 		}
 	}()
 	for _, set := range sets {
 		if len(set) < 2 || !slices.ContainsFunc(set, func(id string) bool { return grouped[id] == nil }) {
 			continue
 		}
-		setBefore, err := db.groupMatchingSet(ctx, userID, set)
+		setChanged, err := db.groupMatchingSet(ctx, userID, set)
 		switch {
 		case err == nil:
-			if setBefore != nil {
+			if setChanged {
 				changed++
-				before.extend(*setBefore)
 			}
 		case ctx.Err() != nil:
 			return changed, ctx.Err()
@@ -74,22 +72,22 @@ func (db *DB) GroupMatchingRecordings(ctx context.Context, userID string, sets [
 // groupMatchingSet applies one set of GroupMatchingRecordings. It waits for
 // the fusion lock without a transaction or connection of its own, and starts
 // over after a deadlock, for example with the deletion of a member.
-func (db *DB) groupMatchingSet(ctx context.Context, userID string, set []string) (*RecordingGroupFlagSnapshot, error) {
+func (db *DB) groupMatchingSet(ctx context.Context, userID string, set []string) (bool, error) {
 	deadline := time.Now().Add(matchingGroupLockWait)
 	pause := 100 * time.Millisecond
 	for {
-		before, err := db.changeRecordingGroupMembers(ctx, userID, nil, set, func(tx pgx.Tx) (bool, error) {
+		changed, err := db.changeRecordingGroupMembers(ctx, userID, func(tx pgx.Tx) (bool, error) {
 			return db.groupMatchingSetTx(ctx, tx, userID, set)
 		})
 		again := errors.Is(err, ErrFusionOperationInProgress) || isTransientPgError(err)
 		if !again || time.Now().After(deadline) {
-			return before, err
+			return changed, err
 		}
 		timer := time.NewTimer(pause)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return false, ctx.Err()
 		case <-timer.C:
 		}
 		pause = min(2*pause, time.Second)

@@ -134,16 +134,29 @@ func setupGroupRefreshFixture(t *testing.T, db *DB) groupRefreshFixture {
 	return f
 }
 
-// waitForGroupRefresh polls cond until it holds; post-commit group refreshes
-// run detached from the caller.
-func waitForGroupRefresh(t *testing.T, what string, cond func() bool) {
+// applyCountingChanges does for the user's pending changes what the
+// counting_refresh job does for gear totals and heatmap rows.
+func applyCountingChanges(t *testing.T, db *DB, userID string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+	ctx := t.Context()
+	batch, err := db.LoadCountingBatch(ctx, userID, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := db.StaleHeatmapActivities(ctx, userID, batch.ActivityIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range stale {
+		if err := db.RebuildActivityHeatmapAtomic(ctx, userID, id); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(25 * time.Millisecond)
+	}
+	if err := db.RefreshCountingGear(ctx, userID, batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishCountingBatch(ctx, batch); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -189,6 +202,7 @@ func TestDissolveRecordingGroup_RefreshesGearTotalsAndHeatmap(t *testing.T) {
 	if err := db.DissolveRecordingGroup(ctx, f.userID, f.groupID); err != nil {
 		t.Fatalf("DissolveRecordingGroup: %v", err)
 	}
+	applyCountingChanges(t, db, f.userID)
 
 	var groups int
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM recording_groups WHERE id = $1`, f.groupID).Scan(&groups); err != nil {
@@ -206,9 +220,9 @@ func TestDissolveRecordingGroup_RefreshesGearTotalsAndHeatmap(t *testing.T) {
 	if dist, count := gearTotals(t, db, f.gearA); dist != 20000 || count != 1 {
 		t.Fatalf("primary gear totals = %v m / %d, want 20000 / 1", dist, count)
 	}
-	waitForGroupRefresh(t, "heatmap restore of former secondary", func() bool {
-		return heatmapLineCount(t, db, f.secondaryID) > 0
-	})
+	if heatmapLineCount(t, db, f.secondaryID) == 0 {
+		t.Fatal("no heatmap restore of former secondary")
+	}
 	if n := heatmapLineCount(t, db, f.primaryID); n == 0 {
 		t.Fatalf("primary lost its heatmap rows after dissolve")
 	}
@@ -248,9 +262,7 @@ func TestDissolveRecordingGroup_LeavesOtherUsersGearUntouched(t *testing.T) {
 	ctx := context.Background()
 	f := setupGroupRefreshFixture(t, db)
 
-	// Cross-user gear assignments are rejected by a trigger, so the refresh
-	// targets come only from the owner's gear; another user's stored totals
-	// must stay as they are.
+	// Another user's stored totals must stay as they are.
 	otherUserID := insertGroupRefreshTestUser(t, db)
 	otherGear := insertGroupRefreshTestGear(t, db, otherUserID)
 	if _, err := db.Pool.Exec(ctx,
@@ -259,19 +271,10 @@ func TestDissolveRecordingGroup_LeavesOtherUsersGearUntouched(t *testing.T) {
 		t.Fatalf("seed other gear totals: %v", err)
 	}
 
-	targets, err := loadRecordingGroupRefreshTargets(ctx, db.Pool, f.userID, []string{f.secondaryID, f.primaryID}, nil)
-	if err != nil {
-		t.Fatalf("loadRecordingGroupRefreshTargets: %v", err)
-	}
-	for _, id := range targets.gearIDs {
-		if id == otherGear {
-			t.Fatalf("refresh targets include another user's gear")
-		}
-	}
-
 	if err := db.DissolveRecordingGroup(ctx, f.userID, f.groupID); err != nil {
 		t.Fatalf("DissolveRecordingGroup: %v", err)
 	}
+	applyCountingChanges(t, db, f.userID)
 	if dist, count := gearTotals(t, db, otherGear); dist != 123 || count != 7 {
 		t.Fatalf("other user's gear totals changed: %v m / %d", dist, count)
 	}
@@ -293,6 +296,7 @@ func TestSetRecordingGroupPrimary_RefreshesGearTotalsAndHeatmap(t *testing.T) {
 	if err := db.SetRecordingGroupPrimary(ctx, f.userID, f.groupID, f.secondaryID); err != nil {
 		t.Fatalf("SetRecordingGroupPrimary: %v", err)
 	}
+	applyCountingChanges(t, db, f.userID)
 
 	if activitySecondaryFlag(t, db, f.secondaryID) {
 		t.Fatalf("new primary still flagged as group secondary")
@@ -306,9 +310,9 @@ func TestSetRecordingGroupPrimary_RefreshesGearTotalsAndHeatmap(t *testing.T) {
 	if dist, count := gearTotals(t, db, f.gearA); dist != 0 || count != 0 {
 		t.Fatalf("old primary gear totals = %v m / %d, want 0 / 0", dist, count)
 	}
-	waitForGroupRefresh(t, "heatmap restore of new primary", func() bool {
-		return heatmapLineCount(t, db, f.secondaryID) > 0
-	})
+	if heatmapLineCount(t, db, f.secondaryID) == 0 {
+		t.Fatal("no heatmap restore of new primary")
+	}
 	// A demoted primary keeps its heatmap rows; frequency counting per group
 	// is handled separately (#181).
 	if n := heatmapLineCount(t, db, f.primaryID); n == 0 {
@@ -330,6 +334,7 @@ func TestSetRecordingGroupPrimaryAuto_RefreshesGearTotals(t *testing.T) {
 	if err := db.SetRecordingGroupPrimaryAuto(ctx, f.userID, f.groupID); err != nil {
 		t.Fatalf("SetRecordingGroupPrimaryAuto: %v", err)
 	}
+	applyCountingChanges(t, db, f.userID)
 	if dist, count := gearTotals(t, db, f.gearB); dist != 19000 || count != 1 {
 		t.Fatalf("new primary gear totals = %v m / %d, want 19000 / 1", dist, count)
 	}
@@ -436,6 +441,7 @@ func TestSetRecordingGroupPrimaryRefreshesChildOnlyGear(t *testing.T) {
 			} else if err := db.SetRecordingGroupPrimary(ctx, userID, group.ID, secondary.parentID); err != nil {
 				t.Fatalf("switch recording group primary: %v", err)
 			}
+			applyCountingChanges(t, db, userID)
 			assertState(primary, !tc.dissolve)
 			assertState(secondary, false)
 		})
@@ -467,17 +473,17 @@ func TestDeleteActivity_RefreshesRemainingGroupMember(t *testing.T) {
 	if err := db.DeleteActivity(ctx, f.userID, f.primaryID); err != nil {
 		t.Fatalf("DeleteActivity: %v", err)
 	}
+	applyCountingChanges(t, db, f.userID)
 
 	if activitySecondaryFlag(t, db, f.secondaryID) {
 		t.Fatalf("remaining member still flagged as group secondary")
 	}
-	waitForGroupRefresh(t, "gear refresh of remaining member", func() bool {
-		dist, count := gearTotals(t, db, f.gearB)
-		return dist == 19000 && count == 1
-	})
-	waitForGroupRefresh(t, "heatmap restore of remaining member", func() bool {
-		return heatmapLineCount(t, db, f.secondaryID) > 0
-	})
+	if dist, count := gearTotals(t, db, f.gearB); dist != 19000 || count != 1 {
+		t.Fatal("no gear refresh of remaining member")
+	}
+	if heatmapLineCount(t, db, f.secondaryID) == 0 {
+		t.Fatal("no heatmap restore of remaining member")
+	}
 }
 
 func TestDeleteActivities_RefreshesRemainingGroupMember(t *testing.T) {
@@ -492,32 +498,16 @@ func TestDeleteActivities_RefreshesRemainingGroupMember(t *testing.T) {
 	if deleted != 1 {
 		t.Fatalf("deleted = %d, want 1", deleted)
 	}
+	applyCountingChanges(t, db, f.userID)
 
 	if activitySecondaryFlag(t, db, f.secondaryID) {
 		t.Fatalf("remaining member still flagged as group secondary")
 	}
-	waitForGroupRefresh(t, "gear refresh of remaining member", func() bool {
-		dist, count := gearTotals(t, db, f.gearB)
-		return dist == 19000 && count == 1
-	})
-	waitForGroupRefresh(t, "heatmap restore of remaining member", func() bool {
-		return heatmapLineCount(t, db, f.secondaryID) > 0
-	})
-}
-
-func TestRefreshRecordingGroupFlagChanges_IgnoresOtherUsersActivities(t *testing.T) {
-	db := groupRefreshTestDB(t)
-	ctx := context.Background()
-	f := setupGroupRefreshFixture(t, db)
-	otherUserID := insertGroupRefreshTestUser(t, db)
-
-	// A snapshot taken for another user must not see this user's activities.
-	snap, err := SnapshotRecordingGroupFlags(ctx, db.Pool, otherUserID, []string{f.groupID}, []string{f.primaryID, f.secondaryID})
-	if err != nil {
-		t.Fatalf("SnapshotRecordingGroupFlags: %v", err)
+	if dist, count := gearTotals(t, db, f.gearB); dist != 19000 || count != 1 {
+		t.Fatal("no gear refresh of remaining member")
 	}
-	if len(snap.flags) != 0 {
-		t.Fatalf("snapshot for other user contains %d activities, want 0", len(snap.flags))
+	if heatmapLineCount(t, db, f.secondaryID) == 0 {
+		t.Fatal("no heatmap restore of remaining member")
 	}
 }
 
@@ -584,6 +574,7 @@ func TestDissolveRecordingGroup_DismissesIntraGroupCandidatesOnly(t *testing.T) 
 	if err := db.DissolveRecordingGroup(ctx, f.userID, f.groupID); err != nil {
 		t.Fatalf("DissolveRecordingGroup: %v", err)
 	}
+	applyCountingChanges(t, db, f.userID)
 
 	var intraDismissed, outsideDismissed int
 	if err := db.Pool.QueryRow(ctx, `
@@ -599,21 +590,6 @@ func TestDissolveRecordingGroup_DismissesIntraGroupCandidatesOnly(t *testing.T) 
 	if outsideDismissed != 0 {
 		t.Fatalf("dismissed pairs with a non-member = %d, want 0", outsideDismissed)
 	}
-}
-
-func TestDissolveRecordingGroup_RefreshSurvivesCancelledContext(t *testing.T) {
-	db := groupRefreshTestDB(t)
-	f := setupGroupRefreshFixture(t, db)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	if err := db.DissolveRecordingGroup(ctx, f.userID, f.groupID); err != nil {
-		t.Fatalf("DissolveRecordingGroup: %v", err)
-	}
-	cancel()
-
-	waitForGroupRefresh(t, "heatmap restore after the request context was cancelled", func() bool {
-		return heatmapLineCount(t, db, f.secondaryID) > 0
-	})
 }
 
 func TestDeleteActivity_PrimaryOfThreeMemberGroup(t *testing.T) {
@@ -647,6 +623,7 @@ func TestDeleteActivity_PrimaryOfThreeMemberGroup(t *testing.T) {
 	if err := db.DeleteActivity(ctx, userID, actA); err != nil {
 		t.Fatalf("DeleteActivity: %v", err)
 	}
+	applyCountingChanges(t, db, userID)
 
 	var grp *RecordingGroup
 	if grp, err = db.GetRecordingGroup(ctx, group.ID); err != nil || grp == nil {
@@ -660,13 +637,12 @@ func TestDeleteActivity_PrimaryOfThreeMemberGroup(t *testing.T) {
 		t.Fatalf("expected exactly one remaining member to become primary")
 	}
 
-	waitForGroupRefresh(t, "gear refresh of new primary", func() bool {
-		_, count := gearTotals(t, db, newPrimaryGear)
-		return count == 1
-	})
-	waitForGroupRefresh(t, "heatmap restore of new primary", func() bool {
-		return heatmapLineCount(t, db, newPrimary) > 0
-	})
+	if _, count := gearTotals(t, db, newPrimaryGear); count != 1 {
+		t.Fatal("no gear refresh of new primary")
+	}
+	if heatmapLineCount(t, db, newPrimary) == 0 {
+		t.Fatal("no heatmap restore of new primary")
+	}
 	if _, count := gearTotals(t, db, stillSecondaryGear); count != 0 {
 		t.Fatalf("remaining secondary gear activities = %d, want 0", count)
 	}
@@ -675,7 +651,7 @@ func TestDeleteActivity_PrimaryOfThreeMemberGroup(t *testing.T) {
 	}
 }
 
-func TestRestoreHeatmapDataIfMissing_NeverDeletesRowsOfSecondary(t *testing.T) {
+func TestStaleHeatmapActivities_LeavesRowsOfSecondary(t *testing.T) {
 	db := groupRefreshTestDB(t)
 	ctx := context.Background()
 	f := setupGroupRefreshFixture(t, db)
@@ -695,19 +671,19 @@ func TestRestoreHeatmapDataIfMissing_NeverDeletesRowsOfSecondary(t *testing.T) {
 		t.Fatalf("setup: secondary has no heatmap rows")
 	}
 
-	restored, err := db.RestoreHeatmapDataIfMissing(ctx, f.secondaryID)
-	if err != nil {
-		t.Fatalf("RestoreHeatmapDataIfMissing: %v", err)
+	stale, err := db.StaleHeatmapActivities(ctx, f.userID, []string{f.primaryID, f.secondaryID})
+	if err != nil || len(stale) != 0 {
+		t.Fatalf("stale = %v, %v; want none", stale, err)
 	}
-	if restored {
-		t.Fatalf("restore ran for a group secondary")
+	// Another user cannot see them, whatever their state.
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = TRUE WHERE user_id = $1`, f.userID); err != nil {
+		t.Fatal(err)
 	}
-	if n := heatmapLineCount(t, db, f.secondaryID); n != before {
-		t.Fatalf("heatmap rows of secondary = %d, want %d", n, before)
+	if stale, err = db.StaleHeatmapActivities(ctx, f.userID, []string{f.primaryID, f.secondaryID}); err != nil || len(stale) != 2 {
+		t.Fatalf("stale = %v, %v; want both excluded activities", stale, err)
 	}
-
-	// An eligible activity that already has rows is left alone as well.
-	if restored, err := db.RestoreHeatmapDataIfMissing(ctx, f.primaryID); err != nil || restored {
-		t.Fatalf("restore of primary with rows: restored=%v err=%v", restored, err)
+	other := insertGroupRefreshTestUser(t, db)
+	if stale, err = db.StaleHeatmapActivities(ctx, other, []string{f.primaryID, f.secondaryID}); err != nil || len(stale) != 0 {
+		t.Fatalf("stale for another user = %v, %v; want none", stale, err)
 	}
 }

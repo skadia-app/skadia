@@ -18,7 +18,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -211,8 +210,6 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 			ctx := t.Context()
 			user := insertFusionGearUsageUser(t, pool)
 			t.Cleanup(shutdown.Reset)
-			invalidator := &event.FakeInvalidator{}
-			h.AnalyticsInvalidator = invalidator
 			gearA := insertFusionGearUsageGear(t, h, user, "Road Bike")
 			gearB := insertFusionGearUsageGear(t, h, user, "Gravel Bike")
 			accessory := insertFusionGearUsageGear(t, h, user, "Spare Equipment")
@@ -434,17 +431,22 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 					user, meta, other, response.ID).Scan(&hiddenSources, &memberships); err != nil || hiddenSources != 2 || memberships != 2 {
 					t.Fatalf("failed revert: hidden sources = %d, memberships = %d, err = %v", hiddenSources, memberships, err)
 				}
+				// Only the merge has something to refresh.
+				if n := drainCountingRefresh(t, h, user); n != 1 {
+					t.Fatalf("%d refresh jobs after the merge, want 1", n)
+				}
+				h.DB.StartCountingRefresh(ctx, user)
+				if n := drainCountingRefresh(t, h, user); n != 0 {
+					t.Fatalf("%d refresh jobs after the failed revert, want none", n)
+				}
 				// The same request succeeds once the obstacle is gone.
 				if _, err := pool.Exec(ctx, `DELETE FROM `+deleteGuard+` WHERE activity_id = $1`, response.ID); err != nil {
 					t.Fatal(err)
 				}
 				rr = httptest.NewRecorder()
 				router.ServeHTTP(rr, httptest.NewRequestWithContext(fusionGearUsageContext(ctx, user, false), method, path, nil))
-				// One refresh for the merge and one for the completed revert.
-				for deadline := time.Now().Add(20 * time.Second); len(invalidator.CallsCopy()) < 2; time.Sleep(20 * time.Millisecond) {
-					if time.Now().After(deadline) {
-						t.Fatalf("analytics refreshes = %d, want 2", len(invalidator.CallsCopy()))
-					}
+				if n := drainCountingRefresh(t, h, user); n != 1 {
+					t.Fatalf("%d refresh jobs after the revert, want 1", n)
 				}
 			}
 			if rr.Code != http.StatusNoContent {

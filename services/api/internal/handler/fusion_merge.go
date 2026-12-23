@@ -184,12 +184,11 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "hide sources failed: "+err.Error(), r.URL.Path)
 		return
 	}
-	groups, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)
+	startRecompute, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
 	}
-	fp.groupFlagsBefore = groups.before
 
 	// Evaluate the final window and memberships. Only a single GPS source
 	// can supply a distance decision.
@@ -235,7 +234,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	cancelGearRefresh()
 
-	if groups.startRecompute {
+	if startRecompute {
 		h.DB.StartQueuedRecompute(ctx, userID)
 	}
 

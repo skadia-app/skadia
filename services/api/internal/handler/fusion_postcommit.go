@@ -17,7 +17,7 @@ import (
 
 // Release the activity lock between stages so delete or revert can
 // preempt the remaining work. Each stage reloads the merged row under
-// its own lock. Group and candidate cleanup must run once outside it,
+// its own lock. Candidate cleanup must run once outside it,
 // even if the merged activity has already disappeared.
 func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeParams) {
 	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -30,11 +30,11 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 			slog.Warn("fusion-merge: reconcile group members failed", "merged_id", p.merged.ID, "error", err)
 		}
 	}()
-	refreshSources := sync.OnceFunc(func() { h.refreshFusionSources(ctx, p) })
-	defer refreshSources()
+	dropCandidates := sync.OnceFunc(func() { h.dropFusionSourceCandidates(ctx, p) })
+	defer dropCandidates()
 
 	proceed := h.rebuildFusionArtifacts(cleanupCtx, p)
-	refreshSources()
+	dropCandidates()
 	if !proceed || cleanupCtx.Err() != nil {
 		return
 	}
@@ -44,12 +44,9 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 	h.enrichFusion(cleanupCtx, p.userID, p.merged.ID)
 }
 
-func (h *Handler) refreshFusionSources(ctx context.Context, p fusionFinalizeParams) {
+func (h *Handler) dropFusionSourceCandidates(ctx context.Context, p fusionFinalizeParams) {
 	crossCtx, crossCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer crossCancel()
-	if err := h.DB.RefreshRecordingGroupFlagChanges(crossCtx, p.groupFlagsBefore); err != nil {
-		slog.Warn("fusion-merge: refresh group gear and heatmap failed", "merged_id", p.merged.ID, "error", err)
-	}
 	for _, id := range p.allSourceIDs {
 		if err := h.DB.DeleteFusionCandidatesForActivity(crossCtx, id); err != nil {
 			slog.Warn("fusion-merge: delete cached candidates failed", "id", id, "error", err)

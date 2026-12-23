@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -75,19 +74,6 @@ func insertGroupRefreshGPSActivity(t *testing.T, db *database.DB, userID, gearID
 	return id
 }
 
-// waitForHandlerGroupRefresh polls cond until it holds; post-commit group
-// refreshes run detached from the request.
-func waitForHandlerGroupRefresh(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-}
-
 func groupRefreshSecondary(t *testing.T, pool *pgxpool.Pool, activityID string) bool {
 	t.Helper()
 	var v bool
@@ -143,16 +129,18 @@ func TestAddGroupMember_RefreshesGearAndHeatmapOfNewSecondary(t *testing.T) {
 		t.Fatalf("new member has no heatmap rows before add")
 	}
 
-	if code := doAddGroupMember(t, &Handler{DB: db}, userID, group.ID, act3); code != http.StatusOK {
+	h := &Handler{DB: db}
+	if code := doAddGroupMember(t, h, userID, group.ID, act3); code != http.StatusOK {
 		t.Fatalf("AddGroupMember: expected 200, got %d", code)
 	}
 
 	if !groupRefreshSecondary(t, pool, act3) {
 		t.Fatalf("new member is not flagged as group secondary")
 	}
-	waitForHandlerGroupRefresh(t, "gear refresh after add", func() bool {
-		return groupRefreshGearActivities(t, pool, gearID) == 0
-	})
+	drainCountingRefresh(t, h, userID)
+	if groupRefreshGearActivities(t, pool, gearID) != 0 {
+		t.Fatal("no gear refresh after add")
+	}
 	// New secondaries keep their heatmap rows (#181).
 	if n := groupRefreshHeatmapLines(t, pool, act3); n == 0 {
 		t.Fatalf("new secondary lost its heatmap rows")
@@ -194,9 +182,10 @@ func TestRunCliqueIntegration_RefreshesGearAndHeatmapOfSecondaries(t *testing.T)
 	if !groupRefreshSecondary(t, pool, secondary) {
 		t.Fatalf("clique integration did not create a group with a secondary")
 	}
-	waitForHandlerGroupRefresh(t, "gear refresh of new secondary", func() bool {
-		return groupRefreshGearActivities(t, pool, secondaryGear) == 0
-	})
+	drainCountingRefresh(t, h, userID)
+	if groupRefreshGearActivities(t, pool, secondaryGear) != 0 {
+		t.Fatal("no gear refresh of new secondary")
+	}
 	// New secondaries keep their heatmap rows (#181).
 	if n := groupRefreshHeatmapLines(t, pool, secondary); n == 0 {
 		t.Fatalf("new secondary lost its heatmap rows")
@@ -242,7 +231,8 @@ func TestFusionMerge_GroupMode_RefreshesDemotedPrimaryGear(t *testing.T) {
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), middleware.UserIDKey, userID))
 	rr := httptest.NewRecorder()
-	(&Handler{DB: db}).FusionMerge(rr, httpReq)
+	h := &Handler{DB: db}
+	h.FusionMerge(rr, httpReq)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("FusionMerge: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
 	}
@@ -251,7 +241,7 @@ func TestFusionMerge_GroupMode_RefreshesDemotedPrimaryGear(t *testing.T) {
 		t.Fatalf("old primary is not flagged as group secondary after merge")
 	}
 
-	// The refresh runs in the post-commit background step.
+	drainCountingRefresh(t, h, userID)
 	var want int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(*) FROM activity_gear_assignments aga
@@ -260,16 +250,8 @@ func TestFusionMerge_GroupMode_RefreshesDemotedPrimaryGear(t *testing.T) {
 	).Scan(&want); err != nil {
 		t.Fatalf("compute expected gear activities: %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		got := groupRefreshGearActivities(t, pool, gearID)
-		if got == want {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("gear activities = %d after merge, want %d (refresh did not run)", got, want)
-		}
-		time.Sleep(50 * time.Millisecond)
+	if got := groupRefreshGearActivities(t, pool, gearID); got != want {
+		t.Fatalf("gear activities = %d after merge, want %d", got, want)
 	}
 }
 
@@ -372,7 +354,8 @@ func TestFusionMerge_AdHocMode_RestoresRemainingGroupMember(t *testing.T) {
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), middleware.UserIDKey, userID))
 	rr := httptest.NewRecorder()
-	(&Handler{DB: db}).FusionMerge(rr, httpReq)
+	h := &Handler{DB: db}
+	h.FusionMerge(rr, httpReq)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("FusionMerge: expected 201, got %d — body: %s", rr.Code, rr.Body.String())
 	}
@@ -380,12 +363,13 @@ func TestFusionMerge_AdHocMode_RestoresRemainingGroupMember(t *testing.T) {
 	if groupRefreshSecondary(t, pool, actB) {
 		t.Fatalf("remaining member still secondary after the group dissolved")
 	}
-	waitForHandlerGroupRefresh(t, "gear refresh of remaining member", func() bool {
-		return groupRefreshGearActivities(t, pool, gearB) == 1
-	})
-	waitForHandlerGroupRefresh(t, "heatmap restore of remaining member", func() bool {
-		return groupRefreshHeatmapLines(t, pool, actB) > 0
-	})
+	drainCountingRefresh(t, h, userID)
+	if groupRefreshGearActivities(t, pool, gearB) != 1 {
+		t.Fatal("no gear refresh of remaining member")
+	}
+	if groupRefreshHeatmapLines(t, pool, actB) == 0 {
+		t.Fatal("no heatmap restore of remaining member")
+	}
 }
 
 func TestFusionMerge_GroupMode_RejectsNonMemberSource(t *testing.T) {
@@ -408,7 +392,8 @@ func TestFusionMerge_GroupMode_RejectsNonMemberSource(t *testing.T) {
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), middleware.UserIDKey, userID))
 	rr := httptest.NewRecorder()
-	(&Handler{DB: db}).FusionMerge(rr, httpReq)
+	h := &Handler{DB: db}
+	h.FusionMerge(rr, httpReq)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("FusionMerge with non-member source: expected 400, got %d — body: %s", rr.Code, rr.Body.String())
 	}
@@ -446,10 +431,7 @@ func TestRevertFusion_GroupMode_RestoresNewPrimary(t *testing.T) {
 	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil || resp.ID == "" {
 		t.Fatalf("decode FusionMerge response: %v", err)
 	}
-	// Let the merge's own post-commit work finish before reverting.
-	waitForHandlerGroupRefresh(t, "merge post-commit gear refresh", func() bool {
-		return groupRefreshGearActivities(t, pool, gearB) != 99 && groupRefreshSecondary(t, pool, actB)
-	})
+	drainCountingRefresh(t, h, userID)
 	removeHeatmapRows(t, db, actB)
 	if _, err := pool.Exec(ctx, `UPDATE gear SET total_activities = 99 WHERE id = $1`, gearB); err != nil {
 		t.Fatalf("seed gear sentinel: %v", err)
@@ -480,10 +462,11 @@ func TestRevertFusion_GroupMode_RestoresNewPrimary(t *testing.T) {
 	).Scan(&want); err != nil {
 		t.Fatalf("compute expected gear activities: %v", err)
 	}
-	waitForHandlerGroupRefresh(t, "gear refresh after revert", func() bool {
-		return groupRefreshGearActivities(t, pool, gearB) == want
-	})
-	waitForHandlerGroupRefresh(t, "heatmap restore after revert", func() bool {
-		return groupRefreshHeatmapLines(t, pool, actB) > 0
-	})
+	drainCountingRefresh(t, h, userID)
+	if groupRefreshGearActivities(t, pool, gearB) != want {
+		t.Fatal("no gear refresh after revert")
+	}
+	if groupRefreshHeatmapLines(t, pool, actB) == 0 {
+		t.Fatal("no heatmap restore after revert")
+	}
 }

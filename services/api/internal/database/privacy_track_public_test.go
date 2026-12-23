@@ -240,17 +240,17 @@ func TestTrackPublic_MidRouteZoneKeepsBothOutsideParts(t *testing.T) {
 		}
 		f.assertSplitAroundZone(t)
 	})
+	t.Run("RebuildActivityHeatmapAtomic", func(t *testing.T) {
+		f.clearHeatmap(t)
+		if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
+			t.Fatalf("RebuildActivityHeatmapAtomic: %v", err)
+		}
+		f.assertSplitAroundZone(t)
+	})
 	t.Run("BackfillHeatmapAll", func(t *testing.T) {
 		f.clearHeatmap(t)
 		if _, err := f.db.BackfillHeatmapAll(ctx, f.userID, 20); err != nil {
 			t.Fatalf("BackfillHeatmapAll: %v", err)
-		}
-		f.assertSplitAroundZone(t)
-	})
-	t.Run("RestoreHeatmapDataIfMissing", func(t *testing.T) {
-		f.clearHeatmap(t)
-		if restored, err := f.db.RestoreHeatmapDataIfMissing(ctx, f.activityID); err != nil || !restored {
-			t.Fatalf("RestoreHeatmapDataIfMissing = %v, %v; want true, nil", restored, err)
 		}
 		f.assertSplitAroundZone(t)
 	})

@@ -75,45 +75,30 @@ func lockRecordingGroupCandidatesTx(ctx context.Context, tx pgx.Tx, userID strin
 
 // changeRecordingGroupMembers runs change, which adds members to a recording
 // group and reports whether it did, in a transaction that holds the per-user
-// fusion lock. It returns the is_group_secondary flags from before the change
-// for refreshAfterGroupMemberChange, and nil when nothing changed. groupIDs
-// and activityIDs name what change can touch.
-func (db *DB) changeRecordingGroupMembers(ctx context.Context, userID string, groupIDs, activityIDs []string, change func(tx pgx.Tx) (bool, error)) (*RecordingGroupFlagSnapshot, error) {
+// fusion lock. It reports whether a change was committed; the caller then
+// starts the queued re-check of the members' totals (StartQueuedRecompute).
+func (db *DB) changeRecordingGroupMembers(ctx context.Context, userID string, change func(tx pgx.Tx) (bool, error)) (bool, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("begin tx: %w", err)
+		return false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	if err := requireFusionLockTx(ctx, tx, userID); err != nil {
-		return nil, err
-	}
-	// The deferred membership trigger settles the flags at commit, so the
-	// refresh compares with the state after it.
-	before, err := SnapshotRecordingGroupFlags(ctx, tx, userID, groupIDs, activityIDs)
-	if err != nil {
-		return nil, err
+		return false, err
 	}
 	changed, err := change(tx)
 	if isUniqueViolation(err, "") {
 		// A data import adds members without the lock.
-		return nil, ErrInOtherRecordingGroup
+		return false, ErrInOtherRecordingGroup
 	}
 	if err != nil || !changed {
-		return nil, err
+		return false, err
 	}
 	if err := AsMultisportLegError(tx.Commit(ctx)); err != nil {
-		return nil, fmt.Errorf("commit recording group members: %w", err)
+		return false, fmt.Errorf("commit recording group members: %w", err)
 	}
-	return &before, nil
-}
-
-// refreshAfterGroupMemberChange starts what follows a committed change of
-// members: the gear totals and heatmap rows that depend on the flags, and the
-// queued re-check of the members' totals.
-func (db *DB) refreshAfterGroupMemberChange(ctx context.Context, before RecordingGroupFlagSnapshot, source string) {
-	db.ScheduleRecordingGroupFlagRefresh(before, "source", source)
-	db.StartQueuedRecompute(ctx, before.userID)
+	return true, nil
 }
 
 // GroupRecordings puts activities of the user into a new recording group. The
@@ -123,7 +108,7 @@ func (db *DB) refreshAfterGroupMemberChange(ctx context.Context, before Recordin
 // ErrMultisportLeg or ErrInOtherRecordingGroup when they cannot be grouped.
 func (db *DB) GroupRecordings(ctx context.Context, userID string, activityIDs []string) (*RecordingGroup, error) {
 	var groupID string
-	before, err := db.changeRecordingGroupMembers(ctx, userID, nil, activityIDs, func(tx pgx.Tx) (bool, error) {
+	_, err := db.changeRecordingGroupMembers(ctx, userID, func(tx pgx.Tx) (bool, error) {
 		if err := lockRecordingGroupCandidatesTx(ctx, tx, userID, activityIDs); err != nil {
 			return false, err
 		}
@@ -134,7 +119,7 @@ func (db *DB) GroupRecordings(ctx context.Context, userID string, activityIDs []
 	if err != nil {
 		return nil, err
 	}
-	db.refreshAfterGroupMemberChange(ctx, *before, "group recordings")
+	db.StartQueuedRecompute(ctx, userID)
 	// The group is committed: a client that has left must not turn it into an
 	// error, which would keep the caller from what follows the change.
 	return db.settledRecordingGroup(context.WithoutCancel(ctx), groupID)
@@ -147,7 +132,7 @@ func (db *DB) GroupRecordings(ctx context.Context, userID string, activityIDs []
 // ErrFusionOperationInProgress, ErrActivityNotFound, ErrFusionSource,
 // ErrMultisportLeg or ErrInOtherRecordingGroup when the activity cannot join.
 func (db *DB) JoinRecordingGroup(ctx context.Context, userID, groupID, activityID string) (bool, error) {
-	before, err := db.changeRecordingGroupMembers(ctx, userID, []string{groupID}, []string{activityID}, func(tx pgx.Tx) (bool, error) {
+	joined, err := db.changeRecordingGroupMembers(ctx, userID, func(tx pgx.Tx) (bool, error) {
 		if err := lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false); err != nil {
 			return false, err
 		}
@@ -167,9 +152,9 @@ func (db *DB) JoinRecordingGroup(ctx context.Context, userID, groupID, activityI
 		}
 		return false, nil
 	})
-	if err != nil || before == nil {
+	if err != nil || !joined {
 		return false, err
 	}
-	db.refreshAfterGroupMemberChange(ctx, *before, "join recording group")
+	db.StartQueuedRecompute(ctx, userID)
 	return true, nil
 }

@@ -60,9 +60,10 @@ func TestCreateRecordingGroup(t *testing.T) {
 	if queue, err := db.GetCachedFusionCandidates(t.Context(), userID, 50); err != nil || len(queue) != 0 {
 		t.Errorf("queue after = %d entries, err %v; want none", len(queue), err)
 	}
-	waitForHandlerGroupRefresh(t, "gear refresh after grouping", func() bool {
-		return groupRefreshGearActivities(t, pool, gearID) == 0
-	})
+	drainCountingRefresh(t, h, userID)
+	if groupRefreshGearActivities(t, pool, gearID) != 0 {
+		t.Fatal("no gear refresh after grouping")
+	}
 }
 
 func TestCreateRecordingGroup_Rejects(t *testing.T) {
