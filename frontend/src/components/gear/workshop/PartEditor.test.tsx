@@ -15,10 +15,11 @@ function show(props: Partial<PartEditorProps> = {}, schema?: EffectiveGearSchema
   const review = vi.fn()
   const client = new QueryClient()
   if (schema) client.setQueryData(['gear-schema', 0], { schema, etag: 'w1' })
-  render(
+  const view = (pending = false) => (
     <QueryClientProvider client={client}>
       <PartEditor
         at="2026-03-19T13:00:00Z"
+        pending={pending}
         intent="create"
         equipment={[]}
         inventory={[]}
@@ -27,9 +28,10 @@ function show(props: Partial<PartEditorProps> = {}, schema?: EffectiveGearSchema
         renderTime={() => null}
         {...props}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
-  return { review }
+  const { rerender } = render(view())
+  return { review, view, rerender }
 }
 const set = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
@@ -74,16 +76,18 @@ describe('PartEditor', () => {
         styled.some(element => element.classList.contains(name)),
       )
     }
-    for (const name of ['Name', 'Brand', 'EAN/GTIN', 'Pedal type', 'Purchase date'])
+    for (const name of ['Name', 'Brand', 'EAN/GTIN', 'Pedal type', 'Purchase date', 'Distance (mi)'])
       expect([name, style(name)]).toEqual([name, ['text-sm', 'font-medium']])
   })
 
-  it('uses the catalog aliases of a type and hands over what was entered', () => {
-    const { review } = show()
+  it('uses the catalog aliases and keeps entered values after review, including zero and converted imperial units', () => {
+    const { review, view, rerender } = show()
     const tape = gearSchema.componentTypes?.find(t => t.key === 'bike.rim_tape')
     type(tape?.workshop?.synonyms?.[0]?.en ?? 'Rim tape')
     set('Name', 'Road')
     set('Condition at purchase', 'used')
+    set('Distance (mi)', '5')
+    set('Activities', '0')
     submit()
     expect(review).toHaveBeenCalledOnce()
     expect(review.mock.calls[0][0]).toMatchObject([
@@ -92,7 +96,24 @@ describe('PartEditor', () => {
         target: { localRef: 'newPart' },
         data: { identity: { name: 'Road', condition: 'used', typeKey: 'bike.rim_tape' } },
       },
+      { kind: 'opening', data: { balances: { distance_m: 8046.72, activity_count: 0 } } },
     ])
+    rerender(view(true))
+    rerender(view())
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Road')
+  })
+  it('replaces a carried opening balance but leaves a recorded one to the history', () => {
+    const opening = (source: string) =>
+      ({ distance_m: { opening: { at: '2026-01-01T00:00:00Z', value: 1609.344, source } } }) as WorkshopRow['lifetime']
+    const edit = (source: string) =>
+      show({ intent: 'edit', row: { ...part, lifetime: opening(source) }, inventory: [part] })
+    edit('legacy')
+    expect(screen.getByLabelText('Distance (mi)')).toBeInTheDocument()
+    cleanup()
+    edit('manual')
+    expect(screen.queryByLabelText('Distance (mi)')).toBeNull()
+    expect(screen.getByLabelText('Activities')).toBeInTheDocument()
+    expect(screen.getByText(/history/)).toBeInTheDocument()
   })
   it('reopens the failing section and keeps unrelated metadata during edit', () => {
     const { review } = show({ intent: 'edit', row: part, inventory: [part] })

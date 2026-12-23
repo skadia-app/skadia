@@ -5,6 +5,7 @@ import type { WorkshopChange } from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUser } from '@/providers/UserProvider'
+import { Balances } from './editor/Balances'
 import { parentKey } from './editor/catalog'
 import { Destination } from './editor/Destination'
 import { rowTitle } from './editor/fields'
@@ -23,6 +24,8 @@ export interface PartEditorProps extends EditorInput {
   /** Saves a personal part type or remembered field names from inside the editor. */
   onCatalog?: CatalogChange
   pending?: boolean
+  /** The workshop zone; it decides the day ages are counted to. */
+  zone?: string
 }
 
 /** Problems that another field settles than the one they are named after. */
@@ -88,7 +91,7 @@ function EditorForm(props: PartEditorProps) {
     />
   )
   // A new part shows the time only once it goes somewhere.
-  const timed = !registering || !!draft.parent || problem === 'time'
+  const timed = !registering || !!draft.parent || problem === 'time' || Object.keys(draft.balances).length > 0
   const time = <div data-error="time unavailable">{props.renderTime()}</div>
   return (
     <form
@@ -129,6 +132,7 @@ function EditorForm(props: PartEditorProps) {
             )}
           </IdentityFields>
         )}
+        {(editing || plan.isNew) && !plan.fill && <Balances {...fields} units={units} zone={props.zone} />}
         {!editing && !registering && (
           <label className={fieldClass}>
             <span>{t('workshop.editor.reason')}</span>
