@@ -470,6 +470,7 @@ type UserProfileImport struct {
 	RestingHR     int
 	MaxHRDetected int
 	LTHR          int
-	FTP           int
+	FTP           int // cycling, and sports without a value of their own
+	RunningFTP    int
 	MaxHR         int
 }

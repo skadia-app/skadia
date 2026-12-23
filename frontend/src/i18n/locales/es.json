@@ -4483,6 +4483,8 @@
         "similar_other": "{{count}} entradas nuevas se parecen a otras existentes. Si dos son el mismo ejemplar, combínalas.",
         "route_sport_one": "{{count}} ruta aún no tiene deporte.",
         "route_sport_other": "{{count}} rutas aún no tienen deporte.",
+        "profile_ftp_one": "La FTP de tu perfil no se ha modificado. Comprueba si el valor es correcto para el ciclismo.",
+        "profile_ftp_other": "La FTP de tu perfil no se ha modificado. Comprueba si el valor es correcto para el ciclismo.",
         "gear_type_one": "{{count}} equipamiento tiene un tipo desconocido y se creó como «Otros». Elige el correcto.",
         "gear_type_other": "{{count}} equipamientos tienen un tipo desconocido y se crearon como «Otros». Elige el correcto.",
         "purchase_date_one": "No se pudo leer la fecha de compra de {{count}} equipamiento. Añádela si la necesitas.",

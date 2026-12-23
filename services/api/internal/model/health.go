@@ -317,6 +317,10 @@ type MonitoringSample struct {
 // ZoneSourceManual is the source of training zones the user entered.
 const ZoneSourceManual = "manual_override"
 
+// FITSportRunning is the FIT sport ID of running. Training zones are stored by
+// FIT sport.
+const FITSportRunning int16 = 1
+
 // Types of training zones.
 const (
 	ZoneTypeHR    = "hr"

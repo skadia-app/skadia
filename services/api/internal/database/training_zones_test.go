@@ -169,3 +169,21 @@ func TestGetTrainingZones_UnsetSubSportIsWholeSport(t *testing.T) {
 		}
 	}
 }
+
+func TestSetUserProfileFieldsIfNull_RunningFTP(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	user := trainingZonesTestUser(t, pool)
+	for _, ftp := range []int{310, 290} { // only the first one fills the gap
+		if err := db.SetUserProfileFieldsIfNull(t.Context(), user, &model.UserProfileImport{RunningFTP: ftp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zones, err := db.GetTrainingZones(t.Context(), user, nil, nil)
+	if err != nil || len(zones) != 1 || zones[0].Sport != model.FITSportRunning || zones[0].ZoneType != model.ZoneTypeProfile || *zones[0].FunctionalThresholdPower != 310 {
+		t.Fatalf("zones %+v, error %v, want 310 W for running", zones, err)
+	}
+	if p, err := db.GetUserProfile(t.Context(), user); err != nil || p.FtpW != nil {
+		t.Errorf("profile %+v, error %v, want no FTP", p, err)
+	}
+}

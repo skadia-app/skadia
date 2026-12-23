@@ -4483,6 +4483,8 @@
         "similar_other": "{{count}} nouvelles entrées ressemblent à des entrées existantes. Si deux désignent le même exemplaire, fusionne-les.",
         "route_sport_one": "{{count}} itinéraire n'a pas encore de sport.",
         "route_sport_other": "{{count}} itinéraires n'ont pas encore de sport.",
+        "profile_ftp_one": "La FTP de ton profil n'a pas été modifiée. Vérifie que la valeur est correcte pour le vélo.",
+        "profile_ftp_other": "La FTP de ton profil n'a pas été modifiée. Vérifie que la valeur est correcte pour le vélo.",
         "gear_type_one": "{{count}} équipement a un type inconnu et a été créé comme « Autre ». Choisis le bon type.",
         "gear_type_other": "{{count}} équipements ont un type inconnu et ont été créés comme « Autre ». Choisis le bon type.",
         "purchase_date_one": "La date d'achat de {{count}} équipement n'a pas pu être lue. Ajoute-la si besoin.",

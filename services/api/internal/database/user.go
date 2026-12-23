@@ -177,12 +177,28 @@ func (db *DB) SetUserProfileFieldsIfNull(ctx context.Context, userID string, imp
 			writeErr = errors.Join(writeErr, err)
 		}
 	}
+	if imp.RunningFTP > 0 {
+		// Any source replaces this one in UpsertTrainingZones.
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO training_zones (user_id, sport, sub_sport, zone_type, functional_threshold_power, source_type)
+			VALUES ($1, $2, 0, $3, $4, 'activity_fit') ON CONFLICT DO NOTHING`,
+			userID, model.FITSportRunning, model.ZoneTypeProfile, imp.RunningFTP); err != nil {
+			writeErr = errors.Join(writeErr, err)
+		}
+	}
 	if imp.MaxHR > 0 {
 		if _, err := db.Pool.Exec(ctx, `UPDATE users SET max_hr_detected_bpm = $2 WHERE id = $1 AND (max_hr_detected_bpm IS NULL OR max_hr_detected_bpm < $2)`, userID, imp.MaxHR); err != nil {
 			writeErr = errors.Join(writeErr, err)
 		}
 	}
 	return writeErr
+}
+
+// ReplaceProfileFTP replaces the FTP of the profile if it still is old. An
+// entry the user changed in the meantime stays.
+func (db *DB) ReplaceProfileFTP(ctx context.Context, userID string, old, ftp int) error {
+	_, err := db.Pool.Exec(ctx, `UPDATE users SET ftp_w = $3 WHERE id = $1 AND ftp_w = $2`, userID, old, ftp)
+	return err
 }
 
 // GetMaxHRPercentile returns the 90th percentile max heart rate from historical activity data.
