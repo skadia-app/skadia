@@ -152,7 +152,7 @@ describe('loadMapService', () => {
       .mockImplementation(() => AbortSignal.abort(new DOMException('late', 'TimeoutError')))
     expect(await load('https://maps.example.org/ows')).toEqual({ problem: { kind: 'timeout' } })
     // One limit for both requests.
-    expect(timeout.mock.calls).toEqual([[20_000]])
+    expect(timeout.mock.calls).toEqual([[60_000]])
   })
 
   it('has no result once it is stopped', async () => {

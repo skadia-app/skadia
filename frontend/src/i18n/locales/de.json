@@ -354,7 +354,7 @@
     },
     "addressErrors": {
       "url_template_too_long": "Die Adresse ist zu lang (höchstens 2048 Zeichen)",
-      "unsupported_placeholder": "Die Adresse enthält einen unbekannten Platzhalter. Erlaubt sind {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} und {switch:a,b,c}",
+      "unsupported_placeholder": "Die Adresse enthält einen unbekannten Platzhalter. Erlaubt sind {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret}, {time} und {switch:a,b,c}",
       "invalid_switch": "Die Serverliste ist ungültig. Schreibe sie als {switch:a,b,c}, mit höchstens 20 Namen aus Kleinbuchstaben und Ziffern",
       "multiple_switches": "Die Adresse darf nur eine Serverliste {switch:a,b,c} enthalten",
       "multiple_secrets": "Die Adresse darf {secret} nur einmal enthalten",
@@ -364,6 +364,8 @@
       "placeholder_in_host": "Im Servernamen ist als Platzhalter nur {switch:a,b,c} erlaubt",
       "credentials_in_url": "Die Adresse darf keinen Benutzernamen und kein Passwort enthalten",
       "unsupported_projection": "Der Kartendienst muss die Projektion EPSG:3857 verwenden. Stelle sie in der Adresse ein (CRS, SRS, bboxSR und imageSR)",
+      "invalid_time_placeholder": "{time} darf nur einmal vorkommen, als Parameter TIME={time} eines Kartendienstes mit {bbox-epsg-3857}",
+      "time_requires_direct_overlay": "Eine Zeitauswahl mit {time} gibt es nur für Overlays, die der Browser selbst lädt. Wähle „Overlay“ und schalte „Über Skadia laden“ aus, oder nimm TIME={time} aus der Adresse",
       "https_required": "Die Adresse muss mit https:// beginnen",
       "proxy_required": "Der Browser kann diese Adresse nicht laden. Schalte „Über Skadia laden“ ein oder verwende eine öffentliche Adresse mit https://",
       "secret_requires_proxy": "Den Schlüssel {secret} kann nur Skadia einsetzen. Schalte „Über Skadia laden“ ein oder nimm {secret} aus der Adresse",
@@ -397,7 +399,8 @@
       "serverHint": "{s} steht für mehrere Server. Schreibe stattdessen deren Namen, zum Beispiel {switch:a,b,c}",
       "helpTitle": "Welche Adressen funktionieren?",
       "helpTiles": "Kachelserver: {z}, {x} und {y} stehen für Zoom, Spalte und Zeile, {-y} für eine von unten gezählte Zeile, {quadkey} für einen Kachelschlüssel. Adressen aus anderen Kartenprogrammen übersetzt Skadia beim Einfügen, soweit möglich.",
-      "helpWms": "Kartendienst (WMS): Trage bei LAYERS den Namen der Ebene ein, zum Beispiel:"
+      "helpWms": "Kartendienst (WMS): Trage bei LAYERS den Namen der Ebene ein, zum Beispiel:",
+      "helpTime": "Overlays eines Kartendienstes mit Zeiten, zum Beispiel ein Regenradar: Mit TIME={time} in der Adresse lässt sich auf der Hauptkarte die Zeit wählen."
     }
   },
   "mapLayerTemplates": {
@@ -489,7 +492,7 @@
     "problems": {
       "invalid_address": "Das ist keine gültige Webadresse.",
       "unreachable": "Der Dienst ist nicht erreichbar oder erlaubt keinen direkten Abruf durch den Browser. Skadia fragt immer über https.",
-      "timeout": "Der Dienst hat nicht innerhalb von 20 Sekunden geantwortet.",
+      "timeout": "Der Dienst hat nicht innerhalb von 60 Sekunden geantwortet.",
       "too_large": "Die Antwort des Dienstes ist zu groß (mehr als 10 MB).",
       "no_service": "Unter dieser Adresse antwortet kein Kartendienst, den Skadia lesen kann (WMS oder WMTS). Bei manchen Diensten mit WMTS brauchst du die Adresse der Datei WMTSCapabilities.xml.",
       "no_layers": "Der Dienst bietet keine Ebenen an.",
@@ -502,6 +505,7 @@
     "removeLayer": "„{{title}}“ entfernen",
     "role": "Verwenden als",
     "group": "Gruppe mit weiteren Ebenen. Manche Dienste zeichnen dafür nichts.",
+    "times": "Mit Zeitauswahl auf der Karte, wenn du sie als Overlay verwendest.",
     "imageHost": "Die Kartenbilder kommen von {{host}}.",
     "noCommonProjection": "Diese Ebenen lassen sich nicht verbinden, weil der Dienst sie in verschiedenen Projektionen anbietet."
   },
@@ -951,6 +955,18 @@
         "forests": "Wälder",
         "visitedPois": "Besuchte Einkehr",
         "amenities": "Einkehr (Tiles)"
+      },
+      "time": {
+        "label": "Zeit für {{name}}",
+        "current": "Aktuell",
+        "earlier": "{{name}}: frühere Zeit",
+        "later": "{{name}}: spätere Zeit",
+        "loading": "Zeiten werden geladen …",
+        "unreachable": "Die verfügbaren Zeiten lassen sich gerade nicht laden.",
+        "none": "Der Dienst nennt keine Zeiten.",
+        "drawing": "Die Karte für diese Zeit wird geladen …",
+        "noData": "Für diese Zeit keine Daten (geprüft in der Kartenmitte).",
+        "failed": "Der Dienst liefert die Karte für diese Zeit gerade nicht."
       }
     },
     "customMapPanel": {

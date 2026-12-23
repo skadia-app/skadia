@@ -1,9 +1,9 @@
 import { useQueries, type UseQueryResult } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { mapLayerId } from '@/lib/mapLayerSource'
 import { type MapOverlay, rasterOverlay } from '@/lib/mapOverlay'
 import { loadVectorOverlay, type OverlayStatus, type VectorOverlay, VectorOverlayError } from '@/lib/vectorOverlay'
-import { drawOverlays, type OverlayStack, type ShownOverlay } from './drawOverlays'
+import { drawOverlays, showLoadedTimes, type OverlayStack, type ShownOverlay } from './drawOverlays'
 import { type LayerOrderRef, reconcileMapLayerOrder } from './mapLayerOrder'
 import type { MapRef } from './mapRef'
 
@@ -39,6 +39,38 @@ function useVectorOverlays(shown: ShownOverlay[]) {
   )
 }
 
+/** After this time the panel says that a chosen time is still loading. */
+const NOTED_WAIT_MS = 1000
+const LONGEST_FRAME_MS = 1000
+
+/** Changes to the images of a chosen time when they are there. Returns the overlays that take long. */
+function useLoadedTimes(
+  mapRef: MapRef,
+  styleVersion: number,
+  shown: ShownOverlay[],
+  drawnRef: RefObject<OverlayStack>,
+) {
+  const [slow, setSlow] = useState<readonly string[]>([])
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0) return
+    let frame = 0
+    let last = performance.now()
+    const look = () => {
+      const now = performance.now()
+      // A tab in the background gets no frames, and the map loads little there.
+      const waiting = showLoadedTimes(map, drawnRef.current, Math.min(now - last, LONGEST_FRAME_MS))
+      last = now
+      const next = [...waiting].filter(([, waited]) => waited > NOTED_WAIT_MS).map(([id]) => id)
+      setSlow(old => (old.join() === next.join() ? old : next))
+      if (waiting.size > 0) frame = requestAnimationFrame(look)
+    }
+    look()
+    return () => cancelAnimationFrame(frame)
+  }, [mapRef, styleVersion, shown, drawnRef])
+  return slow
+}
+
 /**
  * Keeps the overlays of the instance and of the user on the map. Those of the
  * instance stay at the bottom, in the order of `shown`; the user arranges the
@@ -49,7 +81,7 @@ export function useMapOverlays(
   styleVersion: number,
   shown: ShownOverlay[],
   applyOrderRef: LayerOrderRef,
-): Record<string, OverlayStatus> {
+): { status: Record<string, OverlayStatus>; slowTimes: readonly string[] } {
   const loaded = useVectorOverlays(shown)
   const drawnRef = useRef<OverlayStack>(new Map())
   // How many layers of a drawn overlay the map refused, for example because of an error in the style.
@@ -62,7 +94,7 @@ export function useMapOverlays(
     for (const entry of shown) {
       const { layer } = entry
       const id = mapLayerId(layer)
-      const overlay = layer.source_kind === 'raster_tiles' ? rasterOverlay(layer) : loaded[id]?.overlay
+      const overlay = layer.source_kind === 'raster_tiles' ? rasterOverlay(layer, entry.time) : loaded[id]?.overlay
       if (overlay) next.set(id, { ...entry, overlay })
     }
     const added = drawOverlays(map, drawnRef.current, next)
@@ -79,7 +111,10 @@ export function useMapOverlays(
     })
   }, [mapRef, styleVersion, shown, loaded, applyOrderRef])
 
-  return useMemo(
+  // After the effect above, which draws what this one waits for.
+  const slowTimes = useLoadedTimes(mapRef, styleVersion, shown, drawnRef)
+
+  const status = useMemo(
     () =>
       Object.fromEntries(
         Object.entries(loaded).map(([id, { overlay, loading, problem }]) => {
@@ -97,4 +132,5 @@ export function useMapOverlays(
       ),
     [loaded, refused],
   )
+  return { status, slowTimes }
 }

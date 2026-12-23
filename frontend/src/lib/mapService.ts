@@ -7,7 +7,8 @@ import { parseWmsCapabilities } from '@/lib/wmsCapabilities'
 import { parseWmtsCapabilities } from '@/lib/wmtsCapabilities'
 
 const MAX_BYTES = 10 * 1024 * 1024
-const TIMEOUT_MS = 20_000
+/** Weather services with hundreds of layers take 15 seconds and more. */
+const TIMEOUT_MS = 60_000
 /** Most characters shown of an error message. */
 const MAX_MESSAGE = 300
 

@@ -48,6 +48,8 @@ function mapFixture() {
     setPaintProperty: vi.fn(),
     setFilter: vi.fn(),
     getCanvas: () => canvas,
+    getCenter: () => ({ lng: 2, lat: 3 }),
+    getZoom: () => 9,
     getBounds: () => ({ getWest: () => 1, getSouth: () => 2, getEast: () => 3, getNorth: () => 4 }),
     on: vi.fn(),
     off: vi.fn(),

@@ -1,19 +1,22 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { onCameraMoved } from '@/lib/mapCamera'
+import { mapLayerId } from '@/lib/mapLayerSource'
 import { isOwnMapLayer, userMapLayerId } from '@/lib/userMapLayer'
+import type { TimeStep } from '@/lib/wmsTime'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { useMapLayersMerged } from '@/hooks/useMapLayers'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
 import { useLayerOrder } from '@/hooks/useLayerOrder'
-import type { UserMapLayer } from '@/api/mapLayers'
+import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
 import type { LayerPanelProps } from '@/components/LayerPanel'
 import type { MapOverlayState } from '@/lib/mapFilterState'
-import type { MapRef } from './mapRef'
 import type * as maplibregl from '@/lib/maplibre'
+import type { MapRef } from './mapRef'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 import { useMapOverlays } from './useMapOverlays'
 
@@ -25,6 +28,15 @@ const defaultOverlayState: MapOverlayState = {
   showVisitedPois: false,
   showAmenities: false,
   showSegmentsOverlay: false,
+}
+
+/** The overlays with a choice of times that are switched on, by their id on the map. */
+export interface OverlayTimesState {
+  layers: MapLayer[]
+  times: Record<string, TimeStep | null>
+  onSetTime: (id: string, time: TimeStep | null) => void
+  /** Overlays that still show their former time. */
+  slow: readonly string[]
 }
 
 export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
@@ -54,17 +66,26 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   // Keep the session settings when a new style removes the overlays from the map.
   const [sysOverlayEnabled, setSysOverlayEnabled] = useState<Record<string, boolean>>({})
   const [sysOverlayOpacity, setSysOverlayOpacity] = useState<Record<string, number>>({})
+  const [overlayTimes, setOverlayTimes] = useState<Record<string, TimeStep | null>>({})
 
   const shownOverlays = useMemo(
     () =>
       overlayLayers.map(layer => {
         const own = isOwnMapLayer(layer)
         const opacity = (own ? undefined : sysOverlayOpacity[layer.key]) ?? layer.default_opacity ?? 100
-        return { layer, opacity, visible: own || Boolean(sysOverlayEnabled[layer.key]) }
+        const visible = own || Boolean(sysOverlayEnabled[layer.key])
+        return { layer, opacity, visible, time: overlayTimes[mapLayerId(layer)]?.value ?? null }
       }),
-    [overlayLayers, sysOverlayEnabled, sysOverlayOpacity],
+    [overlayLayers, sysOverlayEnabled, sysOverlayOpacity, overlayTimes],
   )
-  const overlayStatus = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
+  const { status: overlayStatus, slowTimes } = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
+
+  // Whether there is data for a chosen time is checked in the middle of the map.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0) return
+    return onCameraMoved(map, () => void queryClient.invalidateQueries({ queryKey: ['map-time-check'] }))
+  }, [mapRef, styleVersion, queryClient])
 
   const restoreOrder = useCallback((map: maplibregl.Map) => void reconcileMapLayerOrder(map, applyOrderRef.current), [])
   const coverageTilesAvailable = featureAvailable(caps, 'coverage_tiles')
@@ -109,6 +130,10 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
 
   const handleSetSystemOverlayOpacity = useCallback((key: string, opacity: number) => {
     setSysOverlayOpacity(prev => ({ ...prev, [key]: opacity }))
+  }, [])
+
+  const handleSetOverlayTime = useCallback((id: string, time: TimeStep | null) => {
+    setOverlayTimes(prev => ({ ...prev, [id]: time }))
   }, [])
 
   // User layer mutations for the overlay picker
@@ -195,7 +220,15 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     onMoveTo: moveLayerTo,
     onChangeZone: changeLayerZone,
   }
-  return { panel, applyOrderRef, applyOrder, registerIds }
+  const times: OverlayTimesState = {
+    layers: shownOverlays
+      .filter(({ layer, visible }) => visible && layer.time_mode === 'wms')
+      .map(({ layer }) => layer),
+    times: overlayTimes,
+    onSetTime: handleSetOverlayTime,
+    slow: slowTimes,
+  }
+  return { panel, times, applyOrderRef, applyOrder, registerIds }
 }
 
 export function useRestoreLayerOrder(

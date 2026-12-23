@@ -285,6 +285,7 @@ function readLayer(layer: Element, name: string, service: TileRequests): TileLay
     grid,
     area: box && boundingArea([...corner(box, 'LowerCorner'), ...corner(box, 'UpperCorner')]),
     opaque: onlyOpaque(formats),
+    times: null,
   }
 }
 
