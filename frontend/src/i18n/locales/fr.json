@@ -6778,6 +6778,7 @@
       "empty": "Aucun document.",
       "fileHint": "PDF, JPG, PNG - max. 10 Mo",
       "previewUnavailable": "Aperçu non disponible",
+      "previewLoadFailed": "L’aperçu n’a pas pu être chargé. Tu peux quand même supprimer le document ci-dessous.",
       "print": "Imprimer",
       "printFailed": "L’impression a échoué",
       "printPreparing": "Préparation de l’impression ({{done}}/{{total}})",

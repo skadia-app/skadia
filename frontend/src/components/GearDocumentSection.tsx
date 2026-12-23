@@ -599,6 +599,12 @@ function PreviewPanel({
   // The downloaded document: the Blob feeds the PDF viewer directly (no fetch
   // of an object URL), the object URL serves images and the download button.
   const [content, setContent] = useState<{ blob: Blob; url: string } | null>(null)
+  // The document could not be downloaded, read or decoded: the preview says
+  // so instead of spinning forever or showing a broken image.
+  const [previewFailed, setPreviewFailed] = useState(false)
+  // The page whose canvas could not be rendered; navigating to another page
+  // leaves the failure behind.
+  const [failedPage, setFailedPage] = useState<number | null>(null)
   const blobUrl = content?.url ?? null
   const [numPages, setNumPages] = useState<number | null>(null)
   // The loaded document, used to render the pages for printing.
@@ -625,13 +631,17 @@ function PreviewPanel({
   useEffect(() => {
     let url: string | null = null
     let cancelled = false
+    setPreviewFailed(false)
+    setFailedPage(null)
     downloadGearDocument(doc.id)
       .then(blob => {
         if (cancelled) return
         url = URL.createObjectURL(blob)
         setContent({ blob, url })
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setPreviewFailed(true)
+      })
     return () => {
       cancelled = true
       if (url) URL.revokeObjectURL(url)
@@ -643,13 +653,21 @@ function PreviewPanel({
   // (vite-plugins/pdfjsAssets.ts). Worker and data files come from the own
   // origin (see lib/pdfjsAssets.ts); the policy blocks every other one.
   useEffect(() => {
-    if (doc.content_type === 'application/pdf') {
-      import('react-pdf').then(mod => {
+    if (doc.content_type !== 'application/pdf') return
+    let cancelled = false
+    import('react-pdf')
+      .then(mod => {
+        if (cancelled) return
         mod.pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorkerSrc(mod.pdfjs.version)
         setPdfModule(mod)
       })
+      .catch(() => {
+        if (!cancelled) setPreviewFailed(true)
+      })
+    return () => {
+      cancelled = true
     }
-  }, [doc.content_type])
+  }, [doc.id, doc.content_type])
 
   // Stable per module: a new options object makes react-pdf reload the document.
   const pdfOptions = useMemo(() => (pdfModule ? pdfjsDocumentOptions(pdfModule.pdfjs.version) : undefined), [pdfModule])
@@ -817,6 +835,16 @@ function PreviewPanel({
   const isPdf = doc.content_type === 'application/pdf'
   const isImage = doc.content_type.startsWith('image/')
   const pdfWidth = Math.round(Math.max(360, panelWidth - 48) * zoom)
+  const previewFailureNotice = (
+    <div role="alert" className="flex items-center justify-center h-64 text-center text-sm text-neutral-500">
+      {t('gearPages.documents.previewLoadFailed')}
+    </div>
+  )
+  const previewSpinner = (
+    <div className="flex items-center justify-center h-64">
+      <Spinner className="h-6 w-6 text-neutral-300" />
+    </div>
+  )
 
   return (
     <div className="fixed inset-0 z-50 flex" onClick={onClose}>
@@ -933,52 +961,42 @@ function PreviewPanel({
 
         {/* Content */}
         <div className="flex-1 overflow-auto p-5">
-          {!blobUrl ? (
-            <div className="flex items-center justify-center h-64">
-              <svg className="animate-spin h-6 w-6 text-neutral-300" viewBox="0 0 24 24">
-                <circle
-                  className="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  strokeWidth="4"
-                  fill="none"
-                />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-            </div>
+          {previewFailed ? (
+            previewFailureNotice
+          ) : !blobUrl || (isPdf && !pdfModule) ? (
+            previewSpinner
           ) : isPdf && pdfModule ? (
             <div className="flex flex-col items-center gap-3">
               <pdfModule.Document
                 file={content?.blob}
                 options={pdfOptions}
+                // Without Suspense a slow or failing load stays inside the preview:
+                // the viewer would otherwise hand it to the page-level boundaries,
+                // which hide the whole page, and every reveal reruns the download
+                // above, giving the viewer a new Blob and starting the load again.
+                suspense={false}
+                error={previewFailureNotice}
+                onSourceError={() => setPreviewFailed(true)}
                 onLoadSuccess={pdf => {
                   setNumPages(pdf.numPages)
                   setPdfDocument(pdf)
                 }}
-                loading={
-                  <div className="flex items-center justify-center h-64">
-                    <svg className="animate-spin h-6 w-6 text-neutral-300" viewBox="0 0 24 24">
-                      <circle
-                        className="opacity-25"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        strokeWidth="4"
-                        fill="none"
-                      />
-                      <path
-                        className="opacity-75"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                      />
-                    </svg>
-                  </div>
-                }
+                loading={previewSpinner}
               >
-                <pdfModule.Page pageNumber={currentPage} width={pdfWidth} renderAnnotationLayer renderTextLayer />
+                {failedPage === currentPage ? (
+                  previewFailureNotice
+                ) : (
+                  <pdfModule.Page
+                    pageNumber={currentPage}
+                    width={pdfWidth}
+                    renderAnnotationLayer
+                    renderTextLayer
+                    suspense={false}
+                    loading={previewSpinner}
+                    error={previewFailureNotice}
+                    onRenderError={() => setFailedPage(currentPage)}
+                  />
+                )}
               </pdfModule.Document>
               {numPages && numPages > 1 && (
                 <div className="flex items-center gap-3 text-sm text-neutral-600 dark:text-neutral-400">
@@ -1003,7 +1021,12 @@ function PreviewPanel({
               )}
             </div>
           ) : isImage ? (
-            <img src={blobUrl} alt={doc.title ?? doc.original_filename} className="max-w-full rounded-lg" />
+            <img
+              src={blobUrl}
+              alt={doc.title ?? doc.original_filename}
+              className="max-w-full rounded-lg"
+              onError={() => setPreviewFailed(true)}
+            />
           ) : (
             <div className="flex flex-col items-center justify-center h-64 text-neutral-400 text-sm gap-2">
               <svg className="w-12 h-12" viewBox="0 0 20 20" fill="currentColor">

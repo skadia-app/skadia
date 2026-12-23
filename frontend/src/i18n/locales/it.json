@@ -6778,6 +6778,7 @@
       "empty": "Nessun documento.",
       "fileHint": "PDF, JPG, PNG - max. 10 MB",
       "previewUnavailable": "Anteprima non disponibile",
+      "previewLoadFailed": "Impossibile caricare l’anteprima. Puoi comunque eliminare il documento qui sotto.",
       "print": "Stampa",
       "printFailed": "Stampa non riuscita",
       "printPreparing": "Preparazione della stampa ({{done}}/{{total}})",

@@ -6778,6 +6778,7 @@
       "empty": "No documents yet.",
       "fileHint": "PDF, JPG, PNG - max. 10 MB",
       "previewUnavailable": "Preview unavailable",
+      "previewLoadFailed": "The preview could not be loaded. You can still delete the document below.",
       "print": "Print",
       "printFailed": "Printing failed",
       "printPreparing": "Preparing print ({{done}}/{{total}})",

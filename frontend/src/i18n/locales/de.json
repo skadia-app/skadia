@@ -6778,6 +6778,7 @@
       "empty": "Noch keine Dokumente vorhanden.",
       "fileHint": "PDF, JPG, PNG - max. 10 MB",
       "previewUnavailable": "Vorschau nicht verfügbar",
+      "previewLoadFailed": "Die Vorschau konnte nicht geladen werden. Du kannst das Dokument trotzdem unten löschen.",
       "print": "Drucken",
       "printFailed": "Drucken fehlgeschlagen",
       "printPreparing": "Druck wird vorbereitet ({{done}}/{{total}})",

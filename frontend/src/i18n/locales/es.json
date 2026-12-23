@@ -6778,6 +6778,7 @@
       "empty": "No hay documentos.",
       "fileHint": "PDF, JPG, PNG - máx. 10 MB",
       "previewUnavailable": "Vista previa no disponible",
+      "previewLoadFailed": "No se pudo cargar la vista previa. Aun así puedes eliminar el documento más abajo.",
       "print": "Imprimir",
       "printFailed": "No se pudo imprimir",
       "printPreparing": "Preparando la impresión ({{done}}/{{total}})",
