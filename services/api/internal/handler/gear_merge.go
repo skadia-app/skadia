@@ -27,10 +27,55 @@ func (h *Handler) GetGearDuplicateCandidates(w http.ResponseWriter, r *http.Requ
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed", r.URL.Path)
 		return
 	}
-	if pairs == nil {
-		pairs = [][2]string{}
+	httputil.WriteJSON(w, http.StatusOK, pairs)
+}
+
+// ListDistinctGear godoc
+// GET /api/v1/gear/distinct-pairs
+// Lists the pairs of equipment the user keeps apart, latest first.
+func (h *Handler) ListDistinctGear(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	pairs, err := h.DB.ListDistinctGear(r.Context(), userID)
+	if err != nil {
+		writeGearPairError(w, r, err)
+		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, pairs)
+}
+
+// KeepGearDistinct godoc
+// PUT /api/v1/gear/{id}/distinct-from/{otherId}
+// Records that both items are different; the order does not matter.
+func (h *Handler) KeepGearDistinct(w http.ResponseWriter, r *http.Request) {
+	h.setGearDistinct(w, r, true)
+}
+
+// AllowGearDuplicate godoc
+// DELETE /api/v1/gear/{id}/distinct-from/{otherId}
+// Withdraws that decision, so the pair may be suggested again.
+func (h *Handler) AllowGearDuplicate(w http.ResponseWriter, r *http.Request) {
+	h.setGearDistinct(w, r, false)
+}
+
+func (h *Handler) setGearDistinct(w http.ResponseWriter, r *http.Request, distinct bool) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	a, errA := parseGearID(chi.URLParam(r, "id"))
+	b, errB := parseGearID(chi.URLParam(r, "otherId"))
+	if errA != nil || errB != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid gear id", r.URL.Path)
+		return
+	}
+	if err := h.DB.SetGearDistinct(r.Context(), userID, a.String(), b.String(), distinct); err != nil {
+		writeGearPairError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // MergeGear godoc

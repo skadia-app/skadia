@@ -257,39 +257,6 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 	return nil, &GearMergeConflict{Reason: GearMergeConflictBusy}
 }
 
-// FindGearDuplicates returns pairs of gear items that are potential duplicates.
-// Criteria: same type and Levenshtein distance <= 3 between names (requires fuzzystrmatch extension).
-// Returns nil (no error) when fuzzystrmatch is not available.
-func (db *DB) FindGearDuplicates(ctx context.Context, userID string) ([][2]string, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT a.id, b.id
-		FROM gear a
-		JOIN gear b ON a.user_id = b.user_id
-			AND a.id < b.id
-			AND a.type = b.type
-			AND levenshtein(lower(a.name), lower(b.name)) <= 3
-		WHERE a.user_id = $1`,
-		userID,
-	)
-	if err != nil {
-		// fuzzystrmatch extension not available — graceful fallback
-		return nil, nil
-	}
-	defer rows.Close()
-	var pairs [][2]string
-	for rows.Next() {
-		var a, b string
-		if err := rows.Scan(&a, &b); err != nil {
-			return nil, err
-		}
-		pairs = append(pairs, [2]string{a, b})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return pairs, nil
-}
-
 func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string, revoked *[]GearMergeRuleRef) error {
 	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, gearMergeLockTimeout); err != nil {
 		return fmt.Errorf("merge gear: lock timeout: %w", err)
