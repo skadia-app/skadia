@@ -7004,6 +7004,9 @@
           "unconfirmed": "Clair, mais pas encore confirmé"
         }
       },
+      "openCount_one": "{{count}} cas ouvert",
+      "openCount_other": "{{count}} cas ouverts",
+      "duplicates": "Équipements et pièces enregistrés en double",
       "rotation": {
         "concerns": "Concerne {{name}}",
         "addMounting": "Ajouter un montage passé pour {{name}}",

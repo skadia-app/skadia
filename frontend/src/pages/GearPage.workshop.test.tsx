@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import { row, workshopResponse, type HomeAccount } from '@/test/workshopHomeFixtures'
 import { downloadGearDocument } from '@/api/gear'
+import type { GearMergePanelProps } from '@/components/GearMergePanel'
 import { useCatalogDrafts } from '@/components/gear/workshop/catalog/drafts'
 import GearPage from './GearPage'
 
@@ -13,26 +14,67 @@ import GearPage from './GearPage'
 const server = vi.hoisted(() => ({
   user: 'owner-a',
   accounts: {} as Record<string, HomeAccount>,
-  requests: [] as { user: string; path: string }[],
+  requests: [] as { user: string; path: string; body?: unknown }[],
+  // Merges the panel was told about.
+  merged: 0,
+  // Pairs of equipment that may be the same, and the equipment they name.
+  duplicates: [] as [string, string][],
+  gear: [] as { id: string; name: string }[],
 }))
 
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
-  apiClient: vi.fn((path: string) => {
-    server.requests.push({ user: server.user, path })
+  apiClient: vi.fn((path: string, init?: { body?: { decisions?: Record<string, string> } }) => {
+    server.requests.push({ user: server.user, path, body: init?.body })
+    if (path === '/gear/workshop/preview') {
+      const answered = !!init?.body?.decisions
+      return Promise.resolve({
+        revision: 'r1',
+        digest: answered ? 'answered' : 'asked',
+        operations: [],
+        impact: null,
+        issues: answered
+          ? null
+          : [
+              {
+                key: 'merge:dup-bike:opening:distance_m',
+                code: 'mergeOpening',
+                severity: 'blocking',
+                target: { kind: 'gear', id: 'dup-bike' },
+                parameters: { metric: 'distance_m', source: { value: 5000 }, primary: { value: 9000 } },
+                choices: ['source', 'primary'],
+              },
+            ],
+      })
+    }
+    if (path === '/gear/workshop/commit')
+      return Promise.resolve({ requestId: 'x', revision: 'r2', operationIds: ['m1'] })
     if (!path.startsWith('/gear/workshop')) return Promise.reject(new Error(`unexpected request ${path}`))
     return Promise.resolve(workshopResponse(server.accounts[server.user], path))
   }),
 }))
 vi.mock('@/api/gear', () => ({
-  fetchGear: vi.fn(() => Promise.resolve([])),
+  fetchGear: vi.fn(() => Promise.resolve(server.gear)),
   createGear: vi.fn(),
   fetchGearDocuments: vi.fn(() => Promise.resolve([])),
   downloadGearDocumentBlob: vi.fn(),
   downloadGearDocument: vi.fn(),
 }))
+vi.mock('@/api/gearMerge', () => ({ getGearDuplicateCandidates: vi.fn(() => Promise.resolve(server.duplicates)) }))
 vi.mock('@/api/hardware', () => ({ fetchDevices: vi.fn(() => Promise.resolve([])) }))
 vi.mock('@/components/MaintenanceAlerts', () => ({ default: () => <p>legacy alerts</p> }))
+vi.mock('@/components/GearMergePanel', () => ({
+  default: ({ workshop }: GearMergePanelProps) => (
+    <button
+      type="button"
+      onClick={() =>
+        workshop?.merge({ kind: 'gear', id: 'dup-bike' }, { kind: 'gear', id: 'a-bike' }, () => server.merged++)
+      }
+    >
+      keep Alpha bike
+    </button>
+  ),
+}))
 // Tab bodies have their own tests; here they report the props the page gives them.
 const bodies = vi.hoisted(() => ({ props: {} as Record<string, Record<string, unknown>> }))
 function body(name: string) {
@@ -45,6 +87,7 @@ vi.mock('@/components/gear/workshop/Parts', () => ({ Parts: body('parts') }))
 vi.mock('@/components/gear/workshop/account/AccountMaintenance', () => ({ AccountMaintenance: body('maintenance') }))
 vi.mock('@/components/gear/workshop/account/AccountAnalysis', () => ({ AccountAnalysis: body('analysis') }))
 vi.mock('@/components/gear/workshop/catalog/CatalogManager', () => ({ CatalogManager: body('templates') }))
+vi.mock('@/components/gear/workshop/review/ReviewCenter', () => ({ ReviewCenter: body('review') }))
 vi.mock('@/components/gear/workshop/history/HistoryPanel', () => ({ HistoryPanel: body('history') }))
 vi.mock('@/providers/UserProvider', () => ({
   useAccountCurrency: () => 'EUR',
@@ -75,6 +118,9 @@ beforeEach(async () => {
   await i18n.changeLanguage('en')
   server.user = 'owner-a'
   server.requests = []
+  server.merged = 0
+  server.duplicates = []
+  server.gear = []
   server.accounts = {
     'owner-a': {
       activated: true,
@@ -197,6 +243,25 @@ describe('GearPage in the workshop', () => {
     expect(renderHook(useCatalogDrafts).result.current.capture).toEqual({ selected: '', choices: {} })
   })
 
+  it('counts what is open under the check of assignments, including possible duplicates', async () => {
+    server.accounts['owner-a'].counts = { reviews: 2, proposals: 3, legacyConflicts: 1 }
+    server.gear = [
+      { id: 'a-bike', name: 'Alpha bike' },
+      { id: 'dup-bike', name: 'Alpha bike' },
+    ]
+    server.duplicates = [
+      ['a-bike', 'dup-bike'],
+      ['a-bike', 'gone'],
+    ]
+    renderPage()
+    const check = await screen.findByRole('button', { name: 'Check assignments 7 open cases' })
+    await press(check)
+    expect(await screen.findByText('review body')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Equipment and parts recorded twice' })).toBeInTheDocument()
+    expect(check).toHaveAttribute('aria-current', 'page')
+    expect(address()).toHaveTextContent('/gear?tab=review')
+  })
+
   // Addresses of earlier versions, of links in other pages and of the equipment page.
   it.each([
     ['?tab=home', 'Open maintenance', '?tab=home'],
@@ -207,6 +272,7 @@ describe('GearPage in the workshop', () => {
     ['?tab=maintenance&care=log&focus=e1', 'maintenance body', '?tab=maintenance&care=log&focus=e1'],
     ['?tab=analysis&equipment=a-bike', 'analysis body', '?tab=analysis&equipment=a-bike'],
     ['?tab=templates', 'templates body', '?tab=templates'],
+    ['?tab=review', 'review body', '?tab=review'],
     ['?tab=history&focus=op1', 'history body', '?tab=history&focus=op1'],
     ['?tab=unheard-of', 'Open maintenance', '?tab=unheard-of'],
   ])('opens the address %s', async (search, marker, current) => {
@@ -245,5 +311,26 @@ describe('GearPage in the workshop', () => {
     expect(item.className).toContain('md:hidden')
     await user.click(item)
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('merges duplicates through the workshop with a preview that asks for the opening balance', async () => {
+    renderPage('/gear?tab=review')
+    fireEvent.click(await screen.findByRole('button', { name: 'keep Alpha bike' }))
+    const dialog = await screen.findByRole('dialog')
+    const preview = server.requests.find(r => r.path === '/gear/workshop/preview')
+    expect(preview?.body).toMatchObject({
+      revision: 'r1',
+      changes: [{ kind: 'merge', order: 1, target: { kind: 'gear', id: 'dup-bike' }, data: { primaryId: 'a-bike' } }],
+    })
+    fireEvent.click(await within(dialog).findByRole('button', { name: /^Keep/ }))
+    const confirm = await within(dialog).findByRole('button', { name: 'Apply change' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() => expect(server.requests.some(r => r.path === '/gear/workshop/commit')).toBe(true))
+    expect(server.requests.find(r => r.path === '/gear/workshop/commit')?.body).toMatchObject({
+      decisions: { 'merge:dup-bike:opening:distance_m': 'primary' },
+      digest: 'answered',
+    })
+    await waitFor(() => expect(server.merged).toBe(1))
   })
 })

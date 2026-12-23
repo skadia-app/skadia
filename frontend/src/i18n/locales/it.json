@@ -7004,6 +7004,9 @@
           "unconfirmed": "Univoca, ma non ancora confermata"
         }
       },
+      "openCount_one": "{{count}} caso aperto",
+      "openCount_other": "{{count}} casi aperti",
+      "duplicates": "Attrezzatura e componenti registrati due volte",
       "rotation": {
         "concerns": "Riguarda {{name}}",
         "addMounting": "Aggiungi un montaggio passato per {{name}}",

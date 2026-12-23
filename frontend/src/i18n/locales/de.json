@@ -7004,6 +7004,9 @@
           "unconfirmed": "Eindeutig, aber noch nicht bestätigt"
         }
       },
+      "openCount_one": "{{count}} offener Fall",
+      "openCount_other": "{{count}} offene Fälle",
+      "duplicates": "Doppelt angelegte Ausrüstung und Teile",
       "rotation": {
         "concerns": "Betrifft {{name}}",
         "addMounting": "Montage für {{name}} nachtragen",

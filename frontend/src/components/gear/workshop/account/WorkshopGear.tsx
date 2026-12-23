@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
-import { ChevronDown, FolderCog, PackagePlus, Plus, Shapes } from 'lucide-react'
+import { ChevronDown, FolderCog, ListChecks, PackagePlus, Plus, Shapes } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopView } from '@/api/workshop'
+import type { WorkshopChange, WorkshopTarget, WorkshopView } from '@/api/workshop'
+import GearMergePanel from '@/components/GearMergePanel'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CatalogManager } from '../catalog/CatalogManager'
@@ -9,9 +10,11 @@ import { startCapture } from '../catalog/drafts'
 import { useCareSummary } from '../careSummary'
 import { HistoryPanel } from '../history/HistoryPanel'
 import { primaryClass, secondaryClass, partSegment, partSegmentItem } from '../controls'
+import { ReviewCenter } from '../review/ReviewCenter'
 import { partPlace } from '../partPlace'
+import { partStateLabel } from '../partPresentation'
 import { useWorkshopSelection } from '../selection'
-import { gearNames } from '../rows'
+import { confirmed, nameOf, gearNames } from '../rows'
 import { useWorkshopEditors } from '../WorkshopEditors'
 import { useWorkshopLinks } from '../workshopLinks'
 import { workshopImage } from '../WorkshopThumbnail'
@@ -21,18 +24,29 @@ import { AccountAnalysis } from './AccountAnalysis'
 import { AccountMaintenance } from './AccountMaintenance'
 import { AccountStock } from './AccountStock'
 import { readEquipmentFilters } from './equipment'
+import { useOpenReviews } from './openReviews'
 import { WorkshopHome } from './WorkshopHome'
 
 /** The areas of the equipment page. Comparisons are a view of the history. */
 const accountTabs = ['home', 'inventory', 'maintenance', 'history'] as const
 /** Pages below the areas, each with its own address. */
-const accountPages = ['analysis', 'templates'] as const
+const accountPages = ['analysis', 'templates', 'review'] as const
 type AccountTab = (typeof accountTabs)[number] | (typeof accountPages)[number]
 const addresses: readonly AccountTab[] = [...accountTabs, ...accountPages]
 
 // Links built for an equipment page (parts, care, costs) land on the matching account page; the
 // account keeps the purchases without equipment with its parts.
 const aliases: Record<string, AccountTab> = { components: 'inventory', wear: 'maintenance', costs: 'inventory' }
+
+/** Confirms that two records are one item; the history of the source moves to the primary. */
+function mergeChange(source: WorkshopTarget, primary: WorkshopTarget): WorkshopChange<object> {
+  return {
+    kind: 'merge',
+    at: new Date().toISOString(),
+    target: source,
+    data: { primaryId: primary.id },
+  }
+}
 
 export interface WorkshopGearProps {
   /** The live inventory head of the account; its revision starts every confirmation. */
@@ -41,7 +55,7 @@ export interface WorkshopGearProps {
 
 /** The equipment page of an account whose history is kept in the workshop. */
 export function WorkshopGear({ view }: WorkshopGearProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const care = useCareSummary(view.zone)
   const selection = useWorkshopSelection(view.zone)
   const links = useWorkshopLinks()
@@ -62,6 +76,7 @@ export function WorkshopGear({ view }: WorkshopGearProps) {
   const trigger = 'shrink-0 data-[state=active]:text-accent-DEFAULT max-sm:min-h-10 max-sm:flex-auto'
   // An account without equipment, parts or entries gets a welcome instead of tools for empty lists.
   const empty = view.counts.items === 0 && !view.counts.events && !view.counts.proposals
+  const openReviews = useOpenReviews(view)
   // On the parts page adding a part is the main action.
   const createClass = tab === 'inventory' ? secondaryClass : primaryClass
 
@@ -161,18 +176,44 @@ export function WorkshopGear({ view }: WorkshopGearProps) {
         </div>
         {showsReferenceDate(selection) && <ReferenceDate state={selection} zone={view.zone} />}
       </div>
-      <ScrollFade className="-mx-1 min-w-0 px-1 max-sm:w-full">
-        <TabsList
-          aria-label={t('workshop.home.tabs.label')}
-          className="h-auto w-full flex-wrap justify-start sm:w-max sm:flex-nowrap"
-        >
-          {accountTabs.map(name => (
-            <TabsTrigger key={name} value={name} className={trigger}>
-              {t(`workshop.home.tabs.${name}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </ScrollFade>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <ScrollFade className="-mx-1 min-w-0 px-1 max-sm:w-full">
+          <TabsList
+            aria-label={t('workshop.home.tabs.label')}
+            className="h-auto w-full flex-wrap justify-start sm:w-max sm:flex-nowrap"
+          >
+            {accountTabs.map(name => (
+              <TabsTrigger key={name} value={name} className={trigger}>
+                {t(`workshop.home.tabs.${name}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </ScrollFade>
+        {(!empty || openReviews > 0) && (
+          <button
+            type="button"
+            aria-current={tab === 'review' ? 'page' : undefined}
+            className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-sm hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT max-sm:min-h-10 dark:hover:bg-neutral-800 ${
+              tab === 'review' ? 'font-medium text-accent-DEFAULT' : 'text-neutral-700 dark:text-neutral-300'
+            }`}
+            onClick={() => open('review')}
+          >
+            <ListChecks className="size-4" aria-hidden="true" />
+            {t('workshop.review.title')}{' '}
+            {openReviews > 0 && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="rounded-full bg-amber-100 px-1.5 text-xs font-medium text-amber-900 tabular-nums dark:bg-amber-900/50 dark:text-amber-100"
+                >
+                  {openReviews.toLocaleString(i18n.language)}
+                </span>
+                <span className="sr-only">{t('workshop.review.openCount', { count: openReviews })}</span>
+              </>
+            )}
+          </button>
+        )}
+      </div>
       <TabsContent value="home">
         <WorkshopHome
           links={links}
@@ -246,6 +287,36 @@ export function WorkshopGear({ view }: WorkshopGearProps) {
           equipment={rows.filter(row => row.target.kind === 'gear')}
           inventory={rows.filter(row => row.target.kind === 'part')}
         />
+      )}
+      {tab === 'review' && (
+        <div className="space-y-8">
+          <ReviewCenter
+            view={view}
+            inventory={rows}
+            onReview={editors.start}
+            moreCases={openReviews > 0}
+            onChangeZone={() => editors.openEquipment('zone')}
+            {...links.reviewLinks}
+          />
+          <section aria-labelledby="workshop-duplicates" className="space-y-3">
+            <h3 id="workshop-duplicates" className="font-semibold">
+              {t('workshop.review.duplicates')}
+            </h3>
+            <GearMergePanel
+              workshop={{
+                parts: rows
+                  .filter(row => row.target.kind === 'part' && confirmed(row))
+                  .map(row => ({
+                    target: row.target,
+                    typeKey: row.typeKey,
+                    name: nameOf(row),
+                    place: equipmentNames.get(row.today.gearId ?? '') ?? t(partStateLabel(row.today)),
+                  })),
+                merge: (source, primary, done) => editors.start([mergeChange(source, primary)], done),
+              }}
+            />
+          </section>
+        </div>
       )}
       {editors.element}
     </Tabs>
