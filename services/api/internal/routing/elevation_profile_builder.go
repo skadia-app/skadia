@@ -88,6 +88,21 @@ func buildElevationProfile(
 	return profile, edgeStartDistM, edgeEndDistM
 }
 
+// climbOf adds up the ascent and descent between samples with an elevation.
+func climbOf(profile []ElevationPoint) (ascentM, descentM float64) {
+	for i := 1; i < len(profile); i++ {
+		if profile[i].EleM == nil || profile[i-1].EleM == nil {
+			continue
+		}
+		if diff := *profile[i].EleM - *profile[i-1].EleM; diff > 0 {
+			ascentM += diff
+		} else {
+			descentM -= diff
+		}
+	}
+	return ascentM, descentM
+}
+
 // InterpolateProfileEleAt returns the linearly interpolated elevation at a
 // cumulative route distance. Queries outside the profile clamp to a boundary.
 // Empty profiles and interpolation brackets containing missing elevations

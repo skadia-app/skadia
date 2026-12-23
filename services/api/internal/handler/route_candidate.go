@@ -19,6 +19,9 @@ type RouteCandidate struct {
 	AscentM   float64
 	DescentM  float64
 	AvgFlat   float32
+	// WholeWaysAscentM is the climb that the selection compares, as the
+	// reachability search does.
+	WholeWaysAscentM float64
 
 	// Distance-weighted averages across merged route.
 	// 0 means "either no coverage data OR actually zero value" — see HasCoverage.

@@ -719,6 +719,7 @@ func (h *Handler) buildRouteCandidate(
 		DistanceM:            merged.DistanceM,
 		AscentM:              merged.AscentM,
 		DescentM:             merged.DescentM,
+		WholeWaysAscentM:     merged.WholeWaysAscentM,
 		AvgFlat:              merged.AvgFlat(),
 		MergedForestPct:      mergedForest,
 		MergedRiverProximity: mergedRiver,
@@ -838,7 +839,7 @@ func deriveCandidateMetrics(built []RouteCandidate) []routing.CandidateMetrics {
 	for i, c := range built {
 		m := routing.CandidateMetrics{
 			DistanceM: c.DistanceM,
-			AscentM:   c.AscentM,
+			AscentM:   c.WholeWaysAscentM,
 			AvgFlat:   c.AvgFlat,
 			NodeID:    c.NodeID,
 		}

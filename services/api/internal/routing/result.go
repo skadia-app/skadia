@@ -24,16 +24,21 @@ func PtrEle(v float64) *float64 { return new(v) }
 
 // RouteResult holds the complete routing result.
 type RouteResult struct {
-	Coordinates    []LatLonEle    `json:"-"`
-	DistanceM      float64        `json:"distance_m"`       // network + VE-tail (sub-edge between projection and seed node). Click-to-projection straight-line approach is in TotalDistanceM - DistanceM.
-	TotalDistanceM float64        `json:"total_distance_m"` // approach-inclusive (= ElevationProfile[last].DistM after addApproach)
-	AscentM        float64        `json:"ascent_m"`
-	DescentM       float64        `json:"descent_m"`
-	Cost           float64        `json:"cost"`
-	Segments       []RouteSegment `json:"segments"`
-	PassStats      PassStats      `json:"stats"`
-	ApproachFrom   []LatLonEle    `json:"-"` // Straight line: click point → edge projection (start)
-	ApproachTo     []LatLonEle    `json:"-"` // Straight line: edge projection → click point (end)
+	Coordinates    []LatLonEle `json:"-"`
+	DistanceM      float64     `json:"distance_m"`       // network + VE-tail (sub-edge between projection and seed node). Click-to-projection straight-line approach is in TotalDistanceM - DistanceM.
+	TotalDistanceM float64     `json:"total_distance_m"` // approach-inclusive (= ElevationProfile[last].DistM after addApproach)
+	AscentM        float64     `json:"ascent_m"`
+	DescentM       float64     `json:"descent_m"`
+	// WholeWaysAscentM is the value for the selection of suggested loops. It
+	// leaves out the partial ways at both ends. On a path of the reachability
+	// search it only counts the elevations at the nodes, as the search does.
+	// Within a single way it equals AscentM.
+	WholeWaysAscentM float64        `json:"-"`
+	Cost             float64        `json:"cost"`
+	Segments         []RouteSegment `json:"segments"`
+	PassStats        PassStats      `json:"stats"`
+	ApproachFrom     []LatLonEle    `json:"-"` // Straight line: click point → edge projection (start)
+	ApproachTo       []LatLonEle    `json:"-"` // Straight line: edge projection → click point (end)
 
 	// Accumulators for Quality-Gate AvgFlat computation.
 	// Populated during retrack (findRouteUnified) or reconstruction (Pareto).
@@ -285,6 +290,7 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 		result.DistanceM += leg.DistanceM
 		result.AscentM += leg.AscentM
 		result.DescentM += leg.DescentM
+		result.WholeWaysAscentM += leg.WholeWaysAscentM
 		result.Cost += leg.Cost
 		result.DistSum += leg.DistSum
 		result.QualitySum += leg.QualitySum

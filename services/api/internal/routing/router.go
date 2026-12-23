@@ -233,20 +233,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		directDist = math.Abs(fEnd-fStart) * proj.EdgeDistM
 	}
 
-	// Integrate ascent/descent over the full sliced profile. Skip segments
-	// touching nil EleM samples (NoData).
-	var ascent, descent float64
-	for i := 1; i < len(slicedProfile); i++ {
-		if slicedProfile[i].EleM == nil || slicedProfile[i-1].EleM == nil {
-			continue
-		}
-		diff := *slicedProfile[i].EleM - *slicedProfile[i-1].EleM
-		if diff > 0 {
-			ascent += diff
-		} else {
-			descent -= diff
-		}
-	}
+	ascent, descent := climbOf(slicedProfile)
 
 	// Compute cost using slope-weighted edge cost factors and hysteresis.
 	// Hysteresis uses a single segment driven by the sliced
@@ -276,6 +263,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		DistanceM:        directDist,
 		TotalDistanceM:   directDist, // same-edge: approach-free at this stage; addApproach overrides
 		AscentM:          ascent,
+		WholeWaysAscentM: ascent,
 		DescentM:         descent,
 		Cost:             cost,
 		ElevationProfile: &slicedProfile, // full-resolution sliced profile

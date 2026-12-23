@@ -9,7 +9,12 @@ import (
 
 func suggestFrom(t *testing.T, body string) []RouteSuggestion {
 	t.Helper()
-	w := postSuggestRoutes(newTestRoutingHandler(t).Handler, body)
+	return suggestWith(t, newTestRoutingHandler(t), body)
+}
+
+func suggestWith(t *testing.T, setup *testRoutingSetup, body string) []RouteSuggestion {
+	t.Helper()
+	w := postSuggestRoutes(setup.Handler, body)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
