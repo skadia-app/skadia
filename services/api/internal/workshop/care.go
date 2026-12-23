@@ -9,15 +9,24 @@ import (
 // All references are checked against the effective request. A correction
 // can remove a service and decide the fate of its charge together.
 func (p *Projection) replayCare() error {
-	zone := cmp.Or(p.Zone, "UTC")
-	services, err := buildServices(p.journal, LegacyServices{}, time.Time{}, zone, p.Assembly.Events, nil)
+	var legacy LegacyEvidence
+	var at time.Time
+	if p.Legacy != nil {
+		legacy, at = p.Legacy.Evidence, p.Legacy.At
+		legacy.Costs = ApplyLegacyCostDefaults(legacy.Costs, p.Legacy.CostDefaults)
+	}
+	// Legacy booking dates are calendar dates, not instants: place them in
+	// the current workshop zone, so they keep their day after a zone change.
+	// Legacy maintenance keeps the zone of the takeover (LegacyServices.Zone).
+	zone := cmp.Or(p.Zone, legacy.Services.Zone, "UTC")
+	services, err := buildServices(p.journal, legacy.Services, at, zone, p.Assembly.Events, nil)
 	if err != nil {
 		return err
 	}
 	if services.zone, err = LoadZone(p.Zone); err != nil {
 		return err
 	}
-	costs, err := buildCosts(p.journal, nil, zone, services)
+	costs, err := buildCosts(p.journal, legacy.Costs, zone, services, legacy.Services.Events...)
 	if err != nil {
 		return err
 	}

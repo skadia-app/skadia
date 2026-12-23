@@ -29,6 +29,12 @@ func layoutCatalog(personal *gear.PersonalCatalog) catalog.Registry {
 // A later edit to an account catalog cannot reclassify an older installation.
 func (p *Projection) replayInventory(steps []AssemblyChange) error {
 	initial := map[Target]AssemblyDefinition{}
+	if p.Legacy != nil {
+		for _, item := range p.Legacy.Inventory {
+			d := item.Definition
+			initial[d.Target] = d
+		}
+	}
 	// The first declaration says what the item has always been, so an
 	// earlier mount can be recorded later. Edits keep their date, also one
 	// before the declaration, which then no longer applies at its own. A
@@ -52,7 +58,7 @@ func (p *Projection) replayInventory(steps []AssemblyChange) error {
 		})
 	}
 	layouts := layoutCatalog(p.Catalog)
-	h, err := replayAssemblies(catalog.Registry{}, layouts, steps, initial, p.Statuses, nil)
+	h, err := replayAssemblies(catalog.Registry{}, layouts, steps, initial, p.Statuses, p.Legacy)
 	if err != nil {
 		return err
 	}
@@ -75,8 +81,13 @@ func (p *Projection) replayInventory(steps []AssemblyChange) error {
 
 // Declarations and their initial filling use distinct operation IDs but
 // describe a single physical event inside one atomic confirmation.
-func inventorySteps(recorded []Operation, effects map[string]Effects) ([]AssemblyChange, error) {
+func inventorySteps(p *Projection, recorded []Operation, effects map[string]Effects) ([]AssemblyChange, error) {
 	var out []AssemblyChange
+	if p.Legacy != nil {
+		for _, c := range p.Legacy.Baseline {
+			out = append(out, AssemblyChange{Change: c, Legacy: true})
+		}
+	}
 	type fillKey struct {
 		request, id string
 		at          time.Time
@@ -84,7 +95,9 @@ func inventorySteps(recorded []Operation, effects map[string]Effects) ([]Assembl
 	fills := map[fillKey]AssemblyDefinition{}
 	for _, op := range recorded {
 		e := effects[op.ID]
-		step := AssemblyChange{ID: op.ID, At: op.At, Order: op.Order, Moves: e.Moves, Actions: e.Actions}
+		// Unactivated archives predate technical snapshots. Keep their
+		// unresolved types as evidence without authorizing new mounts.
+		step := AssemblyChange{Legacy: p.Legacy == nil && len(p.Identities) == 0, ID: op.ID, At: op.At, Order: op.Order, Moves: e.Moves, Actions: e.Actions}
 		if i := e.Identity; i != nil {
 			d := i.Definition
 			if d.isFill() && op.Kind != "edit" {

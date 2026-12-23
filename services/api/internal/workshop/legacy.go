@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"slices"
 	"time"
 )
 
@@ -104,6 +105,31 @@ type LegacyCostDefault struct {
 	PayerBasis    string          `json:"payerBasis,omitempty"`
 }
 
+// Apply returns the rows completed by the defaults recorded at takeover.
+func ApplyLegacyCostDefaults(rows []LegacyCost, defaults []LegacyCostDefault) []LegacyCost {
+	if len(defaults) == 0 {
+		return rows
+	}
+	byRecord := make(map[LegacyReference]LegacyCostDefault, len(defaults))
+	for _, d := range defaults {
+		byRecord[d.Record] = d
+	}
+	out := slices.Clone(rows)
+	for i, row := range out {
+		d, ok := byRecord[row.Record]
+		if !ok {
+			continue
+		}
+		if row.Currency == "" {
+			out[i].Currency = d.Currency
+		}
+		if row.GearID == "" && !row.Storage {
+			out[i].GearID, out[i].Storage = d.PayerGearID, d.Storage
+		}
+	}
+	return out
+}
+
 type LegacyStatus struct {
 	Target Target    `json:"target"`
 	At     time.Time `json:"at"`
@@ -113,6 +139,10 @@ type LegacyStatus struct {
 	// Reserve marks a rotation member that the swaps prove is not mounted.
 	Reserve bool `json:"reserve,omitempty"`
 }
+
+// legacyUndated is the source of a status whose start the records do not
+// tell. It holds from the takeover on at the latest.
+const legacyUndated = "takeover"
 
 type LegacyOpening struct {
 	Metric Metric `json:"metric"`

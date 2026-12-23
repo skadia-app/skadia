@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -40,6 +41,7 @@ type Projection struct {
 	Catalog     *gear.PersonalCatalog
 	shares      map[shareKey]map[Metric]float64
 	Anchors     []AnchoredChange
+	Legacy      *Takeover
 	Operations  []Operation
 	journal     decodedJournal
 	Changes     []Change
@@ -50,7 +52,8 @@ type Projection struct {
 	Zone        string
 }
 
-// nameEntries completes the entries that are known by their place only.
+// nameEntries completes the entries that are known by their place only. What
+// the takeover found belongs to the takeover itself.
 func (p Projection) nameEntries(err error) error {
 	e, ok := errors.AsType[*ContradictionError](err)
 	if !ok {
@@ -64,6 +67,9 @@ func (p Projection) nameEntries(err error) error {
 			}
 			return op.Order == entry.order && op.At.Equal(entry.at)
 		})
+		if at < 0 && entry.OperationID == "" && !entry.at.IsZero() {
+			at = slices.IndexFunc(p.Operations, func(op Operation) bool { return op.Kind == "takeover" })
+		}
 		if at < 0 {
 			continue
 		}
@@ -128,6 +134,11 @@ func replayJournal(history []Operation) (Projection, error) {
 		if e.Anchor != nil {
 			p.Anchors = append(p.Anchors, AnchoredChange{op.ID, op.Target, op.At, *e.Anchor})
 		}
+		if e.Legacy != nil {
+			if err := p.applyTakeover(e.Legacy); err != nil {
+				return p, err
+			}
+		}
 		if e.Zone != "" {
 			p.Zone = e.Zone
 		}
@@ -142,6 +153,8 @@ func replayJournal(history []Operation) (Projection, error) {
 			if p.Openings[op.Target] == nil {
 				p.Openings[op.Target] = map[Metric]Opening{}
 			}
+			// An explicit opening replaces a carried balance without changing
+			// the archived evidence. Cancellation reveals that balance again.
 			if manual[op.Target] == nil {
 				manual[op.Target] = map[Metric]ContradictingEntry{}
 			}
@@ -173,7 +186,7 @@ func replayJournal(history []Operation) (Projection, error) {
 	if err := p.indexIdentities(effects); err != nil {
 		return p, err
 	}
-	steps, err := inventorySteps(recorded, effects)
+	steps, err := inventorySteps(&p, recorded, effects)
 	if err != nil {
 		return p, err
 	}
@@ -185,9 +198,12 @@ func replayJournal(history []Operation) (Projection, error) {
 
 // An unknown place only stands in for missing evidence. A mounting or status
 // recorded for an earlier time answers it; cancelling that entry reopens it.
-// Likewise a part in use before it was entered was no longer new by then.
+// Likewise a part in use before it was entered was no longer new by then, and
+// a retirement the takeover could not date began with the recorded one, even
+// a later one.
 func (p *Projection) settlePlaces(recorded []Operation, effects map[string]Effects) {
 	first := map[Target]Operation{}
+	stated := map[Target][]StatusChange{}
 	note := func(t Target, op Operation) {
 		if prev, ok := first[t]; !ok || compareBoundary(op.At, op.Order, prev.At, prev.Order) < 0 {
 			first[t] = op
@@ -197,12 +213,24 @@ func (p *Projection) settlePlaces(recorded []Operation, effects map[string]Effec
 		e := effects[op.ID]
 		if e.State != "" {
 			note(op.Target, op)
+			stated[op.Target] = append(stated[op.Target], StatusChange{At: op.At, Order: op.Order, State: e.State})
 		}
 		for _, m := range e.Moves {
 			note(Target{PartTarget, m.PartID}, op)
 		}
 	}
+	for _, history := range stated {
+		slices.SortFunc(history, func(a, b StatusChange) int { return compareBoundary(a.At, a.Order, b.At, b.Order) })
+	}
 	p.Statuses = slices.DeleteFunc(p.Statuses, func(s StatusChange) bool {
+		if s.Target.Kind == PartTarget && s.State == StatusRetired && s.Source == legacyUndated {
+			history := stated[s.Target]
+			ended := func(i int) bool {
+				return i >= 0 && i < len(history) && (history[i].State == StatusRetired || history[i].State == StatusConsumed)
+			}
+			i := statusIndex(history, s.At, math.MaxInt64)
+			return ended(i) || ended(i+1)
+		}
 		op, ok := first[s.Target]
 		return ok && (s.GearID != "" || s.State == StatusNew) && compareBoundary(op.At, op.Order, s.At, s.Order) < 0
 	})
@@ -211,14 +239,25 @@ func (p *Projection) settlePlaces(recorded []Operation, effects map[string]Effec
 type identityVersion struct {
 	at       time.Time
 	identity *Identity
-	// change is the operation that stated it.
+	// change is the operation that stated it, empty for legacy metadata.
 	change string
 }
 
 // Index the technical state at the effective date, independent of the order
-// in which changes were entered.
+// in which changes were entered. Legacy metadata supplies a starting value.
 func (p *Projection) indexIdentities(effects map[string]Effects) error {
 	p.versions = make(map[Target][]identityVersion)
+	if p.Legacy != nil {
+		for i := range p.Legacy.Inventory {
+			item := &p.Legacy.Inventory[i]
+			t := item.Definition.Target
+			if p.Identities[t] != nil || t.ID == "" || item.TypeKey != item.Definition.TypeKey {
+				return fmt.Errorf("invalid original identity")
+			}
+			p.versions[t] = []identityVersion{{identity: item}}
+			p.Identities[t] = item
+		}
+	}
 	// The declaration states what an item has always been; only a fill
 	// begins with its first filling.
 	for _, op := range p.Operations {
