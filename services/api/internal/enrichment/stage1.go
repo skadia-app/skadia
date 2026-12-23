@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -15,7 +16,6 @@ import (
 	"github.com/ringsaturn/tzf"
 	suncalc "github.com/sixdouglas/suncalc"
 
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -248,30 +248,20 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
-	// Variability Index
-	if data.NormalizedPowerW > 0 && data.AvgPowerW > 0 {
-		vi := data.NormalizedPowerW / data.AvgPowerW
-		fields["variability_index"] = vi
-	}
-
-	// Efficiency Factor
-	if data.AvgPowerW > 0 && data.AvgHeartRate > 0 {
-		ef := data.AvgPowerW / data.AvgHeartRate
-		fields["efficiency_factor"] = ef
-	}
+	maps.Copy(fields, PowerRatioFields(data.AvgPowerW, data.NormalizedPowerW, data.AvgHeartRate))
 
 	// Without a stream (a merge derives the value on its own) nothing can be
 	// said. With one, an effort that is not steady clears an older value.
 	if len(data.Streams) > 0 {
-		merged, err := db.IsMergedActivity(ctx, activityID)
+		kind, err := db.GetRecordingKind(ctx, activityID)
 		if err != nil {
 			slog.Warn("stage1: aerobic decoupling skipped", "activity_id", activityID, "error", err)
 			sourceErr = errors.Join(sourceErr, err)
 		} else {
 			streams := slices.Clone(data.Streams)
-			activityutil.FillStreamPower(streams, merged)
 			// Trims and splits narrow the window and keep the whole stream.
 			window := editor.Window{}.Within(editor.ParsedTiming(data).Window)
+			window.FillPower(streams, kind)
 			fields["aerobic_decoupling"] = AerobicDecoupling(window.Filter(streams))
 		}
 	}
@@ -1258,4 +1248,18 @@ func trackWeatherRequests(ctx context.Context, db *database.DB, activityID strin
 		summitAt, midAt,
 		prefs,
 	), nil
+}
+
+// PowerRatioFields returns the activity fields derived from the power totals:
+// the variability index and the efficiency factor. A ratio without its inputs is
+// left out.
+func PowerRatioFields(avgPowerW, normalizedPowerW, avgHeartRate float64) map[string]any {
+	fields := map[string]any{}
+	if normalizedPowerW > 0 && avgPowerW > 0 {
+		fields["variability_index"] = normalizedPowerW / avgPowerW
+	}
+	if avgPowerW > 0 && avgHeartRate > 0 {
+		fields["efficiency_factor"] = avgPowerW / avgHeartRate
+	}
+	return fields
 }

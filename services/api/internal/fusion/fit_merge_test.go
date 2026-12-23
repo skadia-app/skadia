@@ -14,6 +14,7 @@ import (
 	"github.com/muktihari/fit/proto"
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func encodeTestFIT(t *testing.T, v proto.Version, msgs []proto.Message) []byte {
@@ -565,5 +566,62 @@ func TestMergeFITFiles_SessionPower(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The merged file holds the foot pod power of the recording chosen for the
+// power, whatever the order of the originals. Reading it again gives the merged
+// result.
+func TestFITRecordingKeepsChosenDeveloperPower(t *testing.T) {
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	end := start.Add(time.Second)
+	original := func(app byte, watts uint16) []byte {
+		msgs := []proto.Message{makeFileID(start), makeDevDataID(0, append(make([]byte, 15), app)),
+			makeFieldDesc(0, 0, model.DeveloperPowerField, "Watts", basetype.Uint16, 0), makeFieldDesc(0, 1, "Cadence", "", basetype.Uint8, 0)}
+		for _, at := range []time.Time{start, end} {
+			r := mesgdef.NewRecord(nil)
+			r.Timestamp = at
+			r.SetDeveloperFields(proto.DeveloperField{Num: 0, Value: proto.Uint16(watts)}, proto.DeveloperField{Num: 1, Value: proto.Uint8(90)})
+			msgs = append(msgs, r.ToMesg(nil))
+		}
+		return encodeTestFIT(t, proto.V2, append(msgs, makeSession(start, end, typedef.SportRunning), makeActivity(end)))
+	}
+	record := func(at time.Time) proto.Message {
+		r := mesgdef.NewRecord(nil)
+		r.Timestamp, r.Power = at, 300
+		return r.ToMesg(nil)
+	}
+	for name, c := range map[string]struct {
+		chosen map[int]float64
+		want   any
+	}{
+		"first original":  {map[int]float64{0: 200, 1: 200}, uint16(200)},
+		"second original": {map[int]float64{0: 250, 1: 250}, uint16(250)},
+		"no foot pod":     {nil, nil},
+	} {
+		out := NewFITRecording(makeFileID(start), makeSession(start, end, typedef.SportRunning), makeActivity(end),
+			[]proto.Message{record(start), record(end)}, nil)
+		out.SetDeveloperPower(c.chosen)
+		for i, watts := range []uint16{200, 250} {
+			if err := out.AddOriginal(original(byte(i+1), watts), []activitytime.Window{{Start: start, End: end}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		data, err := out.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := fitimport.ParseFIT(bytes.NewReader(data), "merged.fit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range parsed.Streams {
+			if got := p.DeveloperFields[model.DeveloperPowerField]; got != c.want {
+				t.Errorf("%s: foot pod power %v, want %v", name, got, c.want)
+			}
+			if p.DeveloperFields["Cadence"] == nil {
+				t.Errorf("%s: other developer fields are missing", name)
+			}
+		}
 	}
 }

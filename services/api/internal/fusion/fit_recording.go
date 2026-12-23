@@ -3,7 +3,9 @@ package fusion
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/muktihari/fit/encoder"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // FITRecording keeps the persisted timeline authoritative. Each original
@@ -25,6 +28,7 @@ type FITRecording struct {
 	fileID, session, activity              proto.Message
 	records, events, definitions, metadata []proto.Message
 	byTime                                 map[time.Time]int
+	developerPower                         map[int]float64
 	hasOriginal                            bool
 	version                                proto.Version
 }
@@ -35,6 +39,25 @@ func NewFITRecording(fileID, session, activity proto.Message, records, events []
 		r.byTime[recordSampleTime(&records[i])] = i
 	}
 	return r
+}
+
+// SetDeveloperPower names the developer power of the merged points by the index
+// of their record. The merge chose its source like that of the native power, so
+// AddOriginal takes no other developer power over.
+func (r *FITRecording) SetDeveloperPower(watts map[int]float64) { r.developerPower = watts }
+
+// chosenDeveloperFields returns the developer fields of a source record without
+// a power that is not the one of the merged record i.
+func (r *FITRecording) chosenDeveloperFields(i int, fields []proto.DeveloperField, descriptions map[devFieldKey]*mesgdef.FieldDescription) []proto.DeveloperField {
+	return slices.DeleteFunc(slices.Clone(fields), func(f proto.DeveloperField) bool {
+		fd := descriptions[devFieldKey{f.DeveloperDataIndex, f.Num}]
+		if fd == nil || strings.Join(fd.FieldName, "") != model.DeveloperPowerField {
+			return false
+		}
+		watts, ok := fitimport.DevFieldNumber(f.Value, fd)
+		chosen, has := r.developerPower[i]
+		return !ok || !has || math.Abs(watts-chosen) > 0.01
+	})
 }
 
 func recordTime(msg *proto.Message) time.Time {
@@ -85,6 +108,13 @@ func (r *FITRecording) AddOriginal(data []byte, windows []activitytime.Window) e
 			meta = append(meta, msg)
 		}
 	}
+	descriptions := make(map[devFieldKey]*mesgdef.FieldDescription)
+	for i := range meta {
+		if meta[i].Num == typedef.MesgNumFieldDescription {
+			fd := mesgdef.NewFieldDescription(&meta[i])
+			descriptions[devFieldKey{fd.DeveloperDataIndex, fd.FieldDefinitionNumber}] = fd
+		}
+	}
 	defs := mergeDeveloperMetadata(r.definitions, meta)
 	r.definitions = append(defs.devDataIDs, defs.fieldDescriptions...)
 	for _, msg := range f.Messages {
@@ -100,8 +130,8 @@ func (r *FITRecording) AddOriginal(data []byte, windows []activitytime.Window) e
 					dst.Fields = append(dst.Fields, field)
 				}
 			}
-			if len(msg.DeveloperFields) > 0 {
-				dst.DeveloperFields = mergeRecordDeveloperFields(dst.DeveloperFields, msg.DeveloperFields, defs)
+			if fields := r.chosenDeveloperFields(i, msg.DeveloperFields, descriptions); len(fields) > 0 {
+				dst.DeveloperFields = mergeRecordDeveloperFields(dst.DeveloperFields, fields, defs)
 			}
 			continue
 		}

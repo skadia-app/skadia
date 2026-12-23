@@ -325,7 +325,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 10, PhasesTotal: totalPhases, Message: "Triggering enrichment..."})
 	}
-	if err := triggerEnrichment(ctx, e.DB, input.TargetUserID, activityCount); err != nil {
+	if err := triggerEnrichment(ctx, e.DB, input.TargetUserID, activityCount, idMap); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("triggerEnrichment: %v", err))
 	}
 	result.PhasesCompleted++

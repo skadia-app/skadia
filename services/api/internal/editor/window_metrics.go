@@ -25,8 +25,9 @@ type WindowTotals struct {
 	// position, nil when no window point has one.
 	StartLat, StartLng *float64
 	EndLat, EndLng     *float64
-	// AerobicDecoupling is nil unless the caller sets it.
+	// AerobicDecoupling and NormalizedPW are nil unless the caller sets them.
 	AerobicDecoupling *float64
+	NormalizedPW      *float64
 }
 
 // WindowMetrics derives the activity values of an edit window from the

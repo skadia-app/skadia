@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // SetValueTotalsChangedHook installs the function called after the commit of
@@ -110,13 +112,15 @@ func ValueCheckInputColumns() []string {
 type activityWriteInputs struct {
 	totals, heatmap             string
 	electric, excluded, running bool
+	onFoot                      bool
 }
 
 type activityWriteObserver func(before, after activityWriteInputs)
 
 var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text,
     ROW(sport_type, sub_type, is_virtual, exclude_from_heatmap)::text,
-    COALESCE(is_electric, false), COALESCE(exclude_from_stats, false), COALESCE(sport_type = 'running', false)
+    COALESCE(is_electric, false), COALESCE(exclude_from_stats, false), COALESCE(sport_type = 'running', false),
+    COALESCE(sport_type, '')
 	FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2
 	ORDER BY id FOR NO KEY UPDATE`
 
@@ -150,7 +154,7 @@ func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, id
 	if err != nil {
 		return nil, err
 	}
-	var changed []string
+	var changed, powerChanged []string
 	for id, b := range before {
 		a, ok := after[id]
 		if !ok {
@@ -162,9 +166,24 @@ func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, id
 		if a.totals != b.totals {
 			changed = append(changed, id)
 		}
+		if a.onFoot != b.onFoot {
+			powerChanged = append(powerChanged, id)
+		}
 	}
 	sort.Strings(changed)
-	return enqueueValueRecheckIDsTx(ctx, tx, changed, bulk)
+	users, err := enqueueValueRecheckIDsTx(ctx, tx, changed, bulk)
+	if err != nil || len(powerChanged) == 0 {
+		return users, err
+	}
+	// The sport decides which of two power channels applies
+	// (activityutil.FillPower): the derived results follow it even when the
+	// totals do not change.
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_derived_recompute_queue SET recompute_derived = true
+		WHERE activity_id = ANY($1::uuid[])`, powerChanged); err != nil {
+		return nil, fmt.Errorf("enqueue recompute after sport change: %w", err)
+	}
+	return users, nil
 }
 
 // valueCheckInputsTx reads valueCheckInputsSQL for the user's activities
@@ -181,10 +200,12 @@ func valueCheckInputsTx(ctx context.Context, tx pgx.Tx, userID string, ids []str
 	inputs := make(map[string]activityWriteInputs, len(ids))
 	for rows.Next() {
 		var id string
+		var sportType string
 		var v activityWriteInputs
-		if err := rows.Scan(&id, &v.totals, &v.heatmap, &v.electric, &v.excluded, &v.running); err != nil {
+		if err := rows.Scan(&id, &v.totals, &v.heatmap, &v.electric, &v.excluded, &v.running, &sportType); err != nil {
 			return nil, fmt.Errorf("read value check inputs: %w", err)
 		}
+		v.onFoot = sport.OnFoot(sportType)
 		inputs[id] = v
 	}
 	if err := rows.Err(); err != nil {

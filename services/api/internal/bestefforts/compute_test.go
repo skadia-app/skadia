@@ -588,7 +588,7 @@ func TestMedianPowerFromStream(t *testing.T) {
 
 // filled is the stream as the effective load returns it.
 func filled(stream []model.StreamPoint, merged bool) []model.StreamPoint {
-	activityutil.FillStreamPower(stream, merged)
+	activityutil.FillStreamPower(stream, model.RecordingKind{Merged: merged})
 	return stream
 }
 

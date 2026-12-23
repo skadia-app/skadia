@@ -21,7 +21,7 @@ export default function LapTable({ laps, sportType, speedMode }: Props) {
   const segGroup = getSegmentGroup(sportType)
   const effectiveMode = speedMode ?? (segGroup === 'foot' || segGroup === 'swim' ? 'pace' : 'speed')
   const showPace = effectiveMode === 'pace'
-  const showPower = segGroup === 'bike' && laps.some(l => l.avg_power_w != null)
+  const showPower = (segGroup === 'bike' || segGroup === 'foot') && laps.some(l => l.avg_power_w != null)
   const showNP = showPower && laps.some(l => l.normalized_power_w != null)
   const showCadence = (segGroup === 'bike' || segGroup === 'foot') && laps.some(l => l.avg_cadence != null)
   const showRunDynamics =

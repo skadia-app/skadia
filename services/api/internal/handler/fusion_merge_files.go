@@ -17,6 +17,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -135,10 +136,14 @@ func (h *Handler) fitLevelMerge(ctx context.Context, p fusionFinalizeParams) ([]
 	}
 	build := func() *fusion.FITRecording {
 		records := make([]proto.Message, 0, len(points))
+		developerPower := make(map[int]float64)
 		extra := events
 		for _, s := range points {
 			if s.Time.Before(act.StartedAt) || s.Time.After(*act.EndedAt) {
 				continue
+			}
+			if watts := activityutil.DeveloperPower(s.DeveloperFields); watts != nil {
+				developerPower[len(records)] = *watts
 			}
 			records = append(records, fusionFITRecord(s))
 			if s.Heading != nil {
@@ -154,7 +159,9 @@ func (h *Handler) fitLevelMerge(ctx context.Context, p fusionFinalizeParams) ([]
 		activity := buildFITActivity(act, 1)
 		wrapper := mesgdef.NewActivity(&activity)
 		wrapper.Timestamp = *act.EndedAt
-		return fusion.NewFITRecording(buildFITFileId(act), sess.ToMesg(nil), wrapper.ToMesg(nil), records, extra)
+		r := fusion.NewFITRecording(buildFITFileId(act), sess.ToMesg(nil), wrapper.ToMesg(nil), records, extra)
+		r.SetDeveloperPower(developerPower)
+		return r
 	}
 	recording := build()
 	var warnings []string

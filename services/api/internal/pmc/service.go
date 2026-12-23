@@ -264,7 +264,7 @@ func (s *Service) computeTSS(ctx context.Context, userID, activityID string,
 		return err
 	}
 	streams := DeduplicateStreamsByTimestamp(points)
-	power, covers := ExtractPowerStream(points, sport, movingTimeS)
+	power, covers := ExtractPowerStream(points, movingTimeS)
 	compute := func(power []float64) *TSSResult {
 		return ComputeTSS(sport, subSport, movingTimeS,
 			avgPowerW, avgHR, distanceM,

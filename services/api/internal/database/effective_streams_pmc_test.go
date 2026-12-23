@@ -48,7 +48,7 @@ func TestEffectiveStreamPointsPMC_FileOnlyEqualsRawWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := esWindowSorted(all, src.StartedAt, *src.EndedAt)
-	activityutil.FillStreamPower(raw, false)
+	activityutil.FillStreamPower(raw, model.RecordingKind{})
 	if len(raw) != len(all)-5 || len(pts) != len(raw) {
 		t.Fatalf("%d rows, want the %d window rows of %d", len(pts), len(raw), len(all))
 	}

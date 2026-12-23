@@ -526,9 +526,12 @@ func TestEffectiveLoadersFillPower(t *testing.T) {
 	const missing = -1
 	e := newVTEnv(t)
 	for name, c := range map[string]struct {
-		merged, derives bool
-		want            []int
+		merged, derives, footPod bool
+		want                     []int
 	}{
+		"foot pod":                      {footPod: true, want: []int{150, 0, 160}},
+		"foot pod, GPS totals":          {footPod: true, derives: true, want: []int{150, 0, 160}},
+		"foot pod in a merged activity": {footPod: true, merged: true, want: []int{150, 0, 160}},
 		"single recording":              {want: []int{200, 0, 100}},
 		"single recording, GPS totals":  {derives: true, want: []int{200, 0, 100}},
 		"merged recordings":             {merged: true, want: []int{200, missing, 100}},
@@ -542,6 +545,11 @@ func TestEffectiveLoadersFillPower(t *testing.T) {
 					Lat: new(vtLat0 + float64(i)*1e-5), Lng: new(vtLng0)}
 			}
 			points[0].PowerW, points[2].PowerW = new(int16(200)), new(int16(100))
+			if c.footPod {
+				for i, watts := range []float64{150, 0, 160} {
+					points[i].DeveloperFields = map[string]any{model.DeveloperPowerField: watts}
+				}
+			}
 			if err := e.db.InsertStreams(e.ctx, id, points); err != nil {
 				t.Fatal(err)
 			}

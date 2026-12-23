@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -107,7 +107,7 @@ func readFusionTotalsColumns(ctx context.Context, q database.Querier, mergedID, 
 // the totals write path instead.
 func recomputeFusionAggregates(ctx context.Context, q database.Querier, mergedID string) (database.FileTotals, error) {
 	var ft database.FileTotals
-	avgPower, err := mergedStreamPower(ctx, q, mergedID)
+	power, err := mergedStreamPower(ctx, q, mergedID)
 	if err != nil {
 		return ft, err
 	}
@@ -118,8 +118,9 @@ func recomputeFusionAggregates(ctx context.Context, q database.Querier, mergedID
 			max_heart_rate        = COALESCE(sub.max_hr,    a.max_heart_rate),
 			min_heart_rate        = COALESCE(sub.min_hr,    a.min_heart_rate),
 			avg_power_w           = COALESCE($2::int,      a.avg_power_w),
-			max_power_w           = COALESCE(sub.max_pw,    a.max_power_w),
-			min_power_w           = COALESCE(sub.min_pw,    a.min_power_w),
+			max_power_w           = COALESCE($3::int,      a.max_power_w),
+			min_power_w           = COALESCE($4::int,      a.min_power_w),
+			normalized_power_w    = COALESCE($5::int,      a.normalized_power_w),
 			avg_cadence           = COALESCE(sub.avg_cad,   a.avg_cadence),
 			max_cadence           = COALESCE(sub.max_cad,   a.max_cadence),
 			avg_temperature_c     = COALESCE(sub.avg_temp,  a.avg_temperature_c),
@@ -137,8 +138,6 @@ func recomputeFusionAggregates(ctx context.Context, q database.Querier, mergedID
 				AVG(heart_rate) FILTER (WHERE heart_rate IS NOT NULL)::int   AS avg_hr,
 				MAX(heart_rate)                                              AS max_hr,
 				MIN(heart_rate) FILTER (WHERE heart_rate > 0)                AS min_hr,
-				MAX(power_w) FILTER (WHERE power_w > 0)                      AS max_pw,
-				MIN(power_w) FILTER (WHERE power_w > 0)                      AS min_pw,
 				AVG(cadence) FILTER (WHERE cadence > 0)::int                 AS avg_cad,
 				MAX(cadence) FILTER (WHERE cadence > 0)                      AS max_cad,
 				AVG(temperature_c) FILTER (WHERE temperature_c IS NOT NULL)::real AS avg_temp,
@@ -151,7 +150,7 @@ func recomputeFusionAggregates(ctx context.Context, q database.Querier, mergedID
 		) sub
 		WHERE a.id = $1
 		RETURNING sub.max_dist, sub.avg_speed::double precision, sub.max_speed::double precision`,
-		mergedID, avgPower,
+		mergedID, positiveWatts(power.AvgW), positiveWatts(float64(power.MaxW)), positiveWatts(float64(power.MinW)), positiveWatts(power.NormalizedW),
 	)
 	if err != nil {
 		return ft, err
@@ -170,27 +169,39 @@ func recomputeFusionAggregates(ctx context.Context, q database.Querier, mergedID
 	return ft, rows.Err()
 }
 
-// mergedStreamPower returns the average power of the merged streams, nil
-// without a power measurement.
-func mergedStreamPower(ctx context.Context, q database.Querier, mergedID string) (*int, error) {
-	rows, err := q.Query(ctx, `SELECT time, power_w FROM activity_streams WHERE activity_id = $1 ORDER BY time`, mergedID)
+// mergedStreamPower summarizes the power of the merged streams; the zero value
+// stands for no power measurement.
+func mergedStreamPower(ctx context.Context, q database.Querier, mergedID string) (pmc.PowerTotals, error) {
+	kind, err := database.LoadRecordingKind(ctx, q, mergedID)
 	if err != nil {
-		return nil, fmt.Errorf("load merged power: %w", err)
+		return pmc.PowerTotals{}, fmt.Errorf("load recording kind: %w", err)
 	}
-	type point struct {
-		Time  time.Time
-		Watts *int16
-	}
-	points, err := pgx.CollectRows(rows, pgx.RowToStructByPos[point])
+	kind.Merged = true
+	rows, err := q.Query(ctx, `SELECT time, power_w, `+database.DeveloperPowerSQL+`
+		FROM activity_streams WHERE activity_id = $1 ORDER BY time`, mergedID)
 	if err != nil {
-		return nil, fmt.Errorf("load merged power: %w", err)
+		return pmc.PowerTotals{}, fmt.Errorf("load merged power: %w", err)
 	}
-	activityutil.FillPower(points, func(p *point) (time.Time, **int16) { return p.Time, &p.Watts }, true)
-	mean, ok := activityutil.MeanPower(points, func(p *point) (time.Time, *int16) { return p.Time, p.Watts })
-	if !ok {
-		return nil, nil
+	points, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (p model.StreamPoint, err error) {
+		var developer *float64
+		err = row.Scan(&p.Time, &p.PowerW, &developer)
+		activityutil.SetDeveloperPower(&p, developer)
+		return p, err
+	})
+	if err != nil {
+		return pmc.PowerTotals{}, fmt.Errorf("load merged power: %w", err)
 	}
-	return new(int(math.Round(mean))), nil
+	activityutil.FillStreamPower(points, kind)
+	totals, _ := pmc.PowerTotalsOf(points)
+	return totals, nil
+}
+
+// positiveWatts returns whole watts, nil for none.
+func positiveWatts(watts float64) *int {
+	if watts <= 0 {
+		return nil
+	}
+	return new(int(math.Round(watts)))
 }
 
 // applyFusionTotals stores the merged activity's totals through the totals

@@ -2,10 +2,8 @@ package pmc
 
 import (
 	"math"
-	"slices"
 	"time"
 
-	"github.com/muktihari/fit/profile/typedef"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -306,47 +304,22 @@ func DeduplicateStreamsByTimestamp(points []model.StreamPoint) []model.StreamPoi
 	return result
 }
 
-// isFootSport returns true for sports where Stryd foot-pod power is more
-// accurate than wrist-based estimates (running, hiking, walking).
-func isFootSport(sport int16) bool {
-	s := typedef.Sport(sport)
-	return s == typedef.SportRunning || s == typedef.SportWalking || s == typedef.SportHiking
-}
-
 // ExtractPowerStream returns the power of a recording once per second, without
 // pauses and dropouts (activityutil.Timeline). It is empty without a power
 // measurement. points carry filled power (activityutil.FillPower) and must not
 // be deduplicated.
 //
-// A recording can hold two power channels: power_w and the developer field
-// "Power" (e.g. Stryd foot-pod). For foot sports (running, hiking, walking) the
-// developer field wins, otherwise power_w. A channel that covers less than half
-// of the activity gives way to the other one: a sensor that failed early says
-// nothing about the rest. The measure is the recorded time or, if shorter, the
-// moving time (0: unknown), because a power meter sleeps during a long stop.
-// When no channel covers enough, covers is false and the power is that of the
-// longer one.
-func ExtractPowerStream(points []model.StreamPoint, sport int16, movingTimeS int) (power []float64, covers bool) {
-	device := func() activityutil.Timeline { return activityutil.NewTimeline(points, activityutil.StreamPointPower) }
-	developer := func() activityutil.Timeline { return developerPowerTimeline(points) }
-	channels := []func() activityutil.Timeline{device, developer}
-	if isFootSport(sport) {
-		slices.Reverse(channels)
-	}
+// covers is false when the power covers less than half of the activity: a sensor
+// that failed early says nothing about the rest. The measure is the recorded time
+// or, if shorter, the moving time (0: unknown), because a power meter sleeps
+// during a long stop.
+func ExtractPowerStream(points []model.StreamPoint, movingTimeS int) (power []float64, covers bool) {
 	activity := len(secondValues(activityutil.NewTimeline(points, recordedPoint)))
 	if movingTimeS > 0 {
 		activity = min(activity, movingTimeS)
 	}
-	for _, channel := range channels {
-		watts := secondValues(channel())
-		if len(watts) > 0 && 2*len(watts) >= activity {
-			return watts, true
-		}
-		if len(watts) > len(power) {
-			power = watts
-		}
-	}
-	return power, false
+	power = secondValues(activityutil.NewTimeline(points, activityutil.StreamPointPower))
+	return power, len(power) > 0 && 2*len(power) >= activity
 }
 
 func secondValues(line activityutil.Timeline) []float64 {
@@ -360,25 +333,6 @@ func secondValues(line activityutil.Timeline) []float64 {
 // recordedPoint gives every point a value, so that the timeline covers the whole
 // recorded time.
 func recordedPoint(p *model.StreamPoint) (time.Time, *int16) { return p.Time, new(int16(0)) }
-
-// developerPowerTimeline is the timeline of the developer field "Power". No
-// import dropped zeros of this field, so a missing value is always a dropout.
-func developerPowerTimeline(points []model.StreamPoint) activityutil.Timeline {
-	type sample struct {
-		at    time.Time
-		watts *float64
-	}
-	samples := make([]sample, len(points))
-	for i := range points {
-		samples[i].at = points[i].Time
-		if watts, ok := points[i].DeveloperFields["Power"].(float64); ok {
-			samples[i].watts = &watts
-		}
-	}
-	const missingIsDropout = true
-	activityutil.FillPower(samples, func(s *sample) (time.Time, **float64) { return s.at, &s.watts }, missingIsDropout)
-	return activityutil.NewTimeline(samples, func(s *sample) (time.Time, *float64) { return s.at, s.watts })
-}
 
 // ExtractHRStream extracts heart rate values as int slice.
 func ExtractHRStream(points []model.StreamPoint) []int {

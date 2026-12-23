@@ -18,16 +18,18 @@ var validEnrichmentCols = map[string]bool{
 	// (distance_source, elevation_source) are deliberately absent: they are
 	// written only by the totals write path (ApplyActivityTotalsTx);
 	// TestValidEnrichmentColsExcludeGovernedTotals keeps them out.
-	"avg_heart_rate":    true,
-	"max_heart_rate":    true,
-	"avg_power_w":       true,
-	"max_power_w":       true,
-	"avg_cadence":       true,
-	"avg_temperature_c": true,
-	"max_elevation_m":   true,
-	"min_elevation_m":   true,
-	"tss":               true,
-	"has_gps":           true, "fit_sport_id": true, "fit_sub_sport_id": true,
+	"avg_heart_rate":     true,
+	"max_heart_rate":     true,
+	"avg_power_w":        true,
+	"max_power_w":        true,
+	"min_power_w":        true,
+	"normalized_power_w": true,
+	"avg_cadence":        true,
+	"avg_temperature_c":  true,
+	"max_elevation_m":    true,
+	"min_elevation_m":    true,
+	"tss":                true,
+	"has_gps":            true, "fit_sport_id": true, "fit_sub_sport_id": true,
 	// Stage-1 enrichment fields (from enrichment/stage1.go)
 	"time_of_day":          true,
 	"sunrise_at":           true,
