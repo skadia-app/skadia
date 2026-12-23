@@ -8775,6 +8775,8 @@
         "choose": "Cosa vuoi registrare in questo momento?"
       },
       "overview": {
+        "allNotices_one": "Mostra {{count}} attività",
+        "allNotices_other": "Mostra tutte le {{count}} attività",
         "recentChanges": "Ultime modifiche",
         "facts": "Acquisto e stato",
         "status": "Stato"
@@ -8804,7 +8806,8 @@
       }
     },
     "home": {
-      "inStock": "In magazzino"
+      "inStock": "In magazzino",
+      "openNotice": "Apri"
     },
     "names": {
       "purchased": "acquistato il {{date}}",

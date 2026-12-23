@@ -8775,6 +8775,8 @@
         "choose": "Que veux-tu consigner à ce moment ?"
       },
       "overview": {
+        "allNotices_one": "Voir {{count}} tâche",
+        "allNotices_other": "Voir les {{count}} tâches",
         "recentChanges": "Dernières modifications",
         "facts": "Achat et statut",
         "status": "Statut"
@@ -8804,7 +8806,8 @@
       }
     },
     "home": {
-      "inStock": "En stock"
+      "inStock": "En stock",
+      "openNotice": "Voir"
     },
     "names": {
       "purchased": "acheté le {{date}}",

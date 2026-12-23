@@ -8775,6 +8775,8 @@
         "choose": "What would you like to record at this time?"
       },
       "overview": {
+        "allNotices_one": "Show {{count}} task",
+        "allNotices_other": "Show all {{count}} tasks",
         "recentChanges": "Recent changes",
         "facts": "Purchase and status",
         "status": "Status"
@@ -8804,7 +8806,8 @@
       }
     },
     "home": {
-      "inStock": "In storage"
+      "inStock": "In storage",
+      "openNotice": "View"
     },
     "names": {
       "purchased": "bought {{date}}",

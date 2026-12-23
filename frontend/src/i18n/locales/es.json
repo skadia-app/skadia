@@ -8775,6 +8775,8 @@
         "choose": "¿Qué quieres registrar en este momento?"
       },
       "overview": {
+        "allNotices_one": "Ver {{count}} tarea",
+        "allNotices_other": "Ver las {{count}} tareas",
         "recentChanges": "Últimos cambios",
         "facts": "Compra y estado",
         "status": "Estado"
@@ -8804,7 +8806,8 @@
       }
     },
     "home": {
-      "inStock": "En el almacén"
+      "inStock": "En el almacén",
+      "openNotice": "Ver"
     },
     "names": {
       "purchased": "comprado el {{date}}",

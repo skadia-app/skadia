@@ -8775,6 +8775,8 @@
         "choose": "Was möchtest du zu diesem Zeitpunkt nachtragen?"
       },
       "overview": {
+        "allNotices_one": "{{count}} Aufgabe ansehen",
+        "allNotices_other": "Alle {{count}} Aufgaben ansehen",
         "recentChanges": "Letzte Änderungen",
         "facts": "Kauf und Status",
         "status": "Status"
@@ -8804,7 +8806,8 @@
       }
     },
     "home": {
-      "inStock": "Im Lager"
+      "inStock": "Im Lager",
+      "openNotice": "Ansehen"
     },
     "names": {
       "purchased": "gekauft {{date}}",
