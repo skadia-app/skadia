@@ -6712,6 +6712,12 @@
         "completed": "Historial del taller activo desde el {{date}} ({{zone}})",
         "impact": "Informe de incorporación",
         "reportAt": "Incorporación el {{date}} ({{zone}})",
+        "completedCurrency_one": "{{count}} importe sin moneda incorporado en {{currency}}, la única moneda de tu cuenta.",
+        "completedCurrency_other": "{{count}} importes sin moneda incorporados en {{currency}}, la única moneda de tu cuenta.",
+        "completedPayers_one": "{{count}} apunte (compra o servicio) asignado al único equipamiento de la pieza o al almacén.",
+        "completedPayers_other": "{{count}} apuntes (compras o servicios) asignados al único equipamiento de la pieza o al almacén.",
+        "templates_one": "{{count}} entrada recibió la única plantilla adecuada para su tipo.",
+        "templates_other": "{{count}} entradas recibieron la única plantilla adecuada para su tipo.",
         "costCurrency": "Importe en {{currency}}",
         "counts": {
           "gear": "Elementos de equipamiento",
@@ -6725,6 +6731,10 @@
           "unknownCurrency": "Apuntes con moneda desconocida"
         },
         "automatic": "Incorporado automáticamente. Se comparan tus totales anteriores con los del historial del taller.",
+        "fills_one": "{{count}} relleno incorporado, {{inAssembly}} en su pieza, relleno inicial desconocido.",
+        "fills_other": "{{count}} rellenos incorporados, {{inAssembly}} en su pieza, relleno inicial desconocido.",
+        "positionsPlaced_one": "{{count}} posición asignada.",
+        "positionsPlaced_other": "{{count}} posiciones asignadas.",
         "additions": "Añadido y modificado",
         "unchanged": "Todos los totales siguen igual.",
         "openTitle": "Casos abiertos",

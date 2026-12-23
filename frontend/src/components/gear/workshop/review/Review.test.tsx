@@ -174,6 +174,96 @@ it('shows the totals an automatic takeover compared, read-only', () => {
   expect(within(record).queryByRole('button')).toBeNull()
 })
 
+it('names what the takeover completed by itself', () => {
+  const totals = {
+    gear: 1,
+    parts: 2,
+    assignments: 0,
+    activityAssignments: 0,
+    swaps: 0,
+    rotations: 1,
+    members: 2,
+    costs: 3,
+    unknownCurrency: 0,
+    amounts: { EUR: 100 },
+    gearUsage: null,
+    partUsage: null,
+  }
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        takenOverAt: at,
+        takeover: {
+          state: 'activated',
+          reconciliation: {
+            at,
+            before: { ...totals, unknownCurrency: 3 },
+            after: totals,
+            conflicts: 0,
+            costs: { currency: 'EUR', currencyAmounts: 3, gearPayers: 1, stockPayers: 1 },
+            templates: 2,
+          },
+        },
+      }),
+    ),
+  )
+  render(<ReviewCenter onReview={vi.fn()} />)
+  const record = screen.getByText('Übernahmebericht').closest('details') as HTMLElement
+  expect(record).toHaveTextContent('3 Beträge ohne Währung in EUR übernommen')
+  expect(record).toHaveTextContent(
+    '2 Buchungen (Käufe oder Services) der einzigen Ausrüstung des Teils oder dem Lager zugeordnet.',
+  )
+  expect(record).toHaveTextContent('2 Einträge haben die einzige passende Vorlage ihres Typs erhalten.')
+})
+
+it('counts the fills and positions of the takeover and leaves out rows that stay at zero', () => {
+  const totals = {
+    gear: 1,
+    parts: 3,
+    assignments: 4,
+    activityAssignments: 0,
+    swaps: 0,
+    rotations: 1,
+    members: 2,
+    costs: 0,
+    unknownCurrency: 0,
+    amounts: { EUR: 0 },
+    gearUsage: null,
+    partUsage: { distance_m: 3_000_000, moving_time_s: 0 },
+  }
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        counts: { ...view().counts, legacyConflicts: 3 },
+        takenOverAt: at,
+        takeover: {
+          state: 'activated',
+          reconciliation: {
+            at,
+            before: totals,
+            after: { ...totals, assignments: 0, partUsage: { distance_m: 2_121_400, moving_time_s: 0 } },
+            conflicts: 0,
+            fills: { count: 1, inAssembly: 1 },
+            positions: { placed: 4, open: 3 },
+          },
+        },
+      }),
+    ),
+  )
+  render(<ReviewCenter onReview={vi.fn()} />)
+  const record = screen.getByText('Übernahmebericht').closest('details') as HTMLElement
+  const [, complete] = within(record).getAllByRole('table')
+  const headers = within(complete)
+    .getAllByRole('rowheader')
+    .map(cell => cell.textContent)
+  expect(headers).toContain('Datierte Montagen (alt)')
+  expect(headers).not.toContain('Buchungen für Käufe und Service')
+  expect(headers).not.toContain('Betrag in EUR')
+  expect(within(record).getByText('1 Füllung übernommen, 1 davon im Teil, Erstfüllung unbekannt.')).toBeInTheDocument()
+  expect(within(record).getByText('4 Positionen zugeordnet.')).toBeInTheDocument()
+  expect(within(record).getByText('3 Fälle aus deinen bisherigen Daten', { exact: false })).toBeInTheDocument()
+})
+
 it('shows no takeover record for a switch started by hand', () => {
   hooks.pages.mockReturnValue(success(view({ takenOverAt: at, takeover: { state: 'activated' } })))
   render(<ReviewCenter onReview={vi.fn()} />)

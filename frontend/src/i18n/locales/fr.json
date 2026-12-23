@@ -6712,6 +6712,12 @@
         "completed": "Historique de l’atelier actif depuis le {{date}} ({{zone}})",
         "impact": "Rapport de reprise",
         "reportAt": "Reprise le {{date}} ({{zone}})",
+        "completedCurrency_one": "{{count}} montant sans devise repris en {{currency}}, la seule devise de ton compte.",
+        "completedCurrency_other": "{{count}} montants sans devise repris en {{currency}}, la seule devise de ton compte.",
+        "completedPayers_one": "{{count}} écriture (achat ou entretien) attribuée au seul équipement de la pièce ou au stock.",
+        "completedPayers_other": "{{count}} écritures (achats ou entretiens) attribuées au seul équipement de la pièce ou au stock.",
+        "templates_one": "{{count}} entrée a reçu le seul modèle correspondant à son type.",
+        "templates_other": "{{count}} entrées ont reçu le seul modèle correspondant à leur type.",
         "costCurrency": "Montant en {{currency}}",
         "counts": {
           "gear": "Équipements",
@@ -6725,6 +6731,10 @@
           "unknownCurrency": "Écritures à devise inconnue"
         },
         "automatic": "Repris automatiquement. Tes totaux précédents sont comparés à ceux de l’historique de l’atelier.",
+        "fills_one": "{{count}} remplissage repris, dont {{inAssembly}} dans sa pièce, remplissage initial inconnu.",
+        "fills_other": "{{count}} remplissages repris, dont {{inAssembly}} dans leur pièce, remplissage initial inconnu.",
+        "positionsPlaced_one": "{{count}} position attribuée.",
+        "positionsPlaced_other": "{{count}} positions attribuées.",
         "additions": "Ajouts et modifications",
         "unchanged": "Tous les totaux sont restés identiques.",
         "openTitle": "Cas ouverts",

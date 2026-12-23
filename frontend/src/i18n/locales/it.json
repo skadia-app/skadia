@@ -6712,6 +6712,12 @@
         "completed": "Cronologia del Workshop attiva dal {{date}} ({{zone}})",
         "impact": "Rapporto di trasferimento",
         "reportAt": "Trasferimento il {{date}} ({{zone}})",
+        "completedCurrency_one": "{{count}} importo senza valuta trasferito in {{currency}}, l’unica valuta del tuo account.",
+        "completedCurrency_other": "{{count}} importi senza valuta trasferiti in {{currency}}, l’unica valuta del tuo account.",
+        "completedPayers_one": "{{count}} registrazione (acquisto o intervento) assegnata all’unica attrezzatura del componente o al magazzino.",
+        "completedPayers_other": "{{count}} registrazioni (acquisti o interventi) assegnate all’unica attrezzatura del componente o al magazzino.",
+        "templates_one": "{{count}} voce ha ricevuto l’unico modello adatto al suo tipo.",
+        "templates_other": "{{count}} voci hanno ricevuto l’unico modello adatto al loro tipo.",
         "costCurrency": "Importo in {{currency}}",
         "counts": {
           "gear": "Attrezzature",
@@ -6725,6 +6731,10 @@
           "unknownCurrency": "Registrazioni con valuta sconosciuta"
         },
         "automatic": "Trasferito automaticamente. I tuoi totali precedenti sono confrontati con quelli della cronologia del Workshop.",
+        "fills_one": "{{count}} riempimento trasferito, {{inAssembly}} nel suo componente, riempimento iniziale sconosciuto.",
+        "fills_other": "{{count}} riempimenti trasferiti, {{inAssembly}} nel loro componente, riempimento iniziale sconosciuto.",
+        "positionsPlaced_one": "{{count}} posizione assegnata.",
+        "positionsPlaced_other": "{{count}} posizioni assegnate.",
         "additions": "Aggiunte e modifiche",
         "unchanged": "Tutti i totali sono rimasti uguali.",
         "openTitle": "Casi aperti",

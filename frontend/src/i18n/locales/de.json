@@ -6712,6 +6712,12 @@
         "completed": "Werkstatthistorie aktiv seit {{date}} ({{zone}})",
         "impact": "Übernahmebericht",
         "reportAt": "Übernahme am {{date}} ({{zone}})",
+        "completedCurrency_one": "{{count}} Betrag ohne Währung in {{currency}} übernommen, der einzigen Währung deines Kontos.",
+        "completedCurrency_other": "{{count}} Beträge ohne Währung in {{currency}} übernommen, der einzigen Währung deines Kontos.",
+        "completedPayers_one": "{{count}} Buchung (Kauf oder Service) der einzigen Ausrüstung des Teils oder dem Lager zugeordnet.",
+        "completedPayers_other": "{{count}} Buchungen (Käufe oder Services) der einzigen Ausrüstung des Teils oder dem Lager zugeordnet.",
+        "templates_one": "{{count}} Eintrag hat die einzige passende Vorlage seines Typs erhalten.",
+        "templates_other": "{{count}} Einträge haben die einzige passende Vorlage ihres Typs erhalten.",
         "costCurrency": "Betrag in {{currency}}",
         "counts": {
           "gear": "Ausrüstungsstücke",
@@ -6725,6 +6731,10 @@
           "unknownCurrency": "Buchungen mit unbekannter Währung"
         },
         "automatic": "Automatisch übernommen. Verglichen werden deine bisherigen Summen mit denen der Werkstatthistorie.",
+        "fills_one": "{{count}} Füllung übernommen, {{inAssembly}} davon im Teil, Erstfüllung unbekannt.",
+        "fills_other": "{{count}} Füllungen übernommen, {{inAssembly}} davon im Teil, Erstfüllung unbekannt.",
+        "positionsPlaced_one": "{{count}} Position zugeordnet.",
+        "positionsPlaced_other": "{{count}} Positionen zugeordnet.",
         "additions": "Ergänzt und geändert",
         "unchanged": "Alle Summen sind gleich geblieben.",
         "openTitle": "Offene Fälle",
