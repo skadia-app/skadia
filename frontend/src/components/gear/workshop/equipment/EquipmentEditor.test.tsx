@@ -4,6 +4,7 @@ import type { ReactElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { Gear } from '@/api/types'
 import type { WorkshopIdentityInput, WorkshopRow } from '@/api/workshop'
+import type { WorkshopCounter } from '@/api/workshop'
 import { getActiveSchema } from '@/lib/gearSchema'
 import {
   effectiveEquipment,
@@ -127,6 +128,50 @@ it('routes unresolved component-shaped equipment to reconciliation', () => {
   expect(screen.queryByLabelText('Name *')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Zur Klärung' }))
   expect(onClassify).toHaveBeenCalledOnce()
+})
+
+it('asks only for openings the journal does not hold yet and accepts zero', () => {
+  const reading = { source: 'manual', estimated: false, target, at, value: 500 }
+  const evidence = { value: 0, minimum: 0, missing: 0, conflicts: 0, provisional: false }
+  const counter: WorkshopCounter = {
+    value: 500,
+    minimum: 500,
+    unattributed: 0,
+    source: 'opening',
+    complete: true,
+    certainty: 'exact',
+    historyGap: false,
+    missingReadings: 0,
+    conflict: false,
+    estimated: false,
+    provisional: false,
+    before: evidence,
+    after: evidence,
+    opening: reading,
+  }
+  const showOpenings = (source: string) =>
+    show(
+      <EquipmentEditor
+        intent="opening"
+        at={at}
+        row={{ ...row, lifetime: { distance_m: { ...counter, opening: { ...reading, source } } } }}
+        onClose={vi.fn()}
+        onReview={onReview}
+      />,
+    )
+  const onReview = vi.fn()
+  // A balance carried over from before the switch can be replaced.
+  const carried = showOpenings('legacy')
+  fireEvent.change(screen.getByLabelText('Distanz (km)'), { target: { value: '0' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(onReview).toHaveBeenCalledWith([
+    expect.objectContaining({ kind: 'opening', at, data: { balances: { distance_m: 0 }, estimated: false } }),
+  ])
+  carried.unmount()
+  showOpenings('manual')
+  expect(screen.queryByLabelText('Distanz (km)')).toBeNull()
+  expect(screen.getByText('Erfasste Anfangsstände änderst du in der Historie.')).toBeInTheDocument()
+  expect(screen.getByLabelText('Höhenmeter (m)')).toBeInTheDocument()
 })
 
 it('preserves canonical geometry keys and can explicitly clear the sports list', () => {

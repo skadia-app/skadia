@@ -6,12 +6,15 @@ import GearForm from '@/components/GearForm'
 import GearGeometryTab from '@/components/gear/GearGeometryTab'
 import GearSportsTab from '@/components/gear/GearSportsTab'
 import { useGearSchema } from '@/lib/gearSchema'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { FormActions, secondaryClass, inputClass, mutedClass } from '../controls'
+import { EquipmentOpeningFields, openingValues, type OpeningDraft } from './EquipmentOpeningFields'
 import {
   effectiveEquipment,
   equipmentEditChanges,
   equipmentGeometryChanges,
   equipmentGeometryItem,
+  equipmentOpeningChanges,
   equipmentSportsChanges,
   geometryBindings,
   supportsEquipmentIdentity,
@@ -41,17 +44,20 @@ function EquipmentEditorDialog({
   at,
   anchor,
   beforeId,
+  zone,
   renderTime,
   onReview,
   onClose,
   onClassify,
 }: EquipmentEditorProps) {
   const { t } = useTranslation()
+  const units = useUnitFormatters().options.units
   const schema = useGearSchema()
   const evidence = { gear, row }
   const item = effectiveEquipment(evidence)
   const time = { at: at ?? '', anchor, beforeId }
   const [error, setError] = useState<EquipmentError>()
+  const [openings, setOpenings] = useState<OpeningDraft>({})
   const [geometry, setGeometry] = useState<Record<string, unknown>>({})
   // Codes and links are kept here: the shared gear form knows neither.
   const [codes, setCodes] = useState<Record<string, unknown>>(() =>
@@ -60,6 +66,7 @@ function EquipmentEditorDialog({
     ),
   )
   const [links, setLinks] = useState<WorkshopLink[]>(() => row?.identity?.links ?? row?.links ?? [])
+  const values = openingValues(openings, units)
   const identityEditor = intent === 'edit' || intent === 'sports' || intent === 'geometry'
   const requiresClassification = identityEditor && !supportsEquipmentIdentity(evidence)
   const rawType = item && !schema.gearTypes.some(type => type.key === item.type) ? item.type : undefined
@@ -195,6 +202,15 @@ function EquipmentEditorDialog({
             ) : (
               <p>{t('workshop.equipment.noGeometry')}</p>
             ))}
+          {intent === 'opening' && (
+            <form
+              className="space-y-4"
+              onSubmit={event => submitForm(event, () => onReview(equipmentOpeningChanges(evidence, values, time)))}
+            >
+              <EquipmentOpeningFields row={row} zone={zone} draft={openings} onChange={setOpenings} />
+              {actions(values.length ? undefined : t('workshop.equipment.errors.noValues'))}
+            </form>
+          )}
         </>
       )}
     </WorkshopDialog>
