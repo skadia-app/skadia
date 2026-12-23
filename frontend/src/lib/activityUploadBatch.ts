@@ -12,6 +12,8 @@ export type UploadEntryState =
   | 'duplicate'
   | 'unsupported'
   | 'failed'
+  // Taken out of the batch before it was sent.
+  | 'cancelled'
 
 export interface UploadBatchEntry {
   filename: string
@@ -36,6 +38,7 @@ export interface UploadBatchSummary {
   duplicate: number
   unsupported: number
   failed: number
+  cancelled: number
   finished: boolean
 }
 
@@ -46,6 +49,16 @@ const SETTLED_STATES: ReadonlySet<UploadEntryState> = new Set([
   'duplicate',
   'unsupported',
   'failed',
+  'cancelled',
+])
+
+// Files that need attention stay listed until the whole list is dismissed.
+const CLEARABLE_STATES: ReadonlySet<UploadEntryState> = new Set([
+  'imported',
+  'updated',
+  'processed',
+  'duplicate',
+  'cancelled',
 ])
 
 // Older servers append the filename to the unsupported format cause.
@@ -108,6 +121,25 @@ export function isSettledState(state: UploadEntryState): boolean {
   return SETTLED_STATES.has(state)
 }
 
+/** Whether "clear finished" removes the entry; failed and rejected files stay. */
+export function isClearableEntry(entry: UploadBatchEntry): boolean {
+  return CLEARABLE_STATES.has(entry.state)
+}
+
+export function clearFinishedEntries(entries: readonly UploadBatchEntry[]): UploadBatchEntry[] {
+  return entries.filter(entry => !isClearableEntry(entry))
+}
+
+/**
+ * Cancels the waiting entry at `index`, or every waiting entry without an index.
+ * A file whose request is already running keeps its state and reports its outcome.
+ */
+export function cancelWaitingEntries<E extends UploadBatchEntry>(entries: readonly E[], index?: number): E[] {
+  return entries.map((entry, i) =>
+    entry.state === 'waiting' && (index === undefined || index === i) ? { ...entry, state: 'cancelled' } : entry,
+  )
+}
+
 export function summarizeBatch(entries: readonly UploadBatchEntry[]): UploadBatchSummary {
   const summary: UploadBatchSummary = {
     total: entries.length,
@@ -118,6 +150,7 @@ export function summarizeBatch(entries: readonly UploadBatchEntry[]): UploadBatc
     duplicate: 0,
     unsupported: 0,
     failed: 0,
+    cancelled: 0,
     finished: false,
   }
   for (const entry of entries) {
@@ -128,6 +161,7 @@ export function summarizeBatch(entries: readonly UploadBatchEntry[]): UploadBatc
     else if (entry.state === 'processed') summary.processed += 1
     else if (entry.state === 'duplicate') summary.duplicate += 1
     else if (entry.state === 'unsupported') summary.unsupported += 1
+    else if (entry.state === 'cancelled') summary.cancelled += 1
     else summary.failed += 1
   }
   summary.finished = summary.total > 0 && summary.settled === summary.total

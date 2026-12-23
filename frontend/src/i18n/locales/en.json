@@ -137,8 +137,6 @@
     "uploadFile": "Upload file",
     "toReview_one": "{{count}} to review",
     "toReview_other": "{{count}} to review",
-    "fileCount_one": "{{count}} file",
-    "fileCount_other": "{{count}} files",
     "activityAlreadyExists": "Activity already exists",
     "activitiesImported_one": "{{count}} activity imported",
     "activitiesImported_other": "{{count}} activities imported",
@@ -183,6 +181,9 @@
       "progress_one": "{{completed}} of {{count}} file processed",
       "progress_other": "{{completed}} of {{count}} files processed",
       "progressLabel": "Upload progress",
+      "cancelAll": "Cancel all waiting",
+      "cancelFile": "Cancel upload of {{filename}}",
+      "clearFinished": "Clear finished",
       "errorHttp": "The server did not accept the file (HTTP {{status}})",
       "announce": {
         "running_one": "Upload running: {{count}} file",
@@ -198,7 +199,8 @@
         "updated": "Updated",
         "processed": "Processed (no activity)",
         "duplicate": "Duplicate",
-        "failed": "Failed"
+        "failed": "Failed",
+        "cancelled": "Cancelled"
       },
       "summary": {
         "imported_one": "{{count}} imported",
@@ -212,7 +214,9 @@
         "unsupported_one": "{{count}} unsupported",
         "unsupported_other": "{{count}} unsupported",
         "failed_one": "{{count}} failed",
-        "failed_other": "{{count}} failed"
+        "failed_other": "{{count}} failed",
+        "cancelled_one": "{{count}} cancelled",
+        "cancelled_other": "{{count}} cancelled"
       }
     }
   },

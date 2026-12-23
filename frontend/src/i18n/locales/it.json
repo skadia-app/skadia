@@ -137,8 +137,6 @@
     "uploadFile": "Carica file",
     "toReview_one": "{{count}} da verificare",
     "toReview_other": "{{count}} da verificare",
-    "fileCount_one": "{{count}} file",
-    "fileCount_other": "{{count}} file",
     "activityAlreadyExists": "Attività già presente",
     "activitiesImported_one": "{{count}} attività importata",
     "activitiesImported_other": "{{count}} attività importate",
@@ -183,6 +181,9 @@
       "progress_one": "{{completed}} di {{count}} file elaborato",
       "progress_other": "{{completed}} di {{count}} file elaborati",
       "progressLabel": "Avanzamento del caricamento",
+      "cancelAll": "Annulla tutti i file in attesa",
+      "cancelFile": "Annulla il caricamento di {{filename}}",
+      "clearFinished": "Nascondi i file completati",
       "errorHttp": "Il server non ha accettato il file (HTTP {{status}})",
       "announce": {
         "running_one": "Caricamento in corso: {{count}} file",
@@ -198,7 +199,8 @@
         "updated": "Aggiornato",
         "processed": "Elaborato (non è un'attività)",
         "duplicate": "Duplicato",
-        "failed": "Non riuscito"
+        "failed": "Non riuscito",
+        "cancelled": "Annullato"
       },
       "summary": {
         "imported_one": "{{count}} importato",
@@ -212,7 +214,9 @@
         "unsupported_one": "{{count}} non supportato",
         "unsupported_other": "{{count}} non supportati",
         "failed_one": "{{count}} non riuscito",
-        "failed_other": "{{count}} non riusciti"
+        "failed_other": "{{count}} non riusciti",
+        "cancelled_one": "{{count}} annullato",
+        "cancelled_other": "{{count}} annullati"
       }
     }
   },

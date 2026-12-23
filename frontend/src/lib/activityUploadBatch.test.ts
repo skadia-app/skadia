@@ -116,16 +116,18 @@ describe('summarizeBatch', () => {
       entry('duplicate'),
       entry('unsupported'),
       entry('failed'),
+      entry('cancelled'),
     ])
     expect(summary).toEqual({
-      total: 7,
-      settled: 7,
+      total: 8,
+      settled: 8,
       imported: 2,
       updated: 1,
       processed: 1,
       duplicate: 1,
       unsupported: 1,
       failed: 1,
+      cancelled: 1,
       finished: true,
     })
   })
