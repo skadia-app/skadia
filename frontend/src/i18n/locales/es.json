@@ -8991,7 +8991,7 @@
   "gearPages": {
     "actions": {
       "add": "Añadir",
-      "addGear": "Añadir equipo",
+      "addGear": "Añadir equipamiento",
       "cancel": "Cancelar",
       "delete": "Eliminar",
       "edit": "Editar",
@@ -9003,7 +9003,7 @@
     },
     "common": {
       "areYouSure": "¿Seguro?",
-      "backToGear": "← Equipo",
+      "backToGear": "← Equipamiento",
       "backToOverview": "Volver al resumen",
       "error": "Error",
       "loadingGear": "Cargando el equipamiento…",
@@ -9043,8 +9043,8 @@
       "total": "Total"
     },
     "detail": {
-      "allGear": "Equipo",
-      "notFound": "Equipo no encontrado.",
+      "allGear": "Equipamiento",
+      "notFound": "Equipamiento no encontrado.",
       "purchased": "Comprado el {{date}}",
       "tabs": {
         "data": "Datos",
@@ -9054,12 +9054,12 @@
       }
     },
     "gearPage": {
-      "title": "Equipo",
-      "subtitle": "Gestiona equipo, dispositivos y sensores.",
-      "duplicateTitle": "Duplicados de equipo",
-      "emptyCategory": "Todavía no hay equipo en esta categoría.",
+      "title": "Equipamiento",
+      "subtitle": "Gestiona equipamiento, dispositivos y sensores.",
+      "duplicateTitle": "Duplicados de equipamiento",
+      "emptyCategory": "Todavía no hay equipamiento en esta categoría.",
       "imageLoadFailed": "Imagen no cargada",
-      "newGear": "Nuevo equipo",
+      "newGear": "Nuevo equipamiento",
       "recorders": "Dispositivos de grabación",
       "sensors": "Sensores",
       "categories": {
@@ -9068,9 +9068,9 @@
         "winter": "Esquís, snowboards, bastones y raquetas de nieve",
         "water": "SUP, tablas, barcos, remos y velas",
         "diving": "Ordenadores de buceo, botellas, reguladores y trajes",
-        "climb": "Equipo de escalada, arneses, cascos y cuerdas",
+        "climb": "Equipamiento de escalada, arneses, cascos y cuerdas",
         "apparel": "Maillots, pantalones, chaquetas y ropa deportiva",
-        "other": "Otro equipo sin categoría propia",
+        "other": "Otro equipamiento sin categoría propia",
         "recorders": "Garmin, Wahoo, Apple Watch y otros dispositivos de grabación",
         "sensors": "Sensores de frecuencia cardiaca, potenciómetros, sensores de cadencia y más"
       }
