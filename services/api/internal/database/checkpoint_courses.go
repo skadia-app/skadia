@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,13 +40,7 @@ func (db *DB) CreateCheckpointCourse(ctx context.Context, userID string, input *
 	if input == nil {
 		return nil, fmt.Errorf("%w: checkpoint course input is required", ErrSegmentValidation)
 	}
-	visibility := strings.TrimSpace(input.Visibility)
-	if visibility == "" {
-		visibility = "public"
-		if input.SourceActivityID != nil {
-			visibility = "private"
-		}
-	}
+	visibility := model.SegmentVisibilityOrDefault(input.Visibility)
 	if err := db.validateSegmentAccessScopeForOwner(ctx, visibility, input.AccessScopeID, userID); err != nil {
 		return nil, err
 	}
@@ -85,13 +78,7 @@ func (db *DB) CreateCheckpointCourse(ctx context.Context, userID string, input *
 }
 
 func CreateCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, input *model.CheckpointCourseCreate) (*model.Segment, error) {
-	visibility := strings.TrimSpace(input.Visibility)
-	if visibility == "" {
-		visibility = "public"
-		if input.SourceActivityID != nil {
-			visibility = "private"
-		}
-	}
+	visibility := model.SegmentVisibilityOrDefault(input.Visibility)
 	return createCheckpointCourseTx(ctx, tx, userID, input, visibility)
 }
 

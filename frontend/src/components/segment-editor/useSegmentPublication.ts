@@ -125,7 +125,7 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
           onClick: () => navigate(`/segments/${created.id}`),
         },
       })
-      onSuccess(created.id)
+      onSuccess(created)
     },
     onError: err => {
       addToast({ type: 'error', title: t('segmentEditor.toasts.saveFailed'), message: String(err) })

@@ -76,6 +76,13 @@ export interface Segment {
   control_map_features?: CheckpointControlMapFeature[]
   controls?: CheckpointControl[]
   overlay_summary?: TargetOverlaySummary | null
+  /** Set on lifts that were imported from the map data; a lift someone drew has none. */
+  osm_lift_id?: number
+}
+
+/** The pages offer no editing or deleting for lifts imported from map data; a drawn lift is a segment like any other. */
+export function isImportedLift(segment: Pick<Segment, 'segment_type' | 'osm_lift_id'>): boolean {
+  return segment.segment_type === 'lift' && segment.osm_lift_id != null
 }
 
 export interface SegmentEffort {
@@ -232,6 +239,8 @@ export interface FetchSegmentsOpts {
   bbox?: string
   lifts_only_ridden?: boolean
   completed_only?: boolean
+  /** segments the viewer has ridden or created; an imported lift does not count as created; completed_only wins */
+  ridden_or_own?: boolean
   include_geojson?: boolean
   cursor?: string
   limit?: number
@@ -257,6 +266,7 @@ export async function fetchSegments(params: FetchSegmentsOpts = {}): Promise<Seg
   if (params.bbox) qs.set('bbox', params.bbox)
   if (params.lifts_only_ridden) qs.set('lifts_only_ridden', 'true')
   if (params.completed_only) qs.set('completed_only', 'true')
+  if (params.ridden_or_own) qs.set('ridden_or_own', 'true')
   if (params.include_geojson) qs.set('include_geojson', 'true')
   if (params.cursor) qs.set('cursor', params.cursor)
   if (params.limit !== undefined) qs.set('limit', String(params.limit))

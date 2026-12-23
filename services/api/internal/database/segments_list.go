@@ -53,11 +53,26 @@ func (db *DB) ListSegments(ctx context.Context, p model.ListSegmentsParams) (*mo
 }
 
 func scanListedSegment(row pgx.Row) (model.Segment, error) {
-	var s model.Segment
-	var allowedPredicatesJSON []byte
-	var controlSummaryJSON []byte
 	var controlMapFeaturesJSON []byte
-	err := row.Scan(
+	s, err := scanReadSegment(row, &controlMapFeaturesJSON)
+	if err != nil {
+		return model.Segment{}, err
+	}
+	if len(controlMapFeaturesJSON) > 0 && string(controlMapFeaturesJSON) != "null" {
+		if err := json.Unmarshal(controlMapFeaturesJSON, &s.ControlMapFeatures); err != nil {
+			return model.Segment{}, fmt.Errorf("decode checkpoint control map features: %w", err)
+		}
+	}
+	return s, nil
+}
+
+// scanReadSegment reads the columns that the segment list and the segment
+// detail share, in the order of their SELECT, followed by the columns that only
+// one of them has.
+func scanReadSegment(row pgx.Row, extra ...any) (model.Segment, error) {
+	var s model.Segment
+	var allowedPredicatesJSON, controlSummaryJSON []byte
+	err := row.Scan(append([]any{
 		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
 		&allowedPredicatesJSON,
 		&s.SegmentType, &s.SegmentTypeMeta,
@@ -68,8 +83,8 @@ func scanListedSegment(row pgx.Row) (model.Segment, error) {
 		&s.Visibility, &s.AccessScopeID, &s.EffectivePermissions, &s.RouteHash, &s.CreatedAt,
 		&s.TrackGeoJSON,
 		&s.TerrainType, &s.ClimbType, &s.ElevationKind,
-		&s.CourseKind, &controlSummaryJSON, &controlMapFeaturesJSON,
-	)
+		&s.Bidirectional, &s.CourseKind, &controlSummaryJSON,
+	}, extra...)...)
 	if err != nil {
 		return model.Segment{}, fmt.Errorf("scan segment: %w", err)
 	}
@@ -83,11 +98,6 @@ func scanListedSegment(row pgx.Row) (model.Segment, error) {
 			return model.Segment{}, fmt.Errorf("decode checkpoint control summary: %w", err)
 		}
 		s.ControlSummary = &summary
-	}
-	if len(controlMapFeaturesJSON) > 0 && string(controlMapFeaturesJSON) != "null" {
-		if err := json.Unmarshal(controlMapFeaturesJSON, &s.ControlMapFeatures); err != nil {
-			return model.Segment{}, fmt.Errorf("decode checkpoint control map features: %w", err)
-		}
 	}
 	return s, nil
 }
@@ -110,7 +120,7 @@ func newSegmentListQuery(p model.ListSegmentsParams) segmentListQuery {
 	line := string(model.CourseKindLine)
 	q := segmentListQuery{
 		args:         segmentQueryArgs{viewer},
-		inlineCounts: p.CompletedOnly || p.LiftsOnlyRidden,
+		inlineCounts: p.CompletedOnly || p.RiddenOrOwn || p.LiftsOnlyRidden,
 		checkpoint:   p.CourseKind == checkpoint || slices.Contains(p.CourseKinds, checkpoint),
 		line: len(p.CourseKinds) == 0 && p.CourseKind != checkpoint ||
 			p.CourseKind == line || slices.Contains(p.CourseKinds, line),
@@ -129,7 +139,10 @@ func (q *segmentListQuery) build(p model.ListSegmentsParams) string {
 	query += q.boundsFilter()
 	if p.CompletedOnly {
 		query += " AND COALESCE(ue.ridden_count, 0) > 0"
-	} else if p.LiftsOnlyRidden {
+	} else if p.RiddenOrOwn {
+		query += " AND (COALESCE(ue.ridden_count, 0) > 0 OR (s.created_by = $1 AND NOT " + importedLiftSQL("s") + "))"
+	}
+	if p.LiftsOnlyRidden {
 		query += " AND (s.segment_type != 'lift' OR COALESCE(ue.ridden_count, 0) > 0)"
 	}
 	query += q.terrainFilters(p)
@@ -183,11 +196,11 @@ SELECT s.id, s.created_by, s.name, s.description, s.sport_group,
 	if q.checkpoint {
 		selectCols += `
        s.terrain_type, s.climb_type, s.elevation_kind,
-       s.course_kind, cp.control_summary, COALESCE(cp.control_map_features, '[]'::jsonb)`
+       s.bidirectional, s.course_kind, cp.control_summary, COALESCE(cp.control_map_features, '[]'::jsonb)`
 	} else {
 		selectCols += `
        s.terrain_type, s.climb_type, s.elevation_kind,
-       s.course_kind, NULL::jsonb AS control_summary, '[]'::jsonb AS control_map_features`
+       s.bidirectional, s.course_kind, NULL::jsonb AS control_summary, '[]'::jsonb AS control_map_features`
 	}
 
 	// --- FROM + JOINs ---

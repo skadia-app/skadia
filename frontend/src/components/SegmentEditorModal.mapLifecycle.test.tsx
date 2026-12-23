@@ -551,6 +551,11 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
   })
 
+  it.each(['track', 'draw', 'lap', 'checkpoint'] as const)('starts a new %s segment as private', mode => {
+    openWithDeferredStyle(mode)
+    expect(screen.getByRole('option', { name: 'Privat', selected: true })).toBeInTheDocument()
+  })
+
   it('submits activity-derived checkpoints publicly only after confirmation', async () => {
     const onSuccess = vi.fn()
     const { map } = openWithDeferredStyle('checkpoint', { sourceActivityId: 'activity-test', onSuccess })
@@ -570,7 +575,7 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     const confirmation = screen.getByRole('dialog', { name: 'Exakte Geometrie veröffentlichen?' })
     expect(createCheckpointCourse).not.toHaveBeenCalled()
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Veröffentlichen' }))
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('course-test'))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 'course-test' })))
     expect(createCheckpointCourse).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Test course',

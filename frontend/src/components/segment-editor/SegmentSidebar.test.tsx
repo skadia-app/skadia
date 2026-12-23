@@ -22,7 +22,6 @@ const baseMeta: SegmentMetadata = {
   difficultyColor: null,
   bidirectional: true,
   userEditedBidirectional: false,
-  isPublic: true,
   visibility: 'public',
   accessScopeId: null,
   climbType: 'standard',

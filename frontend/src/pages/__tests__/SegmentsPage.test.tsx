@@ -1,13 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { Profiler, type ProfilerOnRenderCallback } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import type { SegmentEditorModalProps } from '@/components/SegmentEditorModal'
 import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
 
 const mocks = vi.hoisted(() => ({
   fetchSegments: vi.fn(),
+  editorProps: null as SegmentEditorModalProps | null,
+  hideUnused: false,
   capabilities: {
     features: {
       segment_recompute: { configured: true, available: true },
@@ -33,12 +36,24 @@ vi.mock('@/api/segments', async () => {
   }
 })
 
+vi.mock('@/components/SegmentEditorModal', async () => {
+  const { default: Editor } = await vi.importActual<typeof import('@/components/SegmentEditorModal')>(
+    '@/components/SegmentEditorModal',
+  )
+  return {
+    default: (props: SegmentEditorModalProps) => {
+      mocks.editorProps = props
+      return <Editor {...props} />
+    },
+  }
+})
+
 vi.mock('@/api/auth', () => ({
-  getMe: vi.fn().mockResolvedValue({ id: 'user-1', is_admin: true }),
+  getMe: vi.fn().mockResolvedValue({ user_id: 'user-1', is_admin: false }),
 }))
 
 vi.mock('@/lib/globalSportSettings', () => ({
-  useGlobalSportSettings: () => ({ hideUnused: false }),
+  useGlobalSportSettings: () => ({ hideUnused: mocks.hideUnused }),
 }))
 
 vi.mock('@/lib/useActiveJobs', () => ({
@@ -111,6 +126,7 @@ describe('SegmentsPage filters', () => {
         segment_enrichment_suggest: { configured: true, available: true },
       },
     }
+    mocks.hideUnused = false
     mockUserPrefs.locale = 'de'
     mockUserPrefs.units = 'metric'
   })
@@ -147,7 +163,7 @@ describe('SegmentsPage filters', () => {
     expect(screen.getByText('Keine Segmente gefunden.')).toBeInTheDocument()
   })
 
-  it('uses a global all-segments toggle for completed-only filtering', async () => {
+  it('lists ridden and own segments until all segments are requested', async () => {
     renderSegmentsPage('/segments')
 
     const allToggle = await screen.findByRole('checkbox', { name: 'Alle anzeigen' })
@@ -156,7 +172,7 @@ describe('SegmentsPage filters', () => {
     await waitFor(() => {
       expect(mocks.fetchSegments).toHaveBeenCalledWith(
         expect.objectContaining({
-          completed_only: true,
+          ridden_or_own: true,
         }),
       )
     })
@@ -171,15 +187,15 @@ describe('SegmentsPage filters', () => {
     })
     expect(mocks.fetchSegments).toHaveBeenCalledWith(
       expect.not.objectContaining({
-        completed_only: true,
+        ridden_or_own: true,
       }),
     )
   })
 
-  it('offers to show all segments when completed-only filters out every result', async () => {
+  it('offers to show all segments when there are no ridden or own segments', async () => {
     renderSegmentsPage('/segments')
 
-    expect(await screen.findByText('Keine abgeschlossenen Segmente gefunden.')).toBeInTheDocument()
+    expect(await screen.findByText('Keine gefahrenen oder eigenen Segmente gefunden.')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Alle anzeigen' }))
 
@@ -188,36 +204,78 @@ describe('SegmentsPage filters', () => {
     })
   })
 
-  it('hides uncompleted lift rows while completed-only mode is active', async () => {
-    mocks.fetchSegments.mockResolvedValue({
-      segments: [
-        {
-          id: 'lift-1',
-          name: 'Uncompleted lift',
-          sport_group: 'generic',
-          segment_type: 'lift',
-          segment_type_meta: {},
-          effort_count: 0,
-          athlete_count: 0,
-          ridden_count: 0,
-          is_favorite: false,
-          visibility: 'public',
-          created_by: 'user-1',
-          created_at: '2026-05-07T00:00:00Z',
-          bidirectional: false,
-        },
-      ],
-      has_more: false,
-    })
+  const listedSegment = {
+    id: 'segment-new',
+    name: 'Neues Segment',
+    sport_group: 'generic',
+    segment_type: 'standard',
+    segment_type_meta: {},
+    effort_count: 0,
+    athlete_count: 0,
+    ridden_count: 0,
+    is_favorite: false,
+    visibility: 'private' as const,
+    created_by: 'user-1',
+    created_at: '2026-05-07T00:00:00Z',
+    bidirectional: false,
+  }
 
-    renderSegmentsPage('/segments?segment_types=lift')
+  it('shows every segment the server lists, also without own efforts', async () => {
+    mocks.fetchSegments.mockResolvedValue({ segments: [listedSegment], has_more: false })
 
-    expect(await screen.findByText('Keine abgeschlossenen Segmente gefunden.')).toBeInTheDocument()
-    expect(screen.queryByText('Uncompleted lift')).not.toBeInTheDocument()
+    renderSegmentsPage('/segments')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Alle anzeigen' }))
+    expect(await screen.findByText('Neues Segment')).toBeInTheDocument()
+  })
 
-    expect(await screen.findByText('Uncompleted lift')).toBeInTheDocument()
+  it.each([
+    {
+      name: 'a new lift adds its type to the default types',
+      url: '/segments?search=Berg',
+      created: { segment_type: 'lift' },
+      want: { search: 'Berg', segment_types: 'standard,trail,wintersport,wassersport,lift' },
+    },
+    {
+      name: 'a new trail adds its type to the chosen types',
+      url: '/segments?segment_types=lift&sport_group=bike',
+      created: { segment_type: 'trail' },
+      want: { sport_group: 'bike', segment_types: 'lift,trail' },
+    },
+    {
+      name: 'a listed type changes nothing',
+      url: '/segments?surface=Sand',
+      created: { segment_type: 'standard' },
+      want: { surface: 'Sand' },
+    },
+    {
+      name: 'a new checkpoint course turns on checkpoint courses only',
+      url: '/segments?segment_types=lift',
+      created: { segment_type: 'standard', course_kind: 'checkpoint_sequence' as const },
+      want: { segment_types: 'lift', checkpoint_courses: 'true' },
+    },
+  ])('after creating a segment, $name', async ({ url, created, want }) => {
+    renderSegmentsPage(url)
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment zeichnen' }))
+    const fetchesBefore = mocks.fetchSegments.mock.calls.length
+
+    act(() => mocks.editorProps?.onSuccess({ ...listedSegment, ...created }))
+
+    await waitFor(() => expect(mocks.fetchSegments.mock.calls.length).toBeGreaterThan(fetchesBefore))
+    const search = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '')
+    expect(Object.fromEntries(search)).toEqual(want)
+    expect(screen.queryByRole('heading', { name: 'Segment zeichnen' })).not.toBeInTheDocument()
+  })
+
+  it('looks up the used sport groups again after creating a segment', async () => {
+    mocks.hideUnused = true
+    const groupFetches = () => mocks.fetchSegments.mock.calls.filter(([params]) => params.limit === 500).length
+    renderSegmentsPage('/segments')
+    fireEvent.click(await screen.findByRole('button', { name: 'Segment zeichnen' }))
+    await waitFor(() => expect(groupFetches()).toBe(1))
+
+    act(() => mocks.editorProps?.onSuccess(listedSegment))
+
+    await waitFor(() => expect(groupFetches()).toBe(2))
   })
 
   it('migrates legacy show_lifts URLs to the global all-segments toggle', async () => {
@@ -241,7 +299,7 @@ describe('SegmentsPage filters', () => {
     expect(await screen.findByRole('checkbox', { name: 'Alle anzeigen' })).not.toBeChecked()
     expect(mocks.fetchSegments).toHaveBeenCalledWith(
       expect.objectContaining({
-        completed_only: true,
+        ridden_or_own: true,
       }),
     )
   })
@@ -504,6 +562,37 @@ describe('SegmentsPage filters', () => {
     expect(await screen.findByText('Checkpoint-Aktionen')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Bearbeiten' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+  })
+
+  it('offers edit and delete for a drawn lift but not for an imported one', async () => {
+    const lift = {
+      sport_group: 'generic',
+      segment_type: 'lift',
+      segment_type_meta: {},
+      effort_count: 0,
+      athlete_count: 0,
+      ridden_count: 0,
+      is_favorite: false,
+      visibility: 'private',
+      created_by: 'user-1',
+      created_at: '2026-05-22T00:00:00Z',
+      bidirectional: false,
+    }
+    mocks.fetchSegments.mockResolvedValue({
+      segments: [
+        { ...lift, id: 'drawn', name: 'Drawn lift' },
+        { ...lift, id: 'imported', name: 'Imported lift', osm_lift_id: -1 },
+      ],
+      has_more: false,
+    })
+
+    renderSegmentsPage('/segments?segment_types=lift')
+
+    const card = async (name: string) => within((await screen.findByText(name)).closest('.group') as HTMLElement)
+    expect((await card('Drawn lift')).getByRole('button', { name: 'Bearbeiten' })).toBeInTheDocument()
+    expect((await card('Drawn lift')).getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+    expect((await card('Imported lift')).queryByRole('button', { name: 'Bearbeiten' })).not.toBeInTheDocument()
+    expect((await card('Imported lift')).queryByRole('button', { name: 'Löschen' })).not.toBeInTheDocument()
   })
 
   it('does not offer reverse leaderboard direction for checkpoint courses', async () => {

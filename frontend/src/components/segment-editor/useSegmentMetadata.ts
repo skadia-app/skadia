@@ -6,9 +6,8 @@ import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import { BIDIRECTIONAL_DEFAULT, deriveTrailDifficultyColor } from './constants'
 import type { SegmentMetadata } from './SegmentSidebar'
 
-function initialSegmentMetadata(mode: SegmentEditorModalProps['mode'], sourceActivityId?: string): SegmentMetadata {
+function initialSegmentMetadata(mode: SegmentEditorModalProps['mode']): SegmentMetadata {
   const segType = mode === 'lap' ? 'lap' : 'standard'
-  const isPublic = !(mode === 'checkpoint' && sourceActivityId)
   return {
     name: '',
     segType,
@@ -19,13 +18,12 @@ function initialSegmentMetadata(mode: SegmentEditorModalProps['mode'], sourceAct
     difficultyColor: null,
     bidirectional: BIDIRECTIONAL_DEFAULT[segType],
     userEditedBidirectional: false,
-    isPublic,
-    visibility: isPublic ? 'public' : 'private',
+    visibility: 'private',
     accessScopeId: null,
   }
 }
 
-export function useSegmentMetadata(mode: SegmentEditorModalProps['mode'], sourceActivityId?: string) {
+export function useSegmentMetadata(mode: SegmentEditorModalProps['mode']) {
   const { i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
 
@@ -41,7 +39,7 @@ export function useSegmentMetadata(mode: SegmentEditorModalProps['mode'], source
   )
 
   // ── Metadata state ────────────────────────────────────────────────────────
-  const [meta, setMeta] = useState(() => initialSegmentMetadata(mode, sourceActivityId))
+  const [meta, setMeta] = useState(() => initialSegmentMetadata(mode))
 
   const patchMeta = useCallback((patch: Partial<SegmentMetadata>) => {
     setMeta(prev => {
@@ -64,10 +62,7 @@ export function useSegmentMetadata(mode: SegmentEditorModalProps['mode'], source
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const resetMetadata = useCallback(
-    () => setMeta(initialSegmentMetadata(mode, sourceActivityId)),
-    [mode, sourceActivityId],
-  )
+  const resetMetadata = useCallback(() => setMeta(initialSegmentMetadata(mode)), [mode])
   const initialMeta = initialMetaRef.current
   const metadataDirty =
     initialMeta !== null ? JSON.stringify(meta) !== JSON.stringify(initialMeta) : meta.name.length > 0
