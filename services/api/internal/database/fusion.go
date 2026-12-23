@@ -194,6 +194,14 @@ func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityI
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// fusionPairInOneGroupSQL is the condition for the two activities of the
+// candidate fc to belong to the same recording group. Nothing is left to decide
+// for such a pair.
+const fusionPairInOneGroupSQL = `EXISTS (
+	SELECT 1 FROM recording_group_members ga
+	JOIN recording_group_members gb ON gb.group_id = ga.group_id
+	WHERE ga.activity_id = fc.activity_id_a AND gb.activity_id = fc.activity_id_b)`
+
 // FusionCandidateRow ist das Ergebnis einer GetCachedFusionCandidates-Abfrage,
 // inklusive der zugehörigen Aktivitäts-Metadaten für beide Seiten des Paares.
 type FusionCandidateRow struct {
@@ -231,7 +239,7 @@ type FusionCandidateRow struct {
 	GroupIDB            *string
 }
 
-// FusionCandidateInsert beschreibt einen einzelnen Eintrag für ReplaceFusionCandidates.
+// FusionCandidateInsert holds the values a pass stores for a matching pair.
 type FusionCandidateInsert struct {
 	ActivityIDA    string
 	ActivityIDB    string
@@ -360,16 +368,7 @@ func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limi
 		LEFT JOIN recording_group_members rgm_a ON rgm_a.activity_id = fc.activity_id_a
 		LEFT JOIN recording_group_members rgm_b ON rgm_b.activity_id = fc.activity_id_b
 		WHERE fc.user_id = $1 AND fc.dismissed_at IS NULL
-		-- Exclude candidates where both activities are already in the *same* group.
-		-- NOTE: All three NOT-NULL checks are required — not redundant.
-		-- SQL NULL semantics: (X = NULL) evaluates to NULL, not FALSE.
-		-- Without the rgm_b.group_id IS NOT NULL guard, the case
-		-- (rgm_a.group_id = X, rgm_b.group_id = NULL) would yield
-		-- (true AND NULL) = NULL, NOT NULL = NULL, and WHERE treats
-		-- NULL as FALSE — silently filtering out pairs where one side
-		-- is in a group and the other isn't, which is the legitimate
-		-- Tier-2 edge case we want to show.
-		AND NOT (rgm_a.group_id IS NOT NULL AND rgm_b.group_id IS NOT NULL AND rgm_a.group_id = rgm_b.group_id)
+		AND NOT `+fusionPairInOneGroupSQL+`
 		ORDER BY fc.overlap_percent DESC
 		LIMIT $2`,
 		userID, limit,
@@ -862,9 +861,14 @@ func (db *DB) ReplaceFusionCandidatesReturningNewCount(ctx context.Context, user
 }
 
 // InvalidateFusionCache increments fusion_invalidation_seq and updates
-// fusion_invalidated_at with wall-clock time for a user.
+// fusion_invalidated_at with wall-clock time for a user. The next pass finds
+// out itself which pairs changed; use RequestFusionRescan to compare all.
 func (db *DB) InvalidateFusionCache(ctx context.Context, userID string) error {
-	_, err := db.Pool.Exec(ctx,
+	return invalidateFusionCacheOn(ctx, db.Pool, userID)
+}
+
+func invalidateFusionCacheOn(ctx context.Context, q Querier, userID string) error {
+	_, err := q.Exec(ctx,
 		`UPDATE users
 		 SET fusion_invalidation_seq = fusion_invalidation_seq + 1,
 		     fusion_invalidated_at = clock_timestamp()
@@ -875,6 +879,30 @@ func (db *DB) InvalidateFusionCache(ctx context.Context, userID string) error {
 		return fmt.Errorf("invalidate fusion cache: %w", err)
 	}
 	return nil
+}
+
+// RequestFusionRescan invalidates the cache like InvalidateFusionCache and
+// makes the next pass compare every pair again. A pass that is running does so
+// in a catch-up pass; only the comparisons it is storing right now count as
+// done.
+func (db *DB) RequestFusionRescan(ctx context.Context, userID string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// The users row first and no wait for the rows of an activity that is
+		// being deleted: that transaction holds them and then needs the users row.
+		if err := invalidateFusionCacheOn(ctx, tx, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM fusion_pair_checks
+			 WHERE ctid = ANY (ARRAY(
+			     SELECT ctid FROM fusion_pair_checks WHERE user_id = $1 FOR UPDATE SKIP LOCKED
+			 ))`,
+			userID,
+		); err != nil {
+			return fmt.Errorf("forget compared fusion pairs: %w", err)
+		}
+		return nil
+	})
 }
 
 // DeleteFusionCandidatesForActivity löscht alle gecachten Kandidatenpaare
