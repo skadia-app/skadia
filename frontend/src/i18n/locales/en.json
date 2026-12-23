@@ -3997,7 +3997,8 @@
       "conflict": "{{name}} has conflicting entries for {{field}}{{values}}. Assignments are unchanged.",
       "updateFailed": "Gear assignment could not be updated.",
       "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
-      "retry": "Please try again."
+      "retry": "Please try again.",
+      "notFound": "This gear or assignment no longer exists. Reload the page."
     },
     "blocked": {
       "stored": "“{{name}}” was in storage when this activity started. Choose other gear or correct its history.",

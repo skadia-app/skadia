@@ -3997,7 +3997,8 @@
       "conflict": "Les valeurs de {{field}} diffèrent pour {{name}}{{values}}. Les affectations restent inchangées.",
       "updateFailed": "Impossible de modifier l’affectation du matériel.",
       "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",
-      "retry": "Réessaie."
+      "retry": "Réessaie.",
+      "notFound": "Cet équipement ou cette attribution n'existe plus. Recharge la page."
     },
     "blocked": {
       "stored": "« {{name}} » était rangé au début de cette activité. Choisis un autre équipement ou corrige son historique.",

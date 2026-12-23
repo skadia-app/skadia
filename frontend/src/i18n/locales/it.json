@@ -3997,7 +3997,8 @@
       "conflict": "I valori di {{field}} per {{name}} sono diversi{{values}}. Le assegnazioni restano invariate.",
       "updateFailed": "Impossibile modificare l’assegnazione dell’attrezzatura.",
       "endpointUnavailable": "L'endpoint API non è ancora disponibile nel backend in esecuzione.",
-      "retry": "Riprova."
+      "retry": "Riprova.",
+      "notFound": "Questa attrezzatura o assegnazione non esiste più. Ricarica la pagina."
     },
     "blocked": {
       "stored": "«{{name}}» era in deposito all'inizio di questa attività. Scegli un'altra attrezzatura o correggi la sua cronologia.",

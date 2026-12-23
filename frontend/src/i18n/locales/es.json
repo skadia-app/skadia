@@ -3997,7 +3997,8 @@
       "conflict": "Hay valores distintos de {{field}} para {{name}}{{values}}. Las asignaciones no han cambiado.",
       "updateFailed": "No se pudo actualizar la asignación del equipamiento.",
       "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",
-      "retry": "Inténtalo de nuevo."
+      "retry": "Inténtalo de nuevo.",
+      "notFound": "Este equipamiento o esta asignación ya no existe. Recarga la página."
     },
     "blocked": {
       "stored": "«{{name}}» estaba guardado al empezar esta actividad. Elige otro equipamiento o corrige su historial.",

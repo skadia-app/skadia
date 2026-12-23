@@ -3997,7 +3997,8 @@
       "conflict": "Für {{name}} gibt es unterschiedliche Angaben zu {{field}}{{values}}. Die Zuordnungen bleiben unverändert.",
       "updateFailed": "Ausrüstungszuordnung konnte nicht geändert werden.",
       "endpointUnavailable": "Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.",
-      "retry": "Bitte erneut versuchen."
+      "retry": "Bitte erneut versuchen.",
+      "notFound": "Diese Ausrüstung oder Zuordnung gibt es nicht mehr. Lade die Seite neu."
     },
     "blocked": {
       "stored": "„{{name}}“ war beim Start dieser Aktivität eingelagert. Wähle eine andere Ausrüstung oder berichtige ihren Verlauf.",

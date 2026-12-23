@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
@@ -7,6 +7,8 @@ import { ApiError } from '@/api/client'
 import type { ActivityGearAssignment } from '@/api/types'
 import { addActivityGearAssignment, fetchActivity, removeActivityGearAssignment } from '@/api/activities'
 import { fetchGear } from '@/api/gear'
+import { gearAssignmentBlock } from '@/api/workshopGuard'
+import GearAssignmentBlocked from '@/components/activity/GearAssignmentBlocked'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { partitionGearBySport, sportGroupsGear } from '@/lib/gearSportFit'
 import { normalizeSportTuple, PROMOTE_SUB_TYPE, sportLabel } from '@/lib/sportTaxonomy'
@@ -16,6 +18,7 @@ import {
   gearTypeLabel as schemaGearTypeLabel,
 } from '@/lib/gearSchemaHelpers'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { invalidateGearReads } from '@/lib/queryKeys'
 
 interface ActivityGearSectionProps {
   activityId: string
@@ -45,7 +48,7 @@ export default function ActivityGearSection({
   const language = currentLanguage(i18n.language)
   const locale = localeForLanguage(language)
   const [adding, setAdding] = useState(false)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [errorMessage, setErrorMessage] = useState<ReactNode>(null)
 
   const { data: gearList } = useQuery({
     queryKey: ['gear-list'],
@@ -80,17 +83,30 @@ export default function ActivityGearSection({
   const refreshActivity = async () => {
     const updated = await fetchActivity(activityId)
     setActivityDetail(queryClient, activityId, updated)
-    queryClient.invalidateQueries({ queryKey: ['gear-list'] })
+    // The equipment linked above counts this activity now, including its view at the activity start.
+    invalidateGearReads(queryClient)
   }
 
-  function assignmentError(error: unknown) {
+  function gearName(id?: string) {
+    return assignments.find(a => a.gear_id === id)?.gear_name ?? gearList?.find(g => g.id === id)?.name
+  }
+
+  function assignmentError(error: unknown, gearId?: string) {
+    const block = gearAssignmentBlock(error)
+    if (block && gearId) {
+      setErrorMessage(<GearAssignmentBlocked block={block} gearId={gearId} name={gearName(gearId) ?? ''} />)
+      return
+    }
+    if (error instanceof ApiError && error.status === 404) {
+      setErrorMessage(t('activityGear.errors.notFound'))
+      return
+    }
     if (!(error instanceof ApiError) || error.status !== 409 || error.json?.error !== 'gear_assignment_conflict') {
       setErrorMessage(t('activityGear.errors.retry'))
       return
     }
     const details = error.json.details as { gear_id?: string; field?: string; values?: unknown } | undefined
-    const item = assignments.find(a => a.gear_id === details?.gear_id)
-    const name = item?.gear_name ?? gearList?.find(g => g.id === details?.gear_id)?.name
+    const name = gearName(details?.gear_id)
     if (name && details?.field) {
       const field = t(`activityGear.conflicts.${details.field}`)
       const values = Array.isArray(details.values) ? details.values.join(' / ') : ''
@@ -109,13 +125,7 @@ export default function ActivityGearSection({
       setAdding(false)
       await refreshActivity()
     },
-    onError: error => {
-      if (error instanceof ApiError && error.status === 404) {
-        setErrorMessage(t('activityGear.errors.endpointUnavailable'))
-        return
-      }
-      assignmentError(error)
-    },
+    onError: assignmentError,
   })
 
   const removeMut = useMutation({
@@ -124,7 +134,7 @@ export default function ActivityGearSection({
       setErrorMessage(null)
     },
     onSuccess: refreshActivity,
-    onError: assignmentError,
+    onError: error => assignmentError(error),
   })
 
   // Makes an assigned item the primary gear, whatever role it holds. The
@@ -174,7 +184,7 @@ export default function ActivityGearSection({
               className="min-w-0 rounded-md px-0.5 py-1 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800"
             >
               <Link
-                to={`/gear/${assignment.gear_id}`}
+                to={`/gear/${assignment.gear_id}?${new URLSearchParams({ activity: activityId })}`}
                 title={assignment.gear_name}
                 className="block wrap-anywhere font-medium text-neutral-800 hover:text-accent-DEFAULT dark:text-neutral-100 dark:hover:text-accent-DEFAULT"
               >
