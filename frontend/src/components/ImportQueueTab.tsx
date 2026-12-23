@@ -16,7 +16,8 @@ import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtDateCompact } from '@/lib/format'
+import { fmtBytes, fmtDateCompact } from '@/lib/format'
+import { importSourceLabel } from '@/lib/importSource'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import {
   isSelectableSportConflictSource,
@@ -47,13 +48,6 @@ const KNOWN_ITEM_TYPES: readonly ImportQueueItem['item_type'][] = [
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function formatBytes(bytes?: number): string {
-  if (!bytes) return ''
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
 
 function isKnownItemType(type: string): type is ImportQueueItem['item_type'] {
   return KNOWN_ITEM_TYPES.includes(type as ImportQueueItem['item_type'])
@@ -244,7 +238,7 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
       <div className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-          {item.file_size && <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>}
+          {item.file_size && <p className="text-xs text-neutral-400">{fmtBytes(item.file_size)}</p>}
           {item.item_type === 'image_no_exif' && (
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
               {t('importQueue.messages.missingExif')}
@@ -303,7 +297,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
     <div className="space-y-3">
       <div>
         <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-        {item.file_size && <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>}
+        {item.file_size && <p className="text-xs text-neutral-400">{fmtBytes(item.file_size)}</p>}
       </div>
       {candidates.length > 0 && (
         <div className="space-y-1">
@@ -592,16 +586,6 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
   // Both sources report the same complete tuple — nothing to choose between.
   const isSameTuple = sources ? sportConflictTuplesEqual(sources.platform, sources.file) : false
 
-  // Build choice labels: sport label + source hint
-  const sourceLabel = (src?: string) => {
-    if (!src) return ''
-    if (src === 'fit') return t('importQueue.sources.fitFile')
-    if (src === 'strava') return 'Strava'
-    if (src === 'garmin') return 'Garmin'
-    if (src === 'komoot') return 'Komoot'
-    return t('importQueue.sources.unknownCode')
-  }
-
   const choiceButtonClass: Record<SportConflictSide, string> = {
     platform:
       'cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
@@ -653,10 +637,12 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
         ) : sources ? (
           <p className="text-sm text-neutral-700 dark:text-neutral-300">
             <span className="font-medium">{sportConflictTupleLabel(sources.platform, language)}</span>
-            {platformSource ? <span className="text-neutral-400"> ({sourceLabel(platformSource)})</span> : null}
+            {platformSource ? (
+              <span className="text-neutral-400"> ({importSourceLabel(platformSource, t)})</span>
+            ) : null}
             <span className="text-neutral-400"> {t('importQueue.messages.sportConflictSeparator')} </span>
             <span className="font-medium">{sportConflictTupleLabel(sources.file, language)}</span>
-            {fileSource ? <span className="text-neutral-400"> ({sourceLabel(fileSource)})</span> : null}
+            {fileSource ? <span className="text-neutral-400"> ({importSourceLabel(fileSource, t)})</span> : null}
           </p>
         ) : (
           <p className="text-sm text-neutral-700 dark:text-neutral-300">{t('importQueue.itemTypes.sport_conflict')}</p>

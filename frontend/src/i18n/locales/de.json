@@ -263,10 +263,6 @@
       "invoice": "Rechnung",
       "other": "Sonstiges"
     },
-    "sources": {
-      "fitFile": "FIT-Datei",
-      "unknownCode": "Unbekannte Quelle"
-    },
     "actions": {
       "assign": "Zuordnen",
       "assigning": "Wird zugeordnet...",

@@ -263,10 +263,6 @@
       "invoice": "Facture",
       "other": "Autre"
     },
-    "sources": {
-      "fitFile": "Fichier FIT",
-      "unknownCode": "Source inconnue"
-    },
     "actions": {
       "assign": "Affecter",
       "assigning": "Affectation...",

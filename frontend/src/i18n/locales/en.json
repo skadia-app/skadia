@@ -263,10 +263,6 @@
       "invoice": "Invoice",
       "other": "Other"
     },
-    "sources": {
-      "fitFile": "FIT file",
-      "unknownCode": "Unknown source"
-    },
     "actions": {
       "assign": "Assign",
       "assigning": "Assigning...",

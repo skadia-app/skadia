@@ -263,10 +263,6 @@
       "invoice": "Factura",
       "other": "Otro"
     },
-    "sources": {
-      "fitFile": "Archivo FIT",
-      "unknownCode": "Fuente desconocida"
-    },
     "actions": {
       "assign": "Asignar",
       "assigning": "Asignando...",
