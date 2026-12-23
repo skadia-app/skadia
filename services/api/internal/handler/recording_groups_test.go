@@ -21,10 +21,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // doAddGroupMember sends POST /recording-groups/{groupID}/members with the given
@@ -672,6 +675,114 @@ func TestAddGroupMember_Conflict409(t *testing.T) {
 	for _, m := range g1Members {
 		if m.ActivityID == actX {
 			t.Errorf("actX was added to G1 despite 409 response")
+		}
+	}
+}
+
+// A sport or virtual change of the group reaches the heatmap of its members.
+func TestSetRecordingGroupSportTypeUpdatesMemberHeatmap(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	act1 := insertMinimalActivity(t, db, userID)
+	act2 := insertMinimalActivity(t, db, userID)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET has_gps = true WHERE id = $1`, act1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertTrack(ctx, act1, []model.TrackPoint{{Lat: -47.2, Lng: -128.4}, {Lat: -47.201, Lng: -128.4}, {Lat: -47.202, Lng: -128.4}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RebuildHeatmapData(ctx, act1); err != nil {
+		t.Fatal(err)
+	}
+	group, err := db.CreateRecordingGroup(ctx, userID, []string{act1, act2}, act1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sports := func() string {
+		t.Helper()
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(string_agg(DISTINCT sport_type, ','), '') FROM heatmap_lines WHERE activity_id = $1`, act1).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := sports(); got != "cycling" {
+		t.Fatalf("heatmap before the change = %q, want cycling", got)
+	}
+	h := &Handler{DB: db}
+	for _, step := range []struct{ body, want string }{
+		{`{"sport_type":"running"}`, "running"},
+		{`{"sport_type":"running","is_virtual":true}`, ""},
+		{`{"is_virtual":false}`, "running"},
+	} {
+		if rr := doSetGroupSportType(t, h, userID, group.ID, []byte(step.body)); rr.Code != http.StatusOK {
+			t.Fatalf("PATCH %s = %d, body = %s", step.body, rr.Code, rr.Body.String())
+		}
+		if got := sports(); got != step.want {
+			t.Errorf("heatmap after %s = %q, want %q", step.body, got, step.want)
+		}
+	}
+}
+
+// A member deleted between the change and its follow-up steps leaves nothing
+// to update.
+func TestReconcileGroupSportChange_SkipsDeletedMember(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	h := &Handler{DB: db, ActivitySync: &activitysync.Reconciler{DB: db}}
+	before := map[string]*model.Activity{}
+	for range 2 {
+		id := insertMinimalActivity(t, db, userID)
+		activity, err := db.GetActivity(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[id] = activity
+		if _, err := pool.Exec(t.Context(), `DELETE FROM activities WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.reconcileGroupSportChange(t.Context(), userID, before, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Merging inside a group applies the chosen sport to its other members too;
+// their derived data follows as after any other sport change.
+func TestFusionMerge_GroupSportReconcilesOtherMembers(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	a, b, other := insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)
+	group, err := db.CreateRecordingGroup(t.Context(), userID, []string{a, b, other}, a, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed := make(chan string, 16)
+	h := &Handler{DB: db, ActivitySync: &activitysync.Reconciler{DB: db, RefreshFilePath: func(_ context.Context, _, id string) error {
+		refreshed <- id
+		return nil
+	}}}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(fmt.Sprintf(
+		`{"sources":[%q,%q],"field_map":{"gps":%q},"group_id":%q,"sport":{"sport_type":"running"}}`, a, b, a, group.ID)))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rr := httptest.NewRecorder()
+	h.FusionMerge(rr, req)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("FusionMerge = %d, body: %s", rr.Code, rr.Body.String())
+	}
+	timeout := time.After(time.Minute)
+	for {
+		select {
+		case id := <-refreshed:
+			if id == other {
+				return
+			}
+		case <-timeout:
+			t.Fatal("the member outside the merge was not reconciled")
 		}
 	}
 }

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
+	"reflect"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
@@ -256,6 +258,8 @@ func SidecarInputChanged(before, after *model.Activity) bool {
 		!slices.Equal(before.Tags, after.Tags) ||
 		!samePtr(before.GearID, after.GearID) ||
 		before.Visibility != after.Visibility ||
+		before.HideMap != after.HideMap ||
+		!maps.EqualFunc(before.DataVisibility, after.DataVisibility, func(a, b any) bool { return reflect.DeepEqual(a, b) }) ||
 		!samePtr(before.WorkoutFeel, after.WorkoutFeel) ||
 		!samePtr(before.WorkoutRpe, after.WorkoutRpe) ||
 		before.IsManualEntry != after.IsManualEntry ||

@@ -996,26 +996,31 @@ func (h *Handler) reconcileActivitySnapshots(ctx context.Context, userID string,
 		}
 		if before == nil {
 			err := fmt.Errorf("missing before-snapshot for activity %s", id)
-			slog.Warn("tag mutation: missing before-snapshot for accepted activity", "activity_id", id)
+			slog.Warn("reconcile activities: missing before-snapshot for accepted activity", "activity_id", id)
 			errs = append(errs, err)
 			continue
 		}
 		after, err := h.DB.GetActivity(ctx, id)
 		if err != nil {
-			slog.Warn("tag mutation: reload activity after tag change failed", "activity_id", id, "error", err)
-			errs = append(errs, fmt.Errorf("reload activity %s after tag change: %w", id, err))
+			slog.Warn("reconcile activities: reload activity after the change failed", "activity_id", id, "error", err)
+			errs = append(errs, fmt.Errorf("reload activity %s after the change: %w", id, err))
 			continue
 		}
-		if after == nil || after.UserID != userID {
-			slog.Warn("tag mutation: activity missing after tag change", "activity_id", id)
-			errs = append(errs, fmt.Errorf("reload activity %s after tag change: %w", id, database.ErrNotFound))
+		if after == nil {
+			// Deleted since the change: nothing left to bring in line.
+			slog.Info("reconcile activities: activity deleted after the change", "activity_id", id)
+			continue
+		}
+		if after.UserID != userID {
+			slog.Warn("reconcile activities: activity missing after the change", "activity_id", id)
+			errs = append(errs, fmt.Errorf("reload activity %s after the change: %w", id, database.ErrNotFound))
 			continue
 		}
 		if _, recErr := reconciler.ReconcileAfterChange(ctx, before, after, activitysync.ReconcileOptions{
 			SyncBestEfforts: syncBestEfforts,
 			SkipFilePath:    skipFilePath,
 		}); recErr != nil {
-			slog.Warn("tag mutation: reconcile activity side effects failed", "activity_id", id, "error", recErr)
+			slog.Warn("reconcile activities: reconcile activity side effects failed", "activity_id", id, "error", recErr)
 			errs = append(errs, fmt.Errorf("reconcile activity %s: %w", id, recErr))
 		}
 	}

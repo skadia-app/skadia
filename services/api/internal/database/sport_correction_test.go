@@ -76,7 +76,7 @@ func TestGroupSportAnswersMemberQuestions(t *testing.T) {
 		{RecordingGroupSportTuple{}, 1},
 		{RecordingGroupSportTuple{SportType: "hiking"}, 0},
 	} {
-		if err := db.SetRecordingGroupSportType(t.Context(), group.ID, step.tuple); err != nil {
+		if _, err := db.SetRecordingGroupSportType(t.Context(), user, group.ID, step.tuple); err != nil {
 			t.Fatal(err)
 		}
 		for _, id := range []string{first, second} {
@@ -100,7 +100,7 @@ func TestGroupModifierAnswersMemberQuestionsAsForOneActivity(t *testing.T) {
 	if _, err := db.UpdateActivity(t.Context(), single, user, &model.ActivityUpdate{IsIndoor: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetRecordingGroupSportType(t.Context(), group.ID, RecordingGroupSportTuple{IsIndoor: new(true)}); err != nil {
+	if _, err := db.SetRecordingGroupSportType(t.Context(), user, group.ID, RecordingGroupSportTuple{IsIndoor: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{single, first, second} {

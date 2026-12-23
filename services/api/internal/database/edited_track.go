@@ -37,13 +37,10 @@ func (db *DB) RebuildEditedActivityTrackTx(ctx context.Context, tx pgx.Tx, activ
 			if err := insertTrack(ctx, tx, activityID, track, true); err != nil {
 				return err
 			}
-			if err := syncTrackPublicIfNeededOn(ctx, tx, activityID, userID); err != nil {
-				return err
-			}
 			return syncEditedEndpoints(ctx, tx, activityID, userID)
 		}
 	}
-	hasTrack, err := rebuildActivityTrackTx(ctx, tx, activityID, userID)
+	hasTrack, err := rebuildActivityTrackTx(ctx, tx, activityID)
 	if err != nil || !hasTrack {
 		return err
 	}

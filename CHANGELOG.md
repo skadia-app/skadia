@@ -198,6 +198,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The number of public entries in a collection is always current, also after a segment, a course from a route or a collection in it changes its visibility or is deleted.
 - A new version of a course published from a route is matched by the type and sports of that route instead of those of the version before it.
 - `POST /api/v1/segments` returns the stored `bidirectional` and `course_kind` of the new segment.
+- The second part of a split activity is recognised as a GPS activity and appears in the heatmap, unless it is virtual or excluded. Parts split earlier do not change.
+- When you choose the sport of a group of recordings or mark it as virtual, also while merging them, the heatmap, records and library files of its recordings follow.
 
 ### Security
 
@@ -211,6 +213,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The second part of a split activity now takes over the hidden map, the visibility of individual values and the exclusions from heatmap and statistics from the original. Parts split earlier keep their settings, so check them if you had limited the original.
 - An activity you excluded from the heatmap stays excluded when its recording is imported again, a multisport activity is recalculated, you choose the sport for several recordings of the same activity or for a merged recording, or you switch “virtual” on and off while editing. If you mark a virtual activity as not virtual, it returns to the heatmap. If a new import turns a virtual activity into a real one, it stays excluded until you lift the exclusion yourself.
 - Sharing a segment asks for the same confirmation as publishing it when its source activity crosses an active privacy zone. The confirmation is stored apart from the segment and holds for one request, so Skadia asks again the next time. `PUT /api/v1/segments/{id}` returns `409` without it and accepts `privacy_zone_confirmed`.
+- Privacy zones now also apply to the stored track of the second part of a split activity, of a merged recording and of an activity restored from the library, and with it to your heatmap. For existing activities, saving a privacy zone again updates tracks and heatmap.
+- A merged recording gets the strictest settings of its sources, including the parts of a multisport activity: the narrowest visibility, a hidden map, hidden individual values and the exclusions from heatmap and statistics. Before, it took them from only one source. A virtual source keeps the result out of the heatmap unless you choose a sport for it. Recordings merged earlier keep their settings.
+- The `.meta` files in the library now contain the hidden map and the visibility of individual values. A restore applies them and builds the heatmap from the restored settings. Files written earlier get the two settings with the next change to the details of the activity; until then a restore cannot bring them back. Restoring onto an existing activity keeps its hidden map, hidden values, exclusions and a narrower visibility. The summary of a restore counts incompletely restored activities (`PARTIAL`) separately.
 
 ---
 

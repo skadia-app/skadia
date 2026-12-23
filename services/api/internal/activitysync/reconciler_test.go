@@ -72,6 +72,16 @@ func TestChangeDetectors_NoOpAndFields(t *testing.T) {
 		t.Fatalf("ExcludeFromStats must not trigger heatmap or file path")
 	}
 
+	// Settings that limit what others see belong in the companion file only.
+	mapHidden, dataHidden := clone, clone
+	mapHidden.HideMap = true
+	dataHidden.DataVisibility = map[string]any{"heart_rate": false}
+	for _, after := range []*model.Activity{&mapHidden, &dataHidden} {
+		if !SidecarInputChanged(base, after) || HeatmapInputChanged(base, after) || FilePathInputChanged(base, after) {
+			t.Fatalf("hide_map and data_visibility must trigger the sidecar only")
+		}
+	}
+
 	// RunningFormInputChanged detects both leaving and entering running.
 	cycling := clone
 	cycling.SportType = "cycling"

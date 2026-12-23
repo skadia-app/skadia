@@ -137,7 +137,7 @@ func (e *seEnv) activity(pts []model.StreamPoint, fileDistM float64) string {
 	if err := e.db.InsertStreams(e.ctx, id, pts); err != nil {
 		e.t.Fatalf("insert streams: %v", err)
 	}
-	if _, err := e.db.RebuildActivityTrackAndPublic(e.ctx, id, e.user); err != nil {
+	if _, err := e.db.RebuildActivityTrack(e.ctx, id); err != nil {
 		e.t.Fatalf("rebuild track: %v", err)
 	}
 	el := float64(seDurationS)
