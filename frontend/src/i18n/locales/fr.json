@@ -5166,6 +5166,7 @@
     "useNow": "Utiliser l'heure actuelle",
     "weight": "Poids",
     "bodyFat": "Masse grasse",
+    "bmi": "IMC {{value}}",
     "moreBodyValues": "Autres valeurs corporelles",
     "muscleMass": "Masse musculaire",
     "boneMass": "Masse osseuse",
