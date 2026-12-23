@@ -165,10 +165,10 @@ func (db *DB) UpdateCustomMapMarker(ctx context.Context, id, mapID, userID strin
 		    description = COALESCE($5, description),
 		    lat         = COALESCE($6, lat),
 		    lng         = COALESCE($7, lng),
-		    color       = COALESCE($8, color)
+		    color       = CASE WHEN $9 THEN $8 ELSE color END
 		WHERE id = $1 AND map_id = $2 AND user_id = $3
 		RETURNING `+customMapMarkerColumns+`
-	`, id, mapID, userID, req.Name, req.Description, req.Lat, req.Lng, req.Color), &mk)
+	`, id, mapID, userID, req.Name, req.Description, req.Lat, req.Lng, req.Color.Value, req.Color.Set), &mk)
 	return mk, err
 }
 

@@ -282,3 +282,44 @@ func TestCustomMapColorsAreHexColors(t *testing.T) {
 		t.Errorf("marker color after updates = %q, want #00aa00", got)
 	}
 }
+
+func TestCustomMapMarkerColorCanBeCleared(t *testing.T) {
+	h, pool, userID := storedColorsEnv(t)
+
+	w := callColorHandler(t, h.CreateCustomMap, userID, nil, map[string]any{"name": "Synthetic Map", "color": "#123456"})
+	expectStatus(t, w, http.StatusCreated, "create map")
+	mapID := queryString(t, pool, `SELECT id::text FROM custom_maps WHERE user_id = $1`, userID)
+	w = callColorHandler(t, h.CreateCustomMapMarker, userID, map[string]string{"mapID": mapID},
+		map[string]any{"name": "Synthetic Marker", "lat": 46.5, "lng": 9.5})
+	expectStatus(t, w, http.StatusCreated, "create marker without color")
+	markerID := queryString(t, pool, `SELECT id::text FROM custom_map_markers WHERE user_id = $1`, userID)
+	params := map[string]string{"mapID": mapID, "markerID": markerID}
+
+	// Every step runs on the state the previous one left behind.
+	for _, step := range []struct {
+		what string
+		body map[string]any
+		want string
+	}{
+		{"rename a marker without color", map[string]any{"name": "Renamed"}, "<null>"},
+		{"set a color", map[string]any{"color": "#0a0"}, "#00aa00"},
+		{"move without a color field", map[string]any{"lat": 46.6, "lng": 9.6}, "#00aa00"},
+		{"empty color", map[string]any{"color": ""}, "#00aa00"},
+		{"blank color", map[string]any{"color": "  "}, "#00aa00"},
+		{"null color", map[string]any{"color": nil}, "<null>"},
+		{"null color again", map[string]any{"color": nil}, "<null>"},
+		{"set a color again", map[string]any{"color": "#ABCDEF"}, "#ABCDEF"},
+		{"null color with another field", map[string]any{"name": "Cleared", "color": nil}, "<null>"},
+	} {
+		w = callColorHandler(t, h.UpdateCustomMapMarker, userID, params, step.body)
+		expectStatus(t, w, http.StatusOK, step.what)
+		if got := queryString(t, pool, `SELECT color FROM custom_map_markers WHERE id = $1`, markerID); got != step.want {
+			t.Errorf("%s: color = %q, want %q", step.what, got, step.want)
+		}
+	}
+	if got := queryString(t, pool, `SELECT name FROM custom_map_markers WHERE id = $1`, markerID); got != "Cleared" {
+		t.Errorf("name = %q, want Cleared", got)
+	}
+	w = callColorHandler(t, h.UpdateCustomMapMarker, userID, params, map[string]any{"color": 7})
+	expectStatus(t, w, http.StatusBadRequest, "number as color")
+}
