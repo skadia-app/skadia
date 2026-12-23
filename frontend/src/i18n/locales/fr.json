@@ -8514,6 +8514,18 @@
       "noActivitiesYet": "Aucune activité attribuée pour l’instant."
     },
     "equipment": {
+      "titles": {
+        "create": "Créer un équipement",
+        "edit": "Modifier l’équipement",
+        "status": "Modifier le statut",
+        "opening": "Modifier les valeurs initiales",
+        "sports": "Modifier les affectations sportives",
+        "geometry": "Modifier la géométrie",
+        "zone": "Changer le fuseau horaire de l’atelier"
+      },
+      "classify": "Ouvrir la vérification",
+      "rawType": "Type précédent : {{type}}. Sélectionne un type disponible pour enregistrer les modifications.",
+      "noGeometry": "Ce type ne possède aucun champ de géométrie.",
       "status": {
         "stays_one": "{{count}} pièce reste montée.",
         "stays_other": "{{count}} pièces restent montées."
@@ -8529,7 +8541,20 @@
         "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."
       },
       "errors": {
-        "openingValues": "Les valeurs initiales doivent être positives ou nulles. Saisis un nombre entier d’activités."
+        "invalidTime": "Sélectionne une date et une heure valides, passées ou actuelles.",
+        "missingEquipment": "Cet équipement est indisponible.",
+        "classification": "Confirme d’abord que cette entrée est un équipement ou une pièce, ou vérifie la proposition associée.",
+        "unknownType": "Sélectionne un type d’équipement disponible pour {{detail}}.",
+        "templateUnavailable": "Le modèle de cet équipement n’est plus disponible. Ses informations ne peuvent donc pas être modifiées.",
+        "invalidMetadata": "Vérifie le nom, la date d’achat et le poids.",
+        "unknownPartType": "Le type de pièce {{detail}} est indisponible dans le catalogue actuel.",
+        "componentCost": "Enregistre l’achat de {{detail}} une fois la pièce dans l’inventaire.",
+        "openingValues": "Les valeurs initiales doivent être positives ou nulles. Saisis un nombre entier d’activités.",
+        "noValues": "Saisis au moins une valeur initiale.",
+        "sameZone": "C’est déjà le fuseau horaire de l’atelier. Choisis-en un autre.",
+        "invalidCodes": "Vérifie l’année du modèle, l’EAN/GTIN et la référence.",
+        "invalidLinks": "Vérifie les liens : uniquement des adresses http ou https complètes, 10 au maximum.",
+        "firstTask": "Saisis un objectif ou un intervalle de contrôle supérieur à zéro, les jours en nombre entier."
       }
     },
     "history": {

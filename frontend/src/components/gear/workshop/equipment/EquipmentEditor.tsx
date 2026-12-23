@@ -1,0 +1,202 @@
+import { useState, type FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { Gear } from '@/api/types'
+import type { WorkshopLink } from '@/api/workshop'
+import GearForm from '@/components/GearForm'
+import GearGeometryTab from '@/components/gear/GearGeometryTab'
+import GearSportsTab from '@/components/gear/GearSportsTab'
+import { useGearSchema } from '@/lib/gearSchema'
+import { FormActions, secondaryClass, inputClass, mutedClass } from '../controls'
+import {
+  effectiveEquipment,
+  equipmentEditChanges,
+  equipmentGeometryChanges,
+  equipmentGeometryItem,
+  equipmentSportsChanges,
+  geometryBindings,
+  supportsEquipmentIdentity,
+} from './equipmentModel'
+import { EquipmentError, type EquipmentEditorProps } from './equipmentTypes'
+import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
+import { identityCodeKeys, identityCodesFor } from '../identityCodes'
+import { WorkshopDialog } from '../WorkshopDialog'
+import { withRecorded } from '../editor/catalog'
+
+/** Shows an error above the form when it appears, wherever the form is scrolled to. */
+const reveal = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: 'nearest' })
+
+export function EquipmentEditor(props: EquipmentEditorProps) {
+  return (
+    <EquipmentEditorDialog
+      key={JSON.stringify([props.intent, props.row?.target.id ?? props.gear?.id, props.status])}
+      {...props}
+    />
+  )
+}
+
+function EquipmentEditorDialog({
+  intent,
+  gear,
+  row,
+  at,
+  anchor,
+  beforeId,
+  renderTime,
+  onReview,
+  onClose,
+  onClassify,
+}: EquipmentEditorProps) {
+  const { t } = useTranslation()
+  const schema = useGearSchema()
+  const evidence = { gear, row }
+  const item = effectiveEquipment(evidence)
+  const time = { at: at ?? '', anchor, beforeId }
+  const [error, setError] = useState<EquipmentError>()
+  const [geometry, setGeometry] = useState<Record<string, unknown>>({})
+  // Codes and links are kept here: the shared gear form knows neither.
+  const [codes, setCodes] = useState<Record<string, unknown>>(() =>
+    Object.fromEntries(
+      identityCodeKeys.flatMap(key => (item?.attributes?.[key] == null ? [] : [[key, item.attributes[key]]])),
+    ),
+  )
+  const [links, setLinks] = useState<WorkshopLink[]>(() => row?.identity?.links ?? row?.links ?? [])
+  const identityEditor = intent === 'edit' || intent === 'sports' || intent === 'geometry'
+  const requiresClassification = identityEditor && !supportsEquipmentIdentity(evidence)
+  const rawType = item && !schema.gearTypes.some(type => type.key === item.type) ? item.type : undefined
+  const geometryItem = item && equipmentGeometryItem(item, schema)
+
+  function submit(action: () => void) {
+    setError(undefined)
+    try {
+      action()
+    } catch (failure) {
+      if (failure instanceof EquipmentError) setError(failure)
+      else throw failure
+    }
+  }
+
+  // Consumables are traded items with numbers; other equipment has a model year.
+  const codeKind = (type: string) =>
+    schema.gearTypes.find(gearType => gearType.key === type)?.defaultAssignmentRoleKey === 'consumable'
+      ? 'consumable'
+      : 'equipment'
+
+  function saveMetadata(form: Partial<Gear>) {
+    // The codes shown for the type replace the stored ones; others stay as they are.
+    const shown: readonly string[] = identityCodesFor(codeKind(form.type ?? item?.type ?? ''))
+    const base = form.attributes ?? item?.attributes ?? {}
+    const attributes = Object.fromEntries(Object.entries(base).filter(([key]) => !shown.includes(key)))
+    const entered = Object.fromEntries(Object.entries(codes).filter(([key]) => shown.includes(key)))
+    const patch = { ...form, attributes: { ...attributes, ...entered }, links }
+    submit(() => {
+      onReview(equipmentEditChanges(evidence, patch, time, schema))
+    })
+  }
+
+  function actions(problem?: string) {
+    return (
+      <FormActions
+        problem={problem ?? (at ? undefined : t('workshop.equipment.errors.invalidTime'))}
+        onClose={onClose}
+      />
+    )
+  }
+
+  function submitForm(event: FormEvent<HTMLFormElement>, action: () => void) {
+    event.preventDefault()
+    submit(action)
+  }
+
+  return (
+    <WorkshopDialog title={t(`workshop.equipment.titles.${intent}`)} maxWidth="max-w-3xl" onClose={onClose}>
+      {item && <p className={mutedClass}>{item.name}</p>}
+      {requiresClassification ? (
+        <div className="space-y-2">
+          <p>{t('workshop.equipment.errors.classification')}</p>
+          {onClassify && (
+            <button type="button" className={secondaryClass} onClick={onClassify}>
+              {t('workshop.equipment.classify')}
+            </button>
+          )}
+          <button type="button" className={secondaryClass} onClick={onClose}>
+            {t('common.cancel')}
+          </button>
+        </div>
+      ) : !item ? (
+        <p role="alert">{t('workshop.equipment.errors.missingEquipment')}</p>
+      ) : (
+        <>
+          {renderTime?.()}
+          {rawType && identityEditor && (
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">
+              {t('workshop.equipment.rawType', { type: rawType })}
+            </p>
+          )}
+          {error && (
+            <p
+              role="alert"
+              ref={reveal}
+              className="rounded-lg border border-rose-500/60 px-3 py-2 text-sm text-rose-700 dark:text-rose-300"
+            >
+              {t(`workshop.equipment.errors.${error.code}`, { detail: error.detail })}
+            </p>
+          )}
+          {intent === 'edit' && (
+            <GearForm
+              gear={item}
+              catalogFor={(schema, typeKey) =>
+                withRecorded(schema, row, { typeKey, templateKey: row?.identity?.templateKey })
+              }
+              showComponents={() => false}
+              onSave={saveMetadata}
+              submitLabel={t('workshop.editor.review')}
+              onCancel={onClose}
+              renderExtras={type => (
+                <div className="space-y-4 text-sm">
+                  {/* Inline rather than folded away: the browser cannot point at an invalid field in a closed section. */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <IdentityCodeFields
+                      keys={identityCodesFor(codeKind(type))}
+                      attributes={codes}
+                      onChange={setCodes}
+                      inputClass={inputClass}
+                    />
+                  </div>
+                  <LinksEditor links={links} onChange={setLinks} inputClass={inputClass} />
+                </div>
+              )}
+            />
+          )}
+          {intent === 'sports' && item && !rawType && (
+            <GearSportsTab
+              item={item}
+              gearType={item.type}
+              submitLabel={t('workshop.editor.review')}
+              onSave={predicates => submit(() => onReview(equipmentSportsChanges(evidence, predicates, time, schema)))}
+            />
+          )}
+          {intent === 'geometry' &&
+            geometryItem &&
+            !rawType &&
+            (geometryBindings(geometryItem.type, schema).length ? (
+              <form
+                className="space-y-4"
+                onSubmit={event =>
+                  submitForm(event, () => onReview(equipmentGeometryChanges(evidence, geometry, time, schema)))
+                }
+              >
+                <GearGeometryTab
+                  item={{ ...geometryItem, attributes: { ...geometryItem.attributes, ...geometry } }}
+                  schema={schema}
+                  onChange={patch => setGeometry(current => ({ ...current, ...patch }))}
+                />
+                {actions(Object.keys(geometry).length ? undefined : t('workshop.editor.errors.unchanged'))}
+              </form>
+            ) : (
+              <p>{t('workshop.equipment.noGeometry')}</p>
+            ))}
+        </>
+      )}
+    </WorkshopDialog>
+  )
+}

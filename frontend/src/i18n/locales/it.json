@@ -8514,6 +8514,18 @@
       "noActivitiesYet": "Nessuna attività ancora assegnata."
     },
     "equipment": {
+      "titles": {
+        "create": "Crea attrezzatura",
+        "edit": "Modifica attrezzatura",
+        "status": "Cambia stato",
+        "opening": "Modifica i valori iniziali",
+        "sports": "Modifica le assegnazioni sportive",
+        "geometry": "Modifica la geometria",
+        "zone": "Cambia il fuso orario del Workshop"
+      },
+      "classify": "Apri la verifica",
+      "rawType": "Tipo precedente: {{type}}. Seleziona un tipo disponibile per salvare le modifiche.",
+      "noGeometry": "Per questo tipo non sono previsti campi di geometria.",
       "status": {
         "stays_one": "{{count}} componente resta montato.",
         "stays_other": "{{count}} componenti restano montati."
@@ -8529,7 +8541,20 @@
         "effect": "I momenti registrati restano gli stessi, ma il loro giorno di calendario può spostarsi. I piani di manutenzione esistenti mantengono il loro fuso orario."
       },
       "errors": {
-        "openingValues": "I valori iniziali devono essere maggiori o uguali a zero. Inserisci il numero di attività come numero intero."
+        "invalidTime": "Scegli un momento valido nel passato o quello attuale.",
+        "missingEquipment": "Questa attrezzatura non è disponibile.",
+        "classification": "Conferma prima se questa voce è un’attrezzatura o un componente oppure verifica la proposta associata.",
+        "unknownType": "Seleziona un tipo di attrezzatura disponibile per {{detail}}.",
+        "templateUnavailable": "Il modello di questa attrezzatura non è più disponibile, quindi i suoi dati non possono essere modificati.",
+        "invalidMetadata": "Controlla il nome, la data d’acquisto e il peso.",
+        "unknownPartType": "Il tipo di componente {{detail}} non è disponibile nel catalogo corrente.",
+        "componentCost": "Registra l’acquisto di {{detail}} dopo averlo aggiunto all’inventario.",
+        "openingValues": "I valori iniziali devono essere maggiori o uguali a zero. Inserisci il numero di attività come numero intero.",
+        "noValues": "Inserisci almeno un valore iniziale.",
+        "sameZone": "È già il fuso orario del Workshop. Scegline un altro.",
+        "invalidCodes": "Controlla l’anno del modello, EAN/GTIN e codice articolo.",
+        "invalidLinks": "Controlla i link: solo indirizzi http o https completi, al massimo 10.",
+        "firstTask": "Inserisci un obiettivo o un intervallo di controllo superiore a zero, con i giorni in numeri interi."
       }
     },
     "history": {

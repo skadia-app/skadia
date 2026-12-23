@@ -11,6 +11,7 @@ import { fakeRow } from '@/test/workshopFakeServer'
 import { fromInventory } from './catalog/capture'
 import { mergeDraft } from './catalog/model'
 import { partTypeOptions, renewedIdentity, technicalFields, withRecorded } from './editor/catalog'
+import { EquipmentEditor } from './equipment/EquipmentEditor'
 import { PartEditor } from './PartEditor'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
@@ -97,6 +98,27 @@ describe('an own type and own fields that were deleted', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
     expect(sent(review)).toMatchObject({
       typeKey: part.typeKey,
+      attributes: { [depth.key]: { value: 25, unit: 'mm' }, [mode.key]: 'personal.wax' },
+    })
+  })
+
+  it('stay with equipment', () => {
+    const review = vi.fn()
+    show(
+      <EquipmentEditor
+        intent="edit"
+        row={row('gear', 'personal.tourer', ['personal.tourer', 'bike.road', 'bike'])}
+        at={at}
+        zone="UTC"
+        onReview={review}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(screen.queryByDisplayValue(/personal\./)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: /Depth/ }), { target: { value: '25' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    expect(sent(review)).toMatchObject({
+      typeKey: 'personal.tourer',
       attributes: { [depth.key]: { value: 25, unit: 'mm' }, [mode.key]: 'personal.wax' },
     })
   })

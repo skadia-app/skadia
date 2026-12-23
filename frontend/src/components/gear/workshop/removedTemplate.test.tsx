@@ -9,6 +9,7 @@ import { gearSchema } from '@/lib/generatedGearSchema'
 import { fakeRow } from '@/test/workshopFakeServer'
 import { transfer } from './apply/transfer'
 import { withType } from './editor/catalog'
+import { EquipmentEditor } from './equipment/EquipmentEditor'
 import { PartEditor } from './PartEditor'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
@@ -81,6 +82,24 @@ describe.each([
       templateKey: 'personal.part',
       attributes: { [field.key]: { value: 25, unit: 'mm' } },
     })
+  })
+
+  it('stays with equipment', () => {
+    const review = vi.fn()
+    show(
+      schema,
+      <EquipmentEditor
+        intent="edit"
+        row={row('gear', 'bike')}
+        at={at}
+        zone="UTC"
+        onReview={review}
+        onClose={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    expect(screen.queryByText(/personal\./)).not.toBeInTheDocument()
+    expect(sent(review)).toMatchObject({ templateKey: 'personal.gear' })
   })
 
   it('still lets a stored part take over its fields', () => {

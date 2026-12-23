@@ -8514,6 +8514,18 @@
       "noActivitiesYet": "Aún no hay actividades asignadas."
     },
     "equipment": {
+      "titles": {
+        "create": "Crear equipamiento",
+        "edit": "Editar equipamiento",
+        "status": "Cambiar estado",
+        "opening": "Editar valores iniciales",
+        "sports": "Editar asignaciones de deportes",
+        "geometry": "Editar geometría",
+        "zone": "Cambiar zona horaria del taller"
+      },
+      "classify": "Abrir la revisión",
+      "rawType": "Tipo anterior: {{type}}. Selecciona un tipo disponible para guardar los cambios.",
+      "noGeometry": "Este tipo no tiene campos de geometría.",
       "status": {
         "stays_one": "{{count}} pieza sigue montada.",
         "stays_other": "{{count}} piezas siguen montadas."
@@ -8529,7 +8541,20 @@
         "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
       },
       "errors": {
-        "openingValues": "Los valores iniciales deben ser mayores o iguales a cero. Introduce el número de actividades como un entero."
+        "invalidTime": "Elige el momento actual o uno anterior válido.",
+        "missingEquipment": "Este equipamiento no está disponible.",
+        "classification": "Confirma primero si esta entrada es un equipamiento o una pieza, o revisa la propuesta asociada.",
+        "unknownType": "Selecciona un tipo de equipamiento disponible para {{detail}}.",
+        "templateUnavailable": "La plantilla de este equipamiento ya no está disponible, por lo que sus datos no se pueden cambiar.",
+        "invalidMetadata": "Comprueba el nombre, la fecha de compra y el peso.",
+        "unknownPartType": "El tipo de pieza {{detail}} no está disponible en el catálogo actual.",
+        "componentCost": "Registra la compra de {{detail}} cuando esté en el inventario.",
+        "openingValues": "Los valores iniciales deben ser mayores o iguales a cero. Introduce el número de actividades como un entero.",
+        "noValues": "Introduce al menos un valor inicial.",
+        "sameZone": "Ya es la zona horaria del taller. Elige otra.",
+        "invalidCodes": "Revisa el año del modelo, el EAN/GTIN y la referencia.",
+        "invalidLinks": "Revisa los enlaces: solo direcciones http o https completas, como máximo 10.",
+        "firstTask": "Introduce un objetivo o un intervalo de revisión mayor que cero, con los días en números enteros."
       }
     },
     "history": {

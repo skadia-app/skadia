@@ -8514,6 +8514,18 @@
       "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
     },
     "equipment": {
+      "titles": {
+        "create": "Ausrüstung anlegen",
+        "edit": "Ausrüstung bearbeiten",
+        "status": "Status ändern",
+        "opening": "Anfangsstände bearbeiten",
+        "sports": "Sportzuordnungen bearbeiten",
+        "geometry": "Geometrie bearbeiten",
+        "zone": "Werkstatt-Zeitzone ändern"
+      },
+      "classify": "Zur Klärung",
+      "rawType": "Bisheriger Typ: {{type}}. Wähle einen verfügbaren Typ, um die Änderungen zu speichern.",
+      "noGeometry": "Für diesen Typ sind keine Geometriefelder hinterlegt.",
       "status": {
         "stays_one": "{{count}} Teil bleibt montiert.",
         "stays_other": "{{count}} Teile bleiben montiert."
@@ -8529,7 +8541,20 @@
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
       },
       "errors": {
-        "openingValues": "Anfangsstände müssen mindestens null betragen. Gib die Anzahl der Aktivitäten als ganze Zahl an."
+        "invalidTime": "Wähle einen gültigen Zeitpunkt in der Vergangenheit oder jetzt.",
+        "missingEquipment": "Diese Ausrüstung ist nicht verfügbar.",
+        "classification": "Bestätige zuerst, ob dieser Eintrag eine Ausrüstung oder ein Teil ist, oder prüfe den zugehörigen Vorschlag.",
+        "unknownType": "Wähle einen verfügbaren Ausrüstungstyp für {{detail}}.",
+        "templateUnavailable": "Die Vorlage dieser Ausrüstung ist nicht mehr verfügbar. Ihre Angaben lassen sich deshalb nicht ändern.",
+        "invalidMetadata": "Prüfe Name, Kaufdatum und Gewicht.",
+        "unknownPartType": "Der Teiletyp {{detail}} ist im aktuellen Katalog nicht verfügbar.",
+        "componentCost": "Erfasse den Kauf für {{detail}} nach dem Anlegen im Bestand.",
+        "openingValues": "Anfangsstände müssen mindestens null betragen. Gib die Anzahl der Aktivitäten als ganze Zahl an.",
+        "noValues": "Gib mindestens einen Anfangsstand ein.",
+        "sameZone": "Das ist schon die Zeitzone der Werkstatt. Wähle eine andere.",
+        "invalidCodes": "Prüfe das Modelljahr, die EAN/GTIN und die Teilenummer.",
+        "invalidLinks": "Prüfe die Links: nur vollständige http- oder https-Adressen, höchstens 10.",
+        "firstTask": "Gib beim Ziel oder bei der Prüfung einen Wert über null an, Tage als ganze Zahl."
       }
     },
     "history": {

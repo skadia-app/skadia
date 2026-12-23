@@ -8514,6 +8514,18 @@
       "noActivitiesYet": "No activities assigned yet."
     },
     "equipment": {
+      "titles": {
+        "create": "Create equipment",
+        "edit": "Edit equipment",
+        "status": "Change status",
+        "opening": "Edit opening balances",
+        "sports": "Edit sport assignments",
+        "geometry": "Edit geometry",
+        "zone": "Change workshop time zone"
+      },
+      "classify": "Open reconciliation",
+      "rawType": "Previous type: {{type}}. Select an available type to save the changes.",
+      "noGeometry": "There are no geometry fields for this type.",
       "status": {
         "stays_one": "{{count}} part stays mounted.",
         "stays_other": "{{count}} parts stay mounted."
@@ -8529,7 +8541,20 @@
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
       },
       "errors": {
-        "openingValues": "Opening balances must be zero or greater. Enter the activity count as a whole number."
+        "invalidTime": "Choose a valid time in the past or now.",
+        "missingEquipment": "This equipment is unavailable.",
+        "classification": "First confirm whether this entry is equipment or a part, or review the proposal associated with it.",
+        "unknownType": "Select an available equipment type for {{detail}}.",
+        "templateUnavailable": "The template of this equipment is no longer available, so its details cannot be changed.",
+        "invalidMetadata": "Check the name, purchase date and weight.",
+        "unknownPartType": "The part type {{detail}} is unavailable in the current catalog.",
+        "componentCost": "Record the purchase of {{detail}} once it is in inventory.",
+        "openingValues": "Opening balances must be zero or greater. Enter the activity count as a whole number.",
+        "noValues": "Enter at least one opening balance.",
+        "sameZone": "This is already the workshop time zone. Choose another one.",
+        "invalidCodes": "Check the model year, EAN/GTIN and part number.",
+        "invalidLinks": "Check the links: only complete http or https addresses, at most 10.",
+        "firstTask": "Enter a goal or inspection interval above zero, with days as a whole number."
       }
     },
     "history": {
