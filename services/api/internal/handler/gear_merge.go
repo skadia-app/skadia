@@ -78,20 +78,44 @@ func (h *Handler) setGearDistinct(w http.ResponseWriter, r *http.Request, distin
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// PreviewGearMerge godoc
+// POST /api/v1/gear/{id}/merge/preview
+// Body: {"merge_from_id": "uuid"}
+// Computes what merging that item into {id} does and changes nothing. The
+// digest confirms exactly these consequences; it is missing while conflicts
+// (reasons as in database.GearMergeConflict) block the merge.
+func (h *Handler) PreviewGearMerge(w http.ResponseWriter, r *http.Request) {
+	userID, req, ok := gearMergeRequest(w, r)
+	if !ok {
+		return
+	}
+	preview, err := h.DB.PreviewGearMerge(r.Context(), userID, req.primary, req.MergeFromID)
+	if err != nil {
+		writeGearPairError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, preview)
+}
+
 // MergeGear godoc
 // POST /api/v1/gear/{id}/merge
-// Body: {"merge_from_id": "uuid"}
+// Body: {"merge_from_id": "uuid", "digest": "digest of the preview"}
 // Responds 409 with code gear_merge_<reason> when the items cannot be merged
-// without a decision (see database.GearMergeConflict). For gear_merge_rules
-// the problem lists the rules to edit first in conflicting_rules. A merge
-// lists the rules whose confirmed delivery it revoked in
-// revoked_delivery_rules.
+// without a decision (see database.GearMergeConflict); gear_merge_changed
+// means the consequences are no longer those of the confirmed preview. For
+// gear_merge_rules the problem lists the rules to edit first in
+// conflicting_rules. A merge lists the rules whose confirmed delivery it
+// revoked in revoked_delivery_rules.
 func (h *Handler) MergeGear(w http.ResponseWriter, r *http.Request) {
 	userID, req, ok := gearMergeRequest(w, r)
 	if !ok {
 		return
 	}
-	revoked, err := h.DB.MergeGear(r.Context(), userID, req.primary, req.MergeFromID)
+	if req.Digest == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "digest of the merge preview required", r.URL.Path)
+		return
+	}
+	result, err := h.DB.MergeGear(r.Context(), userID, req.primary, req.MergeFromID, req.Digest)
 	if err != nil {
 		writeGearPairError(w, r, err)
 		return
@@ -99,13 +123,14 @@ func (h *Handler) MergeGear(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":                 "merged",
 		"primary_id":             req.primary,
-		"revoked_delivery_rules": revoked,
+		"revoked_delivery_rules": result.RevokedDeliveryRules,
 	})
 }
 
 type gearMergeInput struct {
 	primary     string
 	MergeFromID string `json:"merge_from_id"`
+	Digest      string `json:"digest"`
 }
 
 func gearMergeRequest(w http.ResponseWriter, r *http.Request) (userID string, req gearMergeInput, ok bool) {

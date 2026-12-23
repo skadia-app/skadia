@@ -71,6 +71,7 @@ const (
 	GearMergeConflictChainRotation   = "chain_rotation"   // both items have a chain rotation
 	GearMergeConflictBusy            = "busy"             // concurrent changes kept the merge from finishing
 	GearMergeConflictRules           = "rules"            // a rule cannot be pointed at the kept item as is
+	GearMergeConflictChanged         = "changed"          // the items changed after the confirmed preview
 )
 
 // GearMergeConflict is returned (wrapped) when a merge is rejected.
@@ -224,40 +225,70 @@ func gearMergeLockTimedOut(err error) bool {
 	return ok && pgErr.Code == "55P03"
 }
 
+// PreviewGearMerge computes what merging secondaryID into primaryID does by
+// running the merge and rolling it back, so the result is the one the
+// confirmed merge reaches. Merges that would need a decision come back with
+// their conflicts and without a digest.
+func (db *DB) PreviewGearMerge(ctx context.Context, userID, primaryID, secondaryID string) (GearMergePreview, error) {
+	preview, err := db.runGearMerge(ctx, userID, primaryID, secondaryID, func(GearMergePreview) error { return errGearMergePreviewed })
+	if errors.Is(err, errGearMergePreviewed) {
+		return preview, nil
+	}
+	if conflict, ok := errors.AsType[*GearMergeConflict](err); ok && conflict.Reason != GearMergeConflictBusy {
+		preview.Conflicts, preview.ConflictingRules, preview.Digest, preview.Result = conflict.Reasons, conflict.Rules, "", nil
+		return preview, nil
+	}
+	return preview, err
+}
+
 // MergeGear merges secondaryID into primaryID within one transaction: the
 // duplicate's fields fill gaps of the surviving item, every row referencing
 // the duplicate is moved (gearMergeMoves, plus rule and pending import
 // references), usage totals are recomputed and the duplicate is deleted.
 //
-// It returns the rules whose confirmed delivery the merge revoked.
+// digest is the one of the preview the user confirmed; a merge that would
+// have other consequences by now is rejected as GearMergeConflictChanged.
 // Both items must belong to userID, otherwise ErrGearNotFound is returned.
 // Merges that would need a decision (see GearMergeConflict) are rejected;
 // nothing changes in any of these cases.
-func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID string) ([]GearMergeRuleRef, error) {
+func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID, digest string) (GearMergePreview, error) {
+	return db.runGearMerge(ctx, userID, primaryID, secondaryID, func(p GearMergePreview) error {
+		if p.Digest != digest {
+			return &GearMergeConflict{Reason: GearMergeConflictChanged}
+		}
+		return nil
+	})
+}
+
+// runGearMerge commits the merge when confirm accepts its consequences.
+func (db *DB) runGearMerge(ctx context.Context, userID, primaryID, secondaryID string, confirm func(GearMergePreview) error) (GearMergePreview, error) {
 	if primaryID == secondaryID {
-		return nil, ErrGearMergeSelf
+		return GearMergePreview{}, ErrGearMergeSelf
 	}
 	for range gearMergeAttempts {
-		revoked := []GearMergeRuleRef{}
+		preview := GearMergePreview{Conflicts: []string{}, RevokedDeliveryRules: []GearMergeRuleRef{}}
 		// The recheck after locking the gear must see a fresh snapshot, even
 		// when the database defaults to a stronger isolation level.
 		err := withUserTx(ctx, db.Pool, userID, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			return db.mergeGearTx(ctx, tx, userID, primaryID, secondaryID, &revoked)
+			if err := db.mergeGearTx(ctx, tx, userID, primaryID, secondaryID, &preview); err != nil {
+				return err
+			}
+			return confirm(preview)
 		})
 		if gearMergeLockTimedOut(err) {
 			break
 		}
 		if !gearMergeRetryable(err) {
-			return revoked, err
+			return preview, err
 		}
 		if gearMergeOnRetry != nil {
 			gearMergeOnRetry()
 		}
 	}
-	return nil, &GearMergeConflict{Reason: GearMergeConflictBusy}
+	return GearMergePreview{}, &GearMergeConflict{Reason: GearMergeConflictBusy}
 }
 
-func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string, revoked *[]GearMergeRuleRef) error {
+func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string, preview *GearMergePreview) error {
 	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, gearMergeLockTimeout); err != nil {
 		return fmt.Errorf("merge gear: lock timeout: %w", err)
 	}
@@ -304,6 +335,10 @@ func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, sec
 	}
 
 	shared, err := loadSharedGearUse(ctx, tx, userID, primaryID, secondaryID)
+	if err != nil {
+		return err
+	}
+	state, err := preview.describe(ctx, tx, userID, primaryID, secondaryID, shared)
 	if err != nil {
 		return err
 	}
@@ -361,11 +396,12 @@ func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, sec
 	if err := moveGearReferencesTx(ctx, tx, userID, primaryID, secondaryID, false); err != nil {
 		return err
 	}
-	_, rules, err := mergeGearRuleReferencesTx(ctx, tx, userID, primaryID, secondaryID)
+	rewritten, revoked, err := mergeGearRuleReferencesTx(ctx, tx, userID, primaryID, secondaryID)
 	if err != nil {
 		return err
 	}
-	*revoked = append(*revoked, rules...)
+	preview.Moved["rules"] = rewritten
+	preview.RevokedDeliveryRules = append(preview.RevokedDeliveryRules, revoked...)
 	// Never let the delete cascade: a row the moves did not cover (another
 	// account's row pointing at the duplicate, or a reference added without
 	// a move) aborts the merge.
@@ -394,7 +430,7 @@ func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, sec
 	if tag.RowsAffected() != 1 {
 		return ErrGearNotFound
 	}
-	return nil
+	return preview.conclude(ctx, tx, userID, primaryID, state)
 }
 
 func queryGearMergeActivities(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]string, error) {

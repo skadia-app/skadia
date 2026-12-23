@@ -152,7 +152,7 @@ func TestMergeGearMovesRuleReferences(t *testing.T) {
 	}
 	templateBefore := gearMergeLoadRule(t, db, templateRule.ID)
 
-	revoked, err := db.MergeGear(ctx, userID, primary, secondary)
+	result, err := db.runGearMerge(ctx, userID, primary, secondary, acceptGearMerge)
 	if err != nil {
 		t.Fatalf("MergeGear: %v", err)
 	}
@@ -174,8 +174,8 @@ func TestMergeGearMovesRuleReferences(t *testing.T) {
 	// reports those rules and carries the remembered matches over.
 	want := []GearMergeRuleRef{{ID: usageRule.ID, Name: usageRule.Name}, {ID: branchRule.ID, Name: branchRule.Name}}
 	slices.SortFunc(want, func(a, b GearMergeRuleRef) int { return strings.Compare(a.ID, b.ID) })
-	if !reflect.DeepEqual(revoked, want) {
-		t.Errorf("revoked delivery = %v, want %v", revoked, want)
+	if !reflect.DeepEqual(result.RevokedDeliveryRules, want) {
+		t.Errorf("revoked delivery = %v, want %v", result.RevokedDeliveryRules, want)
 	}
 	for _, c := range []struct {
 		rule   *model.AutomationRule

@@ -2,8 +2,13 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -43,6 +48,99 @@ type MergeSummary struct {
 	// KeepsAlias tells that the source stays as a retired alias. Otherwise
 	// it is removed.
 	KeepsAlias bool `json:"keepsAlias"`
+}
+
+// GearMergePreview is a merge outside the workshop journal. Digest confirms
+// exactly these consequences.
+type GearMergePreview struct {
+	MergeSummary
+	Conflicts        []string           `json:"conflicts"`
+	ConflictingRules []GearMergeRuleRef `json:"conflictingRules,omitempty"`
+	// RevokedDeliveryRules lists equipment usage rules whose confirmed
+	// delivery of notifications and webhooks the merge revokes.
+	RevokedDeliveryRules []GearMergeRuleRef `json:"revokedDeliveryRules"`
+	Digest               string             `json:"digest,omitempty"`
+}
+
+// errGearMergePreviewed rolls a previewed merge back.
+var errGearMergePreviewed = errors.New("gear merge previewed")
+
+// describe records both items and what moves, before anything changes. It
+// returns a fingerprint of all rows the merge touches.
+func (p *GearMergePreview) describe(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string, shared sharedGearUse) (string, error) {
+	for id, record := range map[string]*MergeRecord{primaryID: &p.Primary, secondaryID: &p.Source} {
+		record.Target = workshopGear(id)
+		// The stored totals are what the user sees now. They can include
+		// usage without activities.
+		var distance, gain, loss *float64
+		var moving, elapsed, uses *int64
+		if err := tx.QueryRow(ctx, `SELECT name,COALESCE(brand,''),COALESCE(model,''),type,total_distance_m,total_moving_time_s,total_time_s,
+ total_elevation_gain_m,total_elevation_loss_m,total_activities FROM gear WHERE user_id=$1 AND id=$2`, userID, id).Scan(
+			&record.Name, &record.Brand, &record.Model, &record.TypeKey, &distance, &moving, &elapsed, &gain, &loss, &uses); err != nil {
+			return "", fmt.Errorf("merge gear: read item: %w", err)
+		}
+		record.Totals = map[workshop.Metric]workshop.Counter{
+			workshop.DistanceM: storedCounter(distance), workshop.ElevationGainM: storedCounter(gain), workshop.ElevationLossM: storedCounter(loss),
+			workshop.MovingTimeS: storedCounter(moving), workshop.ElapsedTimeS: storedCounter(elapsed), workshop.Uses: storedCounter(uses),
+		}
+		usage, err := gearUsage(ctx, tx, userID, id)
+		if err != nil {
+			return "", err
+		}
+		record.LastUsedAt = usage.LastUsedAt
+	}
+	p.SharedActivities = len(shared.activities)
+
+	var activities, documents, parts, maintenance, tasks, costs, setups, rotations int
+	if err := tx.QueryRow(ctx, `SELECT
+ (SELECT count(DISTINCT activity_id) FROM activity_gear_assignments WHERE user_id=$1 AND gear_id=$2),
+ (SELECT count(*) FROM gear_documents WHERE user_id=$1 AND gear_id=$2),
+ (SELECT count(*) FROM gear_components WHERE user_id=$1 AND gear_id=$2),
+ (SELECT count(*) FROM gear_service_events e JOIN gear_components c ON c.id=e.component_id WHERE c.user_id=$1 AND c.gear_id=$2),
+ (SELECT count(*) FROM gear_service_intervals i JOIN gear_components c ON c.id=i.component_id WHERE c.user_id=$1 AND c.gear_id=$2),
+ (SELECT count(*) FROM gear WHERE user_id=$1 AND id=$2 AND purchase_price IS NOT NULL),
+ (SELECT count(*) FROM bike_setups WHERE gear_id=$2),
+ (SELECT count(*) FROM chain_rotation_groups WHERE user_id=$1 AND gear_id=$2)`, userID, secondaryID).Scan(
+		&activities, &documents, &parts, &maintenance, &tasks, &costs, &setups, &rotations); err != nil {
+		return "", fmt.Errorf("merge gear: count references: %w", err)
+	}
+	p.Moved = map[string]int{"activities": activities, "documents": documents, "parts": parts, "maintenance": maintenance,
+		"tasks": tasks, "costs": costs, "setups": setups, "rotations": rotations}
+
+	ids := []string{primaryID, secondaryID}
+	var tables []string
+	for i, m := range slices.Concat([]gearMergeMove{{table: "gear", column: "id"}}, gearMergeMoves) {
+		tables = append(tables, fmt.Sprintf(`SELECT %d n, '%[2]s.%[3]s=' || COALESCE(md5(string_agg(md5(r), '' ORDER BY md5(r))), '') hash
+ FROM (SELECT to_jsonb(t)::text r FROM %[2]s t WHERE %[3]s = ANY($1::uuid[])) s`, i, m.table, m.column))
+	}
+	rows, err := tx.Query(ctx, `SELECT hash FROM (`+strings.Join(tables, " UNION ALL ")+`) q ORDER BY n`, ids)
+	if err != nil {
+		return "", fmt.Errorf("merge gear: read records: %w", err)
+	}
+	state, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", fmt.Errorf("merge gear: read records: %w", err)
+	}
+	return workshopDigest(state)
+}
+
+// conclude records the usage of the merged item and the digest of the merge.
+func (p *GearMergePreview) conclude(ctx context.Context, tx pgx.Tx, userID, primaryID, state string) error {
+	usage, err := gearUsage(ctx, tx, userID, primaryID)
+	if err != nil {
+		return err
+	}
+	p.Result = &usage
+	p.Digest, err = workshopDigest(state, p)
+	return err
+}
+
+func storedCounter[T int64 | float64](v *T) workshop.Counter {
+	c := workshop.Counter{Source: workshop.FromActivities, Complete: true, Certainty: workshop.CertaintyExact}
+	if v != nil {
+		c.Value, c.Minimum = float64(*v), float64(*v)
+	}
+	return c
 }
 
 // gearUsage counts the recorded activities of one item. An activity with

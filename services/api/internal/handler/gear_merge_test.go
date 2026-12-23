@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -29,9 +30,20 @@ func gearPairRequest(t *testing.T, h http.HandlerFunc, userID, primary string, b
 	return rr
 }
 
+// doMergeGear confirms the preview. A blocked merge has no digest to confirm,
+// so any other one stands in for it.
 func doMergeGear(t *testing.T, h *Handler, userID, primary, mergeFrom string) *httptest.ResponseRecorder {
 	t.Helper()
-	return gearPairRequest(t, h.MergeGear, userID, primary, map[string]string{"merge_from_id": mergeFrom})
+	var preview struct {
+		Digest string `json:"digest"`
+	}
+	rr := gearPairRequest(t, h.PreviewGearMerge, userID, primary, map[string]string{"merge_from_id": mergeFrom})
+	if rr.Code == http.StatusOK {
+		if err := json.NewDecoder(rr.Body).Decode(&preview); err != nil {
+			t.Fatalf("decode preview: %v", err)
+		}
+	}
+	return gearPairRequest(t, h.MergeGear, userID, primary, map[string]string{"merge_from_id": mergeFrom, "digest": cmp.Or(preview.Digest, "none")})
 }
 
 func TestMergeGearResponses(t *testing.T) {
@@ -81,6 +93,26 @@ func TestMergeGearResponses(t *testing.T) {
 				t.Errorf("problem code = %q, want %q", problem.Code, c.code)
 			}
 		})
+	}
+}
+
+func TestMergeGearNeedsConfirmedPreview(t *testing.T) {
+	h, userID, _ := gearCRUDTestHandler(t)
+	var ids [2]string
+	for i := range ids {
+		g, err := h.DB.CreateGear(t.Context(), userID, &model.GearCreate{Name: "City bike", Type: "bike"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = g.ID
+	}
+	if rr := gearPairRequest(t, h.MergeGear, userID, ids[0], map[string]string{"merge_from_id": ids[1]}); rr.Code != http.StatusBadRequest {
+		t.Errorf("without a digest: %d %s", rr.Code, rr.Body.String())
+	}
+	rr := gearPairRequest(t, h.MergeGear, userID, ids[0], map[string]string{"merge_from_id": ids[1], "digest": "outdated"})
+	var problem model.ProblemDetail
+	if err := json.NewDecoder(rr.Body).Decode(&problem); err != nil || rr.Code != http.StatusConflict || problem.Code != "gear_merge_changed" {
+		t.Errorf("with an outdated digest: %d %+v %v", rr.Code, problem, err)
 	}
 }
 
