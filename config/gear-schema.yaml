@@ -782,6 +782,24 @@ option_sets:
       - {key: centered, label_de: Zentriert, labels: {de: "Zentriert", en: "Centered", fr: "Centré", it: "Centrato", es: "Centrado"}}
       - {key: asymmetric, label_de: Asymmetrisch, labels: {de: Asymmetrisch, en: Asymmetric, fr: Asymétrique, it: Asimmetrico, es: Asimétrico}}
       - {key: vendor_specific, label_de: Herstellerspezifisch, labels: {de: "Herstellerspezifisch", en: "Manufacturer-specific", fr: "Spécifique au fabricant", it: "Specifico del produttore", es: "Específico del fabricante"}}
+  - key: bike.power_meter_position
+    options:
+      - {key: pedals, label_de: Pedale, labels: {de: Pedale, en: Pedals, fr: Pédales, it: Pedali, es: Pedales}}
+      - {key: crank_arm, label_de: Kurbelarm, labels: {de: Kurbelarm, en: Crank arm, fr: Manivelle, it: Pedivella, es: Biela}}
+      - {key: spider, label_de: Kurbelstern, labels: {de: Kurbelstern, en: Spider, fr: Étoile de pédalier, it: Ragno della guarnitura, es: Araña}}
+      - {key: spindle, label_de: Tretlagerachse, labels: {de: Tretlagerachse, en: Crank spindle, fr: Axe de pédalier, it: Asse del movimento centrale, es: Eje de pedalier}}
+      - {key: rear_hub, label_de: Hinterradnabe, labels: {de: Hinterradnabe, en: Rear hub, fr: Moyeu arrière, it: Mozzo posteriore, es: Buje trasero}}
+  - key: bike.power_meter_sides
+    options:
+      - {key: left, label_de: Nur links, labels: {de: Nur links, en: Left only, fr: Gauche uniquement, it: Solo sinistra, es: Solo izquierda}}
+      - {key: right, label_de: Nur rechts, labels: {de: Nur rechts, en: Right only, fr: Droite uniquement, it: Solo destra, es: Solo derecha}}
+      - {key: both, label_de: Beidseitig getrennt, labels: {de: Beidseitig getrennt, en: Both sides separately, fr: Deux côtés séparément, it: Entrambi i lati separati, es: Ambos lados por separado}}
+      - {key: total, label_de: Gesamtleistung, labels: {de: Gesamtleistung, en: Total power, fr: Puissance totale, it: Potenza totale, es: Potencia total}}
+  - key: bike.power_meter_supply
+    options:
+      - {key: coin_cell, label_de: Knopfzelle, labels: {de: Knopfzelle, en: Coin cell, fr: Pile bouton, it: Pila a bottone, es: Pila de botón}}
+      - {key: rechargeable, label_de: Fester Akku, labels: {de: Fester Akku, en: Built-in rechargeable battery, fr: Batterie rechargeable intégrée, it: Batteria ricaricabile integrata, es: Batería recargable integrada}}
+      - {key: replaceable, label_de: Andere wechselbare Batterie, labels: {de: Andere wechselbare Batterie, en: Other replaceable battery, fr: Autre pile remplaçable, it: Altra pila sostituibile, es: Otra pila reemplazable}}
   - key: bike.hanger_standard
     options:
       - {key: udh, label_de: UDH, labels: {de: "UDH", en: "UDH", fr: "UDH", it: "UDH", es: "UDH"}}
@@ -1629,6 +1647,21 @@ attributes:
     labels: {de: "Riemenprofil", en: "Belt profile", fr: "Profil de courroie", it: "Profilo cinghia", es: "Perfil de correa"}
     value_type: search_enum
     option_set_key: bike.belt_profile
+  - key: bike.power_meter_position
+    label_de: Messort
+    labels: {de: Messort, en: Sensor location, fr: Emplacement du capteur, it: Posizione del sensore, es: Ubicación del sensor}
+    value_type: search_enum
+    option_set_key: bike.power_meter_position
+  - key: bike.power_meter_sides
+    label_de: Gemessene Seite
+    labels: {de: Gemessene Seite, en: Measured side, fr: Côté mesuré, it: Lato misurato, es: Lado medido}
+    value_type: search_enum
+    option_set_key: bike.power_meter_sides
+  - key: bike.power_meter_supply
+    label_de: Stromversorgung
+    labels: {de: Stromversorgung, en: Power supply, fr: Alimentation, it: Alimentazione, es: Alimentación}
+    value_type: search_enum
+    option_set_key: bike.power_meter_supply
   - key: bike.hanger_standard
     label_de: Schaltauge-Standard
     labels: {de: "Schaltauge-Standard", en: "Derailleur hanger standard", fr: "Standard de patte de dérailleur", it: "Standard forcellino cambio", es: "Estándar de patilla de cambio"}
@@ -2467,6 +2500,10 @@ component_types:
     label_de: Pedale
     labels: {de: Pedale, en: Pedals, fr: Pédales, it: Pedali, es: Pedales}
     attribute_keys: [bike.pedal_type]
+  - key: bike.power_meter
+    label_de: Leistungsmesser
+    labels: {de: Leistungsmesser, en: Power meter, fr: Capteur de puissance, it: Misuratore di potenza, es: Medidor de potencia}
+    attribute_keys: [bike.power_meter_position, bike.power_meter_sides, bike.power_meter_supply]
   - key: bike.rear_derailleur
     label_de: Schaltwerk
     labels: {de: Schaltwerk, en: Rear derailleur, fr: Dérailleur arrière, it: Cambio posteriore, es: Cambio trasero}

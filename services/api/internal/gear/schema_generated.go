@@ -889,6 +889,24 @@ var Schema = GearSchema{
 			{Key: "asymmetric", LabelDE: "Asymmetrisch", Labels: localizedLabels("Asymmetrisch", map[string]string{"de": "Asymmetrisch", "en": "Asymmetric", "es": "Asimétrico", "fr": "Asymétrique", "it": "Asimmetrico"})},
 			{Key: "vendor_specific", LabelDE: "Herstellerspezifisch", Labels: localizedLabels("Herstellerspezifisch", map[string]string{"de": "Herstellerspezifisch", "en": "Manufacturer-specific", "es": "Específico del fabricante", "fr": "Spécifique au fabricant", "it": "Specifico del produttore"})},
 		}},
+		{Key: "bike.power_meter_position", Options: []OptionValue{
+			{Key: "pedals", LabelDE: "Pedale", Labels: localizedLabels("Pedale", map[string]string{"de": "Pedale", "en": "Pedals", "es": "Pedales", "fr": "Pédales", "it": "Pedali"})},
+			{Key: "crank_arm", LabelDE: "Kurbelarm", Labels: localizedLabels("Kurbelarm", map[string]string{"de": "Kurbelarm", "en": "Crank arm", "es": "Biela", "fr": "Manivelle", "it": "Pedivella"})},
+			{Key: "spider", LabelDE: "Kurbelstern", Labels: localizedLabels("Kurbelstern", map[string]string{"de": "Kurbelstern", "en": "Spider", "es": "Araña", "fr": "Étoile de pédalier", "it": "Ragno della guarnitura"})},
+			{Key: "spindle", LabelDE: "Tretlagerachse", Labels: localizedLabels("Tretlagerachse", map[string]string{"de": "Tretlagerachse", "en": "Crank spindle", "es": "Eje de pedalier", "fr": "Axe de pédalier", "it": "Asse del movimento centrale"})},
+			{Key: "rear_hub", LabelDE: "Hinterradnabe", Labels: localizedLabels("Hinterradnabe", map[string]string{"de": "Hinterradnabe", "en": "Rear hub", "es": "Buje trasero", "fr": "Moyeu arrière", "it": "Mozzo posteriore"})},
+		}},
+		{Key: "bike.power_meter_sides", Options: []OptionValue{
+			{Key: "left", LabelDE: "Nur links", Labels: localizedLabels("Nur links", map[string]string{"de": "Nur links", "en": "Left only", "es": "Solo izquierda", "fr": "Gauche uniquement", "it": "Solo sinistra"})},
+			{Key: "right", LabelDE: "Nur rechts", Labels: localizedLabels("Nur rechts", map[string]string{"de": "Nur rechts", "en": "Right only", "es": "Solo derecha", "fr": "Droite uniquement", "it": "Solo destra"})},
+			{Key: "both", LabelDE: "Beidseitig getrennt", Labels: localizedLabels("Beidseitig getrennt", map[string]string{"de": "Beidseitig getrennt", "en": "Both sides separately", "es": "Ambos lados por separado", "fr": "Deux côtés séparément", "it": "Entrambi i lati separati"})},
+			{Key: "total", LabelDE: "Gesamtleistung", Labels: localizedLabels("Gesamtleistung", map[string]string{"de": "Gesamtleistung", "en": "Total power", "es": "Potencia total", "fr": "Puissance totale", "it": "Potenza totale"})},
+		}},
+		{Key: "bike.power_meter_supply", Options: []OptionValue{
+			{Key: "coin_cell", LabelDE: "Knopfzelle", Labels: localizedLabels("Knopfzelle", map[string]string{"de": "Knopfzelle", "en": "Coin cell", "es": "Pila de botón", "fr": "Pile bouton", "it": "Pila a bottone"})},
+			{Key: "rechargeable", LabelDE: "Fester Akku", Labels: localizedLabels("Fester Akku", map[string]string{"de": "Fester Akku", "en": "Built-in rechargeable battery", "es": "Batería recargable integrada", "fr": "Batterie rechargeable intégrée", "it": "Batteria ricaricabile integrata"})},
+			{Key: "replaceable", LabelDE: "Andere wechselbare Batterie", Labels: localizedLabels("Andere wechselbare Batterie", map[string]string{"de": "Andere wechselbare Batterie", "en": "Other replaceable battery", "es": "Otra pila reemplazable", "fr": "Autre pile remplaçable", "it": "Altra pila sostituibile"})},
+		}},
 		{Key: "bike.hanger_standard", Options: []OptionValue{
 			{Key: "udh", LabelDE: "UDH", Labels: localizedLabels("UDH", map[string]string{"de": "UDH", "en": "UDH", "es": "UDH", "fr": "UDH", "it": "UDH"})},
 			{Key: "direct_mount", LabelDE: "Direct Mount", Labels: localizedLabels("Direct Mount", map[string]string{"de": "Direct Mount", "en": "Direct Mount", "es": "Direct Mount", "fr": "Direct Mount", "it": "Direct Mount"})},
@@ -1671,6 +1689,21 @@ var Schema = GearSchema{
 			Key: "bike.belt_profile", LabelDE: "Riemenprofil", ValueType: "search_enum",
 			Labels:       localizedLabels("Riemenprofil", map[string]string{"de": "Riemenprofil", "en": "Belt profile", "es": "Perfil de correa", "fr": "Profil de courroie", "it": "Profilo cinghia"}),
 			OptionSetKey: "bike.belt_profile",
+		},
+		{
+			Key: "bike.power_meter_position", LabelDE: "Messort", ValueType: "search_enum",
+			Labels:       localizedLabels("Messort", map[string]string{"de": "Messort", "en": "Sensor location", "es": "Ubicación del sensor", "fr": "Emplacement du capteur", "it": "Posizione del sensore"}),
+			OptionSetKey: "bike.power_meter_position",
+		},
+		{
+			Key: "bike.power_meter_sides", LabelDE: "Gemessene Seite", ValueType: "search_enum",
+			Labels:       localizedLabels("Gemessene Seite", map[string]string{"de": "Gemessene Seite", "en": "Measured side", "es": "Lado medido", "fr": "Côté mesuré", "it": "Lato misurato"}),
+			OptionSetKey: "bike.power_meter_sides",
+		},
+		{
+			Key: "bike.power_meter_supply", LabelDE: "Stromversorgung", ValueType: "search_enum",
+			Labels:       localizedLabels("Stromversorgung", map[string]string{"de": "Stromversorgung", "en": "Power supply", "es": "Alimentación", "fr": "Alimentation", "it": "Alimentazione"}),
+			OptionSetKey: "bike.power_meter_supply",
 		},
 		{
 			Key: "bike.hanger_standard", LabelDE: "Schaltauge-Standard", ValueType: "search_enum",
@@ -4024,6 +4057,12 @@ var Schema = GearSchema{
 			LabelDE:       "Pedale",
 			Labels:        localizedLabels("Pedale", map[string]string{"de": "Pedale", "en": "Pedals", "es": "Pedales", "fr": "Pédales", "it": "Pedali"}),
 			AttributeKeys: []string{"bike.pedal_type"},
+		},
+		{
+			Key:           "bike.power_meter",
+			LabelDE:       "Leistungsmesser",
+			Labels:        localizedLabels("Leistungsmesser", map[string]string{"de": "Leistungsmesser", "en": "Power meter", "es": "Medidor de potencia", "fr": "Capteur de puissance", "it": "Misuratore di potenza"}),
+			AttributeKeys: []string{"bike.power_meter_position", "bike.power_meter_sides", "bike.power_meter_supply"},
 		},
 		{
 			Key:     "bike.rear_derailleur",

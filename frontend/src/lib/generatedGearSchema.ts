@@ -7024,6 +7024,153 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "key": "bike.power_meter_position",
+      "options": [
+        {
+          "key": "pedals",
+          "labelDe": "Pedale",
+          "labels": {
+            "de": "Pedale",
+            "en": "Pedals",
+            "es": "Pedales",
+            "fr": "Pédales",
+            "it": "Pedali"
+          }
+        },
+        {
+          "key": "crank_arm",
+          "labelDe": "Kurbelarm",
+          "labels": {
+            "de": "Kurbelarm",
+            "en": "Crank arm",
+            "es": "Biela",
+            "fr": "Manivelle",
+            "it": "Pedivella"
+          }
+        },
+        {
+          "key": "spider",
+          "labelDe": "Kurbelstern",
+          "labels": {
+            "de": "Kurbelstern",
+            "en": "Spider",
+            "es": "Araña",
+            "fr": "Étoile de pédalier",
+            "it": "Ragno della guarnitura"
+          }
+        },
+        {
+          "key": "spindle",
+          "labelDe": "Tretlagerachse",
+          "labels": {
+            "de": "Tretlagerachse",
+            "en": "Crank spindle",
+            "es": "Eje de pedalier",
+            "fr": "Axe de pédalier",
+            "it": "Asse del movimento centrale"
+          }
+        },
+        {
+          "key": "rear_hub",
+          "labelDe": "Hinterradnabe",
+          "labels": {
+            "de": "Hinterradnabe",
+            "en": "Rear hub",
+            "es": "Buje trasero",
+            "fr": "Moyeu arrière",
+            "it": "Mozzo posteriore"
+          }
+        }
+      ]
+    },
+    {
+      "key": "bike.power_meter_sides",
+      "options": [
+        {
+          "key": "left",
+          "labelDe": "Nur links",
+          "labels": {
+            "de": "Nur links",
+            "en": "Left only",
+            "es": "Solo izquierda",
+            "fr": "Gauche uniquement",
+            "it": "Solo sinistra"
+          }
+        },
+        {
+          "key": "right",
+          "labelDe": "Nur rechts",
+          "labels": {
+            "de": "Nur rechts",
+            "en": "Right only",
+            "es": "Solo derecha",
+            "fr": "Droite uniquement",
+            "it": "Solo destra"
+          }
+        },
+        {
+          "key": "both",
+          "labelDe": "Beidseitig getrennt",
+          "labels": {
+            "de": "Beidseitig getrennt",
+            "en": "Both sides separately",
+            "es": "Ambos lados por separado",
+            "fr": "Deux côtés séparément",
+            "it": "Entrambi i lati separati"
+          }
+        },
+        {
+          "key": "total",
+          "labelDe": "Gesamtleistung",
+          "labels": {
+            "de": "Gesamtleistung",
+            "en": "Total power",
+            "es": "Potencia total",
+            "fr": "Puissance totale",
+            "it": "Potenza totale"
+          }
+        }
+      ]
+    },
+    {
+      "key": "bike.power_meter_supply",
+      "options": [
+        {
+          "key": "coin_cell",
+          "labelDe": "Knopfzelle",
+          "labels": {
+            "de": "Knopfzelle",
+            "en": "Coin cell",
+            "es": "Pila de botón",
+            "fr": "Pile bouton",
+            "it": "Pila a bottone"
+          }
+        },
+        {
+          "key": "rechargeable",
+          "labelDe": "Fester Akku",
+          "labels": {
+            "de": "Fester Akku",
+            "en": "Built-in rechargeable battery",
+            "es": "Batería recargable integrada",
+            "fr": "Batterie rechargeable intégrée",
+            "it": "Batteria ricaricabile integrata"
+          }
+        },
+        {
+          "key": "replaceable",
+          "labelDe": "Andere wechselbare Batterie",
+          "labels": {
+            "de": "Andere wechselbare Batterie",
+            "en": "Other replaceable battery",
+            "es": "Otra pila reemplazable",
+            "fr": "Autre pile remplaçable",
+            "it": "Altra pila sostituibile"
+          }
+        }
+      ]
+    },
+    {
       "key": "bike.hanger_standard",
       "options": [
         {
@@ -10880,6 +11027,45 @@ export const gearSchema: GearSchema = {
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.belt_profile"
+    },
+    {
+      "key": "bike.power_meter_position",
+      "labelDe": "Messort",
+      "labels": {
+        "de": "Messort",
+        "en": "Sensor location",
+        "es": "Ubicación del sensor",
+        "fr": "Emplacement du capteur",
+        "it": "Posizione del sensore"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.power_meter_position"
+    },
+    {
+      "key": "bike.power_meter_sides",
+      "labelDe": "Gemessene Seite",
+      "labels": {
+        "de": "Gemessene Seite",
+        "en": "Measured side",
+        "es": "Lado medido",
+        "fr": "Côté mesuré",
+        "it": "Lato misurato"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.power_meter_sides"
+    },
+    {
+      "key": "bike.power_meter_supply",
+      "labelDe": "Stromversorgung",
+      "labels": {
+        "de": "Stromversorgung",
+        "en": "Power supply",
+        "es": "Alimentación",
+        "fr": "Alimentation",
+        "it": "Alimentazione"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.power_meter_supply"
     },
     {
       "key": "bike.hanger_standard",
@@ -16753,6 +16939,22 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.pedal_type"
+      ]
+    },
+    {
+      "key": "bike.power_meter",
+      "labelDe": "Leistungsmesser",
+      "labels": {
+        "de": "Leistungsmesser",
+        "en": "Power meter",
+        "es": "Medidor de potencia",
+        "fr": "Capteur de puissance",
+        "it": "Misuratore di potenza"
+      },
+      "attributeKeys": [
+        "bike.power_meter_position",
+        "bike.power_meter_sides",
+        "bike.power_meter_supply"
       ]
     },
     {
