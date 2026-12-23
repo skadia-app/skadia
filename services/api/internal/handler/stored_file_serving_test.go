@@ -474,3 +474,24 @@ func TestRoutePhotoStreamErrorCarriesNoFileHeaders(t *testing.T) {
 		t.Errorf("error response carries Content-Disposition %q", cd)
 	}
 }
+
+func TestServeResolvedFileDoesNotLogTheAddress(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	upstream.Close()
+	logs := captureLogs(t)
+
+	rec := httptest.NewRecorder()
+	serveResolvedFile(rec, httptest.NewRequest(http.MethodGet, "/", nil), shadowfs.ResolvedFile{
+		Type: "s3", URL: upstream.URL + "/bucket/photo.jpg?X-Amz-Signature=abc123", ContentType: "image/jpeg", FileName: "photo.jpg",
+	})
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+	if !strings.Contains(logs.String(), "fetch S3") || !strings.Contains(logs.String(), "refused") {
+		t.Fatalf("the failure is not logged with its cause: %s", logs)
+	}
+	if strings.Contains(logs.String(), "bucket") || strings.Contains(logs.String(), "abc123") {
+		t.Errorf("the log names the address of the file: %s", logs)
+	}
+}

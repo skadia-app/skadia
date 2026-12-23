@@ -3,6 +3,7 @@ package komoot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // komootCDNHosts is the allowlist for photo CDN hostnames.
@@ -56,18 +60,20 @@ type Client struct {
 	lastCall time.Time
 }
 
-// Login authenticates with email+password, returns a Client.
+// Login authenticates with email+password, returns a Client. Its errors do not
+// name the address of the request or repeat the answer: callers log them, and
+// both can contain the email address.
 func Login(ctx context.Context, email, password string) (*Client, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET",
 		fmt.Sprintf(baseURL+loginPath, email), nil)
 	if err != nil {
-		return nil, fmt.Errorf("komoot login request: %w", err)
+		return nil, fmt.Errorf("komoot login request: %w", outbound.WithoutURL(err))
 	}
 	req.SetBasicAuth(email, password)
 
 	resp, err := defaultHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("komoot login: %w", err)
+		return nil, fmt.Errorf("komoot login: %w", outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -75,8 +81,7 @@ func Login(ctx context.Context, email, password string) (*Client, error) {
 		return nil, fmt.Errorf("komoot login: invalid credentials")
 	}
 	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		return nil, fmt.Errorf("komoot login: HTTP %d: %s", resp.StatusCode, body)
+		return nil, fmt.Errorf("komoot login: HTTP %d", resp.StatusCode)
 	}
 
 	var lr LoginResponse
@@ -114,30 +119,37 @@ func (c *Client) rateLimit(ctx context.Context) error {
 	return nil
 }
 
-// doJSON performs an authenticated GET and decodes JSON.
+// requestError removes the address from the error of a request. The import list
+// still names the network as the cause, also for errors without a type of
+// their own, such as those of a certificate.
+func requestError(err error) error {
+	return fmt.Errorf("%w: %w", importdiag.ErrNetworkRequest, outbound.WithoutURL(err))
+}
+
+// doJSON performs an authenticated GET and decodes JSON. Its errors do not name
+// the address, which can contain the account; callers add what they asked for.
 func (c *Client) doJSON(ctx context.Context, url string, target any) error {
 	if err := c.rateLimit(ctx); err != nil {
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return err
+		return requestError(err)
 	}
 	c.auth.ApplyAuth(req)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("komoot request %s: %w", url, err)
+		return requestError(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == 429 {
 		// Rate limited — caller should retry with backoff
-		return fmt.Errorf("komoot rate limited for %s", url)
+		return errors.New("komoot rate limited")
 	}
 	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		return fmt.Errorf("komoot HTTP %d for %s: %s", resp.StatusCode, url, body)
+		return fmt.Errorf("komoot HTTP %d", resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(target)
 }
@@ -212,13 +224,13 @@ func (c *Client) downloadFile(ctx context.Context, url string) ([]byte, error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
 	}
 	c.auth.ApplyAuth(req)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
 	}
 	defer resp.Body.Close()
 
@@ -240,7 +252,7 @@ func DownloadPhoto(ctx context.Context, imageURL string) ([]byte, error) {
 	// Validate host against CDN allowlist (SSRF prevention)
 	parsed, err := url.Parse(imageURL)
 	if err != nil {
-		return nil, fmt.Errorf("photo URL parse error: %w", err)
+		return nil, fmt.Errorf("photo URL parse error: %w", outbound.WithoutURL(err))
 	}
 	if !komootCDNHosts[parsed.Hostname()] {
 		return nil, fmt.Errorf("photo URL host %q not in Komoot CDN allowlist", parsed.Hostname())
@@ -248,11 +260,11 @@ func DownloadPhoto(ctx context.Context, imageURL string) ([]byte, error) {
 
 	req, err := http.NewRequestWithContext(ctx, "GET", imageURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
 	}
 	resp, err := defaultHTTPClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
 	}
 	defer resp.Body.Close()
 

@@ -25,6 +25,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
@@ -924,7 +925,8 @@ func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs
 		// container network — browsers cannot resolve it.
 		resp, fetchErr := http.Get(resolved.URL)
 		if fetchErr != nil {
-			slog.Error("serveResolvedFile: fetch S3 presigned URL failed", "url_prefix", resolved.URL[:min(80, len(resolved.URL))], "error", fetchErr)
+			// Without the address: it is only meant for this request.
+			slog.Error("serveResolvedFile: fetch S3 presigned URL failed", "error", outbound.WithoutURL(fetchErr))
 			http.Error(w, "upstream fetch failed", http.StatusBadGateway)
 			return
 		}
