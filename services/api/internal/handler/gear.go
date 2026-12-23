@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -372,6 +373,21 @@ func (h *Handler) DeleteGear(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// requireOwnedGear answers the request and returns false unless the gear
+// exists and belongs to the user.
+func (h *Handler) requireOwnedGear(w http.ResponseWriter, r *http.Request, userID, gearID string) bool {
+	owned, err := h.DB.GearOwnedBy(r.Context(), gearID, userID)
+	if err != nil {
+		slog.Error("check gear owner failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
+		return false
+	}
+	if !owned {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	}
+	return owned
+}
+
 func (h *Handler) UpdateGearStatus(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -380,14 +396,7 @@ func (h *Handler) UpdateGearStatus(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
 	// Verify ownership before updating status.
-	existing, err := h.DB.GetGear(r.Context(), id)
-	if err != nil {
-		slog.Error("update gear status: get gear failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
-		return
-	}
-	if existing == nil || existing.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	if !h.requireOwnedGear(w, r, userID, id) {
 		return
 	}
 

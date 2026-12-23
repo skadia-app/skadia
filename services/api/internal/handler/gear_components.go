@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/gearcompat"
@@ -22,14 +23,7 @@ func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
 	gearID := chi.URLParam(r, "id")
 
 	// Verify gear exists and belongs to the user
-	gear, err := h.DB.GetGear(r.Context(), gearID)
-	if err != nil {
-		slog.Error("get gear for component failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
-		return
-	}
-	if gear == nil || gear.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	if !h.requireOwnedGear(w, r, userID, gearID) {
 		return
 	}
 
@@ -351,14 +345,7 @@ func (h *Handler) SwapComponent(w http.ResponseWriter, r *http.Request) {
 
 	// Ownership check BEFORE idempotency write to prevent leaking idempotency
 	// state when the caller doesn't own the gear.
-	existing, err := h.DB.GetGear(r.Context(), gearID)
-	if err != nil {
-		slog.Error("swap component: get gear failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get gear", r.URL.Path)
-		return
-	}
-	if existing == nil || existing.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+	if !h.requireOwnedGear(w, r, userID, gearID) {
 		return
 	}
 
