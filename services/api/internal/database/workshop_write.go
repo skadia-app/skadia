@@ -391,6 +391,32 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	return out, nil
 }
 
+// dependentPreview reports a change that leaves a recorded operation without
+// its basis, such as a confirmed share whose opening moved or a rotation
+// transfer whose approval no longer matches. The history cannot be
+// replayed, so the preview lists only the operations and one blocking
+// issue naming the dependent operation by ID, kind and effective time: the
+// user corrects or cancels it together with the change.
+func (s *workshopSnapshot) dependentPreview(preview WorkshopPreview, history []workshop.Operation, refs workshopReferences, dep *workshop.DependentOperationError, hash string) (WorkshopPreview, workshop.Projection, error) {
+	parameters := map[string]any{"operationId": dep.OperationID, "reason": dep.Reason}
+	var target workshop.Target
+	for _, op := range history {
+		if op.ID == dep.OperationID {
+			target = op.Target
+			parameters["kind"], parameters["at"] = op.Kind, op.At.UTC().Format(time.RFC3339Nano)
+			break
+		}
+	}
+	preview.Issues = append(preview.Issues, WorkshopIssue{Key: "dependent:" + dep.OperationID, Code: "dependentOperation", Target: target,
+		Severity: WorkshopBlocking, Scope: WorkshopIssueChange, Parameters: parameters})
+	if len(refs) > 0 {
+		preview.References = refs
+	}
+	var err error
+	preview.Digest, err = s.digest(hash, preview)
+	return preview, workshop.Projection{}, err
+}
+
 // WorkshopIssueNotMounted names a part that a previewed change takes off
 // although it is not attached at that time, e.g. a swap dated before the
 // part's mounting began. Replay would ignore the removal and keep the
@@ -682,6 +708,12 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		history = append(history, op)
 	}
 	p, err = workshop.Replay(history)
+	if err == nil {
+		err = p.CheckShares(preview.Operations)
+	}
+	if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
+		return s.dependentPreview(preview, history, refs, dep, hash)
+	}
 	if err != nil {
 		return preview, p, s.contradictsHistory(err)
 	}

@@ -14,6 +14,13 @@ type workshopMergeTest struct {
 	owner string
 }
 
+func (x workshopMergeTest) run(query string, args ...any) {
+	x.t.Helper()
+	if _, err := x.db.Pool.Exec(x.t.Context(), query, args...); err != nil {
+		x.t.Fatal(err)
+	}
+}
+
 func (x workshopMergeTest) revision() string {
 	x.t.Helper()
 	var rev string
