@@ -13,7 +13,8 @@ import {
   TRIGGER_LABEL_KEYS,
 } from '../rule-editor/catalog'
 import { effectiveBranches, validGeofence } from '../rule-editor/normalize'
-import { isRecord, textValue } from './confirmFormat'
+import { isRecord } from '@/lib/isRecord'
+import { textValue } from './confirmFormat'
 
 const labels: Record<string, string> = {
   name: 'chatPage.confirm.preview.name',

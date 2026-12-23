@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { renderWriteSummary } from './writeSummary'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
+import { isRecord } from '@/lib/isRecord'
 
 // Localized summary and preview text of a confirmation card.
 export function useConfirmText(request: ToolConfirmRequest) {
@@ -140,10 +141,6 @@ function formatExternalReadPurpose(purpose: string, t: TFunction): string {
   if (purpose === 'live_weather') return t('chatPage.confirm.preview.externalRead.purposes.live_weather')
   if (purpose === 'external_geocoding') return t('chatPage.confirm.preview.externalRead.purposes.external_geocoding')
   return purpose
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 export function textValue(value: unknown): string {

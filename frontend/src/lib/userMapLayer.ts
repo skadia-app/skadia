@@ -1,4 +1,5 @@
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
+import { mapLayerId } from '@/lib/mapLayerSource'
 
 const USER_BASE_KEY_PREFIX = 'user-base-'
 
@@ -20,6 +21,10 @@ export function isOwnBaseMapKey(key: string, instanceLayers: MapLayer[]): boolea
 export function isOwnMapLayer(layer: Pick<MapLayer, 'scope'>): boolean {
   return layer.scope === 'user'
 }
+
+/** Id of a user's own map among the sources and layers of a map. */
+export const userMapLayerId = (layer: Pick<UserMapLayer, 'id' | 'role'>): string =>
+  mapLayerId({ scope: 'user', key: userMapLayerKey(layer) })
 
 /** Converts a user's own map so it flows through the same code as instance maps. */
 export function userLayerToMapLayer(ul: UserMapLayer): MapLayer {

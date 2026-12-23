@@ -905,7 +905,28 @@
       "opacity": "Opacidad",
       "collapseOptions": "Contraer opciones",
       "expandOptions": "Expandir opciones",
-      "baseMapOnly": "Solo mapa base",
+      "overlay": {
+        "loading": "Cargando el estilo…",
+        "missing": "No se muestra: {{parts}}.",
+        "hint": "Como superposición, Skadia muestra las superficies, las líneas, los puntos y las imágenes del estilo, pero no las etiquetas, los símbolos ni los patrones.",
+        "parts": {
+          "background": "fondo",
+          "labels": "etiquetas/símbolos",
+          "patterns": "patrones",
+          "relief": "relieve/3D",
+          "other_one": "{{count}} capa más",
+          "other_other": "{{count}} capas más"
+        },
+        "problems": {
+          "unreachable": "No se puede acceder al estilo o su servidor no permite solicitudes desde el navegador.",
+          "timeout": "El estilo no se cargó en 20 segundos.",
+          "too_large": "El estilo ocupa más de 5 MB.",
+          "refused": "El servidor rechaza la solicitud del estilo.",
+          "no_style": "La dirección no devuelve un estilo de MapLibre.",
+          "too_many_layers": "El estilo tiene más de 300 capas, demasiadas para una superposición.",
+          "nothing_left": "El estilo no contiene nada que se pueda mostrar como superposición."
+        }
+      },
       "aboveActivities": "Sobre actividades",
       "belowActivities": "Bajo actividades",
       "summits": {

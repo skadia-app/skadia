@@ -133,7 +133,13 @@ function syncLayerVisibility(map: MaplibreMap, state: CoverageOverlayState, admi
   }
 }
 
-export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersion: number, enabled = true) {
+/** `onAdded` puts new layers into the order of the user. */
+export function useCoverageOverlays(
+  mapInstance: MaplibreMap | null,
+  styleVersion: number,
+  enabled = true,
+  onAdded?: (map: MaplibreMap) => void,
+) {
   const [state, setState] = useState<CoverageOverlayState>(loadState)
   const stateRef = useRef(state)
   stateRef.current = state
@@ -193,6 +199,7 @@ export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersio
 
     // Apply current state
     syncLayerVisibility(mapInstance, stateRef.current, adminEnabled)
+    onAdded?.(mapInstance)
 
     return () => {
       if (!mapInstance) return
@@ -203,7 +210,7 @@ export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersio
         if (mapInstance.getSource(sourceId)) mapInstance.removeSource(sourceId)
       }
     }
-  }, [enabled, mapInstance, styleVersion, buildTimestamp, geodataVersion, adminEnabled])
+  }, [enabled, mapInstance, styleVersion, buildTimestamp, geodataVersion, adminEnabled, onAdded])
 
   // Effect 2: Sync visibility + opacity — no source/layer add/remove
   useEffect(() => {
@@ -231,26 +238,14 @@ export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersio
   return { coverageState: state, updateComposite, toggleLayer }
 }
 
-export function findFirstVectorOverlayLayer(map: MaplibreMap): string | undefined {
-  // Coverage raster overlays must sit below the route line so the route stays
-  // clearly visible over the background.
-  // route-planner-line-casing/-line are inserted by useRouteEditor via
-  // style.load before this effect (style.load handler < styleVersion effect).
-  if (map.getLayer('route-planner-line-casing')) return 'route-planner-line-casing'
-  if (map.getLayer('route-planner-line')) return 'route-planner-line'
+/** Layers of Skadia that a background overlay must not cover: activities, places, segments and the planned route. */
+const FOREGROUND_LAYER =
+  /^(?:heatmap-|activity-|terra-|summit|waters-|forests-|visited-pois-|pois-layer$|segments-|segment-direction-|custom-markers-|suggestion-layer-|route-(?:planner|vf|scale|highlight|summit)-)/
 
-  const layers = map.getStyle()?.layers || []
-  for (const l of layers) {
-    if (
-      l.id.startsWith('heatmap-') ||
-      l.id.startsWith('activity-') ||
-      l.id.startsWith('summit') ||
-      l.id.startsWith('waters-') ||
-      l.id.startsWith('forests-') ||
-      l.id.startsWith('visited-pois-')
-    ) {
-      return l.id
-    }
-  }
-  return undefined
+/**
+ * The lowest layer on the map that background overlays have to stay below. The
+ * user can also put layers of Skadia among them: those are `background`.
+ */
+export function findFirstVectorOverlayLayer(map: MaplibreMap, background?: ReadonlySet<string>): string | undefined {
+  return map.getLayersOrder().find(id => FOREGROUND_LAYER.test(id) && !background?.has(id))
 }

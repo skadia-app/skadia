@@ -6,7 +6,11 @@ import type { CoverageOverlayState, CoverageCompositeState } from '@/hooks/useCo
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import type { LayerEntry } from '@/hooks/useLayerOrder'
 import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
+import OverlayStatusNote from '@/components/OverlayStatusNote'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
+import { mapLayerId } from '@/lib/mapLayerSource'
+import { userMapLayerId } from '@/lib/userMapLayer'
+import type { OverlayStatus } from '@/lib/vectorOverlay'
 import { TriangleAlert } from 'lucide-react'
 
 export interface LayerPanelProps {
@@ -22,6 +26,8 @@ export interface LayerPanelProps {
   systemOverlayOpacity: Record<string, number>
   onToggleSystemOverlay: (key: string, enabled: boolean) => void
   onSetSystemOverlayOpacity: (key: string, opacity: number) => void
+  /** Of the overlays with an external vector style, by the id of the overlay on the map. */
+  overlayStatus: Record<string, OverlayStatus>
   userOverlays: UserMapLayer[]
   onPatchUserLayer: (id: number, patch: Partial<Pick<UserMapLayer, 'enabled' | 'default_opacity'>>) => void
   /** Optional live-preview hook: writes opacity into the local query cache
@@ -75,6 +81,20 @@ function Chevron({ expanded }: { expanded: boolean }) {
         clipRule="evenodd"
       />
     </svg>
+  )
+}
+
+function OptionsButton({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <button
+      onClick={onToggle}
+      aria-label={expanded ? t('map.layers.collapseOptions') : t('map.layers.expandOptions')}
+      aria-expanded={expanded}
+      className="p-1 rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/60 cursor-pointer"
+    >
+      <Chevron expanded={expanded} />
+    </button>
   )
 }
 
@@ -280,14 +300,7 @@ function SummitsRow({
           />
           <span className="truncate text-neutral-700 dark:text-neutral-200">{label}</span>
         </label>
-        <button
-          onClick={() => setExpanded(e => !e)}
-          aria-label={expanded ? t('map.layers.collapseOptions') : t('map.layers.expandOptions')}
-          aria-expanded={expanded}
-          className="p-1 rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/60 cursor-pointer"
-        >
-          <Chevron expanded={expanded} />
-        </button>
+        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
       </div>
       {expanded && (
         <div className="ml-9 mr-2 mb-1 border-l border-neutral-200 dark:border-neutral-700 pl-3 py-1 space-y-1">
@@ -396,14 +409,7 @@ function CoverageRow({
           </span>
         </label>
         <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{state.opacity}%</span>
-        <button
-          onClick={() => setExpanded(e => !e)}
-          aria-label={expanded ? t('map.layers.collapseOptions') : t('map.layers.expandOptions')}
-          aria-expanded={expanded}
-          className="p-1 rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/60 cursor-pointer"
-        >
-          <Chevron expanded={expanded} />
-        </button>
+        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
       </div>
       {expanded && (
         <div className="mb-1">
@@ -441,11 +447,13 @@ function CoverageRow({
 function UserLayerRow({
   drag,
   layer,
+  status,
   onPatch,
   onLiveOpacity,
 }: {
   drag: RowDragProps
   layer: UserMapLayer
+  status: OverlayStatus | undefined
   onPatch: (id: number, patch: Partial<Pick<UserMapLayer, 'enabled' | 'default_opacity'>>) => void
   onLiveOpacity?: (id: number, opacity: number) => void
 }) {
@@ -516,14 +524,7 @@ function UserLayerRow({
           </span>
         )}
         <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacityLocal}%</span>
-        <button
-          onClick={() => setExpanded(e => !e)}
-          aria-label={expanded ? t('map.layers.collapseOptions') : t('map.layers.expandOptions')}
-          aria-expanded={expanded}
-          className="p-1 rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/60 cursor-pointer"
-        >
-          <Chevron expanded={expanded} />
-        </button>
+        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
       </div>
       {expanded && (
         <OpacityRow
@@ -534,72 +535,48 @@ function UserLayerRow({
           disabled={!layer.enabled}
         />
       )}
+      {layer.enabled && <OverlayStatusNote status={status} details={expanded} />}
     </div>
   )
 }
 
-function SystemRasterRow({
-  drag,
+function InstanceOverlayRow({
   layer,
+  status,
   enabled,
   opacity,
   onToggle,
   onSetOpacity,
 }: {
-  drag: RowDragProps | null
   layer: MapLayer
+  status: OverlayStatus | undefined
   enabled: boolean
   opacity: number
   onToggle: (key: string, enabled: boolean) => void
   onSetOpacity: (key: string, opacity: number) => void
 }) {
-  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const opacityId = useId()
-  const isVectorStyle = layer.source_kind === 'vector_style'
 
-  // System raster overlays aren't part of layerEntries, no drag.
+  // Not part of layerEntries, so it cannot be dragged.
   return (
     <div>
       <div className="group flex items-center gap-2 pl-2 pr-2 py-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700/40">
-        {drag ? <DragHandle /> : <span className="w-3 flex-shrink-0" aria-hidden="true" />}
+        <span className="w-3 flex-shrink-0" aria-hidden="true" />
         <ColorDot />
         <label className="flex items-center gap-2 text-xs cursor-pointer flex-1 min-w-0">
           <input
             type="checkbox"
-            checked={!isVectorStyle && enabled}
-            disabled={isVectorStyle}
+            checked={enabled}
             onChange={e => onToggle(layer.key, e.target.checked)}
-            className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer"
           />
-          <span
-            className={`truncate ${
-              isVectorStyle
-                ? 'text-neutral-400 dark:text-neutral-500 line-through'
-                : 'text-neutral-700 dark:text-neutral-200'
-            }`}
-            title={isVectorStyle ? t('map.layers.baseMapOnly') : undefined}
-          >
-            {layer.name}
-          </span>
+          <span className="truncate text-neutral-700 dark:text-neutral-200">{layer.name}</span>
         </label>
-        {isVectorStyle ? (
-          <span className="text-[10px] text-neutral-400 italic">{t('navigation.map')}</span>
-        ) : (
-          <>
-            <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacity}%</span>
-            <button
-              onClick={() => setExpanded(e => !e)}
-              aria-label={expanded ? t('map.layers.collapseOptions') : t('map.layers.expandOptions')}
-              aria-expanded={expanded}
-              className="p-1 rounded text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/60 cursor-pointer"
-            >
-              <Chevron expanded={expanded} />
-            </button>
-          </>
-        )}
+        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{opacity}%</span>
+        <OptionsButton expanded={expanded} onToggle={() => setExpanded(e => !e)} />
       </div>
-      {!isVectorStyle && expanded && (
+      {expanded && (
         <OpacityRow
           value={opacity}
           onChange={v => onSetOpacity(layer.key, v)}
@@ -607,6 +584,7 @@ function SystemRasterRow({
           disabled={!enabled}
         />
       )}
+      {enabled && <OverlayStatusNote status={status} details={expanded} />}
     </div>
   )
 }
@@ -674,6 +652,7 @@ function renderLayerRow(
     | 'coverageState'
     | 'onCoverageUpdate'
     | 'onCoverageToggleLayer'
+    | 'overlayStatus'
     | 'userOverlays'
     | 'onPatchUserLayer'
     | 'onLiveOpacityPreview'
@@ -734,6 +713,7 @@ function renderLayerRow(
         key={entry.key}
         drag={drag}
         layer={layer}
+        status={rest.overlayStatus[userMapLayerId(layer)]}
         onPatch={rest.onPatchUserLayer}
         onLiveOpacity={rest.onLiveOpacityPreview}
       />
@@ -765,6 +745,7 @@ function AboveZone(
     | 'coverageState'
     | 'onCoverageUpdate'
     | 'onCoverageToggleLayer'
+    | 'overlayStatus'
     | 'userOverlays'
     | 'onPatchUserLayer'
     | 'onLiveOpacityPreview'
@@ -803,6 +784,7 @@ function BelowZone(
     | 'onCoverageUpdate'
     | 'onCoverageToggleLayer'
     | 'layerEntries'
+    | 'overlayStatus'
     | 'userOverlays'
     | 'onPatchUserLayer'
     | 'onLiveOpacityPreview'
@@ -838,10 +820,10 @@ function BelowZone(
         <>
           <div className="mt-1 mb-0.5 mx-2 border-t border-neutral-200 dark:border-neutral-700" />
           {props.systemOverlays.map(layer => (
-            <SystemRasterRow
+            <InstanceOverlayRow
               key={layer.key}
-              drag={null}
               layer={layer}
+              status={props.overlayStatus[mapLayerId(layer)]}
               enabled={props.systemOverlayEnabled[layer.key] ?? false}
               opacity={props.systemOverlayOpacity[layer.key] ?? layer.default_opacity}
               onToggle={props.onToggleSystemOverlay}
@@ -856,14 +838,13 @@ function BelowZone(
 
 // ---------- Panel ----------
 
-export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'right'; buttonRounded?: boolean }) {
+export function LayerPanel(props: LayerPanelProps & { buttonRounded?: boolean }) {
   const { t } = useTranslation()
   const [localOpen, setLocalOpen] = useState(false)
   const open = props.open !== undefined ? props.open : localOpen
   const setOpen = props.onOpenChange ?? setLocalOpen
   const titleId = useId()
   const dnd = useLayerDrag(props.onMoveTo)
-  const align = props.panelAlign ?? 'right'
   const buttonRounded = props.buttonRounded ?? false
 
   const anyActive =
@@ -875,13 +856,14 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
     props.systemOverlays.some(l => props.systemOverlayEnabled[l.key])
 
   return (
-    <div className={`relative flex flex-col gap-1 ${align === 'right' ? 'items-end' : 'items-start'}`}>
+    // The panel stays within the row of the caller, however short it is.
+    <div className="flex flex-col gap-1">
       {open && (
         <div
           id={`layer-panel-${titleId}`}
           role="region"
           aria-labelledby={titleId}
-          className={`absolute bottom-full mb-1 ${align === 'right' ? 'right-0' : 'left-0'} w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-xl overflow-hidden`}
+          className="absolute bottom-full mb-1 left-[max(0px,calc(100%-18rem))] w-[min(18rem,calc(100vw-2rem))] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-xl overflow-hidden"
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-200 dark:border-neutral-700">
             <span
@@ -910,6 +892,7 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
               onCoverageUpdate={props.onCoverageUpdate}
               onCoverageToggleLayer={props.onCoverageToggleLayer}
               layerEntries={props.layerEntries}
+              overlayStatus={props.overlayStatus}
               userOverlays={props.userOverlays}
               onPatchUserLayer={props.onPatchUserLayer}
               onLiveOpacityPreview={props.onLiveOpacityPreview}
@@ -922,6 +905,7 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
               onCoverageUpdate={props.onCoverageUpdate}
               onCoverageToggleLayer={props.onCoverageToggleLayer}
               layerEntries={props.layerEntries}
+              overlayStatus={props.overlayStatus}
               userOverlays={props.userOverlays}
               onPatchUserLayer={props.onPatchUserLayer}
               onLiveOpacityPreview={props.onLiveOpacityPreview}
@@ -947,10 +931,8 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
         aria-label={open ? t('map.layers.close') : t('map.layers.open')}
         aria-expanded={open}
         title={t('map.layers.title')}
-        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer flex-shrink-0 ${
-          buttonRounded
-            ? 'rounded-lg border border-neutral-300 dark:border-neutral-600 shadow-md backdrop-blur-sm'
-            : 'rounded-r-lg'
+        className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer flex-shrink-0 backdrop-blur-sm ${
+          buttonRounded ? 'rounded-lg border border-neutral-300 dark:border-neutral-600 shadow-md' : 'rounded-r-lg'
         } ${
           open || anyActive
             ? 'bg-accent-DEFAULT text-white border-transparent'

@@ -905,7 +905,28 @@
       "opacity": "Opacity",
       "collapseOptions": "Collapse options",
       "expandOptions": "Expand options",
-      "baseMapOnly": "Base map only",
+      "overlay": {
+        "loading": "Loading the style …",
+        "missing": "Not shown: {{parts}}.",
+        "hint": "As an overlay, Skadia shows the areas, lines, points and images of the style, but no labels, symbols or patterns.",
+        "parts": {
+          "background": "background",
+          "labels": "labels/symbols",
+          "patterns": "patterns",
+          "relief": "relief/3D",
+          "other_one": "{{count}} more layer",
+          "other_other": "{{count}} more layers"
+        },
+        "problems": {
+          "unreachable": "The style cannot be reached, or its server does not allow requests from the browser.",
+          "timeout": "The style did not load within 20 seconds.",
+          "too_large": "The style is larger than 5 MB.",
+          "refused": "The server refuses the request for the style.",
+          "no_style": "The address does not return a MapLibre style.",
+          "too_many_layers": "The style has more than 300 layers, which is too many for an overlay.",
+          "nothing_left": "The style has nothing that can be shown as an overlay."
+        }
+      },
       "aboveActivities": "Above activities",
       "belowActivities": "Below activities",
       "summits": {
