@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -769,5 +770,554 @@ func TestWorkshopTakeoverStateJSON(t *testing.T) {
 	raw, err = json.Marshal(WorkshopTakeoverState{State: WorkshopTakeoverStateChecking})
 	if err != nil || string(raw) != `{"state":"checking"}` {
 		t.Fatalf("minimal state %s: %v", raw, err)
+	}
+}
+
+// Rides recorded before the takeover precede every dated status of their
+// gear. That gap is no contradiction: the account switches without a
+// review point per ride, and the rides keep counting.
+func TestWorkshopTakeoverKeepsRecordedRidesOutOfReview(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	for days := range 3 {
+		id := insertActivityForUsageTest(t, db, f.owner, f.gear, 8000, 40, 60, 10, 10)
+		f.exec(t, `UPDATE activities SET started_at=now()-make_interval(days=>$2) WHERE id=$1`, id, days+2)
+	}
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("result %+v", result)
+	}
+	view, err := db.WorkshopView(t.Context(), f.owner, WorkshopQuery{Section: "conflicts", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Counts.Conflicts != 0 || len(view.Conflicts) != 0 {
+		t.Fatalf("recorded rides reported as conflicts: %d %+v", view.Counts.Conflicts, view.Conflicts)
+	}
+	items, err := db.WorkshopView(t.Context(), f.owner, WorkshopQuery{View: "inventory", Section: "items", Gear: f.gear, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items.Items {
+		if item.Target.ID == f.gear && item.Totals[workshop.Uses].Value != 4 {
+			t.Fatalf("gear uses %+v", item.Totals[workshop.Uses])
+		}
+	}
+}
+
+// Legacy part prices and service costs had no currency of their own; the
+// old cost summary showed them in the gear's currency. With one currency
+// in the whole account the takeover books them in it, at the only gear the
+// part was ever recorded at, or as stock, and records that.
+func TestWorkshopTakeoverCompletesLegacyAmounts(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	ctx := t.Context()
+	var chain, spare string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,name,type,status,installed_at,purchase_price,purchase_date)
+ VALUES($1,$2,'Chain','bike.chain','active',now()-interval '30 days',39.90,current_date-40) RETURNING id`, f.owner, f.gear).Scan(&chain); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,name,type,status,purchase_price,purchase_date)
+ VALUES($1,'Spare tyre','bike.tire','stored',64.90,current_date-20) RETURNING id`, f.owner).Scan(&spare); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO gear_service_events(component_id,performed_at,description,cost) VALUES($1,now()-interval '10 days','Waxed',8.50)`, chain)
+
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("result %+v", result)
+	}
+	costs, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{View: "costs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(costs.Costs.Issues) != 0 || len(costs.Costs.Totals) != 1 || costs.Costs.Totals[0].Currency != "EUR" || costs.Costs.Totals[0].Amount != "113.3" {
+		t.Fatalf("costs %+v", costs.Costs.CostReport)
+	}
+	for _, p := range costs.Costs.Postings {
+		if p.Target.ID == spare && !p.Storage || p.Target.ID == chain && p.PayerGearID != f.gear {
+			t.Fatalf("payer %+v", p)
+		}
+	}
+	legacy, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{Section: "legacyConflicts", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(legacy.LegacyConflicts, func(c workshop.LegacyConflict) bool { return c.Code == "cost_currency" || c.Code == "cost_review" }) {
+		t.Fatalf("completed amounts still under review: %+v", legacy.LegacyConflicts)
+	}
+	s := f.takeoverState(t)
+	if c := s.Reconciliation.Costs; c == nil || c.Currency != "EUR" || c.CurrencyAmounts != 3 || c.GearPayers != 2 || c.StockPayers != 1 ||
+		s.Reconciliation.Before.UnknownCurrency != 3 || s.Reconciliation.After.UnknownCurrency != 0 {
+		t.Fatalf("reconciliation %+v costs %+v", s.Reconciliation, s.Reconciliation.Costs)
+	}
+}
+
+// A second currency in the account leaves the legacy amounts open, one
+// review point per amount, all with the same cause.
+func TestWorkshopTakeoverLeavesAmountsOpenWithTwoCurrencies(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	other := insertGearForUsageTest(t, db, f.owner, "Travel")
+	f.exec(t, `UPDATE gear SET currency='CHF' WHERE id=$1`, other)
+	f.exec(t, `INSERT INTO gear_components(user_id,gear_id,name,type,status,purchase_price,purchase_date)
+ VALUES($1,$2,'Chain','bike.chain','active',39.90,current_date-40)`, f.owner, f.gear)
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("result %+v", result)
+	}
+	legacy, err := db.WorkshopView(t.Context(), f.owner, WorkshopQuery{Section: "legacyConflicts", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(legacy.LegacyConflicts, func(c workshop.LegacyConflict) bool { return c.Code == "cost_currency" }) {
+		t.Fatalf("open currency missing: %+v", legacy.LegacyConflicts)
+	}
+	if s := f.takeoverState(t); s.Reconciliation.Costs == nil || s.Reconciliation.Costs.CurrencyAmounts != 0 || s.Reconciliation.Costs.GearPayers != 1 {
+		t.Fatalf("costs %+v", s.Reconciliation.Costs)
+	}
+}
+
+// A stored total that is no valid count, here a negative distance that the
+// legacy part form cannot correct, does not hold the account back. The
+// takeover leaves the value unknown and keeps a review point for the part
+// and metric until a counter reading is recorded.
+func TestWorkshopTakeoverInvalidTotalAsksForAReading(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	f := newTakeoverFixture(t, db)
+	var chain string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,name,type,status,installed_at,total_distance_m)
+ VALUES($1,$2,'Broken chain','bike.chain','active',now()-interval '30 days',-1500) RETURNING id`, f.owner, f.gear).Scan(&chain); err != nil {
+		t.Fatal(err)
+	}
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated || !f.takenOver(t) {
+		t.Fatalf("result %+v", result)
+	}
+	target := workshop.Target{Kind: workshop.PartTarget, ID: chain}
+	open := func() []workshop.LegacyConflict {
+		t.Helper()
+		v, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{Section: "legacyConflicts", Part: chain, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []workshop.LegacyConflict
+		for _, c := range v.LegacyConflicts {
+			if c.Code == workshop.LegacyInvalidTotal {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	points := open()
+	if len(points) != 1 || points[0].Target != target || points[0].Metric != workshop.DistanceM {
+		t.Fatalf("review points %+v", points)
+	}
+	s := f.takeoverState(t)
+	if s.State != WorkshopTakeoverStateActivated || s.Reconciliation == nil || !slices.ContainsFunc(s.Reconciliation.Explanations, func(e workshop.LegacyExplanation) bool {
+		return e.Code == workshop.LegacyInvalidTotalRemoved && e.Scope == workshop.PartTarget && e.Metric == workshop.DistanceM
+	}) {
+		t.Fatalf("state %+v", s)
+	}
+
+	view, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision, Changes: []WorkshopChange{
+		{Kind: "opening", At: time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond), Target: WorkshopRef{Kind: "part", ID: chain}, Data: json.RawMessage(`{"balances":{"distance_m":420000},"estimated":true}`)},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, f.owner, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Revision, req.Digest = preview.Revision, preview.Digest
+	if _, err := db.CommitWorkshop(ctx, f.owner, req); err != nil {
+		t.Fatal(err)
+	}
+	if points := open(); len(points) != 0 {
+		t.Fatalf("still open after the reading: %+v", points)
+	}
+}
+
+// A takeover that waits names the gear or part behind its cause, so that
+// the notice can link to it.
+func TestWorkshopTakeoverStateNamesAffectedItems(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	f := newTakeoverFixture(t, db)
+	// Of two totals that overflow together, the later one in ID order
+	// is named.
+	var chain string
+	for range 2 {
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,name,type,status,installed_at,total_distance_m)
+ VALUES($1,$2,'Broken chain','bike.chain','active',now()-interval '30 days',1e308) RETURNING id`, f.owner, f.gear).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		chain = max(chain, id)
+	}
+	f.run(t, WorkshopTakeoverOptions{})
+	s := f.takeoverState(t)
+	if s.State != WorkshopTakeoverStateUnbalanced || len(s.Items) != 1 {
+		t.Fatalf("unbalanced %+v", s)
+	}
+	if item := s.Items[0]; item.Target != (workshop.Target{Kind: workshop.PartTarget, ID: chain}) || item.Code != "balance_loss" ||
+		item.Metric != "distance_m" || item.Name != "Broken chain" || item.GearID != f.gear || item.GearName != "Tour" {
+		t.Fatalf("item %+v", item)
+	}
+
+	// Nothing in the older records blocks a takeover any more; a build that
+	// refuses one still names the part.
+	b := newTakeoverFixture(t, db)
+	var tyre string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,name,type,status,installed_at)
+ VALUES($1,$2,'Tyre','bike.tire','active',now()-interval '30 days') RETURNING id`, b.owner, b.gear).Scan(&tyre); err != nil {
+		t.Fatal(err)
+	}
+	var revision string
+	if err := db.Pool.QueryRow(ctx, `SELECT revision::text FROM workshop_accounts WHERE user_id=$1`, b.owner).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.storeWorkshopTakeover(ctx, b.owner, workshopTakeoverCheck{outcome: WorkshopTakeoverBlocked, reason: "blocking_issue", revision: revision,
+		details: map[string]any{"codes": []string{"invalidParent"}, "items": []workshopTakeoverItem{{Kind: workshop.PartTarget, ID: tyre, Code: "invalidParent"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	s = b.takeoverState(t)
+	if s.State != WorkshopTakeoverStateBlocked || len(s.Items) != 1 || s.Items[0].Target.ID != tyre || s.Items[0].Name != "Tyre" || s.Items[0].GearName != "Tour" ||
+		!slices.Equal(s.Codes, []string{"invalidParent"}) {
+		t.Fatalf("blocked %+v", s)
+	}
+}
+
+// A legacy chain rotation keeps its group. The swap time of the legacy
+// rotation splits the use of both chains: the first chain rode until the
+// swap and is in reserve since, the second rides since. Their legacy
+// totals, which counted every ride on the gear for both, are an explained
+// double count, not an opening.
+func TestWorkshopTakeoverCarriesLegacyChainRotation(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	f := newTakeoverFixture(t, db)
+	ride := func(days int, distance float64) {
+		id := insertActivityForUsageTest(t, db, f.owner, f.gear, distance, 40, 60, 10, 10)
+		f.exec(t, `UPDATE activities SET started_at=now()-make_interval(days=>$2) WHERE id=$1`, id, days)
+	}
+	ride(50, 1000)
+	ride(40, 2000)
+	ride(20, 4000)
+	chain := func(name string) string {
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,name,type,status,installed_at)
+ VALUES($1,$2,$3,'bike.chain','active',now()-interval '60 days') RETURNING id`, f.owner, f.gear, name).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := chain("Chain A"), chain("Chain B")
+	var group string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO chain_rotation_groups(user_id,gear_id,name) VALUES($1,$2,'Chains') RETURNING id`, f.owner, f.gear).Scan(&group); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO chain_rotation_members(group_id,component_id,position,is_active,last_swapped_at)
+ VALUES($1,$2,1,false,now()-interval '30 days'),($1,$3,2,true,NULL)`, group, a, b)
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, f.gear); err != nil {
+		t.Fatal(err)
+	}
+
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("result %+v", result)
+	}
+	view, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{View: "inventory", Section: "items", Gear: f.gear, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Rotations) != 1 || !slices.Equal(view.Rotations[0].MemberIDs, []string{a, b}) || view.Rotations[0].Position != "chain" {
+		t.Fatalf("rotations %+v", view.Rotations)
+	}
+	rows := map[string]WorkshopRow{}
+	for _, row := range view.Items {
+		rows[row.Target.ID] = row
+	}
+	// The fixture ride an hour ago is on chain B as well.
+	if got := rows[a].Totals[workshop.DistanceM]; got.Value != 3000 || !got.Complete {
+		t.Fatalf("chain A %+v", got)
+	}
+	if got := rows[b].Totals[workshop.DistanceM]; got.Value != 16000 || !got.Complete {
+		t.Fatalf("chain B %+v", got)
+	}
+	if rows[a].Today.State != "stored" || !rows[a].Today.Free || rows[b].Today.State != "mounted" || rows[b].Today.Position != "chain" {
+		t.Fatalf("today A %+v B %+v", rows[a].Today, rows[b].Today)
+	}
+	legacy, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{Section: "legacyConflicts", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(legacy.LegacyConflicts, func(c workshop.LegacyConflict) bool {
+		return strings.HasPrefix(c.Code, "rotation_") || c.Code == "balance_conflict"
+	}) {
+		t.Fatalf("rotation under review: %+v", legacy.LegacyConflicts)
+	}
+	s := f.takeoverState(t)
+	if r := s.Reconciliation; r == nil || r.Templates == 0 || r.Before.PartUsage[workshop.DistanceM] != 38000 || r.After.PartUsage[workshop.DistanceM] != 19000 {
+		t.Fatalf("reconciliation %+v", s.Reconciliation)
+	}
+	// The report names the cause of each changed total, adding up to it.
+	sums := map[string]float64{}
+	for _, e := range s.Reconciliation.Explanations {
+		sums[e.Scope+"/"+string(e.Metric)] += e.Delta
+		if e.Scope == workshop.PartTarget && e.Metric == workshop.DistanceM && (e.Code != workshop.LegacyRotationDoubleCount || e.Delta != -19000 || e.Count != 2) {
+			t.Fatalf("explanation %+v", e)
+		}
+	}
+	r := s.Reconciliation
+	for metric, before := range r.Before.PartUsage {
+		if r.After.PartUsage[metric]-before != sums[workshop.PartTarget+"/"+string(metric)] {
+			t.Fatalf("part %s: %v -> %v explained %v", metric, before, r.After.PartUsage[metric], r.Explanations)
+		}
+	}
+	for metric, before := range r.Before.GearUsage {
+		if r.After.GearUsage[metric]-before != sums[workshop.GearTarget+"/"+string(metric)] {
+			t.Fatalf("gear %s: %v -> %v explained %v", metric, before, r.After.GearUsage[metric], r.Explanations)
+		}
+	}
+	if sums[workshop.PartTarget+"/"+string(workshop.DistanceM)] != -19000 {
+		t.Fatalf("explanations %+v", r.Explanations)
+	}
+}
+
+// A bike that receives the bike layout for its chain rotation keeps its
+// other parts in place: the takeover gives each the position its type or
+// recorded side decides and lists the bike once for the rest. A part the
+// layout has no position for, such as a dropper post, is neither placed nor
+// left open. A spare tyre then replaces a mounted one without asking for a
+// position.
+func TestWorkshopTakeoverPlacesChildrenOfInferredLayout(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	f := newTakeoverFixture(t, db)
+	part := func(name, typ, status string, parent any, attributes string) string {
+		t.Helper()
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,parent_component_id,name,type,type_key,status,installed_at,attributes)
+ VALUES($1,$2,$3,$4,$5,$5,$6,now()-interval '60 days',$7::jsonb) RETURNING id`, f.owner, f.gear, parent, name, typ, status, attributes).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := part("Chain A", "bike.chain", "active", nil, `{}`), part("Chain B", "bike.chain", "active", nil, `{}`)
+	var group string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO chain_rotation_groups(user_id,gear_id,name) VALUES($1,$2,'Chains') RETURNING id`, f.owner, f.gear).Scan(&group); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO chain_rotation_members(group_id,component_id,position,is_active,last_swapped_at)
+ VALUES($1,$2,1,false,now()-interval '30 days'),($1,$3,2,true,NULL)`, group, a, b)
+	front, rear := part("Wheel 1", "bike.wheel", "active", nil, `{}`), part("Wheel 2", "bike.wheel", "active", nil, `{}`)
+	tire := part("Tyre 1", "bike.tire", "active", front, `{}`)
+	part("Tyre 2", "bike.tire", "active", rear, `{}`)
+	pads := part("Pads", "bike.brake_pads", "active", nil, `{"position.front_rear":"rear"}`)
+	brake := part("Brake", "bike.brake", "active", nil, `{}`)
+	fork := part("Fork", "bike.fork", "active", nil, `{}`)
+	dropper := part("Dropper", "bike.dropper_post", "active", nil, `{}`)
+	spare := part("Spare tyre", "bike.tire", "stored", nil, `{}`)
+	part("Sealant", "bike.tubeless_sealant", "active", tire, `{}`)
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, f.gear); err != nil {
+		t.Fatal(err)
+	}
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("result %+v", result)
+	}
+	// The report counts the positions given and left open, and the fill
+	// that stayed in its tyre.
+	if r := f.takeoverState(t).Reconciliation; r == nil || r.Positions == nil || *r.Positions != (workshop.LegacyPositions{Placed: 4, Open: 3}) ||
+		r.Fills == nil || *r.Fills != (workshop.LegacyFills{Count: 1, InAssembly: 1}) {
+		t.Fatalf("reconciliation %+v", r)
+	}
+	view, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{View: "inventory", Section: "items", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := map[string]string{}
+	var open []string
+	for _, row := range view.Items {
+		slots[row.Target.ID] = row.Today.Slot
+		if row.Today.NeedsPosition {
+			open = append(open, row.Target.ID)
+		}
+	}
+	slices.Sort(open)
+	if expected := []string{front, rear, brake}; !slices.Equal(open, slices.Sorted(slices.Values(expected))) {
+		t.Errorf("parts that need a position %v, want %v", open, expected)
+	}
+	want := map[string]string{a: "", b: "chain", tire: "tire", pads: "pads_rear", fork: "fork", front: "", rear: "", brake: "", dropper: ""}
+	for id, slot := range want {
+		if slots[id] != slot {
+			t.Errorf("part %s in %q, want %q", id, slots[id], slot)
+		}
+	}
+	legacy, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{Section: "legacyConflicts", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []workshop.LegacyConflict
+	for _, c := range legacy.LegacyConflicts {
+		if c.Code == workshop.LegacyPositionsUnresolved {
+			cases = append(cases, c)
+		}
+	}
+	if len(cases) != 1 || cases[0].Target != workshopGear(f.gear) {
+		t.Fatalf("position cases %+v", legacy.LegacyConflicts)
+	}
+
+	// The takeover instant is the latest legacy change; work follows it.
+	at := time.Now().UTC()
+	moves, _ := json.Marshal(workshop.Effects{Moves: []workshop.Move{{PartID: spare, ParentID: front, Slot: "tire"}, {PartID: tire}}})
+	r := WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision,
+		Changes: []WorkshopChange{{Kind: "move", At: at, Order: 1, Target: WorkshopRef{Kind: "part", ID: spare}, Data: moves}}}
+	preview, err := db.PreviewWorkshop(ctx, f.owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range preview.Issues {
+		if issue.Severity == "blocking" {
+			t.Fatalf("swap blocked %+v", preview.Issues)
+		}
+	}
+	r.Digest = preview.Digest
+	if _, err := db.CommitWorkshop(ctx, f.owner, r); err != nil {
+		t.Fatalf("swap: %v %+v", err, preview.Issues)
+	}
+	// Placing the open parts ends the review point.
+	if view, err = db.WorkshopView(ctx, f.owner, WorkshopQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	r = WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision}
+	moves, _ = json.Marshal(workshop.Effects{Moves: []workshop.Move{
+		{PartID: front, GearID: f.gear, Slot: "wheel_front"}, {PartID: rear, GearID: f.gear, Slot: "wheel_rear"},
+		{PartID: brake, GearID: f.gear, Slot: "brake_rear"},
+	}})
+	r.Changes = []WorkshopChange{{Kind: "move", At: time.Now().UTC(), Order: 1, Target: WorkshopRef{Kind: "part", ID: front}, Data: moves}}
+	if preview, err = db.PreviewWorkshop(ctx, f.owner, r); err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	if _, err := db.CommitWorkshop(ctx, f.owner, r); err != nil {
+		t.Fatalf("place: %v %+v", err, preview.Issues)
+	}
+	if legacy, err = db.WorkshopView(ctx, f.owner, WorkshopQuery{Section: "legacyConflicts", Limit: 50}); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(legacy.LegacyConflicts, func(c workshop.LegacyConflict) bool { return c.Code == workshop.LegacyPositionsUnresolved }) {
+		t.Fatalf("placed parts still listed %+v", legacy.LegacyConflicts)
+	}
+}
+
+// A service carried over from the previous records belongs to its part's
+// history: the part view lists it with its cost, also when the part was
+// opened from its gear.
+func TestWorkshopTakeoverKeepsLegacyServiceOnPart(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	f := newTakeoverFixture(t, db)
+	var fork string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,name,type,type_key,status,installed_at)
+ VALUES($1,$2,'Fork','bike.fork','bike.fork','active',now()-interval '400 days') RETURNING id`, f.owner, f.gear).Scan(&fork); err != nil {
+		t.Fatal(err)
+	}
+	service := uuid.NewString()
+	f.exec(t, `INSERT INTO gear_service_events(id,component_id,performed_at,notes,cost) VALUES($1,$2,now()-interval '100 days','Lower legs',89)`, service, fork)
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, f.gear); err != nil {
+		t.Fatal(err)
+	}
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("result %+v", result)
+	}
+	for _, gear := range []string{"", f.gear} {
+		q := WorkshopQuery{View: "part", Part: fork, Gear: gear, Section: "events", Limit: 50}
+		view, err := db.WorkshopView(ctx, f.owner, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Events) != 1 || !view.Events[0].Legacy || view.Events[0].Target != workshopPart(fork) || view.Events[0].Notes != "Lower legs" {
+			t.Fatalf("gear %q: events %+v", gear, view.Events)
+		}
+		id := view.Events[0].ID
+		q.View, q.Section = "costs", "items"
+		if view, err = db.WorkshopView(ctx, f.owner, q); err != nil {
+			t.Fatal(err)
+		}
+		if view.Costs == nil || !slices.ContainsFunc(view.Costs.Postings, func(p workshop.CostPosting) bool { return p.ServiceID == id && p.Amount == "89" }) {
+			t.Fatalf("gear %q: costs %+v", gear, view.Costs)
+		}
+		// The imported entry can be off the page of loaded events, so the bookings name it themselves.
+		if !slices.Equal(view.Costs.LegacyServices, []string{id}) {
+			t.Fatalf("gear %q: imported services %v", gear, view.Costs.LegacyServices)
+		}
+	}
+}
+
+// An active legacy part without a proven mount is neither mounted nor a
+// spare: its gear stays as a hint. A proven mount and a part recorded in
+// storage keep their state, and recording the place settles the question.
+func TestWorkshopTakeoverKeepsUnprovenPartsAtTheirGear(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	f := newTakeoverFixture(t, db)
+	add := func(name, status string, dated bool) string {
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_components(user_id,gear_id,name,type,status,installed_at)
+ VALUES($1,CASE WHEN $4='stored' THEN NULL ELSE $2::uuid END,$3,'bike.chain',$4,CASE WHEN $5 THEN now()-interval '30 days' END) RETURNING id`,
+			f.owner, f.gear, name, status, dated).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	unproven, proven, stored := add("Unproven", "active", false), add("Proven", "active", true), add("Stored", "stored", false)
+	if result := f.run(t, WorkshopTakeoverOptions{}); result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("result %+v", result)
+	}
+	today := func() (map[string]WorkshopLocation, map[string]int) {
+		t.Helper()
+		view, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{Kind: workshop.PartTarget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]WorkshopLocation{}
+		for _, row := range view.Items {
+			out[row.Target.ID] = row.Today
+		}
+		return out, view.StatusCounts
+	}
+	presumed := func() []string {
+		t.Helper()
+		view, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{View: "equipment", Gear: f.gear, Mount: "presumed"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, row := range view.Items {
+			out = append(out, row.Target.ID)
+		}
+		return out
+	}
+	rows, counts := today()
+	if at := rows[unproven]; at.State != workshop.StatusUnknown || at.Free || at.GearID != "" || at.PresumedGearID != f.gear {
+		t.Fatalf("unproven %+v", at)
+	}
+	if at := rows[proven]; at.State != workshop.StatusMounted || at.GearID != f.gear || at.PresumedGearID != "" {
+		t.Fatalf("proven %+v", at)
+	}
+	if at := rows[stored]; at.State != workshop.StatusStored || !at.Free || at.PresumedGearID != "" {
+		t.Fatalf("stored %+v", at)
+	}
+	if counts["available"] != 1 || counts[workshop.StatusUnknown] != 1 {
+		t.Fatalf("counts %+v", counts)
+	}
+	if got := presumed(); !slices.Equal(got, []string{unproven}) {
+		t.Fatalf("presumed %v", got)
+	}
+	if err := db.UpdateComponentStatus(ctx, unproven, f.owner, workshop.StatusStored); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ = today(); !rows[unproven].Free || len(presumed()) != 0 {
+		t.Fatalf("settled %+v", rows[unproven])
 	}
 }
