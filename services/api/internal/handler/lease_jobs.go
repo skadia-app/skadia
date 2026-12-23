@@ -31,8 +31,9 @@ import (
 // Long jobs (leaseJobLongTypes) walk a whole selection of a user's
 // activities and can run for many minutes. They may hold at most
 // concurrency − 1 of a process's slots, so one slot always stays free for
-// the short jobs (stream_recompute, value_transition) that follow a single
-// user action, such as an elevation switch or a split, of any user.
+// the short jobs (stream_recompute, counting_refresh, value_transition)
+// that follow a single user action, such as an elevation switch or a split,
+// of any user.
 // Without that reserve two account-wide re-checks would block every short
 // job on a single-process deployment until both end. A long job that finds
 // no slot stays unclaimed and is taken by the next tick or wake after a
@@ -99,6 +100,9 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	},
 	database.JobTypeStreamRecompute: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runStreamRecomputeJob(ctx, job, workerID, ttl)
+	},
+	database.JobTypeCountingRefresh: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runCountingRefreshJob(ctx, job, workerID, ttl)
 	},
 	database.JobTypeValueTransition: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runValueTransitionJob(ctx, job, workerID, ttl)
@@ -343,13 +347,14 @@ func userLeaseJobProblem(job *database.LeaseJob) string {
 	return ""
 }
 
-// ensureJobs inserts the stream_recompute and
+// ensureJobs inserts the stream_recompute, counting_refresh and
 // value_transition jobs that pending queue rows lack (a crash between commit
 // and job insert, or a lost race with a completing job), so every tick
 // restores correctness without relying on the in-process wake-up. It also
 // starts the workshop takeover of accounts that are due.
 func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	r.ensureJobsOf(ctx, database.JobTypeStreamRecompute, r.db.EnsureDerivedRecomputeJobs)
+	r.ensureJobsOf(ctx, database.JobTypeCountingRefresh, r.db.EnsureCountingRefreshJobs)
 	r.ensureJobsOf(ctx, database.JobTypeValueTransition, r.db.EnsureValueTransitionJobs)
 	r.ensureWorkshopTakeoverJobs(ctx)
 }

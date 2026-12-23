@@ -134,6 +134,7 @@ func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID
 	if mutated {
 		opts.Changes.record(field, before, after)
 	}
+	db.StartCountingRefresh(ctx, userID)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return mutated, nil
 }

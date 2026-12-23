@@ -215,7 +215,7 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
-		if err := h.refreshCrossActivityResults(runCtx, job.UserID, slices.Sorted(maps.Keys(segments)), curve); err != nil {
+		if err := errors.Join(h.refreshCrossActivityResults(runCtx, job.UserID, slices.Sorted(maps.Keys(segments)), curve)...); err != nil {
 			if runCtx.Err() != nil {
 				return run.Stopped()
 			}
@@ -351,7 +351,7 @@ func (h *Handler) restartQueuedLeaseJob(ctx context.Context, jobType, userID str
 // refreshCrossActivityResults refreshes the stored results that span
 // activities: the ranks of the segments, the training load curve (with curve)
 // and the analytics cache. A failed one does not hold back the others.
-func (h *Handler) refreshCrossActivityResults(ctx context.Context, userID string, segmentIDs []string, curve bool) error {
+func (h *Handler) refreshCrossActivityResults(ctx context.Context, userID string, segmentIDs []string, curve bool) []error {
 	var errs []error
 	for _, id := range segmentIDs {
 		if err := h.DB.UpdateSegmentEffortRanks(ctx, id); err != nil {
@@ -366,7 +366,7 @@ func (h *Handler) refreshCrossActivityResults(ctx context.Context, userID string
 	if err := h.DB.InvalidateAnalyticsCache(ctx, userID); err != nil {
 		errs = append(errs, fmt.Errorf("invalidate analytics cache: %w", err))
 	}
-	return errors.Join(errs...)
+	return errs
 }
 
 // streamDerivedResult is what a batch needs from one recomputed activity.

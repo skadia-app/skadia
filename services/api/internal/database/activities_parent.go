@@ -668,7 +668,11 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	if _, err := aggregateParentMetrics(ctx, tx, parent.ID); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.StartCountingRefresh(ctx, parent.UserID)
+	return nil
 }
 
 // AggregateParentMetrics serializes parent refreshes. The child totals,

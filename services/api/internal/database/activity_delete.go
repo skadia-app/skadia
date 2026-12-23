@@ -90,6 +90,7 @@ func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID strin
 	}
 	db.refreshGearAfterActivityDelete(ctx, userID, usage)
 	db.refreshGroupsAfterActivityDelete(userID, deletedIDs, groupFlags)
+	db.StartCountingRefresh(ctx, userID)
 	return nil
 }
 
@@ -231,6 +232,7 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 func (db *DB) FinishActivityDeletion(ctx context.Context, d ActivityDeletion) {
 	db.refreshGearAfterActivityDelete(ctx, d.userID, d.usage)
 	db.refreshGroupsAfterActivityDelete(d.userID, d.deletedIDs, d.groupFlags)
+	db.StartCountingRefresh(ctx, d.userID)
 	db.StartQueuedRecompute(ctx, d.recheckUsers...)
 }
 

@@ -8,15 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // Release the activity lock between stages so delete or revert can
@@ -59,62 +55,6 @@ func (h *Handler) refreshFusionSources(ctx context.Context, p fusionFinalizePara
 			slog.Warn("fusion-merge: delete cached candidates failed", "id", id, "error", err)
 		}
 	}
-}
-
-// scheduleFusionAnalyticsRefresh refreshes stored analytics in the background
-// after a merge, a revert or a change of recording groups was committed. It is
-// independent of the rebuild of a merge result's own artifacts. job names the
-// operation and must be unique among the running ones.
-func (h *Handler) scheduleFusionAnalyticsRefresh(userID, job string) {
-	shutdown.Go("fusion-analytics-refresh:"+job, func(bgCtx context.Context) {
-		ctx, cancel := context.WithTimeout(bgCtx, 2*time.Minute)
-		defer cancel()
-		h.refreshFusionAnalytics(ctx, userID)
-	})
-}
-
-// scheduleGroupAnalyticsRefresh is scheduleFusionAnalyticsRefresh for changes of
-// recording groups. Call it once per operation, not per group or member.
-func (h *Handler) scheduleGroupAnalyticsRefresh(userID string) {
-	h.scheduleFusionAnalyticsRefresh(userID, "group:"+uuid.NewString())
-}
-
-// refreshFusionAnalytics brings stored analytics in line after a merge, a revert
-// or a change of recording groups changed which recordings count. The training
-// load curve is stored per day, so it would otherwise keep the previous
-// selection until the next import.
-func (h *Handler) refreshFusionAnalytics(ctx context.Context, userID string) {
-	if h.PMC != nil {
-		if err := retryFusionPMCLock(ctx, func() error {
-			return h.PMC.RecalculatePMC(ctx, userID, time.Time{})
-		}); err != nil {
-			slog.Warn("fusion: recalculate training load failed", "user_id", userID, "error", err)
-		}
-	}
-	if err := h.DB.InvalidateAnalyticsCache(ctx, userID); err != nil {
-		slog.Warn("fusion: invalidate analytics cache failed", "user_id", userID, "error", err)
-	}
-	if h.AnalyticsInvalidator != nil {
-		if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-			slog.Warn("fusion: publish analytics invalidation failed", "user_id", userID, "error", err)
-		}
-	}
-}
-
-// These operations do not have the upload consumer's redelivery. Retry
-// only an expired contention wait, once, in the same background budget.
-func retryFusionPMCLock(ctx context.Context, recalculate func() error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	err := recalculate()
-	if !errors.Is(err, pmc.ErrRecalcLockTimeout) {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return recalculate()
 }
 
 func (h *Handler) rebuildFusionArtifacts(ctx context.Context, p fusionFinalizeParams) bool {

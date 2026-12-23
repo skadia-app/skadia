@@ -645,6 +645,7 @@ func (db *DB) changeRecordingGroupPrimary(ctx context.Context, userID, groupID s
 	}
 
 	db.scheduleRecordingGroupRefreshTail(targets)
+	db.StartCountingRefresh(ctx, userID)
 	return nil
 }
 

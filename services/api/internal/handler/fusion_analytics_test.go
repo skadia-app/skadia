@@ -1,10 +1,7 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,47 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
-func TestFusionPMCOnlyRetriesLockWaitOnce(t *testing.T) {
-	lockWait := fmt.Errorf("recalculate training load: %w", pmc.ErrRecalcLockTimeout)
-	dbDeadline := fmt.Errorf("compute training load: %w", context.DeadlineExceeded)
-	for _, tc := range []struct {
-		name         string
-		results      []error
-		cancelBefore bool
-		cancelDuring bool
-		want         error
-	}{
-		{name: "success", results: []error{nil}},
-		{name: "lock became available", results: []error{lockWait, nil}},
-		{name: "lock remained busy", results: []error{lockWait, lockWait}, want: pmc.ErrRecalcLockTimeout},
-		{name: "ordinary deadline", results: []error{dbDeadline}, want: dbDeadline},
-		{name: "shutdown during wait", results: []error{lockWait}, cancelDuring: true, want: context.Canceled},
-		{name: "already shutting down", cancelBefore: true, want: context.Canceled},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if tc.cancelBefore {
-				cancel()
-			}
-			calls := 0
-			err := retryFusionPMCLock(ctx, func() error {
-				calls++
-				if calls > len(tc.results) {
-					t.Fatalf("unexpected recalculation attempt %d", calls)
-				}
-				if tc.cancelDuring {
-					cancel()
-				}
-				return tc.results[calls-1]
-			})
-			if calls != len(tc.results) || !errors.Is(err, tc.want) {
-				t.Fatalf("attempts=%d, error=%v; want attempts=%d, error=%v", calls, err, len(tc.results), tc.want)
-			}
-		})
-	}
-}
-
 func storedTrainingLoad(t *testing.T, pool *pgxpool.Pool, userID string) float64 {
 	t.Helper()
 	var load float64
@@ -69,21 +25,6 @@ func storedTrainingLoad(t *testing.T, pool *pgxpool.Pool, userID string) float64
 		t.Fatal(err)
 	}
 	return load
-}
-
-func waitForTrainingLoad(t *testing.T, pool *pgxpool.Pool, userID string, want float64) {
-	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		got := storedTrainingLoad(t, pool, userID)
-		if got == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("stored load = %.0f, want %.0f", got, want)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }
 
 // The training load curve is stored per day. It has to follow a merge and its
@@ -120,6 +61,15 @@ func TestFusionMergeAndRevertRefreshTrainingLoad(t *testing.T) {
 		}
 		return rr
 	}
+	refreshed := func(want float64) {
+		t.Helper()
+		if n := drainCountingRefresh(t, h, user); n != 1 {
+			t.Fatalf("%d refresh jobs, want 1", n)
+		}
+		if got := storedTrainingLoad(t, pool, user); got != want {
+			t.Fatalf("stored load = %.0f, want %.0f", got, want)
+		}
+	}
 	body := fusionGearUsageJSON(t, FusionMergeRequest{Sources: []string{first, second}, FieldMap: map[string]string{"hr": first}})
 	rr := request(h.FusionMerge, "/fusion-merge", "/fusion-merge", body, http.StatusCreated)
 	var merged fusionMergeResponse
@@ -133,10 +83,10 @@ func TestFusionMergeAndRevertRefreshTrainingLoad(t *testing.T) {
 	if mergedLoad >= 100 {
 		t.Fatalf("merged load = %.0f, fixture cannot show double counting", mergedLoad)
 	}
-	waitForTrainingLoad(t, pool, user, mergedLoad)
+	refreshed(mergedLoad)
 
 	request(h.RevertFusion, "/activities/{id}/revert-fusion", "/activities/"+merged.ID+"/revert-fusion", "", http.StatusNoContent)
-	waitForTrainingLoad(t, pool, user, 100)
+	refreshed(100)
 	if len(invalidator.CallsCopy()) == 0 {
 		t.Error("dependent analytics were not invalidated")
 	}
@@ -168,19 +118,18 @@ func TestRecordingGroupChangesRefreshTrainingLoad(t *testing.T) {
 	if got := storedTrainingLoad(t, pool, user); got != 100 {
 		t.Fatalf("load before = %.0f, want 100", got)
 	}
-	refreshes := 0
-	waitForRefresh := func(want float64) {
+	// runs is 0 where nothing changed.
+	refreshed := func(runs int, want float64) {
 		t.Helper()
-		refreshes++
-		waitForTrainingLoad(t, pool, user, want)
-		deadline := time.Now().Add(20 * time.Second)
-		for len(invalidator.CallsCopy()) < refreshes && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
+		if n := drainCountingRefresh(t, h, user); n != runs {
+			t.Fatalf("%d refresh jobs, want %d", n, runs)
 		}
-		if got := len(invalidator.CallsCopy()); got != refreshes {
-			t.Fatalf("analytics refreshed %d times, want %d", got, refreshes)
+		if got := storedTrainingLoad(t, pool, user); got != want {
+			t.Fatalf("stored load = %.0f, want %.0f", got, want)
 		}
 	}
+	db.StartCountingRefresh(ctx, user)
+	drainCountingRefresh(t, h, user)
 
 	insertGroupRefreshCandidate(t, pool, user, ids[0], ids[1])
 	insertGroupRefreshCandidate(t, pool, user, ids[0], ids[2])
@@ -193,10 +142,11 @@ func TestRecordingGroupChangesRefreshTrainingLoad(t *testing.T) {
 		t.Fatalf("groups = %v, err %v; want a group", groups, err)
 	}
 	groupID, primary := groups[ids[0]].ID, *groups[ids[0]].PrimaryActivityID
-	waitForRefresh(load[primary] + load[ids[3]])
+	refreshed(1, load[primary]+load[ids[3]])
 	if err := h.runCliqueIntegration(ctx, user, 75, nil); err != nil {
 		t.Fatal(err)
 	}
+	refreshed(0, load[primary]+load[ids[3]])
 
 	change := func(name string, serve http.HandlerFunc, body any) {
 		t.Helper()
@@ -209,17 +159,18 @@ func TestRecordingGroupChangesRefreshTrainingLoad(t *testing.T) {
 		chosen = ids[1]
 	}
 	change("primary", h.SetRecordingGroupPrimary, map[string]any{"activity_id": chosen})
-	waitForRefresh(load[chosen] + load[ids[3]])
+	refreshed(1, load[chosen]+load[ids[3]])
 	change("join", h.AddGroupMember, map[string]any{"activity_id": ids[3]})
-	waitForRefresh(load[chosen])
+	refreshed(1, load[chosen])
 	change("repeated join", h.AddGroupMember, map[string]any{"activity_id": ids[3]})
+	refreshed(0, load[chosen])
 	change("dissolve", h.DissolveRecordingGroup, nil)
-	waitForRefresh(100)
+	refreshed(1, 100)
 
 	rr := requestRecordingGroup(t, h.CreateRecordingGroup, user, "", groupRecordingsBody(ids[2], ids[3]))
 	var created database.RecordingGroup
 	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || created.PrimaryActivityID == nil {
 		t.Fatalf("create: status = %d, body = %s, err %v", rr.Code, rr.Body, err)
 	}
-	waitForRefresh(load[ids[0]] + load[ids[1]] + load[*created.PrimaryActivityID])
+	refreshed(1, load[ids[0]]+load[ids[1]]+load[*created.PrimaryActivityID])
 }
