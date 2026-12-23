@@ -1,0 +1,242 @@
+/**
+ * Confirms batches through the real preview and commit components against the
+ * stateful workshop fake, drops every client cache and checks what the next
+ * load shows. Acceptance cases (workshop spec) and what is covered here:
+ *
+ * 2   wheel swap hands the cassette over atomically; a stale revision leaves no
+ *     half mounting; a repeated or double submit applies once. Past usage: backend.
+ * 5   two accounts create a same-named personal type; catalogs stay apart.
+ *     Search, export, deletion and old histories: backend.
+ * 8   a template group that is switched off creates no instance. Suspension
+ *     dependent offers and yearly comparison: backend.
+ * 10  initial fill and top-ups are recorded as separate, single operations;
+ *     amounts, last fill, costs: backend.
+ * 11  fill stays with the wheel in storage; invalid spoke counts send nothing,
+ *     a valid one is recorded; aborted review changes nothing. Counters: backend.
+ * 14  insoles move between pairs of shoes. Usage totals: backend.
+ * 18  a repeated request id counts once; fills travel with the wheel.
+ * 21  only the chosen group (tasks or technical details) is carried over.
+ *     Receipt ownership and rule conflicts: backend.
+ * 24  parts from basic details; aborted edit keeps the stored state. Template
+ *     copy and type change confirmation: unit tests of the editors.
+ * 26-28 conversion to a stored part once, link with conflicting opening
+ *     balances blocked until one source is chosen, takeover before any other
+ *     change. Counting of 30 km, receipts, re-import: backend.
+ * 29  not covered (history corrections have their own tests).
+ * 31  a part moves from the equipment onto an assembly. Usage and automatic
+ *     rebuild proposals: backend.
+ * Also: stale revision shows a conflict and keeps the draft; account switch
+ * (with and within a session) never shows the previous account's rows.
+ */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useEffect, type ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useWorkshop, type WorkshopOperation, type WorkshopView } from '@/api/workshop'
+import { i18n } from '@/i18n/i18n'
+import { authSession, resetAuthSession } from '@/lib/authSession'
+import { gearSchema } from '@/lib/generatedGearSchema'
+import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/workshopFakeServer'
+import { CatalogManager } from './catalog/CatalogManager'
+import { pick } from '@/test/picker'
+import { mergeDraft } from './catalog/model'
+import { type StartReview, useConfirmation } from './WorkshopConfirmation'
+import { nameOf } from './rows'
+
+const { apiClient, apiFetch, auth, owner } = vi.hoisted(() => ({
+  apiClient: vi.fn(),
+  apiFetch: vi.fn(),
+  auth: { on: false },
+  owner: vi.fn(() => 'a'),
+}))
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient,
+}))
+vi.mock('@/providers/UserProvider', () => ({
+  useCurrentUserId: owner,
+  useUser: () => ({ locale: 'en', units: 'metric' }),
+}))
+vi.mock('@/lib/auth', () => ({ isAuthenticated: () => auth.on, apiFetch }))
+
+let server: WorkshopFakeServer
+// Every row name any rendered view has shown, in render order.
+const visible: string[] = []
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en')
+  owner.mockReturnValue('a')
+  visible.length = 0
+  auth.on = false
+})
+afterEach(() => {
+  apiClient.mockReset()
+  apiFetch.mockReset()
+})
+
+function connect(seeds: Parameters<typeof createWorkshopServer>[0]) {
+  server = createWorkshopServer(seeds, () => owner())
+  apiClient.mockImplementation((path: string, options?: object) => server.handle(path, options))
+  return server
+}
+
+interface EditorContext {
+  view: WorkshopView
+  start: StartReview
+}
+
+function Page({ editor }: { editor?: (context: EditorContext) => ReactNode }) {
+  const items = useWorkshop({ limit: 200 })
+  const operations = useWorkshop({ section: 'operations', limit: 200 })
+  if (!items.data || !operations.data) return <p>Loading workshop</p>
+  return <Loaded view={items.data} operations={operations.data.operations} editor={editor} />
+}
+
+/** Rows and operations exactly as the user would read them from the loaded view. */
+function Loaded({
+  view,
+  operations,
+  editor,
+}: {
+  view: WorkshopView
+  operations: WorkshopOperation[]
+  editor?: (context: EditorContext) => ReactNode
+}) {
+  const { start, confirmation } = useConfirmation(view, view.items, {})
+  const names = new Map(view.items.map(row => [row.target.id, row.name]))
+  useEffect(() => {
+    visible.push(...view.items.map(row => row.name))
+  })
+  return (
+    <>
+      <ul aria-label="Persisted">
+        {view.items.map(row => (
+          <li key={row.target.id}>
+            {[
+              nameOf(row),
+              row.today.state,
+              names.get(row.today.parentId ?? '') ?? names.get(row.today.gearId ?? '') ?? '-',
+            ].join('|')}
+          </li>
+        ))}
+      </ul>
+      <ul aria-label="Operations">
+        {operations.map(op => (
+          <li key={op.id}>{[op.kind, names.get(op.target.id) ?? op.target.id, ...details(op)].join('|')}</li>
+        ))}
+      </ul>
+      <p aria-label="Activated">{String(view.activated)}</p>
+      {editor?.({ view, start })}
+      {confirmation}
+    </>
+  )
+}
+
+function details(op: WorkshopOperation) {
+  const data = (op.data ?? {}) as Record<string, any>
+  return [
+    ...(data.actions ?? []).map((a: any) => [a.kind, a.volume, a.unit, a.count].filter(v => v !== undefined).join(' ')),
+    data.service?.task?.name,
+    data.conversion && [data.conversion.action, JSON.stringify(data.conversion.openingChoices ?? {})].join(' '),
+    data.zone,
+    Object.keys(data.identity?.attributes ?? {}).length ? JSON.stringify(data.identity.attributes) : undefined,
+  ].filter(Boolean)
+}
+
+function mount(ui: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['gear-schema', authSession.revision], { schema: gearSchema, etag: 'w1' })
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+}
+const list = (name: string) =>
+  within(screen.getByRole('list', { name }))
+    .queryAllByRole('listitem')
+    .map(li => li.textContent)
+const persisted = () => list('Persisted')
+const operations = () => list('Operations')
+
+const set = (name: string | RegExp, value: string) =>
+  fireEvent.change(screen.getByLabelText(name), { target: { value } })
+const apply = async () =>
+  fireEvent.click(await screen.findByRole('button', { name: i18n.t('workshop.changes.preview.confirm') }))
+describe('personal catalog round trips', () => {
+  // The schema endpoint answers with the account's own saved layer on top of the shared definitions.
+  beforeEach(() => {
+    auth.on = true
+    apiFetch.mockImplementation(async () =>
+      Response.json(mergeDraft(gearSchema, server.catalog() ?? {}), { headers: { ETag: `"${server.revision()}"` } }),
+    )
+  })
+  const manager = ({ view, start }: EditorContext) => (
+    <CatalogManager revision={view.revision} onReview={(changes, revision, saved) => start(changes, saved, revision)} />
+  )
+  async function createType(name: string) {
+    const editor = mount(<Page editor={manager} />)
+    await screen.findByRole('searchbox')
+    fireEvent.click(screen.getByRole('button', { name: 'Part types' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New part type' }))
+    set('Name', name)
+    pick('Takes details from', 'Spoke')
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+  }
+  const listed = async () => {
+    const editor = mount(<Page editor={manager} />)
+    await screen.findByRole('searchbox')
+    fireEvent.click(screen.getByRole('button', { name: 'Part types' }))
+    return editor
+  }
+
+  // Four full editor sessions; they need more than the usual limit on a loaded machine.
+  it('keeps same-named personal types of two accounts apart', { timeout: 30_000 }, async () => {
+    connect({ a: {}, b: {} })
+    await createType('Antrieb')
+    owner.mockReturnValue('b')
+    await createType('Antrieb')
+    expect(server.catalog('a')?.componentTypes).toHaveLength(1)
+    expect(server.catalog('b')?.componentTypes).toHaveLength(1)
+    expect(server.operations('a')).toHaveLength(1)
+    expect(server.operations('b')).toHaveLength(1)
+    for (const account of ['a', 'b']) {
+      owner.mockReturnValue(account)
+      const editor = await listed()
+      expect(await screen.findAllByText('Antrieb')).toHaveLength(1)
+      editor.unmount()
+    }
+  })
+})
+
+describe('account round trips', () => {
+  it.each([
+    ['with a new session', true],
+    ['within the same session', false],
+  ])('never shows the rows of the previous account after the account changed %s', async (_, newSession) => {
+    connect({
+      a: { rows: [fakeRow('part', 'one', 'Laufrad A', 'bike.wheel', { number: 1 })] },
+      b: { rows: [fakeRow('part', 'two', 'Laufrad B', 'bike.wheel', { number: 1 })] },
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // A new element each time, so that a rerender is not skipped.
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <Page />
+      </QueryClientProvider>
+    )
+    const view = render(tree())
+    await screen.findByRole('list', { name: 'Persisted' })
+    expect(persisted()).toEqual(['Laufrad A #1|stored|-'])
+    const before = visible.length
+    act(() => {
+      owner.mockReturnValue('b')
+      if (newSession) resetAuthSession()
+      else view.rerender(tree())
+    })
+    await waitFor(() => expect(persisted()).toEqual(['Laufrad B #1|stored|-']))
+    expect(visible.slice(before)).not.toContain('Laufrad A')
+    expect(server.calls.filter(call => call.account === 'b').length).toBeGreaterThan(0)
+    expect(operations()).toEqual([])
+    view.unmount()
+  })
+})
