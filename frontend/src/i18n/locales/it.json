@@ -561,7 +561,6 @@
       "groupCoverage": "Layer dei dati ambientali",
       "colEnabled": "Attivo",
       "colDefaultNew": "Predefinito per nuovi utenti",
-      "colOpacity": "Opacità",
       "colLabel": "Etichetta",
       "colOpacityAndLabel": "Opacità / etichetta",
       "placeholderLabel": "Sostituisci etichetta",

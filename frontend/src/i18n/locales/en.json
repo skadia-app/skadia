@@ -561,7 +561,6 @@
       "groupCoverage": "Surroundings data layers",
       "colEnabled": "Enabled",
       "colDefaultNew": "Default for new users",
-      "colOpacity": "Opacity",
       "colLabel": "Label",
       "colOpacityAndLabel": "Opacity / label",
       "placeholderLabel": "Override label",

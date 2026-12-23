@@ -561,7 +561,6 @@
       "groupCoverage": "Capas de datos del entorno",
       "colEnabled": "Activo",
       "colDefaultNew": "Predeterminado para nuevos usuarios",
-      "colOpacity": "Opacidad",
       "colLabel": "Etiqueta",
       "colOpacityAndLabel": "Opacidad / etiqueta",
       "placeholderLabel": "Sobrescribir etiqueta",

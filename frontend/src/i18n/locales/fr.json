@@ -561,7 +561,6 @@
       "groupCoverage": "Couches de données d’environnement",
       "colEnabled": "Actif",
       "colDefaultNew": "Par défaut pour les nouveaux utilisateurs",
-      "colOpacity": "Opacité",
       "colLabel": "Label",
       "colOpacityAndLabel": "Opacité / label",
       "placeholderLabel": "Remplacer le label",

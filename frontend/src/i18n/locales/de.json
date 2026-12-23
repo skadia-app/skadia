@@ -561,7 +561,6 @@
       "groupCoverage": "Ebenen für Umgebungsdaten",
       "colEnabled": "Aktiv",
       "colDefaultNew": "Standard für neue Nutzer",
-      "colOpacity": "Deckkraft",
       "colLabel": "Label",
       "colOpacityAndLabel": "Deckkraft / Label",
       "placeholderLabel": "Label überschreiben",
