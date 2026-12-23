@@ -1,18 +1,16 @@
 // Reads the capabilities of a map service (WMS 1.1.1 and 1.3.0) and turns
 // chosen layers into the settings of a map layer.
 import type { MapLayerRole } from '@/api/mapLayers'
-import { areaFields, type MapArea } from '@/lib/mapLayerArea'
-import { layerToForm, type MapLayerForm } from '@/lib/mapLayerForm'
+import type { MapArea } from '@/lib/mapLayerArea'
+import type { MapLayerForm } from '@/lib/mapLayerForm'
 import { addressText, imageAddress } from '@/lib/mapServiceAddress'
 import {
-  attributionOf,
   boundingArea,
   children,
   type ChosenLayer,
   type Credit,
   descend,
   identifier,
-  layerName,
   type LayerProblem,
   link,
   onlyOpaque,
@@ -21,8 +19,10 @@ import {
   PIXEL,
   positive,
   preferredFormat,
+  rasterForm,
   terms,
   text,
+  uniqueStyles,
 } from '@/lib/serviceCapabilities'
 import { DEFAULT_MAX_ZOOM, isWebMercator, metresPerPixel } from '@/lib/tileTemplate'
 import { wmsTileTemplate } from '@/lib/wmsAddress'
@@ -137,7 +137,7 @@ function withOwnStyles(layer: Element, inherited: Inherited['styles']): Inherite
     const name = identifier(style, 'Name')
     return name ? [{ name, title: text(style, 'Title') ?? name }] : []
   })
-  return own.length === 0 ? inherited : [...new Map([...inherited, ...own].map(style => [style.name, style])).values()]
+  return own.length === 0 ? inherited : uniqueStyles([...inherited, ...own])
 }
 
 /** Value of a yes or no attribute, undefined when the layer does not have it. */
@@ -276,12 +276,10 @@ function layerForm(
   const layers = chosen.map(({ layer }) => all[layer])
   const projection = layers[0].projections.find(code => layers.every(layer => layer.projections.includes(code)))
   if (projection === undefined) return null
-  const area = unionArea(layers.map(layer => layer.area))
-  return layerToForm({
-    name: layerName(layers.map(layer => layer.title)),
+  return rasterForm({
+    titles: layers.map(layer => layer.title),
     role,
-    source_kind: 'raster_tiles' as const,
-    url_template: wmsTileTemplate(service.address, {
+    address: wmsTileTemplate(service.address, {
       version: service.version,
       layers: layers.map(layer => layer.name),
       styles: chosen.map(({ style }) => style),
@@ -289,15 +287,11 @@ function layerForm(
       format: preferredFormat(service.formats, role),
       transparent: role === 'overlay',
     }),
-    attribution: attributionOf(
-      service.provider,
-      layers.flatMap(layer => layer.credit ?? []),
-    ),
-    min_zoom: Math.min(...layers.map(layer => layer.minZoom)),
-    max_zoom: Math.max(...layers.map(layer => layer.maxZoom)),
-    tile_size: service.tileSize,
-    default_opacity: 100,
-    labels_peaks: false,
-    ...(area && areaFields(area)),
+    provider: service.provider,
+    credits: layers.flatMap(layer => layer.credit ?? []),
+    minZoom: Math.min(...layers.map(layer => layer.minZoom)),
+    maxZoom: Math.max(...layers.map(layer => layer.maxZoom)),
+    tileSize: service.tileSize,
+    area: unionArea(layers.map(layer => layer.area)),
   })
 }

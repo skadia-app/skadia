@@ -1,4 +1,4 @@
-// Builds the tile address of a map service (WMS) for chosen layers.
+// Builds the addresses of requests to map services.
 
 /** Names as part of a query. Colon and slash are common in them and stay readable. */
 export const queryValue = (value: string): string =>

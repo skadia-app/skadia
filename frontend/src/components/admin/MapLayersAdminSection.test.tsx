@@ -11,6 +11,7 @@ import type { MapLayer } from '@/api/mapLayers'
 import { ApiError } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
 import { wms130 } from '@/test/wmsService'
+import { tileGrid, tileLayer, tileTemplate, wmts } from '@/test/wmtsService'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -194,32 +195,54 @@ describe('MapLayersAdminSection', () => {
     })
   })
 
-  it('stores a chosen layer of a map service without further changes', async () => {
-    const service = wms130({ layers: '<Layer><Name>relief</Name><Title>Relief</Title><CRS>EPSG:3857</CRS></Layer>' })
-    vi.stubGlobal('fetch', () => Promise.resolve(new Response(service)))
-    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
-    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
-    fireEvent.click(screen.getByText(/^Kartendienst durchsuchen/))
-    fireEvent.change(screen.getByLabelText('Adresse des Dienstes'), {
-      target: { value: 'https://maps.example.org/wms' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Ebenen anzeigen', hidden: true }))
-    fireEvent.click(await screen.findByRole('checkbox', { name: /^Relief/, hidden: true }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Karte (Basis)', hidden: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    vi.unstubAllGlobals()
-
-    await waitFor(() => expect(mockCreateMapLayer).toHaveBeenCalledOnce())
-    expect(mockCreateMapLayer.mock.calls[0][0]).toMatchObject({
+  it.each([
+    {
+      control: 'checkbox',
+      service: wms130({ layers: '<Layer><Name>relief</Name><Title>Relief</Title><CRS>EPSG:3857</CRS></Layer>' }),
       name: 'Relief',
-      role: 'base',
-      source_kind: 'raster_tiles',
-      url_template: expect.stringMatching(/&LAYERS=relief&STYLES=&.*&TRANSPARENT=FALSE/),
+      address: /&LAYERS=relief&STYLES=&.*&TRANSPARENT=FALSE/,
       attribution: 'Karten von Beispielland',
-      enabled: true,
-    })
-  })
+    },
+    {
+      control: 'radio',
+      service: wmts(
+        tileLayer({
+          name: 'relief',
+          content: tileTemplate('https://tiles.example.org/{TileMatrix}/{TileCol}/{TileRow}'),
+        }) + tileGrid(),
+      ),
+      name: 'Karte relief',
+      address: /^https:\/\/tiles\.example\.org\/\{z\}\/\{x\}\/\{y\}$/,
+      attribution: 'Amt &amp; Söhne',
+    },
+  ])(
+    'stores a chosen layer of a map service without further changes (%#)',
+    async ({ control, service, name, address, attribution }) => {
+      vi.stubGlobal('fetch', () => Promise.resolve(new Response(service)))
+      render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+      fireEvent.click(screen.getByText(/^Kartendienst durchsuchen/))
+      fireEvent.change(screen.getByLabelText('Adresse des Dienstes'), {
+        target: { value: 'https://maps.example.org/wms' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Ebenen anzeigen', hidden: true }))
+      fireEvent.click(await screen.findByRole(control, { name: /^(?:Relief|Karte relief)/, hidden: true }))
+      fireEvent.click(screen.getByRole('radio', { name: 'Karte (Basis)', hidden: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+      vi.unstubAllGlobals()
+
+      await waitFor(() => expect(mockCreateMapLayer).toHaveBeenCalledOnce())
+      expect(mockCreateMapLayer.mock.calls[0][0]).toMatchObject({
+        name,
+        role: 'base',
+        source_kind: 'raster_tiles',
+        url_template: expect.stringMatching(address),
+        attribution,
+        enabled: true,
+      })
+    },
+  )
 
   it('Add-Modal-Submit calls createMapLayer with correct body', async () => {
     render(<MapLayersAdminSection />, { wrapper: makeWrapper() })

@@ -449,8 +449,8 @@
     }
   },
   "mapService": {
-    "title": "Parcourir un service cartographique (WMS, facultatif)",
-    "hint": "Saisis l’adresse d’un service cartographique et choisis des couches. Ton navigateur interroge le service directement.",
+    "title": "Parcourir un service cartographique (WMS ou WMTS, facultatif)",
+    "hint": "Saisis l’adresse d’un service cartographique et choisis des couches. Ton navigateur interroge le service directement. S’il répond en WMS et que tu veux WMTS, ajoute ?SERVICE=WMTS à l’adresse, ou &SERVICE=WMTS si elle contient déjà un ?.",
     "address": "Adresse du service",
     "load": "Afficher les couches",
     "loading": "Chargement des couches …",
@@ -475,7 +475,10 @@
       "projection": "Inutilisable : le service ne propose pas cette couche dans la projection de la carte (EPSG:3857).",
       "scale": "Inutilisable : le service ne dessine cette couche à aucun niveau de zoom de la carte.",
       "format": "Inutilisable : le service ne propose aucun format d’image que le navigateur peut afficher.",
-      "size": "Inutilisable : le service ne fournit pas cette couche en tuiles."
+      "size": "Inutilisable : le service ne fournit pas cette couche en tuiles.",
+      "grid": "Inutilisable : les tuiles de cette couche suivent une autre grille que celles de la carte.",
+      "levelNames": "Inutilisable : le service nomme ses niveaux de zoom de telle façon que Skadia ne peut pas en former une adresse (par exemple 05 au lieu de 5).",
+      "parameters": "Inutilisable : le service exige pour cette couche des valeurs que Skadia ne connaît pas."
     },
     "manual": "Si tu connais l’adresse d’une couche, tu peux la saisir toi-même plus bas.",
     "problems": {
@@ -483,7 +486,7 @@
       "unreachable": "Le service est injoignable ou n’autorise pas l’accès direct par le navigateur. Skadia utilise toujours https.",
       "timeout": "Le service n’a pas répondu dans les 20 secondes.",
       "too_large": "La réponse du service est trop volumineuse (plus de 10 Mo).",
-      "no_service": "Aucun service cartographique lisible par Skadia ne répond à cette adresse (WMS 1.1.1 ou 1.3.0).",
+      "no_service": "Aucun service cartographique lisible par Skadia ne répond à cette adresse (WMS ou WMTS). Pour certains services WMTS, il faut l’adresse du fichier WMTSCapabilities.xml.",
       "no_layers": "Le service ne propose aucune couche.",
       "refused": "Le service refuse la requête (statut {{status}}).",
       "service_error": "Le service signale une erreur : {{message}}"

@@ -40,7 +40,7 @@ export function tileServers(template: string): string[] {
 }
 
 /** Half the circumference of the Web Mercator world in metres. */
-const HALF_WORLD = 20037508.342789244
+export const HALF_WORLD = 20037508.342789244
 
 /** Metres of the projection that one pixel covers at zoom 0. */
 export const metresPerPixel = (tileSize: number): number => (2 * HALF_WORLD) / tileSize

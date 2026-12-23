@@ -78,11 +78,13 @@ function LayerList({ service, chosen, onChange }: LayerListProps) {
       const text = [title, name, ...groups].join(' ').toLowerCase()
       return words.every(word => text.includes(word))
     })
-  const full = chosen.length >= service.layerLimit
+  const single = service.layerLimit === 1
+  const full = !single && chosen.length >= service.layerLimit
   const isChosen = (index: number) => chosen.some(({ layer }) => layer === index)
 
   function toggle(index: number) {
-    onChange(isChosen(index) ? chosen.filter(({ layer }) => layer !== index) : [...chosen, { layer: index, style: '' }])
+    if (isChosen(index)) onChange(chosen.filter(({ layer }) => layer !== index))
+    else onChange([...(single ? [] : chosen), { layer: index, style: '' }])
   }
 
   return (
@@ -114,7 +116,8 @@ function LayerList({ service, chosen, onChange }: LayerListProps) {
                   className={`flex items-start gap-2 px-3 py-1.5 text-sm ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                 >
                   <input
-                    type="checkbox"
+                    type={single ? 'radio' : 'checkbox'}
+                    name={single ? `${id}-layer` : undefined}
                     checked={isChosen(index)}
                     disabled={disabled}
                     onChange={() => toggle(index)}
@@ -149,7 +152,7 @@ function LayerList({ service, chosen, onChange }: LayerListProps) {
         {matches.length === 0 && t('mapService.noMatch')}
         {matches.length > SHOWN_LAYERS && t('mapService.more', { count: matches.length - SHOWN_LAYERS })}
       </p>
-      {full && (
+      {(single || full) && (
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {t('mapService.limit', { count: service.layerLimit })}
         </p>
