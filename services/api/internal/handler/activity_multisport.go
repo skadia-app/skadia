@@ -154,6 +154,11 @@ func (h *Handler) GroupActivities(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusConflict, "Conflict", database.ErrActivityAlreadyGrouped.Error(), r.URL.Path)
 			return
 		}
+		if errors.Is(err, database.ErrActivityInRecordingGroup) {
+			httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrActivityInRecordingGroup.Error(),
+				"activity_in_recording_group", r.URL.Path)
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "one or more activities not found", r.URL.Path)
 			return

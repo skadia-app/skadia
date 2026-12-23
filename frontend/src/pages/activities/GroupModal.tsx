@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { apiFetch } from '@/lib/auth'
+import { ApiError, apiClient } from '@/api/client'
 
 // Group modal.
 export function GroupModal({
@@ -21,23 +21,18 @@ export function GroupModal({
     setLoading(true)
     setError(null)
     try {
-      const resp = await apiFetch('/api/v1/activities/group', {
+      const parent = await apiClient<{ id: string }>('/activities/group', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           activity_ids: activityIds,
           title: title.trim() || t('activities.groupModal.defaultTitle'),
-        }),
+        },
       })
-      if (!resp.ok) {
-        const text = await resp.text()
-        setError(t('activities.groupModal.error', { status: resp.status, message: text }))
-        return
-      }
-      const parent = (await resp.json()) as { id: string }
       onGrouped(parent.id)
     } catch (e) {
-      setError(String(e))
+      if (!(e instanceof ApiError)) setError(String(e))
+      else if (e.json?.code === 'activity_in_recording_group') setError(t('activities.groupModal.severalRecordings'))
+      else setError(t('activities.groupModal.error', { status: e.status, message: e.body }))
     } finally {
       setLoading(false)
     }

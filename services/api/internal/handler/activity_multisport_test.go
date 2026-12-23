@@ -472,6 +472,60 @@ func TestGroupActivitiesWaitsForMultisportLock(t *testing.T) {
 	}
 }
 
+// An outing recorded by several devices is one activity; making one of its
+// recordings a leg would put it into two outings.
+func TestGroupActivitiesRejectsGroupedRecordings(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	other := uuid.NewString()
+	if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO activities (id, user_id, sport_type, started_at)
+		VALUES ($1, $2, 'running', $3)`, other, userID, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.CreateRecordingGroup(t.Context(), userID, []string{ids[0], other}, ids[0], ""); err != nil {
+		t.Fatal(err)
+	}
+	w := requestMultisportGroup(t, h, userID, ids)
+	var problem model.ProblemDetail
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusConflict || problem.Code != "activity_in_recording_group" {
+		t.Errorf("status = %d, code = %q; want 409 activity_in_recording_group", w.Code, problem.Code)
+	}
+	var count, legs int
+	if err := h.DB.Pool.QueryRow(t.Context(), `SELECT count(*), count(parent_id) FROM activities WHERE user_id = $1`,
+		userID).Scan(&count, &legs); err != nil || count != 3 || legs != 0 {
+		t.Errorf("activities = %d, legs = %d, err = %v; want 3 and none", count, legs, err)
+	}
+}
+
+func TestRecordingGroupsRejectMultisportLegs(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	if w := requestMultisportGroup(t, h, userID, ids); w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body)
+	}
+	others := []string{uuid.NewString(), uuid.NewString()}
+	for _, id := range others {
+		if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO activities (id, user_id, sport_type, started_at)
+			VALUES ($1, $2, 'running', $3)`, id, userID, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.DB.CreateRecordingGroup(t.Context(), userID, []string{ids[0], others[0]}, "", ""); !errors.Is(err, database.ErrMultisportLeg) {
+		t.Errorf("new group with a leg = %v, want ErrMultisportLeg", err)
+	}
+	group, err := h.DB.CreateRecordingGroup(t.Context(), userID, others, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.AddRecordingGroupMember(t.Context(), group.ID, ids[0]); !errors.Is(err, database.ErrMultisportLeg) {
+		t.Errorf("leg added to a group = %v, want ErrMultisportLeg", err)
+	}
+	if code := doAddGroupMember(t, h, userID, group.ID, ids[0]); code != http.StatusConflict {
+		t.Errorf("leg added over the API: status = %d, want 409", code)
+	}
+}
+
 func TestGroupActivitiesRejectsAlreadyGroupedChildren(t *testing.T) {
 	for _, mixed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) {
@@ -560,5 +614,47 @@ func TestGroupActivitiesConcurrentSelectionConflicts(t *testing.T) {
 	}
 	if parents != 1 || linked != 2 {
 		t.Errorf("parents=%d linked children=%d; want 1/2", parents, linked)
+	}
+}
+
+// The activity becomes a leg while the request to add it to a group runs.
+func TestAddGroupMemberWaitsForNewMultisportLeg(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	others := []string{uuid.NewString(), uuid.NewString()}
+	for _, id := range others {
+		if _, err := h.DB.Pool.Exec(t.Context(), `INSERT INTO activities (id, user_id, sport_type, started_at)
+			VALUES ($1, $2, 'running', $3)`, id, userID, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	group, err := h.DB.CreateRecordingGroup(t.Context(), userID, others, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), `UPDATE activities SET parent_id = $1 WHERE id = $2`, ids[1], ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	status := make(chan int, 1)
+	go func() { status <- doAddGroupMember(t, h, userID, group.ID, ids[0]) }()
+	for blocked, deadline := false, time.Now().Add(20*time.Second); !blocked; time.Sleep(10 * time.Millisecond) {
+		if err := h.DB.Pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`,
+			int32(tx.Conn().PgConn().PID())).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the request never waited for the new leg")
+		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-status; code != http.StatusConflict {
+		t.Errorf("status = %d, want 409", code)
 	}
 }

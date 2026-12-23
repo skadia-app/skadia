@@ -603,6 +603,10 @@ func (db *DB) beginMultisportGroupTx(ctx context.Context, userID string) (pgx.Tx
 // ErrActivityAlreadyGrouped means a selected activity already has a parent.
 var ErrActivityAlreadyGrouped = errors.New("one or more activities already belong to a group")
 
+// ErrActivityInRecordingGroup means a selected activity is one of several
+// recordings of the same outing. See ErrMultisportLeg for the other direction.
+var ErrActivityInRecordingGroup = errors.New("one or more activities are part of a recording group")
+
 // CreateMultisportGroup commits the parent, owned child links and aggregated
 // metrics together. The locked selection must still contain every requested ID.
 func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity, activityIDs []string) error {
@@ -641,6 +645,14 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 		if child.StartedAt.Before(parent.StartedAt) {
 			parent.StartedAt = child.StartedAt
 		}
+	}
+	var inRecordingGroup bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM recording_group_members WHERE activity_id = ANY($1::uuid[]))`, activityIDs).Scan(&inRecordingGroup); err != nil {
+		return err
+	}
+	if inRecordingGroup {
+		return ErrActivityInRecordingGroup
 	}
 	if err := insertMultisportParent(ctx, tx, parent); err != nil {
 		return err
