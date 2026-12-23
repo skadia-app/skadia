@@ -656,6 +656,12 @@ func (h *Handler) runFusionPass(ctx context.Context, jobID, userID string) error
 			}
 			// Non-fatal: clique integration does not fail the job.
 			slog.Warn("fusion queue compute: clique integration failed", "error", err)
+			if errors.Is(err, database.ErrFusionOperationInProgress) {
+				// The pass counts as computed, so nothing would group the rest.
+				if err := h.DB.InvalidateFusionCache(ctx, userID); err != nil {
+					slog.Warn("fusion queue compute: repeat of the grouping not requested", "error", err)
+				}
+			}
 		}
 	}
 	return nil
@@ -807,95 +813,12 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 
 	cliques := fusion.BuildCliques(filtered, threshold)
 
-	// Collect all activity IDs across all cliques for a single batch membership lookup.
-	allCliqueIDs := make([]string, 0)
-	for _, clique := range cliques {
-		if len(clique) >= 2 {
-			allCliqueIDs = append(allCliqueIDs, clique...)
-		}
+	sets := make([][]string, len(cliques))
+	for i, clique := range cliques {
+		sets[i] = clique
 	}
-	if len(allCliqueIDs) == 0 {
-		return nil
-	}
-
-	// Single query: activity_id → *RecordingGroup for all clique members.
-	membershipMap, err := h.DB.GetRecordingGroupsForActivities(ctx, allCliqueIDs)
-	if err != nil {
-		return fmt.Errorf("batch load recording group memberships: %w", err)
-	}
-
-	// Snapshot is_group_secondary only for activities whose group changes in
-	// this run: members of new groups and the new members of extended groups
-	// (the snapshot adds the current members of their groups). Unchanged
-	// cliques are skipped, so steady-state runs take no snapshot at all.
-	changingIDs := make([]string, 0)
-	for _, clique := range cliques {
-		if len(clique) < 2 {
-			continue
-		}
-		var newMembers []string
-		groupedMember := ""
-		for _, memberID := range clique {
-			if membershipMap[memberID] == nil {
-				newMembers = append(newMembers, memberID)
-			} else if groupedMember == "" {
-				groupedMember = memberID
-			}
-		}
-		if len(newMembers) == 0 {
-			continue
-		}
-		changingIDs = append(changingIDs, newMembers...)
-		if groupedMember != "" {
-			// Same group the loop below extends; the snapshot adds its members.
-			changingIDs = append(changingIDs, groupedMember)
-		}
-	}
-	if len(changingIDs) > 0 {
-		flagsBefore, err := database.SnapshotRecordingGroupFlags(ctx, h.DB.Pool, userID, nil, changingIDs)
-		if err != nil {
-			return fmt.Errorf("snapshot recording group flags: %w", err)
-		}
-		// Detached from the job context: the refresh must finish even when the
-		// compute job ends or is cancelled right after this function returns.
-		defer h.DB.ScheduleRecordingGroupFlagRefresh(flagsBefore, "source", "clique integration")
-	}
-
-	for _, clique := range cliques {
-		if len(clique) < 2 {
-			continue
-		}
-
-		// Prüfen ob eines der Clique-Mitglieder bereits in einer Gruppe ist.
-		var existingGroup *database.RecordingGroup
-		for _, memberID := range clique {
-			if g := membershipMap[memberID]; g != nil {
-				existingGroup = g
-				break
-			}
-		}
-
-		if existingGroup != nil {
-			// Extend the group with the clique members it lacks. For an
-			// automatically chosen primary the membership trigger applies the
-			// rule again; a user or legacy choice stays. The flag snapshot
-			// above holds every current member, so a changed primary is
-			// refreshed too.
-			for _, memberID := range clique {
-				if membershipMap[memberID] == nil {
-					if err := h.DB.AddRecordingGroupMember(ctx, existingGroup.ID, memberID); err != nil {
-						slog.Warn("clique integration: add member failed", "group_id", existingGroup.ID, "activity_id", memberID, "error", err)
-					}
-				}
-			}
-		} else {
-			// Create a new group. The membership trigger chooses the primary
-			// with the automatic rule (fn_recording_group_pick_primary).
-			members := []string(clique)
-			if _, err := h.DB.CreateRecordingGroup(ctx, userID, members, "", ""); err != nil {
-				slog.Warn("clique integration: create recording group failed", "error", err)
-			}
-		}
+	if _, err := h.DB.GroupMatchingRecordings(ctx, userID, sets); err != nil {
+		return fmt.Errorf("group matching recordings: %w", err)
 	}
 	return nil
 }

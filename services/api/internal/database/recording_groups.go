@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -117,6 +118,9 @@ type RecordingGroupWithMembers struct {
 // not one of the members, the trigger replaces it with the rule's choice and
 // the origin becomes PrimaryChoiceAuto. Either way the returned group is read
 // back after the commit and reflects the stored primary and origin.
+//
+// It neither takes the per-user fusion lock nor checks who owns the members;
+// the tests set up groups with it. GroupMatchingRecordings does both.
 func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberActivityIDs []string, primaryActivityID string, sportType string) (*RecordingGroup, error) {
 	if len(memberActivityIDs) < 2 {
 		return nil, fmt.Errorf("recording group requires at least 2 members, got %d", len(memberActivityIDs))
@@ -128,8 +132,33 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if err := rejectMultisportLegsTx(ctx, tx, memberActivityIDs); err != nil {
+	groupID, err := createRecordingGroupTx(ctx, tx, userID, memberActivityIDs, primaryActivityID, sportType)
+	if err != nil {
 		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit recording group: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, userID)
+
+	// The membership trigger settles the primary and its origin at commit;
+	// return the stored state.
+	stored, err := db.GetRecordingGroup(ctx, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil {
+		return nil, fmt.Errorf("recording group %s dissolved at commit", groupID)
+	}
+	return stored, nil
+}
+
+// createRecordingGroupTx inserts a group with its members in tx, as described
+// at CreateRecordingGroup, and queues a re-check of the members' totals. The
+// caller calls StartQueuedRecompute for the user after the commit.
+func createRecordingGroupTx(ctx context.Context, tx pgx.Tx, userID string, memberActivityIDs []string, primaryActivityID string, sportType string) (string, error) {
+	if err := rejectMultisportLegsTx(ctx, tx, memberActivityIDs); err != nil {
+		return "", err
 	}
 
 	var groupID string
@@ -144,16 +173,18 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 		sportTypeArg = sportType
 	}
 
-	err = tx.QueryRow(ctx,
+	err := tx.QueryRow(ctx,
 		`INSERT INTO recording_groups (user_id, primary_activity_id, sport_type, primary_choice)
 		 VALUES ($1, $2, $3, $4)
 		 RETURNING id`,
 		userID, primaryArg, sportTypeArg, primaryChoice,
 	).Scan(&groupID)
 	if err != nil {
-		return nil, fmt.Errorf("insert recording group: %w", err)
+		return "", fmt.Errorf("insert recording group: %w", err)
 	}
 
+	// Every writer of members inserts them in the same order.
+	memberActivityIDs = slices.Sorted(slices.Values(memberActivityIDs))
 	batch := &pgx.Batch{}
 	for _, actID := range memberActivityIDs {
 		batch.Queue(
@@ -165,34 +196,17 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 	for i := range memberActivityIDs {
 		if _, err := br.Exec(); err != nil {
 			br.Close() //nolint:errcheck
-			return nil, fmt.Errorf("insert member %d: %w", i, err)
+			return "", fmt.Errorf("insert member %d: %w", i, err)
 		}
 	}
 	if err := br.Close(); err != nil {
-		return nil, fmt.Errorf("close member batch: %w", err)
+		return "", fmt.Errorf("close member batch: %w", err)
 	}
 	// Group membership is a check input of the members' totals.
-	recheckUsers, err := enqueueValueRecheckIDsTx(ctx, tx, memberActivityIDs, false)
-	if err != nil {
-		return nil, err
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, memberActivityIDs, false); err != nil {
+		return "", err
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit recording group: %w", err)
-	}
-
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-
-	// The membership trigger settles the primary and its origin at commit;
-	// return the stored state.
-	stored, err := db.GetRecordingGroup(ctx, groupID)
-	if err != nil {
-		return nil, err
-	}
-	if stored == nil {
-		return nil, fmt.Errorf("recording group %s dissolved at commit", groupID)
-	}
-	return stored, nil
+	return groupID, nil
 }
 
 // GetRecordingGroup returns a single recording group by ID, or nil if not found.
@@ -430,75 +444,6 @@ func ReleaseMultisportLegsFromGroupsTx(ctx context.Context, tx pgx.Tx, activityI
 	return len(legs), nil
 }
 
-// addMember inserts an activity into a recording group, optionally marking it as fused.
-// Runs in its own transaction so the DEFERRABLE CONSTRAINT TRIGGER fires at commit.
-func (db *DB) addMember(ctx context.Context, groupID, activityID string, isFused bool) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	if err := rejectMultisportLegsTx(ctx, tx, []string{activityID}); err != nil {
-		return err
-	}
-	var query string
-	if isFused {
-		query = `INSERT INTO recording_group_members (group_id, activity_id, is_fused) VALUES ($1, $2, TRUE)`
-	} else {
-		query = `INSERT INTO recording_group_members (group_id, activity_id) VALUES ($1, $2)`
-	}
-	tag, err := tx.Exec(ctx, query, groupID, activityID)
-	if err != nil {
-		return fmt.Errorf("add recording group member: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("add recording group member: no rows affected")
-	}
-	recheckUsers, err := enqueueGroupValueRecheckTx(ctx, tx, groupID)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return nil
-}
-
-// AddRecordingGroupMember adds an activity to an existing recording group.
-// The DEFERRABLE CONSTRAINT TRIGGER fires at commit of the caller's transaction,
-// so this function uses its own transaction to ensure trigger execution.
-// When the group's primary origin is PrimaryChoiceAuto, the trigger applies
-// the automatic rule to the enlarged group; user and legacy choices stay.
-func (db *DB) AddRecordingGroupMember(ctx context.Context, groupID, activityID string) error {
-	return db.addMember(ctx, groupID, activityID, false)
-}
-
-// AddRecordingGroupMemberFused adds an activity to an existing recording group with is_fused = TRUE.
-// Used when a unified-timeline fusion result is added to its source group.
-// Delegates to addMemberTx after opening its own transaction (preserves behaviour
-// for callers that do not already hold a TX).
-func (db *DB) AddRecordingGroupMemberFused(ctx context.Context, groupID, activityID string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := db.addMemberTx(ctx, tx, groupID, activityID, true); err != nil {
-		return err
-	}
-	var owner string
-	if err := tx.QueryRow(ctx, `SELECT user_id::text FROM activities WHERE id = $1`, activityID).Scan(&owner); err != nil {
-		return fmt.Errorf("add recording group member: load owner: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	db.StartQueuedRecompute(ctx, owner)
-	return nil
-}
-
 // AddRecordingGroupMemberTx inserts a non-fused member inside an existing TX
 // and queues a re-check of the group's members in it. The caller owns the TX
 // and is responsible for Commit/Rollback, and calls StartQueuedRecompute
@@ -507,7 +452,7 @@ func (db *DB) AddRecordingGroupMemberTx(ctx context.Context, tx pgx.Tx, groupID,
 	return db.addMemberTx(ctx, tx, groupID, activityID, false)
 }
 
-// addMemberTx is the transaction-accepting variant of addMember. Group
+// addMemberTx inserts a member, marked as fused or not. Group
 // membership is a check input of the members' totals, so it queues a
 // re-check of the members (the new one included) in tx.
 // The caller owns the TX and is responsible for Commit/Rollback.

@@ -331,8 +331,8 @@ func TestAddRecordingGroupMember_RechoosesOnlyAutoPrimary(t *testing.T) {
 			}
 
 			newest := insertPrimaryRuleActivity(t, db, userID, longest)
-			if err := db.AddRecordingGroupMember(ctx, g.ID, newest); err != nil {
-				t.Fatalf("AddRecordingGroupMember: %v", err)
+			if _, err := db.JoinRecordingGroup(ctx, userID, g.ID, newest); err != nil {
+				t.Fatalf("JoinRecordingGroup: %v", err)
 			}
 
 			want := groupPrimaryState{before, tc.choice}

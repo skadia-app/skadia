@@ -518,7 +518,7 @@ func TestRecordingGroupsRejectMultisportLegs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.DB.AddRecordingGroupMember(t.Context(), group.ID, ids[0]); !errors.Is(err, database.ErrMultisportLeg) {
+	if _, err := h.DB.JoinRecordingGroup(t.Context(), userID, group.ID, ids[0]); !errors.Is(err, database.ErrMultisportLeg) {
 		t.Errorf("leg added to a group = %v, want ErrMultisportLeg", err)
 	}
 	if code := doAddGroupMember(t, h, userID, group.ID, ids[0]); code != http.StatusConflict {
