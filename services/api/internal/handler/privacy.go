@@ -28,6 +28,20 @@ func (h *Handler) ListPrivacyZones(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, zones)
 }
 
+// privacyZoneChange is the answer to a saved zone: the zone and the segments
+// that became private because of it.
+type privacyZoneChange struct {
+	*model.PrivacyZone
+	HiddenSegments []model.SegmentRef `json:"hidden_segments"`
+}
+
+func newPrivacyZoneChange(zone *model.PrivacyZone, hidden []model.SegmentRef) privacyZoneChange {
+	if hidden == nil {
+		hidden = []model.SegmentRef{}
+	}
+	return privacyZoneChange{PrivacyZone: zone, HiddenSegments: hidden}
+}
+
 func (h *Handler) CreatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -71,7 +85,7 @@ func (h *Handler) CreatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		req.RadiusM = 200
 	}
 
-	zone, err := h.DB.CreatePrivacyZone(r.Context(), userID, req.Name, req.Lat, req.Lng, req.RadiusM, req.Color, req.ZoneType, req.Polygon)
+	zone, hidden, err := h.DB.CreatePrivacyZone(r.Context(), userID, req.Name, req.Lat, req.Lng, req.RadiusM, req.Color, req.ZoneType, req.Polygon)
 	if err != nil {
 		slog.Error("create privacy zone failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create privacy zone", r.URL.Path)
@@ -85,7 +99,7 @@ func (h *Handler) CreatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	httputil.WriteJSON(w, http.StatusCreated, zone)
+	httputil.WriteJSON(w, http.StatusCreated, newPrivacyZoneChange(zone, hidden))
 }
 
 func (h *Handler) UpdatePrivacyZone(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +117,7 @@ func (h *Handler) UpdatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	zone, err := h.DB.UpdatePrivacyZone(r.Context(), zoneID, userID, &update)
+	zone, hidden, err := h.DB.UpdatePrivacyZone(r.Context(), zoneID, userID, &update)
 	if err != nil {
 		slog.Error("update privacy zone failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update privacy zone", r.URL.Path)
@@ -121,7 +135,7 @@ func (h *Handler) UpdatePrivacyZone(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	httputil.WriteJSON(w, http.StatusOK, zone)
+	httputil.WriteJSON(w, http.StatusOK, newPrivacyZoneChange(zone, hidden))
 }
 
 func (h *Handler) DeletePrivacyZone(w http.ResponseWriter, r *http.Request) {

@@ -43,6 +43,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- `POST` and `PUT /api/v1/privacy-zones` name the segments that became private in `hidden_segments`. Your own segments contain `zone_hidden_at` while a zone keeps them private, and `GET /api/v1/segments?zone_hidden=true` lists them.
 - Skadia asks for a confirmation when a segment that others will see lies in one of your active privacy zones: when you create, share or publish it, and when you change its course or restore an earlier version. The course and checkpoints of the segment itself count, no matter which activity they came from. The confirmation holds for one request. Without it the API returns `409` with the code `segment_publish_privacy_confirmation_required`; the field that confirms is `privacy_zone_confirmed` everywhere, and `source_activity_publish_confirmed` still works for creating and publishing.
 - Only the owner can show a segment to more people, change its course or restore an earlier version of it. Administrators can still withdraw a segment, edit its details and manage lifts from map data.
 - New segments and checkpoint courses are private until you choose another visibility. Before, they were public unless a checkpoint course came from an activity. `POST /api/v1/segments` without `visibility` now creates a private segment as well. Existing segments keep their visibility.

@@ -29,6 +29,7 @@ import (
 // every segment as private, are not scanned.
 var segmentAccessWriters = map[string]string{
 	"internal/database/segment_access.go:setSegmentAccessTx":                           "the write path itself",
+	"internal/database/segment_access.go:hideSegmentsForZoneTx":                        "adds the mark to what setSegmentAccessTx wrote",
 	"internal/database/gdpr_routes.go:deleteUserRoutePublicationsTx":                   "withdraws everything shared through the scopes of a deleted account, in the transaction that deletes it",
 	"internal/database/route_profiles.go:CreateRouteProfileSnapshotTx":                 "row of a private route snapshot, not of a segment",
 	"internal/database/route_publications.go:insertPublishedCourseProfileProjectionTx": "row of a course version created in the same transaction",
@@ -39,7 +40,7 @@ var (
 	segmentAccessTables   = `(?:public\.)?(?:segments|segment_versions|route_course_profile_projection)\b`
 	reSegmentAccessUpdate = regexp.MustCompile(`(?is)\bupdate\s+(?:only\s+)?` + segmentAccessTables + `(?:\s+(?:as\s+)?[a-z_][a-z0-9_]*)??\s+set\b`)
 	reSegmentAccessUpsert = regexp.MustCompile(`(?is)\binsert\s+into\s+` + segmentAccessTables + `.*?\bdo\s+update\s+set\b`)
-	segmentAccessColumns  = []string{"visibility", "access_scope_id", "eligibility_visibility"}
+	segmentAccessColumns  = []string{"visibility", "access_scope_id", "eligibility_visibility", "zone_hidden_at"}
 )
 
 // writesSegmentAccess reports whether an SQL literal assigns one of the access

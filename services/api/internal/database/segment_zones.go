@@ -1,10 +1,12 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -43,6 +45,128 @@ func lockZonesForNewSegmentTx(ctx context.Context, tx pgx.Tx, ownerID, visibilit
 		return nil
 	}
 	return lockPrivacyZonesTx(ctx, tx, ownerID, false)
+}
+
+// ChangePrivacyZonesTx runs change, which writes zones of the user. It is the
+// only way to write them. A new, larger, moved or enabled zone takes
+// precedence over earlier decisions: every visible segment that lies in the
+// added area becomes private, and the owner is notified. The result names
+// these segments. If any of this fails, the zones do not change either.
+func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change func(pgx.Tx) error) ([]model.SegmentRef, error) {
+	if err := lockPrivacyZonesTx(ctx, tx, userID, true); err != nil {
+		return nil, err
+	}
+	before, err := activePrivacyZoneShapesTx(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := change(tx); err != nil {
+		return nil, err
+	}
+	after, err := activePrivacyZoneShapesTx(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	// Zones that stay as they are do not take part: overlaying them with
+	// themselves would leave slivers along their borders.
+	changed := make([][]byte, 0, len(after))
+	for zoneID, shape := range after {
+		if !bytes.Equal(before[zoneID], shape) {
+			changed = append(changed, shape)
+		}
+	}
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	// Private segments too: one of them may be about to become public.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE created_by = $1 ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
+		return nil, fmt.Errorf("lock segments of the zone owner: %w", err)
+	}
+	hidden, err := visibleSegmentsInAddedAreaTx(ctx, tx, userID, changed, slices.Collect(maps.Values(before)))
+	if err != nil || len(hidden) == 0 {
+		return nil, err
+	}
+	segmentIDs := make([]string, len(hidden))
+	for i, segment := range hidden {
+		segmentIDs[i] = segment.ID
+	}
+	if err := hideSegmentsForZoneTx(ctx, tx, segmentIDs); err != nil {
+		return nil, err
+	}
+	if err := NotifyUserKeyed(ctx, tx, userID, "privacy", "Segments are private now",
+		fmt.Sprintf("Segments in a private zone that are no longer shown to others: %d", len(hidden)),
+		"notifications.privacy.segmentsHidden", map[string]any{"count": len(hidden)}); err != nil {
+		return nil, err
+	}
+	return hidden, nil
+}
+
+// changePrivacyZones is ChangePrivacyZonesTx in a transaction of its own.
+func (db *DB) changePrivacyZones(ctx context.Context, userID string, change func(pgx.Tx) error) ([]model.SegmentRef, error) {
+	var hidden []model.SegmentRef
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var err error
+		hidden, err = ChangePrivacyZonesTx(ctx, tx, userID, change)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return hidden, nil
+}
+
+func activePrivacyZoneShapesTx(ctx context.Context, tx pgx.Tx, userID string) (map[string][]byte, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, ST_AsEWKB(skadia_privacy_zone_shape(zone_type, polygon, center, radius_m))
+		FROM user_privacy_zones
+		WHERE user_id = $1
+		  AND is_active
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("load privacy zone shapes: %w", err)
+	}
+	shapes := map[string][]byte{}
+	var zoneID string
+	var shape []byte
+	if _, err := pgx.ForEachRow(rows, []any{&zoneID, &shape}, func() error {
+		shapes[zoneID] = shape
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("load privacy zone shapes: %w", err)
+	}
+	return shapes, nil
+}
+
+// visibleSegmentsInAddedAreaTx finds the segments others can see that lie in
+// the changed zones, but outside of all zones there were before.
+func visibleSegmentsInAddedAreaTx(ctx context.Context, tx pgx.Tx, userID string, changed, before [][]byte) ([]model.SegmentRef, error) {
+	rows, err := tx.Query(ctx, `
+		WITH area AS MATERIALIZED (
+			SELECT ST_CollectionExtract(ST_Difference(
+				(SELECT ST_Union(ST_GeomFromEWKB(zone)) FROM unnest($2::bytea[]) zone),
+				COALESCE((SELECT ST_Union(ST_GeomFromEWKB(zone)) FROM unnest($3::bytea[]) zone), ST_GeomFromText('POLYGON EMPTY', 4326))
+			), 3) AS added
+		)
+		SELECT s.id::text, s.name
+		FROM area
+		JOIN segments s ON s.created_by = $1
+		WHERE COALESCE(s.visibility, 'public') <> 'private'
+		  AND NOT `+importedLiftSQL("s")+`
+		  AND skadia_segment_touches(s.id, area.added)
+		ORDER BY s.name, s.id
+	`, userID, changed, before)
+	if err != nil {
+		return nil, fmt.Errorf("find segments in the added zone area: %w", err)
+	}
+	segments, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.SegmentRef, error) {
+		var segment model.SegmentRef
+		err := row.Scan(&segment.ID, &segment.Name)
+		return segment, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("find segments in the added zone area: %w", err)
+	}
+	return segments, nil
 }
 
 // authorizeSegmentExposureTx locks a segment for a step that shows it to more

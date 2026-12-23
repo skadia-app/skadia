@@ -1006,6 +1006,79 @@ func performSegmentRequest(t *testing.T, r http.Handler, method, target, body, u
 	return rec
 }
 
+// Once a new zone hides a segment, every address answers other accounts as if
+// the segment did not exist. An admin still sees it, but not why it is private.
+func TestSegmentHiddenByPrivacyZoneIsGoneForOthers(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	r := chi.NewRouter()
+	r.Get("/api/v1/segments", h.ListSegments)
+	r.Get("/api/v1/segments/{id}", h.GetSegment)
+	r.Get("/api/v1/segments/{id}/leaderboard", h.GetSegmentLeaderboard)
+	r.Get("/api/v1/segments/{id}/export", h.ExportSegment)
+	r.Post("/api/v1/segments/export", h.ExportSegments)
+	ownerID, strangerID, adminID := insertTestUser(t, pool), insertTestUser(t, pool), insertTestUser(t, pool)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, ownerID)
+	})
+	segment, err := h.DB.CreateSegment(t.Context(), ownerID, &model.SegmentCreate{
+		Name: "zone-hidden", SportGroup: "bike", SegmentType: "standard", Visibility: "public",
+		GeoJSONTrack: `{"type":"LineString","coordinates":[[7,47],[7.001,47.001]]}`,
+	})
+	if err != nil {
+		t.Fatalf("CreateSegment: %v", err)
+	}
+	request := func(viewerID string, isAdmin bool, method, target, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req.WithContext(withUserAndAdmin(req.Context(), viewerID, isAdmin)))
+		return rec
+	}
+	check := func(step, viewerID string, isAdmin, visible, marked bool) {
+		t.Helper()
+		one := "/api/v1/segments/" + segment.ID
+		for _, target := range []string{one, one + "/leaderboard", one + "/export?format=geojson"} {
+			rec := request(viewerID, isAdmin, http.MethodGet, target, "")
+			want := http.StatusNotFound
+			if visible {
+				want = http.StatusOK
+			}
+			if rec.Code != want {
+				t.Errorf("%s: GET %s = %d, want %d", step, target, rec.Code, want)
+			}
+			if got := strings.Contains(rec.Body.String(), "zone_hidden_at"); got != (marked && target == one) {
+				t.Errorf("%s: GET %s tells about the zone: %t", step, target, got)
+			}
+		}
+		rec := request(viewerID, isAdmin, http.MethodGet, "/api/v1/segments?limit=-1&name=zone-hidden", "")
+		var list model.ListSegmentsResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("%s: list: %v", step, err)
+		}
+		if got := segmentListContains(list.Segments, segment.ID); got != visible {
+			t.Errorf("%s: listed = %t, want %t", step, got, visible)
+		}
+		if got := strings.Contains(rec.Body.String(), "zone_hidden_at"); got != marked {
+			t.Errorf("%s: list tells about the zone: %t", step, got)
+		}
+		rec = request(viewerID, isAdmin, http.MethodPost, "/api/v1/segments/export", `{"ids":["`+segment.ID+`"],"format":"geojson"}`)
+		archive, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+		if err != nil {
+			t.Fatalf("%s: export: %v", step, err)
+		}
+		if got := len(archive.File) > 0; got != visible {
+			t.Errorf("%s: exported = %t, want %t", step, got, visible)
+		}
+	}
+	check("before, other account", strangerID, false, true, false)
+	if _, hidden, err := h.DB.CreatePrivacyZone(t.Context(), ownerID, "Zone", 47, 7, 50, model.DefaultPrivacyZoneColor, "circle", nil); err != nil || len(hidden) != 1 {
+		t.Fatalf("CreatePrivacyZone = %v, %v", hidden, err)
+	}
+	check("after, other account", strangerID, false, false, false)
+	check("after, admin", adminID, true, true, false)
+	check("after, owner", ownerID, false, true, true)
+}
+
 func insertActivePrivacyZone(t *testing.T, pool *pgxpool.Pool, userID, centerWKT string, radiusM int) string {
 	t.Helper()
 	var id string

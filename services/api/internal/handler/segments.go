@@ -52,6 +52,7 @@ func (h *Handler) ListSegments(w http.ResponseWriter, r *http.Request) {
 		Surface:                   r.URL.Query().Get("surface"),
 		ElevationKind:             r.URL.Query().Get("elevation_kind"),
 		VisibilityFilter:          r.URL.Query().Get("visibility"),
+		ZoneHidden:                r.URL.Query().Get("zone_hidden") == "true",
 		DifficultyMatch:           r.URL.Query().Get("difficulty_match"),
 		CourseKind:                r.URL.Query().Get("course_kind"),
 		IncludeControlMapFeatures: r.URL.Query().Get("include_control_map_features") == "true",

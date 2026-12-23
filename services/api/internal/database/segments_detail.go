@@ -93,7 +93,7 @@ func (db *DB) GetSegmentWithOptions(ctx context.Context, segmentID, userID strin
                            SELECT 1 FROM segment_favorites sf
                            WHERE sf.segment_id = s.id AND sf.user_id = NULLIF($2::text, '')::uuid
                        ) AS is_favorite,
-                       s.visibility, s.access_scope_id,
+                       s.visibility, s.access_scope_id, `+ownZoneHiddenSQL("s", "NULLIF($2::text, '')::uuid")+`,
                        `+governanceEffectiveReportPermissionsSQL("course", "s.id", "NULLIF($2::text, '')::uuid")+` AS effective_permissions,
                        s.route_hash, s.created_at,
                        %s AS track_geojson,

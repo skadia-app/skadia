@@ -18,6 +18,10 @@ func (db *DB) ListSegments(ctx context.Context, p model.ListSegmentsParams) (*mo
 	if p.Limit == 0 {
 		p.Limit = 50
 	}
+	if p.ZoneHidden && p.CourseKind == "" && len(p.CourseKinds) == 0 {
+		// The owner asks for everything a zone took back.
+		p.CourseKinds = []string{string(model.CourseKindLine), string(model.CourseKindCheckpointSequence)}
+	}
 	q := newSegmentListQuery(p)
 	query := q.build(p)
 	rows, err := db.Pool.Query(ctx, query, q.args...)
@@ -80,7 +84,7 @@ func scanReadSegment(row pgx.Row, extra ...any) (model.Segment, error) {
 		&s.DistanceM, &s.ElevationGainM,
 		&s.EffortCount, &s.AthleteCount,
 		&s.RiddenCount, &s.IsFavorite,
-		&s.Visibility, &s.AccessScopeID, &s.EffectivePermissions, &s.RouteHash, &s.CreatedAt,
+		&s.Visibility, &s.AccessScopeID, &s.ZoneHiddenAt, &s.EffectivePermissions, &s.RouteHash, &s.CreatedAt,
 		&s.TrackGeoJSON,
 		&s.TerrainType, &s.ClimbType, &s.ElevationKind,
 		&s.Bidirectional, &s.CourseKind, &controlSummaryJSON,
@@ -181,7 +185,7 @@ SELECT s.id, s.created_by, s.name, s.description, s.sport_group,
 	}
 	selectCols += `
        (uf.segment_id IS NOT NULL) AS is_favorite,
-       s.visibility, s.access_scope_id,
+       s.visibility, s.access_scope_id, ` + ownZoneHiddenSQL("s", "$1::uuid") + `,
        ` + governanceEffectiveReportPermissionsSQL("course", "s.id", "$1::uuid") + ` AS effective_permissions,
        s.route_hash, s.created_at,`
 
@@ -298,6 +302,9 @@ func (q *segmentListQuery) in(values []string) string {
 
 func (q *segmentListQuery) courseFilters(p model.ListSegmentsParams) string {
 	var where string
+	if p.ZoneHidden {
+		where += " AND " + ownZoneHiddenSQL("s", "$1::uuid") + " IS NOT NULL"
+	}
 	if p.SportGroup != "" {
 		where += " AND s.sport_group = " + q.args.bind(p.SportGroup)
 	}

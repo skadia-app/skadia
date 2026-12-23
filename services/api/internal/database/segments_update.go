@@ -79,6 +79,7 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 type segmentUpdateState struct {
 	ownerID       string
 	mapLift       bool
+	zoneHidden    bool
 	visibility    string
 	accessScopeID *string
 	segmentType   string
@@ -93,12 +94,12 @@ func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID st
 	var state segmentUpdateState
 	var predicates []byte
 	err := tx.QueryRow(ctx, `
-		SELECT s.created_by, `+importedLiftSQL("s")+`, COALESCE(s.visibility, 'public'), s.access_scope_id,
+		SELECT s.created_by, `+importedLiftSQL("s")+`, s.zone_hidden_at IS NOT NULL, COALESCE(s.visibility, 'public'), s.access_scope_id,
 		       s.segment_type, s.segment_type_meta, s.allowed_predicates, s.bidirectional
 		FROM segments s
 		WHERE s.id = $1 AND ($3 OR s.created_by = $2)
 		FOR UPDATE
-	`, segmentID, userID, isAdmin).Scan(&state.ownerID, &state.mapLift, &state.visibility, &state.accessScopeID,
+	`, segmentID, userID, isAdmin).Scan(&state.ownerID, &state.mapLift, &state.zoneHidden, &state.visibility, &state.accessScopeID,
 		&state.segmentType, &state.typeMeta, &predicates, &state.bidirectional)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -127,6 +128,10 @@ func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx,
 		accessScopeID = nil
 	}
 	if visibility == s.visibility && equalStringPtr(accessScopeID, s.accessScopeID) {
+		// The owner keeps a segment private that a privacy zone made private.
+		if s.zoneHidden && update.Visibility != nil && s.ownerID == actorID {
+			return false, setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
+		}
 		return false, nil
 	}
 	if visibility != "private" && s.visibility != "public" && s.ownerID != actorID && !s.mapLift {

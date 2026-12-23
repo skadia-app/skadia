@@ -61,30 +61,20 @@ func (db *DB) ListPrivacyZones(ctx context.Context, userID string) ([]model.Priv
 	return zones, nil
 }
 
-// CreatePrivacyZone creates a new private zone.
+// CreatePrivacyZone creates a new private zone and returns it together with
+// the segments that became private (ChangePrivacyZonesTx).
 // zoneType is 'circle' or 'polygon'. polygonGeoJSON is the GeoJSON string for polygon zones (nil for circles).
-func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, lng float64, radiusM int, color string, zoneType string, polygonGeoJSON *string) (*model.PrivacyZone, error) {
+func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, lng float64, radiusM int, color string, zoneType string, polygonGeoJSON *string) (*model.PrivacyZone, []model.SegmentRef, error) {
 	var zone *model.PrivacyZone
-	err := db.withZoneCreation(ctx, userID, func(tx pgx.Tx) error {
+	hidden, err := db.changePrivacyZones(ctx, userID, func(tx pgx.Tx) error {
 		var err error
 		zone, err = createPrivacyZoneOn(ctx, tx, userID, name, lat, lng, radiusM, color, zoneType, polygonGeoJSON)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return zone, nil
-}
-
-// Share the importer's name-check lock with manual creation. Manual edits
-// may still use the same name as another zone.
-func (db *DB) withZoneCreation(ctx context.Context, userID string, create func(pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		if err := lockPrivacyZonesTx(ctx, tx, userID, true); err != nil {
-			return err
-		}
-		return create(tx)
-	})
+	return zone, hidden, nil
 }
 
 func createPrivacyZoneOn(ctx context.Context, q rowQuerier, userID, name string, lat, lng float64, radiusM int, color string, zoneType string, polygonGeoJSON *string) (*model.PrivacyZone, error) {
@@ -115,7 +105,7 @@ func createPrivacyZoneOn(ctx context.Context, q rowQuerier, userID, name string,
 // name may legitimately refer to a manually edited or disabled zone.
 func (db *DB) ImportPrivacyZones(ctx context.Context, userID string, zones []model.PrivacyZone) (int, error) {
 	created := 0
-	err := db.withZoneCreation(ctx, userID, func(tx pgx.Tx) error {
+	_, err := db.changePrivacyZones(ctx, userID, func(tx pgx.Tx) error {
 		for _, zone := range zones {
 			exists, err := privacyZoneExistsByName(ctx, tx, userID, zone.Name)
 			if err != nil {
@@ -138,8 +128,9 @@ func (db *DB) ImportPrivacyZones(ctx context.Context, userID string, zones []mod
 	return created, nil
 }
 
-// UpdatePrivacyZone updates an existing privacy zone.
-func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, update *model.PrivacyZoneUpdate) (*model.PrivacyZone, error) {
+// UpdatePrivacyZone updates an existing privacy zone and returns it together
+// with the segments that became private (ChangePrivacyZonesTx).
+func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, update *model.PrivacyZoneUpdate) (*model.PrivacyZone, []model.SegmentRef, error) {
 	var sets []string
 	var args []any
 	argIdx := 3
@@ -181,7 +172,8 @@ func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, upda
 	}
 
 	if len(sets) == 0 {
-		return db.getPrivacyZone(ctx, zoneID, userID)
+		zone, err := db.getPrivacyZone(ctx, zoneID, userID)
+		return zone, nil, err
 	}
 
 	query := fmt.Sprintf(`
@@ -191,14 +183,19 @@ func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, upda
 		strings.Join(sets, ", "),
 	)
 
-	z, err := scanPrivacyZone(db.Pool.QueryRow(ctx, query, args...))
+	var zone model.PrivacyZone
+	hidden, err := db.changePrivacyZones(ctx, userID, func(tx pgx.Tx) error {
+		var err error
+		zone, err = scanPrivacyZone(tx.QueryRow(ctx, query, args...))
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("update privacy zone: %w", err)
+		return nil, nil, fmt.Errorf("update privacy zone: %w", err)
 	}
-	return &z, nil
+	return &zone, hidden, nil
 }
 
 func (db *DB) getPrivacyZone(ctx context.Context, zoneID, userID string) (*model.PrivacyZone, error) {
@@ -219,17 +216,20 @@ func (db *DB) getPrivacyZone(ctx context.Context, zoneID, userID string) (*model
 
 // DeletePrivacyZone deletes a privacy zone.
 func (db *DB) DeletePrivacyZone(ctx context.Context, zoneID, userID string) error {
-	result, err := db.Pool.Exec(ctx,
-		`DELETE FROM user_privacy_zones WHERE id = $1 AND user_id = $2`,
-		zoneID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("delete privacy zone: %w", err)
-	}
-	if result.RowsAffected() == 0 {
-		return fmt.Errorf("privacy zone not found")
-	}
-	return nil
+	_, err := db.changePrivacyZones(ctx, userID, func(tx pgx.Tx) error {
+		result, err := tx.Exec(ctx,
+			`DELETE FROM user_privacy_zones WHERE id = $1 AND user_id = $2`,
+			zoneID, userID,
+		)
+		if err != nil {
+			return fmt.Errorf("delete privacy zone: %w", err)
+		}
+		if result.RowsAffected() == 0 {
+			return errors.New("privacy zone not found")
+		}
+		return nil
+	})
+	return err
 }
 
 // privacyMaskSQL returns track_public for the SQL expressions track and zones
