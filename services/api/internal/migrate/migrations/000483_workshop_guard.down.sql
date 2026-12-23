@@ -1,0 +1,10 @@
+DROP TRIGGER workshop_guard ON gear;
+DROP TRIGGER workshop_guard ON gear_components;
+DROP TRIGGER workshop_guard ON gear_component_swap_events;
+DROP TRIGGER workshop_guard ON gear_service_intervals;
+DROP TRIGGER workshop_guard ON gear_service_events;
+DROP TRIGGER workshop_guard ON chain_rotation_groups;
+DROP TRIGGER workshop_guard ON chain_rotation_members;
+DROP TRIGGER workshop_guard ON component_assignments;
+DROP FUNCTION workshop_guard_history();
+DROP FUNCTION workshop_require_legacy(uuid);
