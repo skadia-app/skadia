@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -155,7 +154,7 @@ type BestEffort struct {
 }
 
 // BestEffortRanked is a BestEffort with a rank within the user's sport group and category.
-// Percentile is optionally populated by getEffortPercentiles (omitted when < 5 efforts exist).
+// Percentile is set in the activity detail when at least minEffortsForPercentile efforts exist.
 type BestEffortRanked struct {
 	BestEffort
 	Rank       int      `json:"rank"`
@@ -311,11 +310,23 @@ func (db *DB) DeleteBestEffortsForActivity(ctx context.Context, userID, activity
 	return nil
 }
 
-// rankingOrderExpr is the ORDER BY clause shared by all ranking queries.
-// TypeTimeLower categories have elapsed_time_s set, TypeValueHigher have value_numeric.
-const rankingOrderExpr = `
-	CASE WHEN be.elapsed_time_s IS NOT NULL THEN be.elapsed_time_s END ASC NULLS LAST,
-	CASE WHEN be.value_numeric  IS NOT NULL THEN be.value_numeric  END DESC NULLS LAST`
+// bestEffortPerformanceOrderSQL sorts the rows of best_efforts "be" within one
+// category and sport group from best to worst: time categories by
+// elapsed_time_s, power by value_numeric at the same duration, superlatives by
+// value_numeric alone. Rows that compare equal are the same performance.
+const bestEffortPerformanceOrderSQL = `be.elapsed_time_s ASC NULLS LAST, ` + bestEffortValueOrderSQL
+
+const bestEffortValueOrderSQL = `be.value_numeric DESC NULLS LAST`
+
+// bestEffortRankingOrderSQL gives every effort its own rank. Of equal
+// performances the earlier one ranks first, as nobody had beaten it.
+const bestEffortRankingOrderSQL = bestEffortPerformanceOrderSQL + bestEffortTieOrderSQL
+
+const bestEffortTieOrderSQL = `, be.achieved_at ASC, be.activity_id ASC`
+
+// bestEffortUntimedRankingOrderSQL is bestEffortRankingOrderSQL for efforts
+// that all have the same elapsed time or none.
+const bestEffortUntimedRankingOrderSQL = bestEffortValueOrderSQL + bestEffortTieOrderSQL
 
 const sharedBestEffortActivityEligibilitySQL = `
 		      AND NOT COALESCE(%s.exclude_from_stats, false)
@@ -334,11 +345,35 @@ func bestEffortActivityEligibilitySQL(activityAlias string) string {
 	)
 }
 
-// ErrBestEffortNearMissRead distinguishes a required near-miss query failure.
-var ErrBestEffortNearMissRead = errors.New("get near misses")
+// bestEffortPoolFilterSQL limits best_efforts "be" joined with activities "a"
+// to the efforts that count for rankings and comparisons: the activity is
+// eligible and the user has not excluded the effort, alone or with '__all__'.
+func bestEffortPoolFilterSQL() string {
+	return bestEffortActivityEligibilitySQL("a") + `
+		      AND NOT EXISTS (
+		          SELECT 1 FROM public.best_effort_exclusions exc
+		          WHERE exc.user_id     = be.user_id
+		            AND exc.activity_id = be.activity_id
+		            AND (exc.category   = '__all__' OR exc.category = be.category)
+		      )`
+}
 
-// ActivityBestEffortDetail contains the ranked and near-miss results, with
-// percentiles loaded only when ranked results exist.
+// bestEffortColumnsSQL lists the columns of best_efforts "be" that make up a
+// BestEffort, in the order of its fields.
+const bestEffortColumnsSQL = `be.id, be.user_id, be.activity_id, be.category, be.sport_group,
+		        be.elapsed_time_s, be.value_numeric, be.achieved_at,
+		        be.stream_start_idx, be.stream_end_idx, be.suspicious`
+
+const (
+	// bestEffortRankLimit is the last rank shown for an activity.
+	bestEffortRankLimit = 3
+	// minEffortsForPercentile is the smallest pool in which a percentile says
+	// something about an effort.
+	minEffortsForPercentile = 5
+)
+
+// ActivityBestEffortDetail contains the ranked and near-miss results.
+// Percentiles covers the ranked results.
 type ActivityBestEffortDetail struct {
 	Ranked          []BestEffortRanked
 	NearMisses      []NearMiss
@@ -353,22 +388,19 @@ func (db *DB) GetOwnedActivityBestEffortDetail(ctx context.Context, userID, acti
 	var result ActivityBestEffortDetail
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := db.withRequestTxOptions(ctx, userID, options, "", func(tx pgx.Tx, accountID string) error {
-		var err error
-		result.Ranked, err = getBestEffortsForActivity(ctx, tx, activityID, accountID)
+		placed, err := placeActivityBestEfforts(ctx, tx, activityID, accountID)
 		if err != nil {
 			return err
 		}
-		result.NearMisses, err = getNearMisses(ctx, tx, activityID, accountID)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrBestEffortNearMissRead, err)
-		}
+		result.Ranked = rankedBestEfforts(placed)
+		result.NearMisses = nearMisses(placed)
 		if len(result.Ranked) == 0 {
 			return nil
 		}
 		var percentiles map[string]float64
 		result.PercentileError, err = runReadSavepoint(ctx, tx, func(sp pgx.Tx) error {
 			var readErr error
-			percentiles, readErr = getEffortPercentiles(ctx, sp, activityID, accountID)
+			percentiles, readErr = getEffortPercentiles(ctx, sp, placed, accountID)
 			return readErr
 		})
 		if err == nil && result.PercentileError == nil {
@@ -384,64 +416,140 @@ func (db *DB) GetOwnedActivityBestEffortDetail(ctx context.Context, userID, acti
 
 // GetBestEffortsForActivity ranks the activity's stored efforts for the worker.
 // The worker must keep its pinned connection while holding the advisory lock.
-//
-// Eligibility guards applied to ranked activities:
-//
-//	(activities use hard delete — ON DELETE CASCADE handles cleanup)
-//	- sharedBestEffortActivityEligibilitySQL
-//	- No active best_effort_exclusions for (user, activity, category OR '__all__')
-//
-// Only ranks 1–3 are returned.
+// Only efforts in bestEffortPoolFilterSQL with a rank up to
+// bestEffortRankLimit are returned.
 func (db *DB) GetBestEffortsForActivity(ctx context.Context, activityID, userID string) ([]BestEffortRanked, error) {
-	return getBestEffortsForActivity(ctx, db.bestEffortExecutor(ctx), activityID, userID)
+	placed, err := placeActivityBestEfforts(ctx, db.bestEffortExecutor(ctx), activityID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return rankedBestEfforts(placed), nil
 }
 
-func getBestEffortsForActivity(ctx context.Context, q dbQueryer, activityID, userID string) ([]BestEffortRanked, error) {
-	rows, err := q.Query(ctx,
-		`WITH ranked AS (
-		    SELECT
-		        be.id,
-		        be.user_id,
-		        be.activity_id,
-		        be.category,
-		        be.sport_group,
-		        be.elapsed_time_s,
-		        be.value_numeric,
-		        be.achieved_at,
-		        be.stream_start_idx,
-		        be.stream_end_idx,
-		        be.suspicious,
-		        ROW_NUMBER() OVER (
-		            PARTITION BY be.user_id, be.sport_group, be.category
-		            ORDER BY `+rankingOrderExpr+`
-		        ) AS rank
+// placedBestEffort is one effort of an activity in its place among all
+// efforts of the account in the same category and sport group.
+type placedBestEffort struct {
+	// Rank is exact up to bestEffortRankLimit and larger for every other effort.
+	BestEffortRanked
+	// better counts the strictly better performances. It is exact for ranks up
+	// to bestEffortRankLimit.
+	better int
+	// bestOtherTimeS and bestOtherValue belong to the best effort of another
+	// activity. Both are nil if there is none.
+	bestOtherTimeS *int
+	bestOtherValue *float64
+}
+
+// placeActivityBestEffortsSQL compares each counting effort of activity $1 with
+// the best efforts of the other activities of user $2. It reads no history for
+// an activity without such efforts.
+//
+// For each effort only the first $3 rivals matter: they include the best other
+// effort, and an effort behind all of them is not ranked. An index returns
+// rivals in ranking order as long as elapsed times differ. In power and
+// superlative categories they are all the same or missing, so the index on the
+// value has to serve. "timed" tells the cases apart by the lowest and highest
+// stored elapsed time; whichever applies, the rivals are the same.
+//
+// The index narrows the read down only while few efforts share the best values:
+// efforts equal in time, or in value for the second index, are read together
+// and sorted, and efforts that do not count are read and dropped.
+func placeActivityBestEffortsSQL() string {
+	const rivalsOfOwn = `
+		        FROM public.best_efforts be
+		        JOIN public.activities a ON a.id = be.activity_id
+		        WHERE be.user_id = own.user_id
+		          AND be.category = own.category
+		          AND be.sport_group = own.sport_group
+		          AND be.activity_id <> own.activity_id`
+	return `WITH own AS MATERIALIZED (
+		    SELECT ` + bestEffortColumnsSQL + `,
+		        (SELECT low.elapsed_time_s FROM public.best_efforts low
+		         WHERE low.user_id = be.user_id AND low.category = be.category AND low.sport_group = be.sport_group
+		         ORDER BY low.elapsed_time_s LIMIT 1)
+		        IS DISTINCT FROM
+		        (SELECT high.elapsed_time_s FROM public.best_efforts high
+		         WHERE high.user_id = be.user_id AND high.category = be.category AND high.sport_group = be.sport_group
+		         ORDER BY high.elapsed_time_s DESC LIMIT 1) AS timed
 		    FROM public.best_efforts be
 		    JOIN public.activities a ON a.id = be.activity_id
-		    WHERE be.user_id = $2
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id    = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category  = '__all__' OR exc.category = be.category)
-		      )
+		    WHERE be.activity_id = $1
+		      AND be.user_id = $2
+` + bestEffortPoolFilterSQL() + `
+		),
+		rivals AS (
+		    SELECT be.*
+		    FROM own
+		    CROSS JOIN LATERAL (
+		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
+		          AND own.timed
+` + bestEffortPoolFilterSQL() + `
+		        ORDER BY ` + bestEffortRankingOrderSQL + `
+		        LIMIT $3)
+		        UNION ALL
+		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
+		          AND NOT own.timed
+` + bestEffortPoolFilterSQL() + `
+		        ORDER BY ` + bestEffortUntimedRankingOrderSQL + `
+		        LIMIT $3)
+		    ) be
+		),
+		placed AS (
+		    SELECT be.*,
+		        ROW_NUMBER() OVER (
+		            PARTITION BY be.category, be.sport_group
+		            ORDER BY ` + bestEffortRankingOrderSQL + `
+		        ) AS rank,
+		        RANK() OVER (
+		            PARTITION BY be.category, be.sport_group
+		            ORDER BY ` + bestEffortPerformanceOrderSQL + `
+		        ) - 1 AS better
+		    FROM (
+		        SELECT ` + bestEffortColumnsSQL + `, true AS is_own FROM own be
+		        UNION ALL
+		        SELECT ` + bestEffortColumnsSQL + `, false FROM rivals be
+		    ) be
 		)
-		SELECT
-		    id, user_id, activity_id, category, sport_group,
-		    elapsed_time_s, value_numeric, achieved_at,
-		    stream_start_idx, stream_end_idx, suspicious, rank
-		FROM ranked
-		WHERE activity_id = $1
-		  AND rank <= 3
-		ORDER BY category, rank`,
-		activityID, userID,
-	)
+		SELECT ` + bestEffortColumnsSQL + `, be.rank, be.better,
+		    best_other.elapsed_time_s, best_other.value_numeric
+		FROM placed be
+		LEFT JOIN placed best_other
+		    ON best_other.category = be.category
+		   AND best_other.sport_group = be.sport_group
+		   AND best_other.rank = CASE WHEN be.rank = 1 THEN 2 ELSE 1 END
+		WHERE be.is_own
+		ORDER BY be.category, be.rank, be.sport_group`
+}
+
+func placeActivityBestEfforts(ctx context.Context, q dbQueryer, activityID, userID string) ([]placedBestEffort, error) {
+	rows, err := q.Query(ctx, placeActivityBestEffortsSQL(), activityID, userID, bestEffortRankLimit)
 	if err != nil {
 		return nil, fmt.Errorf("get best efforts for activity: %w", err)
 	}
 	defer rows.Close()
 
-	return scanBestEffortRanked(rows)
+	var placed []placedBestEffort
+	for rows.Next() {
+		var p placedBestEffort
+		if err := rows.Scan(append(p.scanTargets(), &p.better, &p.bestOtherTimeS, &p.bestOtherValue)...); err != nil {
+			return nil, fmt.Errorf("scan best effort for activity: %w", err)
+		}
+		placed = append(placed, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get best efforts for activity: %w", err)
+	}
+	return placed, nil
+}
+
+func rankedBestEfforts(placed []placedBestEffort) []BestEffortRanked {
+	ranked := []BestEffortRanked{}
+	for _, p := range placed {
+		if p.Rank <= bestEffortRankLimit {
+			ranked = append(ranked, p.BestEffortRanked)
+		}
+	}
+	return ranked
 }
 
 // GetBestEffortPersonalRecords returns the top-N best effort records for a user
@@ -471,20 +579,10 @@ func getBestEffortPersonalRecords(ctx context.Context, q dbQueryer, userID strin
 	rows, err := q.Query(ctx,
 		`WITH ranked AS (
 		    SELECT
-		        be.id,
-		        be.user_id,
-		        be.activity_id,
-		        be.category,
-		        be.sport_group,
-		        be.elapsed_time_s,
-		        be.value_numeric,
-		        be.achieved_at,
-		        be.stream_start_idx,
-		        be.stream_end_idx,
-		        be.suspicious,
+		        `+bestEffortColumnsSQL+`,
 		        ROW_NUMBER() OVER (
 		            PARTITION BY be.user_id, be.sport_group, be.category
-		            ORDER BY `+rankingOrderExpr+`
+		            ORDER BY `+bestEffortRankingOrderSQL+`
 		        ) AS rank
 		    FROM public.best_efforts be
 		    JOIN public.activities a ON a.id = be.activity_id
@@ -492,13 +590,7 @@ func getBestEffortPersonalRecords(ctx context.Context, q dbQueryer, userID strin
 		      AND ($2::text = '' OR be.sport_group = $2)
 		      AND ($4::timestamptz IS NULL OR be.achieved_at >= $4)
 		      AND ($5::timestamptz IS NULL OR be.achieved_at <  $5)
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id     = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category   = '__all__' OR exc.category = be.category)
-		      )
+`+bestEffortPoolFilterSQL()+`
 		)
 		SELECT
 		    id, user_id, activity_id, category, sport_group,
@@ -798,136 +890,37 @@ type NearMiss struct {
 	PRWatts     *float64 `json:"pr_watts,omitempty"`
 }
 
-// getNearMisses returns the efforts from activityID that almost beat the user's
-// current PR (rank=1) for each category / sport-group combination.
+// nearMisses returns the efforts that almost beat the best effort of another
+// activity in the same category and sport group.
 //
 // Near-miss thresholds:
-//   - Time-based: effort is within LEAST(pr_time * 0.02, 30) seconds of the PR.
-//   - Power-based: effort is within pr_watts * 0.02 watts below the PR.
-//
-// The same eligibility guards used in GetBestEffortsForActivity apply to the
-// pool of ranked activities that determine the current PR.
-func getNearMisses(ctx context.Context, q dbQueryer, activityID, userID string) ([]NearMiss, error) {
-	rows, err := q.Query(ctx,
-		`WITH current_prs AS (
-		    -- Rank-1 effort per (user, category, sport_group), excluding the
-		    -- target activity so that an activity cannot be compared with itself.
-		    SELECT DISTINCT ON (be.category, be.sport_group)
-		        be.category,
-		        be.sport_group,
-		        be.elapsed_time_s  AS pr_time_s,
-		        be.value_numeric   AS pr_watts
-		    FROM public.best_efforts be
-		    JOIN public.activities a ON a.id = be.activity_id
-		    WHERE be.user_id = $2
-		      AND be.activity_id <> $1
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id     = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category   = '__all__' OR exc.category = be.category)
-		      )
-		    ORDER BY
-		        be.category,
-		        be.sport_group,
-		        CASE WHEN be.elapsed_time_s IS NOT NULL THEN be.elapsed_time_s END ASC NULLS LAST,
-		        CASE WHEN be.value_numeric  IS NOT NULL THEN be.value_numeric  END DESC NULLS LAST
-		),
-		my_efforts AS (
-		    SELECT
-		        be.category,
-		        be.sport_group,
-		        be.elapsed_time_s,
-		        be.value_numeric
-		    FROM public.best_efforts be
-		    JOIN public.activities a ON a.id = be.activity_id
-		    WHERE be.activity_id = $1
-		      AND be.user_id     = $2
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id     = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category   = '__all__' OR exc.category = be.category)
-		      )
-		)
-		SELECT
-		    me.category,
-		    me.sport_group,
-		    -- time-based near-miss: elapsed_time_s set, effort is slower than PR but within threshold
-		    CASE
-		        WHEN me.elapsed_time_s IS NOT NULL
-		             AND pr.pr_time_s   IS NOT NULL
-		             AND me.elapsed_time_s > pr.pr_time_s
-		             AND (me.elapsed_time_s - pr.pr_time_s) <= LEAST(pr.pr_time_s * 0.02, 30)
-		        THEN (me.elapsed_time_s - pr.pr_time_s)
-		    END AS diff_seconds,
-		    -- power-based near-miss: value_numeric set, effort is lower than PR but within threshold
-		    CASE
-		        WHEN me.value_numeric IS NOT NULL
-		             AND pr.pr_watts   IS NOT NULL
-		             AND me.value_numeric < pr.pr_watts
-		             AND (pr.pr_watts - me.value_numeric) <= pr.pr_watts * 0.02
-		        THEN (pr.pr_watts - me.value_numeric)
-		    END AS diff_watts,
-		    pr.pr_time_s,
-		    pr.pr_watts
-		FROM my_efforts me
-		JOIN current_prs pr
-		    ON pr.category   = me.category
-		   AND pr.sport_group = me.sport_group
-		WHERE
-		    -- time-based near-miss
-		    (
-		        me.elapsed_time_s IS NOT NULL
-		        AND pr.pr_time_s   IS NOT NULL
-		        AND me.elapsed_time_s > pr.pr_time_s
-		        AND (me.elapsed_time_s - pr.pr_time_s) <= LEAST(pr.pr_time_s * 0.02, 30)
-		    )
-		    OR
-		    -- power-based near-miss
-		    (
-		        me.value_numeric IS NOT NULL
-		        AND pr.pr_watts   IS NOT NULL
-		        AND me.value_numeric < pr.pr_watts
-		        AND (pr.pr_watts - me.value_numeric) <= pr.pr_watts * 0.02
-		    )
-		ORDER BY me.category, me.sport_group`,
-		activityID, userID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("get near misses: %w", err)
-	}
-	defer rows.Close()
-
-	var results []NearMiss
-	for rows.Next() {
-		var nm NearMiss
-		var diffSecondsRaw *int
-		var diffWattsRaw *float64
-		if err := rows.Scan(
-			&nm.Category,
-			&nm.SportGroup,
-			&diffSecondsRaw,
-			&diffWattsRaw,
-			&nm.PRTimeS,
-			&nm.PRWatts,
-		); err != nil {
-			return nil, fmt.Errorf("scan near miss: %w", err)
+//   - Time-based: the effort is at most 2 % and at most 30 seconds slower.
+//   - Power-based: the effort is at most 2 % lower.
+func nearMisses(placed []placedBestEffort) []NearMiss {
+	misses := []NearMiss{}
+	for _, p := range placed {
+		miss := NearMiss{
+			Category:   p.Category,
+			SportGroup: p.SportGroup,
+			PRTimeS:    p.bestOtherTimeS,
+			PRWatts:    p.bestOtherValue,
 		}
-		if diffSecondsRaw != nil {
-			nm.DiffSeconds = *diffSecondsRaw
+		if p.ElapsedTimeS != nil && p.bestOtherTimeS != nil {
+			// Whole seconds: 2 % of the record without rounding.
+			if diff := *p.ElapsedTimeS - *p.bestOtherTimeS; diff > 0 && diff <= 30 && diff*50 <= *p.bestOtherTimeS {
+				miss.DiffSeconds = diff
+			}
 		}
-		if diffWattsRaw != nil {
-			nm.DiffWatts = *diffWattsRaw
+		if p.ValueNumeric != nil && p.bestOtherValue != nil {
+			if diff := *p.bestOtherValue - *p.ValueNumeric; diff > 0 && diff <= *p.bestOtherValue*0.02 {
+				miss.DiffWatts = diff
+			}
 		}
-		results = append(results, nm)
+		if miss.DiffSeconds > 0 || miss.DiffWatts > 0 {
+			misses = append(misses, miss)
+		}
 	}
-	if results == nil {
-		results = []NearMiss{}
-	}
-	return results, rows.Err()
+	return misses
 }
 
 // EffortPercentileKey builds the composite map key used by getEffortPercentiles
@@ -937,79 +930,54 @@ func EffortPercentileKey(category, sportGroup string) string {
 	return category + ":" + sportGroup
 }
 
-// getEffortPercentiles computes the PERCENT_RANK for each best effort belonging
-// to activityID within the user's full eligible pool (same eligibility guards as
-// GetBestEffortsForActivity). Categories with fewer than 5 eligible efforts are
-// omitted — the percentile is not meaningful with too small a sample.
+// getEffortPercentiles computes the inverted percent rank of each ranked effort
+// within the user's full eligible pool: 1.0 means the best performance, 0.0 the
+// worst, and equal performances share a value. Categories with fewer than
+// minEffortsForPercentile efforts are omitted.
 //
-// Returns a map keyed by EffortPercentileKey(category, sportGroup) → percentile
-// (0.0 = worst, 1.0 = best).
-// For time-based efforts lower is better, for value-based higher is better;
-// PERCENT_RANK is inverted so that 1.0 always means "best in pool".
-func getEffortPercentiles(ctx context.Context, q dbQueryer, activityID, userID string) (map[string]float64, error) {
+// Returns a map keyed by EffortPercentileKey(category, sportGroup) → percentile.
+func getEffortPercentiles(ctx context.Context, q dbQueryer, placed []placedBestEffort, userID string) (map[string]float64, error) {
+	better := make(map[string]int)
+	var categories, sportGroups []string
+	for _, p := range placed {
+		// An effort without any measured value has no position in the pool.
+		if p.Rank > bestEffortRankLimit || (p.ElapsedTimeS == nil && p.ValueNumeric == nil) {
+			continue
+		}
+		better[EffortPercentileKey(p.Category, p.SportGroup)] = p.better
+		categories = append(categories, p.Category)
+		sportGroups = append(sportGroups, p.SportGroup)
+	}
+	result := make(map[string]float64, len(better))
+	if len(better) == 0 {
+		return result, nil
+	}
+
 	rows, err := q.Query(ctx,
-		`WITH eligible AS (
-		    SELECT
-		        be.category,
-		        be.sport_group,
-		        be.activity_id,
-		        be.elapsed_time_s,
-		        be.value_numeric
-		    FROM public.best_efforts be
-		    JOIN public.activities a ON a.id = be.activity_id
-		    WHERE be.user_id = $1
-		      AND (be.elapsed_time_s IS NOT NULL OR be.value_numeric IS NOT NULL)
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions ex
-		          WHERE ex.user_id     = be.user_id
-		            AND ex.activity_id = be.activity_id
-		            AND (ex.category   = '__all__' OR ex.category = be.category)
-		      )
-		),
-		counts AS (
-		    SELECT category, sport_group, COUNT(*) AS cnt
-		    FROM eligible
-		    GROUP BY category, sport_group
-		),
-		ranked AS (
-		    SELECT
-		        e.category,
-		        e.sport_group,
-		        e.activity_id,
-		        -- PERCENT_RANK: 0.0 = worst rank, 1.0 = best rank.
-		        -- For time-based (lower elapsed = better) we order ASC, which
-		        -- gives rank 0 to the slowest; we invert with (1 - pct_rank).
-		        -- For value-based (higher value = better) we order DESC, which
-		        -- gives rank 0 to the lowest; we invert with (1 - pct_rank).
-		        1.0 - PERCENT_RANK() OVER (
-		            PARTITION BY e.category, e.sport_group
-		            ORDER BY
-		                CASE WHEN e.elapsed_time_s IS NOT NULL THEN e.elapsed_time_s END ASC  NULLS LAST,
-		                CASE WHEN e.value_numeric  IS NOT NULL THEN e.value_numeric  END DESC NULLS LAST
-		        ) AS pct_rank
-		    FROM eligible e
-		)
-		SELECT r.category, r.sport_group, r.pct_rank
-		FROM ranked r
-		JOIN counts c ON c.category = r.category AND c.sport_group = r.sport_group
-		WHERE r.activity_id = $2
-		  AND c.cnt >= 5`,
-		userID, activityID,
+		`SELECT be.category, be.sport_group, COUNT(*)
+		 FROM public.best_efforts be
+		 JOIN public.activities a ON a.id = be.activity_id
+		 WHERE be.user_id = $1
+		   AND (be.category, be.sport_group) IN (SELECT * FROM unnest($2::text[], $3::text[]))
+		   AND (be.elapsed_time_s IS NOT NULL OR be.value_numeric IS NOT NULL)
+`+bestEffortPoolFilterSQL()+`
+		 GROUP BY be.category, be.sport_group
+		 HAVING COUNT(*) >= $4`,
+		userID, categories, sportGroups, minEffortsForPercentile,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get effort percentiles: %w", err)
 	}
 	defer rows.Close()
 
-	result := make(map[string]float64)
 	for rows.Next() {
 		var category, sportGroup string
-		var pctRank float64
-		if err := rows.Scan(&category, &sportGroup, &pctRank); err != nil {
+		var poolSize int
+		if err := rows.Scan(&category, &sportGroup, &poolSize); err != nil {
 			return nil, fmt.Errorf("scan effort percentile: %w", err)
 		}
-		result[EffortPercentileKey(category, sportGroup)] = pctRank
+		key := EffortPercentileKey(category, sportGroup)
+		result[key] = 1 - float64(better[key])/float64(poolSize-1)
 	}
 	return result, rows.Err()
 }
@@ -1032,8 +1000,7 @@ type PRHistoryEntry struct {
 // computed via a window function over the full eligible pool.
 //
 // Eligibility guards match GetBestEffortsForActivity:
-//   - sharedBestEffortActivityEligibilitySQL
-//   - No active best_effort_exclusions for (user, activity, category OR '__all__')
+//   - bestEffortPoolFilterSQL
 func (db *DB) GetPRHistory(ctx context.Context, userID, category, sportGroup string) ([]PRHistoryEntry, error) {
 	var result []PRHistoryEntry
 	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, "", func(tx pgx.Tx, accountID string) error {
@@ -1055,21 +1022,14 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 		        be.value_numeric,
 		        RANK() OVER (
 		            ORDER BY
-		                CASE WHEN be.elapsed_time_s IS NOT NULL THEN be.elapsed_time_s END ASC NULLS LAST,
-		                CASE WHEN be.value_numeric  IS NOT NULL THEN be.value_numeric  END DESC NULLS LAST
+		                `+bestEffortPerformanceOrderSQL+`
 		        ) AS rank
 		 FROM public.best_efforts be
 		 JOIN public.activities a ON a.id = be.activity_id
 		 WHERE be.user_id    = $1
 		   AND be.category   = $2
 		   AND be.sport_group = $3
-`+bestEffortActivityEligibilitySQL("a")+`
-		   AND NOT EXISTS (
-		       SELECT 1 FROM public.best_effort_exclusions exc
-		       WHERE exc.user_id     = be.user_id
-		         AND exc.activity_id = be.activity_id
-		         AND (exc.category   = '__all__' OR exc.category = be.category)
-		   )
+`+bestEffortPoolFilterSQL()+`
 		 ORDER BY a.started_at ASC
 		 LIMIT 200`,
 		userID, category, sportGroup,
@@ -1099,26 +1059,32 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 	return results, rows.Err()
 }
 
+// scanTargets returns the fields for the columns of bestEffortColumnsSQL
+// followed by the rank.
+func (r *BestEffortRanked) scanTargets() []any {
+	return []any{
+		&r.ID,
+		&r.UserID,
+		&r.ActivityID,
+		&r.Category,
+		&r.SportGroup,
+		&r.ElapsedTimeS,
+		&r.ValueNumeric,
+		&r.AchievedAt,
+		&r.StreamStartIdx,
+		&r.StreamEndIdx,
+		&r.Suspicious,
+		&r.Rank,
+	}
+}
+
 // scanBestEffortRanked is a shared helper that drains pgx rows into a slice of
 // BestEffortRanked values. The caller is responsible for closing rows.
 func scanBestEffortRanked(rows pgx.Rows) ([]BestEffortRanked, error) {
 	var results []BestEffortRanked
 	for rows.Next() {
 		var r BestEffortRanked
-		if err := rows.Scan(
-			&r.ID,
-			&r.UserID,
-			&r.ActivityID,
-			&r.Category,
-			&r.SportGroup,
-			&r.ElapsedTimeS,
-			&r.ValueNumeric,
-			&r.AchievedAt,
-			&r.StreamStartIdx,
-			&r.StreamEndIdx,
-			&r.Suspicious,
-			&r.Rank,
-		); err != nil {
+		if err := rows.Scan(r.scanTargets()...); err != nil {
 			return nil, fmt.Errorf("scan best effort ranked: %w", err)
 		}
 		results = append(results, r)
