@@ -1,6 +1,6 @@
-import type { WorkshopChange } from '@/api/workshop'
+import type { WorkshopChange, WorkshopSpan, WorkshopTarget } from '@/api/workshop'
 import { compareChangeInstants, isPastInstant } from '../changeTimeValue'
-import type { ReviewChange, ReviewMount } from './reviewTypes'
+import type { ReviewChange, ReviewConversionInput, ReviewMount } from './reviewTypes'
 
 type ReviewTarget = WorkshopChange<object>['target']
 
@@ -25,6 +25,11 @@ export function reviewMountChanges(part: ReviewTarget, mounts: readonly ReviewMo
       if (mount.until) changes.push(reviewChange('move', part, { moves: [{ partId: id }] }, mount.until))
       return changes
     })
+}
+
+/** States which type an item was from the instant on; later edits that kept the old type follow. */
+export function retypeChange(target: ReviewTarget, typeKey: string, at: string) {
+  return reviewChange('retype', target, { typeKey }, at)
 }
 
 /** Where a part really was, as the server plans it into the history. */
@@ -71,4 +76,49 @@ export function reviewMountProblem(mounts: readonly (ReviewMount & { hasEnd: boo
   if (!mounts.every(mount => mount.gearId && mount.slot) || !pastReviewMounts(mounts))
     return 'workshop.review.problems.mounts'
   return validReviewMounts(mounts) ? undefined : 'workshop.review.conversion.overlap'
+}
+
+export function conversionBatch(
+  source: WorkshopTarget,
+  conversion: ReviewConversionInput,
+  mounts: readonly ReviewMount[],
+  now = new Date().toISOString(),
+) {
+  if (conversion.action === 'keep') return [reviewChange('conversion', source, { conversion }, now)]
+  const changes: ReviewChange[] = []
+  const target: ReviewTarget =
+    conversion.action === 'convert'
+      ? { kind: 'part', localRef: 'converted-part' }
+      : { kind: 'part', id: conversion.partId ?? '' }
+  if (conversion.action === 'convert') {
+    const created = mounts.reduce(
+      (earliest, mount) => (compareChangeInstants(mount.from, earliest) < 0 ? mount.from : earliest),
+      now,
+    )
+    changes.push(reviewChange('create', target, { sourceGearId: source.id }, created))
+  }
+  changes.push(...reviewMountChanges(target, mounts))
+  changes.push(
+    reviewChange('conversion', source, { conversion: { ...conversion, partId: target.id ?? target.localRef } }, now),
+  )
+  return changes
+}
+
+export function amendConversion(
+  changes: readonly ReviewChange[],
+  id: string,
+  amend: (input: ReviewConversionInput) => ReviewConversionInput,
+) {
+  return changes.map(change => {
+    if (change.kind !== 'conversion' || change.target.id !== id) return change
+    const data = change.data as { conversion: ReviewConversionInput }
+    return { ...change, data: { conversion: amend(data.conversion) } }
+  })
+}
+
+export function addReplacedMount(input: ReviewConversionInput, mount: WorkshopSpan): ReviewConversionInput {
+  return {
+    ...input,
+    replacedMounts: [...(input.replacedMounts ?? []), { ...mount, partId: input.partId ?? mount.partId }],
+  }
 }

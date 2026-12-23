@@ -6566,6 +6566,9 @@
       "openDetails": "Open details",
       "openPartsList": "Open parts list",
       "openTasks": "Open maintenance plan",
+      "openActivity": "Open activity",
+      "openRules": "Open rule",
+      "documentNumber": "Document {{number}}",
       "legacyHelp": {
         "balance_conflict": "The stored total does not match the usage from your activities. Set which value applies from when.",
         "invalid_total": "The stored total was invalid, for example negative, and was not taken over. Until you record an opening balance, only the usage from your activities counts.",
@@ -6610,7 +6613,18 @@
         "dayStart": "Without a time, the start of that day counts."
       },
       "conversion": {
-        "overlap": "Enter mounting intervals in chronological order without overlaps."
+        "keep": "Keep as equipment",
+        "convert": "Create a stored part",
+        "link": "Link to an existing part",
+        "overlap": "Enter mounting intervals in chronological order without overlaps.",
+        "impacts": "Conversion effects",
+        "targetEffect": "The retained destination is {{name}}.",
+        "assignments_one": "{{count}} recorded assignment",
+        "assignments_other": "{{count}} recorded assignments",
+        "acceptActivity": "Confirm additional activity",
+        "acceptChild": "Transfer this subpart",
+        "acceptMount": "Confirm this replacement",
+        "recheck": "Review again"
       },
       "fact": {
         "status": "Correct status",
@@ -6651,6 +6665,31 @@
         "repeated_service_completion": "One-time task completed more than once",
         "positions_unresolved": "Assign positions",
         "other": "Historical evidence needs review"
+      },
+      "issue": {
+        "conversionOpening": "Choose one opening balance per metric",
+        "conversionDuplicateEvent": "Check whether these events are identical",
+        "conversionCostConflict": "The events have conflicting cost details",
+        "conversionAdditionalActivity": "A mounting interval adds an activity",
+        "conversionMissingActivity": "An activity has no verified mounting interval",
+        "conversionStatusConflict": "Resolve conflicting status at the activity",
+        "conversionOverrideConflict": "Resolve conflicting activity corrections",
+        "conversionReplacedMount": "A recorded mount would be replaced",
+        "conversionChild": "Confirm the subpart transfer",
+        "conversionCounterConflict": "Resolve the conflicting usage counter",
+        "conversionRule": "Update or remove the equipment reference in this rule",
+        "conversionProcessing": "An activity is still being processed",
+        "conversionPendingAssignment": "Resolve the pending assignment",
+        "conversionRunningJob": "A rule job is still running",
+        "conversionSetup": "An existing setup needs review",
+        "conversionRotation": "A rotation group needs review",
+        "conversionDocumentProcessing": "Document processing is still pending",
+        "conversionProposal": "Confirm or discard the suggested part",
+        "conversionInvalidEventChoice": "Review the conflicting event decisions again",
+        "conversionStaleActivity": "The activity evidence has changed",
+        "conversionStaleChild": "The subpart evidence has changed",
+        "conversionStaleMount": "The mounting evidence has changed",
+        "conversionStaleEvent": "The event evidence has changed"
       },
       "unproven": {
         "place": "Mounting unclear"

@@ -6566,6 +6566,9 @@
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",
       "openTasks": "Wartungsplan öffnen",
+      "openActivity": "Aktivität öffnen",
+      "openRules": "Regel öffnen",
+      "documentNumber": "Beleg {{number}}",
       "legacyHelp": {
         "balance_conflict": "Der gespeicherte Gesamtwert passt nicht zur Nutzung aus deinen Aktivitäten. Lege fest, ab wann welcher Stand gilt.",
         "invalid_total": "Der gespeicherte Gesamtwert war ungültig, zum Beispiel negativ, und wurde nicht übernommen. Bis du einen Anfangsstand erfasst, zählt nur die Nutzung aus deinen Aktivitäten.",
@@ -6610,7 +6613,18 @@
         "dayStart": "Ohne Uhrzeit gilt der Beginn dieses Tages."
       },
       "conversion": {
-        "overlap": "Gib Montageabschnitte in zeitlicher Reihenfolge ohne Überschneidungen ein."
+        "keep": "Als Ausrüstung behalten",
+        "convert": "Als Teil ins Lager übernehmen",
+        "link": "Vorhandenem Teil zuordnen",
+        "overlap": "Gib Montageabschnitte in zeitlicher Reihenfolge ohne Überschneidungen ein.",
+        "impacts": "Folgen der Umstellung",
+        "targetEffect": "Das verbleibende Ziel ist {{name}}.",
+        "assignments_one": "{{count}} erfasste Zuordnung",
+        "assignments_other": "{{count}} erfasste Zuordnungen",
+        "acceptActivity": "Zusätzlichen Einsatz bestätigen",
+        "acceptChild": "Dieses Unterteil übernehmen",
+        "acceptMount": "Diesen Ersatz bestätigen",
+        "recheck": "Erneut abgleichen"
       },
       "fact": {
         "status": "Status korrigieren",
@@ -6651,6 +6665,31 @@
         "repeated_service_completion": "Einmalige Aufgabe mehrfach erledigt",
         "positions_unresolved": "Positionen zuordnen",
         "other": "Historischer Nachweis muss geprüft werden"
+      },
+      "issue": {
+        "conversionOpening": "Je Kennzahl einen Anfangsstand wählen",
+        "conversionDuplicateEvent": "Prüfe, ob die Ereignisse identisch sind",
+        "conversionCostConflict": "Die Ereignisse haben widersprüchliche Kostenangaben",
+        "conversionAdditionalActivity": "Ein Montageabschnitt fügt einen Einsatz hinzu",
+        "conversionMissingActivity": "Ein Einsatz hat keinen belegten Montageabschnitt",
+        "conversionStatusConflict": "Widersprüchlichen Status bei der Aktivität klären",
+        "conversionOverrideConflict": "Widersprüchliche Aktivitätskorrekturen klären",
+        "conversionReplacedMount": "Eine belegte Montage würde ersetzt",
+        "conversionChild": "Übernahme des Unterteils bestätigen",
+        "conversionCounterConflict": "Widersprüchlichen Nutzungszähler klären",
+        "conversionRule": "Ausrüstungsbezug in dieser Regel ändern oder entfernen",
+        "conversionProcessing": "Eine Aktivität wird noch verarbeitet",
+        "conversionPendingAssignment": "Offene Zuordnung klären",
+        "conversionRunningJob": "Ein Regel-Job läuft noch",
+        "conversionSetup": "Ein bestehendes Setup muss geprüft werden",
+        "conversionRotation": "Eine Rotationsgruppe muss geprüft werden",
+        "conversionDocumentProcessing": "Die Belegverarbeitung läuft noch",
+        "conversionProposal": "Vorgeschlagenes Teil bestätigen oder verwerfen",
+        "conversionInvalidEventChoice": "Widersprüchliche Ereignisentscheidungen erneut prüfen",
+        "conversionStaleActivity": "Der Aktivitätsnachweis hat sich geändert",
+        "conversionStaleChild": "Der Nachweis zum Unterteil hat sich geändert",
+        "conversionStaleMount": "Der Montagenachweis hat sich geändert",
+        "conversionStaleEvent": "Der Ereignisnachweis hat sich geändert"
       },
       "unproven": {
         "place": "Einbau unklar"

@@ -6566,6 +6566,9 @@
       "openDetails": "Ouvrir les détails",
       "openPartsList": "Ouvrir la liste des pièces",
       "openTasks": "Ouvrir le plan d’entretien",
+      "openActivity": "Ouvrir l’activité",
+      "openRules": "Ouvrir la règle",
+      "documentNumber": "Document {{number}}",
       "legacyHelp": {
         "balance_conflict": "Le total enregistré ne correspond pas à l’utilisation issue de tes activités. Indique quelle valeur s’applique à partir de quand.",
         "invalid_total": "Le total enregistré n’était pas valide, par exemple négatif, et n’a pas été repris. Tant que tu n’as pas saisi de valeur initiale, seule l’utilisation issue de tes activités compte.",
@@ -6610,7 +6613,18 @@
         "dayStart": "Sans heure, le début de ce jour compte."
       },
       "conversion": {
-        "overlap": "Saisis les intervalles de montage dans l’ordre chronologique sans chevauchement."
+        "keep": "Conserver comme équipement",
+        "convert": "Créer une pièce en stock",
+        "link": "Lier à une pièce existante",
+        "overlap": "Saisis les intervalles de montage dans l’ordre chronologique sans chevauchement.",
+        "impacts": "Effets de la conversion",
+        "targetEffect": "La destination conservée est {{name}}.",
+        "assignments_one": "{{count}} attribution enregistrée",
+        "assignments_other": "{{count}} attributions enregistrées",
+        "acceptActivity": "Confirmer l’utilisation supplémentaire",
+        "acceptChild": "Reprendre cette sous-pièce",
+        "acceptMount": "Confirmer ce remplacement",
+        "recheck": "Vérifier à nouveau"
       },
       "fact": {
         "status": "Corriger l’état",
@@ -6651,6 +6665,31 @@
         "repeated_service_completion": "Tâche unique effectuée plusieurs fois",
         "positions_unresolved": "Attribuer les positions",
         "other": "Justificatif historique à vérifier"
+      },
+      "issue": {
+        "conversionOpening": "Choisis une valeur initiale par indicateur",
+        "conversionDuplicateEvent": "Vérifie si ces événements sont identiques",
+        "conversionCostConflict": "Les événements ont des coûts contradictoires",
+        "conversionAdditionalActivity": "Un intervalle de montage ajoute une activité",
+        "conversionMissingActivity": "Une activité n’a aucun intervalle de montage vérifié",
+        "conversionStatusConflict": "Résous le conflit d’état à la date de l’activité",
+        "conversionOverrideConflict": "Résous les corrections d’activité contradictoires",
+        "conversionReplacedMount": "Un montage enregistré serait remplacé",
+        "conversionChild": "Confirme le transfert de la sous-pièce",
+        "conversionCounterConflict": "Résous le conflit du compteur d’utilisation",
+        "conversionRule": "Modifie ou retire la référence à l’équipement dans cette règle",
+        "conversionProcessing": "Une activité est encore en cours de traitement",
+        "conversionPendingAssignment": "Résous l’attribution en attente",
+        "conversionRunningJob": "Un job de règles est encore en cours",
+        "conversionSetup": "Une configuration existante doit être vérifiée",
+        "conversionRotation": "Un groupe de rotation doit être vérifié",
+        "conversionDocumentProcessing": "Le traitement du document est encore en cours",
+        "conversionProposal": "Confirme ou écarte la pièce proposée",
+        "conversionInvalidEventChoice": "Vérifie de nouveau les décisions contradictoires sur les événements",
+        "conversionStaleActivity": "Le justificatif d’activité a changé",
+        "conversionStaleChild": "Le justificatif de la sous-pièce a changé",
+        "conversionStaleMount": "Le justificatif de montage a changé",
+        "conversionStaleEvent": "Le justificatif d’événement a changé"
       },
       "unproven": {
         "place": "Montage à clarifier"

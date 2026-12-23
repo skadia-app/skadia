@@ -6566,6 +6566,9 @@
       "openDetails": "Abrir detalles",
       "openPartsList": "Abrir la lista de piezas",
       "openTasks": "Abrir el plan de mantenimiento",
+      "openActivity": "Abrir actividad",
+      "openRules": "Abrir regla",
+      "documentNumber": "Documento {{number}}",
       "legacyHelp": {
         "balance_conflict": "El total guardado no coincide con el uso de tus actividades. Indica qué valor se aplica y desde cuándo.",
         "invalid_total": "El total guardado no era válido, por ejemplo negativo, y no se ha incorporado. Hasta que registres un valor inicial, solo cuenta el uso de tus actividades.",
@@ -6610,7 +6613,18 @@
         "dayStart": "Sin hora, cuenta el inicio de ese día."
       },
       "conversion": {
-        "overlap": "Introduce intervalos de montaje en orden cronológico y sin solapamientos."
+        "keep": "Conservar como equipamiento",
+        "convert": "Crear una pieza en almacén",
+        "link": "Vincular a una pieza existente",
+        "overlap": "Introduce intervalos de montaje en orden cronológico y sin solapamientos.",
+        "impacts": "Efectos de la conversión",
+        "targetEffect": "El destino conservado es {{name}}.",
+        "assignments_one": "{{count}} asignación registrada",
+        "assignments_other": "{{count}} asignaciones registradas",
+        "acceptActivity": "Confirmar el uso adicional",
+        "acceptChild": "Transferir esta subpieza",
+        "acceptMount": "Confirmar este reemplazo",
+        "recheck": "Volver a revisar"
       },
       "fact": {
         "status": "Corregir estado",
@@ -6651,6 +6665,31 @@
         "repeated_service_completion": "Tarea única completada varias veces",
         "positions_unresolved": "Asignar posiciones",
         "other": "Justificante histórico por revisar"
+      },
+      "issue": {
+        "conversionOpening": "Elige un valor inicial por indicador",
+        "conversionDuplicateEvent": "Comprueba si estos eventos son idénticos",
+        "conversionCostConflict": "Los eventos tienen datos de costes contradictorios",
+        "conversionAdditionalActivity": "Un intervalo de montaje añade una actividad",
+        "conversionMissingActivity": "Una actividad no tiene un intervalo de montaje verificado",
+        "conversionStatusConflict": "Resuelve el conflicto de estado en la actividad",
+        "conversionOverrideConflict": "Resuelve las correcciones contradictorias de la actividad",
+        "conversionReplacedMount": "Se sustituiría un montaje registrado",
+        "conversionChild": "Confirma la transferencia de la subpieza",
+        "conversionCounterConflict": "Resuelve el conflicto del contador de uso",
+        "conversionRule": "Cambia o elimina la referencia al equipamiento en esta regla",
+        "conversionProcessing": "Todavía se está procesando una actividad",
+        "conversionPendingAssignment": "Resuelve la asignación pendiente",
+        "conversionRunningJob": "Todavía se está ejecutando un job de reglas",
+        "conversionSetup": "Hay que revisar una configuración existente",
+        "conversionRotation": "Hay que revisar un grupo de rotación",
+        "conversionDocumentProcessing": "Todavía se está procesando el documento",
+        "conversionProposal": "Confirma o descarta la pieza propuesta",
+        "conversionInvalidEventChoice": "Vuelve a revisar las decisiones contradictorias sobre eventos",
+        "conversionStaleActivity": "El justificante de la actividad ha cambiado",
+        "conversionStaleChild": "El justificante de la subpieza ha cambiado",
+        "conversionStaleMount": "El justificante de montaje ha cambiado",
+        "conversionStaleEvent": "El justificante del evento ha cambiado"
       },
       "unproven": {
         "place": "Montaje por aclarar"

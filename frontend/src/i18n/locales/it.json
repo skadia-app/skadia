@@ -6566,6 +6566,9 @@
       "openDetails": "Apri dettagli",
       "openPartsList": "Apri l’elenco dei componenti",
       "openTasks": "Apri il piano di manutenzione",
+      "openActivity": "Apri attività",
+      "openRules": "Apri regola",
+      "documentNumber": "Documento {{number}}",
       "legacyHelp": {
         "balance_conflict": "Il totale salvato non corrisponde all’utilizzo delle tue attività. Indica quale valore vale e da quando.",
         "invalid_total": "Il totale salvato non era valido, ad esempio negativo, e non è stato ripreso. Finché non registri un valore iniziale, conta solo l’utilizzo delle tue attività.",
@@ -6610,7 +6613,18 @@
         "dayStart": "Senza ora vale l’inizio di quel giorno."
       },
       "conversion": {
-        "overlap": "Inserisci gli intervalli di montaggio in ordine cronologico senza sovrapposizioni."
+        "keep": "Mantieni come attrezzatura",
+        "convert": "Crea un componente in magazzino",
+        "link": "Collega a un componente esistente",
+        "overlap": "Inserisci gli intervalli di montaggio in ordine cronologico senza sovrapposizioni.",
+        "impacts": "Effetti della conversione",
+        "targetEffect": "La destinazione conservata è {{name}}.",
+        "assignments_one": "{{count}} assegnazione registrata",
+        "assignments_other": "{{count}} assegnazioni registrate",
+        "acceptActivity": "Conferma utilizzo aggiuntivo",
+        "acceptChild": "Trasferisci questo sottocomponente",
+        "acceptMount": "Conferma sostituzione",
+        "recheck": "Verifica di nuovo"
       },
       "fact": {
         "status": "Correggi lo stato",
@@ -6651,6 +6665,31 @@
         "repeated_service_completion": "Intervento unico completato più volte",
         "positions_unresolved": "Assegna le posizioni",
         "other": "Giustificativo storico da verificare"
+      },
+      "issue": {
+        "conversionOpening": "Scegli un valore iniziale per indicatore",
+        "conversionDuplicateEvent": "Verifica se questi eventi sono identici",
+        "conversionCostConflict": "Gli eventi hanno dati di costo in conflitto",
+        "conversionAdditionalActivity": "Un intervallo di montaggio aggiunge un’attività",
+        "conversionMissingActivity": "Un’attività non ha un intervallo di montaggio verificato",
+        "conversionStatusConflict": "Risolvi il conflitto di stato durante l’attività",
+        "conversionOverrideConflict": "Risolvi le correzioni dell’attività in conflitto",
+        "conversionReplacedMount": "Un montaggio registrato verrebbe sostituito",
+        "conversionChild": "Conferma il trasferimento del sottocomponente",
+        "conversionCounterConflict": "Risolvi il conflitto del contatore di utilizzo",
+        "conversionRule": "Modifica o rimuovi il riferimento all’attrezzatura in questa regola",
+        "conversionProcessing": "Un’attività è ancora in elaborazione",
+        "conversionPendingAssignment": "Risolvi l’assegnazione in sospeso",
+        "conversionRunningJob": "Un job delle regole è ancora in corso",
+        "conversionSetup": "Un setup esistente va verificato",
+        "conversionRotation": "Un gruppo di rotazione va verificato",
+        "conversionDocumentProcessing": "Il documento è ancora in elaborazione",
+        "conversionProposal": "Conferma o scarta il componente proposto",
+        "conversionInvalidEventChoice": "Verifica di nuovo le decisioni in conflitto sugli eventi",
+        "conversionStaleActivity": "Il giustificativo dell’attività è cambiato",
+        "conversionStaleChild": "Il giustificativo del sottocomponente è cambiato",
+        "conversionStaleMount": "Il giustificativo del montaggio è cambiato",
+        "conversionStaleEvent": "Il giustificativo dell’evento è cambiato"
       },
       "unproven": {
         "place": "Montaggio da chiarire"
