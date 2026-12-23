@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopOperation, WorkshopQuery, WorkshopRow, WorkshopTarget, WorkshopView } from '@/api/workshop'
+import type {
+  WorkshopEvidence,
+  WorkshopExchange,
+  WorkshopOperation,
+  WorkshopQuery,
+  WorkshopRow,
+  WorkshopTarget,
+  WorkshopView,
+} from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchema } from '@/lib/gearSchema'
@@ -17,6 +25,7 @@ import type { StartReview } from '../WorkshopConfirmation'
 import type { HistoryIntervalContext, HistorySection, RetroactiveContext, HistoryEdit } from './types'
 import { intervalGroups } from './historyGroups'
 import { positionLabels } from '../positionLabels'
+import { operationTargets } from './historyModel'
 import { legacyPointLink } from '../review/legacyPoints'
 import { useCorrectionRecords } from './useCorrectionRecords'
 import { WorkshopHistory } from './WorkshopHistory'
@@ -117,6 +126,7 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
 
   const operationsShown = pin(operations.view?.operations, section === 'operations' ? focusedEffective : undefined)
   const auditShown = pin(audit.view?.audit, section === 'audit' ? (focusedAudit ?? focusedEffective) : undefined)
+  // Parts and equipment no longer in the selection, such as a stored or retired part, are named from the inventory.
   const exchanges = {
     ...effectiveLookup.view?.exchanges,
     ...operations.view?.exchanges,
@@ -124,6 +134,31 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
     ...audit.view?.exchanges,
   }
   const cancelled = { ...auditLookup.view?.cancelled, ...audit.view?.cancelled }
+  const listed = section === 'operations' || section === 'audit'
+  const shownTargets = [
+    ...(listed ? Object.values(exchanges).flat() : []).flatMap(exchangeTargets),
+    ...(section === 'operations'
+      ? operationsShown
+      : section === 'audit'
+        ? [...auditShown, ...Object.values(cancelled)]
+        : []
+    ).flatMap(operationTargets),
+    ...(section === 'intervals' ? (intervals.view?.intervals ?? []) : []).flatMap(item => [
+      { kind: 'part' as const, id: item.partId },
+      { kind: 'gear' as const, id: item.gearId },
+    ]),
+  ]
+  const unnamed = shownTargets.some(target => target.kind !== 'account' && target.id && !lookup(rows, target))
+  const inventory = useRecords({ view: 'inventory', mount: 'all' }, unnamed, true)
+  const known = inventory.view?.items ?? []
+  const targetLabel = (target: WorkshopTarget) => {
+    const row = lookup(rows, target) ?? lookup(known, target)
+    return row && nameOf(row)
+  }
+  const activityTitles = titlesOf(
+    [active.view, detailRecords.view, correction.anchors, effectiveLookup.view, auditLookup.view],
+    [evidence.view?.evidence, detailRecords.view?.evidence, correction.anchors?.evidence],
+  )
   const canonical = active.view ?? effectiveLookup.view ?? auditLookup.view
   const view: WorkshopView | undefined = active.view
   const findingFocus = lookupFocus && !focusedEffective && !focusedAudit
@@ -228,6 +263,8 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
           if (open) open()
           else links.navigate(links.url(undefined, { tab: 'review', component: null }))
         }}
+        targetLabel={targetLabel}
+        activityLabel={id => activityTitles.get(id)}
         receipts={[...(active.view?.receipts ?? []), ...(correction.context?.receipts ?? [])]}
         measurementSeries={{
           ...auditLookup.view?.measurementSeries,
@@ -315,10 +352,18 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
                       query={base}
                       view={intervals.view}
                       equipmentNames={
-                        new Map(rows.filter(row => row.target.kind === 'gear').map(row => [row.target.id, nameOf(row)]))
+                        new Map(
+                          [...known, ...rows]
+                            .filter(row => row.target.kind === 'gear')
+                            .map(row => [row.target.id, nameOf(row)]),
+                        )
                       }
                       partNames={
-                        new Map(rows.filter(row => row.target.kind === 'part').map(row => [row.target.id, nameOf(row)]))
+                        new Map(
+                          [...known, ...rows]
+                            .filter(row => row.target.kind === 'part')
+                            .map(row => [row.target.id, nameOf(row)]),
+                        )
                       }
                       positionLabel={positionLabel}
                       groupOf={intervalGroups(rows, schema, language, t)}
@@ -349,6 +394,11 @@ function ScopedHistory({ gearId, partId, rows, selection, links, zone, start, on
 }
 
 const partOf = (target: WorkshopTarget) => (target.kind === 'part' ? target.id : undefined)
+
+function exchangeTargets({ gearId, parentId, removedPartId, mountedPartId }: WorkshopExchange): WorkshopTarget[] {
+  const parts = [parentId, removedPartId, mountedPartId].filter(id => id !== undefined)
+  return [...parts.map(id => ({ kind: 'part', id })), ...(gearId ? [{ kind: 'gear', id: gearId }] : [])]
+}
 
 /** Activities belong to one piece of equipment or part, so the account's history asks which. */
 function EvidenceTarget({
@@ -412,6 +462,18 @@ function withinRange(at: string, range?: WorkshopView['range']) {
     ((!range.start || compareChangeInstants(at, range.start) >= 0) &&
       (!range.end || compareChangeInstants(at, range.end) < 0))
   )
+}
+
+/** Activity titles the loaded views name: anchors and reviews of operations, and evidence rows. */
+function titlesOf(
+  views: readonly (WorkshopView | undefined)[],
+  evidence: readonly (readonly WorkshopEvidence[] | undefined)[],
+) {
+  const titles = new Map<string, string>()
+  for (const view of views) for (const [id, title] of Object.entries(view?.activityTitles ?? {})) titles.set(id, title)
+  for (const rows of evidence)
+    for (const row of rows ?? []) if (row.activityTitle) titles.set(row.activityId, row.activityTitle)
+  return titles
 }
 
 function pin(records: readonly WorkshopOperation[] | null | undefined, focused?: WorkshopOperation) {

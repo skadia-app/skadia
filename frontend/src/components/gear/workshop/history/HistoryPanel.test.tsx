@@ -263,6 +263,32 @@ describe('History route', () => {
     )
   })
 
+  it('names parts outside the selection from the inventory and anchored activities by their titles', () => {
+    const stored = { kind: 'part', id: 'stored-chain' }
+    const moved: WorkshopOperation = {
+      ...operation,
+      kind: 'move',
+      target: stored,
+      data: { moves: [{ partId: stored.id }], anchor: { activityId: 'ride-1', boundary: 'start' } },
+    }
+    records.mockImplementation((query: WorkshopQuery, enabled) => {
+      if (!enabled) return result()
+      if (query.view === 'inventory')
+        return result(response(query, { items: [{ target: stored, name: 'Chain A', number: 12 } as WorkshopRow] }))
+      return result(
+        response(query, {
+          operations: query.section === 'operations' ? [moved] : [],
+          activityTitles: query.section === 'operations' ? { 'ride-1': 'Morning loop' } : undefined,
+        }),
+      )
+    })
+    show(`${filters}&history=operations`)
+    expect(records).toHaveBeenCalledWith({ view: 'inventory', mount: 'all' }, true, true)
+    expect(screen.getAllByRole('button', { name: 'Chain A #12' }).length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Morning loop' })).toBeTruthy()
+    expect(screen.queryByText(/Teil stored-c|Aktivität ride-1/)).toBeNull()
+  })
+
   it('asks the account for equipment or a part instead of claiming that activities are missing', () => {
     const rows = [
       { target: { kind: 'gear', id: 'bike' }, name: 'Tour' },
