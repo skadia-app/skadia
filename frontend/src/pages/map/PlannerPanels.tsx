@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import ConfirmModal from '@/components/ConfirmModal'
 import RoutePlannerPanel from '@/components/route-planner/RoutePlannerPanel'
 import RouteSuggestionDialog from '@/components/route-planner/RouteSuggestionDialog'
 import RouteSaveDialog from '@/components/route-planner/RouteSaveDialog'
@@ -16,6 +17,7 @@ type SidebarProps = Planner['sidebar'] & { viewMode: ViewMode; setViewMode: (mod
 
 export function PlannerSidebar({
   planner,
+  undoControls,
   plannerActive,
   plannerPanelOpen,
   togglePlanner,
@@ -80,6 +82,7 @@ export function PlannerSidebar({
             onMakeSegmentOffroad={planner.makeSegmentOffroad}
             onToggleHeatmap={enabled => setViewMode(enabled ? 'heatmap' : 'off')}
             onClearRoute={planner.clear}
+            undoControls={plannerPanelOpen ? undoControls : undefined}
             onSave={() => {
               if (planner.editingRouteId) {
                 // Loaded route: always silent-PATCH, never open dialog (would create duplicate).
@@ -121,6 +124,7 @@ export function PlannerDialogs({
   highlight,
   showSaveDialog,
   setShowSaveDialog,
+  discardQuestion,
 }: Planner['dialogs']) {
   const { t } = useTranslation()
   const { addToast } = useToast()
@@ -199,6 +203,17 @@ export function PlannerDialogs({
           isElectric={planner.isElectric}
           onSave={planner.profile.saveRouteAsync}
           onClose={() => setShowSaveDialog(false)}
+        />
+      )}
+
+      {discardQuestion.isAsking && (
+        <ConfirmModal
+          title={t('routePlanner.discard.title')}
+          message={t('routePlanner.discard.message')}
+          confirmLabel={t('routePlanner.discard.confirm')}
+          cancelLabel={t('routePlanner.discard.keep')}
+          onConfirm={discardQuestion.discard}
+          onClose={discardQuestion.keep}
         />
       )}
     </>

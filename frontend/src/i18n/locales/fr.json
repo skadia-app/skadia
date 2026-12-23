@@ -2627,7 +2627,6 @@
       "profilesNotImported_one": "1 profil non importé",
       "profilesNotImported_other": "{{count}} profils non importés",
       "importFailed": "Import échoué",
-      "routeCleared": "Itinéraire effacé",
       "editingRoute": "Itinéraire : {{name}}",
       "planRoute": "Planifier un itinéraire",
       "close": "Fermer",
@@ -2935,6 +2934,32 @@
         "viewpoint": "Point de vue",
         "unknown": "POI inconnu"
       }
+    },
+    "history": {
+      "undo": "Annuler",
+      "redo": "Rétablir",
+      "undoStep": "Annuler : {{step}}",
+      "redoStep": "Rétablir : {{step}}",
+      "steps": {
+        "addWaypoint": "Point de passage ajouté",
+        "insertWaypoint": "Point de passage inséré",
+        "moveWaypoint": "Point de passage déplacé",
+        "removeWaypoint": "Point de passage supprimé",
+        "reorderWaypoints": "Ordre modifié",
+        "drawLeg": "Segment tracé",
+        "routeLeg": "Segment calculé",
+        "shapeLeg": "Segment modelé",
+        "changeProfile": "Profil modifié",
+        "changeEngine": "Routeur changé",
+        "clear": "Itinéraire effacé",
+        "applySuggestion": "Suggestion appliquée"
+      }
+    },
+    "discard": {
+      "title": "Abandonner les modifications ?",
+      "message": "Les modifications de cet itinéraire ne sont pas enregistrées.",
+      "confirm": "Abandonner",
+      "keep": "Continuer à planifier"
     }
   },
   "records": {

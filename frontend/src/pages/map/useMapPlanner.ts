@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useLocation } from 'react-router-dom'
 import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlannerMap'
 import { getRoute, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
+import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
 import { ROUTE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
@@ -19,6 +20,7 @@ import { useToast } from '@/lib/toast'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { MapRef } from './mapRef'
+import { usePlannerUndo } from './usePlannerUndo'
 import { useRouteDescriptorLayers } from './useRouteDescriptorLayers'
 import { useSuggestionLayers } from './useSuggestionLayers'
 
@@ -111,7 +113,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   useEffect(() => setShowSaveDialog(false), [editSession])
 
   // When planner is deactivated: clear route state and hide sub-panels
-  const handlePlannerClose = useCallback(() => {
+  const closePlanner = useCallback(() => {
     setPlannerActive(false)
     setPlannerPanelOpen(false)
     setShowSuggestionDialog(false)
@@ -119,8 +121,9 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     setRouteSuggestions(null)
     setSuggestionPartialSearch(false)
     awaitsRoute.current = false
-    planner.clear()
+    planner.close()
   }, [planner])
+  const { requestClose, ...discardQuestion } = useDiscardQuestion(planner.hasUnsavedChanges, closePlanner)
 
   const plannerCombinedCoords = useMemo<[number, number][]>(() => {
     const out: GeoJSON.Position[] = []
@@ -223,23 +226,10 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       moveWaypoint: planner.moveWaypoint,
       removeWaypoint: planner.removeWaypoint,
       insertWaypoint: (afterId: string, latlng: [number, number]): string | null => {
-        // Find the waypoint after which we insert
-        const idx = planner.waypoints.findIndex(w => w.id === afterId)
-        if (idx >= 0 && idx < planner.waypoints.length - 1) {
-          const newWp: import('@/api/routes').RouteWaypoint = {
-            id: crypto.randomUUID(),
-            latlng,
-            type: 'via',
-          }
-          // Insert waypoint into the list and remove only the affected segment.
-          // Do NOT start calculation here — the point enters drag mode immediately.
-          // moveWaypoint (on mouseup) will calculate the 2 flanking segments.
-          planner.insertViaWaypoint(afterId, newWp)
-          return newWp.id
-        } else {
-          void planner.addWaypoint(latlng)
-          return null
-        }
+        // The point enters drag mode immediately; moveWaypoint (on mouseup) completes the step.
+        const id = planner.insertViaWaypoint(afterId, latlng)
+        if (id === null) void planner.addWaypoint(latlng)
+        return id
       },
       setWaypointType: (_id: string, _type: import('@/api/routes').RouteWaypoint['type']) => {
         // type assignment is managed automatically by useRoutePlanner
@@ -272,7 +262,9 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   )
 
   // Register MapLibre click handlers for route editing
-  useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion)
+  const drag = useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion)
+  const dialogOpen = showSaveDialog || showSuggestionDialog || discardQuestion.isAsking
+  const undoControls = usePlannerUndo({ planner, drag, enabled: plannerActive && !dialogOpen })
   const summit = useRouteDescriptorLayers({
     mapRef,
     styleVersion,
@@ -310,9 +302,11 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     togglePlanner,
     scale: planner.scaleEffective,
     hasUnknownVf: Boolean(planner.routeStats?.vf_unknown_ranges?.length),
-    dialogOpen: showSaveDialog || showSuggestionDialog,
+    dialogOpen,
+    undoControls,
     sidebar: {
       planner,
+      undoControls,
       plannerActive,
       plannerPanelOpen,
       togglePlanner,
@@ -320,7 +314,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       routeSuggestionAvailable,
       setShowSuggestionDialog,
       setShowSaveDialog,
-      handlePlannerClose,
+      handlePlannerClose: requestClose,
     },
     dialogs: {
       mapRef,
@@ -337,6 +331,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       highlight,
       showSaveDialog,
       setShowSaveDialog,
+      discardQuestion,
     },
     profile: {
       planner,

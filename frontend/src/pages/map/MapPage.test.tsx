@@ -244,6 +244,7 @@ it('ignores a stale track preview and keeps the editor active while the planner 
   )
   fireEvent.click(screen.getByTitle(i18n.t('map.showRoutePlanner')))
   fireEvent.click(screen.getByTitle(i18n.t('routePlanner.panel.close')))
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('routePlanner.discard.confirm') }))
   expect(map.getLayer('route-planner-line')).toBe(false)
   await act(async () =>
     finish({ total: 1, items: [{ id: 'track', track_ids: ['track'] } as TrackPreviewsResponse['items'][number]] }),

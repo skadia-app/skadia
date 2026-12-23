@@ -212,6 +212,18 @@ export function buildWaypointGeoJSON(waypoints: RouteWaypoint[]): GeoJSON.Featur
   return { type: 'FeatureCollection', features }
 }
 
+/** Draws the waypoints and lines of the planner as they are. */
+function pushPlannerData(map: maplibregl.Map, { segments, waypoints }: RoutePlannerState) {
+  // A new map style has no sources until the editor has added them again.
+  const push = (source: string, data: GeoJSON.FeatureCollection) =>
+    (map.getSource(source) as maplibregl.GeoJSONSource | undefined)?.setData(data)
+  push(SOURCE_ROUTE, buildRouteGeoJSON(segments))
+  push(SOURCE_WP, buildWaypointGeoJSON(waypoints))
+  push(SOURCE_CP, buildControlPointGeoJSON(segments))
+  push(SOURCE_APPROACH, buildApproachGeoJSON(segments))
+  push(SOURCE_CALCULATING, buildCalculatingGeoJSON(segments, waypoints))
+}
+
 // ── Find closest waypoint to a screen pixel position ────────────────────────
 function nearestWaypoint(
   map: maplibregl.Map,
@@ -254,7 +266,8 @@ export function useRouteEditor(
   const draggingRef = useRef<string | null>(null)
   // React state for drag-active: drives the animation loop without per-mousemove re-renders.
   // Only flips on mousedown/mouseup (2 events per drag), so re-render cost is minimal.
-  const [isDraggingWp, setIsDraggingWp] = useState(false)
+  const [dragging, setDragging] = useState<'waypoint' | 'controlPoint' | null>(null)
+  const isDraggingWp = dragging === 'waypoint'
   // Track the latest dragged waypoint position (visual only during drag; committed on mouseup).
   const draggedWpPositionRef = useRef<[number, number] | null>(null)
   // Track which control point is currently being dragged.
@@ -263,6 +276,9 @@ export function useRouteEditor(
   const draggedCpPositionRef = useRef<[number, number] | null>(null)
   // Where the button was pressed. A dragged position is only tracked once the mouse has left this place.
   const mouseDownPtRef = useRef<maplibregl.Point | null>(null)
+  // A drag has ended since the button was last pressed. Its release is no click, but the map
+  // reports one when its size has changed during the drag.
+  const hasDraggedRef = useRef(false)
   // Track segment context menu popup.
   const segmentPopupRef = useRef<maplibregl.Popup | null>(null)
 
@@ -315,14 +331,7 @@ export function useRouteEditor(
     // This covers the case where the GeoJSON-sync effect fired before sources existed
     // (Bug 1 fix: sources created after the sync effect already ran).
     sourcesReadyRef.current = true
-    const { segments, waypoints } = plannerRef.current
-    ;(map.getSource(SOURCE_ROUTE) as maplibregl.GeoJSONSource).setData(buildRouteGeoJSON(segments))
-    ;(map.getSource(SOURCE_WP) as maplibregl.GeoJSONSource).setData(buildWaypointGeoJSON(waypoints))
-    ;(map.getSource(SOURCE_CP) as maplibregl.GeoJSONSource).setData(buildControlPointGeoJSON(segments))
-    ;(map.getSource(SOURCE_APPROACH) as maplibregl.GeoJSONSource).setData(buildApproachGeoJSON(segments))
-    ;(map.getSource(SOURCE_CALCULATING) as maplibregl.GeoJSONSource).setData(
-      buildCalculatingGeoJSON(segments, waypoints),
-    )
+    pushPlannerData(map, plannerRef.current)
 
     // Calculating segments — glow + dashed line for in-progress route computations
     if (!map.getLayer(LAYER_CALCULATING_GLOW)) {
@@ -723,12 +732,38 @@ export function useRouteEditor(
     }
   }, [active, isCalculating, isDraggingWp])
 
+  /** Lets go of the dragged point. Tells whether there was one. */
+  const endDrag = useCallback(() => {
+    if (draggingRef.current === null && draggingCpRef.current === null) return false
+    hasDraggedRef.current = true
+    draggingRef.current = null
+    draggedWpPositionRef.current = null
+    draggingCpRef.current = null
+    draggedCpPositionRef.current = null
+    mouseDownPtRef.current = null
+    setDragging(null)
+    const map = mapRef.current
+    if (map) {
+      map.getCanvas().style.cursor = 'crosshair'
+      map.dragPan.enable()
+    }
+    return true
+  }, [mapRef])
+
+  /** Puts a dragged point back to its place. Tells whether there was one; releasing the button then does nothing. */
+  const cancelDrag = useCallback(() => {
+    if (!endDrag()) return false
+    if (mapRef.current && sourcesReadyRef.current) pushPlannerData(mapRef.current, plannerRef.current)
+    return true
+  }, [endDrag, mapRef])
+
   // ── Map interactions (click, drag, context menu) ──────────────────────────
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
 
     if (!active) {
+      endDrag()
       removeLayers(map)
       map.getCanvas().style.cursor = ''
       return
@@ -783,6 +818,12 @@ export function useRouteEditor(
 
     const isDragging = () => draggingRef.current !== null || draggingCpRef.current !== null
 
+    const onPress = () => {
+      hasDraggedRef.current = false
+    }
+    map.on('mousedown', onPress)
+    const isClick = (e: maplibregl.MapMouseEvent) => isPrimaryButton(e) && !hasDraggedRef.current && !isOnPoint(e)
+
     // ── Mousedown on route line → insert waypoint + start drag ──────────────
     // Instead of click-to-insert, we do mousedown → insert → drag → mouseup.
     // The new waypoint is inserted immediately and enters drag mode so the user
@@ -818,7 +859,7 @@ export function useRouteEditor(
           map.getCanvas().style.cursor = 'grabbing'
           map.dragPan.disable()
           // Start triangle animation immediately (before mouseup triggers isCalculating)
-          setIsDraggingWp(true)
+          setDragging('waypoint')
         }
       }
     }
@@ -826,7 +867,7 @@ export function useRouteEditor(
 
     // Also listen for clicks on offroad line (for inserting control points)
     const onOffroadClick = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      if (!isPrimaryButton(e) || isOnPoint(e)) return
+      if (!isClick(e)) return
 
       const features = e.features ?? []
       if (features.length === 0) return
@@ -850,7 +891,7 @@ export function useRouteEditor(
 
     // ── Click on map background → add waypoint ────────────────────────────
     const onMapClick = (e: maplibregl.MapMouseEvent) => {
-      if (!isPrimaryButton(e) || isOnPoint(e)) return
+      if (!isClick(e)) return
       // Ignore if click was on the route line
       const routeFeatures = map.queryRenderedFeatures(e.point, {
         layers: map.getLayer(LAYER_ROUTED + '-hit') ? [LAYER_ROUTED + '-hit'] : [],
@@ -964,7 +1005,7 @@ export function useRouteEditor(
       map.getCanvas().style.cursor = 'grabbing'
       map.dragPan.disable()
       // Start triangle animation immediately for existing-waypoint drag too
-      setIsDraggingWp(true)
+      setDragging('waypoint')
     }
 
     // ── Drag control points ────────────────────────────────────────────────
@@ -984,6 +1025,7 @@ export function useRouteEditor(
       mouseDownPtRef.current = e.point
       map.getCanvas().style.cursor = 'grabbing'
       map.dragPan.disable()
+      setDragging('controlPoint')
     }
 
     const onMouseMove = (e: maplibregl.MapMouseEvent) => {
@@ -1026,35 +1068,14 @@ export function useRouteEditor(
       }
     }
 
+    // Commits the position once the button is released. It is null when the
+    // point was only clicked, but not for a waypoint that was just inserted.
     const finishDrag = () => {
-      // F1: Commit waypoint position to planner state on mouseup (triggers routing API once).
-      if (draggingRef.current) {
-        const wpId = draggingRef.current
-        // Null when the waypoint was only clicked. One that was just inserted has a position from the start.
-        const finalPos = draggedWpPositionRef.current
-        draggingRef.current = null
-        draggedWpPositionRef.current = null
-        mouseDownPtRef.current = null
-        map.getCanvas().style.cursor = 'crosshair'
-        map.dragPan.enable()
-        // Animation will continue via isCalculating while _calculateSegment is in-flight
-        setIsDraggingWp(false)
-        if (finalPos) plannerRef.current.moveWaypoint(wpId, finalPos)
-        return
-      }
-
-      // F3: Commit control point position to planner state on mouseup (triggers spline rebuild once).
-      if (draggingCpRef.current) {
-        const { key, cpIndex } = draggingCpRef.current
-        const finalPos = draggedCpPositionRef.current
-        draggingCpRef.current = null
-        draggedCpPositionRef.current = null
-        mouseDownPtRef.current = null
-        map.getCanvas().style.cursor = 'crosshair'
-        map.dragPan.enable()
-        if (finalPos) plannerRef.current.updateControlPoint?.(key, cpIndex, finalPos)
-        return
-      }
+      const [wpId, wpPosition] = [draggingRef.current, draggedWpPositionRef.current]
+      const [cp, cpPosition] = [draggingCpRef.current, draggedCpPositionRef.current]
+      if (!endDrag()) return
+      if (wpId && wpPosition) plannerRef.current.moveWaypoint(wpId, wpPosition)
+      if (cp && cpPosition) plannerRef.current.updateControlPoint?.(cp.key, cp.cpIndex, cpPosition)
     }
 
     map.on('mousedown', LAYER_WP_CIRCLE, onWpMouseDown)
@@ -1069,6 +1090,8 @@ export function useRouteEditor(
       if (e.button === 0) finishDrag()
     }
     window.addEventListener('mouseup', onMouseUp)
+    // A release in another window is not reported here.
+    window.addEventListener('blur', finishDrag)
 
     return () => {
       map.off('mouseenter', LAYER_ROUTED + '-hit', onRouteEnter)
@@ -1078,6 +1101,7 @@ export function useRouteEditor(
       map.off('mouseenter', LAYER_CP_CIRCLE, onCpEnter)
       map.off('mouseleave', LAYER_CP_CIRCLE, onCpLeave)
       map.off('mousedown', LAYER_ROUTED + '-hit', onRouteMouseDown)
+      map.off('mousedown', onPress)
       map.off('click', LAYER_OFFROAD, onOffroadClick)
       map.off('click', onMapClick)
       map.off('contextmenu', LAYER_CP_CIRCLE, onCpContextMenu)
@@ -1089,10 +1113,13 @@ export function useRouteEditor(
       map.off('mousemove', onMouseMove)
       map.off('touchend', finishDrag)
       window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('blur', finishDrag)
       segmentPopupRef.current?.remove()
       segmentPopupRef.current = null
       removeLayers(map)
       map.getCanvas().style.cursor = ''
     }
-  }, [active, mapRef, addLayers, removeLayers, t])
+  }, [active, mapRef, addLayers, removeLayers, endDrag, t])
+
+  return { isDragging: dragging !== null, cancelDrag }
 }

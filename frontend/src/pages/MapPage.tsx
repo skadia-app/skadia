@@ -12,6 +12,7 @@ import MapFilters from '@/components/MapFilters'
 import CustomMapsPanel from '@/components/CustomMapsPanel'
 import IndoorAssignPanel from '@/components/IndoorAssignPanel'
 import { RoutePlannerMap } from '@/components/route-planner/RoutePlannerMap'
+import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import ScaleLegend from '@/components/route-planner/ScaleLegend'
 import { SegmentsOverlay } from '@/components/map/SegmentsOverlay'
 import { registerSummitMarkerImages } from '@/lib/summitMarkers'
@@ -159,6 +160,13 @@ function LoadedMapPage() {
               getViewportSnapshot={getViewportSnapshot}
             />
 
+            {/* Below the zoom buttons, or beside them in a low window. Where the open panel leaves little of the map, it has the buttons. */}
+            {plannerActive && (
+              <UndoRedoButtons
+                {...route.undoControls}
+                className={`absolute top-27 left-2.5 z-[9] flex-col shadow-md [@media(height<30rem)]:top-2.5 [@media(height<30rem)]:left-12 [@media(height<30rem)]:flex-row ${plannerPanelOpen ? 'max-sm:hidden [@media(height<30rem)]:hidden' : ''}`}
+              />
+            )}
             <ScaleLegend kind={route.scale} hasUnknownVf={route.hasUnknownVf} />
             <MapLayerPicker
               catalog={catalog}

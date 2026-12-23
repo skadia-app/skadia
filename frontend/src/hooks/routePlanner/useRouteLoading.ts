@@ -27,7 +27,7 @@ import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { brouterProfileForRoute, profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
-import { emptyRoute, savedRouteState, sportOf, type PlannerActions, type RoutePlannerState } from './state'
+import { emptyRoute, savedRouteState, sportOf, type Planner, type RoutePlannerState } from './state'
 import { ROUTE_TOASTS } from './useRouteSaving'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 
@@ -96,7 +96,7 @@ async function hydrateSavedLine(route: PlannedRoute): Promise<Partial<RoutePlann
 }
 
 export function useRouteLoading(
-  { getState, updateState }: PlannerActions,
+  { getState, commit, patch, patchCurrent, reset }: Planner,
   capabilities: Capabilities | undefined,
   resetScalePin: () => void,
 ) {
@@ -115,18 +115,15 @@ export function useRouteLoading(
       const segments = withControlPointsAtEnds(loaded.segments, waypoints)
       const route = { ...loaded, segments: segmentsInWaypointOrder(segments, waypoints) }
       const saved = mode === 'saved'
-      updateState(s => withLoadedRoute(s, route, saved))
-
       const hasSavedLine =
         saved && incoming.segments.length === 0 && !badRouterMissing.current && route.segments.length > 0
       const lacksElevations = saved ? needsMigration(route) : !route.segments.every(hasElevations)
-      if (!hasSavedLine && !lacksElevations) return
-
-      // Only the owning request can finish the pending load.
-      const token = Symbol()
-      updateState(s => ({ ...s, pendingFill: token }))
+      // Only the owning request can finish the pending load, in all states that still wait for it.
+      const token = hasSavedLine || lacksElevations ? Symbol() : null
+      reset(s => ({ ...withLoadedRoute(s, route, saved), pendingFill: token }))
+      if (!token) return
       const finish = (change: (s: RoutePlannerState) => RoutePlannerState) => {
-        updateState(s => (s.pendingFill === token ? { ...change(s), pendingFill: null } : s))
+        patch(s => (s.pendingFill === token ? { ...change(s), pendingFill: null } : s))
       }
 
       // Migration fills missing profiles in memory. Only a newly routed
@@ -144,10 +141,10 @@ export function useRouteLoading(
         void (saved ? migrateRouteCached(route) : migrateRoute(route)).then(
           segments => finish(s => withReplacedSegments(s, route.segments, segments)),
           () => {
-            if (getState().pendingFill !== token) return
+            const isShown = getState().pendingFill === token
             finish(s => s)
             // Reloading would discard a draft, which works without elevations too.
-            if (!saved) return
+            if (!saved || !isShown) return
             addToast({
               type: 'error',
               title: t('routePlanner.hook.elevationMigrationFailed'),
@@ -159,7 +156,7 @@ export function useRouteLoading(
         )
       }
     },
-    [getState, updateState, resetScalePin, addToast, t],
+    [getState, patch, reset, resetScalePin, addToast, t],
   )
 
   const loadRoute = useCallback((route: PlannedRoute) => load(route, 'saved'), [load])
@@ -173,7 +170,7 @@ export function useRouteLoading(
       const firstFeature = s.geojson?.features?.[0]
       const coords = firstFeature?.geometry?.coordinates as number[][] | undefined
       if (!coords || coords.length < 2) {
-        updateState(st => ({
+        patchCurrent(st => ({
           ...st,
           calculationError: { kind: 'message', message: t('routePlanner.hook.invalidSuggestionGeometry') },
         }))
@@ -216,9 +213,9 @@ export function useRouteLoading(
         routingEngine: 'badrouter',
         dirtyEngines: { ...st.dirtyEngines, badrouter: false },
       })
-      updateState(st => withMissingElevations(load(st)))
+      commit('applySuggestion', st => withMissingElevations(load(st)))
     },
-    [updateState, resetScalePin, t],
+    [commit, patchCurrent, resetScalePin, t],
   )
 
   return { loadRoute, loadRouteDraft, loadSuggestion }

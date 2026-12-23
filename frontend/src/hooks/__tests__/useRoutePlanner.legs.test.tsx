@@ -4,73 +4,15 @@ import type { Capabilities } from '@/api/routes'
 import {
   computeInternalRouteMock,
   createCurrentStateFixture,
-  makeSegment,
-  makeTestRoute,
-  makeWpList,
+  ends,
+  failedLegs,
+  holdRequests,
+  legs,
+  lngLat,
   okRoute,
+  savedRoute,
   useRoutePlanner,
 } from './useRoutePlanner.test-support'
-
-type LatLng = [number, number]
-type Planner = { current: ReturnType<typeof useRoutePlanner> }
-
-interface Request {
-  from: LatLng
-  to: LatLng
-  /** The profile, of the built-in router or of BRouter. */
-  profile: string
-  signal?: AbortSignal
-  succeed: (wayDetails?: object) => Promise<void>
-  fail: (status?: string) => Promise<void>
-}
-
-const lngLat = ([lat, lng]: LatLng) => [lng, lat]
-
-/** Routers whose requests the test answers one by one, in any order. */
-async function holdRequests() {
-  const requests: Request[] = []
-  const hold = (from: LatLng, to: LatLng, profile: string, signal?: AbortSignal) =>
-    new Promise<never>(resolve => {
-      const answer = (value: unknown) => act(async () => resolve(value as never))
-      requests.push({
-        from,
-        to,
-        profile,
-        signal,
-        succeed: (wayDetails = {}) => {
-          const route = okRoute([lngLat(from), lngLat(to)])
-          Object.assign(route.features[0].properties, wayDetails)
-          return answer(route)
-        },
-        fail: (status = 'timeout') => answer({ status }),
-      })
-    })
-  computeInternalRouteMock.mockImplementation((from, to, config, _via, signal) =>
-    hold(from, to, config.profile, signal),
-  )
-  const routes = await import('@/api/routes')
-  const brouter = vi
-    .spyOn(routes, 'computeRoute')
-    .mockImplementation(([from, to], profile, signal) => hold(from, to, `brouter:${profile}`, signal))
-  brouter.mockClear()
-  return requests
-}
-
-/** A saved route through a, b, c, … with a straight line for every leg but `gaps`. */
-function savedRoute(ids: string[], gaps: string[] = []) {
-  const waypoints = makeWpList(...ids)
-  const segments = waypoints.slice(1).flatMap((to, i) => {
-    const from = waypoints[i]
-    const coordinates = [lngLat(from.latlng), lngLat(to.latlng)]
-    return gaps.includes(`${from.id}-${to.id}`) ? [] : [makeSegment(from.id, to.id, 1000, coordinates)]
-  })
-  return makeTestRoute({ waypoints, segments, route_schema_version: 1 })
-}
-
-const legs = (planner: Planner) => planner.current.segments.map(seg => `${seg.from_waypoint}-${seg.to_waypoint}`)
-const ends = (planner: Planner) => planner.current.segments.map(seg => seg.geometry!.coordinates.at(-1))
-const failedLegs = ({ current: { calculationError: error } }: Planner) =>
-  error?.kind === 'routing' ? error.segments.map(seg => `${seg.fromWaypointId}-${seg.toWaypointId}`) : []
 
 describe('useRoutePlanner keeps every line in step with its waypoints', () => {
   const { reset, renderReady, wrapper } = createCurrentStateFixture()

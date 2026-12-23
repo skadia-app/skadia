@@ -12,7 +12,7 @@ import {
   withPendingLegs,
   withWaypoints,
 } from './legWork'
-import type { PlannerActions, RoutePlannerState } from './state'
+import type { Planner, RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, segmentKey } from './stats'
 import { joinLegs } from './waypointLegs'
 
@@ -69,7 +69,7 @@ function withMovedWaypoint(s: RoutePlannerState, wpId: string, latlng: ControlPo
   return next
 }
 
-export function useWaypointEditing({ updateState }: PlannerActions) {
+export function useWaypointEditing({ getState, commit, open, change, finish, isStepOpen }: Planner) {
   const addWaypoint = useCallback(
     (latlng: [number, number], poi?: { id: number; name: string; type: string }) => {
       const added: RouteWaypoint = {
@@ -80,18 +80,18 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
         poi_name: poi?.name,
         poi_type: poi?.type,
       }
-      updateState(s => {
+      commit('addWaypoint', s => {
         const last = s.waypoints.at(-1)
         const next = withWaypoints(s, [...s.waypoints, added])
         return last ? withPendingLegs(next, [legKey(last, added)]) : next
       })
     },
-    [updateState],
+    [commit],
   )
 
   const removeWaypoint = useCallback(
     (wpId: string) => {
-      updateState(s => {
+      commit('removeWaypoint', s => {
         const idx = s.waypoints.findIndex(w => w.id === wpId)
         if (idx < 0) return s
         const remaining = s.waypoints.filter((_, i) => i !== idx)
@@ -102,20 +102,26 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
         return withJoinedDrawings(s, idx) ?? withPendingLegs(withWaypoints(s, remaining), gap)
       })
     },
-    [updateState],
+    [commit],
   )
 
+  /** Moves a waypoint, or places the one that was just inserted. */
   const moveWaypoint = useCallback(
     (wpId: string, latlng: [number, number]) => {
-      updateState(s => withMovedWaypoint(s, wpId, latlng))
+      if (isStepOpen()) {
+        change(withMovedWaypoint(getState(), wpId, latlng))
+        finish()
+      } else {
+        commit('moveWaypoint', s => withMovedWaypoint(s, wpId, latlng))
+      }
     },
-    [updateState],
+    [getState, commit, change, finish, isStepOpen],
   )
 
   // Legs between waypoints that stay neighbours in the same direction keep their line.
   const reorderWaypoints = useCallback(
     (waypoints: RouteWaypoint[]) => {
-      updateState(s => {
+      commit('reorderWaypoints', s => {
         if (waypoints.every((waypoint, i) => waypoint.id === s.waypoints[i]?.id)) return s
         const old = new Set(legKeys(s.waypoints))
         return withPendingLegs(
@@ -124,19 +130,25 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
         )
       })
     },
-    [updateState],
+    [commit],
   )
 
-  /** Inserts a via waypoint after `afterId`. Placing it with `moveWaypoint` calculates the legs around it. */
+  /**
+   * Inserts a via waypoint after `afterId` and returns its ID, or null at the end of the route.
+   * The step lasts until `moveWaypoint` places it, and nothing is calculated before.
+   */
   const insertViaWaypoint = useCallback(
-    (afterId: string, newWp: RouteWaypoint) => {
-      updateState(s => {
-        const idx = s.waypoints.findIndex(w => w.id === afterId)
-        if (idx < 0 || idx >= s.waypoints.length - 1) return s
-        return withWaypoints(s, [...s.waypoints.slice(0, idx + 1), newWp, ...s.waypoints.slice(idx + 1)])
-      })
+    (afterId: string, latlng: [number, number]) => {
+      const s = getState()
+      const idx = s.waypoints.findIndex(w => w.id === afterId)
+      const [before, after] = [s.waypoints[idx], s.waypoints[idx + 1]]
+      if (!before || !after) return null
+      const added: RouteWaypoint = { id: crypto.randomUUID(), latlng, type: 'via' }
+      const next = withWaypoints(s, [...s.waypoints.slice(0, idx + 1), added, ...s.waypoints.slice(idx + 1)])
+      open('insertWaypoint', withPendingLegs(next, [legKey(before, added), legKey(added, after)]))
+      return added.id
     },
-    [updateState],
+    [getState, open],
   )
 
   return { addWaypoint, removeWaypoint, moveWaypoint, reorderWaypoints, insertViaWaypoint }
