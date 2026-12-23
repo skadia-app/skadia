@@ -761,6 +761,7 @@
       "description": "{{count}} activities will be grouped into one Multisport group. The original activities remain fully intact.",
       "nameLabel": "Group name (optional)",
       "error": "Error {{status}}: {{message}}",
+      "severalRecordings": "At least one activity consists of several recordings. Dissolve that group first, then you can use the activity as part of a multisport activity.",
       "cancel": "Cancel",
       "creating": "Creating...",
       "create": "Create group",
@@ -10394,7 +10395,9 @@
     "toasts": {
       "alreadyInOtherGroupTitle": "Activity already in another group",
       "alreadyInOtherGroupMessage": "This activity already belongs to another recording group. You can fuse it separately.",
-      "extendGroupFailedTitle": "Could not extend group"
+      "extendGroupFailedTitle": "Could not extend group",
+      "multisportLegTitle": "Part of a multisport activity",
+      "multisportLegMessage": "This activity is part of a multisport activity and cannot join a recording group. To fuse it, select the whole multisport activity."
     }
   },
   "tags": {

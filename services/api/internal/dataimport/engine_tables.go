@@ -129,9 +129,49 @@ func (e *Engine) runSingleTXPhase(
 	return nil
 }
 
+// resolvedRefs names the rows whose references need a follow-up in phase 8.
+type resolvedRefs struct {
+	// groupIDs are the recording groups with an exported primary,
+	// unresolvedGroupIDs those whose primary was not imported.
+	groupIDs, unresolvedGroupIDs []string
+	// childIDs are the activities linked to a parent.
+	childIDs []string
+}
+
+// resolveDeferredFKsTx writes the deferred references whose targets were imported.
+func resolveDeferredFKsTx(ctx context.Context, tx pgx.Tx, idMap *IDMap, deferredFKs []deferredFK) (refs resolvedRefs, err error) {
+	for _, dfk := range deferredFKs {
+		isGroupPrimary := dfk.table == "recording_groups" && dfk.column == "primary_activity_id"
+		if isGroupPrimary {
+			refs.groupIDs = append(refs.groupIDs, dfk.rowID)
+		}
+		newValue, ok := idMap.GetIfExists(dfk.oldValue)
+		isComponentParent := dfk.table == "gear_components" && dfk.column == "parent_component_id"
+		if !ok || (isComponentParent && newValue == dfk.rowID) {
+			// Leave missing targets and self-parenting components unlinked.
+			if isGroupPrimary {
+				refs.unresolvedGroupIDs = append(refs.unresolvedGroupIDs, dfk.rowID)
+			}
+			continue
+		}
+		query := fmt.Sprintf(
+			"UPDATE %s SET %s = $1 WHERE id = $2",
+			pgx.Identifier{dfk.table}.Sanitize(),
+			pgx.Identifier{dfk.column}.Sanitize(),
+		)
+		if _, err := tx.Exec(ctx, query, newValue, dfk.rowID); err != nil {
+			return refs, fmt.Errorf("phase5b deferred FK %s.%s row %s: %w", dfk.table, dfk.column, dfk.rowID, err)
+		}
+		if dfk.table == "activities" && dfk.column == "parent_id" {
+			refs.childIDs = append(refs.childIDs, dfk.rowID)
+		}
+	}
+	return refs, nil
+}
+
 // runPhase5b resolves deferred FK columns collected during earlier phases.
 // All updates are wrapped in a single transaction for atomicity.
-func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, deferredFKs []deferredFK) error {
+func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, deferredFKs []deferredFK, result *ImportResult) error {
 	if len(deferredFKs) == 0 {
 		return nil
 	}
@@ -146,37 +186,37 @@ func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, de
 		return fmt.Errorf("phase5b set RLS context: %w", err)
 	}
 
-	var groupIDs, unresolvedGroupIDs []string
-	for _, dfk := range deferredFKs {
-		isGroupPrimary := dfk.table == "recording_groups" && dfk.column == "primary_activity_id"
-		if isGroupPrimary {
-			groupIDs = append(groupIDs, dfk.rowID)
-		}
-		newValue, ok := idMap.GetIfExists(dfk.oldValue)
-		isComponentParent := dfk.table == "gear_components" && dfk.column == "parent_component_id"
-		if !ok || (isComponentParent && newValue == dfk.rowID) {
-			// Leave missing targets and self-parenting components unlinked.
-			if isGroupPrimary {
-				unresolvedGroupIDs = append(unresolvedGroupIDs, dfk.rowID)
-			}
-			continue
-		}
-		query := fmt.Sprintf(
-			"UPDATE %s SET %s = $1 WHERE id = $2",
-			pgx.Identifier{dfk.table}.Sanitize(),
-			pgx.Identifier{dfk.column}.Sanitize(),
-		)
-		if _, err := tx.Exec(ctx, query, newValue, dfk.rowID); err != nil {
-			return fmt.Errorf("phase5b deferred FK %s.%s row %s: %w", dfk.table, dfk.column, dfk.rowID, err)
-		}
+	refs, err := resolveDeferredFKsTx(ctx, tx, idMap, deferredFKs)
+	if err != nil {
+		return err
 	}
 
-	if err := settleImportedRecordingGroupPrimariesTx(ctx, tx, groupIDs, unresolvedGroupIDs); err != nil {
+	// Up to here the flags are those of the export, and so are the restored
+	// gear totals. The steps below can change which recording counts.
+	flagsBefore, err := database.SnapshotRecordingGroupFlags(ctx, tx, userID, refs.groupIDs, refs.childIDs)
+	if err != nil {
+		return fmt.Errorf("phase5b: %w", err)
+	}
+	// Older exports can contain a leg that is also a member of a group. The
+	// re-check this queues starts with the next sweep of the job runner.
+	releasedLegs, err := database.ReleaseMultisportLegsFromGroupsTx(ctx, tx, refs.childIDs)
+	if err != nil {
+		return fmt.Errorf("phase5b: %w", err)
+	}
+
+	if err := settleImportedRecordingGroupPrimariesTx(ctx, tx, refs.groupIDs, refs.unresolvedGroupIDs); err != nil {
 		return fmt.Errorf("phase5b: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("phase5b commit: %w", err)
+	}
+	if err := (&database.DB{Pool: e.DB}).RefreshRecordingGroupFlagChanges(ctx, flagsBefore); err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("refresh gear totals after restoring recording groups: %v", err))
+	}
+	if releasedLegs > 0 {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"Taken out of their group of recordings because they are part of a multisport activity: %d. The other recordings of these groups can now count separately.", releasedLegs))
 	}
 	return nil
 }

@@ -96,7 +96,14 @@ export default function FusionGroupContextDialog({
       navigate(`/fusion?group=${groupId}`)
     } catch (err) {
       const status = err instanceof ApiError ? err.status : 0
-      if (status === 409) {
+      if (err instanceof ApiError && err.json?.code === 'multisport_leg') {
+        addToast({
+          type: 'error',
+          title: t('fusionGroupContext.toasts.multisportLegTitle'),
+          message: t('fusionGroupContext.toasts.multisportLegMessage'),
+          duration: 0,
+        })
+      } else if (status === 409) {
         addToast({
           type: 'error',
           title: t('fusionGroupContext.toasts.alreadyInOtherGroupTitle'),

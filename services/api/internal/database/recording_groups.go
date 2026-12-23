@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
@@ -126,6 +127,10 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if err := rejectMultisportLegsTx(ctx, tx, memberActivityIDs); err != nil {
+		return nil, err
+	}
 
 	var groupID string
 	var primaryArg any
@@ -362,6 +367,69 @@ func (db *DB) GetRecordingGroupsForUser(ctx context.Context, userID string, limi
 	return result, nil
 }
 
+// ErrMultisportLeg means an activity is a leg of a multisport activity. A leg
+// counts as part of that activity and cannot also belong to a recording group.
+var ErrMultisportLeg = errors.New("a leg of a multisport activity cannot be a member of a recording group")
+
+// AsMultisportLegError returns ErrMultisportLeg when err is the rejection of a
+// leg by the database, which checks at commit, and err otherwise.
+func AsMultisportLegError(err error) error {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if ok && pgErr.Code == "23514" && pgErr.ConstraintName == "multisport_leg_not_in_recording_group" {
+		return ErrMultisportLeg
+	}
+	return err
+}
+
+// rejectMultisportLegsTx names the case before anything is written. It takes no
+// lock: an activity that becomes a leg meanwhile is rejected at commit
+// (AsMultisportLegError).
+func rejectMultisportLegsTx(ctx context.Context, tx pgx.Tx, activityIDs []string) error {
+	var isLeg bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM activities a WHERE a.id = ANY($1::uuid[]) AND `+multisportParentIDSQL+` IS NOT NULL)`,
+		activityIDs).Scan(&isLeg); err != nil {
+		return fmt.Errorf("check for multisport legs: %w", err)
+	}
+	if isLeg {
+		return ErrMultisportLeg
+	}
+	return nil
+}
+
+// ReleaseMultisportLegsFromGroupsTx takes those of the given activities that
+// are legs of a multisport activity out of their recording groups and returns
+// their number. It serves data from before legs were kept out of groups. It
+// queues a re-check of the legs and their former groups. The membership trigger
+// settles the remaining group at commit but leaves the flag of a former member
+// alone. Callers refresh what depends on the flags
+// (RefreshRecordingGroupFlagChanges).
+func ReleaseMultisportLegsFromGroupsTx(ctx context.Context, tx pgx.Tx, activityIDs []string) (int, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT a.id::text FROM activities a JOIN recording_group_members m ON m.activity_id = a.id
+		WHERE a.id = ANY($1::uuid[]) AND `+multisportParentIDSQL+` IS NOT NULL`, activityIDs)
+	if err != nil {
+		return 0, fmt.Errorf("find multisport legs in recording groups: %w", err)
+	}
+	legs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("find multisport legs in recording groups: %w", err)
+	}
+	if len(legs) == 0 {
+		return 0, nil
+	}
+	if _, err := EnqueueGroupPeersValueRecheckTx(ctx, tx, legs); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM recording_group_members WHERE activity_id = ANY($1::uuid[])`, legs); err != nil {
+		return 0, fmt.Errorf("release multisport legs from recording groups: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET is_group_secondary = FALSE WHERE id = ANY($1::uuid[])`, legs); err != nil {
+		return 0, fmt.Errorf("release multisport legs from recording groups: %w", err)
+	}
+	return len(legs), nil
+}
+
 // addMember inserts an activity into a recording group, optionally marking it as fused.
 // Runs in its own transaction so the DEFERRABLE CONSTRAINT TRIGGER fires at commit.
 func (db *DB) addMember(ctx context.Context, groupID, activityID string, isFused bool) error {
@@ -371,6 +439,9 @@ func (db *DB) addMember(ctx context.Context, groupID, activityID string, isFused
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := rejectMultisportLegsTx(ctx, tx, []string{activityID}); err != nil {
+		return err
+	}
 	var query string
 	if isFused {
 		query = `INSERT INTO recording_group_members (group_id, activity_id, is_fused) VALUES ($1, $2, TRUE)`
@@ -441,6 +512,9 @@ func (db *DB) AddRecordingGroupMemberTx(ctx context.Context, tx pgx.Tx, groupID,
 // re-check of the members (the new one included) in tx.
 // The caller owns the TX and is responsible for Commit/Rollback.
 func (db *DB) addMemberTx(ctx context.Context, tx pgx.Tx, groupID, activityID string, isFused bool) error {
+	if err := rejectMultisportLegsTx(ctx, tx, []string{activityID}); err != nil {
+		return err
+	}
 	query := `INSERT INTO recording_group_members (group_id, activity_id, is_fused) VALUES ($1, $2, $3)`
 	tag, err := tx.Exec(ctx, query, groupID, activityID, isFused)
 	if err != nil {

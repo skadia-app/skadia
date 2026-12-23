@@ -281,7 +281,9 @@ type addGroupMemberRequest struct {
 // POST /api/v1/recording-groups/{id}/members
 // Body: {"activity_id": "uuid"}
 // Idempotent: returns 200 OK if the activity is already a member of this group.
-// Returns 409 Conflict if the activity already belongs to a different group.
+// Returns 409 Conflict if the activity already belongs to a different group, and
+// with the code multisport_leg if it is a leg of a multisport activity. That
+// also applies to a leg that has been a member since before legs were rejected.
 func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -386,7 +388,14 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add group member", r.URL.Path)
 		return
 	}
+	writeMultisportLeg := func() {
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", database.ErrMultisportLeg.Error(), "multisport_leg", r.URL.Path)
+	}
 	if err := h.DB.AddRecordingGroupMemberTx(r.Context(), tx, groupID, body.ActivityID); err != nil {
+		if errors.Is(err, database.ErrMultisportLeg) {
+			writeMultisportLeg()
+			return
+		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			// unique_violation: activity is already a member of some group.
@@ -422,7 +431,11 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := tx.Commit(r.Context()); err != nil {
+	if err := database.AsMultisportLegError(tx.Commit(r.Context())); err != nil {
+		if errors.Is(err, database.ErrMultisportLeg) {
+			writeMultisportLeg()
+			return
+		}
 		slog.Error("add group member: commit tx", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to commit transaction", r.URL.Path)
 		return
