@@ -6561,10 +6561,19 @@
     }
   },
   "workshop": {
+    "shell": {
+      "mounts": "Periodos de montaje modificados",
+      "cancelLater": "Puedes anular el cambio más tarde en el historial."
+    },
     "review": {
+      "title": "Revisar asignaciones",
+      "select": "Seleccionar…",
       "openDetails": "Abrir detalles",
       "openPartsList": "Abrir la lista de piezas",
       "openTasks": "Abrir el plan de mantenimiento",
+      "openActivity": "Abrir actividad",
+      "openRules": "Abrir regla",
+      "documentNumber": "Documento {{number}}",
       "legacyHelp": {
         "balance_conflict": "El total guardado no coincide con el uso de tus actividades. Indica qué valor se aplica y desde cuándo.",
         "invalid_total": "El total guardado no era válido, por ejemplo negativo, y no se ha incorporado. Hasta que registres un valor inicial, solo cuenta el uso de tus actividades.",
@@ -6598,9 +6607,52 @@
         "positions_unresolved": "Algunas piezas montadas aún no tienen posición. Asígnala en la lista de piezas."
       },
       "openBookings": "Abrir apuntes",
+      "gear": "Equipamiento",
+      "position": "Posición",
+      "noSlots": "Aquí no hay ninguna posición adecuada para este tipo de pieza.",
+      "time": {
+        "start": "Inicio",
+        "end": "Fin",
+        "addEnd": "Indicar un fin",
+        "clock": "Hora (opcional)",
+        "dayStart": "Sin hora, cuenta el inicio de ese día."
+      },
+      "conversion": {
+        "list": "Revisar tipos de equipamiento",
+        "review": "Revisar clasificación",
+        "reviewFor": "Revisar {{name}}",
+        "title": "Revisar {{name}}",
+        "explain": "Elige cómo conservar este registro y comprueba los justificantes antes de confirmar.",
+        "choice": "Resultado",
+        "keep": "Conservar como equipamiento",
+        "convert": "Crear una pieza en almacén",
+        "link": "Vincular a una pieza existente",
+        "gearType": "Tipo de equipamiento",
+        "source": "Registro de equipamiento original",
+        "destination": "Pieza de destino",
+        "noTargets": "No hay piezas coincidentes en el inventario.",
+        "sameIdentity": "Los dos registros describen la misma pieza física.",
+        "mounts": "Historial de montaje confirmado",
+        "mountExplanation": "Introduce solo montajes que puedas verificar. Las horas corresponden a {{zone}}.",
+        "addMount": "Añadir montaje confirmado",
+        "removeMount": "Quitar de la vista previa",
+        "overlap": "Introduce intervalos de montaje en orden cronológico y sin solapamientos.",
+        "impacts": "Efectos de la conversión",
+        "targetEffect": "El destino conservado es {{name}}.",
+        "assignments_one": "{{count}} asignación registrada",
+        "assignments_other": "{{count}} asignaciones registradas",
+        "acceptActivity": "Confirmar el uso adicional",
+        "acceptChild": "Transferir esta subpieza",
+        "acceptMount": "Confirmar este reemplazo",
+        "sameEvent": "Mismo evento",
+        "separateEvents": "Conservar eventos separados",
+        "recheck": "Volver a revisar",
+        "payer": "Costes asignados a {{name}}"
+      },
       "fact": {
         "status": "Corregir estado",
-        "opening": "Registrar un valor inicial"
+        "opening": "Registrar un valor inicial",
+        "estimated": "Estimado"
       },
       "legacy": {
         "unknownName": "Registro del inventario",
@@ -6638,14 +6690,97 @@
         "positions_unresolved": "Asignar posiciones",
         "other": "Justificante histórico por revisar"
       },
+      "issue": {
+        "conversionOpening": "Elige un valor inicial por indicador",
+        "conversionDuplicateEvent": "Comprueba si estos eventos son idénticos",
+        "conversionCostConflict": "Los eventos tienen datos de costes contradictorios",
+        "conversionAdditionalActivity": "Un intervalo de montaje añade una actividad",
+        "conversionMissingActivity": "Una actividad no tiene un intervalo de montaje verificado",
+        "conversionStatusConflict": "Resuelve el conflicto de estado en la actividad",
+        "conversionOverrideConflict": "Resuelve las correcciones contradictorias de la actividad",
+        "conversionReplacedMount": "Se sustituiría un montaje registrado",
+        "conversionChild": "Confirma la transferencia de la subpieza",
+        "conversionCounterConflict": "Resuelve el conflicto del contador de uso",
+        "conversionRule": "Cambia o elimina la referencia al equipamiento en esta regla",
+        "conversionProcessing": "Todavía se está procesando una actividad",
+        "conversionPendingAssignment": "Resuelve la asignación pendiente",
+        "conversionRunningJob": "Todavía se está ejecutando un job de reglas",
+        "conversionSetup": "Hay que revisar una configuración existente",
+        "conversionRotation": "Hay que revisar un grupo de rotación",
+        "conversionDocumentProcessing": "Todavía se está procesando el documento",
+        "conversionProposal": "Confirma o descarta la pieza propuesta",
+        "conversionInvalidEventChoice": "Vuelve a revisar las decisiones contradictorias sobre eventos",
+        "conversionStaleActivity": "El justificante de la actividad ha cambiado",
+        "conversionStaleChild": "El justificante de la subpieza ha cambiado",
+        "conversionStaleMount": "El justificante de montaje ha cambiado",
+        "conversionStaleEvent": "El justificante del evento ha cambiado"
+      },
       "unproven": {
         "place": "Montaje por aclarar"
       },
+      "holder": "Equipamiento o conjunto",
+      "assemblies": "Conjuntos",
       "mounting": {
         "add": "Añadir montaje pasado"
+      },
+      "rotation": {
+        "dismissed": "Descartar el caso: {{point}}",
+        "dismissEffect": "El caso se considera resuelto. La rotación, los montajes y las mediciones no cambian. Puedes anularlo en el historial."
+      },
+      "problems": {
+        "mounts": "Indica lugar, posición y periodo de cada montaje.",
+        "readings": "Elige un valor para cada indicador."
       }
     },
     "catalog": {
+      "title": "Gestionar el catálogo",
+      "templates": "Plantillas",
+      "componentTypes": "Tipos de piezas",
+      "gearTypes": "Tipos de equipamiento",
+      "attributes": "Campos",
+      "addAlternative": "Crear grupo de alternativas",
+      "addCondition": "Añadir condición",
+      "addDefault": "Definir valor predeterminado",
+      "addField": "Añadir campo",
+      "addGroup": "Añadir grupo",
+      "addLimit": "Añadir límite",
+      "addMeasurement": "Añadir medida",
+      "addOption": "Añadir opción",
+      "addPosition": "Añadir posición",
+      "addTask": "Añadir tarea de mantenimiento",
+      "always": "Siempre visible",
+      "apply": "Aplicar plantilla",
+      "assignment": "Rol de asignación predeterminado",
+      "behavior": "Uso de la pieza",
+      "reusable": "Pieza reutilizable",
+      "set": "Juego de piezas",
+      "fill": "Líquido consumible",
+      "closure": "Posiciones necesarias para cerrar el conjunto",
+      "conditions": "Condiciones",
+      "conditionsHelp": "Elige un campo de la plantilla. Ofrece la posición para al menos un valor. Si falta un dato, la elección queda abierta.",
+      "required": "Ofrecer",
+      "optional": "Opcional",
+      "excluded": "Excluir",
+      "constraints": "Compatibilidad y rotación",
+      "copy": "Copiar como plantilla personal",
+      "copyHelp": "La plantilla toma las piezas montadas ahora con sus posiciones. Elige qué datos y reglas añade además. Cada conjunto con piezas tendrá su propia plantilla. Las compras, los números de serie y el historial se quedan en el original.",
+      "createTemplate": "Crear plantilla con la selección",
+      "decreasing": "Igual o inferior al límite",
+      "defaults": "Valores predeterminados",
+      "direction": "Avisar si el valor es",
+      "duplicate": "Duplicar",
+      "exclusive": "Posiciones mutuamente excluyentes",
+      "extend": "Personalizar",
+      "extended": "Personalizado",
+      "field": "Campo",
+      "fieldType": "Tipo de campo",
+      "fromInventory": "Crear una plantilla a partir de equipamiento existente",
+      "group": "Grupo",
+      "groups": "Grupos de visualización",
+      "increasing": "Igual o superior al límite",
+      "inherit": "Usar el valor predeterminado",
+      "inherits": "Toma los datos de",
+      "inputs": "Campos de la plantilla",
       "kind": {
         "string": "Texto",
         "number": "Número",
@@ -6657,25 +6792,258 @@
         "unit_number": "Número con unidad",
         "object": "Subcampos"
       },
+      "limit": "Límite",
+      "measurementName": "Nombre de la medida",
+      "measurements": "Definiciones de medición",
+      "metric": "Métrica",
+      "metrics": "Métricas",
+      "multiple": "Permitir varias piezas en esta posición",
+      "option": "Opción",
+      "options": "Estas opciones se aplican a todos los campos que usan esta lista.",
+      "personal": "Personales",
+      "positions": "Posiciones",
+      "projections": "Posiciones equivalentes en el equipamiento",
+      "quantity": "Campo de cantidad o volumen",
+      "removalHelp": "Los ejemplares existentes conservan sus datos.",
+      "remove": "¿Eliminar {{name}}?",
+      "reset": "Eliminar ajustes personales",
+      "rotation": "Medida de desgaste para la rotación",
+      "scope": "Categoría",
+      "scopes": "Categorías",
+      "search": "Buscar por nombre",
+      "source": "Material consumible",
+      "speed": "Campo del número de marchas",
+      "stale": "Mientras tanto, tu catálogo se modificó en otro lugar. Para no perder nada, este borrador ya no se puede guardar. Cancela y vuelve a abrir la entrada.",
+      "synonym": "Término de búsqueda",
+      "synonyms": "Otros términos de búsqueda",
+      "system": "Predeterminados",
+      "target": "Tipo de equipamiento o conjunto",
+      "taskName": "Nombre de la tarea",
+      "tasks": "Reglas de mantenimiento",
+      "translations": "Traducciones",
+      "unitGroup": "Grupo de unidades",
+      "visibility": "Mostrar si",
+      "warning": "Umbral de aviso (%)",
+      "promote": "Valores predeterminados para {{type}}",
+      "promoteField": "Usar {{name}} como valor predeterminado",
+      "promoted": "Los nuevos ejemplares del tipo {{type}} usarán el valor de {{name}}.",
+      "icon": "Icono",
+      "customize": "Personalizar un valor predeterminado",
+      "typeReset": "El cambio de tipo de pieza elimina los ajustes de montaje vinculados y los valores predeterminados incompatibles de esta posición.",
+      "subfields": "Copia campos existentes en este grupo. Los cambios posteriores en los originales no modificarán las copias.",
       "otherTypes": "Otros tipos de pieza",
+      "typeFacts": "Campos y mantenimientos predeterminados",
+      "typeFields": "Campos",
+      "typeTasks": "Tareas de mantenimiento",
+      "noTypeFields": "Sin campos propios",
+      "noTypeTasks": "Sin mantenimientos predeterminados",
+      "applied": "Plantilla aplicada",
+      "typeFactsFields_one": "{{count}} campo",
+      "typeFactsFields_other": "{{count}} campos",
+      "typeFactsTasks_one": "{{count}} tarea",
+      "typeFactsTasks_other": "{{count}} tareas",
       "typeFieldOptions": "{{names}} y {{count}} más",
       "areas": {
         "several": "En varias áreas",
         "none": "Aún sin usar en ningún tipo"
       },
+      "unknownField": "Entrada que ya no existe",
+      "defaultsDropped_one": "El valor predeterminado de {{fields}} se elimina con este cambio.",
+      "defaultsDropped_other": "Los valores predeterminados de {{fields}} se eliminan con este cambio.",
+      "draftKept": "Aún sin guardar. El borrador se conserva al cambiar de vista.",
+      "discard": "¿Descartar el borrador?",
+      "discardHelp": "Tus cambios en esta entrada aún no están guardados.",
       "discardConfirm": "Descartar",
-      "discardCancel": "Seguir editando"
+      "discardCancel": "Seguir editando",
+      "saved": "«{{name}}» se ha guardado.",
+      "savedRemoval": "El cambio en «{{name}}» se ha guardado.",
+      "comparison": {
+        "title": "Comparación con el catálogo guardado",
+        "none": "No hay diferencias con el catálogo guardado.",
+        "new": "nuevo",
+        "changed": "modificado",
+        "removed": "se eliminará",
+        "detail": "Dato",
+        "value": "Valor",
+        "other": "Cambian otros ajustes de esta entrada."
+      },
+      "fact": {
+        "task": "Regla de mantenimiento",
+        "measurement": "Medición",
+        "default": "Valor predeterminado",
+        "options": "Opciones propias",
+        "either": "en lugar de {{others}}",
+        "multiple": "varias piezas posibles",
+        "without": "sin {{positions}}",
+        "when": "solo con {{field}}: {{values}}",
+        "whenOptional": "con {{field}}: {{values}}, posible con {{optional}}"
+      },
+      "usage": {
+        "label": "Se usa en",
+        "none": "nada todavía",
+        "parts_one": "{{count}} pieza",
+        "parts_other": "{{count}} piezas",
+        "equipment_one": "{{count}} equipamiento",
+        "equipment_other": "{{count}} equipamientos",
+        "templates_one": "plantilla {{names}}",
+        "templates_other": "plantillas {{names}}",
+        "types_one": "tipo {{names}}",
+        "types_other": "tipos {{names}}"
+      },
+      "effect": {
+        "templates": "Una plantilla fija las posiciones de un equipamiento o un conjunto. Los cambios se aplican cuando la uses a partir de ahora. El equipamiento existente conserva su estructura hasta que edites sus datos.",
+        "componentTypes": "Los campos y valores predeterminados se aplican a piezas nuevas. Las sugerencias de mantenimiento, mediciones, icono y términos de búsqueda valen también para las existentes. Los datos registrados y las tareas creadas se conservan.",
+        "gearTypes": "Los valores predeterminados se aplican al equipamiento nuevo. También puedes rellenar los campos nuevos en el existente. Los datos registrados se conservan.",
+        "attributes": "Varios tipos pueden usar el mismo campo. Los cambios se aplican donde lo rellenes a partir de ahora. Los valores ya registrados conservan su nombre y unidad."
+      },
+      "captureSource": "Equipamiento o conjunto",
+      "example": "por ejemplo {{value}}",
+      "freePositions": "Posiciones libres que conserva la plantilla: {{positions}}"
     },
     "costs": {
+      "actions": {
+        "changeSplit": "Cambiar la división"
+      },
+      "postings": {
+        "paidBy": "Costes asignados a {{payer}}",
+        "bareAmount": "{{amount}} · importe sin moneda"
+      },
       "fields": {
-        "unknownGear": "Equipamiento desconocido"
+        "amountInvalid": "Introduce un importe, por ejemplo 12,50.",
+        "amountDigits": "Los importes en {{currency}} tienen como máximo {{digits}} decimales.",
+        "amountWhole": "Los importes en {{currency}} no tienen decimales.",
+        "subject": "Equipamiento o pieza",
+        "payer": "Costes asignados a",
+        "choosePayer": "Elige un equipamiento o el almacén",
+        "stock": "Almacén",
+        "stockPurchase": "Compra para almacén",
+        "unknownGear": "Equipamiento desconocido",
+        "amount": "Importe",
+        "currency": "Moneda",
+        "kind": "Tipo de apunte",
+        "service": "Entrada de mantenimiento",
+        "noServiceLink": "Apunte sin vínculo a un mantenimiento",
+        "existingService": "Entrada de mantenimiento vinculada",
+        "funding": "Compra original",
+        "noFunding": "Ninguna compra independiente seleccionada",
+        "existingFunding": "Compra vinculada",
+        "fundingHelp": "La compra original cubre el coste del material.",
+        "serviceOption": "{{name}} · {{date}}",
+        "postingOption": "{{name}} · {{date}} · {{amount}}",
+        "allPostings": "Todos los apuntes",
+        "choosePosting": "Elige un apunte",
+        "posting": "Apunte",
+        "unknownPart": "Pieza desconocida",
+        "undated": "Este apunte aún no tiene fecha. Indica de cuándo es.",
+        "lockedPosting": "Los datos en gris quedan fijados al registrar el apunte. Para cambiarlos, anula el apunte y regístralo de nuevo.",
+        "lockedOthers": "Los demás datos en gris quedan fijados al registrar el apunte. Para cambiarlos, anula el apunte y regístralo de nuevo con el mismo justificante.",
+        "lockedStock": "Una compra para almacén siempre cuenta como compra del almacén.",
+        "lockedSplit": "El importe y la moneda proceden de un justificante dividido. Cámbialos en el justificante con «{{action}}»."
+      },
+      "kinds": {
+        "purchase": "Compra",
+        "service": "Mantenimiento",
+        "document": "Otro gasto con justificante"
+      },
+      "states": {
+        "booked": "Importe registrado",
+        "included": "Incluido en el precio de compra",
+        "unknownPrice": "Precio desconocido",
+        "ambiguous": "Apunte incierto"
+      },
+      "price": {
+        "question": "¿Cuánto ha costado?",
+        "none": "No registrar nada",
+        "noneHelp": "Puedes añadir los costes más tarde.",
+        "booked": "Introducir un importe",
+        "included": "Ya pagado",
+        "includedHelp": "Por ejemplo, incluido en el precio de compra o en otra factura. No se añade ningún importe.",
+        "unknownPrice": "Importe desconocido",
+        "unknownPriceHelp": "Los costes quedan marcados como pendientes. Los totales muestran entonces solo los importes conocidos."
+      },
+      "issues": {
+        "unknownDate": "Fecha del apunte desconocida",
+        "unknownPayer": "Asignación de los costes desconocida"
+      },
+      "receipts": {
+        "title": "Justificantes",
+        "choose": "Justificante",
+        "noneSelected": "Elige un justificante",
+        "empty": "No hay justificantes disponibles.",
+        "upload": "Subir justificante",
+        "savedSeparately": "La subida guarda el archivo. El apunte lo vincula tras la confirmación.",
+        "uploading": "Subiendo justificante…",
+        "uploadFailed": "No se ha podido subir el justificante.",
+        "loadFailed": "No se han podido cargar los documentos disponibles.",
+        "downloading": "Descargando…",
+        "downloadFailed": "No se ha podido descargar el justificante.",
+        "split": "Justificante dividido",
+        "deleted": "Justificante eliminado",
+        "unnamed": "Justificante sin nombre"
+      },
+      "split": {
+        "remaining": "Queda por repartir: {{amount}}",
+        "restFailed": "No se pudo comprobar si el justificante está registrado por completo."
+      },
+      "decisions": {
+        "loading": "Cargando los apuntes vinculados…",
+        "keep": "Conservar apunte",
+        "reverse": "Anular apunte"
+      },
+      "impact": {
+        "title": "Efectos sobre los costes"
+      },
+      "problems": {
+        "subject": "Elige un equipamiento o una pieza.",
+        "currency": "Elige una moneda.",
+        "payer": "Elige a qué se asignan los costes.",
+        "receipt": "Elige el justificante.",
+        "receiptUsed": "Este justificante ya pertenece a otro apunte. Divídelo o elige otro.",
+        "splitRest": "Del justificante dividido quedan {{amount}}. El importe no puede ser mayor y debe estar en la misma moneda.",
+        "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante."
       }
     },
     "rotation": {
-      "noLimit": "Sin intervalo de cambio"
+      "create": "Añadir grupo de rotación",
+      "interval": "Intervalo de cambio",
+      "every": "Cada {{limit}}",
+      "noLimit": "Sin intervalo de cambio",
+      "members": "Cadenas en rotación",
+      "order": "Orden de cambio",
+      "automaticOrder": "Usar primero la pieza apta que lleve más tiempo almacenada.",
+      "dissolve": "Disolver grupo",
+      "dissolveEffect": "Se conservan los montajes, los mantenimientos y las mediciones.",
+      "enrollIncoming": "Añadir {{name}} a {{group}}",
+      "remaining": "Próximo cambio en {{value}}",
+      "due": "Cambio pendiente",
+      "overdue": "Cambio vencido por {{value}}",
+      "unclear": "Vencimiento del cambio incierto",
+      "sequence": "{{from}} → {{to}}",
+      "state": {
+        "mountedElsewhere": "Montada en otro equipamiento",
+        "attachedToAssembly": "Fijada a un conjunto"
+      },
+      "impact": "Efectos en la rotación",
+      "currentStint": "Montaje actual",
+      "addedMembers": "Añadidas a la rotación",
+      "removedMembers": "Retiradas de la rotación",
+      "enrollPauses": "{{name}} no forma parte de {{group}}. Si no lo añades, la rotación se pausa tras este cambio.",
+      "enrollHint": "{{name}} todavía no forma parte de {{group}}.",
+      "join": {
+        "mountedOn": "Montada en {{name}}",
+        "presumedOn": "Probablemente en {{name}}",
+        "inAssembly": "Pertenece al conjunto {{name}}"
+      }
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "actions": {
+        "addReading": "Registrar medición",
+        "setLimit": "Definir un límite"
+      },
+      "fields": {
+        "series": "Serie de mediciones"
+      },
       "filters": {
         "all": "Todos",
         "open": "Abiertas",
@@ -6684,7 +7052,16 @@
         "measurement": "Avisos de medición",
         "unclear": "Por aclarar"
       },
+      "notices": {
+        "task": "Tarea de mantenimiento"
+      },
       "states": {
+        "current": "Al día",
+        "dueSoon": "Próxima a vencer",
+        "due": "Vencida",
+        "overdue": "Atrasada",
+        "unclear": "Incierto",
+        "completed": "Finalizada",
         "wearLimit": "Límite de desgaste alcanzado"
       },
       "metrics": {
@@ -6728,6 +7105,20 @@
         "insufficientForecast": "Aún hay muy pocos usos para una estimación",
         "estimateProgress": "Aproximadamente {{value}} de {{limit}}"
       },
+      "empty": {
+        "measurements": "Aún no hay series de mediciones.",
+        "readings": "Aún no hay mediciones registradas.",
+        "log": "No hay trabajos registrados en este periodo."
+      },
+      "impact": {
+        "title": "Efectos sobre el mantenimiento"
+      },
+      "reported": {
+        "dueSoon": "Próxima a vencer según los datos anteriores",
+        "due": "Vencida según los datos anteriores",
+        "overdue": "Atrasada según los datos anteriores",
+        "help": "Tus datos anteriores indican {{value}}, pero ningún último mantenimiento. Registra el mantenimiento o aclara el estado."
+      },
       "counts": {
         "due_one": "{{count}} pendiente ahora",
         "due_other": "{{count}} pendientes ahora",
@@ -6736,6 +7127,17 @@
         "unclear_one": "{{count}} por aclarar",
         "unclear_other": "{{count}} por aclarar",
         "stored": "{{count}} en almacén"
+      },
+      "origin": {
+        "default": "De los valores predeterminados",
+        "earlier": "De entradas anteriores"
+      },
+      "recorded": {
+        "task": "Mantenimiento planificado",
+        "series": "Serie de mediciones creada",
+        "point": "Medición registrada",
+        "event": "Mantenimiento registrado",
+        "removed": "Entrada anterior eliminada"
       },
       "rule": {
         "single": "Después de {{limits}}",
@@ -6911,6 +7313,14 @@
         "positionFrom": "Ubicación verificada desde el {{at}}",
         "affectedActivities_one": "{{count}} actividad afectada",
         "affectedActivities_other": "{{count}} actividades afectadas",
+        "errors": {
+          "unauthorized": "La sesión actual no permite realizar este cambio.",
+          "failed": "No se ha podido cargar la vista previa. Inténtalo de nuevo.",
+          "uncertain": "No se ha podido verificar el guardado. Reintenta para recuperar el resultado.",
+          "uncertainClose": "Si cierras, comprueba en el historial si el cambio ya se guardó antes de volver a registrarlo.",
+          "outdated": "El estado del taller ha cambiado. Vuelve atrás para comparar tu cambio con el estado actual.",
+          "lost": "«{{name}}» se modificó en otro lugar entretanto y tus datos ya no encajan. No se guardó nada. Vuelve atrás: tus datos siguen en el formulario. Anota lo que necesites y ábrelo de nuevo."
+        },
         "transferGroup": "Confirmar el cambio de grupo de {{part}}",
         "existingIssues": "Los avisos anteriores están en « {{review}} ».",
         "dependentEntry": "Entrada afectada: {{entry}}",
@@ -7245,8 +7655,59 @@
       },
       "noActivitiesYet": "Aún no hay actividades asignadas."
     },
+    "equipment": {
+      "status": {
+        "stays_one": "{{count}} pieza sigue montada.",
+        "stays_other": "{{count}} piezas siguen montadas."
+      },
+      "zone": {
+        "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
+      }
+    },
     "history": {
+      "actions": {
+        "retroactive": "Registrar una operación pasada",
+        "snapshot": "Mostrar el equipamiento en ese momento",
+        "more": "Mostrar más",
+        "correct": "Corregir",
+        "cancelOperation": "Anular operación",
+        "reviewAnchors": "Revisar las horas de actividad modificadas",
+        "keepTime": "Conservar la hora",
+        "initialFill": "Llenado inicial",
+        "refill": "Recarga",
+        "keepFill": "Conservar el líquido",
+        "renewFill": "Renovar el líquido",
+        "discardFill": "Desechar el líquido",
+        "partialReplacement": "Sustitución parcial",
+        "repair": "Reparación"
+      },
+      "event": {
+        "order": "Entrada {{order}} a esta hora",
+        "others_one": "y {{count}} pieza más",
+        "others_other": "y {{count}} piezas más",
+        "corrected": "Corregido",
+        "affected": "Equipamiento y piezas afectados",
+        "mountedAt": "Montado en",
+        "detached": "Desmontado",
+        "volume": "{{value}} {{unit}}",
+        "pieces_one": "{{count}} pieza",
+        "pieces_other": "{{count}} piezas",
+        "unknownSize": "Tamaño del conjunto desconocido",
+        "readingSeries": "{{name}} · {{unit}}",
+        "readingValue": "Medición · {{value}}",
+        "stockCost": "Registrado en almacén",
+        "mergedCosts": "Se han fusionado los apuntes duplicados",
+        "movedTo": "a",
+        "unchangedValues": "No cambió ningún dato mostrado.",
+        "rotation": {
+          "create": "Grupo creado",
+          "set": "Grupo modificado",
+          "dissolve": "Grupo disuelto"
+        }
+      },
       "activity": {
+        "before": "Antes de la actividad",
+        "after": "Después de la actividad",
         "untitled": "Actividad"
       },
       "correction": {

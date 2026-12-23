@@ -6561,10 +6561,19 @@
     }
   },
   "workshop": {
+    "shell": {
+      "mounts": "Geänderte Montagezeiträume",
+      "cancelLater": "Du kannst die Änderung später in der Historie stornieren."
+    },
     "review": {
+      "title": "Zuordnungen prüfen",
+      "select": "Auswählen …",
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",
       "openTasks": "Wartungsplan öffnen",
+      "openActivity": "Aktivität öffnen",
+      "openRules": "Regel öffnen",
+      "documentNumber": "Beleg {{number}}",
       "legacyHelp": {
         "balance_conflict": "Der gespeicherte Gesamtwert passt nicht zur Nutzung aus deinen Aktivitäten. Lege fest, ab wann welcher Stand gilt.",
         "invalid_total": "Der gespeicherte Gesamtwert war ungültig, zum Beispiel negativ, und wurde nicht übernommen. Bis du einen Anfangsstand erfasst, zählt nur die Nutzung aus deinen Aktivitäten.",
@@ -6598,9 +6607,52 @@
         "positions_unresolved": "Einige montierte Teile haben noch keine Position. Ordne sie in der Teileliste zu."
       },
       "openBookings": "Buchungen öffnen",
+      "gear": "Ausrüstung",
+      "position": "Position",
+      "noSlots": "Hier gibt es keine passende Position für diese Teileart.",
+      "time": {
+        "start": "Beginn",
+        "end": "Ende",
+        "addEnd": "Ende angeben",
+        "clock": "Uhrzeit (optional)",
+        "dayStart": "Ohne Uhrzeit gilt der Beginn dieses Tages."
+      },
+      "conversion": {
+        "list": "Ausrüstungstypen prüfen",
+        "review": "Zuordnung prüfen",
+        "reviewFor": "{{name}} prüfen",
+        "title": "{{name}} prüfen",
+        "explain": "Wähle, wie der Eintrag erhalten bleiben soll, und prüfe vor der Bestätigung die Nachweise.",
+        "choice": "Vorgesehene Zuordnung",
+        "keep": "Als Ausrüstung behalten",
+        "convert": "Als Teil ins Lager übernehmen",
+        "link": "Vorhandenem Teil zuordnen",
+        "gearType": "Ausrüstungstyp",
+        "source": "Bisheriger Ausrüstungseintrag",
+        "destination": "Zielteil",
+        "noTargets": "Keine passenden Teile im Bestand.",
+        "sameIdentity": "Beide Einträge bezeichnen dasselbe physische Teil.",
+        "mounts": "Bestätigte Montageabschnitte",
+        "mountExplanation": "Erfasse nur belegte Montagen. Die Zeiten gelten in {{zone}}.",
+        "addMount": "Bestätigte Montage hinzufügen",
+        "removeMount": "Aus der Vorschau entfernen",
+        "overlap": "Gib Montageabschnitte in zeitlicher Reihenfolge ohne Überschneidungen ein.",
+        "impacts": "Folgen der Umstellung",
+        "targetEffect": "Das verbleibende Ziel ist {{name}}.",
+        "assignments_one": "{{count}} erfasste Zuordnung",
+        "assignments_other": "{{count}} erfasste Zuordnungen",
+        "acceptActivity": "Zusätzlichen Einsatz bestätigen",
+        "acceptChild": "Dieses Unterteil übernehmen",
+        "acceptMount": "Diesen Ersatz bestätigen",
+        "sameEvent": "Dasselbe Ereignis",
+        "separateEvents": "Getrennte Ereignisse behalten",
+        "recheck": "Erneut abgleichen",
+        "payer": "Kosten zählen zu {{name}}"
+      },
       "fact": {
         "status": "Status korrigieren",
-        "opening": "Anfangsstand erfassen"
+        "opening": "Anfangsstand erfassen",
+        "estimated": "Geschätzt"
       },
       "legacy": {
         "unknownName": "Bestandseintrag",
@@ -6638,14 +6690,97 @@
         "positions_unresolved": "Positionen zuordnen",
         "other": "Historischer Nachweis muss geprüft werden"
       },
+      "issue": {
+        "conversionOpening": "Je Kennzahl einen Anfangsstand wählen",
+        "conversionDuplicateEvent": "Prüfe, ob die Ereignisse identisch sind",
+        "conversionCostConflict": "Die Ereignisse haben widersprüchliche Kostenangaben",
+        "conversionAdditionalActivity": "Ein Montageabschnitt fügt einen Einsatz hinzu",
+        "conversionMissingActivity": "Ein Einsatz hat keinen belegten Montageabschnitt",
+        "conversionStatusConflict": "Widersprüchlichen Status bei der Aktivität klären",
+        "conversionOverrideConflict": "Widersprüchliche Aktivitätskorrekturen klären",
+        "conversionReplacedMount": "Eine belegte Montage würde ersetzt",
+        "conversionChild": "Übernahme des Unterteils bestätigen",
+        "conversionCounterConflict": "Widersprüchlichen Nutzungszähler klären",
+        "conversionRule": "Ausrüstungsbezug in dieser Regel ändern oder entfernen",
+        "conversionProcessing": "Eine Aktivität wird noch verarbeitet",
+        "conversionPendingAssignment": "Offene Zuordnung klären",
+        "conversionRunningJob": "Ein Regel-Job läuft noch",
+        "conversionSetup": "Ein bestehendes Setup muss geprüft werden",
+        "conversionRotation": "Eine Rotationsgruppe muss geprüft werden",
+        "conversionDocumentProcessing": "Die Belegverarbeitung läuft noch",
+        "conversionProposal": "Vorgeschlagenes Teil bestätigen oder verwerfen",
+        "conversionInvalidEventChoice": "Widersprüchliche Ereignisentscheidungen erneut prüfen",
+        "conversionStaleActivity": "Der Aktivitätsnachweis hat sich geändert",
+        "conversionStaleChild": "Der Nachweis zum Unterteil hat sich geändert",
+        "conversionStaleMount": "Der Montagenachweis hat sich geändert",
+        "conversionStaleEvent": "Der Ereignisnachweis hat sich geändert"
+      },
       "unproven": {
         "place": "Einbau unklar"
       },
+      "holder": "Ausrüstung oder Baugruppe",
+      "assemblies": "Baugruppen",
       "mounting": {
         "add": "Montage nachtragen"
+      },
+      "rotation": {
+        "dismissed": "Prüffall verwerfen: {{point}}",
+        "dismissEffect": "Der Fall gilt als erledigt. Rotation, Montagen und Messungen bleiben, wie sie sind. In der Historie kannst du das stornieren."
+      },
+      "problems": {
+        "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an.",
+        "readings": "Wähle für jede Kennzahl einen Stand."
       }
     },
     "catalog": {
+      "title": "Katalog verwalten",
+      "templates": "Vorlagen",
+      "componentTypes": "Teiletypen",
+      "gearTypes": "Ausrüstungstypen",
+      "attributes": "Felder",
+      "addAlternative": "Neue Alternativgruppe anlegen",
+      "addCondition": "Bedingung hinzufügen",
+      "addDefault": "Vorgabewert festlegen",
+      "addField": "Feld hinzufügen",
+      "addGroup": "Gruppe hinzufügen",
+      "addLimit": "Grenze hinzufügen",
+      "addMeasurement": "Messgröße hinzufügen",
+      "addOption": "Option hinzufügen",
+      "addPosition": "Position hinzufügen",
+      "addTask": "Wartungsaufgabe hinzufügen",
+      "always": "Immer sichtbar",
+      "apply": "Vorlage anwenden",
+      "assignment": "Standardrolle bei Zuordnung",
+      "behavior": "Verwendung des Teils",
+      "reusable": "Wiederverwendbares Teil",
+      "set": "Satz",
+      "fill": "Verbrauchbare Füllung",
+      "closure": "Zum Schließen erforderliche Positionen",
+      "conditions": "Bedingungen",
+      "conditionsHelp": "Wähle ein Eingabefeld der Vorlage. Biete die Position für mindestens einen Wert an. Bei fehlenden Angaben bleibt die Auswahl offen.",
+      "required": "Anbieten",
+      "optional": "Optional",
+      "excluded": "Ausschließen",
+      "constraints": "Kompatibilität und Rotation",
+      "copy": "Als eigene Vorlage kopieren",
+      "copyHelp": "Die Vorlage übernimmt die jetzt montierten Teile mit ihren Positionen. Wähle, welche Angaben und Regeln sie zusätzlich mitbringt. Jede Baugruppe mit Unterteilen erhält eine eigene Vorlage. Käufe, Seriennummern und Historie bleiben am Original.",
+      "createTemplate": "Vorlage aus Auswahl erstellen",
+      "decreasing": "An oder unter der Grenze",
+      "defaults": "Vorgabewerte",
+      "direction": "Warnung bei Wert",
+      "duplicate": "Duplizieren",
+      "exclusive": "Sich ausschließende Positionen",
+      "extend": "Anpassen",
+      "extended": "Angepasst",
+      "field": "Feld",
+      "fieldType": "Feldart",
+      "fromInventory": "Vorlage aus vorhandener Ausrüstung erstellen",
+      "group": "Gruppe",
+      "groups": "Anzeigegruppen",
+      "increasing": "An oder über der Grenze",
+      "inherit": "Vorgabe übernehmen",
+      "inherits": "Übernimmt Angaben von",
+      "inputs": "Eingabefelder der Vorlage",
       "kind": {
         "string": "Text",
         "number": "Zahl",
@@ -6657,25 +6792,258 @@
         "unit_number": "Zahl mit Einheit",
         "object": "Unterfelder"
       },
+      "limit": "Grenze",
+      "measurementName": "Name der Messgröße",
+      "measurements": "Messvorgaben",
+      "metric": "Kennzahl",
+      "metrics": "Kennzahlen",
+      "multiple": "Mehrere Teile an dieser Position zulassen",
+      "option": "Option",
+      "options": "Diese Optionen gelten für alle Felder mit dieser Auswahlliste.",
+      "personal": "Eigene",
+      "positions": "Positionen",
+      "projections": "Entsprechende Positionen an der Ausrüstung",
+      "quantity": "Feld für Stückzahl oder Volumen",
+      "removalHelp": "Bestehende Exemplare behalten ihre bisherigen Angaben.",
+      "remove": "{{name}} entfernen?",
+      "reset": "Anpassungen entfernen",
+      "rotation": "Verschleißmessung für Rotation",
+      "scope": "Bereich",
+      "scopes": "Bereiche",
+      "search": "Nach Name suchen",
+      "source": "Verbrauchsmaterial als Quelle",
+      "speed": "Feld für Gangzahl",
+      "stale": "Dein Katalog wurde inzwischen an anderer Stelle geändert. Damit nichts verloren geht, lässt sich dieser Entwurf nicht mehr speichern. Brich ab und öffne den Eintrag erneut.",
+      "synonym": "Suchbegriff",
+      "synonyms": "Weitere Suchbegriffe",
+      "system": "Systemvorgaben",
+      "target": "Ausrüstungs- oder Baugruppentyp",
+      "taskName": "Name der Aufgabe",
+      "tasks": "Wartungsregeln",
+      "translations": "Übersetzungen",
+      "unitGroup": "Einheitengruppe",
+      "visibility": "Anzeigen, wenn",
+      "warning": "Vorwarnung (%)",
+      "promote": "Vorgaben für {{type}}",
+      "promoteField": "{{name}} als Vorgabe speichern",
+      "promoted": "Neue Exemplare des Typs {{type}} übernehmen den Wert von {{name}}.",
+      "icon": "Symbol",
+      "customize": "Übernommene Vorgabe anpassen",
+      "typeReset": "Beim Wechsel des Teiletyps entfallen verknüpfte Baugruppeneinstellungen und unpassende Vorgabewerte für diese Position.",
+      "subfields": "Kopiere vorhandene Felder in diese Gruppe. Spätere Änderungen am Original lassen die Kopien unverändert.",
       "otherTypes": "Weitere Teiletypen",
+      "typeFacts": "Felder und Wartungsvorgaben",
+      "typeFields": "Felder",
+      "typeTasks": "Wartungsaufgaben",
+      "noTypeFields": "Keine eigenen Felder",
+      "noTypeTasks": "Keine Wartungsvorgaben",
+      "applied": "Vorlage angewendet",
+      "typeFactsFields_one": "{{count}} Feld",
+      "typeFactsFields_other": "{{count}} Felder",
+      "typeFactsTasks_one": "{{count}} Aufgabe",
+      "typeFactsTasks_other": "{{count}} Aufgaben",
       "typeFieldOptions": "{{names}} und {{count}} weitere",
       "areas": {
         "several": "In mehreren Bereichen",
         "none": "Noch keinem Typ zugeordnet"
       },
+      "unknownField": "Nicht mehr vorhandener Eintrag",
+      "defaultsDropped_one": "Der Vorgabewert für {{fields}} entfällt mit der Änderung.",
+      "defaultsDropped_other": "Die Vorgabewerte für {{fields}} entfallen mit der Änderung.",
+      "draftKept": "Noch nicht gespeichert. Der Entwurf bleibt beim Wechseln der Ansicht erhalten.",
+      "discard": "Entwurf verwerfen?",
+      "discardHelp": "Deine Änderungen an diesem Eintrag sind noch nicht gespeichert.",
       "discardConfirm": "Verwerfen",
-      "discardCancel": "Weiter bearbeiten"
+      "discardCancel": "Weiter bearbeiten",
+      "saved": "„{{name}}“ ist gespeichert.",
+      "savedRemoval": "Die Änderung an „{{name}}“ ist gespeichert.",
+      "comparison": {
+        "title": "Vergleich mit dem gespeicherten Katalog",
+        "none": "Es gibt keine Unterschiede zum gespeicherten Katalog.",
+        "new": "neu",
+        "changed": "geändert",
+        "removed": "wird entfernt",
+        "detail": "Angabe",
+        "value": "Wert",
+        "other": "Weitere Einstellungen dieses Eintrags ändern sich."
+      },
+      "fact": {
+        "task": "Wartungsregel",
+        "measurement": "Messvorgabe",
+        "default": "Vorgabewert",
+        "options": "Eigene Optionen",
+        "either": "statt {{others}}",
+        "multiple": "mehrere Teile möglich",
+        "without": "ohne {{positions}}",
+        "when": "nur bei {{field}}: {{values}}",
+        "whenOptional": "bei {{field}}: {{values}}, möglich bei {{optional}}"
+      },
+      "usage": {
+        "label": "Verwendet in",
+        "none": "bisher nirgends",
+        "parts_one": "{{count}} Teil",
+        "parts_other": "{{count}} Teilen",
+        "equipment_one": "{{count}} Ausrüstung",
+        "equipment_other": "{{count}} Ausrüstungen",
+        "templates_one": "Vorlage {{names}}",
+        "templates_other": "Vorlagen {{names}}",
+        "types_one": "Typ {{names}}",
+        "types_other": "Typen {{names}}"
+      },
+      "effect": {
+        "templates": "Eine Vorlage gibt die Positionen einer Ausrüstung oder Baugruppe vor. Änderungen gelten, wenn du sie ab jetzt anwendest. Schon angelegte Ausrüstung behält ihren Aufbau, bis du ihre Angaben bearbeitest.",
+        "componentTypes": "Felder und Vorgabewerte gelten für neue Teile. Wartungsvorschläge, Messvorgaben, Symbol und Suchbegriffe gelten auch für vorhandene. Erfasste Angaben und angelegte Wartungsaufgaben bleiben.",
+        "gearTypes": "Vorgabewerte gelten für neue Ausrüstung. Neue Felder kannst du auch bei vorhandener ausfüllen. Erfasste Angaben bleiben.",
+        "attributes": "Mehrere Typen können dasselbe Feld nutzen. Änderungen gelten überall, wo du es ab jetzt ausfüllst. Schon erfasste Werte behalten ihren Namen und ihre Einheit."
+      },
+      "captureSource": "Ausrüstung oder Baugruppe",
+      "example": "zum Beispiel {{value}}",
+      "freePositions": "Freie Positionen, die die Vorlage behält: {{positions}}"
     },
     "costs": {
+      "actions": {
+        "changeSplit": "Aufteilung ändern"
+      },
+      "postings": {
+        "paidBy": "Kosten zählen zu {{payer}}",
+        "bareAmount": "{{amount}} · Betrag ohne Währung"
+      },
       "fields": {
-        "unknownGear": "Unbekannte Ausrüstung"
+        "amountInvalid": "Gib einen Betrag wie 12,50 ein.",
+        "amountDigits": "Beträge in {{currency}} haben höchstens {{digits}} Nachkommastellen.",
+        "amountWhole": "Beträge in {{currency}} haben keine Nachkommastellen.",
+        "subject": "Ausrüstung oder Teil",
+        "payer": "Kosten zählen zu",
+        "choosePayer": "Ausrüstung oder Lager auswählen",
+        "stock": "Lager",
+        "stockPurchase": "Lagerkauf",
+        "unknownGear": "Unbekannte Ausrüstung",
+        "amount": "Betrag",
+        "currency": "Währung",
+        "kind": "Buchungsart",
+        "service": "Wartungseintrag",
+        "noServiceLink": "Buchung ohne Wartungsbezug",
+        "existingService": "Verknüpfter Wartungseintrag",
+        "funding": "Ursprünglicher Kauf",
+        "noFunding": "Kein separater Kauf ausgewählt",
+        "existingFunding": "Verknüpfter Kauf",
+        "fundingHelp": "Der ursprüngliche Kauf deckt die Materialkosten.",
+        "serviceOption": "{{name}} · {{date}}",
+        "postingOption": "{{name}} · {{date}} · {{amount}}",
+        "allPostings": "Alle Buchungen",
+        "choosePosting": "Buchung auswählen",
+        "posting": "Buchung",
+        "unknownPart": "Unbekanntes Teil",
+        "undated": "Diese Buchung hat bisher kein Datum. Gib an, von wann sie ist.",
+        "lockedPosting": "Ausgegraute Angaben stehen nach dem Erfassen fest. Um sie zu ändern, storniere die Buchung und erfasse sie neu.",
+        "lockedOthers": "Die übrigen ausgegrauten Angaben stehen nach dem Erfassen fest. Um sie zu ändern, storniere die Buchung und erfasse sie mit demselben Beleg neu.",
+        "lockedStock": "Ein Lagerkauf zählt immer als Kauf für das Lager.",
+        "lockedSplit": "Betrag und Währung stammen aus einem aufgeteilten Beleg. Ändere sie beim Beleg über „{{action}}“."
+      },
+      "kinds": {
+        "purchase": "Kauf",
+        "service": "Wartung",
+        "document": "Sonstige Ausgabe mit Beleg"
+      },
+      "states": {
+        "booked": "Betrag erfasst",
+        "included": "Im Kaufpreis enthalten",
+        "unknownPrice": "Preis unbekannt",
+        "ambiguous": "Buchung unklar"
+      },
+      "price": {
+        "question": "Was hat es gekostet?",
+        "none": "Nichts eintragen",
+        "noneHelp": "Du kannst die Kosten später nachtragen.",
+        "booked": "Betrag eingeben",
+        "included": "Schon mitbezahlt",
+        "includedHelp": "Zum Beispiel im Kaufpreis oder in einer anderen Rechnung enthalten. Es kommt kein Betrag dazu.",
+        "unknownPrice": "Betrag nicht bekannt",
+        "unknownPriceHelp": "Die Kosten bleiben als offen vermerkt. Summen zeigen dann nur die bekannten Beträge."
+      },
+      "issues": {
+        "unknownDate": "Buchungsdatum unbekannt",
+        "unknownPayer": "Zuordnung der Kosten unbekannt"
+      },
+      "receipts": {
+        "title": "Belege",
+        "choose": "Beleg",
+        "noneSelected": "Beleg auswählen",
+        "empty": "Keine Belege verfügbar.",
+        "upload": "Beleg hochladen",
+        "savedSeparately": "Der Upload speichert die Datei. Die Buchung verknüpft sie nach Bestätigung.",
+        "uploading": "Beleg wird hochgeladen…",
+        "uploadFailed": "Der Beleg konnte nicht hochgeladen werden.",
+        "loadFailed": "Die verfügbaren Dokumente konnten nicht geladen werden.",
+        "downloading": "Download läuft…",
+        "downloadFailed": "Der Beleg konnte nicht heruntergeladen werden.",
+        "split": "Aufgeteilter Beleg",
+        "deleted": "Beleg gelöscht",
+        "unnamed": "Beleg ohne Namen"
+      },
+      "split": {
+        "remaining": "Noch aufzuteilen: {{amount}}",
+        "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist."
+      },
+      "decisions": {
+        "loading": "Verknüpfte Buchungen werden geladen…",
+        "keep": "Buchung behalten",
+        "reverse": "Buchung stornieren"
+      },
+      "impact": {
+        "title": "Folgen für die Kosten"
+      },
+      "problems": {
+        "subject": "Wähle eine Ausrüstung oder ein Teil aus.",
+        "currency": "Wähle eine Währung aus.",
+        "payer": "Wähle aus, wozu die Kosten zählen.",
+        "receipt": "Wähle einen Beleg aus.",
+        "receiptUsed": "Dieser Beleg gehört schon zu einer anderen Buchung. Teile ihn auf oder wähle einen anderen Beleg.",
+        "splitRest": "Von dem aufgeteilten Beleg sind noch {{amount}} offen. Der Betrag darf nicht höher sein und braucht dieselbe Währung.",
+        "splitUnpriced": "Ein aufgeteilter Beleg passt nur zu einer Buchung mit Betrag. Gib den Betrag an oder wähle den Beleg ab."
       }
     },
     "rotation": {
-      "noLimit": "Kein Wechselintervall festgelegt"
+      "create": "Rotationsgruppe anlegen",
+      "interval": "Wechselintervall",
+      "every": "Alle {{limit}}",
+      "noLimit": "Kein Wechselintervall festgelegt",
+      "members": "Ketten im Wechsel",
+      "order": "Wechselreihenfolge",
+      "automaticOrder": "Das geeignete Teil mit der längsten Lagerzeit zuerst verwenden.",
+      "dissolve": "Gruppe auflösen",
+      "dissolveEffect": "Montagen, Wartungen und Messungen bleiben erhalten.",
+      "enrollIncoming": "{{name}} in {{group}} aufnehmen",
+      "remaining": "Nächster Wechsel in {{value}}",
+      "due": "Wechsel fällig",
+      "overdue": "Wechsel {{value}} überfällig",
+      "unclear": "Wechselfälligkeit unklar",
+      "sequence": "{{from}} → {{to}}",
+      "state": {
+        "mountedElsewhere": "Anderswo montiert",
+        "attachedToAssembly": "An einer Baugruppe montiert"
+      },
+      "impact": "Auswirkungen auf die Rotation",
+      "currentStint": "Laufender Einsatz",
+      "addedMembers": "Neu im Wechsel",
+      "removedMembers": "Nicht mehr im Wechsel",
+      "enrollPauses": "{{name}} gehört nicht zu {{group}}. Ohne Aufnahme pausiert die Rotation nach diesem Wechsel.",
+      "enrollHint": "{{name}} gehört noch nicht zu {{group}}.",
+      "join": {
+        "mountedOn": "Montiert an {{name}}",
+        "presumedOn": "Vermutlich an {{name}}",
+        "inAssembly": "Gehört zur Baugruppe {{name}}"
+      }
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "actions": {
+        "addReading": "Messwert erfassen",
+        "setLimit": "Grenze festlegen"
+      },
+      "fields": {
+        "series": "Messreihe"
+      },
       "filters": {
         "all": "Alle",
         "open": "Offen",
@@ -6684,7 +7052,16 @@
         "measurement": "Messhinweise",
         "unclear": "Stand klären"
       },
+      "notices": {
+        "task": "Wartungsaufgabe"
+      },
       "states": {
+        "current": "Im Plan",
+        "dueSoon": "Bald fällig",
+        "due": "Fällig",
+        "overdue": "Überfällig",
+        "unclear": "Unklar",
+        "completed": "Erledigt",
         "wearLimit": "Verschleißgrenze erreicht"
       },
       "metrics": {
@@ -6728,6 +7105,20 @@
         "insufficientForecast": "Noch zu wenig Einsätze für eine Schätzung",
         "estimateProgress": "Etwa {{value}} von {{limit}}"
       },
+      "empty": {
+        "measurements": "Noch keine Messreihen vorhanden.",
+        "readings": "Noch keine Messwerte erfasst.",
+        "log": "In diesem Zeitraum sind keine Arbeiten erfasst."
+      },
+      "impact": {
+        "title": "Folgen für die Wartung"
+      },
+      "reported": {
+        "dueSoon": "Nach altem Stand bald fällig",
+        "due": "Nach altem Stand fällig",
+        "overdue": "Nach altem Stand überfällig",
+        "help": "Deine früheren Einträge nennen {{value}}, aber keine letzte Wartung. Erfasse die Wartung oder klär den Stand."
+      },
       "counts": {
         "due_one": "{{count}} jetzt fällig",
         "due_other": "{{count}} jetzt fällig",
@@ -6736,6 +7127,17 @@
         "unclear_one": "{{count}} zu klären",
         "unclear_other": "{{count}} zu klären",
         "stored": "{{count}} im Lager"
+      },
+      "origin": {
+        "default": "Aus den Vorgaben",
+        "earlier": "Aus früheren Einträgen"
+      },
+      "recorded": {
+        "task": "Wartung geplant",
+        "series": "Messreihe eingerichtet",
+        "point": "Messwert erfasst",
+        "event": "Wartung erfasst",
+        "removed": "Früheren Eintrag entfernt"
       },
       "rule": {
         "single": "Nach {{limits}}",
@@ -6911,6 +7313,14 @@
         "positionFrom": "Montageort erst ab {{at}} belegt",
         "affectedActivities_one": "{{count}} betroffene Aktivität",
         "affectedActivities_other": "{{count}} betroffene Aktivitäten",
+        "errors": {
+          "unauthorized": "Diese Sitzung kann die Änderung nicht durchführen.",
+          "failed": "Die Vorschau konnte nicht geladen werden. Versuche es erneut.",
+          "uncertain": "Das Speichern konnte nicht bestätigt werden. Versuche es erneut, um das Ergebnis abzurufen.",
+          "uncertainClose": "Wenn du schließt, prüfe in der Historie, ob die Änderung schon gespeichert ist, bevor du sie erneut erfasst.",
+          "outdated": "Der Werkstattstand hat sich geändert. Geh zurück, um deine Änderung mit dem aktuellen Stand abzugleichen.",
+          "lost": "„{{name}}“ wurde inzwischen anderswo so geändert, dass deine Eingaben nicht mehr dazu passen. Es wurde nichts gespeichert. Geh zurück: Deine Eingaben stehen noch im Formular. Notiere, was du brauchst, und öffne es dann neu."
+        },
         "transferGroup": "Gruppenwechsel für {{part}} bestätigen",
         "existingIssues": "Frühere Hinweise stehen unter „{{review}}“.",
         "dependentEntry": "Betroffener Eintrag: {{entry}}",
@@ -7245,8 +7655,59 @@
       },
       "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
     },
+    "equipment": {
+      "status": {
+        "stays_one": "{{count}} Teil bleibt montiert.",
+        "stays_other": "{{count}} Teile bleiben montiert."
+      },
+      "zone": {
+        "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
+      }
+    },
     "history": {
+      "actions": {
+        "retroactive": "Nachtrag erfassen",
+        "snapshot": "Ausstattung zu diesem Zeitpunkt zeigen",
+        "more": "Mehr anzeigen",
+        "correct": "Korrigieren",
+        "cancelOperation": "Stornieren",
+        "reviewAnchors": "Geänderte Aktivitätszeiten prüfen",
+        "keepTime": "Zeitpunkt beibehalten",
+        "initialFill": "Erstfüllung",
+        "refill": "Nachfüllen",
+        "keepFill": "Füllung beibehalten",
+        "renewFill": "Füllung erneuern",
+        "discardFill": "Füllung entsorgen",
+        "partialReplacement": "Teilersatz",
+        "repair": "Reparatur"
+      },
+      "event": {
+        "order": "{{order}}. Eintrag zu dieser Uhrzeit",
+        "others_one": "und {{count}} weiteres Teil",
+        "others_other": "und {{count}} weitere Teile",
+        "corrected": "Korrigiert",
+        "affected": "Betroffene Ausrüstung und Teile",
+        "mountedAt": "Montiert an",
+        "detached": "Ausgebaut",
+        "volume": "{{value}} {{unit}}",
+        "pieces_one": "{{count}} Stück",
+        "pieces_other": "{{count}} Stück",
+        "unknownSize": "Satzgröße unbekannt",
+        "readingSeries": "{{name}} · {{unit}}",
+        "readingValue": "Messwert · {{value}}",
+        "stockCost": "Ans Lager gebucht",
+        "mergedCosts": "Doppelte Buchungen wurden zusammengeführt",
+        "movedTo": "nach",
+        "unchangedValues": "Keine angezeigte Angabe geändert.",
+        "rotation": {
+          "create": "Gruppe angelegt",
+          "set": "Gruppe geändert",
+          "dissolve": "Gruppe aufgelöst"
+        }
+      },
       "activity": {
+        "before": "Vor der Aktivität",
+        "after": "Nach der Aktivität",
         "untitled": "Aktivität"
       },
       "correction": {
