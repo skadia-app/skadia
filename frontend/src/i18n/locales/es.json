@@ -7203,6 +7203,8 @@
         "first": "Primer periodo",
         "second": "Segundo periodo",
         "apply": "Comparar",
+        "type": "Tipo de pieza",
+        "allTypes": "Todos los tipos de pieza",
         "noLifetimes": "No hay historiales de piezas en esta selección.",
         "incomplete": "Historial incompleto",
         "ongoing": "Aún sin terminar",
@@ -7215,6 +7217,7 @@
         "generations_one": "{{count}} pieza",
         "generations_other": "{{count}} piezas",
         "parts": "Comparar piezas",
+        "allGear": "Todo el equipamiento",
         "position": "Posición",
         "status": "Estado",
         "details": "Todos los valores y posiciones"

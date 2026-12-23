@@ -7203,6 +7203,8 @@
         "first": "Erster Zeitraum",
         "second": "Zweiter Zeitraum",
         "apply": "Vergleichen",
+        "type": "Teileart",
+        "allTypes": "Alle Teilearten",
         "noLifetimes": "Keine Teilehistorien in dieser Auswahl.",
         "incomplete": "Historie unvollständig",
         "ongoing": "Noch nicht abgeschlossen",
@@ -7215,6 +7217,7 @@
         "generations_one": "{{count}} Teil",
         "generations_other": "{{count}} Teile",
         "parts": "Teile vergleichen",
+        "allGear": "Gesamte Ausrüstung",
         "position": "Position",
         "status": "Status",
         "details": "Alle Werte und Einbauorte"

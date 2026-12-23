@@ -1210,7 +1210,7 @@ describe('Workshop cost allocations and reports', () => {
     const open = (query: object = { gear: 'bike' }, subjects: readonly CostRow[] = rows) =>
       show(<WorkshopComparisons rows={subjects} zone="Europe/Berlin" query={query} />)
 
-    it('opens without a period and groups the parts by type', async () => {
+    it('opens without a period, groups the parts by type and filters them', async () => {
       answer([...chains, life('tyre', 'bike.tire')])
       open()
       expect(await screen.findByRole('heading', { name: 'Teile vergleichen' })).toBeTruthy()
@@ -1218,7 +1218,48 @@ describe('Workshop cost allocations and reports', () => {
       expect(path).toContain('view=compare')
       expect(path).toContain('gear=bike')
       expect(path).not.toContain('from=')
+      const select = screen.getByLabelText('Teileart') as HTMLSelectElement
+      expect([...select.options].map(option => option.textContent)).toEqual(['Alle Teilearten', 'Kette', 'Reifen'])
       expect(screen.getByText(/^380\sTg\.$/)).toBeTruthy()
+      fireEvent.change(select, { target: { value: 'bike.tire' } })
+      expect(screen.getAllByText(/^5\sStd\.$/)).toHaveLength(1)
+    })
+
+    it('compares front and rear tires as tires, in use first and then the latest', async () => {
+      const retired = (id: string, type: string, end: string) =>
+        life(id, type, { status: 'retired', completed: true, end })
+      answer(
+        [
+          retired('oldFront', 'bike.front_tire', '2025-01-01T10:00:00Z'),
+          retired('newRear', 'bike.rear_tire', '2025-06-01T10:00:00Z'),
+          life('mounted', 'bike.front_tire'),
+          life('stored', 'bike.tire', { status: 'stored' }),
+          life('chain', 'bike.chain'),
+        ],
+        { oldFront: 'Alt vorn', newRear: 'Neu hinten', mounted: 'Montiert vorn', stored: 'Im Lager' },
+      )
+      open()
+      const select = (await screen.findByLabelText('Teileart')) as HTMLSelectElement
+      expect([...select.options].map(option => option.textContent)).toEqual([
+        'Alle Teilearten',
+        'Kette',
+        'Reifen',
+        'Reifen · Hinterreifen',
+        'Reifen · Vorderreifen',
+      ])
+      const order = () =>
+        [
+          ...screen
+            .getByText('Position', { selector: 'span' })
+            .closest('div')!
+            .parentElement!.querySelectorAll('ul > li'),
+        ]
+          .map(item => item.querySelector('p')?.textContent)
+          .filter(Boolean)
+      fireEvent.change(select, { target: { value: 'bike.tire' } })
+      expect(order()).toEqual(['Montiert vorn', 'Im Lager', 'Neu hinten', 'Alt vorn'])
+      fireEvent.change(select, { target: { value: 'bike.front_tire' } })
+      expect(order()).toEqual(['Montiert vorn', 'Alt vorn'])
     })
 
     it('marks unfinished and incomplete lives', async () => {
@@ -1237,6 +1278,15 @@ describe('Workshop cost allocations and reports', () => {
       ])
       open()
       expect(await screen.findByText('Pendlerfahrrad · Kette')).toBeTruthy()
+    })
+
+    it('compares the parts of one or all equipment across the account', async () => {
+      answer(chains)
+      open({}, [...rows, { target: { kind: 'gear', id: 'second' }, name: 'Rennrad' }])
+      expect(await screen.findByText('Ausgemustert')).toBeTruthy()
+      expect(String(api.mock.calls.at(-1)?.[0])).not.toContain('gear=')
+      fireEvent.change(screen.getByRole('combobox', { name: 'Ausrüstung' }), { target: { value: 'second' } })
+      await waitFor(() => expect(String(api.mock.calls.at(-1)?.[0])).toContain('gear=second'))
     })
 
     it('leaves the section out for equipment without parts', async () => {

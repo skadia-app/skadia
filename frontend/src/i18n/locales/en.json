@@ -7203,6 +7203,8 @@
         "first": "First period",
         "second": "Second period",
         "apply": "Compare",
+        "type": "Part type",
+        "allTypes": "All part types",
         "noLifetimes": "No part histories in this selection.",
         "incomplete": "History incomplete",
         "ongoing": "Not finished yet",
@@ -7215,6 +7217,7 @@
         "generations_one": "{{count}} part",
         "generations_other": "{{count}} parts",
         "parts": "Compare parts",
+        "allGear": "All equipment",
         "position": "Position",
         "status": "Status",
         "details": "All values and places"

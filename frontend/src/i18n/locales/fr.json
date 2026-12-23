@@ -7203,6 +7203,8 @@
         "first": "Première période",
         "second": "Deuxième période",
         "apply": "Comparer",
+        "type": "Type de pièce",
+        "allTypes": "Tous les types de pièces",
         "noLifetimes": "Aucun historique de pièce dans cette sélection.",
         "incomplete": "Historique incomplet",
         "ongoing": "Pas encore terminé",
@@ -7215,6 +7217,7 @@
         "generations_one": "{{count}} pièce",
         "generations_other": "{{count}} pièces",
         "parts": "Comparer les pièces",
+        "allGear": "Tout l’équipement",
         "position": "Emplacement",
         "status": "État",
         "details": "Toutes les valeurs et tous les emplacements"

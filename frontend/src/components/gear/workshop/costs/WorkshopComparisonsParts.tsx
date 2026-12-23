@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useWorkshop, type LifetimeRow } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -8,7 +8,7 @@ import { componentTypeMap, typeAncestry } from '@/lib/gearSchemaHelpers'
 import { formatUsageMetric, readingMetrics } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
 import { positionLabels } from '../positionLabels'
-import { linkClass, mutedClass } from '../controls'
+import { fieldClass, inputClass, linkClass, mutedClass } from '../controls'
 import { partDate } from '../dates'
 import { useCostName } from './costNames'
 import { nameOf } from '../rows'
@@ -17,6 +17,7 @@ import { formatCostAmount } from './ledgerCommands'
 import { useUsageRatio } from './usageRatio'
 import { ComparisonReading, ComparisonState } from './WorkshopComparisonsReading'
 import { useComponentTypeLabel } from './WorkshopComparisonsSubjects'
+import { useRowNames } from '../equipmentNames'
 import type { WorkshopComparisonsProps } from './types'
 import { statusLabel } from '../partPresentation'
 
@@ -46,42 +47,89 @@ function compareEntries(names: Names, language: string) {
 
 /**
  * Parts of the same basic type side by side. Front and rear tires are both
- * tires and compare with each other.
+ * tires and compare with each other; the filter narrows them down.
  */
 export function PartComparison({ rows, zone, query, onTargetSelect }: WorkshopComparisonsProps) {
   const { t, i18n } = useTranslation()
   const typeLabel = useComponentTypeLabel()
   const types = componentTypeMap(useGearSchema())
-  /** The basic type at the top of the parents of a type. */
-  const family = (id: string) => (types.has(id) ? typeAncestry(types, id).at(-1)?.key : undefined) ?? id
+  /** The type and its parents, the basic type last. */
+  const lineage = (id: string) => (types.has(id) ? typeAncestry(types, id).map(type => type.key) : [id])
+  const family = (id: string) => lineage(id).at(-1) ?? id
+  const subjectName = useRowNames(rows)
   const costName = useCostName()
-  const gear = query.gear ?? ''
+  const equipment = rows.filter(row => row.target.kind === 'gear')
+  const [gear, setGear] = useState(query.gear ?? '')
+  const [type, setType] = useState(() =>
+    family(rows.find(row => row.target.kind === 'part' && row.target.id === query.part)?.typeKey ?? ''),
+  )
   const comparison = useWorkshop({ view: 'compare', gear: gear || undefined })
   const costs = comparison.data?.costs
   const report = costs?.lifetimes
   const entries = report?.rows ?? []
   const byLabel = (a: string, b: string) => typeLabel(a).localeCompare(typeLabel(b), i18n.language)
-  const families = [...new Set(entries.map(row => family(row.typeId)))].sort(byLabel)
-  const groups = families.map(id => ({ id, entries: entries.filter(row => family(row.typeId) === id) }))
+  const present = [...new Set(entries.map(row => row.typeId))].sort(byLabel)
+  const families = [...new Set(present.map(family))].sort(byLabel)
+  // A narrower type is a choice of its own once its basic type has other parts, too.
+  const options = families.flatMap(root => {
+    const within = present.filter(id => family(id) === root)
+    return [root, ...(within.length > 1 ? within.filter(id => id !== root) : [])]
+  })
+  const selected = options.includes(type) ? type : ''
+  const shown = selected ? [selected] : families
+  const groups = shown.map(id => ({
+    id,
+    entries: entries.filter(row => lineage(row.typeId).includes(id)),
+  }))
   const names: Names = (kind, id) => {
     const row = rows.find(row => row.target.kind === kind && row.target.id === id)
     return row ? nameOf(row) : costs?.names?.[id] || costName(kind, id)
   }
   const order = compareEntries(names, i18n.language)
   // Equipment without parts, such as shoes, has nothing to compare; the section appears once there is something.
-  if (query.gear && !entries.length && !comparison.isError) return null
+  if (query.gear && equipment.length < 2 && !entries.length && !comparison.isError) return null
   return (
     <section className="space-y-3">
       <h3 className="text-lg font-semibold">{t('workshop.costs.comparison.parts')}</h3>
+      {(equipment.length > 1 || options.length > 1) && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:max-w-2xl">
+          {equipment.length > 1 && (
+            <label className={fieldClass}>
+              {t('workshop.changes.targets.gear')}
+              <select className={inputClass} value={gear} onChange={event => setGear(event.target.value)}>
+                <option value="">{t('workshop.costs.comparison.allGear')}</option>
+                {equipment.map(row => (
+                  <option key={row.target.id} value={row.target.id}>
+                    {subjectName(row)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {options.length > 1 && (
+            <label className={fieldClass}>
+              {t('workshop.costs.comparison.type')}
+              <select className={inputClass} value={selected} onChange={event => setType(event.target.value)}>
+                <option value="">{t('workshop.costs.comparison.allTypes')}</option>
+                {options.map(id => (
+                  <option key={id} value={id}>
+                    {family(id) === id ? typeLabel(id) : `${typeLabel(family(id))} · ${typeLabel(id)}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
       <ComparisonState query={comparison} />
-      {report && !families.length && <p className={mutedClass}>{t('workshop.costs.comparison.noLifetimes')}</p>}
-      {!!families.length && (
+      {report && !shown.length && <p className={mutedClass}>{t('workshop.costs.comparison.noLifetimes')}</p>}
+      {!!shown.length && (
         <div className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
           {groups.map(({ id, entries }) => (
             <TypeGroup
               key={id}
               label={typeLabel(id)}
-              open={families.length === 1}
+              open={shown.length === 1}
               entries={entries.sort(order)}
               names={names}
               rows={rows}
