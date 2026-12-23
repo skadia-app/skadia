@@ -886,6 +886,27 @@ it('corrects a status without assigning the activity unless asked to', () => {
   expect(review.mock.lastCall?.[0].map((change: ReviewChange) => change.kind)).toEqual(['status', 'assignmentReview'])
 })
 
+it('lists conflicting assignments with their activity and corrects the status from there', () => {
+  const page = view({
+    items: [{ ...source, target: { kind: 'gear', id: 'trail' }, name: 'Trail bike' }],
+    conflicts: [{ activityId: 'ride-9', gearId: 'trail', state: 'stored', startedAt: at }],
+  })
+  hooks.pages.mockReturnValue(success({ ...page, counts: { ...page.counts, conflicts: 1 } }))
+  const onActivity = vi.fn()
+  const onReview = vi.fn()
+  render(<ReviewCenter onReview={onReview} onActivity={onActivity} />)
+  const entry = within(screen.getByRole('heading', { name: 'Widersprüchliche Zuordnungen' }).closest('section')!)
+  expect(entry.getByText('Trail bike · Eingelagert')).toBeInTheDocument()
+  fireEvent.click(entry.getByRole('button', { name: /29\.0?3\.2026/ }))
+  expect(onActivity).toHaveBeenCalledExactlyOnceWith('ride-9')
+  fireEvent.click(entry.getByRole('button', { name: 'Status korrigieren' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Status korrigieren: Trail bike' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(onReview.mock.lastCall?.[0]).toEqual([
+    expect.objectContaining({ kind: 'status', target: { kind: 'gear', id: 'trail' }, at, data: { state: 'active' } }),
+  ])
+})
+
 it('offers to add the missing mounting of a review point under one name', () => {
   const unclear = { state: 'unknown', active: false, free: false, reminders: true, presumedGearId: 'trail' } as const
   const bike = { ...fixture, target: { kind: 'gear', id: 'trail' }, name: 'Trail bike', typeKey: 'bike' }

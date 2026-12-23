@@ -8044,6 +8044,8 @@
         "changedUntil": "Questo montaggio dura poi fino al {{at}}.",
         "changedOpen": "Questo montaggio continua poi senza fine.",
         "changedNone": "Questo montaggio viene quindi eliminato.",
+        "changedFrom": "Questo montaggio vale poi solo dal {{at}}.",
+        "changedGap": "Questo montaggio dura poi fino al {{until}} e riprende dal {{at}}.",
         "speedMismatch": "{{speeds}} velocità, la trasmissione ne ha {{drive}}",
         "checkAgain": "Controlla di nuovo",
         "newPart": "{{name}} (nuovo)",

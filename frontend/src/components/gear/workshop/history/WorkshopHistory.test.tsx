@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   WorkshopEvidence,
   WorkshopIdentity,
@@ -76,8 +76,6 @@ function show(props: Partial<WorkshopHistoryProps>) {
   return { ...rendered, onReview }
 }
 
-beforeEach(() => {})
-
 const dialog = () => within(screen.getByRole('dialog'))
 const button = (name: string) => screen.getByRole('button', { name })
 const confirm = () => dialog().getByRole('button', { name: 'Änderungen prüfen' })
@@ -101,6 +99,28 @@ describe('Workshop history', () => {
     expect(time).toHaveAttribute('datetime', instant)
     expect(time?.parentElement).toBe(work)
     expect(work.querySelectorAll('time')).toHaveLength(1)
+  })
+
+  it('leads from an entry to the state at its time, an earlier change and the costs', () => {
+    const cost = operation({ id: 'cost', kind: 'cost', target: gear, data: {} })
+    const onSnapshot = vi.fn()
+    const onRetroactive = vi.fn()
+    const onServiceCosts = vi.fn()
+    show({
+      operations: [cost],
+      section: 'operations',
+      historicalTarget: gear,
+      onSnapshot,
+      onRetroactive,
+      onServiceCosts,
+    })
+    const entry = within(document.querySelector<HTMLElement>('[data-operation="cost"]')!.closest('li')!)
+    fireEvent.click(entry.getByRole('button', { name: 'Ausstattung zu diesem Zeitpunkt zeigen' }))
+    expect(onSnapshot).toHaveBeenCalledExactlyOnceWith(instant)
+    fireEvent.click(entry.getByRole('button', { name: 'Nachtrag erfassen' }))
+    expect(onRetroactive).toHaveBeenCalledExactlyOnceWith({ target: gear, at: instant, sourceOperation: cost })
+    fireEvent.click(entry.getByRole('button', { name: 'Kosten' }))
+    expect(onServiceCosts).toHaveBeenCalledExactlyOnceWith(cost)
   })
 
   it('says that a part, equipment or activity is unknown instead of showing a piece of its id', () => {

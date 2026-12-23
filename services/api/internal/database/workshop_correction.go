@@ -195,7 +195,7 @@ func mountingIssue(f workshop.MountingFinding) WorkshopIssue {
 // recorded mounting that a new one meets or that ends at another time.
 func mountingEffectIssue(m workshop.MountingEffect) WorkshopIssue {
 	parameters := map[string]any{"partId": m.Other, "operationId": m.OperationID}
-	for key, at := range map[string]time.Time{"start": m.Start, "end": m.End, "until": m.Until} {
+	for key, at := range map[string]time.Time{"start": m.Start, "end": m.End, "until": m.Until, "resumes": m.Resumes} {
 		if !at.IsZero() {
 			parameters[key] = at.UTC().Format(time.RFC3339Nano)
 		}

@@ -4,6 +4,7 @@ import 'react-pdf/dist/Page/AnnotationLayer.css'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { refusalDetail } from '@/api/client'
 import { uploadGearDocument, deleteGearDocument, downloadGearDocument } from '@/api/gear'
 import { useToast } from '@/lib/toast'
 import type { GearDocument } from '@/api/types'
@@ -559,8 +560,7 @@ function UploadDialog({
         {uploadMutation.isError && (
           <p className="text-sm text-rose-500">
             {t('gearPages.documents.uploadFailed', {
-              message:
-                uploadMutation.error instanceof Error ? uploadMutation.error.message : t('gearPages.common.unknown'),
+              message: refusalDetail(uploadMutation.error) ?? t('gearPages.common.unknown'),
             })}
           </p>
         )}

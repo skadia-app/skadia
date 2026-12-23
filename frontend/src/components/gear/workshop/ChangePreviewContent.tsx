@@ -301,10 +301,14 @@ function Issue({
       {mounting && issue.code === 'mountChanges' ? (
         <p>
           {mounting.none
-            ? t('workshop.changes.preview.changedNone')
-            : mounting.until
-              ? t('workshop.changes.preview.changedUntil', { at: mounting.until })
-              : t('workshop.changes.preview.changedOpen')}
+            ? mounting.resumes
+              ? t('workshop.changes.preview.changedFrom', { at: mounting.resumes })
+              : t('workshop.changes.preview.changedNone')
+            : !mounting.until
+              ? t('workshop.changes.preview.changedOpen')
+              : mounting.resumes
+                ? t('workshop.changes.preview.changedGap', { until: mounting.until, at: mounting.resumes })
+                : t('workshop.changes.preview.changedUntil', { at: mounting.until })}
         </p>
       ) : (
         mounting?.until && <p>{t('workshop.changes.preview.mountedUntil', { at: mounting.until })}</p>

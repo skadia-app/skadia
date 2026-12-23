@@ -436,17 +436,26 @@ describe('ChangePreviewContent', () => {
   })
 
   it('tells how long a recorded mounting lasts that ends differently because of the change', () => {
-    const issue = (key: string, until?: string) => ({
+    const issue = (key: string, until?: string, resumes?: string) => ({
       key,
       code: 'mountChanges',
       severity: 'warning',
       target: { kind: 'part', id: key },
-      parameters: { partId: key, gearId: 'tourer', start: '2026-06-01T08:00:00Z', end: '2026-08-01T08:00:00Z', until },
+      parameters: {
+        partId: key,
+        gearId: 'tourer',
+        start: '2026-06-01T08:00:00Z',
+        end: '2026-08-01T08:00:00Z',
+        until,
+        resumes,
+      },
     })
     const names = {
       front: { name: 'Front' },
       rear: { name: 'Rear' },
       spare: { name: 'Spare' },
+      late: { name: 'Late' },
+      gap: { name: 'Gap' },
       tourer: { name: 'Tourer' },
     }
     render(
@@ -454,15 +463,23 @@ describe('ChangePreviewContent', () => {
         zone="UTC"
         preview={{
           ...preview([]),
-          issues: [issue('front', '2026-07-01T08:00:00Z'), issue('rear'), issue('spare', '2026-06-01T08:00:00Z')],
+          issues: [
+            issue('front', '2026-07-01T08:00:00Z'),
+            issue('rear'),
+            issue('spare', '2026-06-01T08:00:00Z'),
+            issue('late', '2026-06-01T08:00:00Z', '2026-07-15T08:00:00Z'),
+            issue('gap', '2026-07-01T08:00:00Z', '2026-07-15T08:00:00Z'),
+          ],
           names,
         }}
       />,
     )
-    const [front, rear, spare] = screen.getAllByRole('listitem')
+    const [front, rear, spare, late, gap] = screen.getAllByRole('listitem')
     expect(front).toHaveTextContent(/Front.*Tourer · Jun 1, 2026.*This mounting then lasts until Jul 1, 2026/)
     expect(rear).toHaveTextContent(/Rear.*This mounting then continues without an end/)
     expect(spare).toHaveTextContent(/Spare.*This mounting then no longer applies/)
+    expect(late).toHaveTextContent(/Late.*This mounting then only applies from Jul 15, 2026/)
+    expect(gap).toHaveTextContent(/Gap.*This mounting then lasts until Jul 1, 2026.*applies again from Jul 15, 2026/)
   })
 
   it('names both time zones of a change and what it does to recorded days', () => {
