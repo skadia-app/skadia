@@ -104,8 +104,8 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 			sp.PowerW = &pw
 		}
 
-		// Cadence
-		if rec.Cadence != 0xFF && rec.Cadence != 0 {
+		// Cadence. Zero is a measurement: coasting or standing still.
+		if rec.Cadence != basetype.Uint8Invalid {
 			cad := int16(rec.Cadence)
 			sp.Cadence = &cad
 		}

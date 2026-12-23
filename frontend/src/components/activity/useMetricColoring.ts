@@ -21,7 +21,7 @@ import {
 } from '@/lib/mapColorUtils'
 import { fetchTrainingZones } from '@/api/trainingZones'
 import { getHeatmapSettings } from '@/api/settings'
-import { motionProfileForSport, METRIC_AVAILABILITY_THRESHOLDS } from '@/lib/colorScaleRanges'
+import { metricCoverage, motionProfileForSport, METRIC_AVAILABILITY_THRESHOLDS } from '@/lib/colorScaleRanges'
 import { sportChartColor } from '@/lib/sportColors'
 
 const MAX_MAP_SEGMENTS = 2000
@@ -314,9 +314,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     const field = fieldForMetric[current]
     const threshold = thresholdForMetric[current] ?? 0.3
     if (!field) return
-    const defined = streams.reduce((n, s) => (s[field] != null ? n + 1 : n), 0)
-    const pct = streams.length > 0 ? defined / streams.length : 0
-    if (pct < threshold) setMetric('sport')
+    if (metricCoverage(streams, field) < threshold) setMetric('sport')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streams, activity.sport_type, activity.sub_type, activity.fit_sport_id])
 

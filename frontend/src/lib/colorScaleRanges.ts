@@ -1,4 +1,5 @@
 // frontend/src/lib/colorScaleRanges.ts
+import type { StreamPoint } from '@/api/types'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 
 /**
@@ -267,4 +268,15 @@ export function expandRange(min: number, max: number, minSpread: number): [numbe
   if (max - min >= minSpread) return [min, max]
   const mid = (min + max) / 2
   return [mid - minSpread / 2, mid + minSpread / 2]
+}
+
+/**
+ * Share of the points with a value of field, to compare with
+ * METRIC_AVAILABILITY_THRESHOLDS. A cadence of 0 does not count: a few stray
+ * samples among zeros are no cadence worth coloring.
+ */
+export function metricCoverage(streams: readonly StreamPoint[], field: keyof StreamPoint): number {
+  if (streams.length === 0) return 0
+  const hasValue = (s: StreamPoint) => (field === 'cadence' ? (s.cadence ?? 0) > 0 : s[field] != null)
+  return streams.filter(hasValue).length / streams.length
 }

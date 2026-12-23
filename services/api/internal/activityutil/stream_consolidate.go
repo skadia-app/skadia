@@ -274,8 +274,8 @@ func ConsolidateStreamsByTime(points []model.StreamPoint, policy ConflictPolicy)
 // ConsolidateParsedStreams consolidates duplicate timestamps within each
 // monotonic run in file order. When a timestamp jumps backward relative to the
 // immediately preceding point, a new monotonic run begins instead of globally
-// fusing physically distant samples across a device clock reset. The power of a
-// parsed file (ConflictLastNonNil) is cleaned in points first.
+// fusing physically distant samples across a device clock reset. Power and
+// cadence of a parsed file (ConflictLastNonNil) are cleaned in points first.
 func ConsolidateParsedStreams(points []model.StreamPoint, policy ConflictPolicy) ConsolidateResult {
 	res := ConsolidateResult{
 		Report: ConsolidateReport{
@@ -286,7 +286,8 @@ func ConsolidateParsedStreams(points []model.StreamPoint, policy ConflictPolicy)
 		return res
 	}
 	if policy == ConflictLastNonNil {
-		cleanParsedPower(points)
+		cleanParsedZeros(points, func(p *model.StreamPoint) **int16 { return &p.PowerW })
+		cleanParsedZeros(points, func(p *model.StreamPoint) **int16 { return &p.Cadence })
 	}
 
 	out := make([]model.StreamPoint, 0, len(points))

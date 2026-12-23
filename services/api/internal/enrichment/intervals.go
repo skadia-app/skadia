@@ -733,8 +733,6 @@ func classifySegments(segs []intervalSegment, signal []float64, pts []intervalSt
 		var hrSum, hrCnt int
 		var speedSum float64
 		var speedCnt int
-		var cadSum float64
-		var cadCnt int
 
 		for _, p := range segPts {
 			if p.HeartRate != nil {
@@ -744,10 +742,6 @@ func classifySegments(segs []intervalSegment, signal []float64, pts []intervalSt
 			if p.SpeedMS != nil {
 				speedSum += *p.SpeedMS
 				speedCnt++
-			}
-			if p.Cadence != nil {
-				cadSum += *p.Cadence
-				cadCnt++
 			}
 		}
 
@@ -772,8 +766,7 @@ func classifySegments(segs []intervalSegment, signal []float64, pts []intervalSt
 			v := speedSum / float64(speedCnt)
 			cs.avgSpeed = &v
 		}
-		if cadCnt > 0 {
-			v := cadSum / float64(cadCnt)
+		if v, ok := activityutil.MeanCadence(segPts, func(p *intervalStream) *float64 { return p.Cadence }); ok {
 			cs.avgCad = &v
 		}
 

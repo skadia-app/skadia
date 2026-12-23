@@ -1,5 +1,6 @@
 // frontend/src/lib/__tests__/mapColorUtils.test.ts
 import { describe, it, expect } from 'vitest'
+import { metricCoverage } from '../colorScaleRanges'
 import { valueToZone, resolveScale } from '../mapColorUtils'
 import type { StreamPoint } from '@/api/types'
 
@@ -482,6 +483,20 @@ describe('resolveScale — cadence (activity-relative)', () => {
       expect(scale.stops[scale.stops.length - 1].value).toBe(180)
       expect(scale.unit).toBe('spm')
     }
+  })
+
+  it('coasting does not stretch the cadence scale', () => {
+    const streams = [0, 70, 100].map((cadence, i) => ({ time: `t${i}`, cadence })) as StreamPoint[]
+    const scale = resolveScale('cadence', { speed: 'roadCycling', cadence: 'bike' }, streams, null, 'linear')
+    if (scale.type !== 'linear') throw new Error('expected a linear scale')
+    expect(scale.stops[0].value).toBe(70)
+    expect(scale.stops[scale.stops.length - 1].value).toBe(100)
+  })
+
+  it('coasting does not count as coverage', () => {
+    const streams = [{ cadence: 80 }, { cadence: 0 }, { cadence: 0 }, {}] as StreamPoint[]
+    expect(metricCoverage(streams, 'cadence')).toBe(0.25)
+    expect(metricCoverage([], 'cadence')).toBe(0)
   })
 
   it('cadence falls back to profile when stream has no cadence data', () => {
