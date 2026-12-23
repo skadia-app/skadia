@@ -6669,7 +6669,11 @@
       }
     },
     "editor": {
+      "condition": "Condition at purchase",
+      "new": "New",
       "review": "Review changes",
+      "template": "Assembly template",
+      "used": "Used",
       "errors": {
         "above": "Settle the notes further up in the form first."
       },
@@ -6712,7 +6716,12 @@
         "loading": "Loading what was recorded at this time…"
       },
       "preview": {
-        "loading": "Calculating the effects…"
+        "loading": "Calculating the effects…",
+        "before": "Before",
+        "after": "After",
+        "newPart": "{{name}} (new)",
+        "field": "Detail",
+        "changedElsewhere": "Changed elsewhere in the meantime. Saving keeps your entry."
       },
       "targets": {
         "account": "Workshop",
@@ -6882,6 +6891,9 @@
       }
     },
     "detail": {
+      "tabs": {
+        "data": "Master data"
+      },
       "held": {
         "title": "Your equipment is now kept in the workshop",
         "carry": "Your entries are still here. You can take them along and continue there.",

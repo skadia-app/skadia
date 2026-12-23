@@ -6669,7 +6669,11 @@
       }
     },
     "editor": {
+      "condition": "Estado al comprar",
+      "new": "Nueva",
       "review": "Revisar cambios",
+      "template": "Plantilla de conjunto",
+      "used": "Usada",
       "errors": {
         "above": "Resuelve primero los avisos de más arriba en el formulario."
       },
@@ -6712,7 +6716,12 @@
         "loading": "Cargando el estado en ese momento…"
       },
       "preview": {
-        "loading": "Calculando los efectos…"
+        "loading": "Calculando los efectos…",
+        "before": "Antes",
+        "after": "Después",
+        "newPart": "{{name}} (nuevo)",
+        "field": "Dato",
+        "changedElsewhere": "Modificado en otro lugar entretanto. Al guardar vale tu dato."
       },
       "targets": {
         "account": "Taller",
@@ -6882,6 +6891,9 @@
       }
     },
     "detail": {
+      "tabs": {
+        "data": "Datos básicos"
+      },
       "held": {
         "title": "Tu equipamiento ahora se gestiona en el taller",
         "carry": "Lo que has escrito sigue aquí. Puedes llevártelo y continuar allí.",

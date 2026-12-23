@@ -6669,7 +6669,11 @@
       }
     },
     "editor": {
+      "condition": "Zustand beim Kauf",
+      "new": "Neu",
       "review": "Änderungen prüfen",
+      "template": "Baugruppenvorlage",
+      "used": "Gebraucht",
       "errors": {
         "above": "Kläre zuerst die Hinweise oben im Formular."
       },
@@ -6712,7 +6716,12 @@
         "loading": "Der Stand zu diesem Zeitpunkt wird geladen…"
       },
       "preview": {
-        "loading": "Folgen werden berechnet…"
+        "loading": "Folgen werden berechnet…",
+        "before": "Vorher",
+        "after": "Nachher",
+        "newPart": "{{name}} (neu)",
+        "field": "Angabe",
+        "changedElsewhere": "Inzwischen anderswo geändert. Beim Speichern gilt deine Angabe."
       },
       "targets": {
         "account": "Werkstatt",
@@ -6882,6 +6891,9 @@
       }
     },
     "detail": {
+      "tabs": {
+        "data": "Stammdaten"
+      },
       "held": {
         "title": "Deine Ausrüstung wird jetzt in der Werkstatt geführt",
         "carry": "Deine Eingaben sind noch da. Du kannst sie übernehmen und dort weitermachen.",

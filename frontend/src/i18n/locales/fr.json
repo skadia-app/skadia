@@ -6669,7 +6669,11 @@
       }
     },
     "editor": {
+      "condition": "État à l’achat",
+      "new": "Neuve",
       "review": "Vérifier les modifications",
+      "template": "Modèle d’ensemble",
+      "used": "D’occasion",
       "errors": {
         "above": "Règle d’abord les points indiqués plus haut dans le formulaire."
       },
@@ -6712,7 +6716,12 @@
         "loading": "Chargement de l’état à ce moment…"
       },
       "preview": {
-        "loading": "Calcul des effets…"
+        "loading": "Calcul des effets…",
+        "before": "Avant",
+        "after": "Après",
+        "newPart": "{{name}} (nouveau)",
+        "field": "Donnée",
+        "changedElsewhere": "Modifié ailleurs entre-temps. L’enregistrement garde ta saisie."
       },
       "targets": {
         "account": "Atelier",
@@ -6882,6 +6891,9 @@
       }
     },
     "detail": {
+      "tabs": {
+        "data": "Données de base"
+      },
       "held": {
         "title": "Ton équipement est désormais géré dans l’atelier",
         "carry": "Tes saisies sont toujours là. Tu peux les reprendre et continuer là-bas.",

@@ -6669,7 +6669,11 @@
       }
     },
     "editor": {
+      "condition": "Stato all’acquisto",
+      "new": "Nuova",
       "review": "Verifica le modifiche",
+      "template": "Modello del gruppo",
+      "used": "Usata",
       "errors": {
         "above": "Risolvi prima i punti indicati più in alto nel modulo."
       },
@@ -6712,7 +6716,12 @@
         "loading": "Caricamento dello stato in quel momento…"
       },
       "preview": {
-        "loading": "Calcolo degli effetti…"
+        "loading": "Calcolo degli effetti…",
+        "before": "Prima",
+        "after": "Dopo",
+        "newPart": "{{name}} (nuovo)",
+        "field": "Dato",
+        "changedElsewhere": "Modificato altrove nel frattempo. Salvando vale la tua voce."
       },
       "targets": {
         "account": "Workshop",
@@ -6882,6 +6891,9 @@
       }
     },
     "detail": {
+      "tabs": {
+        "data": "Dati di base"
+      },
       "held": {
         "title": "La tua attrezzatura è ora gestita nel Workshop",
         "carry": "I dati inseriti sono ancora qui. Puoi riprenderli e continuare lì.",
