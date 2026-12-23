@@ -6719,6 +6719,8 @@
         "templates_one": "{{count}} Eintrag hat die einzige passende Vorlage seines Typs erhalten.",
         "templates_other": "{{count}} Einträge haben die einzige passende Vorlage ihres Typs erhalten.",
         "costCurrency": "Betrag in {{currency}}",
+        "gearUsage": "Ausrüstung · {{metric}}",
+        "partUsage": "Teile · {{metric}}",
         "counts": {
           "gear": "Ausrüstungsstücke",
           "parts": "Teilexemplare",
@@ -6731,6 +6733,18 @@
           "unknownCurrency": "Buchungen mit unbekannter Währung"
         },
         "automatic": "Automatisch übernommen. Verglichen werden deine bisherigen Summen mit denen der Werkstatthistorie.",
+        "explanations": {
+          "rotation_double_count_removed": "Rotation: doppelt gezählte Nutzung entfernt ({{delta}}, {{entries}})",
+          "recorded_usage_added": "Erfasste Aktivitäten übernommen ({{delta}}, {{entries}})",
+          "invalid_total_removed": "Ungültige Gesamtwerte durch erfasste Aktivitäten ersetzt ({{delta}}, {{entries}})",
+          "time_recounted": "Betriebsstunden ohne Pausen neu berechnet ({{delta}}, {{entries}})"
+        },
+        "entries": {
+          "part_one": "{{count}} Teil",
+          "part_other": "{{count}} Teile",
+          "gear_one": "{{count}} Ausrüstungsstück",
+          "gear_other": "{{count}} Ausrüstungsstücke"
+        },
         "fills_one": "{{count}} Füllung übernommen, {{inAssembly}} davon im Teil, Erstfüllung unbekannt.",
         "fills_other": "{{count}} Füllungen übernommen, {{inAssembly}} davon im Teil, Erstfüllung unbekannt.",
         "positionsPlaced_one": "{{count}} Position zugeordnet.",
@@ -6744,6 +6758,7 @@
         "casesSettled_other": "Alle {{count}} Fälle aus der Übernahme sind geklärt.",
         "noCases": "Aus deinen bisherigen Daten ist nichts offen.",
         "allTotals": "Alle Summen vergleichen",
+        "sharedActivities": "Eine Aktivität zählt bei jeder Ausrüstung und jedem Teil mit, das dabei war. Die Summen sind deshalb höher als das, was du tatsächlich zurückgelegt hast.",
         "changeZone": "Zeitzone ändern"
       },
       "time": {

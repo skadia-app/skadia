@@ -164,6 +164,7 @@ it('shows the totals an automatic takeover compared, read-only', () => {
   expect(within(changed).getAllByRole('rowheader')).toHaveLength(1)
   expect(within(complete).getByRole('rowheader', { name: 'Buchungen für Käufe und Service' })).toBeInTheDocument()
   expect(complete.closest('details')).not.toBe(record)
+  expect(complete.closest('details')).toHaveTextContent('Eine Aktivität zählt bei jeder Ausrüstung und jedem Teil mit')
   const parts = within(changed).getByRole('row', { name: /Teilexemplare/ })
   expect(
     within(parts)
@@ -216,7 +217,53 @@ it('names what the takeover completed by itself', () => {
   expect(record).toHaveTextContent('2 Einträge haben die einzige passende Vorlage ihres Typs erhalten.')
 })
 
-it('counts the fills and positions of the takeover and leaves out rows that stay at zero', () => {
+it('shows report hours with the same precision in both columns', () => {
+  const totals = {
+    gear: 1,
+    parts: 2,
+    assignments: 0,
+    activityAssignments: 0,
+    swaps: 0,
+    rotations: 1,
+    members: 2,
+    costs: 3,
+    unknownCurrency: 0,
+    amounts: { EUR: 100 },
+    gearUsage: { moving_time_s: 1607 * 3600 },
+    partUsage: null,
+  }
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        takenOverAt: at,
+        takeover: {
+          state: 'activated',
+          reconciliation: {
+            at,
+            before: { ...totals, unknownCurrency: 3 },
+            after: { ...totals, gearUsage: { moving_time_s: 1682.4 * 3600 } },
+            conflicts: 0,
+            costs: { currency: 'EUR', currencyAmounts: 3, gearPayers: 1, stockPayers: 1 },
+            templates: 2,
+          },
+        },
+      }),
+    ),
+  )
+  render(<ReviewCenter onReview={vi.fn()} />)
+  const record = screen.getByText('Übernahmebericht').closest('details') as HTMLElement
+  const row = within(within(record).getAllByRole('table')[0])
+    .getAllByRole('rowheader')
+    .find(header => /Bewegungszeit|moving time/i.test(header.textContent ?? ''))
+    ?.closest('tr') as HTMLElement
+  expect(
+    within(row)
+      .getAllByRole('cell')
+      .map(cell => cell.textContent),
+  ).toEqual([expect.stringMatching(/^1\.607,0\sStd\.$/), expect.stringMatching(/^1\.682,4\sStd\.$/)])
+})
+
+it('explains changed usage, fills and positions of the takeover and leaves out rows that stay at zero', () => {
   const totals = {
     gear: 1,
     parts: 3,
@@ -243,6 +290,11 @@ it('counts the fills and positions of the takeover and leaves out rows that stay
             before: totals,
             after: { ...totals, assignments: 0, partUsage: { distance_m: 2_121_400, moving_time_s: 0 } },
             conflicts: 0,
+            explanations: [
+              { scope: 'part', metric: 'distance_m', code: 'rotation_double_count_removed', delta: -980_100, count: 2 },
+              { scope: 'part', metric: 'distance_m', code: 'recorded_usage_added', delta: 100_000, count: 1 },
+              { scope: 'part', metric: 'distance_m', code: 'invalid_total_removed', delta: 1_500, count: 1 },
+            ],
             fills: { count: 1, inAssembly: 1 },
             positions: { placed: 4, open: 3 },
           },
@@ -259,6 +311,14 @@ it('counts the fills and positions of the takeover and leaves out rows that stay
   expect(headers).toContain('Datierte Montagen (alt)')
   expect(headers).not.toContain('Buchungen für Käufe und Service')
   expect(headers).not.toContain('Betrag in EUR')
+  expect(headers.some(h => /Bewegungszeit/.test(h ?? ''))).toBe(false)
+  expect(
+    within(record).getByText(/^Rotation: doppelt gezählte Nutzung entfernt \(−980,1\skm, 2 Teile\)$/),
+  ).toBeInTheDocument()
+  expect(within(record).getByText(/^Erfasste Aktivitäten übernommen \(\+100,0\skm, 1 Teil\)$/)).toBeInTheDocument()
+  expect(
+    within(record).getByText(/^Ungültige Gesamtwerte durch erfasste Aktivitäten ersetzt \(\+1,5\skm, 1 Teil\)$/),
+  ).toBeInTheDocument()
   expect(within(record).getByText('1 Füllung übernommen, 1 davon im Teil, Erstfüllung unbekannt.')).toBeInTheDocument()
   expect(within(record).getByText('4 Positionen zugeordnet.')).toBeInTheDocument()
   expect(within(record).getByText('3 Fälle aus deinen bisherigen Daten', { exact: false })).toBeInTheDocument()

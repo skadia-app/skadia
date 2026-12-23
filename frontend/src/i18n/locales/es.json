@@ -6719,6 +6719,8 @@
         "templates_one": "{{count}} entrada recibió la única plantilla adecuada para su tipo.",
         "templates_other": "{{count}} entradas recibieron la única plantilla adecuada para su tipo.",
         "costCurrency": "Importe en {{currency}}",
+        "gearUsage": "Equipamiento · {{metric}}",
+        "partUsage": "Piezas · {{metric}}",
         "counts": {
           "gear": "Elementos de equipamiento",
           "parts": "Piezas individuales",
@@ -6731,6 +6733,18 @@
           "unknownCurrency": "Apuntes con moneda desconocida"
         },
         "automatic": "Incorporado automáticamente. Se comparan tus totales anteriores con los del historial del taller.",
+        "explanations": {
+          "rotation_double_count_removed": "Rotación: uso contado dos veces eliminado ({{delta}}, {{entries}})",
+          "recorded_usage_added": "Actividades registradas incorporadas ({{delta}}, {{entries}})",
+          "invalid_total_removed": "Totales no válidos sustituidos por las actividades registradas ({{delta}}, {{entries}})",
+          "time_recounted": "Horas de funcionamiento recalculadas sin pausas ({{delta}}, {{entries}})"
+        },
+        "entries": {
+          "part_one": "{{count}} pieza",
+          "part_other": "{{count}} piezas",
+          "gear_one": "{{count}} equipamiento",
+          "gear_other": "{{count}} equipamientos"
+        },
         "fills_one": "{{count}} relleno incorporado, {{inAssembly}} en su pieza, relleno inicial desconocido.",
         "fills_other": "{{count}} rellenos incorporados, {{inAssembly}} en su pieza, relleno inicial desconocido.",
         "positionsPlaced_one": "{{count}} posición asignada.",
@@ -6744,6 +6758,7 @@
         "casesSettled_other": "Los {{count}} casos de la incorporación están resueltos.",
         "noCases": "No queda nada pendiente de tus datos anteriores.",
         "allTotals": "Comparar todos los totales",
+        "sharedActivities": "Una actividad cuenta para cada equipamiento y cada pieza que se usó. Por eso los totales son mayores que lo que realmente recorriste.",
         "changeZone": "Cambiar la zona horaria"
       },
       "time": {

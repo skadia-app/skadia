@@ -6719,6 +6719,8 @@
         "templates_one": "{{count}} entry received the only matching template of its type.",
         "templates_other": "{{count}} entries received the only matching template of their type.",
         "costCurrency": "Amount in {{currency}}",
+        "gearUsage": "Equipment · {{metric}}",
+        "partUsage": "Parts · {{metric}}",
         "counts": {
           "gear": "Equipment items",
           "parts": "Part instances",
@@ -6731,6 +6733,18 @@
           "unknownCurrency": "Bookings with unknown currency"
         },
         "automatic": "Transferred automatically. Your earlier totals are compared with those of the workshop history.",
+        "explanations": {
+          "rotation_double_count_removed": "Rotation: double-counted usage removed ({{delta}}, {{entries}})",
+          "recorded_usage_added": "Recorded activities added ({{delta}}, {{entries}})",
+          "invalid_total_removed": "Invalid totals replaced by recorded activities ({{delta}}, {{entries}})",
+          "time_recounted": "Operating hours recalculated without pauses ({{delta}}, {{entries}})"
+        },
+        "entries": {
+          "part_one": "{{count}} part",
+          "part_other": "{{count}} parts",
+          "gear_one": "{{count}} item of gear",
+          "gear_other": "{{count}} items of gear"
+        },
         "fills_one": "{{count}} fill taken over, {{inAssembly}} of them in their part, initial fill unknown.",
         "fills_other": "{{count}} fills taken over, {{inAssembly}} of them in their part, initial fill unknown.",
         "positionsPlaced_one": "{{count}} position assigned.",
@@ -6744,6 +6758,7 @@
         "casesSettled_other": "All {{count}} cases from the transfer are settled.",
         "noCases": "Nothing is open from your earlier data.",
         "allTotals": "Compare all totals",
+        "sharedActivities": "An activity counts for every item of equipment and every part that was used. The totals are therefore higher than what you actually covered.",
         "changeZone": "Change time zone"
       },
       "time": {

@@ -48,7 +48,12 @@ export function TakeoverReport({
             </ul>
           )}
           {changed ? (
-            <LegacyTotalsTable changedOnly before={record.before} after={record.after} />
+            <LegacyTotalsTable
+              changedOnly
+              before={record.before}
+              after={record.after}
+              explanations={record.explanations}
+            />
           ) : (
             <p>{t('workshop.review.takeover.unchanged')}</p>
           )}
@@ -64,7 +69,10 @@ export function TakeoverReport({
         </Part>
         <details>
           <summary className="cursor-pointer font-medium">{t('workshop.review.takeover.allTotals')}</summary>
-          <div className="mt-2">
+          <div className="mt-2 space-y-2">
+            {record.after.activityAssignments > 0 && (
+              <p className="text-neutral-600 dark:text-neutral-400">{t('workshop.review.takeover.sharedActivities')}</p>
+            )}
             <LegacyTotalsTable before={record.before} after={record.after} />
           </div>
         </details>

@@ -6719,6 +6719,8 @@
         "templates_one": "{{count}} voce ha ricevuto l’unico modello adatto al suo tipo.",
         "templates_other": "{{count}} voci hanno ricevuto l’unico modello adatto al loro tipo.",
         "costCurrency": "Importo in {{currency}}",
+        "gearUsage": "Attrezzatura · {{metric}}",
+        "partUsage": "Componenti · {{metric}}",
         "counts": {
           "gear": "Attrezzature",
           "parts": "Componenti individuali",
@@ -6731,6 +6733,18 @@
           "unknownCurrency": "Registrazioni con valuta sconosciuta"
         },
         "automatic": "Trasferito automaticamente. I tuoi totali precedenti sono confrontati con quelli della cronologia del Workshop.",
+        "explanations": {
+          "rotation_double_count_removed": "Rotazione: utilizzo contato due volte rimosso ({{delta}}, {{entries}})",
+          "recorded_usage_added": "Attività registrate riprese ({{delta}}, {{entries}})",
+          "invalid_total_removed": "Totali non validi sostituiti dalle attività registrate ({{delta}}, {{entries}})",
+          "time_recounted": "Ore di funzionamento ricalcolate senza le pause ({{delta}}, {{entries}})"
+        },
+        "entries": {
+          "part_one": "{{count}} componente",
+          "part_other": "{{count}} componenti",
+          "gear_one": "{{count}} attrezzatura",
+          "gear_other": "{{count}} attrezzature"
+        },
         "fills_one": "{{count}} riempimento trasferito, {{inAssembly}} nel suo componente, riempimento iniziale sconosciuto.",
         "fills_other": "{{count}} riempimenti trasferiti, {{inAssembly}} nel loro componente, riempimento iniziale sconosciuto.",
         "positionsPlaced_one": "{{count}} posizione assegnata.",
@@ -6744,6 +6758,7 @@
         "casesSettled_other": "Tutti i {{count}} casi del trasferimento sono risolti.",
         "noCases": "Non c’è nulla in sospeso dai tuoi dati precedenti.",
         "allTotals": "Confronta tutti i totali",
+        "sharedActivities": "Un’attività conta per ogni attrezzatura e ogni componente utilizzato. I totali sono quindi superiori a quanto hai effettivamente percorso.",
         "changeZone": "Modifica fuso orario"
       },
       "time": {

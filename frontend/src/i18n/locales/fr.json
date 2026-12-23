@@ -6719,6 +6719,8 @@
         "templates_one": "{{count}} entrée a reçu le seul modèle correspondant à son type.",
         "templates_other": "{{count}} entrées ont reçu le seul modèle correspondant à leur type.",
         "costCurrency": "Montant en {{currency}}",
+        "gearUsage": "Équipement · {{metric}}",
+        "partUsage": "Pièces · {{metric}}",
         "counts": {
           "gear": "Équipements",
           "parts": "Pièces individuelles",
@@ -6731,6 +6733,18 @@
           "unknownCurrency": "Écritures à devise inconnue"
         },
         "automatic": "Repris automatiquement. Tes totaux précédents sont comparés à ceux de l’historique de l’atelier.",
+        "explanations": {
+          "rotation_double_count_removed": "Rotation : utilisation comptée deux fois retirée ({{delta}}, {{entries}})",
+          "recorded_usage_added": "Activités enregistrées reprises ({{delta}}, {{entries}})",
+          "invalid_total_removed": "Totaux invalides remplacés par les activités enregistrées ({{delta}}, {{entries}})",
+          "time_recounted": "Heures d’utilisation recalculées sans les pauses ({{delta}}, {{entries}})"
+        },
+        "entries": {
+          "part_one": "{{count}} pièce",
+          "part_other": "{{count}} pièces",
+          "gear_one": "{{count}} équipement",
+          "gear_other": "{{count}} équipements"
+        },
         "fills_one": "{{count}} remplissage repris, dont {{inAssembly}} dans sa pièce, remplissage initial inconnu.",
         "fills_other": "{{count}} remplissages repris, dont {{inAssembly}} dans leur pièce, remplissage initial inconnu.",
         "positionsPlaced_one": "{{count}} position attribuée.",
@@ -6744,6 +6758,7 @@
         "casesSettled_other": "Les {{count}} cas issus de la reprise sont réglés.",
         "noCases": "Rien n’est en attente dans tes données précédentes.",
         "allTotals": "Comparer tous les totaux",
+        "sharedActivities": "Une activité compte pour chaque équipement et chaque pièce utilisés. Les totaux sont donc supérieurs à ce que tu as réellement parcouru.",
         "changeZone": "Modifier le fuseau horaire"
       },
       "time": {
