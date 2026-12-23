@@ -441,6 +441,13 @@ func TestGeneratedSchemaIncludesLocalizedLabelsForCommonGearDetailGaps(t *testin
 }
 
 func TestGeneratedSchemaIncludesLocalizedLabelsForTranslationTraps(t *testing.T) {
+	assertFiveLocaleLabels(t, generatedGearTypeLabels(t, "shoes.hiking.low"), map[string]string{
+		"de": "Niedrige Wanderschuhe",
+		"en": "Low hiking shoes",
+		"fr": "Chaussures de randonnée basses",
+		"it": "Scarpe da trekking basse",
+		"es": "Zapatillas de senderismo bajas",
+	})
 	assertFiveLocaleLabels(t, generatedOptionLabels(t, "bike.brake_type", "cantilever"), map[string]string{
 		"de": "Cantilever",
 		"en": "Cantilever brake",
