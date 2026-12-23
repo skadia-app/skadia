@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	natsgo "github.com/nats-io/nats.go"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -52,26 +54,12 @@ const maxSSEErrorLen = 200
 // collectJobsPayload builds one jobs event; includeSystem adds the
 // installation's system jobs (admins only).
 func (h *Handler) collectJobsPayload(ctx context.Context, userID string, includeSystem, includeCounts bool) ([]byte, error) {
-	jobs, err := h.DB.ListActiveBackgroundJobs(ctx, userID, includeSystem, hiddenTaskKeys())
-	if err != nil {
-		return nil, err
+	lists := activeJobLists{}
+	h.loadActiveJobs(ctx, userID, includeSystem, lists, database.JobSources)
+	if !lists.complete() {
+		return nil, errors.New("background jobs could not be listed")
 	}
-	if garminJobs, err := h.DB.ListActiveGarminImportJobs(ctx, userID); err == nil {
-		jobs = append(jobs, garminJobs...)
-	} else {
-		slog.Warn("SSE: list garmin import jobs failed", "error", err)
-	}
-	if stravaJobs, err := h.DB.ListActiveStravaImportJobs(ctx, userID); err == nil {
-		jobs = append(jobs, stravaJobs...)
-	} else {
-		slog.Warn("SSE: list strava import jobs failed", "error", err)
-	}
-	if segmentJobs, err := h.DB.ListActiveSegmentRecalculationJobs(ctx, userID); err == nil {
-		jobs = append(jobs, segmentJobs...)
-	} else {
-		slog.Warn("SSE: list segment recalculation jobs failed", "error", err)
-	}
-	sortActiveJobs(jobs)
+	jobs := lists.sorted()
 
 	for i := range jobs {
 		if jobs[i].Error != nil && len(*jobs[i].Error) > maxSSEErrorLen {
@@ -139,67 +127,29 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	if h.EventConn == nil {
-		jobTicker := time.NewTicker(5 * time.Second)
-		defer jobTicker.Stop()
-		keepaliveTicker := time.NewTicker(30 * time.Second)
-		defer keepaliveTicker.Stop()
-		revalidateTicker := time.NewTicker(5 * time.Minute)
-		defer revalidateTicker.Stop()
-		var tickCount int
-		for {
+	// Enrichment progress arrives as events; without an event connection the
+	// channel stays nil and the stream carries the job snapshots only.
+	var progress chan *natsgo.Msg
+	if h.EventConn != nil {
+		progress = make(chan *natsgo.Msg, 32)
+		sub, err := h.EventConn.Subscribe("skadia.enrichment.progress."+userID, func(msg *natsgo.Msg) {
 			select {
-			case <-r.Context().Done():
-				return
-			case <-revalidateTicker.C:
-				var isActive bool
-				if err := h.DB.Pool.QueryRow(r.Context(),
-					"SELECT is_active FROM users WHERE id = $1", userID,
-				).Scan(&isActive); err != nil {
-					// Transient DB error — log and continue, don't kill the stream
-					slog.Warn("SSE: user revalidation query failed", "user_id", userID, "error", err)
-				} else if !isActive {
-					slog.Info("SSE: closing stream for deactivated user", "user_id", userID)
-					return
-				}
-			case <-jobTicker.C:
-				tickCount++
-				includeCounts := tickCount%6 == 0
-				if data, err := h.collectJobsPayload(r.Context(), userID, isAdmin, includeCounts); err == nil {
-					if _, err := fmt.Fprintf(w, "event: init\ndata: %s\n\n", data); err != nil {
-						return
-					}
-					flusher.Flush()
-				}
-			case <-keepaliveTicker.C:
-				if _, err := fmt.Fprintf(w, ": keepalive\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
+			case progress <- msg:
+			default:
+				// Drop the message instead of blocking the subscription.
 			}
+		})
+		if err != nil {
+			slog.Error("SSE NATS subscribe failed", "err", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Error", "subscription failed", r.URL.Path)
+			return
 		}
+		defer func() {
+			if err := sub.Unsubscribe(); err != nil {
+				slog.Debug("SSE NATS unsubscribe failed", "error", err)
+			}
+		}()
 	}
-
-	// Kanal für eingehende NATS-Nachrichten (gepuffert damit der Handler nicht blockiert).
-	msgCh := make(chan *natsgo.Msg, 32)
-
-	sub, err := h.EventConn.Subscribe("skadia.enrichment.progress."+userID, func(msg *natsgo.Msg) {
-		select {
-		case msgCh <- msg:
-		default:
-			// Kanal voll — Nachricht verwerfen statt blockieren.
-		}
-	})
-	if err != nil {
-		slog.Error("SSE NATS subscribe failed", "err", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Error", "subscription failed", r.URL.Path)
-		return
-	}
-	defer func() {
-		if err := sub.Unsubscribe(); err != nil {
-			slog.Debug("SSE NATS unsubscribe failed", "error", err)
-		}
-	}()
 
 	jobTicker := time.NewTicker(5 * time.Second)
 	defer jobTicker.Stop()
@@ -226,7 +176,7 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-		case msg := <-msgCh:
+		case msg := <-progress:
 			var payload struct {
 				ActivityID string `json:"activity_id"`
 				Stage      string `json:"stage"`

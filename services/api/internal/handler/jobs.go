@@ -2,6 +2,7 @@ package handler
 
 import (
 	"cmp"
+	"context"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -51,6 +52,45 @@ func sortActiveJobs(jobs []database.BackgroundJob) {
 	})
 }
 
+// activeJobLists holds a user's job lists by the source they were read from.
+type activeJobLists map[database.JobSource][]database.BackgroundJob
+
+// complete reports whether the background jobs were read. Without them there
+// is no job list to show; any other source may be missing.
+func (l activeJobLists) complete() bool {
+	_, ok := l[database.JobSourceBackground]
+	return ok
+}
+
+// sorted returns the jobs of all sources as one list.
+func (l activeJobLists) sorted() []database.BackgroundJob {
+	jobs := []database.BackgroundJob{}
+	for _, source := range database.JobSources {
+		jobs = append(jobs, l[source]...)
+	}
+	sortActiveJobs(jobs)
+	return jobs
+}
+
+// loadActiveJobs reads the given sources into lists and returns those it
+// could read. A source that cannot be read keeps the list it had.
+func (h *Handler) loadActiveJobs(ctx context.Context, userID string, includeSystem bool, lists activeJobLists, sources []database.JobSource) []database.JobSource {
+	read := make([]database.JobSource, 0, len(sources))
+	for _, source := range sources {
+		jobs, err := h.DB.ListActiveJobs(ctx, source, userID, includeSystem, hiddenTaskKeys())
+		if err != nil {
+			if ctx.Err() != nil {
+				return read
+			}
+			slog.Warn("list active jobs failed", "source", source, "error", err)
+			continue
+		}
+		lists[source] = jobs
+		read = append(read, source)
+	}
+	return read
+}
+
 // hiddenTaskKeys returns the keys of the scheduler's hidden tasks, whose
 // runs the jobs list shows only when they failed. nil without a scheduler.
 func hiddenTaskKeys() []string {
@@ -78,30 +118,13 @@ func (h *Handler) ListActiveJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobs, err := h.DB.ListActiveBackgroundJobs(r.Context(), userID, middleware.GetIsAdmin(r.Context()), hiddenTaskKeys())
-	if err != nil {
-		slog.Error("list active jobs failed", "error", err)
+	lists := activeJobLists{}
+	h.loadActiveJobs(r.Context(), userID, middleware.GetIsAdmin(r.Context()), lists, database.JobSources)
+	if !lists.complete() {
+		slog.Error("list active jobs failed")
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list jobs", r.URL.Path)
 		return
 	}
-
-	// Include active Garmin + Strava import jobs
-	if garminJobs, err := h.DB.ListActiveGarminImportJobs(r.Context(), userID); err == nil {
-		jobs = append(jobs, garminJobs...)
-	} else {
-		slog.Warn("list active garmin import jobs failed", "error", err)
-	}
-	if stravaJobs, err := h.DB.ListActiveStravaImportJobs(r.Context(), userID); err == nil {
-		jobs = append(jobs, stravaJobs...)
-	} else {
-		slog.Warn("list active strava import jobs failed", "error", err)
-	}
-	if segmentJobs, err := h.DB.ListActiveSegmentRecalculationJobs(r.Context(), userID); err == nil {
-		jobs = append(jobs, segmentJobs...)
-	} else {
-		slog.Warn("list active segment recalculation jobs failed", "error", err)
-	}
-	sortActiveJobs(jobs)
 
 	pending, err := h.DB.CountPendingEnrichments(r.Context(), userID)
 	if err != nil {
@@ -110,7 +133,7 @@ func (h *Handler) ListActiveJobs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"jobs":                jobs,
+		"jobs":                lists.sorted(),
 		"pending_enrichments": pending,
 	})
 }
