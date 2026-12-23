@@ -6,6 +6,10 @@ import (
 	"sync"
 )
 
+// maxConcurrentPostProcess bounds post-processing per API process. Hot folder
+// imports share these slots but run at most
+// shadowfs.MaxConcurrentHotfolderImports at a time; the rest stays free for
+// uploads and platform imports.
 const maxConcurrentPostProcess = 8
 
 type keyedLockEntry struct {

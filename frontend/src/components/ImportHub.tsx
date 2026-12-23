@@ -1,8 +1,20 @@
-import { useRef, useState, useEffect, useCallback, type Dispatch, type SetStateAction } from 'react'
+import {
+  useRef,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  type Dispatch,
+  type FocusEvent,
+  type RefObject,
+  type SetStateAction,
+} from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import { Ban, X } from 'lucide-react'
 import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { apiUpload } from '@/api/client'
 import { getHotfolderSettings } from '@/api/settings'
@@ -13,11 +25,15 @@ import {
   type MediaUploadResultItem,
 } from '@/api/importQueue'
 import {
+  cancelWaitingEntries,
   classifyUploadError,
   classifyUploadResponse,
+  clearFinishedEntries,
+  isClearableEntry,
   summarizeBatch,
   type UploadBatchEntry,
   type UploadEntryState,
+  type UploadOutcome,
 } from '@/lib/activityUploadBatch'
 
 // ---------------------------------------------------------------------------
@@ -30,13 +46,15 @@ import {
 // before the first request and every file keeps its own state until dismissed.
 type UploadState =
   | { type: 'idle' }
-  // Media request in flight. `activityEntries` carries the outcomes of activity
-  // files from the same drop so they stay visible.
-  | { type: 'uploading'; filename: string; activityEntries?: UploadBatchEntry[] }
-  | { type: 'batch'; entries: UploadBatchEntry[] }
-  | { type: 'success'; count: number }
-  | { type: 'media_success'; result: MediaUploadResult; activityEntries?: UploadBatchEntry[] }
-  | { type: 'error'; message: string; activityEntries?: UploadBatchEntry[] }
+  | { type: 'batch'; entries: UploadBatchEntry[]; run?: UploadBatchEntry[] }
+  | ({ type: 'success'; count: number } & FinishedRun)
+  | ({ type: 'media_success'; result: MediaUploadResult; activityEntries?: UploadBatchEntry[] } & FinishedRun)
+  | ({ type: 'error'; message: string } & FinishedRun)
+
+interface FinishedRun {
+  /** Every file of the finished run, whichever panel shows it and whatever was cleared since. */
+  run: UploadBatchEntry[]
+}
 
 // ---------------------------------------------------------------------------
 // File type helpers
@@ -229,6 +247,13 @@ async function uploadActivityFile(file: File, signal: AbortSignal): Promise<unkn
 // Media results display
 // ---------------------------------------------------------------------------
 
+/** Registered import reason of a photo or document that was not accepted. */
+function mediaFailureReason(item: MediaUploadResultItem | undefined): string {
+  if (item?.status === 'storage_quota_exceeded') return 'storage quota exceeded'
+  if (item?.status === 'skipped_limit_reached') return 'activity photo limit exceeded'
+  return item?.error || 'processing failed'
+}
+
 function MediaResultItem({ item }: { item: MediaUploadResultItem }) {
   const { t } = useTranslation()
   if (item.status === 'assigned' && item.activity_id) {
@@ -284,7 +309,7 @@ function MediaResultItem({ item }: { item: MediaUploadResultItem }) {
       <span className="text-neutral-600 dark:text-neutral-300 truncate">
         <span className="font-medium">{item.filename}</span>
         {' – '}
-        {importReasonLabel(item.status === 'storage_quota_exceeded' ? 'storage quota exceeded' : item.error, t)}
+        {importReasonLabel(mediaFailureReason(item), t)}
       </span>
     </div>
   )
@@ -417,14 +442,21 @@ function EntryStateIcon({ state }: { state: UploadEntryState }) {
           ✕
         </span>
       )
+    case 'cancelled':
+      return <Ban aria-hidden="true" className="w-3.5 h-3.5 shrink-0 mt-0.5 text-neutral-400" />
   }
 }
 
+// Marks the cancel button of an entry with the entry's position in the list.
+const CANCEL_ENTRY_ATTRIBUTE = 'data-cancel-entry'
+
 function BatchEntryList({
   entries,
+  onCancelEntry,
   onOpenActivity,
 }: {
   entries: UploadBatchEntry[]
+  onCancelEntry: (index: number) => void
   onOpenActivity: (path: string) => void
 }) {
   const { t } = useTranslation()
@@ -445,10 +477,11 @@ function BatchEntryList({
     duplicate: t('importHub.batch.state.duplicate'),
     unsupported: t('importHub.unsupportedFormatShort'),
     failed: t('importHub.batch.state.failed'),
+    cancelled: t('importHub.batch.state.cancelled'),
   }
 
   return (
-    <ul ref={listRef} className="space-y-1.5 max-h-52 overflow-y-auto">
+    <ul ref={listRef} className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
       {entries.map((entry, i) => (
         <li key={i} className="flex items-start gap-2 text-xs">
           <EntryStateIcon state={entry.state} />
@@ -478,16 +511,30 @@ function BatchEntryList({
               </span>
             )}
           </span>
+          {entry.state === 'waiting' && (
+            <button
+              type="button"
+              onClick={() => onCancelEntry(i)}
+              aria-label={t('importHub.batch.cancelFile', { filename: entry.filename })}
+              title={t('importHub.batch.cancelFile', { filename: entry.filename })}
+              {...{ [CANCEL_ENTRY_ATTRIBUTE]: i }}
+              className="cursor-pointer shrink-0 rounded p-1.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-200 dark:hover:bg-neutral-700 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT transition-colors"
+            >
+              <X aria-hidden="true" className="w-3.5 h-3.5" />
+            </button>
+          )}
         </li>
       ))}
     </ul>
   )
 }
 
-function BatchProgress({ entries }: { entries: UploadBatchEntry[] }) {
-  const { t } = useTranslation()
+/** Texts of a batch, shared by its visible heading and the announcement. */
+function describeBatch(entries: readonly UploadBatchEntry[], t: TFunction) {
   const summary = summarizeBatch(entries)
-  const progressText = t('importHub.batch.progress', { completed: summary.settled, count: summary.total })
+  // Cancelled files were never sent, so they do not count as processed.
+  const total = summary.total - summary.cancelled
+  const settled = summary.settled - summary.cancelled
   const breakdown = [
     summary.imported > 0 && t('importHub.batch.summary.imported', { count: summary.imported }),
     summary.updated > 0 && t('importHub.batch.summary.updated', { count: summary.updated }),
@@ -495,70 +542,124 @@ function BatchProgress({ entries }: { entries: UploadBatchEntry[] }) {
     summary.duplicate > 0 && t('importHub.batch.summary.duplicate', { count: summary.duplicate }),
     summary.unsupported > 0 && t('importHub.batch.summary.unsupported', { count: summary.unsupported }),
     summary.failed > 0 && t('importHub.batch.summary.failed', { count: summary.failed }),
+    summary.cancelled > 0 && t('importHub.batch.summary.cancelled', { count: summary.cancelled }),
   ]
     .filter(Boolean)
     .join(' · ')
-  const percent = summary.total > 0 ? Math.round((summary.settled / summary.total) * 100) : 0
+  return {
+    finished: summary.finished,
+    total,
+    settled,
+    progressText: t('importHub.batch.progress', { completed: settled, count: total }),
+    // With nothing but cancelled files, "0 files processed" would say less than the breakdown.
+    finishedText: total > 0 ? t('importHub.batch.finished', { count: total }) : '',
+    breakdown,
+  }
+}
 
-  const finishedText = t('importHub.batch.finished', { count: summary.total })
-  const details = [finishedText, breakdown].filter(Boolean).join(' · ')
+/** The only live region: changes when the batch size changes and once when it ends, not per file. */
+function UploadAnnouncement({ state }: { state: UploadState }) {
+  const { t } = useTranslation()
+  const entries = state.type === 'idle' ? [] : (state.run ?? (state.type === 'batch' ? state.entries : []))
+  const { finished, total, finishedText, breakdown } = describeBatch(entries, t)
+  let text = ''
+  if (finished) {
+    text = t('importHub.batch.announce.finished', { details: [finishedText, breakdown].filter(Boolean).join(' · ') })
+  } else if (total > 0) {
+    text = t('importHub.batch.announce.running', { count: total })
+  }
+  return (
+    <div role="status" aria-live="polite" className="sr-only">
+      {text}
+    </div>
+  )
+}
+
+function BatchProgress({ entries }: { entries: UploadBatchEntry[] }) {
+  const { t } = useTranslation()
+  const { finished, total, settled, progressText, finishedText, breakdown } = describeBatch(entries, t)
+  const percent = Math.round((settled / total) * 100)
 
   return (
     <div className="space-y-1.5">
       {/* Visual counter only; the progressbar below exposes the value to assistive technology. */}
       <div aria-hidden="true" className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
-        <span className="block">{summary.finished ? finishedText : progressText}</span>
-        {summary.finished && breakdown && (
+        {(!finished || finishedText) && <span className="block">{finished ? finishedText : progressText}</span>}
+        {finished && breakdown && (
           <span className="block font-normal text-neutral-500 dark:text-neutral-400">{breakdown}</span>
         )}
       </div>
-      {/* The only live region: changes when the batch size changes and once when it ends, not per file. */}
-      <div role="status" aria-live="polite" className="sr-only">
-        {summary.finished
-          ? t('importHub.batch.announce.finished', { details })
-          : t('importHub.batch.announce.running', { count: summary.total })}
-      </div>
-      <div
-        role="progressbar"
-        aria-label={t('importHub.batch.progressLabel')}
-        aria-valuemin={0}
-        aria-valuemax={summary.total}
-        aria-valuenow={summary.settled}
-        aria-valuetext={progressText}
-        className="h-1.5 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden"
-      >
+      {total > 0 && (
         <div
-          className="h-full rounded-full bg-accent-DEFAULT transition-all duration-300"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
+          role="progressbar"
+          aria-label={t('importHub.batch.progressLabel')}
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={settled}
+          aria-valuetext={progressText}
+          className="h-1.5 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden"
+        >
+          <div
+            className="h-full rounded-full bg-accent-DEFAULT transition-all duration-300"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      )}
     </div>
   )
 }
 
 function BatchPanel({
   entries,
+  onCancel,
+  onClearFinished,
   onReset,
   onOpenActivity,
 }: {
   entries: UploadBatchEntry[]
+  /** Cancels one waiting file, or everything that still waits without an index. */
+  onCancel: (index?: number) => void
+  onClearFinished: () => void
   /** Omitted when another panel below owns the dismiss action. */
   onReset?: () => void
   onOpenActivity: (path: string) => void
 }) {
   const { t } = useTranslation()
   const finished = summarizeBatch(entries).finished
+  const clearable = finished && entries.some(isClearableEntry)
   return (
     <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50 px-3 py-3 space-y-3">
       <BatchProgress entries={entries} />
-      <BatchEntryList entries={entries} onOpenActivity={onOpenActivity} />
-      {finished && onReset && (
+      <BatchEntryList entries={entries} onCancelEntry={onCancel} onOpenActivity={onOpenActivity} />
+      {entries.some(entry => entry.state === 'waiting') && (
         <button
-          onClick={onReset}
-          className="cursor-pointer text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+          type="button"
+          onClick={() => onCancel()}
+          className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
         >
-          {t('importHub.uploadMore')}
+          {t('importHub.batch.cancelAll')}
         </button>
+      )}
+      {(clearable || (finished && onReset)) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {clearable && (
+            <button
+              type="button"
+              onClick={onClearFinished}
+              className="cursor-pointer text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+            >
+              {t('importHub.batch.clearFinished')}
+            </button>
+          )}
+          {finished && onReset && (
+            <button
+              onClick={onReset}
+              className="cursor-pointer text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+            >
+              {t('importHub.uploadMore')}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
@@ -635,49 +736,45 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
 
 // One serialized upload run. Drops and picks that arrive while it is active are
 // appended to it and handled by the same loop, so requests never overlap.
+interface RunEntry extends UploadBatchEntry {
+  /** The file to send; missing for files rejected before the upload. */
+  file?: File
+  /** Photos and documents are sent together after the activity files. */
+  isMedia: boolean
+}
+
 interface UploadRun {
-  entries: UploadBatchEntry[]
-  // Parallel to `entries`: the file still to send (undefined for rejected files).
-  files: Array<File | undefined>
-  pendingMedia: File[]
-  phase: 'activity' | 'media'
-  mediaLabel: string
+  entries: RunEntry[]
   media: { attempted: boolean; succeeded: boolean; failure?: string; results: MediaUploadResultItem[] }
 }
 
 function createUploadRun(): UploadRun {
-  return {
-    entries: [],
-    files: [],
-    pendingMedia: [],
-    phase: 'activity',
-    mediaLabel: '',
-    media: { attempted: false, succeeded: false, results: [] },
-  }
+  return { entries: [], media: { attempted: false, succeeded: false, results: [] } }
 }
 
 function appendToRun(run: UploadRun, files: File[]) {
-  const activityFiles = files.filter(isActivityFile)
-  const rejectedFiles = files.filter(f => !isActivityFile(f) && !isMediaFile(f))
+  const accepted = [...files.filter(isActivityFile), ...files.filter(isMediaFile)]
+  const rejected = files.filter(f => !isActivityFile(f) && !isMediaFile(f))
   run.entries = [
     ...run.entries,
-    ...activityFiles.map((file): UploadBatchEntry => ({ filename: file.name, state: 'waiting' })),
-    ...rejectedFiles.map((file): UploadBatchEntry => ({ filename: file.name, state: 'unsupported' })),
+    ...accepted.map((file): RunEntry => ({ filename: file.name, state: 'waiting', file, isMedia: isMediaFile(file) })),
+    ...rejected.map((file): RunEntry => ({ filename: file.name, state: 'unsupported', isMedia: false })),
   ]
-  run.files = [...run.files, ...activityFiles, ...rejectedFiles.map(() => undefined)]
-  run.pendingMedia.push(...files.filter(isMediaFile))
 }
 
-function publishRun(run: UploadRun, setUploadState: Dispatch<SetStateAction<UploadState>>) {
-  setUploadState(
-    run.phase === 'media'
-      ? {
-          type: 'uploading',
-          filename: run.mediaLabel,
-          activityEntries: run.entries.length > 0 ? run.entries : undefined,
-        }
-      : { type: 'batch', entries: run.entries },
-  )
+/** What the list shows for a photo or document until its result panel replaces it. */
+function classifyMediaResult(item: MediaUploadResultItem | undefined): UploadOutcome {
+  switch (item?.status) {
+    case 'assigned':
+      return { state: 'imported', activityId: item.activity_id }
+    // Waits in the import queue, no activity has it yet.
+    case 'queued':
+      return { state: 'processed' }
+    case 'duplicate':
+      return { state: 'duplicate' }
+    default:
+      return { state: 'failed', error: mediaFailureReason(item) }
+  }
 }
 
 function useImportHubUpload(refetchQueueCount: () => unknown) {
@@ -707,7 +804,7 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
       const active = runRef.current
       if (active) {
         appendToRun(active, files)
-        publishRun(active, setUploadState)
+        setUploadState({ type: 'batch', entries: active.entries })
         return
       }
 
@@ -717,19 +814,19 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
       const run = createUploadRun()
       appendToRun(run, files)
       runRef.current = run
-      const publish = () => publishRun(run, setUploadState)
+      const update = (change: (entry: RunEntry, index: number) => RunEntry) => {
+        run.entries = run.entries.map(change)
+        setUploadState({ type: 'batch', entries: run.entries })
+      }
 
       try {
         for (;;) {
           if (signal.aborted) return
-          const index = run.entries.findIndex(entry => entry.state === 'waiting')
-          const file = index >= 0 ? run.files[index] : undefined
+          const index = run.entries.findIndex(entry => entry.state === 'waiting' && !entry.isMedia)
+          const file = run.entries[index]?.file
           if (file) {
-            const settle = (patch: Partial<UploadBatchEntry>) => {
-              run.entries = run.entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
-              publish()
-            }
-            run.phase = 'activity'
+            const settle = (patch: Partial<UploadBatchEntry>) =>
+              update((entry, i) => (i === index ? { ...entry, ...patch } : entry))
             settle({ state: 'processing' })
             try {
               const outcome = classifyUploadResponse(await uploadActivityFile(file, signal))
@@ -742,28 +839,34 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
             continue
           }
 
-          if (run.pendingMedia.length > 0) {
-            const mediaFiles = run.pendingMedia.splice(0)
-            run.phase = 'media'
-            run.mediaLabel =
-              mediaFiles.length === 1 ? mediaFiles[0].name : t('importHub.fileCount', { count: mediaFiles.length })
+          // Entries are only ever appended, so an index stays valid while the request runs.
+          const waitingMedia = run.entries.flatMap((entry, i) =>
+            entry.state === 'waiting' && entry.isMedia && entry.file ? [{ index: i, file: entry.file }] : [],
+          )
+          if (waitingMedia.length > 0) {
+            const mediaFiles = waitingMedia.map(({ file: mediaFile }) => mediaFile)
+            const positions = new Map(waitingMedia.map(({ index: entryIndex }, position) => [entryIndex, position]))
             run.media.attempted = true
-            publish()
+            update((entry, i) => (positions.has(i) ? { ...entry, state: 'processing' } : entry))
+            let results: MediaUploadResultItem[]
             try {
-              const result = await uploadMedia(mediaFiles, signal)
+              results = (await uploadMedia(mediaFiles, signal)).results
               if (signal.aborted) return
-              run.media.results.push(...result.results)
               run.media.succeeded = true
               refetchQueueCount()
             } catch (err) {
               if (signal.aborted) return
               const msg = importRequestReason(err) ?? 'processing failed'
               run.media.failure = msg
-              run.media.results.push(
-                ...mediaFiles.map((f): MediaUploadResultItem => ({ filename: f.name, status: 'error', error: msg })),
+              results = mediaFiles.map(
+                (f): MediaUploadResultItem => ({ filename: f.name, status: 'error', error: msg }),
               )
             }
-            run.phase = 'activity'
+            run.media.results.push(...results)
+            update((entry, i) => {
+              const position = positions.get(i)
+              return position === undefined ? entry : { ...entry, ...classifyMediaResult(results[position]) }
+            })
             continue
           }
           break
@@ -771,25 +874,28 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
 
         // Nothing is left to send and no await separates this check from the
         // final state, so a later drop cannot slip in between.
-        const { entries, media } = run
+        const { media } = run
+        // The media panel lists what was sent.
+        const entries = run.entries.filter(entry => !entry.isMedia || entry.state === 'cancelled')
         if (!media.attempted) {
           const only = entries[0]
           if (entries.length === 1 && (only.state === 'imported' || only.state === 'duplicate')) {
-            setUploadState({ type: 'success', count: only.state === 'imported' ? 1 : 0 })
+            setUploadState({ type: 'success', count: only.state === 'imported' ? 1 : 0, run: run.entries })
             successTimerRef.current = setTimeout(
               () => setUploadState(prev => (prev.type === 'success' ? { type: 'idle' } : prev)),
               4000,
             )
           } else {
-            publish()
+            setUploadState({ type: 'batch', entries, run: run.entries })
           }
         } else if (!media.succeeded && entries.length === 0) {
-          setUploadState({ type: 'error', message: importReasonLabel(media.failure, t) })
+          setUploadState({ type: 'error', message: importReasonLabel(media.failure, t), run: run.entries })
         } else {
           setUploadState({
             type: 'media_success',
             result: { results: media.results },
             activityEntries: entries.length > 0 ? entries : undefined,
+            run: run.entries,
           })
         }
       } finally {
@@ -799,28 +905,106 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
     [refetchQueueCount, t],
   )
 
-  return { uploadState, setUploadState, handleFiles }
+  const cancelUploads = useCallback((index?: number) => {
+    const run = runRef.current
+    if (!run) return
+    run.entries = cancelWaitingEntries(run.entries, index)
+    setUploadState({ type: 'batch', entries: run.entries })
+  }, [])
+
+  return { uploadState, setUploadState, handleFiles, cancelUploads }
+}
+
+function clearFinished(state: UploadState): UploadState {
+  if (state.type === 'batch') {
+    const entries = clearFinishedEntries(state.entries)
+    return entries.length > 0 ? { ...state, entries } : { type: 'idle' }
+  }
+  if (state.type === 'media_success' && state.activityEntries) {
+    const entries = clearFinishedEntries(state.activityEntries)
+    return { ...state, activityEntries: entries.length > 0 ? entries : undefined }
+  }
+  return state
 }
 
 // ---------------------------------------------------------------------------
 // Upload state rendering (shared by ImportUploadPanel and ImportHub)
 // ---------------------------------------------------------------------------
 
+interface UploadStateActions {
+  onFiles: (files: File[]) => void
+  onCancel: (index?: number) => void
+  onClearFinished: () => void
+  onReset: () => void
+  onNavigate: (path: string) => void
+  onGoToQueue: () => void
+}
+
+/**
+ * Keeps keyboard focus in the view when the focused control disappears, because
+ * its action removed it or because the upload went on.
+ */
+function useFocusFallback(viewRef: RefObject<HTMLElement | null>, uploadState: UploadState) {
+  const focusedRef = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const lost = focusedRef.current
+    if (!lost || lost.isConnected) return
+    focusedRef.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const view = viewRef.current
+    // After cancelling one file, focus goes to the next one that can be cancelled.
+    // A file that started on its own must not hand its key press to another file.
+    const index = Number(lost.getAttribute(CANCEL_ENTRY_ATTRIBUTE) ?? -1)
+    const cancelled = uploadState.type === 'batch' && uploadState.entries[index]?.state === 'cancelled'
+    const buttons = cancelled
+      ? Array.from(view?.querySelectorAll<HTMLElement>(`[${CANCEL_ENTRY_ATTRIBUTE}]`) ?? [])
+      : []
+    const next = buttons.find(button => Number(button.getAttribute(CANCEL_ENTRY_ATTRIBUTE)) > index)
+    ;(next ?? buttons.at(-1) ?? view)?.focus()
+  })
+  return {
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      focusedRef.current = event.target
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      // Leaving the window blurs the control as well but keeps it active.
+      if (document.activeElement !== event.target) focusedRef.current = null
+    },
+  }
+}
+
 function UploadStateView({
-  uploadState,
   setUploadState,
-  onFiles,
-  onNavigate,
-  onGoToQueue,
+  ...props
 }: {
   uploadState: UploadState
   setUploadState: Dispatch<SetStateAction<UploadState>>
-  onFiles: (files: File[]) => void
-  onNavigate: (path: string) => void
-  onGoToQueue: () => void
-}) {
+} & Omit<UploadStateActions, 'onClearFinished' | 'onReset'>) {
+  const viewRef = useRef<HTMLDivElement>(null)
+  const focusHandlers = useFocusFallback(viewRef, props.uploadState)
+  return (
+    <div ref={viewRef} tabIndex={-1} className="focus:outline-none" {...focusHandlers}>
+      <UploadAnnouncement state={props.uploadState} />
+      <UploadStateContent
+        {...props}
+        onClearFinished={() => setUploadState(clearFinished)}
+        onReset={() => setUploadState({ type: 'idle' })}
+      />
+    </div>
+  )
+}
+
+function UploadStateContent({
+  uploadState,
+  onFiles,
+  onCancel,
+  onClearFinished,
+  onReset,
+  onNavigate,
+  onGoToQueue,
+}: { uploadState: UploadState } & UploadStateActions) {
   const { t } = useTranslation()
-  const reset = () => setUploadState({ type: 'idle' })
+  const batchActions = { onCancel, onClearFinished, onOpenActivity: onNavigate }
 
   switch (uploadState.type) {
     case 'idle':
@@ -829,23 +1013,9 @@ function UploadStateView({
     case 'batch':
       return (
         <div className="space-y-2">
-          <BatchPanel entries={uploadState.entries} onReset={reset} onOpenActivity={onNavigate} />
+          <BatchPanel entries={uploadState.entries} onReset={onReset} {...batchActions} />
           {/* While the batch runs, further picks and drops are appended to it. */}
           {!summarizeBatch(uploadState.entries).finished && <DropZone onFiles={onFiles} disabled={false} />}
-        </div>
-      )
-
-    case 'uploading':
-      return (
-        <div className="space-y-2">
-          {uploadState.activityEntries && (
-            <BatchPanel entries={uploadState.activityEntries} onOpenActivity={onNavigate} />
-          )}
-          <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300">
-            <SpinnerIcon className="w-4 h-4 animate-spin shrink-0 text-accent-DEFAULT" />
-            <span className="truncate">{uploadState.filename}</span>
-          </div>
-          <DropZone onFiles={onFiles} disabled={false} />
         </div>
       )
 
@@ -859,7 +1029,7 @@ function UploadStateView({
               : t('importHub.activitiesImported', { count: uploadState.count })}
           </span>
           <button
-            onClick={reset}
+            onClick={onReset}
             className="cursor-pointer ml-auto text-xs text-green-600 dark:text-green-400 hover:underline shrink-0"
           >
             {t('importHub.more')}
@@ -870,22 +1040,17 @@ function UploadStateView({
     case 'media_success':
       return (
         <div className="space-y-2">
-          {uploadState.activityEntries && (
-            <BatchPanel entries={uploadState.activityEntries} onOpenActivity={onNavigate} />
-          )}
-          <MediaSuccessPanel result={uploadState.result} onReset={reset} onGoToQueue={onGoToQueue} />
+          {uploadState.activityEntries && <BatchPanel entries={uploadState.activityEntries} {...batchActions} />}
+          <MediaSuccessPanel result={uploadState.result} onReset={onReset} onGoToQueue={onGoToQueue} />
         </div>
       )
 
     case 'error':
       return (
         <div className="space-y-2">
-          {uploadState.activityEntries && (
-            <BatchPanel entries={uploadState.activityEntries} onOpenActivity={onNavigate} />
-          )}
           <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-3 text-sm space-y-1.5">
             <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">{uploadState.message}</p>
-            <button onClick={reset} className="cursor-pointer text-xs text-red-600 dark:text-red-400 hover:underline">
+            <button onClick={onReset} className="cursor-pointer text-xs text-red-600 dark:text-red-400 hover:underline">
               {t('importHub.retry')}
             </button>
           </div>
@@ -911,7 +1076,7 @@ export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanel
     retry: false,
   })
 
-  const { uploadState, setUploadState, handleFiles } = useImportHubUpload(refetchQueueCount)
+  const { uploadState, setUploadState, handleFiles, cancelUploads } = useImportHubUpload(refetchQueueCount)
 
   return (
     <div className="space-y-2">
@@ -919,6 +1084,7 @@ export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanel
         uploadState={uploadState}
         setUploadState={setUploadState}
         onFiles={handleFiles}
+        onCancel={cancelUploads}
         onNavigate={onNavigate}
         onGoToQueue={onGoToQueue}
       />
@@ -944,7 +1110,7 @@ export default function ImportHub() {
     retry: false,
   })
 
-  const { uploadState, setUploadState, handleFiles } = useImportHubUpload(refetchQueueCount)
+  const { uploadState, setUploadState, handleFiles, cancelUploads } = useImportHubUpload(refetchQueueCount)
 
   const hotfolder = useQuery({
     queryKey: ['hotfolder-settings'],
@@ -1066,6 +1232,7 @@ export default function ImportHub() {
                 uploadState={uploadState}
                 setUploadState={setUploadState}
                 onFiles={handleFiles}
+                onCancel={cancelUploads}
                 onNavigate={handleNavigateAndClose}
                 onGoToQueue={handleGoToQueue}
               />

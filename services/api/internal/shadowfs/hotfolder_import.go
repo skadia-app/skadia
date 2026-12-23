@@ -9,13 +9,19 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
+// MaxConcurrentHotfolderImports limits the imports from hot folders per API
+// process. It stays below the limit the importer sets for post-processing, so
+// a large drop never occupies every slot and uploads from the browser, which
+// somebody is waiting for, do not queue behind it.
+const MaxConcurrentHotfolderImports = 4
+
 // GuardHotfolderImports coordinates folder scans and file events across API
 // instances. The importer owns both source removal and the decision to retain
 // a file for a later retry. Hold the claim until it has finished both.
 func GuardHotfolderImports(ctx context.Context, db *database.DB, importFile func(context.Context, string, string) error) func(string, string) error {
 	// Each claim pins a connection in addition to nested import locks and
 	// queries. Queue locally without holding connections when uploads burst.
-	slots := make(chan struct{}, 4)
+	slots := make(chan struct{}, MaxConcurrentHotfolderImports)
 	return func(userID, path string) error {
 		select {
 		case slots <- struct{}{}:
