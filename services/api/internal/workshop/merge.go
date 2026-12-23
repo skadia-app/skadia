@@ -56,6 +56,11 @@ func (m Merge) transfer(source Target) identityTransfer {
 	return t
 }
 
+// MergeEvents pairs the events of both records like a conversion does.
+func (m Merge) MergeEvents(source Target, events []ConversionEvent) ([]ConversionEvent, []ConversionConflict) {
+	return m.transfer(source).mergeEvents(events)
+}
+
 // rewriteMoves attributes every recorded mount of a merged record to its
 // primary. The caller compares the rebuilt graph with the original one.
 func rewriteMoves(changes []Change, t identityTransfer) {
@@ -84,6 +89,23 @@ func rewriteMoves(changes []Change, t identityTransfer) {
 			changes[i].Moves[j] = next
 		}
 	}
+}
+
+// RenameMerged maps a direct span recorded before a merge onto the record
+// that holds it afterwards.
+func RenameMerged(span DirectSpan, source, primary Target) DirectSpan {
+	if source.Kind == GearTarget && span.GearID == source.ID {
+		span.GearID = primary.ID
+	}
+	if source.Kind == PartTarget {
+		if span.PartID == source.ID {
+			span.PartID = primary.ID
+		}
+		if span.ParentID == source.ID {
+			span.ParentID = primary.ID
+		}
+	}
+	return span
 }
 
 // validateMerges checks only invariants of the journal itself. Whether a
