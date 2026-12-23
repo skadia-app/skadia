@@ -41,6 +41,14 @@ func TestNeverIntervalSports_ContainsHiking(t *testing.T) {
 	}
 }
 
+func TestIntervalSportsContainFitnessSports(t *testing.T) {
+	for _, sp := range []string{"fitness_equipment", "hiit", "hybrid_racing", "training"} {
+		if !intervalEligibleExtra[sp] {
+			t.Errorf("sport %q should be eligible for interval detection", sp)
+		}
+	}
+}
+
 // TestComputeIntervalConfidence_NotEnoughWork returns 0.0 for < 3 hard phases.
 func TestComputeIntervalConfidence_NotEnoughWork(t *testing.T) {
 	classified := []classifiedSegment{

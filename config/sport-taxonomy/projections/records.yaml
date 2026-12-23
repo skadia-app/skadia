@@ -104,7 +104,7 @@ record_groups:
     match:
       - priority: 10
         sport_type: running
-        exclude_sub_types: [trail, indoor_running, treadmill]
+        exclude_sub_types: [trail, indoor_running, treadmill, canicross]
         modifiers: {is_indoor: false, is_virtual: false}
 
   - key: running_trail
@@ -128,6 +128,7 @@ record_groups:
         sub_types: [indoor_running, treadmill]
       - priority: 89
         sport_type: running
+        exclude_sub_types: [canicross]
         modifiers: {is_indoor: true}
 
   - key: running_virtual
@@ -138,6 +139,7 @@ record_groups:
     match:
       - priority: 100
         sport_type: running
+        exclude_sub_types: [canicross]
         modifiers: {is_virtual: true}
 
   - key: cycling

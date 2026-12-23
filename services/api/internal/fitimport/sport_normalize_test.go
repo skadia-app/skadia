@@ -63,6 +63,7 @@ func TestNormalizeParsedActivitySportHandlesFITProfileV21201Sports(t *testing.T)
 		{name: "winter sport broad bucket stays unknown", sport: typedef.SportWinterSport, subSport: typedef.SubSportGeneric, wantSport: "unknown"},
 		{name: "water sport broad bucket stays unknown", sport: typedef.SportWaterSport, subSport: typedef.SubSportGeneric, wantSport: "unknown"},
 		{name: "team sport broad bucket stays unknown", sport: typedef.SportTeamSport, subSport: typedef.SubSportGeneric, wantSport: "unknown"},
+		{name: "team sport ultimate maps to ultimate", sport: typedef.SportTeamSport, subSport: typedef.SubSportUltimate, wantSport: "ultimate"},
 		{name: "motor sports broad bucket stays unknown", sport: typedef.SportMotorSports, subSport: typedef.SubSportGeneric, wantSport: "unknown"},
 		{name: "para sport broad bucket stays unknown", sport: typedef.SportParaSport, subSport: typedef.SubSportGeneric, wantSport: "unknown"},
 		{name: "sailing grinder stays unknown until taxonomy decision", sport: typedef.SportGrinding, subSport: typedef.SubSportGeneric, wantSport: "unknown"},

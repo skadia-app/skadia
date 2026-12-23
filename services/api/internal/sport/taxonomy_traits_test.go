@@ -104,9 +104,29 @@ func TestGeneratedSportTraits(t *testing.T) {
 	}
 }
 
+func TestDogPulledSubTypesKeepTheirParentSport(t *testing.T) {
+	canicross := mustSportDef(t, "running").SubTypes["canicross"]
+	assertTraits(t, canicross.Traits, SportTraits{
+		Environments:      []string{"land"},
+		MovementFamilies:  []string{"run"},
+		EquipmentFamilies: []string{"animal"},
+		ActivityForm:      "single",
+		PropulsionModes:   []string{"human", "animal"},
+	})
+
+	skijoring := mustSportDef(t, "cross_country_skiing").SubTypes["skijoring"]
+	assertTraits(t, skijoring.Traits, SportTraits{
+		Environments:      []string{"snow"},
+		MovementFamilies:  []string{"glide"},
+		EquipmentFamilies: []string{"ski", "animal"},
+		ActivityForm:      "single",
+		PropulsionModes:   []string{"human", "animal"},
+	})
+}
+
 func TestGeneratedTraitChangeDoesNotChangeSportLists(t *testing.T) {
 	wantAllSports := []string{
-		"alpine_skiing", "american_football", "archery", "backcountry_skiing", "baseball", "basketball", "boating", "boxing", "canoeing", "cricket", "cross_country_skiing", "cycling", "dance", "disc_golf", "diving", "driving", "fishing", "fitness_equipment", "floor_climbing", "flying", "generic", "geocaching", "golf", "hang_gliding", "hiit", "hiking", "hockey", "horseback_riding", "hunting", "ice_skating", "inline_skating", "jump_rope", "jumpmaster", "kayaking", "kitesurfing", "lacrosse", "meditation", "mixed_martial_arts", "mobility", "motorcycling", "mountaineering", "multisport", "paddling", "pilates", "racket", "rafting", "rock_climbing", "rowing", "rugby", "running", "sailing", "shooting", "skateboarding", "skiing", "sky_diving", "sledding", "snorkeling", "snowboarding", "snowmobiling", "snowshoeing", "soccer", "stand_up_paddleboarding", "strength_training", "surfing", "swimming", "tactical", "tennis", "training", "transition", "unknown", "volleyball", "wakeboarding", "wakesurfing", "walking", "water_skiing", "water_tubing", "wheelchair_push", "windsurfing", "yoga",
+		"alpine_skiing", "american_football", "archery", "backcountry_skiing", "baseball", "basketball", "boating", "boxing", "canoeing", "cricket", "cross_country_skiing", "cycling", "dance", "disc_golf", "diving", "driving", "fishing", "fitness_equipment", "floor_climbing", "flying", "generic", "geocaching", "golf", "hang_gliding", "hiit", "hiking", "hockey", "horseback_riding", "hunting", "hybrid_racing", "ice_skating", "inline_skating", "jump_rope", "jumpmaster", "kayaking", "kitesurfing", "lacrosse", "meditation", "mixed_martial_arts", "mobility", "motorcycling", "mountaineering", "multisport", "paddling", "pilates", "racket", "rafting", "rock_climbing", "rowing", "rugby", "running", "sailing", "shooting", "skateboarding", "skiing", "sky_diving", "sledding", "snorkeling", "snowboarding", "snowmobiling", "snowshoeing", "soccer", "softball", "stand_up_paddleboarding", "strength_training", "surfing", "swimming", "tactical", "tennis", "training", "transition", "ultimate", "unknown", "volleyball", "wakeboarding", "wakesurfing", "walking", "water_skiing", "water_tubing", "wheelchair_push", "windsurfing", "yoga",
 	}
 	if got := sportTypes(AllSports()); !reflect.DeepEqual(got, wantAllSports) {
 		t.Fatalf("AllSports() = %#v, want %#v", got, wantAllSports)
@@ -115,8 +135,8 @@ func TestGeneratedTraitChangeDoesNotChangeSportLists(t *testing.T) {
 	wantByCategory := map[string][]string{
 		"bike":    {"cycling"},
 		"climb":   {"rock_climbing"},
-		"fitness": {"boxing", "dance", "fitness_equipment", "floor_climbing", "hiit", "jump_rope", "meditation", "mixed_martial_arts", "mobility", "pilates", "strength_training", "training", "yoga"},
-		"game":    {"american_football", "baseball", "basketball", "cricket", "disc_golf", "golf", "hockey", "lacrosse", "racket", "rugby", "soccer", "tennis", "volleyball"},
+		"fitness": {"boxing", "dance", "fitness_equipment", "floor_climbing", "hiit", "hybrid_racing", "jump_rope", "meditation", "mixed_martial_arts", "mobility", "pilates", "strength_training", "training", "yoga"},
+		"game":    {"american_football", "baseball", "basketball", "cricket", "disc_golf", "golf", "hockey", "lacrosse", "racket", "rugby", "soccer", "softball", "tennis", "ultimate", "volleyball"},
 		"multi":   {"multisport", "transition"},
 		"other":   {"generic", "unknown"},
 		"outdoor": {"archery", "driving", "flying", "geocaching", "hang_gliding", "horseback_riding", "hunting", "inline_skating", "jumpmaster", "motorcycling", "shooting", "skateboarding", "sky_diving", "tactical"},

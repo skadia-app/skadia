@@ -58,6 +58,9 @@ aliases:
   sport_type: shooting
 - raw: team_sport
   sport_type: unknown
+- raw: team_sport
+  raw_sub: ultimate
+  sport_type: ultimate
 - raw: video_gaming
   sport_type: unknown
 - raw: water_sport

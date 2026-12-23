@@ -211,6 +211,50 @@ func TestCourseEligibilityPolicyForNullWildcardIsNotPresetLimited(t *testing.T) 
 	}
 }
 
+func TestCourseEligibilityPolicyRanksDogPulledEffortsOnlyAmongThemselves(t *testing.T) {
+	subType := func(value string) *string { return &value }
+	canicross := Predicate{Sport: "running", SubType: subType("canicross")}
+	skijoring := Predicate{Sport: "cross_country_skiing", SubType: subType("skijoring")}
+
+	tests := []struct {
+		name       string
+		input      CourseEligibilityInput
+		sportType  string
+		subType    string
+		wantRanked bool
+	}{
+		{"running segment ranks runs", testCourseEligibilityInput("standard", "foot", []Predicate{{Sport: "running"}}, true), "running", "", true},
+		{"running segment ranks obstacle runs", testCourseEligibilityInput("standard", "foot", []Predicate{{Sport: "running"}}, true), "running", "obstacle", true},
+		{"running segment", testCourseEligibilityInput("standard", "foot", []Predicate{{Sport: "running"}}, true), "running", "canicross", false},
+		{"foot segment without predicates", testCourseEligibilityInput("standard", "foot", nil, false), "running", "canicross", false},
+		{"generic segment without predicates", testCourseEligibilityInput("standard", "generic", nil, false), "cross_country_skiing", "skijoring", false},
+		{"ski segment ranks skiing", testCourseEligibilityInput("wintersport", "ski", []Predicate{{Sport: "cross_country_skiing"}}, true), "cross_country_skiing", "", true},
+		{"ski segment", testCourseEligibilityInput("wintersport", "ski", []Predicate{{Sport: "cross_country_skiing"}}, true), "cross_country_skiing", "skijoring", false},
+		{"canicross segment", testCourseEligibilityInput("standard", "foot", []Predicate{canicross}, true), "running", "canicross", true},
+		{"canicross and hiking segment", testCourseEligibilityInput("standard", "foot", []Predicate{canicross, {Sport: "hiking"}}, true), "running", "canicross", true},
+		{"canicross and trail running segment", testCourseEligibilityInput("standard", "foot", []Predicate{canicross, {Sport: "running", SubType: subType("trail")}}, true), "running", "canicross", false},
+		{"canicross and running segment", testCourseEligibilityInput("standard", "foot", []Predicate{canicross, {Sport: "running"}}, true), "running", "canicross", false},
+		{"skijoring segment", testCourseEligibilityInput("wintersport", "ski", []Predicate{skijoring}, true), "cross_country_skiing", "skijoring", true},
+		{"horse riding stays ranked", testCourseEligibilityInput("standard", "generic", nil, false), "horseback_riding", "", true},
+		{"lift", testCourseEligibilityInput("lift", "foot", []Predicate{canicross}, true), "running", "canicross", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want, _ := ActivityTraitBucketKeyForActivityLegacyCandidate(tt.sportType, tt.subType, ActivityModifierState{})
+			for _, row := range CourseEligibilityRowsForSegment(tt.input) {
+				if row.ActivityTraitBucketKey != want {
+					continue
+				}
+				if !row.MatchAllowed || row.RankAllowed != tt.wantRanked {
+					t.Fatalf("match/rank = %t/%t, want true/%t", row.MatchAllowed, row.RankAllowed, tt.wantRanked)
+				}
+				return
+			}
+			t.Fatalf("no eligibility row for %s/%s", tt.sportType, tt.subType)
+		})
+	}
+}
+
 func TestActivityTraitBucketKeyForActivityFallsBackToParentForFutureSubtype(t *testing.T) {
 	got, ok := ActivityTraitBucketKeyForActivityLegacyCandidate("cycling", "future_bike", ActivityModifierState{})
 	want := "atb:v1:sport=cycling:sub=_:indoor=0:virtual=0:electric=0"

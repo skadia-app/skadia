@@ -42,26 +42,6 @@ const (
 	AuditWrite   AuditMode = "write"
 )
 
-var SportTypes = []string{
-	"running", "walking", "hiking", "mountaineering", "snowshoeing",
-	"floor_climbing", "wheelchair_push",
-	"cycling", "inline_skating", "alpine_skiing", "backcountry_skiing",
-	"cross_country_skiing", "snowboarding", "ice_skating", "snowmobiling",
-	"sledding", "swimming", "paddling", "kayaking", "stand_up_paddleboarding",
-	"rowing", "surfing", "kitesurfing", "windsurfing", "wakeboarding",
-	"wakesurfing", "water_skiing", "water_tubing", "diving", "snorkeling",
-	"boating", "sailing", "fishing", "rafting", "training",
-	"fitness_equipment", "strength_training", "hiit", "dance", "jump_rope",
-	"meditation", "yoga", "pilates", "soccer", "basketball",
-	"american_football", "rugby", "lacrosse", "hockey", "volleyball",
-	"tennis", "racket", "cricket", "baseball", "golf", "disc_golf",
-	"rock_climbing", "flying", "hang_gliding", "sky_diving", "jumpmaster",
-	"horseback_riding", "hunting", "motorcycling", "driving", "boxing",
-	"mixed_martial_arts", "tactical", "multisport", "transition",
-	"archery", "geocaching", "mobility", "shooting", "skateboarding",
-	"generic", "unknown", "skiing", "canoeing",
-}
-
 var ModifierFilterParams = map[string]map[string]string{
 	"is_electric": {
 		"type":        "boolean",

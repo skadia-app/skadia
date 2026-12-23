@@ -24,6 +24,11 @@ func TestDetermineSportGroup(t *testing.T) {
 		{name: "virtual run via isVirtual", sportType: "running", isVirtual: true, want: "running_virtual"},
 		{name: "virtual run overrides indoor", sportType: "running", isIndoor: true, isVirtual: true, want: "running_virtual"},
 
+		{name: "obstacle run", sportType: "running", subType: "obstacle", want: "running"},
+		{name: "canicross", sportType: "running", subType: "canicross", want: ""},
+		{name: "canicross indoor", sportType: "running", subType: "canicross", isIndoor: true, want: ""},
+		{name: "canicross virtual", sportType: "running", subType: "canicross", isVirtual: true, want: ""},
+
 		// hiking group
 		{name: "hiking", sportType: "hiking", want: "hiking"},
 		{name: "mountaineering", sportType: "mountaineering", want: "hiking"},
@@ -53,6 +58,7 @@ func TestDetermineSportGroup(t *testing.T) {
 
 		// ── Unsupported sports ──
 		{name: "alpine skiing", sportType: "alpine_skiing", want: ""},
+		{name: "skijoring", sportType: "cross_country_skiing", subType: "skijoring", want: ""},
 		{name: "yoga", sportType: "yoga", want: ""},
 		{name: "unknown sport", sportType: "totally_unknown", want: ""},
 	}

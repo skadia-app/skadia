@@ -30,8 +30,9 @@ var generatedSportDefs = []SportDef{
 			"indoor_running": {SubType: "indoor_running", LabelDE: "Indoor", DetailDE: "Indoor-Lauf", AutoTitleDE: "Indoor-Lauf", Selectable: true, Labels: map[string]string{"de": "Indoor", "en": "Indoor", "es": "Indoor", "fr": "Indoor", "it": "Indoor"}, Details: map[string]string{"de": "Indoor-Lauf", "en": "Indoor running", "es": "Carrera indoor", "fr": "Course indoor", "it": "Corsa indoor"}, AutoTitles: map[string]string{"de": "Indoor-Lauf", "en": "Indoor run", "es": "Carrera indoor", "fr": "Course indoor", "it": "Corsa indoor"}, Traits: SportTraits{Environments: []string{"indoor"}, MovementFamilies: []string{"run"}, EquipmentFamilies: []string{}, ActivityForm: "single", PropulsionModes: []string{"human"}}, ModifierDefaults: ModifierDefaults{"is_indoor": true}},
 			"ultra":          {SubType: "ultra", LabelDE: "Ultra", DetailDE: "Ultramarathon", AutoTitleDE: "Ultramarathon", Selectable: true, Labels: map[string]string{"de": "Ultra", "en": "Ultra", "es": "Ultra", "fr": "Ultra", "it": "Ultra"}, Details: map[string]string{"de": "Ultramarathon", "en": "Ultramarathon", "es": "Ultramaratón", "fr": "Ultramarathon", "it": "Ultramaratona"}, AutoTitles: map[string]string{"de": "Ultramarathon", "en": "Ultramarathon", "es": "Ultramaratón", "fr": "Ultramarathon", "it": "Ultramaratona"}, Traits: SportTraits{Environments: []string{"land"}, MovementFamilies: []string{"run"}, EquipmentFamilies: []string{}, ActivityForm: "single", PropulsionModes: []string{"human"}}},
 			"obstacle":       {SubType: "obstacle", LabelDE: "Hindernislauf", DetailDE: "Hindernislauf", AutoTitleDE: "Hindernislauf", Selectable: true, Labels: map[string]string{"de": "Hindernislauf", "en": "Obstacle run", "es": "Carrera de obstáculos", "fr": "Course d'obstacles", "it": "Corsa a ostacoli"}, Details: map[string]string{"de": "Hindernislauf", "en": "Obstacle run", "es": "Carrera de obstáculos", "fr": "Course d'obstacles", "it": "Corsa a ostacoli"}, AutoTitles: map[string]string{"de": "Hindernislauf", "en": "Obstacle run", "es": "Carrera de obstáculos", "fr": "Course d'obstacles", "it": "Corsa a ostacoli"}, Traits: SportTraits{Environments: []string{"land"}, MovementFamilies: []string{"run"}, EquipmentFamilies: []string{}, ActivityForm: "single", PropulsionModes: []string{"human"}}},
+			"canicross":      {SubType: "canicross", LabelDE: "Canicross", DetailDE: "Canicross", AutoTitleDE: "Canicross", Selectable: true, Labels: map[string]string{"de": "Canicross", "en": "Canicross", "es": "Canicross", "fr": "Canicross", "it": "Canicross"}, Details: map[string]string{"de": "Canicross", "en": "Canicross", "es": "Canicross", "fr": "Canicross", "it": "Canicross"}, AutoTitles: map[string]string{"de": "Canicross", "en": "Canicross", "es": "Canicross", "fr": "Canicross", "it": "Canicross"}, Traits: SportTraits{Environments: []string{"land"}, MovementFamilies: []string{"run"}, EquipmentFamilies: []string{"animal"}, ActivityForm: "single", PropulsionModes: []string{"human", "animal"}}},
 		},
-		SubTypeOrder: []string{"street", "trail", "track", "treadmill", "indoor_running", "ultra", "obstacle"},
+		SubTypeOrder: []string{"street", "trail", "track", "treadmill", "indoor_running", "ultra", "obstacle", "canicross"},
 	},
 	{
 		SportType: "walking", CategoryKey: "run", LabelDE: "Gehen", AutoTitleDE: "Spaziergang",
@@ -156,8 +157,9 @@ var generatedSportDefs = []SportDef{
 		Traits: SportTraits{Environments: []string{"snow"}, MovementFamilies: []string{"glide"}, EquipmentFamilies: []string{"ski"}, ActivityForm: "single", PropulsionModes: []string{"human"}},
 		SubTypes: map[string]SubTypeDef{
 			"skate_skiing": {SubType: "skate_skiing", LabelDE: "Skating", DetailDE: "Skating-Stil", AutoTitleDE: "Skating-Langlauf", Selectable: true, Labels: map[string]string{"de": "Skating", "en": "Skating", "es": "Skating", "fr": "Skating", "it": "Skating"}, Details: map[string]string{"de": "Skating-Stil", "en": "Skating style", "es": "Estilo skating", "fr": "Style skating", "it": "Stile skating"}, AutoTitles: map[string]string{"de": "Skating-Langlauf", "en": "Skate skiing", "es": "Esquí de fondo skating", "fr": "Ski de fond skating", "it": "Sci di fondo skating"}, Traits: SportTraits{Environments: []string{"snow"}, MovementFamilies: []string{"glide"}, EquipmentFamilies: []string{"ski"}, ActivityForm: "single", PropulsionModes: []string{"human"}}},
+			"skijoring":    {SubType: "skijoring", LabelDE: "Skijöring", DetailDE: "Skijöring", AutoTitleDE: "Skijöring", Selectable: true, Labels: map[string]string{"de": "Skijöring", "en": "Skijoring", "es": "Skijoring", "fr": "Ski-joëring", "it": "Skijöring"}, Details: map[string]string{"de": "Skijöring", "en": "Skijoring", "es": "Skijoring", "fr": "Ski-joëring", "it": "Skijöring"}, AutoTitles: map[string]string{"de": "Skijöring", "en": "Skijoring", "es": "Skijoring", "fr": "Ski-joëring", "it": "Skijöring"}, Traits: SportTraits{Environments: []string{"snow"}, MovementFamilies: []string{"glide"}, EquipmentFamilies: []string{"ski", "animal"}, ActivityForm: "single", PropulsionModes: []string{"human", "animal"}}},
 		},
-		SubTypeOrder: []string{"skate_skiing"},
+		SubTypeOrder: []string{"skate_skiing", "skijoring"},
 	},
 	{
 		SportType: "snowboarding", CategoryKey: "winter", LabelDE: "Snowboard", AutoTitleDE: "Snowboard",
@@ -408,6 +410,13 @@ var generatedSportDefs = []SportDef{
 		SubTypeOrder: []string{"tabata"},
 	},
 	{
+		SportType: "hybrid_racing", CategoryKey: "fitness", LabelDE: "Hybrid Racing", AutoTitleDE: "Hybrid Racing",
+		Labels: map[string]string{"de": "Hybrid Racing", "en": "Hybrid racing", "es": "Hybrid racing", "fr": "Hybrid racing", "it": "Hybrid racing"}, AutoTitles: map[string]string{"de": "Hybrid Racing", "en": "Hybrid racing", "es": "Hybrid racing", "fr": "Hybrid racing", "it": "Hybrid racing"},
+		SegmentGroup: "generic", TypicallyHasGPS: false, MovingThreshold: 0, IsIndoor: false,
+		Lifecycle: "canonical", Selectable: true,
+		Traits: SportTraits{Environments: []string{"indoor", "land"}, MovementFamilies: []string{"run", "generic"}, EquipmentFamilies: []string{"machine", "weights"}, ActivityForm: "single", PropulsionModes: []string{"human"}},
+	},
+	{
 		SportType: "dance", CategoryKey: "fitness", LabelDE: "Tanzen", AutoTitleDE: "Tanzen",
 		Labels: map[string]string{"de": "Tanzen", "en": "Dance", "es": "Baile", "fr": "Danse", "it": "Danza"}, AutoTitles: map[string]string{"de": "Tanzen", "en": "Dance", "es": "Baile", "fr": "Danse", "it": "Danza"},
 		SegmentGroup: "generic", TypicallyHasGPS: false, MovingThreshold: 0, IsIndoor: true,
@@ -548,6 +557,13 @@ var generatedSportDefs = []SportDef{
 		Traits: SportTraits{Environments: []string{"land"}, MovementFamilies: []string{"run", "strike", "throw"}, EquipmentFamilies: []string{"ball", "stick"}, ActivityForm: "single", PropulsionModes: []string{"human"}},
 	},
 	{
+		SportType: "softball", CategoryKey: "game", LabelDE: "Softball", AutoTitleDE: "Softball",
+		Labels: map[string]string{"de": "Softball", "en": "Softball", "es": "Sóftbol", "fr": "Softball", "it": "Softball"}, AutoTitles: map[string]string{"de": "Softball", "en": "Softball", "es": "Sóftbol", "fr": "Softball", "it": "Softball"},
+		SegmentGroup: "generic", TypicallyHasGPS: false, MovingThreshold: 0, IsIndoor: false,
+		Lifecycle: "canonical", Selectable: true,
+		Traits: SportTraits{Environments: []string{"land"}, MovementFamilies: []string{"run", "strike", "throw"}, EquipmentFamilies: []string{"ball", "stick"}, ActivityForm: "single", PropulsionModes: []string{"human"}},
+	},
+	{
 		SportType: "golf", CategoryKey: "game", LabelDE: "Golf", AutoTitleDE: "Golf",
 		Labels: map[string]string{"de": "Golf", "en": "Golf", "es": "Golf", "fr": "Golf", "it": "Golf"}, AutoTitles: map[string]string{"de": "Golf", "en": "Golf", "es": "Golf", "fr": "Golf", "it": "Golf"},
 		SegmentGroup: "generic", TypicallyHasGPS: true, MovingThreshold: 0, IsIndoor: false,
@@ -560,6 +576,13 @@ var generatedSportDefs = []SportDef{
 		SegmentGroup: "generic", TypicallyHasGPS: true, MovingThreshold: 0, IsIndoor: false,
 		Lifecycle: "canonical", Selectable: true,
 		Traits: SportTraits{Environments: []string{"land"}, MovementFamilies: []string{"throw", "walk"}, EquipmentFamilies: []string{"disc"}, ActivityForm: "single", PropulsionModes: []string{"human"}},
+	},
+	{
+		SportType: "ultimate", CategoryKey: "game", LabelDE: "Ultimate", AutoTitleDE: "Ultimate",
+		Labels: map[string]string{"de": "Ultimate", "en": "Ultimate", "es": "Ultimate", "fr": "Ultimate", "it": "Ultimate"}, AutoTitles: map[string]string{"de": "Ultimate", "en": "Ultimate", "es": "Ultimate", "fr": "Ultimate", "it": "Ultimate"},
+		SegmentGroup: "generic", TypicallyHasGPS: true, MovingThreshold: 0.2, IsIndoor: false,
+		Lifecycle: "canonical", Selectable: true,
+		Traits: SportTraits{Environments: []string{"land"}, MovementFamilies: []string{"run", "throw"}, EquipmentFamilies: []string{"disc"}, ActivityForm: "single", PropulsionModes: []string{"human"}},
 	},
 	{
 		SportType: "rock_climbing", CategoryKey: "climb", LabelDE: "Klettern", AutoTitleDE: "Klettern",

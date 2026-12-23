@@ -58,6 +58,7 @@ var intervalEligibleExtra = map[string]bool{
 	"rowing":               true,
 	"fitness_equipment":    true,
 	"hiit":                 true,
+	"hybrid_racing":        true,
 	"training":             true,
 }
 

@@ -534,7 +534,7 @@ func CourseEligibilityRowsForSegment(input CourseEligibilityInput) []CourseEligi
 			ActivityGroup:          group,
 			MatchAllowed:           true,
 			CompletionAllowed:      true,
-			RankAllowed:            input.SegmentType != "lift",
+			RankAllowed:            courseEligibilityRankAllowed(input, bucket),
 			LeaderboardTemplate: map[string]any{
 				"activity_trait_bucket_key": bucket.Key,
 				"assist_class":              "legacy",
@@ -870,6 +870,44 @@ func courseEligibilityBucketAllowed(input CourseEligibilityInput, bucket Activit
 		return true
 	}
 	return group == input.SportGroup
+}
+
+// courseEligibilityRankAllowed keeps lift rides out of rankings, and efforts
+// with a pulling animal, which share the leaderboard of their parent sport,
+// unless the segment admits no other efforts of that sport.
+func courseEligibilityRankAllowed(input CourseEligibilityInput, bucket ActivityTraitBucket) bool {
+	if input.SegmentType == "lift" {
+		return false
+	}
+	if !animalAssisted(bucket.PropulsionModes) {
+		return true
+	}
+	if !input.AllowedPredicatesSet {
+		return false
+	}
+	predicates, err := NormalizePredicates(input.AllowedPredicates)
+	if err != nil {
+		return false
+	}
+	for _, predicate := range predicates {
+		if predicate.Sport != bucket.SportType {
+			continue
+		}
+		if predicate.SubType == nil {
+			return false
+		}
+		traits, ok := EffectiveTraitsForTuple(predicate.Sport, *predicate.SubType)
+		if !ok || !animalAssisted(traits.PropulsionModes) {
+			return false
+		}
+	}
+	return true
+}
+
+// animalAssisted reports whether an animal adds to the athlete's own
+// propulsion. Riding, where only the animal moves, is not assisted.
+func animalAssisted(propulsionModes []string) bool {
+	return slices.Contains(propulsionModes, "human") && slices.Contains(propulsionModes, "animal")
 }
 
 func courseEligibilitySourceHashPayload(input CourseEligibilityInput, bucket ActivityTraitBucket, activityGroup string) map[string]any {
