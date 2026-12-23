@@ -8602,6 +8602,10 @@
           "help": "El intervalo empieza al crear la cuerda y tras cada revisión registrada.",
           "task": "Revisión"
         }
+      },
+      "use": {
+        "title": "Uso total",
+        "showParts": "Mostrar piezas"
       }
     },
     "history": {

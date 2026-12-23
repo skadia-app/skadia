@@ -8602,6 +8602,10 @@
           "help": "L’intervallo parte dalla creazione e da ogni controllo registrato.",
           "task": "Controllo"
         }
+      },
+      "use": {
+        "title": "Utilizzo totale",
+        "showParts": "Mostra i componenti"
       }
     },
     "history": {

@@ -8602,6 +8602,10 @@
           "help": "L’intervalle démarre à la création, puis après chaque contrôle enregistré.",
           "task": "Contrôle"
         }
+      },
+      "use": {
+        "title": "Utilisation totale",
+        "showParts": "Afficher les pièces"
       }
     },
     "history": {

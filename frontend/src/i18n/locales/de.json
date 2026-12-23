@@ -8602,6 +8602,10 @@
           "help": "Die Frist beginnt mit dem Anlegen und nach jeder erfassten Prüfung neu.",
           "task": "Prüfung"
         }
+      },
+      "use": {
+        "title": "Nutzung insgesamt",
+        "showParts": "Teile anzeigen"
       }
     },
     "history": {

@@ -8602,6 +8602,10 @@
           "help": "The interval starts when you create the rope and after each logged inspection.",
           "task": "Inspection"
         }
+      },
+      "use": {
+        "title": "Total use",
+        "showParts": "Show parts"
       }
     },
     "history": {
