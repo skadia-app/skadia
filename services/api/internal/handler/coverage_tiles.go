@@ -144,7 +144,7 @@ func (h *Handler) CoverageTile(w http.ResponseWriter, r *http.Request) {
 
 func writePNG(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
 	writeResponseBody(w, data)
 }
 

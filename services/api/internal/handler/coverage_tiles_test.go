@@ -67,3 +67,13 @@ func TestCoverageTileIDs(t *testing.T) {
 		t.Errorf("expected 4 coverage tiles for exact-boundary bbox, got %d", len(ids3))
 	}
 }
+
+func TestCoverageTileIsNotCachedForOthers(t *testing.T) {
+	rec := httptest.NewRecorder()
+
+	writePNG(rec, []byte("png"))
+
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=3600" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+}

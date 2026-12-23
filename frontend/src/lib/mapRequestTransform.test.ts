@@ -53,7 +53,16 @@ describe('mapRequestTransform', () => {
     expect(isAuthenticatedTilePath(url)).toBe(true)
   })
 
+  it('signs in for coverage tiles and leaves their version alone', () => {
+    setGeodataVersion(42)
+    const url = '/api/v1/coverage/tiles/noise/10/535/362.png?b=1700000000&v=9'
+
+    expect(mapRequestTransform(url)).toEqual({ url, headers: { Authorization: 'Bearer test-token' } })
+    expect(isAuthenticatedTilePath(url)).toBe(true)
+  })
+
   it.each([
+    'https://tiles.example.invalid/api/v1/coverage/tiles/noise/10/535/362.png',
     'https://tiles.example.invalid/api/v1/map-layers/7/tiles/3/4/2',
     `${window.location.origin}/api/v1/map-layers/7`,
     `${window.location.origin}/api/v1/map-layers/user/7`,

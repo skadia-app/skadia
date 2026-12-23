@@ -112,8 +112,6 @@ func mountAPIRoutes(
 	r.Get("/readyz", h.Readyz)
 	r.Get("/healthz", h.Healthz)
 	r.Get("/health", h.Healthz) // backwards compat alias
-	r.Get("/api/v1/coverage/info", h.CoverageBuildInfo)
-	r.Get("/api/v1/coverage/tiles/*", h.CoverageTile)
 	r.Get("/api/v1/sports/taxonomy", h.GetSportsTaxonomy)
 	r.With(optionalJWTAuth).Get("/api/v1/route-publications", h.ListRoutePublications)
 	r.With(optionalJWTAuth).Get("/api/v1/segments", h.ListSegments)
@@ -462,6 +460,10 @@ func mountAPIRoutes(
 
 			// Tile proxy — authenticates and enforces per-user heatmap isolation
 			r.Get("/tiles/*", h.ProxyMartinTile)
+
+			// Coverage overlays of the map
+			r.Get("/coverage/info", h.CoverageBuildInfo)
+			r.Get("/coverage/tiles/*", h.CoverageTile)
 
 			// Training Zones
 			r.Get("/training-zones", h.GetTrainingZonesAll)
