@@ -313,7 +313,7 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("garmin courses: dup check failed", "module", "courses", "index", current, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("course %d: %s", current, reason))
+			result.Fail(importutil.FailedEntryNotSaved, course.CourseName, fmt.Sprintf("course %d: %s", current, reason))
 			tracker.Error(ctx, errors.New(reason))
 			return
 		}
@@ -347,7 +347,7 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("garmin courses: create route failed", "module", "courses", "index", current, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("course %d: %s", current, reason))
+			result.Fail(importutil.FailedEntryNotSaved, course.CourseName, fmt.Sprintf("course %d: %s", current, reason))
 			tracker.Error(ctx, errors.New(reason))
 			return
 		}
@@ -373,7 +373,7 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("garmin courses: cannot read file", "module", "courses", "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("courses file %d (json): %s", fileIdx+1, reason))
+			result.Fail(importutil.FailedFileUnreadable, f, fmt.Sprintf("courses file %d (json): %s", fileIdx+1, reason))
 		}
 	}
 	slog.Info("garmin courses import done",

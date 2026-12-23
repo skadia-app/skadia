@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -61,8 +62,11 @@ type ImportResult struct {
 	// Open counts the items the account has to decide on.
 	Open int
 	// Errors are diagnostics in the vocabulary of importdiag: an item without
-	// its name or content, and a known reason.
+	// its name or content, and a known reason. Fail records them together with
+	// what the account is told.
 	Errors []string
+	// Failures counts the errors by reason.
+	Failures []ReviewNote
 	// Kinds splits the counts if the module imports several kinds of items.
 	Kinds []KindResult
 }
@@ -75,6 +79,23 @@ type KindResult struct {
 	Skipped int    `json:"skipped"`
 	Open    int    `json:"open"`
 	Failed  int    `json:"failed"`
+	// Failures splits Failed by reason.
+	Failures []ReviewNote `json:"failures,omitempty"`
+}
+
+// Fail records an error with its diagnostic and, by one of the Failed reasons,
+// for the account. name is the file or item it concerns; it is shown to the
+// account only and must not be part of the diagnostic.
+func (r *ImportResult) Fail(reason, name, diagnostic string) {
+	r.Errors = append(r.Errors, diagnostic)
+	addNote(&r.Failures, reason, name, 1)
+}
+
+// Fail counts items of the kind that failed for the same reason. The caller
+// adds the diagnostic to the result.
+func (k *KindResult) Fail(items int, reason, name string) {
+	k.Failed += items
+	addNote(&k.Failures, reason, name, items)
 }
 
 // AddKind adds the counts of one kind to the result.
@@ -84,6 +105,47 @@ func (r *ImportResult) AddKind(k KindResult) {
 	r.Skipped += k.Skipped
 	r.Open += k.Open
 	r.Kinds = append(r.Kinds, k)
+}
+
+// Reasons why items were not imported.
+const (
+	FailedFileUnreadable = "file_unreadable"       // a file of the export cannot be read
+	FailedFileNotStored  = "file_not_stored"       // the original file could not be stored
+	FailedEntryInvalid   = "entry_invalid"         // the entry holds an unreadable value
+	FailedEntryNotSaved  = "entry_not_saved"       // the entry could not be saved
+	FailedProcessing     = "processing_incomplete" // the entry was saved, its evaluation failed
+	FailedModule         = "module_aborted"        // the module ended early
+)
+
+// maxReviewNames limits the names a note lists; Count holds the full number.
+const maxReviewNames = 20
+
+// ReviewNote names the items that share a reason.
+type ReviewNote struct {
+	Reason string   `json:"reason"`
+	Count  int      `json:"count"`
+	Names  []string `json:"names"`
+}
+
+// mailAddress matches an e-mail address inside the name of an exported file,
+// where the export separates it from the rest by an underscore.
+var mailAddress = regexp.MustCompile(`[^\s/@]+@[^\s/@_]+\.[^\s/@_.]{2,}_?`)
+
+// addNote adds items to the note of their reason. A name several items share is
+// listed once. It leaves out e-mail addresses. Some exports put that of the account in
+// front of every file name, and results are shown in screenshots and reports.
+func addNote(notes *[]ReviewNote, reason, name string, count int) {
+	name = mailAddress.ReplaceAllString(name, "")
+	i := slices.IndexFunc(*notes, func(n ReviewNote) bool { return n.Reason == reason })
+	if i < 0 {
+		i = len(*notes)
+		*notes = append(*notes, ReviewNote{Reason: reason, Names: []string{}})
+	}
+	n := &(*notes)[i]
+	n.Count += count
+	if name != "" && len(n.Names) < maxReviewNames && !slices.Contains(n.Names, name) {
+		n.Names = append(n.Names, name)
+	}
 }
 
 // DetectedModule is returned by ImportRegistry.Detect.
@@ -149,13 +211,13 @@ func (r *RunReport) add(module string, result *ImportResult, err error) {
 	kinds := result.Kinds
 	if len(kinds) == 0 {
 		kinds = []KindResult{{Kind: module, Created: result.Imported, Updated: result.Updated, Skipped: result.Skipped,
-			Open: result.Open, Failed: len(result.Errors)}}
+			Open: result.Open, Failed: len(result.Errors), Failures: result.Failures}}
 	}
 	for _, e := range result.Errors {
 		r.Errors = append(r.Errors, importdiag.ModuleError(module, e))
 	}
 	if err != nil {
-		kinds[len(kinds)-1].Failed++
+		kinds[len(kinds)-1].Fail(1, FailedModule, "")
 		r.Errors = append(r.Errors, importdiag.ModuleError(module, SafeErrorReason(err)))
 	}
 	r.Kinds = append(r.Kinds, kinds...)
@@ -185,8 +247,12 @@ func (r *ImportRegistry[S]) CheckSource(src S, modules []string) (module string,
 // runModule imports nothing when the module cannot read its part of the source.
 func runModule[S any](ctx context.Context, imp DataImporter[S], params ImportParams[S]) (*ImportResult, error) {
 	if check, ok := imp.(sourceChecker[S]); ok {
-		if err := check.CheckSource(params.Source); err != nil {
+		if err := check.CheckSource(params.Source); errors.Is(err, ErrFatalImport) {
 			return nil, err
+		} else if err != nil {
+			result := &ImportResult{}
+			result.Fail(FailedFileUnreadable, "", SafeErrorReason(err))
+			return result, nil
 		}
 	}
 	return imp.Import(ctx, params)

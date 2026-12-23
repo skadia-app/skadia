@@ -4350,7 +4350,22 @@
       "updated": "Aggiornati",
       "skipped": "Saltati",
       "open": "Da chiarire",
-      "failed": "Errori"
+      "failed": "Errori",
+      "failures": {
+        "title": "Non importato o importato solo in parte",
+        "file_unreadable_one": "{{count}} file dell'esportazione non è leggibile.",
+        "file_unreadable_other": "{{count}} file dell'esportazione non sono leggibili.",
+        "file_not_stored_one": "{{count}} file originale non è stato salvato. Ripeti l'import più tardi.",
+        "file_not_stored_other": "{{count}} file originali non sono stati salvati. Ripeti l'import più tardi.",
+        "entry_invalid_one": "{{count}} voce contiene un valore illeggibile ed è stata tralasciata.",
+        "entry_invalid_other": "{{count}} voci contengono valori illeggibili e sono state tralasciate.",
+        "entry_not_saved_one": "{{count}} voce non è stata salvata.",
+        "entry_not_saved_other": "{{count}} voci non sono state salvate.",
+        "processing_incomplete_one": "{{count}} attività è stata creata, ma non analizzata del tutto.",
+        "processing_incomplete_other": "{{count}} attività sono state create, ma non analizzate del tutto.",
+        "module_aborted_one": "{{kind}}: l'import si è interrotto prima della fine. Alcune voci possono mancare.",
+        "module_aborted_other": "{{kind}}: l'import si è interrotto prima della fine. Alcune voci possono mancare."
+      }
     },
     "fusion": {
       "found": "{{displayCount}} candidati di fusione trovati",

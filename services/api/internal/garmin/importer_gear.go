@@ -106,7 +106,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 		if err := params.Source.ReadJSON(f, &wrapper); err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("garmin gear: cannot read gear file", "file_index", fileIndex+1, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("gear file %d (json): %s", fileIndex+1, reason))
+			result.Fail(importutil.FailedFileUnreadable, f, fmt.Sprintf("gear file %d (json): %s", fileIndex+1, reason))
 			continue
 		}
 		for _, section := range wrapper {
@@ -153,7 +153,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 
 		if len(item.keys) == 0 {
 			err := errors.New("invalid format")
-			result.Errors = append(result.Errors, fmt.Sprintf("gear row %d: %s", i+1, importutil.SafeErrorReason(err)))
+			result.Fail(importutil.FailedEntryInvalid, create.Name, fmt.Sprintf("gear row %d: %s", i+1, importutil.SafeErrorReason(err)))
 			tracker.Error(ctx, err)
 			continue
 		}
@@ -167,7 +167,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("garmin gear: item import failed", "row", i+1, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("gear row %d: %s", i+1, reason))
+			result.Fail(importutil.FailedEntryNotSaved, create.Name, fmt.Sprintf("gear row %d: %s", i+1, reason))
 			tracker.Error(ctx, err)
 			continue
 		}
@@ -176,7 +176,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			if corrErr != nil {
 				reason := importutil.SafeErrorReason(corrErr)
 				slog.Warn("garmin gear: update existing gear failed", "gear_id", existingID, "row", i+1, "reason", importutil.LogReason(corrErr))
-				result.Errors = append(result.Errors, fmt.Sprintf("gear row %d: %s", i+1, reason))
+				result.Fail(importutil.FailedEntryNotSaved, create.Name, fmt.Sprintf("gear row %d: %s", i+1, reason))
 				tracker.Error(ctx, corrErr)
 				continue
 			}

@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { ExportImportJob } from './exportImportApi'
 import { ImportJobLog, type ImportLogEntry } from './ImportJobLog'
 import { ImportJobProgress } from './ImportJobProgress'
-import { ImportResults } from './ImportResults'
+import { ImportResults, knownFailures } from './ImportResults'
 import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
 
 interface ImportPhaseProps {
@@ -97,7 +97,7 @@ export function ExportImportProgress({ jobId, job, importing, importError, log, 
         <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-3 space-y-1">
           <p className="text-sm font-medium text-red-800 dark:text-red-300">{t('importsPage.summary.failed')}</p>
           {job.errors && job.errors.length > 0 && (
-            <details open>
+            <details open={!results.some(row => knownFailures(row).length > 0)}>
               <summary className="text-xs text-red-700 dark:text-red-400 cursor-pointer hover:underline">
                 {t('importsPage.summary.showErrors')}
               </summary>

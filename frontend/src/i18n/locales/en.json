@@ -4350,7 +4350,22 @@
       "updated": "Updated",
       "skipped": "Skipped",
       "open": "Open",
-      "failed": "Errors"
+      "failed": "Errors",
+      "failures": {
+        "title": "Not imported, or not completely",
+        "file_unreadable_one": "{{count}} file of the export could not be read.",
+        "file_unreadable_other": "{{count}} files of the export could not be read.",
+        "file_not_stored_one": "{{count}} original file could not be stored. Run the import again later.",
+        "file_not_stored_other": "{{count}} original files could not be stored. Run the import again later.",
+        "entry_invalid_one": "{{count}} entry contains an unreadable value and was left out.",
+        "entry_invalid_other": "{{count}} entries contain unreadable values and were left out.",
+        "entry_not_saved_one": "{{count}} entry could not be saved.",
+        "entry_not_saved_other": "{{count}} entries could not be saved.",
+        "processing_incomplete_one": "{{count}} activity was created but not fully evaluated.",
+        "processing_incomplete_other": "{{count}} activities were created but not fully evaluated.",
+        "module_aborted_one": "{{kind}}: the import ended early. Some entries may be missing.",
+        "module_aborted_other": "{{kind}}: the import ended early. Some entries may be missing."
+      }
     },
     "fusion": {
       "found": "{{displayCount}} fusion candidates found",

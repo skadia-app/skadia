@@ -28,16 +28,17 @@ type activityFileRef struct {
 	approximate       bool
 }
 
-func collectActivityFiles(ctx context.Context, src ExportSource, zips []string) ([]activityFileRef, []string, error) {
+// collectActivityFiles lists the activity files of the archives. Archives that
+// cannot be read are recorded in result.
+func collectActivityFiles(ctx context.Context, src ExportSource, zips []string, result *ImportResult) ([]activityFileRef, error) {
 	var files []activityFileRef
-	var readErrors []string
 	for zipIndex, path := range zips {
 		if err := ctx.Err(); err != nil {
-			return files, readErrors, err
+			return files, err
 		}
 		reader, err := OpenExportZIP(src, path)
 		if err != nil {
-			readErrors = append(readErrors, fmt.Sprintf("activity file %d (zip): %s", zipIndex+1, importutil.SafeErrorReason(err)))
+			result.Fail(importutil.FailedFileUnreadable, path, fmt.Sprintf("activity file %d (zip): %s", zipIndex+1, importutil.SafeErrorReason(err)))
 			continue
 		}
 		for i, file := range reader.File {
@@ -50,7 +51,7 @@ func collectActivityFiles(ctx context.Context, src ExportSource, zips []string) 
 		}
 		reader.Close()
 	}
-	return files, readErrors, ctx.Err()
+	return files, ctx.Err()
 }
 
 type activityArchiveReader struct {
@@ -245,7 +246,7 @@ func CountExistingActivityFiles(ctx context.Context, db *database.DB, user strin
 	if err != nil {
 		return 0, err
 	}
-	files, _, err := collectActivityFiles(ctx, src, zips)
+	files, err := collectActivityFiles(ctx, src, zips, &ImportResult{})
 	if err != nil {
 		return 0, err
 	}

@@ -83,7 +83,34 @@ describe('ExportImportProgress', () => {
     expect(screen.getByText('Import failed.')).toBeInTheDocument()
     expect(cells('Gear')).toEqual(['0', '0', '0', '1'])
     expect(screen.queryByText(/^Completed/)).not.toBeInTheDocument()
+    // Without a known reason the message of the server is all there is.
     expect(screen.getByText('Gear · Row 1 — Database error')).toBeVisible()
+  })
+
+  it('names the reasons of failures and keeps the raw messages closed', () => {
+    show({
+      status: 'failed',
+      errors: ['gear/gear row 1: database error'],
+      module_results: [
+        {
+          kind: 'gear',
+          created: 0,
+          skipped: 0,
+          open: 0,
+          failed: 3,
+          failures: [
+            { reason: 'file_unreadable', count: 1, names: ['bikes.csv'] },
+            { reason: 'entry_not_saved', count: 1, names: ['Gravel'] },
+            { reason: 'module_aborted', count: 1, names: [] },
+          ],
+        },
+      ],
+    })
+    const failures = within(screen.getByRole('region', { name: 'Not imported, or not completely' }))
+    expect(failures.getByText('1 file of the export could not be read.')).toBeInTheDocument()
+    expect(failures.getByText('1 entry could not be saved.')).toBeInTheDocument()
+    expect(failures.getByText('Gear: the import ended early. Some entries may be missing.')).toBeInTheDocument()
+    expect(screen.getByText('Gear · Row 1 — Database error')).not.toBeVisible()
   })
 
   it('counts corrected items only if there are any', () => {

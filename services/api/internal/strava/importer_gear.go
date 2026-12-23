@@ -66,7 +66,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("strava gear: cannot read file", "file_index", i+1, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("gear file %d (csv): %s", i+1, reason))
+			result.Fail(importutil.FailedFileUnreadable, gearFiles[i], fmt.Sprintf("gear file %d (csv): %s", i+1, reason))
 		}
 	}
 
@@ -112,7 +112,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			if err != nil {
 				reason := importutil.SafeErrorReason(err)
 				slog.Warn("strava gear: check exists failed", "module", "gear", "category", "bike", "row", i+1, "reason", importutil.LogReason(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
+				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
 				tracker.Error(ctx, err)
 				continue
 			}
@@ -150,7 +150,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			if err != nil {
 				reason := importutil.SafeErrorReason(err)
 				slog.Warn("strava gear: create bike failed", "module", "gear", "category", "bike", "row", i+1, "reason", importutil.LogReason(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
+				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
 				tracker.Error(ctx, errors.New(reason))
 				continue
 			}
@@ -185,7 +185,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			if err != nil {
 				reason := importutil.SafeErrorReason(err)
 				slog.Warn("strava gear: check exists failed", "module", "gear", "category", "shoes", "row", i+1, "reason", importutil.LogReason(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
+				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
 				tracker.Error(ctx, err)
 				continue
 			}
@@ -221,7 +221,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			if err != nil {
 				reason := importutil.SafeErrorReason(err)
 				slog.Warn("strava gear: create shoes failed", "module", "gear", "category", "shoes", "row", i+1, "reason", importutil.LogReason(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
+				result.Fail(importutil.FailedEntryNotSaved, displayName, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
 				tracker.Error(ctx, errors.New(reason))
 				continue
 			}
@@ -250,7 +250,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 				// Try to look up gear by name
 				exists, id, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, bikeName)
 				if err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
+					result.Fail(importutil.FailedEntryNotSaved, bikeName+": "+compType, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
 					continue
 				}
 				if !exists {
@@ -279,7 +279,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			mappedType := mapComponentType(compType)
 			exists, err := g.skipOrUpdateExistingComponent(ctx, params, gearID, compName, mappedType, i+1)
 			if err != nil {
-				result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
+				result.Fail(importutil.FailedEntryNotSaved, bikeName+": "+compType, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
 				continue
 			}
 			if exists {
@@ -296,7 +296,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 
 			if _, err := params.DB.CreateComponent(ctx, gearID, create); err != nil {
 				slog.Warn("strava gear: create component failed", "module", "gear", "category", "component", "row", i+1, "type", mappedType, "reason", importutil.LogReason(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
+				result.Fail(importutil.FailedEntryNotSaved, bikeName+": "+compType, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
 				continue
 			}
 			result.Imported++

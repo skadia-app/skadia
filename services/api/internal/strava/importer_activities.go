@@ -88,7 +88,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	if err != nil {
 		reason := importutil.SafeErrorReason(err)
 		slog.Warn("strava activities: cannot read activities.csv", "reason", importutil.LogReason(err))
-		result.Errors = append(result.Errors, "activity file 1 (csv): "+reason)
+		result.Fail(importutil.FailedFileUnreadable, "activities.csv", "activity file 1 (csv): "+reason)
 		return result, nil
 	}
 	if len(rows) < 2 {
@@ -146,10 +146,14 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		// --- Get file path ---
 		filename := hdrVal(row, hdr, "Dateiname")
+		activityName := hdrVal(row, hdr, "Name der Aktivität")
+		label := activityName
+		if label == "" {
+			label = importutil.ActivityDay(ctx, params.DB, params.UserID, "", startedAt)()
+		}
 		gearName := stravaActivityGearName(row, hdr)
 
 		// --- Build ActivityData ---
-		activityName := hdrVal(row, hdr, "Name der Aktivität")
 		description := hdrVal(row, hdr, "Aktivitätsbeschreibung")
 		sportStr := hdrVal(row, hdr, "Aktivitätsart")
 		sportFields, err := normalizeStravaSportFields(sportStr, i+1)
@@ -291,7 +295,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			reason := importutil.SafeErrorReason(cause)
 			slog.Warn("strava activities: using CSV metadata only",
 				"module", "activities", "row", i+1, "format", fileFormat, "reason", reason)
-			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, fileFormat, reason))
+			result.Fail(importutil.FailedFileUnreadable, filename, fmt.Sprintf("activity row %d (%s): %s", i+1, fileFormat, reason))
 			trackWarning = errors.New(reason)
 		}
 		if filename != "" {
@@ -310,7 +314,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, storedName)
 				if errors.Is(msParseErr, fitimport.ErrInvalidMultisport) {
 					tracker.Error(ctx, msParseErr)
-					result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, importutil.SafeErrorReason(msParseErr)))
+					result.Fail(importutil.FailedFileUnreadable, filename, fmt.Sprintf("activity row %d (fit): %s", i+1, importutil.SafeErrorReason(msParseErr)))
 					continue
 				}
 				if msParseErr == nil && len(sessions) == 1 {
@@ -337,6 +341,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						}
 					}
 					// Stored only once the import is known to need the file.
+					failure := importutil.FailedEntryNotSaved
 					if params.ShadowFS != nil {
 						importMeta.StoreOriginal = func(ctx context.Context) (string, error) {
 							rec, err := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
@@ -348,7 +353,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 								FileHash:    msHash,
 								Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
 							}, bytes.NewReader(fileBytes))
-							return rec.ID, err
+							if err != nil {
+								failure = importutil.FailedFileNotStored
+								return "", err
+							}
+							return rec.ID, nil
 						}
 					}
 					msResult, msErr := params.ImportService.ProcessMultisport(
@@ -358,7 +367,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					if msErr != nil {
 						reason := importutil.SafeErrorReason(msErr)
 						slog.Warn("strava activities: ProcessMultisport failed", "module", "activities", "row", i+1, "format", "fit", "reason", importutil.LogReason(msErr))
-						result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
+						result.Fail(failure, label, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
 						tracker.Error(ctx, errors.New(reason))
 					} else if msResult.Status == "skipped" {
 						result.Skipped++
@@ -445,7 +454,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		if gearName != "" {
 			gearID, err := resolveStravaActivityGear(ctx, params, gearName, i+1)
 			if err != nil {
-				result.Errors = append(result.Errors, fmt.Sprintf("activity gear row %d: %s", i+1, importutil.SafeErrorReason(err)))
+				result.Fail(importutil.FailedEntryNotSaved, label, fmt.Sprintf("activity gear row %d: %s", i+1, importutil.SafeErrorReason(err)))
 				tracker.Error(ctx, err)
 				continue
 			}
@@ -457,7 +466,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		actResult, err := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, importMeta)
 		if err != nil {
 			slog.Warn("strava activities: ProcessActivity failed", "row", i+1, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
+			result.Fail(importutil.FailedEntryNotSaved, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			tracker.Error(ctx, err)
 			continue
 		}
@@ -470,7 +479,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
 			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); postErr != nil {
 				tracker.Error(ctx, postErr)
-				result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(postErr)))
+				result.Fail(importutil.FailedProcessing, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(postErr)))
 				continue
 			}
 			result.Skipped++ // counts as "not newly created" for import stats
@@ -502,7 +511,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				}, bytes.NewReader(fileBytes))
 				if putErr != nil {
 					tracker.Error(ctx, putErr)
-					result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
+					result.Fail(importutil.FailedFileNotStored, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
 					continue
 				} else {
 					fileID = rec.ID
@@ -512,7 +521,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			rec, putErr := putStravaCSVSourceFile(ctx, params.ShadowFS, csvSourceFile)
 			if putErr != nil {
 				tracker.Error(ctx, putErr)
-				result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
+				result.Fail(importutil.FailedFileNotStored, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
 				continue
 			} else {
 				fileID = rec.ID
@@ -522,7 +531,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		// New activity inserted: run PostProcess (streams, track, heatmap, Stage 1, NATS…)
 		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); err != nil {
 			tracker.Error(ctx, err)
-			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
+			result.Fail(importutil.FailedProcessing, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			continue
 		}
 		tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)

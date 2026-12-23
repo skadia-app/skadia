@@ -4350,7 +4350,22 @@
       "updated": "Aktualisiert",
       "skipped": "Übersprungen",
       "open": "Offen",
-      "failed": "Fehler"
+      "failed": "Fehler",
+      "failures": {
+        "title": "Nicht oder nicht vollständig importiert",
+        "file_unreadable_one": "{{count}} Datei des Exports konnte nicht gelesen werden.",
+        "file_unreadable_other": "{{count}} Dateien des Exports konnten nicht gelesen werden.",
+        "file_not_stored_one": "{{count}} Originaldatei konnte nicht gespeichert werden. Starte den Import später noch einmal.",
+        "file_not_stored_other": "{{count}} Originaldateien konnten nicht gespeichert werden. Starte den Import später noch einmal.",
+        "entry_invalid_one": "{{count}} Eintrag enthält einen unlesbaren Wert und wurde ausgelassen.",
+        "entry_invalid_other": "{{count}} Einträge enthalten unlesbare Werte und wurden ausgelassen.",
+        "entry_not_saved_one": "{{count}} Eintrag konnte nicht gespeichert werden.",
+        "entry_not_saved_other": "{{count}} Einträge konnten nicht gespeichert werden.",
+        "processing_incomplete_one": "{{count}} Aktivität wurde angelegt, aber nicht vollständig ausgewertet.",
+        "processing_incomplete_other": "{{count}} Aktivitäten wurden angelegt, aber nicht vollständig ausgewertet.",
+        "module_aborted_one": "{{kind}}: Der Import wurde vorzeitig beendet. Ein Teil der Einträge kann fehlen.",
+        "module_aborted_other": "{{kind}}: Der Import wurde vorzeitig beendet. Ein Teil der Einträge kann fehlen."
+      }
     },
     "fusion": {
       "found": "{{displayCount}} Fusionskandidaten gefunden",

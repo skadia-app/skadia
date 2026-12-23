@@ -38,7 +38,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 	if err != nil {
 		reason := importutil.SafeErrorReason(err)
 		slog.Warn("strava media: cannot read media.csv", "reason", importutil.LogReason(err))
-		result.Errors = append(result.Errors, "media file 1 (csv): "+reason)
+		result.Fail(importutil.FailedFileUnreadable, "media.csv", "media file 1 (csv): "+reason)
 		return result, nil
 	}
 	if len(rows) < 2 {
@@ -87,7 +87,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
 			slog.Warn("strava media: cannot read photo", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
+			result.Fail(importutil.FailedFileUnreadable, relPath, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
 			tracker.Error(ctx, err)
 			continue
 		}
@@ -137,7 +137,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			if processErr != nil {
 				reason := importutil.SafeErrorReason(processErr)
 				slog.Warn("strava media: ProcessPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(processErr))
-				result.Errors = append(result.Errors, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
+				result.Fail(importutil.FailedEntryNotSaved, relPath, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
 				tracker.Error(ctx, errors.New(reason))
 				continue
 			}
@@ -154,7 +154,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			if orphanErr != nil {
 				reason := importutil.SafeErrorReason(orphanErr)
 				slog.Warn("strava media: ProcessOrphanPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(orphanErr))
-				result.Errors = append(result.Errors, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
+				result.Fail(importutil.FailedEntryNotSaved, relPath, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
 				tracker.Error(ctx, errors.New(reason))
 				continue
 			}

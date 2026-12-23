@@ -4350,7 +4350,22 @@
       "updated": "Actualizados",
       "skipped": "Omitidos",
       "open": "Por aclarar",
-      "failed": "Errores"
+      "failed": "Errores",
+      "failures": {
+        "title": "No importado o importado solo en parte",
+        "file_unreadable_one": "No se pudo leer {{count}} archivo de la exportación.",
+        "file_unreadable_other": "No se pudieron leer {{count}} archivos de la exportación.",
+        "file_not_stored_one": "No se pudo guardar {{count}} archivo original. Repite la importación más tarde.",
+        "file_not_stored_other": "No se pudieron guardar {{count}} archivos originales. Repite la importación más tarde.",
+        "entry_invalid_one": "{{count}} entrada contiene un valor ilegible y se omitió.",
+        "entry_invalid_other": "{{count}} entradas contienen valores ilegibles y se omitieron.",
+        "entry_not_saved_one": "No se pudo guardar {{count}} entrada.",
+        "entry_not_saved_other": "No se pudieron guardar {{count}} entradas.",
+        "processing_incomplete_one": "{{count}} actividad se creó, pero no se analizó por completo.",
+        "processing_incomplete_other": "{{count}} actividades se crearon, pero no se analizaron por completo.",
+        "module_aborted_one": "{{kind}}: la importación terminó antes de tiempo. Pueden faltar entradas.",
+        "module_aborted_other": "{{kind}}: la importación terminó antes de tiempo. Pueden faltar entradas."
+      }
     },
     "fusion": {
       "found": "{{displayCount}} candidatos de fusión encontrados",
