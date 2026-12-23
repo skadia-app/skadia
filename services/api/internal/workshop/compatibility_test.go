@@ -6,6 +6,46 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 )
 
+// Gear without a layout of its own is checked against the layout of its type.
+func TestCatalogLayoutChecksGearWithoutOne(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	bike := AssemblyDefinition{Target: Target{GearTarget, "bike"}, TypeKey: "bike.road",
+		Numbers: map[string]float64{"bike.speeds": 12}, Options: map[string]string{"bike.drivetrain_type": "chain_derailleur"}}
+	belted := bike
+	belted.Options = map[string]string{"bike.drivetrain_type": "belt_drive"}
+	part := func(typeKey string, speeds float64) AssemblyDefinition {
+		d := AssemblyDefinition{Target: Target{PartTarget, "part"}, TypeKey: typeKey}
+		if speeds > 0 {
+			d.Numbers = map[string]float64{"bike.speeds": speeds}
+		}
+		return d
+	}
+	for name, tc := range map[string]struct {
+		gear, part AssemblyDefinition
+		slot, code string
+	}{
+		"fits":                      {bike, part("bike.chain", 12), "chain", ""},
+		"other speed":               {bike, part("bike.chain", 11), "chain", "incompatibleSpeed"},
+		"other speed, no position":  {bike, part("bike.chain", 11), "", "incompatibleSpeed"},
+		"unknown speed":             {bike, part("bike.chain", 0), "chain", ""},
+		"wrong position":            {bike, part("bike.pedals", 0), "chain", "incompatibleType"},
+		"free position":             {bike, part("bike.pedals", 0), "box", ""},
+		"several positions":         {bike, part("bike.tire", 0), "", ""},
+		"excluded position":         {belted, part("bike.chain", 12), "chain", "excludedSlot"},
+		"excluded without position": {belted, part("bike.chain", 12), "", "excludedSlot"},
+	} {
+		got := checkCatalogPlace(r, tc.gear, tc.part, tc.slot)
+		if tc.code == "" && len(got) != 0 || tc.code != "" && (len(got) != 1 || got[0].Code != tc.code || !got[0].Blocking) {
+			t.Errorf("%s = %+v", name, got)
+		}
+	}
+	layout := r.Templates["bike"]
+	bike.Template = &layout
+	if got := checkCatalogPlace(r, bike, part("bike.chain", 11), "chain"); len(got) != 0 {
+		t.Errorf("recorded layout checked twice = %+v", got)
+	}
+}
+
 // A layout that has the position but excludes it offers nothing to choose.
 func TestCompatibilityWithoutPositionNamesTheReason(t *testing.T) {
 	r := gear.Schema.WorkshopCatalog()

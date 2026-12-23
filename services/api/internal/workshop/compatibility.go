@@ -180,6 +180,15 @@ func OffersPosition(r catalog.Registry, parent, part AssemblyDefinition) bool {
 	return len(open) > 0
 }
 
+// AcceptsPosition also counts the catalog layout of gear that has no layout of
+// its own. A position is optional there, but the user can add one.
+func AcceptsPosition(r catalog.Registry, parent, part AssemblyDefinition) bool {
+	if parent.Target.Kind == GearTarget {
+		parent = parent.withCatalogLayout(r)
+	}
+	return OffersPosition(r, parent, part)
+}
+
 // SettlePosition returns the position of a part on a parent for a request that
 // names one freely or none. Only a layout recorded for the parent decides:
 // its one open position that takes the part. Everywhere else the stated name
@@ -200,6 +209,16 @@ func SettlePosition(r catalog.Registry, parent, part AssemblyDefinition, stated 
 func TakesSeveral(parent AssemblyDefinition, slot string) bool {
 	_, known := parent.slot(slot)
 	return known && !parent.holdsOne(slot)
+}
+
+// KnowsPosition reports whether the parent's layout, or the catalog's for a
+// gear without one, has a position of this name.
+func KnowsPosition(r catalog.Registry, parent AssemblyDefinition, slot string) bool {
+	if parent.Target.Kind == GearTarget {
+		parent = parent.withCatalogLayout(r)
+	}
+	_, known := parent.slot(slot)
+	return known
 }
 
 func positiveInteger(v float64) bool {
@@ -321,4 +340,50 @@ func checkSpeed(s catalog.WorkshopSlot, parent, part AssemblyDefinition) string 
 		return "incompatibleSpeed"
 	}
 	return ""
+}
+
+// checkCatalogPlace checks a mount for what only the live catalog can tell.
+// On a part that is whether the catalog places the type elsewhere. Gear without
+// a layout of its own is checked against the layout its type has: the position
+// stays optional and may have a free name there; a position the catalog knows,
+// or the only one that takes the part, is checked like a recorded one. What is
+// merely unknown is no finding.
+func checkCatalogPlace(r catalog.Registry, gear, part AssemblyDefinition, slot string) []AssemblyIssue {
+	if gear.Target.Kind == PartTarget {
+		// Replay checks the positions of a recorded layout itself.
+		if _, known := gear.slot(slot); known {
+			return nil
+		}
+		return slices.DeleteFunc(CheckCompatibility(r, gear, part, slot), func(i AssemblyIssue) bool { return i.Code != "incompatibleType" })
+	}
+	if gear.Target.Kind != GearTarget || gear.Template != nil {
+		return nil
+	}
+	gear, part = gear.resolve(r).withCatalogLayout(r), part.resolve(r)
+	if gear.Template == nil || part.Defaults == nil {
+		return nil
+	}
+	issue := func(code string) []AssemblyIssue {
+		return []AssemblyIssue{{PartID: part.Target.ID, Parent: gear.Target, Slot: slot, Code: code, Blocking: true}}
+	}
+	fitting, open := gear.fittingSlots(r, part)
+	if slot != "" {
+		if _, known := gear.slot(slot); !known {
+			return nil
+		}
+		other := func(s catalog.WorkshopSlot) bool { return s.Key != slot }
+		fitting, open = slices.DeleteFunc(fitting, other), slices.DeleteFunc(open, other)
+		if len(fitting) == 0 {
+			return issue("incompatibleType")
+		}
+	}
+	if len(fitting) > 0 && len(open) == 0 {
+		return issue("excludedSlot")
+	}
+	if len(open) == 1 {
+		if code := checkSpeed(open[0], gear, part); code != "" && code != "unknownSpeed" {
+			return issue(code)
+		}
+	}
+	return nil
 }
