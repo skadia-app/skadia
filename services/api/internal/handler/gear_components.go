@@ -351,10 +351,8 @@ func (h *Handler) SwapComponent(w http.ResponseWriter, r *http.Request) {
 
 	// Idempotency-Key check (ownership verified above).
 	swapRoute := "POST /gear/" + gearID + "/components/swap"
-	if replayed, done := checkIdempotencyKey(w, r, h, userID, swapRoute); done {
-		if replayed {
-			return
-		}
+	if checkIdempotencyKey(w, r, h, userID, swapRoute) {
+		return
 	}
 
 	req, ok := decodeJSONIdempotent[swapComponentRequest](w, r, h, userID, swapRoute)

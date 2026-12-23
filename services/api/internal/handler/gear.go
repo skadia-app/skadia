@@ -71,10 +71,8 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Idempotency-Key replay check.
-	if replayed, done := checkIdempotencyKey(w, r, h, userID, "POST /gear"); done {
-		if replayed {
-			return
-		}
+	if checkIdempotencyKey(w, r, h, userID, "POST /gear") {
+		return
 	}
 
 	create, ok := decodeJSONIdempotent[model.GearCreate](w, r, h, userID, "POST /gear")
