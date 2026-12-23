@@ -254,18 +254,16 @@
     "messages": {
       "missingExif": "The EXIF capture date is missing; select the matching activity manually.",
       "pdfUntyped": "Choose the document type and the gear where the PDF should be stored.",
-      "noRealConflict": "No real conflict - both sources report",
       "unsupportedItem": "This item cannot be processed automatically.",
-      "sportConflictSeparator": "vs"
+      "whichSport": "Which sport is right?",
+      "importErrorHint": "The original file is not stored here. Import it again, then discard this entry.",
+      "settledConflict": "No contradiction, both sources fit the current sport:",
+      "activityGone": "This activity no longer exists. You can discard the entry."
     },
     "pdfTypes": {
       "receipt": "Receipt",
       "invoice": "Invoice",
       "other": "Other"
-    },
-    "sources": {
-      "fitFile": "FIT file",
-      "unknownCode": "Unknown source"
     },
     "actions": {
       "assign": "Assign",
@@ -277,11 +275,10 @@
       "keep": "Keep",
       "delete": "Delete",
       "deleting": "Deleting...",
-      "starting": "Starting...",
       "resolve": "Resolve",
       "resolving": "Resolving...",
-      "chooseSpecificSport": "{{sport}} – choose a specific sport…",
-      "openActivity": "Open activity →"
+      "openActivityInNewTab": "Open activity in a new tab",
+      "viewPdf": "View PDF"
     },
     "errors": {
       "assignFailed": "Error assigning",
@@ -292,6 +289,30 @@
     "page": {
       "title": "Unresolved imports",
       "description": "Review, assign, or discard imported files that need manual follow-up."
+    },
+    "importedOn": "Imported on {{date}}",
+    "filters": {
+      "label": "Filter by type",
+      "all": "All",
+      "sportConflicts": "Sport conflicts",
+      "images": "Images",
+      "pdfs": "PDFs",
+      "duplicates": "Duplicates",
+      "errors": "Errors"
+    },
+    "sort": {
+      "label": "Sort",
+      "importDate": "Latest import",
+      "activityDate": "Latest activity"
+    },
+    "settled": {
+      "hint_one": "{{count}} sport conflict without a contradiction",
+      "hint_other": "{{count}} sport conflicts without a contradiction",
+      "action": "Resolve all",
+      "confirmTitle": "Resolve conflicts without a contradiction?",
+      "confirmMessage": "In these entries, both sources fit the stored sport. They are closed, and every activity keeps its sport.",
+      "done_one": "{{count}} sport conflict resolved",
+      "done_other": "{{count}} sport conflicts resolved"
     }
   },
   "mapLayers": {
@@ -9249,7 +9270,9 @@
       },
       "deleteKeepsBookings": "Workshop bookings with this receipt keep their amount and show “Receipt deleted”. Parts and equipment stay.",
       "bookUnderCosts": "Book amounts under “Costs”",
-      "amountUnderCosts": "You book the amount afterwards under “Costs”."
+      "amountUnderCosts": "You book the amount afterwards under “Costs”.",
+      "loadFailed": "The document could not be loaded.",
+      "viewerFailed": "The PDF viewer could not be loaded. You can download the document."
     },
     "images": {
       "addPhoto": "+ Add photo",
@@ -10837,12 +10860,10 @@
       "title": "Sport type conflict",
       "noSportDetected": "No sport detected. Please choose the matching sport.",
       "description": "Different sports were detected. Please choose which sport should be applied.",
-      "currentPrefix": "Currently set:",
       "searchPlaceholder": "Search sport...",
       "chooseSpecificSport": "Choose a specific sport",
       "nonSelectableHint": "{{sport}} can't be applied as is. Choose a specific sport from the list.",
       "showAllSports": "Show all sports",
-      "keepImported": "Keep imported sport",
       "apply": "Apply",
       "toasts": {
         "updated": "Sport type updated",
@@ -10857,7 +10878,9 @@
         "gpx": "GPX file",
         "tcx": "TCX file",
         "unknown": "Unknown source"
-      }
+      },
+      "keepCurrent": "Keep current",
+      "modifiers": "Attributes"
     }
   },
   "segmentsList": {

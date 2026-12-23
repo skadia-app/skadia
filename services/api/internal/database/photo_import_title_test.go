@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -135,5 +137,45 @@ func TestFindActivitiesCoveringTimeUsesAutoTitleForEmptySourceUnlessManual(t *te
 	}
 	if matches[1].Title == nil || *matches[1].Title != "Manual picker title" {
 		t.Fatalf("second title = %#v, want manual title", matches[1].Title)
+	}
+}
+
+func TestPhotoFeedTrackKeepsShapeWithFewPoints(t *testing.T) {
+	ctx := context.Background()
+	db, userID := photoImportTitleTestDB(t)
+	activityID := insertTitleActivity(t, db, userID, "Track", "", true, time.Date(2026, 5, 3, 10, 0, 0, 0, time.UTC))
+	insertTitlePhoto(t, db, userID, activityID, nil, nil)
+	// A right angle of 0.2 degrees per side with 2000 points that jitter by
+	// less than a preview can show.
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
+		SELECT $1, line, line, ST_Envelope(line), 2000 FROM (
+			SELECT ST_SetSRID(ST_MakeLine(CASE
+				WHEN i <= 1000 THEN ST_MakePoint(10 + i * 0.0002, 50 + (i % 2) * 0.0001)
+				ELSE ST_MakePoint(10.2, 50 + (i - 1000) * 0.0002) END ORDER BY i), 4326) AS line
+			FROM generate_series(0, 1999) i) t`, activityID); err != nil {
+		t.Fatalf("insert track: %v", err)
+	}
+
+	feed, _, err := db.ListPhotoFeed(ctx, userID, "date", 10, 0)
+	if err != nil || len(feed) != 1 || feed[0].ActTrackGeoJSON == nil {
+		t.Fatalf("feed = %+v, err = %v", feed, err)
+	}
+	var line struct {
+		Type        string
+		Coordinates [][2]float64
+	}
+	if err := json.Unmarshal([]byte(*feed[0].ActTrackGeoJSON), &line); err != nil {
+		t.Fatal(err)
+	}
+	if line.Type != "LineString" || len(line.Coordinates) < 3 || len(line.Coordinates) > 10 {
+		t.Fatalf("track has %d points: %s", len(line.Coordinates), *feed[0].ActTrackGeoJSON)
+	}
+	corner := false
+	for _, c := range line.Coordinates {
+		corner = corner || math.Abs(c[0]-10.2) < 0.001 && math.Abs(c[1]-50) < 0.001
+	}
+	if first := line.Coordinates[0]; !corner || first != [2]float64{10, 50} {
+		t.Fatalf("shape lost: %v", line.Coordinates)
 	}
 }

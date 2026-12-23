@@ -49,15 +49,8 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 	}
 	offset = max(offset, 0)
 
-	displayTitleSQL := ActivityDisplayTitleSQL("a")
 	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			a.id::text, a.title, NULLIF(`+displayTitleSQL+`, ''), a.title_auto,
-			COALESCE(a.title_is_manual, false), a.started_at, a.timezone,
-			a.sport_type, a.sub_type, COALESCE(a.is_electric, false),
-			a.start_city, a.end_city, a.start_state, a.start_country,
-			a.distance_m, a.elevation_gain_m, a.moving_time_s, a.timer_time_s, a.elapsed_time_s,
-			a.avg_speed_ms, a.avg_heart_rate, a.avg_power_w,
+		SELECT `+activitySummarySQL("a")+`,
 			item.track_ids,
 			COUNT(*) OVER() AS total_count
 		FROM (`+trackPreviewItemsSQL+`) item
@@ -77,16 +70,7 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 	for rows.Next() {
 		var item model.TrackPreviewItem
 		var rowTotal int
-		if err := rows.Scan(
-			&item.ID, &item.Title, &item.DisplayTitle, &item.TitleAuto,
-			&item.TitleIsManual, &item.StartedAt, &item.Timezone,
-			&item.SportType, &item.SubType, &item.IsElectric,
-			&item.StartCity, &item.EndCity, &item.StartState, &item.StartCountry,
-			&item.DistanceM, &item.ElevationGainM, &item.MovingTimeS, &item.TimerTimeS, &item.ElapsedTimeS,
-			&item.AvgSpeedMS, &item.AvgHeartRate, &item.AvgPowerW,
-			&item.TrackIDs,
-			&rowTotal,
-		); err != nil {
+		if err := rows.Scan(append(activitySummaryDest(&item.ActivitySummary), &item.TrackIDs, &rowTotal)...); err != nil {
 			return nil, fmt.Errorf("scan track preview: %w", err)
 		}
 		item.Tags = make([]model.TrackPreviewTag, 0)

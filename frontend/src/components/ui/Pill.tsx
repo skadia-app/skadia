@@ -25,6 +25,8 @@ interface PillBaseProps {
   role?: 'radio' | 'checkbox'
   // Matching aria attribute for the role
   ariaChecked?: boolean | 'mixed'
+  /** For a button that is on or off without one of the roles, such as a list filter. */
+  ariaPressed?: boolean
   ariaLabel?: string
   /**
    * Tab-order override. Useful for roving-tabindex patterns in radiogroups —
@@ -79,6 +81,7 @@ export function Pill(props: PillProps) {
     size = 'default',
     role,
     ariaChecked,
+    ariaPressed,
     ariaLabel,
     tabIndex,
   } = props
@@ -125,6 +128,7 @@ export function Pill(props: PillProps) {
       type="button"
       role={role}
       aria-checked={ariaChecked}
+      aria-pressed={ariaPressed}
       aria-label={ariaLabel}
       tabIndex={tabIndex}
       disabled={disabled}

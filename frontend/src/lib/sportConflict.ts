@@ -1,7 +1,9 @@
 import type { ResolveSportConflictPayload } from '@/api/sportConflict'
 import type { SupportedLanguage } from '@/i18n/languages'
+import { QuickEditApplicableModifierKeys } from '@/lib/generatedQuickEditApplicableModifiers'
+import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
+import { modifierLabel, modifierTSField } from '@/lib/sportModifiers'
 import { isSelectableSportTuple, normalizeSportTuple, sportDetailLabel } from '@/lib/sportTaxonomy'
-import { modifierLabel } from '@/lib/sportModifiers'
 
 export type SportConflictSide = 'platform' | 'file'
 
@@ -16,6 +18,66 @@ export interface SportConflictSourceTuple {
   isElectric: boolean
   isIndoor: boolean
   isVirtual: boolean
+}
+
+export type SportConflictModifierField = 'isElectric' | 'isIndoor' | 'isVirtual'
+
+export interface SportConflictModifier {
+  field: SportConflictModifierField
+  label: string
+}
+
+/** Complete tuple of a sport: modifiers that are not reported get the default of the sport. */
+export function completeSportTuple(
+  sportType: string,
+  subType = '',
+  reported: Partial<Record<SportConflictModifierField, boolean>> = {},
+): SportConflictSourceTuple {
+  const defaults = normalizeSportTuple(sportType, subType).modifiers
+  return {
+    sportType,
+    subType,
+    isElectric: reported.isElectric === true || defaults.isElectric === true,
+    isIndoor: reported.isIndoor === true || defaults.isIndoor === true,
+    isVirtual: reported.isVirtual === true || defaults.isVirtual === true,
+  }
+}
+
+/** The sport stored for an activity, with the modifiers exactly as stored. */
+export function activitySportTuple(activity: {
+  sport_type: string
+  sub_type?: string | null
+  is_electric?: boolean
+  is_indoor?: boolean
+  is_virtual?: boolean
+}): SportConflictSourceTuple {
+  return {
+    sportType: activity.sport_type,
+    subType: activity.sub_type ?? '',
+    isElectric: activity.is_electric === true,
+    isIndoor: activity.is_indoor === true,
+    isVirtual: activity.is_virtual === true,
+  }
+}
+
+/** Modifiers that can be set for this sport, and those that are on and can be cleared. */
+export function sportConflictModifiers(
+  tuple: SportConflictSourceTuple,
+  language?: SupportedLanguage,
+): SportConflictModifier[] {
+  const { sportType, subType } = normalizeSportTuple(tuple.sportType, tuple.subType)
+  const applicable = new Set(
+    ruleModifierControlsForTuple(sportType, subType)
+      .filter(control => control.actionApplicable)
+      .map(control => control.key),
+  )
+  return QuickEditApplicableModifierKeys.map(key => ({
+    key,
+    field: modifierTSField(key) as SportConflictModifierField,
+    label: modifierLabel(key, language),
+  }))
+    .filter(({ key, field }) => applicable.has(key) || tuple[field])
+    .map(({ field, label }) => ({ field, label }))
 }
 
 /**
@@ -38,10 +100,15 @@ export interface SportConflictMetaFields {
 
 export type SportConflictSources = Record<SportConflictSide, SportConflictSourceTuple>
 
-/** Reads one side's tuple, or null when that side has no sport type. */
+/**
+ * The tuple an activity gets from one side, or null when that side has no sport
+ * type. Virtual describes the recorded positions, not the sport: a virtual
+ * activity stays virtual also with a side that does not name it.
+ */
 export function sportConflictSourceTuple(
   meta: SportConflictMetaFields | null | undefined,
   side: SportConflictSide,
+  activity?: { is_virtual?: boolean },
 ): SportConflictSourceTuple | null {
   const sportType = side === 'platform' ? meta?.platform_sport : meta?.file_sport
   if (!meta || !sportType) return null
@@ -54,20 +121,19 @@ export function sportConflictSourceTuple(
           isVirtual: meta.platform_is_virtual,
         }
       : { isElectric: meta.file_is_electric, isIndoor: meta.file_is_indoor, isVirtual: meta.file_is_virtual }
-  const defaults = normalizeSportTuple(sportType, subType).modifiers
-  return {
-    sportType,
-    subType,
-    isElectric: reported.isElectric === true || defaults.isElectric === true,
-    isIndoor: reported.isIndoor === true || defaults.isIndoor === true,
-    isVirtual: reported.isVirtual === true || defaults.isVirtual === true,
-  }
+  return completeSportTuple(sportType, subType, {
+    ...reported,
+    isVirtual: reported.isVirtual || activity?.is_virtual,
+  })
 }
 
 /** Reads both source tuples, or null when either side has no sport type. */
-export function sportConflictSources(meta: SportConflictMetaFields | null | undefined): SportConflictSources | null {
-  const platform = sportConflictSourceTuple(meta, 'platform')
-  const file = sportConflictSourceTuple(meta, 'file')
+export function sportConflictSources(
+  meta: SportConflictMetaFields | null | undefined,
+  activity?: { is_virtual?: boolean },
+): SportConflictSources | null {
+  const platform = sportConflictSourceTuple(meta, 'platform', activity)
+  const file = sportConflictSourceTuple(meta, 'file', activity)
   return platform && file ? { platform, file } : null
 }
 

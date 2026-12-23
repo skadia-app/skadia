@@ -804,6 +804,7 @@ func mountAPIRoutes(
 			// Import Queue
 			r.Get("/import-queue", h.ListImportQueue)
 			r.Get("/import-queue/count", h.CountImportQueue)
+			r.Post("/import-queue/resolve-settled", h.ResolveSettledSportConflicts)
 			r.Patch("/import-queue/{id}", h.PatchImportQueueItem)
 			r.Delete("/import-queue/{id}", h.DeleteImportQueueItem)
 			r.Post("/import-queue/{id}/assign", h.AssignImportQueueItem)

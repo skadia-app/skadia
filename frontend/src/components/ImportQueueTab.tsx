@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { FileText } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import {
   fetchImportQueue,
@@ -9,16 +10,22 @@ import {
   patchQueueItem,
   deleteQueueItem,
   resolvePdfQueueItem,
+  downloadQueueFile,
+  resolveSettledSportConflicts,
   type ImportQueueItem,
 } from '@/api/importQueue'
+import type { ActivityPreview } from '@/api/activitySummary'
 import { fetchGear } from '@/api/gear'
 import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtDateCompact } from '@/lib/format'
+import { fmtBytes, fmtDateCompact, fmtDateMedium } from '@/lib/format'
+import { importSourceLabel } from '@/lib/importSource'
+import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import {
+  activitySportTuple,
   isSelectableSportConflictSource,
   sportConflictSourcePayload,
   sportConflictSourceTuple,
@@ -28,10 +35,22 @@ import {
   type SportConflictSide,
   type SportConflictSourceTuple,
 } from '@/lib/sportConflict'
-import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { localeForLanguage } from '@/i18n/languages'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
+import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
+import ConfirmModal from '@/components/ConfirmModal'
+import DocumentPreviewPanel from '@/components/DocumentPreviewPanel'
+import { SportChoiceCard } from '@/components/SportChoiceCard'
 import SportConflictModal from '@/components/SportConflictModal'
+import { Pill } from '@/components/ui/Pill'
+import {
+  importQueueFilters,
+  importQueueView,
+  type ImportQueueFilter,
+  type ImportQueueSort,
+} from '@/lib/importQueueView'
 
 const KNOWN_ITEM_TYPES: readonly ImportQueueItem['item_type'][] = [
   'image_no_exif',
@@ -46,18 +65,6 @@ const KNOWN_ITEM_TYPES: readonly ImportQueueItem['item_type'][] = [
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function formatBytes(bytes?: number): string {
-  if (!bytes) return ''
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
-function currentLanguage(language: string): SupportedLanguage {
-  const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
-}
 
 function isKnownItemType(type: string): type is ImportQueueItem['item_type'] {
   return KNOWN_ITEM_TYPES.includes(type as ImportQueueItem['item_type'])
@@ -99,7 +106,7 @@ interface ActivitySearchDropdownProps {
 
 function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearchDropdownProps) {
   const { t, i18n } = useTranslation()
-  const language = currentLanguage(i18n.language)
+  const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
@@ -248,7 +255,7 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
       <div className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-          {item.file_size && <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>}
+          {item.file_size && <p className="text-xs text-neutral-400">{fmtBytes(item.file_size)}</p>}
           {item.item_type === 'image_no_exif' && (
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
               {t('importQueue.messages.missingExif')}
@@ -287,7 +294,7 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
 
 function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
   const { t, i18n } = useTranslation()
-  const locale = localeForLanguage(currentLanguage(i18n.language))
+  const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
   const [selectedActivityId, setSelectedActivityId] = useState('')
   const [selectedActivityTitle, setSelectedActivityTitle] = useState('')
 
@@ -307,7 +314,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
     <div className="space-y-3">
       <div>
         <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-        {item.file_size && <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>}
+        {item.file_size && <p className="text-xs text-neutral-400">{fmtBytes(item.file_size)}</p>}
       </div>
       {candidates.length > 0 && (
         <div className="space-y-1">
@@ -369,6 +376,7 @@ type PdfType = (typeof PDF_TYPES)[number]
 function PdfUntypedItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
   const [pdfType, setPdfType] = useState<PdfType>('other')
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [gearId, setGearId] = useState('')
 
   const { data: gearList = [], isLoading: isLoadingGear } = useQuery({
@@ -393,7 +401,20 @@ function PdfUntypedItem({ item, onRefresh }: ItemProps) {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
+          {item.file_size && <p className="text-xs text-neutral-400">{fmtBytes(item.file_size)}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={() => setPreviewOpen(true)}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
+        >
+          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('importQueue.actions.viewPdf')}
+        </button>
+      </div>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('importQueue.messages.pdfUntyped')}</p>
       <div className="flex gap-2 flex-wrap">
         {PDF_TYPES.map(type => (
@@ -441,6 +462,16 @@ function PdfUntypedItem({ item, onRefresh }: ItemProps) {
         </button>
       </div>
       <QueueActionError error={categorizeMutation.error ?? dismissMutation.error} />
+      {previewOpen && (
+        <DocumentPreviewPanel
+          documentId={item.id}
+          contentType="application/pdf"
+          filename={item.filename}
+          details={item.file_size ? fmtBytes(item.file_size) : undefined}
+          load={() => downloadQueueFile(item.id)}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
     </div>
   )
 }
@@ -461,11 +492,16 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
     <div className="space-y-3">
       <div>
         <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-        {item.metadata?.duplicate_of_title && (
+        {!item.activity_summary && item.metadata?.duplicate_of_title && (
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
             {t('importQueue.duplicateOf')}{' '}
             {item.metadata.duplicate_of ? (
-              <Link to={`/activities/${item.metadata.duplicate_of}`} className="text-accent-DEFAULT hover:underline">
+              <Link
+                to={`/activities/${item.metadata.duplicate_of}`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent-DEFAULT hover:underline"
+              >
                 {item.metadata.duplicate_of_title}
               </Link>
             ) : (
@@ -474,6 +510,12 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
           </p>
         )}
       </div>
+      {item.activity_summary && (
+        <div className="space-y-2">
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('importQueue.duplicateOf')}</p>
+          <ActivityPreviewSummary activity={item.activity_summary} showSport linked />
+        </div>
+      )}
       <div className="flex gap-2 flex-wrap">
         <button
           onClick={() => dismissMutation.mutate()}
@@ -497,11 +539,6 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
 
 function ImportErrorItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
-  const retryMutation = useMutation({
-    mutationFn: () => patchQueueItem(item.id, { status: 'pending', retry: true }),
-    onSuccess: onRefresh,
-  })
-
   const dismissMutation = useMutation({
     mutationFn: () => deleteQueueItem(item.id),
     onSuccess: onRefresh,
@@ -516,24 +553,20 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
             {importReasonLabel(item.metadata.error, t)}
           </p>
         )}
+        <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          {t('importQueue.messages.importErrorHint')}
+        </p>
       </div>
       <div className="flex gap-2">
         <button
-          onClick={() => retryMutation.mutate()}
-          disabled={retryMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {retryMutation.isPending ? t('importQueue.actions.starting') : t('common.retry')}
-        </button>
-        <button
           onClick={() => dismissMutation.mutate()}
           disabled={dismissMutation.isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {t('importQueue.actions.discard')}
         </button>
       </div>
-      <QueueActionError error={retryMutation.error ?? dismissMutation.error} />
+      <QueueActionError error={dismissMutation.error} />
     </div>
   )
 }
@@ -543,35 +576,61 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
 // ---------------------------------------------------------------------------
 
 function SportConflictItem({ item, onRefresh }: ItemProps) {
+  return item.activity_summary ? (
+    <SportConflictQuestion item={item} activity={item.activity_summary} />
+  ) : (
+    <OrphanedSportConflict item={item} onRefresh={onRefresh} />
+  )
+}
+
+/** Nobody can answer for an activity that is gone, only the entry itself can be removed. */
+function OrphanedSportConflict({ item, onRefresh }: ItemProps) {
+  const { t } = useTranslation()
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteQueueItem(item.id),
+    onSuccess: onRefresh,
+  })
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('importQueue.messages.activityGone')}</p>
+      <button
+        type="button"
+        onClick={() => deleteMutation.mutate()}
+        disabled={deleteMutation.isPending}
+        className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+      >
+        {deleteMutation.isPending ? t('importQueue.actions.discarding') : t('importQueue.actions.discard')}
+      </button>
+      <QueueActionError error={deleteMutation.error} />
+    </div>
+  )
+}
+
+function SportConflictQuestion({ item, activity }: { item: ImportQueueItem; activity: ActivityPreview }) {
   const { t, i18n } = useTranslation()
-  const language = currentLanguage(i18n.language)
+  const queryClient = useQueryClient()
+  const language = supportedLanguageFrom(i18n.language)
   const { addToast } = useToast()
-  const activityId = item.metadata?.activity_id
+  const onAnswered = () => invalidateAfterSportAnswer(queryClient, activity.id)
   // Legacy items may carry only one side; each present side stays choosable.
   const tuples: Record<SportConflictSide, SportConflictSourceTuple | null> = {
-    platform: sportConflictSourceTuple(item.metadata, 'platform'),
-    file: sportConflictSourceTuple(item.metadata, 'file'),
+    platform: sportConflictSourceTuple(item.metadata, 'platform', activity),
+    file: sportConflictSourceTuple(item.metadata, 'file', activity),
   }
-  const sources = sportConflictSources(item.metadata)
-  const platformSource = item.metadata?.platform_source
-  const fileSource = item.metadata?.file_source
+  const sources = sportConflictSources(item.metadata, activity)
   // Source whose tuple needs refining in the sport picker dialog.
   const [pickerSide, setPickerSide] = useState<SportConflictSide | null>(null)
 
   const resolveMutation = useMutation({
     // Without a side the conflict is cleared and the imported sport is kept.
     mutationFn: async (side?: SportConflictSide) => {
-      if (activityId) {
-        const tuple = side ? tuples[side] : null
-        const payload = tuple ? sportConflictSourcePayload(tuple) : undefined
-        await resolveSportConflict(activityId, payload)
-      } else {
-        await deleteQueueItem(item.id)
-      }
+      const tuple = side ? tuples[side] : null
+      await resolveSportConflict(activity.id, tuple ? sportConflictSourcePayload(tuple) : undefined)
     },
-    onSuccess: onRefresh,
+    onSuccess: onAnswered,
     onError: (err, side) => {
-      if (side && activityId && isInvalidSportTupleError(err)) {
+      if (side && isInvalidSportTupleError(err)) {
         // The conflict stays pending; let the user pick a specific sport.
         addToast({
           type: 'error',
@@ -593,119 +652,76 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
 
   const isPending = resolveMutation.isPending
 
-  // Both sources report the same complete tuple — nothing to choose between.
+  // Both sources report the same complete tuple: one answer for both.
   const isSameTuple = sources ? sportConflictTuplesEqual(sources.platform, sources.file) : false
 
-  // Build choice labels: sport label + source hint
-  const sourceLabel = (src?: string) => {
-    if (!src) return ''
-    if (src === 'fit') return t('importQueue.sources.fitFile')
-    if (src === 'strava') return 'Strava'
-    if (src === 'garmin') return 'Garmin'
-    if (src === 'komoot') return 'Komoot'
-    return t('importQueue.sources.unknownCode')
-  }
+  const currentTuple = activitySportTuple(activity)
 
-  const choiceButtonClass: Record<SportConflictSide, string> = {
-    platform:
-      'cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
-    file: 'cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
-  }
+  const platformLabel = importSourceLabel(item.metadata?.platform_source, t)
+  const fileLabel = importSourceLabel(item.metadata?.file_source, t)
 
-  // A non-selectable source tuple would be rejected by the API, so its button
+  // A non-selectable source tuple would be rejected by the API, so its card
   // opens the sport picker on that sport family instead of applying it.
-  const renderChoice = (side: SportConflictSide) => {
+  const renderChoice = (side: SportConflictSide, caption: string) => {
     const tuple = tuples[side]
     if (!tuple) return null
-    const label = sportConflictTupleLabel(tuple, language)
-    if (activityId && !isSelectableSportConflictSource(tuple)) {
-      return (
-        <button
-          key={side}
-          type="button"
-          onClick={() => setPickerSide(side)}
-          disabled={isPending}
-          className={choiceButtonClass[side]}
-        >
-          {t('importQueue.actions.chooseSpecificSport', { sport: label })}
-        </button>
-      )
-    }
+    const opensPicker = !isSelectableSportConflictSource(tuple)
     return (
-      <button
-        key={side}
-        type="button"
-        onClick={() => resolveMutation.mutate(side)}
+      <SportChoiceCard
+        caption={caption}
+        sport={sportConflictTupleLabel(tuple, language)}
+        hint={opensPicker ? t('activityOperations.sportConflict.chooseSpecificSport') : undefined}
         disabled={isPending}
-        className={choiceButtonClass[side]}
-      >
-        {isPending ? '...' : label}
-      </button>
+        onClick={() => (opensPicker ? setPickerSide(side) : resolveMutation.mutate(side))}
+      />
     )
   }
 
   return (
     <div className="space-y-3">
-      <div>
-        {sources && isSameTuple ? (
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            {t('importQueue.messages.noRealConflict')}{' '}
-            <span className="font-medium text-neutral-700 dark:text-neutral-200">
-              {sportConflictTupleLabel(sources.platform, language)}
+      <ActivityPreviewSummary activity={activity} linked />
+
+      {item.settled ? (
+        <>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            {t('importQueue.messages.settledConflict')}{' '}
+            <span className="font-medium text-neutral-900 dark:text-neutral-100">
+              {sportConflictTupleLabel(currentTuple, language)}
             </span>
           </p>
-        ) : sources ? (
-          <p className="text-sm text-neutral-700 dark:text-neutral-300">
-            <span className="font-medium">{sportConflictTupleLabel(sources.platform, language)}</span>
-            {platformSource ? <span className="text-neutral-400"> ({sourceLabel(platformSource)})</span> : null}
-            <span className="text-neutral-400"> {t('importQueue.messages.sportConflictSeparator')} </span>
-            <span className="font-medium">{sportConflictTupleLabel(sources.file, language)}</span>
-            {fileSource ? <span className="text-neutral-400"> ({sourceLabel(fileSource)})</span> : null}
-          </p>
-        ) : (
-          <p className="text-sm text-neutral-700 dark:text-neutral-300">{t('importQueue.itemTypes.sport_conflict')}</p>
-        )}
-        {activityId && (
-          <Link
-            to={`/activities/${activityId}`}
-            className="text-xs text-accent-DEFAULT hover:underline mt-0.5 inline-block"
-          >
-            {t('importQueue.actions.openActivity')}
-          </Link>
-        )}
-      </div>
-
-      {isSameTuple ? (
-        <button
-          type="button"
-          onClick={() => resolveMutation.mutate(undefined)}
-          disabled={isPending}
-          className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {isPending ? t('importQueue.actions.resolving') : t('importQueue.actions.resolve')}
-        </button>
-      ) : (
-        <div className="flex gap-2 flex-wrap">
-          {renderChoice('platform')}
-          {renderChoice('file')}
           <button
             type="button"
             onClick={() => resolveMutation.mutate(undefined)}
             disabled={isPending}
-            className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {t('importQueue.actions.discard')}
+            {isPending ? t('importQueue.actions.resolving') : t('importQueue.actions.resolve')}
           </button>
+        </>
+      ) : (
+        <div role="group" aria-label={t('importQueue.messages.whichSport')} className="space-y-2">
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">{t('importQueue.messages.whichSport')}</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {renderChoice('platform', isSameTuple ? `${platformLabel} · ${fileLabel}` : platformLabel)}
+            {!isSameTuple && renderChoice('file', fileLabel)}
+            <SportChoiceCard
+              className="max-sm:col-span-2"
+              caption={t('activityOperations.sportConflict.keepCurrent')}
+              sport={sportConflictTupleLabel(currentTuple, language)}
+              disabled={isPending}
+              onClick={() => resolveMutation.mutate(undefined)}
+            />
+          </div>
         </div>
       )}
 
-      {pickerSide && activityId && (
+      {pickerSide && (
         <SportConflictModal
-          activity={{ id: activityId, sport_conflict_pending: true }}
+          activity={{ ...activity, sport_conflict: item.metadata, sport_conflict_pending: true }}
           open
           initialFocusSide={pickerSide}
           onClose={() => setPickerSide(null)}
-          onResolved={onRefresh}
+          onResolved={onAnswered}
         />
       )}
     </div>
@@ -749,7 +765,7 @@ function FallbackItem({ item, onRefresh }: ItemProps) {
 
 function QueueItemCard({ item, onRefresh }: ItemProps) {
   const { t, i18n } = useTranslation()
-  const locale = localeForLanguage(currentLanguage(i18n.language))
+  const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 space-y-3">
       <div className="flex items-center gap-2">
@@ -758,7 +774,9 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
         >
           {itemTypeLabel(item.item_type, t)}
         </span>
-        <span className="text-xs text-neutral-400 ml-auto">{new Date(item.created_at).toLocaleDateString(locale)}</span>
+        <span className="ml-auto text-xs text-neutral-500 dark:text-neutral-400">
+          {t('importQueue.importedOn', { date: fmtDateMedium(item.created_at, null, locale) })}
+        </span>
       </div>
 
       <div className={isImageQueueItem(item) ? 'flex flex-col gap-4 lg:flex-row' : undefined}>
@@ -785,7 +803,11 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
 
 export default function ImportQueueTab() {
   const { t } = useTranslation()
+  const { addToast } = useToast()
   const queryClient = useQueryClient()
+  const [filter, setFilter] = useState<ImportQueueFilter>('all')
+  const [sort, setSort] = useState<ImportQueueSort>('importDate')
+  const [confirmSettled, setConfirmSettled] = useState(false)
 
   const {
     data: items = [],
@@ -802,6 +824,23 @@ export default function ImportQueueTab() {
     queryClient.invalidateQueries({ queryKey: ['import-queue'] })
     queryClient.invalidateQueries({ queryKey: ['import-queue-count'] })
   }, [queryClient])
+
+  const settledMutation = useMutation({
+    mutationFn: () => resolveSettledSportConflicts(),
+    onSuccess: count => addToast({ type: 'success', title: t('importQueue.settled.done', { count }) }),
+    onError: err =>
+      addToast({
+        type: 'error',
+        title: t('importQueue.errors.resolveConflictFailed'),
+        message: importReasonLabel(importRequestReason(err), t),
+        duration: 0,
+      }),
+    // A failure can come after some of the entries are closed.
+    onSettled: () => {
+      setConfirmSettled(false)
+      invalidateAfterSportAnswer(queryClient)
+    },
+  })
 
   if (isLoading) {
     return (
@@ -832,14 +871,76 @@ export default function ImportQueueTab() {
     )
   }
 
+  const filters = importQueueFilters(items)
+  // The last entry of the chosen type may be done by now.
+  const activeFilter = filters.some(entry => entry.filter === filter) ? filter : 'all'
+  const shown = importQueueView(items, activeFilter, sort)
+  const settledCount = shown.filter(item => item.settled).length
+
   return (
     <div className="space-y-3">
-      <p className="text-sm text-neutral-500 dark:text-neutral-400">
-        {t('importQueue.pendingCount', { count: items.length })}
-      </p>
-      {items.map(item => (
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          {t('importQueue.pendingCount', { count: items.length })}
+        </p>
+        {items.length > 1 && (
+          <select
+            value={sort}
+            onChange={e => setSort(e.target.value as ImportQueueSort)}
+            aria-label={t('importQueue.sort.label')}
+            className="cursor-pointer rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-700 focus:ring-2 focus:ring-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+          >
+            <option value="importDate">{t('importQueue.sort.importDate')}</option>
+            <option value="activityDate">{t('importQueue.sort.activityDate')}</option>
+          </select>
+        )}
+      </div>
+
+      {/* "All" and a single type would show the same entries. */}
+      {filters.length > 2 && (
+        <div role="group" aria-label={t('importQueue.filters.label')} className="flex flex-wrap gap-2">
+          {filters.map(entry => (
+            <Pill
+              key={entry.filter}
+              active={entry.filter === activeFilter}
+              ariaPressed={entry.filter === activeFilter}
+              onClick={() => setFilter(entry.filter)}
+            >
+              {t(`importQueue.filters.${entry.filter}`)}
+              <span className="font-normal tabular-nums opacity-70">{entry.count}</span>
+            </Pill>
+          ))}
+        </div>
+      )}
+
+      {settledCount > 1 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-600 dark:text-neutral-400">
+          <span>{t('importQueue.settled.hint', { count: settledCount })}</span>
+          <button
+            type="button"
+            onClick={() => setConfirmSettled(true)}
+            className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            {t('importQueue.settled.action')}
+          </button>
+        </div>
+      )}
+
+      {shown.map(item => (
         <QueueItemCard key={item.id} item={item} onRefresh={onRefresh} />
       ))}
+
+      {confirmSettled && (
+        <ConfirmModal
+          title={t('importQueue.settled.confirmTitle')}
+          message={t('importQueue.settled.confirmMessage')}
+          confirmLabel={t('importQueue.settled.action')}
+          confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+          isPending={settledMutation.isPending}
+          onConfirm={() => settledMutation.mutate()}
+          onClose={() => setConfirmSettled(false)}
+        />
+      )}
     </div>
   )
 }

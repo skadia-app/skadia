@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -67,6 +67,8 @@ const pdfMock = vi.hoisted(() => {
   return {
     pdfjs: { version: '0.0.1-test', GlobalWorkerOptions: { workerSrc: '' }, AnnotationMode: { ENABLE_STORAGE: 3 } },
     documentProps: [] as Array<{ file: unknown; options: unknown }>,
+    broken: false,
+    pageState: 'ready' as 'ready' | 'loading' | 'broken',
     document,
     renders,
     cancels,
@@ -88,34 +90,51 @@ vi.mock('react-pdf', async () => {
       file,
       options,
       onLoadSuccess,
+      suspense = true,
+      error,
     }: {
       children: React.ReactNode
       file: unknown
       options: unknown
+      suspense?: boolean
+      error?: React.ReactNode
       onLoadSuccess?: (pdf: typeof pdfMock.document) => void
     }) => {
       pdfMock.documentProps.push({ file, options })
       useEffect(() => {
         onLoadSuccess?.(pdfMock.document)
       }, [file])
+      if (pdfMock.broken) {
+        // Like react-pdf, hand the failure to the error boundary by default.
+        if (suspense) throw new Error('Invalid PDF structure.')
+        return <>{error}</>
+      }
       return <div data-testid="pdf-document">{children}</div>
     },
     Page: ({
       width,
       renderTextLayer,
       renderAnnotationLayer,
+      loading = 'Loading page…',
+      error = 'Failed to load the page.',
     }: {
+      loading?: React.ReactNode
+      error?: React.ReactNode
       width: number
       renderTextLayer: boolean
       renderAnnotationLayer: boolean
-    }) => (
-      <div
-        data-testid="pdf-page"
-        data-width={String(width)}
-        data-text-layer={String(renderTextLayer)}
-        data-annotation-layer={String(renderAnnotationLayer)}
-      />
-    ),
+    }) =>
+      // Like react-pdf, a page brings English texts of its own by default.
+      pdfMock.pageState !== 'ready' ? (
+        <>{pdfMock.pageState === 'loading' ? loading : error}</>
+      ) : (
+        <div
+          data-testid="pdf-page"
+          data-width={String(width)}
+          data-text-layer={String(renderTextLayer)}
+          data-annotation-layer={String(renderAnnotationLayer)}
+        />
+      ),
   }
 })
 
@@ -261,6 +280,7 @@ describe('GearDocumentSection', () => {
   it('loads the document viewer worker and data files from the own origin', async () => {
     const user = userEvent.setup()
     pdfMock.documentProps.length = 0
+    pdfMock.broken = false
     vi.mocked(fetchGearDocuments).mockResolvedValue([
       gearDocumentFixture({ id: 'pdf-2', content_type: 'application/pdf', original_filename: 'sheet.pdf' }),
     ])
@@ -288,6 +308,65 @@ describe('GearDocumentSection', () => {
     expect(opts.useWasm).toBe(false)
     // Re-renders must not hand react-pdf a new options object (it reloads the document).
     expect(new Set(pdfMock.documentProps.map(p => p.options)).size).toBe(1)
+  })
+
+  it('reports a broken PDF in the preview and keeps the page', async () => {
+    const user = userEvent.setup()
+    pdfMock.broken = true
+    vi.mocked(fetchGearDocuments).mockResolvedValue([
+      gearDocumentFixture({ id: 'pdf-1', content_type: 'application/pdf', original_filename: 'broken.pdf' }),
+    ])
+
+    renderSection()
+    await user.click(await screen.findByText('broken.pdf'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('gearPages.documents.previewLoadFailed'))
+    expect(screen.getAllByText('broken.pdf').length).toBeGreaterThan(1)
+  })
+
+  it('shows its own loading and error state for a page', async () => {
+    const user = userEvent.setup()
+    pdfMock.broken = false
+    pdfMock.pageState = 'loading'
+    openPdfFixture('pdf-1', 'pages.pdf')
+
+    const { unmount } = renderSection()
+    await user.click(await screen.findByText('pages.pdf'))
+    const viewer = await screen.findByTestId('pdf-document')
+    expect(viewer).not.toHaveTextContent('Loading page…')
+    expect(within(viewer).getByRole('img', { name: i18n.t('common.loading') })).toBeInTheDocument()
+    unmount()
+
+    pdfMock.pageState = 'broken'
+    renderSection()
+    await user.click(await screen.findByText('pages.pdf'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('gearPages.documents.previewLoadFailed'))
+    pdfMock.pageState = 'ready'
+  })
+
+  it('is a dialog that keeps the focus and returns it', async () => {
+    const user = userEvent.setup()
+    pdfMock.broken = false
+    openPdfFixture('pdf-1', 'focus.pdf')
+
+    renderSection()
+    const opener = (await screen.findByText('focus.pdf')).closest('button')
+    if (!opener) throw new Error('the document is no button')
+    await user.click(opener)
+
+    const dialog = screen.getByRole('dialog', { name: 'focus.pdf' })
+    await within(dialog).findByTestId('pdf-page')
+    const first = within(dialog).getByRole('button', { name: i18n.t('common.close') })
+    expect(first).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    expect(first).not.toHaveFocus()
+    await user.tab()
+    expect(first).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
   })
 
   it('prints the rendered pages of the loaded document from the page itself', async () => {

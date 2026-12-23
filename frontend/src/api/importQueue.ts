@@ -1,4 +1,5 @@
-import { apiClient, apiUpload } from './client'
+import type { ActivityPreview } from './activitySummary'
+import { apiClient, apiDownload, apiUpload } from './client'
 import { isImportReason } from '@/lib/importDiagnostics'
 
 // ---------------------------------------------------------------------------
@@ -19,6 +20,10 @@ export interface ImportQueueItem {
   filename: string
   file_size?: number
   created_at: string
+  /** The activity a sport conflict or a duplicate is about. */
+  activity_summary?: ActivityPreview
+  /** Sport conflict without a contradiction: both sources fit the sport of the activity. */
+  settled?: boolean
   metadata?: {
     error?: string
     duplicate_of?: string
@@ -94,6 +99,17 @@ export async function resolvePdfQueueItem(id: string, payload: ResolvePdfQueueIt
     method: 'POST',
     body: payload,
   })
+}
+
+/** Closes every sport conflict without a contradiction; the activities keep their sport. */
+export async function resolveSettledSportConflicts(): Promise<number> {
+  const { resolved } = await apiClient<{ resolved: number }>('/import-queue/resolve-settled', { method: 'POST' })
+  return resolved
+}
+
+/** The queued original file. */
+export async function downloadQueueFile(id: string): Promise<Blob> {
+  return (await apiDownload(`/import-queue/${id}/preview`)).blob
 }
 
 export async function deleteQueueItem(id: string): Promise<void> {

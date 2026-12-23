@@ -42,6 +42,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - More equipment and part types, including power meters, with usage figures that fit the sport, such as days on snow, falls held by a rope or operating hours.
 - Mark two similar items as not the same, so that they are no longer suggested as duplicates.
 - Routes without a sport can be given one together, from the import result or the route list.
+- Sport type conflicts and possible duplicates in the import queue show the activity they are about: title, date, place, key figures such as distance, duration, pace, heart rate or power, and the shape of the track. A conflict also names the sport stored now, and the dialog shows the same summary. The activity opens in a new tab, and the date of the import is labelled as such. `GET /api/v1/import-queue` contains the summary in the new field `activity_summary`.
+- You can look at a PDF in the import queue before you choose its type and the gear it belongs to.
+- The import queue can be filtered by type, with the number of entries of each, and sorted by the date of the import or of the activity.
+- Sport type conflicts in which both sources fit the stored sport are marked in the import queue, and one button closes all of them after a confirmation; the activities keep their sport. In the API these entries have `settled: true` in `GET /api/v1/import-queue`, and `POST /api/v1/import-queue/resolve-settled` closes them and returns their number in `resolved`.
 
 ### Changed
 
@@ -102,6 +106,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Imports recognise more part types and accept exports with missing columns. Shoes, helmets and other gear recorded next to a bike are offered for the activity, and an activity whose recording already has a bike does not get a second one.
 - The import history shows why a file was skipped, for example because it is already present, disabled on the device or outside the selected period. Before, every skipped file was called a duplicate.
 - FIT files that add nothing count as skipped in the import history: a course or segment that is already present, a segment that is disabled on the device, and a sensor file or workout without usable data. The response to such an upload contains `skip_reason`.
+- The dialog for a sport type conflict shows each source once, as a card you select. The third card keeps the current sport and names it. Before you apply a sport, you can switch electric assist, indoor and virtual on or off if they fit the sport. The import queue calls the matching button “Keep current” instead of “Discard”.
 
 ### Removed
 
@@ -280,6 +285,15 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A rename of your library files that could not run is now shown as failed instead of completed, and it no longer stays marked as running when its final status could not be saved at the first attempt.
 - The search for duplicate recordings, the enrichment of map data, the maintenance after an elevation data import, the enrichment backfill, the recalculation of your best efforts and most recalculations that were resumed after a restart now try again when saving their final status fails. Before, such a job could stay marked as running, be shown as interrupted or run a second time.
 - Selecting tracks on the map lists a group of recordings once, with its primary recording. Before, a trip recorded by two devices appeared as two activities. `POST /api/v1/activities/track-previews` answers the same way, and the new field `track_ids` names the requested activities an entry stands for.
+- A sport picked from the list of the dialog for a sport type conflict no longer keeps electric assist or indoor from the sport it replaces. A virtual activity stays virtual unless you switch that off in the dialog.
+- The import queue names GPX and TCX files as the source of a sport instead of “Unknown source”.
+- The preview of a track on the map leaves out the distance and the duration if the activity has none, instead of showing them empty.
+- Import errors in the import queue no longer offer to try again. The button did nothing, because the original file is not stored there. The entry now says to import the file again.
+- The preview of a document of a gear item fits the width of a phone.
+- If the PDF viewer cannot be loaded, the preview of a document says so and that you can still download the document.
+- The preview of a document can be used with the keyboard: the focus moves into it, stays there and returns when it closes.
+- A sport type conflict in the import queue whose activity no longer exists can be discarded.
+- After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
 
 ### Security
 

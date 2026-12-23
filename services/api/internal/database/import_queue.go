@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // ImportQueueItem represents a queued file needing manual review.
@@ -24,6 +26,16 @@ type ImportQueueItem struct {
 	Metadata         map[string]any `json:"metadata"`
 	CreatedAt        time.Time      `json:"created_at"`
 	ResolvedAt       *time.Time     `json:"resolved_at,omitempty"`
+}
+
+// SportQuestion returns the reported sports of a sport conflict, nil if the
+// item has none that can be read.
+func (i ImportQueueItem) SportQuestion() *model.SportConflictMeta {
+	raw, err := json.Marshal(i.Metadata)
+	if i.QueueType != "sport_conflict" || err != nil {
+		return nil
+	}
+	return model.ParseSportConflictMeta(raw)
 }
 
 // ListImportQueue returns all queue items for the user, optionally filtered by status.
@@ -297,12 +309,13 @@ func (db *DB) resolveImportQueueItem(ctx context.Context, id, userID, activityID
 	return tx.Commit(ctx)
 }
 
-// resolveImportQueueByActivity resolves the pending sport questions of the activity.
-// Call with the activity already locked when changing its sport in a transaction.
-func resolveImportQueueByActivity(ctx context.Context, q Querier, userID, activityID string) error {
-	_, err := q.Exec(ctx, `
+// resolveImportQueueByActivity resolves the pending sport questions of the activity
+// and returns their number. Call with the activity already locked when changing its
+// sport in a transaction.
+func resolveImportQueueByActivity(ctx context.Context, q Querier, userID, activityID string) (int64, error) {
+	tag, err := q.Exec(ctx, `
 		UPDATE import_queue
 		SET status = 'resolved', resolved_at = NOW()
 		WHERE `+pendingSportQuestionSQL, userID, activityID)
-	return err
+	return tag.RowsAffected(), err
 }

@@ -79,7 +79,7 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 		return nil, err
 	}
 	if clearSportConflict {
-		if err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
+		if _, err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
 			return nil, fmt.Errorf("update activity: resolve sport conflict queue: %w", err)
 		}
 	}
@@ -373,7 +373,7 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 		}
 	}
 	if clearSportConflict {
-		if err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
+		if _, err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
 			return nil, fmt.Errorf("update activity metadata: resolve sport conflict queue: %w", err)
 		}
 	}

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { useImportQueue, useImportHistory } from '@/hooks/useImportLog'
 import { importReasonLabel, importSkipReasonLabel } from '@/lib/importDiagnostics'
+import { importSourceLabel } from '@/lib/importSource'
 import type { ImportLogEntry } from '@/api/imports'
 import { fetchImportQueueCount } from '@/api/importQueue'
 import { ImportUploadPanel } from '@/components/ImportHub'
@@ -73,17 +74,6 @@ function formatHistoryDate(value: string, language: string): string {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(value))
-}
-
-function sourceLabel(source: ImportSource): string {
-  switch (source) {
-    case 'garmin':
-      return 'Garmin'
-    case 'strava':
-      return 'Strava'
-    case 'komoot':
-      return 'Komoot'
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -795,7 +785,7 @@ function ImportStartSection({
               }`}
             >
               <span className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                {sourceLabel(source)}
+                {importSourceLabel(source, t)}
               </span>
               <span className="mt-1 block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
                 {t(`importsPage.hub.sources.${source}.description`)}
@@ -809,7 +799,7 @@ function ImportStartSection({
         <section className="space-y-3">
           <div>
             <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('importsPage.hub.sourceImportTitle', { source: sourceLabel(activeSource) })}
+              {t('importsPage.hub.sourceImportTitle', { source: importSourceLabel(activeSource, t) })}
             </h2>
           </div>
           {IMPORT_SOURCES.map(source => (

@@ -113,3 +113,82 @@ func (c SportConflict) metadata(activityID string) map[string]any {
 		"platform_source":      c.PlatformSource,
 	}
 }
+
+// normalized returns the snapshot with the current name of the sport and the
+// modifiers the subtype implies. ok is false if the sport is not known.
+func (s SportSnapshot) normalized() (snapshot SportSnapshot, ok bool) {
+	if s.Sport == "" {
+		return SportSnapshot{}, false
+	}
+	tuple, implied, err := sport.NormalizeSportTupleForImport(s.Sport, s.SubType)
+	if err != nil {
+		return SportSnapshot{}, false
+	}
+	set := func(modifier, implied *bool) {
+		*modifier = *modifier || implied != nil && *implied
+	}
+	s.Sport, s.SubType = tuple.SportType, tuple.SubType
+	set(&s.IsElectric, implied.IsElectric)
+	set(&s.IsIndoor, implied.IsIndoor)
+	set(&s.IsVirtual, implied.IsVirtual)
+	return s, true
+}
+
+// SportQuestionsSettled reports whether none of the stored questions about the
+// sport of an activity would be asked today: at least one side of each names a
+// specific sport, both sides agree with each other and with the activity, the
+// activity has every detail they name and no setting that neither of them
+// names. Such questions can be closed without losing anything.
+func SportQuestionsSettled(questions []*model.SportConflictMeta, activity *model.ActivitySummary) bool {
+	for _, question := range questions {
+		if !sportQuestionSettled(question, activity) {
+			return false
+		}
+	}
+	return len(questions) > 0
+}
+
+// namesModifierMissingIn reports whether the source s names a modifier that
+// current lacks. The default of a broad sport, such as indoor for training, says
+// nothing about a more specific one; only a machine always stands indoors.
+func (s SportSnapshot) namesModifierMissingIn(current SportSnapshot) bool {
+	named := s
+	if s.Sport != current.Sport && s.Sport != "fitness_equipment" && s.broaderThan(current) {
+		implied, _ := SportSnapshot{Sport: s.Sport}.normalized()
+		named.IsElectric = s.IsElectric && !implied.IsElectric
+		named.IsIndoor = s.IsIndoor && !implied.IsIndoor
+		named.IsVirtual = s.IsVirtual && !implied.IsVirtual
+	}
+	return named.IsElectric && !current.IsElectric ||
+		named.IsIndoor && !current.IsIndoor ||
+		named.IsVirtual && !current.IsVirtual
+}
+
+func sportQuestionSettled(question *model.SportConflictMeta, activity *model.ActivitySummary) bool {
+	if question == nil {
+		return false
+	}
+	platform, platformOK := platformSide(question).normalized()
+	file, fileOK := fileSide(question).normalized()
+	current := SportSnapshot{
+		Sport: activity.SportType, IsElectric: activity.IsElectric, IsIndoor: activity.IsIndoor, IsVirtual: activity.IsVirtual,
+	}
+	if activity.SubType != nil {
+		current.SubType = sport.CanonicalSubTypeID(*activity.SubType)
+	}
+	if !platformOK || !fileOK || !current.IsSpecific() || !platform.IsSpecific() && !file.IsSpecific() || contradict(platform, file) {
+		return false
+	}
+	if current.IsElectric && !platform.IsElectric && !file.IsElectric ||
+		current.IsIndoor && !platform.IsIndoor && !file.IsIndoor ||
+		current.IsVirtual && !platform.IsVirtual && !file.IsVirtual {
+		return false
+	}
+	for _, side := range []SportSnapshot{platform, file} {
+		reported := &PlatformSport{Reported: side}
+		if reported.Contradicts(current) || reported.reconcile(current) != current || side.namesModifierMissingIn(current) {
+			return false
+		}
+	}
+	return true
+}

@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import ImportQueueTab from '../ImportQueueTab'
@@ -14,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   deleteQueueItem: vi.fn(),
   resolvePdfQueueItem: vi.fn(),
 }))
+
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 
 vi.mock('@/api/importQueue', () => ({
   fetchImportQueue: mocks.fetchImportQueue,
@@ -42,7 +45,11 @@ vi.mock('@/lib/toast', () => ({
 
 function wrapper({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  return (
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  )
 }
 
 describe('ImportQueueTab i18n labels', () => {
@@ -74,6 +81,17 @@ describe('ImportQueueTab i18n labels', () => {
       status: 'pending',
       filename: 'upload.fit',
       created_at: '2026-05-31T10:00:00Z',
+      activity_summary: {
+        id: 'activity-1',
+        title: 'Synthetische Runde',
+        title_is_manual: true,
+        started_at: '2026-05-30T08:00:00Z',
+        sport_type: 'walking',
+        is_electric: false,
+        is_indoor: false,
+        is_virtual: false,
+        has_gps: false,
+      },
       metadata: {
         platform_sport: 'ride',
         file_sport: 'run',

@@ -57,6 +57,7 @@ function renderModal(activity: Activity, props: Partial<Parameters<typeof SportC
   return { onResolved }
 }
 
+const card = (caption: string, sport: string) => screen.getByRole('button', { name: `${caption} ${sport}` })
 const applyButton = () => screen.getByRole('button', { name: 'Apply' })
 const sportList = () => within(screen.getByTestId('sport-conflict-sport-list'))
 
@@ -71,8 +72,12 @@ describe('SportConflictModal source tuples', () => {
   it('routes a non-selectable source tuple to the picker instead of selecting it', async () => {
     renderModal(activityWithConflict({ platform_sport: 'training', platform_is_indoor: true, file_sport: 'running' }))
 
-    fireEvent.click(screen.getByRole('button', { name: /Choose a specific sport/ }))
+    const family = screen.getByRole('button', { name: /Choose a specific sport/ })
+    expect(family).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(family)
 
+    expect(family).toHaveAttribute('aria-expanded', 'true')
+    expect(family).not.toHaveAttribute('aria-pressed')
     expect(applyButton()).toBeDisabled()
     expect(screen.getByRole('textbox')).toHaveFocus()
     expect(screen.getByText(/can't be applied as is/)).toBeInTheDocument()
@@ -127,8 +132,11 @@ describe('SportConflictModal source tuples', () => {
       }),
     )
 
-    const quickPicks = screen.getAllByRole('button', { name: label('cycling', 'road') })
-    fireEvent.click(quickPicks[0])
+    const file = card('FIT file', label('cycling', 'road'))
+    expect(file).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(file)
+    expect(file).toHaveAttribute('aria-pressed', 'true')
+    expect(card('Strava', label('cycling', 'mountain', { isElectric: true }))).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(applyButton())
 
     await waitFor(() => expect(onResolved).toHaveBeenCalled())
@@ -149,7 +157,7 @@ describe('SportConflictModal source tuples', () => {
 
     const treadmill = label('running', 'treadmill', { isIndoor: true })
     expect(treadmill).toContain('Indoor')
-    fireEvent.click(screen.getByRole('button', { name: treadmill }))
+    fireEvent.click(card('Strava', treadmill))
     fireEvent.click(applyButton())
 
     await waitFor(() => expect(onResolved).toHaveBeenCalled())
@@ -158,6 +166,122 @@ describe('SportConflictModal source tuples', () => {
       sub_type: 'treadmill',
       is_electric: false,
       is_indoor: true,
+      is_virtual: false,
+    })
+  })
+
+  it('keeps the current sport, shown with its modifiers, without a payload', async () => {
+    mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved' })
+    renderModal({
+      ...activityWithConflict({ platform_sport: 'cycling', file_sport: 'running' }),
+      sport_type: 'running',
+      sub_type: 'treadmill',
+      is_indoor: true,
+    } as Activity)
+
+    fireEvent.click(card('Keep current', label('running', 'treadmill', { isIndoor: true })))
+    fireEvent.click(applyButton())
+
+    await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', undefined))
+  })
+
+  it('sends every modifier of a sport picked from the list', async () => {
+    mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved' })
+    renderModal(
+      activityWithConflict({
+        platform_sport: 'cycling',
+        platform_sub_type: 'mountain',
+        platform_is_electric: true,
+        platform_is_virtual: true,
+        file_sport: 'running',
+      }),
+    )
+
+    fireEvent.click(sportList().getByRole('button', { name: /^Running › Treadmill/ }))
+    fireEvent.click(applyButton())
+
+    await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledTimes(1))
+    expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', {
+      sport_type: 'running',
+      sub_type: 'treadmill',
+      is_electric: false,
+      is_indoor: true,
+      is_virtual: false,
+    })
+  })
+
+  it('keeps an activity virtual with a source card until it is switched off', async () => {
+    mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved' })
+    const activity = activityWithConflict({ platform_sport: 'running', file_sport: 'cycling', file_is_virtual: true })
+    renderModal({ ...activity, sport_type: 'cycling', is_virtual: true })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Strava Running · Virtual/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Virtual' }))
+    fireEvent.click(applyButton())
+
+    await waitFor(() =>
+      expect(mocks.resolveSportConflict).toHaveBeenCalledWith(
+        'activity-1',
+        expect.objectContaining({ sport_type: 'running', is_virtual: false }),
+      ),
+    )
+  })
+
+  it('keeps an activity virtual with a sport picked from the list until it is switched off', async () => {
+    mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved' })
+    renderModal({
+      ...activityWithConflict({ platform_sport: 'cycling', file_sport: 'running' }),
+      sport_type: 'cycling',
+      is_electric: true,
+      is_indoor: true,
+      is_virtual: true,
+    } as Activity)
+    const picked = { sport_type: 'tennis', sub_type: undefined, is_electric: false, is_indoor: false }
+
+    fireEvent.click(sportList().getByRole('button', { name: /^Tennis (?!›)/ }))
+    const virtual = screen.getByRole('checkbox', { name: 'Virtual' })
+    expect(virtual).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(applyButton())
+    await waitFor(() =>
+      expect(mocks.resolveSportConflict).toHaveBeenLastCalledWith('activity-1', { ...picked, is_virtual: true }),
+    )
+
+    // The switch stays there, so the choice can be taken back.
+    await waitFor(() => expect(virtual).toBeEnabled())
+    fireEvent.click(virtual)
+    expect(virtual).toHaveAttribute('aria-checked', 'false')
+    expect(virtual).toBeInTheDocument()
+    fireEvent.click(applyButton())
+    await waitFor(() =>
+      expect(mocks.resolveSportConflict).toHaveBeenLastCalledWith('activity-1', { ...picked, is_virtual: false }),
+    )
+  })
+
+  it('lets the modifiers of the chosen sport be changed before applying', async () => {
+    mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved' })
+    renderModal(
+      activityWithConflict({ platform_sport: 'cycling', platform_sub_type: 'mountain', file_sport: 'running' }),
+    )
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+    // An electric motor does not apply to running.
+    fireEvent.click(card('FIT file', label('running')))
+    expect(screen.queryByRole('checkbox', { name: 'Electric assist' })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Indoor' })).toBeInTheDocument()
+
+    fireEvent.click(card('Strava', label('cycling', 'mountain')))
+    const electric = screen.getByRole('checkbox', { name: 'Electric assist' })
+    expect(electric).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(electric)
+    expect(electric).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(applyButton())
+
+    await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledTimes(1))
+    expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', {
+      sport_type: 'cycling',
+      sub_type: 'mountain',
+      is_electric: true,
+      is_indoor: false,
       is_virtual: false,
     })
   })
@@ -186,7 +310,7 @@ describe('SportConflictModal source tuples', () => {
     )
     const { onResolved } = renderModal(activityWithConflict({ platform_sport: 'cycling', file_sport: 'running' }))
 
-    fireEvent.click(screen.getAllByRole('button', { name: label('cycling') })[0])
+    fireEvent.click(card('Strava', label('cycling')))
     fireEvent.click(applyButton())
 
     await waitFor(() =>
@@ -206,7 +330,7 @@ describe('SportConflictModal source tuples', () => {
     mocks.resolveSportConflict.mockRejectedValue(error)
     renderModal(activityWithConflict({ platform_sport: 'cycling', file_sport: 'running' }))
 
-    fireEvent.click(screen.getAllByRole('button', { name: label('cycling') })[0])
+    fireEvent.click(card('Strava', label('cycling')))
     fireEvent.click(applyButton())
 
     await waitFor(() =>

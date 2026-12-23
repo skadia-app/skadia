@@ -1,24 +1,40 @@
 import { useState, useMemo, useEffect, useEffectEvent, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Activity } from '@/api/types'
+import type { ActivityPreview } from '@/api/activitySummary'
 import { apiFetch } from '@/lib/auth'
 import { throwOnApiResponse } from '@/api/client'
-import { isInvalidSportTupleError, resolveSportConflict, type ResolveSportConflictPayload } from '@/api/sportConflict'
+import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { useToast } from '@/lib/toast'
-import { CATEGORIES, SPORT_DEFS, getSportDef, normalizeSportTuple, sportDetailLabel } from '@/lib/sportTaxonomy'
+import { CATEGORIES, SPORT_DEFS, getSportDef, normalizeSportTuple } from '@/lib/sportTaxonomy'
 import {
+  activitySportTuple,
+  completeSportTuple,
   isSelectableSportConflictSource,
+  sportConflictModifiers,
   sportConflictSourcePayload,
   sportConflictSources,
   sportConflictTupleLabel,
+  type SportConflictMetaFields,
   type SportConflictSide,
+  type SportConflictSourceTuple,
 } from '@/lib/sportConflict'
+import { importSourceLabel } from '@/lib/importSource'
+import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
+import { SportChoiceCard } from '@/components/SportChoiceCard'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { Pill } from '@/components/ui/Pill'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
 
 /** Fields the dialog reads; a bare id with `sport_conflict_pending` makes it load the rest. */
-export type SportConflictModalActivity = Pick<Activity, 'id'> &
-  Partial<Pick<Activity, 'sport_type' | 'sub_type' | 'sport_conflict' | 'sport_conflict_pending'>>
+export type SportConflictModalActivity = Pick<ActivityPreview, 'id'> &
+  Partial<ActivityPreview> & {
+    sport_conflict_pending?: boolean
+    sport_conflict?: (SportConflictMetaFields & { platform_source?: string; file_source?: string }) | null
+  }
+
+function hasSummary(activity: SportConflictModalActivity): activity is SportConflictModalActivity & ActivityPreview {
+  return Boolean(activity.started_at && activity.sport_type)
+}
 
 interface SportConflictModalProps {
   activity: SportConflictModalActivity
@@ -34,8 +50,8 @@ interface SportConflictModalProps {
 
 type Selection = {
   key: string
-  payload: ResolveSportConflictPayload | undefined
-  label: string
+  /** The sport to apply; null keeps the current one. */
+  tuple: SportConflictSourceTuple | null
 }
 
 type SportPickerEntry = {
@@ -103,7 +119,10 @@ export default function SportConflictModal({
   }, [open, initialFocusSide])
 
   const conflict = effectiveActivity.sport_conflict
-  const sources = sportConflictSources(conflict)
+  const currentTuple = effectiveActivity.sport_type
+    ? activitySportTuple({ ...effectiveActivity, sport_type: effectiveActivity.sport_type })
+    : null
+  const sources = sportConflictSources(conflict, effectiveActivity)
 
   const bothGeneric = sources && sources.file.sportType === 'generic' && sources.platform.sportType === 'generic'
 
@@ -182,15 +201,6 @@ export default function SportConflictModal({
     searchInputRef.current?.focus()
   }
 
-  const payloadForSport = (sportType: string, subType = ''): ResolveSportConflictPayload => {
-    const tuple = normalizeSportTuple(sportType, subType)
-    return {
-      sport_type: tuple.sportType,
-      sub_type: tuple.subType || undefined,
-      is_electric: tuple.modifiers.isElectric,
-      is_indoor: tuple.modifiers.isIndoor,
-    }
-  }
   const selectSource = (side: SportConflictSide) => {
     if (!sources) return
     const tuple = sources[side]
@@ -199,21 +209,26 @@ export default function SportConflictModal({
       return
     }
     setFocusSide(null)
-    setSelection({
-      key: side,
-      payload: sportConflictSourcePayload(tuple),
-      label: sportConflictTupleLabel(tuple, language),
-    })
+    setSelection({ key: side, tuple })
   }
+
+  const chosenTuple = selection?.tuple ?? null
+  // Virtual can be switched for every choice as long as the activity has it now.
+  const modifiers = chosenTuple
+    ? sportConflictModifiers(
+        { ...chosenTuple, isVirtual: chosenTuple.isVirtual || effectiveActivity.is_virtual === true },
+        language,
+      )
+    : []
 
   const handleConfirm = async () => {
     if (!selection) return
     setLoading(true)
     try {
-      await resolveSportConflict(activity.id, selection.payload)
+      await resolveSportConflict(activity.id, selection.tuple ? sportConflictSourcePayload(selection.tuple) : undefined)
       addToast({
         type: 'success',
-        title: selection.payload
+        title: selection.tuple
           ? t('activityOperations.sportConflict.toasts.updated')
           : t('activityOperations.sportConflict.toasts.resolved'),
       })
@@ -243,39 +258,22 @@ export default function SportConflictModal({
 
   if (!open) return null
 
-  const sourceLabel = (src: string) => {
-    switch (src) {
-      case 'strava':
-        return 'Strava'
-      case 'garmin':
-        return 'Garmin'
-      case 'komoot':
-        return 'Komoot'
-      case 'fit':
-      case 'gpx':
-      case 'tcx':
-        return t(`activityOperations.sportConflict.sources.${src}`)
-      default:
-        return t('activityOperations.sportConflict.sources.unknown')
-    }
-  }
-
-  const selectionButtonClass = (key: string) =>
-    selection?.key === key
-      ? 'bg-accent-DEFAULT text-white shadow-sm hover:bg-accent-600'
-      : 'border border-accent-DEFAULT/35 bg-accent-DEFAULT/10 text-accent-DEFAULT hover:bg-accent-DEFAULT/20 dark:border-accent-DEFAULT/45 dark:bg-accent-DEFAULT/15 dark:text-accent-DEFAULT dark:hover:bg-accent-DEFAULT/25'
-
   const selectionListClass = (key: string) =>
     selection?.key === key
-      ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 text-neutral-900 dark:text-neutral-100'
+      ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 font-medium text-neutral-900 dark:text-neutral-100'
       : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-md">
+    <ModalShell
+      onClose={onClose}
+      maxWidth="max-w-md"
+      className="max-h-[92vh] w-[calc(100vw-2rem)] overflow-y-auto"
+      ariaLabelledBy="sport-conflict-title"
+    >
       <div className="space-y-4">
         {/* Header */}
         <div>
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+          <h2 id="sport-conflict-title" className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
             {t('activityOperations.sportConflict.title')}
           </h2>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
@@ -283,58 +281,45 @@ export default function SportConflictModal({
               ? t('activityOperations.sportConflict.noSportDetected')
               : t('activityOperations.sportConflict.description')}
           </p>
-          {effectiveActivity.sport_type && (
-            <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-500">
-              {t('activityOperations.sportConflict.currentPrefix')}{' '}
-              <span className="font-medium text-neutral-700 dark:text-neutral-300">
-                {sportDetailLabel(effectiveActivity.sport_type, effectiveActivity.sub_type ?? null, language)}
-              </span>
-            </p>
-          )}
         </div>
 
-        {/* Conflict info cards */}
-        {sources && !bothGeneric && (
-          <div className="grid grid-cols-2 gap-3">
-            {(['platform', 'file'] as const).map(side => (
-              <div key={side} className="bg-neutral-100 dark:bg-neutral-800 rounded-lg p-3 text-center">
-                <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                  {sourceLabel((side === 'platform' ? conflict?.platform_source : conflict?.file_source) ?? '')}
-                </div>
-                <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                  {sportConflictTupleLabel(sources[side], language)}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {hasSummary(effectiveActivity) && <ActivityPreviewSummary activity={effectiveActivity} />}
 
-        {/* Quick select buttons. A non-selectable source tuple (e.g. a broad
-            fallback without subtype) cannot be applied as is, so its button
-            narrows the picker to that sport family instead. */}
-        {sources && !bothGeneric && (
-          <div className="flex gap-2">
-            {(['platform', 'file'] as const).map(side => {
+        {/* A non-selectable source tuple (e.g. a broad fallback without
+            subtype) cannot be applied as is, so its card narrows the list to
+            that sport family instead. */}
+        <div className="grid grid-cols-2 gap-2">
+          {sources &&
+            !bothGeneric &&
+            (['platform', 'file'] as const).map(side => {
               const selectable = isSelectableSportConflictSource(sources[side])
               return (
-                <button
+                <SportChoiceCard
                   key={side}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => selectSource(side)}
-                  className={`flex-1 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionButtonClass(side)}`}
-                >
-                  <span className="block">{sportConflictTupleLabel(sources[side], language)}</span>
-                  {!selectable && (
-                    <span className="block text-xs opacity-80">
-                      {t('activityOperations.sportConflict.chooseSpecificSport')}
-                    </span>
+                  caption={importSourceLabel(
+                    side === 'platform' ? conflict?.platform_source : conflict?.file_source,
+                    t,
                   )}
-                </button>
+                  sport={sportConflictTupleLabel(sources[side], language)}
+                  hint={selectable ? undefined : t('activityOperations.sportConflict.chooseSpecificSport')}
+                  disabled={loading}
+                  selected={selectable ? selection?.key === side : undefined}
+                  focused={selectable ? undefined : focusSide === side}
+                  onClick={() => selectSource(side)}
+                />
               )
             })}
-          </div>
-        )}
+          {currentTuple && (
+            <SportChoiceCard
+              className="col-span-2"
+              caption={t('activityOperations.sportConflict.keepCurrent')}
+              sport={sportConflictTupleLabel(currentTuple, language)}
+              disabled={loading}
+              selected={selection?.key === 'keep'}
+              onClick={() => setSelection({ key: 'keep', tuple: null })}
+            />
+          )}
+        </div>
 
         {/* Search */}
         <input
@@ -343,11 +328,11 @@ export default function SportConflictModal({
           placeholder={t('activityOperations.sportConflict.searchPlaceholder')}
           value={search}
           onChange={e => setSearch(e.target.value)}
-          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:border-neutral-400 dark:focus:border-neutral-500"
+          className="w-full px-3 py-2 rounded-lg bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
         />
 
         {focusTuple && !search && (
-          <div className="flex items-start justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+          <div className="space-y-1 text-xs text-neutral-600 dark:text-neutral-400">
             <p>
               {t('activityOperations.sportConflict.nonSelectableHint', {
                 sport: sportConflictTupleLabel(focusTuple, language),
@@ -357,7 +342,7 @@ export default function SportConflictModal({
               <button
                 type="button"
                 onClick={() => setFocusSide(null)}
-                className="shrink-0 cursor-pointer text-accent-DEFAULT hover:underline"
+                className="cursor-pointer text-accent-DEFAULT hover:underline"
               >
                 {t('activityOperations.sportConflict.showAllSports')}
               </button>
@@ -376,54 +361,61 @@ export default function SportConflictModal({
             return (
               <button
                 key={key}
+                type="button"
                 disabled={loading}
+                aria-pressed={selection?.key === key}
                 onClick={() =>
-                  setSelection({ key, payload: payloadForSport(s.sportType, s.subType), label: s.displayLabel })
+                  setSelection({
+                    key,
+                    tuple: completeSportTuple(s.sportType, s.subType, { isVirtual: effectiveActivity.is_virtual }),
+                  })
                 }
                 className={`w-full text-left px-3 py-1.5 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionListClass(key)}`}
               >
-                <span>{s.displayLabel}</span>
+                <span>{s.displayLabel}</span>{' '}
                 <span className="text-xs text-neutral-400 dark:text-neutral-500 ml-2">{s.category}</span>
               </button>
             )
           })}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between gap-3 pt-2 border-t border-neutral-200 dark:border-neutral-800">
-          <button
-            disabled={loading}
-            onClick={() =>
-              setSelection({
-                key: 'keep',
-                payload: undefined,
-                label: t('activityOperations.sportConflict.keepImported'),
-              })
-            }
-            className={`cursor-pointer px-3 py-2 rounded-lg text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed border ${
-              selection?.key === 'keep'
-                ? 'ring-2 ring-accent-DEFAULT border-accent-DEFAULT/30 bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 text-neutral-900 dark:text-neutral-100'
-                : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
-            }`}
+        {selection && chosenTuple && modifiers.length > 0 && (
+          <div
+            role="group"
+            aria-label={t('activityOperations.sportConflict.modifiers')}
+            className="flex flex-wrap items-center gap-2"
           >
-            {t('activityOperations.sportConflict.keepImported')}
-          </button>
-          <div className="flex gap-2 shrink-0">
-            <button
-              onClick={onClose}
-              disabled={loading}
-              className="cursor-pointer px-4 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              onClick={handleConfirm}
-              disabled={loading || !selection}
-              className="cursor-pointer px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT hover:bg-accent-600 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {loading ? t('common.saving') : t('activityOperations.sportConflict.apply')}
-            </button>
+            {modifiers.map(({ field, label }) => (
+              <Pill
+                key={field}
+                role="checkbox"
+                active={chosenTuple[field]}
+                ariaChecked={chosenTuple[field]}
+                disabled={loading}
+                onClick={() => setSelection({ ...selection, tuple: { ...chosenTuple, [field]: !chosenTuple[field] } })}
+              >
+                {label}
+              </Pill>
+            ))}
           </div>
+        )}
+
+        {/* Footer */}
+        <div className="sticky -bottom-6 -mx-6 -mb-6 flex justify-end gap-2 border-t border-neutral-200 bg-white px-6 pt-4 pb-6 dark:border-neutral-800 dark:bg-neutral-900">
+          <button
+            onClick={onClose}
+            disabled={loading}
+            className="cursor-pointer px-4 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            onClick={handleConfirm}
+            disabled={loading || !selection}
+            className="cursor-pointer px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT hover:bg-accent-600 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {loading ? t('common.saving') : t('activityOperations.sportConflict.apply')}
+          </button>
         </div>
       </div>
     </ModalShell>

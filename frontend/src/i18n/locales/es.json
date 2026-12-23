@@ -254,18 +254,16 @@
     "messages": {
       "missingExif": "Falta la fecha de captura EXIF; selecciona manualmente la actividad correspondiente.",
       "pdfUntyped": "Elige el tipo de documento y el equipamiento donde debe guardarse el PDF.",
-      "noRealConflict": "No hay conflicto real - ambas fuentes indican",
       "unsupportedItem": "Este elemento no se puede procesar automáticamente.",
-      "sportConflictSeparator": "vs"
+      "whichSport": "¿Qué deporte es el correcto?",
+      "importErrorHint": "El archivo original no está guardado aquí. Impórtalo de nuevo y descarta después este elemento.",
+      "settledConflict": "Sin contradicción, ambas fuentes encajan con el deporte actual:",
+      "activityGone": "Esta actividad ya no existe. Puedes descartar el elemento."
     },
     "pdfTypes": {
       "receipt": "Recibo",
       "invoice": "Factura",
       "other": "Otro"
-    },
-    "sources": {
-      "fitFile": "Archivo FIT",
-      "unknownCode": "Fuente desconocida"
     },
     "actions": {
       "assign": "Asignar",
@@ -277,11 +275,10 @@
       "keep": "Conservar",
       "delete": "Eliminar",
       "deleting": "Eliminando...",
-      "starting": "Iniciando...",
       "resolve": "Resolver",
       "resolving": "Resolviendo...",
-      "chooseSpecificSport": "{{sport}} – elegir un deporte concreto…",
-      "openActivity": "Abrir actividad →"
+      "openActivityInNewTab": "Abrir la actividad en una pestaña nueva",
+      "viewPdf": "Ver PDF"
     },
     "errors": {
       "assignFailed": "Error al asignar",
@@ -292,6 +289,30 @@
     "page": {
       "title": "Importaciones sin resolver",
       "description": "Revisa, asigna o descarta archivos importados que requieren intervención manual."
+    },
+    "importedOn": "Importado el {{date}}",
+    "filters": {
+      "label": "Filtrar por tipo",
+      "all": "Todos",
+      "sportConflicts": "Conflictos de deporte",
+      "images": "Imágenes",
+      "pdfs": "PDF",
+      "duplicates": "Duplicados",
+      "errors": "Errores"
+    },
+    "sort": {
+      "label": "Ordenar",
+      "importDate": "Importación más reciente",
+      "activityDate": "Actividad más reciente"
+    },
+    "settled": {
+      "hint_one": "{{count}} conflicto de deporte sin contradicción",
+      "hint_other": "{{count}} conflictos de deporte sin contradicción",
+      "action": "Resolver todos",
+      "confirmTitle": "¿Resolver los conflictos sin contradicción?",
+      "confirmMessage": "En estos elementos, ambas fuentes encajan con el deporte guardado. Se cierran y cada actividad mantiene su deporte.",
+      "done_one": "{{count}} conflicto de deporte resuelto",
+      "done_other": "{{count}} conflictos de deporte resueltos"
     }
   },
   "mapLayers": {
@@ -9249,7 +9270,9 @@
       },
       "deleteKeepsBookings": "Los apuntes del taller con este justificante conservan su importe y muestran «Justificante eliminado». Las piezas y el equipamiento se mantienen.",
       "bookUnderCosts": "Registrar importes en «Costes»",
-      "amountUnderCosts": "El importe lo registras después en «Costes»."
+      "amountUnderCosts": "El importe lo registras después en «Costes».",
+      "loadFailed": "No se pudo cargar el documento.",
+      "viewerFailed": "No se pudo cargar el visor de PDF. Puedes descargar el documento."
     },
     "images": {
       "addPhoto": "+ Añadir foto",
@@ -10837,12 +10860,10 @@
       "title": "Conflicto de tipo de deporte",
       "noSportDetected": "No se detectó deporte. Elige el deporte correspondiente.",
       "description": "Se detectaron deportes diferentes. Elige qué deporte se debe aplicar.",
-      "currentPrefix": "Configurado actualmente:",
       "searchPlaceholder": "Buscar deporte...",
       "chooseSpecificSport": "Elige un deporte concreto",
       "nonSelectableHint": "{{sport}} no se puede aplicar tal cual. Elige un deporte concreto de la lista.",
       "showAllSports": "Mostrar todos los deportes",
-      "keepImported": "Mantener deporte importado",
       "apply": "Aplicar",
       "toasts": {
         "updated": "Tipo de deporte actualizado",
@@ -10857,7 +10878,9 @@
         "gpx": "Archivo GPX",
         "tcx": "Archivo TCX",
         "unknown": "Fuente desconocida"
-      }
+      },
+      "keepCurrent": "Mantener el actual",
+      "modifiers": "Características"
     }
   },
   "segmentsList": {
