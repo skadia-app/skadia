@@ -1,8 +1,11 @@
 package database
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,4 +43,75 @@ func appendWorkshopOperations(ctx context.Context, tx pgx.Tx, userID string, ops
 		return fmt.Errorf("append workshop operations: %w", err)
 	}
 	return nil
+}
+
+// WorkshopReceipt identifies the atomic request in an archive. Replaying a
+// client confirmation is intentionally local to the original installation.
+type WorkshopReceipt struct {
+	ID         string    `json:"id"`
+	RecordedAt time.Time `json:"recorded_at"`
+	Count      int       `json:"operation_count"`
+}
+
+// RestoreWorkshopJournal gives userID, who has no history yet, the entire
+// journal of an archive or none of it. Never splice unrelated timelines or
+// revive an old confirmation on import. A journal that switches the account
+// must cover all of its equipment, also what another writer added while the
+// restore was running. The caller holds LockWorkshopRestoreTx.
+func RestoreWorkshopJournal(ctx context.Context, tx pgx.Tx, userID string, requests []WorkshopReceipt, history []workshop.Operation) (WorkshopAlignment, error) {
+	var none WorkshopAlignment
+	expected := map[string]int{}
+	for _, r := range requests {
+		if r.Count <= 0 || r.RecordedAt.IsZero() || expected[r.ID] != 0 {
+			return none, fmt.Errorf("invalid workshop receipt %s", r.ID)
+		}
+		expected[r.ID] = r.Count
+	}
+	slices.SortFunc(history, func(a, b workshop.Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	for _, op := range history {
+		expected[op.RequestID]--
+	}
+	for id, n := range expected {
+		if n != 0 {
+			return none, fmt.Errorf("incomplete workshop request %s", id)
+		}
+	}
+	projection, err := workshop.Replay(history)
+	if err != nil {
+		return none, err
+	}
+	if projection.Assembly.Blocked() {
+		return none, invalidWorkshop(WorkshopInvalidHistory, nil)
+	}
+	if projection.Catalog != nil {
+		base, err := baseGearSchema(ctx, tx, userID)
+		if err != nil {
+			return none, err
+		}
+		if _, err = resolveGearCatalog(base, projection.Catalog); err != nil {
+			return none, err
+		}
+	}
+	var existing bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM workshop_operations WHERE user_id=$1)`, userID).Scan(&existing); err != nil {
+		return none, fmt.Errorf("read workshop history: %w", err)
+	}
+	if existing {
+		return none, errors.New("the account started a workshop history during the restore")
+	}
+	var batch pgx.Batch
+	for _, r := range requests {
+		batch.Queue(`INSERT INTO workshop_requests(user_id,id,recorded_at,operation_count) VALUES($1,$2,$3,$4)`, userID, r.ID, r.RecordedAt, r.Count)
+	}
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return none, err
+	}
+	if err := appendWorkshopOperations(ctx, tx, userID, history); err != nil {
+		return none, err
+	}
+	if projection.Legacy == nil {
+		_, err = advanceWorkshopAccount(ctx, tx, userID, projection)
+		return none, err
+	}
+	return alignWorkshop(ctx, tx, userID, true)
 }

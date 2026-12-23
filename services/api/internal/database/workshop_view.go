@@ -48,6 +48,9 @@ type WorkshopView struct {
 	Activated      bool                    `json:"activated"`
 	TakenOverAt    *time.Time              `json:"takenOverAt,omitempty"`
 	Takeover       *WorkshopTakeoverState  `json:"takeover,omitempty"`
+	// RestoreNotices lists restores whose workshop records the account could
+	// not take, until the user dismisses them.
+	RestoreNotices []WorkshopRestoreNotice `json:"restoreNotices"`
 	Now            time.Time               `json:"now"`
 	AsOf           time.Time               `json:"asOf"`
 	Range          workshop.Window         `json:"range"`
@@ -238,6 +241,13 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 	if err != nil {
 		return WorkshopView{}, err
 	}
+	notices, err := loadWorkshopRestoreNotices(ctx, tx, userID)
+	if err != nil {
+		return WorkshopView{}, err
+	}
+	if notices == nil {
+		notices = []WorkshopRestoreNotice{}
+	}
 	v, err := s.view(q, time.Now().UTC())
 	if err != nil {
 		return WorkshopView{}, err
@@ -268,7 +278,7 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 	if err = tx.Commit(ctx); err != nil {
 		return WorkshopView{}, err
 	}
-	v.Takeover = takeover
+	v.Takeover, v.RestoreNotices = takeover, notices
 	return v, nil
 }
 
