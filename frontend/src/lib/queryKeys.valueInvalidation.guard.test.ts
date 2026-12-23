@@ -226,7 +226,6 @@ const UNAFFECTED: Record<string, string[]> = {
     'segment',
     'segment-favorite',
     'segments',
-    'segments-all-groups',
     'segments-overlay-list',
     'map-segments',
     'route',
