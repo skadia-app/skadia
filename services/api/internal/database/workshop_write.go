@@ -533,15 +533,16 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 // issue naming the dependent operation by ID, kind and effective time: the
 // user corrects or cancels it together with the change.
 func (s *workshopSnapshot) dependentPreview(preview WorkshopPreview, history []workshop.Operation, refs workshopReferences, dep *workshop.DependentOperationError, hash string) (WorkshopPreview, workshop.Projection, error) {
-	parameters := map[string]any{"operationId": dep.OperationID, "reason": dep.Reason}
+	parameters := map[string]any{"operationId": dep.OperationID}
 	var target workshop.Target
 	for _, op := range history {
 		if op.ID == dep.OperationID {
 			target = op.Target
-			parameters["kind"], parameters["at"] = op.Kind, op.At.UTC().Format(time.RFC3339Nano)
+			parameters = operationParameters(op)
 			break
 		}
 	}
+	parameters["reason"] = dep.Reason
 	preview.Issues = append(preview.Issues, WorkshopIssue{Key: "dependent:" + dep.OperationID, Code: "dependentOperation", Target: target,
 		Severity: WorkshopBlocking, Scope: WorkshopIssueChange, Parameters: parameters})
 	if len(refs) > 0 {
@@ -550,6 +551,12 @@ func (s *workshopSnapshot) dependentPreview(preview WorkshopPreview, history []w
 	var err error
 	preview.Digest, err = s.digest(hash, preview)
 	return preview, workshop.Projection{}, err
+}
+
+// operationParameters names a recorded operation in an issue: the preview
+// shows its kind and time.
+func operationParameters(op workshop.Operation) map[string]any {
+	return map[string]any{"operationId": op.ID, "kind": op.Kind, "at": op.At.UTC().Format(time.RFC3339Nano)}
 }
 
 // WorkshopIssueNotMounted names a part that a previewed change takes off

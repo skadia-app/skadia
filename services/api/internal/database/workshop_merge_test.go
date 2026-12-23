@@ -243,6 +243,56 @@ func TestWorkshopMergeGearOpeningsAndDependencies(t *testing.T) {
 	}
 }
 
+// Status changes of the merged record do not move. The preview names them
+// even when both records now have the same status, until they are cancelled.
+func TestWorkshopMergeNamesOwnStatusChanges(t *testing.T) {
+	db, owner := gearTestDB(t)
+	x := workshopMergeTest{t, db, owner}
+	source, primary := uuid.NewString(), uuid.NewString()
+	x.run(`INSERT INTO gear(id,user_id,name,type,scope) VALUES($1,$3,'Road 2','bike','bike'),($2,$3,'Road','bike','bike')`, source, primary, owner)
+	at := time.Now().UTC().Truncate(time.Second).Add(-3 * time.Hour)
+	x.commit(WorkshopChange{Kind: "takeover", At: at, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)})
+	ref := WorkshopRef{Kind: "gear", ID: source}
+	status := func(hours int, state string) string {
+		t.Helper()
+		result := x.commit(WorkshopChange{Kind: "status", At: at.Add(time.Duration(hours) * time.Hour), Target: ref, Data: json.RawMessage(`{"state":"` + state + `"}`)})
+		return result.OperationIDs[0]
+	}
+	stored, active := status(1, "stored"), status(2, "active")
+	issues := func() []WorkshopIssue {
+		t.Helper()
+		p, err := db.PreviewWorkshop(t.Context(), owner, x.merge(ref, primary, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Issues
+	}
+	got := issues()
+	if codes := workshopIssueCodes(got); !slices.Equal(codes, []string{"mergeStatusHistory", "mergeStatusHistory"}) {
+		t.Fatalf("own status changes: %v", codes)
+	}
+	// Each names its entry by kind and time.
+	for i, hours := range []int{1, 2} {
+		if p := got[i].Parameters; p["kind"] != "status" || p["at"] != at.Add(time.Duration(hours)*time.Hour).Format(time.RFC3339Nano) {
+			t.Errorf("entry %d: %v", i, p)
+		}
+	}
+	cancel := func(id string) {
+		t.Helper()
+		x.commit(WorkshopChange{Kind: "cancel", At: time.Now().UTC(), Target: ref, Supersedes: id, Data: json.RawMessage(`{}`)})
+	}
+	cancel(active)
+	// Now stored while the other is active: cancelling is still all there is
+	// to do, not changing the status of the item that stays.
+	if codes := workshopIssueCodes(issues()); !slices.Equal(codes, []string{"mergeStatusHistory"}) {
+		t.Fatalf("with a different status: %v", codes)
+	}
+	cancel(stored)
+	if got := workshopIssueCodes(issues()); len(got) != 0 {
+		t.Fatalf("after cancelling them: %v", got)
+	}
+}
+
 // An opening taken over from one record must not absorb earlier rides that
 // were recorded only on the other record.
 func TestWorkshopMergeGearOpeningCoverage(t *testing.T) {

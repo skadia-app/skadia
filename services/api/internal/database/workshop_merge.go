@@ -282,7 +282,15 @@ func (s *workshopSnapshot) planMergeHistory(p workshop.Projection, op workshop.O
 			block("mergeChain", v.SourceGearID, map[string]any{"mergedId": v.SourceGearID})
 		}
 	}
-	if source.Kind == workshop.GearTarget && p.Lifecycle.At(source, op.At).State != p.Lifecycle.At(primary, op.At).State {
+	recorded := map[string]workshop.Operation{}
+	ownStatus := false
+	for _, o := range p.Operations {
+		recorded[o.ID] = o
+		ownStatus = ownStatus || o.Target == source && o.Kind == "status"
+	}
+	// Cancelling its own status changes gives the source another status, so
+	// the two are compared only after that.
+	if source.Kind == workshop.GearTarget && !ownStatus && p.Lifecycle.At(source, op.At).State != p.Lifecycle.At(primary, op.At).State {
 		block("mergeStatus", "", map[string]any{"source": p.Lifecycle.At(source, op.At).State, "primary": p.Lifecycle.At(primary, op.At).State})
 	}
 	for _, o := range p.Operations {
@@ -291,12 +299,12 @@ func (s *workshopSnapshot) planMergeHistory(p workshop.Projection, op workshop.O
 		}
 		switch o.Kind {
 		case "status":
-			block("mergeStatus", o.ID, map[string]any{"operationId": o.ID})
+			block("mergeStatusHistory", o.ID, operationParameters(o))
 		case "rotation", "work":
 			if o.Kind == "rotation" && !p.SetsRotation(o) {
 				continue // a dismissed review point says nothing about the gear
 			}
-			block("mergeAssembly", o.ID, map[string]any{"operationId": o.ID})
+			block("mergeAssembly", o.ID, operationParameters(o))
 		}
 	}
 	for _, g := range p.Rotations {
@@ -307,7 +315,11 @@ func (s *workshopSnapshot) planMergeHistory(p workshop.Projection, op workshop.O
 	for _, e := range p.Assembly.Events {
 		if source.Kind == workshop.PartTarget && (e.PartID == source.ID || e.ParentID == source.ID || e.ReplacementPartID == source.ID) ||
 			source.Kind == workshop.GearTarget && e.PurchaseGearID == source.ID {
-			block("mergeAssembly", e.ChangeID, map[string]any{"operationId": e.ChangeID})
+			parameters := map[string]any{"operationId": e.ChangeID}
+			if o, ok := recorded[e.ChangeID]; ok {
+				parameters = operationParameters(o)
+			}
+			block("mergeAssembly", e.ChangeID, parameters)
 		}
 	}
 }

@@ -317,6 +317,20 @@ describe('ChangePreviewContent', () => {
     expect(item).not.toHaveTextContent('share has no opening')
   })
 
+  it('tells several status changes that prevent a merge apart', () => {
+    const issues = ['2026-05-03T08:00:00Z', '2026-06-04T08:00:00Z'].map((at, i) => ({
+      key: `status-${i}`,
+      code: 'mergeStatusHistory',
+      severity: 'blocking',
+      target: { kind: 'gear', id: 'bike' },
+      parameters: { operationId: `op-${i}`, kind: 'status', at },
+    }))
+    render(<ChangePreviewContent zone="UTC" targetLabel={() => 'Road 2'} preview={{ ...preview([]), issues }} />)
+    const [first, second] = screen.getAllByRole('listitem')
+    expect(first).toHaveTextContent(/Affected entry: .+ · .*May.*2026/)
+    expect(second).toHaveTextContent(/Affected entry: .+ · .*Jun.*2026/)
+  })
+
   it('names affected activities by their titles and the others neutrally', async () => {
     const impact = {
       target: { kind: 'part', id: 'chain' },

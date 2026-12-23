@@ -2,6 +2,7 @@ package database
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,6 +84,7 @@ func TestWorkshopAssemblyLegacyTubelessTakeover(t *testing.T) {
 	insert(wheel, "Tire", "bike.tire", "tire", 200*24*time.Hour)
 	installed := time.Now().UTC().Add(-100 * 24 * time.Hour)
 	sealant = insert(wheel, "Sealant", "bike.tubeless_sealant", "sealant", 100*24*time.Hour)
+	other := insert(nil, "Other wheel", "bike.wheel", "wheel_rear", time.Hour)
 	revision := func() string {
 		t.Helper()
 		var rev string
@@ -114,6 +116,18 @@ func TestWorkshopAssemblyLegacyTubelessTakeover(t *testing.T) {
 	commit(WorkshopChange{Kind: "takeover", At: at, Target: WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)})
 	refill, _ := json.Marshal(workshop.Effects{Actions: []workshop.AssemblyAction{{Kind: workshop.Refill, PartID: sealant, ParentID: wheel, Volume: 30, Unit: "ml"}}})
 	commit(WorkshopChange{Kind: "work", At: at.Add(time.Second), Target: WorkshopRef{Kind: "part", ID: sealant}, Data: refill})
+
+	// Work recorded on the sealant prevents merging its wheel and is named.
+	merge, _ := json.Marshal(map[string]string{"primaryId": other})
+	preview, err := db.PreviewWorkshop(ctx, owner, WorkshopRequest{RequestID: uuid.NewString(), Revision: revision(), Changes: []WorkshopChange{
+		{Kind: "merge", At: time.Now().UTC(), Order: 1, Target: WorkshopRef{Kind: "part", ID: wheel}, Data: merge}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(preview.Issues, func(i WorkshopIssue) bool { return i.Code == "mergeAssembly" }); i < 0 ||
+		preview.Issues[i].Parameters["kind"] != "work" || preview.Issues[i].Parameters["at"] != at.Add(time.Second).Format(time.RFC3339Nano) {
+		t.Errorf("work on the wheel: %+v", preview.Issues)
+	}
 
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
