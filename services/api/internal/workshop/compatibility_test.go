@@ -322,3 +322,39 @@ func TestAssemblyCompatibilityOfUntemplatedParts(t *testing.T) {
 		t.Fatalf("unplaced part type = %+v", got)
 	}
 }
+
+// A legacy wheel gets the wheel layout when its children have a place in
+// it; a legacy bike with a rotation gets the bike layout for any known
+// children, and one with a recorded slot the layout lacks keeps none.
+func TestInferLegacyTemplates(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	def := func(kind, id, typeKey string) AssemblyDefinition {
+		return baseDefinition(r, Target{kind, id}, typeKey, "")
+	}
+	defs := map[Target]AssemblyDefinition{}
+	for _, d := range []AssemblyDefinition{def(GearTarget, "bike", "bike.road"), def(PartTarget, "w1", "bike.wheel"), def(PartTarget, "w2", "bike.wheel"),
+		def(PartTarget, "tire", "bike.tire"), def(PartTarget, "pedals", "bike.pedals"), def(PartTarget, "chain", "bike.chain")} {
+		defs[d.Target] = d
+	}
+	items := []LegacyItem{
+		{Target: Target{PartTarget, "w1"}, GearID: "bike", State: "active"},
+		{Target: Target{PartTarget, "w2"}, GearID: "bike", State: "active"},
+		{Target: Target{PartTarget, "tire"}, GearID: "bike", ParentID: "w1", State: "active"},
+		{Target: Target{PartTarget, "pedals"}, GearID: "bike", ParentID: "w2", State: "active"},
+		{Target: Target{PartTarget, "chain"}, GearID: "bike", State: "active"},
+	}
+	got := InferLegacyTemplates(r, defs, items, []LegacyRotation{{ID: "g", GearID: "bike"}})
+	if !slices.Equal(got, []LegacyTemplate{{Target{GearTarget, "bike"}, "bike"}, {Target{PartTarget, "w1"}, "bike.wheel"}}) ||
+		defs[Target{PartTarget, "w1"}].Template == nil || defs[Target{PartTarget, "w2"}].Template != nil || defs[Target{PartTarget, "tire"}].Template != nil {
+		t.Fatalf("templates %+v", got)
+	}
+	defs[Target{GearTarget, "bike"}] = def(GearTarget, "bike", "bike.road")
+	items[4].Slot = "drive"
+	if got := InferLegacyTemplates(r, defs, items, []LegacyRotation{{ID: "g", GearID: "bike"}}); len(got) != 0 || defs[Target{GearTarget, "bike"}].Template != nil {
+		t.Fatalf("legacy slot %+v", got)
+	}
+	items[4].Slot = ""
+	if got := InferLegacyTemplates(r, defs, items, nil); len(got) != 0 {
+		t.Fatalf("gear without rotation %+v", got)
+	}
+}
