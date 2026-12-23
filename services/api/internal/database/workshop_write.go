@@ -372,6 +372,9 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if len(preview.blocking()) > 0 {
 		return empty, &WorkshopInvalidError{Condition: WorkshopInvalidUnsettled, Issues: preview.blocking()}
 	}
+	if err = lockWorkshopConversionActivities(ctx, tx, userID, s.conversions); err != nil {
+		return empty, err
+	}
 	if err = s.applyAssignmentDecisions(ctx, tx); err != nil {
 		return empty, err
 	}
@@ -384,8 +387,16 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if err = insertWorkshopIdentities(ctx, tx, userID, s.registrations); err != nil {
 		return empty, err
 	}
+	if err = applyWorkshopConversions(ctx, tx, userID, s.conversions); err != nil {
+		return empty, err
+	}
 	if err = s.projectEdits(ctx, tx, p); err != nil {
 		return empty, err
+	}
+	for i, item := range s.items {
+		if item.Target.Kind == workshop.GearTarget && p.Redirects[item.Target.ID] != "" {
+			s.items[i].Review = workshop.ReviewConverted
+		}
 	}
 	out := WorkshopResult{RequestID: r.RequestID, References: preview.References}
 	for _, op := range preview.Operations {
@@ -654,6 +665,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 
 	recorded := s.catalog
 	refs := workshopReferences{}
+	inputs := map[string]workshop.ConversionInput{}
 	bindings := operationBindings{}
 	history := slices.Clone(s.history)
 	var sequence int64
@@ -686,6 +698,15 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		} else {
 			if s.takeover == nil && preview.Legacy == nil {
 				return preview, p, invalidWorkshop(WorkshopInvalidInactive, nil)
+			}
+			if op.Kind == "conversion" {
+				input, err := s.conversionInput(op, refs)
+				if err != nil {
+					return preview, p, err
+				}
+				inputs[op.ID] = input
+				preview.Operations = append(preview.Operations, op)
+				continue
 			}
 			if op.Kind == "create" || op.Kind == "approve" || op.Kind == "edit" {
 				if err := s.register(ctx, tx, refs, change.Target, &op); err != nil {
@@ -764,6 +785,16 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err != nil {
 		return preview, p, err
 	}
+	unconverted := p
+	if len(inputs) > 0 || len(s.seeds) > 0 {
+		p, err = s.planConversions(ctx, tx, &preview, inputs, p, old)
+		if dep, ok := errors.AsType[*workshop.DependentOperationError](err); ok {
+			return s.dependentPreview(preview, slices.Concat(s.history, preview.Operations), refs, dep, hash)
+		}
+		if err != nil {
+			return preview, p, err
+		}
+	}
 	var entered []workshop.Operation // what the request states itself
 	planned := workshop.PlannedEntries{IDs: map[string]bool{}, Asked: r.asked, Recorded: s.projection.Timeline}
 	for i, op := range preview.Operations {
@@ -773,7 +804,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 			entered = append(entered, op)
 		}
 	}
-	if err := p.CheckPlaces(p, preview.Operations, planned); err != nil {
+	if err := p.CheckPlaces(unconverted, preview.Operations, planned); err != nil {
 		return preview, p, s.contradictsHistory(err)
 	}
 	if err := p.CheckSplits(s.projection, preview.Operations); err != nil {
@@ -799,7 +830,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err != nil {
 		return preview, p, invalidWorkshop(WorkshopInvalidData, err)
 	}
-	changed, err := workshop.ChangedMountings(s.projection, p, preview.Operations)
+	changed, err := workshop.ChangedMountings(s.projection, unconverted, preview.Operations)
 	if err != nil {
 		return preview, p, invalidWorkshop(WorkshopInvalidData, err)
 	}

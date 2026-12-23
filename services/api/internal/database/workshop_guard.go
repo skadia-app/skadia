@@ -60,6 +60,13 @@ func shareWorkshop(ctx context.Context, tx pgx.Tx, owner string) error {
 	return nil
 }
 
+// tryShareWorkshop takes the shared side of the lock without waiting: no
+// workshop writer runs until the transaction ends.
+func tryShareWorkshop(ctx context.Context, tx pgx.Tx, owner string) (locked bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock_shared(`+workshopLockKeySQL+`)`, owner).Scan(&locked)
+	return locked, err
+}
+
 // lockWorkshopInventory locks the equipment and parts of owner.
 func lockWorkshopInventory(ctx context.Context, tx pgx.Tx, owner string) error {
 	for _, table := range []string{"gear", "gear_components"} {

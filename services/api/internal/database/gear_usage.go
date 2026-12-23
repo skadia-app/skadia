@@ -272,7 +272,7 @@ func (db *DB) listImpactedChainRotationMemberIDsForGearOwnerVerifiedOn(ctx conte
 // RefreshGearAndDependentUsageStatsOwnerVerified maintains totals without delivery.
 func (db *DB) RefreshGearAndDependentUsageStatsOwnerVerified(ctx context.Context, gearID string) error {
 	var owner string
-	if err := db.Pool.QueryRow(ctx, "SELECT user_id::text FROM gear WHERE id=$1", gearID).Scan(&owner); err != nil {
+	if err := db.Pool.QueryRow(ctx, "SELECT user_id::text FROM gear WHERE id=$1 AND "+workshop.NotConvertedSQL, gearID).Scan(&owner); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -395,7 +395,7 @@ func loadGearIDsForUsageActivities(ctx context.Context, q Querier, activityIDs [
 		SELECT DISTINCT aga.gear_id::text
 		FROM activity_gear_assignments aga
 		JOIN activities a ON a.id = aga.activity_id AND a.user_id = aga.user_id
-        JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
+        JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id AND g.`+workshop.NotConvertedSQL+`
 		WHERE (a.id = ANY($1::uuid[]) OR ($3 AND a.parent_id IN (
             SELECT id FROM activities WHERE user_id = $2 AND id = ANY($1::uuid[]))))
 		  AND aga.user_id = $2

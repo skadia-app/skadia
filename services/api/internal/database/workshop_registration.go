@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"regexp"
 
 	"github.com/google/uuid"
@@ -30,13 +31,14 @@ func (refs workshopReferences) resolve(s *workshopSnapshot, kind, id string) (st
 func (s *workshopSnapshot) register(ctx context.Context, tx pgx.Tx, refs workshopReferences, ref WorkshopRef, op *workshop.Operation) error {
 	var body struct {
 		SkipAttributeDefaults bool                     `json:"skipAttributeDefaults,omitempty"`
+		SourceGearID          string                   `json:"sourceGearId"`
 		Anchor                *workshop.ActivityAnchor `json:"anchor,omitempty"`
 		Identity              workshop.IdentityInput   `json:"identity"`
 	}
 	if workshop.DecodeStrict(op.Data, &body) != nil || (op.Kind != "edit" && op.Supersedes != "") || body.Identity.ApproveProposal != (op.Kind == "approve") {
 		return invalidWorkshop(WorkshopInvalidData, nil)
 	}
-	if body.SkipAttributeDefaults && (op.Kind != "create") {
+	if body.SkipAttributeDefaults && (op.Kind != "create" || body.SourceGearID != "") {
 		return invalidWorkshop(WorkshopInvalidData, nil)
 	}
 	if op.Kind == "create" {
@@ -57,10 +59,27 @@ func (s *workshopSnapshot) register(ctx context.Context, tx pgx.Tx, refs worksho
 	} else if ref.LocalRef != "" || s.byTarget[op.Target].Review != workshop.ReviewPending {
 		return ErrWorkshopTarget
 	}
+	if body.SourceGearID != "" {
+		if op.Kind != "create" || op.Target.Kind != workshop.PartTarget || !reflect.DeepEqual(body.Identity, workshop.IdentityInput{}) {
+			return invalidWorkshop(WorkshopInvalidData, nil)
+		}
+		if _, err := s.resolve(workshop.GearTarget, body.SourceGearID); err != nil {
+			return err
+		}
+		original, err := workshopConversionIdentityInput(ctx, tx, s.owner, body.SourceGearID)
+		if err != nil {
+			return err
+		}
+		body.Identity = original
+		if s.seeds == nil {
+			s.seeds = map[string]string{}
+		}
+		s.seeds[op.Target.ID] = body.SourceGearID
+	}
 	catalog := s.catalog
 	// A template can explicitly omit a suggested value. The submitted
 	// fields are then the complete selection, just as on an edit.
-	if op.Kind == "edit" || body.SkipAttributeDefaults {
+	if op.Kind == "edit" || body.SourceGearID != "" || body.SkipAttributeDefaults {
 		catalog.ComponentAttributeDefaults = nil
 		catalog.GearAttributeDefaults = nil
 	}

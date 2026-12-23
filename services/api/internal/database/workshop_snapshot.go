@@ -32,6 +32,8 @@ type WorkshopItem struct {
 }
 
 type workshopSnapshot struct {
+	conversions   []workshop.Conversion
+	seeds         map[string]string
 	registrations []workshop.Identity
 	proposals     []WorkshopProposal
 	decisions     []assignmentDecision

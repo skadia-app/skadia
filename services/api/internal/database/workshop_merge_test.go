@@ -2,6 +2,7 @@ package database
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -47,4 +48,13 @@ func (x workshopMergeTest) commit(changes ...WorkshopChange) WorkshopResult {
 		x.t.Fatalf("commit: %v %+v", err, p.Issues)
 	}
 	return result
+}
+
+func workshopIssueCodes(issues []WorkshopIssue) []string {
+	var codes []string
+	for _, issue := range issues {
+		codes = append(codes, issue.Code)
+	}
+	slices.Sort(codes)
+	return codes
 }
