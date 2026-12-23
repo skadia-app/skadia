@@ -8241,6 +8241,8 @@
         "stockCost": "Registrado en almacén",
         "mergedCosts": "Se han fusionado los apuntes duplicados",
         "empty": "No hay operaciones en esta selección.",
+        "details_one": "Detalles y corrección",
+        "details_other": "Detalles y corrección · {{count}} entradas",
         "showMore": "Mostrar {{count}} más",
         "movedTo": "a",
         "unchangedValues": "No cambió ningún dato mostrado.",
@@ -8256,8 +8258,13 @@
         "untitled": "Actividad"
       },
       "correction": {
+        "cancelTitle": "Anular operación",
+        "cancelHelp": "La vista previa comprueba toda la operación y sus efectos posteriores.",
         "readOnly": "Registrado como referencia",
-        "detachDriftedAnchor": "La corrección fija una fecha y retira el vínculo desactualizado con la actividad."
+        "detachDriftedAnchor": "La corrección fija una fecha y retira el vínculo desactualizado con la actividad.",
+        "loading": "Los datos de esta operación aún no se han cargado.",
+        "remains": "«{{name}}» permanece en tu inventario. Solo se anula el montaje.",
+        "remainAll": "Las {{count}} piezas permanecen en tu inventario. Solo se anula el montaje."
       },
       "route": {
         "loadFailed": "No se ha podido cargar."

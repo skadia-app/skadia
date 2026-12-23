@@ -8241,6 +8241,8 @@
         "stockCost": "Ans Lager gebucht",
         "mergedCosts": "Doppelte Buchungen wurden zusammengeführt",
         "empty": "Keine Vorgänge in dieser Auswahl.",
+        "details_one": "Details und Korrektur",
+        "details_other": "Details und Korrektur · {{count}} Einträge",
         "showMore": "{{count}} weitere anzeigen",
         "movedTo": "nach",
         "unchangedValues": "Keine angezeigte Angabe geändert.",
@@ -8256,8 +8258,13 @@
         "untitled": "Aktivität"
       },
       "correction": {
+        "cancelTitle": "Vorgang stornieren",
+        "cancelHelp": "Die Vorschau prüft den gesamten Vorgang und seine späteren Auswirkungen.",
         "readOnly": "Nur zur Nachverfolgung",
-        "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug."
+        "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug.",
+        "loading": "Die Angaben zu diesem Vorgang sind noch nicht geladen.",
+        "remains": "„{{name}}“ bleibt in deinem Bestand. Zurückgenommen wird nur die Montage.",
+        "remainAll": "Alle {{count}} Teile bleiben in deinem Bestand. Zurückgenommen wird nur die Montage."
       },
       "route": {
         "loadFailed": "Das konnte nicht geladen werden."

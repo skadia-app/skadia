@@ -8241,6 +8241,8 @@
         "stockCost": "Comptabilisé en stock",
         "mergedCosts": "Les écritures en double ont été fusionnées",
         "empty": "Aucune opération dans cette sélection.",
+        "details_one": "Détails et correction",
+        "details_other": "Détails et correction · {{count}} entrées",
         "showMore": "Afficher {{count}} de plus",
         "movedTo": "vers",
         "unchangedValues": "Aucune information affichée n’a changé.",
@@ -8256,8 +8258,13 @@
         "untitled": "Activité"
       },
       "correction": {
+        "cancelTitle": "Annuler l’opération",
+        "cancelHelp": "L’aperçu vérifie l’opération entière et ses effets ultérieurs.",
         "readOnly": "Enregistré à titre indicatif",
-        "detachDriftedAnchor": "La correction fixe une date et retire le lien obsolète avec l’activité."
+        "detachDriftedAnchor": "La correction fixe une date et retire le lien obsolète avec l’activité.",
+        "loading": "Les données de cette opération ne sont pas encore chargées.",
+        "remains": "« {{name}} » reste dans ton stock. Seul le montage est annulé.",
+        "remainAll": "Les {{count}} pièces restent dans ton stock. Seul le montage est annulé."
       },
       "route": {
         "loadFailed": "Le chargement a échoué."

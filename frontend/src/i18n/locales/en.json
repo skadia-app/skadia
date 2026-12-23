@@ -8241,6 +8241,8 @@
         "stockCost": "Booked to stock",
         "mergedCosts": "Duplicate bookings were merged",
         "empty": "No operations in this selection.",
+        "details_one": "Details and correction",
+        "details_other": "Details and correction · {{count}} entries",
         "showMore": "Show {{count}} more",
         "movedTo": "to",
         "unchangedValues": "No displayed detail changed.",
@@ -8256,8 +8258,13 @@
         "untitled": "Activity"
       },
       "correction": {
+        "cancelTitle": "Cancel operation",
+        "cancelHelp": "The preview checks the entire operation and its later effects.",
         "readOnly": "Recorded for reference",
-        "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link."
+        "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link.",
+        "loading": "The details of this operation have not loaded yet.",
+        "remains": "“{{name}}” stays in your inventory. Only the mounting is undone.",
+        "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone."
       },
       "route": {
         "loadFailed": "This could not be loaded."

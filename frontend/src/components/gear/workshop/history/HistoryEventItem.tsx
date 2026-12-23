@@ -1,24 +1,37 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { WorkshopOperation } from '@/api/workshop'
 import { formatChangeInstant } from '../dates'
 import { linkClass, mutedClass } from '../controls'
-import { HistoryOperationFacts, OperationIcon, type FactProps } from './HistoryFacts'
+import { HistoryOperationFacts, OperationIcon, OperationTitle, OperationTarget, type FactProps } from './HistoryFacts'
 import type { HistoryEvent } from './historyEvents'
+import { historyEditability } from './historyModel'
+import type { HistoryEdit } from './types'
 
 // Some requests record many entries; the rest opens on request.
 const shownEntries = 4
 
 type EventProps = FactProps & {
   event: HistoryEvent
+  focusId?: string
+  onEdit: (edit: HistoryEdit) => void
 }
 
-/** One change with what it did. */
-export function HistoryEventItem({ event, ...props }: EventProps) {
+/** One change with what it did. Its versions, order and corrections sit in the details. */
+export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProps) {
   const { t, i18n } = useTranslation()
   const { operations, at } = event
   const lead = operations[0]
   const single = operations.length === 1
+  const focused = !single && operations.some(operation => operation.id === focusId)
+  const [open, setOpen] = useState(focused)
   const [all, setAll] = useState(false)
+  const [followed, setFollowed] = useState(focusId)
+  // Open before the page moves the focus to an entry inside the details.
+  if (followed !== focusId) {
+    setFollowed(focusId)
+    if (focused) setOpen(true)
+  }
   const hidden = all ? 0 : Math.max(0, operations.length - shownEntries)
   const limit = all ? undefined : shownEntries
 
@@ -42,7 +55,57 @@ export function HistoryEventItem({ event, ...props }: EventProps) {
             {t('workshop.history.event.showMore', { count: hidden })}
           </button>
         )}
+        <details open={open} onToggle={toggle => setOpen(toggle.currentTarget.open)}>
+          <summary className={`w-fit ${linkClass}`}>
+            {t('workshop.history.event.details', { count: operations.length })}
+          </summary>
+          <ul className="mt-2 space-y-3 border-s border-neutral-200 ps-3 dark:border-neutral-800">
+            {operations.map(operation => (
+              <li
+                key={operation.id}
+                className="space-y-1 rounded focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+                data-operation={single ? undefined : operation.id}
+                tabIndex={single ? undefined : -1}
+              >
+                {!single && (
+                  <p className="flex flex-wrap gap-x-2">
+                    <span className="font-medium">
+                      <OperationTitle operation={operation} />
+                    </span>
+                    <OperationTarget operation={operation} {...props} />
+                  </p>
+                )}
+                <p className={`flex flex-wrap gap-x-2 empty:hidden ${mutedClass}`}>
+                  {(!single || operation.order > 1) && (
+                    <span>{t('workshop.history.event.order', { order: operation.order })}</span>
+                  )}
+                  {operation.supersedes && <span>{t('workshop.history.event.corrected')}</span>}
+                </p>
+                <OperationActions operation={operation} onEdit={onEdit} />
+              </li>
+            ))}
+          </ul>
+        </details>
       </div>
     </li>
+  )
+}
+
+function OperationActions({
+  operation,
+  onEdit,
+}: Pick<EventProps, 'onEdit'> & {
+  operation: WorkshopOperation
+}) {
+  const { t } = useTranslation()
+  const editability = historyEditability(operation)
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {editability !== 'recorded' && (
+        <button type="button" className={linkClass} onClick={() => onEdit({ operation, mode: 'cancel' })}>
+          {t('workshop.history.actions.cancelOperation')}
+        </button>
+      )}
+    </div>
   )
 }

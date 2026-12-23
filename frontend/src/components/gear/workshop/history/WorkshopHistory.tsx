@@ -1,11 +1,13 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { mutedClass, secondaryClass } from '../controls'
+import { CorrectionDialog } from './CorrectionDialog'
 import { HistoryEventItem } from './HistoryEventItem'
 import { historyEvents } from './historyEvents'
-import type { WorkshopHistoryProps } from './types'
+import type { WorkshopHistoryProps, HistoryEdit } from './types'
 
 export function WorkshopHistory(props: WorkshopHistoryProps) {
   const account = useCurrentUserId()
@@ -20,9 +22,15 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   const { t } = useTranslation()
   const { view, hasMore, onLoadMore } = props
   const operations = props.operations ?? view.operations ?? []
+  const [editor, setEditor] = useState<HistoryEdit | null>(null)
   const operationList = useRef<HTMLUListElement>(null)
   const focusedNode = useRef<HTMLElement | null>(null)
   const events = historyEvents(operations, { batches: view.batches })
+
+  function changeEditor(next: HistoryEdit | null) {
+    setEditor(next)
+    props.onEditingChange?.(next)
+  }
 
   useEffect(() => {
     const id = props.focusId
@@ -47,7 +55,13 @@ function HistoryPanel(props: WorkshopHistoryProps) {
           className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800"
         >
           {events.map(event => (
-            <HistoryEventItem {...props} key={event.key} event={event} priorIdentities={view.priorIdentities} />
+            <HistoryEventItem
+              {...props}
+              key={event.key}
+              event={event}
+              priorIdentities={view.priorIdentities}
+              onEdit={changeEditor}
+            />
           ))}
         </ul>
       ) : (
@@ -63,6 +77,11 @@ function HistoryPanel(props: WorkshopHistoryProps) {
           {t(props.loadingMore?.operations ? 'workshop.parts.loading' : 'workshop.history.actions.more')}
         </button>
       )}
+      {editor &&
+        createPortal(
+          <CorrectionDialog {...props} operation={editor.operation} onClose={() => changeEditor(null)} />,
+          document.body,
+        )}
     </section>
   )
 }

@@ -69,6 +69,9 @@ function show(props: Partial<WorkshopHistoryProps>) {
 
 beforeEach(() => {})
 
+const dialog = () => within(screen.getByRole('dialog'))
+const button = (name: string) => screen.getByRole('button', { name })
+
 describe('Workshop history', () => {
   it('lists each operation with an icon for its kind and the time in a column of its own', () => {
     const reading = operation({
@@ -168,6 +171,13 @@ describe('Workshop history', () => {
     expect(screen.getByText('Gruppe aufgelöst')).toBeVisible()
   })
 
+  it('offers neither a correction nor a cancellation for an entry the server calls permanent', () => {
+    show({ operations: [operation({ kind: 'merge', data: {}, final: true })] })
+    expect(document.querySelector('[data-operation]')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
   it('shows a transfer as one operation with references to both parts and its destination', () => {
     const transfer = operation({
       kind: 'move',
@@ -180,5 +190,30 @@ describe('Workshop history', () => {
     expect(screen.getByText('Vorne')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: 'Fahrrad' })[0])
     expect(onTargetSelect).toHaveBeenCalledWith(gear)
+  })
+
+  it('keeps a corrected entry in the event it was recorded with and opens the event for a linked entry', () => {
+    const work = operation({ requestId: 'correction', supersedes: 'first' })
+    const cost = operation({ id: 'cost', kind: 'cost', data: {} })
+    show({
+      section: 'operations',
+      operations: [work, cost],
+      view: { now: later, batches: { operation: 'original-batch' } },
+      focusId: 'cost',
+    })
+    expect(document.querySelectorAll('[data-event]')).toHaveLength(1)
+    expect(document.querySelector('[data-event] details')).toHaveAttribute('open')
+    expect(document.querySelector('[data-operation="cost"]')).toHaveFocus()
+  })
+
+  it('names the mounted part that stays in the inventory when its mounting is cancelled', () => {
+    const swap = operation({
+      kind: 'move',
+      data: { moves: [{ partId: target.id }, { partId: parent.id, gearId: gear.id, slot: 'front' }] },
+    })
+    show({ operations: [swap], section: 'operations' })
+    fireEvent.click(button('Stornieren'))
+    expect(dialog().getByText(/^„Laufrad“ bleibt in deinem Bestand/)).toBeTruthy()
+    expect(dialog().queryByText(/^„Füllung/)).toBeNull()
   })
 })

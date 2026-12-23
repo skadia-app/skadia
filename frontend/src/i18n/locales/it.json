@@ -8241,6 +8241,8 @@
         "stockCost": "Registrato a magazzino",
         "mergedCosts": "Le registrazioni duplicate sono state unite",
         "empty": "Nessuna operazione in questa selezione.",
+        "details_one": "Dettagli e correzione",
+        "details_other": "Dettagli e correzione · {{count}} voci",
         "showMore": "Mostra altri {{count}}",
         "movedTo": "verso",
         "unchangedValues": "Nessun dato mostrato è cambiato.",
@@ -8256,8 +8258,13 @@
         "untitled": "Attività"
       },
       "correction": {
+        "cancelTitle": "Annulla l’operazione",
+        "cancelHelp": "L’anteprima controlla l’intera operazione e i suoi effetti successivi.",
         "readOnly": "Registrato come riferimento",
-        "detachDriftedAnchor": "La correzione registra un momento fisso e rimuove il collegamento obsoleto all’attività."
+        "detachDriftedAnchor": "La correzione registra un momento fisso e rimuove il collegamento obsoleto all’attività.",
+        "loading": "I dati di questa operazione non sono ancora caricati.",
+        "remains": "«{{name}}» resta nel tuo inventario. Viene annullato solo il montaggio.",
+        "remainAll": "Tutti i {{count}} componenti restano nel tuo inventario. Viene annullato solo il montaggio."
       },
       "route": {
         "loadFailed": "Caricamento non riuscito."
