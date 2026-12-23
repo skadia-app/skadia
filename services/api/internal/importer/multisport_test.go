@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -170,9 +171,11 @@ func TestMultisportRecordingDetection(t *testing.T) {
 			if status != "created" {
 				t.Fatalf("partial recording import = %s", status)
 			}
-			ids, err := e.db.GetFusionQueueActivities(e.ctx, e.user, 0)
-			if err != nil || !slices.Contains(ids, parentID) || !slices.Contains(ids, fullID) {
-				t.Fatalf("missing recording in queue: %v, %v", ids, err)
+			pass, err := e.db.LoadFusionPass(e.ctx, e.user, Tier2CompareVersion)
+			if err != nil || !slices.ContainsFunc(pass.Pairs, func(p database.FusionPair) bool {
+				return p.ActivityIDA == min(parentID, fullID) && p.ActivityIDB == max(parentID, fullID)
+			}) {
+				t.Fatalf("missing pair in the candidate search: %v, %v", pass.Pairs, err)
 			}
 			var pairs []model.PairData
 			for _, ref := range []string{parentID, fullID, legs[0].ID, legs[1].ID} {

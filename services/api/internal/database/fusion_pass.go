@@ -151,7 +151,6 @@ var fusionPairsSQL = `
 		SELECT DISTINCT LEAST(ref.id, partner.id) AS id_a, GREATEST(ref.id, partner.id) AS id_b
 		FROM refs ref
 		CROSS JOIN LATERAL (` + fusionPartnersSQL + `) partner
-		WHERE (SELECT count(*) FROM refs) >= 2
 	)
 	SELECT p.id_a::text, p.id_b::text FROM pairs p ORDER BY p.id_a, p.id_b`
 

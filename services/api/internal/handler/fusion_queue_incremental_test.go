@@ -95,14 +95,18 @@ func storedFusionCandidates(t *testing.T, db *database.DB, userID string) map[st
 func scanFusionCandidates(t *testing.T, db *database.DB, userID string) map[string]string {
 	t.Helper()
 	ctx := context.Background()
-	ids, err := db.GetFusionQueueActivities(ctx, userID, 0)
+	rows, err := db.Pool.Query(ctx, `
+		SELECT id::text FROM activities a
+		WHERE user_id = $1 AND has_gps
+		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships WHERE a.id IN (source_id, merged_id))`, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{}
-	if len(ids) < 2 {
-		return want
-	}
 	for _, id := range ids {
 		matches, err := importer.CheckTier2(ctx, db, userID, id, model.DefaultGPSDuplicateThreshold, model.DefaultFusionTimeWindowMin)
 		if err != nil {

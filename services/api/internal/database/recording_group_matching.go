@@ -133,17 +133,15 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 		return false, nil
 	}
 
-	var dismissed bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM fusion_candidates
-		 WHERE user_id = $1 AND dismissed_at IS NOT NULL
-		   AND activity_id_a = ANY($2::uuid[]) AND activity_id_b = ANY($2::uuid[])
-		   AND (activity_id_a = ANY($3::uuid[]) OR activity_id_b = ANY($3::uuid[])))`,
-		userID, usable, ungrouped).Scan(&dismissed); err != nil {
-		return false, fmt.Errorf("check for dismissed pairs: %w", err)
+	// The sets were built without dismissed pairs, so this one is new.
+	dismissed, err := dismissedPairs(ctx, tx, userID, usable)
+	if err != nil {
+		return false, err
 	}
-	if dismissed {
-		return false, nil
+	for pair := range dismissed {
+		if slices.Contains(ungrouped, pair.a) || slices.Contains(ungrouped, pair.b) {
+			return false, nil
+		}
 	}
 
 	if groupID != "" {
@@ -165,4 +163,35 @@ func (db *DB) groupMatchingSetTx(ctx context.Context, tx pgx.Tx, userID string, 
 		}
 	}
 	return true, nil
+}
+
+// dismissedPairs returns the pairs of the given activities that the user
+// dismissed, with the smaller id first. The result of a merge stands for its
+// sources: who dismissed a recording for one of them does not want it in a group
+// with the result either.
+func dismissedPairs(ctx context.Context, q Querier, userID string, activityIDs []string) (map[fusionPairKey]bool, error) {
+	rows, err := q.Query(ctx, `
+		WITH RECURSIVE part AS (
+			SELECT id, id AS member FROM unnest($2::uuid[]) AS id
+			UNION
+			SELECT fm.source_id, part.member
+			  FROM part JOIN activity_fusion_memberships fm ON fm.merged_id = part.id AND fm.user_id = $1
+		)
+		SELECT DISTINCT LEAST(a.member, b.member)::text, GREATEST(a.member, b.member)::text
+		  FROM fusion_candidates fc
+		  JOIN part a ON a.id = fc.activity_id_a
+		  JOIN part b ON b.id = fc.activity_id_b AND b.member <> a.member
+		 WHERE fc.user_id = $1::uuid::text AND fc.dismissed_at IS NOT NULL`, userID, activityIDs)
+	pairs := make(map[fusionPairKey]bool)
+	if err == nil {
+		var key fusionPairKey
+		_, err = pgx.ForEachRow(rows, []any{&key.a, &key.b}, func() error {
+			pairs[key] = true
+			return nil
+		})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load dismissed pairs: %w", err)
+	}
+	return pairs, nil
 }
