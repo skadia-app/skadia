@@ -265,6 +265,9 @@ func (e *Engine) importTable(
 			if exists {
 				// Keep subsequent local edits. Only new rows may restore deferred links.
 				idMap.Set(oldID, restored)
+				if result.workshop != nil {
+					result.workshop.know(spec.Name, oldID)
+				}
 				if componentIDs != nil {
 					componentIDs[normalizeIDKey(oldID)] = restored
 				}
@@ -330,6 +333,9 @@ func (e *Engine) importTable(
 
 		if shouldCommitRowState(spec, res) {
 			idMap.MergeFrom(rowIDMap)
+			if origins != nil && result.workshop != nil {
+				result.workshop.know(spec.Name, oldID)
+			}
 			if componentIDs != nil {
 				newID, _ := stringVal(prepared[spec.PKField])
 				componentIDs[normalizeIDKey(oldID)] = newID

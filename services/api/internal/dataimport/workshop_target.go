@@ -42,6 +42,8 @@ type workshopRestore struct {
 	reason string
 	// skipped counts the rows left out per table.
 	skipped map[string]int
+	// known holds, per table, the archive records the account holds.
+	known map[string]map[string]bool
 	// archive identifies the archive for the notice.
 	archive    string
 	exportedAt *time.Time
@@ -71,7 +73,7 @@ type workshopRestore struct {
 // the restore and do not count, so restoring the same archive again works.
 func (e *Engine) prepareWorkshopTarget(ctx context.Context, input ImportInput, archive *workshopArchive) (*workshopRestore, error) {
 	manifest := archive.manifest
-	plan := &workshopRestore{archive: archiveIdentity(manifest), skipped: map[string]int{}}
+	plan := &workshopRestore{archive: archiveIdentity(manifest), skipped: map[string]int{}, known: map[string]map[string]bool{}}
 	if !manifest.ExportedAt.IsZero() {
 		at := manifest.ExportedAt.UTC()
 		plan.exportedAt = &at

@@ -115,6 +115,12 @@ func (w usedWorkshop) archive(t *testing.T, edit map[string]func(row map[string]
 	return buildExportZip(t, zipBuildOpts{sourceUserID: w.owner, schemaMigration: currentSchemaMigration(t, w.pool), extraFiles: files})
 }
 
+// clear deletes the activities of owner, as before restoring them.
+func (w usedWorkshop) clear(t *testing.T, owner string) {
+	t.Helper()
+	w.exec(t, `DELETE FROM activities WHERE user_id=$1`, owner)
+}
+
 func (w usedWorkshop) restore(t *testing.T, archive, owner string) *ImportResult {
 	t.Helper()
 	result, err := newEngine(w.pool).RunImport(t.Context(), ImportInput{Source: openZipSource(t, archive), TargetUserID: owner})
@@ -134,6 +140,12 @@ func (w usedWorkshop) uses(t *testing.T, owner string) []string {
 	w.scan(t, &uses, `SELECT coalesce(array_agg(a.title||': '||g.name||' '||r.role_key ORDER BY a.title,g.name,r.role_key),'{}')
  FROM activity_gear_assignments r JOIN activities a ON a.id=r.activity_id JOIN gear g ON g.id=r.gear_id WHERE r.user_id=$1`, owner)
 	return uses
+}
+
+func (w usedWorkshop) commit(t *testing.T, kind, target string, data string) {
+	t.Helper()
+	commitWorkshopChanges(t, w.pool, w.owner, database.WorkshopChange{Kind: kind, At: time.Now().UTC().Truncate(time.Microsecond),
+		Target: database.WorkshopRef{Kind: "gear", ID: target}, Data: json.RawMessage(data)})
 }
 
 // Another writer adds equipment while a restore is running. The archive's
@@ -166,6 +178,162 @@ func TestWorkshopRestoreWithEquipmentAddedMeanwhile(t *testing.T) {
 	w.scan(t, &ride, `INSERT INTO activities(user_id,title,sport_type,started_at,distance_m,source) VALUES($1,'New','cycling',now(),1000,'manual') RETURNING id`, owner)
 	if _, err := w.db.UpdateActivity(ctx, ride, owner, &model.ActivityUpdate{GearID: json.RawMessage(`"` + late + `"`)}); err != nil {
 		t.Fatalf("assign the added equipment: %v", err)
+	}
+}
+
+// A ride on equipment that was retired by then is a contradiction for the
+// review. Restoring it again neither stops nor drops the assignment.
+func TestWorkshopRestoreAgainKeepsContradictingAssignment(t *testing.T) {
+	w := newUsedWorkshop(t, testDB(t), time.Now().UTC().AddDate(0, 0, -20))
+	archive := w.archive(t, nil, nil)
+	w.clear(t, w.owner)
+	other := createTestUser(t, w.pool)
+	w.restore(t, archive, other)
+	w.clear(t, other)
+	for _, owner := range []string{w.owner, other} {
+		result := w.restore(t, archive, owner)
+		if uses := w.uses(t, owner); !slices.Equal(uses, []string{"Morning: Tour primary"}) || result.WorkshopNotice != "" {
+			t.Fatalf("same account %v: uses %v, notice %q", owner == w.owner, uses, result.WorkshopNotice)
+		}
+		view, err := w.db.WorkshopView(t.Context(), owner, database.WorkshopQuery{Section: "conflicts"})
+		if err != nil || len(view.Conflicts) != 1 {
+			t.Fatalf("contradictions %d: %v", len(view.Conflicts), err)
+		}
+	}
+}
+
+// The account's history went on after the export. It includes the archive's
+// history, so nothing is missing and everything about its equipment returns.
+func TestWorkshopRestoreEarlierExportOfSameHistory(t *testing.T) {
+	w := newUsedWorkshop(t, testDB(t), time.Time{})
+	archive := w.archive(t, nil, nil)
+	w.commit(t, "status", w.tour, `{"state":"stored"}`)
+	w.clear(t, w.owner)
+	w.exec(t, `DELETE FROM gear_documents WHERE user_id=$1`, w.owner)
+	w.exec(t, `DELETE FROM bike_setups WHERE gear_id=$1`, w.tour)
+	result := w.restore(t, archive, w.owner)
+	if result.WorkshopNotice != "" {
+		t.Fatalf("notice %q", result.WorkshopNotice)
+	}
+	if uses := w.uses(t, w.owner); !slices.Equal(uses, []string{"Morning: Tour primary"}) {
+		t.Fatalf("uses %v", uses)
+	}
+	var documents, setups, operations int
+	var state string
+	var distance float64
+	if err := w.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM gear_documents WHERE gear_id=g.id),(SELECT count(*) FROM bike_setups WHERE gear_id=g.id),
+ (SELECT count(*) FROM workshop_operations WHERE user_id=g.user_id),g.status,g.total_distance_m FROM gear g WHERE g.id=$1`, w.tour).Scan(&documents, &setups, &operations, &state, &distance); err != nil {
+		t.Fatal(err)
+	}
+	if documents != 1 || setups != 1 || operations != 2 || state != "stored" || distance != 10000 {
+		t.Fatalf("documents %d, setups %d, operations %d, state %s, distance %v", documents, setups, operations, state, distance)
+	}
+}
+
+// The archive's history went on after the account's. The account keeps its
+// history; rides and documents of equipment it holds return all the same,
+// those of other equipment stay out and are counted.
+func TestWorkshopRestoreDifferentHistoryKeepsLinks(t *testing.T) {
+	w := newUsedWorkshop(t, testDB(t), time.Time{})
+	owner := createTestUser(t, w.pool)
+	w.restore(t, w.archive(t, nil, nil), owner)
+	w.clear(t, owner)
+	w.exec(t, `DELETE FROM gear_documents WHERE user_id=$1`, owner)
+
+	created := commitWorkshopChanges(t, w.pool, w.owner, database.WorkshopChange{Kind: "create", At: time.Now().UTC().Truncate(time.Microsecond),
+		Target: database.WorkshopRef{Kind: "gear", LocalRef: "g"}, Data: json.RawMessage(`{"identity":{"typeKey":"bike","scope":"bike","name":"Cargo"}}`)})
+	cargo := created.References["g"].ID
+	w.ride(t, "Shopping", cargo, "")
+	w.exec(t, `INSERT INTO gear_documents(user_id,gear_id,doc_type,title,original_filename,content_type,file_size_bytes) VALUES($1,$2,'invoice','Cargo','cargo.pdf','application/pdf',10)`, w.owner, cargo)
+	for _, removed := range []string{w.race, cargo} {
+		w.exec(t, `INSERT INTO activity_gear_removals(activity_id,gear_id) SELECT id,$2 FROM activities WHERE user_id=$1 AND title='Morning'`, w.owner, removed)
+	}
+
+	result := w.restore(t, w.archive(t, nil, nil), owner)
+	if result.WorkshopNotice != database.WorkshopRestoreHistoryDiffers {
+		t.Fatalf("notice %q", result.WorkshopNotice)
+	}
+	if uses := w.uses(t, owner); !slices.Equal(uses, []string{"Morning: Tour primary"}) {
+		t.Fatalf("uses %v", uses)
+	}
+	var documents []string
+	w.scan(t, &documents, `SELECT array_agg(title) FROM gear_documents WHERE user_id=$1`, owner)
+	if !slices.Equal(documents, []string{"Invoice"}) {
+		t.Fatalf("documents %v", documents)
+	}
+	var removals []string
+	w.scan(t, &removals, `SELECT coalesce(array_agg(a.title||': '||g.name),'{}') FROM activity_gear_removals r
+ JOIN activities a ON a.id=r.activity_id JOIN gear g ON g.id=r.gear_id WHERE a.user_id=$1`, owner)
+	if !slices.Equal(removals, []string{"Morning: Race"}) {
+		t.Fatalf("removals %v", removals)
+	}
+	var skipped map[string]int
+	w.scan(t, &skipped, `SELECT details->'skipped' FROM workshop_restore_notices WHERE user_id=$1 AND dismissed_at IS NULL`, owner)
+	if skipped["gear"] != 1 || skipped["activity_gear_assignments"] != 1 || skipped["activity_gear_removals"] != 1 || skipped["gear_documents"] != 1 || skipped["gear_components"] != 0 {
+		t.Fatalf("skipped %v", skipped)
+	}
+}
+
+// Equipment merged after the export takes the restored rides and documents
+// of the merged record, as the merge did with those it found.
+func TestWorkshopRestoreFollowsLaterMerge(t *testing.T) {
+	w := newUsedWorkshop(t, testDB(t), time.Time{})
+	w.ride(t, "Relay", w.tour, w.race)
+	contradicting := w.ride(t, "Triathlon", w.race, w.tour)
+	w.exec(t, `UPDATE activity_gear_assignments SET distance_m_override=CASE role_key WHEN 'primary' THEN 6000 ELSE 4000 END WHERE activity_id=$1`, contradicting)
+	archive := w.archive(t, nil, nil)
+	w.clear(t, w.owner)
+	w.exec(t, `DELETE FROM gear_documents WHERE user_id=$1`, w.owner)
+	w.exec(t, `DELETE FROM bike_setups WHERE gear_id=$1`, w.tour)
+	w.commit(t, "merge", w.tour, `{"primaryId":"`+w.race+`"}`)
+
+	result := w.restore(t, archive, w.owner)
+	if uses := w.uses(t, w.owner); !slices.Equal(uses, []string{"Morning: Race primary", "Relay: Race primary", "Triathlon: Race primary"}) {
+		t.Fatalf("uses %v", uses)
+	}
+	var document, setup string
+	var distance float64
+	w.scan(t, &setup, `SELECT s.gear_id::text FROM bike_setups s JOIN gear g ON g.id=s.gear_id WHERE g.user_id=$1`, w.owner)
+	w.scan(t, &document, `SELECT gear_id::text FROM gear_documents WHERE user_id=$1`, w.owner)
+	w.scan(t, &distance, `SELECT total_distance_m FROM gear WHERE id=$1`, w.race)
+	if document != w.race || setup != w.race || distance != 26000 {
+		t.Fatalf("document at %s, setup at %s, distance %v", document, setup, distance)
+	}
+	if !slices.ContainsFunc(result.Warnings, func(s string) bool { return strings.HasPrefix(s, "1 activity assignment(s) not restored") }) {
+		t.Fatalf("warnings %v", result.Warnings)
+	}
+}
+
+// Equipment converted to a part after the export is no longer ridden. Its
+// document returns at the part.
+func TestWorkshopRestoreFollowsLaterConversion(t *testing.T) {
+	var spare string
+	w := newUsedWorkshop(t, testDB(t), time.Time{}, func(w usedWorkshop) {
+		w.scan(t, &spare, `INSERT INTO gear(user_id,name,type,scope,status) VALUES($1,'Spare chain','bike.chain','bike','active') RETURNING id`, w.owner)
+		w.exec(t, `INSERT INTO gear_documents(user_id,gear_id,doc_type,title,original_filename,content_type,file_size_bytes) VALUES($1,$2,'invoice','Spare','spare.pdf','application/pdf',10)`, w.owner, spare)
+		w.exec(t, `INSERT INTO bike_setups(gear_id,name) VALUES($1,'Odd')`, spare)
+		w.ride(t, "Evening", spare, "")
+	})
+	archive := w.archive(t, nil, nil)
+	w.clear(t, w.owner)
+	w.exec(t, `DELETE FROM gear_documents WHERE user_id=$1`, w.owner)
+	w.exec(t, `DELETE FROM bike_setups WHERE gear_id=$1`, spare)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	converted := commitWorkshopChanges(t, w.pool, w.owner,
+		database.WorkshopChange{Kind: "create", At: at, Target: database.WorkshopRef{Kind: "part", LocalRef: "p"}, Data: mustMarshalJSON(t, map[string]string{"sourceGearId": spare})},
+		database.WorkshopChange{Kind: "conversion", At: at, Order: 1, Target: database.WorkshopRef{Kind: "gear", ID: spare}, Data: json.RawMessage(`{"conversion":{"action":"convert","partId":"p"}}`)})
+
+	result := w.restore(t, archive, w.owner)
+	if uses := w.uses(t, w.owner); !slices.Equal(uses, []string{"Morning: Tour primary"}) {
+		t.Fatalf("uses %v", uses)
+	}
+	var document string
+	w.scan(t, &document, `SELECT component_id::text FROM gear_documents WHERE user_id=$1 AND title='Spare'`, w.owner)
+	if document != converted.References["p"].ID {
+		t.Fatalf("document at %s", document)
+	}
+	if !slices.ContainsFunc(result.Warnings, func(s string) bool { return strings.HasPrefix(s, "1 activity assignment(s) not restored") }) {
+		t.Fatalf("warnings %v", result.Warnings)
 	}
 }
 
