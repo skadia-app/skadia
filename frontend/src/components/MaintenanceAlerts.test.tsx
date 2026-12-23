@@ -63,6 +63,93 @@ describe('MaintenanceAlerts', () => {
     vi.clearAllMocks()
   })
 
+  it('asks to clarify a value from earlier records instead of calling it due', async () => {
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
+      {
+        interval_id: 'i3',
+        gear_id: 'g2',
+        gear_name: 'Tourenrad',
+        component_id: 'c3',
+        component_name: 'Kette',
+        interval_name: 'Tauschen',
+        interval_type: 'distance_m',
+        is_overdue: false,
+        current_value: 620000,
+        threshold_value: 500000,
+        unconfirmed: true,
+      },
+    ])
+    renderAlerts()
+    expect(await screen.findByRole('link', { name: /Kette/ })).toHaveTextContent('Stand klären')
+    expect(screen.queryByText('Bald fällig')).toBeNull()
+  })
+
+  it('names the stock for parts without equipment and links to them there', async () => {
+    await i18n.changeLanguage('de')
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
+      {
+        interval_id: 'i4',
+        gear_id: '',
+        gear_name: '',
+        component_id: 'c4',
+        component_name: 'Kette',
+        interval_name: 'Wachsen',
+        interval_type: 'distance_m',
+        is_overdue: true,
+        current_value: 620000,
+        threshold_value: 500000,
+      },
+    ])
+    renderAlerts()
+    expect(await screen.findByRole('heading', { name: 'Im Lager' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Kette/ })).toHaveAttribute('href', '/gear?tab=inventory&component=c4')
+  })
+
+  it('names work on the equipment itself, its date or unit, and links to its maintenance plan', async () => {
+    await i18n.changeLanguage('de')
+    userPrefs.locale = 'de'
+    const alert = {
+      interval_id: 'yearly',
+      gear_id: 'g1',
+      gear_name: 'Tourenrad',
+      component_id: '',
+      component_name: '',
+      interval_name: 'Jahresservice',
+      interval_type: 'deadline',
+      is_overdue: true,
+      current_value: 0,
+      threshold_value: 0,
+      due_on: '2026-05-12',
+    }
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
+      alert,
+      { ...alert, interval_id: 'soon', interval_name: 'Lagerservice', is_overdue: false, due_on: '2026-08-01' },
+      {
+        ...alert,
+        interval_id: 'pads',
+        interval_name: 'Belagstärke',
+        interval_type: 'pad_thickness',
+        current_value: 0.8,
+        threshold_value: 1,
+        due_on: undefined,
+        unit: 'mm',
+      },
+    ])
+    try {
+      renderAlerts()
+      const yearly = await screen.findByRole('link', { name: /Jahresservice/ })
+      expect(yearly).toHaveTextContent('TourenradJahresservice: 12.05.2026Wartung fällig')
+      expect(yearly).toHaveAttribute('href', '/gear/g1?tab=wear&care=tasks&focus=yearly&careFilter=all')
+      const soon = screen.getByRole('link', { name: /Lagerservice/ })
+      expect(soon).toHaveTextContent('01.08.2026Bald fällig')
+      const pads = screen.getByRole('link', { name: /Belagstärke/ })
+      expect(pads).toHaveTextContent('Belagstärke: 0,8 mm / 1 mmVerschleißgrenze erreicht')
+      expect(pads).toHaveAttribute('href', '/gear/g1?tab=wear&care=measurements&focus=pads&careFilter=all')
+    } finally {
+      userPrefs.locale = 'en'
+    }
+  })
+
   it('groups alerts by gear, links each row to the affected component, and formats metric units', async () => {
     renderAlerts()
 
@@ -136,6 +223,54 @@ describe('MaintenanceAlerts', () => {
     const cassette = await screen.findByRole('link', { name: /Test cassette/ })
     expect(cassette).toHaveTextContent('1 hr / 1 min')
     expect(cassette).toHaveTextContent('Overdue by 59 min')
+  })
+
+  it('shows days and hours with the short units of the selected language', async () => {
+    await i18n.changeLanguage('de')
+    userPrefs.locale = 'de'
+    const alert = {
+      interval_id: 'i7',
+      gear_id: 'g1',
+      gear_name: 'Testrad',
+      component_id: 'c7',
+      component_name: 'Testkette',
+      interval_name: 'Kette prüfen',
+      interval_type: 'elapsed_days',
+      is_overdue: true,
+      current_value: 170,
+      threshold_value: 120,
+    }
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
+      alert,
+      {
+        ...alert,
+        interval_id: 'i8',
+        component_name: 'Testlager',
+        interval_type: 'moving_time_s',
+        current_value: 13 * 3600,
+        threshold_value: 10 * 3600,
+      },
+      {
+        ...alert,
+        interval_id: 'i9',
+        component_name: 'Testnabe',
+        interval_type: 'moving_time_s',
+        is_overdue: false,
+        current_value: 90 * 60,
+        threshold_value: 10 * 3600,
+      },
+    ])
+    try {
+      renderAlerts()
+      const chain = await screen.findByRole('link', { name: /Testkette/ })
+      expect(chain).toHaveTextContent('170 Tg. / 120 Tg.')
+      expect(chain).toHaveTextContent('50 Tg. überfällig')
+      expect(screen.getByRole('link', { name: /Testlager/ })).toHaveTextContent('13 Std. / 10 Std.')
+      // Hours keep a tenth like minutes do: 90 minutes are 1.5 hours, not 2.
+      expect(screen.getByRole('link', { name: /Testnabe/ })).toHaveTextContent('1,5 Std. / 10 Std.')
+    } finally {
+      userPrefs.locale = 'en'
+    }
   })
 
   it('requests alerts for the given scope and renders them', async () => {

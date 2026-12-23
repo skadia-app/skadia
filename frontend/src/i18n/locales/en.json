@@ -6578,6 +6578,9 @@
       "noLimit": "No change interval set"
     },
     "care": {
+      "states": {
+        "wearLimit": "Wear limit reached"
+      },
       "metrics": {
         "distance_m": "Distance",
         "moving_time_s": "Moving time",
@@ -6586,6 +6589,63 @@
         "elevation_loss_m": "Elevation loss",
         "use_days": "Days of use",
         "elapsed_days": "Calendar days"
+      },
+      "status": {
+        "progress": "{{value}} of {{limit}}",
+        "minimumProgress": "At least {{value}} of {{limit}}",
+        "remaining": "{{value}} remaining",
+        "maximumRemaining": "At most {{value}} remaining",
+        "minimumOverBy": "At least {{value}} over the limit",
+        "overBy": "{{value}} over the limit",
+        "otherConditions_one": "{{count}} more condition",
+        "otherConditions_other": "{{count}} more conditions",
+        "deadline": "Calendar deadline · {{date}}",
+        "calendarSince": "Calendar days count from {{date}}",
+        "noForecast": "Forecast unavailable",
+        "forecastBasis": "{{days}} eligible days and {{uses}} uses in 90 completed days as of {{asOf}}.",
+        "forecastMissing": "Still needed for a forecast: {{days}} days and {{uses}} uses.",
+        "inactiveForecast": "The forecast pauses while the target is out of active use.",
+        "rate": "Average {{value}} per day",
+        "unknownStart": "Confirm the task start to establish the counter.",
+        "invalidDefinition": "Review the imported interval.",
+        "measurementValue": "{{value}} {{unit}}",
+        "maximum": "Warning at {{value}} {{unit}} or above",
+        "minimum": "Warning at {{value}} {{unit}} or below",
+        "noLimit": "No wear limit.",
+        "readings_one": "{{count}} reading",
+        "readings_other": "{{count}} readings",
+        "workEntry": "Service entry",
+        "trend": "Trend of the recorded readings",
+        "unusedForecast": "No forecast – not used in the last 90 days",
+        "forecastRange": "around {{range}}, if usage stays the same",
+        "insufficientForecast": "Not enough uses yet for an estimate",
+        "estimateProgress": "About {{value}} of {{limit}}"
+      },
+      "rule": {
+        "single": "After {{limits}}",
+        "first": "After {{limits}}, whichever comes first",
+        "reminder": "Reminder {{leads}} earlier",
+        "silent": "No reminder beforehand"
+      },
+      "after": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}} of moving time",
+        "elevation_gain_m": "{{value}} of climbing",
+        "elevation_loss_m": "{{value}} of descent",
+        "activity_count_one": "{{value}} use",
+        "activity_count_other": "{{value}} uses",
+        "elapsed_days_one": "{{value}} day",
+        "elapsed_days_other": "{{value}} days"
+      },
+      "before": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}}",
+        "elevation_gain_m": "{{value}} of climbing",
+        "elevation_loss_m": "{{value}} of descent",
+        "activity_count_one": "{{value}} use",
+        "activity_count_other": "{{value}} uses",
+        "elapsed_days_one": "{{value}} day",
+        "elapsed_days_other": "{{value}} days"
       }
     },
     "editor": {
@@ -6644,6 +6704,9 @@
         "unknown": "Unknown position"
       },
       "unknownType": "Unknown part type"
+    },
+    "home": {
+      "inStock": "In storage"
     },
     "names": {
       "purchased": "bought {{date}}",
@@ -8363,7 +8426,8 @@
       "entryCount_other": "{{count}} entries",
       "due": "Maintenance due",
       "dueSoon": "Due soon",
-      "overdueBy": "Overdue by {{amount}}"
+      "overdueBy": "Overdue by {{amount}}",
+      "clarify": "Clarify status"
     },
     "gear": {
       "title": "Gear",

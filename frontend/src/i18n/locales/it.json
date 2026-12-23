@@ -6578,6 +6578,9 @@
       "noLimit": "Nessun intervallo di sostituzione impostato"
     },
     "care": {
+      "states": {
+        "wearLimit": "Soglia di usura raggiunta"
+      },
       "metrics": {
         "distance_m": "Distanza",
         "moving_time_s": "Tempo in movimento",
@@ -6586,6 +6589,63 @@
         "elevation_loss_m": "Dislivello negativo",
         "use_days": "Giorni di utilizzo",
         "elapsed_days": "Giorni di calendario"
+      },
+      "status": {
+        "progress": "{{value}} di {{limit}}",
+        "minimumProgress": "Almeno {{value}} di {{limit}}",
+        "remaining": "Mancano {{value}}",
+        "maximumRemaining": "Mancano al massimo {{value}}",
+        "minimumOverBy": "Almeno {{value}} oltre la soglia",
+        "overBy": "{{value}} oltre la soglia",
+        "otherConditions_one": "{{count}} altra condizione",
+        "otherConditions_other": "{{count}} altre condizioni",
+        "deadline": "Scadenza di calendario · {{date}}",
+        "calendarSince": "Giorni di calendario contati dal {{date}}",
+        "noForecast": "Previsione non disponibile",
+        "forecastBasis": "{{days}} giorni validi e {{uses}} utilizzi in 90 giorni completi al {{asOf}}.",
+        "forecastMissing": "Per una previsione mancano {{days}} giorni e {{uses}} utilizzi.",
+        "inactiveForecast": "La previsione è sospesa finché l’elemento non è in uso attivo.",
+        "rate": "In media {{value}} al giorno",
+        "unknownStart": "Conferma l’inizio dell’intervento per stabilire il contatore.",
+        "invalidDefinition": "Controlla l’intervallo importato.",
+        "measurementValue": "{{value}} {{unit}}",
+        "maximum": "Avviso da {{value}} {{unit}}",
+        "minimum": "Avviso a {{value}} {{unit}} o meno",
+        "noLimit": "Senza soglia di usura.",
+        "readings_one": "{{count}} misurazione",
+        "readings_other": "{{count}} misurazioni",
+        "workEntry": "Voce di manutenzione",
+        "trend": "Andamento delle misurazioni registrate",
+        "unusedForecast": "Nessuna previsione – non usato negli ultimi 90 giorni",
+        "forecastRange": "circa {{range}}, con utilizzo invariato",
+        "insufficientForecast": "Ancora troppo pochi utilizzi per una stima",
+        "estimateProgress": "Circa {{value}} di {{limit}}"
+      },
+      "rule": {
+        "single": "Dopo {{limits}}",
+        "first": "Dopo {{limits}}, a seconda di cosa si raggiunge prima",
+        "reminder": "Avviso {{leads}} prima",
+        "silent": "Senza avviso in anticipo"
+      },
+      "after": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}} in movimento",
+        "elevation_gain_m": "{{value}} di salita",
+        "elevation_loss_m": "{{value}} di discesa",
+        "activity_count_one": "{{value}} utilizzo",
+        "activity_count_other": "{{value}} utilizzi",
+        "elapsed_days_one": "{{value}} giorno",
+        "elapsed_days_other": "{{value}} giorni"
+      },
+      "before": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}}",
+        "elevation_gain_m": "{{value}} di salita",
+        "elevation_loss_m": "{{value}} di discesa",
+        "activity_count_one": "{{value}} utilizzo",
+        "activity_count_other": "{{value}} utilizzi",
+        "elapsed_days_one": "{{value}} giorno",
+        "elapsed_days_other": "{{value}} giorni"
       }
     },
     "editor": {
@@ -6644,6 +6704,9 @@
         "unknown": "Posizione sconosciuta"
       },
       "unknownType": "Tipo di componente sconosciuto"
+    },
+    "home": {
+      "inStock": "In magazzino"
     },
     "names": {
       "purchased": "acquistato il {{date}}",
@@ -8363,7 +8426,8 @@
       "entryCount_other": "{{count}} voci",
       "due": "Manutenzione dovuta",
       "dueSoon": "In scadenza",
-      "overdueBy": "Scaduta da {{amount}}"
+      "overdueBy": "Scaduta da {{amount}}",
+      "clarify": "Chiarisci lo stato"
     },
     "gear": {
       "title": "Attrezzatura",

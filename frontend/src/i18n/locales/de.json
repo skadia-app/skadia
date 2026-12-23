@@ -6578,6 +6578,9 @@
       "noLimit": "Kein Wechselintervall festgelegt"
     },
     "care": {
+      "states": {
+        "wearLimit": "Verschleißgrenze erreicht"
+      },
       "metrics": {
         "distance_m": "Distanz",
         "moving_time_s": "Bewegungszeit",
@@ -6586,6 +6589,63 @@
         "elevation_loss_m": "Abstieg",
         "use_days": "Einsatztage",
         "elapsed_days": "Kalendertage"
+      },
+      "status": {
+        "progress": "{{value}} von {{limit}}",
+        "minimumProgress": "Mindestens {{value}} von {{limit}}",
+        "remaining": "Noch {{value}}",
+        "maximumRemaining": "Höchstens noch {{value}}",
+        "minimumOverBy": "Mindestens {{value}} über dem Grenzwert",
+        "overBy": "{{value}} über dem Grenzwert",
+        "otherConditions_one": "{{count}} weitere Bedingung",
+        "otherConditions_other": "{{count}} weitere Bedingungen",
+        "deadline": "Kalenderfrist · {{date}}",
+        "calendarSince": "Kalendertage zählen ab {{date}}",
+        "noForecast": "Keine Prognose",
+        "forecastBasis": "{{days}} geeignete Tage und {{uses}} Einsätze in 90 abgeschlossenen Tagen, Stand {{asOf}}.",
+        "forecastMissing": "Für eine Prognose fehlen {{days}} Tage und {{uses}} Einsätze.",
+        "inactiveForecast": "Die Prognose ruht, solange das Ziel nicht aktiv eingesetzt wird.",
+        "rate": "Durchschnittlich {{value}} pro Tag",
+        "unknownStart": "Bestätige den Beginn der Aufgabe, um den Zähler festzulegen.",
+        "invalidDefinition": "Prüfe das übernommene Intervall.",
+        "measurementValue": "{{value}} {{unit}}",
+        "maximum": "Hinweis ab {{value}} {{unit}}",
+        "minimum": "Hinweis bei {{value}} {{unit}} oder weniger",
+        "noLimit": "Ohne Verschleißgrenze.",
+        "readings_one": "{{count}} Messwert",
+        "readings_other": "{{count}} Messwerte",
+        "workEntry": "Wartungseintrag",
+        "trend": "Verlauf der erfassten Messwerte",
+        "unusedForecast": "Keine Prognose – in den letzten 90 Tagen nicht genutzt",
+        "forecastRange": "ca. {{range}}, bei gleichbleibender Nutzung",
+        "insufficientForecast": "Noch zu wenig Einsätze für eine Schätzung",
+        "estimateProgress": "Etwa {{value}} von {{limit}}"
+      },
+      "rule": {
+        "single": "Nach {{limits}}",
+        "first": "Nach {{limits}}, je nachdem, was zuerst eintritt",
+        "reminder": "Erinnerung {{leads}} vorher",
+        "silent": "Ohne Erinnerung vorab"
+      },
+      "after": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}} in Bewegung",
+        "elevation_gain_m": "{{value}} Aufstieg",
+        "elevation_loss_m": "{{value}} Abstieg",
+        "activity_count_one": "{{value}} Einsatz",
+        "activity_count_other": "{{value}} Einsätzen",
+        "elapsed_days_one": "{{value}} Tag",
+        "elapsed_days_other": "{{value}} Tagen"
+      },
+      "before": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}}",
+        "elevation_gain_m": "{{value}} Aufstieg",
+        "elevation_loss_m": "{{value}} Abstieg",
+        "activity_count_one": "{{value}} Einsatz",
+        "activity_count_other": "{{value}} Einsätze",
+        "elapsed_days_one": "{{value}} Tag",
+        "elapsed_days_other": "{{value}} Tage"
       }
     },
     "editor": {
@@ -6644,6 +6704,9 @@
         "unknown": "Unbekannte Position"
       },
       "unknownType": "Unbekannter Teiletyp"
+    },
+    "home": {
+      "inStock": "Im Lager"
     },
     "names": {
       "purchased": "gekauft {{date}}",
@@ -8363,7 +8426,8 @@
       "entryCount_other": "{{count}} Einträge",
       "due": "Wartung fällig",
       "dueSoon": "Bald fällig",
-      "overdueBy": "{{amount}} überfällig"
+      "overdueBy": "{{amount}} überfällig",
+      "clarify": "Stand klären"
     },
     "gear": {
       "title": "Ausrüstung",
