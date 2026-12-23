@@ -135,6 +135,35 @@ func TestWorkshopRotationForLegacyGearWithoutLayout(t *testing.T) {
 	}
 }
 
+// Gear without a layout of its own refuses a new part that does not fit the
+// drive of its type, with the reason the preview can name.
+func TestWorkshopMountAtGearWithoutLayoutChecksSpeed(t *testing.T) {
+	db, _ := gearTestDB(t)
+	f := newTakeoverFixture(t, db)
+	f.exec(t, `UPDATE gear SET attributes='{"bike.speeds":12,"bike.drivetrain_type":"chain_derailleur"}' WHERE id=$1`, f.gear)
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	view, err := db.WorkshopView(t.Context(), f.owner, WorkshopQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for speeds, blocked := range map[string]bool{"11": true, "12": false} {
+		at := time.Now().UTC()
+		chain := WorkshopRef{Kind: "part", LocalRef: "chain"}
+		preview, err := db.PreviewWorkshop(t.Context(), f.owner, WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision, Changes: []WorkshopChange{
+			{Kind: "create", At: at, Order: 1, Target: chain, Data: json.RawMessage(`{"identity":{"typeKey":"bike.chain","name":"Chain","attributes":{"bike.speeds":` + speeds + `}}}`)},
+			{Kind: "move", At: at, Order: 2, Target: chain, Data: json.RawMessage(`{"moves":[{"partId":"chain","gearId":"` + f.gear + `","slot":"chain"}]}`)},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(preview.Issues) == 1 && preview.Issues[0].Code == "incompatibleSpeed" && preview.Issues[0].Severity == "blocking"; got != blocked || !blocked && len(preview.Issues) != 0 {
+			t.Errorf("%s speeds: %+v", speeds, preview.Issues)
+		}
+	}
+}
+
 // A chain that joins a rotation can bring its number of speeds in the same
 // change. The group then answers for gear without one, so swaps do not ask.
 func TestWorkshopRotationRecordsMissingSpeedOnce(t *testing.T) {

@@ -2,6 +2,7 @@ package database
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -56,5 +57,57 @@ func TestWorkshopDatedEditAndUndo(t *testing.T) {
 	submit(edit, WorkshopChange{Kind: "move", At: edit.At, Order: 1, Target: target, Data: data})
 	if read("").Part.Today.GearID != gear {
 		t.Fatal("mount after classification missing")
+	}
+}
+
+// The date and serial number recorded with the equipment stay through the
+// takeover and a later edit; the purchase booking keeps the day of its price.
+func TestWorkshopKeepsPurchaseDateAndSerialNumber(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	var tank, rejected string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear(user_id,name,type,scope,purchased_at,purchase_date,purchase_price,currency,attributes)
+ VALUES($1,'Tank','dive_tank','diving','2024-03-01','2024-02-20',150,'EUR','{"serial_number":"T-7"}') RETURNING id`, owner).Scan(&tank); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear(user_id,name,type,scope,review_status) VALUES($1,'Other','dive_tank','diving','rejected') RETURNING id`, owner).Scan(&rejected); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := db.RunWorkshopTakeover(ctx, owner, WorkshopTakeoverOptions{}); err != nil || result.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover %+v: %v", result, err)
+	}
+	view, err := db.WorkshopView(ctx, owner, WorkshopQuery{Gear: tank, Detail: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := view.Gear.Identity
+	if identity == nil || identity.PurchasedAt != "2024-03-01" || identity.SerialNumber != "T-7" {
+		t.Fatalf("identity %+v", identity)
+	}
+	var booked string
+	if err := db.Pool.QueryRow(ctx, `SELECT payload#>>'{legacy,evidence,costs,0,date}' FROM workshop_operations WHERE user_id=$1 AND kind='takeover'`, owner).Scan(&booked); err != nil || booked != "2024-02-20" {
+		t.Fatalf("booking date %q: %v", booked, err)
+	}
+	submit := func(id string) error {
+		r := WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision, Changes: []WorkshopChange{{Kind: "edit", At: time.Now().UTC(), Target: WorkshopRef{Kind: "gear", ID: id},
+			Data: json.RawMessage(`{"identity":{"name":"Tank 12 l","typeKey":"dive_tank","purchasedAt":"2024-03-01","serialNumber":"T-7"}}`)}}}
+		preview, err := db.PreviewWorkshop(ctx, owner, r)
+		if err != nil {
+			return err
+		}
+		r.Digest = preview.Digest
+		_, err = db.CommitWorkshop(ctx, owner, r)
+		return err
+	}
+	if err := submit(rejected); !errors.Is(err, ErrWorkshopTarget) {
+		t.Fatalf("changed a rejected proposal: %v", err)
+	}
+	if err := submit(tank); err != nil {
+		t.Fatal(err)
+	}
+	var name, purchased, serial string
+	if err := db.Pool.QueryRow(ctx, `SELECT name,purchased_at::text,attributes->>'serial_number' FROM gear WHERE id=$1`, tank).Scan(&name, &purchased, &serial); err != nil ||
+		name != "Tank 12 l" || purchased != "2024-03-01" || serial != "T-7" {
+		t.Fatalf("stored %q %q %q: %v", name, purchased, serial, err)
 	}
 }

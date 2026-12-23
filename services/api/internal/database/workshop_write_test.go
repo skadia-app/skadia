@@ -176,3 +176,45 @@ func TestWorkshopPreviewWithoutComponents(t *testing.T) {
 		t.Fatalf("expected stale first preview, got %v", err)
 	}
 }
+
+// Different changes confirmed at the same time are checked against the same
+// revision: one is recorded, the others are reported as outdated.
+func TestWorkshopConcurrentConfirmations(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	ctx := t.Context()
+	f.run(t, WorkshopTakeoverOptions{})
+	requests := make([]WorkshopRequest, 4)
+	for i := range requests {
+		view, err := db.WorkshopView(ctx, f.owner, WorkshopQuery{Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requests[i] = WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision, Changes: []WorkshopChange{
+			{Kind: "status", At: time.Now().UTC(), Target: WorkshopRef{Kind: "gear", ID: f.gear}, Data: json.RawMessage(`{"state":"stored"}`)},
+		}}
+		preview, err := db.PreviewWorkshop(ctx, f.owner, requests[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		requests[i].Digest = preview.Digest
+	}
+	errs := make([]error, len(requests))
+	var wg sync.WaitGroup
+	for i := range requests {
+		wg.Go(func() { _, errs[i] = db.CommitWorkshop(ctx, f.owner, requests[i]) })
+	}
+	wg.Wait()
+	saved := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			saved++
+		case !errors.Is(err, ErrWorkshopStale) && !errors.Is(err, ErrWorkshopBusy):
+			t.Errorf("concurrent change: %v", err)
+		}
+	}
+	if saved != 1 || f.operations(t) != 2 {
+		t.Fatalf("saved %d changes, %d operations: %v", saved, f.operations(t), errs)
+	}
+}
