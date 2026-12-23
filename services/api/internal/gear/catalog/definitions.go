@@ -75,6 +75,61 @@ type TaskCondition struct {
 	Lead   *int    `yaml:"lead" json:"lead,omitempty"`
 }
 
+// WorkshopTemplate describes optional positions for one gear or assembly
+// type. AttributeKeys are the inputs used when applying this template.
+type WorkshopTemplate struct {
+	Key           string            `yaml:"key" json:"key"`
+	Labels        Labels            `yaml:"labels" json:"labels"`
+	GearType      string            `yaml:"gear_type" json:"gearType,omitempty"`
+	ComponentType string            `yaml:"component_type" json:"componentType,omitempty"`
+	AttributeKeys []string          `yaml:"attribute_keys" json:"attributeKeys,omitempty"`
+	Metrics       []string          `yaml:"metrics" json:"metrics,omitempty"`
+	Tasks         []TaskDefault     `yaml:"tasks" json:"tasks,omitempty"`
+	Groups        map[string]Labels `yaml:"groups" json:"groups,omitempty"`
+	Slots         []WorkshopSlot    `yaml:"slots" json:"slots"`
+}
+
+// WorkshopSlot is one position. Alternative identifies mutually exclusive
+// choices at this parent.
+type WorkshopSlot struct {
+	Key            string          `yaml:"key" json:"key"`
+	Labels         Labels          `yaml:"labels" json:"labels,omitempty"`
+	ComponentType  string          `yaml:"component_type" json:"componentType"`
+	Group          string          `yaml:"group" json:"group,omitempty"`
+	Alternative    string          `yaml:"alternative" json:"alternative,omitempty"`
+	When           []SlotCondition `yaml:"when" json:"when,omitempty"`
+	SpeedAttribute string          `yaml:"speed_attribute" json:"speedAttribute,omitempty"`
+}
+
+type SlotCondition struct {
+	Ref            string   `yaml:"ref" json:"ref"`
+	Values         []string `yaml:"values" json:"values"`
+	OptionalValues []string `yaml:"optional_values" json:"optionalValues,omitempty"`
+}
+
+// Availability combines conditions with AND. Missing inputs leave the
+// choice open unless another condition already rules out the position.
+func (s WorkshopSlot) Availability(values map[string]string) string {
+	result := "offered"
+	for _, c := range s.When {
+		if v := values[c.Ref]; v == "" || slices.Contains(c.OptionalValues, v) {
+			result = "optional"
+		} else if !slices.Contains(c.Values, v) {
+			return "excluded"
+		}
+	}
+	return result
+}
+
+func (t WorkshopTemplate) Slot(key string) (WorkshopSlot, bool) {
+	for _, slot := range t.Slots {
+		if slot.Key == key {
+			return slot, true
+		}
+	}
+	return WorkshopSlot{}, false
+}
+
 // Inherit fills missing defaults without changing either source. Named
 // measurements and tasks are independently replaceable by stable key.
 func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {

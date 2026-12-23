@@ -204,6 +204,11 @@ export function typeAncestry<T extends { parentKey?: string }>(types: ReadonlyMa
   return result
 }
 
+/** Whether equipment with this assignment role takes parts; supplies and sensors do not. */
+export function holdsParts(assignmentRole: string | undefined): boolean {
+  return assignmentRole !== 'consumable' && assignmentRole !== 'sensor'
+}
+
 // ── Option set resolution (supports future extends chain) ─────────────────────
 
 export function optionSetOptions(schema: GearSchema, optionSetKey: string | undefined): OptionValue[] {

@@ -29,6 +29,10 @@
       "type": "array",
       "items": {"$ref": "#/$defs/gear_type"}
     },
+    "templates": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/workshop_template"}
+    },
     "component_types": {
       "type": "array",
       "items": {"$ref": "#/$defs/component_type"}
@@ -316,6 +320,53 @@
               "metric": {"$ref": "#/$defs/key"},
               "limit": {"type": "number", "exclusiveMinimum": 0},
               "lead": {"type": "integer", "minimum": 1}
+            }
+          }
+        }
+      }
+    },
+    "workshop_template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "labels", "slots"],
+      "oneOf": [{"required": ["gear_type"]}, {"required": ["component_type"]}],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "labels": {"$ref": "#/$defs/workshop_labels"},
+        "gear_type": {"$ref": "#/$defs/key"},
+        "component_type": {"$ref": "#/$defs/key"},
+        "attribute_keys": {"$ref": "#/$defs/keys"},
+        "metrics": {"$ref": "#/$defs/keys"},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/task_default"}},
+        "groups": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/key"},
+          "additionalProperties": {"$ref": "#/$defs/workshop_labels"}
+        },
+        "slots": {"type": "array", "items": {"$ref": "#/$defs/workshop_slot"}}
+      }
+    },
+    "workshop_slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "component_type"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "labels": {"$ref": "#/$defs/workshop_labels"},
+        "component_type": {"$ref": "#/$defs/key"},
+        "group": {"$ref": "#/$defs/key"},
+        "alternative": {"$ref": "#/$defs/key"},
+        "speed_attribute": {"$ref": "#/$defs/key"},
+        "when": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "values"],
+            "properties": {
+              "ref": {"$ref": "#/$defs/key"},
+              "optional_values": {"$ref": "#/$defs/keys"},
+              "values": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
             }
           }
         }

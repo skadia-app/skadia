@@ -153,6 +153,34 @@ export interface PartDefaults {
   tasks?: TaskDefault[];
 }
 
+export interface SlotCondition {
+  ref: string;
+  values: string[];
+  optionalValues?: string[];
+}
+
+export interface WorkshopSlot {
+  key: string;
+  labels?: LocalizedString;
+  componentType: string;
+  group?: string;
+  alternative?: string;
+  when?: SlotCondition[];
+  speedAttribute?: string;
+}
+
+export interface WorkshopTemplate {
+  key: string;
+  labels: LocalizedString;
+  gearType?: string;
+  componentType?: string;
+  attributeKeys?: string[];
+  metrics?: string[];
+  tasks?: TaskDefault[];
+  groups?: Record<string, LocalizedString>;
+  slots: WorkshopSlot[];
+}
+
 export interface ComponentType {
   workshop?: PartDefaults;
   key: string;
@@ -175,6 +203,7 @@ export interface GearSchema {
   attributes: Attribute[];
   gearTypes: GearType[];
   componentTypes?: ComponentType[];
+  templates?: WorkshopTemplate[];
 }
 
 `)
@@ -270,12 +299,13 @@ export interface GearSchema {
 		Usage               string                `json:"usage,omitempty"`
 	}
 	type tsGearSchema struct {
-		AssignmentRoles []tsAssignmentRole `json:"assignmentRoles"`
-		OptionSets      []tsOptionSet      `json:"optionSets"`
-		UnitGroups      []tsUnitGroup      `json:"unitGroups,omitempty"`
-		Attributes      []tsAttribute      `json:"attributes"`
-		GearTypes       []tsGearType       `json:"gearTypes"`
-		ComponentTypes  []tsComponentType  `json:"componentTypes,omitempty"`
+		Templates       []catalog.WorkshopTemplate `json:"templates,omitempty"`
+		AssignmentRoles []tsAssignmentRole         `json:"assignmentRoles"`
+		OptionSets      []tsOptionSet              `json:"optionSets"`
+		UnitGroups      []tsUnitGroup              `json:"unitGroups,omitempty"`
+		Attributes      []tsAttribute              `json:"attributes"`
+		GearTypes       []tsGearType               `json:"gearTypes"`
+		ComponentTypes  []tsComponentType          `json:"componentTypes,omitempty"`
 	}
 
 	convertConds := func(conds []Condition) []tsCondition {
@@ -313,7 +343,7 @@ export interface GearSchema {
 		return out
 	}
 
-	data := tsGearSchema{}
+	data := tsGearSchema{Templates: schema.Templates}
 	for _, r := range schema.AssignmentRoles {
 		data.AssignmentRoles = append(data.AssignmentRoles, tsAssignmentRole{
 			Key:               r.Key,

@@ -536,3 +536,19 @@ gear_types: []
 		t.Fatal("Load() returned nil for schema missing version")
 	}
 }
+
+func TestLoadRejectsIncompleteWorkshopLabels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gear-schema.yaml")
+	data := minimalSchemaYAML + `templates:
+  - key: bike
+    labels: {de: Fahrrad, en: Bike, it: Bici, es: Bicicleta}
+    gear_type: bike
+    slots: []
+`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := geargen.Load(path); err == nil {
+		t.Fatal("accepted missing French template label")
+	}
+}

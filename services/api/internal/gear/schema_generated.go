@@ -4,6 +4,9 @@ package gear
 
 import "github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 
+type WorkshopTemplate = catalog.WorkshopTemplate
+type WorkshopSlot = catalog.WorkshopSlot
+type SlotCondition = catalog.SlotCondition
 type PartDefaults = catalog.PartDefaults
 type MeasurementDefault = catalog.MeasurementDefault
 type TaskDefault = catalog.TaskDefault
@@ -145,12 +148,13 @@ type ComponentType struct {
 
 // GearSchema holds all gear schema definitions.
 type GearSchema struct {
-	AssignmentRoles []AssignmentRole `json:"assignmentRoles"`
-	OptionSets      []OptionSet      `json:"optionSets"`
-	UnitGroups      []UnitGroup      `json:"unitGroups,omitempty"`
-	Attributes      []Attribute      `json:"attributes"`
-	GearTypes       []GearType       `json:"gearTypes"`
-	ComponentTypes  []ComponentType  `json:"componentTypes,omitempty"`
+	Templates       []WorkshopTemplate `json:"templates,omitempty"`
+	AssignmentRoles []AssignmentRole   `json:"assignmentRoles"`
+	OptionSets      []OptionSet        `json:"optionSets"`
+	UnitGroups      []UnitGroup        `json:"unitGroups,omitempty"`
+	Attributes      []Attribute        `json:"attributes"`
+	GearTypes       []GearType         `json:"gearTypes"`
+	ComponentTypes  []ComponentType    `json:"componentTypes,omitempty"`
 }
 
 // Schema is the compiled gear schema.
@@ -5278,6 +5282,173 @@ var Schema = GearSchema{
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
+			},
+		},
+	},
+	Templates: []catalog.WorkshopTemplate{
+		catalog.WorkshopTemplate{
+			Key:           "bike",
+			Labels:        catalog.Labels{"de": "Fahrrad", "en": "Bike", "es": "Bicicleta", "fr": "Vélo", "it": "Bici"},
+			GearType:      "bike",
+			AttributeKeys: []string{"bike.frame_design", "bike.drivetrain_type", "bike.speeds", "brake_type"},
+			Metrics:       []string{"distance_m", "elevation_gain_m", "moving_time_s"},
+			Groups:        map[string]catalog.Labels{"brakes": catalog.Labels{"de": "Bremsen", "en": "Brakes", "es": "Frenos", "fr": "Freins", "it": "Freni"}, "chassis": catalog.Labels{"de": "Fahrwerk", "en": "Chassis", "es": "Chasis", "fr": "Châssis", "it": "Telaio e sospensioni"}, "drive": catalog.Labels{"de": "Antrieb", "en": "Drivetrain", "es": "Transmisión", "fr": "Transmission", "it": "Trasmissione"}, "wheels": catalog.Labels{"de": "Laufräder", "en": "Wheels", "es": "Ruedas", "fr": "Roues", "it": "Ruote"}},
+			Slots: []catalog.WorkshopSlot{
+				catalog.WorkshopSlot{
+					Key:           "frame",
+					ComponentType: "bike.frame",
+					Group:         "chassis",
+				},
+				catalog.WorkshopSlot{
+					Key:           "fork",
+					ComponentType: "bike.fork",
+					Group:         "chassis",
+				},
+				catalog.WorkshopSlot{
+					Key:           "shock",
+					ComponentType: "bike.shock",
+					Group:         "chassis",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "bike.frame_design",
+							Values: []string{"full_suspension"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "wheel_front",
+					Labels:        catalog.Labels{"de": "Vorderrad", "en": "Front wheel", "es": "Rueda delantera", "fr": "Roue avant", "it": "Ruota anteriore"},
+					ComponentType: "bike.wheel",
+					Group:         "wheels",
+				},
+				catalog.WorkshopSlot{
+					Key:           "wheel_rear",
+					Labels:        catalog.Labels{"de": "Hinterrad", "en": "Rear wheel", "es": "Rueda trasera", "fr": "Roue arrière", "it": "Ruota posteriore"},
+					ComponentType: "bike.wheel",
+					Group:         "wheels",
+				},
+				catalog.WorkshopSlot{
+					Key:           "tire_front",
+					Labels:        catalog.Labels{"de": "Vorderreifen", "en": "Front tire", "es": "Neumático delantero", "fr": "Pneu avant", "it": "Pneumatico anteriore"},
+					ComponentType: "bike.tire",
+					Group:         "wheels",
+				},
+				catalog.WorkshopSlot{
+					Key:           "tire_rear",
+					Labels:        catalog.Labels{"de": "Hinterreifen", "en": "Rear tire", "es": "Neumático trasero", "fr": "Pneu arrière", "it": "Pneumatico posteriore"},
+					ComponentType: "bike.tire",
+					Group:         "wheels",
+				},
+				catalog.WorkshopSlot{
+					Key:           "drivetrain",
+					ComponentType: "bike.cassette",
+					Group:         "drive",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "bike.drivetrain_type",
+							Values: []string{"chain_derailleur"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "chainring",
+					ComponentType: "bike.chainring",
+					Group:         "drive",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:            "bike.drivetrain_type",
+							Values:         []string{"chain_derailleur"},
+							OptionalValues: []string{"hub_gear", "gearbox_hub", "singlespeed", "fixed_gear"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "rear_derailleur",
+					ComponentType: "bike.rear_derailleur",
+					Group:         "drive",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "bike.drivetrain_type",
+							Values: []string{"chain_derailleur"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "chain",
+					ComponentType: "bike.chain",
+					Group:         "drive",
+					Alternative:   "drive_medium",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:            "bike.drivetrain_type",
+							Values:         []string{"chain_derailleur"},
+							OptionalValues: []string{"hub_gear", "gearbox_hub", "singlespeed", "fixed_gear"},
+						},
+					},
+					SpeedAttribute: "bike.speeds",
+				},
+				catalog.WorkshopSlot{
+					Key:           "belt",
+					ComponentType: "bike.belt",
+					Group:         "drive",
+					Alternative:   "drive_medium",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:            "bike.drivetrain_type",
+							Values:         []string{"belt_drive"},
+							OptionalValues: []string{"hub_gear", "gearbox_hub", "singlespeed", "fixed_gear"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "brake_front",
+					Labels:        catalog.Labels{"de": "Vorderradbremse", "en": "Front brake", "es": "Freno delantero", "fr": "Frein avant", "it": "Freno anteriore"},
+					ComponentType: "bike.brake",
+					Group:         "brakes",
+				},
+				catalog.WorkshopSlot{
+					Key:           "brake_rear",
+					Labels:        catalog.Labels{"de": "Hinterradbremse", "en": "Rear brake", "es": "Freno trasero", "fr": "Frein arrière", "it": "Freno posteriore"},
+					ComponentType: "bike.brake",
+					Group:         "brakes",
+				},
+				catalog.WorkshopSlot{
+					Key:           "pads_front",
+					Labels:        catalog.Labels{"de": "Bremsbeläge vorne", "en": "Front brake pads", "es": "Pastillas delanteras", "fr": "Plaquettes avant", "it": "Pastiglie anteriori"},
+					ComponentType: "bike.brake_pads",
+					Group:         "brakes",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "brake_type",
+							Values: []string{"disc", "v_brake", "cantilever", "road_caliper", "u_brake"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "pads_rear",
+					Labels:        catalog.Labels{"de": "Bremsbeläge hinten", "en": "Rear brake pads", "es": "Pastillas traseras", "fr": "Plaquettes arrière", "it": "Pastiglie posteriori"},
+					ComponentType: "bike.brake_pads",
+					Group:         "brakes",
+					When: []catalog.SlotCondition{
+						catalog.SlotCondition{
+							Ref:    "brake_type",
+							Values: []string{"disc", "v_brake", "cantilever", "road_caliper", "u_brake"},
+						},
+					},
+				},
+				catalog.WorkshopSlot{
+					Key:           "saddle",
+					ComponentType: "bike.saddle",
+				},
+				catalog.WorkshopSlot{
+					Key:           "handlebar",
+					ComponentType: "bike.handlebar",
+				},
+				catalog.WorkshopSlot{
+					Key:           "pedals",
+					ComponentType: "bike.pedals",
+					Group:         "drive",
+				},
 			},
 		},
 	},

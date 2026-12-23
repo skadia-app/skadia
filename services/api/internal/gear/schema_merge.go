@@ -69,6 +69,7 @@ func MergeSchemaWithUserCustom(base GearSchema, custom []UserSchemaDefinition) (
 		UnitGroups:      base.UnitGroups,
 		GearTypes:       make([]GearType, len(base.GearTypes)),
 		ComponentTypes:  base.ComponentTypes,
+		Templates:       base.Templates,
 		Attributes:      make([]Attribute, len(base.Attributes)),
 		OptionSets:      make([]OptionSet, len(base.OptionSets)),
 	}
@@ -158,7 +159,7 @@ func hasOptionValue(os OptionSet, key string) bool {
 
 // WorkshopCatalog adapts the schema to the shared catalog validator.
 func (s GearSchema) WorkshopCatalog() catalog.Registry {
-	r := catalog.NewRegistry()
+	r := catalog.NewRegistry(s.Templates)
 	for _, gt := range s.GearTypes {
 		r.AddGearType(gt.Key, catalog.Type{ParentKey: gt.ParentKey, Scope: gt.Scope, AttributeKeys: gt.AttributeKeys, Role: gt.DefaultAssignmentRoleKey, Ages: gt.Ages})
 	}

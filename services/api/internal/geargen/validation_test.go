@@ -731,6 +731,14 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 		{"nonvolume", func(r *catalog.Registry) {
 			r.ComponentTypes["bike.tubeless_sealant"].Workshop.QuantityAttribute = "quantity"
 		}, "volume"},
+		{"broken condition", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("shock")
+			s.When[0].Values = []string{"fully"}
+		}, "invalid condition value"},
+		{"contradictory condition", func(r *catalog.Registry) {
+			s, _ := r.Templates["bike"].Slot("chain")
+			s.When[0].OptionalValues = s.When[0].Values
+		}, "condition"},
 		{"duplicate key", func(r *catalog.Registry) { r.AddComponentType("bike.chain", catalog.Type{}) }, "duplicate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -744,6 +752,14 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 				t.Fatalf("expected %q, got %v", tc.problem, err)
 			}
 		})
+	}
+}
+
+func TestValidateWorkshopTemplateReference(t *testing.T) {
+	s := validSchemaForValidation()
+	s.Templates = []catalog.WorkshopTemplate{{Key: "example", Labels: catalog.Labels{"de": "Test"}, GearType: "missing"}}
+	if err := geargen.Validate(s, taxonomyDir(t), modifiersPath(t)); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("unresolved template gear type: %v", err)
 	}
 }
 
@@ -769,8 +785,15 @@ func TestPartTypesHaveOneGroup(t *testing.T) {
 			ungrouped.ComponentTypes[i].Group = ""
 		}
 	}
+	moved := load()
+	for i := range moved.Templates[0].Slots {
+		if moved.Templates[0].Slots[i].Key == "chain" {
+			moved.Templates[0].Slots[i].Group = "wheels"
+		}
+	}
 	for want, s := range map[string]*geargen.Schema{
 		`component_type "bike.chain" has no group`: ungrouped,
+		`slot "chain" is listed under "wheels"`:    moved,
 	} {
 		if err := geargen.Validate(s, taxonomyDir(t), modifiersPath(t)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)

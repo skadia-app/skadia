@@ -4517,3 +4517,93 @@ gear_types:
     labels: {de: "Sonstiges", en: "Other", fr: "Autre", it: "Altro", es: "Otros"}
     scope: other
     default_assignment_role_key: additional
+
+# Workshop templates are opt-in. The original flat slots above remain
+# available to existing forms. A slot without labels uses its component name.
+templates:
+  - key: bike
+    gear_type: bike
+    labels: {de: Fahrrad, en: Bike, fr: Vélo, it: Bici, es: Bicicleta}
+    metrics: [distance_m, elevation_gain_m, moving_time_s]
+    attribute_keys: [bike.frame_design, bike.drivetrain_type, bike.speeds, brake_type]
+    groups:
+      chassis: {de: Fahrwerk, en: Chassis, fr: Châssis, it: Telaio e sospensioni, es: Chasis}
+      wheels: {de: Laufräder, en: Wheels, fr: Roues, it: Ruote, es: Ruedas}
+      drive: {de: Antrieb, en: Drivetrain, fr: Transmission, it: Trasmissione, es: Transmisión}
+      brakes: {de: Bremsen, en: Brakes, fr: Freins, it: Freni, es: Frenos}
+    slots:
+      - {key: frame, component_type: bike.frame, group: chassis}
+      - {key: fork, component_type: bike.fork, group: chassis}
+      - key: shock
+        component_type: bike.shock
+        group: chassis
+        when: [{ref: bike.frame_design, values: [full_suspension]}]
+      - key: wheel_front
+        labels: {de: Vorderrad, en: Front wheel, fr: Roue avant, it: Ruota anteriore, es: Rueda delantera}
+        component_type: bike.wheel
+        group: wheels
+      - key: wheel_rear
+        labels: {de: Hinterrad, en: Rear wheel, fr: Roue arrière, it: Ruota posteriore, es: Rueda trasera}
+        component_type: bike.wheel
+        group: wheels
+      - key: tire_front
+        component_type: bike.tire
+        group: wheels
+        labels: {de: Vorderreifen, en: Front tire, fr: Pneu avant, it: Pneumatico anteriore, es: Neumático delantero}
+      - key: tire_rear
+        component_type: bike.tire
+        group: wheels
+        labels: {de: Hinterreifen, en: Rear tire, fr: Pneu arrière, it: Pneumatico posteriore, es: Neumático trasero}
+      - key: drivetrain
+        component_type: bike.cassette
+        group: drive
+        when: [{ref: bike.drivetrain_type, values: [chain_derailleur]}]
+      - key: chainring
+        component_type: bike.chainring
+        group: drive
+        when:
+          - ref: bike.drivetrain_type
+            values: [chain_derailleur]
+            optional_values: [hub_gear, gearbox_hub, singlespeed, fixed_gear]
+      - key: rear_derailleur
+        component_type: bike.rear_derailleur
+        group: drive
+        when: [{ref: bike.drivetrain_type, values: [chain_derailleur]}]
+      - key: chain
+        component_type: bike.chain
+        group: drive
+        alternative: drive_medium
+        speed_attribute: bike.speeds
+        when:
+          - ref: bike.drivetrain_type
+            values: [chain_derailleur]
+            optional_values: [hub_gear, gearbox_hub, singlespeed, fixed_gear]
+      - key: belt
+        component_type: bike.belt
+        group: drive
+        alternative: drive_medium
+        when:
+          - ref: bike.drivetrain_type
+            values: [belt_drive]
+            optional_values: [hub_gear, gearbox_hub, singlespeed, fixed_gear]
+      - key: brake_front
+        component_type: bike.brake
+        group: brakes
+        labels: {de: Vorderradbremse, en: Front brake, fr: Frein avant, it: Freno anteriore, es: Freno delantero}
+      - key: brake_rear
+        component_type: bike.brake
+        group: brakes
+        labels: {de: Hinterradbremse, en: Rear brake, fr: Frein arrière, it: Freno posteriore, es: Freno trasero}
+      - key: pads_front
+        component_type: bike.brake_pads
+        group: brakes
+        labels: {de: Bremsbeläge vorne, en: Front brake pads, fr: Plaquettes avant, it: Pastiglie anteriori, es: Pastillas delanteras}
+        when: &pad_brakes [{ref: brake_type, values: [disc, v_brake, cantilever, road_caliper, u_brake]}]
+      - key: pads_rear
+        component_type: bike.brake_pads
+        group: brakes
+        labels: {de: Bremsbeläge hinten, en: Rear brake pads, fr: Plaquettes arrière, it: Pastiglie posteriori, es: Pastillas traseras}
+        when: *pad_brakes
+      - {key: saddle, component_type: bike.saddle}
+      - {key: handlebar, component_type: bike.handlebar}
+      - {key: pedals, component_type: bike.pedals, group: drive}

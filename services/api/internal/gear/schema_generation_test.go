@@ -1,8 +1,10 @@
 package gear_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -977,4 +979,50 @@ func firstDiffLineBytes(got, want []byte) (line int, gotLine, wantLine string) {
 		return min(len(gotLines), len(wantLines)) + 1, "(EOF)", "(EOF)"
 	}
 	return 0, "", ""
+}
+
+func TestWorkshopTemplateCoverageAndInheritance(t *testing.T) {
+	s, err := gearpkg.MergeSchemaWithUserCustom(gearpkg.Schema, []gearpkg.UserSchemaDefinition{{TypeKey: "bike"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := s.WorkshopCatalog()
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"bike.front_tire", "bike.rear_tire", "bike.tire"} {
+		part, ok := r.Part(key)
+		if !ok || part.Behavior != "reusable" || part.Icon != "tire" || len(part.Measurements) != 1 || part.Measurements[0].Unit != "mm" || len(part.Tasks) == 0 {
+			t.Errorf("%s: %+v", key, part)
+		}
+	}
+	for _, tc := range []struct{ template, slot, ref, offered, excluded string }{
+		{"bike", "shock", "bike.frame_design", "full_suspension", "hardtail"},
+		{"bike", "chain", "bike.drivetrain_type", "chain_derailleur", "belt_drive"},
+	} {
+		tpl := r.Templates[tc.template]
+		slot, ok := tpl.Slot(tc.slot)
+		if !ok || slot.Availability(nil) != "optional" || slot.Availability(map[string]string{tc.ref: tc.offered}) != "offered" || slot.Availability(map[string]string{tc.ref: tc.excluded}) != "excluded" {
+			t.Errorf("unexpected conditions on %s.%s: %+v", tc.template, tc.slot, slot)
+		}
+	}
+}
+
+func TestWorkshopTemplateWireFormat(t *testing.T) {
+	source := loadTestSchema(t)
+	ts, err := geargen.RenderTS(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload, found := strings.Cut(ts, "export const gearSchema: GearSchema = ")
+	if !found {
+		t.Fatal("missing serialized TypeScript schema")
+	}
+	var schema gearpkg.GearSchema
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimSpace(payload), ";")), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(schema.WorkshopCatalog(), gearpkg.Schema.WorkshopCatalog()) {
+		t.Fatal("generated TypeScript and Go workshop catalogs disagree")
+	}
 }

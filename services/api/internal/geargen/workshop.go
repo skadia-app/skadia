@@ -10,7 +10,7 @@ import (
 
 // WorkshopCatalog adapts the schema to the shared catalog validator.
 func (s Schema) WorkshopCatalog() catalog.Registry {
-	r := catalog.NewRegistry()
+	r := catalog.NewRegistry(s.Templates)
 	for _, gt := range s.GearTypes {
 		r.AddGearType(gt.Key, catalog.Type{ParentKey: gt.ParentKey, Scope: gt.Scope, AttributeKeys: append([]string{}, gt.AttributeKeys...), Role: gt.DefaultAssignmentRoleKey, Ages: gt.Ages})
 	}

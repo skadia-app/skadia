@@ -26,3 +26,15 @@ func TestSubtypeDefaultsKeepIndependentDefinitions(t *testing.T) {
 		t.Errorf("wrong task inheritance %+v", got.Tasks)
 	}
 }
+
+func TestUnknownTemplateInputCannotOverrideExclusion(t *testing.T) {
+	s := catalog.WorkshopSlot{When: []catalog.SlotCondition{
+		{Ref: "a", Values: []string{"x"}, OptionalValues: []string{"unknown"}},
+		{Ref: "b", Values: []string{"y"}},
+	}}
+	for _, values := range []map[string]string{{"b": "other"}, {"a": "unknown", "b": "other"}, {"a": "other"}} {
+		if got := s.Availability(values); got != "excluded" {
+			t.Errorf("availability for %v is %q", values, got)
+		}
+	}
+}

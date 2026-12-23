@@ -196,13 +196,14 @@ type ComponentType struct {
 
 // Schema is the parsed, validated representation of a gear-schema.yaml file.
 type Schema struct {
-	Version         int              `yaml:"version"`
-	AssignmentRoles []AssignmentRole `yaml:"assignment_roles"`
-	OptionSets      []OptionSet      `yaml:"option_sets"`
-	UnitGroups      []UnitGroup      `yaml:"unit_groups,omitempty"`
-	Attributes      []Attribute      `yaml:"attributes"`
-	GearTypes       []GearType       `yaml:"gear_types"`
-	ComponentTypes  []ComponentType  `yaml:"component_types,omitempty"`
+	Templates       []catalog.WorkshopTemplate `yaml:"templates"`
+	Version         int                        `yaml:"version"`
+	AssignmentRoles []AssignmentRole           `yaml:"assignment_roles"`
+	OptionSets      []OptionSet                `yaml:"option_sets"`
+	UnitGroups      []UnitGroup                `yaml:"unit_groups,omitempty"`
+	Attributes      []Attribute                `yaml:"attributes"`
+	GearTypes       []GearType                 `yaml:"gear_types"`
+	ComponentTypes  []ComponentType            `yaml:"component_types,omitempty"`
 }
 
 // Load reads and validates path against the embedded JSONSchema, then unmarshals

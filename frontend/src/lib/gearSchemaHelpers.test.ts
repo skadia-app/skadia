@@ -10,6 +10,7 @@ import {
   gearTypePathLabel,
   typeAncestry,
   typesByKey,
+  holdsParts,
 } from './gearSchemaHelpers'
 
 describe('gearSchemaLabel', () => {
@@ -125,4 +126,14 @@ describe('typeAncestry', () => {
     ).toEqual(['a', 'b'])
     expect(keys([{ key: 'a' }], 'unknown')).toEqual([])
   })
+})
+
+it('gives parts to equipment, not to supplies or sensors', () => {
+  expect(['primary', 'accessory', 'consumable', 'sensor', undefined].map(holdsParts)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    true,
+  ])
 })

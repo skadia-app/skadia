@@ -27,6 +27,11 @@ func (r Registry) Validate() error {
 			return fmt.Errorf("component %q: %w", key, err)
 		}
 	}
+	for key, t := range r.Templates {
+		if err := r.validateTemplate(t); err != nil {
+			return fmt.Errorf("template %q: %w", key, err)
+		}
+	}
 	return nil
 }
 
@@ -191,6 +196,85 @@ func validateDefaults(metrics []string, tasks []TaskDefault) error {
 				return fmt.Errorf("invalid or duplicate condition %q on %q: %w", c.Metric, t.Key, err)
 			}
 			limits[c.Metric] = true
+		}
+	}
+	return nil
+}
+
+func (r Registry) validateTemplate(t WorkshopTemplate) error {
+	if (t.GearType == "") == (t.ComponentType == "") || !validLabels(t.Labels) {
+		return fmt.Errorf("expected labels and exactly one target")
+	}
+	if t.GearType != "" {
+		if gt, ok := r.GearTypes[t.GearType]; !ok || gt.Role == "consumable" || gt.Role == "sensor" {
+			return fmt.Errorf("invalid gear type %q", t.GearType)
+		}
+	} else if p, ok := r.Part(t.ComponentType); !ok || p.Behavior == BehaviorFill {
+		return fmt.Errorf("invalid assembly type %q", t.ComponentType)
+	}
+	if err := validateDefaults(t.Metrics, t.Tasks); err != nil {
+		return err
+	}
+	if !Unique(t.AttributeKeys) {
+		return fmt.Errorf("invalid or duplicate template attribute")
+	}
+	for _, k := range t.AttributeKeys {
+		if _, ok := r.Attributes[k]; !ok {
+			return fmt.Errorf("unknown attribute %q", k)
+		}
+	}
+	for k, labels := range t.Groups {
+		if k == "" || !validLabels(labels) {
+			return fmt.Errorf("invalid group %q", k)
+		}
+	}
+	seen := map[string]bool{}
+	alternatives := map[string]int{}
+	for _, s := range t.Slots {
+		if seen[s.Key] || s.Key == "" {
+			return fmt.Errorf("invalid or duplicate slot %q", s.Key)
+		}
+		seen[s.Key] = true
+		if s.Alternative != "" {
+			alternatives[s.Alternative]++
+		}
+		if err := r.validateSlot(t, s); err != nil {
+			return fmt.Errorf("slot %q: %w", s.Key, err)
+		}
+	}
+	for k, n := range alternatives {
+		if n < 2 {
+			return fmt.Errorf("missing alternative to %q", k)
+		}
+	}
+	return nil
+}
+
+func (r Registry) validateSlot(t WorkshopTemplate, s WorkshopSlot) error {
+	part, ok := r.Part(s.ComponentType)
+	if !ok {
+		return fmt.Errorf("unknown component type %q", s.ComponentType)
+	}
+	if s.Group != "" && t.Groups[s.Group] == nil {
+		return fmt.Errorf("unknown group %q", s.Group)
+	}
+	if s.Labels != nil && !validLabels(s.Labels) {
+		return fmt.Errorf("invalid slot labels")
+	}
+	if s.SpeedAttribute != "" && (part.SpeedAttribute == "" || !slices.Contains(t.AttributeKeys, s.SpeedAttribute) || r.Attributes[s.SpeedAttribute].ValueType != "number") {
+		return fmt.Errorf("invalid slot speed attribute")
+	}
+	seen := map[string]bool{}
+	for _, c := range s.When {
+		if !slices.Contains(t.AttributeKeys, c.Ref) || seen[c.Ref] || len(c.Values) == 0 || !Unique(slices.Concat(c.Values, c.OptionalValues)) {
+			return fmt.Errorf("unknown or repeated condition %q", c.Ref)
+		}
+		seen[c.Ref] = true
+		options := r.OptionSets[r.Attributes[c.Ref].OptionSetKey]
+		for _, v := range slices.Concat(c.Values, c.OptionalValues) {
+			if !slices.Contains(options, v) {
+				return fmt.Errorf("invalid condition value %q for %q", v, c.Ref)
+			}
 		}
 	}
 	return nil

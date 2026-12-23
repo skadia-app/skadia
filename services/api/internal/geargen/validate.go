@@ -186,7 +186,8 @@ func Validate(schema *Schema, taxonomyDir, modifiersPath string) error {
 	return nil
 }
 
-// validatePartGroups ensures that every part type belongs to one group.
+// validatePartGroups ensures that every part type belongs to one group and that
+// templates list it under that group.
 func validatePartGroups(schema *Schema) []string {
 	var errs []string
 	types := map[string]ComponentType{}
@@ -205,6 +206,13 @@ func validatePartGroups(schema *Schema) []string {
 	for _, ct := range schema.ComponentTypes {
 		if ct.Workshop != nil && groupOf(ct.Key) == "" {
 			errs = append(errs, fmt.Sprintf("component_type %q has no group", ct.Key))
+		}
+	}
+	for _, t := range schema.Templates {
+		for _, slot := range t.Slots {
+			if group := groupOf(slot.ComponentType); slot.Group != "" && slot.Group != group {
+				errs = append(errs, fmt.Sprintf("template %q: slot %q is listed under %q instead of %q", t.Key, slot.Key, slot.Group, group))
+			}
 		}
 	}
 	return errs

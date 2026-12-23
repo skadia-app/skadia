@@ -17,6 +17,9 @@ func RenderGo(schema *Schema) ([]byte, error) {
 	buf.WriteString("package gear\n\n")
 	buf.WriteString(`import "github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 
+type WorkshopTemplate = catalog.WorkshopTemplate
+type WorkshopSlot = catalog.WorkshopSlot
+type SlotCondition = catalog.SlotCondition
 type PartDefaults = catalog.PartDefaults
 type MeasurementDefault = catalog.MeasurementDefault
 type TaskDefault = catalog.TaskDefault
@@ -161,6 +164,7 @@ type ComponentType struct {
 
 // GearSchema holds all gear schema definitions.
 type GearSchema struct {
+	Templates       []WorkshopTemplate ` + "`" + `json:"templates,omitempty"` + "`" + `
 	AssignmentRoles []AssignmentRole ` + "`" + `json:"assignmentRoles"` + "`" + `
 	OptionSets      []OptionSet      ` + "`" + `json:"optionSets"` + "`" + `
 	UnitGroups      []UnitGroup      ` + "`" + `json:"unitGroups,omitempty"` + "`" + `
@@ -282,6 +286,11 @@ type GearSchema struct {
 		buf.WriteString("\t},\n")
 	}
 
+	if len(schema.Templates) > 0 {
+		buf.WriteString("Templates: ")
+		writeCatalogLiteral(&buf, reflect.ValueOf(schema.Templates))
+		buf.WriteString(",\n")
+	}
 	buf.WriteString("}\n\n")
 
 	// Lookup helpers.

@@ -13,6 +13,7 @@ type Registry struct {
 	Attributes     map[string]Attribute
 	OptionSets     map[string][]string
 	Units          map[string][]string
+	Templates      map[string]WorkshopTemplate
 	duplicate      string
 }
 
@@ -29,13 +30,17 @@ type Attribute struct {
 	ValueType, OptionSetKey, UnitGroup string
 }
 
-func NewRegistry() Registry {
+func NewRegistry(templates []WorkshopTemplate) Registry {
 	r := Registry{
 		GearTypes:      map[string]Type{},
 		ComponentTypes: map[string]Type{},
 		Attributes:     map[string]Attribute{},
 		OptionSets:     map[string][]string{},
 		Units:          map[string][]string{},
+		Templates:      map[string]WorkshopTemplate{},
+	}
+	for _, t := range templates {
+		add(&r, r.Templates, t.Key, t)
 	}
 	return r
 }
@@ -97,6 +102,12 @@ func (r Registry) GearAges(key string) bool {
 		key = t.ParentKey
 	}
 	return false
+}
+
+// Accepts tests type ancestry only. Slot occupancy, conditions and the
+// individual part's technical attributes are evaluated separately.
+func (r Registry) Accepts(slot WorkshopSlot, partType string) bool {
+	return IsA(r.ComponentTypes, partType, slot.ComponentType)
 }
 
 // IsA reports whether a type is the other one or a specialization of it.
