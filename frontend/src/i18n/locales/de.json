@@ -2954,6 +2954,12 @@
         "clear": "Route geleert",
         "applySuggestion": "Vorschlag übernommen"
       }
+    },
+    "discard": {
+      "title": "Änderungen verwerfen?",
+      "message": "Die Änderungen an dieser Route sind nicht gespeichert.",
+      "confirm": "Verwerfen",
+      "keep": "Weiter planen"
     }
   },
   "records": {

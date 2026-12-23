@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useLocation } from 'react-router-dom'
 import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlannerMap'
 import { getRoute, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
+import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
 import { ROUTE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
@@ -112,7 +113,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   useEffect(() => setShowSaveDialog(false), [editSession])
 
   // When planner is deactivated: clear route state and hide sub-panels
-  const handlePlannerClose = useCallback(() => {
+  const closePlanner = useCallback(() => {
     setPlannerActive(false)
     setPlannerPanelOpen(false)
     setShowSuggestionDialog(false)
@@ -122,6 +123,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     awaitsRoute.current = false
     planner.close()
   }, [planner])
+  const { requestClose, ...discardQuestion } = useDiscardQuestion(planner.hasUnsavedChanges, closePlanner)
 
   const plannerCombinedCoords = useMemo<[number, number][]>(() => {
     const out: GeoJSON.Position[] = []
@@ -261,7 +263,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
 
   // Register MapLibre click handlers for route editing
   const drag = useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion)
-  const dialogOpen = showSaveDialog || showSuggestionDialog
+  const dialogOpen = showSaveDialog || showSuggestionDialog || discardQuestion.isAsking
   const undoControls = usePlannerUndo({ planner, drag, enabled: plannerActive && !dialogOpen })
   const summit = useRouteDescriptorLayers({
     mapRef,
@@ -312,7 +314,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       routeSuggestionAvailable,
       setShowSuggestionDialog,
       setShowSaveDialog,
-      handlePlannerClose,
+      handlePlannerClose: requestClose,
     },
     dialogs: {
       mapRef,
@@ -329,6 +331,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       highlight,
       showSaveDialog,
       setShowSaveDialog,
+      discardQuestion,
     },
     profile: {
       planner,

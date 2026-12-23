@@ -2954,6 +2954,12 @@
         "clear": "Ruta vaciada",
         "applySuggestion": "Sugerencia aplicada"
       }
+    },
+    "discard": {
+      "title": "¿Descartar los cambios?",
+      "message": "Los cambios en esta ruta no están guardados.",
+      "confirm": "Descartar",
+      "keep": "Seguir planificando"
     }
   },
   "records": {

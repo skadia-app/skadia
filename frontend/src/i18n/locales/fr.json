@@ -2954,6 +2954,12 @@
         "clear": "Itinéraire effacé",
         "applySuggestion": "Suggestion appliquée"
       }
+    },
+    "discard": {
+      "title": "Abandonner les modifications ?",
+      "message": "Les modifications de cet itinéraire ne sont pas enregistrées.",
+      "confirm": "Abandonner",
+      "keep": "Continuer à planifier"
     }
   },
   "records": {

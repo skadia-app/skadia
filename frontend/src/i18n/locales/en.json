@@ -2954,6 +2954,12 @@
         "clear": "Route cleared",
         "applySuggestion": "Suggestion applied"
       }
+    },
+    "discard": {
+      "title": "Discard changes?",
+      "message": "The changes to this route have not been saved.",
+      "confirm": "Discard",
+      "keep": "Keep planning"
     }
   },
   "records": {

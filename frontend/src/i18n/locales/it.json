@@ -2954,6 +2954,12 @@
         "clear": "Percorso svuotato",
         "applySuggestion": "Suggerimento applicato"
       }
+    },
+    "discard": {
+      "title": "Scartare le modifiche?",
+      "message": "Le modifiche a questo percorso non sono salvate.",
+      "confirm": "Scarta",
+      "keep": "Continua a pianificare"
     }
   },
   "records": {
