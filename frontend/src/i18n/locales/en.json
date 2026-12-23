@@ -6674,6 +6674,41 @@
       "decimalReading": "Read as {{value}}"
     },
     "changes": {
+      "time": {
+        "title": "Effective time",
+        "date": "Date",
+        "clock": "Time",
+        "today": "Today",
+        "activity": "Activity",
+        "activityOption": "{{title}} · {{at}}",
+        "chooseActivity": "Choose an activity",
+        "offset": "UTC offset",
+        "chooseOffset": "Choose a UTC offset",
+        "sameInstant": "Order at the same time",
+        "originalOrder": "Keep the original order",
+        "afterAll": "After existing operations",
+        "beforeOperation": "Before {{operation}} ({{number}})",
+        "zone": "Workshop time zone · {{zone}}",
+        "dayStart": "A date without a time counts from the start of that day in the workshop time zone.",
+        "modes": {
+          "now": "Now",
+          "date": "Date and time",
+          "dateOnly": "Date only",
+          "before": "Before an activity",
+          "after": "After an activity",
+          "original": "Original time"
+        },
+        "errors": {
+          "invalid": "Enter a valid date and time.",
+          "gap": "This time does not exist in the workshop time zone. Choose another time.",
+          "fold": "This time occurs twice on this date. Choose the UTC offset.",
+          "chooseActivity": "Choose the activity that the change comes before or after.",
+          "missingEnd": "This activity has no end time. Enter an explicit date and time.",
+          "future": "Choose now or an earlier time.",
+          "orderChanged": "The operation is no longer at this time. Choose the order again."
+        },
+        "loading": "Loading what was recorded at this time…"
+      },
       "preview": {
         "loading": "Calculating the effects…"
       },
@@ -6769,6 +6804,12 @@
       }
     },
     "history": {
+      "activity": {
+        "untitled": "Activity"
+      },
+      "correction": {
+        "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link."
+      },
       "route": {
         "loadFailed": "This could not be loaded."
       }

@@ -6674,6 +6674,41 @@
       "decimalReading": "Leído como {{value}}"
     },
     "changes": {
+      "time": {
+        "title": "Fecha y hora efectivas",
+        "date": "Fecha",
+        "clock": "Hora",
+        "today": "Hoy",
+        "activity": "Actividad",
+        "activityOption": "{{title}} · {{at}}",
+        "chooseActivity": "Elige una actividad",
+        "offset": "Desfase UTC",
+        "chooseOffset": "Elige un desfase UTC",
+        "sameInstant": "Orden a la misma hora",
+        "originalOrder": "Conservar el orden original",
+        "afterAll": "Después de las operaciones registradas",
+        "beforeOperation": "Antes de {{operation}} ({{number}})",
+        "zone": "Zona horaria del Taller · {{zone}}",
+        "dayStart": "Una fecha sin hora cuenta desde el inicio de ese día en la zona horaria del Taller.",
+        "modes": {
+          "now": "Ahora",
+          "date": "Fecha y hora",
+          "dateOnly": "Solo fecha",
+          "before": "Antes de una actividad",
+          "after": "Después de una actividad",
+          "original": "Fecha y hora originales"
+        },
+        "errors": {
+          "invalid": "Introduce una fecha y una hora válidas.",
+          "gap": "Esta hora no existe en la zona horaria del Taller. Elige otra hora.",
+          "fold": "Esta hora se repite en esta fecha. Elige el desfase UTC.",
+          "chooseActivity": "Elige la actividad antes o después de la cual se aplica el cambio.",
+          "missingEnd": "Esta actividad carece de hora de fin. Introduce una fecha y una hora concretas.",
+          "future": "Elige la hora actual o una hora anterior.",
+          "orderChanged": "La operación ha cambiado de hora. Vuelve a elegir el orden."
+        },
+        "loading": "Cargando el estado en ese momento…"
+      },
       "preview": {
         "loading": "Calculando los efectos…"
       },
@@ -6769,6 +6804,12 @@
       }
     },
     "history": {
+      "activity": {
+        "untitled": "Actividad"
+      },
+      "correction": {
+        "detachDriftedAnchor": "La corrección fija una fecha y retira el vínculo desactualizado con la actividad."
+      },
       "route": {
         "loadFailed": "No se ha podido cargar."
       }

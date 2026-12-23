@@ -6674,6 +6674,41 @@
       "decimalReading": "Letto come {{value}}"
     },
     "changes": {
+      "time": {
+        "title": "Momento effettivo",
+        "date": "Data",
+        "clock": "Ora",
+        "today": "Oggi",
+        "activity": "Attività",
+        "activityOption": "{{title}} · {{at}}",
+        "chooseActivity": "Scegli un’attività",
+        "offset": "Offset UTC",
+        "chooseOffset": "Scegli un offset UTC",
+        "sameInstant": "Ordine alla stessa ora",
+        "originalOrder": "Mantieni l’ordine originale",
+        "afterAll": "Dopo le operazioni registrate",
+        "beforeOperation": "Prima di {{operation}} ({{number}})",
+        "zone": "Fuso orario del Workshop · {{zone}}",
+        "dayStart": "Una data senza ora vale dall’inizio di quel giorno nel fuso orario del Workshop.",
+        "modes": {
+          "now": "Adesso",
+          "date": "Data e ora",
+          "dateOnly": "Solo data",
+          "before": "Prima di un’attività",
+          "after": "Dopo un’attività",
+          "original": "Data e ora originali"
+        },
+        "errors": {
+          "invalid": "Inserisci una data e un’ora valide.",
+          "gap": "Quest’ora non esiste nel fuso orario del Workshop. Scegli un’altra ora.",
+          "fold": "Quest’ora si ripete in questa data. Scegli l’offset UTC.",
+          "chooseActivity": "Scegli l’attività prima o dopo la quale vale la modifica.",
+          "missingEnd": "Questa attività è senza ora di fine. Inserisci una data e un’ora precise.",
+          "future": "Scegli l’ora attuale o un momento precedente.",
+          "orderChanged": "L’operazione è stata spostata a un altro orario. Scegli di nuovo l’ordine."
+        },
+        "loading": "Caricamento dello stato in quel momento…"
+      },
       "preview": {
         "loading": "Calcolo degli effetti…"
       },
@@ -6769,6 +6804,12 @@
       }
     },
     "history": {
+      "activity": {
+        "untitled": "Attività"
+      },
+      "correction": {
+        "detachDriftedAnchor": "La correzione registra un momento fisso e rimuove il collegamento obsoleto all’attività."
+      },
       "route": {
         "loadFailed": "Caricamento non riuscito."
       }

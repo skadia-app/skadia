@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import { activityCountLabel, activityKind, activityLabel } from './activityLabel'
+import { activityCountLabel, activityKind, activityLabel, evidenceActivities } from './activityLabel'
 
 beforeEach(async () => {
   await i18n.changeLanguage('en')
@@ -27,5 +27,29 @@ describe('activity labels', () => {
     ).toBe('≥ 3 rides')
     expect(activityCountLabel(t, {}, 'bike')).toBeUndefined()
     expect(activityCountLabel(t, undefined, 'bike')).toBeUndefined()
+  })
+})
+
+describe('evidence activities', () => {
+  it('offers each activity once, newest first, by its title and never by an id fragment', () => {
+    const evidence = [
+      { activityId: 'a1b2c3d4-older', startedAt: '2026-02-01T08:00:00Z' },
+      {
+        activityId: 'e5f6a7b8-newer',
+        activityTitle: 'Evening loop',
+        startedAt: '2026-02-20T08:00:00Z',
+        endedAt: '2026-02-20T10:00:00Z',
+      },
+      { activityId: 'a1b2c3d4-older', startedAt: '2026-02-01T08:00:00Z' },
+    ] as unknown as Parameters<typeof evidenceActivities>[0]
+    expect(evidenceActivities(evidence, t)).toEqual([
+      {
+        id: 'e5f6a7b8-newer',
+        title: 'Evening loop',
+        startedAt: '2026-02-20T08:00:00Z',
+        endedAt: '2026-02-20T10:00:00Z',
+      },
+      { id: 'a1b2c3d4-older', title: 'Activity', startedAt: '2026-02-01T08:00:00Z', endedAt: undefined },
+    ])
   })
 })

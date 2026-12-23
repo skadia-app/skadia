@@ -1,7 +1,8 @@
 import type { TFunction } from 'i18next'
-import type { WorkshopMetric, WorkshopTotals } from '@/api/workshop'
+import type { WorkshopEvidence, WorkshopMetric, WorkshopTotals } from '@/api/workshop'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import type { UnitFormatters } from '@/lib/useUnitFormatters'
+import { type ChangeTimeActivity, compareChangeInstants } from './changeTimeValue'
 import { formatWorkshopTotal, markReading } from './format'
 
 const kinds = ['bike', 'shoes', 'winter'] as const
@@ -47,4 +48,21 @@ export function usageText(
         ? activityCountLabel(t, totals, scope)
         : undefined
   return count ?? `${arrows[metric] ?? ''}${formatWorkshopTotal(metric, totals, units)}`
+}
+
+/**
+ * The activities of evidence rows as time anchors, newest first, by their
+ * titles; an untitled activity is offered by its start time.
+ */
+export function evidenceActivities(evidence: readonly WorkshopEvidence[] | undefined, t: TFunction) {
+  const untitled = t('workshop.history.activity.untitled')
+  const activities = new Map<string, ChangeTimeActivity>()
+  for (const item of evidence ?? [])
+    activities.set(item.activityId, {
+      id: item.activityId,
+      title: item.activityTitle || untitled,
+      startedAt: item.startedAt,
+      endedAt: item.endedAt,
+    })
+  return [...activities.values()].sort((a, b) => compareChangeInstants(b.startedAt, a.startedAt))
 }

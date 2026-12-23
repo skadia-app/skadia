@@ -6674,6 +6674,41 @@
       "decimalReading": "Gelesen als {{value}}"
     },
     "changes": {
+      "time": {
+        "title": "Zeitpunkt",
+        "date": "Datum",
+        "clock": "Uhrzeit",
+        "today": "Heute",
+        "activity": "Aktivität",
+        "activityOption": "{{title}} · {{at}}",
+        "chooseActivity": "Aktivität auswählen",
+        "offset": "UTC-Abweichung",
+        "chooseOffset": "UTC-Abweichung auswählen",
+        "sameInstant": "Reihenfolge zur selben Uhrzeit",
+        "originalOrder": "Ursprüngliche Reihenfolge beibehalten",
+        "afterAll": "Nach den bereits erfassten Vorgängen",
+        "beforeOperation": "Vor {{operation}} ({{number}})",
+        "zone": "Werkstattzeitzone · {{zone}}",
+        "dayStart": "Ein Datum ohne Uhrzeit gilt ab dem Beginn dieses Tages in der Werkstattzeitzone.",
+        "modes": {
+          "now": "Jetzt",
+          "date": "Datum und Uhrzeit",
+          "dateOnly": "Nur Datum",
+          "before": "Vor einer Aktivität",
+          "after": "Nach einer Aktivität",
+          "original": "Ursprünglicher Zeitpunkt"
+        },
+        "errors": {
+          "invalid": "Gib ein gültiges Datum und eine gültige Uhrzeit ein.",
+          "gap": "Diese Uhrzeit gibt es in der Werkstattzeitzone nicht. Wähle eine andere Uhrzeit.",
+          "fold": "Diese Uhrzeit kommt an diesem Datum zweimal vor. Wähle die UTC-Abweichung.",
+          "chooseActivity": "Wähle die Aktivität, vor oder nach der die Änderung gilt.",
+          "missingEnd": "Diese Aktivität hat keine Endzeit. Gib Datum und Uhrzeit direkt ein.",
+          "future": "Wähle jetzt oder einen früheren Zeitpunkt.",
+          "orderChanged": "Der Vorgang liegt nicht mehr zu dieser Uhrzeit. Wähle die Reihenfolge erneut."
+        },
+        "loading": "Der Stand zu diesem Zeitpunkt wird geladen…"
+      },
       "preview": {
         "loading": "Folgen werden berechnet…"
       },
@@ -6769,6 +6804,12 @@
       }
     },
     "history": {
+      "activity": {
+        "untitled": "Aktivität"
+      },
+      "correction": {
+        "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug."
+      },
       "route": {
         "loadFailed": "Das konnte nicht geladen werden."
       }
