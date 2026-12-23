@@ -27,3 +27,8 @@ export function isHexColor(value: unknown): value is string {
 export function safeCssColor(value: unknown, fallback: string): string {
   return isHexColor(value) ? value : fallback
 }
+
+/** The color a custom map marker is shown in: its own, otherwise the color of its map. */
+export function customMarkerColor(markerColor: unknown, mapColor: unknown): string {
+  return safeCssColor(markerColor, safeCssColor(mapColor, DEFAULT_CUSTOM_MAP_COLOR))
+}

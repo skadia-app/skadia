@@ -92,7 +92,7 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 	if !model.IsValidLLMBackendType(update.BackendType) {
 		return fmt.Errorf("invalid LLM backend_type %q", update.BackendType)
 	}
-	if update.ReasoningEffort != nil && !model.IsValidLLMReasoningEffort(update.BackendType, *update.ReasoningEffort) {
+	if effort := update.ReasoningEffort.Value; effort != nil && !model.IsValidLLMReasoningEffort(update.BackendType, *effort) {
 		return fmt.Errorf("invalid reasoning_effort for backend_type")
 	}
 	if !model.IsValidLLMAPIKeyState(keyState) {
@@ -103,9 +103,8 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 	}
 	if update.BackendType == model.LLMBackendDisabled {
 		keyState = model.LLMAPIKeyStateClear
-		update.ContextWindow = nil
-		update.ContextWindowSet = true
-		update.ReasoningEffortSet = true
+		update.ContextWindow = model.OptionalNull[int]()
+		update.ReasoningEffort.Set = true
 	}
 	if keyState != model.LLMAPIKeyStateSet {
 		encryptedKey = nil
@@ -121,8 +120,8 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 				(role, backend_type, api_base, model_name, context_window, reasoning_effort, api_key_enc, enabled, capability_flags)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 				ON CONFLICT (role) DO NOTHING RETURNING role`,
-				role, update.BackendType, update.APIBase, update.ModelName, update.ContextWindow,
-				update.ReasoningEffort, encryptedKey, update.Enabled, defaultLLMCapabilities(role)).Scan(&inserted)
+				role, update.BackendType, update.APIBase, update.ModelName, update.ContextWindow.Value,
+				update.ReasoningEffort.Value, encryptedKey, update.Enabled, defaultLLMCapabilities(role)).Scan(&inserted)
 		}
 		if err != nil {
 			return err
@@ -136,16 +135,16 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 		if endpointChanged && current.HasAPIKey && keyState == model.LLMAPIKeyStateUnchanged {
 			return ErrLLMKeyOriginChanged
 		}
-		if !update.ContextWindowSet && update.ContextWindow == nil {
-			update.ContextWindow = current.ContextWindow
+		if !update.ContextWindow.Set {
+			update.ContextWindow.Value = current.ContextWindow
 		}
-		if !backendChanged && !update.ReasoningEffortSet && update.ReasoningEffort == nil {
-			update.ReasoningEffort = current.ReasoningEffort
+		if !backendChanged && !update.ReasoningEffort.Set {
+			update.ReasoningEffort.Value = current.ReasoningEffort
 		}
 		resetAll := !update.Enabled || endpointChanged || keyState != model.LLMAPIKeyStateUnchanged ||
-			!sameLLMValue(current.ReasoningEffort, update.ReasoningEffort)
+			!sameLLMValue(current.ReasoningEffort, update.ReasoningEffort.Value)
 		resetPrimary := resetAll || current.Enabled != update.Enabled ||
-			!sameLLMValue(current.ModelName, update.ModelName) || !sameLLMValue(current.ContextWindow, update.ContextWindow)
+			!sameLLMValue(current.ModelName, update.ModelName) || !sameLLMValue(current.ContextWindow, update.ContextWindow.Value)
 		_, err = tx.Exec(ctx, `UPDATE llm_system_config SET
 			backend_type=$2, api_base=$3, model_name=$4, context_window=$5, reasoning_effort=$6,
 			api_key_enc=CASE WHEN $7 THEN api_key_enc ELSE $8 END, enabled=$9,
@@ -156,8 +155,8 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 				WHEN eval_report ? 'model_evals' THEN jsonb_build_object('model_evals',eval_report->'model_evals')
 				ELSE '{}'::jsonb END,
 			updated_at=NOW()
-			WHERE role=$1`, role, update.BackendType, update.APIBase, update.ModelName, update.ContextWindow,
-			update.ReasoningEffort, keyState == model.LLMAPIKeyStateUnchanged, encryptedKey, update.Enabled, resetPrimary, resetAll)
+			WHERE role=$1`, role, update.BackendType, update.APIBase, update.ModelName, update.ContextWindow.Value,
+			update.ReasoningEffort.Value, keyState == model.LLMAPIKeyStateUnchanged, encryptedKey, update.Enabled, resetPrimary, resetAll)
 		return err
 	})
 }
