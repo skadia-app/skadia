@@ -286,7 +286,7 @@ export default function DocumentPreviewPanel({
     </div>
   )
   const previewSpinner = (
-    <div className="flex items-center justify-center h-64">
+    <div role="img" aria-label={t('common.loading')} className="flex items-center justify-center h-64">
       <Spinner className="h-6 w-6 text-neutral-300" />
     </div>
   )
