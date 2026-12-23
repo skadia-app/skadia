@@ -27,13 +27,36 @@ import GearForm from '@/components/GearForm'
 import MaintenanceAlerts from '@/components/MaintenanceAlerts'
 import GearMergePanel from '@/components/GearMergePanel'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useWorkshop } from '@/api/workshop'
+import { WorkshopGear } from '@/components/gear/workshop/account/WorkshopGear'
+import { PageSkeleton } from '@/components/gear/workshop/PageSkeleton'
+import { useCurrentUserId } from '@/providers/UserProvider'
 import { useGearDocuments } from '@/components/gear/useDocuments'
 
 function parseGearScope(raw: string | null): GearCategoryScope | null {
   return isGearCategoryScope(raw) ? raw : null
 }
 
+/**
+ * Accounts whose equipment history is kept in the workshop get the workshop
+ * views. Until then, or when the workshop cannot be read, the page stays as it was.
+ */
 export default function GearPage() {
+  const user = useCurrentUserId()
+  return <AccountGearPage key={user} user={user} />
+}
+
+function AccountGearPage({ user }: { user: string }) {
+  const head = useWorkshop({ view: 'inventory', limit: 1 })
+  if (head.data?.activated) return <WorkshopGear view={head.data} />
+  if (user !== 'anon' && !head.data && !head.isError) {
+    return <PageSkeleton />
+  }
+  return <LegacyGearPage />
+}
+
+/** The original overview. */
+function LegacyGearPage() {
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const { t, i18n } = useTranslation()
@@ -88,11 +111,7 @@ export default function GearPage() {
     const titleLabel = categoryScope ? gearCategoryLabel(categoryScope, language) : typeFilter
 
     if (gearLoading) {
-      return (
-        <div className="flex items-center justify-center h-64 text-neutral-400">
-          {t('gearPages.common.loadingGear')}
-        </div>
-      )
+      return <PageSkeleton />
     }
 
     return (

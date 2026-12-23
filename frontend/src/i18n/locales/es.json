@@ -8829,6 +8829,13 @@
       "moreCategories": "Más categorías y dispositivos",
       "openNotice": "Ver",
       "addPart": "Añadir pieza al almacén",
+      "tabs": {
+        "label": "Secciones del equipamiento",
+        "home": "Resumen",
+        "inventory": "Piezas",
+        "maintenance": "Mantenimiento",
+        "history": "Historial"
+      },
       "allWork": "Registro de mantenimiento completo",
       "noWork": "Todavía no hay trabajos registrados.",
       "welcome": {
@@ -8836,7 +8843,12 @@
         "addGear": "Añadir tu primer equipamiento"
       },
       "devices": "Dispositivos",
-      "emptyAnalysis": "Las comparaciones aparecen en cuanto hayas añadido equipamiento o piezas."
+      "emptyAnalysis": "Las comparaciones aparecen en cuanto hayas añadido equipamiento o piezas.",
+      "historyViews": {
+        "label": "Vista del historial",
+        "history": "Cronología",
+        "analysis": "Comparaciones"
+      }
     },
     "stock": {
       "purchases": {

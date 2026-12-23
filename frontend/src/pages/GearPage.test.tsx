@@ -34,6 +34,12 @@ vi.mock('@/components/GearMergePanel', () => ({
 }))
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
+  useCurrentUserId: () => 'owner',
+}))
+// Accounts that have not been taken over into the workshop keep the original page.
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: vi.fn(() => Promise.resolve({ activated: false, items: [], counts: {} })),
 }))
 
 function renderGearPage(initialEntry = '/gear') {
@@ -74,7 +80,7 @@ describe('GearPage', () => {
     ]
 
     for (const title of expectedTiles) {
-      expect(screen.getByText(title)).toBeInTheDocument()
+      expect(await screen.findByText(title)).toBeInTheDocument()
     }
   })
 

@@ -8829,6 +8829,13 @@
       "moreCategories": "More categories and devices",
       "openNotice": "View",
       "addPart": "Add part to stock",
+      "tabs": {
+        "label": "Equipment sections",
+        "home": "Overview",
+        "inventory": "Parts",
+        "maintenance": "Maintenance",
+        "history": "History"
+      },
       "allWork": "Full service log",
       "noWork": "No work recorded yet.",
       "welcome": {
@@ -8836,7 +8843,12 @@
         "addGear": "Add your first gear"
       },
       "devices": "Devices",
-      "emptyAnalysis": "Comparisons appear once you have added gear or parts."
+      "emptyAnalysis": "Comparisons appear once you have added gear or parts.",
+      "historyViews": {
+        "label": "History view",
+        "history": "Timeline",
+        "analysis": "Comparisons"
+      }
     },
     "stock": {
       "purchases": {

@@ -8829,6 +8829,13 @@
       "moreCategories": "Altre categorie e dispositivi",
       "openNotice": "Apri",
       "addPart": "Aggiungi componente al magazzino",
+      "tabs": {
+        "label": "Sezioni dell’attrezzatura",
+        "home": "Panoramica",
+        "inventory": "Componenti",
+        "maintenance": "Manutenzione",
+        "history": "Cronologia"
+      },
       "allWork": "Registro di manutenzione completo",
       "noWork": "Nessun intervento registrato finora.",
       "welcome": {
@@ -8836,7 +8843,12 @@
         "addGear": "Aggiungi la prima attrezzatura"
       },
       "devices": "Dispositivi",
-      "emptyAnalysis": "I confronti compaiono appena hai aggiunto attrezzatura o componenti."
+      "emptyAnalysis": "I confronti compaiono appena hai aggiunto attrezzatura o componenti.",
+      "historyViews": {
+        "label": "Vista della cronologia",
+        "history": "Andamento",
+        "analysis": "Confronti"
+      }
     },
     "stock": {
       "purchases": {

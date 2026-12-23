@@ -8829,6 +8829,13 @@
       "moreCategories": "Autres catégories et appareils",
       "openNotice": "Voir",
       "addPart": "Ajouter une pièce au stock",
+      "tabs": {
+        "label": "Sections de l’équipement",
+        "home": "Vue d’ensemble",
+        "inventory": "Pièces",
+        "maintenance": "Entretien",
+        "history": "Historique"
+      },
       "allWork": "Journal d’entretien complet",
       "noWork": "Aucun travail enregistré pour l’instant.",
       "welcome": {
@@ -8836,7 +8843,12 @@
         "addGear": "Ajouter ton premier équipement"
       },
       "devices": "Appareils",
-      "emptyAnalysis": "Les comparaisons apparaissent dès que tu as ajouté un équipement ou des pièces."
+      "emptyAnalysis": "Les comparaisons apparaissent dès que tu as ajouté un équipement ou des pièces.",
+      "historyViews": {
+        "label": "Affichage de l’historique",
+        "history": "Chronologie",
+        "analysis": "Comparaisons"
+      }
     },
     "stock": {
       "purchases": {

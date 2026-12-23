@@ -8829,6 +8829,13 @@
       "moreCategories": "Weitere Bereiche und Geräte",
       "openNotice": "Ansehen",
       "addPart": "Teil einlagern",
+      "tabs": {
+        "label": "Bereiche der Ausrüstung",
+        "home": "Übersicht",
+        "inventory": "Teile",
+        "maintenance": "Wartung",
+        "history": "Historie"
+      },
       "allWork": "Ganzes Protokoll",
       "noWork": "Noch keine Arbeiten erfasst.",
       "welcome": {
@@ -8836,7 +8843,12 @@
         "addGear": "Erste Ausrüstung anlegen"
       },
       "devices": "Geräte",
-      "emptyAnalysis": "Vergleiche erscheinen, sobald du Ausrüstung oder Teile erfasst hast."
+      "emptyAnalysis": "Vergleiche erscheinen, sobald du Ausrüstung oder Teile erfasst hast.",
+      "historyViews": {
+        "label": "Ansicht der Historie",
+        "history": "Zeitleiste",
+        "analysis": "Vergleiche"
+      }
     },
     "stock": {
       "purchases": {

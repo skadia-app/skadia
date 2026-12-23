@@ -1,0 +1,221 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { i18n } from '@/i18n/i18n'
+import { row, workshopResponse, type HomeAccount } from '@/test/workshopHomeFixtures'
+import { downloadGearDocument } from '@/api/gear'
+import GearPage from './GearPage'
+
+// Synthetic accounts: the workshop endpoint answers per signed-in user.
+const server = vi.hoisted(() => ({
+  user: 'owner-a',
+  accounts: {} as Record<string, HomeAccount>,
+  requests: [] as { user: string; path: string }[],
+}))
+
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: vi.fn((path: string) => {
+    server.requests.push({ user: server.user, path })
+    if (!path.startsWith('/gear/workshop')) return Promise.reject(new Error(`unexpected request ${path}`))
+    return Promise.resolve(workshopResponse(server.accounts[server.user], path))
+  }),
+}))
+vi.mock('@/api/gear', () => ({
+  fetchGear: vi.fn(() => Promise.resolve([])),
+  createGear: vi.fn(),
+  fetchGearDocuments: vi.fn(() => Promise.resolve([])),
+  downloadGearDocumentBlob: vi.fn(),
+  downloadGearDocument: vi.fn(),
+}))
+vi.mock('@/api/hardware', () => ({ fetchDevices: vi.fn(() => Promise.resolve([])) }))
+vi.mock('@/components/MaintenanceAlerts', () => ({ default: () => <p>legacy alerts</p> }))
+// Tab bodies have their own tests; here they report the props the page gives them.
+const bodies = vi.hoisted(() => ({ props: {} as Record<string, Record<string, unknown>> }))
+function body(name: string) {
+  return (props: Record<string, unknown>) => {
+    bodies.props[name] = props
+    return <p>{name} body</p>
+  }
+}
+vi.mock('@/components/gear/workshop/Parts', () => ({ Parts: body('parts') }))
+vi.mock('@/components/gear/workshop/account/AccountMaintenance', () => ({ AccountMaintenance: body('maintenance') }))
+vi.mock('@/components/gear/workshop/account/AccountAnalysis', () => ({ AccountAnalysis: body('analysis') }))
+vi.mock('@/components/gear/workshop/history/HistoryPanel', () => ({ HistoryPanel: body('history') }))
+vi.mock('@/providers/UserProvider', () => ({
+  useAccountCurrency: () => 'EUR',
+  useCurrentUserId: () => server.user,
+  useUser: () => ({ locale: 'en', units: 'metric' }),
+}))
+
+function Probe() {
+  const location = useLocation()
+  return <output data-testid="location">{location.pathname + location.search}</output>
+}
+
+function renderPage(path = '/gear') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } })
+  const tree = () => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <GearPage />
+        <Probe />
+      </MemoryRouter>
+    </QueryClientProvider>
+  )
+  const result = render(tree())
+  return { ...result, client, rerenderPage: () => result.rerender(tree()) }
+}
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en')
+  server.user = 'owner-a'
+  server.requests = []
+  server.accounts = {
+    'owner-a': {
+      activated: true,
+      rows: [row('gear', 'a-bike', 'Alpha bike')],
+      notices: [],
+      operations: [],
+    },
+    'owner-b': {
+      activated: true,
+      rows: [row('gear', 'b-bike', 'Beta bike')],
+      notices: [],
+      operations: [],
+    },
+    legacy: { activated: false, rows: [], notices: [], operations: [] },
+  }
+})
+
+describe('GearPage in the workshop', () => {
+  it('shows the workshop home with equipment once the account is taken over', async () => {
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'Gear', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByText('Alpha bike')).toBeInTheDocument()
+    expect(screen.queryByText('legacy alerts')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workshop-thumbnail')).not.toBeInTheDocument()
+  })
+
+  it('shows the photo of equipment that has one', async () => {
+    server.accounts['owner-a'].rows = [
+      row('gear', 'a-bike', 'Alpha bike', { photoDocumentId: 'photo-a' }),
+      row('gear', 'a-skis', 'Alpha skis'),
+    ]
+    renderPage()
+    await screen.findByText('Alpha skis')
+    expect(screen.getAllByTestId('workshop-thumbnail')).toHaveLength(1)
+    await waitFor(() => expect(downloadGearDocument).toHaveBeenCalledExactlyOnceWith('photo-a'))
+  })
+
+  it('keeps the original page while the account is not taken over', async () => {
+    server.user = 'legacy'
+    renderPage()
+    expect(await screen.findByText('legacy alerts')).toBeInTheDocument()
+    expect(screen.queryByRole('tablist', { name: 'Equipment sections' })).not.toBeInTheDocument()
+  })
+
+  it('never shows the previous account after an account switch', async () => {
+    const page = renderPage('/gear?status=all')
+    await screen.findByText('Alpha bike')
+    server.user = 'owner-b'
+    page.rerenderPage()
+    expect(await screen.findByText('Beta bike')).toBeInTheDocument()
+    expect(screen.queryByText('Alpha bike')).not.toBeInTheDocument()
+    // Every view of the second account was requested while it was signed in.
+    expect(server.requests.some(r => r.user === 'owner-b' && r.path.includes('kind=gear'))).toBe(true)
+
+    server.user = 'legacy'
+    page.rerenderPage()
+    expect(await screen.findByText('legacy alerts')).toBeInTheDocument()
+    expect(screen.queryByText('Beta bike')).not.toBeInTheDocument()
+  })
+
+  it('opens the equipment editor for new equipment', async () => {
+    renderPage('/gear?type=winter')
+    const add = await screen.findByRole('button', { name: 'Add gear' })
+    fireEvent.click(add)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getAllByRole('button').length).toBeGreaterThan(0)
+  })
+
+  async function press(target: HTMLElement) {
+    const user = userEvent.setup()
+    await user.click(target)
+  }
+  const address = () => screen.getByTestId('location')
+
+  it('bundles overview, parts, maintenance and history and keeps the category filter', async () => {
+    renderPage('/gear?type=winter')
+    const tabs = await screen.findByRole('tablist', { name: 'Equipment sections' })
+    expect(
+      within(tabs)
+        .getAllByRole('tab')
+        .map(tab => tab.textContent),
+    ).toEqual(['Overview', 'Parts', 'Maintenance', 'History'])
+    for (const [name, marker, search] of [
+      ['Parts', 'parts body', '?type=winter&tab=inventory'],
+      ['Maintenance', 'maintenance body', '?type=winter&tab=maintenance'],
+      ['History', 'history body', '?type=winter&tab=history'],
+      ['Overview', 'Open maintenance', '?type=winter'],
+    ]) {
+      await press(within(tabs).getByRole('tab', { name }))
+      expect(await screen.findByText(marker)).toBeInTheDocument()
+      expect(address()).toHaveTextContent(`/gear${search}`)
+    }
+    expect(bodies.props.parts.query).toEqual({ view: 'inventory', kind: 'part' })
+    expect(bodies.props.history.gearId).toBeUndefined()
+  })
+
+  it('compares periods in the history', async () => {
+    renderPage('/gear?tab=history')
+    expect(await screen.findByText('history body')).toBeInTheDocument()
+    const views = screen.getByRole('group', { name: 'History view' })
+    await press(within(views).getByRole('button', { name: 'Comparisons' }))
+    expect(await screen.findByText('analysis body')).toBeInTheDocument()
+    expect(address()).toHaveTextContent('/gear?tab=analysis')
+    expect(screen.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true')
+    await press(within(views).getByRole('button', { name: 'Timeline' }))
+    expect(await screen.findByText('history body')).toBeInTheDocument()
+  })
+
+  // Addresses of earlier versions, of links in other pages and of the equipment page.
+  it.each([
+    ['?tab=home', 'Open maintenance', '?tab=home'],
+    ['?tab=inventory&component=spare', 'parts body', '?tab=inventory&component=spare'],
+    ['?tab=components&component=spare', 'parts body', '?tab=inventory&component=spare'],
+    ['?component=spare', 'parts body', '?component=spare&tab=inventory'],
+    ['?tab=costs&component=spare', 'parts body', '?tab=inventory&component=spare'],
+    ['?tab=maintenance&care=log&focus=e1', 'maintenance body', '?tab=maintenance&care=log&focus=e1'],
+    ['?tab=analysis&equipment=a-bike', 'analysis body', '?tab=analysis&equipment=a-bike'],
+    ['?tab=history&focus=op1', 'history body', '?tab=history&focus=op1'],
+    ['?tab=unheard-of', 'Open maintenance', '?tab=unheard-of'],
+  ])('opens the address %s', async (search, marker, current) => {
+    renderPage(`/gear${search}`)
+    expect(await screen.findByText(marker)).toBeInTheDocument()
+    await waitFor(() => expect(address()).toHaveTextContent(`/gear${current}`))
+    if (current.includes('component=')) expect(bodies.props.parts.selectedPartId).toBe('spare')
+  })
+
+  it.each([
+    ['?tab=inventory', 'all'],
+    ['?tab=inventory&place=available', 'available'],
+    ['?tab=inventory&place=nowhere', 'all'],
+  ])('opens the parts of %s on the place "%s"', async (search, place) => {
+    renderPage(`/gear${search}`)
+    expect(await screen.findByText('parts body')).toBeInTheDocument()
+    expect(bodies.props.parts.place).toBe(place)
+  })
+
+  it('opens a notice of a free part in the account maintenance plan', async () => {
+    renderPage('/gear?tab=wear&care=tasks&focus=n1&careFilter=all')
+    expect(await screen.findByText('maintenance body')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/gear?tab=maintenance&care=tasks&focus=n1&careFilter=all',
+      ),
+    )
+  })
+})
