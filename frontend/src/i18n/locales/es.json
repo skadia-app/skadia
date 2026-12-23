@@ -6605,6 +6605,18 @@
         "newTab": "(se abre en una pestaña nueva)"
       }
     },
+    "partGroups": {
+      "chassis": "Chasis",
+      "wheels": "Ruedas",
+      "drive": "Transmisión",
+      "brakes": "Frenos",
+      "cockpit": "Manillar y cables",
+      "seat": "Asiento",
+      "electric": "Electricidad y luces",
+      "equipment": "Equipamiento",
+      "general": "Piezas y accesorios",
+      "inSport": "{{sport}} · {{group}}"
+    },
     "problems": {
       "busy": "Ahora mismo se está guardando otro cambio de tu equipamiento. Lo que has escrito se conserva: inténtalo de nuevo en un momento."
     }

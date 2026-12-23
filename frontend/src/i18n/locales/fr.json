@@ -6605,6 +6605,18 @@
         "newTab": "(s’ouvre dans un nouvel onglet)"
       }
     },
+    "partGroups": {
+      "chassis": "Châssis",
+      "wheels": "Roues",
+      "drive": "Transmission",
+      "brakes": "Freins",
+      "cockpit": "Poste de pilotage et câbles",
+      "seat": "Assise",
+      "electric": "Électricité et éclairage",
+      "equipment": "Équipement",
+      "general": "Pièces et accessoires",
+      "inSport": "{{sport}} · {{group}}"
+    },
     "problems": {
       "busy": "Une autre modification de ton équipement est en cours d’enregistrement. Tes saisies sont conservées – réessaie dans un instant."
     }

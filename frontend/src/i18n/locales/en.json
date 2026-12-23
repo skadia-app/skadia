@@ -6605,6 +6605,18 @@
         "newTab": "(opens in a new tab)"
       }
     },
+    "partGroups": {
+      "chassis": "Chassis",
+      "wheels": "Wheels",
+      "drive": "Drivetrain",
+      "brakes": "Brakes",
+      "cockpit": "Cockpit and cables",
+      "seat": "Seat",
+      "electric": "Electrics and lights",
+      "equipment": "Equipment",
+      "general": "Parts and accessories",
+      "inSport": "{{sport}} · {{group}}"
+    },
     "problems": {
       "busy": "Another change to your equipment is being saved right now. Your entries are kept – try again in a moment."
     }

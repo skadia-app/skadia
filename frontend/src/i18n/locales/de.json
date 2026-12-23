@@ -6605,6 +6605,18 @@
         "newTab": "(öffnet in neuem Tab)"
       }
     },
+    "partGroups": {
+      "chassis": "Fahrwerk",
+      "wheels": "Laufräder",
+      "drive": "Antrieb",
+      "brakes": "Bremsen",
+      "cockpit": "Cockpit und Züge",
+      "seat": "Sitz",
+      "electric": "Elektrik und Licht",
+      "equipment": "Ausstattung",
+      "general": "Teile und Zubehör",
+      "inSport": "{{sport}} · {{group}}"
+    },
     "problems": {
       "busy": "Gerade wird eine andere Änderung an deiner Ausrüstung gespeichert. Deine Eingaben bleiben erhalten – versuche es in einem Moment noch einmal."
     }

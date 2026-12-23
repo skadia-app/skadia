@@ -6605,6 +6605,18 @@
         "newTab": "(si apre in una nuova scheda)"
       }
     },
+    "partGroups": {
+      "chassis": "Telaio e sospensioni",
+      "wheels": "Ruote",
+      "drive": "Trasmissione",
+      "brakes": "Freni",
+      "cockpit": "Manubrio e cavi",
+      "seat": "Seduta",
+      "electric": "Elettrica e luci",
+      "equipment": "Accessori",
+      "general": "Componenti e accessori",
+      "inSport": "{{sport}} · {{group}}"
+    },
     "problems": {
       "busy": "È in corso il salvataggio di un’altra modifica alla tua attrezzatura. I dati inseriti restano: riprova tra un momento."
     }
