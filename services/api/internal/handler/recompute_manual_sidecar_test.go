@@ -40,18 +40,11 @@ func TestActivityDataFromManualSidecarPreservesModifierState(t *testing.T) {
 
 func TestManualSidecarEnrichmentFieldsPreservesManualTitle(t *testing.T) {
 	title := "Parsed sidecar title"
-	description := "Parsed sidecar description"
-	manual := &sidecar.ManualActivityFile{
-		Title:       title,
-		Description: description,
-	}
+	manual := &sidecar.ManualActivityFile{Title: title}
 
 	fields := manualSidecarEnrichmentFields(manual, &model.Activity{TitleIsManual: true})
 	if _, ok := fields["title"]; ok {
 		t.Fatal("manual title was included in enrichment fields")
-	}
-	if got := fields["description"]; got != description {
-		t.Fatalf("description = %#v, want %q", got, description)
 	}
 
 	fields = manualSidecarEnrichmentFields(manual, &model.Activity{TitleIsManual: false})

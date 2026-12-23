@@ -219,8 +219,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		if activityName != "" {
 			data.Title = activityName
 		}
-		// The stored summary keeps the text only in its source fields. As its
-		// description it would overwrite later edits on every reprocessing.
+		// The stored summary keeps the text only in its source fields.
 		data.Description = description
 
 		// Numeric fields from CSV
