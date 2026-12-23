@@ -400,3 +400,73 @@ func TestRotationKeepsTheSharedLayoutBesidesPersonalOnes(t *testing.T) {
 		t.Fatalf("layout of a type without a shared one = %q", l.Key)
 	}
 }
+
+// Only confirmed parts of the right type, in stock or at the group's gear,
+// join a rotation; the number of speeds decides whether they fit.
+func TestRotationChecksPartsThatJoin(t *testing.T) {
+	ids := []string{"fits", "here", "narrow", "blank", "away", "nested", "gone", "elsewhere", "pedals"}
+	in, statuses := rotationFixture(ids...)
+	set := func(id string, edit func(*AssemblyDefinition)) {
+		d := in.Definitions[Target{PartTarget, id}]
+		edit(&d)
+		in.Definitions[d.Target] = d
+	}
+	set("narrow", func(d *AssemblyDefinition) { d.Numbers = map[string]float64{"bike.speeds": 11} })
+	set("blank", func(d *AssemblyDefinition) { d.Numbers = nil })
+	set("pedals", func(d *AssemblyDefinition) { d.TypeKey = "bike.pedals" })
+	statuses = append(statuses, StatusChange{Target: Target{PartTarget, "gone"}, At: rotationAt(2), State: StatusRetired},
+		StatusChange{Target: Target{PartTarget, "elsewhere"}, At: rotationAt(2), State: StatusUnknown, GearID: "other"})
+	rotationProject(t, &in, []Change{{ID: "mounts", At: rotationAt(1), Moves: []Move{
+		rotationMount("here", "bike"), rotationMount("away", "other"), {PartID: "nested", ParentID: "box"},
+	}}}, statuses, nil)
+	boundary := RotationBoundary{At: rotationAt(3), Registry: in.Registry, Definitions: in.Definitions, Lifecycle: in.Lifecycle}
+	group := in.Groups[0]
+	group.MemberIDs = append(ids, "unconfirmed")
+	want := map[string]string{"narrow": "incompatibleSpeed", "blank": "unknownSpeed", "away": "rotationMountedElsewhere", "nested": "rotationInAssembly",
+		"gone": "rotationRetired", "elsewhere": "rotationMountedElsewhere", "pedals": "incompatibleType", "unconfirmed": "rotationUnconfirmed"}
+	got := map[string]string{}
+	for _, i := range checkRotationJoins(boundary, group, group.MemberIDs) {
+		if got[i.PartID] != "" || i.Blocking != (i.Code != "unknownSpeed") {
+			t.Errorf("finding %+v", i)
+		}
+		got[i.PartID] = i.Code
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("findings %v, want %v", got, want)
+	}
+	if again := checkRotationJoins(boundary, group, []string{"fits"}); len(again) != 0 {
+		t.Fatalf("existing members checked again %+v", again)
+	}
+	// Without a number at the gear, the mounted chain states the drive.
+	bike := in.Definitions[Target{GearTarget, "bike"}]
+	bike.Numbers = nil
+	in.Definitions[bike.Target] = bike
+	group.MemberIDs = []string{"here", "narrow"}
+	issues := checkRotationJoins(boundary, group, []string{"narrow"})
+	if len(issues) != 1 || issues[0].Code != "incompatibleSpeed" || issues[0].Speeds != 11 || issues[0].DriveSpeeds != 12 {
+		t.Fatalf("against the mounted chain %+v", issues)
+	}
+}
+
+// Chains that agreed on their speeds when they joined are suggested without
+// another question, although the gear itself records no number.
+func TestRotationRunsTheSpeedsOfItsMembers(t *testing.T) {
+	in, statuses := rotationFixture("a", "b", "c")
+	bike := in.Definitions[Target{GearTarget, "bike"}]
+	bike.Numbers, bike.Options = nil, nil
+	in.Definitions[bike.Target] = bike
+	c := in.Definitions[Target{PartTarget, "c"}]
+	c.Numbers = nil
+	in.Definitions[c.Target] = c
+	mount := []Change{{ID: "mount", At: rotationAt(1), Moves: []Move{rotationMount("a", "bike")}}}
+	view := rotationProject(t, &in, mount, statuses, nil)[0]
+	if view.NextPartID != "b" || !slices.Equal(view.Rows[2].Candidate.Confirmations, []string{"unknownSpeed"}) {
+		t.Fatalf("next %q, rows %+v", view.NextPartID, view.Rows)
+	}
+	b := in.Definitions[Target{PartTarget, "b"}]
+	b.Numbers = map[string]float64{"bike.speeds": 11}
+	in.Definitions[b.Target] = b
+	if row := rotationViews(t, in)[0].Rows[1]; !slices.Equal(row.Candidate.Reasons, []string{"incompatibleSpeed"}) {
+		t.Fatalf("other speed %+v", row.Candidate)
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
 // RotationBaseline records the explicitly resolved group settings at takeover.
@@ -74,4 +76,13 @@ func (c *RotationChange) Validate(op Operation) error {
 		seen[approve.PartID] = true
 	}
 	return nil
+}
+
+// RotationBoundary is the applied technical state and the place of every
+// part at the instant of a proposed operation.
+type RotationBoundary struct {
+	At          time.Time
+	Registry    catalog.Registry
+	Definitions map[Target]AssemblyDefinition
+	Lifecycle   Lifecycle
 }

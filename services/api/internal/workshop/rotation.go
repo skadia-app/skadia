@@ -107,6 +107,79 @@ func ValidateRotationGroup(registry catalog.Registry, definitions map[Target]Ass
 	return nil
 }
 
+// RotationMemberIssue explains why a part cannot join a group, or what is
+// still open about a part that can.
+type RotationMemberIssue struct {
+	PartID   string
+	Code     string
+	Blocking bool
+	// Speeds is the number the part has and DriveSpeeds the one the group's
+	// drive runs, for a mismatch between them.
+	Speeds, DriveSpeeds float64
+}
+
+// checkRotationJoins checks the parts a change adds to a group. Only a
+// confirmed part of the right type that is in stock or at the group's gear
+// may join. The numbers of speeds decide by themselves whether it fits; a
+// part without one can join and names what is missing. Members the group
+// already had are not asked again, so its settings stay editable.
+func checkRotationJoins(at RotationBoundary, g RotationGroup, joined []string) []RotationMemberIssue {
+	parent := at.Definitions[Target{GearTarget, g.GearID}].resolve(at.Registry).withCatalogLayout(at.Registry)
+	slot, _ := rotationSlot(at.Registry, parent, g.Position)
+	part := func(id string) AssemblyDefinition { return at.Definitions[Target{PartTarget, id}].resolve(at.Registry) }
+	place := func(id string) Availability { return at.Lifecycle.At(Target{PartTarget, id}, at.At) }
+	var mounted, members []AssemblyDefinition
+	for _, id := range g.MemberIDs {
+		if slices.Contains(joined, id) {
+			continue
+		}
+		members = append(members, part(id))
+		if place(id).GearID == g.GearID {
+			mounted = append(mounted, part(id))
+		}
+	}
+	drive := rotationSpeed(slot, parent, mounted, members)
+	var issues []RotationMemberIssue
+	for _, id := range joined {
+		d, a := part(id), place(id)
+		add := func(code string, blocking bool) {
+			issues = append(issues, RotationMemberIssue{PartID: id, Code: code, Blocking: blocking, Speeds: d.speeds(), DriveSpeeds: drive})
+		}
+		switch {
+		case d.TypeKey == "":
+			add("rotationUnconfirmed", true)
+			continue
+		case !rotationType(at.Registry, d) || !d.matches(at.Registry, slot.ComponentType):
+			add("incompatibleType", true)
+			continue
+		}
+		switch {
+		case a.State == StatusRetired || a.State == StatusConsumed:
+			add("rotationRetired", true)
+		case a.ParentID != "":
+			add("rotationInAssembly", true)
+		case a.GearID != "" && a.GearID != g.GearID || a.PresumedGearID != "" && a.PresumedGearID != g.GearID:
+			add("rotationMountedElsewhere", true)
+		case a.GearID == "" && a.PresumedGearID == "" && !a.Free:
+			add("rotationPlaceUnknown", true)
+		}
+		if slot.SpeedAttribute == "" {
+			continue
+		}
+		switch speeds := d.speeds(); {
+		case speeds == 0:
+			add("unknownSpeed", false)
+		case !positiveInteger(speeds):
+			add("invalidSpeed", true)
+		case drive == 0:
+			drive = speeds
+		case speeds != drive:
+			add("incompatibleSpeed", true)
+		}
+	}
+	return issues
+}
+
 // speeds is the number of speeds a part records, or 0 without one.
 func (d AssemblyDefinition) speeds() float64 {
 	if d.Defaults == nil {
@@ -140,6 +213,30 @@ func rotationSpeed(slot catalog.WorkshopSlot, parent AssemblyDefinition, mounted
 		}
 	}
 	return 0
+}
+
+// RotationSettlesSpeed reports whether an open number of speeds at a mount is
+// answered by the rotation there. Gear without one runs what the members of
+// its group share; joining the group confirmed it, so a swap between them has
+// nothing left to ask.
+func (p Projection) RotationSettlesSpeed(issue AssemblyIssue) bool {
+	if issue.Code != "unknownSpeed" || issue.Parent.Kind != GearTarget {
+		return false
+	}
+	i := slices.IndexFunc(p.Rotations, func(g RotationGroup) bool {
+		return g.GearID == issue.Parent.ID && g.Position == issue.Slot && slices.Contains(g.MemberIDs, issue.PartID)
+	})
+	if i < 0 {
+		return false
+	}
+	parent := p.Definitions[issue.Parent]
+	slot, known := parent.slot(issue.Slot)
+	var members []AssemblyDefinition
+	for _, id := range p.Rotations[i].MemberIDs {
+		members = append(members, p.Definitions[Target{PartTarget, id}])
+	}
+	speeds := p.Definitions[Target{PartTarget, issue.PartID}].speeds()
+	return known && speeds != 0 && speeds == rotationSpeed(slot, parent, nil, members)
 }
 
 func rotationSlot(registry catalog.Registry, parent AssemblyDefinition, position string) (catalog.WorkshopSlot, bool) {
