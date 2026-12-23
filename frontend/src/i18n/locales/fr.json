@@ -6711,6 +6711,8 @@
       }
     },
     "parts": {
+      "loading": "Chargement des pièces…",
+      "loadMore": "Afficher la suite",
       "status": {
         "new": "Jamais montée",
         "mounted": "Montée",
@@ -6764,6 +6766,11 @@
         "winter_other": "{{count}} randonnées",
         "other_one": "{{count}} activité",
         "other_other": "{{count}} activités"
+      }
+    },
+    "history": {
+      "route": {
+        "loadFailed": "Le chargement a échoué."
       }
     },
     "home": {

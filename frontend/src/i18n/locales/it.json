@@ -6711,6 +6711,8 @@
       }
     },
     "parts": {
+      "loading": "Caricamento dei componenti…",
+      "loadMore": "Carica altro",
       "status": {
         "new": "Mai montato",
         "mounted": "Montato",
@@ -6764,6 +6766,11 @@
         "winter_other": "{{count}} escursioni",
         "other_one": "{{count}} attività",
         "other_other": "{{count}} attività"
+      }
+    },
+    "history": {
+      "route": {
+        "loadFailed": "Caricamento non riuscito."
       }
     },
     "home": {

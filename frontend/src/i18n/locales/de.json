@@ -6711,6 +6711,8 @@
       }
     },
     "parts": {
+      "loading": "Teile werden geladen …",
+      "loadMore": "Mehr laden",
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",
@@ -6764,6 +6766,11 @@
         "winter_other": "{{count}} Touren",
         "other_one": "{{count}} Aktivität",
         "other_other": "{{count}} Aktivitäten"
+      }
+    },
+    "history": {
+      "route": {
+        "loadFailed": "Das konnte nicht geladen werden."
       }
     },
     "home": {

@@ -6711,6 +6711,8 @@
       }
     },
     "parts": {
+      "loading": "Cargando piezas…",
+      "loadMore": "Cargar más",
       "status": {
         "new": "Nunca montada",
         "mounted": "Montada",
@@ -6764,6 +6766,11 @@
         "winter_other": "{{count}} rutas",
         "other_one": "{{count}} actividad",
         "other_other": "{{count}} actividades"
+      }
+    },
+    "history": {
+      "route": {
+        "loadFailed": "No se ha podido cargar."
       }
     },
     "home": {

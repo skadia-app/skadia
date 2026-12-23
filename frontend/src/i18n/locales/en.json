@@ -6711,6 +6711,8 @@
       }
     },
     "parts": {
+      "loading": "Loading parts…",
+      "loadMore": "Load more",
       "status": {
         "new": "Never mounted",
         "mounted": "Mounted",
@@ -6764,6 +6766,11 @@
         "winter_other": "{{count}} tours",
         "other_one": "{{count}} activity",
         "other_other": "{{count}} activities"
+      }
+    },
+    "history": {
+      "route": {
+        "loadFailed": "This could not be loaded."
       }
     },
     "home": {
