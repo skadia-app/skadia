@@ -51,7 +51,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
 
   const planner = useRoutePlanner()
   const { addToast } = useToast()
-  const preT0HoverToastRouteRef = useRef<string | null>(null)
+  const preT0HoverToastRef = useRef<symbol | null>(null)
   const plannerAvailable = featureAvailable(planner.capabilities, 'routing')
   const badRouterAvailable = featureAvailable(planner.capabilities, 'badrouter')
   const routeSuggestionAvailable = featureAvailable(planner.capabilities, 'route_suggestion')
@@ -96,6 +96,10 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     }
   }, [])
 
+  const { editSession } = planner
+  // The dialog was opened for the route planned until now.
+  useEffect(() => setShowSaveDialog(false), [editSession])
+
   // When planner is deactivated: clear route state and hide sub-panels
   const handlePlannerClose = useCallback(() => {
     setPlannerActive(false)
@@ -123,9 +127,8 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   )
 
   const showPreT0HoverToast = useCallback(() => {
-    const routeKey = planner.editingRouteId ?? 'unsaved'
-    if (preT0HoverToastRouteRef.current === routeKey) return
-    preT0HoverToastRouteRef.current = routeKey
+    if (preT0HoverToastRef.current === planner.editSession) return
+    preT0HoverToastRef.current = planner.editSession
     addToast({
       type: 'info',
       title: t('map.oldElevationProfileTitle'),
@@ -135,7 +138,10 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       action: {
         label: t('map.remigrate'),
         onClick: () => {
-          void planner.forceMigrateAndSave?.()
+          void planner.forceMigrateAndSave().then(saved => {
+            // While the elevations are missing, the next hover offers it again.
+            if (!saved) preT0HoverToastRef.current = null
+          })
         },
       },
     })

@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useReducer, useRef } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -106,6 +106,7 @@ function createServer() {
   const requests: ServerRequest[] = []
   const routes = new Map<string, PlannedRoute>()
   const overrides = new Map<string, () => Answer | Promise<Answer>>()
+  const always = new Map<string, () => Answer | Promise<Answer>>()
 
   const create = (body: ServerRequest['body']): Answer => {
     const id = `route${routes.size + 1}`
@@ -140,9 +141,10 @@ function createServer() {
       ifMatch: new Headers(init.headers).get('If-Match'),
     }
     requests.push(request)
-    const once = overrides.get(`${request.method} ${request.path}`)
-    overrides.delete(`${request.method} ${request.path}`)
-    return json(await (once ? once() : answer(request)))
+    const key = `${request.method} ${request.path}`
+    const once = overrides.get(key)
+    overrides.delete(key)
+    return json(await (once ?? always.get(key) ?? (() => answer(request)))())
   })
 
   return {
@@ -152,6 +154,9 @@ function createServer() {
     /** Answers the next such request differently. */
     answerOnce: (method: string, path: string, next: () => Answer | Promise<Answer>) =>
       overrides.set(`${method} ${path}`, next),
+    /** Answers all such requests differently. */
+    answerAlways: (method: string, path: string, next: () => Answer | Promise<Answer>) =>
+      always.set(`${method} ${path}`, next),
     /** Holds the next such request back until the returned function is called. */
     holdOnce(method: string, path: string) {
       let release!: () => void
@@ -170,14 +175,18 @@ function createServer() {
 export const fitRoute = vi.fn()
 type MapPlanner = ReturnType<typeof useMapPlanner>
 
-function Page({ onRender }: { onRender: (page: MapPlanner) => void }) {
-  const page = useMapPlanner(useRef(null), 1, {} as UseBaseMapStyleResult)
-  page.routePlannerMapRef.current = {
-    setHoverPoint: vi.fn(),
-    fitBoundsToBBox: vi.fn(),
-    fitBoundsToFullRoute: fitRoute,
-  }
-  onRender(page)
+function Page({
+  mapReady,
+  onRender,
+}: {
+  mapReady: boolean
+  onRender: (page: MapPlanner, showMap: () => void) => void
+}) {
+  const [mapVersion, showMap] = useReducer((version: number) => version + 1, mapReady ? 1 : 0)
+  const page = useMapPlanner(useRef(null), mapVersion, {} as UseBaseMapStyleResult)
+  page.routePlannerMapRef.current =
+    mapVersion > 0 ? { setHoverPoint: vi.fn(), fitBoundsToBBox: vi.fn(), fitBoundsToFullRoute: fitRoute } : null
+  onRender(page, showMap)
   return (
     <>
       <PlannerSidebar {...page.sidebar} viewMode="off" setViewMode={() => {}} />
@@ -186,8 +195,19 @@ function Page({ onRender }: { onRender: (page: MapPlanner) => void }) {
   )
 }
 
+interface Setup {
+  /** Opened as an unsaved route. */
+  draft?: PlannedRoute
+  /** The routes of the server. The first one is opened. */
+  saved?: PlannedRoute[]
+  /** The opened route arrives when `arrive` is called. */
+  slow?: boolean
+  /** Otherwise the map comes with `showMap`. */
+  mapReady?: boolean
+}
+
 /** The planner of the map page with its panel, dialogs and messages, but without a map. */
-export async function renderPlanner({ draft, saved }: { draft?: PlannedRoute; saved?: PlannedRoute[] } = {}) {
+export async function renderPlanner({ draft, saved, slow, mapReady = true }: Setup = {}) {
   cleanup()
   localStorage.clear()
   clearETagCache()
@@ -195,7 +215,9 @@ export async function renderPlanner({ draft, saved }: { draft?: PlannedRoute; sa
   fitRoute.mockClear()
   const server = createServer()
   for (const route of saved ?? []) server.routes.set(route.id, { version: 1, ...route })
-  let current!: MapPlanner
+  const arrive = slow ? server.holdOnce('GET', `/routes/${saved![0].id}`) : async () => {}
+  let current: MapPlanner | undefined
+  let showMap!: () => void
 
   const state = saved ? { editRouteId: saved[0].id } : { plannerRouteDraft: draft }
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -207,8 +229,10 @@ export async function renderPlanner({ draft, saved }: { draft?: PlannedRoute; sa
             <MemoryRouter initialEntries={[{ pathname: '/map', state }]}>
               {onMap && (
                 <Page
-                  onRender={page => {
+                  mapReady={mapReady}
+                  onRender={(page, show) => {
                     current = page
+                    showMap = show
                   }}
                 />
               )}
@@ -220,11 +244,14 @@ export async function renderPlanner({ draft, saved }: { draft?: PlannedRoute; sa
     </QueryClientProvider>
   )
   const view = render(tree(true))
-  if (draft || saved) await screen.findAllByTitle('Wegpunkt entfernen')
+  await waitFor(() => current !== undefined || Promise.reject(new Error('not rendered')))
+  if (draft || (saved && !slow)) await screen.findAllByTitle('Wegpunkt entfernen')
   return {
     server,
-    planner: () => current.sidebar.planner,
-    page: () => current,
+    arrive,
+    showMap: () => act(async () => showMap()),
+    planner: () => current!.sidebar.planner,
+    page: () => current!,
     /** Shows another page of the app. */
     leaveMap: () => act(async () => view.rerender(tree(false))),
   }

@@ -2521,7 +2521,8 @@
       "tagsFailed": "Les tags n’ont pas été enregistrés",
       "tagsFailedMessage": "L’itinéraire est enregistré, mais sans les tags. Enregistre à nouveau pour les ajouter.",
       "savedWithoutTags": "L’itinéraire est enregistré, mais sans les tags.",
-      "notSaved": "« {{name}} » n’a pas été enregistré"
+      "notSaved": "« {{name}} » n’a pas été enregistré",
+      "legFailed": "Un segment de l’itinéraire n’a pas pu être calculé."
     },
     "routeCard": {
       "difficulty": {
@@ -2658,6 +2659,7 @@
       "descent": "Descente",
       "showHeatmap": "Afficher Heatmap",
       "lazyFillSaveHint": "Le profil d’altitude a été ajouté automatiquement. Enregistre l’itinéraire.",
+      "saveWaits": "Tu pourras enregistrer dès que l’itinéraire et ses données d’altitude seront chargés",
       "saving": "Enregistrement...",
       "update": "Mettre à jour",
       "save": "Enregistrer",

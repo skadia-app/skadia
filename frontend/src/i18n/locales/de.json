@@ -2521,7 +2521,8 @@
       "tagsFailed": "Tags wurden nicht gespeichert",
       "tagsFailedMessage": "Die Route ist gespeichert, aber ohne die Tags. Speichere noch einmal, um sie zu ergänzen.",
       "savedWithoutTags": "Die Route ist gespeichert, aber ohne die Tags.",
-      "notSaved": "„{{name}}“ wurde nicht gespeichert"
+      "notSaved": "„{{name}}“ wurde nicht gespeichert",
+      "legFailed": "Ein Abschnitt der Route konnte nicht berechnet werden."
     },
     "routeCard": {
       "difficulty": {
@@ -2658,6 +2659,7 @@
       "descent": "Abstieg",
       "showHeatmap": "Heatmap anzeigen",
       "lazyFillSaveHint": "Höhenprofil wurde automatisch ergänzt - bitte speichern",
+      "saveWaits": "Speichern geht, sobald Strecke und Höhendaten geladen sind",
       "saving": "Speichern...",
       "update": "Aktualisieren",
       "save": "Speichern",

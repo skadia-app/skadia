@@ -2521,7 +2521,8 @@
       "tagsFailed": "I tag non sono stati salvati",
       "tagsFailedMessage": "Il percorso è salvato, ma senza i tag. Salva di nuovo per aggiungerli.",
       "savedWithoutTags": "Il percorso è salvato, ma senza i tag.",
-      "notSaved": "«{{name}}» non è stato salvato"
+      "notSaved": "«{{name}}» non è stato salvato",
+      "legFailed": "Non è stato possibile calcolare un segmento del percorso."
     },
     "routeCard": {
       "difficulty": {
@@ -2658,6 +2659,7 @@
       "descent": "Discesa",
       "showHeatmap": "Mostra Heatmap",
       "lazyFillSaveHint": "Il profilo altimetrico è stato aggiunto automaticamente - salva",
+      "saveWaits": "Potrai salvare appena il percorso e i suoi dati altimetrici saranno caricati",
       "saving": "Salvataggio...",
       "update": "Aggiorna",
       "save": "Salva",

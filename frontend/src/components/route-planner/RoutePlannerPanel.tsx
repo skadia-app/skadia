@@ -279,7 +279,7 @@ export interface RoutePlannerPanelProps {
   editingRouteId?: string | null
   editingRouteVersion?: number | null
   isSaving?: boolean
-  /** False while the route is being calculated: a saved gap would never be filled. */
+  /** False while lines or elevations are still to come: a saved gap would never be filled. */
   canSave: boolean
   lazyFillPendingSave?: boolean
 }
@@ -455,6 +455,12 @@ export default function RoutePlannerPanel({
   }
 
   const hasRoute = waypoints.length >= 2
+  const saveHint =
+    hasRoute && !canSave && !isSaving
+      ? t('routePlanner.panel.saveWaits')
+      : lazyFillPendingSave
+        ? t('routePlanner.panel.lazyFillSaveHint')
+        : undefined
 
   const handleDragStart = useCallback((e: React.DragEvent, index: number) => {
     dragIndexRef.current = index
@@ -964,12 +970,12 @@ export default function RoutePlannerPanel({
             <div className="flex gap-2">
               <button
                 onClick={onSave}
-                disabled={!hasRoute || isSaving || !canSave}
+                disabled={!canSave}
                 className={[
                   'flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium transition-colors cursor-pointer',
                   lazyFillPendingSave && !isSaving ? 'ring-2 ring-amber-400 animate-pulse' : '',
                 ].join(' ')}
-                title={lazyFillPendingSave ? t('routePlanner.panel.lazyFillSaveHint') : undefined}
+                title={saveHint}
               >
                 {isSaving ? (
                   <>

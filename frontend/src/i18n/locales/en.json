@@ -2521,7 +2521,8 @@
       "tagsFailed": "Tags were not saved",
       "tagsFailedMessage": "The route is saved, but without the tags. Save again to add them.",
       "savedWithoutTags": "The route is saved, but without the tags.",
-      "notSaved": "“{{name}}” was not saved"
+      "notSaved": "“{{name}}” was not saved",
+      "legFailed": "A segment of the route could not be calculated."
     },
     "routeCard": {
       "difficulty": {
@@ -2658,6 +2659,7 @@
       "descent": "Descent",
       "showHeatmap": "Show Heatmap",
       "lazyFillSaveHint": "Elevation profile was added automatically - please save",
+      "saveWaits": "You can save as soon as the route and its elevation data have loaded",
       "saving": "Saving...",
       "update": "Update",
       "save": "Save",

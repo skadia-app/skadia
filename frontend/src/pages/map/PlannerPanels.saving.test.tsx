@@ -115,6 +115,49 @@ describe('Saving in the route planner', () => {
     expect(server.sent('PATCH')[0].body).not.toHaveProperty('sub_type')
   })
 
+  it('keeps the message about a later failure when the dialog is closed', async () => {
+    const { server } = await renderPlanner({ draft: makePlannedRoute() })
+    server.answerOnce('PUT', '/routes/route1/tags', () => failure)
+    await saveNewRoute('Seerunde')
+    server.answerOnce('PATCH', '/routes/route1', () => failure)
+    await pressSaveInDialog()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Abbrechen' }))
+
+    expect(screen.getByText('Fehler beim Speichern')).toBeInTheDocument()
+    expect(screen.queryByText('Tags wurden nicht gespeichert')).not.toBeInTheDocument()
+  })
+
+  it('saves twice in a row without a conflict with itself', async () => {
+    const { server, planner } = await renderPlanner({ saved: [makePlannedRoute({ id: 'known', name: 'Seerunde' })] })
+    await untilSavable()
+    const release = server.holdOnce('PATCH', '/routes/known')
+    await act(async () => {
+      planner().profile.saveRoute()
+      planner().profile.saveRoute()
+    })
+    expect(server.sent('PATCH')).toHaveLength(1)
+    await release()
+    await waitFor(() => expect(server.routes.get('known')?.version).toBe(3))
+    expect(server.sent('PATCH').map(request => request.ifMatch)).toEqual(['"1"', '"2"'])
+  })
+
+  it('reports missing elevations once and only for the planned route', async () => {
+    const route = makePlannedRoute({ id: 'known', name: 'Seerunde', route_schema_version: 0 })
+    for (const segment of route.segments) delete segment.elevation_profile
+    const { server, planner, arrive } = await renderPlanner({ saved: [route], slow: true })
+    server.answerAlways('POST', '/elevation/profile', async () => {
+      await screen.findByText('Route: Seerunde')
+      return failure
+    })
+    await arrive()
+    expect(await screen.findByText(/Höhenprofil bleibt unvollständig/)).toBeInTheDocument()
+    for (let i = 0; i < 2; i++) await act(async () => void (await planner().forceMigrateAndSave()))
+    expect(screen.getAllByText('Versuche es später noch einmal.')).toHaveLength(1)
+
+    await act(async () => planner().clear())
+    expect(screen.queryByText('Höhenprofil-Migration fehlgeschlagen')).not.toBeInTheDocument()
+  })
+
   it('stores the profile of the router that calculated the route', async () => {
     const route = makePlannedRoute({ id: 'known', routing_engine: 'brouter', profile: 'fastbike', is_commute: true })
     const { server } = await renderPlanner({ saved: [route] })
@@ -149,15 +192,16 @@ describe('Saving in the route planner', () => {
     await waitFor(() => expect(screen.queryByText('Fehler beim Speichern')).not.toBeInTheDocument())
   })
 
-  it('reports when the elevations of an old route cannot be loaded again', async () => {
-    const route = makePlannedRoute({ id: 'known', name: 'Seerunde', route_schema_version: 0 })
-    for (const segment of route.segments) delete segment.elevation_profile
-    const { server, planner } = await renderPlanner({ saved: [route] })
+  it('waits until the route has been calculated', async () => {
+    const { server } = await renderPlanner({ saved: [makePlannedRoute({ id: 'known', name: 'Seerunde' })] })
     await untilSavable()
-    server.answerOnce('POST', '/elevation/profile', () => failure)
-    await act(async () => void (await planner().forceMigrateAndSave()))
-    expect(await screen.findByText('Versuche es später noch einmal.')).toBeInTheDocument()
-    expect(server.sent('PATCH')).toHaveLength(0)
+    const release = server.holdOnce('POST', '/routing/route-internal')
+    await removeWaypoint(1)
+    expect(saveButton()).toBeDisabled()
+    expect(saveButton()).toHaveAttribute('title', 'Speichern geht, sobald Strecke und Höhendaten geladen sind')
+    await release()
+    await untilSavable()
+    expect(saveButton()).not.toHaveAttribute('title')
   })
 
   describe('of a route that was changed elsewhere', () => {
@@ -188,6 +232,17 @@ describe('Saving in the route planner', () => {
       await untilSavable()
       await act(async () => void fireEvent.click(saveButton()))
       await waitFor(() => expect(server.routes.get('known')?.version).toBe(3))
+    })
+
+    it('closes the dialog for a new route when the other version is loaded', async () => {
+      const { server } = await renderPlanner({ draft: makePlannedRoute() })
+      server.answerOnce('PUT', '/routes/route1/tags', () => failure)
+      await saveNewRoute('Seerunde')
+      server.routes.set('route1', { ...server.routes.get('route1')!, name: 'Bergrunde', version: 2 })
+      await pressSaveInDialog()
+      await act(async () => void fireEvent.click(screen.getByText('Neu laden')))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Route: Bergrunde')).toBeInTheDocument()
     })
 
     it.each(['cleared', 'left'])('names the route after the planner was %s, without offering to reload', async way => {

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
 import { routeElevationProfile } from './routePlanner/legElevations'
-import { calculationErrorOf, isRouting, withDismissedFailures } from './routePlanner/legWork'
+import { calculationErrorOf, isIncomplete, isRouting, withDismissedFailures } from './routePlanner/legWork'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
@@ -88,12 +88,14 @@ export function useRoutePlanner() {
     isCalculating,
     calculationError: calculationErrorOf(state),
     editingRouteId: state.editingRouteId,
+    /** Changes when another route is planned, also one with the same ID. */
+    editSession: state.editSession,
     editingRouteVersion: state.editingRouteVersion,
     routeSchemaVersion: state.routeSchemaVersion,
     routingEngine: state.routingEngine,
     brouterProfile: state.brouterProfile,
     totals: segmentTotals(state.segments),
-    canSave: state.waypoints.length >= 2 && !isCalculating && !saving.isSaving,
+    canSave: state.waypoints.length >= 2 && !isIncomplete(state) && !saving.isSaving,
     isDirty: state.waypoints.length > 0,
     ...waypoints,
     ...offroad,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { refusalDetail, storeETagForPath } from '@/api/client'
@@ -9,7 +9,7 @@ import { migrateRoute } from '../migrateRoute'
 import { useIsMounted } from '../useIsMounted'
 import { combinedCoordinates, segmentsInWaypointOrder, segmentTotals } from './geometry'
 import { routeElevationProfile } from './legElevations'
-import { withReplacedSegments } from './legWork'
+import { hasPendingLegs, legKeysWithoutLine, withReplacedSegments } from './legWork'
 import { savedRouteState, type RoutePlannerState, type usePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
@@ -50,13 +50,14 @@ interface SaveRequest {
 }
 
 export function useRouteSaving(
-  { state: { editSession }, getState, updateState }: ReturnType<typeof usePlannerState>,
+  { state, getState, updateState }: ReturnType<typeof usePlannerState>,
   loadRoute: (route: PlannedRoute) => void,
 ) {
   const { t } = useTranslation()
   const { addToast, clearGroup } = useToast()
   const queryClient = useQueryClient()
 
+  const { editSession } = state
   useEffect(
     () => () => {
       clearGroup(SAVE_TOASTS)
@@ -66,21 +67,53 @@ export function useRouteSaving(
   )
 
   const mounted = useIsMounted()
+  /** Whether the page still shows the route a request is about. */
+  const isPlanned = useCallback(
+    (requested: RoutePlannerState) => mounted.current && getState().editSession === requested.editSession,
+    [mounted, getState],
+  )
+  const reportError = useCallback(
+    (requested: RoutePlannerState, title: string, message: string, name = requested.loadedRoute?.name) => {
+      addToast({
+        type: 'error',
+        title: isPlanned(requested) || !name ? title : t('routePlanner.save.notSaved', { name }),
+        message,
+        duration: 0,
+        group: SAVE_TOASTS,
+      })
+    },
+    [addToast, isPlanned, t],
+  )
+
+  const waiting = useRef<(() => void)[]>([])
+  useEffect(() => {
+    if (hasPendingLegs(state)) return
+    for (const resume of waiting.current.splice(0)) resume()
+  }, [state])
+
+  // The route may have been created since the request to save it.
+  const savedIdOf = (requested: RoutePlannerState) => {
+    const latest = getState()
+    return latest.editSession === requested.editSession ? latest.editingRouteId : requested.editingRouteId
+  }
 
   const { mutate, mutateAsync, isPending, error } = useMutation({
-    mutationFn: async ({ state: latest, overrides }: SaveRequest) => {
-      const route = routePayload(latest)
+    // One after another: each saves on top of the version the one before has created.
+    scope: { id: 'route-planner-save' },
+    mutationFn: async ({ state: requested, overrides }: SaveRequest) => {
+      clearGroup(SAVE_TOASTS)
+      const route = routePayload(requested)
       if (!route) throw new MissingLineError()
       const payload = { ...route, ...overrides }
-      return latest.editingRouteId !== null ? updateRoute(latest.editingRouteId, payload) : createRoute(payload)
+      const routeId = savedIdOf(requested)
+      return routeId !== null ? updateRoute(routeId, payload) : createRoute(payload)
     },
-    onMutate: () => clearGroup(SAVE_TOASTS),
     onSuccess: (saved, { state, overrides }) => {
       void queryClient.invalidateQueries({ queryKey: ['routes'] })
       void queryClient.invalidateQueries({ queryKey: ['route', saved.id] })
-      const routeId = state.editingRouteId
+      const routeId = savedIdOf(state)
       updateState(s => {
-        if (s.editSession !== state.editSession || s.editingRouteId !== routeId) return s
+        if (s.editSession !== state.editSession) return s
         const savedSegments = overrides.segments ?? state.segments
         return {
           ...s,
@@ -95,18 +128,7 @@ export function useRouteSaving(
       }
     },
     onError: (err, { state, overrides }) => {
-      const isPlanned = mounted.current && getState().editSession === state.editSession
-      const report = (title: string, message: string) => {
-        const name = overrides.name ?? state.loadedRoute?.name
-        addToast({
-          type: 'error',
-          // The page no longer shows which route this is about.
-          title: isPlanned || !name ? title : t('routePlanner.save.notSaved', { name }),
-          message,
-          duration: 0,
-          group: SAVE_TOASTS,
-        })
-      }
+      const report = (title: string, message: string) => reportError(state, title, message, overrides.name)
       if (err instanceof MissingLineError) {
         report(t('routePlanner.hook.routeCannotBeSaved'), t('routePlanner.hook.routeMissingGeometry'))
         return
@@ -117,14 +139,14 @@ export function useRouteSaving(
         return
       }
       // Reloading would replace the route that is planned by now.
-      if (!isPlanned) {
+      if (!isPlanned(state)) {
         report(t('routePlanner.save.saveFailed'), t('routePlanner.hook.routeChangedElsewhere'))
         return
       }
       // Only accept the conflict ETag when the user explicitly reloads.
       // Otherwise a retry could overwrite the other edit without warning.
       const { json: serverRoute, serverETag } = apiErr
-      const routeId = state.editingRouteId
+      const routeId = savedIdOf(state)
       addToast({
         type: 'warning',
         title: t('routePlanner.hook.routeChangedElsewhere'),
@@ -167,26 +189,28 @@ export function useRouteSaving(
     const migratedSegments = await migrateRoute(routeForMigration).catch(() => null)
     if (getState().editSession !== editSession) return null
     if (!migratedSegments) {
-      addToast({
-        type: 'error',
-        title: t('routePlanner.hook.elevationMigrationFailed'),
-        message: t('routePlanner.save.tryAgain'),
-        duration: 0,
-        group: SAVE_TOASTS,
-      })
+      reportError(start, t('routePlanner.hook.elevationMigrationFailed'), t('routePlanner.save.tryAgain'))
       return null
     }
 
     // Edits made in the meantime win: only segments that still exist get their elevations.
-    updateState(s => ({
-      ...withReplacedSegments(s, segments, migratedSegments),
-      routeSchemaVersion: 1,
-      pendingFill: null,
-    }))
+    updateState(s => ({ ...withReplacedSegments(s, segments, migratedSegments), pendingFill: null }))
 
+    while (hasPendingLegs(getState())) {
+      await new Promise<void>(resolve => waiting.current.push(resolve))
+      if (getState().editSession !== editSession) return null
+    }
+    // A leg that has failed meanwhile is a gap the user has not seen yet.
+    const known = new Set(legKeysWithoutLine(start))
+    const latest = getState()
+    const hasFailed = Object.keys(latest.failedLegs).some(key => !(key in start.failedLegs))
+    if (hasFailed || legKeysWithoutLine(latest).some(key => !known.has(key))) {
+      reportError(start, t('routePlanner.save.saveFailed'), t('routePlanner.save.legFailed'))
+      return null
+    }
     // A failure has been reported by then.
     return saveRouteAsync({ route_schema_version: 1 }).catch(() => null)
-  }, [getState, updateState, saveRouteAsync, addToast, clearGroup, t])
+  }, [getState, updateState, saveRouteAsync, reportError, clearGroup, t])
 
   return { saveRoute, saveRouteAsync, isSaving: isPending, saveError: error, forceMigrateAndSave }
 }

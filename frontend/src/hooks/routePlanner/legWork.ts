@@ -25,6 +25,12 @@ export const legKey = (from: RouteWaypoint, to: RouteWaypoint) => pairKey(from.i
 /** The legs of a route in travel order, as keys of the records of the state. */
 export const legKeys = (waypoints: RouteWaypoint[]) => waypoints.slice(1).map((to, i) => legKey(waypoints[i], to))
 
+/** The legs of a route that have no line, not even an old one. */
+export function legKeysWithoutLine({ waypoints, segments }: RoutePlannerState): string[] {
+  const present = new Set(segments.map(segmentKey))
+  return legKeys(waypoints).filter(key => !present.has(key))
+}
+
 function without<T>(record: Record<string, T>, keys: ReadonlySet<string>): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([key]) => !keys.has(key)))
 }
@@ -60,6 +66,11 @@ export function isRouting(s: RoutePlannerState, key?: string): boolean {
   if (key !== undefined) return s.pendingLegs[key]?.work === 'route'
   return Object.values(s.pendingLegs).some(leg => leg.work === 'route')
 }
+
+export const hasPendingLegs = (s: RoutePlannerState) => Object.keys(s.pendingLegs).length > 0
+
+/** Whether lines or elevations are still to come. Saving now would keep the gaps. */
+export const isIncomplete = (s: RoutePlannerState) => hasPendingLegs(s) || s.pendingFill !== null
 
 /** When no leg waits for its line or has failed, all lines fit the settings of the current router. */
 function withSettledRouter(s: RoutePlannerState): RoutePlannerState {
