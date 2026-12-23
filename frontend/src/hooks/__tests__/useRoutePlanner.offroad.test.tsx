@@ -194,7 +194,7 @@ describe('offroad elevation after segment edits', () => {
     })
     act(() => result.current.toggleOffroad({ from: 'wp1', to: 'wp2' }))
     // Three samples of the drawn leg and one more of the next.
-    await waitFor(() => expect(result.current.elevationProfile).toHaveLength(4))
+    await waitFor(() => expect(result.current.elevationProfile!.map(p => p.ele_m)).toEqual([500, 520, 510, 510]))
 
     const { totals } = result.current
     expect(totals.elevation_gain).toBe(20 + 50)
@@ -231,7 +231,13 @@ describe('offroad elevation after segment edits', () => {
     await act(async () => result.current.toggleOffroad({ from: 'wp1', to: 'wp2' }))
 
     const { segments, elevationProfile } = result.current
-    expect(elevationProfile!.map(p => p.dist_m)).toEqual([segments[0].distance_m, segments[0].distance_m + 5000])
+    const drawnM = segments[0].distance_m
+    expect(elevationProfile).toEqual([
+      { dist_m: 0, ele_m: null },
+      { dist_m: drawnM / 2, ele_m: null },
+      { dist_m: drawnM, ele_m: 500 },
+      { dist_m: drawnM + 5000, ele_m: 510 },
+    ])
   })
 
   it('leaves no elevations of the old line in a saved route when a control point moves', async () => {
@@ -242,7 +248,9 @@ describe('offroad elevation after segment edits', () => {
 
     await act(async () => result.current.updateControlPoint({ from: 'wp2', to: 'wp3' }, 1, [47.05, 11.3]))
 
-    await waitFor(() => expect(result.current.elevationProfile).toHaveLength(201))
+    // The samples of the routed leg, and a gap up to the end of the route.
+    await waitFor(() => expect(result.current.elevationProfile!.slice(201).map(p => p.ele_m)).toEqual([null, null]))
+    expect(result.current.elevationProfile!.at(-1)!.dist_m).toBe(result.current.totals.distance_m)
   })
 
   it('drops the saved profile when a control point moves while another leg has no elevations', async () => {
@@ -255,7 +263,7 @@ describe('offroad elevation after segment edits', () => {
 
     await act(async () => result.current.updateControlPoint({ from: 'wp2', to: 'wp3' }, 1, [47.05, 11.3]))
 
-    expect(result.current.elevationProfile).toHaveLength(2)
+    expect(result.current.elevationProfile!.map(p => p.ele_m)).toEqual([null, null, 500, 510])
   })
 
   it.each([
@@ -368,7 +376,8 @@ describe('offroad elevation after segment edits', () => {
       expect.closeTo(47.02, 8),
     ])
     expect(original[1]).toEqual([47.05, 11.05])
-    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(3)
+    // Only the last line needs elevations.
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
   })
 
   it('applies elevation results for different segments independently', async () => {

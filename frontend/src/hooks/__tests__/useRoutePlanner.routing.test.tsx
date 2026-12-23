@@ -191,7 +191,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
         'cycling',
         expect.any(AbortSignal),
       )
-      expect(result.current.totals.distance_m).toBe(450)
+      expect(result.current.segments[0].distance_m).toBe(450)
     } finally {
       compute.mockRestore()
     }

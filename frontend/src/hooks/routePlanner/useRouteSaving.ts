@@ -5,12 +5,9 @@ import { storeETagForPath } from '@/api/client'
 import { createRoute, updateRoute, type PlannedRoute } from '@/api/routes'
 import { useToast } from '@/lib/toast'
 import { migrateRoute } from '../migrateRoute'
-import {
-  buildCombinedProfileFromSegments,
-  combinedCoordinates,
-  segmentsInWaypointOrder,
-  segmentTotals,
-} from './geometry'
+import { combinedCoordinates, segmentsInWaypointOrder, segmentTotals } from './geometry'
+import { routeElevationProfile } from './legElevations'
+import { withReplacedSegments } from './legWork'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
@@ -32,7 +29,7 @@ function routePayload(state: RoutePlannerState): Partial<PlannedRoute> | null {
     total_distance_m: totals.distance_m,
     total_elevation_gain: totals.elevation_gain,
     total_elevation_loss: totals.elevation_loss,
-    elevation_profile: state.effectiveProfile?.length ? state.effectiveProfile : null,
+    elevation_profile: routeElevationProfile(state),
     enrichment: state.routeStats ? { enrichment_version: 1, ...serializeRouteStats(state.routeStats) } : null,
     routing_engine: state.routingEngine,
   }
@@ -76,7 +73,6 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
           editingRouteVersion: saved.version ?? s.editingRouteVersion,
           routeSchemaVersion: saved.route_schema_version ?? 1,
           lazyFillPendingSave: s.lazyFillPendingSave && s.segments !== savedSegments,
-          pendingFill: null,
         }
       })
       if (routeId !== null) {
@@ -116,38 +112,28 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
   )
 
   const forceMigrateAndSave = useCallback(async (): Promise<PlannedRoute | null> => {
-    const { editSession, loadedRoute, waypoints, segments, effectiveProfile } = getState()
+    const start = getState()
+    const { editSession, loadedRoute, waypoints, segments } = start
     if (!loadedRoute) return null
 
     const routeForMigration: PlannedRoute = {
       ...loadedRoute,
       waypoints,
       segments,
-      elevation_profile: effectiveProfile,
+      elevation_profile: routeElevationProfile(start),
     }
     // The session cache belongs to the saved route, not to its edited segments.
     const migratedSegments = await migrateRoute(routeForMigration)
     if (getState().editSession !== editSession) return null
 
     // Edits made in the meantime win: only segments that still exist get their elevations.
-    const migrated = new Map(segments.map((segment, i) => [segment, migratedSegments[i]]))
-    updateState(s => {
-      const merged = s.segments.map(segment => migrated.get(segment) ?? segment)
-      return {
-        ...s,
-        segments: merged,
-        effectiveProfile: buildCombinedProfileFromSegments(merged, s.waypoints),
-        routeSchemaVersion: 1,
-        pendingFill: null,
-      }
-    })
+    updateState(s => ({
+      ...withReplacedSegments(s, segments, migratedSegments),
+      routeSchemaVersion: 1,
+      pendingFill: null,
+    }))
 
-    const current = getState()
-    const saved = await saveRouteAsync({
-      segments: current.segments,
-      elevation_profile: current.effectiveProfile,
-      route_schema_version: 1,
-    })
+    const saved = await saveRouteAsync({ route_schema_version: 1 })
     updateState(s => (s.editSession === editSession ? { ...s, loadedRoute: saved } : s))
     return saved
   }, [getState, updateState, saveRouteAsync])

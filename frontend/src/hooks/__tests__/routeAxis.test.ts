@@ -104,8 +104,38 @@ describe('distance axis of a route', () => {
   it('leaves a gap as long as the segment, including its approaches, when it has no profile', () => {
     const [routed, drawn] = approachWayDrawn()
     routed.elevation_profile = null
+    const segments = [routed, drawn]
 
-    expect(joinProfiles(placeSegments([routed, drawn]))?.map(p => p.dist_m)).toEqual([1500, 2000])
+    const profile = joinProfiles(placeSegments(segments))
+    expect(profile).toEqual([
+      { dist_m: 0, ele_m: null },
+      { dist_m: 750, ele_m: null },
+      { dist_m: 1500, ele_m: 100 },
+      { dist_m: 2000, ele_m: 105 },
+    ])
+    const mapped = buildProfileToCoordMap(segments, makeWpList('a', 'b', 'c'))!
+    expect(mapped.profile).toEqual(profile)
+    expect(mapped.map).toHaveLength(4)
+    expect(mapped.coords[mapped.map[0]]).toEqual(point(0))
+    expect(mapped.coords[mapped.map[2]]).toEqual(point(1500))
+  })
+
+  it('does not connect the elevations across the part of a segment that has none', () => {
+    const [routed, drawn] = approachWayDrawn()
+    routed.elevation_profile = flat(0, 500)
+
+    expect(joinProfiles(placeSegments([routed, drawn]))).toEqual([
+      ...flat(0, 500),
+      { dist_m: 1000, ele_m: null },
+      { dist_m: 1500, ele_m: 100 },
+      { dist_m: 2000, ele_m: 105 },
+    ])
+    routed.elevation_profile = null
+    expect(joinProfiles(placeSegments([drawn, routed]))).toEqual([
+      ...flat(0, 500),
+      { dist_m: 1250, ele_m: null },
+      { dist_m: 2000, ele_m: null },
+    ])
   })
 
   it.each([

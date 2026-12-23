@@ -8,15 +8,17 @@ import {
   getElevationAtVerticesChunkedMock,
   addToastMock,
   computeInternalRouteMock,
+  makeSegment,
   makeTestRoute,
+  makeWpList,
 } from './useRoutePlanner.test-support'
-import type { ElevationPoint } from '@/api/routes'
+import type { RouteSegment } from '@/api/routes'
 
 // ── Lazy-fill elevation profiles ──────────────────────────────────────────
 //
 // Routes with profiles skip lazy-fill. Legacy routes recover elevation from
 // coordinates or DEM data without re-routing or becoming pending saves.
-// Stale results are discarded if the segment reference changes mid-flight.
+// Segments that change mid-flight keep their own elevations.
 // Routing spies target computeInternalRoute to detect unintended re-routing.
 
 describe('useRoutePlanner lazy-fill elevation profiles', () => {
@@ -32,10 +34,6 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
     clearMigrationCache()
     // Reset getElevationAtVerticesChunked mock to a safe default (returns empty array).
     getElevationAtVerticesChunkedMock.mockResolvedValue([])
-
-    const { getElevationProfile } = await import('@/api/routes')
-    // Default: getElevationProfile resolves with empty profile (no DEM available)
-    vi.mocked(getElevationProfile).mockResolvedValue({ profile: [] })
   })
 
   const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -46,10 +44,7 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
 
   it('TestLoadRoute_NoLazyFill_WhenProfilePresent', async () => {
     // Current-schema route (route_schema_version=1, all segments have profiles)
-    // → neither getElevationProfile nor getElevationAtVerticesChunked called.
-    const { getElevationProfile } = await import('@/api/routes')
-    const getElevSpy = vi.mocked(getElevationProfile)
-    getElevSpy.mockClear()
+    // → getElevationAtVerticesChunked is not called.
     getElevationAtVerticesChunkedMock.mockClear()
 
     // Current-schema route: version=1 AND per-segment profile present → needsMigration=false.
@@ -96,8 +91,7 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
       expect(result.current.elevationProfile).not.toBeNull()
     })
 
-    // Neither DEM endpoint must have been called (current-schema route — no migration)
-    expect(getElevSpy).not.toHaveBeenCalled()
+    // No elevations are requested (current-schema route — no migration)
     expect(getElevationAtVerticesChunkedMock).not.toHaveBeenCalled()
     // No lazy-fill state active
     expect(result.current.lazyFillPendingSave).toBe(false)
@@ -144,118 +138,53 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
     expect(result.current.lazyFillPendingSave).toBe(false)
   })
 
-  it('TestLoadRoute_LazyFillStaleResult_DiscardedWhenUserMoved', async () => {
-    // Stale-check via reference identity (s.segments !== snapshot).
-    //
-    // The lazy-fill callback is kept pending while the user moves a waypoint.
-    // moveWaypoint fires _calculateSegment (via computeInternalRoute), which
-    // replaces state.segments with a new array — breaking reference-identity
-    // against segmentsSnapshot captured at loadRoute() time. When the
-    // in-flight getElevationProfile resolves, the stale-check discards the result.
-    //
-    // Note: moveWaypoint only fires _calculateSegment when profileConfig is set.
-    // We must wait for the profile to be hydrated (status='ready') before
-    // calling moveWaypoint, otherwise the move is a no-op for segments.
-
-    // Keep getElevationProfile in-flight until we manually resolve it
-    let resolveGetElev!: (v: { profile: ElevationPoint[] }) => void
-    const { getElevationProfile } = await import('@/api/routes')
-    vi.mocked(getElevationProfile).mockImplementation(
-      () =>
+  it('fills only the segments that are still the same when the elevations arrive', async () => {
+    const segment = (from: string, to: string, i: number): RouteSegment =>
+      makeSegment(from, to, 1000, [
+        [11 + i / 10, 47 + i / 10],
+        [11.1 + i / 10, 47.1 + i / 10],
+      ])
+    const route = makeTestRoute({
+      waypoints: makeWpList('a', 'b', 'c'),
+      segments: [segment('a', 'b', 0), segment('b', 'c', 1)],
+    })
+    let finish!: () => void
+    getElevationAtVerticesChunkedMock.mockImplementationOnce(
+      (line: GeoJSON.LineString) =>
         new Promise(resolve => {
-          resolveGetElev = resolve
+          finish = () => resolve(line.coordinates.map((_, i) => ({ dist_m: i * 1000, ele_m: 999 })))
         }),
     )
-
-    // Mock computeInternalRoute to return a new geometry (new segments array
-    // reference — this is what breaks segmentsSnapshot identity).
-    const newCoords = [
-      [11.5, 47.3, 600],
-      [11.55, 47.35, 610],
-      [11.6, 47.4, 620],
-    ]
     computeInternalRouteMock.mockResolvedValue({
       type: 'FeatureCollection',
       features: [
         {
           type: 'Feature',
-          geometry: { type: 'LineString', coordinates: newCoords },
+          geometry: { type: 'LineString', coordinates: segment('b', 'c', 1).geometry!.coordinates },
           properties: {
-            distance_m: 8000,
-            ascent_m: 100,
-            descent_m: 30,
-            forest_pct: null,
-            protected_pct: null,
-            sac_ranges: null,
-            mtb_ranges: null,
-            vf_ranges: null,
-            vf_unknown_ranges: null,
-            summits_passed: null,
+            distance_m: 1000,
+            elevation_profile: [
+              { dist_m: 0, ele_m: 1 },
+              { dist_m: 1000, ele_m: 2 },
+            ],
           },
         },
       ],
     })
-
-    const route = makeTestRoute({ elevation_profile: null })
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.capabilities).not.toBeNull())
+    act(() => result.current.loadRoute(route))
+    expect(result.current.lazyFillInProgress).toBe(true)
 
-    act(() => {
-      result.current.loadRoute(route)
-    })
+    await act(async () => result.current.moveWaypoint('c', [47.2, 11.2]))
+    await act(async () => finish())
 
-    // Lazy-fill is in-flight
-    await waitFor(() => {
-      expect(result.current.lazyFillInProgress).toBe(true)
-    })
-
-    // Wait for profile to be ready (required for moveWaypoint to trigger recalc)
-    await waitFor(() => {
-      expect(result.current.capabilities).not.toBeNull()
-    })
-
-    // User moves a waypoint — triggers _calculateSegment → new segments array
-    await act(async () => {
-      await result.current.moveWaypoint('wp1', [47.3, 11.5])
-    })
-
-    // Wait for segment recalculation to complete (computeInternalRoute called)
-    await waitFor(() => {
-      expect(computeInternalRouteMock).toHaveBeenCalled()
-    })
-
-    // Capture profile state after user move (may be null or have fresh data)
-    const profileAfterMove = result.current.elevationProfile
-
-    // Now resolve the stale lazy-fill with a clearly distinguishable value (ele=999)
-    act(() => {
-      resolveGetElev({
-        profile: [
-          { fraction: 0, elevation: 999 },
-          { fraction: 1, elevation: 999 },
-        ],
-      })
-    })
-
-    // Wait for lazy-fill to settle
-    await waitFor(() => {
-      expect(result.current.lazyFillInProgress).toBe(false)
-    })
-
-    // Stale-check must have discarded the 999-elevation result.
-    // The effective profile must NOT contain the stale 999 value.
-    // (Note: ele_m=999 corresponds to fraction=0/1 after conversion.)
-    const finalProfile = result.current.elevationProfile
-    if (finalProfile != null && finalProfile.length > 0) {
-      // If profile is present, it must not be the stale one
-      expect(finalProfile).toEqual(profileAfterMove)
-      expect(finalProfile[0].ele_m).not.toBe(999)
-    } else {
-      // Profile is null (no DEM data from moveWaypoint recalc) — still correct,
-      // because the stale value (999) was discarded.
-      expect(finalProfile).toBeNull()
-    }
-    // lazyFillPendingSave must NOT be true (stale result was discarded)
-    expect(result.current.lazyFillPendingSave).toBe(false)
+    const elevations = result.current.segments.map(seg => seg.elevation_profile?.map(p => p.ele_m))
+    expect(elevations).toEqual([
+      [999, 999],
+      [1, 2],
+    ])
+    expect(result.current).toMatchObject({ lazyFillInProgress: false, lazyFillPendingSave: false })
   })
 
   it('TestLoadRoute_LazyFillNoDEM_SilentGracefulDegradation', async () => {

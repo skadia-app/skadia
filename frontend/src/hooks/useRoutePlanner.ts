@@ -1,12 +1,12 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
-import { calculationErrorOf, withDismissedFailures } from './routePlanner/legWork'
+import { routeElevationProfile } from './routePlanner/legElevations'
+import { calculationErrorOf, isRouting, withDismissedFailures } from './routePlanner/legWork'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
-import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
+import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useLegQueue } from './routePlanner/useLegQueue'
-import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useRouteLoading } from './routePlanner/useRouteLoading'
 import { useRouteSaving } from './routePlanner/useRouteSaving'
 import { useRouting } from './routePlanner/useRouting'
@@ -43,16 +43,19 @@ export function useRoutePlanner() {
     setScaleHover(null)
   }, [])
 
-  const scheduleFill = useOffroadElevation(planner)
   // The router is chosen before the queue asks it.
   useAvailableEngine(planner, capabilities.data)
-  const { retryFailedLegs } = useLegQueue(planner, capabilities, scheduleFill)
+  const { retryFailedLegs } = useLegQueue(planner, capabilities)
   const routing = useRouting(planner, capabilities.data)
   const waypoints = useWaypointEditing(planner)
-  const offroad = useOffroadEditing(planner, scheduleFill)
+  const offroad = useOffroadEditing(planner)
   const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
   const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute)
-  const elevation = useRouteElevation(planner)
+  const { segments, waypoints: places, savedProfile } = state
+  const elevationProfile = useMemo(
+    () => routeElevationProfile({ segments, waypoints: places, savedProfile }),
+    [segments, places, savedProfile],
+  )
 
   const setSportType = useCallback(
     (sportType: string, subType?: string | null) => {
@@ -94,7 +97,7 @@ export function useRoutePlanner() {
     updateState(withDismissedFailures)
   }, [updateState])
 
-  const isCalculating = Object.keys(state.pendingLegs).length > 0
+  const isCalculating = isRouting(state)
 
   return {
     waypoints: state.waypoints,
@@ -127,7 +130,7 @@ export function useRoutePlanner() {
     retryFailedLegs,
     capabilities: capabilities.data ?? null,
     capabilitiesLoading: capabilities.isLoading,
-    ...elevation,
+    elevationProfile,
     profile: {
       config: state.profileConfig,
       name: state.profileConfig.profile,

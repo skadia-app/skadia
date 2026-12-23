@@ -9,12 +9,12 @@
  * Opening a saved route uses migrateRouteCached (session-cached wrapper).
  * Edited segments need migrateRoute: the cache only knows the saved ones.
  */
-import type { ElevationPoint, PlannedRoute, RouteSegment, RouteElevationPoint } from '@/api/routes'
-import { legacyToRouteProfile } from '@/api/routes'
+import type { PlannedRoute, RouteSegment, RouteElevationPoint } from '@/api/routes'
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
-import { extractElevationProfile, withSampledElevations } from './routePlanner/geometry'
-import { routeLengthM, segmentCoordinates, segmentLengthM } from './routePlanner/routeAxis'
+import { withSampledElevations } from './routePlanner/geometry'
+import { savedRouteProfile } from './routePlanner/legElevations'
+import { hasElevations, segmentCoordinates } from './routePlanner/routeAxis'
 
 // ─── Segment composite key ────────────────────────────────────────────────────
 // RouteSegment has no id field — use from_waypoint:to_waypoint as stable key.
@@ -23,11 +23,6 @@ function segKey(seg: RouteSegment): string {
 }
 
 // ─── needsMigration ───────────────────────────────────────────────────────────
-
-/** Points without a distance, which earlier versions could save, are no profile. */
-function lacksProfile(seg: RouteSegment): boolean {
-  return !extractElevationProfile(seg.elevation_profile)
-}
 
 /**
  * Returns true if the route needs pre-T0 migration, i.e.:
@@ -38,17 +33,19 @@ function lacksProfile(seg: RouteSegment): boolean {
  * loadRoute skips the migration path entirely.
  */
 export function needsMigration(route: PlannedRoute): boolean {
-  return (route.route_schema_version ?? 0) < 1 || route.segments.some(lacksProfile)
+  return (route.route_schema_version ?? 0) < 1 || route.segments.some(segment => !hasElevations(segment))
 }
 
 // ─── buildProfileFromCoordZ ───────────────────────────────────────────────────
 // Extracts elevation from inline-Z of GeoJSON coordinates (coord[2]).
 // Returns [] when fewer than 2 valid Z-values are available. Points without
 // one, such as those of approaches, become gaps, so the length stays complete.
+// The built-in router writes 0 where it knows no height, so 0 is no value here.
 function buildProfileFromCoordZ(coords: number[][]): RouteElevationPoint[] {
-  if (coords.filter(c => Number.isFinite(c[2])).length < 2) return []
+  const heights = coords.map(([, , z]) => (Number.isFinite(z) && z !== 0 ? z : null))
+  if (heights.filter(z => z !== null).length < 2) return []
   const cumulative = cumulativeDistancesM(coords)
-  return coords.map((c, i) => ({ dist_m: cumulative[i], ele_m: Number.isFinite(c[2]) ? c[2] : null }))
+  return heights.map((ele_m, i) => ({ dist_m: cumulative[i], ele_m }))
 }
 
 // ─── fillSegmentsViaConcatHop ─────────────────────────────────────────────────
@@ -104,7 +101,7 @@ async function fillSegmentsViaConcatHop(segs: RouteSegment[]): Promise<Map<strin
 
   const combinedLine: GeoJSON.LineString = { type: 'LineString', coordinates: allCoords }
   // addToast=null: suppress DEM-coverage toast in migration context (batch context,
-  // not directly user-triggered). The existing lazy-fill path handles user-visible toasts.
+  // not directly user-triggered).
   const allProfile = await getElevationAtVerticesChunked(combinedLine, null)
 
   const out = new Map<string, RouteSegment>()
@@ -128,16 +125,6 @@ async function fillSegmentsViaConcatHop(segs: RouteSegment[]): Promise<Map<strin
   return out
 }
 
-/** Whether a saved route profile runs along this segment, from its start to its end. */
-function runsAlong(seg: RouteSegment, profile: RouteElevationPoint[], lengthM: number): boolean {
-  const endM = profile.at(-1)!.dist_m
-  return (
-    profile.every((p, i) => i === 0 || p.dist_m >= profile[i - 1].dist_m) &&
-    endM <= lengthM * 1.02 + 50 &&
-    segmentLengthM({ ...seg, elevation_profile: profile }) === endM
-  )
-}
-
 // ─── Per-segment fallback hierarchy ──────────────────────────────────────────
 
 /**
@@ -153,8 +140,7 @@ function runsAlong(seg: RouteSegment, profile: RouteElevationPoint[], lengthM: n
  */
 function tryFillSegmentFromLocalSources(
   seg: RouteSegment,
-  topLevelProfile: PlannedRoute['elevation_profile'],
-  totalDistM: number,
+  topLevelProfile: RouteElevationPoint[] | null,
 ): RouteSegment {
   // Stage 1: inline-Z
   const fromZ = buildProfileFromCoordZ(segmentCoordinates(seg))
@@ -162,22 +148,7 @@ function tryFillSegmentFromLocalSources(
 
   // Stage 2: top-level profile (valid for single-segment routes only,
   // where distance attribution is unambiguous).
-  if (topLevelProfile && topLevelProfile.length >= 2 && totalDistM > 0) {
-    const saved = extractElevationProfile(topLevelProfile)
-    const legacy = legacyToRouteProfile(topLevelProfile as unknown as ElevationPoint[], totalDistM)
-    const converted = saved ?? extractElevationProfile(legacy) ?? []
-    const nonNull = converted.filter(p => p.ele_m !== null)
-    if (nonNull.length >= 2 && (!saved || runsAlong(seg, saved, totalDistM))) {
-      // Guard: if the first converted point has dist_m > 0 (BRouter routes whose
-      // fraction axis starts above 0), prepend a synthetic origin point so that
-      // the profile satisfies the T0 form requirement (first point at dist_m=0).
-      // Without this, IsT0FormCompliant rejects the profile and the route stays
-      // at version=0 indefinitely → silent migration loop.
-      const profile: RouteElevationPoint[] =
-        converted[0].dist_m > 0 ? [{ dist_m: 0, ele_m: converted[0].ele_m }, ...converted] : converted
-      return { ...seg, elevation_profile: profile }
-    }
-  }
+  if (topLevelProfile) return { ...seg, elevation_profile: topLevelProfile }
 
   // Stage 3 is handled in the caller (DEM concat-hop).
   return seg
@@ -194,7 +165,7 @@ function tryFillSegmentFromLocalSources(
  * re-running DEM hops on every tab-switch.
  */
 export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]> {
-  const segsNeedingFill = route.segments.filter(lacksProfile)
+  const segsNeedingFill = route.segments.filter(segment => !hasElevations(segment))
 
   if (segsNeedingFill.length === 0) return route.segments
 
@@ -204,16 +175,14 @@ export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]>
   // applying it wholesale to each gap-segment would give every segment the
   // same full-route profile curve. Stage 2 is therefore only valid for
   // single-segment routes where distance attribution is unambiguous.
-  const isSingleSegment = route.segments.length === 1
-  const topLevel = isSingleSegment ? route.elevation_profile : null
-  const totalDistM = routeLengthM(route.segments)
+  const topLevel = route.segments.length === 1 ? savedRouteProfile(route) : null
 
   // Stage 1+2: try local sources first. Collect remaining (no-profile) for DEM.
   const stageFilledMap = new Map<string, RouteSegment>()
   const stillNeedsDem: RouteSegment[] = []
 
   for (const seg of segsNeedingFill) {
-    const filled = tryFillSegmentFromLocalSources(seg, topLevel, totalDistM)
+    const filled = tryFillSegmentFromLocalSources(seg, topLevel)
     if (filled !== seg) {
       stageFilledMap.set(segKey(filled), filled)
     } else {
@@ -241,19 +210,29 @@ export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]>
 // Key = `${id}:${updated_at}` — ties the cache to the server version.
 // Per-tab (module-level Map), never shared across users (single-tab lifecycle).
 
-const sessionMigratedCache = new Map<string, RouteSegment[]>()
+type SegmentElevations = Pick<RouteSegment, 'elevation_profile' | 'elevation_gain' | 'elevation_loss'>
+
+const sessionMigratedCache = new Map<string, SegmentElevations[]>()
 
 /**
  * Session-cached wrapper around migrateRoute.
- * Second call for the same `${id}:${updated_at}` key returns the cached result
- * without a DEM hop.
+ * Second call for the same `${id}:${updated_at}` key takes the elevations from
+ * the cache without a DEM hop. The lines stay those of the given route: a saved
+ * profile only counts for the very lines it was loaded with.
  */
 export async function migrateRouteCached(route: PlannedRoute): Promise<RouteSegment[]> {
   const key = `${route.id}:${route.updated_at}`
   const cached = sessionMigratedCache.get(key)
-  if (cached !== undefined) return cached
+  if (cached !== undefined) return route.segments.map((segment, i) => ({ ...segment, ...cached[i] }))
   const result = await migrateRoute(route)
-  sessionMigratedCache.set(key, result)
+  sessionMigratedCache.set(
+    key,
+    result.map(({ elevation_profile, elevation_gain, elevation_loss }) => ({
+      elevation_profile,
+      elevation_gain,
+      elevation_loss,
+    })),
+  )
   return result
 }
 

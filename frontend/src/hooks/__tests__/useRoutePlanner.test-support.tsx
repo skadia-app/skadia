@@ -63,9 +63,6 @@ vi.mock('@/api/routes', async () => {
     }),
     computeInternalRoute: computeInternalRouteMock,
     createRoute: vi.fn(),
-    // DEM endpoint — default: empty profile (no DEM available). Tests that need
-    // a resolved profile override this via vi.mocked(getElevationProfile).mockResolvedValue(...)
-    getElevationProfile: vi.fn().mockResolvedValue({ profile: [] }),
     // updateRoute — needed by forceMigrateAndSave tests; default returns a minimal PlannedRoute.
     updateRoute: vi.fn(async (id: string, payload: Partial<PlannedRoute>) => ({
       id,

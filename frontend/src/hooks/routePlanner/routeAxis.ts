@@ -22,11 +22,16 @@ export interface PlacedSegment {
   coversApproaches: boolean
 }
 
+/** Whether a segment has elevations. Points without a value, or without a distance as in old routes, are none. */
+export function hasElevations({ elevation_profile }: RouteSegment): boolean {
+  return elevation_profile?.some(p => Number.isFinite(p?.dist_m) && Number.isFinite(p?.ele_m)) ?? false
+}
+
 /** Length of a segment on the route axis: its own profile, else the best known total. */
 export function segmentLengthM(segment: RouteSegment): number {
   const lengths = [segment.elevation_profile?.at(-1)?.dist_m, segment.total_distance_m]
   return (
-    lengths.find(m => m != null && Number.isFinite(m) && m > 0 && !endsEarly(m, segment)) ?? segment.distance_m ?? 0
+    lengths.find(m => m != null && Number.isFinite(m) && m > 0 && !endsEarly(m, [segment])) ?? segment.distance_m ?? 0
   )
 }
 
@@ -35,17 +40,40 @@ export function segmentLengthM(segment: RouteSegment): number {
  * line. A recorded distance can be longer than the drawn line, so a length that
  * reaches the end of the line is complete too.
  */
-function endsEarly(lengthM: number, { distance_m, geometry }: RouteSegment): boolean {
+function endsEarly(lengthM: number, segments: RouteSegment[]): boolean {
   const isShorterThan = (lineM: number) => lengthM < Math.max(lineM / 2, lineM * 0.98 - 50)
-  return isShorterThan(distance_m ?? 0) && (!geometry || isShorterThan(lineLengthM(geometry.coordinates)))
+  return (
+    isShorterThan(sumOf(segments, segment => segment.distance_m ?? 0)) &&
+    (segments.some(segment => !segment.geometry) ||
+      isShorterThan(sumOf(segments, segment => lineLengthM(segment.geometry?.coordinates))))
+  )
 }
+
+/** Whether a profile runs along these segments, from their start to their end. */
+export function runsAlong(profile: RouteElevationPoint[], segments: RouteSegment[]): boolean {
+  const endM = profile.at(-1)?.dist_m ?? 0
+  // Profiles can cover approaches that the lengths of old segments leave out.
+  const lengthM = Math.max(
+    routeLengthM(segments),
+    sumOf(segments, segment => lineLengthM(segmentCoordinates(segment))),
+  )
+  return (
+    endM > 0 &&
+    endM <= lengthM * 1.02 + 50 &&
+    !endsEarly(endM, segments) &&
+    profile.every((p, i) => i === 0 || p.dist_m >= profile[i - 1].dist_m)
+  )
+}
+
+const sumOf = (segments: RouteSegment[], lengthM: (segment: RouteSegment) => number) =>
+  segments.reduce((sum, segment) => sum + lengthM(segment), 0)
 
 function lineLengthM(line: GeoJSON.Position[] | undefined): number {
   return line?.length ? cumulativeDistancesM(line).at(-1)! : 0
 }
 
 export function routeLengthM(segments: RouteSegment[]): number {
-  return segments.reduce((sum, segment) => sum + segmentLengthM(segment), 0)
+  return sumOf(segments, segmentLengthM)
 }
 
 /** How much of a segment's length its approaches take up. */
@@ -86,15 +114,42 @@ export function placeSegments(ordered: RouteSegment[]): PlacedSegment[] {
   })
 }
 
-/** Joins the segment profiles. A segment without one leaves a gap of its length. */
-export function joinProfiles(placed: PlacedSegment[]): RouteElevationPoint[] | null {
-  const out: RouteElevationPoint[] = []
-  for (const { segment, startM } of placed) {
-    const profile = segment.elevation_profile ?? []
-    // The first sample of every subsequent profile repeats the junction.
-    for (let i = out.length > 0 ? 1 : 0; i < profile.length; i++) {
-      out.push({ dist_m: startM + profile[i].dist_m, ele_m: profile[i].ele_m })
+/** A point of the joined profile, with its segment and the distance from the start of that segment. */
+export interface PlacedSample {
+  placed: PlacedSegment
+  offsetM: number
+  ele_m: number | null
+}
+
+/**
+ * Samples of the joined profile, from the start to the end of the route. Where
+ * a segment has no elevations, or none for its last part, a sample without a
+ * value keeps the elevations on both sides apart.
+ */
+export function placeSamples(route: PlacedSegment[]): PlacedSample[] {
+  const samples: PlacedSample[] = []
+  let endM = 0
+  for (const [i, placed] of route.entries()) {
+    const { segment, startM, lengthM } = placed
+    if (lengthM <= 0) continue
+    const profile = hasElevations(segment) ? segment.elevation_profile! : []
+    // The first sample of a profile repeats the end of the profile before it.
+    const repeatsEnd = samples.length > 0 && endM >= startM
+    for (const { dist_m, ele_m } of repeatsEnd ? profile.slice(1) : profile) {
+      samples.push({ placed, offsetM: dist_m, ele_m })
     }
+    const knownM = profile.at(-1)?.dist_m ?? 0
+    endM = startM + knownM
+    if (knownM >= lengthM) continue
+    const missing = [...(samples.length === 0 ? [0] : []), (knownM + lengthM) / 2]
+    if (i === route.length - 1) missing.push(lengthM)
+    for (const offsetM of missing) samples.push({ placed, offsetM, ele_m: null })
   }
-  return out.length > 0 ? out : null
+  return samples
+}
+
+/** Joins the segment profiles. Null when no segment has elevations. */
+export function joinProfiles(route: PlacedSegment[]): RouteElevationPoint[] | null {
+  if (!route.some(({ segment }) => hasElevations(segment))) return null
+  return placeSamples(route).map(({ placed, offsetM, ele_m }) => ({ dist_m: placed.startM + offsetM, ele_m }))
 }

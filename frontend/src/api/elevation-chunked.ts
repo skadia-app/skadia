@@ -72,6 +72,7 @@ if (typeof BroadcastChannel !== 'undefined') {
 export async function getElevationAtVerticesChunked(
   line: GeoJSON.LineString,
   addToast: ((toast: Omit<Toast, 'id'>) => unknown) | null = null,
+  signal?: AbortSignal,
 ): Promise<RouteElevationPoint[]> {
   if (line.coordinates.length < 2) {
     // Single-vertex or empty linestring has no edges to query — return empty profile.
@@ -83,14 +84,14 @@ export async function getElevationAtVerticesChunked(
   let points: RouteElevationPoint[]
 
   if (vertexCount <= MAX_VERTICES_PER_CALL) {
-    const { profile } = await getElevationProfile(line, { atVertices: true })
+    const { profile } = await getElevationProfile(line, { atVertices: true, signal })
     points = fractionProfileToRoutePoints(profile, line.coordinates)
   } else {
     // Intra-segment chunking: 1-vertex overlap per chunk for junction-dedup.
     const chunks = splitLineStringAtVertices(line, MAX_VERTICES_PER_CALL)
     const rawProfiles: ElevationPoint[][] = []
     for (const chunk of chunks) {
-      const { profile } = await getElevationProfile(chunk, { atVertices: true })
+      const { profile } = await getElevationProfile(chunk, { atVertices: true, signal })
       rawProfiles.push(profile)
     }
     points = concatProfilesWithDedup(rawProfiles, chunks)

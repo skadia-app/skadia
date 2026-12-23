@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  computeInternalRoute,
-  computeRoute,
-  type Capabilities,
-  type RouteSegment,
-  type RouteWaypoint,
-} from '@/api/routes'
+import { computeInternalRoute, computeRoute, type Capabilities, type RouteWaypoint } from '@/api/routes'
 import { CAPABILITIES_QUERY_KEY, type useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
+import { useToast } from '@/lib/toast'
 import { buildSegmentFromFeature } from './geometry'
-import { legKey, withFailedLeg, withRetriedLegs, withRoutedLeg } from './legWork'
+import { loadElevations } from './legElevations'
+import { legKey, withFailedLeg, withLoadedElevations, withRetriedLegs, withRoutedLeg, type PendingLeg } from './legWork'
 import { routingFailureOf, type RoutingFailure } from './routingErrors'
 import type { RoutePlannerState, usePlannerState } from './state'
-import { extractRouteStatsFromFeature } from './stats'
+import { extractRouteStatsFromFeature, segmentKey } from './stats'
 
 const MAX_REQUESTS = 2
 
@@ -23,41 +19,55 @@ function requestLeg(s: RoutePlannerState, from: RouteWaypoint, to: RouteWaypoint
     : computeInternalRoute(from.latlng, to.latlng, s.profileConfig, undefined, signal)
 }
 
+type Requests = Map<symbol, AbortController>
+
+function cancelOutdated(running: Requests, { pendingLegs }: RoutePlannerState) {
+  const pending = new Set(Object.values(pendingLegs).map(leg => leg.token))
+  for (const [token, request] of running) {
+    if (pending.has(token)) continue
+    request.abort()
+    running.delete(token)
+  }
+}
+
+/** The legs whose work has not started yet: first the lines, then the elevations, each in travel order. */
+function waitingLegs({ waypoints, pendingLegs }: RoutePlannerState, running: Requests) {
+  const waiting = waypoints.slice(1).flatMap((to, i) => {
+    const from = waypoints[i]
+    const key = legKey(from, to)
+    const leg = pendingLegs[key]
+    return leg && !running.has(leg.token) ? [{ from, to, key, leg }] : []
+  })
+  return [...waiting.filter(({ leg }) => leg.work === 'route'), ...waiting.filter(({ leg }) => leg.work !== 'route')]
+}
+
 /**
- * Calculates the pending legs of the current state in travel order. Requests
- * for legs that no longer wait for them are cancelled.
+ * Works through the pending legs of the current state in travel order: first
+ * their lines, then the elevations of lines that came without. Requests for
+ * legs that no longer wait for them are cancelled.
  */
 export function useLegQueue(
   { state, getState, updateState }: ReturnType<typeof usePlannerState>,
   capabilities: ReturnType<typeof useCapabilities>,
-  scheduleFill: (segment: RouteSegment) => void,
 ) {
+  const { addToast } = useToast()
   const queryClient = useQueryClient()
-  const requests = useRef(new Map<symbol, AbortController>())
+  const requests = useRef<Requests>(new Map())
   // Nothing is routed before it is known which routers exist, or that this cannot be found out.
   // Unlike isError, the counter keeps its value while the query is tried again.
   const routersKnown = capabilities.data !== undefined || capabilities.errorUpdateCount > 0
 
   const run = useCallback(() => {
     const running = requests.current
-    const pending = new Set(Object.values(getState().pendingLegs).map(leg => leg.token))
-    for (const [token, request] of running) {
-      if (pending.has(token)) continue
-      request.abort()
-      running.delete(token)
-    }
-    if (!routersKnown) return
-
     const s = getState()
+    cancelOutdated(running, s)
     const routers = queryClient.getQueryData<Capabilities>(CAPABILITIES_QUERY_KEY)
     const missing = s.routingEngine === 'badrouter' && routers !== undefined && !featureAvailable(routers, 'badrouter')
 
-    const calculate = async (from: RouteWaypoint, to: RouteWaypoint, token: symbol) => {
-      const request = new AbortController()
-      running.set(token, request)
+    const calculate = async (from: RouteWaypoint, to: RouteWaypoint, token: symbol, signal: AbortSignal) => {
       const fail = (failure: RoutingFailure) => updateState(now => withFailedLeg(now, legKey(from, to), token, failure))
       try {
-        const answer = await requestLeg(s, from, to, request.signal)
+        const answer = await requestLeg(s, from, to, signal)
         const failure = routingFailureOf(answer)
         if (failure) {
           fail(failure)
@@ -65,29 +75,39 @@ export function useLegQueue(
           const feature = answer.features[0]
           const segment = buildSegmentFromFeature(from, to, feature)
           updateState(now => withRoutedLeg(now, token, segment, extractRouteStatsFromFeature(feature)))
-          if (segment.mode === 'offroad') scheduleFill(segment)
         }
       } catch (err) {
         // A cancelled request says nothing about the leg.
-        if (request.signal.aborted) return
+        if (signal.aborted) return
         fail({ status: isFeatureUnavailableError(err) ? 'unavailable' : 'error', pointIndices: [] })
       }
+    }
+
+    const elevate = async (key: string, token: symbol, signal: AbortSignal) => {
+      const requested = s.segments.filter(segment => segmentKey(segment) === key)
+      const loaded = await Promise.all(requested.map(segment => loadElevations(segment, addToast, signal)))
+      updateState(now => withLoadedElevations(now, key, token, requested, loaded))
+    }
+
+    const start = async ({ token }: PendingLeg, work: (signal: AbortSignal) => Promise<void>) => {
+      const request = new AbortController()
+      running.set(token, request)
+      await work(request.signal)
       if (request.signal.aborted) return
       running.delete(token)
       run()
     }
 
-    for (let i = 1; i < s.waypoints.length; i++) {
-      const [from, to] = [s.waypoints[i - 1], s.waypoints[i]]
-      const leg = s.pendingLegs[legKey(from, to)]
-      if (!leg || running.has(leg.token)) continue
-      if (missing) {
-        updateState(now => withFailedLeg(now, legKey(from, to), leg.token, { status: 'unavailable', pointIndices: [] }))
-      } else if (running.size < MAX_REQUESTS) {
-        void calculate(from, to, leg.token)
+    for (const { from, to, key, leg } of waitingLegs(s, running)) {
+      if (leg.work === 'route' && missing) {
+        updateState(now => withFailedLeg(now, key, leg.token, { status: 'unavailable', pointIndices: [] }))
+      } else if (running.size < MAX_REQUESTS && (leg.work === 'elevation' || routersKnown)) {
+        void start(leg, signal =>
+          leg.work === 'elevation' ? elevate(key, leg.token, signal) : calculate(from, to, leg.token, signal),
+        )
       }
     }
-  }, [getState, updateState, routersKnown, queryClient, scheduleFill])
+  }, [getState, updateState, routersKnown, queryClient, addToast])
 
   useEffect(run, [run, state.pendingLegs])
 

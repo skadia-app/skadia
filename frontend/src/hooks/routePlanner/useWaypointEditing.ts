@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import type { RouteWaypoint } from '@/api/routes'
-import { legKey, legKeys, withPendingLegs, withWaypoints } from './legWork'
+import { isRouting, legKey, legKeys, withMissingElevations, withPendingLegs, withWaypoints } from './legWork'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, segmentKey } from './stats'
 import { joinLegs } from './waypointLegs'
@@ -19,7 +19,7 @@ function withoutImportedMarker(s: RoutePlannerState, wpId: string): RoutePlanner
   const into = s.segments.find(seg => seg.to_waypoint === wpId)
   const from = s.segments.find(seg => seg.from_waypoint === wpId)
   // A line that is being replaced is not the current one.
-  if (!into || !from || s.pendingLegs[segmentKey(into)] || s.pendingLegs[segmentKey(from)]) return null
+  if (!into || !from || isRouting(s, segmentKey(into)) || isRouting(s, segmentKey(from))) return null
   const joined = joinLegs(into, from)
   if (!joined) return null
 
@@ -65,10 +65,12 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
         const idx = s.waypoints.findIndex(w => w.id === wpId)
         if (idx < 0) return s
         const remaining = s.waypoints.filter((_, i) => i !== idx)
-        const joined = withoutImportedMarker(s, wpId)
-        if (joined) return withWaypoints(joined, remaining)
         const [before, after] = [s.waypoints[idx - 1], s.waypoints[idx + 1]]
-        return withPendingLegs(withWaypoints(s, remaining), before && after ? [legKey(before, after)] : [])
+        const gap = before && after ? [legKey(before, after)] : []
+        const joined = withoutImportedMarker(s, wpId)
+        return joined
+          ? withMissingElevations(withWaypoints(joined, remaining), gap)
+          : withPendingLegs(withWaypoints(s, remaining), gap)
       })
     },
     [updateState],

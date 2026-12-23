@@ -230,7 +230,8 @@ export function PlannerProfile({
   const { t } = useTranslation()
 
   const [bottomBarCollapsed, setBottomBarCollapsed] = useState(false)
-  if (!plannerActive || !planner.elevationProfile?.length) return null
+  // Surfaces and way types are worth showing without elevations too.
+  if (!plannerActive || !planner.segments.some(segment => segment.geometry)) return null
   return (
     <div className="flex-shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
       {/* Toggle tab */}

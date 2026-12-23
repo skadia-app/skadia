@@ -1,7 +1,8 @@
 import { useState, useCallback, useRef } from 'react'
-import type { PlannedRoute, RouteWaypoint, RouteSegment, RouteElevationPoint } from '@/api/routes'
+import type { PlannedRoute, RouteWaypoint, RouteSegment } from '@/api/routes'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { DEFAULT_ROUTING_PROFILE, readStoredProfile } from './profileNames'
+import type { SavedProfile } from './legElevations'
 import type { PendingLeg } from './legWork'
 import type { LegFailure, RouteCalculationError, RoutingEngine } from './routingErrors'
 import type { RouteStats } from './stats'
@@ -20,7 +21,7 @@ export interface RoutePlannerState {
   isIndoor: boolean
   isVirtual: boolean
   isCommute: boolean
-  /** Legs waiting for their line, by leg key. */
+  /** Legs waiting for their line or its elevations, by leg key. */
   pendingLegs: Record<string, PendingLeg>
   /** Legs whose last calculation failed, by leg key. */
   failedLegs: Record<string, LegFailure>
@@ -36,8 +37,8 @@ export interface RoutePlannerState {
   routeStats: RouteStats | null
   // Per-segment stats and the aggregate must change atomically with the geometry.
   statsCache: Record<string, RouteStats>
-  effectiveProfile: RouteElevationPoint[] | null
-  profileSource: 'segments' | 'dem-fallback' | 'none'
+  /** See `routeElevationProfile` for the profile of the current route. */
+  savedProfile: SavedProfile | null
   routeSchemaVersion: number | null
   pendingFill: symbol | null
   lazyFillPendingSave: boolean
@@ -65,8 +66,7 @@ export const INITIAL_STATE: RoutePlannerState = {
   statsCache: {},
   editSession: Symbol(),
   loadedRoute: null,
-  profileSource: 'none',
-  effectiveProfile: null,
+  savedProfile: null,
   routeSchemaVersion: null,
   pendingFill: null,
   lazyFillPendingSave: false,

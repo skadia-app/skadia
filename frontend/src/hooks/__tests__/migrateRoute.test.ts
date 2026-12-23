@@ -231,6 +231,20 @@ describe('migrateRoute — Stage 1 (coord-Z fill)', () => {
     expect(getElevationAtVerticesChunkedMock).not.toHaveBeenCalled()
   })
 
+  it('does not take the placeholder 0 of the router for a height', async () => {
+    getElevationAtVerticesChunkedMock.mockResolvedValueOnce([])
+    const seg = makeSegment3D('w1', 'w2')
+    seg.geometry!.coordinates = seg.geometry!.coordinates.map(([lng, lat]) => [lng, lat, 0])
+    seg.elevation_profile = [0, 5000, 10000].map(dist_m => ({ dist_m, ele_m: null }))
+    const route = makeRoute({ segments: [seg] })
+    expect(await migrateRoute(route)).toEqual(route.segments)
+
+    const partly = makeSegment3D('w1', 'w2')
+    partly.geometry!.coordinates[1][2] = 0
+    const [filled] = await migrateRoute(makeRoute({ segments: [partly] }))
+    expect(filled.elevation_profile!.map(p => p.ele_m)).toEqual([500, null, 520])
+  })
+
   it('segment already has a profile → returned unchanged', async () => {
     const existingProfile = [
       { dist_m: 0, ele_m: 400 },
@@ -438,7 +452,20 @@ describe('migrateRouteCached — session cache', () => {
     expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(1) // still 1
 
     // Same result returned from cache
-    expect(result2).toBe(result1)
+    expect(result2).toEqual(result1)
+  })
+
+  it('keeps the lines of the given route when its elevations come from the cache', async () => {
+    getElevationAtVerticesChunkedMock.mockResolvedValue([
+      { dist_m: 0, ele_m: 800 },
+      { dist_m: 5000, ele_m: 850 },
+    ])
+    const route = makeRoute({ id: 'opened-twice', segments: [makeSegment2D('w1', 'w2')] })
+    await migrateRouteCached(route)
+    const again = structuredClone(route)
+    const [segment] = await migrateRouteCached(again)
+    expect(segment.geometry).toBe(again.segments[0].geometry)
+    expect(segment.elevation_profile!.map(p => p.ele_m)).toEqual([800, 850])
   })
 
   it('different updated_at → cache miss, DEM called again', async () => {
