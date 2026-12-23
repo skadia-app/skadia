@@ -137,6 +137,10 @@ type ComponentType struct {
 	HiddenAttributeKeys []string `json:"hiddenAttributeKeys,omitempty"`
 	// Hidden types are not offered for new parts. Existing parts keep them.
 	Hidden bool `json:"hidden,omitempty"`
+	// Group is the subject group of the type within its sport and Usage tells
+	// wear parts from consumables. Subtypes inherit both from their parent.
+	Group string `json:"group,omitempty"`
+	Usage string `json:"usage,omitempty"`
 }
 
 // GearSchema holds all gear schema definitions.
@@ -3984,6 +3988,7 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Rahmen", map[string]string{"de": "Rahmen", "en": "Frame", "es": "Cuadro", "fr": "Cadre", "it": "Telaio"}),
 			AttributeKeys:       []string{"bike.frame_type", "bike.frame_design", "bike.frame_material", "bike.wheel_size", "bike.wheel_size_front", "bike.wheel_size_rear", "bike.frame_size_alpha", "bike.frame_size_cm", "bike.cable_routing", "bike.rear_axle_standard", "bike.brake_mount", "bike.bottom_bracket_standard", "bike.headtube_type", "bike.seatpost_diameter_mm", "bike.max_tire_width_mm", "bike.seat_clamp_diameter_mm", "bike.front_derailleur_mount", "bike.max_chainring_teeth", "bike.bottom_bracket", "shock_mount", "bike.shock_eye_to_eye_mm", "bike.shock_stroke_mm", "bike.shock_hardware", "bike.kickstand_mount", "bike.rack_mount", "bike.fender_mount", "serial_number"},
 			HiddenAttributeKeys: []string{"bike.bottom_bracket"},
+			Group:               "chassis",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "frame",
@@ -3996,6 +4001,7 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Gabel", map[string]string{"de": "Gabel", "en": "Fork", "es": "Horquilla", "fr": "Fourche", "it": "Forcella"}),
 			AttributeKeys:       []string{"fork_construction", "suspension_travel", "bike.fork.kategorie", "bike.fork.material", "bike.fork.laufradgroesse", "bike.fork.gabelschaft", "bike.fork.achssystem", "bike.fork.bremsaufnahme", "bike.fork.standrohrdurchmesser", "bike.fork.offset_vorlauf", "bike.fork.einbauhoehe", "bike.fork.features", "bike.fork.federung_typ", "bike.fork.federung.luftfeder", "bike.fork.federung.stahlfeder", "bike.fork.daempfung.kartusche", "bike.fork.daempfung.ventil_system", "bike.fork.daempfung.einstellungen", "serial_number"},
 			HiddenAttributeKeys: []string{"fork_construction", "bike.fork.kategorie"},
+			Group:               "chassis",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "fork",
@@ -4014,6 +4020,7 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Dämpfer", map[string]string{"de": "Dämpfer", "en": "Shock", "es": "Amortiguador", "fr": "Amortisseur", "it": "Ammortizzatore"}),
 			AttributeKeys:       []string{"shock_construction", "shock_mount", "bike.shock_eye_to_eye_mm", "bike.shock_stroke_mm", "bike.shock_hardware", "bike.shock.kategorie", "bike.shock.metric_imperial", "bike.shock.federung_typ", "bike.shock.federung.luftkammer", "bike.shock.federung.stahlfeder", "bike.shock.daempfung.einstellungen", "bike.shock.daempfung.piggyback", "serial_number"},
 			HiddenAttributeKeys: []string{"shock_construction", "bike.shock.kategorie"},
+			Group:               "chassis",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "shock",
@@ -4043,6 +4050,7 @@ var Schema = GearSchema{
 			LabelDE:       "Dämpferfeder",
 			Labels:        localizedLabels("Dämpferfeder", map[string]string{"de": "Dämpferfeder", "en": "Shock spring", "es": "Muelle de amortiguador", "fr": "Ressort d’amortisseur", "it": "Molla ammortizzatore"}),
 			AttributeKeys: []string{"spring_rate"},
+			Group:         "chassis",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4053,6 +4061,7 @@ var Schema = GearSchema{
 			LabelDE:       "Schaltauge",
 			Labels:        localizedLabels("Schaltauge", map[string]string{"de": "Schaltauge", "en": "Derailleur hanger", "es": "Patilla de cambio", "fr": "Patte de dérailleur", "it": "Forcellino cambio"}),
 			AttributeKeys: []string{"bike.hanger_standard"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4064,6 +4073,8 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Rahmenlager", map[string]string{"de": "Rahmenlager", "en": "Frame bearing", "es": "Rodamiento de cuadro", "fr": "Roulement de cadre", "it": "Cuscinetto telaio"}),
 			AttributeKeys:       []string{"position", "bike.frame_bearing.position", "quantity", "dimensions"},
 			HiddenAttributeKeys: []string{"position"},
+			Group:               "chassis",
+			Usage:               "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4074,6 +4085,7 @@ var Schema = GearSchema{
 			LabelDE:       "Steuersatz",
 			Labels:        localizedLabels("Steuersatz", map[string]string{"de": "Steuersatz", "en": "Headset", "es": "Dirección", "fr": "Jeu de direction", "it": "Serie sterzo"}),
 			AttributeKeys: []string{"bike.headset_type", "bike.headtube_type", "dimensions"},
+			Group:         "chassis",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4084,6 +4096,7 @@ var Schema = GearSchema{
 			LabelDE:       "Spacer",
 			Labels:        localizedLabels("Spacer", map[string]string{"de": "Spacer", "en": "Spacer", "es": "Espaciador", "fr": "Entretoise", "it": "Distanziale"}),
 			AttributeKeys: []string{"bike.spacer_diameter", "dimensions", "quantity"},
+			Group:         "chassis",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4097,6 +4110,7 @@ var Schema = GearSchema{
 			LabelDE:       "Steckachse",
 			Labels:        localizedLabels("Steckachse", map[string]string{"de": "Steckachse", "en": "Thru axle", "es": "Eje pasante", "fr": "Axe traversant", "it": "Perno passante"}),
 			AttributeKeys: []string{"position.front_rear", "axle_standard", "bike.thread_pitch_mm", "bike.axle_length_mm", "dimensions"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4107,6 +4121,7 @@ var Schema = GearSchema{
 			LabelDE:       "Schnellspanner",
 			Labels:        localizedLabels("Schnellspanner", map[string]string{"de": "Schnellspanner", "en": "Quick release", "es": "Cierre rápido", "fr": "Blocage rapide", "it": "Sgancio rapido"}),
 			AttributeKeys: []string{"position.front_rear", "axle_standard", "bike.install_width_mm"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4117,6 +4132,7 @@ var Schema = GearSchema{
 			LabelDE:       "Kurbelarme",
 			Labels:        localizedLabels("Kurbelarme", map[string]string{"de": "Kurbelarme", "en": "Crank arms", "es": "Bielas", "fr": "Manivelles", "it": "Pedivelle"}),
 			AttributeKeys: []string{"material", "dimensions"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4133,6 +4149,8 @@ var Schema = GearSchema{
 			LabelDE:       "Kettenblatt",
 			Labels:        localizedLabels("Kettenblatt", map[string]string{"de": "Kettenblatt", "en": "Chainring", "es": "Plato", "fr": "Plateau", "it": "Corona"}),
 			AttributeKeys: []string{"teeth_count"},
+			Group:         "drive",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4150,6 +4168,8 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Tretlager", map[string]string{"de": "Tretlager", "en": "Bottom bracket", "es": "Pedalier", "fr": "Boîtier de pédalier", "it": "Movimento centrale"}),
 			AttributeKeys:       []string{"bike.bottom_bracket_standard", "bike.bottom_bracket", "dimensions"},
 			HiddenAttributeKeys: []string{"bike.bottom_bracket"},
+			Group:               "drive",
+			Usage:               "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4163,6 +4183,8 @@ var Schema = GearSchema{
 			LabelDE:       "Kassette",
 			Labels:        localizedLabels("Kassette", map[string]string{"de": "Kassette", "en": "Cassette", "es": "Casete", "fr": "Cassette", "it": "Cassetta"}),
 			AttributeKeys: []string{"teeth_count"},
+			Group:         "drive",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "cassette",
@@ -4180,6 +4202,8 @@ var Schema = GearSchema{
 			LabelDE:       "Kette",
 			Labels:        localizedLabels("Kette", map[string]string{"de": "Kette", "en": "Chain", "es": "Cadena", "fr": "Chaîne", "it": "Catena"}),
 			AttributeKeys: []string{"dimensions", "bike.speeds"},
+			Group:         "drive",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "chain",
@@ -4206,6 +4230,8 @@ var Schema = GearSchema{
 			LabelDE:       "Riemen",
 			Labels:        localizedLabels("Riemen", map[string]string{"de": "Riemen", "en": "Belt", "es": "Correa", "fr": "Courroie", "it": "Cinghia"}),
 			AttributeKeys: []string{"bike.belt_profile", "teeth_count", "dimensions"},
+			Group:         "drive",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "belt",
@@ -4220,6 +4246,7 @@ var Schema = GearSchema{
 			LabelDE:       "Pedale",
 			Labels:        localizedLabels("Pedale", map[string]string{"de": "Pedale", "en": "Pedals", "es": "Pedales", "fr": "Pédales", "it": "Pedali"}),
 			AttributeKeys: []string{"bike.pedal_type"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "pedals",
@@ -4235,6 +4262,7 @@ var Schema = GearSchema{
 			LabelDE:       "Leistungsmesser",
 			Labels:        localizedLabels("Leistungsmesser", map[string]string{"de": "Leistungsmesser", "en": "Power meter", "es": "Medidor de potencia", "fr": "Capteur de puissance", "it": "Misuratore di potenza"}),
 			AttributeKeys: []string{"bike.power_meter_position", "bike.power_meter_sides", "bike.power_meter_supply"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "power_meter",
@@ -4250,6 +4278,7 @@ var Schema = GearSchema{
 			Key:     "bike.rear_derailleur",
 			LabelDE: "Schaltwerk",
 			Labels:  localizedLabels("Schaltwerk", map[string]string{"de": "Schaltwerk", "en": "Rear derailleur", "es": "Cambio trasero", "fr": "Dérailleur arrière", "it": "Cambio posteriore"}),
+			Group:   "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4263,6 +4292,7 @@ var Schema = GearSchema{
 			LabelDE:       "Umwerfer",
 			Labels:        localizedLabels("Umwerfer", map[string]string{"de": "Umwerfer", "en": "Front derailleur", "es": "Desviador delantero", "fr": "Dérailleur avant", "it": "Deragliatore anteriore"}),
 			AttributeKeys: []string{"bike.front_derailleur_mount"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4276,6 +4306,7 @@ var Schema = GearSchema{
 			LabelDE:       "Schalthebel",
 			Labels:        localizedLabels("Schalthebel", map[string]string{"de": "Schalthebel", "en": "Shift lever", "es": "Palanca de cambio", "fr": "Levier de vitesses", "it": "Leva cambio"}),
 			AttributeKeys: []string{"position.left_right", "bike.shifting_type", "quantity"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4290,6 +4321,7 @@ var Schema = GearSchema{
 			LabelDE:       "Trigger",
 			Labels:        localizedLabels("Trigger", map[string]string{"de": "Trigger", "en": "Trigger shifter", "es": "Mando de gatillo", "fr": "Manette à gâchette", "it": "Comando trigger"}),
 			AttributeKeys: []string{"position.left_right", "bike.shifting_type"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4303,6 +4335,8 @@ var Schema = GearSchema{
 			LabelDE:       "Schaltröllchen",
 			Labels:        localizedLabels("Schaltröllchen", map[string]string{"de": "Schaltröllchen", "en": "Jockey wheels", "es": "Roldanas de cambio", "fr": "Galets de dérailleur", "it": "Rotelline cambio"}),
 			AttributeKeys: []string{"teeth_count", "bike.derailleur_pulley_bearing", "quantity"},
+			Group:         "drive",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4313,6 +4347,7 @@ var Schema = GearSchema{
 			LabelDE:       "Kettenführung",
 			Labels:        localizedLabels("Kettenführung", map[string]string{"de": "Kettenführung", "en": "Chain guide", "es": "Guía de cadena", "fr": "Guide-chaîne", "it": "Guidacatena"}),
 			AttributeKeys: []string{"bike.chain_guide_mount"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4323,6 +4358,7 @@ var Schema = GearSchema{
 			LabelDE:       "Bashguard",
 			Labels:        localizedLabels("Bashguard", map[string]string{"de": "Bashguard", "en": "Bashguard", "es": "Bashguard", "fr": "Bashguard", "it": "Bashguard"}),
 			AttributeKeys: []string{"bike.bashguard_mount"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4334,6 +4370,8 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Bowdenzug", map[string]string{"de": "Bowdenzug", "en": "Bowden cable", "es": "Cable Bowden", "fr": "Câble Bowden", "it": "Cavo Bowden"}),
 			AttributeKeys:       []string{"bike.cable_function", "bike.axle_length_mm", "dimensions", "bike.cable_length_mm"},
 			HiddenAttributeKeys: []string{"bike.axle_length_mm"},
+			Group:               "cockpit",
+			Usage:               "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4353,6 +4391,8 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Zughülle", map[string]string{"de": "Zughülle", "en": "Cable housing", "es": "Funda de cable", "fr": "Gaine de câble", "it": "Guaina cavo"}),
 			AttributeKeys:       []string{"bike.cable_function", "bike.cable_housing_diameter_mm", "bike.axle_length_mm", "dimensions", "bike.cable_length_mm"},
 			HiddenAttributeKeys: []string{"bike.axle_length_mm", "dimensions"},
+			Group:               "cockpit",
+			Usage:               "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4363,6 +4403,7 @@ var Schema = GearSchema{
 			LabelDE:       "Felge",
 			Labels:        localizedLabels("Felge", map[string]string{"de": "Felge", "en": "Rim", "es": "Llanta", "fr": "Jante", "it": "Cerchio"}),
 			AttributeKeys: []string{"position.front_rear", "bike.wheel_size", "dimensions", "material"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "rim",
@@ -4377,6 +4418,7 @@ var Schema = GearSchema{
 			LabelDE:       "Laufrad",
 			Labels:        localizedLabels("Laufrad", map[string]string{"de": "Laufrad", "en": "Wheel", "es": "Rueda", "fr": "Roue", "it": "Ruota"}),
 			AttributeKeys: []string{"position.front_rear", "bike.wheel_size"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "wheel",
@@ -4394,6 +4436,7 @@ var Schema = GearSchema{
 			LabelDE:       "Nabe",
 			Labels:        localizedLabels("Nabe", map[string]string{"de": "Nabe", "en": "Hub", "es": "Buje", "fr": "Moyeu", "it": "Mozzo"}),
 			AttributeKeys: []string{"position.front_rear", "axle_standard"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "hub",
@@ -4412,6 +4455,7 @@ var Schema = GearSchema{
 			LabelDE:       "Freilaufkörper",
 			Labels:        localizedLabels("Freilaufkörper", map[string]string{"de": "Freilaufkörper", "en": "Freehub body", "es": "Núcleo", "fr": "Corps de roue libre", "it": "Corpetto ruota libera"}),
 			AttributeKeys: []string{"bike.cassette_freehub", "bike.freehub_ratchet_description", "bike.freehub_engagement_teeth"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4422,6 +4466,7 @@ var Schema = GearSchema{
 			LabelDE:       "Speichen",
 			Labels:        localizedLabels("Speichen", map[string]string{"de": "Speichen", "en": "Spokes", "es": "Radios", "fr": "Rayons", "it": "Raggi"}),
 			AttributeKeys: []string{"position.front_rear", "bike.spoke_type", "bike.spoke_length_mm", "quantity"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior:          "set",
 				Icon:              "spoke",
@@ -4434,6 +4479,7 @@ var Schema = GearSchema{
 			LabelDE:       "Speichennippel",
 			Labels:        localizedLabels("Speichennippel", map[string]string{"de": "Speichennippel", "en": "Spoke nipple", "es": "Cabecilla de radio", "fr": "Écrou de rayon", "it": "Nipplo raggio"}),
 			AttributeKeys: []string{"bike.nipple_material", "dimensions", "quantity"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4444,6 +4490,8 @@ var Schema = GearSchema{
 			LabelDE:       "Felgenband",
 			Labels:        localizedLabels("Felgenband", map[string]string{"de": "Felgenband", "en": "Rim tape", "es": "Fondo de llanta", "fr": "Fond de jante", "it": "Nastro cerchio"}),
 			AttributeKeys: []string{"position.front_rear", "bike.rim_tape_type", "bike.rim_tape_width_mm", "bike.wheel_size"},
+			Group:         "wheels",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "rim_tape",
@@ -4491,6 +4539,8 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Reifen", map[string]string{"de": "Reifen", "en": "Tire", "es": "Neumático", "fr": "Pneu", "it": "Pneumatico"}),
 			SubtypeKeys:   []string{"bike.front_tire", "bike.rear_tire"},
 			AttributeKeys: []string{"position.front_rear", "dimensions"},
+			Group:         "wheels",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "tire",
@@ -4530,6 +4580,8 @@ var Schema = GearSchema{
 			LabelDE:       "Schlauch",
 			Labels:        localizedLabels("Schlauch", map[string]string{"de": "Schlauch", "en": "Tube", "es": "Cámara", "fr": "Chambre à air", "it": "Camera d'aria"}),
 			AttributeKeys: []string{"position.front_rear", "bike.wheel_size", "valve_type", "dimensions"},
+			Group:         "wheels",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "tube",
@@ -4546,6 +4598,7 @@ var Schema = GearSchema{
 			LabelDE:       "Ventil",
 			Labels:        localizedLabels("Ventil", map[string]string{"de": "Ventil", "en": "Valve", "es": "Válvula", "fr": "Valve", "it": "Valvola"}),
 			AttributeKeys: []string{"position.front_rear", "valve_type", "dimensions"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4557,6 +4610,7 @@ var Schema = GearSchema{
 			LabelDE:       "Bremshebel",
 			Labels:        localizedLabels("Bremshebel", map[string]string{"de": "Bremshebel", "en": "Brake lever", "es": "Maneta de freno", "fr": "Levier de frein", "it": "Leva freno"}),
 			AttributeKeys: []string{"position.left_right", "brake_actuation"},
+			Group:         "brakes",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4571,6 +4625,7 @@ var Schema = GearSchema{
 			LabelDE:       "Schalt-Bremshebel",
 			Labels:        localizedLabels("Schalt-Bremshebel", map[string]string{"de": "Schalt-Bremshebel", "en": "Shift/brake lever", "es": "Maneta cambio/freno", "fr": "Levier frein/vitesse", "it": "Leva cambio/freno"}),
 			AttributeKeys: []string{"position.left_right", "brake_actuation", "bike.shifting_type", "quantity"},
+			Group:         "cockpit",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4581,6 +4636,7 @@ var Schema = GearSchema{
 			LabelDE:       "Bremse",
 			Labels:        localizedLabels("Bremse", map[string]string{"de": "Bremse", "en": "Brake", "es": "Freno", "fr": "Frein", "it": "Freno"}),
 			AttributeKeys: []string{"position.front_rear", "brake_type", "brake_actuation"},
+			Group:         "brakes",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "brake",
@@ -4628,6 +4684,8 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Bremsbeläge", map[string]string{"de": "Bremsbeläge", "en": "Brake pads", "es": "Pastillas de freno", "fr": "Plaquettes de frein", "it": "Pastiglie freno"}),
 			SubtypeKeys:   []string{"bike.front_brake_pads", "bike.rear_brake_pads"},
 			AttributeKeys: []string{"position.front_rear", "brake_pad_type", "brake_pad_material"},
+			Group:         "brakes",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "brake_pads",
@@ -4665,6 +4723,8 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Bremsscheibe", map[string]string{"de": "Bremsscheibe", "en": "Brake rotor", "es": "Disco de freno", "fr": "Disque de frein", "it": "Disco freno"}),
 			AttributeKeys:       []string{"position.front_rear", "dimensions", "bike.brake_disc_diameter_mm"},
 			HiddenAttributeKeys: []string{"dimensions"},
+			Group:               "brakes",
+			Usage:               "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "brake_rotor",
@@ -4685,6 +4745,7 @@ var Schema = GearSchema{
 			Labels:              localizedLabels("Bremsleitung", map[string]string{"de": "Bremsleitung", "en": "Brake hose", "es": "Latiguillo de freno", "fr": "Durite de frein", "it": "Tubo freno"}),
 			AttributeKeys:       []string{"position.front_rear", "bike.brake_line_type", "bike.axle_length_mm", "dimensions", "bike.cable_length_mm"},
 			HiddenAttributeKeys: []string{"bike.axle_length_mm"},
+			Group:               "brakes",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4699,6 +4760,7 @@ var Schema = GearSchema{
 			LabelDE:       "Lenker",
 			Labels:        localizedLabels("Lenker", map[string]string{"de": "Lenker", "en": "Handlebar", "es": "Manillar", "fr": "Cintre", "it": "Manubrio"}),
 			AttributeKeys: []string{"handlebar_type", "material", "handlebar_width_mm", "handlebar_rise_mm", "handlebar_backsweep_deg"},
+			Group:         "cockpit",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "handlebar",
@@ -4714,6 +4776,7 @@ var Schema = GearSchema{
 			LabelDE:       "Vorbau",
 			Labels:        localizedLabels("Vorbau", map[string]string{"de": "Vorbau", "en": "Stem", "es": "Potencia", "fr": "Potence", "it": "Attacco manubrio"}),
 			AttributeKeys: []string{"dimensions", "material"},
+			Group:         "cockpit",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4724,6 +4787,8 @@ var Schema = GearSchema{
 			LabelDE:       "Griffe",
 			Labels:        localizedLabels("Griffe", map[string]string{"de": "Griffe", "en": "Grips", "es": "Puños", "fr": "Poignées", "it": "Manopole"}),
 			AttributeKeys: []string{"bike.grips_type", "bike.grips_length_mm"},
+			Group:         "cockpit",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4738,6 +4803,8 @@ var Schema = GearSchema{
 			LabelDE:       "Lenkerband",
 			Labels:        localizedLabels("Lenkerband", map[string]string{"de": "Lenkerband", "en": "Bar tape", "es": "Cinta de manillar", "fr": "Ruban de cintre", "it": "Nastro manubrio"}),
 			AttributeKeys: []string{"bike.bar_tape_material", "bike.bar_tape_thickness_mm"},
+			Group:         "cockpit",
+			Usage:         "wear",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4750,6 +4817,7 @@ var Schema = GearSchema{
 			Key:     "bike.bar_ends",
 			LabelDE: "Lenkerhörnchen",
 			Labels:  localizedLabels("Lenkerhörnchen", map[string]string{"de": "Lenkerhörnchen", "en": "Bar ends", "es": "Acoples de manillar", "fr": "Embouts de cintre", "it": "Appendici manubrio"}),
+			Group:   "cockpit",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4759,6 +4827,7 @@ var Schema = GearSchema{
 			Key:     "bike.saddle",
 			LabelDE: "Sattel",
 			Labels:  localizedLabels("Sattel", map[string]string{"de": "Sattel", "en": "Saddle", "es": "Sillín", "fr": "Selle", "it": "Sella"}),
+			Group:   "seat",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Icon:     "saddle",
@@ -4771,6 +4840,7 @@ var Schema = GearSchema{
 			LabelDE:       "Sattelstütze",
 			Labels:        localizedLabels("Sattelstütze", map[string]string{"de": "Sattelstütze", "en": "Seatpost", "es": "Tija", "fr": "Tige de selle", "it": "Reggisella"}),
 			AttributeKeys: []string{"bike.seatpost_diameter_mm", "dimensions", "material"},
+			Group:         "seat",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4784,6 +4854,7 @@ var Schema = GearSchema{
 			LabelDE:       "Gefederte Sattelstütze",
 			Labels:        localizedLabels("Gefederte Sattelstütze", map[string]string{"de": "Gefederte Sattelstütze", "en": "Suspension seatpost", "es": "Tija con suspensión", "fr": "Tige de selle suspendue", "it": "Reggisella ammortizzato"}),
 			AttributeKeys: []string{"bike.seatpost_diameter_mm", "suspension_travel", "bike.suspension_seatpost_mechanism", "dimensions", "material"},
+			Group:         "seat",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4794,6 +4865,7 @@ var Schema = GearSchema{
 			LabelDE:       "Absenkbare Sattelstütze",
 			Labels:        localizedLabels("Absenkbare Sattelstütze", map[string]string{"de": "Absenkbare Sattelstütze", "en": "Dropper post", "es": "Tija telescópica", "fr": "Tige de selle télescopique", "it": "Reggisella telescopico"}),
 			AttributeKeys: []string{"bike.seatpost_diameter_mm", "bike.dropper_travel_mm", "bike.dropper_actuation", "bike.dropper_air_pressure_psi", "dimensions"},
+			Group:         "seat",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4807,6 +4879,7 @@ var Schema = GearSchema{
 			LabelDE:       "Sattelklemme",
 			Labels:        localizedLabels("Sattelklemme", map[string]string{"de": "Sattelklemme", "en": "Seat clamp", "es": "Abrazadera de sillín", "fr": "Collier de selle", "it": "Collarino reggisella"}),
 			AttributeKeys: []string{"bike.seat_clamp_diameter_mm", "bike.seat_clamp_type"},
+			Group:         "seat",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4820,6 +4893,7 @@ var Schema = GearSchema{
 			LabelDE:       "Motor",
 			Labels:        localizedLabels("Motor", map[string]string{"de": "Motor", "en": "Motor", "es": "Motor", "fr": "Moteur", "it": "Motore"}),
 			AttributeKeys: []string{"ebike.motor_position", "voltage_v", "energy_wh"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4830,6 +4904,7 @@ var Schema = GearSchema{
 			LabelDE:       "Akku",
 			Labels:        localizedLabels("Akku", map[string]string{"de": "Akku", "en": "Battery", "es": "Batería", "fr": "Batterie", "it": "Batteria"}),
 			AttributeKeys: []string{"ebike.battery_role", "voltage_v", "energy_wh"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4840,6 +4915,7 @@ var Schema = GearSchema{
 			LabelDE:       "Display",
 			Labels:        localizedLabels("Display", map[string]string{"de": "Display", "en": "Display", "es": "Display", "fr": "Display", "it": "Display"}),
 			AttributeKeys: []string{"ebike.display_mount", "ebike.display_connection"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4850,6 +4926,7 @@ var Schema = GearSchema{
 			LabelDE:       "Bedieneinheit",
 			Labels:        localizedLabels("Bedieneinheit", map[string]string{"de": "Bedieneinheit", "en": "Control unit", "es": "Mando de control", "fr": "Commande au guidon", "it": "Comando al manubrio"}),
 			AttributeKeys: []string{"ebike.remote_position"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4863,6 +4940,7 @@ var Schema = GearSchema{
 			LabelDE:       "Geschwindigkeitssensor",
 			Labels:        localizedLabels("Geschwindigkeitssensor", map[string]string{"de": "Geschwindigkeitssensor", "en": "Speed sensor", "es": "Sensor de velocidad", "fr": "Capteur de vitesse", "it": "Sensore velocità"}),
 			AttributeKeys: []string{"ebike.sensor_position"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4873,6 +4951,7 @@ var Schema = GearSchema{
 			LabelDE:       "Speichenmagnet",
 			Labels:        localizedLabels("Speichenmagnet", map[string]string{"de": "Speichenmagnet", "en": "Spoke magnet", "es": "Imán de radio", "fr": "Aimant de rayon", "it": "Magnete raggio"}),
 			AttributeKeys: []string{"ebike.spoke_magnet_position"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4882,6 +4961,7 @@ var Schema = GearSchema{
 			Key:     "bike.charge_port",
 			LabelDE: "Ladebuchse",
 			Labels:  localizedLabels("Ladebuchse", map[string]string{"de": "Ladebuchse", "en": "Charging port", "es": "Toma de carga", "fr": "Prise de charge", "it": "Presa di ricarica"}),
+			Group:   "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4894,6 +4974,7 @@ var Schema = GearSchema{
 			Key:     "bike.wiring_harness",
 			LabelDE: "Kabelbaum",
 			Labels:  localizedLabels("Kabelbaum", map[string]string{"de": "Kabelbaum", "en": "Wiring harness", "es": "Cableado", "fr": "Faisceau de câbles", "it": "Cablaggio"}),
+			Group:   "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4904,6 +4985,7 @@ var Schema = GearSchema{
 			LabelDE:       "Schaltungsakku",
 			Labels:        localizedLabels("Schaltungsakku", map[string]string{"de": "Schaltungsakku", "en": "Shifting battery", "es": "Batería de cambio", "fr": "Batterie de transmission", "it": "Batteria cambio"}),
 			AttributeKeys: []string{"voltage_v", "energy_wh", "ebike.shifting_battery_mount"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4914,6 +4996,7 @@ var Schema = GearSchema{
 			LabelDE:       "Beleuchtungsakku",
 			Labels:        localizedLabels("Beleuchtungsakku", map[string]string{"de": "Beleuchtungsakku", "en": "Lighting battery", "es": "Batería de luces", "fr": "Batterie d’éclairage", "it": "Batteria luci"}),
 			AttributeKeys: []string{"voltage_v", "energy_wh", "ebike.shifting_battery_mount"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4925,6 +5008,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("E-Bike-Display", map[string]string{"de": "E-Bike-Display", "en": "E-bike display", "es": "Pantalla de bicicleta eléctrica", "fr": "Écran de VAE", "it": "Display per e-bike"}),
 			AttributeKeys: []string{"ebike.display_mount", "ebike.display_connection"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4936,6 +5020,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("E-Bike-Bedieneinheit", map[string]string{"de": "E-Bike-Bedieneinheit", "en": "E-bike control unit", "es": "Mando de bicicleta eléctrica", "fr": "Commande de VAE", "it": "Comando per e-bike"}),
 			AttributeKeys: []string{"ebike.remote_position"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4947,6 +5032,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Geschwindigkeitssensor (E-Bike)", map[string]string{"de": "Geschwindigkeitssensor (E-Bike)", "en": "Speed sensor (e-bike)", "es": "Sensor de velocidad (bicicleta eléctrica)", "fr": "Capteur de vitesse (VAE)", "it": "Sensore velocità (e-bike)"}),
 			AttributeKeys: []string{"ebike.sensor_position"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4958,6 +5044,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Speichenmagnet (E-Bike)", map[string]string{"de": "Speichenmagnet (E-Bike)", "en": "Spoke magnet (e-bike)", "es": "Imán de radio (bicicleta eléctrica)", "fr": "Aimant de rayon (VAE)", "it": "Magnete raggio (e-bike)"}),
 			AttributeKeys: []string{"ebike.spoke_magnet_position"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4969,6 +5056,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Ladebuchse (E-Bike)", map[string]string{"de": "Ladebuchse (E-Bike)", "en": "Charging port (e-bike)", "es": "Toma de carga (bicicleta eléctrica)", "fr": "Prise de charge (VAE)", "it": "Presa di ricarica (e-bike)"}),
 			AttributeKeys: []string{"dimensions"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4980,6 +5068,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Kabelbaum (E-Bike)", map[string]string{"de": "Kabelbaum (E-Bike)", "en": "Wiring harness (e-bike)", "es": "Cableado (bicicleta eléctrica)", "fr": "Faisceau de câbles (VAE)", "it": "Cablaggio (e-bike)"}),
 			AttributeKeys: []string{"bike.axle_length_mm", "dimensions"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -4991,6 +5080,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Schaltungsakku (E-Bike)", map[string]string{"de": "Schaltungsakku (E-Bike)", "en": "Shifting battery (e-bike)", "es": "Batería de cambio (bicicleta eléctrica)", "fr": "Batterie de transmission (VAE)", "it": "Batteria cambio (e-bike)"}),
 			AttributeKeys: []string{"voltage_v", "energy_wh"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5002,6 +5092,7 @@ var Schema = GearSchema{
 			Labels:        localizedLabels("Beleuchtungsakku (E-Bike)", map[string]string{"de": "Beleuchtungsakku (E-Bike)", "en": "Lighting battery (e-bike)", "es": "Batería de luces (bicicleta eléctrica)", "fr": "Batterie d’éclairage (VAE)", "it": "Batteria luci (e-bike)"}),
 			AttributeKeys: []string{"voltage_v", "energy_wh", "ebike.shifting_battery_mount"},
 			Hidden:        true,
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5012,6 +5103,7 @@ var Schema = GearSchema{
 			LabelDE:       "Gepäckträger",
 			Labels:        localizedLabels("Gepäckträger", map[string]string{"de": "Gepäckträger", "en": "Rack", "es": "Portaequipajes", "fr": "Porte-bagages", "it": "Portapacchi"}),
 			AttributeKeys: []string{"bike.rack_position", "bike.max_load_kg", "bike.rack_attachment"},
+			Group:         "equipment",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5022,6 +5114,7 @@ var Schema = GearSchema{
 			LabelDE:       "Schutzbleche",
 			Labels:        localizedLabels("Schutzbleche", map[string]string{"de": "Schutzbleche", "en": "Fenders", "es": "Guardabarros", "fr": "Garde-boue", "it": "Parafanghi"}),
 			AttributeKeys: []string{"bike.fender_position", "bike.fender_width_mm", "bike.fender_mounting"},
+			Group:         "equipment",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5032,6 +5125,7 @@ var Schema = GearSchema{
 			LabelDE:       "Ständer",
 			Labels:        localizedLabels("Ständer", map[string]string{"de": "Ständer", "en": "Kickstand", "es": "Pata de cabra", "fr": "Béquille", "it": "Cavalletto"}),
 			AttributeKeys: []string{"bike.kickstand_type", "bike.kickstand_mount", "bike.max_load_kg"},
+			Group:         "equipment",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5042,6 +5136,7 @@ var Schema = GearSchema{
 			LabelDE:       "Licht",
 			Labels:        localizedLabels("Licht", map[string]string{"de": "Licht", "en": "Light", "es": "Luz", "fr": "Éclairage", "it": "Luce"}),
 			AttributeKeys: []string{"position.front_rear", "bike.light_power_source", "brightness_lumens", "road_legal"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5052,6 +5147,7 @@ var Schema = GearSchema{
 			LabelDE:       "Dynamo",
 			Labels:        localizedLabels("Dynamo", map[string]string{"de": "Dynamo", "en": "Dynamo", "es": "Dinamo", "fr": "Dynamo", "it": "Dinamo"}),
 			AttributeKeys: []string{"bike.dynamo_type", "voltage_v", "power_w"},
+			Group:         "electric",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5065,6 +5161,7 @@ var Schema = GearSchema{
 			LabelDE:       "Klingel",
 			Labels:        localizedLabels("Klingel", map[string]string{"de": "Klingel", "en": "Bell", "es": "Timbre", "fr": "Sonnette", "it": "Campanello"}),
 			AttributeKeys: []string{"bike.bell_mount"},
+			Group:         "equipment",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5075,6 +5172,7 @@ var Schema = GearSchema{
 			LabelDE:       "Kettenschutz",
 			Labels:        localizedLabels("Kettenschutz", map[string]string{"de": "Kettenschutz", "en": "Chain guard", "es": "Cubrecadena", "fr": "Carter de chaîne", "it": "Paracatena"}),
 			AttributeKeys: []string{"bike.chain_guard_type"},
+			Group:         "equipment",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5085,6 +5183,7 @@ var Schema = GearSchema{
 			LabelDE:       "Stützräder",
 			Labels:        localizedLabels("Stützräder", map[string]string{"de": "Stützräder", "en": "Training wheels", "es": "Ruedas auxiliares", "fr": "Roulettes", "it": "Rotelle"}),
 			AttributeKeys: []string{"bike.training_wheel_size_inch", "bike.training_wheel_attachment"},
+			Group:         "equipment",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5095,6 +5194,8 @@ var Schema = GearSchema{
 			LabelDE:       "Dichtmilch",
 			Labels:        localizedLabels("Dichtmilch", map[string]string{"de": "Dichtmilch", "en": "Tubeless sealant", "es": "Sellante tubeless", "fr": "Préventif tubeless", "it": "Sigillante tubeless"}),
 			AttributeKeys: []string{"quantity", "volume"},
+			Group:         "wheels",
+			Usage:         "consumable",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "fill",
 				Icon:     "tubeless_sealant",
@@ -5140,6 +5241,7 @@ var Schema = GearSchema{
 			LabelDE:       "Tandem-Synchronantrieb",
 			Labels:        localizedLabels("Tandem-Synchronantrieb", map[string]string{"de": "Tandem-Synchronantrieb", "en": "Tandem timing drive", "es": "Transmisión sincronizada de tándem", "fr": "Transmission de synchronisation tandem", "it": "Trasmissione sincronizzata tandem"}),
 			AttributeKeys: []string{"dimensions"},
+			Group:         "drive",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5150,6 +5252,7 @@ var Schema = GearSchema{
 			LabelDE:       "Ladefläche",
 			Labels:        localizedLabels("Ladefläche", map[string]string{"de": "Ladefläche", "en": "Load platform", "es": "Plataforma de carga", "fr": "Plateforme de chargement", "it": "Piattaforma di carico"}),
 			AttributeKeys: []string{"dimensions", "material"},
+			Group:         "equipment",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5160,6 +5263,7 @@ var Schema = GearSchema{
 			LabelDE:       "Liegerad-Sitz",
 			Labels:        localizedLabels("Liegerad-Sitz", map[string]string{"de": "Liegerad-Sitz", "en": "Recumbent seat", "es": "Asiento reclinado", "fr": "Siège de vélo couché", "it": "Sedile reclinato"}),
 			AttributeKeys: []string{"dimensions", "material"},
+			Group:         "seat",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},
@@ -5170,6 +5274,7 @@ var Schema = GearSchema{
 			LabelDE:       "Trike-Achse",
 			Labels:        localizedLabels("Trike-Achse", map[string]string{"de": "Trike-Achse", "en": "Trike axle", "es": "Eje de triciclo", "fr": "Axe de trike", "it": "Asse trike"}),
 			AttributeKeys: []string{"axle_standard", "dimensions"},
+			Group:         "wheels",
 			Workshop: &catalog.PartDefaults{
 				Behavior: "reusable",
 				Scopes:   []string{"bike"},

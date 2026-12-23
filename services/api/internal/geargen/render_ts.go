@@ -163,6 +163,9 @@ export interface ComponentType {
   attributeKeys?: string[];
   hiddenAttributeKeys?: string[];
   hidden?: boolean;
+  /** Subject group within the sport and kind of use; subtypes inherit both. */
+  group?: string;
+  usage?: 'wear' | 'consumable';
 }
 
 export interface GearSchema {
@@ -263,6 +266,8 @@ export interface GearSchema {
 		AttributeKeys       []string              `json:"attributeKeys,omitempty"`
 		HiddenAttributeKeys []string              `json:"hiddenAttributeKeys,omitempty"`
 		Hidden              bool                  `json:"hidden,omitempty"`
+		Group               string                `json:"group,omitempty"`
+		Usage               string                `json:"usage,omitempty"`
 	}
 	type tsGearSchema struct {
 		AssignmentRoles []tsAssignmentRole `json:"assignmentRoles"`
@@ -387,6 +392,8 @@ export interface GearSchema {
 			AttributeKeys:       ct.AttributeKeys,
 			HiddenAttributeKeys: ct.HiddenAttributeKeys,
 			Hidden:              ct.Hidden,
+			Group:               ct.Group,
+			Usage:               ct.Usage,
 		})
 	}
 

@@ -2383,6 +2383,7 @@ attributes:
 component_types:
   # ---- Bike: structural frame parts ----
   - key: bike.frame
+    group: chassis
     workshop: {behavior: reusable, scopes: [bike], icon: frame}
     label_de: Rahmen
     labels: {de: Rahmen, en: Frame, fr: Cadre, it: Telaio, es: Cuadro}
@@ -2416,6 +2417,7 @@ component_types:
       - serial_number
     hidden_attribute_keys: [bike.bottom_bracket]
   - key: bike.fork
+    group: chassis
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2449,6 +2451,7 @@ component_types:
       - serial_number
     hidden_attribute_keys: [fork_construction, bike.fork.kategorie]
   - key: bike.shock
+    group: chassis
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2484,27 +2487,33 @@ component_types:
     parent_key: bike.shock
     attribute_keys: [bike.shock_eye_to_eye_mm, bike.shock_stroke_mm, bike.shock_hardware]
   - key: bike.shock_spring
+    group: chassis
     workshop: &bike_part {behavior: reusable, scopes: [bike]}
     label_de: Dämpferfeder
     labels: {de: "Dämpferfeder", en: "Shock spring", fr: "Ressort d’amortisseur", it: "Molla ammortizzatore", es: "Muelle de amortiguador"}
     attribute_keys: [spring_rate]
   - key: bike.derailleur_hanger
+    group: drive
     workshop: *bike_part
     label_de: Schaltauge
     labels: {de: "Schaltauge", en: "Derailleur hanger", fr: "Patte de dérailleur", it: "Forcellino cambio", es: "Patilla de cambio"}
     attribute_keys: [bike.hanger_standard]
   - key: bike.frame_bearing
+    usage: wear
+    group: chassis
     workshop: *bike_part
     label_de: Rahmenlager
     labels: {de: "Rahmenlager", en: "Frame bearing", fr: "Roulement de cadre", it: "Cuscinetto telaio", es: "Rodamiento de cuadro"}
     attribute_keys: [position, bike.frame_bearing.position, quantity, dimensions]
     hidden_attribute_keys: [position]
   - key: bike.headset
+    group: chassis
     workshop: *bike_part
     label_de: Steuersatz
     labels: {de: "Steuersatz", en: "Headset", fr: "Jeu de direction", it: "Serie sterzo", es: "Dirección"}
     attribute_keys: [bike.headset_type, bike.headtube_type, dimensions]
   - key: bike.spacer
+    group: chassis
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2514,17 +2523,20 @@ component_types:
     labels: {de: Spacer, en: Spacer, fr: Entretoise, it: Distanziale, es: Espaciador}
     attribute_keys: [bike.spacer_diameter, dimensions, quantity]
   - key: bike.thru_axle
+    group: wheels
     workshop: *bike_part
     label_de: Steckachse
     labels: {de: "Steckachse", en: "Thru axle", fr: "Axe traversant", it: "Perno passante", es: "Eje pasante"}
     attribute_keys: [position.front_rear, axle_standard, bike.thread_pitch_mm, bike.axle_length_mm, dimensions]
   - key: bike.quick_release
+    group: wheels
     workshop: *bike_part
     label_de: Schnellspanner
     labels: {de: "Schnellspanner", en: "Quick release", fr: "Blocage rapide", it: "Sgancio rapido", es: "Cierre rápido"}
     attribute_keys: [position.front_rear, axle_standard, bike.install_width_mm]
   # ---- Bike: drivetrain ----
   - key: bike.crank_arms
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2537,6 +2549,8 @@ component_types:
     labels: {de: Kurbelarme, en: Crank arms, fr: Manivelles, it: Pedivelle, es: Bielas}
     attribute_keys: [material, dimensions]
   - key: bike.chainring
+    usage: wear
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2549,6 +2563,8 @@ component_types:
     labels: {de: Kettenblatt, en: Chainring, fr: Plateau, it: Corona, es: Plato}
     attribute_keys: [teeth_count]
   - key: bike.bottom_bracket
+    usage: wear
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2559,6 +2575,8 @@ component_types:
     attribute_keys: [bike.bottom_bracket_standard, bike.bottom_bracket, dimensions]
     hidden_attribute_keys: [bike.bottom_bracket]
   - key: bike.cassette
+    usage: wear
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2572,6 +2590,8 @@ component_types:
     labels: {de: Kassette, en: Cassette, fr: Cassette, it: Cassetta, es: Casete}
     attribute_keys: [teeth_count]
   - key: bike.chain
+    usage: wear
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2591,6 +2611,8 @@ component_types:
     labels: {de: Kette, en: Chain, fr: Chaîne, it: Catena, es: Cadena}
     attribute_keys: [dimensions, bike.speeds]
   - key: bike.belt
+    usage: wear
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2603,6 +2625,7 @@ component_types:
     # (on the base gear item) captures any vendor product name.
     attribute_keys: [bike.belt_profile, teeth_count, dimensions]
   - key: bike.pedals
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2614,6 +2637,7 @@ component_types:
     labels: {de: Pedale, en: Pedals, fr: Pédales, it: Pedali, es: Pedales}
     attribute_keys: [bike.pedal_type]
   - key: bike.power_meter
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2626,6 +2650,7 @@ component_types:
     labels: {de: Leistungsmesser, en: Power meter, fr: Capteur de puissance, it: Misuratore di potenza, es: Medidor de potencia}
     attribute_keys: [bike.power_meter_position, bike.power_meter_sides, bike.power_meter_supply]
   - key: bike.rear_derailleur
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2634,6 +2659,7 @@ component_types:
     label_de: Schaltwerk
     labels: {de: Schaltwerk, en: Rear derailleur, fr: Dérailleur arrière, it: Cambio posteriore, es: Cambio trasero}
   - key: bike.front_derailleur
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2643,6 +2669,7 @@ component_types:
     labels: {de: Umwerfer, en: Front derailleur, fr: Dérailleur avant, it: Deragliatore anteriore, es: Desviador delantero}
     attribute_keys: [bike.front_derailleur_mount]
   - key: bike.shift_lever
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2653,6 +2680,7 @@ component_types:
     labels: {de: "Schalthebel", en: "Shift lever", fr: "Levier de vitesses", it: "Leva cambio", es: "Palanca de cambio"}
     attribute_keys: [position.left_right, bike.shifting_type, quantity]
   - key: bike.trigger
+    group: drive
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2662,21 +2690,27 @@ component_types:
     labels: {de: Trigger, en: Trigger shifter, fr: Manette à gâchette, it: Comando trigger, es: Mando de gatillo}
     attribute_keys: [position.left_right, bike.shifting_type]
   - key: bike.jockey_wheels
+    usage: wear
+    group: drive
     workshop: *bike_part
     label_de: Schaltröllchen
     labels: {de: "Schaltröllchen", en: "Jockey wheels", fr: "Galets de dérailleur", it: "Rotelline cambio", es: "Roldanas de cambio"}
     attribute_keys: [teeth_count, bike.derailleur_pulley_bearing, quantity]
   - key: bike.chain_guide
+    group: drive
     workshop: *bike_part
     label_de: Kettenführung
     labels: {de: "Kettenführung", en: "Chain guide", fr: "Guide-chaîne", it: "Guidacatena", es: "Guía de cadena"}
     attribute_keys: [bike.chain_guide_mount]
   - key: bike.bashguard
+    group: drive
     workshop: *bike_part
     label_de: Bashguard
     labels: {de: "Bashguard", en: "Bashguard", fr: "Bashguard", it: "Bashguard", es: "Bashguard"}
     attribute_keys: [bike.bashguard_mount]
   - key: bike.bowden_cable
+    usage: wear
+    group: cockpit
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2692,6 +2726,8 @@ component_types:
     attribute_keys: [bike.cable_function, bike.axle_length_mm, dimensions, bike.cable_length_mm]
     hidden_attribute_keys: [bike.axle_length_mm]
   - key: bike.cable_housing
+    usage: wear
+    group: cockpit
     workshop: *bike_part
     label_de: Zughülle
     labels: {de: "Zughülle", en: "Cable housing", fr: "Gaine de câble", it: "Guaina cavo", es: "Funda de cable"}
@@ -2699,6 +2735,7 @@ component_types:
     hidden_attribute_keys: [bike.axle_length_mm, dimensions]
   # ---- Bike: wheels & tires ----
   - key: bike.rim
+    group: wheels
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2709,6 +2746,7 @@ component_types:
     labels: {de: Felge, en: Rim, fr: Jante, it: Cerchio, es: Llanta}
     attribute_keys: [position.front_rear, bike.wheel_size, dimensions, material]
   - key: bike.wheel
+    group: wheels
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2722,6 +2760,7 @@ component_types:
     labels: {de: Laufrad, en: Wheel, fr: Roue, it: Ruota, es: Rueda}
     attribute_keys: [position.front_rear, bike.wheel_size]
   - key: bike.hub
+    group: wheels
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2736,11 +2775,13 @@ component_types:
     labels: {de: Nabe, en: Hub, fr: Moyeu, it: Mozzo, es: Buje}
     attribute_keys: [position.front_rear, axle_standard]
   - key: bike.freehub_body
+    group: wheels
     workshop: *bike_part
     label_de: Freilaufkörper
     labels: {de: "Freilaufkörper", en: "Freehub body", fr: "Corps de roue libre", it: "Corpetto ruota libera", es: "Núcleo"}
     attribute_keys: [bike.cassette_freehub, bike.freehub_ratchet_description, bike.freehub_engagement_teeth]
   - key: bike.spoke
+    group: wheels
     workshop:
       behavior: set
       scopes: [bike]
@@ -2750,11 +2791,14 @@ component_types:
     labels: {de: "Speichen", en: "Spokes", fr: "Rayons", it: "Raggi", es: "Radios"}
     attribute_keys: [position.front_rear, bike.spoke_type, bike.spoke_length_mm, quantity]
   - key: bike.spoke_nipple
+    group: wheels
     workshop: *bike_part
     label_de: Speichennippel
     labels: {de: "Speichennippel", en: "Spoke nipple", fr: "Écrou de rayon", it: "Nipplo raggio", es: "Cabecilla de radio"}
     attribute_keys: [bike.nipple_material, dimensions, quantity]
   - key: bike.rim_tape
+    usage: wear
+    group: wheels
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2790,6 +2834,8 @@ component_types:
     attribute_keys: [position, dimensions]
     hidden_attribute_keys: [position]
   - key: bike.tire
+    usage: wear
+    group: wheels
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2816,6 +2862,8 @@ component_types:
     subtype_keys: [bike.front_tire, bike.rear_tire]
     attribute_keys: [position.front_rear, dimensions]
   - key: bike.tube
+    usage: wear
+    group: wheels
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2828,12 +2876,14 @@ component_types:
     labels: {de: Schlauch, en: Tube, fr: Chambre à air, it: Camera d'aria, es: Cámara}
     attribute_keys: [position.front_rear, bike.wheel_size, valve_type, dimensions]
   - key: bike.valve
+    group: wheels
     workshop: {behavior: reusable, scopes: [bike], mounts_on: [bike.rim, bike.tube]}
     label_de: Ventil
     labels: {de: Ventil, en: Valve, fr: Valve, it: Valvola, es: Válvula}
     attribute_keys: [position.front_rear, valve_type, dimensions]
   # ---- Bike: brakes ----
   - key: bike.brake_lever
+    group: brakes
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2844,11 +2894,13 @@ component_types:
     labels: {de: Bremshebel, en: Brake lever, fr: Levier de frein, it: Leva freno, es: Maneta de freno}
     attribute_keys: [position.left_right, brake_actuation]
   - key: bike.shift_brake_lever
+    group: cockpit
     workshop: *bike_part
     label_de: Schalt-Bremshebel
     labels: {de: Schalt-Bremshebel, en: Shift/brake lever, fr: Levier frein/vitesse, it: Leva cambio/freno, es: Maneta cambio/freno}
     attribute_keys: [position.left_right, brake_actuation, bike.shifting_type, quantity]
   - key: bike.brake
+    group: brakes
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2883,6 +2935,8 @@ component_types:
     attribute_keys: [position]
     hidden_attribute_keys: [position]
   - key: bike.brake_pads
+    usage: wear
+    group: brakes
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2906,6 +2960,8 @@ component_types:
     subtype_keys: [bike.front_brake_pads, bike.rear_brake_pads]
     attribute_keys: [position.front_rear, brake_pad_type, brake_pad_material]
   - key: bike.brake_rotor
+    usage: wear
+    group: brakes
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2922,6 +2978,7 @@ component_types:
     attribute_keys: [position.front_rear, dimensions, bike.brake_disc_diameter_mm]
     hidden_attribute_keys: [dimensions]
   - key: bike.brake_hose
+    group: brakes
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2934,6 +2991,7 @@ component_types:
     hidden_attribute_keys: [bike.axle_length_mm]
   # ---- Bike: cockpit ----
   - key: bike.handlebar
+    group: cockpit
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2945,11 +3003,14 @@ component_types:
     labels: {de: Lenker, en: Handlebar, fr: Cintre, it: Manubrio, es: Manillar}
     attribute_keys: [handlebar_type, material, handlebar_width_mm, handlebar_rise_mm, handlebar_backsweep_deg]
   - key: bike.stem
+    group: cockpit
     workshop: *bike_part
     label_de: Vorbau
     labels: {de: Vorbau, en: Stem, fr: Potence, it: Attacco manubrio, es: Potencia}
     attribute_keys: [dimensions, material]
   - key: bike.grips
+    usage: wear
+    group: cockpit
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2960,6 +3021,8 @@ component_types:
     labels: {de: Griffe, en: Grips, fr: Poignées, it: Manopole, es: Puños}
     attribute_keys: [bike.grips_type, bike.grips_length_mm]
   - key: bike.handlebar_tape
+    usage: wear
+    group: cockpit
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2969,15 +3032,18 @@ component_types:
     labels: {de: Lenkerband, en: Bar tape, fr: Ruban de cintre, it: Nastro manubrio, es: Cinta de manillar}
     attribute_keys: [bike.bar_tape_material, bike.bar_tape_thickness_mm]
   - key: bike.bar_ends
+    group: cockpit
     workshop: *bike_part
     label_de: Lenkerhörnchen
     labels: {de: "Lenkerhörnchen", en: "Bar ends", fr: "Embouts de cintre", it: "Appendici manubrio", es: "Acoples de manillar"}
   # ---- Bike: saddle & seatpost ----
   - key: bike.saddle
+    group: seat
     workshop: {behavior: reusable, scopes: [bike], mounts_on: [bike.seatpost, bike.suspension_seatpost, bike.dropper_post], icon: saddle}
     label_de: Sattel
     labels: {de: Sattel, en: Saddle, fr: Selle, it: Sella, es: Sillín}
   - key: bike.seatpost
+    group: seat
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -2987,11 +3053,13 @@ component_types:
     labels: {de: Sattelstütze, en: Seatpost, fr: Tige de selle, it: Reggisella, es: Tija}
     attribute_keys: [bike.seatpost_diameter_mm, dimensions, material]
   - key: bike.suspension_seatpost
+    group: seat
     workshop: *bike_part
     label_de: Gefederte Sattelstütze
     labels: {de: "Gefederte Sattelstütze", en: "Suspension seatpost", fr: "Tige de selle suspendue", it: "Reggisella ammortizzato", es: "Tija con suspensión"}
     attribute_keys: [bike.seatpost_diameter_mm, suspension_travel, bike.suspension_seatpost_mechanism, dimensions, material]
   - key: bike.dropper_post
+    group: seat
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -3002,6 +3070,7 @@ component_types:
     # suspension_travel removed: a dropper post has no suspension, only a mechanical drop hub.
     attribute_keys: [bike.seatpost_diameter_mm, bike.dropper_travel_mm, bike.dropper_actuation, bike.dropper_air_pressure_psi, dimensions]
   - key: bike.seat_clamp
+    group: seat
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -3012,21 +3081,25 @@ component_types:
     attribute_keys: [bike.seat_clamp_diameter_mm, bike.seat_clamp_type]
   # ---- Bike: electronics (e-bike & electronic shifting) ----
   - key: bike.motor
+    group: electric
     workshop: *bike_part
     label_de: Motor
     labels: {de: Motor, en: Motor, fr: Moteur, it: Motore, es: Motor}
     attribute_keys: [ebike.motor_position, voltage_v, energy_wh]
   - key: bike.battery
+    group: electric
     workshop: *bike_part
     label_de: Akku
     labels: {de: "Akku", en: "Battery", fr: "Batterie", it: "Batteria", es: "Batería"}
     attribute_keys: [ebike.battery_role, voltage_v, energy_wh]
   - key: bike.display
+    group: electric
     workshop: *bike_part
     label_de: Display
     labels: {de: "Display", en: "Display", fr: "Display", it: "Display", es: "Display"}
     attribute_keys: [ebike.display_mount, ebike.display_connection]
   - key: bike.remote
+    group: electric
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -3036,16 +3109,19 @@ component_types:
     labels: {de: Bedieneinheit, en: Control unit, fr: Commande au guidon, it: Comando al manubrio, es: Mando de control}
     attribute_keys: [ebike.remote_position]
   - key: bike.speed_sensor
+    group: electric
     workshop: *bike_part
     label_de: Geschwindigkeitssensor
     labels: {de: "Geschwindigkeitssensor", en: "Speed sensor", fr: "Capteur de vitesse", it: "Sensore velocità", es: "Sensor de velocidad"}
     attribute_keys: [ebike.sensor_position]
   - key: bike.spoke_magnet
+    group: electric
     workshop: *bike_part
     label_de: Speichenmagnet
     labels: {de: "Speichenmagnet", en: "Spoke magnet", fr: "Aimant de rayon", it: "Magnete raggio", es: "Imán de radio"}
     attribute_keys: [ebike.spoke_magnet_position]
   - key: bike.charge_port
+    group: electric
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -3054,63 +3130,74 @@ component_types:
     label_de: Ladebuchse
     labels: {de: Ladebuchse, en: Charging port, fr: Prise de charge, it: Presa di ricarica, es: Toma de carga}
   - key: bike.wiring_harness
+    group: electric
     workshop: *bike_part
     label_de: Kabelbaum
     labels: {de: "Kabelbaum", en: "Wiring harness", fr: "Faisceau de câbles", it: "Cablaggio", es: "Cableado"}
   - key: bike.shifting_battery
+    group: electric
     workshop: *bike_part
     label_de: Schaltungsakku
     labels: {de: "Schaltungsakku", en: "Shifting battery", fr: "Batterie de transmission", it: "Batteria cambio", es: "Batería de cambio"}
     attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   - key: bike.lighting_battery
+    group: electric
     workshop: *bike_part
     label_de: Beleuchtungsakku
     labels: {de: "Beleuchtungsakku", en: "Lighting battery", fr: "Batterie d’éclairage", it: "Batteria luci", es: "Batería de luces"}
     attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   # ---- E-bike specific component types (Step 2Z-A) ----
   - key: ebike.display
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: E-Bike-Display
     labels: {de: E-Bike-Display, en: E-bike display, fr: Écran de VAE, it: Display per e-bike, es: Pantalla de bicicleta eléctrica}
     attribute_keys: [ebike.display_mount, ebike.display_connection]
   - key: ebike.remote
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: E-Bike-Bedieneinheit
     labels: {de: E-Bike-Bedieneinheit, en: E-bike control unit, fr: Commande de VAE, it: Comando per e-bike, es: Mando de bicicleta eléctrica}
     attribute_keys: [ebike.remote_position]
   - key: ebike.speed_sensor
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: Geschwindigkeitssensor (E-Bike)
     labels: {de: Geschwindigkeitssensor (E-Bike), en: Speed sensor (e-bike), fr: Capteur de vitesse (VAE), it: Sensore velocità (e-bike), es: Sensor de velocidad (bicicleta eléctrica)}
     attribute_keys: [ebike.sensor_position]
   - key: ebike.spoke_magnet
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: Speichenmagnet (E-Bike)
     labels: {de: Speichenmagnet (E-Bike), en: Spoke magnet (e-bike), fr: Aimant de rayon (VAE), it: Magnete raggio (e-bike), es: Imán de radio (bicicleta eléctrica)}
     attribute_keys: [ebike.spoke_magnet_position]
   - key: ebike.charging_port
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: Ladebuchse (E-Bike)
     labels: {de: Ladebuchse (E-Bike), en: Charging port (e-bike), fr: Prise de charge (VAE), it: Presa di ricarica (e-bike), es: Toma de carga (bicicleta eléctrica)}
     attribute_keys: [dimensions]
   - key: ebike.cable_harness
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: Kabelbaum (E-Bike)
     labels: {de: Kabelbaum (E-Bike), en: Wiring harness (e-bike), fr: Faisceau de câbles (VAE), it: Cablaggio (e-bike), es: Cableado (bicicleta eléctrica)}
     attribute_keys: [bike.axle_length_mm, dimensions]
   - key: ebike.shifting_battery
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: Schaltungsakku (E-Bike)
     labels: {de: Schaltungsakku (E-Bike), en: Shifting battery (e-bike), fr: Batterie de transmission (VAE), it: Batteria cambio (e-bike), es: Batería de cambio (bicicleta eléctrica)}
     attribute_keys: [voltage_v, energy_wh]
   - key: ebike.lighting_battery
+    group: electric
     hidden: true
     workshop: *bike_part
     label_de: Beleuchtungsakku (E-Bike)
@@ -3118,26 +3205,31 @@ component_types:
     attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   # ---- Bike: accessories ----
   - key: bike.rack
+    group: equipment
     workshop: *bike_part
     label_de: Gepäckträger
     labels: {de: Gepäckträger, en: Rack, fr: Porte-bagages, it: Portapacchi, es: Portaequipajes}
     attribute_keys: [bike.rack_position, bike.max_load_kg, bike.rack_attachment]
   - key: bike.fenders
+    group: equipment
     workshop: *bike_part
     label_de: Schutzbleche
     labels: {de: Schutzbleche, en: Fenders, fr: Garde-boue, it: Parafanghi, es: Guardabarros}
     attribute_keys: [bike.fender_position, bike.fender_width_mm, bike.fender_mounting]
   - key: bike.kickstand
+    group: equipment
     workshop: *bike_part
     label_de: Ständer
     labels: {de: Ständer, en: Kickstand, fr: Béquille, it: Cavalletto, es: Pata de cabra}
     attribute_keys: [bike.kickstand_type, bike.kickstand_mount, bike.max_load_kg]
   - key: bike.light
+    group: electric
     workshop: *bike_part
     label_de: Licht
     labels: {de: Licht, en: Light, fr: Éclairage, it: Luce, es: Luz}
     attribute_keys: [position.front_rear, bike.light_power_source, brightness_lumens, road_legal]
   - key: bike.dynamo
+    group: electric
     workshop:
       behavior: reusable
       scopes: [bike]
@@ -3147,21 +3239,26 @@ component_types:
     labels: {de: Dynamo, en: Dynamo, fr: Dynamo, it: Dinamo, es: Dinamo}
     attribute_keys: [bike.dynamo_type, voltage_v, power_w]
   - key: bike.bell
+    group: equipment
     workshop: *bike_part
     label_de: Klingel
     labels: {de: Klingel, en: Bell, fr: Sonnette, it: Campanello, es: Timbre}
     attribute_keys: [bike.bell_mount]
   - key: bike.chain_guard
+    group: equipment
     workshop: *bike_part
     label_de: Kettenschutz
     labels: {de: "Kettenschutz", en: "Chain guard", fr: "Carter de chaîne", it: "Paracatena", es: "Cubrecadena"}
     attribute_keys: [bike.chain_guard_type]
   - key: bike.training_wheels
+    group: equipment
     workshop: *bike_part
     label_de: Stützräder
     labels: {de: "Stützräder", en: "Training wheels", fr: "Roulettes", it: "Rotelle", es: "Ruedas auxiliares"}
     attribute_keys: [bike.training_wheel_size_inch, bike.training_wheel_attachment]
   - key: bike.tubeless_sealant
+    usage: consumable
+    group: wheels
     workshop:
       behavior: fill
       scopes: [bike]
@@ -3195,24 +3292,28 @@ component_types:
     hidden_attribute_keys: [position.front_rear]
   # Tandem parts
   - key: tandem.synchro_drive
+    group: drive
     workshop: *bike_part
     label_de: Tandem-Synchronantrieb
     labels: {de: "Tandem-Synchronantrieb", en: "Tandem timing drive", fr: "Transmission de synchronisation tandem", it: "Trasmissione sincronizzata tandem", es: "Transmisión sincronizada de tándem"}
     attribute_keys: [dimensions]
   # Cargo parts
   - key: cargo.load_platform
+    group: equipment
     workshop: *bike_part
     label_de: Ladefläche
     labels: {de: "Ladefläche", en: "Load platform", fr: "Plateforme de chargement", it: "Piattaforma di carico", es: "Plataforma de carga"}
     attribute_keys: [dimensions, material]
   # Recumbent parts
   - key: recumbent.seat
+    group: seat
     workshop: *bike_part
     label_de: Liegerad-Sitz
     labels: {de: "Liegerad-Sitz", en: "Recumbent seat", fr: "Siège de vélo couché", it: "Sedile reclinato", es: "Asiento reclinado"}
     attribute_keys: [dimensions, material]
   # Trike parts
   - key: trike.axle
+    group: wheels
     workshop: *bike_part
     label_de: Trike-Achse
     labels: {de: "Trike-Achse", en: "Trike axle", fr: "Axe de trike", it: "Asse trike", es: "Eje de triciclo"}

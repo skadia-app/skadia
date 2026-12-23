@@ -754,3 +754,26 @@ func TestValidateRejectsHiddenAttributeOutsideType(t *testing.T) {
 		t.Fatalf("hidden field outside the type: %v", err)
 	}
 }
+
+func TestPartTypesHaveOneGroup(t *testing.T) {
+	load := func() *geargen.Schema {
+		s, err := geargen.Load(filepath.Join(repoRoot(t), "config", "gear-schema.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ungrouped := load()
+	for i := range ungrouped.ComponentTypes {
+		if ungrouped.ComponentTypes[i].Key == "bike.chain" {
+			ungrouped.ComponentTypes[i].Group = ""
+		}
+	}
+	for want, s := range map[string]*geargen.Schema{
+		`component_type "bike.chain" has no group`: ungrouped,
+	} {
+		if err := geargen.Validate(s, taxonomyDir(t), modifiersPath(t)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+}

@@ -239,6 +239,8 @@
         "label_de": {"type": "string", "minLength": 1},
         "labels": {"$ref": "#/$defs/locale_map"},
         "parent_key": {"type": "string"},
+        "group": {"enum": ["chassis", "wheels", "drive", "brakes", "cockpit", "seat", "electric", "equipment", "general"]},
+        "usage": {"enum": ["wear", "consumable"]},
         "workshop": {"$ref": "#/$defs/part_defaults"},
         "subtype_keys": {
           "type": "array",

@@ -96,6 +96,7 @@ func Validate(schema *Schema, taxonomyDir, modifiersPath string) error {
 	}
 
 	errs = append(errs, validateHiddenAttributes(schema)...)
+	errs = append(errs, validatePartGroups(schema)...)
 
 	// Load gear modifier audience from modifiers.yaml.
 	gearModifierKeys, err := applicablemodifiers.LoadForSubsystem(modifiersPath, "gear")
@@ -183,6 +184,30 @@ func Validate(schema *Schema, taxonomyDir, modifiersPath string) error {
 		return fmt.Errorf("gear schema cross-reference errors:\n  %s", strings.Join(errs, "\n  "))
 	}
 	return nil
+}
+
+// validatePartGroups ensures that every part type belongs to one group.
+func validatePartGroups(schema *Schema) []string {
+	var errs []string
+	types := map[string]ComponentType{}
+	for _, ct := range schema.ComponentTypes {
+		types[ct.Key] = ct
+	}
+	groupOf := func(key string) string {
+		for n := 0; key != "" && n <= len(types); n++ {
+			if types[key].Group != "" {
+				return types[key].Group
+			}
+			key = types[key].ParentKey
+		}
+		return ""
+	}
+	for _, ct := range schema.ComponentTypes {
+		if ct.Workshop != nil && groupOf(ct.Key) == "" {
+			errs = append(errs, fmt.Sprintf("component_type %q has no group", ct.Key))
+		}
+	}
+	return errs
 }
 
 // validateHiddenAttributes ensures that a type hides only fields it or an

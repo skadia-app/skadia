@@ -188,6 +188,10 @@ type ComponentType struct {
 	HiddenAttributeKeys []string `yaml:"hidden_attribute_keys,omitempty"`
 	// Hidden types are not offered for new parts. Existing parts keep them.
 	Hidden bool `yaml:"hidden,omitempty"`
+	// Group is the subject group of the type within its sport and Usage tells
+	// wear parts from consumables. Subtypes inherit both from their parent.
+	Group string `yaml:"group,omitempty"`
+	Usage string `yaml:"usage,omitempty"`
 }
 
 // Schema is the parsed, validated representation of a gear-schema.yaml file.

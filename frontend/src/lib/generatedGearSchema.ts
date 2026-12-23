@@ -146,6 +146,9 @@ export interface ComponentType {
   attributeKeys?: string[];
   hiddenAttributeKeys?: string[];
   hidden?: boolean;
+  /** Subject group within the sport and kind of use; subtypes inherit both. */
+  group?: string;
+  usage?: 'wear' | 'consumable';
 }
 
 export interface GearSchema {
@@ -16753,7 +16756,8 @@ export const gearSchema: GearSchema = {
       ],
       "hiddenAttributeKeys": [
         "bike.bottom_bracket"
-      ]
+      ],
+      "group": "chassis"
     },
     {
       "workshop": {
@@ -16826,7 +16830,8 @@ export const gearSchema: GearSchema = {
       "hiddenAttributeKeys": [
         "fork_construction",
         "bike.fork.kategorie"
-      ]
+      ],
+      "group": "chassis"
     },
     {
       "workshop": {
@@ -16879,7 +16884,8 @@ export const gearSchema: GearSchema = {
       "hiddenAttributeKeys": [
         "shock_construction",
         "bike.shock.kategorie"
-      ]
+      ],
+      "group": "chassis"
     },
     {
       "key": "bike.coil_shock",
@@ -16934,7 +16940,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "spring_rate"
-      ]
+      ],
+      "group": "chassis"
     },
     {
       "workshop": {
@@ -16954,7 +16961,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.hanger_standard"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -16980,7 +16988,9 @@ export const gearSchema: GearSchema = {
       ],
       "hiddenAttributeKeys": [
         "position"
-      ]
+      ],
+      "group": "chassis",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17002,7 +17012,8 @@ export const gearSchema: GearSchema = {
         "bike.headset_type",
         "bike.headtube_type",
         "dimensions"
-      ]
+      ],
+      "group": "chassis"
     },
     {
       "workshop": {
@@ -17033,7 +17044,8 @@ export const gearSchema: GearSchema = {
         "bike.spacer_diameter",
         "dimensions",
         "quantity"
-      ]
+      ],
+      "group": "chassis"
     },
     {
       "workshop": {
@@ -17057,7 +17069,8 @@ export const gearSchema: GearSchema = {
         "bike.thread_pitch_mm",
         "bike.axle_length_mm",
         "dimensions"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17079,7 +17092,8 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "axle_standard",
         "bike.install_width_mm"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17130,7 +17144,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "material",
         "dimensions"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17176,7 +17191,9 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "teeth_count"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17210,7 +17227,9 @@ export const gearSchema: GearSchema = {
       ],
       "hiddenAttributeKeys": [
         "bike.bottom_bracket"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17258,7 +17277,9 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "teeth_count"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17313,7 +17334,9 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions",
         "bike.speeds"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17345,7 +17368,9 @@ export const gearSchema: GearSchema = {
         "bike.belt_profile",
         "teeth_count",
         "dimensions"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17378,7 +17403,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.pedal_type"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17420,7 +17446,8 @@ export const gearSchema: GearSchema = {
         "bike.power_meter_position",
         "bike.power_meter_sides",
         "bike.power_meter_supply"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17446,7 +17473,8 @@ export const gearSchema: GearSchema = {
         "es": "Cambio trasero",
         "fr": "Dérailleur arrière",
         "it": "Cambio posteriore"
-      }
+      },
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17475,7 +17503,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.front_derailleur_mount"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17513,7 +17542,8 @@ export const gearSchema: GearSchema = {
         "position.left_right",
         "bike.shifting_type",
         "quantity"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17543,7 +17573,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.left_right",
         "bike.shifting_type"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17565,7 +17596,9 @@ export const gearSchema: GearSchema = {
         "teeth_count",
         "bike.derailleur_pulley_bearing",
         "quantity"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17585,7 +17618,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.chain_guide_mount"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17605,7 +17639,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.bashguard_mount"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -17675,7 +17710,9 @@ export const gearSchema: GearSchema = {
       ],
       "hiddenAttributeKeys": [
         "bike.axle_length_mm"
-      ]
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17703,7 +17740,9 @@ export const gearSchema: GearSchema = {
       "hiddenAttributeKeys": [
         "bike.axle_length_mm",
         "dimensions"
-      ]
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -17736,7 +17775,8 @@ export const gearSchema: GearSchema = {
         "bike.wheel_size",
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17788,7 +17828,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.front_rear",
         "bike.wheel_size"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17847,7 +17888,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.front_rear",
         "axle_standard"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17869,7 +17911,8 @@ export const gearSchema: GearSchema = {
         "bike.cassette_freehub",
         "bike.freehub_ratchet_description",
         "bike.freehub_engagement_teeth"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17894,7 +17937,8 @@ export const gearSchema: GearSchema = {
         "bike.spoke_type",
         "bike.spoke_length_mm",
         "quantity"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17916,7 +17960,8 @@ export const gearSchema: GearSchema = {
         "bike.nipple_material",
         "dimensions",
         "quantity"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -17953,7 +17998,9 @@ export const gearSchema: GearSchema = {
         "bike.rim_tape_type",
         "bike.rim_tape_width_mm",
         "bike.wheel_size"
-      ]
+      ],
+      "group": "wheels",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -18115,7 +18162,9 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.front_rear",
         "dimensions"
-      ]
+      ],
+      "group": "wheels",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -18162,7 +18211,9 @@ export const gearSchema: GearSchema = {
         "bike.wheel_size",
         "valve_type",
         "dimensions"
-      ]
+      ],
+      "group": "wheels",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -18188,7 +18239,8 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "valve_type",
         "dimensions"
-      ]
+      ],
+      "group": "wheels"
     },
     {
       "workshop": {
@@ -18225,7 +18277,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.left_right",
         "brake_actuation"
-      ]
+      ],
+      "group": "brakes"
     },
     {
       "workshop": {
@@ -18248,7 +18301,8 @@ export const gearSchema: GearSchema = {
         "brake_actuation",
         "bike.shifting_type",
         "quantity"
-      ]
+      ],
+      "group": "cockpit"
     },
     {
       "workshop": {
@@ -18308,7 +18362,8 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "brake_type",
         "brake_actuation"
-      ]
+      ],
+      "group": "brakes"
     },
     {
       "workshop": {
@@ -18440,7 +18495,9 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "brake_pad_type",
         "brake_pad_material"
-      ]
+      ],
+      "group": "brakes",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -18506,7 +18563,9 @@ export const gearSchema: GearSchema = {
       ],
       "hiddenAttributeKeys": [
         "dimensions"
-      ]
+      ],
+      "group": "brakes",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -18549,7 +18608,8 @@ export const gearSchema: GearSchema = {
       ],
       "hiddenAttributeKeys": [
         "bike.axle_length_mm"
-      ]
+      ],
+      "group": "brakes"
     },
     {
       "workshop": {
@@ -18586,7 +18646,8 @@ export const gearSchema: GearSchema = {
         "handlebar_width_mm",
         "handlebar_rise_mm",
         "handlebar_backsweep_deg"
-      ]
+      ],
+      "group": "cockpit"
     },
     {
       "workshop": {
@@ -18607,7 +18668,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "cockpit"
     },
     {
       "workshop": {
@@ -18644,7 +18706,9 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.grips_type",
         "bike.grips_length_mm"
-      ]
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -18674,7 +18738,9 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.bar_tape_material",
         "bike.bar_tape_thickness_mm"
-      ]
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
       "workshop": {
@@ -18691,7 +18757,8 @@ export const gearSchema: GearSchema = {
         "es": "Acoples de manillar",
         "fr": "Embouts de cintre",
         "it": "Appendici manubrio"
-      }
+      },
+      "group": "cockpit"
     },
     {
       "workshop": {
@@ -18714,7 +18781,8 @@ export const gearSchema: GearSchema = {
         "es": "Sillín",
         "fr": "Selle",
         "it": "Sella"
-      }
+      },
+      "group": "seat"
     },
     {
       "workshop": {
@@ -18745,7 +18813,8 @@ export const gearSchema: GearSchema = {
         "bike.seatpost_diameter_mm",
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "seat"
     },
     {
       "workshop": {
@@ -18769,7 +18838,8 @@ export const gearSchema: GearSchema = {
         "bike.suspension_seatpost_mechanism",
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "seat"
     },
     {
       "workshop": {
@@ -18802,7 +18872,8 @@ export const gearSchema: GearSchema = {
         "bike.dropper_actuation",
         "bike.dropper_air_pressure_psi",
         "dimensions"
-      ]
+      ],
+      "group": "seat"
     },
     {
       "workshop": {
@@ -18832,7 +18903,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.seat_clamp_diameter_mm",
         "bike.seat_clamp_type"
-      ]
+      ],
+      "group": "seat"
     },
     {
       "workshop": {
@@ -18854,7 +18926,8 @@ export const gearSchema: GearSchema = {
         "ebike.motor_position",
         "voltage_v",
         "energy_wh"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -18876,7 +18949,8 @@ export const gearSchema: GearSchema = {
         "ebike.battery_role",
         "voltage_v",
         "energy_wh"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -18897,7 +18971,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "ebike.display_mount",
         "ebike.display_connection"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -18926,7 +19001,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "ebike.remote_position"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -18946,7 +19022,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "ebike.sensor_position"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -18966,7 +19043,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "ebike.spoke_magnet_position"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -18992,7 +19070,8 @@ export const gearSchema: GearSchema = {
         "es": "Toma de carga",
         "fr": "Prise de charge",
         "it": "Presa di ricarica"
-      }
+      },
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19009,7 +19088,8 @@ export const gearSchema: GearSchema = {
         "es": "Cableado",
         "fr": "Faisceau de câbles",
         "it": "Cablaggio"
-      }
+      },
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19031,7 +19111,8 @@ export const gearSchema: GearSchema = {
         "voltage_v",
         "energy_wh",
         "ebike.shifting_battery_mount"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19053,7 +19134,8 @@ export const gearSchema: GearSchema = {
         "voltage_v",
         "energy_wh",
         "ebike.shifting_battery_mount"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19075,7 +19157,8 @@ export const gearSchema: GearSchema = {
         "ebike.display_mount",
         "ebike.display_connection"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19096,7 +19179,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "ebike.remote_position"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19117,7 +19201,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "ebike.sensor_position"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19138,7 +19223,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "ebike.spoke_magnet_position"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19159,7 +19245,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19181,7 +19268,8 @@ export const gearSchema: GearSchema = {
         "bike.axle_length_mm",
         "dimensions"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19203,7 +19291,8 @@ export const gearSchema: GearSchema = {
         "voltage_v",
         "energy_wh"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19226,7 +19315,8 @@ export const gearSchema: GearSchema = {
         "energy_wh",
         "ebike.shifting_battery_mount"
       ],
-      "hidden": true
+      "hidden": true,
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19248,7 +19338,8 @@ export const gearSchema: GearSchema = {
         "bike.rack_position",
         "bike.max_load_kg",
         "bike.rack_attachment"
-      ]
+      ],
+      "group": "equipment"
     },
     {
       "workshop": {
@@ -19270,7 +19361,8 @@ export const gearSchema: GearSchema = {
         "bike.fender_position",
         "bike.fender_width_mm",
         "bike.fender_mounting"
-      ]
+      ],
+      "group": "equipment"
     },
     {
       "workshop": {
@@ -19292,7 +19384,8 @@ export const gearSchema: GearSchema = {
         "bike.kickstand_type",
         "bike.kickstand_mount",
         "bike.max_load_kg"
-      ]
+      ],
+      "group": "equipment"
     },
     {
       "workshop": {
@@ -19315,7 +19408,8 @@ export const gearSchema: GearSchema = {
         "bike.light_power_source",
         "brightness_lumens",
         "road_legal"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19346,7 +19440,8 @@ export const gearSchema: GearSchema = {
         "bike.dynamo_type",
         "voltage_v",
         "power_w"
-      ]
+      ],
+      "group": "electric"
     },
     {
       "workshop": {
@@ -19366,7 +19461,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.bell_mount"
-      ]
+      ],
+      "group": "equipment"
     },
     {
       "workshop": {
@@ -19386,7 +19482,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.chain_guard_type"
-      ]
+      ],
+      "group": "equipment"
     },
     {
       "workshop": {
@@ -19407,7 +19504,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.training_wheel_size_inch",
         "bike.training_wheel_attachment"
-      ]
+      ],
+      "group": "equipment"
     },
     {
       "workshop": {
@@ -19459,7 +19557,9 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "quantity",
         "volume"
-      ]
+      ],
+      "group": "wheels",
+      "usage": "consumable"
     },
     {
       "key": "unicycle.fork_frame",
@@ -19536,7 +19636,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "dimensions"
-      ]
+      ],
+      "group": "drive"
     },
     {
       "workshop": {
@@ -19557,7 +19658,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "equipment"
     },
     {
       "workshop": {
@@ -19578,7 +19680,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "seat"
     },
     {
       "workshop": {
@@ -19599,7 +19702,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "axle_standard",
         "dimensions"
-      ]
+      ],
+      "group": "wheels"
     }
   ]
 };

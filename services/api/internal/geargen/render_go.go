@@ -153,6 +153,10 @@ type ComponentType struct {
 	HiddenAttributeKeys []string ` + "`" + `json:"hiddenAttributeKeys,omitempty"` + "`" + `
 	// Hidden types are not offered for new parts. Existing parts keep them.
 	Hidden bool ` + "`" + `json:"hidden,omitempty"` + "`" + `
+	// Group is the subject group of the type within its sport and Usage tells
+	// wear parts from consumables. Subtypes inherit both from their parent.
+	Group string ` + "`" + `json:"group,omitempty"` + "`" + `
+	Usage string ` + "`" + `json:"usage,omitempty"` + "`" + `
 }
 
 // GearSchema holds all gear schema definitions.
@@ -262,6 +266,12 @@ type GearSchema struct {
 				fmt.Fprintf(&buf, "\t\t\tAttributeKeys: %s,\n", goStringSlice(ct.AttributeKeys))
 			}
 			writeGoHidden(&buf, ct.HiddenAttributeKeys, ct.Hidden)
+			if ct.Group != "" {
+				fmt.Fprintf(&buf, "\t\t\tGroup: %q,\n", ct.Group)
+			}
+			if ct.Usage != "" {
+				fmt.Fprintf(&buf, "\t\t\tUsage: %q,\n", ct.Usage)
+			}
 			if ct.Workshop != nil {
 				buf.WriteString("Workshop: ")
 				writeCatalogLiteral(&buf, reflect.ValueOf(ct.Workshop))
