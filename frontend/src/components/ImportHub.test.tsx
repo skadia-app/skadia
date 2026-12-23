@@ -379,7 +379,8 @@ describe('ImportHub', () => {
       expect(mocks.apiUpload).toHaveBeenCalledTimes(1)
 
       first.resolve({ activity: { id: 'act-a' } })
-      expect(await screen.findByText('photo.jpg')).toBeInTheDocument()
+      expect(await screen.findByText('1 Datei verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('photo.jpg')).toBeInTheDocument()
       expect(screen.getByText('a.fit')).toBeInTheDocument()
       expect(mocks.apiUpload).toHaveBeenCalledTimes(2)
     })
@@ -413,6 +414,133 @@ describe('ImportHub', () => {
         await Promise.resolve()
       })
       expect(mocks.apiUpload).toHaveBeenCalledTimes(1)
+    })
+
+    it('cancels a single waiting file and still sends the others', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit', 'c.fit'])
+      fireEvent.click(await screen.findByRole('button', { name: 'Upload von b.fit abbrechen' }))
+
+      expect(screen.getByText('Abgebrochen')).toBeInTheDocument()
+      expect(screen.getByText('0 von 2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Upload von b.fit abbrechen' })).not.toBeInTheDocument()
+
+      first.resolve({ activity: { id: 'act-a' } })
+      expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('2 importiert · 1 abgebrochen')).toBeInTheDocument()
+      expect(uploadedNames()).toEqual(['a.fit', 'c.fit'])
+    })
+
+    it('cancels the whole batch but reports the outcome of the file being processed', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise)
+      const fetchSpy = vi.spyOn(globalThis, 'fetch')
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit', 'photo.jpg'])
+      expect(await screen.findByText('0 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Upload von a.fit abbrechen' })).not.toBeInTheDocument()
+      const signal = (mocks.apiUpload.mock.calls[0][2] as { signal: AbortSignal }).signal
+
+      fireEvent.click(screen.getByRole('button', { name: 'Alle wartenden abbrechen' }))
+      expect(signal.aborted).toBe(false)
+      expect(screen.getByText('Wird verarbeitet…')).toBeInTheDocument()
+      expect(screen.getByText('photo.jpg')).toBeInTheDocument()
+      expect(screen.getAllByText('Abgebrochen')).toHaveLength(2)
+      expect(screen.queryByRole('button', { name: 'Alle wartenden abbrechen' })).not.toBeInTheDocument()
+
+      first.resolve({ activity: { id: 'act-a' } })
+      expect(await screen.findByText('1 importiert · 2 abgebrochen')).toBeInTheDocument()
+      expect(uploadedNames()).toEqual(['a.fit'])
+      expect(fetchSpy).not.toHaveBeenCalled()
+      fetchSpy.mockRestore()
+    })
+
+    it('sends files that are added after the batch was cancelled', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit'])
+      fireEvent.click(await screen.findByRole('button', { name: 'Alle wartenden abbrechen' }))
+      dropFiles(container, ['c.fit'])
+
+      first.resolve({ activity: { id: 'act-a' } })
+      expect(await screen.findByText('2 importiert · 1 abgebrochen')).toBeInTheDocument()
+      expect(uploadedNames()).toEqual(['a.fit', 'c.fit'])
+    })
+
+    it('clears finished entries and keeps the failed ones until the list is dismissed', async () => {
+      mocks.apiUpload
+        .mockResolvedValueOnce({ activity: { id: 'act-a' } })
+        .mockRejectedValueOnce(problem(500, ''))
+        .mockResolvedValueOnce({ status: 'duplicate', activity_id: 'act-c' })
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit', 'c.fit'])
+      fireEvent.click(await screen.findByRole('button', { name: 'Fertige ausblenden' }))
+
+      expect(screen.queryByText('a.fit')).not.toBeInTheDocument()
+      expect(screen.queryByText('c.fit')).not.toBeInTheDocument()
+      expect(screen.getByText('b.fit')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Fertige ausblenden' })).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Weitere hochladen' }))
+      expect(screen.queryByText('b.fit')).not.toBeInTheDocument()
+    })
+
+    it('returns to the drop zone when clearing leaves nothing', async () => {
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit'])
+      const clear = await screen.findByRole('button', { name: 'Fertige ausblenden' })
+      clear.focus()
+      fireEvent.click(clear)
+
+      expect(screen.queryByText('a.fit')).not.toBeInTheDocument()
+      const dropZone = container.querySelector('input[type="file"]')
+      expect(dropZone).not.toBeNull()
+      // The next Tab reaches the drop zone instead of starting at the top of the page.
+      expect(document.activeElement).not.toBe(document.body)
+      expect(document.activeElement).toContainElement(dropZone as HTMLElement)
+    })
+
+    it('counts the batch as finished only after its photos were sent', async () => {
+      const media = deferred<unknown>()
+      mocks.apiUpload.mockResolvedValueOnce({ activity: { id: 'act-1' } }).mockReturnValueOnce(media.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['ride.fit', 'photo.jpg'])
+      expect(await screen.findByText('1 von 2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('Wird verarbeitet…')).toBeInTheDocument()
+      // Clearing now would bring the entry back with the next result.
+      expect(screen.queryByRole('button', { name: 'Fertige ausblenden' })).not.toBeInTheDocument()
+
+      media.resolve({ results: [{ filename: 'photo.jpg', status: 'queued' }] })
+      fireEvent.click(await screen.findByRole('button', { name: 'Fertige ausblenden' }))
+      expect(screen.queryByText('ride.fit')).not.toBeInTheDocument()
+      expect(screen.getByText('photo.jpg')).toBeInTheDocument()
+    })
+
+    it('lists and cancels photos that wait behind another photo', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise).mockResolvedValue({ results: [{ status: 'queued' }] })
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['one.jpg'])
+      expect(await screen.findByText('0 von 1 Datei verarbeitet')).toBeInTheDocument()
+      dropFiles(container, ['two.jpg', 'three.jpg'])
+      fireEvent.click(screen.getByRole('button', { name: 'Upload von two.jpg abbrechen' }))
+
+      first.resolve({ results: [{ filename: 'one.jpg', status: 'queued' }] })
+      expect(await screen.findByText('1 abgebrochen')).toBeInTheDocument()
+      expect(screen.getByText('two.jpg')).toBeInTheDocument()
+      const sent = mocks.apiUpload.mock.calls.flatMap(call =>
+        [...(call[1] as FormData).values()].flatMap(value => (value instanceof File ? [value.name] : [])),
+      )
+      expect(sent).toEqual(['one.jpg', 'three.jpg'])
     })
 
     it('lets a remounted panel start its own run after an aborted one', async () => {
@@ -495,6 +623,122 @@ describe('ImportHub', () => {
       expect(screen.getAllByRole('status')).toHaveLength(1)
     })
 
+    it('announces the end of a run that includes photos once and keeps it when finished files are cleared', async () => {
+      const media = deferred<unknown>()
+      mocks.apiUpload.mockResolvedValueOnce({ activity: { id: 'act-1' } }).mockReturnValueOnce(media.promise)
+
+      const { container } = renderUploadPanel()
+      const region = screen.getByRole('status')
+      expect(region).toBeEmptyDOMElement()
+      dropFiles(container, ['ride.fit', 'one.jpg', 'two.jpg'])
+      expect(await screen.findByText('1 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      expect(region).toHaveTextContent('Upload läuft: 3 Dateien')
+
+      media.resolve({
+        results: [
+          { filename: 'one.jpg', status: 'queued' },
+          { filename: 'two.jpg', status: 'error', error: 'processing failed' },
+        ],
+      })
+      const clear = await screen.findByRole('button', { name: 'Fertige ausblenden' })
+      const finished =
+        'Upload abgeschlossen: 3 Dateien verarbeitet · 1 importiert · 1 ohne Aktivität verarbeitet · 1 fehlgeschlagen'
+      expect(region).toHaveTextContent(finished)
+      fireEvent.click(clear)
+      expect(screen.queryByText('ride.fit')).not.toBeInTheDocument()
+      expect(region).toHaveTextContent(finished)
+      expect(screen.getAllByRole('status')).toEqual([region])
+    })
+
+    it('announces the result of a single file and of a failed photo', async () => {
+      const { container } = renderUploadPanel()
+      const region = screen.getByRole('status')
+      dropFiles(container, ['ride.fit'])
+      expect(await screen.findByText('1 Aktivität importiert')).toBeInTheDocument()
+      expect(region).toHaveTextContent('Upload abgeschlossen: 1 Datei verarbeitet · 1 importiert')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Weitere' }))
+      expect(region).toBeEmptyDOMElement()
+      mocks.apiUpload.mockRejectedValueOnce(problem(500, ''))
+      dropFiles(container, ['photo.jpg'])
+      expect(await screen.findByRole('button', { name: 'Erneut versuchen' })).toBeInTheDocument()
+      expect(region).toHaveTextContent('Upload abgeschlossen: 1 Datei verarbeitet · 1 fehlgeschlagen')
+    })
+
+    it('does not report processed files when only cancelled ones are listed', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['one.jpg'])
+      expect(await screen.findByText('0 von 1 Datei verarbeitet')).toBeInTheDocument()
+      dropFiles(container, ['two.jpg'])
+      fireEvent.click(screen.getByRole('button', { name: 'Upload von two.jpg abbrechen' }))
+      first.resolve({ results: [{ filename: 'one.jpg', status: 'queued' }] })
+
+      expect(await screen.findByText('1 abgebrochen')).toBeInTheDocument()
+      expect(screen.queryByText(/0 Dateien verarbeitet/)).not.toBeInTheDocument()
+    })
+
+    it('moves focus to the next file that can be cancelled', async () => {
+      mocks.apiUpload.mockReturnValueOnce(deferred<unknown>().promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit', 'c.fit', 'd.fit'])
+      const cancelButton = (name: string) => screen.getByRole('button', { name: `Upload von ${name} abbrechen` })
+      const user = userEvent.setup()
+      await screen.findByText('0 von 4 Dateien verarbeitet')
+
+      cancelButton('c.fit').focus()
+      await user.keyboard('{Enter}')
+      expect(cancelButton('d.fit')).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(cancelButton('b.fit')).toHaveFocus()
+      await user.keyboard('{Enter}')
+      // Nothing is left to cancel, so focus stays in the view.
+      expect(document.body).not.toHaveFocus()
+      expect(document.activeElement).toContainElement(screen.getByText('a.fit'))
+    })
+
+    it('keeps focus in the view when the focused file starts on its own', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise).mockReturnValueOnce(deferred<unknown>().promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit', 'c.fit'])
+      const waiting = await screen.findByRole('button', { name: 'Upload von b.fit abbrechen' })
+      waiting.focus()
+      first.resolve({ activity: { id: 'act-a' } })
+      await waitFor(() => expect(waiting).not.toBeInTheDocument())
+
+      expect(document.body).not.toHaveFocus()
+      expect(document.activeElement).toContainElement(screen.getByText('b.fit'))
+      expect(screen.getByRole('button', { name: 'Upload von c.fit abbrechen' })).not.toHaveFocus()
+    })
+
+    it('lists the outcome of each photo while the batch goes on', async () => {
+      const media = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(media.promise).mockReturnValueOnce(deferred<unknown>().promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['same.jpg', 'same.jpg', 'full.jpg'])
+      expect(await screen.findByText('0 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      dropFiles(container, ['ride.fit'])
+      media.resolve({
+        results: [
+          { filename: 'same.jpg', status: 'queued' },
+          { filename: 'same.jpg', status: 'duplicate' },
+          { filename: 'full.jpg', status: 'storage_quota_exceeded' },
+        ],
+      })
+
+      expect(await screen.findByText('3 von 4 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('Verarbeitet (keine Aktivität)')).toBeInTheDocument()
+      expect(screen.getByText('Duplikat')).toBeInTheDocument()
+      expect(screen.getByText('Fehlgeschlagen')).toBeInTheDocument()
+      expect(screen.getByText(/^Speicherkontingent überschritten/)).toBeInTheDocument()
+    })
+
     it('scrolls the file being processed into view without moving focus', async () => {
       const scrolled: Array<string | null> = []
       const original = Element.prototype.scrollIntoView
@@ -537,9 +781,9 @@ describe('ImportHub', () => {
       const { container } = renderUploadPanel()
       dropFiles(container, ['ride.fit', 'photo.jpg'])
 
-      expect(await screen.findByText('photo.jpg')).toBeInTheDocument()
+      expect(await screen.findByText('1 Datei verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('photo.jpg')).toBeInTheDocument()
       expect(screen.getByText('ride.fit')).toBeInTheDocument()
-      expect(screen.getByText('1 Datei verarbeitet')).toBeInTheDocument()
     })
   })
 })

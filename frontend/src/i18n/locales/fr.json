@@ -137,8 +137,6 @@
     "uploadFile": "Téléverser un fichier",
     "toReview_one": "{{count}} à vérifier",
     "toReview_other": "{{count}} à vérifier",
-    "fileCount_one": "{{count}} fichier",
-    "fileCount_other": "{{count}} fichiers",
     "activityAlreadyExists": "L'activité existe déjà",
     "activitiesImported_one": "{{count}} activité importée",
     "activitiesImported_other": "{{count}} activités importées",
@@ -183,6 +181,9 @@
       "progress_one": "{{completed}} sur {{count}} fichier traité",
       "progress_other": "{{completed}} sur {{count}} fichiers traités",
       "progressLabel": "Progression du téléversement",
+      "cancelAll": "Annuler tous les fichiers en attente",
+      "cancelFile": "Annuler le téléversement de {{filename}}",
+      "clearFinished": "Masquer les fichiers terminés",
       "errorHttp": "Le serveur n'a pas accepté le fichier (HTTP {{status}})",
       "announce": {
         "running_one": "Téléversement en cours : {{count}} fichier",
@@ -198,7 +199,8 @@
         "updated": "Mis à jour",
         "processed": "Traité (pas une activité)",
         "duplicate": "Doublon",
-        "failed": "Échec"
+        "failed": "Échec",
+        "cancelled": "Annulé"
       },
       "summary": {
         "imported_one": "{{count}} importé",
@@ -212,7 +214,9 @@
         "unsupported_one": "{{count}} non pris en charge",
         "unsupported_other": "{{count}} non pris en charge",
         "failed_one": "{{count}} échec",
-        "failed_other": "{{count}} échecs"
+        "failed_other": "{{count}} échecs",
+        "cancelled_one": "{{count}} annulé",
+        "cancelled_other": "{{count}} annulés"
       }
     }
   },
