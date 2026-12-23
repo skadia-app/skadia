@@ -242,8 +242,17 @@ func gearMergeLockTimedOut(err error) bool {
 // PreviewGearMerge computes what merging secondaryID into primaryID does by
 // running the merge and rolling it back, so the result is the one the
 // confirmed merge reaches. Merges that would need a decision come back with
-// their conflicts and without a digest.
+// their conflicts and without a digest. A switched account previews the merge
+// its workshop journal records.
 func (db *DB) PreviewGearMerge(ctx context.Context, userID, primaryID, secondaryID string) (GearMergePreview, error) {
+	return translateWorkshop(ctx, db, userID, func() (GearMergePreview, error) {
+		return db.previewLegacyGearMerge(ctx, userID, primaryID, secondaryID)
+	}, func() (GearMergePreview, error) {
+		return db.previewGearMergeDerived(ctx, userID, primaryID, secondaryID)
+	})
+}
+
+func (db *DB) previewLegacyGearMerge(ctx context.Context, userID, primaryID, secondaryID string) (GearMergePreview, error) {
 	preview, err := db.runGearMerge(ctx, userID, primaryID, secondaryID, func(GearMergePreview) error { return errGearMergePreviewed })
 	if errors.Is(err, errGearMergePreviewed) {
 		return preview, nil
@@ -264,13 +273,19 @@ func (db *DB) PreviewGearMerge(ctx context.Context, userID, primaryID, secondary
 // have other consequences by now is rejected as GearMergeConflictChanged.
 // Both items must belong to userID, otherwise ErrGearNotFound is returned.
 // Merges that would need a decision (see GearMergeConflict) are rejected;
-// nothing changes in any of these cases.
+// nothing changes in any of these cases. In a switched account the workshop
+// journal records the merge: the duplicate stays as a retired alias and the
+// surviving item keeps its own details.
 func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID, digest string) (GearMergePreview, error) {
-	return db.runGearMerge(ctx, userID, primaryID, secondaryID, func(p GearMergePreview) error {
-		if p.Digest != digest {
-			return &GearMergeConflict{Reason: GearMergeConflictChanged}
-		}
-		return nil
+	return translateWorkshop(ctx, db, userID, func() (GearMergePreview, error) {
+		return db.runGearMerge(ctx, userID, primaryID, secondaryID, func(p GearMergePreview) error {
+			if p.Digest != digest {
+				return &GearMergeConflict{Reason: GearMergeConflictChanged}
+			}
+			return nil
+		})
+	}, func() (GearMergePreview, error) {
+		return db.mergeGearDerived(ctx, userID, primaryID, secondaryID, digest)
 	})
 }
 

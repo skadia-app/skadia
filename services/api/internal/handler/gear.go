@@ -208,6 +208,16 @@ func (h *Handler) GetGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if gear == nil {
+		primary, err := h.DB.MergedGearID(r.Context(), userID, id)
+		if err != nil {
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve equipment", r.URL.Path)
+			return
+		}
+		if primary != "" {
+			w.Header().Set("Cache-Control", "private, no-store")
+			http.Redirect(w, r, primary, http.StatusTemporaryRedirect)
+			return
+		}
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 		return
 	}

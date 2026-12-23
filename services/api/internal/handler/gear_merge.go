@@ -161,6 +161,9 @@ func gearMergeRequest(w http.ResponseWriter, r *http.Request) (userID string, re
 
 // writeGearPairError answers a failed request about two pieces of equipment.
 func writeGearPairError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeWorkshopConflict(w, r, err) {
+		return
+	}
 	if conflict, ok := errors.AsType[*database.GearMergeConflict](err); ok {
 		writeGearMergeConflict(w, conflict, r.URL.Path)
 		return

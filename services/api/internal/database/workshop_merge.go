@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -417,4 +418,23 @@ func moveMergedEvidenceTx(ctx context.Context, tx pgx.Tx, owner string, source w
 	}
 	_, err := tx.Exec(ctx, `UPDATE gear_documents SET component_id=$2 WHERE user_id=$1 AND component_id=$3`, owner, primary, source.ID)
 	return err
+}
+
+// mergedGearSQL selects the gear that the given gear was merged into. It
+// follows only a confirmed, same-account equipment merge. A conversion to a
+// component is not an alias for assignable equipment.
+func mergedGearSQL(owner, source string) string {
+	return `SELECT p.id FROM workshop_operations op
+ JOIN gear p ON p.user_id=op.user_id AND p.id::text=op.payload#>>'{merge,primaryId}'
+ WHERE op.user_id=` + owner + ` AND op.target_kind='gear' AND op.target_id=` + source + ` AND op.kind='merge' AND p.` + workshop.ConfirmedSQL
+}
+
+// MergedGearID returns the gear that source was merged into, or "".
+func (db *DB) MergedGearID(ctx context.Context, owner, source string) (string, error) {
+	var id string
+	err := db.Pool.QueryRow(ctx, mergedGearSQL("$1", "$2"), owner, source).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
