@@ -13,6 +13,7 @@ import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
+import VectorOverlayHint from '@/components/VectorOverlayHint'
 import MapServiceField from '@/components/MapServiceField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
@@ -398,11 +399,13 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
               id="user-layer-modal-style-url"
               type="url"
               required
+              aria-describedby="user-layer-modal-overlay-hint"
               value={form.style_url}
               onChange={e => patch({ style_url: e.target.value })}
               placeholder={LABELS.fieldStyleUrlPlaceholder}
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
             />
+            <VectorOverlayHint id="user-layer-modal-overlay-hint" form={form} />
             {addressMissing(form) && (
               <p className="text-xs text-red-500 dark:text-red-400">{LABELS.fieldUrlEmptyHint}</p>
             )}

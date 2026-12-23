@@ -1,12 +1,18 @@
 // frontend/src/hooks/useLayerOrder.ts
 import { useCallback, useState } from 'react'
 import type * as maplibregl from 'maplibre-gl'
+import { layersOfOverlay } from '@/lib/mapOverlay'
 
 export interface LayerEntry {
   key: string
   zone: 'above' | 'below'
+  /** Ids of map layers or of overlays, whose layers all move together. */
   maplibreIds: string[]
 }
+
+/** The layers of an entry that are on the map, in drawing order. */
+const layersOfEntry = (map: maplibregl.Map, { maplibreIds }: LayerEntry): string[] =>
+  maplibreIds.flatMap(id => layersOfOverlay(map, id))
 
 const LS_KEY = 'skadia-layer-order'
 
@@ -170,37 +176,31 @@ export function useLayerOrder() {
     })
   }, [])
 
-  // Fix 1: zone-aware applyOrder — below-zone entries placed before belowAnchorId,
-  // above-zone entries pushed to the top of the stack.
-  // Guard: skip below-zone loop when belowAnchorId is undefined (vector tiles not yet loaded)
-  // to avoid moveLayer(id, undefined) which would silently move layers to the top.
+  // Zone-aware: below-zone entries are placed before the layer that `findAnchor`
+  // returns, above-zone entries pushed to the top of the stack. Without an anchor
+  // there is nothing the below-zone entries could cover, and they are only put in
+  // order. One of them cannot be the anchor, or the others would sink below it.
   const applyOrder = useCallback(
-    (map: maplibregl.Map, belowAnchorId?: string) => {
+    (map: maplibregl.Map, findAnchor?: (belowIds: ReadonlySet<string>) => string | undefined) => {
       const aboveEntries = [...entries].filter(e => e.zone === 'above').reverse()
 
-      if (belowAnchorId) {
-        const belowEntries = [...entries].filter(e => e.zone === 'below').reverse()
-        for (const entry of belowEntries) {
-          for (const id of entry.maplibreIds) {
-            if (map.getLayer(id)) {
-              try {
-                map.moveLayer(id, belowAnchorId)
-              } catch {
-                /* best-effort */
-              }
-            }
-          }
+      const belowEntries = [...entries].filter(e => e.zone === 'below').reverse()
+      const belowIds = new Set(belowEntries.flatMap(entry => layersOfEntry(map, entry)))
+      const anchor = findAnchor?.(belowIds)
+      for (const id of belowIds) {
+        try {
+          map.moveLayer(id, anchor)
+        } catch {
+          /* best-effort */
         }
       }
 
       for (const entry of aboveEntries) {
-        for (const id of entry.maplibreIds) {
-          if (map.getLayer(id)) {
-            try {
-              map.moveLayer(id)
-            } catch {
-              /* best-effort */
-            }
+        for (const id of layersOfEntry(map, entry)) {
+          try {
+            map.moveLayer(id)
+          } catch {
+            /* best-effort */
           }
         }
       }

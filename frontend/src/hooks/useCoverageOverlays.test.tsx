@@ -16,8 +16,9 @@ vi.mock('@tanstack/react-query', async importOriginal => {
 })
 
 import { useMapLayers } from './useMapLayers'
-import { coverageTileUrl, useCoverageOverlays } from './useCoverageOverlays'
+import { coverageTileUrl, findFirstVectorOverlayLayer, useCoverageOverlays } from './useCoverageOverlays'
 import { useQuery } from '@tanstack/react-query'
+import type { Map as MaplibreMap } from 'maplibre-gl'
 import type { UseMapLayersResult } from './useMapLayers'
 import type { SystemLayerVisibility } from '@/api/mapLayers'
 
@@ -56,7 +57,7 @@ function makeMapMock(presentLayers: string[]) {
       removeSource: vi.fn(),
       setLayoutProperty,
       setPaintProperty,
-      getStyle: vi.fn().mockReturnValue({ layers: [] }),
+      getLayersOrder: () => [],
     },
     setLayoutProperty,
     setPaintProperty,
@@ -68,7 +69,7 @@ describe('useCoverageOverlays — visibility filtering', () => {
     mockVisibility({})
     const { map } = makeMapMock([])
 
-    renderHook(() => useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1, false))
+    renderHook(() => useCoverageOverlays(map as unknown as MaplibreMap, 1, false))
 
     expect(useQuery).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }))
     expect(map.addSource).not.toHaveBeenCalled()
@@ -81,7 +82,7 @@ describe('useCoverageOverlays — visibility filtering', () => {
 
     const { map, setLayoutProperty } = makeMapMock(['coverage-noise-layer'])
 
-    const { result } = renderHook(() => useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1))
+    const { result } = renderHook(() => useCoverageOverlays(map as unknown as MaplibreMap, 1))
 
     // User enables the noise composite — without visibility gate this would call setLayoutProperty('visible')
     act(() => {
@@ -102,7 +103,7 @@ describe('useCoverageOverlays — visibility filtering', () => {
 
     const { map, setLayoutProperty } = makeMapMock(['coverage-noise-layer'])
 
-    const { result } = renderHook(() => useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1))
+    const { result } = renderHook(() => useCoverageOverlays(map as unknown as MaplibreMap, 1))
 
     act(() => {
       result.current.updateComposite('noise', { enabled: true })
@@ -156,7 +157,7 @@ describe('useCoverageOverlays — visibility filtering', () => {
     const { map } = makeMapMock([])
     map.getSource.mockReturnValue(undefined)
 
-    renderHook(() => useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1))
+    renderHook(() => useCoverageOverlays(map as unknown as MaplibreMap, 1))
 
     expect(map.addSource).toHaveBeenCalledWith(
       'coverage-noise',
@@ -164,5 +165,21 @@ describe('useCoverageOverlays — visibility filtering', () => {
     )
     mockedUseQuery.mockReset()
     mockedUseQuery.mockReturnValue({ data: undefined })
+  })
+})
+
+describe('findFirstVectorOverlayLayer', () => {
+  it.each([
+    [
+      'the activities, also while a route is planned',
+      ['land', 'heatmap-lines', 'route-planner-line-casing'],
+      'heatmap-lines',
+    ],
+    ['the planned route', ['land', 'route-planner-line-casing', 'route-planner-line'], 'route-planner-line-casing'],
+    ['the fog of Terra incognita', ['land', 'terra-fog-ring-0'], 'terra-fog-ring-0'],
+    ['nothing on a map without them', ['land', 'route-names'], undefined],
+  ])('finds %s', (_, layers, expected) => {
+    const map = { getLayersOrder: () => layers } as unknown as MaplibreMap
+    expect(findFirstVectorOverlayLayer(map)).toBe(expected)
   })
 })

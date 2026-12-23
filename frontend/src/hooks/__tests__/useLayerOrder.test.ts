@@ -5,6 +5,31 @@ import { useLayerOrder } from '../useLayerOrder'
 
 const LS_KEY = 'skadia-layer-order'
 
+describe('useLayerOrder applyOrder', () => {
+  beforeEach(() => localStorage.clear())
+  afterEach(() => localStorage.clear())
+
+  it.each([
+    ['below the activities', 'heatmap-lines', ['land', 'two', 'one', 'heatmap-lines', 'waters-layer']],
+    ['without activities', undefined, ['land', 'heatmap-lines', 'two', 'one', 'waters-layer']],
+  ])('arranges the lower layers %s', (_, anchor, expected) => {
+    const { result } = renderHook(() => useLayerOrder())
+    act(() => result.current.addUserEntry('user-1', 'below', ['one']))
+    act(() => result.current.addUserEntry('user-2', 'below', ['two']))
+    let layers = ['land', 'one', 'waters-layer', 'two', 'heatmap-lines']
+    const map = {
+      getLayersOrder: () => layers,
+      getLayer: (id: string) => layers.includes(id),
+      moveLayer: (id: string, before?: string) => {
+        layers = layers.filter(other => other !== id)
+        layers.splice(before ? layers.indexOf(before) : layers.length, 0, id)
+      },
+    }
+    result.current.applyOrder(map as unknown as maplibregl.Map, () => anchor)
+    expect(layers).toEqual(expected)
+  })
+})
+
 describe('useLayerOrder summit ids', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -53,7 +78,7 @@ describe('useLayerOrder summit ids', () => {
     const present = new Set(['waters-layer', 'summits-layer', 'summits-visited-layer'])
     const moved: string[] = []
     const map = {
-      getLayer: vi.fn((id: string) => (present.has(id) ? { id } : undefined)),
+      getLayersOrder: () => [...present],
       moveLayer: vi.fn((id: string) => {
         moved.push(id)
       }),

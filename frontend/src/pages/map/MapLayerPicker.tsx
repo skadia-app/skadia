@@ -88,8 +88,9 @@ export function MapLayerPicker({
             {renderOptions(false)}
           </div>
         </div>
-        {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward */}
-        <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-r-lg flex-shrink-0">
+        {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward.
+            No blur here: it would tie the dropdown to the button instead of the row. */}
+        <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 rounded-r-lg flex-shrink-0">
           <LayerPanel {...panelProps} />
         </div>
       </div>
@@ -126,7 +127,7 @@ export function MapLayerPicker({
               </div>
             )}
           </div>
-          <LayerPanel panelAlign="left" buttonRounded {...panelProps} />
+          <LayerPanel buttonRounded {...panelProps} />
         </div>
       )}
     </>

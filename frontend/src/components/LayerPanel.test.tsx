@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { BrowserRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
-import { LayerPanel } from './LayerPanel'
+import { LayerPanel, type LayerPanelProps } from './LayerPanel'
 import type { UserMapLayer } from '@/api/mapLayers'
 import type { CoverageOverlayState } from '@/hooks/useCoverageOverlays'
 import type { MapOverlayState } from '@/lib/mapFilterState'
+import type { OverlayStatus } from '@/lib/vectorOverlay'
 
 vi.mock('@/hooks/useSystemLayerVisibility', () => ({
   useSystemLayerVisibility: () => ({
@@ -55,6 +56,7 @@ function renderPanel(
   onPatch = vi.fn(),
   onLiveOpacityPreview = vi.fn(),
   overrides: Partial<UserMapLayer> = {},
+  overlayStatus: LayerPanelProps['overlayStatus'] = {},
 ) {
   return render(
     <BrowserRouter>
@@ -71,6 +73,7 @@ function renderPanel(
         systemOverlayOpacity={{}}
         onToggleSystemOverlay={vi.fn()}
         onSetSystemOverlayOpacity={vi.fn()}
+        overlayStatus={overlayStatus}
         userOverlays={[{ ...userLayer(defaultOpacity), ...overrides }]}
         onPatchUserLayer={onPatch}
         onLiveOpacityPreview={onLiveOpacityPreview}
@@ -109,6 +112,7 @@ describe('LayerPanel user opacity slider', () => {
           systemOverlayOpacity={{}}
           onToggleSystemOverlay={vi.fn()}
           onSetSystemOverlayOpacity={vi.fn()}
+          overlayStatus={{}}
           userOverlays={[userLayer(80)]}
           onPatchUserLayer={onPatch}
           onLiveOpacityPreview={onLiveOpacityPreview}
@@ -150,6 +154,7 @@ describe('LayerPanel user opacity slider', () => {
           systemOverlayOpacity={{}}
           onToggleSystemOverlay={vi.fn()}
           onSetSystemOverlayOpacity={vi.fn()}
+          overlayStatus={{}}
           userOverlays={[userLayer(55)]}
           onPatchUserLayer={onPatch}
           onLiveOpacityPreview={onLiveOpacityPreview}
@@ -178,5 +183,38 @@ describe('LayerPanel user layer address', () => {
   it('shows no mark for an https address', () => {
     renderPanel(80)
     expect(screen.queryByText(/Braucht https-Adresse/)).toBeNull()
+  })
+})
+
+describe('LayerPanel overlay with a vector style', () => {
+  const show = (status: Partial<OverlayStatus>, enabled = true) =>
+    renderPanel(
+      80,
+      vi.fn(),
+      vi.fn(),
+      { source_kind: 'vector_style', enabled },
+      { 'user-user-overlay-1': { loading: false, problem: null, missing: [], otherLayers: 0, ...status } },
+    )
+
+  it('says that the style is loading or why it cannot be shown', () => {
+    const { unmount } = show({ loading: true })
+    expect(screen.getByRole('status')).toHaveTextContent('Stil wird geladen …')
+    unmount()
+    show({ problem: 'no_style' })
+    expect(screen.getByRole('status')).toHaveTextContent('Die Adresse liefert keinen MapLibre-Stil.')
+  })
+
+  it('names the missing parts with the options of the overlay', () => {
+    show({ missing: ['labels', 'patterns'], otherLayers: 1 })
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    fireEvent.click(screen.getByRole('button', { name: 'Optionen ausklappen' }))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Nicht gezeigt: Beschriftungen/Symbole, Muster und 1 weitere Ebene.',
+    )
+  })
+
+  it('says nothing about an overlay that is switched off', () => {
+    show({ problem: 'refused' }, false)
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })
