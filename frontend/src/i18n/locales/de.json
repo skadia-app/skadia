@@ -6757,7 +6757,8 @@
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",
-        "consumed": "Verbraucht"
+        "consumed": "Verbraucht",
+        "available": "Im Lager"
       },
       "actions": {
         "create": "Teil hinzufügen",
@@ -6803,6 +6804,10 @@
           "today": "heute"
         },
         "bought": "gekauft {{ago}}"
+      },
+      "places": {
+        "stored": "Benutzt und eingelagert",
+        "archive": "Archiv"
       },
       "positions": {
         "front": "{{part}} vorne",

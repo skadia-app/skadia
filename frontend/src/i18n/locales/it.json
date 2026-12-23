@@ -6757,7 +6757,8 @@
       "status": {
         "new": "Mai montato",
         "mounted": "Montato",
-        "consumed": "Consumata"
+        "consumed": "Consumata",
+        "available": "In magazzino"
       },
       "actions": {
         "create": "Aggiungi componente",
@@ -6803,6 +6804,10 @@
           "today": "oggi"
         },
         "bought": "acquistato {{ago}}"
+      },
+      "places": {
+        "stored": "Usati e in magazzino",
+        "archive": "Archivio"
       },
       "positions": {
         "front": "{{part}} anteriore",
