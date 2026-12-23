@@ -99,16 +99,15 @@ func (e *effRunEnv) ngp(t *testing.T) float64 {
 
 func (e *effRunEnv) compute(t *testing.T) {
 	t.Helper()
-	moving := effRunLen
-	if err := e.svc.ComputeActivityTSS(e.ctx, e.user, e.id, 1, 0, moving, nil, nil, nil, e.pts[0].Time); err != nil {
-		t.Fatalf("ComputeActivityTSS: %v", err)
+	if err := e.svc.ComputeStoredTSS(e.ctx, e.user, e.id); err != nil {
+		t.Fatalf("ComputeStoredTSS: %v", err)
 	}
 }
 
 // A run with a stored distance and speed that a decision replaced by the
 // track distance is loaded with the effective speed and without the
 // device GAP; a run with stored values is not changed.
-func TestComputeActivityTSS_EffectiveSpeed(t *testing.T) {
+func TestComputeStoredTSS_EffectiveSpeed(t *testing.T) {
 	e := newEffRunEnv(t)
 
 	// Stored values: the device speed and GAP drive the load.

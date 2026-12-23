@@ -78,25 +78,18 @@ func (s *Service) recomputeStoredTSS(ctx context.Context, userID, id string) err
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, "load"); err != nil {
 		return err
 	}
-	var sport, sub int16
-	var moving int
-	var power, hr, distance *float64
-	var started time.Time
 	var pending bool
 	if err := s.DB.Pool.QueryRow(ctx, `
-        SELECT COALESCE(a.fit_sport_id,0), COALESCE(a.fit_sub_sport_id,0), COALESCE(a.moving_time_s,0),
-               a.avg_power_w, a.avg_heart_rate, a.distance_m, a.started_at,
-               a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL
+        SELECT a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL
                OR 'totals'=ANY(a.rule_unavailable_sources)
         FROM activities a LEFT JOIN activities p ON p.id=a.parent_id AND p.user_id=a.user_id
-        WHERE a.user_id=$1 AND a.id=$2`, userID, id).Scan(
-		&sport, &sub, &moving, &power, &hr, &distance, &started, &pending); err != nil {
-		return fmt.Errorf("reload TSS inputs: %w", err)
+        WHERE a.user_id=$1 AND a.id=$2`, userID, id).Scan(&pending); err != nil {
+		return fmt.Errorf("check TSS inputs: %w", err)
 	}
 	if pending {
 		return fmt.Errorf("TSS inputs pending for activity %s", id)
 	}
-	return s.computeTSS(ctx, userID, id, sport, sub, moving, power, hr, distance, started)
+	return s.ComputeStoredTSS(ctx, userID, id)
 }
 
 // LockRecalc takes the user's recalculation lock. It waits for a running
@@ -211,21 +204,26 @@ func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDat
 	return nil
 }
 
-// ComputeActivityTSS calculates and stores TSS for a single activity.
-// Called after FIT import to immediately populate computed_tss.
-func (s *Service) ComputeActivityTSS(ctx context.Context, userID, activityID string,
-	sport, subSport int16, movingTimeS int, avgPowerW, avgHR, distanceM *float64,
-	startedAt time.Time) error {
-
+// ComputeStoredTSS calculates and stores the training load of a stored
+// activity from its session values and its effective streams. The caller holds
+// the activity's post-process lock.
+func (s *Service) ComputeStoredTSS(ctx context.Context, userID, activityID string) error {
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load"); err != nil {
 		return err
 	}
-	return s.computeTSS(ctx, userID, activityID, sport, subSport, movingTimeS, avgPowerW, avgHR, distanceM, startedAt)
-}
-
-func (s *Service) computeTSS(ctx context.Context, userID, activityID string,
-	sport, subSport int16, movingTimeS int, avgPowerW, avgHR, distanceM *float64,
-	startedAt time.Time) error {
+	var (
+		sport, subSport             int16
+		movingTimeS                 int
+		avgPowerW, avgHR, distanceM *float64
+		startedAt                   time.Time
+	)
+	if err := s.DB.Pool.QueryRow(ctx, `
+		SELECT COALESCE(fit_sport_id, 0), COALESCE(fit_sub_sport_id, 0), COALESCE(moving_time_s, 0),
+		       avg_power_w, avg_heart_rate, distance_m, started_at
+		FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID).Scan(
+		&sport, &subSport, &movingTimeS, &avgPowerW, &avgHR, &distanceM, &startedAt); err != nil {
+		return fmt.Errorf("load TSS inputs: %w", err)
+	}
 	th, err := activityThresholds(ctx, s.DB, userID, activityID, sport, subSport, startedAt)
 	if err != nil {
 		return err

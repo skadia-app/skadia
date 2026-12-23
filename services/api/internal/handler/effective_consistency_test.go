@@ -257,8 +257,8 @@ func TestEffectiveConsumersAgree(t *testing.T) {
 	if err := e.pool.QueryRow(e.ctx, `SELECT COALESCE(moving_time_s, 0) FROM activities WHERE id = $1`, id).Scan(&moving); err != nil || moving == 0 {
 		t.Fatalf("moving time %d, err %v", moving, err)
 	}
-	if err := e.h.PMC.ComputeActivityTSS(e.ctx, e.userID, id, ecRunSport, 0, moving, nil, nil, c.DistanceM, rvtStart); err != nil {
-		t.Fatalf("ComputeActivityTSS: %v", err)
+	if err := e.h.PMC.ComputeStoredTSS(e.ctx, e.userID, id); err != nil {
+		t.Fatalf("ComputeStoredTSS: %v", err)
 	}
 	th, err := pmc.EffectiveThresholds(e.ctx, e.h.DB, e.userID, ecRunSport, 0, rvtStart)
 	if err != nil {

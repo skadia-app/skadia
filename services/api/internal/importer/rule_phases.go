@@ -187,18 +187,7 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 		}
 	}
 	if s.PMC != nil {
-		var sportID, subSportID int16
-		var moving int
-		if a.FitSportID != nil {
-			sportID = *a.FitSportID
-		}
-		if a.FitSubSportID != nil {
-			subSportID = *a.FitSubSportID
-		}
-		if a.MovingTimeS != nil {
-			moving = *a.MovingTimeS
-		}
-		if err := s.PMC.ComputeActivityTSS(ctx, user, id, sportID, subSportID, moving, a.AvgPowerW, a.AvgHeartRate, a.DistanceM, a.StartedAt); err != nil {
+		if err := s.PMC.ComputeStoredTSS(ctx, user, id); err != nil {
 			slog.Warn("compute import training load", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
 	}

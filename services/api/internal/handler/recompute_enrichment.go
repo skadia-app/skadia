@@ -73,8 +73,10 @@ func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model
 		} else if err := r.markSourcesReady(ctx, "weather"); err != nil {
 			return err
 		}
-		if _, err := r.h.recomputeActivityTSS(ctx, r.userID, r.activityID); err != nil {
-			slog.Warn("reprocess training load failed", "activity_id", r.activityID, "error", err)
+		if r.h.PMC != nil {
+			if err := r.h.PMC.ComputeStoredTSS(ctx, r.userID, r.activityID); err != nil {
+				slog.Warn("reprocess training load failed", "activity_id", r.activityID, "error", err)
+			}
 		}
 	}
 	return nil

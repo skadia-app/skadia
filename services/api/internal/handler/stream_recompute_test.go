@@ -198,7 +198,7 @@ func (e *rvtEnv) srDirect(id string) {
 	if err := e.h.recomputeBestEffortsAndRunningForm(e.ctx, e.userID, id, "running", true, true); err != nil {
 		e.t.Fatal(err)
 	}
-	if _, err := e.h.recomputeActivityTSS(e.ctx, e.userID, id); err != nil {
+	if err := e.h.PMC.ComputeStoredTSS(e.ctx, e.userID, id); err != nil {
 		e.t.Fatal(err)
 	}
 }
