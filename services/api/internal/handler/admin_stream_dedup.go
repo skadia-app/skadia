@@ -621,6 +621,10 @@ func (h *Handler) runAdminStreamDedupJob(ctx context.Context, jobID string, para
 		report.Status = "completed"
 	}
 
+	// Release the cluster lock before the job is reported as finished. A
+	// caller that starts the next batch as soon as it sees the final status
+	// would otherwise still meet the lock of this run.
+	unlockCluster()
 	h.finishStreamDedupJob(jobID, &report, failed, errText)
 }
 

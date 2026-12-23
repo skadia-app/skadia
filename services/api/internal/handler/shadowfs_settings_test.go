@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -686,5 +687,108 @@ func TestUpdateLibraryDirS3Backend403(t *testing.T) {
 
 	if w.Code != 403 {
 		t.Errorf("expected 403 (s3_backend), got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// A client that goes away while a rename starts must not leave a job on
+// 'running': only the background run ends a rename job, and a running one
+// blocks every later rename of the user.
+func TestExecuteFileRenameLeavesNoRunningJobWhenRequestIsCancelled(t *testing.T) {
+	tests := []struct {
+		name       string
+		cancelAt   string
+		wantStatus int
+	}{
+		// Before the job exists, the request fails and registers nothing.
+		{"while the schema is resolved", "SELECT schema_template FROM user_file_schemas", http.StatusInternalServerError},
+		// Registering the job does not depend on the request: the rename
+		// starts, and its background run ends the job. The hook cancels
+		// before the statement is sent; a client that goes away after the
+		// row is written and before the answer is read takes the same path.
+		{"while the job is registered", "INSERT INTO background_jobs", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requestCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			pool := hookedTestPool(t, queryHook{text: tt.cancelAt, onStart: cancel})
+			userID := insertTestUser(t, pool)
+			t.Cleanup(func() { cleanupBgJobs(t, pool, userID) })
+			h := &Handler{
+				DB: &database.DB{Pool: pool},
+				Settings: settings.NewStoreForTest(map[string]string{
+					"library.user_can_edit_schemas": "true",
+				}),
+				Config: &HandlerConfig{StorageBackend: "local", LibraryBasePath: t.TempDir()},
+			}
+
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("type", "activity")
+			ctx := context.WithValue(requestCtx, middleware.UserIDKey, userID)
+			ctx = context.WithValue(ctx, chi.RouteCtxKey, rctx)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost,
+				"/api/v1/settings/file-schemas/activity/rename-execute", strings.NewReader(`{}`))
+			w := httptest.NewRecorder()
+			h.ExecuteFileRename(w, req)
+			if requestCtx.Err() == nil {
+				t.Fatal("the request was not cancelled")
+			}
+			if tt.wantStatus == http.StatusOK {
+				requireRenameStartedAndEnded(t, pool, w)
+				return
+			}
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", w.Code, tt.wantStatus, w.Body.String())
+			}
+			var jobs int
+			if err := pool.QueryRow(context.Background(),
+				`SELECT COUNT(*) FROM background_jobs WHERE job_type = 'shadowfs_rename' AND user_id = $1`,
+				userID,
+			).Scan(&jobs); err != nil {
+				t.Fatal(err)
+			}
+			if jobs != 0 {
+				t.Fatalf("the failed request registered %d rename job(s)", jobs)
+			}
+		})
+	}
+}
+
+// Two requests at the same moment must not end in an error: the one whose
+// insert meets the running job of the other reports the rename in progress.
+func TestExecuteFileRenameReportsRenameStartedAtTheSameMoment(t *testing.T) {
+	other := fusionTestPool(t)
+	var userID string
+	var once sync.Once
+	// The other request registers its job right before this one does.
+	pool := hookedTestPool(t, queryHook{text: "INSERT INTO background_jobs", onStart: func() {
+		once.Do(func() {
+			if _, err := other.Exec(context.Background(),
+				`INSERT INTO background_jobs (id, job_type, user_id, status)
+				 VALUES (gen_random_uuid(), 'shadowfs_rename', $1, 'running')`, userID); err != nil {
+				t.Errorf("register the competing rename job: %v", err)
+			}
+		})
+	}})
+	userID = insertTestUser(t, pool)
+	t.Cleanup(func() { cleanupBgJobs(t, other, userID) })
+	h := &Handler{
+		DB: &database.DB{Pool: pool},
+		Settings: settings.NewStoreForTest(map[string]string{
+			"library.user_can_edit_schemas": "true",
+		}),
+		Config: &HandlerConfig{StorageBackend: "local", LibraryBasePath: t.TempDir()},
+	}
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("type", "activity")
+	ctx := context.WithValue(context.Background(), middleware.UserIDKey, userID)
+	ctx = context.WithValue(ctx, chi.RouteCtxKey, rctx)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost,
+		"/api/v1/settings/file-schemas/activity/rename-execute", strings.NewReader(`{}`))
+	w := httptest.NewRecorder()
+	h.ExecuteFileRename(w, req)
+	if raw := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(raw, `"status":"rename_in_progress"`) {
+		t.Fatalf("status = %d, body = %s; want 200 rename_in_progress", w.Code, raw)
 	}
 }
