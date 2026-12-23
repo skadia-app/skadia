@@ -7,6 +7,8 @@ import {
   gearSchemaLabelCandidates,
   gearTypeDefaultsToPrimary,
   gearTypePathLabel,
+  typeAncestry,
+  typesByKey,
 } from './gearSchemaHelpers'
 
 describe('gearSchemaLabel', () => {
@@ -73,5 +75,29 @@ describe('gearTypePathLabel', () => {
   it('names a type like the one above it only once', () => {
     expect(gearTypePathLabel(gearSchema, 'bike.gravel.gravelbike', 'de')).toBe('Fahrrad / Gravelbike')
     expect(gearTypePathLabel(gearSchema, 'bike.gravel.cyclocross', 'de')).toBe('Fahrrad / Gravelbike / Cyclocross')
+  })
+})
+
+describe('typeAncestry', () => {
+  const keys = (types: { key: string; parentKey?: string }[], key: string) =>
+    typeAncestry(typesByKey(types), key).map(type => type.key)
+
+  it('lists a type with the types above it, and ends at a gap or a circle', () => {
+    expect(keys([{ key: 'a', parentKey: 'b' }, { key: 'b', parentKey: 'c' }, { key: 'c' }], 'a')).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+    expect(keys([{ key: 'a', parentKey: 'gone' }], 'a')).toEqual(['a'])
+    expect(
+      keys(
+        [
+          { key: 'a', parentKey: 'b' },
+          { key: 'b', parentKey: 'a' },
+        ],
+        'a',
+      ),
+    ).toEqual(['a', 'b'])
+    expect(keys([{ key: 'a' }], 'unknown')).toEqual([])
   })
 })

@@ -45,17 +45,7 @@ export function gearTypeDefaultsToPrimary(schema: GearSchema, typeKey: string): 
 // ── Path label helpers ────────────────────────────────────────────────────────
 
 function gearTypeAncestors(schema: GearSchema, typeKey: string): GearType[] {
-  const byKey = new Map(schema.gearTypes.map(gt => [gt.key, gt]))
-  const path: GearType[] = []
-  const seen = new Set<string>()
-  for (let current = typeKey; current && !seen.has(current); ) {
-    seen.add(current)
-    const item = byKey.get(current)
-    if (!item) break
-    path.push(item)
-    current = item.parentKey ?? ''
-  }
-  return path.reverse()
+  return typeAncestry(typesByKey(schema.gearTypes), typeKey).reverse()
 }
 
 /** The names along a type path; a type named like the one above it is not repeated. */
@@ -99,17 +89,10 @@ export function gearTypeScope(schema: GearSchema, typeKey: string, fallbackScope
 }
 
 export function gearTypeAppliesToTarget(schema: GearSchema, sourceTypeKey: string, targetTypeKey: string): boolean {
-  if (sourceTypeKey === targetTypeKey) return true
-  const byKey = new Map(schema.gearTypes.map(gt => [gt.key, gt]))
-  const seen = new Set<string>()
-  for (let current = targetTypeKey; current && !seen.has(current); ) {
-    seen.add(current)
-    const item = byKey.get(current)
-    if (!item?.parentKey) return false
-    if (item.parentKey === sourceTypeKey) return true
-    current = item.parentKey
-  }
-  return false
+  return (
+    sourceTypeKey === targetTypeKey ||
+    typeAncestry(typesByKey(schema.gearTypes), targetTypeKey).some(type => type.parentKey === sourceTypeKey)
+  )
 }
 
 export function gearMatchesCategoryScope(
@@ -173,6 +156,26 @@ function withEffectiveUnits(schema: GearSchema, attr: Attribute): Attribute {
     : schema.unitGroups?.find(group => group.key === attr.unitGroup)?.allowedUnits
   const subfields = attr.subfields?.map(field => withEffectiveUnits(schema, field))
   return allowedUnits === attr.allowedUnits && !subfields ? attr : { ...attr, allowedUnits, subfields }
+}
+
+const typeMaps = new WeakMap<readonly unknown[], ReadonlyMap<string, unknown>>()
+
+/** Types by their key, built once per list. */
+export function typesByKey<T extends { key: string }>(types: readonly T[] = []): ReadonlyMap<string, T> {
+  let map = typeMaps.get(types) as ReadonlyMap<string, T> | undefined
+  if (!map) {
+    map = new Map(types.map(type => [type.key, type]))
+    typeMaps.set(types, map)
+  }
+  return map
+}
+
+/** The type followed by the types above it; ends at an unknown type or a circle. */
+export function typeAncestry<T extends { parentKey?: string }>(types: ReadonlyMap<string, T>, key: string): T[] {
+  const result: T[] = []
+  for (let type = types.get(key); type && !result.includes(type); type = types.get(type.parentKey ?? ''))
+    result.push(type)
+  return result
 }
 
 // ── Option set resolution (supports future extends chain) ─────────────────────
