@@ -473,102 +473,6 @@
       "bavariaLandslides": "Baviera: deslizamientos (indicación de peligro)"
     }
   },
-  "searchList": {
-    "noMatch": "Nada coincide con la búsqueda.",
-    "more_one": "{{count}} entrada más. Acota la lista con la búsqueda.",
-    "more_other": "{{count}} entradas más. Acota la lista con la búsqueda."
-  },
-  "mapSource": {
-    "applied": "Los campos están rellenados. Comprueba con «{{test}}» si el servicio entrega imágenes y compara la atribución con la información del proveedor."
-  },
-  "mapService": {
-    "title": "Explorar un servicio de mapas (WMS o WMTS, opcional)",
-    "hint": "Introduce la dirección de un servicio de mapas y elige capas. Tu navegador consulta el servicio directamente. Si responde con WMS y quieres WMTS, añade ?SERVICE=WMTS a la dirección, o &SERVICE=WMTS si ya contiene un ?.",
-    "address": "Dirección del servicio",
-    "load": "Mostrar capas",
-    "loading": "Cargando capas …",
-    "found_one": "{{service}}: {{count}} capa",
-    "found_other": "{{service}}: {{count}} capas",
-    "terms": "Información del proveedor",
-    "fees": "Costes y licencia:",
-    "access": "Restricciones:",
-    "noTerms": "El servicio no indica condiciones de uso. Compruébalas con el proveedor.",
-    "search": "Buscar capas",
-    "layers": "Capas",
-    "limit_one": "Este servicio solo permite {{count}} capa por mapa.",
-    "limit_other": "Este servicio permite como máximo {{count}} capas por mapa.",
-    "style": "Estilo de «{{title}}»",
-    "defaultStyle": "Predeterminado del servicio",
-    "apply": "Rellenar campos",
-    "layerProblems": {
-      "projection": "No utilizable: el servicio no ofrece esta capa en la proyección del mapa (EPSG:3857).",
-      "scale": "No utilizable: el servicio no dibuja esta capa en ningún nivel de zoom del mapa.",
-      "format": "No utilizable: el servicio no ofrece ningún formato de imagen que el navegador pueda mostrar.",
-      "size": "No utilizable: el servicio no entrega esta capa en teselas.",
-      "grid": "No utilizable: las teselas de esta capa siguen una cuadrícula distinta de la del mapa.",
-      "levelNames": "No utilizable: el servicio nombra sus niveles de zoom de forma que Skadia no puede formar una dirección (por ejemplo, 05 en lugar de 5).",
-      "parameters": "No utilizable: el servicio exige para esta capa valores que Skadia no conoce."
-    },
-    "manual": "Si conoces la dirección de una capa, puedes introducirla tú mismo más abajo.",
-    "problems": {
-      "invalid_address": "Esta no es una dirección web válida.",
-      "unreachable": "No se puede acceder al servicio o no permite el acceso directo desde el navegador. Skadia siempre usa https.",
-      "timeout": "El servicio no ha respondido en 60 segundos.",
-      "too_large": "La respuesta del servicio es demasiado grande (más de 10 MB).",
-      "no_service": "En esta dirección no responde ningún servicio de mapas que Skadia pueda leer (WMS o WMTS). En algunos servicios con WMTS necesitas la dirección del archivo WMTSCapabilities.xml.",
-      "no_layers": "El servicio no ofrece capas.",
-      "refused": "El servicio rechaza la solicitud (estado {{status}}).",
-      "service_error": "El servicio informa de un error: {{message}}"
-    },
-    "chosen_one": "Capa elegida",
-    "chosen_other": "Capas elegidas, la inferior primero",
-    "remove": "Quitar",
-    "removeLayer": "Quitar «{{title}}»",
-    "role": "Usar como",
-    "group": "Grupo con más capas. Algunos servicios no dibujan nada para él.",
-    "times": "Puedes elegir la fecha en el mapa si la usas como superposición.",
-    "imageHost": "Las imágenes del mapa vienen de {{host}}.",
-    "noCommonProjection": "Estas capas no se pueden combinar, porque el servicio las ofrece en proyecciones distintas."
-  },
-  "imageryIndex": {
-    "title": "Elegir una imagen aérea o un mapa de un índice (opcional)",
-    "hint": "El índice público reúne imágenes aéreas y mapas de todo el mundo, recopilados para dibujar OpenStreetMap. Tu navegador lo carga directamente del proveedor:",
-    "terms": "El índice no dice si puedes usar un mapa en Skadia. Lee la información sobre la licencia antes de guardar.",
-    "load": "Cargar el índice (unos {{size}} MB)",
-    "loading": "Cargando el índice…",
-    "loaded_one": "El índice tiene {{count}} mapa utilizable.",
-    "loaded_other": "El índice tiene {{count}} mapas utilizables.",
-    "coverage": "Cobertura",
-    "local": "Zona ({{count}})",
-    "worldwide": "Todo el mundo ({{count}})",
-    "section": "La zona es la que el mapa principal mostró por última vez.",
-    "firstSection": "La zona es la vista inicial del mapa principal, porque todavía no hay otra guardada.",
-    "leftOut": "La búsqueda abarca la cobertura elegida. Faltan los mapas que Skadia no puede mostrar, por ejemplo los que necesitan una clave de acceso.",
-    "entries": "Mapas",
-    "search": "Buscar mapas",
-    "use": "Usar",
-    "useEntry": "Usar «{{name}}»",
-    "license": "Información sobre la licencia",
-    "noLicense": "Licencia desconocida",
-    "credit": "Fuente: {{credit}}",
-    "maybeOnlyForOsm": "Es posible que el permiso del proveedor solo valga para OpenStreetMap. Otros usos del mapa pueden estar prohibidos.",
-    "categories": {
-      "photo": "Imagen aérea",
-      "map": "Mapa",
-      "osmbasedmap": "Mapa a partir de datos de OpenStreetMap",
-      "elevation": "Relieve",
-      "other": "Otro",
-      "historicphoto": "Imagen aérea más antigua",
-      "historicmap": "Mapa histórico",
-      "qa": "Mapa de control para OpenStreetMap"
-    },
-    "problems": {
-      "unreachable": "No se puede acceder al índice. Aun así puedes introducir el mapa a mano.",
-      "timeout": "El índice no ha respondido a tiempo. Inténtalo de nuevo más tarde.",
-      "too_large": "El índice es más grande de lo esperado y no se ha cargado.",
-      "changed": "El índice responde de forma inesperada. Aun así puedes introducir el mapa a mano."
-    }
-  },
   "mapLayersAdmin": {
     "title": "Capas del mapa (administración)",
     "description": "Capas de teselas del sistema, con su orden, visibilidad, URL y capacidades.",
@@ -1452,7 +1356,6 @@
       "provider_error": "Social Login falló. Inténtalo de nuevo.",
       "exchange_failed": "Inicio de sesión fallido. Inténtalo de nuevo.",
       "invalid_state": "Sesión inválida. Inténtalo de nuevo.",
-      "invalid_timezone": "Zona horaria no admitida.",
       "email_required": "La dirección de e-mail es obligatoria.",
       "token_and_password_required": "Token y nueva contraseña son obligatorios.",
       "account_deletion_started": "La eliminación definitiva ya ha comenzado. Esta cuenta ya no se puede restaurar.",
@@ -1507,7 +1410,8 @@
       "invalid_expiry": "La fecha de caducidad seleccionada está fuera del rango permitido.",
       "invalid_api_key_id": "ID de clave API no válido.",
       "api_key_not_found": "Clave API no encontrada.",
-      "session_auth_required": "Este endpoint requiere un inicio de sesión interactivo y no puede usarse con una clave API."
+      "session_auth_required": "Este endpoint requiere un inicio de sesión interactivo y no puede usarse con una clave API.",
+      "invalid_timezone": "Zona horaria no admitida."
     }
   },
   "jobs": {
@@ -1576,14 +1480,14 @@
       "geodataReconcile": "Aplicar las zonas de geodatos",
       "geodataRefresh": "Actualizar los geodatos",
       "geodataRebuildDerived": "Reconstruir datos derivados",
-      "geodataSegmentFormat": "Reemplazar segmentos de enrutamiento ilegibles",
       "geodataChangeArea": "Cambio de zona programado",
       "activityDerivedRefresh": "Actualizar datos de equipo y remontes",
       "geodataOfflineMap": "Mapa sin conexión",
       "valueCheck": "Comprobación de valores",
       "streamRecompute": "Recálculo de los datos del recorrido",
       "valueTransition": "Cambio de valor",
-      "valueBulk": "Modificación masiva de valores"
+      "valueBulk": "Modificación masiva de valores",
+      "geodataSegmentFormat": "Reemplazar segmentos de enrutamiento ilegibles"
     },
     "status": {
       "running": "En ejecución",
@@ -8601,7 +8505,6 @@
     }
   },
   "calendar": {
-    "hrvWeeklyShort": "media 7 d",
     "title": "Calendario",
     "healthData": "Datos de salud",
     "week": "Semana",
@@ -8658,7 +8561,8 @@
     "heatmap": {
       "title": "Heatmap TSS {{year}}",
       "description": "Carga de entrenamiento diaria (TSS). Solo actividades con TSS calculado, por ejemplo ciclismo con medidor de Power o zonas HR."
-    }
+    },
+    "hrvWeeklyShort": "media 7 d"
   },
   "manualActivity": {
     "title": "Crear actividad",
@@ -10257,7 +10161,12 @@
   },
   "unitNumberInput": {
     "unit": "Unidad",
-    "unitLabel": "Unidad: {{unit}}"
+    "unitLabel": "Unidad: {{unit}}",
+    "units": {
+      "clicks": "clics",
+      "turns": "vueltas",
+      "pieces": "piezas"
+    }
   },
   "activityTables": {
     "splits": {
@@ -12583,6 +12492,102 @@
       "once_too_close_other": "Este momento está demasiado cerca de otra ejecución de esta tarea. Deja al menos {{count}} horas de margen.",
       "event_schedule_exists": "El reprocesamiento tras las actualizaciones de los datos cartográficos ya existe. La página se ha actualizado.",
       "rate_limited": "Esta tarea se ejecutó hace muy poco. Inténtalo de nuevo más tarde."
+    }
+  },
+  "searchList": {
+    "noMatch": "Nada coincide con la búsqueda.",
+    "more_one": "{{count}} entrada más. Acota la lista con la búsqueda.",
+    "more_other": "{{count}} entradas más. Acota la lista con la búsqueda."
+  },
+  "mapSource": {
+    "applied": "Los campos están rellenados. Comprueba con «{{test}}» si el servicio entrega imágenes y compara la atribución con la información del proveedor."
+  },
+  "mapService": {
+    "title": "Explorar un servicio de mapas (WMS o WMTS, opcional)",
+    "hint": "Introduce la dirección de un servicio de mapas y elige capas. Tu navegador consulta el servicio directamente. Si responde con WMS y quieres WMTS, añade ?SERVICE=WMTS a la dirección, o &SERVICE=WMTS si ya contiene un ?.",
+    "address": "Dirección del servicio",
+    "load": "Mostrar capas",
+    "loading": "Cargando capas …",
+    "found_one": "{{service}}: {{count}} capa",
+    "found_other": "{{service}}: {{count}} capas",
+    "terms": "Información del proveedor",
+    "fees": "Costes y licencia:",
+    "access": "Restricciones:",
+    "noTerms": "El servicio no indica condiciones de uso. Compruébalas con el proveedor.",
+    "search": "Buscar capas",
+    "layers": "Capas",
+    "limit_one": "Este servicio solo permite {{count}} capa por mapa.",
+    "limit_other": "Este servicio permite como máximo {{count}} capas por mapa.",
+    "style": "Estilo de «{{title}}»",
+    "defaultStyle": "Predeterminado del servicio",
+    "apply": "Rellenar campos",
+    "layerProblems": {
+      "projection": "No utilizable: el servicio no ofrece esta capa en la proyección del mapa (EPSG:3857).",
+      "scale": "No utilizable: el servicio no dibuja esta capa en ningún nivel de zoom del mapa.",
+      "format": "No utilizable: el servicio no ofrece ningún formato de imagen que el navegador pueda mostrar.",
+      "size": "No utilizable: el servicio no entrega esta capa en teselas.",
+      "grid": "No utilizable: las teselas de esta capa siguen una cuadrícula distinta de la del mapa.",
+      "levelNames": "No utilizable: el servicio nombra sus niveles de zoom de forma que Skadia no puede formar una dirección (por ejemplo, 05 en lugar de 5).",
+      "parameters": "No utilizable: el servicio exige para esta capa valores que Skadia no conoce."
+    },
+    "manual": "Si conoces la dirección de una capa, puedes introducirla tú mismo más abajo.",
+    "problems": {
+      "invalid_address": "Esta no es una dirección web válida.",
+      "unreachable": "No se puede acceder al servicio o no permite el acceso directo desde el navegador. Skadia siempre usa https.",
+      "timeout": "El servicio no ha respondido en 60 segundos.",
+      "too_large": "La respuesta del servicio es demasiado grande (más de 10 MB).",
+      "no_service": "En esta dirección no responde ningún servicio de mapas que Skadia pueda leer (WMS o WMTS). En algunos servicios con WMTS necesitas la dirección del archivo WMTSCapabilities.xml.",
+      "no_layers": "El servicio no ofrece capas.",
+      "refused": "El servicio rechaza la solicitud (estado {{status}}).",
+      "service_error": "El servicio informa de un error: {{message}}"
+    },
+    "chosen_one": "Capa elegida",
+    "chosen_other": "Capas elegidas, la inferior primero",
+    "remove": "Quitar",
+    "removeLayer": "Quitar «{{title}}»",
+    "role": "Usar como",
+    "group": "Grupo con más capas. Algunos servicios no dibujan nada para él.",
+    "times": "Puedes elegir la fecha en el mapa si la usas como superposición.",
+    "imageHost": "Las imágenes del mapa vienen de {{host}}.",
+    "noCommonProjection": "Estas capas no se pueden combinar, porque el servicio las ofrece en proyecciones distintas."
+  },
+  "imageryIndex": {
+    "title": "Elegir una imagen aérea o un mapa de un índice (opcional)",
+    "hint": "El índice público reúne imágenes aéreas y mapas de todo el mundo, recopilados para dibujar OpenStreetMap. Tu navegador lo carga directamente del proveedor:",
+    "terms": "El índice no dice si puedes usar un mapa en Skadia. Lee la información sobre la licencia antes de guardar.",
+    "load": "Cargar el índice (unos {{size}} MB)",
+    "loading": "Cargando el índice…",
+    "loaded_one": "El índice tiene {{count}} mapa utilizable.",
+    "loaded_other": "El índice tiene {{count}} mapas utilizables.",
+    "coverage": "Cobertura",
+    "local": "Zona ({{count}})",
+    "worldwide": "Todo el mundo ({{count}})",
+    "section": "La zona es la que el mapa principal mostró por última vez.",
+    "firstSection": "La zona es la vista inicial del mapa principal, porque todavía no hay otra guardada.",
+    "leftOut": "La búsqueda abarca la cobertura elegida. Faltan los mapas que Skadia no puede mostrar, por ejemplo los que necesitan una clave de acceso.",
+    "entries": "Mapas",
+    "search": "Buscar mapas",
+    "use": "Usar",
+    "useEntry": "Usar «{{name}}»",
+    "license": "Información sobre la licencia",
+    "noLicense": "Licencia desconocida",
+    "credit": "Fuente: {{credit}}",
+    "maybeOnlyForOsm": "Es posible que el permiso del proveedor solo valga para OpenStreetMap. Otros usos del mapa pueden estar prohibidos.",
+    "categories": {
+      "photo": "Imagen aérea",
+      "map": "Mapa",
+      "osmbasedmap": "Mapa a partir de datos de OpenStreetMap",
+      "elevation": "Relieve",
+      "other": "Otro",
+      "historicphoto": "Imagen aérea más antigua",
+      "historicmap": "Mapa histórico",
+      "qa": "Mapa de control para OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "No se puede acceder al índice. Aun así puedes introducir el mapa a mano.",
+      "timeout": "El índice no ha respondido a tiempo. Inténtalo de nuevo más tarde.",
+      "too_large": "El índice es más grande de lo esperado y no se ha cargado.",
+      "changed": "El índice responde de forma inesperada. Aun así puedes introducir el mapa a mano."
     }
   }
 }

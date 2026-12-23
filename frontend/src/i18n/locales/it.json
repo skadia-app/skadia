@@ -473,102 +473,6 @@
       "bavariaLandslides": "Baviera: frane (indicazione di pericolo)"
     }
   },
-  "searchList": {
-    "noMatch": "Nessun risultato per la ricerca.",
-    "more_one": "{{count}} altra voce. Restringi l’elenco con la ricerca.",
-    "more_other": "Altre {{count}} voci. Restringi l’elenco con la ricerca."
-  },
-  "mapSource": {
-    "applied": "I campi sono compilati. Verifica con «{{test}}» che il servizio fornisca immagini e confronta l’attribuzione con le informazioni del fornitore."
-  },
-  "mapService": {
-    "title": "Sfoglia un servizio cartografico (WMS o WMTS, facoltativo)",
-    "hint": "Inserisci l’indirizzo di un servizio cartografico e scegli i layer. Il tuo browser interroga direttamente il servizio. Se risponde con WMS e vuoi WMTS, aggiungi ?SERVICE=WMTS all’indirizzo, oppure &SERVICE=WMTS se contiene già un ?.",
-    "address": "Indirizzo del servizio",
-    "load": "Mostra layer",
-    "loading": "Caricamento dei layer …",
-    "found_one": "{{service}}: {{count}} layer",
-    "found_other": "{{service}}: {{count}} layer",
-    "terms": "Informazioni del fornitore",
-    "fees": "Costi e licenza:",
-    "access": "Restrizioni:",
-    "noTerms": "Il servizio non indica condizioni d’uso. Verificale presso il fornitore.",
-    "search": "Cerca layer",
-    "layers": "Layer",
-    "limit_one": "Questo servizio consente solo {{count}} layer per mappa.",
-    "limit_other": "Questo servizio consente al massimo {{count}} layer per mappa.",
-    "style": "Stile per «{{title}}»",
-    "defaultStyle": "Predefinito del servizio",
-    "apply": "Compila i campi",
-    "layerProblems": {
-      "projection": "Non utilizzabile: il servizio non offre questo layer nella proiezione della mappa (EPSG:3857).",
-      "scale": "Non utilizzabile: il servizio non disegna questo layer a nessun livello di zoom della mappa.",
-      "format": "Non utilizzabile: il servizio non offre alcun formato immagine che il browser possa mostrare.",
-      "size": "Non utilizzabile: il servizio non fornisce questo layer in riquadri.",
-      "grid": "Non utilizzabile: i riquadri di questo layer seguono una griglia diversa da quella della mappa.",
-      "levelNames": "Non utilizzabile: il servizio denomina i livelli di zoom in un modo da cui Skadia non può formare un indirizzo (per esempio 05 invece di 5).",
-      "parameters": "Non utilizzabile: per questo layer il servizio richiede valori che Skadia non conosce."
-    },
-    "manual": "Se conosci l’indirizzo di un layer, puoi inserirlo tu stesso più in basso.",
-    "problems": {
-      "invalid_address": "Questo non è un indirizzo web valido.",
-      "unreachable": "Il servizio non è raggiungibile o non consente l’accesso diretto dal browser. Skadia usa sempre https.",
-      "timeout": "Il servizio non ha risposto entro 60 secondi.",
-      "too_large": "La risposta del servizio è troppo grande (più di 10 MB).",
-      "no_service": "A questo indirizzo non risponde alcun servizio cartografico che Skadia possa leggere (WMS o WMTS). Per alcuni servizi con WMTS serve l’indirizzo del file WMTSCapabilities.xml.",
-      "no_layers": "Il servizio non offre layer.",
-      "refused": "Il servizio rifiuta la richiesta (stato {{status}}).",
-      "service_error": "Il servizio segnala un errore: {{message}}"
-    },
-    "chosen_one": "Layer scelto",
-    "chosen_other": "Layer scelti, dal più basso",
-    "remove": "Rimuovi",
-    "removeLayer": "Rimuovi «{{title}}»",
-    "role": "Usa come",
-    "group": "Gruppo con altri layer. Alcuni servizi non disegnano nulla per esso.",
-    "times": "Puoi scegliere la data sulla mappa se lo usi come overlay.",
-    "imageHost": "Le immagini della mappa provengono da {{host}}.",
-    "noCommonProjection": "Questi layer non si possono combinare, perché il servizio li offre in proiezioni diverse."
-  },
-  "imageryIndex": {
-    "title": "Scegli una foto aerea o una mappa da un elenco (facoltativo)",
-    "hint": "L’elenco pubblico raccoglie foto aeree e mappe di tutto il mondo, riunite per disegnare OpenStreetMap. Il tuo browser lo carica direttamente dal fornitore:",
-    "terms": "L’elenco non dice se puoi usare una mappa in Skadia. Leggi le informazioni sulla licenza prima di salvare.",
-    "load": "Carica l’elenco (circa {{size}} MB)",
-    "loading": "Caricamento dell’elenco…",
-    "loaded_one": "L’elenco contiene {{count}} mappa utilizzabile.",
-    "loaded_other": "L’elenco contiene {{count}} mappe utilizzabili.",
-    "coverage": "Estensione",
-    "local": "Zona ({{count}})",
-    "worldwide": "Tutto il mondo ({{count}})",
-    "section": "La zona è quella mostrata per ultima dalla mappa principale.",
-    "firstSection": "La zona è la vista iniziale della mappa principale, perché non ne è ancora salvata un’altra.",
-    "leftOut": "La ricerca riguarda l’estensione scelta. Le mappe che Skadia non può mostrare mancano, ad esempio quelle che richiedono una chiave di accesso.",
-    "entries": "Mappe",
-    "search": "Cerca mappe",
-    "use": "Usa",
-    "useEntry": "Usa «{{name}}»",
-    "license": "Informazioni sulla licenza",
-    "noLicense": "Licenza sconosciuta",
-    "credit": "Fonte: {{credit}}",
-    "maybeOnlyForOsm": "L’autorizzazione del fornitore potrebbe valere solo per OpenStreetMap. Altri usi della mappa possono essere vietati.",
-    "categories": {
-      "photo": "Foto aerea",
-      "map": "Mappa",
-      "osmbasedmap": "Mappa da dati OpenStreetMap",
-      "elevation": "Rilievo",
-      "other": "Altro",
-      "historicphoto": "Foto aerea meno recente",
-      "historicmap": "Mappa storica",
-      "qa": "Mappa di controllo per OpenStreetMap"
-    },
-    "problems": {
-      "unreachable": "L’elenco non è raggiungibile. Puoi comunque inserire la mappa a mano.",
-      "timeout": "L’elenco non ha risposto in tempo. Riprova più tardi.",
-      "too_large": "L’elenco è più grande del previsto e non è stato caricato.",
-      "changed": "L’elenco risponde in modo inatteso. Puoi comunque inserire la mappa a mano."
-    }
-  },
   "mapLayersAdmin": {
     "title": "Layer mappa (admin)",
     "description": "Layer tile di sistema: ordine, visibilità, URL e capacità.",
@@ -1452,7 +1356,6 @@
       "provider_error": "Social Login non riuscito. Riprova.",
       "exchange_failed": "Accesso non riuscito. Riprova.",
       "invalid_state": "Sessione non valida. Riprova.",
-      "invalid_timezone": "Fuso orario non supportato.",
       "email_required": "Indirizzo e-mail obbligatorio.",
       "token_and_password_required": "Token e nuova password obbligatori.",
       "account_deletion_started": "L'eliminazione definitiva è già iniziata. Questo account non può più essere ripristinato.",
@@ -1507,7 +1410,8 @@
       "invalid_expiry": "La data di scadenza selezionata è fuori dall’intervallo consentito.",
       "invalid_api_key_id": "ID chiave API non valido.",
       "api_key_not_found": "Chiave API non trovata.",
-      "session_auth_required": "Questo endpoint richiede un login di sessione interattivo e non può essere chiamato con una chiave API."
+      "session_auth_required": "Questo endpoint richiede un login di sessione interattivo e non può essere chiamato con una chiave API.",
+      "invalid_timezone": "Fuso orario non supportato."
     }
   },
   "jobs": {
@@ -8601,7 +8505,6 @@
     }
   },
   "calendar": {
-    "hrvWeeklyShort": "media 7 g",
     "title": "Calendario",
     "healthData": "Dati salute",
     "week": "Settimana",
@@ -8658,7 +8561,8 @@
     "heatmap": {
       "title": "Heatmap TSS {{year}}",
       "description": "Carico di allenamento giornaliero (TSS). Solo attività con TSS calcolato, per esempio ciclismo con misuratore di Power o zone HR."
-    }
+    },
+    "hrvWeeklyShort": "media 7 g"
   },
   "manualActivity": {
     "title": "Crea attività",
@@ -10257,7 +10161,12 @@
   },
   "unitNumberInput": {
     "unit": "Unità",
-    "unitLabel": "Unità: {{unit}}"
+    "unitLabel": "Unità: {{unit}}",
+    "units": {
+      "clicks": "clic",
+      "turns": "giri",
+      "pieces": "pezzi"
+    }
   },
   "activityTables": {
     "splits": {
@@ -12583,6 +12492,102 @@
       "once_too_close_other": "Questo momento è troppo vicino a un'altra esecuzione di questa operazione. Lascia almeno {{count}} ore di distanza.",
       "event_schedule_exists": "La rielaborazione dopo gli aggiornamenti dei dati cartografici esiste già. La pagina è stata aggiornata.",
       "rate_limited": "Questa operazione è stata eseguita da poco. Riprova più tardi."
+    }
+  },
+  "searchList": {
+    "noMatch": "Nessun risultato per la ricerca.",
+    "more_one": "{{count}} altra voce. Restringi l’elenco con la ricerca.",
+    "more_other": "Altre {{count}} voci. Restringi l’elenco con la ricerca."
+  },
+  "mapSource": {
+    "applied": "I campi sono compilati. Verifica con «{{test}}» che il servizio fornisca immagini e confronta l’attribuzione con le informazioni del fornitore."
+  },
+  "mapService": {
+    "title": "Sfoglia un servizio cartografico (WMS o WMTS, facoltativo)",
+    "hint": "Inserisci l’indirizzo di un servizio cartografico e scegli i layer. Il tuo browser interroga direttamente il servizio. Se risponde con WMS e vuoi WMTS, aggiungi ?SERVICE=WMTS all’indirizzo, oppure &SERVICE=WMTS se contiene già un ?.",
+    "address": "Indirizzo del servizio",
+    "load": "Mostra layer",
+    "loading": "Caricamento dei layer …",
+    "found_one": "{{service}}: {{count}} layer",
+    "found_other": "{{service}}: {{count}} layer",
+    "terms": "Informazioni del fornitore",
+    "fees": "Costi e licenza:",
+    "access": "Restrizioni:",
+    "noTerms": "Il servizio non indica condizioni d’uso. Verificale presso il fornitore.",
+    "search": "Cerca layer",
+    "layers": "Layer",
+    "limit_one": "Questo servizio consente solo {{count}} layer per mappa.",
+    "limit_other": "Questo servizio consente al massimo {{count}} layer per mappa.",
+    "style": "Stile per «{{title}}»",
+    "defaultStyle": "Predefinito del servizio",
+    "apply": "Compila i campi",
+    "layerProblems": {
+      "projection": "Non utilizzabile: il servizio non offre questo layer nella proiezione della mappa (EPSG:3857).",
+      "scale": "Non utilizzabile: il servizio non disegna questo layer a nessun livello di zoom della mappa.",
+      "format": "Non utilizzabile: il servizio non offre alcun formato immagine che il browser possa mostrare.",
+      "size": "Non utilizzabile: il servizio non fornisce questo layer in riquadri.",
+      "grid": "Non utilizzabile: i riquadri di questo layer seguono una griglia diversa da quella della mappa.",
+      "levelNames": "Non utilizzabile: il servizio denomina i livelli di zoom in un modo da cui Skadia non può formare un indirizzo (per esempio 05 invece di 5).",
+      "parameters": "Non utilizzabile: per questo layer il servizio richiede valori che Skadia non conosce."
+    },
+    "manual": "Se conosci l’indirizzo di un layer, puoi inserirlo tu stesso più in basso.",
+    "problems": {
+      "invalid_address": "Questo non è un indirizzo web valido.",
+      "unreachable": "Il servizio non è raggiungibile o non consente l’accesso diretto dal browser. Skadia usa sempre https.",
+      "timeout": "Il servizio non ha risposto entro 60 secondi.",
+      "too_large": "La risposta del servizio è troppo grande (più di 10 MB).",
+      "no_service": "A questo indirizzo non risponde alcun servizio cartografico che Skadia possa leggere (WMS o WMTS). Per alcuni servizi con WMTS serve l’indirizzo del file WMTSCapabilities.xml.",
+      "no_layers": "Il servizio non offre layer.",
+      "refused": "Il servizio rifiuta la richiesta (stato {{status}}).",
+      "service_error": "Il servizio segnala un errore: {{message}}"
+    },
+    "chosen_one": "Layer scelto",
+    "chosen_other": "Layer scelti, dal più basso",
+    "remove": "Rimuovi",
+    "removeLayer": "Rimuovi «{{title}}»",
+    "role": "Usa come",
+    "group": "Gruppo con altri layer. Alcuni servizi non disegnano nulla per esso.",
+    "times": "Puoi scegliere la data sulla mappa se lo usi come overlay.",
+    "imageHost": "Le immagini della mappa provengono da {{host}}.",
+    "noCommonProjection": "Questi layer non si possono combinare, perché il servizio li offre in proiezioni diverse."
+  },
+  "imageryIndex": {
+    "title": "Scegli una foto aerea o una mappa da un elenco (facoltativo)",
+    "hint": "L’elenco pubblico raccoglie foto aeree e mappe di tutto il mondo, riunite per disegnare OpenStreetMap. Il tuo browser lo carica direttamente dal fornitore:",
+    "terms": "L’elenco non dice se puoi usare una mappa in Skadia. Leggi le informazioni sulla licenza prima di salvare.",
+    "load": "Carica l’elenco (circa {{size}} MB)",
+    "loading": "Caricamento dell’elenco…",
+    "loaded_one": "L’elenco contiene {{count}} mappa utilizzabile.",
+    "loaded_other": "L’elenco contiene {{count}} mappe utilizzabili.",
+    "coverage": "Estensione",
+    "local": "Zona ({{count}})",
+    "worldwide": "Tutto il mondo ({{count}})",
+    "section": "La zona è quella mostrata per ultima dalla mappa principale.",
+    "firstSection": "La zona è la vista iniziale della mappa principale, perché non ne è ancora salvata un’altra.",
+    "leftOut": "La ricerca riguarda l’estensione scelta. Le mappe che Skadia non può mostrare mancano, ad esempio quelle che richiedono una chiave di accesso.",
+    "entries": "Mappe",
+    "search": "Cerca mappe",
+    "use": "Usa",
+    "useEntry": "Usa «{{name}}»",
+    "license": "Informazioni sulla licenza",
+    "noLicense": "Licenza sconosciuta",
+    "credit": "Fonte: {{credit}}",
+    "maybeOnlyForOsm": "L’autorizzazione del fornitore potrebbe valere solo per OpenStreetMap. Altri usi della mappa possono essere vietati.",
+    "categories": {
+      "photo": "Foto aerea",
+      "map": "Mappa",
+      "osmbasedmap": "Mappa da dati OpenStreetMap",
+      "elevation": "Rilievo",
+      "other": "Altro",
+      "historicphoto": "Foto aerea meno recente",
+      "historicmap": "Mappa storica",
+      "qa": "Mappa di controllo per OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "L’elenco non è raggiungibile. Puoi comunque inserire la mappa a mano.",
+      "timeout": "L’elenco non ha risposto in tempo. Riprova più tardi.",
+      "too_large": "L’elenco è più grande del previsto e non è stato caricato.",
+      "changed": "L’elenco risponde in modo inatteso. Puoi comunque inserire la mappa a mano."
     }
   }
 }

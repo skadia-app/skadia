@@ -29,6 +29,10 @@
       "type": "array",
       "items": {"$ref": "#/$defs/gear_type"}
     },
+    "templates": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/workshop_template"}
+    },
     "component_types": {
       "type": "array",
       "items": {"$ref": "#/$defs/component_type"}
@@ -192,10 +196,17 @@
         },
         "parent_key": {"type": "string"},
         "default_assignment_role_key": {"type": "string"},
+        "ages": {"type": "boolean"},
         "attribute_keys": {
           "type": "array",
           "items": {"type": "string"}
         },
+        "hidden_attribute_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string"}
+        },
+        "hidden": {"type": "boolean"},
         "modifier_keys": {
           "type": "array",
           "items": {"type": "string"}
@@ -232,6 +243,9 @@
         "label_de": {"type": "string", "minLength": 1},
         "labels": {"$ref": "#/$defs/locale_map"},
         "parent_key": {"type": "string"},
+        "group": {"enum": ["chassis", "wheels", "drive", "brakes", "cockpit", "seat", "electric", "equipment", "general"]},
+        "usage": {"enum": ["wear", "consumable"]},
+        "workshop": {"$ref": "#/$defs/part_defaults"},
         "subtype_keys": {
           "type": "array",
           "items": {"type": "string"}
@@ -239,6 +253,132 @@
         "attribute_keys": {
           "type": "array",
           "items": {"type": "string"}
+        },
+        "hidden_attribute_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string"}
+        },
+        "hidden": {"type": "boolean"}
+      }
+    },
+    "key": {"type": "string", "pattern": "^[a-z][a-z0-9_.]*$"},
+    "keys": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/key"}},
+    "workshop_labels": {
+      "$ref": "#/$defs/locale_map",
+      "required": ["de", "en", "fr", "it", "es"]
+    },
+    "part_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "behavior": {"enum": ["reusable", "set", "fill"]},
+        "icon": {"$ref": "#/$defs/key"},
+        "scopes": {"$ref": "#/$defs/keys"},
+        "mounts_on": {"$ref": "#/$defs/keys"},
+        "synonyms": {"type": "array", "items": {"$ref": "#/$defs/workshop_labels"}},
+        "metrics": {"$ref": "#/$defs/keys"},
+        "quantity_attribute": {"$ref": "#/$defs/key"},
+        "source_gear_type": {"$ref": "#/$defs/key"},
+        "speed_attribute": {"$ref": "#/$defs/key"},
+        "rotation_measurement": {"$ref": "#/$defs/key"},
+        "removal_default": {"enum": ["store", "retire"]},
+        "ages": {"type": "boolean"},
+        "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement_default"}},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/task_default"}}
+      }
+    },
+    "measurement_default": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "labels", "unit_group", "unit", "direction"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "labels": {"$ref": "#/$defs/workshop_labels"},
+        "unit_group": {"$ref": "#/$defs/key"},
+        "unit": {"type": "string", "minLength": 1},
+        "direction": {"enum": ["increasing", "decreasing"]},
+        "limit": {"type": "number"}
+      }
+    },
+    "task_default": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "labels", "conditions"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "labels": {"$ref": "#/$defs/workshop_labels"},
+        "warning_percent": {"type": "number", "minimum": 0, "exclusiveMaximum": 100},
+        "conditions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["metric", "limit"],
+            "properties": {
+              "metric": {"$ref": "#/$defs/key"},
+              "limit": {"type": "number", "exclusiveMinimum": 0},
+              "lead": {"type": "integer", "minimum": 1}
+            }
+          }
+        }
+      }
+    },
+    "workshop_template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "labels", "slots"],
+      "oneOf": [{"required": ["gear_type"]}, {"required": ["component_type"]}],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "labels": {"$ref": "#/$defs/workshop_labels"},
+        "gear_type": {"$ref": "#/$defs/key"},
+        "component_type": {"$ref": "#/$defs/key"},
+        "attribute_keys": {"$ref": "#/$defs/keys"},
+        "hidden": {"type": "boolean"},
+        "metrics": {"$ref": "#/$defs/keys"},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/task_default"}},
+        "groups": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/key"},
+          "additionalProperties": {"$ref": "#/$defs/workshop_labels"}
+        },
+        "slots": {"type": "array", "items": {"$ref": "#/$defs/workshop_slot"}}
+      }
+    },
+    "workshop_slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "component_type"],
+      "properties": {
+        "key": {"$ref": "#/$defs/key"},
+        "labels": {"$ref": "#/$defs/workshop_labels"},
+        "component_type": {"$ref": "#/$defs/key"},
+        "group": {"$ref": "#/$defs/key"},
+        "multiple": {"type": "boolean"},
+        "alternative": {"$ref": "#/$defs/key"},
+        "speed_attribute": {"$ref": "#/$defs/key"},
+        "template": {"$ref": "#/$defs/key"},
+        "projects": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/key"},
+          "additionalProperties": {"$ref": "#/$defs/key"}
+        },
+        "omits": {"$ref": "#/$defs/keys"},
+        "requires_closed": {"$ref": "#/$defs/keys"},
+        "when": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "values"],
+            "properties": {
+              "ref": {"$ref": "#/$defs/key"},
+              "optional_values": {"$ref": "#/$defs/keys"},
+              "values": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+            }
+          }
         }
       }
     },

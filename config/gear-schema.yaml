@@ -117,7 +117,7 @@ option_sets:
   - key: bike.frame_design
     options:
       - {key: hardtail, label_de: Hardtail, labels: {de: "Hardtail", en: "Hardtail", fr: "Hardtail", it: "Hardtail", es: "Hardtail"}}
-      - {key: full_suspension, label_de: Fully, labels: {de: "Fully", en: "Fully", fr: "Fully", it: "Fully", es: "Fully"}}
+      - {key: full_suspension, label_de: Fully, labels: {de: Fully, en: Full suspension, fr: Tout suspendu, it: Full suspension, es: Doble suspensión}}
       - {key: rigid, label_de: Starr, labels: {de: Starr, en: Rigid, fr: Rigide, it: Rigida, es: Rígida}}
   - key: bike.frame_type
     # Option keys mirror the leaf bike.* gear_type_keys (e.g. bike.road.endurance,
@@ -197,10 +197,10 @@ option_sets:
       - {key: flat_mount_160, label_de: Flat Mount 160, labels: {de: "Flat Mount 160", en: "Flat Mount 160", fr: "Flat Mount 160", it: "Flat Mount 160", es: "Flat Mount 160"}}
       - {key: flat_mount_180, label_de: Flat Mount 180, labels: {de: "Flat Mount 180", en: "Flat Mount 180", fr: "Flat Mount 180", it: "Flat Mount 180", es: "Flat Mount 180"}}
       - {key: is_2000, label_de: IS 2000, labels: {de: "IS 2000", en: "IS 2000", fr: "IS 2000", it: "IS 2000", es: "IS 2000"}}
-      - {key: canti_sockets, label_de: Canti-Sockel, labels: {de: "Canti-Sockel", en: "Canti base", fr: "Socle canti", it: "Fondo Canti", es: "base canti"}}
+      - {key: canti_sockets, label_de: Canti-Sockel, labels: {de: Canti-Sockel, en: Canti studs, fr: Tasseaux cantilever, it: Perni cantilever, es: Pivotes cantilever}}
       - {key: central_bore, label_de: Zentralbohrung, labels: {de: "Zentralbohrung", en: "Center bore", fr: "Perçage central", it: "Foro centrale", es: "Taladro central"}}
       - {key: direct_mount, label_de: Direct Mount, labels: {de: "Direct Mount", en: "Direct Mount", fr: "Direct Mount", it: "Direct Mount", es: "Direct Mount"}}
-      - {key: u_brake_sockets, label_de: U-Brake-Sockel, labels: {de: "U-Brake-Sockel", en: "U-Brake base", fr: "Base de frein en U", it: "Base del freno a U", es: "Base de freno en U"}}
+      - {key: u_brake_sockets, label_de: U-Brake-Sockel, labels: {de: U-Brake-Sockel, en: U-brake studs, fr: Tasseaux U-brake, it: Perni U-brake, es: Pivotes U-brake}}
       - {key: coaster_brake_mount, label_de: Rücktrittbremse-Aufnahme, labels: {de: "Rücktrittbremse-Aufnahme", en: "Coaster brake mount", fr: "Fixation de frein à rétropédalage", it: "Attacco freno a contropedale", es: "Soporte de freno contrapedal"}}
       - {key: none, label_de: Keine, labels: {de: "Keine", en: "None", fr: "Aucun", it: "Nessuno", es: "Ninguno"}}
   - key: bike.bottom_bracket
@@ -223,34 +223,34 @@ option_sets:
       - {key: spanish_bmx, label_de: Spanish (BMX), labels: {de: "Spanish (BMX)", en: "Spanish (BMX)", fr: "Spanish (BMX)", it: "Spanish (BMX)", es: "Spanish (BMX)"}}
       - {key: american_bmx, label_de: American (BMX), labels: {de: "American (BMX)", en: "American (BMX)", fr: "American (BMX)", it: "American (BMX)", es: "American (BMX)"}}
       - {key: euro_bmx, label_de: Euro (BMX), labels: {de: "Euro (BMX)", en: "Euro (BMX)", fr: "Euro (BMX)", it: "Euro (BMX)", es: "Euro (BMX)"}}
-      - {key: isis_unicycle, label_de: ISIS (Einrad), labels: {de: "ISIS (Einrad)", en: "ISIS (Einrad)", fr: "ISIS (Einrad)", it: "ISIS (Einrad)", es: "ISIS (Einrad)"}}
+      - {key: isis_unicycle, label_de: ISIS (Einrad), labels: {de: ISIS (Einrad), en: ISIS (unicycle), fr: ISIS (monocycle), it: ISIS (monociclo), es: ISIS (monociclo)}}
   - key: bike.headtube_type
     options:
-      - {key: straight_1_1_8, label_de: "1 1/8\" Straight", labels: {de: "1 1/8\" Straight", en: "1 1/8\" Straight", fr: "1 1/8\" Straight", it: "1 1/8\" Straight", es: "1 1/8\" Straight"}}
+      - {key: straight_1_1_8, label_de: "1 1/8\" gerade", labels: {de: "1 1/8\" gerade", en: "1 1/8\" straight", fr: "1 1/8\" droit", it: "1 1/8\" dritto", es: "1 1/8\" recto"}}
       - {key: tapered_zs44_zs56, label_de: "Tapered (ZS44/ZS56)", labels: {de: "Tapered (ZS44/ZS56)", en: "Tapered (ZS44/ZS56)", fr: "Tapered (ZS44/ZS56)", it: "Tapered (ZS44/ZS56)", es: "Tapered (ZS44/ZS56)"}}
       - {key: tapered_is42_is52, label_de: "Tapered (IS42/IS52)", labels: {de: "Tapered (IS42/IS52)", en: "Tapered (IS42/IS52)", fr: "Tapered (IS42/IS52)", it: "Tapered (IS42/IS52)", es: "Tapered (IS42/IS52)"}}
-      - {key: straight_1_5, label_de: "1.5\" Straight", labels: {de: "1.5\" Straight", en: "1.5\" Straight", fr: "1.5\" Straight", it: "1.5\" Straight", es: "1.5\" Straight"}}
-      - {key: threaded_1_inch, label_de: "1\" Gewinde", labels: {de: "1\" Gewinde", en: "1\" Gewinde", fr: "1\" Gewinde", it: "1\" Gewinde", es: "1\" Gewinde"}}
-      - {key: threaded_1_1_8, label_de: "1 1/8\" Gewinde", labels: {de: "1 1/8\" Gewinde", en: "1 1/8\" Gewinde", fr: "1 1/8\" Gewinde", it: "1 1/8\" Gewinde", es: "1 1/8\" Gewinde"}}
+      - {key: straight_1_5, label_de: "1,5\" gerade", labels: {de: "1,5\" gerade", en: "1.5\" straight", fr: "1,5\" droit", it: "1,5\" dritto", es: "1,5\" recto"}}
+      - {key: threaded_1_inch, label_de: "1\" Gewinde", labels: {de: "1\" Gewinde", en: "1\" threaded", fr: "1\" fileté", it: "1\" filettato", es: "1\" roscado"}}
+      - {key: threaded_1_1_8, label_de: "1 1/8\" Gewinde", labels: {de: "1 1/8\" Gewinde", en: "1 1/8\" threaded", fr: "1 1/8\" fileté", it: "1 1/8\" filettato", es: "1 1/8\" roscado"}}
   - key: bike.seatpost_diameter_mm
     options:
-      - {key: "25_4", label_de: "25.4 mm", labels: {de: "25.4 mm", en: "25.4 mm", fr: "25.4 mm", it: "25.4 mm", es: "25.4 mm"}}
-      - {key: "26_8", label_de: "26.8 mm", labels: {de: "26.8 mm", en: "26.8 mm", fr: "26.8 mm", it: "26.8 mm", es: "26.8 mm"}}
-      - {key: "27_2", label_de: "27.2 mm", labels: {de: "27.2 mm", en: "27.2 mm", fr: "27.2 mm", it: "27.2 mm", es: "27.2 mm"}}
-      - {key: "30_9", label_de: "30.9 mm", labels: {de: "30.9 mm", en: "30.9 mm", fr: "30.9 mm", it: "30.9 mm", es: "30.9 mm"}}
-      - {key: "31_6", label_de: "31.6 mm", labels: {de: "31.6 mm", en: "31.6 mm", fr: "31.6 mm", it: "31.6 mm", es: "31.6 mm"}}
-      - {key: "34_9", label_de: "34.9 mm", labels: {de: "34.9 mm", en: "34.9 mm", fr: "34.9 mm", it: "34.9 mm", es: "34.9 mm"}}
+      - {key: "25_4", label_de: "25,4 mm", labels: {de: "25,4 mm", en: "25.4 mm", fr: "25,4 mm", it: "25,4 mm", es: "25,4 mm"}}
+      - {key: "26_8", label_de: "26,8 mm", labels: {de: "26,8 mm", en: "26.8 mm", fr: "26,8 mm", it: "26,8 mm", es: "26,8 mm"}}
+      - {key: "27_2", label_de: "27,2 mm", labels: {de: "27,2 mm", en: "27.2 mm", fr: "27,2 mm", it: "27,2 mm", es: "27,2 mm"}}
+      - {key: "30_9", label_de: "30,9 mm", labels: {de: "30,9 mm", en: "30.9 mm", fr: "30,9 mm", it: "30,9 mm", es: "30,9 mm"}}
+      - {key: "31_6", label_de: "31,6 mm", labels: {de: "31,6 mm", en: "31.6 mm", fr: "31,6 mm", it: "31,6 mm", es: "31,6 mm"}}
+      - {key: "34_9", label_de: "34,9 mm", labels: {de: "34,9 mm", en: "34.9 mm", fr: "34,9 mm", it: "34,9 mm", es: "34,9 mm"}}
   - key: bike.seat_clamp_diameter_mm
     options:
-      - {key: "28_6", label_de: "28.6 mm", labels: {de: "28.6 mm", en: "28.6 mm", fr: "28.6 mm", it: "28.6 mm", es: "28.6 mm"}}
-      - {key: "30_0", label_de: "30.0 mm", labels: {de: "30.0 mm", en: "30.0 mm", fr: "30.0 mm", it: "30.0 mm", es: "30.0 mm"}}
-      - {key: "31_8", label_de: "31.8 mm", labels: {de: "31.8 mm", en: "31.8 mm", fr: "31.8 mm", it: "31.8 mm", es: "31.8 mm"}}
-      - {key: "34_9", label_de: "34.9 mm", labels: {de: "34.9 mm", en: "34.9 mm", fr: "34.9 mm", it: "34.9 mm", es: "34.9 mm"}}
-      - {key: "35_4", label_de: "35.4 mm", labels: {de: "35.4 mm", en: "35.4 mm", fr: "35.4 mm", it: "35.4 mm", es: "35.4 mm"}}
-      - {key: "36_4", label_de: "36.4 mm", labels: {de: "36.4 mm", en: "36.4 mm", fr: "36.4 mm", it: "36.4 mm", es: "36.4 mm"}}
-      - {key: "38_0", label_de: "38.0 mm", labels: {de: "38.0 mm", en: "38.0 mm", fr: "38.0 mm", it: "38.0 mm", es: "38.0 mm"}}
-      - {key: "38_5", label_de: "38.5 mm", labels: {de: "38.5 mm", en: "38.5 mm", fr: "38.5 mm", it: "38.5 mm", es: "38.5 mm"}}
-      - {key: "39_7", label_de: "39.7 mm", labels: {de: "39.7 mm", en: "39.7 mm", fr: "39.7 mm", it: "39.7 mm", es: "39.7 mm"}}
+      - {key: "28_6", label_de: "28,6 mm", labels: {de: "28,6 mm", en: "28.6 mm", fr: "28,6 mm", it: "28,6 mm", es: "28,6 mm"}}
+      - {key: "30_0", label_de: "30,0 mm", labels: {de: "30,0 mm", en: "30.0 mm", fr: "30,0 mm", it: "30,0 mm", es: "30,0 mm"}}
+      - {key: "31_8", label_de: "31,8 mm", labels: {de: "31,8 mm", en: "31.8 mm", fr: "31,8 mm", it: "31,8 mm", es: "31,8 mm"}}
+      - {key: "34_9", label_de: "34,9 mm", labels: {de: "34,9 mm", en: "34.9 mm", fr: "34,9 mm", it: "34,9 mm", es: "34,9 mm"}}
+      - {key: "35_4", label_de: "35,4 mm", labels: {de: "35,4 mm", en: "35.4 mm", fr: "35,4 mm", it: "35,4 mm", es: "35,4 mm"}}
+      - {key: "36_4", label_de: "36,4 mm", labels: {de: "36,4 mm", en: "36.4 mm", fr: "36,4 mm", it: "36,4 mm", es: "36,4 mm"}}
+      - {key: "38_0", label_de: "38,0 mm", labels: {de: "38,0 mm", en: "38.0 mm", fr: "38,0 mm", it: "38,0 mm", es: "38,0 mm"}}
+      - {key: "38_5", label_de: "38,5 mm", labels: {de: "38,5 mm", en: "38.5 mm", fr: "38,5 mm", it: "38,5 mm", es: "38,5 mm"}}
+      - {key: "39_7", label_de: "39,7 mm", labels: {de: "39,7 mm", en: "39.7 mm", fr: "39,7 mm", it: "39,7 mm", es: "39,7 mm"}}
   - key: bike.front_derailleur_mount
     options:
       - {key: high_direct_mount, label_de: High Direct Mount, labels: {de: "High Direct Mount", en: "High Direct Mount", fr: "High Direct Mount", it: "High Direct Mount", es: "High Direct Mount"}}
@@ -274,17 +274,17 @@ option_sets:
       - {key: "250", label_de: "250 mm", labels: {de: "250 mm", en: "250 mm", fr: "250 mm", it: "250 mm", es: "250 mm"}}
   - key: bike.shock_stroke_mm
     options:
-      - {key: "37_5", label_de: "37.5 mm", labels: {de: "37.5 mm", en: "37.5 mm", fr: "37.5 mm", it: "37.5 mm", es: "37.5 mm"}}
+      - {key: "37_5", label_de: "37,5 mm", labels: {de: "37,5 mm", en: "37.5 mm", fr: "37,5 mm", it: "37,5 mm", es: "37,5 mm"}}
       - {key: "40", label_de: "40 mm", labels: {de: "40 mm", en: "40 mm", fr: "40 mm", it: "40 mm", es: "40 mm"}}
-      - {key: "42_5", label_de: "42.5 mm", labels: {de: "42.5 mm", en: "42.5 mm", fr: "42.5 mm", it: "42.5 mm", es: "42.5 mm"}}
+      - {key: "42_5", label_de: "42,5 mm", labels: {de: "42,5 mm", en: "42.5 mm", fr: "42,5 mm", it: "42,5 mm", es: "42,5 mm"}}
       - {key: "45", label_de: "45 mm", labels: {de: "45 mm", en: "45 mm", fr: "45 mm", it: "45 mm", es: "45 mm"}}
-      - {key: "47_5", label_de: "47.5 mm", labels: {de: "47.5 mm", en: "47.5 mm", fr: "47.5 mm", it: "47.5 mm", es: "47.5 mm"}}
+      - {key: "47_5", label_de: "47,5 mm", labels: {de: "47,5 mm", en: "47.5 mm", fr: "47,5 mm", it: "47,5 mm", es: "47,5 mm"}}
       - {key: "50", label_de: "50 mm", labels: {de: "50 mm", en: "50 mm", fr: "50 mm", it: "50 mm", es: "50 mm"}}
-      - {key: "52_5", label_de: "52.5 mm", labels: {de: "52.5 mm", en: "52.5 mm", fr: "52.5 mm", it: "52.5 mm", es: "52.5 mm"}}
+      - {key: "52_5", label_de: "52,5 mm", labels: {de: "52,5 mm", en: "52.5 mm", fr: "52,5 mm", it: "52,5 mm", es: "52,5 mm"}}
       - {key: "55", label_de: "55 mm", labels: {de: "55 mm", en: "55 mm", fr: "55 mm", it: "55 mm", es: "55 mm"}}
-      - {key: "57_5", label_de: "57.5 mm", labels: {de: "57.5 mm", en: "57.5 mm", fr: "57.5 mm", it: "57.5 mm", es: "57.5 mm"}}
+      - {key: "57_5", label_de: "57,5 mm", labels: {de: "57,5 mm", en: "57.5 mm", fr: "57,5 mm", it: "57,5 mm", es: "57,5 mm"}}
       - {key: "60", label_de: "60 mm", labels: {de: "60 mm", en: "60 mm", fr: "60 mm", it: "60 mm", es: "60 mm"}}
-      - {key: "62_5", label_de: "62.5 mm", labels: {de: "62.5 mm", en: "62.5 mm", fr: "62.5 mm", it: "62.5 mm", es: "62.5 mm"}}
+      - {key: "62_5", label_de: "62,5 mm", labels: {de: "62,5 mm", en: "62.5 mm", fr: "62,5 mm", it: "62,5 mm", es: "62,5 mm"}}
       - {key: "65", label_de: "65 mm", labels: {de: "65 mm", en: "65 mm", fr: "65 mm", it: "65 mm", es: "65 mm"}}
       - {key: "70", label_de: "70 mm", labels: {de: "70 mm", en: "70 mm", fr: "70 mm", it: "70 mm", es: "70 mm"}}
       - {key: "75", label_de: "75 mm", labels: {de: "75 mm", en: "75 mm", fr: "75 mm", it: "75 mm", es: "75 mm"}}
@@ -306,10 +306,10 @@ option_sets:
   - key: bike.brake_type
     options:
       - {key: disc, label_de: Scheibenbremse, labels: {de: "Scheibenbremse", en: "Disc brake", fr: "Frein à disque", it: "Freno a disco", es: "Freno de disco"}}
-      - {key: v_brake, label_de: V-Brake, labels: {de: "V-Brake", en: "V brake", fr: "Frein V", it: "Freno a V", es: "freno en V"}}
+      - {key: v_brake, label_de: V-Brake, labels: {de: V-Brake, en: V-brake, fr: V-brake, it: V-brake, es: V-brake}}
       - {key: cantilever, label_de: Cantilever, labels: {de: "Cantilever", en: "Cantilever brake", fr: "Frein cantilever", it: "Freno cantilever", es: "Freno cantilever"}}
       - {key: road_caliper, label_de: Rennrad-Felgenbremse, labels: {de: "Rennrad-Felgenbremse", en: "Road rim brake", fr: "Frein sur jante route", it: "Freno su cerchio da strada", es: "Freno de llanta de carretera"}}
-      - {key: u_brake, label_de: U-Brake, labels: {de: "U-Brake", en: "U Brake", fr: "Frein en U", it: "Freno a U", es: "Freno en U"}}
+      - {key: u_brake, label_de: U-Brake, labels: {de: U-Brake, en: U-brake, fr: U-brake, it: U-brake, es: U-brake}}
       - {key: drum, label_de: Trommelbremse, labels: {de: "Trommelbremse", en: "Drum brake", fr: "Frein à tambour", it: "Freno a tamburo", es: "Freno de tambor"}}
       - {key: roller, label_de: Rollenbremse, labels: {de: "Rollenbremse", en: "Roller brake", fr: "Frein roller", it: "Freno roller", es: "Freno roller"}}
       - {key: coaster, label_de: Rücktrittbremse, labels: {de: "Rücktrittbremse", en: "Coaster brake", fr: "Frein à rétropédalage", it: "Freno a contropedale", es: "Freno contrapedal"}}
@@ -329,29 +329,29 @@ option_sets:
     options:
       - {key: organic, label_de: Organisch, labels: {de: "Organisch", en: "Organic", fr: "Organique", it: "Organico", es: "Orgánico"}}
       - {key: sintered, label_de: Sinter, labels: {de: "Sinter", en: "Sintered", fr: "Fritté", it: "Sinterizzato", es: "Sinterizado"}}
-      - {key: semi_metallic, label_de: Semi-Metallic, labels: {de: "Semi-Metallic", en: "Semi-metallic", fr: "Semi-métallique", it: "Semimetallico", es: "semimetálico"}}
-      - {key: ceramic, label_de: Keramik, labels: {de: "Keramik", en: "Ceramics", fr: "Céramique", it: "Ceramica", es: "Cerámica"}}
+      - {key: semi_metallic, label_de: Halbmetallisch, labels: {de: Halbmetallisch, en: Semi-metallic, fr: Semi-métallique, it: Semimetallico, es: Semimetálico}}
+      - {key: ceramic, label_de: Keramik, labels: {de: Keramik, en: Ceramic, fr: Céramique, it: Ceramica, es: Cerámica}}
       - {key: cork, label_de: Kork, labels: {de: "Kork", en: "Cork", fr: "Liège", it: "Sughero", es: "Corcho"}}
       - {key: rubber, label_de: Gummi, labels: {de: "Gummi", en: "Rubber", fr: "Caoutchouc", it: "Gomma", es: "Goma"}}
   - key: bike.handlebar_type
     options:
-      - {key: flat, label_de: Flatbar, labels: {de: "Flatbar", en: "Flat bar", fr: "Barre plate", it: "Barra piatta", es: "barra plana"}}
+      - {key: flat, label_de: Flatbar, labels: {de: Flatbar, en: Flat bar, fr: Cintre plat, it: Manubrio dritto, es: Manillar plano}}
       - {key: riser, label_de: Riser, labels: {de: "Riser", en: "Riser bar", fr: "Cintre riser", it: "Manubrio riser", es: "Manillar riser"}}
       - {key: drop, label_de: Dropbar, labels: {de: "Dropbar", en: "Drop bar", fr: "Cintre route", it: "Manubrio drop", es: "Manillar drop"}}
       - {key: aero, label_de: Aero, labels: {de: "Aero", en: "Aero", fr: "Aéro", it: "Aero", es: "Aero"}}
       - {key: bullhorn, label_de: Bullhorn, labels: {de: "Bullhorn", en: "Bullhorn bar", fr: "Cintre bullhorn", it: "Manubrio bullhorn", es: "Manillar bullhorn"}}
       - {key: cruiser, label_de: Cruiser, labels: {de: "Cruiser", en: "Cruiser", fr: "Cruiser", it: "Cruiser", es: "Cruiser"}}
       - {key: bmx, label_de: BMX, labels: {de: "BMX", en: "BMX", fr: "BMX", it: "BMX", es: "BMX"}}
-      - {key: trekking_multi_position, label_de: Trekking/Multiposition, labels: {de: "Trekking/Multiposition", en: "Trekking/Multiposition", fr: "Trekking/Multiposition", it: "Trekking/Multiposition", es: "Trekking/Multiposition"}}
+      - {key: trekking_multi_position, label_de: Trekking/Multiposition, labels: {de: Trekking/Multiposition, en: Trekking/multi-position, fr: Trekking/multiposition, it: Trekking/multiposizione, es: Trekking/multiposición}}
       - {key: tt_aero, label_de: TT/Aero, labels: {de: "TT/Aero", en: "TT/Aero", fr: "TT/Aero", it: "TT/Aero", es: "TT/Aero"}}
-      - {key: recumbent, label_de: Liegerad, labels: {de: "Liegerad", en: "Recumbent bike", fr: "Vélo couché", it: "Bici reclinata", es: "Bicicleta reclinada"}}
+      - {key: recumbent, label_de: Liegerad, labels: {de: Liegerad, en: Recumbent, fr: Vélo couché, it: Reclinata, es: Reclinada}}
       - {key: unicycle_grip, label_de: Einrad-Griff, labels: {de: "Einrad-Griff", en: "Unicycle grip", fr: "Poignée de monocycle", it: "Impugnatura monociclo", es: "Puño de monociclo"}}
   - key: bike.battery_type
     options:
       - {key: drivetrain, label_de: Schaltung, labels: {de: "Schaltung", en: "Shifting", fr: "Transmission", it: "Cambio", es: "Cambio"}}
       - {key: seatpost, label_de: Sattelstütze, labels: {de: "Sattelstütze", en: "Seatpost", fr: "Tige de selle", it: "Reggisella", es: "Tija"}}
       - {key: lighting, label_de: Beleuchtung, labels: {de: "Beleuchtung", en: "Lighting", fr: "Éclairage", it: "Illuminazione", es: "Iluminación"}}
-      - {key: drive, label_de: Antrieb, labels: {de: "Antrieb", en: "Drivetrain", fr: "Transmission", it: "Trasmissione", es: "Transmisión"}}
+      - {key: drive, label_de: Antrieb, labels: {de: Antrieb, en: Drive, fr: Entraînement, it: Propulsione, es: Propulsión}}
   - key: bike.modifier
     options:
       - {key: ebike, label_de: E-Bike, labels: {de: "E-Bike", en: "E-Bike", fr: "E-Bike", it: "E-Bike", es: "E-Bike"}}
@@ -396,24 +396,24 @@ option_sets:
   - key: shock_mount
     options:
       - {key: standard_eyelet, label_de: Standardauge, labels: {de: "Standardauge", en: "Standard eyelet", fr: "Oeillet standard", it: "Occhiello standard", es: "Ojal estándar"}}
-      - {key: trunnion, label_de: Trunnion, labels: {de: "Trunnion", en: "Trunnion", fr: "Tourillon", it: "Perno", es: "muñón"}}
+      - {key: trunnion, label_de: Trunnion, labels: {de: Trunnion, en: Trunnion, fr: Trunnion, it: Trunnion, es: Trunnion}}
       - {key: bearing_mount, label_de: Lageraufnahme, labels: {de: "Lageraufnahme", en: "Bearing mount", fr: "Fixation sur roulement", it: "Attacco con cuscinetto", es: "Montaje con rodamiento"}}
   - key: dive.gas
     options:
       - {key: air, label_de: Luft, labels: {de: "Luft", en: "Air", fr: "Air", it: "Aria", es: "Aire"}}
-      - {key: nitrox, label_de: Nitrox, labels: {de: "Nitrox", en: "Nitrox", fr: "Nitrox", it: "Nitrox", es: "nitrox"}}
-      - {key: heliox, label_de: Heliox, labels: {de: "Heliox", en: "Heliox", fr: "Héliox", it: "Eliox", es: "heliox"}}
+      - {key: nitrox, label_de: Nitrox, labels: {de: Nitrox, en: Nitrox, fr: Nitrox, it: Nitrox, es: Nitrox}}
+      - {key: heliox, label_de: Heliox, labels: {de: Heliox, en: Heliox, fr: Héliox, it: Heliox, es: Heliox}}
       - {key: trimix, label_de: Trimix, labels: {de: "Trimix", en: "Trimix", fr: "Trimix", it: "Trimix", es: "Trimix"}}
       - {key: oxygen, label_de: Sauerstoff, labels: {de: "Sauerstoff", en: "Oxygen", fr: "Oxygène", it: "Ossigeno", es: "Oxígeno"}}
-      - {key: argon, label_de: Argon, labels: {de: "Argon", en: "Argon", fr: "Argon", it: "Argon", es: "argón"}}
+      - {key: argon, label_de: Argon, labels: {de: Argon, en: Argon, fr: Argon, it: Argon, es: Argón}}
   - key: helmet.subcategory
     options:
       - {key: road_bike, label_de: Rennrad, labels: {de: "Rennrad", en: "Road bike", fr: "Vélo de route", it: "Bici da strada", es: "Bicicleta de carretera"}}
       - {key: mtb, label_de: MTB, labels: {de: "MTB", en: "MTB", fr: "MTB", it: "MTB", es: "MTB"}}
       - {key: full_face_dh, label_de: Fullface/DH, labels: {de: "Fullface/DH", en: "Fullface/DH", fr: "Fullface/DH", it: "Fullface/DH", es: "Fullface/DH"}}
-      - {key: ski, label_de: Ski, labels: {de: "Ski", en: "Skis", fr: "Skis", it: "Sci", es: "Esquís"}}
+      - {key: ski, label_de: Ski, labels: {de: Ski, en: Skiing, fr: Ski, it: Sci, es: Esquí}}
       - {key: climb, label_de: Klettern, labels: {de: "Klettern", en: "Climbing", fr: "Escalade", it: "Arrampicata", es: "Escalada"}}
-      - {key: equestrian, label_de: Reiten, labels: {de: "Reiten", en: "Equestrian", fr: "Équitation", it: "Equitazione", es: "Equitación"}}
+      - {key: equestrian, label_de: Reiten, labels: {de: Reiten, en: Riding, fr: Équitation, it: Equitazione, es: Equitación}}
   - key: helmet.safety_standard
     options:
       - {key: en1078, label_de: EN 1078, labels: {de: "EN 1078", en: "EN 1078", fr: "EN 1078", it: "EN 1078", es: "EN 1078"}}
@@ -424,8 +424,8 @@ option_sets:
       - {key: ce_en397, label_de: CE EN 397, labels: {de: "CE EN 397", en: "CE EN 397", fr: "CE EN 397", it: "CE EN 397", es: "CE EN 397"}}
   - key: goggles.subcategory
     options:
-      - {key: ski, label_de: Ski/Snowboard, labels: {de: "Ski/Snowboard", en: "Ski/Snowboard", fr: "Ski/Snowboard", it: "Ski/Snowboard", es: "Ski/Snowboard"}}
-      - {key: swim, label_de: Schwimmen, labels: {de: "Schwimmen", en: "Schwimmen", fr: "Schwimmen", it: "Schwimmen", es: "Schwimmen"}}
+      - {key: ski, label_de: Ski/Snowboard, labels: {de: Ski/Snowboard, en: Ski/snowboard, fr: Ski/snowboard, it: Sci/snowboard, es: Esquí/snowboard}}
+      - {key: swim, label_de: Schwimmen, labels: {de: Schwimmen, en: Swimming, fr: Natation, it: Nuoto, es: Natación}}
       - {key: mx, label_de: Motocross/Enduro, labels: {de: "Motocross/Enduro", en: "Motocross/Enduro", fr: "Motocross/Enduro", it: "Motocross/Enduro", es: "Motocross/Enduro"}}
       - {key: dh, label_de: Downhill, labels: {de: "Downhill", en: "Downhill", fr: "Downhill", it: "Downhill", es: "Downhill"}}
       - {key: sun, label_de: Sonne, labels: {de: "Sonne", en: "Sun", fr: "Soleil", it: "Sole", es: "Sol"}}
@@ -434,9 +434,9 @@ option_sets:
       - {key: cycling, label_de: Radfahren, labels: {de: "Radfahren", en: "Cycling", fr: "Cyclisme", it: "Ciclismo", es: "Ciclismo"}}
       - {key: running, label_de: Laufen, labels: {de: "Laufen", en: "Running", fr: "Course à pied", it: "Corsa", es: "Correr"}}
       - {key: hiking, label_de: Wandern, labels: {de: "Wandern", en: "Hiking", fr: "Randonnée", it: "Escursionismo", es: "Senderismo"}}
-      - {key: ski, label_de: Ski/Snowboard, labels: {de: "Ski/Snowboard", en: "Ski/Snowboard", fr: "Ski/Snowboard", it: "Ski/Snowboard", es: "Ski/Snowboard"}}
+      - {key: ski, label_de: Ski/Snowboard, labels: {de: Ski/Snowboard, en: Ski/snowboard, fr: Ski/snowboard, it: Sci/snowboard, es: Esquí/snowboard}}
       - {key: climbing, label_de: Klettern, labels: {de: "Klettern", en: "Climbing", fr: "Escalade", it: "Arrampicata", es: "Escalada"}}
-      - {key: swimming, label_de: Schwimmen, labels: {de: "Schwimmen", en: "Schwimmen", fr: "Schwimmen", it: "Schwimmen", es: "Schwimmen"}}
+      - {key: swimming, label_de: Schwimmen, labels: {de: Schwimmen, en: Swimming, fr: Natation, it: Nuoto, es: Natación}}
       - {key: general, label_de: Allgemein, labels: {de: "Allgemein", en: "General", fr: "Général", it: "Generale", es: "General"}}
   # ---- Bike: fork (Federgabel) option sets ----
   - key: bike.fork.kategorie
@@ -458,10 +458,10 @@ option_sets:
       - {key: "29", label_de: "29 Zoll", labels: {de: "29 Zoll", en: "29 inch", fr: "29 pouces", it: "29 pollici", es: "29 pulgadas"}}
   - key: bike.fork.gabelschaft
     options:
-      - {key: 1_1_8_gerade, label_de: "1 1/8\" Gerade", labels: {de: "1 1/8\" Gerade", en: "1 1/8\" Gerade", fr: "1 1/8\" Gerade", it: "1 1/8\" Gerade", es: "1 1/8\" Gerade"}}
-      - {key: tapered_1_5, label_de: "Tapered 1.5\"", labels: {de: "Tapered 1.5\"", en: "Tapered 1.5\"", fr: "Tapered 1.5\"", it: "Tapered 1.5\"", es: "Tapered 1.5\""}}
-      - {key: tapered_1_8_overdrive, label_de: "Tapered 1.8\" Overdrive", labels: {de: "Tapered 1.8\" Overdrive", en: "Tapered 1.8\" Overdrive", fr: "Tapered 1.8\" Overdrive", it: "Tapered 1.8\" Overdrive", es: "Tapered 1.8\" Overdrive"}}
-      - {key: 1_5_gerade, label_de: "1.5\" Gerade", labels: {de: "1.5\" Gerade", en: "1.5\" Gerade", fr: "1.5\" Gerade", it: "1.5\" Gerade", es: "1.5\" Gerade"}}
+      - {key: 1_1_8_gerade, label_de: "1 1/8\" gerade", labels: {de: "1 1/8\" gerade", en: "1 1/8\" straight", fr: "1 1/8\" droit", it: "1 1/8\" dritto", es: "1 1/8\" recto"}}
+      - {key: tapered_1_5, label_de: "Tapered 1,5\"", labels: {de: "Tapered 1,5\"", en: "Tapered 1.5\"", fr: "Tapered 1,5\"", it: "Tapered 1,5\"", es: "Tapered 1,5\""}}
+      - {key: tapered_1_8_overdrive, label_de: "Tapered 1,8\" Overdrive", labels: {de: "Tapered 1,8\" Overdrive", en: "Tapered 1.8\" Overdrive", fr: "Tapered 1,8\" Overdrive", it: "Tapered 1,8\" Overdrive", es: "Tapered 1,8\" Overdrive"}}
+      - {key: 1_5_gerade, label_de: "1,5\" gerade", labels: {de: "1,5\" gerade", en: "1.5\" straight", fr: "1,5\" droit", it: "1,5\" dritto", es: "1,5\" recto"}}
   - key: bike.fork.achssystem
     options:
       - {key: 9x100_qr, label_de: 9×100 QR, labels: {de: "9×100 QR", en: "9×100 QR", fr: "9×100 QR", it: "9×100 QR", es: "9×100 QR"}}
@@ -494,20 +494,20 @@ option_sets:
       - {key: starr, label_de: Starr, labels: {de: "Starr", en: "Rigid", fr: "Rigide", it: "Rigida", es: "Rígida"}}
   - key: bike.fork.luftfeder_system
     options:
-      - {key: solo_air, label_de: Einkammer-Luftfeder, labels: {de: "Einkammer-Luftfeder", en: "Einkammer-Luftfeder", fr: "Einkammer-Luftfeder", it: "Einkammer-Luftfeder", es: "Einkammer-Luftfeder"}}
-      - {key: dual_air, label_de: Zweikammer-Luftfeder, labels: {de: "Zweikammer-Luftfeder", en: "Zweikammer-Luftfeder", fr: "Zweikammer-Luftfeder", it: "Zweikammer-Luftfeder", es: "Zweikammer-Luftfeder"}}
-      - {key: negative_positive_chamber, label_de: Positiv- + Negativkammer, labels: {de: "Positiv- + Negativkammer", en: "Positiv- + Negativkammer", fr: "Positiv- + Negativkammer", it: "Positiv- + Negativkammer", es: "Positiv- + Negativkammer"}}
+      - {key: solo_air, label_de: Einkammer-Luftfeder, labels: {de: Einkammer-Luftfeder, en: Single-chamber air spring, fr: Ressort pneumatique à une chambre, it: Molla ad aria a camera singola, es: Muelle de aire de una cámara}}
+      - {key: dual_air, label_de: Zweikammer-Luftfeder, labels: {de: Zweikammer-Luftfeder, en: Dual-chamber air spring, fr: Ressort pneumatique à deux chambres, it: Molla ad aria a doppia camera, es: Muelle de aire de dos cámaras}}
+      - {key: negative_positive_chamber, label_de: Positiv- + Negativkammer, labels: {de: Positiv- + Negativkammer, en: Positive + negative chamber, fr: Chambre positive + négative, it: Camera positiva + negativa, es: Cámara positiva + negativa}}
       - {key: twin_tube, label_de: Twin-Tube, labels: {de: "Twin-Tube", en: "Twin-Tube", fr: "Twin-Tube", it: "Twin-Tube", es: "Twin-Tube"}}
   - key: bike.fork.luftfeder_kammern
     options:
-      - {key: positiv, label_de: Positivkammer, labels: {de: "Positivkammer", en: "Positivkammer", fr: "Positivkammer", it: "Positivkammer", es: "Positivkammer"}}
-      - {key: negativ, label_de: Negativkammer, labels: {de: "Negativkammer", en: "Negativkammer", fr: "Negativkammer", it: "Negativkammer", es: "Negativkammer"}}
-      - {key: ramp_chamber, label_de: Ramp-Kammer, labels: {de: "Ramp-Kammer", en: "Ramp-Kammer", fr: "Ramp-Kammer", it: "Ramp-Kammer", es: "Ramp-Kammer"}}
+      - {key: positiv, label_de: Positivkammer, labels: {de: Positivkammer, en: Positive chamber, fr: Chambre positive, it: Camera positiva, es: Cámara positiva}}
+      - {key: negativ, label_de: Negativkammer, labels: {de: Negativkammer, en: Negative chamber, fr: Chambre négative, it: Camera negativa, es: Cámara negativa}}
+      - {key: ramp_chamber, label_de: Ramp-Kammer, labels: {de: Ramp-Kammer, en: Ramp chamber, fr: Chambre de progressivité, it: Camera ramp, es: Cámara de progresividad}}
   - key: bike.fork.luftfeder_progression
     options:
-      - {key: linear, label_de: Linear, labels: {de: "Linear", en: "Linear", fr: "Linéaire", it: "Lineare", es: "lineal"}}
+      - {key: linear, label_de: Linear, labels: {de: Linear, en: Linear, fr: Linéaire, it: Lineare, es: Lineal}}
       - {key: progressiv, label_de: Progressiv, labels: {de: "Progressiv", en: "Progressive", fr: "Progressif", it: "Progressivo", es: "Progresivo"}}
-      - {key: regressiv, label_de: Regressiv, labels: {de: "Regressiv", en: "Regressive", fr: "Régressif", it: "Regressivo", es: "regresivo"}}
+      - {key: regressiv, label_de: Regressiv, labels: {de: Regressiv, en: Regressive, fr: Régressif, it: Regressivo, es: Regresivo}}
       - {key: einstellbar, label_de: Einstellbar, labels: {de: "Einstellbar", en: "Adjustable", fr: "Réglable", it: "Regolabile", es: "Ajustable"}}
   - key: bike.fork.stahlfeder_material
     options:
@@ -533,6 +533,7 @@ option_sets:
     options:
       - {key: luft, label_de: Luft, labels: {de: "Luft", en: "Air", fr: "Air", it: "Aria", es: "Aire"}}
       - {key: stahlfeder, label_de: Stahlfeder, labels: {de: "Stahlfeder", en: "Coil spring", fr: "Ressort hélicoïdal", it: "Molla elicoidale", es: "Muelle helicoidal"}}
+      - {key: elastomer, label_de: Elastomer, labels: {de: Elastomer, en: Elastomer, fr: Élastomère, it: Elastomero, es: Elastómero}}
   - key: bike.shock.stahlfeder_material
     options:
       - {key: stahl, label_de: Stahl, labels: {de: "Stahl", en: "Steel", fr: "Acier", it: "Acciaio", es: "Acero"}}
@@ -615,7 +616,7 @@ option_sets:
       - {key: lefty, label_de: Lefty, labels: {de: "Lefty", en: "Lefty", fr: "Lefty", it: "Lefty", es: "Lefty"}}
   - key: bike.axle_standard_rear
     options:
-      - {key: 120mm_track, label_de: 120 mm (Bahn), labels: {de: "120 mm (Bahn)", en: "120 mm (Bahn)", fr: "120 mm (Bahn)", it: "120 mm (Bahn)", es: "120 mm (Bahn)"}}
+      - {key: 120mm_track, label_de: "120 mm (Bahn)", labels: {de: "120 mm (Bahn)", en: "120 mm (track)", fr: "120 mm (piste)", it: "120 mm (pista)", es: "120 mm (pista)"}}
       - {key: 5x130_qr, label_de: 5×130 QR, labels: {de: "5×130 QR", en: "5×130 QR", fr: "5×130 QR", it: "5×130 QR", es: "5×130 QR"}}
       - {key: 5x135_qr, label_de: 5×135 QR, labels: {de: "5×135 QR", en: "5×135 QR", fr: "5×135 QR", it: "5×135 QR", es: "5×135 QR"}}
       - {key: 10x135_bolt_on, label_de: 10×135 Bolt-On, labels: {de: "10×135 Bolt-On", en: "10×135 Bolt-On", fr: "10×135 Bolt-On", it: "10×135 Bolt-On", es: "10×135 Bolt-On"}}
@@ -661,11 +662,11 @@ option_sets:
       - {key: none, label_de: Keine, labels: {de: "Keine", en: "None", fr: "Aucun", it: "Nessuno", es: "Ninguno"}}
   - key: bike.fork_steerer
     options:
-      - {key: straight_1_1_8, label_de: "1 1/8\" Gerade", labels: {de: "1 1/8\" Gerade", en: "1 1/8\" Gerade", fr: "1 1/8\" Gerade", it: "1 1/8\" Gerade", es: "1 1/8\" Gerade"}}
-      - {key: tapered_1_5, label_de: "Tapered 1.5\"", labels: {de: "Tapered 1.5\"", en: "Tapered 1.5\"", fr: "Tapered 1.5\"", it: "Tapered 1.5\"", es: "Tapered 1.5\""}}
-      - {key: tapered_1_8_overdrive, label_de: "Tapered 1.8\" Overdrive", labels: {de: "Tapered 1.8\" Overdrive", en: "Tapered 1.8\" Overdrive", fr: "Tapered 1.8\" Overdrive", it: "Tapered 1.8\" Overdrive", es: "Tapered 1.8\" Overdrive"}}
-      - {key: straight_1_5, label_de: "1.5\" Gerade", labels: {de: "1.5\" Gerade", en: "1.5\" Gerade", fr: "1.5\" Gerade", it: "1.5\" Gerade", es: "1.5\" Gerade"}}
-      - {key: threaded_1_inch, label_de: "1\" Gewinde", labels: {de: "1\" Gewinde", en: "1\" Gewinde", fr: "1\" Gewinde", it: "1\" Gewinde", es: "1\" Gewinde"}}
+      - {key: straight_1_1_8, label_de: "1 1/8\" gerade", labels: {de: "1 1/8\" gerade", en: "1 1/8\" straight", fr: "1 1/8\" droit", it: "1 1/8\" dritto", es: "1 1/8\" recto"}}
+      - {key: tapered_1_5, label_de: "Tapered 1,5\"", labels: {de: "Tapered 1,5\"", en: "Tapered 1.5\"", fr: "Tapered 1,5\"", it: "Tapered 1,5\"", es: "Tapered 1,5\""}}
+      - {key: tapered_1_8_overdrive, label_de: "Tapered 1,8\" Overdrive", labels: {de: "Tapered 1,8\" Overdrive", en: "Tapered 1.8\" Overdrive", fr: "Tapered 1,8\" Overdrive", it: "Tapered 1,8\" Overdrive", es: "Tapered 1,8\" Overdrive"}}
+      - {key: straight_1_5, label_de: "1,5\" gerade", labels: {de: "1,5\" gerade", en: "1.5\" straight", fr: "1,5\" droit", it: "1,5\" dritto", es: "1,5\" recto"}}
+      - {key: threaded_1_inch, label_de: "1\" Gewinde", labels: {de: "1\" Gewinde", en: "1\" threaded", fr: "1\" fileté", it: "1\" filettato", es: "1\" roscado"}}
   - key: bike.fork_offset_mm
     options:
       - {key: "37", label_de: "37 mm", labels: {de: "37 mm", en: "37 mm", fr: "37 mm", it: "37 mm", es: "37 mm"}}
@@ -718,7 +719,7 @@ option_sets:
       - {key: hub_gear, label_de: Nabenschaltung, labels: {de: "Nabenschaltung", en: "Hub gear", fr: "Moyeu à vitesses", it: "Cambio al mozzo", es: "Cambio de buje"}}
       - {key: gearbox_hub, label_de: Getriebe-Nabe, labels: {de: "Getriebe-Nabe", en: "Gearbox hub", fr: "Moyeu à boîte de vitesses", it: "Mozzo con cambio integrato", es: "Buje con caja de cambios"}}
       - {key: singlespeed, label_de: Singlespeed, labels: {de: "Singlespeed", en: "Single speed", fr: "Vitesse unique", it: "Singola velocità", es: "Velocidad única"}}
-      - {key: fixed_gear, label_de: Fixed Gear, labels: {de: "Fixed Gear", en: "Fixed gear", fr: "Engin fixe", it: "Scatto fisso", es: "Piñón fijo"}}
+      - {key: fixed_gear, label_de: Fixed Gear, labels: {de: Fixed Gear, en: Fixed gear, fr: Pignon fixe, it: Scatto fisso, es: Piñón fijo}}
       - {key: belt_drive, label_de: Riemenantrieb, labels: {de: "Riemenantrieb", en: "Belt drive", fr: "Transmission par courroie", it: "Trasmissione a cinghia", es: "Transmisión por correa"}}
       - {key: direct_drive, label_de: Direktantrieb, labels: {de: "Direktantrieb", en: "Direct drive", fr: "Entraînement direct", it: "Trasmissione diretta", es: "Transmisión directa"}}
       - {key: no_drive, label_de: Kein Antrieb, labels: {de: "Kein Antrieb", en: "No drive", fr: "Sans entraînement", it: "Senza trasmissione", es: "Sin transmisión"}}
@@ -732,14 +733,14 @@ option_sets:
   # Freehub/driver interface specs are referenced by their generic protocol names.
   - key: bike.cassette_freehub
     options:
-      - {key: hg_freehub, label_de: HG-Freilauf, labels: {de: "HG-Freilauf", en: "HG-Freilauf", fr: "HG-Freilauf", it: "HG-Freilauf", es: "HG-Freilauf"}}
+      - {key: hg_freehub, label_de: HG-Freilauf, labels: {de: HG-Freilauf, en: HG freehub, fr: Corps HG, it: Corpetto HG, es: Núcleo HG}}
       - {key: micro_spline, label_de: Micro Spline, labels: {de: "Micro Spline", en: "Micro Spline", fr: "Micro Spline", it: "Micro Spline", es: "Micro Spline"}}
       - {key: xd_driver, label_de: XD Driver, labels: {de: "XD Driver", en: "XD Driver", fr: "XD Driver", it: "XD Driver", es: "XD Driver"}}
       - {key: xdr_driver, label_de: XDR Driver, labels: {de: "XDR Driver", en: "XDR Driver", fr: "XDR Driver", it: "XDR Driver", es: "XDR Driver"}}
       - {key: n3w, label_de: N3W, labels: {de: "N3W", en: "N3W", fr: "N3W", it: "N3W", es: "N3W"}}
       - {key: classic_freehub, label_de: Klassischer Freilauf, labels: {de: "Klassischer Freilauf", en: "Classic freehub", fr: "Corps de roue libre classique", it: "Corpetto ruota libera classico", es: "Núcleo clásico"}}
       - {key: singlespeed, label_de: Singlespeed, labels: {de: "Singlespeed", en: "Single speed", fr: "Vitesse unique", it: "Singola velocità", es: "Velocidad única"}}
-      - {key: fixed_gear_threaded, label_de: Fixed Gear (Gewinde), labels: {de: "Fixed Gear (Gewinde)", en: "Fixed gear (thread)", fr: "Engrenage fixe (filetage)", it: "Scatto fisso (filo)", es: "Piñón fijo (rosca)"}}
+      - {key: fixed_gear_threaded, label_de: Fixed Gear (Gewinde), labels: {de: Fixed Gear (Gewinde), en: Fixed gear (threaded), fr: Pignon fixe (fileté), it: Scatto fisso (filettato), es: Piñón fijo (roscado)}}
       - {key: screw_on, label_de: Schraubkranz, labels: {de: "Schraubkranz", en: "Screw-on freewheel", fr: "Roue libre à visser", it: "Ruota libera a filetto", es: "Rueda libre roscada"}}
   - key: bike.tire_setup
     options:
@@ -764,23 +765,41 @@ option_sets:
     options:
       - {key: front, label_de: Vorderradnabe, labels: {de: "Vorderradnabe", en: "Front hub", fr: "Moyeu avant", it: "Mozzo anteriore", es: "Buje delantero"}}
       - {key: rear, label_de: Hinterradnabe, labels: {de: "Hinterradnabe", en: "Rear hub", fr: "Moyeu arrière", it: "Mozzo posteriore", es: "Buje trasero"}}
-      - {key: hub_dynamo, label_de: Nabendynamo, labels: {de: "Nabendynamo", en: "Hub dynamo", fr: "Dynamo de moyeu", it: "Dinamo al mozzo", es: "Dínamo de buje"}}
+      - {key: hub_dynamo, label_de: Nabendynamo, labels: {de: Nabendynamo, en: Hub dynamo, fr: Dynamo de moyeu, it: Dinamo al mozzo, es: Dinamo de buje}}
       - {key: gearbox_hub, label_de: Getriebe-Nabe, labels: {de: "Getriebe-Nabe", en: "Gearbox hub", fr: "Moyeu à boîte de vitesses", it: "Mozzo con cambio integrato", es: "Buje con caja de cambios"}}
       - {key: coaster_hub, label_de: Rücktritt-Nabe, labels: {de: "Rücktritt-Nabe", en: "Coaster hub", fr: "Moyeu à rétropédalage", it: "Mozzo a contropedale", es: "Buje contrapedal"}}
       - {key: flip_flop, label_de: Flip-Flop, labels: {de: "Flip-Flop", en: "Flip-flop hub", fr: "Moyeu flip-flop", it: "Mozzo flip-flop", es: "Buje flip-flop"}}
-      - {key: fixed_gear_hub, label_de: Fixed-Gear-Nabe, labels: {de: "Fixed-Gear-Nabe", en: "Fixed gear hub", fr: "Moyeu à pignon fixe", it: "Mozzo a cambio fisso", es: "Buje de piñón fijo"}}
-      - {key: bmx_cassette_hub, label_de: BMX-Kassetten-Nabe, labels: {de: "BMX-Kassetten-Nabe", en: "BMX-Kassetten-Nabe", fr: "BMX-Kassetten-Nabe", it: "BMX-Kassetten-Nabe", es: "BMX-Kassetten-Nabe"}}
-      - {key: unicycle_hub, label_de: Einrad-Nabe, labels: {de: "Einrad-Nabe", en: "Unicycle hub", fr: "Moyeu de monocycle", it: "Mozzo del monociclo", es: "Centro de monociclo"}}
+      - {key: fixed_gear_hub, label_de: Fixed-Gear-Nabe, labels: {de: Fixed-Gear-Nabe, en: Fixed gear hub, fr: Moyeu à pignon fixe, it: Mozzo a scatto fisso, es: Buje de piñón fijo}}
+      - {key: bmx_cassette_hub, label_de: BMX-Kassettennabe, labels: {de: BMX-Kassettennabe, en: BMX cassette hub, fr: Moyeu cassette BMX, it: Mozzo a cassetta BMX, es: Buje de casete BMX}}
+      - {key: unicycle_hub, label_de: Einrad-Nabe, labels: {de: Einrad-Nabe, en: Unicycle hub, fr: Moyeu de monocycle, it: Mozzo monociclo, es: Buje de monociclo}}
   - key: bike.shock_mount_type
     options:
       - {key: standard_eyelet, label_de: Standardauge, labels: {de: "Standardauge", en: "Standard eyelet", fr: "Oeillet standard", it: "Occhiello standard", es: "Ojal estándar"}}
-      - {key: trunnion, label_de: Trunnion, labels: {de: "Trunnion", en: "Trunnion", fr: "Tourillon", it: "Perno", es: "muñón"}}
+      - {key: trunnion, label_de: Trunnion, labels: {de: Trunnion, en: Trunnion, fr: Trunnion, it: Trunnion, es: Trunnion}}
       - {key: proprietary, label_de: Herstellerspezifisch, labels: {de: "Herstellerspezifisch", en: "Manufacturer-specific", fr: "Spécifique au fabricant", it: "Specifico del produttore", es: "Específico del fabricante"}}
   - key: bike.belt_profile
     options:
       - {key: centered, label_de: Zentriert, labels: {de: "Zentriert", en: "Centered", fr: "Centré", it: "Centrato", es: "Centrado"}}
-      - {key: asymmetric, label_de: Asymmetrisch, labels: {de: "Asymmetrisch", en: "Asymmetrisch", fr: "Asymmetrisch", it: "Asymmetrisch", es: "Asymmetrisch"}}
+      - {key: asymmetric, label_de: Asymmetrisch, labels: {de: Asymmetrisch, en: Asymmetric, fr: Asymétrique, it: Asimmetrico, es: Asimétrico}}
       - {key: vendor_specific, label_de: Herstellerspezifisch, labels: {de: "Herstellerspezifisch", en: "Manufacturer-specific", fr: "Spécifique au fabricant", it: "Specifico del produttore", es: "Específico del fabricante"}}
+  - key: bike.power_meter_position
+    options:
+      - {key: pedals, label_de: Pedale, labels: {de: Pedale, en: Pedals, fr: Pédales, it: Pedali, es: Pedales}}
+      - {key: crank_arm, label_de: Kurbelarm, labels: {de: Kurbelarm, en: Crank arm, fr: Manivelle, it: Pedivella, es: Biela}}
+      - {key: spider, label_de: Kurbelstern, labels: {de: Kurbelstern, en: Spider, fr: Étoile de pédalier, it: Ragno della guarnitura, es: Araña}}
+      - {key: spindle, label_de: Tretlagerachse, labels: {de: Tretlagerachse, en: Crank spindle, fr: Axe de pédalier, it: Asse del movimento centrale, es: Eje de pedalier}}
+      - {key: rear_hub, label_de: Hinterradnabe, labels: {de: Hinterradnabe, en: Rear hub, fr: Moyeu arrière, it: Mozzo posteriore, es: Buje trasero}}
+  - key: bike.power_meter_sides
+    options:
+      - {key: left, label_de: Nur links, labels: {de: Nur links, en: Left only, fr: Gauche uniquement, it: Solo sinistra, es: Solo izquierda}}
+      - {key: right, label_de: Nur rechts, labels: {de: Nur rechts, en: Right only, fr: Droite uniquement, it: Solo destra, es: Solo derecha}}
+      - {key: both, label_de: Beidseitig getrennt, labels: {de: Beidseitig getrennt, en: Both sides separately, fr: Deux côtés séparément, it: Entrambi i lati separati, es: Ambos lados por separado}}
+      - {key: total, label_de: Gesamtleistung, labels: {de: Gesamtleistung, en: Total power, fr: Puissance totale, it: Potenza totale, es: Potencia total}}
+  - key: bike.power_meter_supply
+    options:
+      - {key: coin_cell, label_de: Knopfzelle, labels: {de: Knopfzelle, en: Coin cell, fr: Pile bouton, it: Pila a bottone, es: Pila de botón}}
+      - {key: rechargeable, label_de: Fester Akku, labels: {de: Fester Akku, en: Built-in rechargeable battery, fr: Batterie rechargeable intégrée, it: Batteria ricaricabile integrata, es: Batería recargable integrada}}
+      - {key: replaceable, label_de: Andere wechselbare Batterie, labels: {de: Andere wechselbare Batterie, en: Other replaceable battery, fr: Autre pile remplaçable, it: Altra pila sostituibile, es: Otra pila reemplazable}}
   - key: bike.hanger_standard
     options:
       - {key: udh, label_de: UDH, labels: {de: "UDH", en: "UDH", fr: "UDH", it: "UDH", es: "UDH"}}
@@ -788,9 +807,9 @@ option_sets:
       - {key: brand_specific, label_de: Herstellerspezifisch, labels: {de: "Herstellerspezifisch", en: "Manufacturer-specific", fr: "Spécifique au fabricant", it: "Specifico del produttore", es: "Específico del fabricante"}}
   - key: ebike.battery_role
     options:
-      - {key: drive, label_de: Antrieb, labels: {de: "Antrieb", en: "Drivetrain", fr: "Transmission", it: "Trasmissione", es: "Transmisión"}}
+      - {key: drive, label_de: Antrieb, labels: {de: Antrieb, en: Drive, fr: Entraînement, it: Propulsione, es: Propulsión}}
       - {key: shifting, label_de: Schaltung, labels: {de: "Schaltung", en: "Shifting", fr: "Transmission", it: "Cambio", es: "Cambio"}}
-      - {key: dropper, label_de: Dropperpost, labels: {de: "Dropperpost", en: "Dropperpost", fr: "Dropperpost", it: "Dropperpost", es: "Dropperpost"}}
+      - {key: dropper, label_de: Absenkbare Sattelstütze, labels: {de: Absenkbare Sattelstütze, en: Dropper post, fr: Tige de selle télescopique, it: Reggisella telescopico, es: Tija telescópica}}
       - {key: lighting, label_de: Beleuchtung, labels: {de: "Beleuchtung", en: "Lighting", fr: "Éclairage", it: "Illuminazione", es: "Iluminación"}}
       - {key: display, label_de: Display, labels: {de: "Display", en: "Display", fr: "Display", it: "Display", es: "Display"}}
       - {key: sensor, label_de: Sensor, labels: {de: "Sensor", en: "Sensor", fr: "Capteur", it: "Sensore", es: "Sensor"}}
@@ -807,17 +826,17 @@ option_sets:
     options:
       - {key: ec_external_cup, label_de: EC (External Cup), labels: {de: "EC (External Cup)", en: "EC (External Cup)", fr: "EC (External Cup)", it: "EC (External Cup)", es: "EC (External Cup)"}}
       - {key: zs_zero_stack, label_de: ZS (Zero Stack), labels: {de: "ZS (Zero Stack)", en: "ZS (Zero Stack)", fr: "ZS (Zero Stack)", it: "ZS (Zero Stack)", es: "ZS (Zero Stack)"}}
-      - {key: is_integrated, label_de: IS (Integriert), labels: {de: "IS (Integriert)", en: "IS (Integriert)", fr: "IS (Integriert)", it: "IS (Integriert)", es: "IS (Integriert)"}}
+      - {key: is_integrated, label_de: IS (integriert), labels: {de: IS (integriert), en: IS (integrated), fr: IS (intégré), it: IS (integrato), es: IS (integrado)}}
       - {key: threaded, label_de: Gewinde, labels: {de: "Gewinde", en: "Threaded", fr: "Fileté", it: "Filettato", es: "Roscado"}}
   - key: bike.spacer_diameter
     options:
       - {key: "1", label_de: "1\"", labels: {de: "1\"", en: "1\"", fr: "1\"", it: "1\"", es: "1\""}}
       - {key: "1_1_8", label_de: "1 1/8\"", labels: {de: "1 1/8\"", en: "1 1/8\"", fr: "1 1/8\"", it: "1 1/8\"", es: "1 1/8\""}}
-      - {key: "1_5", label_de: "1.5\"", labels: {de: "1.5\"", en: "1.5\"", fr: "1.5\"", it: "1.5\"", es: "1.5\""}}
+      - {key: "1_5", label_de: "1,5\"", labels: {de: "1,5\"", en: "1.5\"", fr: "1,5\"", it: "1,5\"", es: "1,5\""}}
   - key: bike.chain_guide_mount
     options:
       - {key: iscg_05, label_de: ISCG 05, labels: {de: "ISCG 05", en: "ISCG 05", fr: "ISCG 05", it: "ISCG 05", es: "ISCG 05"}}
-      - {key: iscg_old, label_de: ISCG (alt), labels: {de: "ISCG (alt)", en: "ISCG (alt)", fr: "ISCG (alt)", it: "ISCG (alt)", es: "ISCG (alt)"}}
+      - {key: iscg_old, label_de: ISCG (alt), labels: {de: ISCG (alt), en: ISCG (old), fr: ISCG (ancien), it: ISCG (vecchio), es: ISCG (antiguo)}}
       - {key: bb_mount, label_de: Tretlager-Aufnahme, labels: {de: "Tretlager-Aufnahme", en: "Bottom bracket mount", fr: "Fixation de boîtier de pédalier", it: "Attacco movimento centrale", es: "Soporte de pedalier"}}
       - {key: direct_mount, label_de: Direct Mount, labels: {de: "Direct Mount", en: "Direct Mount", fr: "Direct Mount", it: "Direct Mount", es: "Direct Mount"}}
       - {key: seat_tube, label_de: Sitzrohr, labels: {de: "Sitzrohr", en: "Seat tube", fr: "Tube de selle", it: "Tubo piantone", es: "Tubo de sillín"}}
@@ -830,13 +849,13 @@ option_sets:
     options:
       - {key: shift, label_de: Schaltung, labels: {de: "Schaltung", en: "Shifting", fr: "Transmission", it: "Cambio", es: "Cambio"}}
       - {key: brake, label_de: Bremse, labels: {de: "Bremse", en: "Brake", fr: "Frein", it: "Freno", es: "Freno"}}
-      - {key: dropper, label_de: Dropperpost, labels: {de: "Dropperpost", en: "Dropperpost", fr: "Dropperpost", it: "Dropperpost", es: "Dropperpost"}}
-      - {key: lockout, label_de: Lockout, labels: {de: "Lockout", en: "Lockout", fr: "Lockout", it: "Lockout", es: "Lockout"}}
+      - {key: dropper, label_de: Absenkbare Sattelstütze, labels: {de: Absenkbare Sattelstütze, en: Dropper post, fr: Tige de selle télescopique, it: Reggisella telescopico, es: Tija telescópica}}
+      - {key: lockout, label_de: Lockout, labels: {de: Lockout, en: Lockout, fr: Lockout, it: Lockout, es: Lockout}}
   - key: bike.cable_housing_diameter_mm
     options:
       - {key: "4", label_de: "4 mm", labels: {de: "4 mm", en: "4 mm", fr: "4 mm", it: "4 mm", es: "4 mm"}}
       - {key: "5", label_de: "5 mm", labels: {de: "5 mm", en: "5 mm", fr: "5 mm", it: "5 mm", es: "5 mm"}}
-      - {key: "5_5", label_de: "5.5 mm", labels: {de: "5.5 mm", en: "5.5 mm", fr: "5.5 mm", it: "5.5 mm", es: "5.5 mm"}}
+      - {key: "5_5", label_de: "5,5 mm", labels: {de: "5,5 mm", en: "5.5 mm", fr: "5,5 mm", it: "5,5 mm", es: "5,5 mm"}}
   - key: bike.brake_line_type
     options:
       - {key: hydraulic, label_de: Hydraulisch, labels: {de: "Hydraulisch", en: "Hydraulic", fr: "Hydraulique", it: "Idraulico", es: "Hidráulico"}}
@@ -864,16 +883,16 @@ option_sets:
       - {key: electronic_wireless, label_de: Elektronisch (kabellos), labels: {de: "Elektronisch (kabellos)", en: "Electronic (wireless)", fr: "Électronique (sans fil)", it: "Elettronico (wireless)", es: "Electrónico (inalámbrico)"}}
   - key: bike.seat_clamp_type
     options:
-      - {key: screw_clamp, label_de: Schraubklemme, labels: {de: "Schraubklemme", en: "Schraubklemme", fr: "Schraubklemme", it: "Schraubklemme", es: "Schraubklemme"}}
+      - {key: screw_clamp, label_de: Schraubklemme, labels: {de: Schraubklemme, en: Bolted clamp, fr: Collier à vis, it: Collarino a vite, es: Abrazadera con tornillo}}
       - {key: quick_release, label_de: Schnellspanner, labels: {de: "Schnellspanner", en: "Quick release", fr: "Blocage rapide", it: "Sgancio rapido", es: "Cierre rápido"}}
-      - {key: aero_integrated, label_de: Aero-Integriert, labels: {de: "Aero-Integriert", en: "Aero Integrated", fr: "Aéro intégré", it: "Aerointegrato", es: "Aero integrado"}}
+      - {key: aero_integrated, label_de: "Aero, integriert", labels: {de: "Aero, integriert", en: "Aero, integrated", fr: "Aéro, intégré", it: "Aero, integrato", es: "Aero, integrado"}}
   - key: bike.spoke_type
     options:
       - {key: round, label_de: Rund, labels: {de: "Rund", en: "Round", fr: "Rond", it: "Tondo", es: "Redondo"}}
       - {key: aero, label_de: Aero, labels: {de: "Aero", en: "Aero", fr: "Aéro", it: "Aero", es: "Aero"}}
-      - {key: straight_pull, label_de: Straightpull, labels: {de: "Straightpull", en: "Straight pull", fr: "Tirage droit", it: "Tirare dritto", es: "Tiro recto"}}
-      - {key: j_bend, label_de: J-Bend, labels: {de: "J-Bend", en: "J-Bend", fr: "Courbure en J", it: "J-Bend", es: "Curva en J"}}
-      - {key: double_butted, label_de: Double Butted, labels: {de: "Double Butted", en: "Double butted", fr: "Double bout", it: "Doppio spessore", es: "Doble conificado"}}
+      - {key: straight_pull, label_de: Straightpull, labels: {de: Straightpull, en: Straight-pull, fr: Rayon droit, it: Dritto (straight pull), es: Recto (straight pull)}}
+      - {key: j_bend, label_de: J-Bend, labels: {de: J-Bend, en: J-bend, fr: Rayon coudé, it: A gomito, es: Acodado}}
+      - {key: double_butted, label_de: Doppelt konifiziert, labels: {de: Doppelt konifiziert, en: Double-butted, fr: Double épaisseur, it: Doppio spessore, es: Doble conificado}}
   - key: bike.nipple_material
     options:
       - {key: brass, label_de: Messing, labels: {de: "Messing", en: "Brass", fr: "Laiton", it: "Ottone", es: "Latón"}}
@@ -881,7 +900,7 @@ option_sets:
       - {key: stainless_steel, label_de: Edelstahl, labels: {de: "Edelstahl", en: "Stainless steel", fr: "Acier inoxydable", it: "Acciaio inox", es: "Acero inoxidable"}}
   - key: bike.rim_tape_type
     options:
-      - {key: tubeless_tape, label_de: Tubeless-Tape, labels: {de: "Tubeless-Tape", en: "Tubeless-Tape", fr: "Tubeless-Tape", it: "Tubeless-Tape", es: "Tubeless-Tape"}}
+      - {key: tubeless_tape, label_de: Tubeless-Band, labels: {de: Tubeless-Band, en: Tubeless tape, fr: Fond de jante tubeless, it: Nastro tubeless, es: Cinta tubeless}}
       - {key: textile, label_de: Textil, labels: {de: "Textil", en: "Textile", fr: "Textile", it: "Tessuto", es: "Textil"}}
       - {key: rubber, label_de: Gummi, labels: {de: "Gummi", en: "Rubber", fr: "Caoutchouc", it: "Gomma", es: "Goma"}}
       - {key: plastic, label_de: Kunststoff, labels: {de: "Kunststoff", en: "Plastic", fr: "Plastique", it: "Plastica", es: "Plástico"}}
@@ -892,7 +911,7 @@ option_sets:
       - {key: ceramic, label_de: Keramiklager, labels: {de: "Keramiklager", en: "Ceramic bearing", fr: "Roulement céramique", it: "Cuscinetto ceramico", es: "Rodamiento cerámico"}}
   - key: bike.suspension_seatpost_mechanism
     options:
-      - {key: parallelogram, label_de: Parallelogramm, labels: {de: "Parallelogramm", en: "Parallelogramm", fr: "Parallelogramm", it: "Parallelogramm", es: "Parallelogramm"}}
+      - {key: parallelogram, label_de: Parallelogramm, labels: {de: Parallelogramm, en: Parallelogram, fr: Parallélogramme, it: Parallelogramma, es: Paralelogramo}}
       - {key: telescopic, label_de: Teleskopisch, labels: {de: "Teleskopisch", en: "Telescopic", fr: "Télescopique", it: "Telescopico", es: "Telescópico"}}
       - {key: elastomer, label_de: Elastomer, labels: {de: "Elastomer", en: "Elastomer", fr: "Élastomère", it: "Elastomero", es: "Elastómero"}}
       - {key: coil_spring, label_de: Stahlfeder, labels: {de: "Stahlfeder", en: "Coil spring", fr: "Ressort hélicoïdal", it: "Molla elicoidale", es: "Muelle helicoidal"}}
@@ -906,7 +925,7 @@ option_sets:
   - key: ebike.display_connection
     options:
       - {key: wired, label_de: Kabelgebunden, labels: {de: "Kabelgebunden", en: "Wired", fr: "Filaire", it: "Cablato", es: "Con cable"}}
-      - {key: bluetooth, label_de: Bluetooth, labels: {de: "Bluetooth", en: "Bluetooth", fr: "Bluetooth", it: "Bluetooth", es: "bluetooth"}}
+      - {key: bluetooth, label_de: Bluetooth, labels: {de: Bluetooth, en: Bluetooth, fr: Bluetooth, it: Bluetooth, es: Bluetooth}}
       - {key: ant_plus, label_de: ANT+, labels: {de: "ANT+", en: "ANT+", fr: "ANT+", it: "ANT+", es: "ANT+"}}
       - {key: proprietary, label_de: Herstellerspezifisch, labels: {de: "Herstellerspezifisch", en: "Manufacturer-specific", fr: "Spécifique au fabricant", it: "Specifico del produttore", es: "Específico del fabricante"}}
   - key: ebike.remote_position
@@ -942,7 +961,7 @@ option_sets:
       - {key: eyelets, label_de: Ösen, labels: {de: "Ösen", en: "Eyelets", fr: "Oeillets", it: "Occhielli", es: "Ojales"}}
       - {key: axle_mount, label_de: Achsaufnahme, labels: {de: "Achsaufnahme", en: "Axle mount", fr: "Fixation d’axe", it: "Attacco asse", es: "Soporte de eje"}}
       - {key: seatpost_clamp, label_de: Sattelstützenklemmung, labels: {de: "Sattelstützenklemmung", en: "Seatpost clamp", fr: "Collier de tige de selle", it: "Collarino reggisella", es: "Abrazadera de tija de sillín"}}
-      - {key: clamp, label_de: Klemme, labels: {de: "Klemme", en: "Klemme", fr: "Klemme", it: "Klemme", es: "Klemme"}}
+      - {key: clamp, label_de: Klemme, labels: {de: Klemme, en: Clamp, fr: Collier, it: Morsetto, es: Abrazadera}}
       - {key: integrated, label_de: Integriert, labels: {de: "Integriert", en: "Integrated", fr: "Intégré", it: "Integrato", es: "Integrado"}}
   - key: bike.fender_position
     options:
@@ -953,7 +972,7 @@ option_sets:
     options:
       - {key: screwed, label_de: Geschraubt, labels: {de: "Geschraubt", en: "Bolted", fr: "Vissé", it: "Avvitato", es: "Atornillado"}}
       - {key: plug_in, label_de: Steckbar, labels: {de: "Steckbar", en: "Plug-in", fr: "Enfichable", it: "A innesto", es: "Insertable"}}
-      - {key: clip_on, label_de: Clip-On, labels: {de: "Clip-On", en: "Clip on", fr: "A clipser", it: "Agganciare", es: "Clip en"}}
+      - {key: clip_on, label_de: Clip-On, labels: {de: Clip-On, en: Clip-on, fr: À clipser, it: A clip, es: Con clip}}
       - {key: integrated, label_de: Integriert, labels: {de: "Integriert", en: "Integrated", fr: "Intégré", it: "Integrato", es: "Integrado"}}
   - key: bike.kickstand_type
     options:
@@ -963,15 +982,15 @@ option_sets:
       - {key: two_leg, label_de: Zweibeinständer, labels: {de: "Zweibeinständer", en: "Double-leg stand", fr: "Béquille double", it: "Cavalletto doppio", es: "Pata de cabra doble"}}
   - key: bike.light_power_source
     options:
-      - {key: dynamo, label_de: Dynamo, labels: {de: "Dynamo", en: "Dynamo", fr: "Dynamo", it: "Dynamo", es: "Dynamo"}}
-      - {key: battery, label_de: Akku/Batterie, labels: {de: "Akku/Batterie", en: "Rechargeable/disposable battery", fr: "Batterie rechargeable/pile", it: "Batteria/accumulatore", es: "Batería/pila"}}
-      - {key: ebike_battery, label_de: E-Bike-Akku, labels: {de: "E-Bike-Akku", en: "E-Bike-Akku", fr: "E-Bike-Akku", it: "E-Bike-Akku", es: "E-Bike-Akku"}}
-      - {key: single_use, label_de: Einwegbatterie, labels: {de: "Einwegbatterie", en: "Disposable battery", fr: "Pile jetable", it: "Batteria usa e getta", es: "Pila desechable"}}
+      - {key: dynamo, label_de: Dynamo, labels: {de: Dynamo, en: Dynamo, fr: Dynamo, it: Dinamo, es: Dinamo}}
+      - {key: battery, label_de: Akku/Batterie, labels: {de: Akku/Batterie, en: Rechargeable/disposable battery, fr: Batterie rechargeable/pile, it: Batteria ricaricabile/pila, es: Batería recargable/pila}}
+      - {key: ebike_battery, label_de: E-Bike-Akku, labels: {de: E-Bike-Akku, en: E-bike battery, fr: Batterie de VAE, it: Batteria e-bike, es: Batería de bicicleta eléctrica}}
+      - {key: single_use, label_de: Einwegbatterie, labels: {de: Einwegbatterie, en: Disposable battery, fr: Pile jetable, it: Pila usa e getta, es: Pila desechable}}
   - key: bike.dynamo_type
     options:
-      - {key: hub, label_de: Nabendynamo, labels: {de: "Nabendynamo", en: "Hub dynamo", fr: "Dynamo de moyeu", it: "Dinamo al mozzo", es: "Dínamo de buje"}}
-      - {key: sidewall, label_de: Seitenläufer, labels: {de: "Seitenläufer", en: "Sidewall dynamo", fr: "Dynamo latérale", it: "Dinamo laterale", es: "Dínamo lateral"}}
-      - {key: rim, label_de: Felgenläufer, labels: {de: "Felgenläufer", en: "Rim dynamo", fr: "Dynamo sur jante", it: "Dinamo su cerchio", es: "Dínamo de llanta"}}
+      - {key: hub, label_de: Nabendynamo, labels: {de: Nabendynamo, en: Hub dynamo, fr: Dynamo de moyeu, it: Dinamo al mozzo, es: Dinamo de buje}}
+      - {key: sidewall, label_de: Seitenläufer, labels: {de: Seitenläufer, en: Sidewall dynamo, fr: Dynamo latérale, it: Dinamo laterale, es: Dinamo lateral}}
+      - {key: rim, label_de: Felgenläufer, labels: {de: Felgenläufer, en: Rim dynamo, fr: Dynamo sur jante, it: Dinamo su cerchio, es: Dinamo de llanta}}
   - key: bike.bell_mount
     options:
       - {key: handlebar, label_de: Lenker, labels: {de: "Lenker", en: "Handlebar", fr: "Cintre", it: "Manubrio", es: "Manillar"}}
@@ -982,7 +1001,7 @@ option_sets:
       - {key: full, label_de: Vollkettenkasten, labels: {de: "Vollkettenkasten", en: "Full chain case", fr: "Carter de chaîne intégral", it: "Carter catena completo", es: "Cubrecadena completo"}}
       - {key: partial, label_de: Teilkettenkasten, labels: {de: "Teilkettenkasten", en: "Partial chain case", fr: "Carter de chaîne partiel", it: "Carter catena parziale", es: "Cubrecadena parcial"}}
       - {key: chainglider, label_de: Chainglider, labels: {de: "Chainglider", en: "Chainglider", fr: "Chainglider", it: "Chainglider", es: "Chainglider"}}
-      - {key: bashguard_combined, label_de: Mit Bashguard kombiniert, labels: {de: "Mit Bashguard kombiniert", en: "Mit Bashguard kombiniert", fr: "Mit Bashguard kombiniert", it: "Mit Bashguard kombiniert", es: "Mit Bashguard kombiniert"}}
+      - {key: bashguard_combined, label_de: Mit Bashguard kombiniert, labels: {de: Mit Bashguard kombiniert, en: Combined with bashguard, fr: Combiné avec bashguard, it: Combinato con bashguard, es: Combinado con bashguard}}
   - key: bike.training_wheel_size_inch
     options:
       - {key: "12", label_de: "12 Zoll", labels: {de: "12 Zoll", en: "12 inch", fr: "12 pouces", it: "12 pollici", es: "12 pulgadas"}}
@@ -994,15 +1013,120 @@ option_sets:
     options:
       - {key: axle, label_de: Achse, labels: {de: "Achse", en: "Axle", fr: "Axe", it: "Asse", es: "Eje"}}
       - {key: frame, label_de: Rahmen, labels: {de: "Rahmen", en: "Frame", fr: "Cadre", it: "Telaio", es: "Cuadro"}}
+  - key: bike.pedal_type
+    options:
+      - {key: flat, label_de: Plattformpedal, labels: {de: Plattformpedal, en: Flat pedal, fr: Pédale plate, it: Pedale flat, es: Pedal de plataforma}}
+      - {key: clipless, label_de: Klickpedal, labels: {de: Klickpedal, en: Clip-in pedal, fr: Pédale automatique, it: Pedale a sgancio rapido, es: Pedal automático}}
+      - {key: combination, label_de: Kombipedal, labels: {de: Kombipedal, en: Combination pedal, fr: Pédale mixte, it: Pedale combinato, es: Pedal mixto}}
+      - {key: toe_clip, label_de: Pedal mit Haken und Riemen, labels: {de: Pedal mit Haken und Riemen, en: Toe-clip pedal, fr: Pédale à cale-pied, it: Pedale con puntapiede, es: Pedal con rastral}}
+  - key: shoes.width
+    options:
+      - {key: narrow, label_de: Schmal, labels: {de: Schmal, en: Narrow, fr: Étroite, it: Stretta, es: Estrecho}}
+      - {key: regular, label_de: Normal, labels: {de: Normal, en: Regular, fr: Normale, it: Normale, es: Normal}}
+      - {key: wide, label_de: Weit, labels: {de: Weit, en: Wide, fr: Large, it: Larga, es: Ancho}}
+      - {key: extra_wide, label_de: Extra weit, labels: {de: Extra weit, en: Extra wide, fr: Très large, it: Extra larga, es: Extra ancho}}
+  - key: ski.type
+    options:
+      - {key: piste, label_de: Piste, labels: {de: Piste, en: Piste, fr: Piste, it: Pista, es: Pista}}
+      - {key: all_mountain, label_de: Allmountain, labels: {de: Allmountain, en: All-mountain, fr: All-mountain, it: All-mountain, es: All-mountain}}
+      - {key: freeride, label_de: Freeride, labels: {de: Freeride, en: Freeride, fr: Freeride, it: Freeride, es: Freeride}}
+      - {key: freestyle, label_de: Freestyle, labels: {de: Freestyle, en: Freestyle, fr: Freestyle, it: Freestyle, es: Freestyle}}
+      - {key: touring, label_de: Tour, labels: {de: Tour, en: Touring, fr: Randonnée, it: Scialpinismo, es: Travesía}}
+      - {key: race, label_de: Rennen, labels: {de: Rennen, en: Race, fr: Compétition, it: Gara, es: Competición}}
+      - {key: classic, label_de: Langlauf klassisch, labels: {de: Langlauf klassisch, en: Cross-country classic, fr: Ski de fond classique, it: Fondo classico, es: Fondo clásico}}
+      - {key: skating, label_de: Langlauf Skating, labels: {de: Langlauf Skating, en: Cross-country skating, fr: Ski de fond skating, it: Fondo skating, es: Fondo skating}}
+      - {key: backcountry, label_de: Backcountry-Langlauf, labels: {de: Backcountry-Langlauf, en: Backcountry Nordic, fr: Ski de randonnée nordique, it: Sci escursionismo, es: Esquí nórdico de travesía}}
+  - key: ski.binding_type
+    options:
+      - {key: alpine, label_de: Alpin, labels: {de: Alpin, en: Alpine, fr: Alpine, it: Alpino, es: Alpina}}
+      - {key: pin, label_de: Pin (Tour), labels: {de: Pin (Tour), en: Pin (touring), fr: À inserts (randonnée), it: Ad attacchini (scialpinismo), es: De pines (travesía)}}
+      - {key: frame, label_de: Rahmen (Tour), labels: {de: Rahmen (Tour), en: Frame (touring), fr: À plaque (randonnée), it: A telaio (scialpinismo), es: De placa (travesía)}}
+      - {key: telemark, label_de: Telemark, labels: {de: Telemark, en: Telemark, fr: Télémark, it: Telemark, es: Telemark}}
+      - {key: cross_country, label_de: Langlauf, labels: {de: Langlauf, en: Cross-country, fr: Ski de fond, it: Fondo, es: Fondo}}
+  - key: snowboard.type
+    options:
+      - {key: all_mountain, label_de: Allmountain, labels: {de: Allmountain, en: All-mountain, fr: All-mountain, it: All-mountain, es: All-mountain}}
+      - {key: freestyle, label_de: Freestyle, labels: {de: Freestyle, en: Freestyle, fr: Freestyle, it: Freestyle, es: Freestyle}}
+      - {key: freeride, label_de: Freeride, labels: {de: Freeride, en: Freeride, fr: Freeride, it: Freeride, es: Freeride}}
+      - {key: splitboard, label_de: Splitboard, labels: {de: Splitboard, en: Splitboard, fr: Splitboard, it: Splitboard, es: Splitboard}}
+      - {key: carving, label_de: Carving, labels: {de: Carving, en: Carving, fr: Carving, it: Carving, es: Carving}}
+  - key: ice_skates.type
+    options:
+      - {key: hockey, label_de: Eishockey, labels: {de: Eishockey, en: Ice hockey, fr: Hockey sur glace, it: Hockey su ghiaccio, es: Hockey sobre hielo}}
+      - {key: figure, label_de: Eiskunstlauf, labels: {de: Eiskunstlauf, en: Figure skating, fr: Patinage artistique, it: Pattinaggio artistico, es: Patinaje artístico}}
+      - {key: speed, label_de: Eisschnelllauf, labels: {de: Eisschnelllauf, en: Speed skating, fr: Patinage de vitesse, it: Pattinaggio di velocità, es: Patinaje de velocidad}}
+      - {key: nordic, label_de: Tour, labels: {de: Tour, en: Touring, fr: Randonnée, it: Escursionismo, es: Travesía}}
+  - key: paddle.type
+    options:
+      - {key: double, label_de: Doppelpaddel, labels: {de: Doppelpaddel, en: Double-bladed, fr: Pagaie double, it: Pagaia doppia, es: Pala doble}}
+      - {key: single, label_de: Stechpaddel, labels: {de: Stechpaddel, en: Single-bladed, fr: Pagaie simple, it: Pagaia singola, es: Pala simple}}
+      - {key: sup, label_de: SUP-Paddel, labels: {de: SUP-Paddel, en: SUP paddle, fr: Pagaie de SUP, it: Pagaia da SUP, es: Remo de SUP}}
+      - {key: oar, label_de: Ruder (Rudersport), labels: {de: Ruder (Rudersport), en: Oar, fr: Aviron, it: Remo, es: Remo}}
+  - key: watercraft.construction
+    options:
+      - {key: hard, label_de: Fest, labels: {de: Fest, en: Rigid, fr: Rigide, it: Rigido, es: Rígido}}
+      - {key: inflatable, label_de: Aufblasbar, labels: {de: Aufblasbar, en: Inflatable, fr: Gonflable, it: Gonfiabile, es: Hinchable}}
+      - {key: foldable, label_de: Faltbar, labels: {de: Faltbar, en: Folding, fr: Pliable, it: Pieghevole, es: Plegable}}
+  - key: fishing_gear.type
+    options:
+      - {key: rod, label_de: Rute, labels: {de: Rute, en: Rod, fr: Canne, it: Canna, es: Caña}}
+      - {key: reel, label_de: Rolle, labels: {de: Rolle, en: Reel, fr: Moulinet, it: Mulinello, es: Carrete}}
+      - {key: combo, label_de: Rute mit Rolle, labels: {de: Rute mit Rolle, en: Rod and reel, fr: Canne avec moulinet, it: Canna con mulinello, es: Caña con carrete}}
+  - key: regulator.connection
+    options:
+      - {key: din, label_de: DIN, labels: {de: DIN, en: DIN, fr: DIN, it: DIN, es: DIN}}
+      - {key: yoke, label_de: Bügel (INT), labels: {de: Bügel (INT), en: Yoke (INT), fr: Étrier (INT), it: Staffa (INT), es: Estribo (INT)}}
+  - key: buoyancy_compensator.type
+    options:
+      - {key: jacket, label_de: Jacket, labels: {de: Jacket, en: Jacket, fr: Gilet enveloppant, it: Jacket, es: Chaleco}}
+      - {key: wing, label_de: Wing, labels: {de: Wing, en: Wing, fr: Wing, it: Ala, es: Ala}}
+  - key: wetsuit.cut
+    options:
+      - {key: full, label_de: Lang, labels: {de: Lang, en: Full, fr: Intégrale, it: Intera, es: Completo}}
+      - {key: shorty, label_de: Kurz (Shorty), labels: {de: Kurz (Shorty), en: Shorty, fr: Shorty, it: Shorty, es: Corto (shorty)}}
+      - {key: two_piece, label_de: Zweiteilig, labels: {de: Zweiteilig, en: Two-piece, fr: Deux pièces, it: Due pezzi, es: Dos piezas}}
+  - key: drysuit.construction
+    options:
+      - {key: trilaminate, label_de: Trilaminat, labels: {de: Trilaminat, en: Trilaminate, fr: Trilaminé, it: Trilaminato, es: Trilaminado}}
+      - {key: neoprene, label_de: Neopren, labels: {de: Neopren, en: Neoprene, fr: Néoprène, it: Neoprene, es: Neopreno}}
+  - key: fins.type
+    options:
+      - {key: open_heel, label_de: Geräteflosse (offene Ferse), labels: {de: Geräteflosse (offene Ferse), en: Open heel, fr: Talon ouvert, it: Tallone aperto, es: Talón abierto}}
+      - {key: full_foot, label_de: Schwimmflosse (geschlossen), labels: {de: Schwimmflosse (geschlossen), en: Full foot, fr: Chaussante, it: A scarpetta, es: Calzante}}
+  - key: climb.rope_type
+    options:
+      - {key: single, label_de: Einfachseil, labels: {de: Einfachseil, en: Single rope, fr: Corde à simple, it: Corda singola, es: Cuerda simple}}
+      - {key: half, label_de: Halbseil, labels: {de: Halbseil, en: Half rope, fr: Corde à double, it: Mezza corda, es: Cuerda doble}}
+      - {key: twin, label_de: Zwillingsseil, labels: {de: Zwillingsseil, en: Twin rope, fr: Corde jumelée, it: Corda gemella, es: Cuerda gemela}}
+      - {key: static, label_de: Statikseil, labels: {de: Statikseil, en: Static rope, fr: Corde statique, it: Corda statica, es: Cuerda estática}}
+  - key: climb.crampon_binding
+    options:
+      - {key: strap, label_de: Riemen, labels: {de: Riemen, en: Strap-on, fr: Lanières, it: A cinghie, es: De correas}}
+      - {key: hybrid, label_de: "Körbchen vorne, Hebel hinten", labels: {de: "Körbchen vorne, Hebel hinten", en: Hybrid, fr: Semi-automatique, it: Semiautomatica, es: Semiautomática}}
+      - {key: step_in, label_de: Steigeisenfest (Automatik), labels: {de: Steigeisenfest (Automatik), en: Step-in, fr: Automatique, it: Automatica, es: Automática}}
+  - key: climb.ice_axe_type
+    options:
+      - {key: classic, label_de: Tour, labels: {de: Tour, en: Touring, fr: Randonnée, it: Classica, es: Clásico}}
+      - {key: technical, label_de: Eisgerät, labels: {de: Eisgerät, en: Technical, fr: Technique, it: Tecnica, es: Técnico}}
+  - key: climb.belay_type
+    options:
+      - {key: tube, label_de: Tuber, labels: {de: Tuber, en: Tube, fr: Tube, it: Secchiello, es: Tubo}}
+      - {key: assisted, label_de: Mit Bremsunterstützung, labels: {de: Mit Bremsunterstützung, en: Assisted braking, fr: À freinage assisté, it: A frenata assistita, es: De frenado asistido}}
+      - {key: figure_eight, label_de: Abseilachter, labels: {de: Abseilachter, en: Figure eight, fr: Huit, it: Otto, es: Ocho}}
 
 # Registry of unit groups. Each attribute with `unit_group: <key>` must list
 # `allowed_units` as a subset of the registry entry's `allowed_units`.
 # Unit keys are English schema-keys; user-facing labels live in the frontend.
 unit_groups:
+  - key: percent
+    label_de: Prozent
+    labels: {de: Prozent, en: Percent, fr: Pourcentage, it: Percentuale, es: Porcentaje}
+    allowed_units: ["%"]
+    canonical_unit: "%"
   - key: length
     label_de: Länge
     labels: {de: Länge, en: Length, fr: Longueur, it: Lunghezza, es: Longitud}
-    allowed_units: [mm, in]
+    allowed_units: [mm, cm, in]
     canonical_unit: mm
   - key: length_angle
     label_de: Länge & Winkel
@@ -1050,6 +1174,15 @@ unit_groups:
     canonical_unit: pieces
 
 attributes:
+  - key: bike.speeds
+    label_de: Gangzahl
+    labels: {de: Gangzahl, en: Number of speeds, fr: Nombre de vitesses, it: Numero di velocità, es: Número de velocidades}
+    value_type: number
+  - key: apparel.removable_liner
+    label_de: Herausnehmbares Innenfutter
+    labels: {de: Herausnehmbares Innenfutter, en: Removable liner, fr: Doublure amovible, it: Fodera rimovibile, es: Forro extraíble}
+    value_type: enum
+    option_set_key: yes_no
   # ---- Bike: frame & geometry ----
   - key: bike.frame_material
     label_de: Rahmenmaterial
@@ -1088,8 +1221,8 @@ attributes:
     value_type: search_enum
     option_set_key: bike.wheel_size
   - key: bike.frame_size_alpha
-    label_de: Rahmengröße
-    labels: {de: Rahmengröße, en: Frame size, fr: Taille du cadre, it: Taglia del telaio, es: Talla del cuadro}
+    label_de: Rahmengröße (XXS–XXL)
+    labels: {de: Rahmengröße (XXS–XXL), en: Frame size (XXS–XXL), fr: Taille du cadre (XXS–XXL), it: Taglia telaio (XXS–XXL), es: Talla del cuadro (XXS–XXL)}
     value_type: search_enum
     option_set_key: bike.frame_size_alpha
   - key: bike.frame_size_cm
@@ -1173,7 +1306,7 @@ attributes:
     allowed_units: [mm]
   - key: bike.seat_clamp_diameter_mm
     label_de: Sattelklemmendurchmesser
-    labels: {de: "Sattelklemmendurchmesser", en: "Sattelklemmendurchmesser", fr: "Sattelklemmendurchmesser", it: "Sattelklemmendurchmesser", es: "Sattelklemmendurchmesser"}
+    labels: {de: Sattelklemmendurchmesser, en: Seat clamp diameter, fr: Diamètre du collier de selle, it: Diametro collarino reggisella, es: Diámetro de la abrazadera de sillín}
     value_type: search_enum
     option_set_key: bike.seat_clamp_diameter_mm
   - key: bike.front_derailleur_mount
@@ -1235,10 +1368,23 @@ attributes:
     labels: {de: "Lagerposition", en: "Bearing position", fr: "Position du roulement", it: "Posizione cuscinetto", es: "Posición del rodamiento"}
     value_type: search_enum
     option_set_key: bike.frame_bearing.position
+  # ---- Catalog-wide identity attributes (every part and equipment type) ----
+  - key: gtin
+    label_de: EAN/GTIN
+    labels: {de: "EAN/GTIN", en: "EAN/GTIN", fr: "EAN/GTIN", it: "EAN/GTIN", es: "EAN/GTIN"}
+    value_type: string
+  - key: manufacturer_part_number
+    label_de: Herstellerteilenummer
+    labels: {de: "Herstellerteilenummer", en: "Manufacturer part number", fr: "Référence fabricant", it: "Codice articolo del produttore", es: "Referencia del fabricante"}
+    value_type: string
+  - key: model_year
+    label_de: Modelljahr
+    labels: {de: "Modelljahr", en: "Model year", fr: "Année modèle", it: "Anno modello", es: "Año del modelo"}
+    value_type: number
   # ---- Generic component attributes ----
   - key: serial_number
     label_de: Seriennummer
-    labels: {de: "Seriennummer", en: "Seriennummer", fr: "Seriennummer", it: "Seriennummer", es: "Seriennummer"}
+    labels: {de: Seriennummer, en: Serial number, fr: Numéro de série, it: Numero di serie, es: Número de serie}
     value_type: string
   - key: material
     label_de: Material
@@ -1266,13 +1412,13 @@ attributes:
     value_type: search_enum
     option_set_key: position.left_right
   - key: fork_construction
-    label_de: Bauart
-    labels: {de: "Bauart", en: "Frame design", fr: "Conception du cadre", it: "Configurazione del telaio", es: "Diseño del cuadro"}
+    label_de: Gabelbauart
+    labels: {de: Gabelbauart, en: Fork construction, fr: Conception de la fourche, it: Costruzione della forcella, es: Construcción de la horquilla}
     value_type: search_enum
     option_set_key: bike.fork_construction
   - key: shock_construction
-    label_de: Bauart
-    labels: {de: "Bauart", en: "Frame design", fr: "Conception du cadre", it: "Configurazione del telaio", es: "Diseño del cuadro"}
+    label_de: Dämpferbauart
+    labels: {de: Dämpferbauart, en: Shock construction, fr: Conception de l’amortisseur, it: Costruzione dell’ammortizzatore, es: Construcción del amortiguador}
     value_type: search_enum
     option_set_key: bike.shock_construction
   - key: suspension_travel
@@ -1300,8 +1446,8 @@ attributes:
     unit_group: length
     allowed_units: [mm, in]
   - key: shock_mount
-    label_de: Mount
-    labels: {de: "Mount", en: "Mount", fr: "Fixation", it: "Attacco", es: "Montaje"}
+    label_de: Dämpferaufnahme
+    labels: {de: Dämpferaufnahme, en: Shock mount, fr: Fixation d’amortisseur, it: Attacco ammortizzatore, es: Montaje de amortiguador}
     value_type: search_enum
     option_set_key: shock_mount
   # Physical measurements; a dedicated dimensions value_type is planned for Phase 4.
@@ -1334,13 +1480,13 @@ attributes:
     value_type: search_enum
     option_set_key: bike.brake_type
   - key: brake_actuation
-    label_de: Bauart
-    labels: {de: "Bauart", en: "Frame design", fr: "Conception du cadre", it: "Configurazione del telaio", es: "Diseño del cuadro"}
+    label_de: Betätigung
+    labels: {de: Betätigung, en: Actuation, fr: Commande, it: Azionamento, es: Accionamiento}
     value_type: search_enum
     option_set_key: bike.brake_actuation
   - key: brake_pad_type
-    label_de: Art
-    labels: {de: "Art", en: "Type", fr: "Type", it: "Tipo", es: "Tipo"}
+    label_de: Für Bremsart
+    labels: {de: Für Bremsart, en: For brake type, fr: Pour type de frein, it: Per tipo di freno, es: Para tipo de freno}
     value_type: search_enum
     option_set_key: bike.brake_pad_type
   - key: brake_pad_material
@@ -1361,13 +1507,13 @@ attributes:
     allowed_units: [mm]
   - key: handlebar_rise_mm
     label_de: Rise
-    labels: {de: "Rise", en: "Rise", fr: "Monter", it: "Alzati", es: "subir"}
+    labels: {de: Rise, en: Rise, fr: Élévation, it: Rialzo, es: Elevación}
     value_type: unit_number
     unit_group: length
     allowed_units: [mm]
   - key: handlebar_backsweep_deg
     label_de: Backsweep
-    labels: {de: "Backsweep", en: "Backsweep", fr: "Balayage arrière", it: "Backsweep", es: "barrido hacia atrás"}
+    labels: {de: Backsweep, en: Backsweep, fr: Recul, it: Backsweep, es: Retroceso}
     value_type: unit_number
     unit_group: angle
     allowed_units: [deg]
@@ -1399,7 +1545,7 @@ attributes:
     labels: {de: "Betriebsdruck", en: "Working pressure", fr: "Pression de service", it: "Pressione di esercizio", es: "Presión de trabajo"}
     value_type: unit_number
     unit_group: pressure
-    allowed_units: [bar]
+    allowed_units: [bar, psi]
   # ---- Helmet ----
   - key: helmet.subcategory
     label_de: Helmkategorie
@@ -1535,6 +1681,21 @@ attributes:
     labels: {de: "Riemenprofil", en: "Belt profile", fr: "Profil de courroie", it: "Profilo cinghia", es: "Perfil de correa"}
     value_type: search_enum
     option_set_key: bike.belt_profile
+  - key: bike.power_meter_position
+    label_de: Messort
+    labels: {de: Messort, en: Sensor location, fr: Emplacement du capteur, it: Posizione del sensore, es: Ubicación del sensor}
+    value_type: search_enum
+    option_set_key: bike.power_meter_position
+  - key: bike.power_meter_sides
+    label_de: Gemessene Seite
+    labels: {de: Gemessene Seite, en: Measured side, fr: Côté mesuré, it: Lato misurato, es: Lado medido}
+    value_type: search_enum
+    option_set_key: bike.power_meter_sides
+  - key: bike.power_meter_supply
+    label_de: Stromversorgung
+    labels: {de: Stromversorgung, en: Power supply, fr: Alimentation, it: Alimentazione, es: Alimentación}
+    value_type: search_enum
+    option_set_key: bike.power_meter_supply
   - key: bike.hanger_standard
     label_de: Schaltauge-Standard
     labels: {de: "Schaltauge-Standard", en: "Derailleur hanger standard", fr: "Standard de patte de dérailleur", it: "Standard forcellino cambio", es: "Estándar de patilla de cambio"}
@@ -1558,7 +1719,7 @@ attributes:
     option_set_key: bike.headset_type
   - key: bike.spacer_diameter
     label_de: Spacer-Durchmesser
-    labels: {de: "Spacer-Durchmesser", en: "Spacer-Durchmesser", fr: "Spacer-Durchmesser", it: "Spacer-Durchmesser", es: "Spacer-Durchmesser"}
+    labels: {de: Spacer-Durchmesser, en: Spacer diameter, fr: Diamètre de l’entretoise, it: Diametro distanziale, es: Diámetro del espaciador}
     value_type: search_enum
     option_set_key: bike.spacer_diameter
   - key: bike.chain_guide_mount
@@ -1568,7 +1729,7 @@ attributes:
     option_set_key: bike.chain_guide_mount
   - key: bike.bashguard_mount
     label_de: Bashguard-Aufnahme
-    labels: {de: "Bashguard-Aufnahme", en: "Bashguard-Aufnahme", fr: "Bashguard-Aufnahme", it: "Bashguard-Aufnahme", es: "Bashguard-Aufnahme"}
+    labels: {de: Bashguard-Aufnahme, en: Bashguard mount, fr: Fixation du bashguard, it: Attacco bashguard, es: Soporte de bashguard}
     value_type: search_enum
     option_set_key: bike.bashguard_mount
   - key: bike.cable_function
@@ -1609,25 +1770,25 @@ attributes:
     unit_group: length
     allowed_units: [mm]
   - key: bike.dropper_actuation
-    label_de: Dropper-Betätigung
-    labels: {de: "Dropper-Betätigung", en: "Dropper actuation", fr: "Commande de tige télescopique", it: "Comando reggisella telescopico", es: "Accionamiento de tija telescópica"}
+    label_de: Betätigung
+    labels: {de: Betätigung, en: Actuation, fr: Commande, it: Comando, es: Accionamiento}
     value_type: search_enum
     option_set_key: bike.dropper_actuation
   - key: bike.dropper_air_pressure_psi
-    label_de: Dropper-Luftdruck
-    labels: {de: "Dropper-Luftdruck", en: "Dropper-Luftdruck", fr: "Dropper-Luftdruck", it: "Dropper-Luftdruck", es: "Dropper-Luftdruck"}
+    label_de: Luftdruck
+    labels: {de: Luftdruck, en: Air pressure, fr: Pression d’air, it: Pressione aria, es: Presión de aire}
     value_type: unit_number
     unit_group: pressure
-    allowed_units: [psi]
+    allowed_units: [psi, bar]
   - key: bike.dropper_travel_mm
-    label_de: Dropper-Hub
-    labels: {de: "Dropper-Hub", en: "Dropper-Hub", fr: "Dropper-Hub", it: "Dropper-Hub", es: "Dropper-Hub"}
+    label_de: Hub
+    labels: {de: Hub, en: Travel, fr: Course, it: Corsa, es: Recorrido}
     value_type: unit_number
     unit_group: length
     allowed_units: [mm]
   - key: bike.seat_clamp_type
     label_de: Sattelklemmen-Typ
-    labels: {de: "Sattelklemmen-Typ", en: "Sattelklemmen-Typ", fr: "Sattelklemmen-Typ", it: "Sattelklemmen-Typ", es: "Sattelklemmen-Typ"}
+    labels: {de: Sattelklemmen-Typ, en: Seat clamp type, fr: Type de collier de selle, it: Tipo collarino reggisella, es: Tipo de abrazadera de sillín}
     value_type: search_enum
     option_set_key: bike.seat_clamp_type
   - key: bike.spoke_type
@@ -1704,8 +1865,8 @@ attributes:
     value_type: search_enum
     option_set_key: ebike.display_connection
   - key: ebike.remote_position
-    label_de: Remote-Position
-    labels: {de: "Remote-Position", en: "Remote position", fr: "Position de la commande", it: "Posizione remote", es: "Posición del mando remoto"}
+    label_de: Position der Bedieneinheit
+    labels: {de: Position der Bedieneinheit, en: Control unit position, fr: Position de la commande, it: Posizione comando, es: Posición del mando}
     value_type: search_enum
     option_set_key: ebike.remote_position
   - key: ebike.sensor_position
@@ -1719,8 +1880,8 @@ attributes:
     value_type: search_enum
     option_set_key: ebike.spoke_magnet_position
   - key: ebike.shifting_battery_mount
-    label_de: Schaltungsakku-Halterung
-    labels: {de: "Schaltungsakku-Halterung", en: "Shifting battery mount", fr: "Support de batterie de transmission", it: "Supporto batteria cambio", es: "Soporte de batería de cambio"}
+    label_de: Akku-Halterung
+    labels: {de: Akku-Halterung, en: Battery mount, fr: Support de batterie, it: Supporto batteria, es: Soporte de batería}
     value_type: search_enum
     option_set_key: ebike.shifting_battery_mount
   - key: bike.rack_position
@@ -1775,7 +1936,7 @@ attributes:
     value_type: boolean
   - key: bike.dynamo_type
     label_de: Dynamo-Typ
-    labels: {de: "Dynamo-Typ", en: "Dynamo-Typ", fr: "Dynamo-Typ", it: "Dynamo-Typ", es: "Dynamo-Typ"}
+    labels: {de: Dynamo-Typ, en: Dynamo type, fr: Type de dynamo, it: Tipo dinamo, es: Tipo de dinamo}
     value_type: search_enum
     option_set_key: bike.dynamo_type
   - key: power_w
@@ -1899,7 +2060,7 @@ attributes:
         option_set_key: bike.fork.luftfeder_system
       - key: kammern
         label_de: Kammern
-        labels: {de: "Kammern", en: "Kammern", fr: "Kammern", it: "Kammern", es: "Kammern"}
+        labels: {de: Kammern, en: Chambers, fr: Chambres, it: Camere, es: Cámaras}
         value_type: multi_enum
         option_set_key: bike.fork.luftfeder_kammern
       - key: progression
@@ -1912,13 +2073,13 @@ attributes:
         labels: {de: "Luftdruck", en: "Air pressure", fr: "Pression d’air", it: "Pressione aria", es: "Presión de aire"}
         value_type: unit_number
         unit_group: pressure
-        allowed_units: [psi]
+        allowed_units: [psi, bar]
       - key: luftdruck_max
         label_de: Luftdruck max.
         labels: {de: "Luftdruck max.", en: "Max. air pressure", fr: "Pression d’air max.", it: "Pressione aria max.", es: "Presión de aire máx."}
         value_type: unit_number
         unit_group: pressure
-        allowed_units: [psi]
+        allowed_units: [psi, bar]
   - key: bike.fork.federung.stahlfeder
     label_de: Stahlfeder
     labels: {de: "Stahlfeder", en: "Coil spring", fr: "Ressort hélicoïdal", it: "Molla elicoidale", es: "Muelle helicoidal"}
@@ -1932,7 +2093,7 @@ attributes:
         labels: {de: "Federhärte", en: "Spring rate", fr: "Raideur du ressort", it: "Durezza molla", es: "Dureza del muelle"}
         value_type: unit_number
         unit_group: spring_rate
-        allowed_units: [lb_per_in]
+        allowed_units: [lb_per_in, n_per_mm]
       - key: material
         label_de: Material
         labels: {de: "Material", en: "Material", fr: "Matériau", it: "Materiale", es: "Material"}
@@ -1959,26 +2120,26 @@ attributes:
     value_type: object
     subfields:
       - key: lsc
-        label_de: LSC (Low-Speed Compression)
-        labels: {de: "LSC (Low-Speed Compression)", en: "LSC (Low-Speed Compression)", fr: "LSC (Low-Speed Compression)", it: "LSC (Low-Speed Compression)", es: "LSC (Low-Speed Compression)"}
+        label_de: Druckstufe langsam (LSC)
+        labels: {de: Druckstufe langsam (LSC), en: Low-speed compression (LSC), fr: Compression basse vitesse (LSC), it: Compressione bassa velocità (LSC), es: Compresión de baja velocidad (LSC)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
       - key: hsc
-        label_de: HSC (High-Speed Compression)
-        labels: {de: "HSC (High-Speed Compression)", en: "HSC (High-Speed Compression)", fr: "HSC (High-Speed Compression)", it: "HSC (High-Speed Compression)", es: "HSC (High-Speed Compression)"}
+        label_de: Druckstufe schnell (HSC)
+        labels: {de: Druckstufe schnell (HSC), en: High-speed compression (HSC), fr: Compression haute vitesse (HSC), it: Compressione alta velocità (HSC), es: Compresión de alta velocidad (HSC)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
       - key: lsr
-        label_de: LSR (Low-Speed Rebound)
-        labels: {de: "LSR (Low-Speed Rebound)", en: "LSR (Low-Speed Rebound)", fr: "LSR (Low-Speed Rebound)", it: "LSR (Low-Speed Rebound)", es: "LSR (Low-Speed Rebound)"}
+        label_de: Zugstufe langsam (LSR)
+        labels: {de: Zugstufe langsam (LSR), en: Low-speed rebound (LSR), fr: Détente basse vitesse (LSR), it: Ritorno bassa velocità (LSR), es: Rebote de baja velocidad (LSR)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
       - key: hsr
-        label_de: HSR (High-Speed Rebound)
-        labels: {de: "HSR (High-Speed Rebound)", en: "HSR (High-Speed Rebound)", fr: "HSR (High-Speed Rebound)", it: "HSR (High-Speed Rebound)", es: "HSR (High-Speed Rebound)"}
+        label_de: Zugstufe schnell (HSR)
+        labels: {de: Zugstufe schnell (HSR), en: High-speed rebound (HSR), fr: Détente haute vitesse (HSR), it: Ritorno alta velocità (HSR), es: Rebote de alta velocidad (HSR)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
@@ -2004,7 +2165,7 @@ attributes:
     option_set_key: bike.shock.federung_typ
   - key: bike.shock.federung.luftkammer
     label_de: Luftkammer
-    labels: {de: "Luftkammer", en: "Luftkammer", fr: "Luftkammer", it: "Luftkammer", es: "Luftkammer"}
+    labels: {de: Luftkammer, en: Air chamber, fr: Chambre à air, it: Camera d’aria, es: Cámara de aire}
     value_type: object
     show_when:
       field: bike.shock.federung_typ
@@ -2015,10 +2176,10 @@ attributes:
         labels: {de: "Luftdruck", en: "Air pressure", fr: "Pression d’air", it: "Pressione aria", es: "Presión de aire"}
         value_type: unit_number
         unit_group: pressure
-        allowed_units: [psi]
+        allowed_units: [psi, bar]
       - key: volume_spacers
-        label_de: Volume Spacer
-        labels: {de: "Volume Spacer", en: "Volume Spacer", fr: "Volume Spacer", it: "Volume Spacer", es: "Volume Spacer"}
+        label_de: Volumenspacer
+        labels: {de: Volumenspacer, en: Volume spacers, fr: Réducteurs de volume, it: Riduttori di volume, es: Reductores de volumen}
         value_type: unit_number
         unit_group: count
         allowed_units: [pieces]
@@ -2039,7 +2200,7 @@ attributes:
         labels: {de: "Federhärte", en: "Spring rate", fr: "Raideur du ressort", it: "Durezza molla", es: "Dureza del muelle"}
         value_type: unit_number
         unit_group: spring_rate
-        allowed_units: [lb_per_in]
+        allowed_units: [lb_per_in, n_per_mm]
       - key: vorspannung
         label_de: Vorspannung
         labels: {de: "Vorspannung", en: "Preload", fr: "Précharge", it: "Precarico", es: "Precarga"}
@@ -2057,26 +2218,26 @@ attributes:
     value_type: object
     subfields:
       - key: lsc
-        label_de: LSC (Low-Speed Compression)
-        labels: {de: "LSC (Low-Speed Compression)", en: "LSC (Low-Speed Compression)", fr: "LSC (Low-Speed Compression)", it: "LSC (Low-Speed Compression)", es: "LSC (Low-Speed Compression)"}
+        label_de: Druckstufe langsam (LSC)
+        labels: {de: Druckstufe langsam (LSC), en: Low-speed compression (LSC), fr: Compression basse vitesse (LSC), it: Compressione bassa velocità (LSC), es: Compresión de baja velocidad (LSC)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
       - key: hsc
-        label_de: HSC (High-Speed Compression)
-        labels: {de: "HSC (High-Speed Compression)", en: "HSC (High-Speed Compression)", fr: "HSC (High-Speed Compression)", it: "HSC (High-Speed Compression)", es: "HSC (High-Speed Compression)"}
+        label_de: Druckstufe schnell (HSC)
+        labels: {de: Druckstufe schnell (HSC), en: High-speed compression (HSC), fr: Compression haute vitesse (HSC), it: Compressione alta velocità (HSC), es: Compresión de alta velocidad (HSC)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
       - key: lsr
-        label_de: LSR (Low-Speed Rebound)
-        labels: {de: "LSR (Low-Speed Rebound)", en: "LSR (Low-Speed Rebound)", fr: "LSR (Low-Speed Rebound)", it: "LSR (Low-Speed Rebound)", es: "LSR (Low-Speed Rebound)"}
+        label_de: Zugstufe langsam (LSR)
+        labels: {de: Zugstufe langsam (LSR), en: Low-speed rebound (LSR), fr: Détente basse vitesse (LSR), it: Ritorno bassa velocità (LSR), es: Rebote de baja velocidad (LSR)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
       - key: hsr
-        label_de: HSR (High-Speed Rebound)
-        labels: {de: "HSR (High-Speed Rebound)", en: "HSR (High-Speed Rebound)", fr: "HSR (High-Speed Rebound)", it: "HSR (High-Speed Rebound)", es: "HSR (High-Speed Rebound)"}
+        label_de: Zugstufe schnell (HSR)
+        labels: {de: Zugstufe schnell (HSR), en: High-speed rebound (HSR), fr: Détente haute vitesse (HSR), it: Ritorno alta velocità (HSR), es: Rebote de alta velocidad (HSR)}
         value_type: unit_number
         unit_group: count
         allowed_units: [clicks]
@@ -2090,13 +2251,157 @@ attributes:
         value_type: enum
         option_set_key: bike.shock.plattform_daempfung
   - key: bike.shock.daempfung.piggyback
-    label_de: Piggyback-Reservoir
-    labels: {de: "Piggyback-Reservoir", en: "Piggyback-Reservoir", fr: "Piggyback-Reservoir", it: "Piggyback-Reservoir", es: "Piggyback-Reservoir"}
+    label_de: Ausgleichsbehälter
+    labels: {de: Ausgleichsbehälter, en: Piggyback reservoir, fr: Réservoir séparé, it: Serbatoio separato, es: Depósito separado}
     value_type: boolean
+  - key: bike.cable_length_mm
+    label_de: Länge
+    labels: {de: Länge, en: Length, fr: Longueur, it: Lunghezza, es: Longitud}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [mm]
+  - key: bike.pedal_type
+    label_de: Pedaltyp
+    labels: {de: Pedaltyp, en: Pedal type, fr: Type de pédale, it: Tipo di pedale, es: Tipo de pedal}
+    value_type: search_enum
+    option_set_key: bike.pedal_type
+  - key: size
+    label_de: Größe
+    labels: {de: Größe, en: Size, fr: Taille, it: Taglia, es: Talla}
+    value_type: string
+  - key: length_cm
+    label_de: Länge
+    labels: {de: Länge, en: Length, fr: Longueur, it: Lunghezza, es: Longitud}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [cm, in]
+  - key: width_cm
+    label_de: Breite
+    labels: {de: Breite, en: Width, fr: Largeur, it: Larghezza, es: Ancho}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [cm, in]
+  - key: waist_width_mm
+    label_de: Mittelbreite
+    labels: {de: Mittelbreite, en: Waist width, fr: Largeur au patin, it: Larghezza al centro, es: Ancho del patín}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [mm]
+  - key: shoes.size
+    label_de: Schuhgröße
+    labels: {de: Schuhgröße, en: Shoe size, fr: Pointure, it: Numero di scarpa, es: Talla de calzado}
+    value_type: string
+  - key: ski_boots.flex
+    label_de: Flex
+    labels: {de: Flex, en: Flex, fr: Flex, it: Flex, es: Flex}
+    value_type: number
+  - key: watercraft.volume_l
+    label_de: Volumen
+    labels: {de: Volumen, en: Volume, fr: Volume, it: Volume, es: Volumen}
+    value_type: unit_number
+    unit_group: volume
+    allowed_units: [l]
+  - key: wetsuit.thickness
+    label_de: Dicke (mm)
+    labels: {de: Dicke (mm), en: Thickness (mm), fr: Épaisseur (mm), it: Spessore (mm), es: Grosor (mm)}
+    value_type: string
+  - key: climb.rope_diameter
+    label_de: Durchmesser
+    labels: {de: Durchmesser, en: Diameter, fr: Diamètre, it: Diametro, es: Diámetro}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [mm]
+  - key: shoes.width
+    label_de: Weite
+    labels: {de: Weite, en: Width, fr: Largeur, it: Larghezza, es: Ancho}
+    value_type: search_enum
+    option_set_key: shoes.width
+  - key: ski.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: ski.type
+  - key: snowboard.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: snowboard.type
+  - key: ice_skates.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: ice_skates.type
+  - key: paddle.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: paddle.type
+  - key: fishing_gear.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: fishing_gear.type
+  - key: buoyancy_compensator.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: buoyancy_compensator.type
+  - key: fins.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: fins.type
+  - key: climb.rope_type
+    label_de: Seiltyp
+    labels: {de: Seiltyp, en: Rope type, fr: Type de corde, it: Tipo di corda, es: Tipo de cuerda}
+    value_type: search_enum
+    option_set_key: climb.rope_type
+  - key: climb.ice_axe_type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: climb.ice_axe_type
+  - key: climb.belay_type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: climb.belay_type
+  - key: ski.binding_type
+    label_de: Bindungsart
+    labels: {de: Bindungsart, en: Binding type, fr: Type de fixation, it: Tipo di attacco, es: Tipo de fijación}
+    value_type: search_enum
+    option_set_key: ski.binding_type
+  - key: watercraft.construction
+    label_de: Bauweise
+    labels: {de: Bauweise, en: Construction, fr: Construction, it: Costruzione, es: Construcción}
+    value_type: search_enum
+    option_set_key: watercraft.construction
+  - key: drysuit.construction
+    label_de: Material
+    labels: {de: Material, en: Material, fr: Matière, it: Materiale, es: Material}
+    value_type: search_enum
+    option_set_key: drysuit.construction
+  - key: regulator.connection
+    label_de: Anschluss
+    labels: {de: Anschluss, en: Connection, fr: Raccord, it: Attacco, es: Conexión}
+    value_type: search_enum
+    option_set_key: regulator.connection
+  - key: wetsuit.cut
+    label_de: Schnitt
+    labels: {de: Schnitt, en: Cut, fr: Coupe, it: Taglio, es: Corte}
+    value_type: search_enum
+    option_set_key: wetsuit.cut
+  - key: climb.crampon_binding
+    label_de: Bindung
+    labels: {de: Bindung, en: Binding, fr: Fixation, it: Attacco, es: Fijación}
+    value_type: search_enum
+    option_set_key: climb.crampon_binding
 
 component_types:
   # ---- Bike: structural frame parts ----
   - key: bike.frame
+    group: chassis
+    workshop: {behavior: reusable, scopes: [bike], icon: frame}
     label_de: Rahmen
     labels: {de: Rahmen, en: Frame, fr: Cadre, it: Telaio, es: Cuadro}
     attribute_keys:
@@ -2127,7 +2432,18 @@ component_types:
       - bike.rack_mount
       - bike.fender_mount
       - serial_number
+    hidden_attribute_keys: [bike.bottom_bracket]
   - key: bike.fork
+    group: chassis
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: fork
+      synonyms:
+        - {de: Federgabel, en: Suspension fork, fr: Fourche suspendue, it: Forcella ammortizzata, es: Horquilla de suspensión}
+        - {de: Vordere Stoßdämpfer, en: Front suspension, fr: Suspension avant, it: Sospensione anteriore, es: Suspensión delantera}
+        - {de: Vorderer Stoßdämpfer, en: Front shock, fr: Amortisseur avant, it: Ammortizzatore anteriore, es: Amortiguador delantero}
+        - {de: Gabeln, en: Forks, fr: Fourches, it: Forcelle, es: Horquillas}
     label_de: Gabel
     labels: {de: Gabel, en: Fork, fr: Fourche, it: Forcella, es: Horquilla}
     attribute_keys:
@@ -2150,7 +2466,16 @@ component_types:
       - bike.fork.daempfung.ventil_system
       - bike.fork.daempfung.einstellungen
       - serial_number
+    hidden_attribute_keys: [fork_construction, bike.fork.kategorie]
   - key: bike.shock
+    group: chassis
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: shock
+      synonyms:
+        - {de: Hintere Stoßdämpfer, en: Rear shock, fr: Amortisseur arrière, it: Ammortizzatore posteriore, es: Amortiguador trasero}
+        - {de: Hinterer Stoßdämpfer, en: Rear suspension, fr: Suspension arrière, it: Sospensione posteriore, es: Suspensión trasera}
     label_de: Dämpfer
     labels: {de: Dämpfer, en: Shock, fr: Amortisseur, it: Ammortizzatore, es: Amortiguador}
     attribute_keys:
@@ -2167,6 +2492,7 @@ component_types:
       - bike.shock.daempfung.einstellungen
       - bike.shock.daempfung.piggyback
       - serial_number
+    hidden_attribute_keys: [shock_construction, bike.shock.kategorie]
   - key: bike.coil_shock
     label_de: Stahlfederdämpfer
     labels: {de: "Stahlfederdämpfer", en: "Coil shock", fr: "Amortisseur à ressort hélicoïdal", it: "Ammortizzatore a molla", es: "Amortiguador de muelle"}
@@ -2178,331 +2504,794 @@ component_types:
     parent_key: bike.shock
     attribute_keys: [bike.shock_eye_to_eye_mm, bike.shock_stroke_mm, bike.shock_hardware]
   - key: bike.shock_spring
+    group: chassis
+    workshop: &bike_part {behavior: reusable, scopes: [bike]}
     label_de: Dämpferfeder
     labels: {de: "Dämpferfeder", en: "Shock spring", fr: "Ressort d’amortisseur", it: "Molla ammortizzatore", es: "Muelle de amortiguador"}
     attribute_keys: [spring_rate]
   - key: bike.derailleur_hanger
+    group: drive
+    workshop: *bike_part
     label_de: Schaltauge
     labels: {de: "Schaltauge", en: "Derailleur hanger", fr: "Patte de dérailleur", it: "Forcellino cambio", es: "Patilla de cambio"}
     attribute_keys: [bike.hanger_standard]
   - key: bike.frame_bearing
+    usage: wear
+    group: chassis
+    workshop: *bike_part
     label_de: Rahmenlager
     labels: {de: "Rahmenlager", en: "Frame bearing", fr: "Roulement de cadre", it: "Cuscinetto telaio", es: "Rodamiento de cuadro"}
     attribute_keys: [position, bike.frame_bearing.position, quantity, dimensions]
+    hidden_attribute_keys: [position]
   - key: bike.headset
+    group: chassis
+    workshop: *bike_part
     label_de: Steuersatz
     labels: {de: "Steuersatz", en: "Headset", fr: "Jeu de direction", it: "Serie sterzo", es: "Dirección"}
     attribute_keys: [bike.headset_type, bike.headtube_type, dimensions]
   - key: bike.spacer
+    group: chassis
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Spacer, en: Spacer, fr: Spacer, it: Spacer, es: Spacer}
     label_de: Spacer
-    labels: {de: "Spacer", en: "Spacer", fr: "Spacer", it: "Spacer", es: "Spacer"}
+    labels: {de: Spacer, en: Spacer, fr: Entretoise, it: Distanziale, es: Espaciador}
     attribute_keys: [bike.spacer_diameter, dimensions, quantity]
   - key: bike.thru_axle
+    group: wheels
+    workshop: *bike_part
     label_de: Steckachse
     labels: {de: "Steckachse", en: "Thru axle", fr: "Axe traversant", it: "Perno passante", es: "Eje pasante"}
     attribute_keys: [position.front_rear, axle_standard, bike.thread_pitch_mm, bike.axle_length_mm, dimensions]
   - key: bike.quick_release
+    group: wheels
+    workshop: *bike_part
     label_de: Schnellspanner
     labels: {de: "Schnellspanner", en: "Quick release", fr: "Blocage rapide", it: "Sgancio rapido", es: "Cierre rápido"}
     attribute_keys: [position.front_rear, axle_standard, bike.install_width_mm]
   # ---- Bike: drivetrain ----
   - key: bike.crank_arms
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Kurbel, en: Crank, fr: Manivelle, it: Pedivella, es: Biela}
+        - {de: Kurbelgarnitur, en: Crankset, fr: Pédalier complet, it: Guarnitura, es: Juego de bielas}
+        - {de: Kettenradgarnitur, en: Chainset, fr: Ensemble pédalier, it: Guarnitura completa, es: Conjunto de bielas}
+        - {de: Kurbeln, en: Cranks, fr: Bras de manivelle, it: Bracci pedivella, es: Brazos de biela}
     label_de: Kurbelarme
     labels: {de: Kurbelarme, en: Crank arms, fr: Manivelles, it: Pedivelle, es: Bielas}
     attribute_keys: [material, dimensions]
   - key: bike.chainring
+    usage: wear
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.crank_arms]
+      synonyms:
+        - {de: Kettenblätter, en: Chainrings, fr: Plateaux, it: Corone, es: Platos}
+        - {de: Kettenringe, en: Chain ring, fr: Plateau de pédalier, it: Corona anteriore, es: Plato delantero}
+        - {de: Kettenring, en: Chain rings, fr: Plateaux de pédalier, it: Corone anteriori, es: Platos delanteros}
     label_de: Kettenblatt
     labels: {de: Kettenblatt, en: Chainring, fr: Plateau, it: Corona, es: Plato}
     attribute_keys: [teeth_count]
   - key: bike.bottom_bracket
+    usage: wear
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Innenlager, en: Bottom brackets, fr: Axe de pédalier, it: Movimento centrale della bici, es: Eje de pedalier}
     label_de: Tretlager
     labels: {de: Tretlager, en: Bottom bracket, fr: Boîtier de pédalier, it: Movimento centrale, es: Pedalier}
     attribute_keys: [bike.bottom_bracket_standard, bike.bottom_bracket, dimensions]
+    hidden_attribute_keys: [bike.bottom_bracket]
   - key: bike.cassette
+    usage: wear
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.hub, bike.freehub_body]
+      icon: cassette
+      synonyms:
+        - {de: Zahnkranzpaket, en: Cassette sprockets, fr: Cassette de pignons, it: Pacco pignoni, es: Piñones}
+        - {de: Zahnkranz, en: Rear sprockets, fr: Pignons, it: Pignoni, es: Piñón}
+        - {de: Ritzelpaket, en: Sprocket cassette, fr: Cassette arrière, it: Cassetta posteriore, es: Cassette}
     label_de: Kassette
     labels: {de: Kassette, en: Cassette, fr: Cassette, it: Cassetta, es: Casete}
     attribute_keys: [teeth_count]
   - key: bike.chain
+    usage: wear
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: chain
+      speed_attribute: bike.speeds
+      rotation_measurement: chain_elongation
+      synonyms:
+        - {de: Fahrradkette, en: Drive chain, fr: Chaîne de vélo, it: Catena della bici, es: Cadena de bicicleta}
+        - {de: Ketten, en: Chains, fr: Chaînes, it: Catene, es: Cadenas}
+      measurements:
+        - key: chain_elongation
+          labels: {de: Längung, en: Elongation, fr: Allongement, it: Allungamento, es: Elongación}
+          unit_group: percent
+          unit: "%"
+          direction: increasing
     label_de: Kette
     labels: {de: Kette, en: Chain, fr: Chaîne, it: Catena, es: Cadena}
-    attribute_keys: [dimensions]
+    attribute_keys: [dimensions, bike.speeds]
   - key: bike.belt
+    usage: wear
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: belt
+      synonyms:
+        - {de: Zahnriemen, en: Drive belt, fr: Courroie de transmission, it: Cinghia di trasmissione, es: Correa de transmisión}
     label_de: Riemen
     labels: {de: "Riemen", en: "Belt", fr: "Courroie", it: "Cinghia", es: "Correa"}
     # Use bike.belt_profile for the interface specification; free-text system_name
     # (on the base gear item) captures any vendor product name.
     attribute_keys: [bike.belt_profile, teeth_count, dimensions]
   - key: bike.pedals
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.crank_arms]
+      icon: pedals
+      synonyms:
+        - {de: Pedal, en: Pedal, fr: Pédale, it: Pedale, es: Pedal}
     label_de: Pedale
     labels: {de: Pedale, en: Pedals, fr: Pédales, it: Pedali, es: Pedales}
+    attribute_keys: [bike.pedal_type]
+  - key: bike.power_meter
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.crank_arms]
+      icon: power_meter
+      synonyms:
+        - {de: Wattmesser, en: Wattmeter, fr: Wattmètre, it: Wattmetro, es: Vatímetro}
+        - {de: Powermeter, en: Powermeter, fr: Capteur de watts, it: Sensore di potenza, es: Medidor de vatios}
+    label_de: Leistungsmesser
+    labels: {de: Leistungsmesser, en: Power meter, fr: Capteur de puissance, it: Misuratore di potenza, es: Medidor de potencia}
+    attribute_keys: [bike.power_meter_position, bike.power_meter_sides, bike.power_meter_supply]
   - key: bike.rear_derailleur
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Hintere Kettenschaltung, en: Rear mech, fr: Dérailleur AR, it: Deragliatore posteriore, es: Desviador trasero}
     label_de: Schaltwerk
     labels: {de: Schaltwerk, en: Rear derailleur, fr: Dérailleur arrière, it: Cambio posteriore, es: Cambio trasero}
   - key: bike.front_derailleur
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Vordere Kettenschaltung, en: Front mech, fr: Dérailleur AV, it: Cambio anteriore, es: Cambio delantero}
     label_de: Umwerfer
     labels: {de: Umwerfer, en: Front derailleur, fr: Dérailleur avant, it: Deragliatore anteriore, es: Desviador delantero}
     attribute_keys: [bike.front_derailleur_mount]
   - key: bike.shift_lever
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Schaltgriff, en: Shifter, fr: Manette de vitesses, it: Comando cambio, es: Mando de cambio}
+        - {de: Schaltgriffe, en: Shifters, fr: Manettes de vitesses, it: Comandi cambio, es: Mandos de cambio}
     label_de: Schalthebel
     labels: {de: "Schalthebel", en: "Shift lever", fr: "Levier de vitesses", it: "Leva cambio", es: "Palanca de cambio"}
     attribute_keys: [position.left_right, bike.shifting_type, quantity]
   - key: bike.trigger
+    group: drive
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Trigger, en: Trigger, fr: Trigger, it: Trigger, es: Trigger}
     label_de: Trigger
-    labels: {de: "Trigger", en: "Trigger", fr: "Trigger", it: "Trigger", es: "Trigger"}
+    labels: {de: Trigger, en: Trigger shifter, fr: Manette à gâchette, it: Comando trigger, es: Mando de gatillo}
     attribute_keys: [position.left_right, bike.shifting_type]
   - key: bike.jockey_wheels
+    usage: wear
+    group: drive
+    workshop: *bike_part
     label_de: Schaltröllchen
     labels: {de: "Schaltröllchen", en: "Jockey wheels", fr: "Galets de dérailleur", it: "Rotelline cambio", es: "Roldanas de cambio"}
     attribute_keys: [teeth_count, bike.derailleur_pulley_bearing, quantity]
   - key: bike.chain_guide
+    group: drive
+    workshop: *bike_part
     label_de: Kettenführung
     labels: {de: "Kettenführung", en: "Chain guide", fr: "Guide-chaîne", it: "Guidacatena", es: "Guía de cadena"}
     attribute_keys: [bike.chain_guide_mount]
   - key: bike.bashguard
+    group: drive
+    workshop: *bike_part
     label_de: Bashguard
     labels: {de: "Bashguard", en: "Bashguard", fr: "Bashguard", it: "Bashguard", es: "Bashguard"}
     attribute_keys: [bike.bashguard_mount]
   - key: bike.bowden_cable
+    usage: wear
+    group: cockpit
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Bowdenzüge, en: Bowden cables, fr: Câbles Bowden, it: Cavi Bowden, es: Cables Bowden}
+        - {de: Schaltzug, en: Shift cable, fr: Câble de dérailleur, it: Cavo cambio, es: Cable de cambio}
+        - {de: Schaltzüge, en: Shift cables, fr: Câbles de dérailleur, it: Cavi cambio, es: Cables de cambio}
+        - {de: Bremszug, en: Brake cable, fr: Câble de frein, it: Cavo freno, es: Cable de freno}
+        - {de: Bremszüge, en: Brake cables, fr: Câbles de frein, it: Cavi freno, es: Cables de freno}
+        - {de: Züge, en: Cables, fr: Câbles, it: Cavi, es: Cables}
     label_de: Bowdenzug
     labels: {de: "Bowdenzug", en: "Bowden cable", fr: "Câble Bowden", it: "Cavo Bowden", es: "Cable Bowden"}
-    attribute_keys: [bike.cable_function, bike.axle_length_mm, dimensions]
+    attribute_keys: [bike.cable_function, bike.axle_length_mm, dimensions, bike.cable_length_mm]
+    hidden_attribute_keys: [bike.axle_length_mm]
   - key: bike.cable_housing
+    usage: wear
+    group: cockpit
+    workshop: *bike_part
     label_de: Zughülle
     labels: {de: "Zughülle", en: "Cable housing", fr: "Gaine de câble", it: "Guaina cavo", es: "Funda de cable"}
-    attribute_keys: [bike.cable_function, bike.cable_housing_diameter_mm, bike.axle_length_mm, dimensions]
+    attribute_keys: [bike.cable_function, bike.cable_housing_diameter_mm, bike.axle_length_mm, dimensions, bike.cable_length_mm]
+    hidden_attribute_keys: [bike.axle_length_mm, dimensions]
   # ---- Bike: wheels & tires ----
   - key: bike.rim
+    group: wheels
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: rim
+      synonyms:
+        - {de: Felgen, en: Rims, fr: Jantes, it: Cerchi, es: Llantas}
     label_de: Felge
     labels: {de: Felge, en: Rim, fr: Jante, it: Cerchio, es: Llanta}
     attribute_keys: [position.front_rear, bike.wheel_size, dimensions, material]
   - key: bike.wheel
+    group: wheels
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: wheel
+      synonyms:
+        - {de: Vorderrad, en: Front wheel, fr: Roue avant, it: Ruota anteriore, es: Rueda delantera}
+        - {de: Hinterrad, en: Rear wheel, fr: Roue arrière, it: Ruota posteriore, es: Rueda trasera}
+        - {de: Laufräder, en: Wheels, fr: Roues, it: Ruote, es: Ruedas}
+        - {de: Laufradsatz, en: Wheelset, fr: Paire de roues, it: Coppia di ruote, es: Juego de ruedas}
     label_de: Laufrad
     labels: {de: Laufrad, en: Wheel, fr: Roue, it: Ruota, es: Rueda}
     attribute_keys: [position.front_rear, bike.wheel_size]
   - key: bike.hub
+    group: wheels
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: hub
+      synonyms:
+        - {de: Naben, en: Hubs, fr: Moyeux, it: Mozzi, es: Bujes}
+        - {de: Vordernabe, en: Front hub, fr: Moyeu avant, it: Mozzo anteriore, es: Buje delantero}
+        - {de: Vorderradnabe, en: Front wheel hub, fr: Moyeu de roue avant, it: Mozzo ruota anteriore, es: Buje de rueda delantera}
+        - {de: Hinterradnabe, en: Rear wheel hub, fr: Moyeu de roue arrière, it: Mozzo ruota posteriore, es: Buje de rueda trasera}
+        - {de: Hinternabe, en: Rear hub, fr: Moyeu arrière, it: Mozzo posteriore, es: Buje trasero}
     label_de: Nabe
     labels: {de: Nabe, en: Hub, fr: Moyeu, it: Mozzo, es: Buje}
     attribute_keys: [position.front_rear, axle_standard]
   - key: bike.freehub_body
+    group: wheels
+    workshop: *bike_part
     label_de: Freilaufkörper
     labels: {de: "Freilaufkörper", en: "Freehub body", fr: "Corps de roue libre", it: "Corpetto ruota libera", es: "Núcleo"}
     attribute_keys: [bike.cassette_freehub, bike.freehub_ratchet_description, bike.freehub_engagement_teeth]
   - key: bike.spoke
+    group: wheels
+    workshop:
+      behavior: set
+      scopes: [bike]
+      icon: spoke
+      quantity_attribute: quantity
     label_de: Speichen
     labels: {de: "Speichen", en: "Spokes", fr: "Rayons", it: "Raggi", es: "Radios"}
     attribute_keys: [position.front_rear, bike.spoke_type, bike.spoke_length_mm, quantity]
   - key: bike.spoke_nipple
+    group: wheels
+    workshop: *bike_part
     label_de: Speichennippel
     labels: {de: "Speichennippel", en: "Spoke nipple", fr: "Écrou de rayon", it: "Nipplo raggio", es: "Cabecilla de radio"}
     attribute_keys: [bike.nipple_material, dimensions, quantity]
   - key: bike.rim_tape
+    usage: wear
+    group: wheels
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.rim]
+      icon: rim_tape
+      # Tape is a wear part and is rarely refitted to another rim.
+      removal_default: retire
+      synonyms:
+        - {de: Dichtband, en: Tubeless tape, fr: Ruban tubeless, it: Nastro tubeless, es: Cinta tubeless}
     label_de: Felgenband
     labels: {de: "Felgenband", en: "Rim tape", fr: "Fond de jante", it: "Nastro cerchio", es: "Fondo de llanta"}
     attribute_keys: [position.front_rear, bike.rim_tape_type, bike.rim_tape_width_mm, bike.wheel_size]
   - key: bike.front_tire
+    hidden: true
+    workshop:
+      synonyms:
+        - {de: Vorderer Reifen, en: Front tyre, fr: Pneumatique avant, it: Copertone anteriore, es: Cubierta delantera}
+        - {de: Vordere Reifen, en: Front tires, fr: Pneus avant, it: Pneumatici anteriori, es: Neumáticos delanteros}
     label_de: Vorderreifen
     labels: {de: Vorderreifen, en: Front tire, fr: Pneu avant, it: Pneumatico anteriore, es: Neumático delantero}
     parent_key: bike.tire
     attribute_keys: [position, dimensions]
+    hidden_attribute_keys: [position]
   - key: bike.rear_tire
+    hidden: true
+    workshop:
+      synonyms:
+        - {de: Hinterer Reifen, en: Rear tyre, fr: Pneumatique arrière, it: Copertone posteriore, es: Cubierta trasera}
+        - {de: Hintere Reifen, en: Rear tires, fr: Pneus arrière, it: Pneumatici posteriori, es: Neumáticos traseros}
     label_de: Hinterreifen
     labels: {de: Hinterreifen, en: Rear tire, fr: Pneu arrière, it: Pneumatico posteriore, es: Neumático trasero}
     parent_key: bike.tire
     attribute_keys: [position, dimensions]
+    hidden_attribute_keys: [position]
   - key: bike.tire
+    usage: wear
+    group: wheels
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.rim]
+      icon: tire
+      # Rubber ages with time, whatever the distance.
+      ages: true
+      synonyms:
+        - {de: Mantel, en: Tyre, fr: Pneumatique, it: Copertone, es: Cubierta}
+        - {de: Fahrradreifen, en: Tires, fr: Pneus, it: Pneumatici, es: Neumáticos}
+        - {de: Mäntel, en: Tyres, fr: Pneumatiques, it: Copertoni, es: Cubiertas}
+      measurements:
+        - key: tread_depth
+          labels: {de: Profiltiefe, en: Tread depth, fr: Profondeur de sculpture, it: Profondità del battistrada, es: Profundidad del dibujo}
+          unit_group: length
+          unit: mm
+          direction: decreasing
+      tasks:
+        - key: inspect
+          labels: {de: Prüfen, en: Inspect, fr: Contrôler, it: Controllare, es: Inspeccionar}
+          conditions: [{metric: moving_time_s, limit: 108000}]
     label_de: Reifen
     labels: {de: Reifen, en: Tire, fr: Pneu, it: Pneumatico, es: Neumático}
     subtype_keys: [bike.front_tire, bike.rear_tire]
     attribute_keys: [position.front_rear, dimensions]
   - key: bike.tube
+    usage: wear
+    group: wheels
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: tube
+      synonyms:
+        - {de: Fahrradschlauch, en: Inner tube, fr: Chambre à air de vélo, it: "Camera d'aria bici", es: Cámara de aire}
+        - {de: Schläuche, en: Tubes, fr: Chambres à air, it: "Camere d'aria", es: Cámaras}
+        - {de: Fahrradschläuche, en: Inner tubes, fr: Chambres à air de vélo, it: "Camere d'aria bici", es: Cámaras de aire}
     label_de: Schlauch
     labels: {de: Schlauch, en: Tube, fr: Chambre à air, it: Camera d'aria, es: Cámara}
-    attribute_keys: [position.front_rear, bike.wheel_size]
+    attribute_keys: [position.front_rear, bike.wheel_size, valve_type, dimensions]
   - key: bike.valve
+    group: wheels
+    workshop: {behavior: reusable, scopes: [bike], mounts_on: [bike.rim, bike.tube]}
     label_de: Ventil
     labels: {de: Ventil, en: Valve, fr: Valve, it: Valvola, es: Válvula}
     attribute_keys: [position.front_rear, valve_type, dimensions]
   # ---- Bike: brakes ----
   - key: bike.brake_lever
+    group: brakes
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Bremsgriff, en: Brake levers, fr: Leviers de frein, it: Leve freno, es: Manetas de freno}
+        - {de: Bremsgriffe, en: Brake grips, fr: Poignées de frein, it: Leve dei freni, es: Palancas de freno}
     label_de: Bremshebel
     labels: {de: Bremshebel, en: Brake lever, fr: Levier de frein, it: Leva freno, es: Maneta de freno}
     attribute_keys: [position.left_right, brake_actuation]
   - key: bike.shift_brake_lever
+    group: cockpit
+    workshop: *bike_part
     label_de: Schalt-Bremshebel
     labels: {de: Schalt-Bremshebel, en: Shift/brake lever, fr: Levier frein/vitesse, it: Leva cambio/freno, es: Maneta cambio/freno}
     attribute_keys: [position.left_right, brake_actuation, bike.shifting_type, quantity]
   - key: bike.brake
+    group: brakes
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      icon: brake
+      synonyms:
+        - {de: Vorderradbremse, en: Front brake, fr: Frein avant, it: Freno anteriore, es: Freno delantero}
+        - {de: Hinterradbremse, en: Rear brake, fr: Frein arrière, it: Freno posteriore, es: Freno trasero}
+        - {de: Vordere Bremse, en: Front brakes, fr: Freins avant, it: Freni anteriori, es: Frenos delanteros}
+        - {de: Hintere Bremse, en: Rear brakes, fr: Freins arrière, it: Freni posteriori, es: Frenos traseros}
+        - {de: Bremsen, en: Brakes, fr: Freins, it: Freni, es: Frenos}
     label_de: Bremse
     labels: {de: Bremse, en: Brake, fr: Frein, it: Freno, es: Freno}
     attribute_keys: [position.front_rear, brake_type, brake_actuation]
   - key: bike.front_brake_pads
+    hidden: true
+    workshop:
+      synonyms:
+        - {de: Vordere Bremsbeläge, en: Front pads, fr: Plaquettes de frein avant, it: Pastiglie anteriori, es: Pastillas delanteras}
     label_de: Bremsbeläge vorne
     labels: {de: Bremsbeläge vorne, en: Front brake pads, fr: Plaquettes avant, it: Pastiglie freno anteriori, es: Pastillas de freno delanteras}
     parent_key: bike.brake_pads
     attribute_keys: [position]
+    hidden_attribute_keys: [position]
   - key: bike.rear_brake_pads
+    hidden: true
+    workshop:
+      synonyms:
+        - {de: Hintere Bremsbeläge, en: Rear pads, fr: Plaquettes de frein arrière, it: Pastiglie posteriori, es: Pastillas traseras}
     label_de: Bremsbeläge hinten
     labels: {de: Bremsbeläge hinten, en: Rear brake pads, fr: Plaquettes arrière, it: Pastiglie freno posteriori, es: Pastillas de freno traseras}
     parent_key: bike.brake_pads
     attribute_keys: [position]
+    hidden_attribute_keys: [position]
   - key: bike.brake_pads
+    usage: wear
+    group: brakes
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.brake]
+      icon: brake_pads
+      synonyms:
+        - {de: Bremsbelag, en: Brake pad, fr: Plaquette de frein, it: Pastiglia freno, es: Pastilla de freno}
+      # Wear depends on descents and weather, so pads are measured and inspected instead of replaced by distance.
+      measurements:
+        - key: pad_thickness
+          labels: {de: Belagstärke, en: Pad thickness, fr: Épaisseur de la garniture, it: Spessore della pastiglia, es: Grosor de la pastilla}
+          unit_group: length
+          unit: mm
+          direction: decreasing
+      tasks:
+        - key: inspect
+          labels: {de: Prüfen, en: Inspect, fr: Contrôler, it: Controllare, es: Inspeccionar}
+          conditions: [{metric: elapsed_days, limit: 90}]
     label_de: Bremsbeläge
     labels: {de: Bremsbeläge, en: Brake pads, fr: Plaquettes de frein, it: Pastiglie freno, es: Pastillas de freno}
     subtype_keys: [bike.front_brake_pads, bike.rear_brake_pads]
     attribute_keys: [position.front_rear, brake_pad_type, brake_pad_material]
   - key: bike.brake_rotor
+    usage: wear
+    group: brakes
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.hub]
+      icon: brake_rotor
+      synonyms:
+        - {de: Vordere Bremsscheibe, en: Front rotor, fr: Disque avant, it: Disco anteriore, es: Disco delantero}
+        - {de: Hintere Bremsscheibe, en: Rear rotor, fr: Disque arrière, it: Disco posteriore, es: Disco trasero}
+        - {de: Bremsscheiben, en: Brake rotors, fr: Disques de frein, it: Dischi freno, es: Discos de freno}
+        - {de: Vordere Bremsscheiben, en: Front rotors, fr: Disques avant, it: Dischi anteriori, es: Discos delanteros}
+        - {de: Hintere Bremsscheiben, en: Rear rotors, fr: Disques arrière, it: Dischi posteriori, es: Discos traseros}
     label_de: Bremsscheibe
     labels: {de: Bremsscheibe, en: Brake rotor, fr: Disque de frein, it: Disco freno, es: Disco de freno}
-    attribute_keys: [position.front_rear, dimensions]
+    attribute_keys: [position.front_rear, dimensions, bike.brake_disc_diameter_mm]
+    hidden_attribute_keys: [dimensions]
   - key: bike.brake_hose
+    group: brakes
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Bremsleitungen, en: Brake hoses, fr: Durites de frein, it: Tubi freno, es: Latiguillos de freno}
+        - {de: Bremsschlauch, en: Brake line, fr: Durite hydraulique, it: Tubo idraulico del freno, es: Tubo hidráulico de freno}
     label_de: Bremsleitung
     labels: {de: Bremsleitung, en: Brake hose, fr: Durite de frein, it: Tubo freno, es: Latiguillo de freno}
-    attribute_keys: [position.front_rear, bike.brake_line_type, bike.axle_length_mm, dimensions]
+    attribute_keys: [position.front_rear, bike.brake_line_type, bike.axle_length_mm, dimensions, bike.cable_length_mm]
+    hidden_attribute_keys: [bike.axle_length_mm]
   # ---- Bike: cockpit ----
   - key: bike.handlebar
+    group: cockpit
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      mounts_on: [bike.stem]
+      icon: handlebar
+      synonyms:
+        - {de: Fahrradlenker, en: Handlebars, fr: Guidon, it: Manubri, es: Manillares}
     label_de: Lenker
     labels: {de: Lenker, en: Handlebar, fr: Cintre, it: Manubrio, es: Manillar}
     attribute_keys: [handlebar_type, material, handlebar_width_mm, handlebar_rise_mm, handlebar_backsweep_deg]
   - key: bike.stem
+    group: cockpit
+    workshop: *bike_part
     label_de: Vorbau
     labels: {de: Vorbau, en: Stem, fr: Potence, it: Attacco manubrio, es: Potencia}
     attribute_keys: [dimensions, material]
   - key: bike.grips
+    usage: wear
+    group: cockpit
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Griff, en: Grip, fr: Poignée, it: Manopola, es: Puño}
+        - {de: Lenkergriffe, en: Handlebar grips, fr: Poignées de guidon, it: Manopole del manubrio, es: Puños de manillar}
     label_de: Griffe
     labels: {de: Griffe, en: Grips, fr: Poignées, it: Manopole, es: Puños}
     attribute_keys: [bike.grips_type, bike.grips_length_mm]
   - key: bike.handlebar_tape
+    usage: wear
+    group: cockpit
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Lenkerbänder, en: Handlebar tape, fr: Guidoline, it: Nastri manubrio, es: Cintas de manillar}
     label_de: Lenkerband
     labels: {de: Lenkerband, en: Bar tape, fr: Ruban de cintre, it: Nastro manubrio, es: Cinta de manillar}
     attribute_keys: [bike.bar_tape_material, bike.bar_tape_thickness_mm]
   - key: bike.bar_ends
+    group: cockpit
+    workshop: *bike_part
     label_de: Lenkerhörnchen
     labels: {de: "Lenkerhörnchen", en: "Bar ends", fr: "Embouts de cintre", it: "Appendici manubrio", es: "Acoples de manillar"}
   # ---- Bike: saddle & seatpost ----
   - key: bike.saddle
+    group: seat
+    workshop: {behavior: reusable, scopes: [bike], mounts_on: [bike.seatpost, bike.suspension_seatpost, bike.dropper_post], icon: saddle}
     label_de: Sattel
     labels: {de: Sattel, en: Saddle, fr: Selle, it: Sella, es: Sillín}
   - key: bike.seatpost
+    group: seat
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Sattelstützen, en: Seat post, fr: Tiges de selle, it: Reggisella bici, es: Tija de sillín}
     label_de: Sattelstütze
     labels: {de: Sattelstütze, en: Seatpost, fr: Tige de selle, it: Reggisella, es: Tija}
     attribute_keys: [bike.seatpost_diameter_mm, dimensions, material]
   - key: bike.suspension_seatpost
+    group: seat
+    workshop: *bike_part
     label_de: Gefederte Sattelstütze
     labels: {de: "Gefederte Sattelstütze", en: "Suspension seatpost", fr: "Tige de selle suspendue", it: "Reggisella ammortizzato", es: "Tija con suspensión"}
     attribute_keys: [bike.seatpost_diameter_mm, suspension_travel, bike.suspension_seatpost_mechanism, dimensions, material]
   - key: bike.dropper_post
-    label_de: Dropperpost
-    labels: {de: "Dropperpost", en: "Dropperpost", fr: "Dropperpost", it: "Dropperpost", es: "Dropperpost"}
+    group: seat
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Dropperpost, en: Dropperpost, fr: Dropperpost, it: Dropperpost, es: Dropperpost}
+    label_de: Absenkbare Sattelstütze
+    labels: {de: Absenkbare Sattelstütze, en: Dropper post, fr: Tige de selle télescopique, it: Reggisella telescopico, es: Tija telescópica}
     # suspension_travel removed: a dropper post has no suspension, only a mechanical drop hub.
     attribute_keys: [bike.seatpost_diameter_mm, bike.dropper_travel_mm, bike.dropper_actuation, bike.dropper_air_pressure_psi, dimensions]
   - key: bike.seat_clamp
+    group: seat
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Sattelstützenklemme, en: Seatpost clamp, fr: Collier de tige de selle, it: Morsetto reggisella, es: Abrazadera de tija}
     label_de: Sattelklemme
-    labels: {de: "Sattelklemme", en: "Sattelklemme", fr: "Sattelklemme", it: "Sattelklemme", es: "Sattelklemme"}
+    labels: {de: Sattelklemme, en: Seat clamp, fr: Collier de selle, it: Collarino reggisella, es: Abrazadera de sillín}
     attribute_keys: [bike.seat_clamp_diameter_mm, bike.seat_clamp_type]
   # ---- Bike: electronics (e-bike & electronic shifting) ----
   - key: bike.motor
+    group: electric
+    workshop: *bike_part
     label_de: Motor
-    labels: {de: "Motor", en: "engine", fr: "moteur", it: "motore", es: "motor"}
+    labels: {de: Motor, en: Motor, fr: Moteur, it: Motore, es: Motor}
     attribute_keys: [ebike.motor_position, voltage_v, energy_wh]
   - key: bike.battery
+    group: electric
+    workshop: *bike_part
     label_de: Akku
     labels: {de: "Akku", en: "Battery", fr: "Batterie", it: "Batteria", es: "Batería"}
     attribute_keys: [ebike.battery_role, voltage_v, energy_wh]
   - key: bike.display
+    group: electric
+    workshop: *bike_part
     label_de: Display
     labels: {de: "Display", en: "Display", fr: "Display", it: "Display", es: "Display"}
+    attribute_keys: [ebike.display_mount, ebike.display_connection]
   - key: bike.remote
-    label_de: Remote-Einheit
-    labels: {de: "Remote-Einheit", en: "Remote unit", fr: "Commande déportée", it: "Unità remota", es: "Unidad remota"}
+    group: electric
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Remote-Einheit, en: Remote unit, fr: Commande déportée, it: Unità remota, es: Unidad remota}
+    label_de: Bedieneinheit
+    labels: {de: Bedieneinheit, en: Control unit, fr: Commande au guidon, it: Comando al manubrio, es: Mando de control}
+    attribute_keys: [ebike.remote_position]
   - key: bike.speed_sensor
+    group: electric
+    workshop: *bike_part
     label_de: Geschwindigkeitssensor
     labels: {de: "Geschwindigkeitssensor", en: "Speed sensor", fr: "Capteur de vitesse", it: "Sensore velocità", es: "Sensor de velocidad"}
+    attribute_keys: [ebike.sensor_position]
   - key: bike.spoke_magnet
+    group: electric
+    workshop: *bike_part
     label_de: Speichenmagnet
     labels: {de: "Speichenmagnet", en: "Spoke magnet", fr: "Aimant de rayon", it: "Magnete raggio", es: "Imán de radio"}
+    attribute_keys: [ebike.spoke_magnet_position]
   - key: bike.charge_port
+    group: electric
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Ladeanschluss, en: Charge port, fr: Port de charge, it: Porta di ricarica, es: Puerto de carga}
     label_de: Ladebuchse
-    labels: {de: "Ladebuchse", en: "Charge port", fr: "Port de charge", it: "Porta di ricarica", es: "Puerto de carga"}
+    labels: {de: Ladebuchse, en: Charging port, fr: Prise de charge, it: Presa di ricarica, es: Toma de carga}
   - key: bike.wiring_harness
+    group: electric
+    workshop: *bike_part
     label_de: Kabelbaum
     labels: {de: "Kabelbaum", en: "Wiring harness", fr: "Faisceau de câbles", it: "Cablaggio", es: "Cableado"}
   - key: bike.shifting_battery
+    group: electric
+    workshop: *bike_part
     label_de: Schaltungsakku
     labels: {de: "Schaltungsakku", en: "Shifting battery", fr: "Batterie de transmission", it: "Batteria cambio", es: "Batería de cambio"}
-    attribute_keys: [voltage_v, energy_wh]
+    attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   - key: bike.lighting_battery
+    group: electric
+    workshop: *bike_part
     label_de: Beleuchtungsakku
     labels: {de: "Beleuchtungsakku", en: "Lighting battery", fr: "Batterie d’éclairage", it: "Batteria luci", es: "Batería de luces"}
-    attribute_keys: [voltage_v, energy_wh]
+    attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   # ---- E-bike specific component types (Step 2Z-A) ----
   - key: ebike.display
-    label_de: E-Bike Display
-    labels: {de: "E-Bike Display", en: "E-Bike Display", fr: "E-Bike Display", it: "E-Bike Display", es: "E-Bike Display"}
+    group: electric
+    hidden: true
+    workshop: *bike_part
+    label_de: E-Bike-Display
+    labels: {de: E-Bike-Display, en: E-bike display, fr: Écran de VAE, it: Display per e-bike, es: Pantalla de bicicleta eléctrica}
     attribute_keys: [ebike.display_mount, ebike.display_connection]
   - key: ebike.remote
-    label_de: E-Bike Remote
-    labels: {de: "E-Bike Remote", en: "E-Bike Remote", fr: "E-Bike Remote", it: "E-Bike Remote", es: "E-Bike Remote"}
+    group: electric
+    hidden: true
+    workshop: *bike_part
+    label_de: E-Bike-Bedieneinheit
+    labels: {de: E-Bike-Bedieneinheit, en: E-bike control unit, fr: Commande de VAE, it: Comando per e-bike, es: Mando de bicicleta eléctrica}
     attribute_keys: [ebike.remote_position]
   - key: ebike.speed_sensor
+    group: electric
+    hidden: true
+    workshop: *bike_part
     label_de: Geschwindigkeitssensor (E-Bike)
-    labels: {de: "Geschwindigkeitssensor (E-Bike)", en: "Geschwindigkeitssensor (E-Bike)", fr: "Geschwindigkeitssensor (E-Bike)", it: "Geschwindigkeitssensor (E-Bike)", es: "Geschwindigkeitssensor (E-Bike)"}
+    labels: {de: Geschwindigkeitssensor (E-Bike), en: Speed sensor (e-bike), fr: Capteur de vitesse (VAE), it: Sensore velocità (e-bike), es: Sensor de velocidad (bicicleta eléctrica)}
     attribute_keys: [ebike.sensor_position]
   - key: ebike.spoke_magnet
+    group: electric
+    hidden: true
+    workshop: *bike_part
     label_de: Speichenmagnet (E-Bike)
-    labels: {de: "Speichenmagnet (E-Bike)", en: "Speichenmagnet (E-Bike)", fr: "Speichenmagnet (E-Bike)", it: "Speichenmagnet (E-Bike)", es: "Speichenmagnet (E-Bike)"}
+    labels: {de: Speichenmagnet (E-Bike), en: Spoke magnet (e-bike), fr: Aimant de rayon (VAE), it: Magnete raggio (e-bike), es: Imán de radio (bicicleta eléctrica)}
     attribute_keys: [ebike.spoke_magnet_position]
   - key: ebike.charging_port
+    group: electric
+    hidden: true
+    workshop: *bike_part
     label_de: Ladebuchse (E-Bike)
-    labels: {de: "Ladebuchse (E-Bike)", en: "Ladebuchse (E-Bike)", fr: "Ladebuchse (E-Bike)", it: "Ladebuchse (E-Bike)", es: "Ladebuchse (E-Bike)"}
+    labels: {de: Ladebuchse (E-Bike), en: Charging port (e-bike), fr: Prise de charge (VAE), it: Presa di ricarica (e-bike), es: Toma de carga (bicicleta eléctrica)}
     attribute_keys: [dimensions]
   - key: ebike.cable_harness
+    group: electric
+    hidden: true
+    workshop: *bike_part
     label_de: Kabelbaum (E-Bike)
-    labels: {de: "Kabelbaum (E-Bike)", en: "Kabelbaum (E-Bike)", fr: "Kabelbaum (E-Bike)", it: "Kabelbaum (E-Bike)", es: "Kabelbaum (E-Bike)"}
+    labels: {de: Kabelbaum (E-Bike), en: Wiring harness (e-bike), fr: Faisceau de câbles (VAE), it: Cablaggio (e-bike), es: Cableado (bicicleta eléctrica)}
     attribute_keys: [bike.axle_length_mm, dimensions]
   - key: ebike.shifting_battery
+    group: electric
+    hidden: true
+    workshop: *bike_part
     label_de: Schaltungsakku (E-Bike)
-    labels: {de: "Schaltungsakku (E-Bike)", en: "Schaltungsakku (E-Bike)", fr: "Schaltungsakku (E-Bike)", it: "Schaltungsakku (E-Bike)", es: "Schaltungsakku (E-Bike)"}
+    labels: {de: Schaltungsakku (E-Bike), en: Shifting battery (e-bike), fr: Batterie de transmission (VAE), it: Batteria cambio (e-bike), es: Batería de cambio (bicicleta eléctrica)}
     attribute_keys: [voltage_v, energy_wh]
   - key: ebike.lighting_battery
+    group: electric
+    hidden: true
+    workshop: *bike_part
     label_de: Beleuchtungsakku (E-Bike)
-    labels: {de: "Beleuchtungsakku (E-Bike)", en: "Beleuchtungsakku (E-Bike)", fr: "Beleuchtungsakku (E-Bike)", it: "Beleuchtungsakku (E-Bike)", es: "Beleuchtungsakku (E-Bike)"}
+    labels: {de: Beleuchtungsakku (E-Bike), en: Lighting battery (e-bike), fr: Batterie d’éclairage (VAE), it: Batteria luci (e-bike), es: Batería de luces (bicicleta eléctrica)}
     attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   # ---- Bike: accessories ----
   - key: bike.rack
+    group: equipment
+    workshop: *bike_part
     label_de: Gepäckträger
     labels: {de: Gepäckträger, en: Rack, fr: Porte-bagages, it: Portapacchi, es: Portaequipajes}
     attribute_keys: [bike.rack_position, bike.max_load_kg, bike.rack_attachment]
   - key: bike.fenders
+    group: equipment
+    workshop: *bike_part
     label_de: Schutzbleche
     labels: {de: Schutzbleche, en: Fenders, fr: Garde-boue, it: Parafanghi, es: Guardabarros}
     attribute_keys: [bike.fender_position, bike.fender_width_mm, bike.fender_mounting]
   - key: bike.kickstand
+    group: equipment
+    workshop: *bike_part
     label_de: Ständer
     labels: {de: Ständer, en: Kickstand, fr: Béquille, it: Cavalletto, es: Pata de cabra}
     attribute_keys: [bike.kickstand_type, bike.kickstand_mount, bike.max_load_kg]
   - key: bike.light
+    group: electric
+    workshop: *bike_part
     label_de: Licht
     labels: {de: Licht, en: Light, fr: Éclairage, it: Luce, es: Luz}
     attribute_keys: [position.front_rear, bike.light_power_source, brightness_lumens, road_legal]
   - key: bike.dynamo
+    group: electric
+    workshop:
+      behavior: reusable
+      scopes: [bike]
+      synonyms:
+        - {de: Dynamo, en: Dynamo, fr: Dynamo, it: Dynamo, es: Dynamo}
     label_de: Dynamo
-    labels: {de: "Dynamo", en: "Dynamo", fr: "Dynamo", it: "Dynamo", es: "Dynamo"}
+    labels: {de: Dynamo, en: Dynamo, fr: Dynamo, it: Dinamo, es: Dinamo}
     attribute_keys: [bike.dynamo_type, voltage_v, power_w]
   - key: bike.bell
+    group: equipment
+    workshop: *bike_part
     label_de: Klingel
     labels: {de: Klingel, en: Bell, fr: Sonnette, it: Campanello, es: Timbre}
     attribute_keys: [bike.bell_mount]
   - key: bike.chain_guard
+    group: equipment
+    workshop: *bike_part
     label_de: Kettenschutz
     labels: {de: "Kettenschutz", en: "Chain guard", fr: "Carter de chaîne", it: "Paracatena", es: "Cubrecadena"}
     attribute_keys: [bike.chain_guard_type]
   - key: bike.training_wheels
+    group: equipment
+    workshop: *bike_part
     label_de: Stützräder
     labels: {de: "Stützräder", en: "Training wheels", fr: "Roulettes", it: "Rotelle", es: "Ruedas auxiliares"}
     attribute_keys: [bike.training_wheel_size_inch, bike.training_wheel_attachment]
   - key: bike.tubeless_sealant
-    label_de: Tubeless Milch
-    labels: {de: "Tubeless Milch", en: "Tubeless Milch", fr: "Tubeless Milch", it: "Tubeless Milch", es: "Tubeless Milch"}
+    usage: consumable
+    group: wheels
+    workshop:
+      behavior: fill
+      scopes: [bike]
+      icon: tubeless_sealant
+      # The fill dries out over time.
+      ages: true
+      quantity_attribute: volume
+      source_gear_type: bike.consumable.tire_sealant
+      synonyms:
+        - {de: Tubeless Milch, en: Sealant fluid, fr: Liquide préventif, it: Liquido sigillante, es: Líquido sellante}
+      tasks:
+        - key: check_level
+          labels: {de: Füllstand prüfen, en: Check level, fr: Vérifier le niveau, it: Controllare il livello, es: Comprobar el nivel}
+          conditions: [{metric: elapsed_days, limit: 90}]
+    label_de: Dichtmilch
+    labels: {de: Dichtmilch, en: Tubeless sealant, fr: Préventif tubeless, it: Sigillante tubeless, es: Sellante tubeless}
     attribute_keys: [quantity, volume]
   # ---- Special bike component types (Step 2X) ----
   # Unicycle parts — gated to gear_types with parent bike.unicycle
@@ -2511,31 +3300,123 @@ component_types:
     labels: {de: "Unicycle-Gabel/Rahmen", en: "Unicycle fork/frame", fr: "Fourche/cadre de monocycle", it: "Forcella/telaio monociclo", es: "Horquilla/cuadro de monociclo"}
     parent_key: bike.frame
     attribute_keys: [bike.wheel_size, material, serial_number]
+    hidden_attribute_keys: [bike.frame_type, bike.frame_design, bike.frame_material, bike.wheel_size_front, bike.wheel_size_rear, bike.frame_size_alpha, bike.frame_size_cm, bike.cable_routing, bike.rear_axle_standard, bike.bottom_bracket_standard, bike.headtube_type, bike.front_derailleur_mount, bike.max_chainring_teeth, shock_mount, bike.shock_eye_to_eye_mm, bike.shock_stroke_mm, bike.shock_hardware, bike.kickstand_mount, bike.rack_mount]
   - key: unicycle.hub
     label_de: Unicycle-Nabe
     labels: {de: "Unicycle-Nabe", en: "Unicycle hub", fr: "Moyeu de monocycle", it: "Mozzo monociclo", es: "Buje de monociclo"}
     parent_key: bike.hub
     attribute_keys: [axle_standard, dimensions]
+    hidden_attribute_keys: [position.front_rear]
   # Tandem parts
   - key: tandem.synchro_drive
+    group: drive
+    workshop: *bike_part
     label_de: Tandem-Synchronantrieb
     labels: {de: "Tandem-Synchronantrieb", en: "Tandem timing drive", fr: "Transmission de synchronisation tandem", it: "Trasmissione sincronizzata tandem", es: "Transmisión sincronizada de tándem"}
     attribute_keys: [dimensions]
   # Cargo parts
   - key: cargo.load_platform
+    group: equipment
+    workshop: *bike_part
     label_de: Ladefläche
     labels: {de: "Ladefläche", en: "Load platform", fr: "Plateforme de chargement", it: "Piattaforma di carico", es: "Plataforma de carga"}
     attribute_keys: [dimensions, material]
   # Recumbent parts
   - key: recumbent.seat
+    group: seat
+    workshop: *bike_part
     label_de: Liegerad-Sitz
     labels: {de: "Liegerad-Sitz", en: "Recumbent seat", fr: "Siège de vélo couché", it: "Sedile reclinato", es: "Asiento reclinado"}
     attribute_keys: [dimensions, material]
   # Trike parts
   - key: trike.axle
+    group: wheels
+    workshop: *bike_part
     label_de: Trike-Achse
     labels: {de: "Trike-Achse", en: "Trike axle", fr: "Axe de trike", it: "Asse trike", es: "Eje de triciclo"}
     attribute_keys: [axle_standard, dimensions]
+
+  - key: bike.individual_spoke
+    group: wheels
+    label_de: Einzelspeiche
+    labels: {de: Einzelspeiche, en: Individual spoke, fr: Rayon individuel, it: Raggio singolo, es: Radio individual}
+    workshop: {behavior: reusable, scopes: [bike], icon: spoke}
+    attribute_keys: [bike.spoke_type, bike.spoke_length_mm]
+  - key: shoes.insole
+    usage: wear
+    group: general
+    label_de: Einlegesohle
+    labels: {de: Einlegesohle, en: Insole, fr: Semelle intérieure, it: Soletta, es: Plantilla}
+    workshop:
+      behavior: reusable
+      icon: insole
+      scopes: [shoes]
+      metrics: [distance_m, activity_count]
+      synonyms:
+        - {de: Einlage, en: Footbed, fr: Semelle de propreté, it: Plantare, es: Plantilla interior}
+    attribute_keys: [shoes.size]
+  - key: shoes.laces
+    usage: wear
+    group: general
+    label_de: Schnürsenkel
+    labels: {de: Schnürsenkel, en: Shoelaces, fr: Lacets, it: Lacci, es: Cordones}
+    workshop: {behavior: reusable, icon: laces, scopes: [shoes]}
+    attribute_keys: [length_cm]
+  - key: ski.binding
+    group: general
+    label_de: Bindung
+    labels: {de: Bindung, en: Binding, fr: Fixation, it: Attacco, es: Fijación}
+    workshop: {behavior: reusable, icon: binding, scopes: [winter]}
+    attribute_keys: [ski.binding_type]
+  - key: ski.skin
+    usage: wear
+    group: general
+    label_de: Steigfell
+    labels: {de: Steigfell, en: Climbing skin, fr: Peau de montée, it: Pelle di foca, es: Piel de foca}
+    workshop:
+      behavior: reusable
+      icon: skin
+      scopes: [winter]
+      metrics: [elevation_gain_m, distance_m]
+      synonyms:
+        - {de: Skifell, en: Ski skin, fr: Peau de phoque, it: Pelle da sci, es: Piel de ascenso}
+    attribute_keys: [length_cm]
+  - key: watercraft.seat
+    group: general
+    label_de: Sitz
+    labels: {de: Sitz, en: Seat, fr: Siège, it: Sedile, es: Asiento}
+    workshop: {behavior: reusable, icon: seat, scopes: [water]}
+    attribute_keys: [material, dimensions]
+  - key: dive_mask.strap
+    group: general
+    label_de: Maskenband
+    labels: {de: Maskenband, en: Mask strap, fr: Sangle de masque, it: Cinghiolo della maschera, es: Correa de máscara}
+    workshop: {behavior: reusable, icon: strap, scopes: [diving]}
+  - key: climb.rope_bag
+    group: general
+    label_de: Seiltasche
+    labels: {de: Seiltasche, en: Rope bag, fr: Sac à corde, it: Sacco portacorda, es: Bolsa para cuerda}
+    workshop: {behavior: reusable, icon: bag, scopes: [climb]}
+  - key: apparel.liner
+    group: general
+    label_de: Innenfutter
+    labels: {de: Innenfutter, en: Liner, fr: Doublure, it: Fodera, es: Forro}
+    workshop: {behavior: reusable, icon: liner, scopes: [apparel]}
+  - key: other.case
+    group: general
+    label_de: Hülle
+    labels: {de: Hülle, en: Case, fr: Étui, it: Custodia, es: Funda}
+    workshop: {behavior: reusable, icon: case, scopes: [other]}
+  - key: other.insert
+    group: general
+    label_de: Einsatz
+    labels: {de: Einsatz, en: Insert, fr: Insert, it: Inserto, es: Inserto}
+    workshop: {behavior: reusable, icon: insert, scopes: [other]}
+  - key: other.accessory
+    group: general
+    label_de: Zubehör
+    labels: {de: Zubehör, en: Accessory, fr: Accessoire, it: Accessorio, es: Accesorio}
+    workshop: {behavior: reusable, icon: accessory, scopes: [climb, other]}
 
 gear_types:
   # ---- Bike hierarchy ----
@@ -2637,7 +3518,7 @@ gear_types:
 
   - key: bike.mtb
     label_de: Mountainbike
-    labels: {de: Mountainbike, en: Mountainbike, fr: Mountainbike, it: Mountainbike, es: Mountainbike}
+    labels: {de: Mountainbike, en: Mountain bike, fr: VTT, it: Mountain bike, es: Bicicleta de montaña}
     scope: bike
     parent_key: bike
     default_assignment_role_key: primary
@@ -2949,7 +3830,7 @@ gear_types:
 
   - key: bike.trekking
     label_de: Trekkingbike
-    labels: {de: "Trekkingbike", en: "Trekkingbike", fr: "Trekkingbike", it: "Trekkingbike", es: "Trekkingbike"}
+    labels: {de: Trekkingbike, en: Trekking bike, fr: Vélo de trekking, it: Bici da trekking, es: Bicicleta de trekking}
     scope: bike
     parent_key: bike
     default_assignment_role_key: primary
@@ -3103,9 +3984,11 @@ gear_types:
     labels: {de: "Helm", en: "Helmet", fr: "Casque", it: "Casco", es: "Casco"}
     scope: other
     default_assignment_role_key: worn
+    ages: true
     attribute_keys:
       - helmet.subcategory
       - helmet.safety_standard
+      - size
 
   # ---- Goggles (sport-orthogonal, single type) ----
   - key: goggles
@@ -3122,6 +4005,7 @@ gear_types:
     labels: {de: Schuhe, en: Shoes, fr: Chaussures, it: Scarpe, es: Zapatillas}
     scope: shoes
     default_assignment_role_key: worn
+    attribute_keys: [shoes.size, shoes.width]
 
   - key: shoes.cycling
     label_de: Radschuhe
@@ -3189,8 +4073,8 @@ gear_types:
       - shoes.outdoor_category
 
   - key: shoes.hiking.low
-    label_de: Wanderschuhe
-    labels: {de: "Wanderschuhe", en: "Hiking shoes", fr: "Chaussures de randonnée", it: "Scarpe da trekking", es: "Zapatillas de senderismo"}
+    label_de: Niedrige Wanderschuhe
+    labels: {de: Niedrige Wanderschuhe, en: Low hiking shoes, fr: Chaussures de randonnée basses, it: Scarpe da trekking basse, es: Zapatillas de senderismo bajas}
     scope: shoes
     parent_key: shoes.hiking
     default_assignment_role_key: worn
@@ -3239,8 +4123,8 @@ gear_types:
       - shoes.crampon_compatibility
 
   - key: shoes.trekking.light
-    label_de: Trekkingstiefel
-    labels: {de: "Trekkingstiefel", en: "Light trekking boots", fr: "Chaussures de trekking légères", it: "Scarponi da trekking leggeri", es: "Botas de trekking ligeras"}
+    label_de: Leichte Trekkingstiefel
+    labels: {de: Leichte Trekkingstiefel, en: Light trekking boots, fr: Chaussures de trekking légères, it: Scarponi da trekking leggeri, es: Botas de trekking ligeras}
     scope: shoes
     parent_key: shoes.trekking
     default_assignment_role_key: worn
@@ -3330,6 +4214,7 @@ gear_types:
     default_assignment_role_key: worn
 
   - key: shoes.ski
+    hidden: true
     label_de: Skischuhe
     labels: {de: "Skischuhe", en: "Ski boots", fr: "Chaussures de ski", it: "Scarponi da sci", es: "Botas de esquí"}
     scope: shoes
@@ -3357,6 +4242,7 @@ gear_types:
     scope: bike
     parent_key: bike
     default_assignment_role_key: consumable
+    ages: true
 
   # ---- Winter ----
   - key: ski
@@ -3364,48 +4250,56 @@ gear_types:
     labels: {de: "Ski", en: "Skis", fr: "Skis", it: "Sci", es: "Esquís"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [ski.type, length_cm, waist_width_mm]
 
   - key: ski_poles
     label_de: Skistöcke
     labels: {de: "Skistöcke", en: "Ski poles", fr: "Bâtons de ski", it: "Bastoncini da sci", es: "Bastones de esquí"}
     scope: winter
     default_assignment_role_key: carried
+    attribute_keys: [length_cm]
 
   - key: ski_boots
     label_de: Skischuhe
     labels: {de: "Skischuhe", en: "Ski boots", fr: "Chaussures de ski", it: "Scarponi da sci", es: "Botas de esquí"}
     scope: winter
     default_assignment_role_key: worn
+    attribute_keys: [shoes.size, ski_boots.flex]
 
   - key: snowboard
     label_de: Snowboard
     labels: {de: "Snowboard", en: "Snowboard", fr: "Snowboard", it: "Snowboard", es: "Snowboard"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [snowboard.type, length_cm, waist_width_mm]
 
   - key: snowboard_boots
     label_de: Snowboard-Boots
     labels: {de: "Snowboard-Boots", en: "Snowboard boots", fr: "Boots de snowboard", it: "Scarponi da snowboard", es: "Botas de snowboard"}
     scope: winter
     default_assignment_role_key: worn
+    attribute_keys: [shoes.size]
 
   - key: snowshoes
     label_de: Schneeschuhe
     labels: {de: "Schneeschuhe", en: "Snowshoes", fr: "Raquettes à neige", it: "Ciaspole", es: "Raquetas de nieve"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [length_cm]
 
   - key: ice_skates
     label_de: Schlittschuhe
     labels: {de: "Schlittschuhe", en: "Ice skates", fr: "Patins à glace", it: "Pattini da ghiaccio", es: "Patines de hielo"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [shoes.size, ice_skates.type]
 
   - key: sled
     label_de: Schlitten
     labels: {de: "Schlitten", en: "Sled", fr: "Luge", it: "Slitta", es: "Trineo"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [length_cm]
 
   # ---- Water ----
   - key: paddle
@@ -3413,12 +4307,14 @@ gear_types:
     labels: {de: "Paddel", en: "Paddle", fr: "Pagaie", it: "Pagaia", es: "Pala"}
     scope: water
     default_assignment_role_key: primary
+    attribute_keys: [paddle.type, length_cm]
 
   - key: watercraft
     label_de: Wassersportgerät
     labels: {de: "Wassersportgerät", en: "Watercraft", fr: "Embarcation", it: "Imbarcazione", es: "Embarcación"}
     scope: water
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.construction, length_cm, width_cm]
 
   - key: watercraft.sup_board
     label_de: SUP-Board
@@ -3426,13 +4322,15 @@ gear_types:
     scope: water
     parent_key: watercraft
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.volume_l]
 
   - key: watercraft.surfboard
     label_de: Surfboard
-    labels: {de: "Surfboard", en: "Surfboard", fr: "Surfboard", it: "Surfboard", es: "Surfboard"}
+    labels: {de: Surfboard, en: Surfboard, fr: Planche de surf, it: Tavola da surf, es: Tabla de surf}
     scope: water
     parent_key: watercraft
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.volume_l]
 
   - key: watercraft.wakeboard
     label_de: Wakeboard
@@ -3450,10 +4348,11 @@ gear_types:
 
   - key: watercraft.windsurf_board
     label_de: Windsurf-Board
-    labels: {de: "Windsurf-Board", en: "Windsurf board", fr: "Planche à voile", it: "Tavola da windsurf", es: "tabla de windsurf"}
+    labels: {de: Windsurf-Board, en: Windsurf board, fr: Planche à voile, it: Tavola da windsurf, es: Tabla de windsurf}
     scope: water
     parent_key: watercraft
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.volume_l]
 
   - key: watercraft.kayak
     label_de: Kajak
@@ -3502,12 +4401,14 @@ gear_types:
     labels: {de: "Wasserski", en: "Water skis", fr: "Skis nautiques", it: "Sci nautici", es: "Esquís acuáticos"}
     scope: water
     default_assignment_role_key: primary
+    attribute_keys: [length_cm]
 
   - key: fishing_gear
     label_de: Angelausrüstung
     labels: {de: "Angelausrüstung", en: "Fishing gear", fr: "Matériel de pêche", it: "Attrezzatura da pesca", es: "Equipo de pesca"}
     scope: water
     default_assignment_role_key: carried
+    attribute_keys: [fishing_gear.type, length_cm]
 
   # ---- Diving ----
   - key: dive_computer
@@ -3528,6 +4429,7 @@ gear_types:
     labels: {de: "Atemregler", en: "Regulator", fr: "Détendeur", it: "Erogatore", es: "Regulador"}
     scope: diving
     default_assignment_role_key: additional
+    attribute_keys: [regulator.connection]
 
   - key: dive_mask
     label_de: Tauchmaske
@@ -3546,18 +4448,21 @@ gear_types:
     labels: {de: "Tarierweste", en: "Buoyancy compensator", fr: "Gilet stabilisateur", it: "GAV", es: "Chaleco compensador"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [buoyancy_compensator.type, size]
 
   - key: wetsuit
     label_de: Neoprenanzug
     labels: {de: "Neoprenanzug", en: "Wetsuit", fr: "Combinaison néoprène", it: "Muta in neoprene", es: "Traje de neopreno"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [wetsuit.cut, wetsuit.thickness, size]
 
   - key: drysuit
     label_de: Trockentauchanzug
     labels: {de: "Trockentauchanzug", en: "Drysuit", fr: "Combinaison étanche", it: "Muta stagna", es: "Traje seco"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [drysuit.construction, size]
 
   - key: dive_weights
     label_de: Blei
@@ -3570,6 +4475,7 @@ gear_types:
     labels: {de: "Flossen", en: "Fins", fr: "Palmes", it: "Pinne", es: "Aletas"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [fins.type, shoes.size]
 
   # ---- Climb ----
   - key: climb.harness
@@ -3589,6 +4495,8 @@ gear_types:
     default_assignment_role_key: additional
     attribute_keys:
       - climb.rope_length_m
+      - climb.rope_type
+      - climb.rope_diameter
     modifier_keys:
       - is_indoor
 
@@ -3597,12 +4505,14 @@ gear_types:
     labels: {de: "Steigeisen", en: "Crampons", fr: "Crampons", it: "Ramponi", es: "Crampones"}
     scope: climb
     default_assignment_role_key: worn
+    attribute_keys: [climb.crampon_binding]
 
   - key: climb.ice_axe
     label_de: Eispickel
     labels: {de: "Eispickel", en: "Ice axe", fr: "Piolet", it: "Piccozza", es: "Piolet"}
     scope: climb
     default_assignment_role_key: carried
+    attribute_keys: [climb.ice_axe_type, length_cm]
 
   - key: climb.belay_device
     label_de: Sicherungsgerät
@@ -3611,6 +4521,7 @@ gear_types:
     default_assignment_role_key: additional
     modifier_keys:
       - is_indoor
+    attribute_keys: [climb.belay_type]
 
   - key: climb.quickdraw
     label_de: Expressschlinge
@@ -3619,6 +4530,7 @@ gear_types:
     default_assignment_role_key: additional
     modifier_keys:
       - is_indoor
+    attribute_keys: [length_cm]
 
   - key: climb.chalkbag
     label_de: Chalkbag
@@ -3633,6 +4545,7 @@ gear_types:
     labels: {de: "Crashpad", en: "Crashpad", fr: "Crashpad", it: "Crashpad", es: "Crashpad"}
     scope: climb
     default_assignment_role_key: additional
+    attribute_keys: [length_cm, width_cm]
 
   # ---- Apparel ----
   # Legacy stub key retained for backward-compatibility with gear items created before Phase 9.
@@ -3641,6 +4554,7 @@ gear_types:
     labels: {de: "Bekleidung", en: "Apparel", fr: "Vêtements", it: "Abbigliamento", es: "Ropa"}
     scope: apparel
     default_assignment_role_key: worn
+    attribute_keys: [size]
 
   - key: apparel.pants
     label_de: Hose
@@ -3649,6 +4563,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.jersey
     label_de: Trikot/Shirt
@@ -3657,6 +4572,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.gloves
     label_de: Handschuhe
@@ -3665,6 +4581,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.socks
     label_de: Socken
@@ -3673,6 +4590,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.jacket
     label_de: Jacke
@@ -3681,6 +4599,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.shorts
     label_de: Shorts
@@ -3689,6 +4608,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   # ---- Other ----
   - key: other
@@ -3696,3 +4616,224 @@ gear_types:
     labels: {de: "Sonstiges", en: "Other", fr: "Autre", it: "Altro", es: "Otros"}
     scope: other
     default_assignment_role_key: additional
+
+# Workshop templates are opt-in. The original flat slots above remain
+# available to existing forms. A slot without labels uses its component name.
+templates:
+  - key: bike
+    gear_type: bike
+    labels: {de: Fahrrad, en: Bike, fr: Vélo, it: Bici, es: Bicicleta}
+    metrics: [distance_m, elevation_gain_m, moving_time_s]
+    attribute_keys: [bike.frame_design, bike.drivetrain_type, bike.speeds, brake_type]
+    groups:
+      chassis: {de: Fahrwerk, en: Chassis, fr: Châssis, it: Telaio e sospensioni, es: Chasis}
+      wheels: {de: Laufräder, en: Wheels, fr: Roues, it: Ruote, es: Ruedas}
+      drive: {de: Antrieb, en: Drivetrain, fr: Transmission, it: Trasmissione, es: Transmisión}
+      brakes: {de: Bremsen, en: Brakes, fr: Freins, it: Freni, es: Frenos}
+    slots:
+      - {key: frame, component_type: bike.frame, group: chassis}
+      - {key: fork, component_type: bike.fork, group: chassis}
+      - key: shock
+        component_type: bike.shock
+        group: chassis
+        when: [{ref: bike.frame_design, values: [full_suspension]}]
+      - key: wheel_front
+        labels: {de: Vorderrad, en: Front wheel, fr: Roue avant, it: Ruota anteriore, es: Rueda delantera}
+        component_type: bike.wheel
+        group: wheels
+        template: bike.wheel
+        projects:
+          tire: tire_front
+          hub: hub_front
+          rim: rim_front
+          spoke: spoke_front
+          individual_spoke: individual_spoke_front
+          rim_tape: rim_tape_front
+          tube: tube_front
+          sealant: sealant_front
+          rotor: rotor_front
+          cassette: cassette_front
+          valve: valve_front
+          spoke_nipple: spoke_nipple_front
+        # A front wheel carries no cassette; the projection keeps older entries readable.
+        omits: [cassette]
+      - key: wheel_rear
+        labels: {de: Hinterrad, en: Rear wheel, fr: Roue arrière, it: Ruota posteriore, es: Rueda trasera}
+        component_type: bike.wheel
+        group: wheels
+        template: bike.wheel
+        projects:
+          tire: tire_rear
+          hub: hub_rear
+          rim: rim_rear
+          spoke: spoke_rear
+          individual_spoke: individual_spoke_rear
+          rim_tape: rim_tape_rear
+          tube: tube_rear
+          sealant: sealant_rear
+          rotor: rotor_rear
+          cassette: drivetrain
+          valve: valve_rear
+          spoke_nipple: spoke_nipple_rear
+      - key: tire_front
+        component_type: bike.tire
+        group: wheels
+        labels: {de: Vorderreifen, en: Front tire, fr: Pneu avant, it: Pneumatico anteriore, es: Neumático delantero}
+      - key: tire_rear
+        component_type: bike.tire
+        group: wheels
+        labels: {de: Hinterreifen, en: Rear tire, fr: Pneu arrière, it: Pneumatico posteriore, es: Neumático trasero}
+      - key: drivetrain
+        component_type: bike.cassette
+        group: drive
+        when: [{ref: bike.drivetrain_type, values: [chain_derailleur]}]
+      - key: chainring
+        component_type: bike.chainring
+        group: drive
+        when:
+          - ref: bike.drivetrain_type
+            values: [chain_derailleur]
+            optional_values: [hub_gear, gearbox_hub, singlespeed, fixed_gear]
+      - key: rear_derailleur
+        component_type: bike.rear_derailleur
+        group: drive
+        when: [{ref: bike.drivetrain_type, values: [chain_derailleur]}]
+      - key: chain
+        component_type: bike.chain
+        group: drive
+        alternative: drive_medium
+        speed_attribute: bike.speeds
+        when:
+          - ref: bike.drivetrain_type
+            values: [chain_derailleur]
+            optional_values: [hub_gear, gearbox_hub, singlespeed, fixed_gear]
+      - key: belt
+        component_type: bike.belt
+        group: drive
+        alternative: drive_medium
+        when:
+          - ref: bike.drivetrain_type
+            values: [belt_drive]
+            optional_values: [hub_gear, gearbox_hub, singlespeed, fixed_gear]
+      - key: brake_front
+        component_type: bike.brake
+        group: brakes
+        labels: {de: Vorderradbremse, en: Front brake, fr: Frein avant, it: Freno anteriore, es: Freno delantero}
+      - key: brake_rear
+        component_type: bike.brake
+        group: brakes
+        labels: {de: Hinterradbremse, en: Rear brake, fr: Frein arrière, it: Freno posteriore, es: Freno trasero}
+      - key: pads_front
+        component_type: bike.brake_pads
+        group: brakes
+        labels: {de: Bremsbeläge vorne, en: Front brake pads, fr: Plaquettes avant, it: Pastiglie anteriori, es: Pastillas delanteras}
+        when: &pad_brakes [{ref: brake_type, values: [disc, v_brake, cantilever, road_caliper, u_brake]}]
+      - key: pads_rear
+        component_type: bike.brake_pads
+        group: brakes
+        labels: {de: Bremsbeläge hinten, en: Rear brake pads, fr: Plaquettes arrière, it: Pastiglie posteriori, es: Pastillas traseras}
+        when: *pad_brakes
+      - {key: saddle, component_type: bike.saddle}
+      - {key: handlebar, component_type: bike.handlebar}
+      - {key: pedals, component_type: bike.pedals, group: drive}
+  - key: bike.wheel
+    component_type: bike.wheel
+    labels: {de: Laufrad, en: Wheel, fr: Roue, it: Ruota, es: Rueda}
+    attribute_keys: [bike.tire_setup, brake_type, bike.drivetrain_type]
+    metrics: [distance_m, moving_time_s]
+    slots:
+      - {key: tire, component_type: bike.tire}
+      - {key: hub, component_type: bike.hub}
+      - {key: rim, component_type: bike.rim}
+      - {key: spoke, component_type: bike.spoke, alternative: spokes}
+      - {key: individual_spoke, component_type: bike.individual_spoke, multiple: true, alternative: spokes}
+      - {key: spoke_nipple, component_type: bike.spoke_nipple}
+      - {key: rim_tape, component_type: bike.rim_tape}
+      - key: valve
+        component_type: bike.valve
+        when: [{ref: bike.tire_setup, values: [tubeless], optional_values: [tubeless_ready, insert]}]
+      - key: tube
+        component_type: bike.tube
+        alternative: inflation
+        when: [{ref: bike.tire_setup, values: [clincher_tube], optional_values: [tubeless_ready, insert]}]
+      - key: sealant
+        component_type: bike.tubeless_sealant
+        alternative: inflation
+        requires_closed: [tire, rim_tape]
+        when: [{ref: bike.tire_setup, values: [tubeless], optional_values: [tubeless_ready, insert]}]
+      - key: rotor
+        component_type: bike.brake_rotor
+        when: [{ref: brake_type, values: [disc]}]
+      - key: cassette
+        component_type: bike.cassette
+        when: [{ref: bike.drivetrain_type, values: [chain_derailleur]}]
+  - key: shoes
+    hidden: true
+    gear_type: shoes
+    labels: {de: Schuhpaar, en: Pair of shoes, fr: Paire de chaussures, it: Paio di scarpe, es: Par de zapatos}
+    metrics: [distance_m, activity_count]
+    slots:
+      - {key: insole, component_type: shoes.insole}
+      - {key: laces, component_type: shoes.laces}
+  - key: ski
+    hidden: true
+    gear_type: ski
+    labels: {de: Skipaar, en: Pair of skis, fr: Paire de skis, it: Paio di sci, es: Par de esquís}
+    metrics: [elevation_gain_m, elevation_loss_m, activity_count]
+    tasks:
+      - key: wax
+        labels: {de: Wachsen, en: Wax, fr: Farter, it: Sciolinare, es: Encerar}
+        conditions: [{metric: activity_count, limit: 6, lead: 1}]
+    slots:
+      - {key: binding, component_type: ski.binding}
+      - {key: skin, component_type: ski.skin}
+  - key: kayak
+    hidden: true
+    gear_type: watercraft.kayak
+    labels: {de: Kajak, en: Kayak, fr: Kayak, it: Kayak, es: Kayak}
+    metrics: [moving_time_s, distance_m]
+    slots:
+      - {key: seat, component_type: watercraft.seat, multiple: true}
+  - key: mask
+    hidden: true
+    gear_type: dive_mask
+    labels: {de: Tauchmaske, en: Diving mask, fr: Masque de plongée, it: Maschera da sub, es: Máscara de buceo}
+    metrics: [activity_count]
+    slots:
+      - {key: strap, component_type: dive_mask.strap}
+  - key: rope
+    hidden: true
+    gear_type: climb.rope
+    labels: {de: Kletterseil, en: Climbing rope, fr: Corde d’escalade, it: Corda da arrampicata, es: Cuerda de escalada}
+    metrics: [activity_count]
+    slots:
+      - {key: bag, component_type: climb.rope_bag, template: rope_bag}
+  - key: rope_bag
+    hidden: true
+    component_type: climb.rope_bag
+    labels: {de: Seiltasche, en: Rope bag, fr: Sac à corde, it: Sacco portacorda, es: Bolsa para cuerda}
+    slots:
+      - {key: accessory, component_type: other.accessory, multiple: true}
+  - key: apparel
+    hidden: true
+    gear_type: apparel.jacket
+    labels: {de: Jacke, en: Jacket, fr: Veste, it: Giacca, es: Chaqueta}
+    attribute_keys: [apparel.removable_liner]
+    metrics: [activity_count]
+    slots:
+      - key: liner
+        component_type: apparel.liner
+        when: [{ref: apparel.removable_liner, values: ["yes"]}]
+  - key: other
+    hidden: true
+    gear_type: other
+    labels: {de: Sonstiges, en: Other, fr: Autre, it: Altro, es: Otros}
+    metrics: [activity_count]
+    slots:
+      - {key: case, component_type: other.case, template: case}
+  - key: case
+    hidden: true
+    component_type: other.case
+    labels: {de: Hülle, en: Case, fr: Étui, it: Custodia, es: Funda}
+    slots:
+      - {key: insert, component_type: other.insert}

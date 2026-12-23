@@ -88,19 +88,101 @@ export interface GearType {
   scope: string;
   parentKey?: string;
   defaultAssignmentRoleKey: string;
+  ages?: boolean;
   attributeKeys: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
   modifierKeys: string[];
   slots?: GearTypeSlot[];
   recommended?: RecommendedConstraints;
 }
 
+export interface MeasurementDefault {
+  key: string;
+  labels: LocalizedString;
+  unitGroup: string;
+  unit: string;
+  direction: 'increasing' | 'decreasing';
+  limit?: number;
+}
+
+export interface TaskCondition {
+  metric: string;
+  limit: number;
+  lead?: number;
+}
+
+export interface TaskDefault {
+  key: string;
+  labels: LocalizedString;
+  conditions: TaskCondition[];
+  warningPercent?: number;
+}
+
+export interface PartDefaults {
+  behavior?: 'reusable' | 'set' | 'fill';
+  icon?: string;
+  scopes?: string[];
+  mountsOn?: string[];
+  synonyms?: LocalizedString[];
+  metrics?: string[];
+  quantityAttribute?: string;
+  sourceGearType?: string;
+  speedAttribute?: string;
+  rotationMeasurement?: string;
+  removalDefault?: 'store' | 'retire';
+  ages?: boolean;
+  measurements?: MeasurementDefault[];
+  tasks?: TaskDefault[];
+}
+
+export interface SlotCondition {
+  ref: string;
+  values: string[];
+  optionalValues?: string[];
+}
+
+export interface WorkshopSlot {
+  key: string;
+  labels?: LocalizedString;
+  componentType: string;
+  group?: string;
+  multiple?: boolean;
+  alternative?: string;
+  when?: SlotCondition[];
+  speedAttribute?: string;
+  template?: string;
+  projects?: Record<string, string>;
+  omits?: string[];
+  requiresClosed?: string[];
+}
+
+export interface WorkshopTemplate {
+  key: string;
+  labels: LocalizedString;
+  gearType?: string;
+  componentType?: string;
+  attributeKeys?: string[];
+  metrics?: string[];
+  tasks?: TaskDefault[];
+  groups?: Record<string, LocalizedString>;
+  hidden?: boolean;
+  slots: WorkshopSlot[];
+}
+
 export interface ComponentType {
+  workshop?: PartDefaults;
   key: string;
   labelDe: string;
   labels?: LocalizedString;
   parentKey?: string;
   subtypeKeys?: string[];
   attributeKeys?: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
+  /** Subject group within the sport and kind of use; subtypes inherit both. */
+  group?: string;
+  usage?: 'wear' | 'consumable';
 }
 
 export interface GearSchema {
@@ -110,9 +192,769 @@ export interface GearSchema {
   attributes: Attribute[];
   gearTypes: GearType[];
   componentTypes?: ComponentType[];
+  templates?: WorkshopTemplate[];
 }
 
+export const usageMetrics = [
+  {
+    "key": "distance_m",
+    "kind": "distance",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "elevation_gain_m",
+    "kind": "elevation",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "elevation_loss_m",
+    "kind": "elevation",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "moving_time_s",
+    "kind": "duration",
+    "purposes": [
+      "counter",
+      "interval",
+      "rotation"
+    ]
+  },
+  {
+    "key": "elapsed_time_s",
+    "kind": "duration",
+    "purposes": [
+      "counter"
+    ]
+  },
+  {
+    "key": "activity_count",
+    "kind": "count",
+    "purposes": [
+      "counter",
+      "interval"
+    ]
+  },
+  {
+    "key": "use_days",
+    "kind": "days",
+    "purposes": [
+      "derived"
+    ]
+  },
+  {
+    "key": "elapsed_days",
+    "kind": "days",
+    "purposes": [
+      "interval"
+    ]
+  }
+] as const;
+
 export const gearSchema: GearSchema = {
+  "templates": [
+    {
+      "key": "bike",
+      "labels": {
+        "de": "Fahrrad",
+        "en": "Bike",
+        "es": "Bicicleta",
+        "fr": "Vélo",
+        "it": "Bici"
+      },
+      "gearType": "bike",
+      "attributeKeys": [
+        "bike.frame_design",
+        "bike.drivetrain_type",
+        "bike.speeds",
+        "brake_type"
+      ],
+      "metrics": [
+        "distance_m",
+        "elevation_gain_m",
+        "moving_time_s"
+      ],
+      "groups": {
+        "brakes": {
+          "de": "Bremsen",
+          "en": "Brakes",
+          "es": "Frenos",
+          "fr": "Freins",
+          "it": "Freni"
+        },
+        "chassis": {
+          "de": "Fahrwerk",
+          "en": "Chassis",
+          "es": "Chasis",
+          "fr": "Châssis",
+          "it": "Telaio e sospensioni"
+        },
+        "drive": {
+          "de": "Antrieb",
+          "en": "Drivetrain",
+          "es": "Transmisión",
+          "fr": "Transmission",
+          "it": "Trasmissione"
+        },
+        "wheels": {
+          "de": "Laufräder",
+          "en": "Wheels",
+          "es": "Ruedas",
+          "fr": "Roues",
+          "it": "Ruote"
+        }
+      },
+      "slots": [
+        {
+          "key": "frame",
+          "componentType": "bike.frame",
+          "group": "chassis"
+        },
+        {
+          "key": "fork",
+          "componentType": "bike.fork",
+          "group": "chassis"
+        },
+        {
+          "key": "shock",
+          "componentType": "bike.shock",
+          "group": "chassis",
+          "when": [
+            {
+              "ref": "bike.frame_design",
+              "values": [
+                "full_suspension"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "wheel_front",
+          "labels": {
+            "de": "Vorderrad",
+            "en": "Front wheel",
+            "es": "Rueda delantera",
+            "fr": "Roue avant",
+            "it": "Ruota anteriore"
+          },
+          "componentType": "bike.wheel",
+          "group": "wheels",
+          "template": "bike.wheel",
+          "projects": {
+            "cassette": "cassette_front",
+            "hub": "hub_front",
+            "individual_spoke": "individual_spoke_front",
+            "rim": "rim_front",
+            "rim_tape": "rim_tape_front",
+            "rotor": "rotor_front",
+            "sealant": "sealant_front",
+            "spoke": "spoke_front",
+            "spoke_nipple": "spoke_nipple_front",
+            "tire": "tire_front",
+            "tube": "tube_front",
+            "valve": "valve_front"
+          },
+          "omits": [
+            "cassette"
+          ]
+        },
+        {
+          "key": "wheel_rear",
+          "labels": {
+            "de": "Hinterrad",
+            "en": "Rear wheel",
+            "es": "Rueda trasera",
+            "fr": "Roue arrière",
+            "it": "Ruota posteriore"
+          },
+          "componentType": "bike.wheel",
+          "group": "wheels",
+          "template": "bike.wheel",
+          "projects": {
+            "cassette": "drivetrain",
+            "hub": "hub_rear",
+            "individual_spoke": "individual_spoke_rear",
+            "rim": "rim_rear",
+            "rim_tape": "rim_tape_rear",
+            "rotor": "rotor_rear",
+            "sealant": "sealant_rear",
+            "spoke": "spoke_rear",
+            "spoke_nipple": "spoke_nipple_rear",
+            "tire": "tire_rear",
+            "tube": "tube_rear",
+            "valve": "valve_rear"
+          }
+        },
+        {
+          "key": "tire_front",
+          "labels": {
+            "de": "Vorderreifen",
+            "en": "Front tire",
+            "es": "Neumático delantero",
+            "fr": "Pneu avant",
+            "it": "Pneumatico anteriore"
+          },
+          "componentType": "bike.tire",
+          "group": "wheels"
+        },
+        {
+          "key": "tire_rear",
+          "labels": {
+            "de": "Hinterreifen",
+            "en": "Rear tire",
+            "es": "Neumático trasero",
+            "fr": "Pneu arrière",
+            "it": "Pneumatico posteriore"
+          },
+          "componentType": "bike.tire",
+          "group": "wheels"
+        },
+        {
+          "key": "drivetrain",
+          "componentType": "bike.cassette",
+          "group": "drive",
+          "when": [
+            {
+              "ref": "bike.drivetrain_type",
+              "values": [
+                "chain_derailleur"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "chainring",
+          "componentType": "bike.chainring",
+          "group": "drive",
+          "when": [
+            {
+              "ref": "bike.drivetrain_type",
+              "values": [
+                "chain_derailleur"
+              ],
+              "optionalValues": [
+                "hub_gear",
+                "gearbox_hub",
+                "singlespeed",
+                "fixed_gear"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "rear_derailleur",
+          "componentType": "bike.rear_derailleur",
+          "group": "drive",
+          "when": [
+            {
+              "ref": "bike.drivetrain_type",
+              "values": [
+                "chain_derailleur"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "chain",
+          "componentType": "bike.chain",
+          "group": "drive",
+          "alternative": "drive_medium",
+          "when": [
+            {
+              "ref": "bike.drivetrain_type",
+              "values": [
+                "chain_derailleur"
+              ],
+              "optionalValues": [
+                "hub_gear",
+                "gearbox_hub",
+                "singlespeed",
+                "fixed_gear"
+              ]
+            }
+          ],
+          "speedAttribute": "bike.speeds"
+        },
+        {
+          "key": "belt",
+          "componentType": "bike.belt",
+          "group": "drive",
+          "alternative": "drive_medium",
+          "when": [
+            {
+              "ref": "bike.drivetrain_type",
+              "values": [
+                "belt_drive"
+              ],
+              "optionalValues": [
+                "hub_gear",
+                "gearbox_hub",
+                "singlespeed",
+                "fixed_gear"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "brake_front",
+          "labels": {
+            "de": "Vorderradbremse",
+            "en": "Front brake",
+            "es": "Freno delantero",
+            "fr": "Frein avant",
+            "it": "Freno anteriore"
+          },
+          "componentType": "bike.brake",
+          "group": "brakes"
+        },
+        {
+          "key": "brake_rear",
+          "labels": {
+            "de": "Hinterradbremse",
+            "en": "Rear brake",
+            "es": "Freno trasero",
+            "fr": "Frein arrière",
+            "it": "Freno posteriore"
+          },
+          "componentType": "bike.brake",
+          "group": "brakes"
+        },
+        {
+          "key": "pads_front",
+          "labels": {
+            "de": "Bremsbeläge vorne",
+            "en": "Front brake pads",
+            "es": "Pastillas delanteras",
+            "fr": "Plaquettes avant",
+            "it": "Pastiglie anteriori"
+          },
+          "componentType": "bike.brake_pads",
+          "group": "brakes",
+          "when": [
+            {
+              "ref": "brake_type",
+              "values": [
+                "disc",
+                "v_brake",
+                "cantilever",
+                "road_caliper",
+                "u_brake"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "pads_rear",
+          "labels": {
+            "de": "Bremsbeläge hinten",
+            "en": "Rear brake pads",
+            "es": "Pastillas traseras",
+            "fr": "Plaquettes arrière",
+            "it": "Pastiglie posteriori"
+          },
+          "componentType": "bike.brake_pads",
+          "group": "brakes",
+          "when": [
+            {
+              "ref": "brake_type",
+              "values": [
+                "disc",
+                "v_brake",
+                "cantilever",
+                "road_caliper",
+                "u_brake"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "saddle",
+          "componentType": "bike.saddle"
+        },
+        {
+          "key": "handlebar",
+          "componentType": "bike.handlebar"
+        },
+        {
+          "key": "pedals",
+          "componentType": "bike.pedals",
+          "group": "drive"
+        }
+      ]
+    },
+    {
+      "key": "bike.wheel",
+      "labels": {
+        "de": "Laufrad",
+        "en": "Wheel",
+        "es": "Rueda",
+        "fr": "Roue",
+        "it": "Ruota"
+      },
+      "componentType": "bike.wheel",
+      "attributeKeys": [
+        "bike.tire_setup",
+        "brake_type",
+        "bike.drivetrain_type"
+      ],
+      "metrics": [
+        "distance_m",
+        "moving_time_s"
+      ],
+      "slots": [
+        {
+          "key": "tire",
+          "componentType": "bike.tire"
+        },
+        {
+          "key": "hub",
+          "componentType": "bike.hub"
+        },
+        {
+          "key": "rim",
+          "componentType": "bike.rim"
+        },
+        {
+          "key": "spoke",
+          "componentType": "bike.spoke",
+          "alternative": "spokes"
+        },
+        {
+          "key": "individual_spoke",
+          "componentType": "bike.individual_spoke",
+          "multiple": true,
+          "alternative": "spokes"
+        },
+        {
+          "key": "spoke_nipple",
+          "componentType": "bike.spoke_nipple"
+        },
+        {
+          "key": "rim_tape",
+          "componentType": "bike.rim_tape"
+        },
+        {
+          "key": "valve",
+          "componentType": "bike.valve",
+          "when": [
+            {
+              "ref": "bike.tire_setup",
+              "values": [
+                "tubeless"
+              ],
+              "optionalValues": [
+                "tubeless_ready",
+                "insert"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "tube",
+          "componentType": "bike.tube",
+          "alternative": "inflation",
+          "when": [
+            {
+              "ref": "bike.tire_setup",
+              "values": [
+                "clincher_tube"
+              ],
+              "optionalValues": [
+                "tubeless_ready",
+                "insert"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "sealant",
+          "componentType": "bike.tubeless_sealant",
+          "alternative": "inflation",
+          "when": [
+            {
+              "ref": "bike.tire_setup",
+              "values": [
+                "tubeless"
+              ],
+              "optionalValues": [
+                "tubeless_ready",
+                "insert"
+              ]
+            }
+          ],
+          "requiresClosed": [
+            "tire",
+            "rim_tape"
+          ]
+        },
+        {
+          "key": "rotor",
+          "componentType": "bike.brake_rotor",
+          "when": [
+            {
+              "ref": "brake_type",
+              "values": [
+                "disc"
+              ]
+            }
+          ]
+        },
+        {
+          "key": "cassette",
+          "componentType": "bike.cassette",
+          "when": [
+            {
+              "ref": "bike.drivetrain_type",
+              "values": [
+                "chain_derailleur"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "shoes",
+      "labels": {
+        "de": "Schuhpaar",
+        "en": "Pair of shoes",
+        "es": "Par de zapatos",
+        "fr": "Paire de chaussures",
+        "it": "Paio di scarpe"
+      },
+      "gearType": "shoes",
+      "metrics": [
+        "distance_m",
+        "activity_count"
+      ],
+      "hidden": true,
+      "slots": [
+        {
+          "key": "insole",
+          "componentType": "shoes.insole"
+        },
+        {
+          "key": "laces",
+          "componentType": "shoes.laces"
+        }
+      ]
+    },
+    {
+      "key": "ski",
+      "labels": {
+        "de": "Skipaar",
+        "en": "Pair of skis",
+        "es": "Par de esquís",
+        "fr": "Paire de skis",
+        "it": "Paio di sci"
+      },
+      "gearType": "ski",
+      "metrics": [
+        "elevation_gain_m",
+        "elevation_loss_m",
+        "activity_count"
+      ],
+      "tasks": [
+        {
+          "key": "wax",
+          "labels": {
+            "de": "Wachsen",
+            "en": "Wax",
+            "es": "Encerar",
+            "fr": "Farter",
+            "it": "Sciolinare"
+          },
+          "conditions": [
+            {
+              "metric": "activity_count",
+              "limit": 6,
+              "lead": 1
+            }
+          ]
+        }
+      ],
+      "hidden": true,
+      "slots": [
+        {
+          "key": "binding",
+          "componentType": "ski.binding"
+        },
+        {
+          "key": "skin",
+          "componentType": "ski.skin"
+        }
+      ]
+    },
+    {
+      "key": "kayak",
+      "labels": {
+        "de": "Kajak",
+        "en": "Kayak",
+        "es": "Kayak",
+        "fr": "Kayak",
+        "it": "Kayak"
+      },
+      "gearType": "watercraft.kayak",
+      "metrics": [
+        "moving_time_s",
+        "distance_m"
+      ],
+      "hidden": true,
+      "slots": [
+        {
+          "key": "seat",
+          "componentType": "watercraft.seat",
+          "multiple": true
+        }
+      ]
+    },
+    {
+      "key": "mask",
+      "labels": {
+        "de": "Tauchmaske",
+        "en": "Diving mask",
+        "es": "Máscara de buceo",
+        "fr": "Masque de plongée",
+        "it": "Maschera da sub"
+      },
+      "gearType": "dive_mask",
+      "metrics": [
+        "activity_count"
+      ],
+      "hidden": true,
+      "slots": [
+        {
+          "key": "strap",
+          "componentType": "dive_mask.strap"
+        }
+      ]
+    },
+    {
+      "key": "rope",
+      "labels": {
+        "de": "Kletterseil",
+        "en": "Climbing rope",
+        "es": "Cuerda de escalada",
+        "fr": "Corde d’escalade",
+        "it": "Corda da arrampicata"
+      },
+      "gearType": "climb.rope",
+      "metrics": [
+        "activity_count"
+      ],
+      "hidden": true,
+      "slots": [
+        {
+          "key": "bag",
+          "componentType": "climb.rope_bag",
+          "template": "rope_bag"
+        }
+      ]
+    },
+    {
+      "key": "rope_bag",
+      "labels": {
+        "de": "Seiltasche",
+        "en": "Rope bag",
+        "es": "Bolsa para cuerda",
+        "fr": "Sac à corde",
+        "it": "Sacco portacorda"
+      },
+      "componentType": "climb.rope_bag",
+      "hidden": true,
+      "slots": [
+        {
+          "key": "accessory",
+          "componentType": "other.accessory",
+          "multiple": true
+        }
+      ]
+    },
+    {
+      "key": "apparel",
+      "labels": {
+        "de": "Jacke",
+        "en": "Jacket",
+        "es": "Chaqueta",
+        "fr": "Veste",
+        "it": "Giacca"
+      },
+      "gearType": "apparel.jacket",
+      "attributeKeys": [
+        "apparel.removable_liner"
+      ],
+      "metrics": [
+        "activity_count"
+      ],
+      "hidden": true,
+      "slots": [
+        {
+          "key": "liner",
+          "componentType": "apparel.liner",
+          "when": [
+            {
+              "ref": "apparel.removable_liner",
+              "values": [
+                "yes"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "other",
+      "labels": {
+        "de": "Sonstiges",
+        "en": "Other",
+        "es": "Otros",
+        "fr": "Autre",
+        "it": "Altro"
+      },
+      "gearType": "other",
+      "metrics": [
+        "activity_count"
+      ],
+      "hidden": true,
+      "slots": [
+        {
+          "key": "case",
+          "componentType": "other.case",
+          "template": "case"
+        }
+      ]
+    },
+    {
+      "key": "case",
+      "labels": {
+        "de": "Hülle",
+        "en": "Case",
+        "es": "Funda",
+        "fr": "Étui",
+        "it": "Custodia"
+      },
+      "componentType": "other.case",
+      "hidden": true,
+      "slots": [
+        {
+          "key": "insert",
+          "componentType": "other.insert"
+        }
+      ]
+    }
+  ],
   "assignmentRoles": [
     {
       "key": "primary",
@@ -977,10 +1819,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Fully",
           "labels": {
             "de": "Fully",
-            "en": "Fully",
-            "es": "Fully",
-            "fr": "Fully",
-            "it": "Fully"
+            "en": "Full suspension",
+            "es": "Doble suspensión",
+            "fr": "Tout suspendu",
+            "it": "Full suspension"
           }
         },
         {
@@ -1745,10 +2587,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Canti-Sockel",
           "labels": {
             "de": "Canti-Sockel",
-            "en": "Canti base",
-            "es": "base canti",
-            "fr": "Socle canti",
-            "it": "Fondo Canti"
+            "en": "Canti studs",
+            "es": "Pivotes cantilever",
+            "fr": "Tasseaux cantilever",
+            "it": "Perni cantilever"
           }
         },
         {
@@ -1778,10 +2620,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "U-Brake-Sockel",
           "labels": {
             "de": "U-Brake-Sockel",
-            "en": "U-Brake base",
-            "es": "Base de freno en U",
-            "fr": "Base de frein en U",
-            "it": "Base del freno a U"
+            "en": "U-brake studs",
+            "es": "Pivotes U-brake",
+            "fr": "Tasseaux U-brake",
+            "it": "Perni U-brake"
           }
         },
         {
@@ -2014,10 +2856,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "ISIS (Einrad)",
           "labels": {
             "de": "ISIS (Einrad)",
-            "en": "ISIS (Einrad)",
-            "es": "ISIS (Einrad)",
-            "fr": "ISIS (Einrad)",
-            "it": "ISIS (Einrad)"
+            "en": "ISIS (unicycle)",
+            "es": "ISIS (monociclo)",
+            "fr": "ISIS (monocycle)",
+            "it": "ISIS (monociclo)"
           }
         }
       ]
@@ -2027,13 +2869,13 @@ export const gearSchema: GearSchema = {
       "options": [
         {
           "key": "straight_1_1_8",
-          "labelDe": "1 1/8\" Straight",
+          "labelDe": "1 1/8\" gerade",
           "labels": {
-            "de": "1 1/8\" Straight",
-            "en": "1 1/8\" Straight",
-            "es": "1 1/8\" Straight",
-            "fr": "1 1/8\" Straight",
-            "it": "1 1/8\" Straight"
+            "de": "1 1/8\" gerade",
+            "en": "1 1/8\" straight",
+            "es": "1 1/8\" recto",
+            "fr": "1 1/8\" droit",
+            "it": "1 1/8\" dritto"
           }
         },
         {
@@ -2060,13 +2902,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "straight_1_5",
-          "labelDe": "1.5\" Straight",
+          "labelDe": "1,5\" gerade",
           "labels": {
-            "de": "1.5\" Straight",
-            "en": "1.5\" Straight",
-            "es": "1.5\" Straight",
-            "fr": "1.5\" Straight",
-            "it": "1.5\" Straight"
+            "de": "1,5\" gerade",
+            "en": "1.5\" straight",
+            "es": "1,5\" recto",
+            "fr": "1,5\" droit",
+            "it": "1,5\" dritto"
           }
         },
         {
@@ -2074,10 +2916,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "1\" Gewinde",
           "labels": {
             "de": "1\" Gewinde",
-            "en": "1\" Gewinde",
-            "es": "1\" Gewinde",
-            "fr": "1\" Gewinde",
-            "it": "1\" Gewinde"
+            "en": "1\" threaded",
+            "es": "1\" roscado",
+            "fr": "1\" fileté",
+            "it": "1\" filettato"
           }
         },
         {
@@ -2085,10 +2927,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "1 1/8\" Gewinde",
           "labels": {
             "de": "1 1/8\" Gewinde",
-            "en": "1 1/8\" Gewinde",
-            "es": "1 1/8\" Gewinde",
-            "fr": "1 1/8\" Gewinde",
-            "it": "1 1/8\" Gewinde"
+            "en": "1 1/8\" threaded",
+            "es": "1 1/8\" roscado",
+            "fr": "1 1/8\" fileté",
+            "it": "1 1/8\" filettato"
           }
         }
       ]
@@ -2098,68 +2940,68 @@ export const gearSchema: GearSchema = {
       "options": [
         {
           "key": "25_4",
-          "labelDe": "25.4 mm",
+          "labelDe": "25,4 mm",
           "labels": {
-            "de": "25.4 mm",
+            "de": "25,4 mm",
             "en": "25.4 mm",
-            "es": "25.4 mm",
-            "fr": "25.4 mm",
-            "it": "25.4 mm"
+            "es": "25,4 mm",
+            "fr": "25,4 mm",
+            "it": "25,4 mm"
           }
         },
         {
           "key": "26_8",
-          "labelDe": "26.8 mm",
+          "labelDe": "26,8 mm",
           "labels": {
-            "de": "26.8 mm",
+            "de": "26,8 mm",
             "en": "26.8 mm",
-            "es": "26.8 mm",
-            "fr": "26.8 mm",
-            "it": "26.8 mm"
+            "es": "26,8 mm",
+            "fr": "26,8 mm",
+            "it": "26,8 mm"
           }
         },
         {
           "key": "27_2",
-          "labelDe": "27.2 mm",
+          "labelDe": "27,2 mm",
           "labels": {
-            "de": "27.2 mm",
+            "de": "27,2 mm",
             "en": "27.2 mm",
-            "es": "27.2 mm",
-            "fr": "27.2 mm",
-            "it": "27.2 mm"
+            "es": "27,2 mm",
+            "fr": "27,2 mm",
+            "it": "27,2 mm"
           }
         },
         {
           "key": "30_9",
-          "labelDe": "30.9 mm",
+          "labelDe": "30,9 mm",
           "labels": {
-            "de": "30.9 mm",
+            "de": "30,9 mm",
             "en": "30.9 mm",
-            "es": "30.9 mm",
-            "fr": "30.9 mm",
-            "it": "30.9 mm"
+            "es": "30,9 mm",
+            "fr": "30,9 mm",
+            "it": "30,9 mm"
           }
         },
         {
           "key": "31_6",
-          "labelDe": "31.6 mm",
+          "labelDe": "31,6 mm",
           "labels": {
-            "de": "31.6 mm",
+            "de": "31,6 mm",
             "en": "31.6 mm",
-            "es": "31.6 mm",
-            "fr": "31.6 mm",
-            "it": "31.6 mm"
+            "es": "31,6 mm",
+            "fr": "31,6 mm",
+            "it": "31,6 mm"
           }
         },
         {
           "key": "34_9",
-          "labelDe": "34.9 mm",
+          "labelDe": "34,9 mm",
           "labels": {
-            "de": "34.9 mm",
+            "de": "34,9 mm",
             "en": "34.9 mm",
-            "es": "34.9 mm",
-            "fr": "34.9 mm",
-            "it": "34.9 mm"
+            "es": "34,9 mm",
+            "fr": "34,9 mm",
+            "it": "34,9 mm"
           }
         }
       ]
@@ -2169,101 +3011,101 @@ export const gearSchema: GearSchema = {
       "options": [
         {
           "key": "28_6",
-          "labelDe": "28.6 mm",
+          "labelDe": "28,6 mm",
           "labels": {
-            "de": "28.6 mm",
+            "de": "28,6 mm",
             "en": "28.6 mm",
-            "es": "28.6 mm",
-            "fr": "28.6 mm",
-            "it": "28.6 mm"
+            "es": "28,6 mm",
+            "fr": "28,6 mm",
+            "it": "28,6 mm"
           }
         },
         {
           "key": "30_0",
-          "labelDe": "30.0 mm",
+          "labelDe": "30,0 mm",
           "labels": {
-            "de": "30.0 mm",
+            "de": "30,0 mm",
             "en": "30.0 mm",
-            "es": "30.0 mm",
-            "fr": "30.0 mm",
-            "it": "30.0 mm"
+            "es": "30,0 mm",
+            "fr": "30,0 mm",
+            "it": "30,0 mm"
           }
         },
         {
           "key": "31_8",
-          "labelDe": "31.8 mm",
+          "labelDe": "31,8 mm",
           "labels": {
-            "de": "31.8 mm",
+            "de": "31,8 mm",
             "en": "31.8 mm",
-            "es": "31.8 mm",
-            "fr": "31.8 mm",
-            "it": "31.8 mm"
+            "es": "31,8 mm",
+            "fr": "31,8 mm",
+            "it": "31,8 mm"
           }
         },
         {
           "key": "34_9",
-          "labelDe": "34.9 mm",
+          "labelDe": "34,9 mm",
           "labels": {
-            "de": "34.9 mm",
+            "de": "34,9 mm",
             "en": "34.9 mm",
-            "es": "34.9 mm",
-            "fr": "34.9 mm",
-            "it": "34.9 mm"
+            "es": "34,9 mm",
+            "fr": "34,9 mm",
+            "it": "34,9 mm"
           }
         },
         {
           "key": "35_4",
-          "labelDe": "35.4 mm",
+          "labelDe": "35,4 mm",
           "labels": {
-            "de": "35.4 mm",
+            "de": "35,4 mm",
             "en": "35.4 mm",
-            "es": "35.4 mm",
-            "fr": "35.4 mm",
-            "it": "35.4 mm"
+            "es": "35,4 mm",
+            "fr": "35,4 mm",
+            "it": "35,4 mm"
           }
         },
         {
           "key": "36_4",
-          "labelDe": "36.4 mm",
+          "labelDe": "36,4 mm",
           "labels": {
-            "de": "36.4 mm",
+            "de": "36,4 mm",
             "en": "36.4 mm",
-            "es": "36.4 mm",
-            "fr": "36.4 mm",
-            "it": "36.4 mm"
+            "es": "36,4 mm",
+            "fr": "36,4 mm",
+            "it": "36,4 mm"
           }
         },
         {
           "key": "38_0",
-          "labelDe": "38.0 mm",
+          "labelDe": "38,0 mm",
           "labels": {
-            "de": "38.0 mm",
+            "de": "38,0 mm",
             "en": "38.0 mm",
-            "es": "38.0 mm",
-            "fr": "38.0 mm",
-            "it": "38.0 mm"
+            "es": "38,0 mm",
+            "fr": "38,0 mm",
+            "it": "38,0 mm"
           }
         },
         {
           "key": "38_5",
-          "labelDe": "38.5 mm",
+          "labelDe": "38,5 mm",
           "labels": {
-            "de": "38.5 mm",
+            "de": "38,5 mm",
             "en": "38.5 mm",
-            "es": "38.5 mm",
-            "fr": "38.5 mm",
-            "it": "38.5 mm"
+            "es": "38,5 mm",
+            "fr": "38,5 mm",
+            "it": "38,5 mm"
           }
         },
         {
           "key": "39_7",
-          "labelDe": "39.7 mm",
+          "labelDe": "39,7 mm",
           "labels": {
-            "de": "39.7 mm",
+            "de": "39,7 mm",
             "en": "39.7 mm",
-            "es": "39.7 mm",
-            "fr": "39.7 mm",
-            "it": "39.7 mm"
+            "es": "39,7 mm",
+            "fr": "39,7 mm",
+            "it": "39,7 mm"
           }
         }
       ]
@@ -2470,13 +3312,13 @@ export const gearSchema: GearSchema = {
       "options": [
         {
           "key": "37_5",
-          "labelDe": "37.5 mm",
+          "labelDe": "37,5 mm",
           "labels": {
-            "de": "37.5 mm",
+            "de": "37,5 mm",
             "en": "37.5 mm",
-            "es": "37.5 mm",
-            "fr": "37.5 mm",
-            "it": "37.5 mm"
+            "es": "37,5 mm",
+            "fr": "37,5 mm",
+            "it": "37,5 mm"
           }
         },
         {
@@ -2492,13 +3334,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "42_5",
-          "labelDe": "42.5 mm",
+          "labelDe": "42,5 mm",
           "labels": {
-            "de": "42.5 mm",
+            "de": "42,5 mm",
             "en": "42.5 mm",
-            "es": "42.5 mm",
-            "fr": "42.5 mm",
-            "it": "42.5 mm"
+            "es": "42,5 mm",
+            "fr": "42,5 mm",
+            "it": "42,5 mm"
           }
         },
         {
@@ -2514,13 +3356,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "47_5",
-          "labelDe": "47.5 mm",
+          "labelDe": "47,5 mm",
           "labels": {
-            "de": "47.5 mm",
+            "de": "47,5 mm",
             "en": "47.5 mm",
-            "es": "47.5 mm",
-            "fr": "47.5 mm",
-            "it": "47.5 mm"
+            "es": "47,5 mm",
+            "fr": "47,5 mm",
+            "it": "47,5 mm"
           }
         },
         {
@@ -2536,13 +3378,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "52_5",
-          "labelDe": "52.5 mm",
+          "labelDe": "52,5 mm",
           "labels": {
-            "de": "52.5 mm",
+            "de": "52,5 mm",
             "en": "52.5 mm",
-            "es": "52.5 mm",
-            "fr": "52.5 mm",
-            "it": "52.5 mm"
+            "es": "52,5 mm",
+            "fr": "52,5 mm",
+            "it": "52,5 mm"
           }
         },
         {
@@ -2558,13 +3400,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "57_5",
-          "labelDe": "57.5 mm",
+          "labelDe": "57,5 mm",
           "labels": {
-            "de": "57.5 mm",
+            "de": "57,5 mm",
             "en": "57.5 mm",
-            "es": "57.5 mm",
-            "fr": "57.5 mm",
-            "it": "57.5 mm"
+            "es": "57,5 mm",
+            "fr": "57,5 mm",
+            "it": "57,5 mm"
           }
         },
         {
@@ -2580,13 +3422,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "62_5",
-          "labelDe": "62.5 mm",
+          "labelDe": "62,5 mm",
           "labels": {
-            "de": "62.5 mm",
+            "de": "62,5 mm",
             "en": "62.5 mm",
-            "es": "62.5 mm",
-            "fr": "62.5 mm",
-            "it": "62.5 mm"
+            "es": "62,5 mm",
+            "fr": "62,5 mm",
+            "it": "62,5 mm"
           }
         },
         {
@@ -2774,10 +3616,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "V-Brake",
           "labels": {
             "de": "V-Brake",
-            "en": "V brake",
-            "es": "freno en V",
-            "fr": "Frein V",
-            "it": "Freno a V"
+            "en": "V-brake",
+            "es": "V-brake",
+            "fr": "V-brake",
+            "it": "V-brake"
           }
         },
         {
@@ -2807,10 +3649,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "U-Brake",
           "labels": {
             "de": "U-Brake",
-            "en": "U Brake",
-            "es": "Freno en U",
-            "fr": "Frein en U",
-            "it": "Freno a U"
+            "en": "U-brake",
+            "es": "U-brake",
+            "fr": "U-brake",
+            "it": "U-brake"
           }
         },
         {
@@ -2973,11 +3815,11 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "semi_metallic",
-          "labelDe": "Semi-Metallic",
+          "labelDe": "Halbmetallisch",
           "labels": {
-            "de": "Semi-Metallic",
+            "de": "Halbmetallisch",
             "en": "Semi-metallic",
-            "es": "semimetálico",
+            "es": "Semimetálico",
             "fr": "Semi-métallique",
             "it": "Semimetallico"
           }
@@ -2987,7 +3829,7 @@ export const gearSchema: GearSchema = {
           "labelDe": "Keramik",
           "labels": {
             "de": "Keramik",
-            "en": "Ceramics",
+            "en": "Ceramic",
             "es": "Cerámica",
             "fr": "Céramique",
             "it": "Ceramica"
@@ -3026,9 +3868,9 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Flatbar",
             "en": "Flat bar",
-            "es": "barra plana",
-            "fr": "Barre plate",
-            "it": "Barra piatta"
+            "es": "Manillar plano",
+            "fr": "Cintre plat",
+            "it": "Manubrio dritto"
           }
         },
         {
@@ -3102,10 +3944,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Trekking/Multiposition",
           "labels": {
             "de": "Trekking/Multiposition",
-            "en": "Trekking/Multiposition",
-            "es": "Trekking/Multiposition",
-            "fr": "Trekking/Multiposition",
-            "it": "Trekking/Multiposition"
+            "en": "Trekking/multi-position",
+            "es": "Trekking/multiposición",
+            "fr": "Trekking/multiposition",
+            "it": "Trekking/multiposizione"
           }
         },
         {
@@ -3124,10 +3966,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Liegerad",
           "labels": {
             "de": "Liegerad",
-            "en": "Recumbent bike",
-            "es": "Bicicleta reclinada",
+            "en": "Recumbent",
+            "es": "Reclinada",
             "fr": "Vélo couché",
-            "it": "Bici reclinata"
+            "it": "Reclinata"
           }
         },
         {
@@ -3184,10 +4026,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Antrieb",
           "labels": {
             "de": "Antrieb",
-            "en": "Drivetrain",
-            "es": "Transmisión",
-            "fr": "Transmission",
-            "it": "Trasmissione"
+            "en": "Drive",
+            "es": "Propulsión",
+            "fr": "Entraînement",
+            "it": "Propulsione"
           }
         }
       ]
@@ -3539,9 +4381,9 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Trunnion",
             "en": "Trunnion",
-            "es": "muñón",
-            "fr": "Tourillon",
-            "it": "Perno"
+            "es": "Trunnion",
+            "fr": "Trunnion",
+            "it": "Trunnion"
           }
         },
         {
@@ -3577,7 +4419,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Nitrox",
             "en": "Nitrox",
-            "es": "nitrox",
+            "es": "Nitrox",
             "fr": "Nitrox",
             "it": "Nitrox"
           }
@@ -3588,9 +4430,9 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Heliox",
             "en": "Heliox",
-            "es": "heliox",
+            "es": "Heliox",
             "fr": "Héliox",
-            "it": "Eliox"
+            "it": "Heliox"
           }
         },
         {
@@ -3621,7 +4463,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Argon",
             "en": "Argon",
-            "es": "argón",
+            "es": "Argón",
             "fr": "Argon",
             "it": "Argon"
           }
@@ -3669,9 +4511,9 @@ export const gearSchema: GearSchema = {
           "labelDe": "Ski",
           "labels": {
             "de": "Ski",
-            "en": "Skis",
-            "es": "Esquís",
-            "fr": "Skis",
+            "en": "Skiing",
+            "es": "Esquí",
+            "fr": "Ski",
             "it": "Sci"
           }
         },
@@ -3691,7 +4533,7 @@ export const gearSchema: GearSchema = {
           "labelDe": "Reiten",
           "labels": {
             "de": "Reiten",
-            "en": "Equestrian",
+            "en": "Riding",
             "es": "Equitación",
             "fr": "Équitation",
             "it": "Equitazione"
@@ -3778,10 +4620,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Ski/Snowboard",
           "labels": {
             "de": "Ski/Snowboard",
-            "en": "Ski/Snowboard",
-            "es": "Ski/Snowboard",
-            "fr": "Ski/Snowboard",
-            "it": "Ski/Snowboard"
+            "en": "Ski/snowboard",
+            "es": "Esquí/snowboard",
+            "fr": "Ski/snowboard",
+            "it": "Sci/snowboard"
           }
         },
         {
@@ -3789,10 +4631,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Schwimmen",
           "labels": {
             "de": "Schwimmen",
-            "en": "Schwimmen",
-            "es": "Schwimmen",
-            "fr": "Schwimmen",
-            "it": "Schwimmen"
+            "en": "Swimming",
+            "es": "Natación",
+            "fr": "Natation",
+            "it": "Nuoto"
           }
         },
         {
@@ -3871,10 +4713,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Ski/Snowboard",
           "labels": {
             "de": "Ski/Snowboard",
-            "en": "Ski/Snowboard",
-            "es": "Ski/Snowboard",
-            "fr": "Ski/Snowboard",
-            "it": "Ski/Snowboard"
+            "en": "Ski/snowboard",
+            "es": "Esquí/snowboard",
+            "fr": "Ski/snowboard",
+            "it": "Sci/snowboard"
           }
         },
         {
@@ -3893,10 +4735,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Schwimmen",
           "labels": {
             "de": "Schwimmen",
-            "en": "Schwimmen",
-            "es": "Schwimmen",
-            "fr": "Schwimmen",
-            "it": "Schwimmen"
+            "en": "Swimming",
+            "es": "Natación",
+            "fr": "Natation",
+            "it": "Nuoto"
           }
         },
         {
@@ -4053,46 +4895,46 @@ export const gearSchema: GearSchema = {
       "options": [
         {
           "key": "1_1_8_gerade",
-          "labelDe": "1 1/8\" Gerade",
+          "labelDe": "1 1/8\" gerade",
           "labels": {
-            "de": "1 1/8\" Gerade",
-            "en": "1 1/8\" Gerade",
-            "es": "1 1/8\" Gerade",
-            "fr": "1 1/8\" Gerade",
-            "it": "1 1/8\" Gerade"
+            "de": "1 1/8\" gerade",
+            "en": "1 1/8\" straight",
+            "es": "1 1/8\" recto",
+            "fr": "1 1/8\" droit",
+            "it": "1 1/8\" dritto"
           }
         },
         {
           "key": "tapered_1_5",
-          "labelDe": "Tapered 1.5\"",
+          "labelDe": "Tapered 1,5\"",
           "labels": {
-            "de": "Tapered 1.5\"",
+            "de": "Tapered 1,5\"",
             "en": "Tapered 1.5\"",
-            "es": "Tapered 1.5\"",
-            "fr": "Tapered 1.5\"",
-            "it": "Tapered 1.5\""
+            "es": "Tapered 1,5\"",
+            "fr": "Tapered 1,5\"",
+            "it": "Tapered 1,5\""
           }
         },
         {
           "key": "tapered_1_8_overdrive",
-          "labelDe": "Tapered 1.8\" Overdrive",
+          "labelDe": "Tapered 1,8\" Overdrive",
           "labels": {
-            "de": "Tapered 1.8\" Overdrive",
+            "de": "Tapered 1,8\" Overdrive",
             "en": "Tapered 1.8\" Overdrive",
-            "es": "Tapered 1.8\" Overdrive",
-            "fr": "Tapered 1.8\" Overdrive",
-            "it": "Tapered 1.8\" Overdrive"
+            "es": "Tapered 1,8\" Overdrive",
+            "fr": "Tapered 1,8\" Overdrive",
+            "it": "Tapered 1,8\" Overdrive"
           }
         },
         {
           "key": "1_5_gerade",
-          "labelDe": "1.5\" Gerade",
+          "labelDe": "1,5\" gerade",
           "labels": {
-            "de": "1.5\" Gerade",
-            "en": "1.5\" Gerade",
-            "es": "1.5\" Gerade",
-            "fr": "1.5\" Gerade",
-            "it": "1.5\" Gerade"
+            "de": "1,5\" gerade",
+            "en": "1.5\" straight",
+            "es": "1,5\" recto",
+            "fr": "1,5\" droit",
+            "it": "1,5\" dritto"
           }
         }
       ]
@@ -4367,10 +5209,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Einkammer-Luftfeder",
           "labels": {
             "de": "Einkammer-Luftfeder",
-            "en": "Einkammer-Luftfeder",
-            "es": "Einkammer-Luftfeder",
-            "fr": "Einkammer-Luftfeder",
-            "it": "Einkammer-Luftfeder"
+            "en": "Single-chamber air spring",
+            "es": "Muelle de aire de una cámara",
+            "fr": "Ressort pneumatique à une chambre",
+            "it": "Molla ad aria a camera singola"
           }
         },
         {
@@ -4378,10 +5220,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Zweikammer-Luftfeder",
           "labels": {
             "de": "Zweikammer-Luftfeder",
-            "en": "Zweikammer-Luftfeder",
-            "es": "Zweikammer-Luftfeder",
-            "fr": "Zweikammer-Luftfeder",
-            "it": "Zweikammer-Luftfeder"
+            "en": "Dual-chamber air spring",
+            "es": "Muelle de aire de dos cámaras",
+            "fr": "Ressort pneumatique à deux chambres",
+            "it": "Molla ad aria a doppia camera"
           }
         },
         {
@@ -4389,10 +5231,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Positiv- + Negativkammer",
           "labels": {
             "de": "Positiv- + Negativkammer",
-            "en": "Positiv- + Negativkammer",
-            "es": "Positiv- + Negativkammer",
-            "fr": "Positiv- + Negativkammer",
-            "it": "Positiv- + Negativkammer"
+            "en": "Positive + negative chamber",
+            "es": "Cámara positiva + negativa",
+            "fr": "Chambre positive + négative",
+            "it": "Camera positiva + negativa"
           }
         },
         {
@@ -4416,10 +5258,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Positivkammer",
           "labels": {
             "de": "Positivkammer",
-            "en": "Positivkammer",
-            "es": "Positivkammer",
-            "fr": "Positivkammer",
-            "it": "Positivkammer"
+            "en": "Positive chamber",
+            "es": "Cámara positiva",
+            "fr": "Chambre positive",
+            "it": "Camera positiva"
           }
         },
         {
@@ -4427,10 +5269,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Negativkammer",
           "labels": {
             "de": "Negativkammer",
-            "en": "Negativkammer",
-            "es": "Negativkammer",
-            "fr": "Negativkammer",
-            "it": "Negativkammer"
+            "en": "Negative chamber",
+            "es": "Cámara negativa",
+            "fr": "Chambre négative",
+            "it": "Camera negativa"
           }
         },
         {
@@ -4438,10 +5280,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Ramp-Kammer",
           "labels": {
             "de": "Ramp-Kammer",
-            "en": "Ramp-Kammer",
-            "es": "Ramp-Kammer",
-            "fr": "Ramp-Kammer",
-            "it": "Ramp-Kammer"
+            "en": "Ramp chamber",
+            "es": "Cámara de progresividad",
+            "fr": "Chambre de progressivité",
+            "it": "Camera ramp"
           }
         }
       ]
@@ -4455,7 +5297,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Linear",
             "en": "Linear",
-            "es": "lineal",
+            "es": "Lineal",
             "fr": "Linéaire",
             "it": "Lineare"
           }
@@ -4477,7 +5319,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Regressiv",
             "en": "Regressive",
-            "es": "regresivo",
+            "es": "Regresivo",
             "fr": "Régressif",
             "it": "Regressivo"
           }
@@ -4659,6 +5501,17 @@ export const gearSchema: GearSchema = {
             "es": "Muelle helicoidal",
             "fr": "Ressort hélicoïdal",
             "it": "Molla elicoidale"
+          }
+        },
+        {
+          "key": "elastomer",
+          "labelDe": "Elastomer",
+          "labels": {
+            "de": "Elastomer",
+            "en": "Elastomer",
+            "es": "Elastómero",
+            "fr": "Élastomère",
+            "it": "Elastomero"
           }
         }
       ]
@@ -5404,10 +6257,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "120 mm (Bahn)",
           "labels": {
             "de": "120 mm (Bahn)",
-            "en": "120 mm (Bahn)",
-            "es": "120 mm (Bahn)",
-            "fr": "120 mm (Bahn)",
-            "it": "120 mm (Bahn)"
+            "en": "120 mm (track)",
+            "es": "120 mm (pista)",
+            "fr": "120 mm (piste)",
+            "it": "120 mm (pista)"
           }
         },
         {
@@ -5839,46 +6692,46 @@ export const gearSchema: GearSchema = {
       "options": [
         {
           "key": "straight_1_1_8",
-          "labelDe": "1 1/8\" Gerade",
+          "labelDe": "1 1/8\" gerade",
           "labels": {
-            "de": "1 1/8\" Gerade",
-            "en": "1 1/8\" Gerade",
-            "es": "1 1/8\" Gerade",
-            "fr": "1 1/8\" Gerade",
-            "it": "1 1/8\" Gerade"
+            "de": "1 1/8\" gerade",
+            "en": "1 1/8\" straight",
+            "es": "1 1/8\" recto",
+            "fr": "1 1/8\" droit",
+            "it": "1 1/8\" dritto"
           }
         },
         {
           "key": "tapered_1_5",
-          "labelDe": "Tapered 1.5\"",
+          "labelDe": "Tapered 1,5\"",
           "labels": {
-            "de": "Tapered 1.5\"",
+            "de": "Tapered 1,5\"",
             "en": "Tapered 1.5\"",
-            "es": "Tapered 1.5\"",
-            "fr": "Tapered 1.5\"",
-            "it": "Tapered 1.5\""
+            "es": "Tapered 1,5\"",
+            "fr": "Tapered 1,5\"",
+            "it": "Tapered 1,5\""
           }
         },
         {
           "key": "tapered_1_8_overdrive",
-          "labelDe": "Tapered 1.8\" Overdrive",
+          "labelDe": "Tapered 1,8\" Overdrive",
           "labels": {
-            "de": "Tapered 1.8\" Overdrive",
+            "de": "Tapered 1,8\" Overdrive",
             "en": "Tapered 1.8\" Overdrive",
-            "es": "Tapered 1.8\" Overdrive",
-            "fr": "Tapered 1.8\" Overdrive",
-            "it": "Tapered 1.8\" Overdrive"
+            "es": "Tapered 1,8\" Overdrive",
+            "fr": "Tapered 1,8\" Overdrive",
+            "it": "Tapered 1,8\" Overdrive"
           }
         },
         {
           "key": "straight_1_5",
-          "labelDe": "1.5\" Gerade",
+          "labelDe": "1,5\" gerade",
           "labels": {
-            "de": "1.5\" Gerade",
-            "en": "1.5\" Gerade",
-            "es": "1.5\" Gerade",
-            "fr": "1.5\" Gerade",
-            "it": "1.5\" Gerade"
+            "de": "1,5\" gerade",
+            "en": "1.5\" straight",
+            "es": "1,5\" recto",
+            "fr": "1,5\" droit",
+            "it": "1,5\" dritto"
           }
         },
         {
@@ -5886,10 +6739,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "1\" Gewinde",
           "labels": {
             "de": "1\" Gewinde",
-            "en": "1\" Gewinde",
-            "es": "1\" Gewinde",
-            "fr": "1\" Gewinde",
-            "it": "1\" Gewinde"
+            "en": "1\" threaded",
+            "es": "1\" roscado",
+            "fr": "1\" fileté",
+            "it": "1\" filettato"
           }
         }
       ]
@@ -6386,7 +7239,7 @@ export const gearSchema: GearSchema = {
             "de": "Fixed Gear",
             "en": "Fixed gear",
             "es": "Piñón fijo",
-            "fr": "Engin fixe",
+            "fr": "Pignon fixe",
             "it": "Scatto fisso"
           }
         },
@@ -6493,10 +7346,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "HG-Freilauf",
           "labels": {
             "de": "HG-Freilauf",
-            "en": "HG-Freilauf",
-            "es": "HG-Freilauf",
-            "fr": "HG-Freilauf",
-            "it": "HG-Freilauf"
+            "en": "HG freehub",
+            "es": "Núcleo HG",
+            "fr": "Corps HG",
+            "it": "Corpetto HG"
           }
         },
         {
@@ -6570,10 +7423,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Fixed Gear (Gewinde)",
           "labels": {
             "de": "Fixed Gear (Gewinde)",
-            "en": "Fixed gear (thread)",
-            "es": "Piñón fijo (rosca)",
-            "fr": "Engrenage fixe (filetage)",
-            "it": "Scatto fisso (filo)"
+            "en": "Fixed gear (threaded)",
+            "es": "Piñón fijo (roscado)",
+            "fr": "Pignon fixe (fileté)",
+            "it": "Scatto fisso (filettato)"
           }
         },
         {
@@ -6795,7 +7648,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Nabendynamo",
             "en": "Hub dynamo",
-            "es": "Dínamo de buje",
+            "es": "Dinamo de buje",
             "fr": "Dynamo de moyeu",
             "it": "Dinamo al mozzo"
           }
@@ -6841,18 +7694,18 @@ export const gearSchema: GearSchema = {
             "en": "Fixed gear hub",
             "es": "Buje de piñón fijo",
             "fr": "Moyeu à pignon fixe",
-            "it": "Mozzo a cambio fisso"
+            "it": "Mozzo a scatto fisso"
           }
         },
         {
           "key": "bmx_cassette_hub",
-          "labelDe": "BMX-Kassetten-Nabe",
+          "labelDe": "BMX-Kassettennabe",
           "labels": {
-            "de": "BMX-Kassetten-Nabe",
-            "en": "BMX-Kassetten-Nabe",
-            "es": "BMX-Kassetten-Nabe",
-            "fr": "BMX-Kassetten-Nabe",
-            "it": "BMX-Kassetten-Nabe"
+            "de": "BMX-Kassettennabe",
+            "en": "BMX cassette hub",
+            "es": "Buje de casete BMX",
+            "fr": "Moyeu cassette BMX",
+            "it": "Mozzo a cassetta BMX"
           }
         },
         {
@@ -6861,9 +7714,9 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Einrad-Nabe",
             "en": "Unicycle hub",
-            "es": "Centro de monociclo",
+            "es": "Buje de monociclo",
             "fr": "Moyeu de monocycle",
-            "it": "Mozzo del monociclo"
+            "it": "Mozzo monociclo"
           }
         }
       ]
@@ -6888,9 +7741,9 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Trunnion",
             "en": "Trunnion",
-            "es": "muñón",
-            "fr": "Tourillon",
-            "it": "Perno"
+            "es": "Trunnion",
+            "fr": "Trunnion",
+            "it": "Trunnion"
           }
         },
         {
@@ -6925,10 +7778,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Asymmetrisch",
           "labels": {
             "de": "Asymmetrisch",
-            "en": "Asymmetrisch",
-            "es": "Asymmetrisch",
-            "fr": "Asymmetrisch",
-            "it": "Asymmetrisch"
+            "en": "Asymmetric",
+            "es": "Asimétrico",
+            "fr": "Asymétrique",
+            "it": "Asimmetrico"
           }
         },
         {
@@ -6940,6 +7793,153 @@ export const gearSchema: GearSchema = {
             "es": "Específico del fabricante",
             "fr": "Spécifique au fabricant",
             "it": "Specifico del produttore"
+          }
+        }
+      ]
+    },
+    {
+      "key": "bike.power_meter_position",
+      "options": [
+        {
+          "key": "pedals",
+          "labelDe": "Pedale",
+          "labels": {
+            "de": "Pedale",
+            "en": "Pedals",
+            "es": "Pedales",
+            "fr": "Pédales",
+            "it": "Pedali"
+          }
+        },
+        {
+          "key": "crank_arm",
+          "labelDe": "Kurbelarm",
+          "labels": {
+            "de": "Kurbelarm",
+            "en": "Crank arm",
+            "es": "Biela",
+            "fr": "Manivelle",
+            "it": "Pedivella"
+          }
+        },
+        {
+          "key": "spider",
+          "labelDe": "Kurbelstern",
+          "labels": {
+            "de": "Kurbelstern",
+            "en": "Spider",
+            "es": "Araña",
+            "fr": "Étoile de pédalier",
+            "it": "Ragno della guarnitura"
+          }
+        },
+        {
+          "key": "spindle",
+          "labelDe": "Tretlagerachse",
+          "labels": {
+            "de": "Tretlagerachse",
+            "en": "Crank spindle",
+            "es": "Eje de pedalier",
+            "fr": "Axe de pédalier",
+            "it": "Asse del movimento centrale"
+          }
+        },
+        {
+          "key": "rear_hub",
+          "labelDe": "Hinterradnabe",
+          "labels": {
+            "de": "Hinterradnabe",
+            "en": "Rear hub",
+            "es": "Buje trasero",
+            "fr": "Moyeu arrière",
+            "it": "Mozzo posteriore"
+          }
+        }
+      ]
+    },
+    {
+      "key": "bike.power_meter_sides",
+      "options": [
+        {
+          "key": "left",
+          "labelDe": "Nur links",
+          "labels": {
+            "de": "Nur links",
+            "en": "Left only",
+            "es": "Solo izquierda",
+            "fr": "Gauche uniquement",
+            "it": "Solo sinistra"
+          }
+        },
+        {
+          "key": "right",
+          "labelDe": "Nur rechts",
+          "labels": {
+            "de": "Nur rechts",
+            "en": "Right only",
+            "es": "Solo derecha",
+            "fr": "Droite uniquement",
+            "it": "Solo destra"
+          }
+        },
+        {
+          "key": "both",
+          "labelDe": "Beidseitig getrennt",
+          "labels": {
+            "de": "Beidseitig getrennt",
+            "en": "Both sides separately",
+            "es": "Ambos lados por separado",
+            "fr": "Deux côtés séparément",
+            "it": "Entrambi i lati separati"
+          }
+        },
+        {
+          "key": "total",
+          "labelDe": "Gesamtleistung",
+          "labels": {
+            "de": "Gesamtleistung",
+            "en": "Total power",
+            "es": "Potencia total",
+            "fr": "Puissance totale",
+            "it": "Potenza totale"
+          }
+        }
+      ]
+    },
+    {
+      "key": "bike.power_meter_supply",
+      "options": [
+        {
+          "key": "coin_cell",
+          "labelDe": "Knopfzelle",
+          "labels": {
+            "de": "Knopfzelle",
+            "en": "Coin cell",
+            "es": "Pila de botón",
+            "fr": "Pile bouton",
+            "it": "Pila a bottone"
+          }
+        },
+        {
+          "key": "rechargeable",
+          "labelDe": "Fester Akku",
+          "labels": {
+            "de": "Fester Akku",
+            "en": "Built-in rechargeable battery",
+            "es": "Batería recargable integrada",
+            "fr": "Batterie rechargeable intégrée",
+            "it": "Batteria ricaricabile integrata"
+          }
+        },
+        {
+          "key": "replaceable",
+          "labelDe": "Andere wechselbare Batterie",
+          "labels": {
+            "de": "Andere wechselbare Batterie",
+            "en": "Other replaceable battery",
+            "es": "Otra pila reemplazable",
+            "fr": "Autre pile remplaçable",
+            "it": "Altra pila sostituibile"
           }
         }
       ]
@@ -6990,10 +7990,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Antrieb",
           "labels": {
             "de": "Antrieb",
-            "en": "Drivetrain",
-            "es": "Transmisión",
-            "fr": "Transmission",
-            "it": "Trasmissione"
+            "en": "Drive",
+            "es": "Propulsión",
+            "fr": "Entraînement",
+            "it": "Propulsione"
           }
         },
         {
@@ -7009,13 +8009,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "dropper",
-          "labelDe": "Dropperpost",
+          "labelDe": "Absenkbare Sattelstütze",
           "labels": {
-            "de": "Dropperpost",
-            "en": "Dropperpost",
-            "es": "Dropperpost",
-            "fr": "Dropperpost",
-            "it": "Dropperpost"
+            "de": "Absenkbare Sattelstütze",
+            "en": "Dropper post",
+            "es": "Tija telescópica",
+            "fr": "Tige de selle télescopique",
+            "it": "Reggisella telescopico"
           }
         },
         {
@@ -7151,13 +8151,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "is_integrated",
-          "labelDe": "IS (Integriert)",
+          "labelDe": "IS (integriert)",
           "labels": {
-            "de": "IS (Integriert)",
-            "en": "IS (Integriert)",
-            "es": "IS (Integriert)",
-            "fr": "IS (Integriert)",
-            "it": "IS (Integriert)"
+            "de": "IS (integriert)",
+            "en": "IS (integrated)",
+            "es": "IS (integrado)",
+            "fr": "IS (intégré)",
+            "it": "IS (integrato)"
           }
         },
         {
@@ -7200,13 +8200,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "1_5",
-          "labelDe": "1.5\"",
+          "labelDe": "1,5\"",
           "labels": {
-            "de": "1.5\"",
+            "de": "1,5\"",
             "en": "1.5\"",
-            "es": "1.5\"",
-            "fr": "1.5\"",
-            "it": "1.5\""
+            "es": "1,5\"",
+            "fr": "1,5\"",
+            "it": "1,5\""
           }
         }
       ]
@@ -7230,10 +8230,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "ISCG (alt)",
           "labels": {
             "de": "ISCG (alt)",
-            "en": "ISCG (alt)",
-            "es": "ISCG (alt)",
-            "fr": "ISCG (alt)",
-            "it": "ISCG (alt)"
+            "en": "ISCG (old)",
+            "es": "ISCG (antiguo)",
+            "fr": "ISCG (ancien)",
+            "it": "ISCG (vecchio)"
           }
         },
         {
@@ -7336,13 +8336,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "dropper",
-          "labelDe": "Dropperpost",
+          "labelDe": "Absenkbare Sattelstütze",
           "labels": {
-            "de": "Dropperpost",
-            "en": "Dropperpost",
-            "es": "Dropperpost",
-            "fr": "Dropperpost",
-            "it": "Dropperpost"
+            "de": "Absenkbare Sattelstütze",
+            "en": "Dropper post",
+            "es": "Tija telescópica",
+            "fr": "Tige de selle télescopique",
+            "it": "Reggisella telescopico"
           }
         },
         {
@@ -7385,13 +8385,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "5_5",
-          "labelDe": "5.5 mm",
+          "labelDe": "5,5 mm",
           "labels": {
-            "de": "5.5 mm",
+            "de": "5,5 mm",
             "en": "5.5 mm",
-            "es": "5.5 mm",
-            "fr": "5.5 mm",
-            "it": "5.5 mm"
+            "es": "5,5 mm",
+            "fr": "5,5 mm",
+            "it": "5,5 mm"
           }
         }
       ]
@@ -7611,10 +8611,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Schraubklemme",
           "labels": {
             "de": "Schraubklemme",
-            "en": "Schraubklemme",
-            "es": "Schraubklemme",
-            "fr": "Schraubklemme",
-            "it": "Schraubklemme"
+            "en": "Bolted clamp",
+            "es": "Abrazadera con tornillo",
+            "fr": "Collier à vis",
+            "it": "Collarino a vite"
           }
         },
         {
@@ -7630,13 +8630,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "aero_integrated",
-          "labelDe": "Aero-Integriert",
+          "labelDe": "Aero, integriert",
           "labels": {
-            "de": "Aero-Integriert",
-            "en": "Aero Integrated",
-            "es": "Aero integrado",
-            "fr": "Aéro intégré",
-            "it": "Aerointegrato"
+            "de": "Aero, integriert",
+            "en": "Aero, integrated",
+            "es": "Aero, integrado",
+            "fr": "Aéro, intégré",
+            "it": "Aero, integrato"
           }
         }
       ]
@@ -7671,10 +8671,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Straightpull",
           "labels": {
             "de": "Straightpull",
-            "en": "Straight pull",
-            "es": "Tiro recto",
-            "fr": "Tirage droit",
-            "it": "Tirare dritto"
+            "en": "Straight-pull",
+            "es": "Recto (straight pull)",
+            "fr": "Rayon droit",
+            "it": "Dritto (straight pull)"
           }
         },
         {
@@ -7682,20 +8682,20 @@ export const gearSchema: GearSchema = {
           "labelDe": "J-Bend",
           "labels": {
             "de": "J-Bend",
-            "en": "J-Bend",
-            "es": "Curva en J",
-            "fr": "Courbure en J",
-            "it": "J-Bend"
+            "en": "J-bend",
+            "es": "Acodado",
+            "fr": "Rayon coudé",
+            "it": "A gomito"
           }
         },
         {
           "key": "double_butted",
-          "labelDe": "Double Butted",
+          "labelDe": "Doppelt konifiziert",
           "labels": {
-            "de": "Double Butted",
-            "en": "Double butted",
+            "de": "Doppelt konifiziert",
+            "en": "Double-butted",
             "es": "Doble conificado",
-            "fr": "Double bout",
+            "fr": "Double épaisseur",
             "it": "Doppio spessore"
           }
         }
@@ -7744,13 +8744,13 @@ export const gearSchema: GearSchema = {
       "options": [
         {
           "key": "tubeless_tape",
-          "labelDe": "Tubeless-Tape",
+          "labelDe": "Tubeless-Band",
           "labels": {
-            "de": "Tubeless-Tape",
-            "en": "Tubeless-Tape",
-            "es": "Tubeless-Tape",
-            "fr": "Tubeless-Tape",
-            "it": "Tubeless-Tape"
+            "de": "Tubeless-Band",
+            "en": "Tubeless tape",
+            "es": "Cinta tubeless",
+            "fr": "Fond de jante tubeless",
+            "it": "Nastro tubeless"
           }
         },
         {
@@ -7834,10 +8834,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Parallelogramm",
           "labels": {
             "de": "Parallelogramm",
-            "en": "Parallelogramm",
-            "es": "Parallelogramm",
-            "fr": "Parallelogramm",
-            "it": "Parallelogramm"
+            "en": "Parallelogram",
+            "es": "Paralelogramo",
+            "fr": "Parallélogramme",
+            "it": "Parallelogramma"
           }
         },
         {
@@ -7955,7 +8955,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Bluetooth",
             "en": "Bluetooth",
-            "es": "bluetooth",
+            "es": "Bluetooth",
             "fr": "Bluetooth",
             "it": "Bluetooth"
           }
@@ -8248,10 +9248,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Klemme",
           "labels": {
             "de": "Klemme",
-            "en": "Klemme",
-            "es": "Klemme",
-            "fr": "Klemme",
-            "it": "Klemme"
+            "en": "Clamp",
+            "es": "Abrazadera",
+            "fr": "Collier",
+            "it": "Morsetto"
           }
         },
         {
@@ -8335,10 +9335,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Clip-On",
           "labels": {
             "de": "Clip-On",
-            "en": "Clip on",
-            "es": "Clip en",
-            "fr": "A clipser",
-            "it": "Agganciare"
+            "en": "Clip-on",
+            "es": "Con clip",
+            "fr": "À clipser",
+            "it": "A clip"
           }
         },
         {
@@ -8412,9 +9412,9 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Dynamo",
             "en": "Dynamo",
-            "es": "Dynamo",
+            "es": "Dinamo",
             "fr": "Dynamo",
-            "it": "Dynamo"
+            "it": "Dinamo"
           }
         },
         {
@@ -8423,9 +9423,9 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Akku/Batterie",
             "en": "Rechargeable/disposable battery",
-            "es": "Batería/pila",
+            "es": "Batería recargable/pila",
             "fr": "Batterie rechargeable/pile",
-            "it": "Batteria/accumulatore"
+            "it": "Batteria ricaricabile/pila"
           }
         },
         {
@@ -8433,10 +9433,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "E-Bike-Akku",
           "labels": {
             "de": "E-Bike-Akku",
-            "en": "E-Bike-Akku",
-            "es": "E-Bike-Akku",
-            "fr": "E-Bike-Akku",
-            "it": "E-Bike-Akku"
+            "en": "E-bike battery",
+            "es": "Batería de bicicleta eléctrica",
+            "fr": "Batterie de VAE",
+            "it": "Batteria e-bike"
           }
         },
         {
@@ -8447,7 +9447,7 @@ export const gearSchema: GearSchema = {
             "en": "Disposable battery",
             "es": "Pila desechable",
             "fr": "Pile jetable",
-            "it": "Batteria usa e getta"
+            "it": "Pila usa e getta"
           }
         }
       ]
@@ -8461,7 +9461,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Nabendynamo",
             "en": "Hub dynamo",
-            "es": "Dínamo de buje",
+            "es": "Dinamo de buje",
             "fr": "Dynamo de moyeu",
             "it": "Dinamo al mozzo"
           }
@@ -8472,7 +9472,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Seitenläufer",
             "en": "Sidewall dynamo",
-            "es": "Dínamo lateral",
+            "es": "Dinamo lateral",
             "fr": "Dynamo latérale",
             "it": "Dinamo laterale"
           }
@@ -8483,7 +9483,7 @@ export const gearSchema: GearSchema = {
           "labels": {
             "de": "Felgenläufer",
             "en": "Rim dynamo",
-            "es": "Dínamo de llanta",
+            "es": "Dinamo de llanta",
             "fr": "Dynamo sur jante",
             "it": "Dinamo su cerchio"
           }
@@ -8569,10 +9569,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Mit Bashguard kombiniert",
           "labels": {
             "de": "Mit Bashguard kombiniert",
-            "en": "Mit Bashguard kombiniert",
-            "es": "Mit Bashguard kombiniert",
-            "fr": "Mit Bashguard kombiniert",
-            "it": "Mit Bashguard kombiniert"
+            "en": "Combined with bashguard",
+            "es": "Combinado con bashguard",
+            "fr": "Combiné avec bashguard",
+            "it": "Combinato con bashguard"
           }
         }
       ]
@@ -8663,9 +9663,818 @@ export const gearSchema: GearSchema = {
           }
         }
       ]
+    },
+    {
+      "key": "bike.pedal_type",
+      "options": [
+        {
+          "key": "flat",
+          "labelDe": "Plattformpedal",
+          "labels": {
+            "de": "Plattformpedal",
+            "en": "Flat pedal",
+            "es": "Pedal de plataforma",
+            "fr": "Pédale plate",
+            "it": "Pedale flat"
+          }
+        },
+        {
+          "key": "clipless",
+          "labelDe": "Klickpedal",
+          "labels": {
+            "de": "Klickpedal",
+            "en": "Clip-in pedal",
+            "es": "Pedal automático",
+            "fr": "Pédale automatique",
+            "it": "Pedale a sgancio rapido"
+          }
+        },
+        {
+          "key": "combination",
+          "labelDe": "Kombipedal",
+          "labels": {
+            "de": "Kombipedal",
+            "en": "Combination pedal",
+            "es": "Pedal mixto",
+            "fr": "Pédale mixte",
+            "it": "Pedale combinato"
+          }
+        },
+        {
+          "key": "toe_clip",
+          "labelDe": "Pedal mit Haken und Riemen",
+          "labels": {
+            "de": "Pedal mit Haken und Riemen",
+            "en": "Toe-clip pedal",
+            "es": "Pedal con rastral",
+            "fr": "Pédale à cale-pied",
+            "it": "Pedale con puntapiede"
+          }
+        }
+      ]
+    },
+    {
+      "key": "shoes.width",
+      "options": [
+        {
+          "key": "narrow",
+          "labelDe": "Schmal",
+          "labels": {
+            "de": "Schmal",
+            "en": "Narrow",
+            "es": "Estrecho",
+            "fr": "Étroite",
+            "it": "Stretta"
+          }
+        },
+        {
+          "key": "regular",
+          "labelDe": "Normal",
+          "labels": {
+            "de": "Normal",
+            "en": "Regular",
+            "es": "Normal",
+            "fr": "Normale",
+            "it": "Normale"
+          }
+        },
+        {
+          "key": "wide",
+          "labelDe": "Weit",
+          "labels": {
+            "de": "Weit",
+            "en": "Wide",
+            "es": "Ancho",
+            "fr": "Large",
+            "it": "Larga"
+          }
+        },
+        {
+          "key": "extra_wide",
+          "labelDe": "Extra weit",
+          "labels": {
+            "de": "Extra weit",
+            "en": "Extra wide",
+            "es": "Extra ancho",
+            "fr": "Très large",
+            "it": "Extra larga"
+          }
+        }
+      ]
+    },
+    {
+      "key": "ski.type",
+      "options": [
+        {
+          "key": "piste",
+          "labelDe": "Piste",
+          "labels": {
+            "de": "Piste",
+            "en": "Piste",
+            "es": "Pista",
+            "fr": "Piste",
+            "it": "Pista"
+          }
+        },
+        {
+          "key": "all_mountain",
+          "labelDe": "Allmountain",
+          "labels": {
+            "de": "Allmountain",
+            "en": "All-mountain",
+            "es": "All-mountain",
+            "fr": "All-mountain",
+            "it": "All-mountain"
+          }
+        },
+        {
+          "key": "freeride",
+          "labelDe": "Freeride",
+          "labels": {
+            "de": "Freeride",
+            "en": "Freeride",
+            "es": "Freeride",
+            "fr": "Freeride",
+            "it": "Freeride"
+          }
+        },
+        {
+          "key": "freestyle",
+          "labelDe": "Freestyle",
+          "labels": {
+            "de": "Freestyle",
+            "en": "Freestyle",
+            "es": "Freestyle",
+            "fr": "Freestyle",
+            "it": "Freestyle"
+          }
+        },
+        {
+          "key": "touring",
+          "labelDe": "Tour",
+          "labels": {
+            "de": "Tour",
+            "en": "Touring",
+            "es": "Travesía",
+            "fr": "Randonnée",
+            "it": "Scialpinismo"
+          }
+        },
+        {
+          "key": "race",
+          "labelDe": "Rennen",
+          "labels": {
+            "de": "Rennen",
+            "en": "Race",
+            "es": "Competición",
+            "fr": "Compétition",
+            "it": "Gara"
+          }
+        },
+        {
+          "key": "classic",
+          "labelDe": "Langlauf klassisch",
+          "labels": {
+            "de": "Langlauf klassisch",
+            "en": "Cross-country classic",
+            "es": "Fondo clásico",
+            "fr": "Ski de fond classique",
+            "it": "Fondo classico"
+          }
+        },
+        {
+          "key": "skating",
+          "labelDe": "Langlauf Skating",
+          "labels": {
+            "de": "Langlauf Skating",
+            "en": "Cross-country skating",
+            "es": "Fondo skating",
+            "fr": "Ski de fond skating",
+            "it": "Fondo skating"
+          }
+        },
+        {
+          "key": "backcountry",
+          "labelDe": "Backcountry-Langlauf",
+          "labels": {
+            "de": "Backcountry-Langlauf",
+            "en": "Backcountry Nordic",
+            "es": "Esquí nórdico de travesía",
+            "fr": "Ski de randonnée nordique",
+            "it": "Sci escursionismo"
+          }
+        }
+      ]
+    },
+    {
+      "key": "ski.binding_type",
+      "options": [
+        {
+          "key": "alpine",
+          "labelDe": "Alpin",
+          "labels": {
+            "de": "Alpin",
+            "en": "Alpine",
+            "es": "Alpina",
+            "fr": "Alpine",
+            "it": "Alpino"
+          }
+        },
+        {
+          "key": "pin",
+          "labelDe": "Pin (Tour)",
+          "labels": {
+            "de": "Pin (Tour)",
+            "en": "Pin (touring)",
+            "es": "De pines (travesía)",
+            "fr": "À inserts (randonnée)",
+            "it": "Ad attacchini (scialpinismo)"
+          }
+        },
+        {
+          "key": "frame",
+          "labelDe": "Rahmen (Tour)",
+          "labels": {
+            "de": "Rahmen (Tour)",
+            "en": "Frame (touring)",
+            "es": "De placa (travesía)",
+            "fr": "À plaque (randonnée)",
+            "it": "A telaio (scialpinismo)"
+          }
+        },
+        {
+          "key": "telemark",
+          "labelDe": "Telemark",
+          "labels": {
+            "de": "Telemark",
+            "en": "Telemark",
+            "es": "Telemark",
+            "fr": "Télémark",
+            "it": "Telemark"
+          }
+        },
+        {
+          "key": "cross_country",
+          "labelDe": "Langlauf",
+          "labels": {
+            "de": "Langlauf",
+            "en": "Cross-country",
+            "es": "Fondo",
+            "fr": "Ski de fond",
+            "it": "Fondo"
+          }
+        }
+      ]
+    },
+    {
+      "key": "snowboard.type",
+      "options": [
+        {
+          "key": "all_mountain",
+          "labelDe": "Allmountain",
+          "labels": {
+            "de": "Allmountain",
+            "en": "All-mountain",
+            "es": "All-mountain",
+            "fr": "All-mountain",
+            "it": "All-mountain"
+          }
+        },
+        {
+          "key": "freestyle",
+          "labelDe": "Freestyle",
+          "labels": {
+            "de": "Freestyle",
+            "en": "Freestyle",
+            "es": "Freestyle",
+            "fr": "Freestyle",
+            "it": "Freestyle"
+          }
+        },
+        {
+          "key": "freeride",
+          "labelDe": "Freeride",
+          "labels": {
+            "de": "Freeride",
+            "en": "Freeride",
+            "es": "Freeride",
+            "fr": "Freeride",
+            "it": "Freeride"
+          }
+        },
+        {
+          "key": "splitboard",
+          "labelDe": "Splitboard",
+          "labels": {
+            "de": "Splitboard",
+            "en": "Splitboard",
+            "es": "Splitboard",
+            "fr": "Splitboard",
+            "it": "Splitboard"
+          }
+        },
+        {
+          "key": "carving",
+          "labelDe": "Carving",
+          "labels": {
+            "de": "Carving",
+            "en": "Carving",
+            "es": "Carving",
+            "fr": "Carving",
+            "it": "Carving"
+          }
+        }
+      ]
+    },
+    {
+      "key": "ice_skates.type",
+      "options": [
+        {
+          "key": "hockey",
+          "labelDe": "Eishockey",
+          "labels": {
+            "de": "Eishockey",
+            "en": "Ice hockey",
+            "es": "Hockey sobre hielo",
+            "fr": "Hockey sur glace",
+            "it": "Hockey su ghiaccio"
+          }
+        },
+        {
+          "key": "figure",
+          "labelDe": "Eiskunstlauf",
+          "labels": {
+            "de": "Eiskunstlauf",
+            "en": "Figure skating",
+            "es": "Patinaje artístico",
+            "fr": "Patinage artistique",
+            "it": "Pattinaggio artistico"
+          }
+        },
+        {
+          "key": "speed",
+          "labelDe": "Eisschnelllauf",
+          "labels": {
+            "de": "Eisschnelllauf",
+            "en": "Speed skating",
+            "es": "Patinaje de velocidad",
+            "fr": "Patinage de vitesse",
+            "it": "Pattinaggio di velocità"
+          }
+        },
+        {
+          "key": "nordic",
+          "labelDe": "Tour",
+          "labels": {
+            "de": "Tour",
+            "en": "Touring",
+            "es": "Travesía",
+            "fr": "Randonnée",
+            "it": "Escursionismo"
+          }
+        }
+      ]
+    },
+    {
+      "key": "paddle.type",
+      "options": [
+        {
+          "key": "double",
+          "labelDe": "Doppelpaddel",
+          "labels": {
+            "de": "Doppelpaddel",
+            "en": "Double-bladed",
+            "es": "Pala doble",
+            "fr": "Pagaie double",
+            "it": "Pagaia doppia"
+          }
+        },
+        {
+          "key": "single",
+          "labelDe": "Stechpaddel",
+          "labels": {
+            "de": "Stechpaddel",
+            "en": "Single-bladed",
+            "es": "Pala simple",
+            "fr": "Pagaie simple",
+            "it": "Pagaia singola"
+          }
+        },
+        {
+          "key": "sup",
+          "labelDe": "SUP-Paddel",
+          "labels": {
+            "de": "SUP-Paddel",
+            "en": "SUP paddle",
+            "es": "Remo de SUP",
+            "fr": "Pagaie de SUP",
+            "it": "Pagaia da SUP"
+          }
+        },
+        {
+          "key": "oar",
+          "labelDe": "Ruder (Rudersport)",
+          "labels": {
+            "de": "Ruder (Rudersport)",
+            "en": "Oar",
+            "es": "Remo",
+            "fr": "Aviron",
+            "it": "Remo"
+          }
+        }
+      ]
+    },
+    {
+      "key": "watercraft.construction",
+      "options": [
+        {
+          "key": "hard",
+          "labelDe": "Fest",
+          "labels": {
+            "de": "Fest",
+            "en": "Rigid",
+            "es": "Rígido",
+            "fr": "Rigide",
+            "it": "Rigido"
+          }
+        },
+        {
+          "key": "inflatable",
+          "labelDe": "Aufblasbar",
+          "labels": {
+            "de": "Aufblasbar",
+            "en": "Inflatable",
+            "es": "Hinchable",
+            "fr": "Gonflable",
+            "it": "Gonfiabile"
+          }
+        },
+        {
+          "key": "foldable",
+          "labelDe": "Faltbar",
+          "labels": {
+            "de": "Faltbar",
+            "en": "Folding",
+            "es": "Plegable",
+            "fr": "Pliable",
+            "it": "Pieghevole"
+          }
+        }
+      ]
+    },
+    {
+      "key": "fishing_gear.type",
+      "options": [
+        {
+          "key": "rod",
+          "labelDe": "Rute",
+          "labels": {
+            "de": "Rute",
+            "en": "Rod",
+            "es": "Caña",
+            "fr": "Canne",
+            "it": "Canna"
+          }
+        },
+        {
+          "key": "reel",
+          "labelDe": "Rolle",
+          "labels": {
+            "de": "Rolle",
+            "en": "Reel",
+            "es": "Carrete",
+            "fr": "Moulinet",
+            "it": "Mulinello"
+          }
+        },
+        {
+          "key": "combo",
+          "labelDe": "Rute mit Rolle",
+          "labels": {
+            "de": "Rute mit Rolle",
+            "en": "Rod and reel",
+            "es": "Caña con carrete",
+            "fr": "Canne avec moulinet",
+            "it": "Canna con mulinello"
+          }
+        }
+      ]
+    },
+    {
+      "key": "regulator.connection",
+      "options": [
+        {
+          "key": "din",
+          "labelDe": "DIN",
+          "labels": {
+            "de": "DIN",
+            "en": "DIN",
+            "es": "DIN",
+            "fr": "DIN",
+            "it": "DIN"
+          }
+        },
+        {
+          "key": "yoke",
+          "labelDe": "Bügel (INT)",
+          "labels": {
+            "de": "Bügel (INT)",
+            "en": "Yoke (INT)",
+            "es": "Estribo (INT)",
+            "fr": "Étrier (INT)",
+            "it": "Staffa (INT)"
+          }
+        }
+      ]
+    },
+    {
+      "key": "buoyancy_compensator.type",
+      "options": [
+        {
+          "key": "jacket",
+          "labelDe": "Jacket",
+          "labels": {
+            "de": "Jacket",
+            "en": "Jacket",
+            "es": "Chaleco",
+            "fr": "Gilet enveloppant",
+            "it": "Jacket"
+          }
+        },
+        {
+          "key": "wing",
+          "labelDe": "Wing",
+          "labels": {
+            "de": "Wing",
+            "en": "Wing",
+            "es": "Ala",
+            "fr": "Wing",
+            "it": "Ala"
+          }
+        }
+      ]
+    },
+    {
+      "key": "wetsuit.cut",
+      "options": [
+        {
+          "key": "full",
+          "labelDe": "Lang",
+          "labels": {
+            "de": "Lang",
+            "en": "Full",
+            "es": "Completo",
+            "fr": "Intégrale",
+            "it": "Intera"
+          }
+        },
+        {
+          "key": "shorty",
+          "labelDe": "Kurz (Shorty)",
+          "labels": {
+            "de": "Kurz (Shorty)",
+            "en": "Shorty",
+            "es": "Corto (shorty)",
+            "fr": "Shorty",
+            "it": "Shorty"
+          }
+        },
+        {
+          "key": "two_piece",
+          "labelDe": "Zweiteilig",
+          "labels": {
+            "de": "Zweiteilig",
+            "en": "Two-piece",
+            "es": "Dos piezas",
+            "fr": "Deux pièces",
+            "it": "Due pezzi"
+          }
+        }
+      ]
+    },
+    {
+      "key": "drysuit.construction",
+      "options": [
+        {
+          "key": "trilaminate",
+          "labelDe": "Trilaminat",
+          "labels": {
+            "de": "Trilaminat",
+            "en": "Trilaminate",
+            "es": "Trilaminado",
+            "fr": "Trilaminé",
+            "it": "Trilaminato"
+          }
+        },
+        {
+          "key": "neoprene",
+          "labelDe": "Neopren",
+          "labels": {
+            "de": "Neopren",
+            "en": "Neoprene",
+            "es": "Neopreno",
+            "fr": "Néoprène",
+            "it": "Neoprene"
+          }
+        }
+      ]
+    },
+    {
+      "key": "fins.type",
+      "options": [
+        {
+          "key": "open_heel",
+          "labelDe": "Geräteflosse (offene Ferse)",
+          "labels": {
+            "de": "Geräteflosse (offene Ferse)",
+            "en": "Open heel",
+            "es": "Talón abierto",
+            "fr": "Talon ouvert",
+            "it": "Tallone aperto"
+          }
+        },
+        {
+          "key": "full_foot",
+          "labelDe": "Schwimmflosse (geschlossen)",
+          "labels": {
+            "de": "Schwimmflosse (geschlossen)",
+            "en": "Full foot",
+            "es": "Calzante",
+            "fr": "Chaussante",
+            "it": "A scarpetta"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.rope_type",
+      "options": [
+        {
+          "key": "single",
+          "labelDe": "Einfachseil",
+          "labels": {
+            "de": "Einfachseil",
+            "en": "Single rope",
+            "es": "Cuerda simple",
+            "fr": "Corde à simple",
+            "it": "Corda singola"
+          }
+        },
+        {
+          "key": "half",
+          "labelDe": "Halbseil",
+          "labels": {
+            "de": "Halbseil",
+            "en": "Half rope",
+            "es": "Cuerda doble",
+            "fr": "Corde à double",
+            "it": "Mezza corda"
+          }
+        },
+        {
+          "key": "twin",
+          "labelDe": "Zwillingsseil",
+          "labels": {
+            "de": "Zwillingsseil",
+            "en": "Twin rope",
+            "es": "Cuerda gemela",
+            "fr": "Corde jumelée",
+            "it": "Corda gemella"
+          }
+        },
+        {
+          "key": "static",
+          "labelDe": "Statikseil",
+          "labels": {
+            "de": "Statikseil",
+            "en": "Static rope",
+            "es": "Cuerda estática",
+            "fr": "Corde statique",
+            "it": "Corda statica"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.crampon_binding",
+      "options": [
+        {
+          "key": "strap",
+          "labelDe": "Riemen",
+          "labels": {
+            "de": "Riemen",
+            "en": "Strap-on",
+            "es": "De correas",
+            "fr": "Lanières",
+            "it": "A cinghie"
+          }
+        },
+        {
+          "key": "hybrid",
+          "labelDe": "Körbchen vorne, Hebel hinten",
+          "labels": {
+            "de": "Körbchen vorne, Hebel hinten",
+            "en": "Hybrid",
+            "es": "Semiautomática",
+            "fr": "Semi-automatique",
+            "it": "Semiautomatica"
+          }
+        },
+        {
+          "key": "step_in",
+          "labelDe": "Steigeisenfest (Automatik)",
+          "labels": {
+            "de": "Steigeisenfest (Automatik)",
+            "en": "Step-in",
+            "es": "Automática",
+            "fr": "Automatique",
+            "it": "Automatica"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.ice_axe_type",
+      "options": [
+        {
+          "key": "classic",
+          "labelDe": "Tour",
+          "labels": {
+            "de": "Tour",
+            "en": "Touring",
+            "es": "Clásico",
+            "fr": "Randonnée",
+            "it": "Classica"
+          }
+        },
+        {
+          "key": "technical",
+          "labelDe": "Eisgerät",
+          "labels": {
+            "de": "Eisgerät",
+            "en": "Technical",
+            "es": "Técnico",
+            "fr": "Technique",
+            "it": "Tecnica"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.belay_type",
+      "options": [
+        {
+          "key": "tube",
+          "labelDe": "Tuber",
+          "labels": {
+            "de": "Tuber",
+            "en": "Tube",
+            "es": "Tubo",
+            "fr": "Tube",
+            "it": "Secchiello"
+          }
+        },
+        {
+          "key": "assisted",
+          "labelDe": "Mit Bremsunterstützung",
+          "labels": {
+            "de": "Mit Bremsunterstützung",
+            "en": "Assisted braking",
+            "es": "De frenado asistido",
+            "fr": "À freinage assisté",
+            "it": "A frenata assistita"
+          }
+        },
+        {
+          "key": "figure_eight",
+          "labelDe": "Abseilachter",
+          "labels": {
+            "de": "Abseilachter",
+            "en": "Figure eight",
+            "es": "Ocho",
+            "fr": "Huit",
+            "it": "Otto"
+          }
+        }
+      ]
     }
   ],
   "unitGroups": [
+    {
+      "key": "percent",
+      "labelDe": "Prozent",
+      "labels": {
+        "de": "Prozent",
+        "en": "Percent",
+        "es": "Porcentaje",
+        "fr": "Pourcentage",
+        "it": "Percentuale"
+      },
+      "allowedUnits": [
+        "%"
+      ],
+      "canonicalUnit": "%"
+    },
     {
       "key": "length",
       "labelDe": "Länge",
@@ -8678,6 +10487,7 @@ export const gearSchema: GearSchema = {
       },
       "allowedUnits": [
         "mm",
+        "cm",
         "in"
       ],
       "canonicalUnit": "mm"
@@ -8825,6 +10635,31 @@ export const gearSchema: GearSchema = {
   ],
   "attributes": [
     {
+      "key": "bike.speeds",
+      "labelDe": "Gangzahl",
+      "labels": {
+        "de": "Gangzahl",
+        "en": "Number of speeds",
+        "es": "Número de velocidades",
+        "fr": "Nombre de vitesses",
+        "it": "Numero di velocità"
+      },
+      "valueType": "number"
+    },
+    {
+      "key": "apparel.removable_liner",
+      "labelDe": "Herausnehmbares Innenfutter",
+      "labels": {
+        "de": "Herausnehmbares Innenfutter",
+        "en": "Removable liner",
+        "es": "Forro extraíble",
+        "fr": "Doublure amovible",
+        "it": "Fodera rimovibile"
+      },
+      "valueType": "enum",
+      "optionSetKey": "yes_no"
+    },
+    {
       "key": "bike.frame_material",
       "labelDe": "Rahmenmaterial",
       "labels": {
@@ -8921,13 +10756,13 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "bike.frame_size_alpha",
-      "labelDe": "Rahmengröße",
+      "labelDe": "Rahmengröße (XXS–XXL)",
       "labels": {
-        "de": "Rahmengröße",
-        "en": "Frame size",
-        "es": "Talla del cuadro",
-        "fr": "Taille du cadre",
-        "it": "Taglia del telaio"
+        "de": "Rahmengröße (XXS–XXL)",
+        "en": "Frame size (XXS–XXL)",
+        "es": "Talla del cuadro (XXS–XXL)",
+        "fr": "Taille du cadre (XXS–XXL)",
+        "it": "Taglia telaio (XXS–XXL)"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.frame_size_alpha"
@@ -9138,10 +10973,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Sattelklemmendurchmesser",
       "labels": {
         "de": "Sattelklemmendurchmesser",
-        "en": "Sattelklemmendurchmesser",
-        "es": "Sattelklemmendurchmesser",
-        "fr": "Sattelklemmendurchmesser",
-        "it": "Sattelklemmendurchmesser"
+        "en": "Seat clamp diameter",
+        "es": "Diámetro de la abrazadera de sillín",
+        "fr": "Diamètre du collier de selle",
+        "it": "Diametro collarino reggisella"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.seat_clamp_diameter_mm"
@@ -9288,14 +11123,50 @@ export const gearSchema: GearSchema = {
       "optionSetKey": "bike.frame_bearing.position"
     },
     {
+      "key": "gtin",
+      "labelDe": "EAN/GTIN",
+      "labels": {
+        "de": "EAN/GTIN",
+        "en": "EAN/GTIN",
+        "es": "EAN/GTIN",
+        "fr": "EAN/GTIN",
+        "it": "EAN/GTIN"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "manufacturer_part_number",
+      "labelDe": "Herstellerteilenummer",
+      "labels": {
+        "de": "Herstellerteilenummer",
+        "en": "Manufacturer part number",
+        "es": "Referencia del fabricante",
+        "fr": "Référence fabricant",
+        "it": "Codice articolo del produttore"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "model_year",
+      "labelDe": "Modelljahr",
+      "labels": {
+        "de": "Modelljahr",
+        "en": "Model year",
+        "es": "Año del modelo",
+        "fr": "Année modèle",
+        "it": "Anno modello"
+      },
+      "valueType": "number"
+    },
+    {
       "key": "serial_number",
       "labelDe": "Seriennummer",
       "labels": {
         "de": "Seriennummer",
-        "en": "Seriennummer",
-        "es": "Seriennummer",
-        "fr": "Seriennummer",
-        "it": "Seriennummer"
+        "en": "Serial number",
+        "es": "Número de serie",
+        "fr": "Numéro de série",
+        "it": "Numero di serie"
       },
       "valueType": "string"
     },
@@ -9366,26 +11237,26 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "fork_construction",
-      "labelDe": "Bauart",
+      "labelDe": "Gabelbauart",
       "labels": {
-        "de": "Bauart",
-        "en": "Frame design",
-        "es": "Diseño del cuadro",
-        "fr": "Conception du cadre",
-        "it": "Configurazione del telaio"
+        "de": "Gabelbauart",
+        "en": "Fork construction",
+        "es": "Construcción de la horquilla",
+        "fr": "Conception de la fourche",
+        "it": "Costruzione della forcella"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.fork_construction"
     },
     {
       "key": "shock_construction",
-      "labelDe": "Bauart",
+      "labelDe": "Dämpferbauart",
       "labels": {
-        "de": "Bauart",
-        "en": "Frame design",
-        "es": "Diseño del cuadro",
-        "fr": "Conception du cadre",
-        "it": "Configurazione del telaio"
+        "de": "Dämpferbauart",
+        "en": "Shock construction",
+        "es": "Construcción del amortiguador",
+        "fr": "Conception de l’amortisseur",
+        "it": "Costruzione dell’ammortizzatore"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.shock_construction"
@@ -9459,13 +11330,13 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "shock_mount",
-      "labelDe": "Mount",
+      "labelDe": "Dämpferaufnahme",
       "labels": {
-        "de": "Mount",
-        "en": "Mount",
-        "es": "Montaje",
-        "fr": "Fixation",
-        "it": "Attacco"
+        "de": "Dämpferaufnahme",
+        "en": "Shock mount",
+        "es": "Montaje de amortiguador",
+        "fr": "Fixation d’amortisseur",
+        "it": "Attacco ammortizzatore"
       },
       "valueType": "search_enum",
       "optionSetKey": "shock_mount"
@@ -9551,26 +11422,26 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "brake_actuation",
-      "labelDe": "Bauart",
+      "labelDe": "Betätigung",
       "labels": {
-        "de": "Bauart",
-        "en": "Frame design",
-        "es": "Diseño del cuadro",
-        "fr": "Conception du cadre",
-        "it": "Configurazione del telaio"
+        "de": "Betätigung",
+        "en": "Actuation",
+        "es": "Accionamiento",
+        "fr": "Commande",
+        "it": "Azionamento"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.brake_actuation"
     },
     {
       "key": "brake_pad_type",
-      "labelDe": "Art",
+      "labelDe": "Für Bremsart",
       "labels": {
-        "de": "Art",
-        "en": "Type",
-        "es": "Tipo",
-        "fr": "Type",
-        "it": "Tipo"
+        "de": "Für Bremsart",
+        "en": "For brake type",
+        "es": "Para tipo de freno",
+        "fr": "Pour type de frein",
+        "it": "Per tipo di freno"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.brake_pad_type"
@@ -9623,9 +11494,9 @@ export const gearSchema: GearSchema = {
       "labels": {
         "de": "Rise",
         "en": "Rise",
-        "es": "subir",
-        "fr": "Monter",
-        "it": "Alzati"
+        "es": "Elevación",
+        "fr": "Élévation",
+        "it": "Rialzo"
       },
       "valueType": "unit_number",
       "unitGroup": "length",
@@ -9639,8 +11510,8 @@ export const gearSchema: GearSchema = {
       "labels": {
         "de": "Backsweep",
         "en": "Backsweep",
-        "es": "barrido hacia atrás",
-        "fr": "Balayage arrière",
+        "es": "Retroceso",
+        "fr": "Recul",
         "it": "Backsweep"
       },
       "valueType": "unit_number",
@@ -9720,7 +11591,8 @@ export const gearSchema: GearSchema = {
       "valueType": "unit_number",
       "unitGroup": "pressure",
       "allowedUnits": [
-        "bar"
+        "bar",
+        "psi"
       ]
     },
     {
@@ -10067,6 +11939,45 @@ export const gearSchema: GearSchema = {
       "optionSetKey": "bike.belt_profile"
     },
     {
+      "key": "bike.power_meter_position",
+      "labelDe": "Messort",
+      "labels": {
+        "de": "Messort",
+        "en": "Sensor location",
+        "es": "Ubicación del sensor",
+        "fr": "Emplacement du capteur",
+        "it": "Posizione del sensore"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.power_meter_position"
+    },
+    {
+      "key": "bike.power_meter_sides",
+      "labelDe": "Gemessene Seite",
+      "labels": {
+        "de": "Gemessene Seite",
+        "en": "Measured side",
+        "es": "Lado medido",
+        "fr": "Côté mesuré",
+        "it": "Lato misurato"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.power_meter_sides"
+    },
+    {
+      "key": "bike.power_meter_supply",
+      "labelDe": "Stromversorgung",
+      "labels": {
+        "de": "Stromversorgung",
+        "en": "Power supply",
+        "es": "Alimentación",
+        "fr": "Alimentation",
+        "it": "Alimentazione"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.power_meter_supply"
+    },
+    {
       "key": "bike.hanger_standard",
       "labelDe": "Schaltauge-Standard",
       "labels": {
@@ -10123,10 +12034,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Spacer-Durchmesser",
       "labels": {
         "de": "Spacer-Durchmesser",
-        "en": "Spacer-Durchmesser",
-        "es": "Spacer-Durchmesser",
-        "fr": "Spacer-Durchmesser",
-        "it": "Spacer-Durchmesser"
+        "en": "Spacer diameter",
+        "es": "Diámetro del espaciador",
+        "fr": "Diamètre de l’entretoise",
+        "it": "Diametro distanziale"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.spacer_diameter"
@@ -10149,10 +12060,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Bashguard-Aufnahme",
       "labels": {
         "de": "Bashguard-Aufnahme",
-        "en": "Bashguard-Aufnahme",
-        "es": "Bashguard-Aufnahme",
-        "fr": "Bashguard-Aufnahme",
-        "it": "Bashguard-Aufnahme"
+        "en": "Bashguard mount",
+        "es": "Soporte de bashguard",
+        "fr": "Fixation du bashguard",
+        "it": "Attacco bashguard"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.bashguard_mount"
@@ -10256,42 +12167,43 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "bike.dropper_actuation",
-      "labelDe": "Dropper-Betätigung",
+      "labelDe": "Betätigung",
       "labels": {
-        "de": "Dropper-Betätigung",
-        "en": "Dropper actuation",
-        "es": "Accionamiento de tija telescópica",
-        "fr": "Commande de tige télescopique",
-        "it": "Comando reggisella telescopico"
+        "de": "Betätigung",
+        "en": "Actuation",
+        "es": "Accionamiento",
+        "fr": "Commande",
+        "it": "Comando"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.dropper_actuation"
     },
     {
       "key": "bike.dropper_air_pressure_psi",
-      "labelDe": "Dropper-Luftdruck",
+      "labelDe": "Luftdruck",
       "labels": {
-        "de": "Dropper-Luftdruck",
-        "en": "Dropper-Luftdruck",
-        "es": "Dropper-Luftdruck",
-        "fr": "Dropper-Luftdruck",
-        "it": "Dropper-Luftdruck"
+        "de": "Luftdruck",
+        "en": "Air pressure",
+        "es": "Presión de aire",
+        "fr": "Pression d’air",
+        "it": "Pressione aria"
       },
       "valueType": "unit_number",
       "unitGroup": "pressure",
       "allowedUnits": [
-        "psi"
+        "psi",
+        "bar"
       ]
     },
     {
       "key": "bike.dropper_travel_mm",
-      "labelDe": "Dropper-Hub",
+      "labelDe": "Hub",
       "labels": {
-        "de": "Dropper-Hub",
-        "en": "Dropper-Hub",
-        "es": "Dropper-Hub",
-        "fr": "Dropper-Hub",
-        "it": "Dropper-Hub"
+        "de": "Hub",
+        "en": "Travel",
+        "es": "Recorrido",
+        "fr": "Course",
+        "it": "Corsa"
       },
       "valueType": "unit_number",
       "unitGroup": "length",
@@ -10304,10 +12216,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Sattelklemmen-Typ",
       "labels": {
         "de": "Sattelklemmen-Typ",
-        "en": "Sattelklemmen-Typ",
-        "es": "Sattelklemmen-Typ",
-        "fr": "Sattelklemmen-Typ",
-        "it": "Sattelklemmen-Typ"
+        "en": "Seat clamp type",
+        "es": "Tipo de abrazadera de sillín",
+        "fr": "Type de collier de selle",
+        "it": "Tipo collarino reggisella"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.seat_clamp_type"
@@ -10509,13 +12421,13 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "ebike.remote_position",
-      "labelDe": "Remote-Position",
+      "labelDe": "Position der Bedieneinheit",
       "labels": {
-        "de": "Remote-Position",
-        "en": "Remote position",
-        "es": "Posición del mando remoto",
+        "de": "Position der Bedieneinheit",
+        "en": "Control unit position",
+        "es": "Posición del mando",
         "fr": "Position de la commande",
-        "it": "Posizione remote"
+        "it": "Posizione comando"
       },
       "valueType": "search_enum",
       "optionSetKey": "ebike.remote_position"
@@ -10548,13 +12460,13 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "ebike.shifting_battery_mount",
-      "labelDe": "Schaltungsakku-Halterung",
+      "labelDe": "Akku-Halterung",
       "labels": {
-        "de": "Schaltungsakku-Halterung",
-        "en": "Shifting battery mount",
-        "es": "Soporte de batería de cambio",
-        "fr": "Support de batterie de transmission",
-        "it": "Supporto batteria cambio"
+        "de": "Akku-Halterung",
+        "en": "Battery mount",
+        "es": "Soporte de batería",
+        "fr": "Support de batterie",
+        "it": "Supporto batteria"
       },
       "valueType": "search_enum",
       "optionSetKey": "ebike.shifting_battery_mount"
@@ -10698,10 +12610,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Dynamo-Typ",
       "labels": {
         "de": "Dynamo-Typ",
-        "en": "Dynamo-Typ",
-        "es": "Dynamo-Typ",
-        "fr": "Dynamo-Typ",
-        "it": "Dynamo-Typ"
+        "en": "Dynamo type",
+        "es": "Tipo de dinamo",
+        "fr": "Type de dynamo",
+        "it": "Tipo dinamo"
       },
       "valueType": "search_enum",
       "optionSetKey": "bike.dynamo_type"
@@ -11014,10 +12926,10 @@ export const gearSchema: GearSchema = {
           "labelDe": "Kammern",
           "labels": {
             "de": "Kammern",
-            "en": "Kammern",
-            "es": "Kammern",
-            "fr": "Kammern",
-            "it": "Kammern"
+            "en": "Chambers",
+            "es": "Cámaras",
+            "fr": "Chambres",
+            "it": "Camere"
           },
           "valueType": "multi_enum",
           "optionSetKey": "bike.fork.luftfeder_kammern"
@@ -11048,7 +12960,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "pressure",
           "allowedUnits": [
-            "psi"
+            "psi",
+            "bar"
           ]
         },
         {
@@ -11064,7 +12977,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "pressure",
           "allowedUnits": [
-            "psi"
+            "psi",
+            "bar"
           ]
         }
       ],
@@ -11098,7 +13012,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "spring_rate",
           "allowedUnits": [
-            "lb_per_in"
+            "lb_per_in",
+            "n_per_mm"
           ]
         },
         {
@@ -11175,13 +13090,13 @@ export const gearSchema: GearSchema = {
       "subfields": [
         {
           "key": "lsc",
-          "labelDe": "LSC (Low-Speed Compression)",
+          "labelDe": "Druckstufe langsam (LSC)",
           "labels": {
-            "de": "LSC (Low-Speed Compression)",
-            "en": "LSC (Low-Speed Compression)",
-            "es": "LSC (Low-Speed Compression)",
-            "fr": "LSC (Low-Speed Compression)",
-            "it": "LSC (Low-Speed Compression)"
+            "de": "Druckstufe langsam (LSC)",
+            "en": "Low-speed compression (LSC)",
+            "es": "Compresión de baja velocidad (LSC)",
+            "fr": "Compression basse vitesse (LSC)",
+            "it": "Compressione bassa velocità (LSC)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11191,13 +13106,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "hsc",
-          "labelDe": "HSC (High-Speed Compression)",
+          "labelDe": "Druckstufe schnell (HSC)",
           "labels": {
-            "de": "HSC (High-Speed Compression)",
-            "en": "HSC (High-Speed Compression)",
-            "es": "HSC (High-Speed Compression)",
-            "fr": "HSC (High-Speed Compression)",
-            "it": "HSC (High-Speed Compression)"
+            "de": "Druckstufe schnell (HSC)",
+            "en": "High-speed compression (HSC)",
+            "es": "Compresión de alta velocidad (HSC)",
+            "fr": "Compression haute vitesse (HSC)",
+            "it": "Compressione alta velocità (HSC)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11207,13 +13122,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "lsr",
-          "labelDe": "LSR (Low-Speed Rebound)",
+          "labelDe": "Zugstufe langsam (LSR)",
           "labels": {
-            "de": "LSR (Low-Speed Rebound)",
-            "en": "LSR (Low-Speed Rebound)",
-            "es": "LSR (Low-Speed Rebound)",
-            "fr": "LSR (Low-Speed Rebound)",
-            "it": "LSR (Low-Speed Rebound)"
+            "de": "Zugstufe langsam (LSR)",
+            "en": "Low-speed rebound (LSR)",
+            "es": "Rebote de baja velocidad (LSR)",
+            "fr": "Détente basse vitesse (LSR)",
+            "it": "Ritorno bassa velocità (LSR)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11223,13 +13138,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "hsr",
-          "labelDe": "HSR (High-Speed Rebound)",
+          "labelDe": "Zugstufe schnell (HSR)",
           "labels": {
-            "de": "HSR (High-Speed Rebound)",
-            "en": "HSR (High-Speed Rebound)",
-            "es": "HSR (High-Speed Rebound)",
-            "fr": "HSR (High-Speed Rebound)",
-            "it": "HSR (High-Speed Rebound)"
+            "de": "Zugstufe schnell (HSR)",
+            "en": "High-speed rebound (HSR)",
+            "es": "Rebote de alta velocidad (HSR)",
+            "fr": "Détente haute vitesse (HSR)",
+            "it": "Ritorno alta velocità (HSR)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11295,10 +13210,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Luftkammer",
       "labels": {
         "de": "Luftkammer",
-        "en": "Luftkammer",
-        "es": "Luftkammer",
-        "fr": "Luftkammer",
-        "it": "Luftkammer"
+        "en": "Air chamber",
+        "es": "Cámara de aire",
+        "fr": "Chambre à air",
+        "it": "Camera d’aria"
       },
       "valueType": "object",
       "subfields": [
@@ -11315,18 +13230,19 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "pressure",
           "allowedUnits": [
-            "psi"
+            "psi",
+            "bar"
           ]
         },
         {
           "key": "volume_spacers",
-          "labelDe": "Volume Spacer",
+          "labelDe": "Volumenspacer",
           "labels": {
-            "de": "Volume Spacer",
-            "en": "Volume Spacer",
-            "es": "Volume Spacer",
-            "fr": "Volume Spacer",
-            "it": "Volume Spacer"
+            "de": "Volumenspacer",
+            "en": "Volume spacers",
+            "es": "Reductores de volumen",
+            "fr": "Réducteurs de volume",
+            "it": "Riduttori di volume"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11377,7 +13293,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "spring_rate",
           "allowedUnits": [
-            "lb_per_in"
+            "lb_per_in",
+            "n_per_mm"
           ]
         },
         {
@@ -11429,13 +13346,13 @@ export const gearSchema: GearSchema = {
       "subfields": [
         {
           "key": "lsc",
-          "labelDe": "LSC (Low-Speed Compression)",
+          "labelDe": "Druckstufe langsam (LSC)",
           "labels": {
-            "de": "LSC (Low-Speed Compression)",
-            "en": "LSC (Low-Speed Compression)",
-            "es": "LSC (Low-Speed Compression)",
-            "fr": "LSC (Low-Speed Compression)",
-            "it": "LSC (Low-Speed Compression)"
+            "de": "Druckstufe langsam (LSC)",
+            "en": "Low-speed compression (LSC)",
+            "es": "Compresión de baja velocidad (LSC)",
+            "fr": "Compression basse vitesse (LSC)",
+            "it": "Compressione bassa velocità (LSC)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11445,13 +13362,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "hsc",
-          "labelDe": "HSC (High-Speed Compression)",
+          "labelDe": "Druckstufe schnell (HSC)",
           "labels": {
-            "de": "HSC (High-Speed Compression)",
-            "en": "HSC (High-Speed Compression)",
-            "es": "HSC (High-Speed Compression)",
-            "fr": "HSC (High-Speed Compression)",
-            "it": "HSC (High-Speed Compression)"
+            "de": "Druckstufe schnell (HSC)",
+            "en": "High-speed compression (HSC)",
+            "es": "Compresión de alta velocidad (HSC)",
+            "fr": "Compression haute vitesse (HSC)",
+            "it": "Compressione alta velocità (HSC)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11461,13 +13378,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "lsr",
-          "labelDe": "LSR (Low-Speed Rebound)",
+          "labelDe": "Zugstufe langsam (LSR)",
           "labels": {
-            "de": "LSR (Low-Speed Rebound)",
-            "en": "LSR (Low-Speed Rebound)",
-            "es": "LSR (Low-Speed Rebound)",
-            "fr": "LSR (Low-Speed Rebound)",
-            "it": "LSR (Low-Speed Rebound)"
+            "de": "Zugstufe langsam (LSR)",
+            "en": "Low-speed rebound (LSR)",
+            "es": "Rebote de baja velocidad (LSR)",
+            "fr": "Détente basse vitesse (LSR)",
+            "it": "Ritorno bassa velocità (LSR)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11477,13 +13394,13 @@ export const gearSchema: GearSchema = {
         },
         {
           "key": "hsr",
-          "labelDe": "HSR (High-Speed Rebound)",
+          "labelDe": "Zugstufe schnell (HSR)",
           "labels": {
-            "de": "HSR (High-Speed Rebound)",
-            "en": "HSR (High-Speed Rebound)",
-            "es": "HSR (High-Speed Rebound)",
-            "fr": "HSR (High-Speed Rebound)",
-            "it": "HSR (High-Speed Rebound)"
+            "de": "Zugstufe schnell (HSR)",
+            "en": "High-speed rebound (HSR)",
+            "es": "Rebote de alta velocidad (HSR)",
+            "fr": "Détente haute vitesse (HSR)",
+            "it": "Ritorno alta velocità (HSR)"
           },
           "valueType": "unit_number",
           "unitGroup": "count",
@@ -11520,15 +13437,395 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "bike.shock.daempfung.piggyback",
-      "labelDe": "Piggyback-Reservoir",
+      "labelDe": "Ausgleichsbehälter",
       "labels": {
-        "de": "Piggyback-Reservoir",
-        "en": "Piggyback-Reservoir",
-        "es": "Piggyback-Reservoir",
-        "fr": "Piggyback-Reservoir",
-        "it": "Piggyback-Reservoir"
+        "de": "Ausgleichsbehälter",
+        "en": "Piggyback reservoir",
+        "es": "Depósito separado",
+        "fr": "Réservoir séparé",
+        "it": "Serbatoio separato"
       },
       "valueType": "boolean"
+    },
+    {
+      "key": "bike.cable_length_mm",
+      "labelDe": "Länge",
+      "labels": {
+        "de": "Länge",
+        "en": "Length",
+        "es": "Longitud",
+        "fr": "Longueur",
+        "it": "Lunghezza"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "mm"
+      ]
+    },
+    {
+      "key": "bike.pedal_type",
+      "labelDe": "Pedaltyp",
+      "labels": {
+        "de": "Pedaltyp",
+        "en": "Pedal type",
+        "es": "Tipo de pedal",
+        "fr": "Type de pédale",
+        "it": "Tipo di pedale"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "bike.pedal_type"
+    },
+    {
+      "key": "size",
+      "labelDe": "Größe",
+      "labels": {
+        "de": "Größe",
+        "en": "Size",
+        "es": "Talla",
+        "fr": "Taille",
+        "it": "Taglia"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "length_cm",
+      "labelDe": "Länge",
+      "labels": {
+        "de": "Länge",
+        "en": "Length",
+        "es": "Longitud",
+        "fr": "Longueur",
+        "it": "Lunghezza"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "cm",
+        "in"
+      ]
+    },
+    {
+      "key": "width_cm",
+      "labelDe": "Breite",
+      "labels": {
+        "de": "Breite",
+        "en": "Width",
+        "es": "Ancho",
+        "fr": "Largeur",
+        "it": "Larghezza"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "cm",
+        "in"
+      ]
+    },
+    {
+      "key": "waist_width_mm",
+      "labelDe": "Mittelbreite",
+      "labels": {
+        "de": "Mittelbreite",
+        "en": "Waist width",
+        "es": "Ancho del patín",
+        "fr": "Largeur au patin",
+        "it": "Larghezza al centro"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "mm"
+      ]
+    },
+    {
+      "key": "shoes.size",
+      "labelDe": "Schuhgröße",
+      "labels": {
+        "de": "Schuhgröße",
+        "en": "Shoe size",
+        "es": "Talla de calzado",
+        "fr": "Pointure",
+        "it": "Numero di scarpa"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "ski_boots.flex",
+      "labelDe": "Flex",
+      "labels": {
+        "de": "Flex",
+        "en": "Flex",
+        "es": "Flex",
+        "fr": "Flex",
+        "it": "Flex"
+      },
+      "valueType": "number"
+    },
+    {
+      "key": "watercraft.volume_l",
+      "labelDe": "Volumen",
+      "labels": {
+        "de": "Volumen",
+        "en": "Volume",
+        "es": "Volumen",
+        "fr": "Volume",
+        "it": "Volume"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "volume",
+      "allowedUnits": [
+        "l"
+      ]
+    },
+    {
+      "key": "wetsuit.thickness",
+      "labelDe": "Dicke (mm)",
+      "labels": {
+        "de": "Dicke (mm)",
+        "en": "Thickness (mm)",
+        "es": "Grosor (mm)",
+        "fr": "Épaisseur (mm)",
+        "it": "Spessore (mm)"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "climb.rope_diameter",
+      "labelDe": "Durchmesser",
+      "labels": {
+        "de": "Durchmesser",
+        "en": "Diameter",
+        "es": "Diámetro",
+        "fr": "Diamètre",
+        "it": "Diametro"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "mm"
+      ]
+    },
+    {
+      "key": "shoes.width",
+      "labelDe": "Weite",
+      "labels": {
+        "de": "Weite",
+        "en": "Width",
+        "es": "Ancho",
+        "fr": "Largeur",
+        "it": "Larghezza"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "shoes.width"
+    },
+    {
+      "key": "ski.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "ski.type"
+    },
+    {
+      "key": "snowboard.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "snowboard.type"
+    },
+    {
+      "key": "ice_skates.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "ice_skates.type"
+    },
+    {
+      "key": "paddle.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "paddle.type"
+    },
+    {
+      "key": "fishing_gear.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "fishing_gear.type"
+    },
+    {
+      "key": "buoyancy_compensator.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "buoyancy_compensator.type"
+    },
+    {
+      "key": "fins.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "fins.type"
+    },
+    {
+      "key": "climb.rope_type",
+      "labelDe": "Seiltyp",
+      "labels": {
+        "de": "Seiltyp",
+        "en": "Rope type",
+        "es": "Tipo de cuerda",
+        "fr": "Type de corde",
+        "it": "Tipo di corda"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.rope_type"
+    },
+    {
+      "key": "climb.ice_axe_type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.ice_axe_type"
+    },
+    {
+      "key": "climb.belay_type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.belay_type"
+    },
+    {
+      "key": "ski.binding_type",
+      "labelDe": "Bindungsart",
+      "labels": {
+        "de": "Bindungsart",
+        "en": "Binding type",
+        "es": "Tipo de fijación",
+        "fr": "Type de fixation",
+        "it": "Tipo di attacco"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "ski.binding_type"
+    },
+    {
+      "key": "watercraft.construction",
+      "labelDe": "Bauweise",
+      "labels": {
+        "de": "Bauweise",
+        "en": "Construction",
+        "es": "Construcción",
+        "fr": "Construction",
+        "it": "Costruzione"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "watercraft.construction"
+    },
+    {
+      "key": "drysuit.construction",
+      "labelDe": "Material",
+      "labels": {
+        "de": "Material",
+        "en": "Material",
+        "es": "Material",
+        "fr": "Matière",
+        "it": "Materiale"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "drysuit.construction"
+    },
+    {
+      "key": "regulator.connection",
+      "labelDe": "Anschluss",
+      "labels": {
+        "de": "Anschluss",
+        "en": "Connection",
+        "es": "Conexión",
+        "fr": "Raccord",
+        "it": "Attacco"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "regulator.connection"
+    },
+    {
+      "key": "wetsuit.cut",
+      "labelDe": "Schnitt",
+      "labels": {
+        "de": "Schnitt",
+        "en": "Cut",
+        "es": "Corte",
+        "fr": "Coupe",
+        "it": "Taglio"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "wetsuit.cut"
+    },
+    {
+      "key": "climb.crampon_binding",
+      "labelDe": "Bindung",
+      "labels": {
+        "de": "Bindung",
+        "en": "Binding",
+        "es": "Fijación",
+        "fr": "Fixation",
+        "it": "Attacco"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.crampon_binding"
     }
   ],
   "gearTypes": [
@@ -11891,10 +14188,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Mountainbike",
       "labels": {
         "de": "Mountainbike",
-        "en": "Mountainbike",
-        "es": "Mountainbike",
-        "fr": "Mountainbike",
-        "it": "Mountainbike"
+        "en": "Mountain bike",
+        "es": "Bicicleta de montaña",
+        "fr": "VTT",
+        "it": "Mountain bike"
       },
       "scope": "bike",
       "parentKey": "bike",
@@ -13326,10 +15623,10 @@ export const gearSchema: GearSchema = {
       "labelDe": "Trekkingbike",
       "labels": {
         "de": "Trekkingbike",
-        "en": "Trekkingbike",
-        "es": "Trekkingbike",
-        "fr": "Trekkingbike",
-        "it": "Trekkingbike"
+        "en": "Trekking bike",
+        "es": "Bicicleta de trekking",
+        "fr": "Vélo de trekking",
+        "it": "Bici da trekking"
       },
       "scope": "bike",
       "parentKey": "bike",
@@ -13757,9 +16054,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "other",
       "defaultAssignmentRoleKey": "worn",
+      "ages": true,
       "attributeKeys": [
         "helmet.subcategory",
-        "helmet.safety_standard"
+        "helmet.safety_standard",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -13792,7 +16091,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "shoes",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size",
+        "shoes.width"
+      ],
       "modifierKeys": []
     },
     {
@@ -13943,13 +16245,13 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "shoes.hiking.low",
-      "labelDe": "Wanderschuhe",
+      "labelDe": "Niedrige Wanderschuhe",
       "labels": {
-        "de": "Wanderschuhe",
-        "en": "Hiking shoes",
-        "es": "Zapatillas de senderismo",
-        "fr": "Chaussures de randonnée",
-        "it": "Scarpe da trekking"
+        "de": "Niedrige Wanderschuhe",
+        "en": "Low hiking shoes",
+        "es": "Zapatillas de senderismo bajas",
+        "fr": "Chaussures de randonnée basses",
+        "it": "Scarpe da trekking basse"
       },
       "scope": "shoes",
       "parentKey": "shoes.hiking",
@@ -14066,9 +16368,9 @@ export const gearSchema: GearSchema = {
     },
     {
       "key": "shoes.trekking.light",
-      "labelDe": "Trekkingstiefel",
+      "labelDe": "Leichte Trekkingstiefel",
       "labels": {
-        "de": "Trekkingstiefel",
+        "de": "Leichte Trekkingstiefel",
         "en": "Light trekking boots",
         "es": "Botas de trekking ligeras",
         "fr": "Chaussures de trekking légères",
@@ -14309,6 +16611,7 @@ export const gearSchema: GearSchema = {
       "parentKey": "shoes",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [],
+      "hidden": true,
       "modifierKeys": []
     },
     {
@@ -14356,6 +16659,7 @@ export const gearSchema: GearSchema = {
       "scope": "bike",
       "parentKey": "bike",
       "defaultAssignmentRoleKey": "consumable",
+      "ages": true,
       "attributeKeys": [],
       "modifierKeys": []
     },
@@ -14371,7 +16675,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "ski.type",
+        "length_cm",
+        "waist_width_mm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14386,7 +16694,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "carried",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14401,7 +16711,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size",
+        "ski_boots.flex"
+      ],
       "modifierKeys": []
     },
     {
@@ -14416,7 +16729,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "snowboard.type",
+        "length_cm",
+        "waist_width_mm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14431,7 +16748,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14446,7 +16765,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14461,7 +16782,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size",
+        "ice_skates.type"
+      ],
       "modifierKeys": []
     },
     {
@@ -14476,7 +16800,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14491,7 +16817,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "paddle.type",
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14506,7 +16835,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.construction",
+        "length_cm",
+        "width_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14522,7 +16855,9 @@ export const gearSchema: GearSchema = {
       "scope": "water",
       "parentKey": "watercraft",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.volume_l"
+      ],
       "modifierKeys": []
     },
     {
@@ -14531,14 +16866,16 @@ export const gearSchema: GearSchema = {
       "labels": {
         "de": "Surfboard",
         "en": "Surfboard",
-        "es": "Surfboard",
-        "fr": "Surfboard",
-        "it": "Surfboard"
+        "es": "Tabla de surf",
+        "fr": "Planche de surf",
+        "it": "Tavola da surf"
       },
       "scope": "water",
       "parentKey": "watercraft",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.volume_l"
+      ],
       "modifierKeys": []
     },
     {
@@ -14579,14 +16916,16 @@ export const gearSchema: GearSchema = {
       "labels": {
         "de": "Windsurf-Board",
         "en": "Windsurf board",
-        "es": "tabla de windsurf",
+        "es": "Tabla de windsurf",
         "fr": "Planche à voile",
         "it": "Tavola da windsurf"
       },
       "scope": "water",
       "parentKey": "watercraft",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.volume_l"
+      ],
       "modifierKeys": []
     },
     {
@@ -14697,7 +17036,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14712,7 +17053,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "carried",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "fishing_gear.type",
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14763,7 +17107,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "regulator.connection"
+      ],
       "modifierKeys": []
     },
     {
@@ -14808,7 +17154,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "buoyancy_compensator.type",
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14823,7 +17172,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "wetsuit.cut",
+        "wetsuit.thickness",
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14838,7 +17191,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "drysuit.construction",
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14868,7 +17224,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "fins.type",
+        "shoes.size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14903,7 +17262,9 @@ export const gearSchema: GearSchema = {
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
       "attributeKeys": [
-        "climb.rope_length_m"
+        "climb.rope_length_m",
+        "climb.rope_type",
+        "climb.rope_diameter"
       ],
       "modifierKeys": [
         "is_indoor"
@@ -14921,7 +17282,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "climb.crampon_binding"
+      ],
       "modifierKeys": []
     },
     {
@@ -14936,7 +17299,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "carried",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "climb.ice_axe_type",
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14951,7 +17317,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "climb.belay_type"
+      ],
       "modifierKeys": [
         "is_indoor"
       ]
@@ -14968,7 +17336,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": [
         "is_indoor"
       ]
@@ -15002,7 +17372,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm",
+        "width_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -15017,7 +17390,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -15033,7 +17408,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15050,7 +17426,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15067,7 +17444,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15084,7 +17462,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15101,7 +17480,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15118,7 +17498,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15140,6 +17521,13 @@ export const gearSchema: GearSchema = {
   ],
   "componentTypes": [
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "frame",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.frame",
       "labelDe": "Rahmen",
       "labels": {
@@ -15177,9 +17565,50 @@ export const gearSchema: GearSchema = {
         "bike.rack_mount",
         "bike.fender_mount",
         "serial_number"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "bike.bottom_bracket"
+      ],
+      "group": "chassis"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "fork",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Federgabel",
+            "en": "Suspension fork",
+            "es": "Horquilla de suspensión",
+            "fr": "Fourche suspendue",
+            "it": "Forcella ammortizzata"
+          },
+          {
+            "de": "Vordere Stoßdämpfer",
+            "en": "Front suspension",
+            "es": "Suspensión delantera",
+            "fr": "Suspension avant",
+            "it": "Sospensione anteriore"
+          },
+          {
+            "de": "Vorderer Stoßdämpfer",
+            "en": "Front shock",
+            "es": "Amortiguador delantero",
+            "fr": "Amortisseur avant",
+            "it": "Ammortizzatore anteriore"
+          },
+          {
+            "de": "Gabeln",
+            "en": "Forks",
+            "es": "Horquillas",
+            "fr": "Fourches",
+            "it": "Forcelle"
+          }
+        ]
+      },
       "key": "bike.fork",
       "labelDe": "Gabel",
       "labels": {
@@ -15209,9 +17638,37 @@ export const gearSchema: GearSchema = {
         "bike.fork.daempfung.ventil_system",
         "bike.fork.daempfung.einstellungen",
         "serial_number"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "fork_construction",
+        "bike.fork.kategorie"
+      ],
+      "group": "chassis"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "shock",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Hintere Stoßdämpfer",
+            "en": "Rear shock",
+            "es": "Amortiguador trasero",
+            "fr": "Amortisseur arrière",
+            "it": "Ammortizzatore posteriore"
+          },
+          {
+            "de": "Hinterer Stoßdämpfer",
+            "en": "Rear suspension",
+            "es": "Suspensión trasera",
+            "fr": "Suspension arrière",
+            "it": "Sospensione posteriore"
+          }
+        ]
+      },
       "key": "bike.shock",
       "labelDe": "Dämpfer",
       "labels": {
@@ -15235,7 +17692,12 @@ export const gearSchema: GearSchema = {
         "bike.shock.daempfung.einstellungen",
         "bike.shock.daempfung.piggyback",
         "serial_number"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "shock_construction",
+        "bike.shock.kategorie"
+      ],
+      "group": "chassis"
     },
     {
       "key": "bike.coil_shock",
@@ -15273,6 +17735,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shock_spring",
       "labelDe": "Dämpferfeder",
       "labels": {
@@ -15284,9 +17752,16 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "spring_rate"
-      ]
+      ],
+      "group": "chassis"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.derailleur_hanger",
       "labelDe": "Schaltauge",
       "labels": {
@@ -15298,9 +17773,16 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.hanger_standard"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.frame_bearing",
       "labelDe": "Rahmenlager",
       "labels": {
@@ -15315,9 +17797,20 @@ export const gearSchema: GearSchema = {
         "bike.frame_bearing.position",
         "quantity",
         "dimensions"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "group": "chassis",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.headset",
       "labelDe": "Steuersatz",
       "labels": {
@@ -15331,25 +17824,48 @@ export const gearSchema: GearSchema = {
         "bike.headset_type",
         "bike.headtube_type",
         "dimensions"
-      ]
+      ],
+      "group": "chassis"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Spacer",
+            "en": "Spacer",
+            "es": "Spacer",
+            "fr": "Spacer",
+            "it": "Spacer"
+          }
+        ]
+      },
       "key": "bike.spacer",
       "labelDe": "Spacer",
       "labels": {
         "de": "Spacer",
         "en": "Spacer",
-        "es": "Spacer",
-        "fr": "Spacer",
-        "it": "Spacer"
+        "es": "Espaciador",
+        "fr": "Entretoise",
+        "it": "Distanziale"
       },
       "attributeKeys": [
         "bike.spacer_diameter",
         "dimensions",
         "quantity"
-      ]
+      ],
+      "group": "chassis"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.thru_axle",
       "labelDe": "Steckachse",
       "labels": {
@@ -15365,9 +17881,16 @@ export const gearSchema: GearSchema = {
         "bike.thread_pitch_mm",
         "bike.axle_length_mm",
         "dimensions"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.quick_release",
       "labelDe": "Schnellspanner",
       "labels": {
@@ -15381,9 +17904,46 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "axle_standard",
         "bike.install_width_mm"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Kurbel",
+            "en": "Crank",
+            "es": "Biela",
+            "fr": "Manivelle",
+            "it": "Pedivella"
+          },
+          {
+            "de": "Kurbelgarnitur",
+            "en": "Crankset",
+            "es": "Juego de bielas",
+            "fr": "Pédalier complet",
+            "it": "Guarnitura"
+          },
+          {
+            "de": "Kettenradgarnitur",
+            "en": "Chainset",
+            "es": "Conjunto de bielas",
+            "fr": "Ensemble pédalier",
+            "it": "Guarnitura completa"
+          },
+          {
+            "de": "Kurbeln",
+            "en": "Cranks",
+            "es": "Brazos de biela",
+            "fr": "Bras de manivelle",
+            "it": "Bracci pedivella"
+          }
+        ]
+      },
       "key": "bike.crank_arms",
       "labelDe": "Kurbelarme",
       "labels": {
@@ -15396,9 +17956,42 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "material",
         "dimensions"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.crank_arms"
+        ],
+        "synonyms": [
+          {
+            "de": "Kettenblätter",
+            "en": "Chainrings",
+            "es": "Platos",
+            "fr": "Plateaux",
+            "it": "Corone"
+          },
+          {
+            "de": "Kettenringe",
+            "en": "Chain ring",
+            "es": "Plato delantero",
+            "fr": "Plateau de pédalier",
+            "it": "Corona anteriore"
+          },
+          {
+            "de": "Kettenring",
+            "en": "Chain rings",
+            "es": "Platos delanteros",
+            "fr": "Plateaux de pédalier",
+            "it": "Corone anteriori"
+          }
+        ]
+      },
       "key": "bike.chainring",
       "labelDe": "Kettenblatt",
       "labels": {
@@ -15410,9 +18003,26 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "teeth_count"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Innenlager",
+            "en": "Bottom brackets",
+            "es": "Eje de pedalier",
+            "fr": "Axe de pédalier",
+            "it": "Movimento centrale della bici"
+          }
+        ]
+      },
       "key": "bike.bottom_bracket",
       "labelDe": "Tretlager",
       "labels": {
@@ -15426,9 +18036,48 @@ export const gearSchema: GearSchema = {
         "bike.bottom_bracket_standard",
         "bike.bottom_bracket",
         "dimensions"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "bike.bottom_bracket"
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "cassette",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.hub",
+          "bike.freehub_body"
+        ],
+        "synonyms": [
+          {
+            "de": "Zahnkranzpaket",
+            "en": "Cassette sprockets",
+            "es": "Piñones",
+            "fr": "Cassette de pignons",
+            "it": "Pacco pignoni"
+          },
+          {
+            "de": "Zahnkranz",
+            "en": "Rear sprockets",
+            "es": "Piñón",
+            "fr": "Pignons",
+            "it": "Pignoni"
+          },
+          {
+            "de": "Ritzelpaket",
+            "en": "Sprocket cassette",
+            "es": "Cassette",
+            "fr": "Cassette arrière",
+            "it": "Cassetta posteriore"
+          }
+        ]
+      },
       "key": "bike.cassette",
       "labelDe": "Kassette",
       "labels": {
@@ -15440,9 +18089,51 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "teeth_count"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "chain",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Fahrradkette",
+            "en": "Drive chain",
+            "es": "Cadena de bicicleta",
+            "fr": "Chaîne de vélo",
+            "it": "Catena della bici"
+          },
+          {
+            "de": "Ketten",
+            "en": "Chains",
+            "es": "Cadenas",
+            "fr": "Chaînes",
+            "it": "Catene"
+          }
+        ],
+        "speedAttribute": "bike.speeds",
+        "rotationMeasurement": "chain_elongation",
+        "measurements": [
+          {
+            "key": "chain_elongation",
+            "labels": {
+              "de": "Längung",
+              "en": "Elongation",
+              "es": "Elongación",
+              "fr": "Allongement",
+              "it": "Allungamento"
+            },
+            "unitGroup": "percent",
+            "unit": "%",
+            "direction": "increasing"
+          }
+        ]
+      },
       "key": "bike.chain",
       "labelDe": "Kette",
       "labels": {
@@ -15453,10 +18144,29 @@ export const gearSchema: GearSchema = {
         "it": "Catena"
       },
       "attributeKeys": [
-        "dimensions"
-      ]
+        "dimensions",
+        "bike.speeds"
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "belt",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Zahnriemen",
+            "en": "Drive belt",
+            "es": "Correa de transmisión",
+            "fr": "Courroie de transmission",
+            "it": "Cinghia di trasmissione"
+          }
+        ]
+      },
       "key": "bike.belt",
       "labelDe": "Riemen",
       "labels": {
@@ -15470,9 +18180,30 @@ export const gearSchema: GearSchema = {
         "bike.belt_profile",
         "teeth_count",
         "dimensions"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "pedals",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.crank_arms"
+        ],
+        "synonyms": [
+          {
+            "de": "Pedal",
+            "en": "Pedal",
+            "es": "Pedal",
+            "fr": "Pédale",
+            "it": "Pedale"
+          }
+        ]
+      },
       "key": "bike.pedals",
       "labelDe": "Pedale",
       "labels": {
@@ -15481,9 +18212,71 @@ export const gearSchema: GearSchema = {
         "es": "Pedales",
         "fr": "Pédales",
         "it": "Pedali"
-      }
+      },
+      "attributeKeys": [
+        "bike.pedal_type"
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "power_meter",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.crank_arms"
+        ],
+        "synonyms": [
+          {
+            "de": "Wattmesser",
+            "en": "Wattmeter",
+            "es": "Vatímetro",
+            "fr": "Wattmètre",
+            "it": "Wattmetro"
+          },
+          {
+            "de": "Powermeter",
+            "en": "Powermeter",
+            "es": "Medidor de vatios",
+            "fr": "Capteur de watts",
+            "it": "Sensore di potenza"
+          }
+        ]
+      },
+      "key": "bike.power_meter",
+      "labelDe": "Leistungsmesser",
+      "labels": {
+        "de": "Leistungsmesser",
+        "en": "Power meter",
+        "es": "Medidor de potencia",
+        "fr": "Capteur de puissance",
+        "it": "Misuratore di potenza"
+      },
+      "attributeKeys": [
+        "bike.power_meter_position",
+        "bike.power_meter_sides",
+        "bike.power_meter_supply"
+      ],
+      "group": "drive"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Hintere Kettenschaltung",
+            "en": "Rear mech",
+            "es": "Desviador trasero",
+            "fr": "Dérailleur AR",
+            "it": "Deragliatore posteriore"
+          }
+        ]
+      },
       "key": "bike.rear_derailleur",
       "labelDe": "Schaltwerk",
       "labels": {
@@ -15492,9 +18285,25 @@ export const gearSchema: GearSchema = {
         "es": "Cambio trasero",
         "fr": "Dérailleur arrière",
         "it": "Cambio posteriore"
-      }
+      },
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Vordere Kettenschaltung",
+            "en": "Front mech",
+            "es": "Cambio delantero",
+            "fr": "Dérailleur AV",
+            "it": "Cambio anteriore"
+          }
+        ]
+      },
       "key": "bike.front_derailleur",
       "labelDe": "Umwerfer",
       "labels": {
@@ -15506,9 +18315,32 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.front_derailleur_mount"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Schaltgriff",
+            "en": "Shifter",
+            "es": "Mando de cambio",
+            "fr": "Manette de vitesses",
+            "it": "Comando cambio"
+          },
+          {
+            "de": "Schaltgriffe",
+            "en": "Shifters",
+            "es": "Mandos de cambio",
+            "fr": "Manettes de vitesses",
+            "it": "Comandi cambio"
+          }
+        ]
+      },
       "key": "bike.shift_lever",
       "labelDe": "Schalthebel",
       "labels": {
@@ -15522,24 +18354,47 @@ export const gearSchema: GearSchema = {
         "position.left_right",
         "bike.shifting_type",
         "quantity"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Trigger",
+            "en": "Trigger",
+            "es": "Trigger",
+            "fr": "Trigger",
+            "it": "Trigger"
+          }
+        ]
+      },
       "key": "bike.trigger",
       "labelDe": "Trigger",
       "labels": {
         "de": "Trigger",
-        "en": "Trigger",
-        "es": "Trigger",
-        "fr": "Trigger",
-        "it": "Trigger"
+        "en": "Trigger shifter",
+        "es": "Mando de gatillo",
+        "fr": "Manette à gâchette",
+        "it": "Comando trigger"
       },
       "attributeKeys": [
         "position.left_right",
         "bike.shifting_type"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.jockey_wheels",
       "labelDe": "Schaltröllchen",
       "labels": {
@@ -15553,9 +18408,17 @@ export const gearSchema: GearSchema = {
         "teeth_count",
         "bike.derailleur_pulley_bearing",
         "quantity"
-      ]
+      ],
+      "group": "drive",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.chain_guide",
       "labelDe": "Kettenführung",
       "labels": {
@@ -15567,9 +18430,16 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.chain_guide_mount"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bashguard",
       "labelDe": "Bashguard",
       "labels": {
@@ -15581,9 +18451,60 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.bashguard_mount"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Bowdenzüge",
+            "en": "Bowden cables",
+            "es": "Cables Bowden",
+            "fr": "Câbles Bowden",
+            "it": "Cavi Bowden"
+          },
+          {
+            "de": "Schaltzug",
+            "en": "Shift cable",
+            "es": "Cable de cambio",
+            "fr": "Câble de dérailleur",
+            "it": "Cavo cambio"
+          },
+          {
+            "de": "Schaltzüge",
+            "en": "Shift cables",
+            "es": "Cables de cambio",
+            "fr": "Câbles de dérailleur",
+            "it": "Cavi cambio"
+          },
+          {
+            "de": "Bremszug",
+            "en": "Brake cable",
+            "es": "Cable de freno",
+            "fr": "Câble de frein",
+            "it": "Cavo freno"
+          },
+          {
+            "de": "Bremszüge",
+            "en": "Brake cables",
+            "es": "Cables de freno",
+            "fr": "Câbles de frein",
+            "it": "Cavi freno"
+          },
+          {
+            "de": "Züge",
+            "en": "Cables",
+            "es": "Cables",
+            "fr": "Câbles",
+            "it": "Cavi"
+          }
+        ]
+      },
       "key": "bike.bowden_cable",
       "labelDe": "Bowdenzug",
       "labels": {
@@ -15596,10 +18517,22 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.cable_function",
         "bike.axle_length_mm",
-        "dimensions"
-      ]
+        "dimensions",
+        "bike.cable_length_mm"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.axle_length_mm"
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.cable_housing",
       "labelDe": "Zughülle",
       "labels": {
@@ -15613,10 +18546,33 @@ export const gearSchema: GearSchema = {
         "bike.cable_function",
         "bike.cable_housing_diameter_mm",
         "bike.axle_length_mm",
+        "dimensions",
+        "bike.cable_length_mm"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.axle_length_mm",
         "dimensions"
-      ]
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "rim",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Felgen",
+            "en": "Rims",
+            "es": "Llantas",
+            "fr": "Jantes",
+            "it": "Cerchi"
+          }
+        ]
+      },
       "key": "bike.rim",
       "labelDe": "Felge",
       "labels": {
@@ -15631,9 +18587,47 @@ export const gearSchema: GearSchema = {
         "bike.wheel_size",
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "wheel",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Vorderrad",
+            "en": "Front wheel",
+            "es": "Rueda delantera",
+            "fr": "Roue avant",
+            "it": "Ruota anteriore"
+          },
+          {
+            "de": "Hinterrad",
+            "en": "Rear wheel",
+            "es": "Rueda trasera",
+            "fr": "Roue arrière",
+            "it": "Ruota posteriore"
+          },
+          {
+            "de": "Laufräder",
+            "en": "Wheels",
+            "es": "Ruedas",
+            "fr": "Roues",
+            "it": "Ruote"
+          },
+          {
+            "de": "Laufradsatz",
+            "en": "Wheelset",
+            "es": "Juego de ruedas",
+            "fr": "Paire de roues",
+            "it": "Coppia di ruote"
+          }
+        ]
+      },
       "key": "bike.wheel",
       "labelDe": "Laufrad",
       "labels": {
@@ -15646,9 +18640,54 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.front_rear",
         "bike.wheel_size"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "hub",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Naben",
+            "en": "Hubs",
+            "es": "Bujes",
+            "fr": "Moyeux",
+            "it": "Mozzi"
+          },
+          {
+            "de": "Vordernabe",
+            "en": "Front hub",
+            "es": "Buje delantero",
+            "fr": "Moyeu avant",
+            "it": "Mozzo anteriore"
+          },
+          {
+            "de": "Vorderradnabe",
+            "en": "Front wheel hub",
+            "es": "Buje de rueda delantera",
+            "fr": "Moyeu de roue avant",
+            "it": "Mozzo ruota anteriore"
+          },
+          {
+            "de": "Hinterradnabe",
+            "en": "Rear wheel hub",
+            "es": "Buje de rueda trasera",
+            "fr": "Moyeu de roue arrière",
+            "it": "Mozzo ruota posteriore"
+          },
+          {
+            "de": "Hinternabe",
+            "en": "Rear hub",
+            "es": "Buje trasero",
+            "fr": "Moyeu arrière",
+            "it": "Mozzo posteriore"
+          }
+        ]
+      },
       "key": "bike.hub",
       "labelDe": "Nabe",
       "labels": {
@@ -15661,9 +18700,16 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.front_rear",
         "axle_standard"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.freehub_body",
       "labelDe": "Freilaufkörper",
       "labels": {
@@ -15677,9 +18723,18 @@ export const gearSchema: GearSchema = {
         "bike.cassette_freehub",
         "bike.freehub_ratchet_description",
         "bike.freehub_engagement_teeth"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "set",
+        "icon": "spoke",
+        "scopes": [
+          "bike"
+        ],
+        "quantityAttribute": "quantity"
+      },
       "key": "bike.spoke",
       "labelDe": "Speichen",
       "labels": {
@@ -15694,9 +18749,16 @@ export const gearSchema: GearSchema = {
         "bike.spoke_type",
         "bike.spoke_length_mm",
         "quantity"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.spoke_nipple",
       "labelDe": "Speichennippel",
       "labels": {
@@ -15710,9 +18772,30 @@ export const gearSchema: GearSchema = {
         "bike.nipple_material",
         "dimensions",
         "quantity"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "rim_tape",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.rim"
+        ],
+        "synonyms": [
+          {
+            "de": "Dichtband",
+            "en": "Tubeless tape",
+            "es": "Cinta tubeless",
+            "fr": "Ruban tubeless",
+            "it": "Nastro tubeless"
+          }
+        ],
+        "removalDefault": "retire"
+      },
       "key": "bike.rim_tape",
       "labelDe": "Felgenband",
       "labels": {
@@ -15727,9 +18810,29 @@ export const gearSchema: GearSchema = {
         "bike.rim_tape_type",
         "bike.rim_tape_width_mm",
         "bike.wheel_size"
-      ]
+      ],
+      "group": "wheels",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Vorderer Reifen",
+            "en": "Front tyre",
+            "es": "Cubierta delantera",
+            "fr": "Pneumatique avant",
+            "it": "Copertone anteriore"
+          },
+          {
+            "de": "Vordere Reifen",
+            "en": "Front tires",
+            "es": "Neumáticos delanteros",
+            "fr": "Pneus avant",
+            "it": "Pneumatici anteriori"
+          }
+        ]
+      },
       "key": "bike.front_tire",
       "labelDe": "Vorderreifen",
       "labels": {
@@ -15743,9 +18846,31 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position",
         "dimensions"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Hinterer Reifen",
+            "en": "Rear tyre",
+            "es": "Cubierta trasera",
+            "fr": "Pneumatique arrière",
+            "it": "Copertone posteriore"
+          },
+          {
+            "de": "Hintere Reifen",
+            "en": "Rear tires",
+            "es": "Neumáticos traseros",
+            "fr": "Pneus arrière",
+            "it": "Pneumatici posteriori"
+          }
+        ]
+      },
       "key": "bike.rear_tire",
       "labelDe": "Hinterreifen",
       "labels": {
@@ -15759,9 +18884,80 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position",
         "dimensions"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "tire",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.rim"
+        ],
+        "synonyms": [
+          {
+            "de": "Mantel",
+            "en": "Tyre",
+            "es": "Cubierta",
+            "fr": "Pneumatique",
+            "it": "Copertone"
+          },
+          {
+            "de": "Fahrradreifen",
+            "en": "Tires",
+            "es": "Neumáticos",
+            "fr": "Pneus",
+            "it": "Pneumatici"
+          },
+          {
+            "de": "Mäntel",
+            "en": "Tyres",
+            "es": "Cubiertas",
+            "fr": "Pneumatiques",
+            "it": "Copertoni"
+          }
+        ],
+        "ages": true,
+        "measurements": [
+          {
+            "key": "tread_depth",
+            "labels": {
+              "de": "Profiltiefe",
+              "en": "Tread depth",
+              "es": "Profundidad del dibujo",
+              "fr": "Profondeur de sculpture",
+              "it": "Profondità del battistrada"
+            },
+            "unitGroup": "length",
+            "unit": "mm",
+            "direction": "decreasing"
+          }
+        ],
+        "tasks": [
+          {
+            "key": "inspect",
+            "labels": {
+              "de": "Prüfen",
+              "en": "Inspect",
+              "es": "Inspeccionar",
+              "fr": "Contrôler",
+              "it": "Controllare"
+            },
+            "conditions": [
+              {
+                "metric": "moving_time_s",
+                "limit": 108000
+              }
+            ]
+          }
+        ]
+      },
       "key": "bike.tire",
       "labelDe": "Reifen",
       "labels": {
@@ -15778,9 +18974,41 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.front_rear",
         "dimensions"
-      ]
+      ],
+      "group": "wheels",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "tube",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Fahrradschlauch",
+            "en": "Inner tube",
+            "es": "Cámara de aire",
+            "fr": "Chambre à air de vélo",
+            "it": "Camera d'aria bici"
+          },
+          {
+            "de": "Schläuche",
+            "en": "Tubes",
+            "es": "Cámaras",
+            "fr": "Chambres à air",
+            "it": "Camere d'aria"
+          },
+          {
+            "de": "Fahrradschläuche",
+            "en": "Inner tubes",
+            "es": "Cámaras de aire",
+            "fr": "Chambres à air de vélo",
+            "it": "Camere d'aria bici"
+          }
+        ]
+      },
       "key": "bike.tube",
       "labelDe": "Schlauch",
       "labels": {
@@ -15792,10 +19020,24 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "position.front_rear",
-        "bike.wheel_size"
-      ]
+        "bike.wheel_size",
+        "valve_type",
+        "dimensions"
+      ],
+      "group": "wheels",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.rim",
+          "bike.tube"
+        ]
+      },
       "key": "bike.valve",
       "labelDe": "Ventil",
       "labels": {
@@ -15809,9 +19051,32 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "valve_type",
         "dimensions"
-      ]
+      ],
+      "group": "wheels"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Bremsgriff",
+            "en": "Brake levers",
+            "es": "Manetas de freno",
+            "fr": "Leviers de frein",
+            "it": "Leve freno"
+          },
+          {
+            "de": "Bremsgriffe",
+            "en": "Brake grips",
+            "es": "Palancas de freno",
+            "fr": "Poignées de frein",
+            "it": "Leve dei freni"
+          }
+        ]
+      },
       "key": "bike.brake_lever",
       "labelDe": "Bremshebel",
       "labels": {
@@ -15824,9 +19089,16 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position.left_right",
         "brake_actuation"
-      ]
+      ],
+      "group": "brakes"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shift_brake_lever",
       "labelDe": "Schalt-Bremshebel",
       "labels": {
@@ -15841,9 +19113,54 @@ export const gearSchema: GearSchema = {
         "brake_actuation",
         "bike.shifting_type",
         "quantity"
-      ]
+      ],
+      "group": "cockpit"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "brake",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Vorderradbremse",
+            "en": "Front brake",
+            "es": "Freno delantero",
+            "fr": "Frein avant",
+            "it": "Freno anteriore"
+          },
+          {
+            "de": "Hinterradbremse",
+            "en": "Rear brake",
+            "es": "Freno trasero",
+            "fr": "Frein arrière",
+            "it": "Freno posteriore"
+          },
+          {
+            "de": "Vordere Bremse",
+            "en": "Front brakes",
+            "es": "Frenos delanteros",
+            "fr": "Freins avant",
+            "it": "Freni anteriori"
+          },
+          {
+            "de": "Hintere Bremse",
+            "en": "Rear brakes",
+            "es": "Frenos traseros",
+            "fr": "Freins arrière",
+            "it": "Freni posteriori"
+          },
+          {
+            "de": "Bremsen",
+            "en": "Brakes",
+            "es": "Frenos",
+            "fr": "Freins",
+            "it": "Freni"
+          }
+        ]
+      },
       "key": "bike.brake",
       "labelDe": "Bremse",
       "labels": {
@@ -15857,9 +19174,21 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "brake_type",
         "brake_actuation"
-      ]
+      ],
+      "group": "brakes"
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Vordere Bremsbeläge",
+            "en": "Front pads",
+            "es": "Pastillas delanteras",
+            "fr": "Plaquettes de frein avant",
+            "it": "Pastiglie anteriori"
+          }
+        ]
+      },
       "key": "bike.front_brake_pads",
       "labelDe": "Bremsbeläge vorne",
       "labels": {
@@ -15872,9 +19201,24 @@ export const gearSchema: GearSchema = {
       "parentKey": "bike.brake_pads",
       "attributeKeys": [
         "position"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
+      "workshop": {
+        "synonyms": [
+          {
+            "de": "Hintere Bremsbeläge",
+            "en": "Rear pads",
+            "es": "Pastillas traseras",
+            "fr": "Plaquettes de frein arrière",
+            "it": "Pastiglie posteriori"
+          }
+        ]
+      },
       "key": "bike.rear_brake_pads",
       "labelDe": "Bremsbeläge hinten",
       "labels": {
@@ -15887,9 +19231,65 @@ export const gearSchema: GearSchema = {
       "parentKey": "bike.brake_pads",
       "attributeKeys": [
         "position"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "brake_pads",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.brake"
+        ],
+        "synonyms": [
+          {
+            "de": "Bremsbelag",
+            "en": "Brake pad",
+            "es": "Pastilla de freno",
+            "fr": "Plaquette de frein",
+            "it": "Pastiglia freno"
+          }
+        ],
+        "measurements": [
+          {
+            "key": "pad_thickness",
+            "labels": {
+              "de": "Belagstärke",
+              "en": "Pad thickness",
+              "es": "Grosor de la pastilla",
+              "fr": "Épaisseur de la garniture",
+              "it": "Spessore della pastiglia"
+            },
+            "unitGroup": "length",
+            "unit": "mm",
+            "direction": "decreasing"
+          }
+        ],
+        "tasks": [
+          {
+            "key": "inspect",
+            "labels": {
+              "de": "Prüfen",
+              "en": "Inspect",
+              "es": "Inspeccionar",
+              "fr": "Contrôler",
+              "it": "Controllare"
+            },
+            "conditions": [
+              {
+                "metric": "elapsed_days",
+                "limit": 90
+              }
+            ]
+          }
+        ]
+      },
       "key": "bike.brake_pads",
       "labelDe": "Bremsbeläge",
       "labels": {
@@ -15907,9 +19307,58 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "brake_pad_type",
         "brake_pad_material"
-      ]
+      ],
+      "group": "brakes",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "brake_rotor",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.hub"
+        ],
+        "synonyms": [
+          {
+            "de": "Vordere Bremsscheibe",
+            "en": "Front rotor",
+            "es": "Disco delantero",
+            "fr": "Disque avant",
+            "it": "Disco anteriore"
+          },
+          {
+            "de": "Hintere Bremsscheibe",
+            "en": "Rear rotor",
+            "es": "Disco trasero",
+            "fr": "Disque arrière",
+            "it": "Disco posteriore"
+          },
+          {
+            "de": "Bremsscheiben",
+            "en": "Brake rotors",
+            "es": "Discos de freno",
+            "fr": "Disques de frein",
+            "it": "Dischi freno"
+          },
+          {
+            "de": "Vordere Bremsscheiben",
+            "en": "Front rotors",
+            "es": "Discos delanteros",
+            "fr": "Disques avant",
+            "it": "Dischi anteriori"
+          },
+          {
+            "de": "Hintere Bremsscheiben",
+            "en": "Rear rotors",
+            "es": "Discos traseros",
+            "fr": "Disques arrière",
+            "it": "Dischi posteriori"
+          }
+        ]
+      },
       "key": "bike.brake_rotor",
       "labelDe": "Bremsscheibe",
       "labels": {
@@ -15921,10 +19370,38 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "position.front_rear",
+        "dimensions",
+        "bike.brake_disc_diameter_mm"
+      ],
+      "hiddenAttributeKeys": [
         "dimensions"
-      ]
+      ],
+      "group": "brakes",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Bremsleitungen",
+            "en": "Brake hoses",
+            "es": "Latiguillos de freno",
+            "fr": "Durites de frein",
+            "it": "Tubi freno"
+          },
+          {
+            "de": "Bremsschlauch",
+            "en": "Brake line",
+            "es": "Tubo hidráulico de freno",
+            "fr": "Durite hydraulique",
+            "it": "Tubo idraulico del freno"
+          }
+        ]
+      },
       "key": "bike.brake_hose",
       "labelDe": "Bremsleitung",
       "labels": {
@@ -15938,10 +19415,34 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "bike.brake_line_type",
         "bike.axle_length_mm",
-        "dimensions"
-      ]
+        "dimensions",
+        "bike.cable_length_mm"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.axle_length_mm"
+      ],
+      "group": "brakes"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "handlebar",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.stem"
+        ],
+        "synonyms": [
+          {
+            "de": "Fahrradlenker",
+            "en": "Handlebars",
+            "es": "Manillares",
+            "fr": "Guidon",
+            "it": "Manubri"
+          }
+        ]
+      },
       "key": "bike.handlebar",
       "labelDe": "Lenker",
       "labels": {
@@ -15957,9 +19458,16 @@ export const gearSchema: GearSchema = {
         "handlebar_width_mm",
         "handlebar_rise_mm",
         "handlebar_backsweep_deg"
-      ]
+      ],
+      "group": "cockpit"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.stem",
       "labelDe": "Vorbau",
       "labels": {
@@ -15972,9 +19480,32 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "cockpit"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Griff",
+            "en": "Grip",
+            "es": "Puño",
+            "fr": "Poignée",
+            "it": "Manopola"
+          },
+          {
+            "de": "Lenkergriffe",
+            "en": "Handlebar grips",
+            "es": "Puños de manillar",
+            "fr": "Poignées de guidon",
+            "it": "Manopole del manubrio"
+          }
+        ]
+      },
       "key": "bike.grips",
       "labelDe": "Griffe",
       "labels": {
@@ -15987,9 +19518,26 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.grips_type",
         "bike.grips_length_mm"
-      ]
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Lenkerbänder",
+            "en": "Handlebar tape",
+            "es": "Cintas de manillar",
+            "fr": "Guidoline",
+            "it": "Nastri manubrio"
+          }
+        ]
+      },
       "key": "bike.handlebar_tape",
       "labelDe": "Lenkerband",
       "labels": {
@@ -16002,9 +19550,17 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.bar_tape_material",
         "bike.bar_tape_thickness_mm"
-      ]
+      ],
+      "group": "cockpit",
+      "usage": "wear"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bar_ends",
       "labelDe": "Lenkerhörnchen",
       "labels": {
@@ -16013,9 +19569,22 @@ export const gearSchema: GearSchema = {
         "es": "Acoples de manillar",
         "fr": "Embouts de cintre",
         "it": "Appendici manubrio"
-      }
+      },
+      "group": "cockpit"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "saddle",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.seatpost",
+          "bike.suspension_seatpost",
+          "bike.dropper_post"
+        ]
+      },
       "key": "bike.saddle",
       "labelDe": "Sattel",
       "labels": {
@@ -16024,9 +19593,25 @@ export const gearSchema: GearSchema = {
         "es": "Sillín",
         "fr": "Selle",
         "it": "Sella"
-      }
+      },
+      "group": "seat"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Sattelstützen",
+            "en": "Seat post",
+            "es": "Tija de sillín",
+            "fr": "Tiges de selle",
+            "it": "Reggisella bici"
+          }
+        ]
+      },
       "key": "bike.seatpost",
       "labelDe": "Sattelstütze",
       "labels": {
@@ -16040,9 +19625,16 @@ export const gearSchema: GearSchema = {
         "bike.seatpost_diameter_mm",
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "seat"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.suspension_seatpost",
       "labelDe": "Gefederte Sattelstütze",
       "labels": {
@@ -16058,17 +19650,33 @@ export const gearSchema: GearSchema = {
         "bike.suspension_seatpost_mechanism",
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "seat"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Dropperpost",
+            "en": "Dropperpost",
+            "es": "Dropperpost",
+            "fr": "Dropperpost",
+            "it": "Dropperpost"
+          }
+        ]
+      },
       "key": "bike.dropper_post",
-      "labelDe": "Dropperpost",
+      "labelDe": "Absenkbare Sattelstütze",
       "labels": {
-        "de": "Dropperpost",
-        "en": "Dropperpost",
-        "es": "Dropperpost",
-        "fr": "Dropperpost",
-        "it": "Dropperpost"
+        "de": "Absenkbare Sattelstütze",
+        "en": "Dropper post",
+        "es": "Tija telescópica",
+        "fr": "Tige de selle télescopique",
+        "it": "Reggisella telescopico"
       },
       "attributeKeys": [
         "bike.seatpost_diameter_mm",
@@ -16076,40 +19684,70 @@ export const gearSchema: GearSchema = {
         "bike.dropper_actuation",
         "bike.dropper_air_pressure_psi",
         "dimensions"
-      ]
+      ],
+      "group": "seat"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Sattelstützenklemme",
+            "en": "Seatpost clamp",
+            "es": "Abrazadera de tija",
+            "fr": "Collier de tige de selle",
+            "it": "Morsetto reggisella"
+          }
+        ]
+      },
       "key": "bike.seat_clamp",
       "labelDe": "Sattelklemme",
       "labels": {
         "de": "Sattelklemme",
-        "en": "Sattelklemme",
-        "es": "Sattelklemme",
-        "fr": "Sattelklemme",
-        "it": "Sattelklemme"
+        "en": "Seat clamp",
+        "es": "Abrazadera de sillín",
+        "fr": "Collier de selle",
+        "it": "Collarino reggisella"
       },
       "attributeKeys": [
         "bike.seat_clamp_diameter_mm",
         "bike.seat_clamp_type"
-      ]
+      ],
+      "group": "seat"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.motor",
       "labelDe": "Motor",
       "labels": {
         "de": "Motor",
-        "en": "engine",
-        "es": "motor",
-        "fr": "moteur",
-        "it": "motore"
+        "en": "Motor",
+        "es": "Motor",
+        "fr": "Moteur",
+        "it": "Motore"
       },
       "attributeKeys": [
         "ebike.motor_position",
         "voltage_v",
         "energy_wh"
-      ]
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.battery",
       "labelDe": "Akku",
       "labels": {
@@ -16123,9 +19761,16 @@ export const gearSchema: GearSchema = {
         "ebike.battery_role",
         "voltage_v",
         "energy_wh"
-      ]
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.display",
       "labelDe": "Display",
       "labels": {
@@ -16134,20 +19779,50 @@ export const gearSchema: GearSchema = {
         "es": "Display",
         "fr": "Display",
         "it": "Display"
-      }
+      },
+      "attributeKeys": [
+        "ebike.display_mount",
+        "ebike.display_connection"
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Remote-Einheit",
+            "en": "Remote unit",
+            "es": "Unidad remota",
+            "fr": "Commande déportée",
+            "it": "Unità remota"
+          }
+        ]
+      },
       "key": "bike.remote",
-      "labelDe": "Remote-Einheit",
+      "labelDe": "Bedieneinheit",
       "labels": {
-        "de": "Remote-Einheit",
-        "en": "Remote unit",
-        "es": "Unidad remota",
-        "fr": "Commande déportée",
-        "it": "Unità remota"
-      }
+        "de": "Bedieneinheit",
+        "en": "Control unit",
+        "es": "Mando de control",
+        "fr": "Commande au guidon",
+        "it": "Comando al manubrio"
+      },
+      "attributeKeys": [
+        "ebike.remote_position"
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.speed_sensor",
       "labelDe": "Geschwindigkeitssensor",
       "labels": {
@@ -16156,9 +19831,19 @@ export const gearSchema: GearSchema = {
         "es": "Sensor de velocidad",
         "fr": "Capteur de vitesse",
         "it": "Sensore velocità"
-      }
+      },
+      "attributeKeys": [
+        "ebike.sensor_position"
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.spoke_magnet",
       "labelDe": "Speichenmagnet",
       "labels": {
@@ -16167,20 +19852,46 @@ export const gearSchema: GearSchema = {
         "es": "Imán de radio",
         "fr": "Aimant de rayon",
         "it": "Magnete raggio"
-      }
+      },
+      "attributeKeys": [
+        "ebike.spoke_magnet_position"
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Ladeanschluss",
+            "en": "Charge port",
+            "es": "Puerto de carga",
+            "fr": "Port de charge",
+            "it": "Porta di ricarica"
+          }
+        ]
+      },
       "key": "bike.charge_port",
       "labelDe": "Ladebuchse",
       "labels": {
         "de": "Ladebuchse",
-        "en": "Charge port",
-        "es": "Puerto de carga",
-        "fr": "Port de charge",
-        "it": "Porta di ricarica"
-      }
+        "en": "Charging port",
+        "es": "Toma de carga",
+        "fr": "Prise de charge",
+        "it": "Presa di ricarica"
+      },
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.wiring_harness",
       "labelDe": "Kabelbaum",
       "labels": {
@@ -16189,9 +19900,16 @@ export const gearSchema: GearSchema = {
         "es": "Cableado",
         "fr": "Faisceau de câbles",
         "it": "Cablaggio"
-      }
+      },
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shifting_battery",
       "labelDe": "Schaltungsakku",
       "labels": {
@@ -16203,10 +19921,18 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "voltage_v",
-        "energy_wh"
-      ]
+        "energy_wh",
+        "ebike.shifting_battery_mount"
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.lighting_battery",
       "labelDe": "Beleuchtungsakku",
       "labels": {
@@ -16218,127 +19944,199 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "voltage_v",
-        "energy_wh"
-      ]
+        "energy_wh",
+        "ebike.shifting_battery_mount"
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.display",
-      "labelDe": "E-Bike Display",
+      "labelDe": "E-Bike-Display",
       "labels": {
-        "de": "E-Bike Display",
-        "en": "E-Bike Display",
-        "es": "E-Bike Display",
-        "fr": "E-Bike Display",
-        "it": "E-Bike Display"
+        "de": "E-Bike-Display",
+        "en": "E-bike display",
+        "es": "Pantalla de bicicleta eléctrica",
+        "fr": "Écran de VAE",
+        "it": "Display per e-bike"
       },
       "attributeKeys": [
         "ebike.display_mount",
         "ebike.display_connection"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.remote",
-      "labelDe": "E-Bike Remote",
+      "labelDe": "E-Bike-Bedieneinheit",
       "labels": {
-        "de": "E-Bike Remote",
-        "en": "E-Bike Remote",
-        "es": "E-Bike Remote",
-        "fr": "E-Bike Remote",
-        "it": "E-Bike Remote"
+        "de": "E-Bike-Bedieneinheit",
+        "en": "E-bike control unit",
+        "es": "Mando de bicicleta eléctrica",
+        "fr": "Commande de VAE",
+        "it": "Comando per e-bike"
       },
       "attributeKeys": [
         "ebike.remote_position"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.speed_sensor",
       "labelDe": "Geschwindigkeitssensor (E-Bike)",
       "labels": {
         "de": "Geschwindigkeitssensor (E-Bike)",
-        "en": "Geschwindigkeitssensor (E-Bike)",
-        "es": "Geschwindigkeitssensor (E-Bike)",
-        "fr": "Geschwindigkeitssensor (E-Bike)",
-        "it": "Geschwindigkeitssensor (E-Bike)"
+        "en": "Speed sensor (e-bike)",
+        "es": "Sensor de velocidad (bicicleta eléctrica)",
+        "fr": "Capteur de vitesse (VAE)",
+        "it": "Sensore velocità (e-bike)"
       },
       "attributeKeys": [
         "ebike.sensor_position"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.spoke_magnet",
       "labelDe": "Speichenmagnet (E-Bike)",
       "labels": {
         "de": "Speichenmagnet (E-Bike)",
-        "en": "Speichenmagnet (E-Bike)",
-        "es": "Speichenmagnet (E-Bike)",
-        "fr": "Speichenmagnet (E-Bike)",
-        "it": "Speichenmagnet (E-Bike)"
+        "en": "Spoke magnet (e-bike)",
+        "es": "Imán de radio (bicicleta eléctrica)",
+        "fr": "Aimant de rayon (VAE)",
+        "it": "Magnete raggio (e-bike)"
       },
       "attributeKeys": [
         "ebike.spoke_magnet_position"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.charging_port",
       "labelDe": "Ladebuchse (E-Bike)",
       "labels": {
         "de": "Ladebuchse (E-Bike)",
-        "en": "Ladebuchse (E-Bike)",
-        "es": "Ladebuchse (E-Bike)",
-        "fr": "Ladebuchse (E-Bike)",
-        "it": "Ladebuchse (E-Bike)"
+        "en": "Charging port (e-bike)",
+        "es": "Toma de carga (bicicleta eléctrica)",
+        "fr": "Prise de charge (VAE)",
+        "it": "Presa di ricarica (e-bike)"
       },
       "attributeKeys": [
         "dimensions"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.cable_harness",
       "labelDe": "Kabelbaum (E-Bike)",
       "labels": {
         "de": "Kabelbaum (E-Bike)",
-        "en": "Kabelbaum (E-Bike)",
-        "es": "Kabelbaum (E-Bike)",
-        "fr": "Kabelbaum (E-Bike)",
-        "it": "Kabelbaum (E-Bike)"
+        "en": "Wiring harness (e-bike)",
+        "es": "Cableado (bicicleta eléctrica)",
+        "fr": "Faisceau de câbles (VAE)",
+        "it": "Cablaggio (e-bike)"
       },
       "attributeKeys": [
         "bike.axle_length_mm",
         "dimensions"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.shifting_battery",
       "labelDe": "Schaltungsakku (E-Bike)",
       "labels": {
         "de": "Schaltungsakku (E-Bike)",
-        "en": "Schaltungsakku (E-Bike)",
-        "es": "Schaltungsakku (E-Bike)",
-        "fr": "Schaltungsakku (E-Bike)",
-        "it": "Schaltungsakku (E-Bike)"
+        "en": "Shifting battery (e-bike)",
+        "es": "Batería de cambio (bicicleta eléctrica)",
+        "fr": "Batterie de transmission (VAE)",
+        "it": "Batteria cambio (e-bike)"
       },
       "attributeKeys": [
         "voltage_v",
         "energy_wh"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.lighting_battery",
       "labelDe": "Beleuchtungsakku (E-Bike)",
       "labels": {
         "de": "Beleuchtungsakku (E-Bike)",
-        "en": "Beleuchtungsakku (E-Bike)",
-        "es": "Beleuchtungsakku (E-Bike)",
-        "fr": "Beleuchtungsakku (E-Bike)",
-        "it": "Beleuchtungsakku (E-Bike)"
+        "en": "Lighting battery (e-bike)",
+        "es": "Batería de luces (bicicleta eléctrica)",
+        "fr": "Batterie d’éclairage (VAE)",
+        "it": "Batteria luci (e-bike)"
       },
       "attributeKeys": [
         "voltage_v",
         "energy_wh",
         "ebike.shifting_battery_mount"
-      ]
+      ],
+      "hidden": true,
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.rack",
       "labelDe": "Gepäckträger",
       "labels": {
@@ -16352,9 +20150,16 @@ export const gearSchema: GearSchema = {
         "bike.rack_position",
         "bike.max_load_kg",
         "bike.rack_attachment"
-      ]
+      ],
+      "group": "equipment"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.fenders",
       "labelDe": "Schutzbleche",
       "labels": {
@@ -16368,9 +20173,16 @@ export const gearSchema: GearSchema = {
         "bike.fender_position",
         "bike.fender_width_mm",
         "bike.fender_mounting"
-      ]
+      ],
+      "group": "equipment"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.kickstand",
       "labelDe": "Ständer",
       "labels": {
@@ -16384,9 +20196,16 @@ export const gearSchema: GearSchema = {
         "bike.kickstand_type",
         "bike.kickstand_mount",
         "bike.max_load_kg"
-      ]
+      ],
+      "group": "equipment"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.light",
       "labelDe": "Licht",
       "labels": {
@@ -16401,25 +20220,48 @@ export const gearSchema: GearSchema = {
         "bike.light_power_source",
         "brightness_lumens",
         "road_legal"
-      ]
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Dynamo",
+            "en": "Dynamo",
+            "es": "Dynamo",
+            "fr": "Dynamo",
+            "it": "Dynamo"
+          }
+        ]
+      },
       "key": "bike.dynamo",
       "labelDe": "Dynamo",
       "labels": {
         "de": "Dynamo",
         "en": "Dynamo",
-        "es": "Dynamo",
+        "es": "Dinamo",
         "fr": "Dynamo",
-        "it": "Dynamo"
+        "it": "Dinamo"
       },
       "attributeKeys": [
         "bike.dynamo_type",
         "voltage_v",
         "power_w"
-      ]
+      ],
+      "group": "electric"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bell",
       "labelDe": "Klingel",
       "labels": {
@@ -16431,9 +20273,16 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.bell_mount"
-      ]
+      ],
+      "group": "equipment"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.chain_guard",
       "labelDe": "Kettenschutz",
       "labels": {
@@ -16445,9 +20294,16 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "bike.chain_guard_type"
-      ]
+      ],
+      "group": "equipment"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.training_wheels",
       "labelDe": "Stützräder",
       "labels": {
@@ -16460,22 +20316,62 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.training_wheel_size_inch",
         "bike.training_wheel_attachment"
-      ]
+      ],
+      "group": "equipment"
     },
     {
+      "workshop": {
+        "behavior": "fill",
+        "icon": "tubeless_sealant",
+        "scopes": [
+          "bike"
+        ],
+        "synonyms": [
+          {
+            "de": "Tubeless Milch",
+            "en": "Sealant fluid",
+            "es": "Líquido sellante",
+            "fr": "Liquide préventif",
+            "it": "Liquido sigillante"
+          }
+        ],
+        "quantityAttribute": "volume",
+        "sourceGearType": "bike.consumable.tire_sealant",
+        "ages": true,
+        "tasks": [
+          {
+            "key": "check_level",
+            "labels": {
+              "de": "Füllstand prüfen",
+              "en": "Check level",
+              "es": "Comprobar el nivel",
+              "fr": "Vérifier le niveau",
+              "it": "Controllare il livello"
+            },
+            "conditions": [
+              {
+                "metric": "elapsed_days",
+                "limit": 90
+              }
+            ]
+          }
+        ]
+      },
       "key": "bike.tubeless_sealant",
-      "labelDe": "Tubeless Milch",
+      "labelDe": "Dichtmilch",
       "labels": {
-        "de": "Tubeless Milch",
-        "en": "Tubeless Milch",
-        "es": "Tubeless Milch",
-        "fr": "Tubeless Milch",
-        "it": "Tubeless Milch"
+        "de": "Dichtmilch",
+        "en": "Tubeless sealant",
+        "es": "Sellante tubeless",
+        "fr": "Préventif tubeless",
+        "it": "Sigillante tubeless"
       },
       "attributeKeys": [
         "quantity",
         "volume"
-      ]
+      ],
+      "group": "wheels",
+      "usage": "consumable"
     },
     {
       "key": "unicycle.fork_frame",
@@ -16492,6 +20388,27 @@ export const gearSchema: GearSchema = {
         "bike.wheel_size",
         "material",
         "serial_number"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.frame_type",
+        "bike.frame_design",
+        "bike.frame_material",
+        "bike.wheel_size_front",
+        "bike.wheel_size_rear",
+        "bike.frame_size_alpha",
+        "bike.frame_size_cm",
+        "bike.cable_routing",
+        "bike.rear_axle_standard",
+        "bike.bottom_bracket_standard",
+        "bike.headtube_type",
+        "bike.front_derailleur_mount",
+        "bike.max_chainring_teeth",
+        "shock_mount",
+        "bike.shock_eye_to_eye_mm",
+        "bike.shock_stroke_mm",
+        "bike.shock_hardware",
+        "bike.kickstand_mount",
+        "bike.rack_mount"
       ]
     },
     {
@@ -16508,9 +20425,18 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "axle_standard",
         "dimensions"
+      ],
+      "hiddenAttributeKeys": [
+        "position.front_rear"
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "tandem.synchro_drive",
       "labelDe": "Tandem-Synchronantrieb",
       "labels": {
@@ -16522,9 +20448,16 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "dimensions"
-      ]
+      ],
+      "group": "drive"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "cargo.load_platform",
       "labelDe": "Ladefläche",
       "labels": {
@@ -16537,9 +20470,16 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "equipment"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "recumbent.seat",
       "labelDe": "Liegerad-Sitz",
       "labels": {
@@ -16552,9 +20492,16 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "dimensions",
         "material"
-      ]
+      ],
+      "group": "seat"
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "trike.axle",
       "labelDe": "Trike-Achse",
       "labels": {
@@ -16567,7 +20514,286 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "axle_standard",
         "dimensions"
-      ]
+      ],
+      "group": "wheels"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "spoke",
+        "scopes": [
+          "bike"
+        ]
+      },
+      "key": "bike.individual_spoke",
+      "labelDe": "Einzelspeiche",
+      "labels": {
+        "de": "Einzelspeiche",
+        "en": "Individual spoke",
+        "es": "Radio individual",
+        "fr": "Rayon individuel",
+        "it": "Raggio singolo"
+      },
+      "attributeKeys": [
+        "bike.spoke_type",
+        "bike.spoke_length_mm"
+      ],
+      "group": "wheels"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "insole",
+        "scopes": [
+          "shoes"
+        ],
+        "synonyms": [
+          {
+            "de": "Einlage",
+            "en": "Footbed",
+            "es": "Plantilla interior",
+            "fr": "Semelle de propreté",
+            "it": "Plantare"
+          }
+        ],
+        "metrics": [
+          "distance_m",
+          "activity_count"
+        ]
+      },
+      "key": "shoes.insole",
+      "labelDe": "Einlegesohle",
+      "labels": {
+        "de": "Einlegesohle",
+        "en": "Insole",
+        "es": "Plantilla",
+        "fr": "Semelle intérieure",
+        "it": "Soletta"
+      },
+      "attributeKeys": [
+        "shoes.size"
+      ],
+      "group": "general",
+      "usage": "wear"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "laces",
+        "scopes": [
+          "shoes"
+        ]
+      },
+      "key": "shoes.laces",
+      "labelDe": "Schnürsenkel",
+      "labels": {
+        "de": "Schnürsenkel",
+        "en": "Shoelaces",
+        "es": "Cordones",
+        "fr": "Lacets",
+        "it": "Lacci"
+      },
+      "attributeKeys": [
+        "length_cm"
+      ],
+      "group": "general",
+      "usage": "wear"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "binding",
+        "scopes": [
+          "winter"
+        ]
+      },
+      "key": "ski.binding",
+      "labelDe": "Bindung",
+      "labels": {
+        "de": "Bindung",
+        "en": "Binding",
+        "es": "Fijación",
+        "fr": "Fixation",
+        "it": "Attacco"
+      },
+      "attributeKeys": [
+        "ski.binding_type"
+      ],
+      "group": "general"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "skin",
+        "scopes": [
+          "winter"
+        ],
+        "synonyms": [
+          {
+            "de": "Skifell",
+            "en": "Ski skin",
+            "es": "Piel de ascenso",
+            "fr": "Peau de phoque",
+            "it": "Pelle da sci"
+          }
+        ],
+        "metrics": [
+          "elevation_gain_m",
+          "distance_m"
+        ]
+      },
+      "key": "ski.skin",
+      "labelDe": "Steigfell",
+      "labels": {
+        "de": "Steigfell",
+        "en": "Climbing skin",
+        "es": "Piel de foca",
+        "fr": "Peau de montée",
+        "it": "Pelle di foca"
+      },
+      "attributeKeys": [
+        "length_cm"
+      ],
+      "group": "general",
+      "usage": "wear"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "seat",
+        "scopes": [
+          "water"
+        ]
+      },
+      "key": "watercraft.seat",
+      "labelDe": "Sitz",
+      "labels": {
+        "de": "Sitz",
+        "en": "Seat",
+        "es": "Asiento",
+        "fr": "Siège",
+        "it": "Sedile"
+      },
+      "attributeKeys": [
+        "material",
+        "dimensions"
+      ],
+      "group": "general"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "strap",
+        "scopes": [
+          "diving"
+        ]
+      },
+      "key": "dive_mask.strap",
+      "labelDe": "Maskenband",
+      "labels": {
+        "de": "Maskenband",
+        "en": "Mask strap",
+        "es": "Correa de máscara",
+        "fr": "Sangle de masque",
+        "it": "Cinghiolo della maschera"
+      },
+      "group": "general"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "bag",
+        "scopes": [
+          "climb"
+        ]
+      },
+      "key": "climb.rope_bag",
+      "labelDe": "Seiltasche",
+      "labels": {
+        "de": "Seiltasche",
+        "en": "Rope bag",
+        "es": "Bolsa para cuerda",
+        "fr": "Sac à corde",
+        "it": "Sacco portacorda"
+      },
+      "group": "general"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "liner",
+        "scopes": [
+          "apparel"
+        ]
+      },
+      "key": "apparel.liner",
+      "labelDe": "Innenfutter",
+      "labels": {
+        "de": "Innenfutter",
+        "en": "Liner",
+        "es": "Forro",
+        "fr": "Doublure",
+        "it": "Fodera"
+      },
+      "group": "general"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "case",
+        "scopes": [
+          "other"
+        ]
+      },
+      "key": "other.case",
+      "labelDe": "Hülle",
+      "labels": {
+        "de": "Hülle",
+        "en": "Case",
+        "es": "Funda",
+        "fr": "Étui",
+        "it": "Custodia"
+      },
+      "group": "general"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "insert",
+        "scopes": [
+          "other"
+        ]
+      },
+      "key": "other.insert",
+      "labelDe": "Einsatz",
+      "labels": {
+        "de": "Einsatz",
+        "en": "Insert",
+        "es": "Inserto",
+        "fr": "Insert",
+        "it": "Inserto"
+      },
+      "group": "general"
+    },
+    {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "accessory",
+        "scopes": [
+          "climb",
+          "other"
+        ]
+      },
+      "key": "other.accessory",
+      "labelDe": "Zubehör",
+      "labels": {
+        "de": "Zubehör",
+        "en": "Accessory",
+        "es": "Accesorio",
+        "fr": "Accessoire",
+        "it": "Accessorio"
+      },
+      "group": "general"
     }
   ]
 };
