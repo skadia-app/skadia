@@ -476,9 +476,6 @@ func (f *AnalyticsFilter) BuildWhereClause(startIdx int) (string, []any) {
 		conditions = append(conditions, "a.is_virtual = $"+strconv.Itoa(idx))
 		args = append(args, *f.IsVirtual)
 	}
-	// Always exclude activities marked as excluded from stats in analytics aggregations.
-	conditions = append(conditions, "NOT a.exclude_from_stats")
-
 	if len(conditions) == 0 {
 		return "", nil
 	}

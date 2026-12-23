@@ -190,7 +190,9 @@ func TestMigration_ActivityRecordingsView_RespectsRowPolicies(t *testing.T) {
 
 func TestMigration_ActivityRecordingsView_RoundTrip(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "activity_recordings_view")
+	_, later := migrationSQLFilesByTopic(t, "counted_activities_view")
 	tx := recordingsViewTx(t)
+	recordingsViewExec(t, tx, later)
 	recordingsViewExec(t, tx, down)
 	var left bool
 	if err := tx.QueryRow(t.Context(), `SELECT to_regclass('public.skadia_activity_recordings') IS NOT NULL`).Scan(&left); err != nil || left {

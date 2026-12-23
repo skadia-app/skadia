@@ -102,13 +102,9 @@ func TestParseFilters_Seasons(t *testing.T) {
 func TestBuildWhereClause_Empty(t *testing.T) {
 	f := AnalyticsFilter{}
 	clause, args := f.BuildWhereClause(1)
-	// Even with no explicit filters, activities excluded from stats are left out
-	// (virtual + manual activities flagged via 6eef1a19). The queries themselves
-	// leave out hidden recordings. Use a Contains check rather than an
-	// exact-string match so future default filters don't break this test
-	// mechanically.
-	if !strings.Contains(clause, "NOT a.exclude_from_stats") {
-		t.Errorf("expected clause to include 'NOT a.exclude_from_stats', got %q", clause)
+	// Which activities count is up to the queries, not to the filter.
+	if clause != "" {
+		t.Errorf("clause = %q, want none", clause)
 	}
 	if len(args) != 0 {
 		t.Errorf("expected zero bind args for empty filter, got %d", len(args))

@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, countedDown := migrationSQLFilesByTopic(t, "counted_activities_view")
+	exec(countedDown) // It builds on the recordings view.
 	_, notificationsDown := migrationSQLFilesByTopic(t, "notification_request_reads")
 	exec(notificationsDown)
 	_, workoutDown := migrationSQLFilesByTopic(t, "workout_request_reads")
@@ -103,6 +105,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, countedDown := migrationSQLFilesByTopic(t, "counted_activities_view")
+			exec("later counted activities view downgrade", countedDown)
 			_, notificationsDown := migrationSQLFilesByTopic(t, "notification_request_reads")
 			exec("later notification reads downgrade", notificationsDown)
 			_, workoutDown := migrationSQLFilesByTopic(t, "workout_request_reads")

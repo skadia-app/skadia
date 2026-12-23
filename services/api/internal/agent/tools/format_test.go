@@ -53,6 +53,13 @@ func TestFormatActivityCompactRunning(t *testing.T) {
 	if got["elevation_m"] != 456.0 || got["city"] != "Freiburg" {
 		t.Fatalf("unexpected metadata: %#v", got)
 	}
+	if _, marked := got["excluded_from_stats"]; marked {
+		t.Fatalf("a counted activity is marked as excluded: %#v", got)
+	}
+	row["excluded_from_stats"] = true
+	if formatActivityCompact(row)["excluded_from_stats"] != true {
+		t.Fatal("an excluded activity is not marked")
+	}
 }
 
 func TestFormatActivityCompactSpeedSport(t *testing.T) {

@@ -62,6 +62,10 @@ func formatActivityCompact(row map[string]any) map[string]any {
 		"city":        stringValue(row["start_city"]),
 	}
 
+	if boolValue(row["excluded_from_stats"]) {
+		result["excluded_from_stats"] = true
+	}
+
 	if row["sport_type"] == "running" || row["sport_type"] == "hiking" || row["sport_type"] == "walking" {
 		if speed > 0 {
 			paceMinKM := (1000.0 / speed) / 60.0

@@ -90,7 +90,7 @@ func (db *DB) UpsertWorkout(ctx context.Context, userID string, workout model.Wo
 	return workoutID, nil
 }
 
-// GetWorkout reads the template, ordered steps and visible activity references
+// GetWorkout reads the template, ordered steps and counted activity references
 // in one account-bound, read-only snapshot. Results are returned only after commit.
 func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.WorkoutRecord, []model.WorkoutStepRecord, []model.WorkoutActivityRef, error) {
 	var workout *model.WorkoutRecord
@@ -174,6 +174,7 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 		       a.started_at, a.sport_type, a.distance_m, a.elapsed_time_s
 		FROM public.activities a
 		WHERE a.workout_id = $1 AND a.user_id = $2
+		  AND `+CountedActivitySQL(CountingTotals)+`
 		ORDER BY a.started_at DESC`,
 		workoutID, userID,
 	)
@@ -200,7 +201,7 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 	return &w, steps, activities, nil
 }
 
-// ListWorkouts reads templates and visible activity counts in the same snapshot.
+// ListWorkouts reads templates and the number of counted activities in the same snapshot.
 func (db *DB) ListWorkouts(ctx context.Context, userID string, limit, offset int) ([]model.WorkoutRecord, error) {
 	var result []model.WorkoutRecord
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
@@ -223,6 +224,7 @@ func listWorkouts(ctx context.Context, q Querier, userID string, limit, offset i
 			COUNT(a.id) AS activity_count
 		FROM public.workouts w
 		LEFT JOIN public.activities a ON a.workout_id = w.id AND a.user_id = w.user_id
+			AND `+CountedActivitySQL(CountingTotals)+`
 		WHERE w.user_id = $1
 		GROUP BY w.id
 		ORDER BY w.created_at DESC

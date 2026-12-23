@@ -30,6 +30,7 @@ import type { Activity } from '@/api/types'
 import type { PMCDataPoint } from '@/api/stats'
 import { sportColor, sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
+import { sumActivities } from '@/lib/activityTotals'
 import { dateFnsLocaleForLanguage, normTz, type DateFnsLocale } from '@/lib/format'
 import { useTheme } from '@/lib/theme'
 import { formatDuration } from '@/lib/utils'
@@ -283,21 +284,7 @@ export default function CalendarPage() {
       const sunday = days[6]
       const weekNum = getISOWeek(monday)
 
-      let totalTSS = 0
-      let totalDistance = 0
-      let totalTime = 0
-      let actCount = 0
-
-      for (const day of days) {
-        const key = dateKey(day)
-        const dayActivities = activitiesByDate.get(key) ?? []
-        for (const a of dayActivities) {
-          totalTSS += a.tss ?? 0
-          totalDistance += a.distance_m ?? 0
-          totalTime += a.moving_time_s ?? a.elapsed_time_s ?? 0
-          actCount++
-        }
-      }
+      const totals = sumActivities(days.flatMap(day => activitiesByDate.get(dateKey(day)) ?? []))
 
       // PMC values at end of week (Sunday)
       const sundayKey = dateKey(sunday)
@@ -307,10 +294,10 @@ export default function CalendarPage() {
         weekNum,
         monday,
         sunday,
-        totalTSS: Math.round(totalTSS),
-        totalDistance,
-        totalTime,
-        actCount,
+        totalTSS: Math.round(totals.tss),
+        totalDistance: totals.distanceM,
+        totalTime: totals.durationS,
+        actCount: totals.count,
         ctl: pmc?.ctl,
         atl: pmc?.atl,
         tsb: pmc?.tsb,
@@ -1266,9 +1253,7 @@ function YearHeatmapView({ activitiesByDate, year }: YearHeatmapProps) {
     const current = new Date(start)
     while (current <= end) {
       const key = dateKey(current)
-      const dayActivities = activitiesByDate.get(key) ?? []
-      const tss = dayActivities.reduce((sum, a) => sum + (a.tss ?? 0), 0)
-      data.push([key, Math.round(tss)])
+      data.push([key, Math.round(sumActivities(activitiesByDate.get(key) ?? []).tss)])
       current.setDate(current.getDate() + 1)
     }
     return data

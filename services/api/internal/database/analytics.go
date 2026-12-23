@@ -60,6 +60,15 @@ func safeMetricColumn(metric string) string {
 	}
 }
 
+// metricCountingArea returns the area in which activities count for a sum of
+// the given column.
+func metricCountingArea(column string) CountingArea {
+	if column == "tss" {
+		return CountingLoad
+	}
+	return CountingTotals
+}
+
 // safeGranularity maps user-supplied granularity strings to safe SQL DATE_TRUNC values.
 func safeGranularity(granularity string) string {
 	switch granularity {
@@ -96,7 +105,7 @@ func (db *DB) GetYearProgression(ctx context.Context, userID string, metric stri
 			` + aggExpr + `                     AS value
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + whereClause + `
+		  AND ` + CountedActivitySQL(metricCountingArea(col)) + whereClause + `
 		GROUP BY year, month
 		ORDER BY year, month`
 
@@ -146,7 +155,7 @@ func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity 
 			` + aggExpr + `                           AS value
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + whereClause + `
+		  AND ` + CountedActivitySQL(metricCountingArea(col)) + whereClause + `
 		GROUP BY period, sport_type
 		ORDER BY period, sport_type`
 
@@ -198,7 +207,7 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 		JOIN activities a ON a.id = tz.activity_id
 		WHERE a.user_id = $1
 		  AND tz.zone_type = $2
-		  AND ` + visibleActivityFilter + whereClause + `
+		  AND ` + CountedActivitySQL(CountingTotals) + whereClause + `
 		GROUP BY period, tz.zone_index
 		ORDER BY period, tz.zone_index`
 
@@ -377,7 +386,7 @@ type YearProgressionRollingRow struct {
 // periodDays is the width of the rolling window (1–365).
 // granularity must be "day" or "week" — any other value falls back to "day".
 // whereClause / filterArgs are produced by AnalyticsFilter.BuildWhereClause(2) and are
-// applied once to the recordings the span can reach. Hidden recordings do not count.
+// applied once to the recordings the span can reach. Only activities that count are summed.
 // fromDate / toDate define the outer generate_series span.
 func (db *DB) GetYearProgressionRolling(
 	ctx context.Context,
@@ -429,7 +438,7 @@ func (db *DB) GetYearProgressionRolling(
 			) AS value
 		FROM generate_series($%[4]d::date, $%[5]d::date, '%[7]s'::interval) AS d
 		ORDER BY year, date`,
-		col, visibleActivityFilter, whereClause, fromIdx, toIdx, periodDays, step,
+		col, CountedActivitySQL(metricCountingArea(col)), whereClause, fromIdx, toIdx, periodDays, step,
 	)
 
 	allArgs := make([]any, 0, 2+len(filterArgs))
