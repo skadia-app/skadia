@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -81,4 +82,73 @@ func TestMergeGearResponses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMergeGearRuleResponses(t *testing.T) {
+	h, userID, _ := gearCRUDTestHandler(t)
+	ctx := t.Context()
+	create := func(name string) string {
+		g, err := h.DB.CreateGear(ctx, userID, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatalf("CreateGear: %v", err)
+		}
+		return g.ID
+	}
+	rule := func(name, trigger, conditions string) *model.AutomationRule {
+		r, err := h.DB.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+			Name: name, TriggerEvent: trigger, Conditions: json.RawMessage(conditions),
+			Actions: json.RawMessage(`[{"action":"notify","params":{"template":"Hello"}}]`),
+		})
+		if err != nil {
+			t.Fatalf("CreateRule: %v", err)
+		}
+		return r
+	}
+
+	t.Run("rule conflict", func(t *testing.T) {
+		primary, secondary := create("Gravel bike"), create("Gravel bike (copy)")
+		blocking := rule("Both bikes", "on_import", `[{"field":"gear_id","op":"in","value":["`+primary+`","`+secondary+`"]}]`)
+		rr := doMergeGear(t, h, userID, primary, secondary)
+		if rr.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409: %s", rr.Code, rr.Body.String())
+		}
+		var problem struct {
+			Code             string `json:"code"`
+			ConflictingRules []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"conflicting_rules"`
+		}
+		if err := json.NewDecoder(rr.Body).Decode(&problem); err != nil {
+			t.Fatalf("decode problem: %v", err)
+		}
+		if problem.Code != "gear_merge_rules" || len(problem.ConflictingRules) != 1 ||
+			problem.ConflictingRules[0].ID != blocking.ID || problem.ConflictingRules[0].Name != blocking.Name {
+			t.Errorf("problem = %+v, want gear_merge_rules naming %s", problem, blocking.ID)
+		}
+	})
+
+	t.Run("revoked delivery", func(t *testing.T) {
+		primary, secondary := create("Touring bike"), create("Touring bike (copy)")
+		usage := rule("Tyre check", "on_gear_usage_update", `[{"field":"gear_id","op":"eq","value":"`+secondary+`"}]`)
+		if err := h.DB.SetGearDelivery(ctx, userID, usage.ID, true, database.GearDefinitionDigest(*usage)); err != nil {
+			t.Fatalf("confirm delivery: %v", err)
+		}
+		rr := doMergeGear(t, h, userID, primary, secondary)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+		}
+		var body struct {
+			Status  string `json:"status"`
+			Revoked []struct {
+				ID string `json:"id"`
+			} `json:"revoked_delivery_rules"`
+		}
+		if err := json.NewDecoder(rr.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		if body.Status != "merged" || len(body.Revoked) != 1 || body.Revoked[0].ID != usage.ID {
+			t.Errorf("response = %+v, want the usage rule as revoked", body)
+		}
+	})
 }

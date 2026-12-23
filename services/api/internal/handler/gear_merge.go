@@ -37,17 +37,25 @@ func (h *Handler) GetGearDuplicateCandidates(w http.ResponseWriter, r *http.Requ
 // POST /api/v1/gear/{id}/merge
 // Body: {"merge_from_id": "uuid"}
 // Responds 409 with code gear_merge_<reason> when the items cannot be merged
-// without a decision (see database.GearMergeConflict).
+// without a decision (see database.GearMergeConflict). For gear_merge_rules
+// the problem lists the rules to edit first in conflicting_rules. A merge
+// lists the rules whose confirmed delivery it revoked in
+// revoked_delivery_rules.
 func (h *Handler) MergeGear(w http.ResponseWriter, r *http.Request) {
 	userID, req, ok := gearMergeRequest(w, r)
 	if !ok {
 		return
 	}
-	if err := h.DB.MergeGear(r.Context(), userID, req.primary, req.MergeFromID); err != nil {
+	revoked, err := h.DB.MergeGear(r.Context(), userID, req.primary, req.MergeFromID)
+	if err != nil {
 		writeGearPairError(w, r, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "merged", "primary_id": req.primary})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":                 "merged",
+		"primary_id":             req.primary,
+		"revoked_delivery_rules": revoked,
+	})
 }
 
 type gearMergeInput struct {
@@ -98,15 +106,22 @@ func writeGearPairError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// gearMergeProblem is a problem+json body with the rules that block a merge.
+type gearMergeProblem struct {
+	model.ProblemDetail
+	ConflictingRules []database.GearMergeRuleRef `json:"conflicting_rules,omitempty"`
+}
+
 func writeGearMergeConflict(w http.ResponseWriter, conflict *database.GearMergeConflict, instance string) {
 	code := "gear_merge_" + conflict.Reason
-	problem := model.ProblemDetail{
-		Type:     "https://skadia.io/errors/" + code,
-		Title:    "Conflict",
-		Status:   http.StatusConflict,
-		Detail:   "the items cannot be merged automatically: " + conflict.Reason,
-		Code:     code,
-		Instance: instance,
+	problem := gearMergeProblem{
+		Type:             "https://skadia.io/errors/" + code,
+		Title:            "Conflict",
+		Status:           http.StatusConflict,
+		Detail:           "the items cannot be merged automatically: " + conflict.Reason,
+		Code:             code,
+		Instance:         instance,
+		ConflictingRules: conflict.Rules,
 	}
 	httputil.WriteProblemBody(w, http.StatusConflict, problem)
 }

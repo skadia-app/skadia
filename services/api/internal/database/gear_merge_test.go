@@ -32,8 +32,10 @@ func gearMergeInsert(t *testing.T, db *DB, query string, args ...any) string {
 	return id
 }
 
+// mergeGearNow merges and leaves out what the merge reports.
 func mergeGearNow(ctx context.Context, db *DB, userID, primaryID, secondaryID string) error {
-	return db.MergeGear(ctx, userID, primaryID, secondaryID)
+	_, err := db.MergeGear(ctx, userID, primaryID, secondaryID)
+	return err
 }
 
 // gearMergeDocument stores a receipt with a registered file for gearID.

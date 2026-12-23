@@ -70,13 +70,16 @@ const (
 	GearMergeConflictComponentSlot   = "component_slot"   // both items have an active component in one slot
 	GearMergeConflictChainRotation   = "chain_rotation"   // both items have a chain rotation
 	GearMergeConflictBusy            = "busy"             // concurrent changes kept the merge from finishing
+	GearMergeConflictRules           = "rules"            // a rule cannot be pointed at the kept item as is
 )
 
 // GearMergeConflict is returned (wrapped) when a merge is rejected.
 // Reasons lists every reason known at that point, starting with Reason.
+// For GearMergeConflictRules, Rules lists the rules to edit first.
 type GearMergeConflict struct {
 	Reason  string
 	Reasons []string
+	Rules   []GearMergeRuleRef
 }
 
 func (e *GearMergeConflict) Error() string { return "gear merge conflict: " + e.Reason }
@@ -223,33 +226,35 @@ func gearMergeLockTimedOut(err error) bool {
 
 // MergeGear merges secondaryID into primaryID within one transaction: the
 // duplicate's fields fill gaps of the surviving item, every row referencing
-// the duplicate is moved (gearMergeMoves), usage totals are recomputed and
-// the duplicate is deleted.
+// the duplicate is moved (gearMergeMoves, plus rule and pending import
+// references), usage totals are recomputed and the duplicate is deleted.
 //
+// It returns the rules whose confirmed delivery the merge revoked.
 // Both items must belong to userID, otherwise ErrGearNotFound is returned.
 // Merges that would need a decision (see GearMergeConflict) are rejected;
 // nothing changes in any of these cases.
-func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID string) error {
+func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID string) ([]GearMergeRuleRef, error) {
 	if primaryID == secondaryID {
-		return ErrGearMergeSelf
+		return nil, ErrGearMergeSelf
 	}
 	for range gearMergeAttempts {
+		revoked := []GearMergeRuleRef{}
 		// The recheck after locking the gear must see a fresh snapshot, even
 		// when the database defaults to a stronger isolation level.
 		err := withUserTx(ctx, db.Pool, userID, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			return db.mergeGearTx(ctx, tx, userID, primaryID, secondaryID)
+			return db.mergeGearTx(ctx, tx, userID, primaryID, secondaryID, &revoked)
 		})
 		if gearMergeLockTimedOut(err) {
 			break
 		}
 		if !gearMergeRetryable(err) {
-			return err
+			return revoked, err
 		}
 		if gearMergeOnRetry != nil {
 			gearMergeOnRetry()
 		}
 	}
-	return &GearMergeConflict{Reason: GearMergeConflictBusy}
+	return nil, &GearMergeConflict{Reason: GearMergeConflictBusy}
 }
 
 // FindGearDuplicates returns pairs of gear items that are potential duplicates.
@@ -285,7 +290,7 @@ func (db *DB) FindGearDuplicates(ctx context.Context, userID string) ([][2]strin
 	return pairs, nil
 }
 
-func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string) error {
+func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string, revoked *[]GearMergeRuleRef) error {
 	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, gearMergeLockTimeout); err != nil {
 		return fmt.Errorf("merge gear: lock timeout: %w", err)
 	}
@@ -296,7 +301,7 @@ func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, sec
 	// rule row; assignment writers and the import trigger lock the activity
 	// before the gear rows. Follow that order: lifecycle lock, affected
 	// activities, both items together with the gear pending on those
-	// activities.
+	// activities, then rules.
 	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
 		return fmt.Errorf("merge gear: %w", err)
 	}
@@ -389,6 +394,11 @@ func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, sec
 	if err := moveGearReferencesTx(ctx, tx, userID, primaryID, secondaryID, false); err != nil {
 		return err
 	}
+	_, rules, err := mergeGearRuleReferencesTx(ctx, tx, userID, primaryID, secondaryID)
+	if err != nil {
+		return err
+	}
+	*revoked = append(*revoked, rules...)
 	// Never let the delete cascade: a row the moves did not cover (another
 	// account's row pointing at the duplicate, or a reference added without
 	// a move) aborts the merge.
