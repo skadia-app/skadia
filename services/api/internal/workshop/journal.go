@@ -1,0 +1,210 @@
+package workshop
+
+import (
+	"cmp"
+	"container/list"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// Operation is one immutable version of an atomic workshop action. Sequence
+// records the account's entry order, including corrections. Order is the
+// derived rank at At, shared by every effect of this action.
+type Operation struct {
+	ID         string          `json:"id"`
+	RequestID  string          `json:"requestId"`
+	Sequence   int64           `json:"sequence"`
+	At         time.Time       `json:"at"`
+	Order      int64           `json:"order"`
+	Kind       string          `json:"kind"`
+	Version    int             `json:"version"`
+	Source     string          `json:"source"`
+	Target     Target          `json:"target"`
+	Data       json.RawMessage `json:"data"`
+	Supersedes string          `json:"supersedes,omitempty"`
+	BeforeID   string          `json:"beforeId,omitempty"`
+	// Final tells readers of the history that the entry can be neither
+	// corrected nor cancelled (Correctable). Only views fill it.
+	Final bool `json:"final,omitempty"`
+}
+
+func (op Operation) entry() ContradictingEntry {
+	return ContradictingEntry{OperationID: op.ID, Target: op.Target, at: op.At.UTC(), order: op.Order}
+}
+
+// Correctable reports whether a later entry may correct or cancel this one.
+// Entries that create, join or convert records and decisions on proposals are
+// permanent, since later entries refer to their outcome.
+func (op Operation) Correctable() bool {
+	switch op.Kind {
+	case "takeover", "create", "approve", "conversion", "merge", "assignmentReview", "cancel":
+		return false
+	}
+	return true
+}
+
+// vacated keeps the place of a correction chain at an instant it moved away
+// from. It never appears in the effective history.
+type vacated struct{}
+
+// ActiveOperations returns the effective history without changing the audit
+// records. A correction at the original instant inherits its predecessor's
+// position unless it explicitly chooses another anchor. A correction that
+// returns to an instant the chain left takes its former place there again.
+// Cancelling an anchor does not move the entries that were placed alongside it.
+func ActiveOperations(history []Operation) ([]Operation, error) {
+	ordered := slices.Clone(history)
+	slices.SortFunc(ordered, func(a, b Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	seen := make(map[string]bool, len(history))
+	live := make(map[string]*list.Element, len(history))
+	byTime := map[time.Time]*list.List{}
+	roots := make(map[string]string, len(history))
+	places := map[string]map[time.Time]*list.Element{}
+	var sequence int64
+	for _, op := range ordered {
+		op.At = op.At.UTC()
+		if op.ID == "" || seen[op.ID] || op.RequestID == "" || op.Sequence <= sequence ||
+			op.At.IsZero() || op.Version != 1 || op.Kind == "" || op.Source == "" ||
+			op.Target.Kind == "" || op.Target.ID == "" || !json.Valid(op.Data) {
+			return nil, fmt.Errorf("invalid workshop operation %q at sequence %d", op.ID, op.Sequence)
+		}
+		seen[op.ID] = true
+		sequence = op.Sequence
+		root := op.ID
+		if op.Supersedes != "" {
+			root = roots[op.Supersedes]
+		}
+		roots[op.ID] = root
+		bucket := byTime[op.At]
+		if bucket == nil {
+			bucket = list.New()
+			byTime[op.At] = bucket
+		}
+		if op.Supersedes != "" {
+			previous := live[op.Supersedes]
+			if previous == nil {
+				return nil, fmt.Errorf("inactive predecessor %q", op.Supersedes)
+			}
+			prior := previous.Value.(Operation)
+			if !prior.Correctable() || !op.corrects(prior) {
+				return nil, contradiction(fmt.Errorf("incompatible predecessor %q", op.Supersedes), prior.entry())
+			}
+			delete(live, op.Supersedes)
+			if op.Kind != "cancel" && op.BeforeID == "" && prior.At.Equal(op.At) {
+				previous.Value = op
+				live[op.ID] = previous
+				continue
+			}
+			if op.Kind == "cancel" {
+				byTime[prior.At].Remove(previous)
+			} else {
+				previous.Value = vacated{}
+				if places[root] == nil {
+					places[root] = map[time.Time]*list.Element{}
+				}
+				places[root][prior.At] = previous
+			}
+		}
+		if op.Kind == "cancel" {
+			if op.Supersedes == "" || op.BeforeID != "" {
+				return nil, fmt.Errorf("invalid cancellation %q", op.ID)
+			}
+			continue
+		}
+		place := places[root][op.At]
+		delete(places[root], op.At)
+		switch {
+		case op.BeforeID != "":
+			anchor := live[op.BeforeID]
+			if anchor == nil || !anchor.Value.(Operation).At.Equal(op.At) {
+				return nil, fmt.Errorf("invalid order anchor %q", op.BeforeID)
+			}
+			if place != nil {
+				bucket.Remove(place)
+			}
+			live[op.ID] = bucket.InsertBefore(op, anchor)
+		case place != nil:
+			place.Value = op
+			live[op.ID] = place
+		default:
+			live[op.ID] = bucket.PushBack(op)
+		}
+	}
+	times := make([]time.Time, 0, len(byTime))
+	for at := range byTime {
+		times = append(times, at)
+	}
+	slices.SortFunc(times, time.Time.Compare)
+	out := make([]Operation, 0, len(live))
+	for _, at := range times {
+		var rank int64
+		for e := byTime[at].Front(); e != nil; e = e.Next() {
+			op, ok := e.Value.(Operation)
+			if !ok {
+				continue
+			}
+			rank++
+			op.Order = rank
+			out = append(out, op)
+		}
+	}
+	return out, nil
+}
+
+// decodedJournal is a history whose payloads are decoded once for the whole
+// replay. Services, costs and rotations also need their replaced versions,
+// since a correction keeps the identity its chain began with.
+type decodedJournal struct {
+	recorded []Operation // Every version in recording order.
+	active   []Operation // Live versions in order of effect.
+	effects  map[string]Effects
+	index    map[string]int // place of each version in recorded
+}
+
+func openJournal(history []Operation) (decodedJournal, error) {
+	j := decodedJournal{recorded: slices.Clone(history), effects: make(map[string]Effects, len(history)), index: make(map[string]int, len(history))}
+	var err error
+	if j.active, err = ActiveOperations(history); err != nil {
+		return j, err
+	}
+	slices.SortFunc(j.recorded, func(a, b Operation) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	live := make(map[string]bool, len(j.active))
+	for _, op := range j.active {
+		live[op.ID] = true
+	}
+	for i, op := range j.recorded {
+		j.index[op.ID] = i
+		if !live[op.ID] && op.Kind != "service" && op.Kind != "cost" && op.Kind != "rotation" {
+			continue
+		}
+		e, err := DecodeEffects(op)
+		if err != nil {
+			return j, err
+		}
+		e.measureByMovingTime()
+		j.effects[op.ID] = e
+	}
+	return j, nil
+}
+
+// corrects reports whether an entry concerns the same item as the one it
+// supersedes. A mounting of several parts may go on under another of them.
+func (op Operation) corrects(prior Operation) bool {
+	return op.Target == prior.Target || op.Kind == "move" && prior.Kind == "move" && op.Target.Kind == PartTarget && prior.Target.Kind == PartTarget
+}
+
+// LeadPart puts a corrected mounting under the first part it still moves when
+// the correction takes out the part that led it so far.
+func LeadPart(op Operation) Operation {
+	var body struct {
+		Moves []Move `json:"moves"`
+	}
+	if op.Kind != "move" || op.Supersedes == "" || json.Unmarshal(op.Data, &body) != nil || len(body.Moves) == 0 ||
+		slices.ContainsFunc(body.Moves, func(m Move) bool { return m.PartID == op.Target.ID }) {
+		return op
+	}
+	op.Target = Target{PartTarget, body.Moves[0].PartID}
+	return op
+}

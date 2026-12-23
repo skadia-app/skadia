@@ -1,0 +1,299 @@
+{
+ "Anchors": null,
+ "Assembly": {
+  "Changes": [
+   {
+    "At": "2026-12-19T14:35:23.636127Z",
+    "ID": "b3aa9ac6-2b02-503c-9868-ed898ffe5636",
+    "Moves": null,
+    "Order": 2
+   }
+  ],
+  "Events": null,
+  "Fills": {},
+  "Issues": null,
+  "Lifecycle": {},
+  "Statuses": [
+   {
+    "At": "2026-12-19T14:35:23.636127Z",
+    "Order": 2,
+    "Source": "manual",
+    "State": "new",
+    "Target": {
+     "ID": "849cca5d-b736-59d8-a748-4f95d23a7314",
+     "Kind": "part"
+    }
+   }
+  ],
+  "Timeline": {
+   "Direct": null,
+   "Effective": null
+  }
+ },
+ "Catalog": null,
+ "Changes": null,
+ "Conversions": null,
+ "Costs": {
+  "Ledger": {},
+  "Operations": {},
+  "ReceiptOperations": {}
+ },
+ "Definitions": {
+  "map[ID:849cca5d-b736-59d8-a748-4f95d23a7314 Kind:part]": {
+   "Defaults": {
+    "Behavior": "reusable",
+    "Icon": "chain",
+    "Measurements": [
+     {
+      "Direction": "increasing",
+      "Key": "chain_elongation",
+      "Labels": {
+       "de": "Längung",
+       "en": "Elongation",
+       "es": "Elongación",
+       "fr": "Allongement",
+       "it": "Allungamento"
+      },
+      "Limit": null,
+      "Unit": "%",
+      "UnitGroup": "percent"
+     }
+    ],
+    "Metrics": null,
+    "QuantityAttribute": "",
+    "RemovalDefault": "",
+    "RotationMeasurement": "chain_elongation",
+    "Scopes": [
+     "bike"
+    ],
+    "SourceGearType": "",
+    "SpeedAttribute": "bike.speeds",
+    "Synonyms": [
+     {
+      "de": "Fahrradkette",
+      "en": "Drive chain",
+      "es": "Cadena de bicicleta",
+      "fr": "Chaîne de vélo",
+      "it": "Catena della bici"
+     }
+    ],
+    "Tasks": null
+   },
+   "Numbers": null,
+   "Options": null,
+   "PresetGearTypeKey": "",
+   "Role": "",
+   "Scope": "",
+   "Target": {
+    "ID": "849cca5d-b736-59d8-a748-4f95d23a7314",
+    "Kind": "part"
+   },
+   "Template": null,
+   "TypeKey": "bike.chain",
+   "TypePath": [
+    "bike.chain"
+   ]
+  }
+ },
+ "Identities": {
+  "map[ID:849cca5d-b736-59d8-a748-4f95d23a7314 Kind:part]": {
+   "Definition": {
+    "Defaults": {
+     "Behavior": "reusable",
+     "Icon": "chain",
+     "Measurements": [
+      {
+       "Direction": "increasing",
+       "Key": "chain_elongation",
+       "Labels": {
+        "de": "Längung",
+        "en": "Elongation",
+        "es": "Elongación",
+        "fr": "Allongement",
+        "it": "Allungamento"
+       },
+       "Limit": null,
+       "Unit": "%",
+       "UnitGroup": "percent"
+      }
+     ],
+     "Metrics": null,
+     "QuantityAttribute": "",
+     "RemovalDefault": "",
+     "RotationMeasurement": "chain_elongation",
+     "Scopes": [
+      "bike"
+     ],
+     "SourceGearType": "",
+     "SpeedAttribute": "bike.speeds",
+     "Synonyms": [
+      {
+       "de": "Fahrradkette",
+       "en": "Drive chain",
+       "es": "Cadena de bicicleta",
+       "fr": "Chaîne de vélo",
+       "it": "Catena della bici"
+      }
+     ],
+     "Tasks": null
+    },
+    "Numbers": null,
+    "Options": null,
+    "PresetGearTypeKey": "",
+    "Role": "",
+    "Scope": "",
+    "Target": {
+     "ID": "849cca5d-b736-59d8-a748-4f95d23a7314",
+     "Kind": "part"
+    },
+    "Template": null,
+    "TypeKey": "bike.chain",
+    "TypePath": [
+     "bike.chain"
+    ]
+   },
+   "Fields": null,
+   "IdentityInput": {
+    "ApplicableSportPredicates": null,
+    "ApproveProposal": false,
+    "Attributes": null,
+    "Brand": "",
+    "Condition": "new",
+    "FreeFields": null,
+    "Model": "",
+    "Modifiers": null,
+    "Name": "Chain",
+    "Notes": "",
+    "PreferredUnits": null,
+    "PresetGearTypeKey": "",
+    "PurchasedAt": "",
+    "Scope": "",
+    "SerialNumber": "",
+    "SubType": "",
+    "TemplateKey": "",
+    "TypeKey": "bike.chain",
+    "WeightG": null
+   },
+   "LabelDE": "Kette",
+   "Labels": {
+    "de": "Kette",
+    "en": "Chain",
+    "es": "Cadena",
+    "fr": "Chaîne",
+    "it": "Catena"
+   },
+   "OptionSets": null,
+   "UnitGroups": {
+    "percent": {
+     "AllowedUnits": [
+      "%"
+     ],
+     "CanonicalUnit": "%",
+     "Key": "percent",
+     "LabelDE": "Prozent",
+     "Labels": {
+      "de": "Prozent",
+      "en": "Percent",
+      "es": "Porcentaje",
+      "fr": "Pourcentage",
+      "it": "Percentuale"
+     }
+    }
+   }
+  }
+ },
+ "Legacy": {
+  "At": "2026-12-19T14:35:23.636127Z",
+  "Baseline": [],
+  "Conflicts": [],
+  "CostDefaults": null,
+  "Evidence": {
+   "Costs": [],
+   "Currencies": null,
+   "Fills": null,
+   "Items": [],
+   "Locations": [],
+   "Members": [],
+   "Rotations": [],
+   "Services": {
+    "Events": [],
+    "Intervals": [],
+    "Zone": "UTC"
+   },
+   "Swaps": []
+  },
+  "Inventory": null,
+  "Openings": [],
+  "Rotations": {
+   "At": "2026-12-19T14:35:23.636127Z",
+   "Groups": []
+  },
+  "Statuses": []
+ },
+ "Lifecycle": {},
+ "Merges": null,
+ "Openings": {},
+ "Operations": [
+  {
+   "At": "2026-12-19T14:35:23.636127Z",
+   "BeforeID": "",
+   "Data": "{\n    \"zone\": \"UTC\",\n    \"legacy\": {\n     \"at\": \"2026-12-19T14:35:23.636127Z\",\n     \"baseline\": [],\n     \"evidence\": {\n      \"costs\": [],\n      \"items\": [],\n      \"swaps\": [],\n      \"members\": [],\n      \"services\": {\n       \"zone\": \"UTC\",\n       \"events\": [],\n       \"intervals\": []\n      },\n      \"locations\": [],\n      \"rotations\": []\n     },\n     \"openings\": [],\n     \"statuses\": [],\n     \"conflicts\": [],\n     \"rotations\": {\n      \"at\": \"2026-12-19T14:35:23.636127Z\",\n      \"groups\": []\n     }\n    }\n   }",
+   "ID": "1161d32f-ad5d-53f7-9092-55e1d7fcc796",
+   "Kind": "takeover",
+   "Order": 1,
+   "RequestID": "3cd6c648-6817-48b2-be2d-f54fd4676104",
+   "Sequence": 1,
+   "Source": "legacy",
+   "Supersedes": "",
+   "Target": {
+    "ID": "8835a2b7-e9cb-4b94-83fe-d74f9a1fd696",
+    "Kind": "account"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:23.636127Z",
+   "BeforeID": "",
+   "Data": "{\n    \"identity\": {\n     \"name\": \"Chain\",\n     \"labels\": {\n      \"de\": \"Kette\",\n      \"en\": \"Chain\",\n      \"es\": \"Cadena\",\n      \"fr\": \"Cha\\u00eene\",\n      \"it\": \"Catena\"\n     },\n     \"labelDe\": \"Kette\",\n     \"typeKey\": \"bike.chain\",\n     \"condition\": \"new\",\n     \"definition\": {\n      \"target\": {\n       \"id\": \"849cca5d-b736-59d8-a748-4f95d23a7314\",\n       \"kind\": \"part\"\n      },\n      \"typeKey\": \"bike.chain\",\n      \"defaults\": {\n       \"icon\": \"chain\",\n       \"scopes\": [\n        \"bike\"\n       ],\n       \"behavior\": \"reusable\",\n       \"synonyms\": [\n        {\n         \"de\": \"Fahrradkette\",\n         \"en\": \"Drive chain\",\n         \"es\": \"Cadena de bicicleta\",\n         \"fr\": \"Cha\\u00eene de v\\u00e9lo\",\n         \"it\": \"Catena della bici\"\n        }\n       ],\n       \"measurements\": [\n        {\n         \"key\": \"chain_elongation\",\n         \"unit\": \"%\",\n         \"labels\": {\n          \"de\": \"L\\u00e4ngung\",\n          \"en\": \"Elongation\",\n          \"es\": \"Elongaci\\u00f3n\",\n          \"fr\": \"Allongement\",\n          \"it\": \"Allungamento\"\n         },\n         \"direction\": \"increasing\",\n         \"unitGroup\": \"percent\"\n        }\n       ],\n       \"speedAttribute\": \"bike.speeds\",\n       \"rotationMeasurement\": \"chain_elongation\"\n      },\n      \"typePath\": [\n       \"bike.chain\"\n      ]\n     },\n     \"unitGroups\": {\n      \"percent\": {\n       \"key\": \"percent\",\n       \"labels\": {\n        \"de\": \"Prozent\",\n        \"en\": \"Percent\",\n        \"es\": \"Porcentaje\",\n        \"fr\": \"Pourcentage\",\n        \"it\": \"Percentuale\"\n       },\n       \"labelDe\": \"Prozent\",\n       \"allowedUnits\": [\n        \"%\"\n       ],\n       \"canonicalUnit\": \"%\"\n      }\n     }\n    }\n   }",
+   "ID": "b3aa9ac6-2b02-503c-9868-ed898ffe5636",
+   "Kind": "create",
+   "Order": 2,
+   "RequestID": "3cd6c648-6817-48b2-be2d-f54fd4676104",
+   "Sequence": 2,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "849cca5d-b736-59d8-a748-4f95d23a7314",
+    "Kind": "part"
+   },
+   "Version": 1
+  }
+ ],
+ "Redirects": {},
+ "Rotations": null,
+ "Services": {
+  "Aliases": null,
+  "Conflicts": null,
+  "Events": null,
+  "Points": null,
+  "Series": null,
+  "Tasks": null
+ },
+ "Statuses": [
+  {
+   "At": "2026-12-19T14:35:23.636127Z",
+   "Order": 2,
+   "Source": "manual",
+   "State": "new",
+   "Target": {
+    "ID": "849cca5d-b736-59d8-a748-4f95d23a7314",
+    "Kind": "part"
+   }
+  }
+ ],
+ "Timeline": {
+  "Direct": null,
+  "Effective": null
+ },
+ "Zone": "UTC"
+}

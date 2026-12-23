@@ -1,0 +1,39 @@
+{
+ "operations": [
+  {
+   "id": "0835036b-ddc2-4d3a-8989-c79efc504523",
+   "requestId": "4d5c4af8-5766-4b3f-a564-2263c4c378ef",
+   "sequence": 1,
+   "at": "2026-01-01T12:15:00.123456789Z",
+   "order": 0,
+   "kind": "zone",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "account",
+    "id": "385a7548-e9f7-4363-90ff-f1ebe826d1e1"
+   },
+   "data": {
+    "zone": "UTC"
+   }
+  },
+  {
+   "id": "878b5888-6c0d-4ccb-8f0d-05e442fc0216",
+   "requestId": "4d5c4af8-5766-4b3f-a564-2263c4c378ef",
+   "sequence": 2,
+   "at": "2026-01-01T12:15:00.123456789Z",
+   "order": 0,
+   "kind": "zone",
+   "version": 1,
+   "source": "manual",
+   "target": {
+    "kind": "account",
+    "id": "385a7548-e9f7-4363-90ff-f1ebe826d1e1"
+   },
+   "data": {
+    "zone": "UTC"
+   },
+   "beforeId": "0835036b-ddc2-4d3a-8989-c79efc504523"
+  }
+ ]
+}

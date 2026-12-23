@@ -1,0 +1,332 @@
+{
+ "Anchors": null,
+ "Assembly": {
+  "Changes": null,
+  "Events": null,
+  "Fills": {},
+  "Issues": null,
+  "Lifecycle": {},
+  "Statuses": [
+   {
+    "At": "2026-12-19T14:35:23.416378Z",
+    "Order": 0,
+    "Source": "takeover",
+    "State": "active",
+    "Target": {
+     "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+     "Kind": "gear"
+    }
+   },
+   {
+    "At": "2026-12-19T12:35:23.416378Z",
+    "Order": 1,
+    "Source": "manual",
+    "State": "active",
+    "Target": {
+     "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+     "Kind": "gear"
+    }
+   }
+  ],
+  "Timeline": {
+   "Direct": null,
+   "Effective": null
+  }
+ },
+ "Catalog": null,
+ "Changes": null,
+ "Conversions": null,
+ "Costs": {
+  "Ledger": {},
+  "Operations": {},
+  "ReceiptOperations": {}
+ },
+ "Definitions": {
+  "map[ID:f954bf19-e232-4715-99ba-6c508df3c6e2 Kind:gear]": {
+   "Defaults": null,
+   "Numbers": null,
+   "Options": null,
+   "PresetGearTypeKey": "",
+   "Role": "primary",
+   "Scope": "bike",
+   "Target": {
+    "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+    "Kind": "gear"
+   },
+   "Template": null,
+   "TypeKey": "bike",
+   "TypePath": [
+    "bike"
+   ]
+  }
+ },
+ "Identities": {
+  "map[ID:f954bf19-e232-4715-99ba-6c508df3c6e2 Kind:gear]": {
+   "Definition": {
+    "Defaults": null,
+    "Numbers": null,
+    "Options": null,
+    "PresetGearTypeKey": "",
+    "Role": "primary",
+    "Scope": "bike",
+    "Target": {
+     "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+     "Kind": "gear"
+    },
+    "Template": null,
+    "TypeKey": "bike",
+    "TypePath": [
+     "bike"
+    ]
+   },
+   "Fields": null,
+   "IdentityInput": {
+    "ApplicableSportPredicates": [],
+    "ApproveProposal": false,
+    "Attributes": null,
+    "Brand": "",
+    "Condition": "used",
+    "FreeFields": null,
+    "Model": "",
+    "Modifiers": null,
+    "Name": "Tour",
+    "Notes": "",
+    "PreferredUnits": null,
+    "PresetGearTypeKey": "",
+    "PurchasedAt": "",
+    "Scope": "bike",
+    "SerialNumber": "",
+    "SubType": "",
+    "TemplateKey": "",
+    "TypeKey": "bike",
+    "WeightG": null
+   },
+   "LabelDE": "",
+   "Labels": null,
+   "OptionSets": null,
+   "UnitGroups": null
+  }
+ },
+ "Legacy": {
+  "At": "2026-12-19T14:35:23.416378Z",
+  "Baseline": [],
+  "Conflicts": [],
+  "CostDefaults": null,
+  "Evidence": {
+   "Costs": [],
+   "Currencies": [
+    "EUR"
+   ],
+   "Fills": null,
+   "Items": [
+    {
+     "GearID": "",
+     "InstalledAt": "0001-01-01T00:00:00Z",
+     "Number": 0,
+     "ParentID": "",
+     "RemovedAt": "0001-01-01T00:00:00Z",
+     "Retired": false,
+     "RetiredAt": "0001-01-01T00:00:00Z",
+     "Review": "none",
+     "Slot": "",
+     "State": "active",
+     "Target": {
+      "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+      "Kind": "gear"
+     },
+     "Values": {
+      "activity_count": 0,
+      "distance_m": 0,
+      "elapsed_time_s": 0,
+      "elevation_gain_m": 0,
+      "elevation_loss_m": 0,
+      "moving_time_s": 0
+     }
+    }
+   ],
+   "Locations": [],
+   "Members": [],
+   "Rotations": [],
+   "Services": {
+    "Events": [],
+    "Intervals": [],
+    "Zone": "UTC"
+   },
+   "Swaps": []
+  },
+  "Inventory": [
+   {
+    "Definition": {
+     "Defaults": null,
+     "Numbers": null,
+     "Options": null,
+     "PresetGearTypeKey": "",
+     "Role": "primary",
+     "Scope": "bike",
+     "Target": {
+      "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+      "Kind": "gear"
+     },
+     "Template": null,
+     "TypeKey": "bike",
+     "TypePath": [
+      "bike"
+     ]
+    },
+    "Fields": null,
+    "IdentityInput": {
+     "ApplicableSportPredicates": [],
+     "ApproveProposal": false,
+     "Attributes": null,
+     "Brand": "",
+     "Condition": "used",
+     "FreeFields": null,
+     "Model": "",
+     "Modifiers": null,
+     "Name": "Tour",
+     "Notes": "",
+     "PreferredUnits": null,
+     "PresetGearTypeKey": "",
+     "PurchasedAt": "",
+     "Scope": "bike",
+     "SerialNumber": "",
+     "SubType": "",
+     "TemplateKey": "",
+     "TypeKey": "bike",
+     "WeightG": null
+    },
+    "LabelDE": "",
+    "Labels": null,
+    "OptionSets": null,
+    "UnitGroups": null
+   }
+  ],
+  "Openings": [],
+  "Rotations": {
+   "At": "2026-12-19T14:35:23.416378Z",
+   "Groups": []
+  },
+  "Statuses": [
+   {
+    "At": "2026-12-19T14:35:23.416378Z",
+    "Order": 0,
+    "Source": "takeover",
+    "State": "active",
+    "Target": {
+     "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+     "Kind": "gear"
+    }
+   }
+  ]
+ },
+ "Lifecycle": {},
+ "Merges": null,
+ "Openings": {},
+ "Operations": [
+  {
+   "At": "2026-12-19T12:35:23.416378Z",
+   "BeforeID": "",
+   "Data": "{\n    \"state\": \"active\"\n   }",
+   "ID": "210bee81-b145-5853-bf43-8aaee3b1a904",
+   "Kind": "status",
+   "Order": 1,
+   "RequestID": "fa6e7ab5-47ec-4590-8407-73bab4b06c73",
+   "Sequence": 2,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+    "Kind": "gear"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:23.416378Z",
+   "BeforeID": "",
+   "Data": "{\n    \"zone\": \"UTC\",\n    \"legacy\": {\n     \"at\": \"2026-12-19T14:35:23.416378Z\",\n     \"baseline\": [],\n     \"evidence\": {\n      \"costs\": [],\n      \"items\": [\n       {\n        \"state\": \"active\",\n        \"review\": \"none\",\n        \"target\": {\n         \"id\": \"f954bf19-e232-4715-99ba-6c508df3c6e2\",\n         \"kind\": \"gear\"\n        },\n        \"values\": {\n         \"distance_m\": 0,\n         \"moving_time_s\": 0,\n         \"activity_count\": 0,\n         \"elapsed_time_s\": 0,\n         \"elevation_gain_m\": 0,\n         \"elevation_loss_m\": 0\n        },\n        \"retired\": false\n       }\n      ],\n      \"swaps\": [],\n      \"members\": [],\n      \"services\": {\n       \"zone\": \"UTC\",\n       \"events\": [],\n       \"intervals\": []\n      },\n      \"locations\": [],\n      \"rotations\": [],\n      \"currencies\": [\n       \"EUR\"\n      ]\n     },\n     \"openings\": [],\n     \"statuses\": [\n      {\n       \"at\": \"2026-12-19T14:35:23.416378Z\",\n       \"order\": 0,\n       \"state\": \"active\",\n       \"source\": \"takeover\",\n       \"target\": {\n        \"id\": \"f954bf19-e232-4715-99ba-6c508df3c6e2\",\n        \"kind\": \"gear\"\n       }\n      }\n     ],\n     \"conflicts\": [],\n     \"inventory\": [\n      {\n       \"name\": \"Tour\",\n       \"scope\": \"bike\",\n       \"typeKey\": \"bike\",\n       \"condition\": \"used\",\n       \"definition\": {\n        \"role\": \"primary\",\n        \"scope\": \"bike\",\n        \"target\": {\n         \"id\": \"f954bf19-e232-4715-99ba-6c508df3c6e2\",\n         \"kind\": \"gear\"\n        },\n        \"typeKey\": \"bike\",\n        \"typePath\": [\n         \"bike\"\n        ]\n       },\n       \"applicableSportPredicates\": []\n      }\n     ],\n     \"rotations\": {\n      \"at\": \"2026-12-19T14:35:23.416378Z\",\n      \"groups\": []\n     }\n    }\n   }",
+   "ID": "2de0f7ef-da43-5224-a415-f5ca9c00576c",
+   "Kind": "takeover",
+   "Order": 1,
+   "RequestID": "a30811b1-4128-493c-ba3a-291e6c409fe8",
+   "Sequence": 1,
+   "Source": "legacy",
+   "Supersedes": "",
+   "Target": {
+    "ID": "e6c534f6-605f-43db-8ad1-7bb53b2ab398",
+    "Kind": "account"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:23.416378Z",
+   "BeforeID": "",
+   "Data": "{\n    \"review\": {\n     \"decision\": \"approve\",\n     \"activityId\": \"a99dc4b1-6c78-444b-8bd9-327e57ae7380\"\n    }\n   }",
+   "ID": "1ef962ff-4f17-5028-8f7b-ae8398024481",
+   "Kind": "assignmentReview",
+   "Order": 2,
+   "RequestID": "fa6e7ab5-47ec-4590-8407-73bab4b06c73",
+   "Sequence": 3,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+    "Kind": "gear"
+   },
+   "Version": 1
+  },
+  {
+   "At": "2026-12-19T14:35:23.416378Z",
+   "BeforeID": "",
+   "Data": "{\n    \"review\": {\n     \"decision\": \"reject\",\n     \"activityId\": \"5bf260c0-be12-4831-86be-6470615a58c5\"\n    }\n   }",
+   "ID": "8b65475e-f249-5104-8a50-6e9b3bd1719a",
+   "Kind": "assignmentReview",
+   "Order": 3,
+   "RequestID": "fa6e7ab5-47ec-4590-8407-73bab4b06c73",
+   "Sequence": 4,
+   "Source": "manual",
+   "Supersedes": "",
+   "Target": {
+    "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+    "Kind": "gear"
+   },
+   "Version": 1
+  }
+ ],
+ "Redirects": {},
+ "Rotations": null,
+ "Services": {
+  "Aliases": null,
+  "Conflicts": null,
+  "Events": null,
+  "Points": null,
+  "Series": null,
+  "Tasks": null
+ },
+ "Statuses": [
+  {
+   "At": "2026-12-19T14:35:23.416378Z",
+   "Order": 0,
+   "Source": "takeover",
+   "State": "active",
+   "Target": {
+    "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+    "Kind": "gear"
+   }
+  },
+  {
+   "At": "2026-12-19T12:35:23.416378Z",
+   "Order": 1,
+   "Source": "manual",
+   "State": "active",
+   "Target": {
+    "ID": "f954bf19-e232-4715-99ba-6c508df3c6e2",
+    "Kind": "gear"
+   }
+  }
+ ],
+ "Timeline": {
+  "Direct": null,
+  "Effective": null
+ },
+ "Zone": "UTC"
+}
