@@ -3,6 +3,10 @@ package database
 import (
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 // Right after a large import the planner has no statistics about the account and
@@ -38,4 +42,15 @@ func TestCountingConditionsWithoutStatistics(t *testing.T) {
 	}
 	check("visible", VisibleActivitySQL())
 	check("counted", CountedActivitySQL(CountingLoad))
+	check("counted, whole pool", countedActivitiesOfUserSQL(CountingLoad, "$1"))
+
+	// The row policies of a request compare the account as well.
+	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.current_user_id', $1, true)`, f.userID); err != nil {
+		t.Fatal(err)
+	}
+	role := dbrole.ForDatabase(dbrole.Request, tx.Conn().Config().Database)
+	if _, err := tx.Exec(t.Context(), `SET LOCAL ROLE `+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	check("counted, whole pool, in a request", countedActivitiesOfUserSQL(CountingLoad, "$1"))
 }

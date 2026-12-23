@@ -375,29 +375,53 @@ func TestActivityBestEffortsFollowOtherActivities(t *testing.T) {
 	}
 	check("best activity excluded from statistics", target, 3, new(0.5), 8)
 	check("excluded activity itself", best, 0, nil, 0)
+
+	parent := uuid.NewString()
+	insertRankedEffort(t, db, userID, parent, day, 9000)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE activities SET num_sessions = 2 WHERE id = $1`, parent)
+	exec(`UPDATE activities SET exclude_from_stats = false, parent_id = $2 WHERE id = $1`, best, parent)
+	check("included again as part of a multisport activity", best, 1, new(1.0), 0)
+	exec(`UPDATE activities SET exclude_from_stats = true WHERE id = $1`, parent)
+	check("part of an excluded multisport activity", best, 0, nil, 0)
+	check("other activity next to the excluded part", target, 3, new(0.5), 8)
 	if err := db.UpsertBestEffortExclusion(t.Context(), userID, target, "__all__"); err != nil {
 		t.Fatal(err)
 	}
 	check("own efforts excluded", target, 0, nil, 0)
 }
 
-// effortsReadToPlace is the number of rows of best_efforts that the place query
-// reads for an activity, including those it drops.
-func effortsReadToPlace(t *testing.T, db *DB, activityID, userID string) (efforts int) {
+// readsToPlace explains the place query the way an activity page runs it, with
+// the rights of a request. efforts is the number of rows of best_efforts that it
+// reads, including those it drops, lookups how often it looks up an activity at
+// most.
+func readsToPlace(t *testing.T, db *DB, activityID, userID string) (efforts, lookups int) {
 	t.Helper()
 	var plan []struct{ Plan map[string]any }
-	if err := db.Pool.QueryRow(t.Context(), "EXPLAIN (ANALYZE, FORMAT JSON) "+placeActivityBestEffortsSQL(),
-		activityID, userID, bestEffortRankLimit).Scan(&plan); err != nil {
+	err := db.withRequestTxOptions(t.Context(), userID, pgx.TxOptions{}, "", func(tx pgx.Tx, accountID string) error {
+		return tx.QueryRow(t.Context(), "EXPLAIN (ANALYZE, FORMAT JSON) "+placeActivityBestEffortsSQL(),
+			activityID, accountID, bestEffortRankLimit).Scan(&plan)
+	})
+	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	var visit func(node map[string]any)
 	visit = func(node map[string]any) {
-		if node["Relation Name"] == "best_efforts" {
+		loops := node["Actual Loops"].(float64)
+		switch node["Relation Name"] {
+		case "best_efforts":
 			rows := node["Actual Rows"].(float64)
 			if dropped, ok := node["Rows Removed by Filter"].(float64); ok {
 				rows += dropped
 			}
-			efforts += int(rows * node["Actual Loops"].(float64))
+			efforts += int(rows * loops)
+		case "activities":
+			lookups = max(lookups, int(loops))
 		}
 		children, _ := node["Plans"].([]any)
 		for _, child := range children {
@@ -405,7 +429,7 @@ func effortsReadToPlace(t *testing.T, db *DB, activityID, userID string) (effort
 		}
 	}
 	visit(plan[0].Plan)
-	return efforts
+	return efforts, lookups
 }
 
 // The place query must not touch other efforts when the activity has none, and
@@ -439,11 +463,16 @@ func TestPlacingBestEffortsReadsFewRows(t *testing.T) {
 		t.Fatalf("analyze: %v", err)
 	}
 
-	if got := effortsReadToPlace(t, db, emptyID, userID); got != 0 {
+	if got, _ := readsToPlace(t, db, emptyID, userID); got != 0 {
 		t.Errorf("activity without efforts read %d efforts, want none", got)
 	}
 	// Two own efforts, each with the lowest and highest time and three rivals.
-	if got := effortsReadToPlace(t, db, ordinary, userID); got < 2 || got > 30 {
+	got, lookups := readsToPlace(t, db, ordinary, userID)
+	if got < 2 || got > 30 {
 		t.Errorf("ordinary activity read %d of %d efforts, want between 2 and 30", got, 2*activities)
+	}
+	// Which activities count is determined once, not again for each effort.
+	if lookups > activities+30 {
+		t.Errorf("ordinary activity looked up activities %d times, want each of %d once", lookups, activities)
 	}
 }

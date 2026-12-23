@@ -224,7 +224,7 @@ func TestAnalyticsCountHiddenRecordingsOnce(t *testing.T) {
 
 // An activity left out of the statistics counts nowhere, and neither do the
 // legs of an excluded multisport activity. The counted activity is the longest:
-// records and best efforts do not follow the exclusion yet.
+// records do not follow the exclusion yet.
 func TestAnalyticsLeaveOutExcludedActivities(t *testing.T) {
 	exclude := `UPDATE activities SET exclude_from_stats = true WHERE id = $1`
 

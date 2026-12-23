@@ -174,7 +174,7 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 		       a.started_at, a.sport_type, a.distance_m, a.elapsed_time_s
 		FROM public.activities a
 		WHERE a.workout_id = $1 AND a.user_id = $2
-		  AND `+CountedActivitySQL(CountingTotals)+`
+		  AND `+countedActivitiesOfUserSQL(CountingTotals, "$2")+`
 		ORDER BY a.started_at DESC`,
 		workoutID, userID,
 	)
@@ -224,7 +224,7 @@ func listWorkouts(ctx context.Context, q Querier, userID string, limit, offset i
 			COUNT(a.id) AS activity_count
 		FROM public.workouts w
 		LEFT JOIN public.activities a ON a.workout_id = w.id AND a.user_id = w.user_id
-			AND `+CountedActivitySQL(CountingTotals)+`
+			AND `+countedActivitiesOfUserSQL(CountingTotals, "$1")+`
 		WHERE w.user_id = $1
 		GROUP BY w.id
 		ORDER BY w.created_at DESC

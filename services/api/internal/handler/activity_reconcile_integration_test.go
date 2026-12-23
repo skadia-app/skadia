@@ -449,7 +449,7 @@ func TestTagsOnlyRecomputeParity_RunningFormAndStatsExclusion(t *testing.T) {
 		}
 	})
 
-	t.Run("statistics exclusion deletes stale best efforts", func(t *testing.T) {
+	t.Run("statistics exclusion keeps the best efforts but not their rank", func(t *testing.T) {
 		userID := insertTestUser(t, pool)
 		actID := uuid.NewString()
 		t.Cleanup(func() {
@@ -479,16 +479,25 @@ func TestTagsOnlyRecomputeParity_RunningFormAndStatsExclusion(t *testing.T) {
 			t.Fatalf("reprocessActivity tags-only: %v", err)
 		}
 
-		var totalBE int
-		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1`, actID).Scan(&totalBE); err != nil {
-			t.Fatalf("count best efforts: %v", err)
-		}
-		if totalBE != 0 {
-			t.Fatalf("best_efforts = %d after exclude_from_stats=true, want 0", totalBE)
+		for _, excluded := range []bool{true, false} {
+			if _, err := pool.Exec(ctx, `UPDATE activities SET exclude_from_stats = $2 WHERE id = $1`, actID, excluded); err != nil {
+				t.Fatal(err)
+			}
+			var stored int
+			if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1`, actID).Scan(&stored); err != nil {
+				t.Fatalf("count best efforts: %v", err)
+			}
+			records, err := db.GetBestEffortPersonalRecords(ctx, userID, "running", 3, nil, nil)
+			if err != nil {
+				t.Fatalf("GetBestEffortPersonalRecords: %v", err)
+			}
+			if stored != 1 || (len(records) == 0) != excluded {
+				t.Fatalf("excluded %v: %d stored best efforts, records %+v", excluded, stored, records)
+			}
 		}
 	})
 
-	t.Run("partial rule failure during tags-only recompute still reconciles committed stats exclusion", func(t *testing.T) {
+	t.Run("partial rule failure during tags-only recompute still reconciles the committed sport change", func(t *testing.T) {
 		userID := insertTestUser(t, pool)
 		actID := uuid.NewString()
 		t.Cleanup(func() {
@@ -528,10 +537,10 @@ func TestTagsOnlyRecomputeParity_RunningFormAndStatsExclusion(t *testing.T) {
 		defer func() {
 			_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+trigFn+` ON activities; DROP FUNCTION IF EXISTS `+trigFn+`();`)
 		}()
-		insertRule(t, userID, "Exclude then failing visibility",
+		insertRule(t, userID, "Virtual then failing visibility",
 			`[{"field":"sport_type","op":"eq","value":"running"}]`,
 			`[
-				{"action":"set_field","params":{"field":"exclude_from_stats","value":true}},
+				{"action":"set_virtual","params":{"virtual":true}},
 				{"action":"set_visibility","params":{"visibility":"public"}}
 			]`)
 
@@ -540,12 +549,13 @@ func TestTagsOnlyRecomputeParity_RunningFormAndStatsExclusion(t *testing.T) {
 			t.Fatalf("expected error from failing second rule action, got nil")
 		}
 
-		var totalBE int
-		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1`, actID).Scan(&totalBE); err != nil {
+		// '1k' is no category of its own, so a new calculation removes it.
+		var stale, total int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE category = '1k'), COUNT(*) FROM best_efforts WHERE activity_id = $1`, actID).Scan(&stale, &total); err != nil {
 			t.Fatalf("count best efforts: %v", err)
 		}
-		if totalBE != 0 {
-			t.Fatalf("best_efforts = %d after partial recompute rule failure, want 0", totalBE)
+		if stale != 0 || total == 0 {
+			t.Fatalf("%d best efforts after partial recompute rule failure, %d of them old; want new ones only", total, stale)
 		}
 	})
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -57,7 +56,6 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	unlockPostProcess()
 
 	h.invalidateRevertedFusion(ctx, userID, id)
-	h.scheduleFusionSourceEfforts(id, reverted.sourceIDs)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -256,50 +254,4 @@ func (h *Handler) invalidateRevertedFusion(ctx context.Context, userID, id strin
 		slog.Warn("revert-fusion: delete cached candidates failed", "id", id, "error", err)
 	}
 	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
-}
-
-// Recompute sequentially to avoid competing for the same user lock.
-func (h *Handler) scheduleFusionSourceEfforts(id string, sourceIDs []string) {
-	if h.BestEfforts == nil || len(sourceIDs) == 0 {
-		return
-	}
-	restoreIDs := append([]string(nil), sourceIDs...)
-	svc := h.BestEfforts
-	shutdown.Go("best-efforts-fusion-restore:"+id, func(bgCtx context.Context) {
-		jobCtx, jobCancel := context.WithTimeout(bgCtx, 2*time.Minute)
-		defer jobCancel()
-		for _, actID := range restoreIDs {
-			if jobCtx.Err() != nil {
-				return
-			}
-
-			h.restoreFusionEffort(jobCtx, svc, actID)
-		}
-	})
-}
-
-func (h *Handler) restoreFusionEffort(ctx context.Context, svc *bestefforts.Service, targetID string) {
-	unlockRestore, err := h.DB.AcquireActivityPostProcessLock(ctx, targetID)
-	if err != nil {
-		slog.Warn("revert-fusion: acquire postprocess lock for best efforts failed", "id", targetID, "error", err)
-		return
-	}
-	defer unlockRestore()
-
-	info, err := h.DB.GetBestEffortActivityInfo(ctx, targetID)
-	if err != nil {
-		slog.Warn("revert-fusion: get best effort info failed", "id", targetID, "error", err)
-		return
-	}
-	if info == nil {
-		return
-	}
-	stream, _, err := h.DB.GetEffectiveStreamPoints(ctx, targetID)
-	if err != nil {
-		slog.Warn("revert-fusion: get stream points failed", "id", targetID, "error", err)
-		return
-	}
-	if _, err := svc.ComputeForActivity(ctx, *info, stream); err != nil {
-		slog.Warn("revert-fusion: compute best efforts failed", "id", targetID, "error", err)
-	}
 }

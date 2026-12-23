@@ -19,7 +19,7 @@ func TestBestEffortGroupingInputChanged(t *testing.T) {
 		{"indoor", func(a *model.Activity) { a.IsIndoor = true }, true},
 		{"virtual", func(a *model.Activity) { a.IsVirtual = true }, true},
 		{"electric", func(a *model.Activity) { a.IsElectric = true }, true},
-		{"excluded", func(a *model.Activity) { a.ExcludeFromStats = true }, true},
+		{"excluded", func(a *model.Activity) { a.ExcludeFromStats = true }, false},
 		{"title", func(a *model.Activity) { a.Title = new("New title") }, false},
 		{"equivalent", func(a *model.Activity) { a.SubType = new("trail") }, false},
 	} {

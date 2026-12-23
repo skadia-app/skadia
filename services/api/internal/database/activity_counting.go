@@ -41,11 +41,24 @@ var countingAreaColumns = [...]string{
 //
 // The user is compared with IS NOT DISTINCT FROM so that the planner looks each
 // activity up by its id. With = it may read all activities of the user for each
-// one, if it does not know yet how many there are.
+// one, if it does not know yet how many there are. In a request transaction the
+// row policies add such a comparison, so use countedActivitiesOfUserSQL there.
 func CountedActivitySQL(area CountingArea) string {
 	return `EXISTS (
         SELECT 1 FROM skadia_counted_activities counted
         WHERE counted.activity_id = a.id AND counted.user_id IS NOT DISTINCT FROM a.user_id
           AND counted.` + countingAreaColumns[area] + `
     )`
+}
+
+// countedActivitiesOfUserSQL is CountedActivitySQL for request transactions and
+// for queries over many rows per activity, such as all best efforts of a user. user is the parameter of
+// the query with the id of the user. IS TRUE keeps the planner from turning the
+// condition into a join, whose size it underestimates by far: the activities
+// that count are read once and looked up for each row.
+func countedActivitiesOfUserSQL(area CountingArea, user string) string {
+	return `(a.id IN (
+        SELECT counted.activity_id FROM skadia_counted_activities counted
+        WHERE counted.user_id = ` + user + ` AND counted.` + countingAreaColumns[area] + `
+    )) IS TRUE`
 }
