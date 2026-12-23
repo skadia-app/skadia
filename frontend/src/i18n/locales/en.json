@@ -8526,6 +8526,7 @@
       "classify": "Open reconciliation",
       "rawType": "Previous type: {{type}}. Select an available type to save the changes.",
       "noGeometry": "There are no geometry fields for this type.",
+      "componentsHelp": "Parts with a matching position are installed. Other parts are added to inventory.",
       "status": {
         "label": "Status from the selected time",
         "mounted_one": "{{count}} part is still mounted",
@@ -8563,6 +8564,27 @@
         "invalidCodes": "Check the model year, EAN/GTIN and part number.",
         "invalidLinks": "Check the links: only complete http or https addresses, at most 10.",
         "firstTask": "Enter a goal or inspection interval above zero, with days as a whole number."
+      },
+      "start": {
+        "assembly": "Parts",
+        "later": "Create without parts",
+        "template": "Apply the “{{name}}” template",
+        "templateHelp": "After saving, you choose the template’s parts.",
+        "capture": "Create a template from an existing bike",
+        "captureHelp": "After saving, you create the template. Then apply it to the new equipment.",
+        "parts": "Enter parts now",
+        "shoes": {
+          "usage": "Distance so far",
+          "limit": "Goal distance",
+          "help": "The maintenance plan points it out before the goal is reached. The distance so far counts.",
+          "task": "Goal distance"
+        },
+        "rope": {
+          "usage": "Uses so far",
+          "limit": "Inspect every",
+          "help": "The interval starts when you create the rope and after each logged inspection.",
+          "task": "Inspection"
+        }
       }
     },
     "history": {

@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { expect, it, vi } from 'vitest'
-import type { Gear } from '@/api/types'
+import { describe, expect, it, vi } from 'vitest'
+import type { Gear, GearComponent } from '@/api/types'
 import type { WorkshopIdentityInput, WorkshopRow } from '@/api/workshop'
 import type { WorkshopCounter } from '@/api/workshop'
 import { getActiveSchema } from '@/lib/gearSchema'
 import {
+  equipmentCreateChanges,
   effectiveEquipment,
   equipmentEditChanges,
   equipmentGeometryChanges,
@@ -128,6 +129,73 @@ it('routes unresolved component-shaped equipment to reconciliation', () => {
   expect(screen.queryByLabelText('Name *')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Zur Klärung' }))
   expect(onClassify).toHaveBeenCalledOnce()
+})
+
+it('retains the selected category and subtype for free-form equipment', () => {
+  const onReview = vi.fn()
+  show(<EquipmentEditor intent="create" at={at} categoryScope="diving" onClose={vi.fn()} onReview={onReview} />)
+  fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Reise-Dose' } })
+  const type = screen.getByRole('combobox', { name: 'Typ' })
+  fireEvent.focus(type)
+  fireEvent.change(type, { target: { value: 'Dose' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(onReview).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'create',
+        data: { identity: expect.objectContaining({ typeKey: 'other', scope: 'diving', subType: 'Dose' }) },
+      }),
+    ],
+    expect.objectContaining({ gearRef: 'equipment' }),
+  )
+})
+
+it('creates initial openings, mounts a catalog-matched slot and reports unmatched parts in storage', () => {
+  const component = {
+    id: '',
+    gear_id: '',
+    name: 'Kette',
+    type: 'bike.chain',
+    slot_key: 'chain',
+    status: 'active',
+    installed_at: at,
+    is_retired: false,
+    total_distance_m: 0,
+    total_elevation_gain_m: 0,
+    total_elevation_loss_m: 0,
+    total_time_s: 0,
+    total_moving_time_s: 0,
+    total_activities: 0,
+  } satisfies GearComponent
+  const { changes, context } = equipmentCreateChanges(
+    { name: 'Neues Rad', type: 'bike', components: [component, { ...component, slot_key: null, name: 'Reserve' }] },
+    [{ metric: 'distance_m', value: 0 }],
+    time,
+    schema,
+    { followUp: { kind: 'capture' } },
+  )
+  expect(changes.map(item => item.kind)).toEqual(['create', 'create', 'move', 'create', 'opening'])
+  expect(changes[0]?.data).toEqual({
+    identity: expect.objectContaining({ templateKey: schema.templates?.find(item => item.gearType === 'bike')?.key }),
+  })
+  expect(changes[2]?.data).toEqual({
+    moves: [{ partId: 'component-1', gearId: 'equipment', slot: 'chain' }],
+  })
+  expect(changes[4]?.data).toEqual({ balances: { distance_m: 0 }, estimated: false })
+  expect(context).toEqual({ gearRef: 'equipment', followUp: { kind: 'capture' }, storedParts: ['Reserve'] })
+})
+
+it('does not lay out new equipment by a template that is no longer offered', () => {
+  const hidden = { ...schema, templates: schema.templates?.map(template => ({ ...template, hidden: true })) }
+  const part = { name: 'Kette', type: 'bike.chain', slot_key: 'chain' } as GearComponent
+  const { changes, context } = equipmentCreateChanges(
+    { name: 'Rad', type: 'bike', components: [part] },
+    [],
+    time,
+    hidden,
+  )
+  expect(changes.map(item => item.kind)).toEqual(['create', 'create'])
+  expect(context.storedParts).toEqual(['Kette'])
 })
 
 it('asks only for openings the journal does not hold yet and accepts zero', () => {
@@ -306,5 +374,90 @@ it('offers trade item numbers instead of a model year for consumables', () => {
   expect(onReview.mock.calls[0][0][0].data.identity.attributes).toEqual({
     gtin: '4006381333931',
     manufacturer_part_number: 'TS-500',
+  })
+})
+
+describe('creating equipment by type', () => {
+  function create(label: string, props: Partial<Parameters<typeof EquipmentEditor>[0]> = {}) {
+    const onReview = vi.fn()
+    show(<EquipmentEditor intent="create" at={at} zone="UTC" onClose={vi.fn()} onReview={onReview} {...props} />)
+    const type = screen.getByRole('combobox', { name: 'Typ' })
+    fireEvent.change(type, { target: { value: label } })
+    fireEvent.blur(type)
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Probe' } })
+    return onReview
+  }
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+  const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+  it('asks for type and name first', () => {
+    create('Laufschuhe')
+    const [type, name, usage] = [
+      screen.getByRole('combobox', { name: 'Typ' }),
+      screen.getByLabelText('Name *'),
+      screen.getByLabelText('Bisherige Strecke (km)'),
+    ]
+    expect(type.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(name.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByLabelText('Aufbau')).not.toBeInTheDocument()
+  })
+
+  it('counts the distance so far towards the goal of shoes', () => {
+    const onReview = create('Laufschuhe')
+    enter('Bisherige Strecke (km)', '120')
+    enter('Zielstrecke (km)', '700')
+    save()
+    const since = '2024-02-01T13:59:59.999Z'
+    expect(onReview.mock.lastCall?.[0]).toMatchObject([
+      { kind: 'create', data: { identity: { typeKey: 'shoes.running' } } },
+      { kind: 'opening', data: { balances: { distance_m: 120_000 } } },
+      {
+        kind: 'service',
+        target: { kind: 'gear', localRef: 'equipment' },
+        data: {
+          service: {
+            task: {
+              name: 'Zielstrecke',
+              oneOff: true,
+              start: since,
+              conditions: [{ metric: 'distance_m', limit: 700_000 }],
+            },
+          },
+        },
+      },
+      { kind: 'share', at, data: { since, balances: { distance_m: 120_000 } } },
+    ])
+  })
+
+  it('plans the inspections of a rope', () => {
+    const onReview = create('Kletterseil')
+    enter('Bisherige Einsätze', '4')
+    enter('Prüfen alle (Tage)', '90')
+    save()
+    expect(onReview.mock.lastCall?.[0]).toMatchObject([
+      { kind: 'create' },
+      { kind: 'opening', data: { balances: { activity_count: 4 } } },
+      {
+        kind: 'service',
+        data: { service: { task: { start: at, conditions: [{ metric: 'elapsed_days', limit: 90 }] } } },
+      },
+    ])
+  })
+
+  it('offers the matching template, one from another bike and the parts list only on request', () => {
+    const onReview = create('Rennrad', { equipment: [row] })
+    expect(screen.queryByText('Teile')).not.toBeInTheDocument()
+    const assembly = screen.getByLabelText('Aufbau')
+    expect([...assembly.querySelectorAll('option')].map(option => option.textContent)).toEqual([
+      'Ohne Teile anlegen',
+      'Vorlage „Fahrrad“ anwenden',
+      'Vorlage aus vorhandenem Rad erstellen',
+      'Teile jetzt eintragen',
+    ])
+    fireEvent.change(assembly, { target: { value: 'parts' } })
+    expect(screen.getByText('Teile')).toBeInTheDocument()
+    fireEvent.change(assembly, { target: { value: 'template:bike' } })
+    save()
+    expect(onReview.mock.lastCall?.[1]).toMatchObject({ followUp: { kind: 'template', key: 'bike' } })
   })
 })

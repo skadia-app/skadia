@@ -8526,6 +8526,7 @@
       "classify": "Apri la verifica",
       "rawType": "Tipo precedente: {{type}}. Seleziona un tipo disponibile per salvare le modifiche.",
       "noGeometry": "Per questo tipo non sono previsti campi di geometria.",
+      "componentsHelp": "I componenti con una posizione compatibile vengono montati. Gli altri vengono aggiunti all’inventario.",
       "status": {
         "label": "Stato a partire dal momento selezionato",
         "mounted_one": "{{count}} componente è ancora montato",
@@ -8563,6 +8564,27 @@
         "invalidCodes": "Controlla l’anno del modello, EAN/GTIN e codice articolo.",
         "invalidLinks": "Controlla i link: solo indirizzi http o https completi, al massimo 10.",
         "firstTask": "Inserisci un obiettivo o un intervallo di controllo superiore a zero, con i giorni in numeri interi."
+      },
+      "start": {
+        "assembly": "Montaggio",
+        "later": "Crea senza componenti",
+        "template": "Applica il modello “{{name}}”",
+        "templateHelp": "Dopo il salvataggio scegli i componenti del modello.",
+        "capture": "Crea un modello da una bici esistente",
+        "captureHelp": "Dopo il salvataggio crei il modello. Poi applicalo alla nuova attrezzatura.",
+        "parts": "Inserisci ora i componenti",
+        "shoes": {
+          "usage": "Distanza percorsa",
+          "limit": "Distanza obiettivo",
+          "help": "Il piano di manutenzione lo segnala prima di raggiungere l’obiettivo. La distanza già percorsa conta.",
+          "task": "Distanza obiettivo"
+        },
+        "rope": {
+          "usage": "Utilizzi finora",
+          "limit": "Controlla ogni",
+          "help": "L’intervallo parte dalla creazione e da ogni controllo registrato.",
+          "task": "Controllo"
+        }
       }
     },
     "history": {

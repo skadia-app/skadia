@@ -8526,6 +8526,7 @@
       "classify": "Abrir la revisión",
       "rawType": "Tipo anterior: {{type}}. Selecciona un tipo disponible para guardar los cambios.",
       "noGeometry": "Este tipo no tiene campos de geometría.",
+      "componentsHelp": "Las piezas con una posición compatible se montarán. Las demás se añadirán al inventario.",
       "status": {
         "label": "Estado desde el momento seleccionado",
         "mounted_one": "{{count}} pieza sigue montada",
@@ -8563,6 +8564,27 @@
         "invalidCodes": "Revisa el año del modelo, el EAN/GTIN y la referencia.",
         "invalidLinks": "Revisa los enlaces: solo direcciones http o https completas, como máximo 10.",
         "firstTask": "Introduce un objetivo o un intervalo de revisión mayor que cero, con los días en números enteros."
+      },
+      "start": {
+        "assembly": "Montaje",
+        "later": "Crear sin piezas",
+        "template": "Aplicar la plantilla «{{name}}»",
+        "templateHelp": "Después de guardar, eliges las piezas de la plantilla.",
+        "capture": "Crear una plantilla a partir de una bicicleta existente",
+        "captureHelp": "Después de guardar, creas la plantilla. Luego aplícala al nuevo equipamiento.",
+        "parts": "Introducir las piezas ahora",
+        "shoes": {
+          "usage": "Distancia recorrida",
+          "limit": "Distancia objetivo",
+          "help": "El plan de mantenimiento lo indica antes de alcanzar el objetivo. La distancia ya recorrida cuenta.",
+          "task": "Distancia objetivo"
+        },
+        "rope": {
+          "usage": "Usos hasta ahora",
+          "limit": "Revisar cada",
+          "help": "El intervalo empieza al crear la cuerda y tras cada revisión registrada.",
+          "task": "Revisión"
+        }
       }
     },
     "history": {

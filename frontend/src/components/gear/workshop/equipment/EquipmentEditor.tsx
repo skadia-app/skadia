@@ -6,13 +6,18 @@ import GearForm from '@/components/GearForm'
 import GearGeometryTab from '@/components/gear/GearGeometryTab'
 import GearSportsTab from '@/components/gear/GearSportsTab'
 import { useGearSchema } from '@/lib/gearSchema'
+import { gearTypeAppliesToTarget } from '@/lib/gearSchemaHelpers'
 import { supportedTimeZones } from '@/lib/taskSchedule'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { partStatusLabels } from '../partPresentation'
 import { FormActions, secondaryClass, fieldClass, inputClass, mutedClass } from '../controls'
 import { EquipmentOpeningFields, openingValues, type OpeningDraft } from './EquipmentOpeningFields'
+import { type Assembly, EquipmentStart } from './EquipmentStart'
+import { type EquipmentFocus, equipmentStart } from './typeStart'
+import { metricInput } from '@/lib/gearUsageMetrics'
 import {
   effectiveEquipment,
+  equipmentCreateChanges,
   equipmentEditChanges,
   equipmentGeometryChanges,
   equipmentGeometryItem,
@@ -23,7 +28,7 @@ import {
   geometryBindings,
   supportsEquipmentIdentity,
 } from './equipmentModel'
-import { EquipmentError, type EquipmentEditorProps } from './equipmentTypes'
+import { EquipmentError, type EquipmentEditorProps, type EquipmentFollowUp } from './equipmentTypes'
 import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
 import { identityCodeKeys, identityCodesFor } from '../identityCodes'
 import { WorkshopDialog } from '../WorkshopDialog'
@@ -47,11 +52,13 @@ function EquipmentEditorDialog({
   intent,
   gear,
   row,
+  categoryScope,
   status,
   at,
   anchor,
   beforeId,
   zone,
+  equipment,
   mounted,
   renderTime,
   onReview,
@@ -65,8 +72,12 @@ function EquipmentEditorDialog({
   const evidence = { gear, row }
   const item = effectiveEquipment(evidence)
   const time = { at: at ?? '', anchor, beforeId }
+  const newEquipment = intent === 'create'
   const [error, setError] = useState<EquipmentError>()
   const [openings, setOpenings] = useState<OpeningDraft>({})
+  // The limit of each kind and the chosen way to the parts stay while the type is still being decided.
+  const [limits, setLimits] = useState<Partial<Record<EquipmentFocus['key'], string>>>({})
+  const [assembly, setAssembly] = useState<Assembly>('')
   const [nextStatus, setNextStatus] = useState<GearStatus>(status ?? item?.status ?? 'active')
   const [store, setStore] = useState(false)
   const [nextZone, setNextZone] = useState(zone ?? 'UTC')
@@ -101,6 +112,37 @@ function EquipmentEditorDialog({
       ? 'consumable'
       : 'equipment'
 
+  /** The chosen way to the parts, as far as the type offers it. */
+  function assemblyFor({ templates, partsList }: ReturnType<typeof equipmentStart>): Assembly {
+    if (assembly === 'parts') return partsList ? assembly : ''
+    if (assembly === 'capture') return templates.length || partsList ? assembly : ''
+    return templates.some(template => assembly === `template:${template.key}`) ? assembly : ''
+  }
+
+  function startOptions(type: string) {
+    const start = equipmentStart(schema, type)
+    const way = assemblyFor(start)
+    const followUp: EquipmentFollowUp | undefined =
+      way === 'capture'
+        ? { kind: 'capture' }
+        : way.startsWith('template:')
+          ? { kind: 'template', key: way.slice('template:'.length) }
+          : undefined
+    const limit = start.focus && limits[start.focus.key]?.trim()
+    return {
+      followUp,
+      task:
+        start.focus && limit
+          ? {
+              ...start.focus.task,
+              name: t(`workshop.equipment.start.${start.focus.key}.task`),
+              limit: metricInput(start.focus.task.metric, units).value(limit),
+              zone: zone ?? 'UTC',
+            }
+          : undefined,
+    }
+  }
+
   function saveMetadata(form: Partial<Gear>) {
     // The codes shown for the type replace the stored ones; others stay as they are.
     const shown: readonly string[] = identityCodesFor(codeKind(form.type ?? item?.type ?? ''))
@@ -109,7 +151,10 @@ function EquipmentEditorDialog({
     const entered = Object.fromEntries(Object.entries(codes).filter(([key]) => shown.includes(key)))
     const patch = { ...form, attributes: { ...attributes, ...entered }, links }
     submit(() => {
-      onReview(equipmentEditChanges(evidence, patch, time, schema))
+      if (newEquipment) {
+        const result = equipmentCreateChanges(patch, values, time, schema, startOptions(patch.type ?? ''))
+        onReview(result.changes, result.context)
+      } else onReview(equipmentEditChanges(evidence, patch, time, schema))
     })
   }
 
@@ -129,7 +174,7 @@ function EquipmentEditorDialog({
 
   return (
     <WorkshopDialog title={t(`workshop.equipment.titles.${intent}`)} maxWidth="max-w-3xl" onClose={onClose}>
-      {intent !== 'zone' && item && <p className={mutedClass}>{item.name}</p>}
+      {!newEquipment && intent !== 'zone' && item && <p className={mutedClass}>{item.name}</p>}
       {requiresClassification ? (
         <div className="space-y-2">
           <p>{t('workshop.equipment.errors.classification')}</p>
@@ -142,12 +187,12 @@ function EquipmentEditorDialog({
             {t('common.cancel')}
           </button>
         </div>
-      ) : !item && intent !== 'zone' ? (
+      ) : !item && !newEquipment && intent !== 'zone' ? (
         <p role="alert">{t('workshop.equipment.errors.missingEquipment')}</p>
       ) : (
         <>
           {/* The zone counts for the whole history, whenever it is changed. */}
-          {intent !== 'zone' && renderTime?.()}
+          {!newEquipment && intent !== 'zone' && renderTime?.()}
           {rawType && identityEditor && (
             <p className="text-sm text-neutral-600 dark:text-neutral-400">
               {t('workshop.equipment.rawType', { type: rawType })}
@@ -162,18 +207,60 @@ function EquipmentEditorDialog({
               {t(`workshop.equipment.errors.${error.code}`, { detail: error.detail })}
             </p>
           )}
-          {intent === 'edit' && (
+          {(newEquipment || intent === 'edit') && (
             <GearForm
-              gear={item}
+              gear={newEquipment ? undefined : item}
               catalogFor={(schema, typeKey) =>
                 withRecorded(schema, row, { typeKey, templateKey: row?.identity?.templateKey })
               }
-              showComponents={() => false}
+              categoryScope={categoryScope}
+              showComponents={type => newEquipment && assemblyFor(equipmentStart(schema, type)) === 'parts'}
+              renderStart={type => {
+                const start = equipmentStart(schema, type)
+                const focus = start.focus?.key
+                return (
+                  newEquipment && (
+                    <EquipmentStart
+                      start={start}
+                      canCapture={
+                        !!equipment?.some(row =>
+                          start.templates.some(
+                            template =>
+                              template.gearType && gearTypeAppliesToTarget(schema, template.gearType, row.typeKey),
+                          ),
+                        )
+                      }
+                      openings={openings}
+                      onOpenings={setOpenings}
+                      limit={(focus && limits[focus]) ?? ''}
+                      onLimit={value => focus && setLimits({ ...limits, [focus]: value })}
+                      assembly={assemblyFor(start)}
+                      onAssembly={setAssembly}
+                    />
+                  )
+                )
+              }}
               onSave={saveMetadata}
               submitLabel={t('workshop.editor.review')}
               onCancel={onClose}
               renderExtras={type => (
                 <div className="space-y-4 text-sm">
+                  {newEquipment && (
+                    <>
+                      <details className="space-y-3 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                        <summary className="cursor-pointer rounded text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT">
+                          {t('workshop.equipment.opening.title')}
+                        </summary>
+                        <EquipmentOpeningFields
+                          draft={openings}
+                          onChange={setOpenings}
+                          titled
+                          omit={equipmentStart(schema, type).focus?.usage}
+                        />
+                      </details>
+                      {renderTime?.()}
+                    </>
+                  )}
                   {/* Inline rather than folded away: the browser cannot point at an invalid field in a closed section. */}
                   <div className="grid gap-3 sm:grid-cols-2">
                     <IdentityCodeFields

@@ -8526,6 +8526,7 @@
       "classify": "Ouvrir la vérification",
       "rawType": "Type précédent : {{type}}. Sélectionne un type disponible pour enregistrer les modifications.",
       "noGeometry": "Ce type ne possède aucun champ de géométrie.",
+      "componentsHelp": "Les pièces disposant d’un emplacement compatible sont montées. Les autres pièces sont ajoutées à l’inventaire.",
       "status": {
         "label": "Statut à partir de la date sélectionnée",
         "mounted_one": "{{count}} pièce est encore montée",
@@ -8563,6 +8564,27 @@
         "invalidCodes": "Vérifie l’année du modèle, l’EAN/GTIN et la référence.",
         "invalidLinks": "Vérifie les liens : uniquement des adresses http ou https complètes, 10 au maximum.",
         "firstTask": "Saisis un objectif ou un intervalle de contrôle supérieur à zéro, les jours en nombre entier."
+      },
+      "start": {
+        "assembly": "Montage",
+        "later": "Créer sans pièces",
+        "template": "Appliquer le modèle « {{name}} »",
+        "templateHelp": "Après l’enregistrement, tu choisis les pièces du modèle.",
+        "capture": "Créer un modèle à partir d’un vélo existant",
+        "captureHelp": "Après l’enregistrement, tu crées le modèle. Applique-le ensuite au nouvel équipement.",
+        "parts": "Saisir les pièces maintenant",
+        "shoes": {
+          "usage": "Distance parcourue",
+          "limit": "Distance cible",
+          "help": "Le plan d’entretien le signale avant que l’objectif soit atteint. La distance déjà parcourue compte.",
+          "task": "Distance cible"
+        },
+        "rope": {
+          "usage": "Utilisations à ce jour",
+          "limit": "Contrôler tous les",
+          "help": "L’intervalle démarre à la création, puis après chaque contrôle enregistré.",
+          "task": "Contrôle"
+        }
       }
     },
     "history": {

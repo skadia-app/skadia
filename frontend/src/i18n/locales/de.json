@@ -8526,6 +8526,7 @@
       "classify": "Zur Klärung",
       "rawType": "Bisheriger Typ: {{type}}. Wähle einen verfügbaren Typ, um die Änderungen zu speichern.",
       "noGeometry": "Für diesen Typ sind keine Geometriefelder hinterlegt.",
+      "componentsHelp": "Teile mit passendem Einbauplatz werden eingebaut. Weitere Teile werden im Bestand erfasst.",
       "status": {
         "label": "Status ab dem gewählten Zeitpunkt",
         "mounted_one": "{{count}} Teil ist noch montiert",
@@ -8563,6 +8564,27 @@
         "invalidCodes": "Prüfe das Modelljahr, die EAN/GTIN und die Teilenummer.",
         "invalidLinks": "Prüfe die Links: nur vollständige http- oder https-Adressen, höchstens 10.",
         "firstTask": "Gib beim Ziel oder bei der Prüfung einen Wert über null an, Tage als ganze Zahl."
+      },
+      "start": {
+        "assembly": "Aufbau",
+        "later": "Ohne Teile anlegen",
+        "template": "Vorlage „{{name}}“ anwenden",
+        "templateHelp": "Nach dem Speichern wählst du die Teile der Vorlage aus.",
+        "capture": "Vorlage aus vorhandenem Rad erstellen",
+        "captureHelp": "Nach dem Speichern erstellst du die Vorlage. Wende sie danach auf die neue Ausrüstung an.",
+        "parts": "Teile jetzt eintragen",
+        "shoes": {
+          "usage": "Bisherige Strecke",
+          "limit": "Zielstrecke",
+          "help": "Der Wartungsplan weist vor dem Ziel darauf hin. Die bisherige Strecke zählt mit.",
+          "task": "Zielstrecke"
+        },
+        "rope": {
+          "usage": "Bisherige Einsätze",
+          "limit": "Prüfen alle",
+          "help": "Die Frist beginnt mit dem Anlegen und nach jeder erfassten Prüfung neu.",
+          "task": "Prüfung"
+        }
       }
     },
     "history": {
