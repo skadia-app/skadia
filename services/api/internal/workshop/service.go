@@ -124,3 +124,14 @@ func (s *ServiceChange) Validate(op Operation) error {
 	}
 	return nil
 }
+
+func (s *ServiceChange) Remap(resolve ReferenceMapper) error {
+	r := remapper{resolve: resolve}
+	if s.Legacy != nil {
+		r.records(s.Legacy)
+	}
+	if s.Event != nil {
+		r.tasks(s.Event.TaskIDs)
+	}
+	return r.err
+}

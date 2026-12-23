@@ -102,3 +102,29 @@ func (c *CostChange) Validate(op Operation) error {
 func legacyCostKind(kind string) bool {
 	return kind == GearTarget || kind == legacyComponent || kind == legacyEvent
 }
+
+// Only the final component of a legacy posting identity is a database key.
+// Native identities refer to the journal and survive an archive restore.
+func (c *CostChange) Remap(resolve ReferenceMapper) error {
+	r := remapper{resolve: resolve}
+	if p := c.Posting; p != nil {
+		r.ref(GearTarget, &p.PayerGearID)
+		r.ref(legacyEvent, &p.LegacyServiceID)
+		if p.Legacy != nil {
+			r.records(p.Legacy)
+		}
+		r.postings(&p.FundingPostingID)
+		r.ref(legacyDocument, &p.ChargeReceiptID)
+		r.refs(legacyDocument, p.ReceiptIDs)
+	}
+	if c.Receipt != nil {
+		r.ref(legacyDocument, &c.Receipt.ID)
+	}
+	if d := c.Decision; d != nil {
+		r.postings(&d.PostingID)
+	}
+	if d := c.Duplicate; d != nil {
+		r.postings(&d.CanonicalID, &d.DuplicateID)
+	}
+	return r.err
+}

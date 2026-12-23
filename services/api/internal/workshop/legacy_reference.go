@@ -22,6 +22,12 @@ const (
 	legacyRotationMember = "chain_rotation_members"
 )
 
+// Kinds of references to other records than the ones the takeover imported.
+const (
+	operationRecord = "operation"
+	activityRecord  = "activity"
+)
+
 // LegacyReference names an imported record. Kind is its source table.
 type LegacyReference struct {
 	Kind string `json:"kind"`
