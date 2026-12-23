@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -121,6 +122,37 @@ func unknownTimeZones(zones []string, check func(zone string) error) (map[string
 		}
 	}
 	return unknown, nil
+}
+
+// AccountTimeZone returns the zone of the account (users.timezone), UTC when
+// it is unset or unknown.
+func (db *DB) AccountTimeZone(ctx context.Context, userID string) (string, error) {
+	return ReadAccountTimeZone(ctx, db.Pool, userID)
+}
+
+// ReadAccountTimeZone is AccountTimeZone on a pool or in a transaction.
+func ReadAccountTimeZone(ctx context.Context, q rowQuerier, userID string) (string, error) {
+	var zone *string
+	err := q.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&zone)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("read account time zone: %w", err)
+	}
+	if zone == nil {
+		return "UTC", nil
+	}
+	name, _ := timezone.Resolve(*zone)
+	return name, nil
+}
+
+// AccountNow returns the present time in the zone of the account, for readers
+// that need the current calendar day of the user.
+func (db *DB) AccountNow(ctx context.Context, userID string) (time.Time, error) {
+	zone, err := db.AccountTimeZone(ctx, userID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	_, loc := timezone.Resolve(zone)
+	return time.Now().In(loc), nil
 }
 
 // SetActivityTimezone stores the time zone determined for one activity of the

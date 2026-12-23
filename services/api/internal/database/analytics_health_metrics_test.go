@@ -83,19 +83,19 @@ func TestGetHealthMetricsSparseSources(t *testing.T) {
 		healthMetricsExec(t, pool, `INSERT INTO health_sleep
 			(user_id, calendar_date, sleep_start_utc, sleep_end_utc,
 			 deep_seconds, light_seconds, rem_seconds, awake_seconds, score_overall)
-			SELECT $1, d::date, d::date::timestamptz, d::date::timestamptz + interval '8 hours',
+			SELECT $1, d::date, d::date::timestamptz, d::date::timestamptz + minutes * interval '1 minute',
 			       deep, light, rem, awake, score
 			FROM (VALUES
-			 ('2024-12-31', 600, 600, 600, NULL, 99),
-			 ('2025-01-01', NULL, NULL, NULL, NULL, 70),
-			 ('2025-01-02', 0, NULL, NULL, NULL, NULL),
-			 ('2025-01-04', NULL, 90, NULL, NULL, NULL),
-			 ('2025-01-06', 60, NULL, 120, 600, 0),
-			 ('2025-01-08', NULL, NULL, NULL, 600, NULL),
-			 ('2025-01-09', NULL, NULL, NULL, NULL, NULL),
-			 ('2025-01-31', NULL, NULL, NULL, NULL, 90),
-			 ('2025-02-01', 600, 600, 600, NULL, 99)
-			) AS fixture(d, deep, light, rem, awake, score)`, id)
+			 ('2024-12-31', 600, 600, 600, NULL, 99, 480),
+			 ('2025-01-01', NULL, NULL, NULL, NULL, 70, 0),
+			 ('2025-01-02', 0, NULL, NULL, NULL, NULL, 7),
+			 ('2025-01-04', NULL, 90, NULL, NULL, NULL, 480),
+			 ('2025-01-06', 60, NULL, 120, 600, 0, 480),
+			 ('2025-01-08', NULL, NULL, NULL, 600, NULL, 0),
+			 ('2025-01-09', NULL, NULL, NULL, NULL, NULL, 0),
+			 ('2025-01-31', NULL, NULL, NULL, NULL, 90, 0),
+			 ('2025-02-01', 600, 600, 600, NULL, 99, 480)
+			) AS fixture(d, deep, light, rem, awake, score, minutes)`, id)
 		healthMetricsExec(t, pool, `INSERT INTO health_readiness_scores
 			(user_id, calendar_date, hrv_weekly_avg_ms) VALUES
 			($1, '2024-12-31', 999), ($1, '2025-01-01', 30),
@@ -103,14 +103,14 @@ func TestGetHealthMetricsSparseSources(t *testing.T) {
 		healthMetricsExec(t, pool, `INSERT INTO health_weight_entries
 			(user_id, measured_at_utc, weight_g) VALUES
 			($1, '2024-12-31 23:59:59Z', 999000), ($1, '2025-01-01 00:00:00Z', 70000),
-			($1, '2025-01-31 12:00:00Z', 71250), ($1, '2025-01-31 12:00:01Z', 999000)`, id)
+			($1, '2025-01-31 23:59:59Z', 71250), ($1, '2025-02-01 00:00:00Z', 999000)`, id)
 	}
 	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2025, 1, 31, 12, 0, 0, 0, time.UTC)
 	want := []database.HealthMetric{
 		{Name: "rhr", Current: 60, Unit: "bpm", Points: []database.HealthMetricPoint{{Date: "2025-01-01", Value: 50}, {Date: "2025-01-04", Value: 0}, {Date: "2025-01-31", Value: 60}}},
 		{Name: "hrv_rmssd", Current: 40, Unit: "ms", Points: []database.HealthMetricPoint{{Date: "2025-01-01", Value: 30}, {Date: "2025-01-31", Value: 40}}},
-		{Name: "sleep_duration", Current: 3, Unit: "min", Points: []database.HealthMetricPoint{{Date: "2025-01-02", Value: 0}, {Date: "2025-01-04", Value: 1.5}, {Date: "2025-01-06", Value: 3}}},
+		{Name: "sleep_duration", Current: 3, Unit: "min", Points: []database.HealthMetricPoint{{Date: "2025-01-02", Value: 7}, {Date: "2025-01-04", Value: 1.5}, {Date: "2025-01-06", Value: 3}}},
 		{Name: "sleep_score", Current: 90, Unit: "pts", Points: []database.HealthMetricPoint{{Date: "2025-01-01", Value: 70}, {Date: "2025-01-06", Value: 0}, {Date: "2025-01-31", Value: 90}}},
 		{Name: "weight", Current: 71.25, Unit: "kg", Points: []database.HealthMetricPoint{{Date: "2025-01-01", Value: 70}, {Date: "2025-01-31", Value: 71.25}}},
 		{Name: "steps", Current: 100, Unit: "steps", Points: []database.HealthMetricPoint{{Date: "2025-01-02", Value: 0}, {Date: "2025-01-05", Value: 42}, {Date: "2025-01-31", Value: 100}}},
@@ -169,7 +169,7 @@ func TestGetHealthMetricsSparseObservationTrends(t *testing.T) {
 		healthMetricsExec(t, pool, `INSERT INTO health_sleep
 			(user_id, calendar_date, sleep_start_utc, sleep_end_utc, light_seconds, score_overall) VALUES
 			($1, $2::date, $2::date::timestamptz, $2::date::timestamptz + interval '8 hours', $3, NULL),
-			($1, $4::date, $4::date::timestamptz, $4::date::timestamptz + interval '8 hours', NULL, $5)`,
+			($1, $4::date, $4::date::timestamptz, $4::date::timestamptz, NULL, $5)`,
 			id, date, int(duration*60), scoreDate, int(score))
 		rhrPoints = append(rhrPoints, database.HealthMetricPoint{Date: date, Value: rhr})
 		durationPoints = append(durationPoints, database.HealthMetricPoint{Date: date, Value: duration})

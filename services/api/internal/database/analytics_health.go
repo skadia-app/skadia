@@ -9,44 +9,30 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// HRVPoint is a single HRV data point for chart rendering.
-// RMSSD values come from the rolling 7-day HRV average stored in health_readiness_scores
-// (imported from Garmin TrainingReadiness). SDRR and TimeOfDay are no longer populated.
+// HRVPoint is the weekly mean of the HRV on one day, for chart rendering.
 type HRVPoint struct {
 	Date  string   `json:"date"`
 	RMSSD *float64 `json:"rmssd"`
 }
 
-// GetHRVAnalysis loads daily HRV data for chart display over a time range.
-// Source: health_readiness_scores.hrv_weekly_avg_ms (rolling 7-day average from Garmin).
+// GetHRVAnalysis returns the weekly mean that the platform or the device
+// reports for each day of a time range, see HRVDays.
 func (db *DB) GetHRVAnalysis(ctx context.Context, userID string, from, to time.Time) ([]HRVPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			calendar_date::text AS date,
-			hrv_weekly_avg_ms::float AS rmssd
-		FROM health_readiness_scores
-		WHERE user_id = $1
-		  AND hrv_weekly_avg_ms IS NOT NULL
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date ASC
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	zone, err := db.AccountTimeZone(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	days, err := HRVDays(ctx, db.Pool, userID, from.Format(time.DateOnly), to.Format(time.DateOnly), zone, nil)
 	if err != nil {
 		return nil, fmt.Errorf("get hrv analysis: %w", err)
 	}
-	defer rows.Close()
-
-	var result []HRVPoint
-	for rows.Next() {
-		var p HRVPoint
-		if err := rows.Scan(&p.Date, &p.RMSSD); err != nil {
-			return nil, fmt.Errorf("scan hrv point: %w", err)
+	result := []HRVPoint{}
+	for _, d := range days {
+		if d.WeeklyAvgMS != nil {
+			result = append(result, HRVPoint{Date: d.Day.Format(time.DateOnly), RMSSD: d.WeeklyAvgMS})
 		}
-		result = append(result, p)
 	}
-	if result == nil {
-		result = []HRVPoint{}
-	}
-	return result, rows.Err()
+	return result, nil
 }
 
 // HRVCorrelationPoint links daily RMSSD to the prior day's TSS.
@@ -59,27 +45,29 @@ type HRVCorrelationPoint struct {
 func hrvCorrelationQuery() string {
 	return `
 		SELECT
-			h.calendar_date        AS date,
-			h.hrv_weekly_avg_ms::float AS rmssd,
-			COALESCE(SUM(a.tss), 0)   AS daily_tss
-		FROM health_readiness_scores h
+			h.calendar_date         AS date,
+			h.weekly_avg_ms         AS rmssd,
+			COALESCE(SUM(a.tss), 0) AS daily_tss
+		FROM health_hrv_days($1::uuid, $2::date, $3::date, $4) h
 		LEFT JOIN activities a
-			ON  a.user_id      = h.user_id
+			ON  a.user_id = $1::uuid
 			AND ` + activityLocalDateSQL("a") + ` = h.calendar_date - INTERVAL '1 day'
 			AND ` + visibleActivityFilter + `
-		WHERE h.user_id = $1
-		  AND h.hrv_weekly_avg_ms IS NOT NULL
-		  AND h.calendar_date BETWEEN $2::date AND $3::date
-		GROUP BY h.calendar_date, h.hrv_weekly_avg_ms
+		WHERE h.weekly_avg_ms IS NOT NULL
+		GROUP BY h.calendar_date, h.weekly_avg_ms
 		ORDER BY date
 	`
 }
 
 // GetHRVCorrelation loads paired HRV/TSS data for Pearson-correlation analysis.
 // TSS is summed from activities on the day *before* the HRV measurement.
-// HRV source: health_readiness_scores.hrv_weekly_avg_ms (rolling 7-day average from Garmin).
+// The HRV is the weekly mean of the day, as in GetHRVAnalysis.
 func (db *DB) GetHRVCorrelation(ctx context.Context, userID string, from, to time.Time) ([]HRVCorrelationPoint, error) {
-	rows, err := db.Pool.Query(ctx, hrvCorrelationQuery(), userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	zone, err := db.AccountTimeZone(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Pool.Query(ctx, hrvCorrelationQuery(), userID, from.Format("2006-01-02"), to.Format("2006-01-02"), zone)
 	if err != nil {
 		return nil, fmt.Errorf("get hrv correlation: %w", err)
 	}
@@ -170,45 +158,22 @@ type SleepAnalyticsPoint struct {
 
 // GetSleepAnalytics returns sleep metrics per day for the given time range.
 func (db *DB) GetSleepAnalytics(ctx context.Context, userID string, from, to time.Time) ([]SleepAnalyticsPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			calendar_date::text,
-			CASE
-				WHEN (COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) > 0
-				THEN (COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) / 60
-				ELSE NULL
-			END AS duration_min,
-			score_overall,
-			CASE WHEN COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0) > 0
-				THEN deep_seconds * 100.0 / NULLIF(deep_seconds + light_seconds + rem_seconds, 0)
-				ELSE NULL
-			END AS deep_sleep_pct,
-			CASE WHEN COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0) > 0
-				THEN rem_seconds * 100.0 / NULLIF(deep_seconds + light_seconds + rem_seconds, 0)
-				ELSE NULL
-			END AS rem_sleep_pct
-		FROM health_sleep
-		WHERE user_id = $1
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	nights, err := db.GetHealthSleep(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, fmt.Errorf("get sleep analytics: %w", err)
 	}
-	defer rows.Close()
-
-	var result []SleepAnalyticsPoint
-	for rows.Next() {
-		var p SleepAnalyticsPoint
-		if err := rows.Scan(&p.Date, &p.DurationMin, &p.ScoreOverall, &p.DeepSleepPct, &p.RemSleepPct); err != nil {
-			return nil, fmt.Errorf("scan sleep analytics: %w", err)
+	result := make([]SleepAnalyticsPoint, len(nights))
+	for i, n := range nights {
+		result[i] = SleepAnalyticsPoint{Date: n.CalendarDate, DurationMin: wholeMinutes(n.SleepSeconds), ScoreOverall: n.ScoreOverall}
+		// Shares need every stage.
+		if n.DeepSeconds != nil && n.LightSeconds != nil && n.RemSeconds != nil {
+			if total := *n.DeepSeconds + *n.LightSeconds + *n.RemSeconds; total > 0 {
+				result[i].DeepSleepPct = new(float64(*n.DeepSeconds) * 100 / float64(total))
+				result[i].RemSleepPct = new(float64(*n.RemSeconds) * 100 / float64(total))
+			}
 		}
-		result = append(result, p)
 	}
-	if result == nil {
-		result = []SleepAnalyticsPoint{}
-	}
-	return result, rows.Err()
+	return result, nil
 }
 
 // WeightPoint is a single body-weight measurement for analytics.
@@ -218,36 +183,17 @@ type WeightPoint struct {
 	BodyFatPct *float64 `json:"body_fat_pct"`
 }
 
-// GetWeightAnalytics returns weight entries for the given time range.
-// weight_g is stored in grams; this method converts to kg.
+// GetWeightAnalytics returns the weight entries of whole calendar days in kg.
 func (db *DB) GetWeightAnalytics(ctx context.Context, userID string, from, to time.Time) ([]WeightPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			measured_at_utc::date::text AS date,
-			weight_g / 1000.0           AS weight_kg,
-			body_fat_pct
-		FROM health_weight_entries
-		WHERE user_id = $1
-		  AND measured_at_utc BETWEEN $2 AND $3
-		ORDER BY measured_at_utc
-	`, userID, from, to)
+	entries, err := db.GetHealthWeight(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, fmt.Errorf("get weight analytics: %w", err)
 	}
-	defer rows.Close()
-
-	var result []WeightPoint
-	for rows.Next() {
-		var p WeightPoint
-		if err := rows.Scan(&p.Date, &p.WeightKg, &p.BodyFatPct); err != nil {
-			return nil, fmt.Errorf("scan weight point: %w", err)
-		}
-		result = append(result, p)
+	result := make([]WeightPoint, len(entries))
+	for i, e := range entries {
+		result[i] = WeightPoint{Date: e.CalendarDate, WeightKg: float64(e.WeightG) / 1000, BodyFatPct: e.BodyFatPct}
 	}
-	if result == nil {
-		result = []WeightPoint{}
-	}
-	return result, rows.Err()
+	return result, nil
 }
 
 // HealthMetricPoint is a single value/date pair used inside HealthMetric.
@@ -318,99 +264,47 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 	return metrics, nil
 }
 
-// healthMetricFromHRV builds an HRV-mean HealthMetric from health_readiness_scores.
-// Uses hrv_weekly_avg_ms (rolling 7-day average from Garmin TrainingReadiness).
+// healthMetricFromHRV builds a HealthMetric from the weekly means of the HRV.
 func (db *DB) healthMetricFromHRV(ctx context.Context, userID string, from, to time.Time) (*HealthMetric, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT calendar_date::text AS date, hrv_weekly_avg_ms::float AS value
-		FROM health_readiness_scores
-		WHERE user_id = $1
-		  AND hrv_weekly_avg_ms IS NOT NULL
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	days, err := db.GetHRVAnalysis(ctx, userID, from, to)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var points []HealthMetricPoint
-	for rows.Next() {
-		var p HealthMetricPoint
-		if err := rows.Scan(&p.Date, &p.Value); err != nil {
-			return nil, fmt.Errorf("scan metric hrv_rmssd: %w", err)
-		}
-		points = append(points, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	points := make([]HealthMetricPoint, len(days))
+	for i, d := range days {
+		points[i] = HealthMetricPoint{Date: d.Date, Value: *d.RMSSD}
 	}
 	return buildMetricFromPoints(points, "hrv_rmssd", "ms"), nil
 }
 
-// healthMetricsFromSleep reads duration and score together, retaining each metric's
-// own sparse series. A score-only row must not become a zero-duration point.
+// healthMetricsFromSleep builds the series of the sleep duration and of the
+// sleep score. A night without one of them has no point in that series.
 func (db *DB) healthMetricsFromSleep(ctx context.Context, userID string, from, to time.Time) (duration, score *HealthMetric, err error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			calendar_date::text,
-			CASE WHEN deep_seconds IS NOT NULL OR light_seconds IS NOT NULL OR rem_seconds IS NOT NULL
-				THEN ((COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) / 60.0)::float
-			END,
-			score_overall::float
-		FROM health_sleep
-		WHERE user_id = $1
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		  AND (deep_seconds IS NOT NULL OR light_seconds IS NOT NULL OR rem_seconds IS NOT NULL OR score_overall IS NOT NULL)
-		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	nights, err := db.GetHealthSleep(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
-	var durationPoints, scorePoints []HealthMetricPoint
-	for rows.Next() {
-		var date string
-		var durationMin, scoreOverall *float64
-		if err := rows.Scan(&date, &durationMin, &scoreOverall); err != nil {
-			return nil, nil, fmt.Errorf("scan sleep metrics: %w", err)
+	var durations, scores []HealthMetricPoint
+	for _, n := range nights {
+		if n.SleepSeconds != nil {
+			durations = append(durations, HealthMetricPoint{Date: n.CalendarDate, Value: float64(*n.SleepSeconds) / 60})
 		}
-		if durationMin != nil {
-			durationPoints = append(durationPoints, HealthMetricPoint{Date: date, Value: *durationMin})
-		}
-		if scoreOverall != nil {
-			scorePoints = append(scorePoints, HealthMetricPoint{Date: date, Value: *scoreOverall})
+		if n.ScoreOverall != nil {
+			scores = append(scores, HealthMetricPoint{Date: n.CalendarDate, Value: float64(*n.ScoreOverall)})
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	return buildMetricFromPoints(durationPoints, "sleep_duration", "min"),
-		buildMetricFromPoints(scorePoints, "sleep_score", "pts"), nil
+	return buildMetricFromPoints(durations, "sleep_duration", "min"), buildMetricFromPoints(scores, "sleep_score", "pts"), nil
 }
 
-// healthMetricFromWeight builds a weight HealthMetric from health_weight_entries.
+// healthMetricFromWeight builds a HealthMetric from the weight entries.
 func (db *DB) healthMetricFromWeight(ctx context.Context, userID string, from, to time.Time) (*HealthMetric, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT measured_at_utc::date::text, (weight_g / 1000.0)::float
-		FROM health_weight_entries
-		WHERE user_id = $1
-		  AND measured_at_utc BETWEEN $2 AND $3
-		ORDER BY measured_at_utc
-	`, userID, from, to)
+	entries, err := db.GetWeightAnalytics(ctx, userID, from, to)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var points []HealthMetricPoint
-	for rows.Next() {
-		var p HealthMetricPoint
-		if err := rows.Scan(&p.Date, &p.Value); err != nil {
-			return nil, fmt.Errorf("scan metric weight: %w", err)
-		}
-		points = append(points, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	points := make([]HealthMetricPoint, len(entries))
+	for i, e := range entries {
+		points[i] = HealthMetricPoint{Date: e.Date, Value: e.WeightKg}
 	}
 	return buildMetricFromPoints(points, "weight", "kg"), nil
 }

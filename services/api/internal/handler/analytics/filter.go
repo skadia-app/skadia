@@ -67,6 +67,18 @@ func parseDateOnly(r *http.Request) (from, to time.Time) {
 	return
 }
 
+// accountDates is parseDateOnly for values stored per calendar day: without a
+// valid "to" the range ends on the account's current day, which can differ from the
+// server's.
+func (h *Handler) accountDates(r *http.Request, userID string) (from, to time.Time, err error) {
+	from, to = parseDateOnly(r)
+	if _, err := time.Parse(time.DateOnly, r.URL.Query().Get("to")); err == nil {
+		return from, to, nil
+	}
+	now, err := h.DB.AccountNow(r.Context(), userID)
+	return from, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), err
+}
+
 func ParseFilters(r *http.Request) AnalyticsFilter {
 	q := r.URL.Query()
 	f := AnalyticsFilter{}

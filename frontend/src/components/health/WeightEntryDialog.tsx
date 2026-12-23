@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useHealthEntryMutation } from './useHealthEntryMutation'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { useToast } from '@/lib/toast'
 import { createWeightEntry } from '@/api/healthMutations'
@@ -75,44 +76,42 @@ export default function WeightEntryDialog({ onClose }: Props) {
 
   const canSubmit = isWeightValid
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      const weightG = Math.round(weightKg * 1000)
-      const bmi = bmiStr.trim() !== '' ? parseOptionalFloat(bmiStr) : computedBmi
-
-      // Stored health mass fields remain metric even when the UI displays pounds.
-      const leanBodyMassKg = parseOptionalDisplayWeightKg(leanBodyMassStr)
-      const leanBodyMassG = leanBodyMassKg != null ? Math.round(leanBodyMassKg * 1000) : null
-
-      const muscleMassKg = parseOptionalDisplayWeightKg(muscleMassStr)
-      const muscleMassG = muscleMassKg != null ? Math.round(muscleMassKg * 1000) : null
-      const boneMassKg = parseOptionalDisplayWeightKg(boneMassStr)
-      const boneMassG = boneMassKg != null ? Math.round(boneMassKg * 1000) : null
-
-      return createWeightEntry({
-        measured_at_utc: new Date(measuredAt).toISOString(),
-        weight_g: weightG,
-        bmi: bmi ?? undefined,
-        body_fat_pct: parseOptionalFloat(bodyFatStr) ?? undefined,
-        muscle_mass_g: muscleMassG ?? undefined,
-        bone_mass_g: boneMassG ?? undefined,
-        subcutaneous_fat_pct: parseOptionalFloat(subcutFatStr) ?? undefined,
-        protein_pct: parseOptionalFloat(proteinPctStr) ?? undefined,
-        skeletal_muscle_pct: parseOptionalFloat(skelMusclePctStr) ?? undefined,
-        lean_body_mass_g: leanBodyMassG ?? undefined,
-        total_body_water_l: parseOptionalFloat(totalBodyWaterStr) ?? undefined,
-      })
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['health-weight'] })
-      queryClient.invalidateQueries({ queryKey: ['health-overview'] })
-      addToast({ type: 'success', title: t('healthDialogs.weight.saved') })
-      onClose()
-    },
-    onError: err => {
-      addToast({ type: 'error', title: t('healthDialogs.saveFailed'), message: String(err), duration: 0 })
-    },
+  const mutation = useHealthEntryMutation(createWeightEntry, () => {
+    queryClient.invalidateQueries({ queryKey: ['health-weight'] })
+    queryClient.invalidateQueries({ queryKey: ['health-overview'] })
+    addToast({ type: 'success', title: t('healthDialogs.weight.saved') })
+    onClose()
   })
+
+  function submit() {
+    const weightG = Math.round(weightKg * 1000)
+
+    // Stored health mass fields remain metric even when the UI displays pounds.
+    const leanBodyMassKg = parseOptionalDisplayWeightKg(leanBodyMassStr)
+    const leanBodyMassG = leanBodyMassKg != null ? Math.round(leanBodyMassKg * 1000) : null
+
+    const muscleMassKg = parseOptionalDisplayWeightKg(muscleMassStr)
+    const muscleMassG = muscleMassKg != null ? Math.round(muscleMassKg * 1000) : null
+    const boneMassKg = parseOptionalDisplayWeightKg(boneMassStr)
+    const boneMassG = boneMassKg != null ? Math.round(boneMassKg * 1000) : null
+
+    mutation.mutate({
+      measured_at_utc: new Date(measuredAt).toISOString(),
+      weight_g: weightG,
+      // Without an entry of its own the BMI follows from the weight on reading.
+      bmi: parseOptionalFloat(bmiStr) ?? undefined,
+      body_fat_pct: parseOptionalFloat(bodyFatStr) ?? undefined,
+      muscle_mass_g: muscleMassG ?? undefined,
+      bone_mass_g: boneMassG ?? undefined,
+      subcutaneous_fat_pct: parseOptionalFloat(subcutFatStr) ?? undefined,
+      protein_pct: parseOptionalFloat(proteinPctStr) ?? undefined,
+      skeletal_muscle_pct: parseOptionalFloat(skelMusclePctStr) ?? undefined,
+      lean_body_mass_g: leanBodyMassG ?? undefined,
+      total_body_water_l: parseOptionalFloat(totalBodyWaterStr) ?? undefined,
+    })
+  }
+
+  if (mutation.confirmation) return mutation.confirmation
 
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-md" className="max-h-[90vh] overflow-y-auto">
@@ -407,8 +406,8 @@ export default function WeightEntryDialog({ onClose }: Props) {
           {t('common.cancel')}
         </button>
         <button
-          onClick={() => mutation.mutate()}
-          disabled={!canSubmit || mutation.isPending}
+          onClick={submit}
+          disabled={!canSubmit || !measuredAt || mutation.isPending}
           className="cursor-pointer px-4 py-2 rounded-md text-sm font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {mutation.isPending ? t('healthDialogs.saving') : t('healthDialogs.save')}

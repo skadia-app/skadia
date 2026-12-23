@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -50,6 +51,9 @@ func TestRecordHealthMetricWeightWriteTool(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := "00000000-0000-0000-0000-0000000aa201"
 	insertToolTestUser(t, pool, userID, "agent-health-write")
+	if _, err := pool.Exec(ctx, "UPDATE users SET timezone='UTC' WHERE id=$1", userID); err != nil {
+		t.Fatal(err)
+	}
 	envelope := healthWriteEnvelope(t, pool, userID)
 	sessionID := uuid.NewString()
 	args := json.RawMessage(`{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":82.4,"body_fat_pct":18.5}`)
@@ -145,12 +149,12 @@ func TestGetHealthStatusReadsRequestedAspectOnly(t *testing.T) {
 	})
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, sdrr_ms, extra_data)
-		VALUES ($1::uuid, $2, 50, 70, '{"weekly_avg": 48, "status": "balanced"}'::jsonb)
+		VALUES ($1::uuid, $2, 50, 70, '{"weekly_avg_ms": 48, "hrv_status": "balanced"}'::jsonb)
 	`, userID, time.Now().UTC()); err != nil {
 		t.Fatalf("insert health_snapshots: %v", err)
 	}
 
-	got, err := getHealthStatus(ctx, pool, userID, getHealthStatusArgs{Aspect: "hrv", Days: 30})
+	got, err := getHealthStatus(ctx, pool, userID, "UTC", getHealthStatusArgs{Aspect: "hrv", Days: 30})
 	if err != nil {
 		t.Fatalf("getHealthStatus: %v", err)
 	}
@@ -162,8 +166,11 @@ func TestGetHealthStatusReadsRequestedAspectOnly(t *testing.T) {
 		t.Fatalf("avg_rmssd = %#v, want 50", hrv["avg_rmssd"])
 	}
 	latest := hrv["latest"].(map[string]any)
-	if latest["status"] != "balanced" {
-		t.Fatalf("latest status = %#v, want balanced", latest["status"])
+	if latest["hrv_status"] != "balanced" {
+		t.Fatalf("latest status = %#v, want balanced", latest["hrv_status"])
+	}
+	if weekly := hrv["platform_weekly_avgs"].([]map[string]any); len(weekly) != 1 || weekly[0]["weekly_avg_ms"] != 48.0 {
+		t.Fatalf("weekly means = %#v", weekly)
 	}
 }
 
@@ -203,4 +210,196 @@ func healthWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string) *Execu
 			}, nil
 		}},
 	})
+}
+
+func TestRecordHealthMetricExplicitOverride(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	uid := uuid.NewString()
+	insertToolTestUser(t, pool, uid, "health-"+uid[:8])
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM users WHERE id=$1", uid); err != nil {
+			t.Error(err)
+		}
+	})
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, "UPDATE users SET timezone='Etc/GMT+5' WHERE id=$1", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO health_weight_entries(user_id,measured_at_utc,weight_g,body_fat_pct,source_type) VALUES($1,'2025-01-03T12:00:00Z',70000,15,'garmin_fit')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"metric_kind":"weight_kg","kg":68,"date_iso":"2025-01-03","override":true}`)
+	summary, err := summarizeRecordHealthMetric(ctx, nil, uid, raw)
+	if err != nil || summary.Params["metric"] != "weight_kg_override" {
+		t.Fatalf("override visibility: %+v %v", summary, err)
+	}
+	out, err := executeRecordHealthMetric(ctx, &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: pool}}, Tx: tx}, uid, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := out.(map[string]any)
+	if saved["weight_g"] != 68000 || saved["body_fat_pct"] == nil || *saved["body_fat_pct"].(*float64) != 15 {
+		t.Fatalf("persisted result: %+v", saved)
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,rem_seconds,source_type)
+        VALUES($1,'2025-01-03','2025-01-03 04:00Z','2025-01-03 12:00Z',3600,3600,'garmin_fit')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	out, err = executeRecordHealthMetric(ctx, &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: pool}}, Tx: tx}, uid, json.RawMessage(`{"metric_kind":"sleep_hours","date_iso":"2025-01-03","total_minutes":420,"override":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved = out.(map[string]any)
+	if *saved["light_seconds"].(*int) != 18000 || *saved["deep_seconds"].(*int) != 3600 || *saved["rem_seconds"].(*int) != 3600 {
+		t.Fatalf("incorrect total: %+v", saved)
+	}
+}
+
+// clearToolTestRows empties a table for the user now and after the test.
+func clearToolTestRows(t *testing.T, pool *pgxpool.Pool, table, userID string) {
+	t.Helper()
+	remove := func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE user_id = $1", userID); err != nil {
+			t.Errorf("clear %s: %v", table, err)
+		}
+	}
+	remove()
+	t.Cleanup(remove)
+}
+
+func TestGetHealthStatusRestingHeartRate(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa205"
+	insertToolTestUser(t, pool, userID, "agent-health-rhr")
+	clearToolTestRows(t, pool, "health_daily_summary", userID)
+	now := time.Now().UTC()
+	today := now.Format(time.DateOnly)
+	yesterday := now.AddDate(0, 0, -1).Format(time.DateOnly)
+	before := now.AddDate(0, 0, -2).Format(time.DateOnly)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO health_daily_summary
+		(user_id, calendar_date, source_type, resting_heart_rate, resting_heart_rate_7d_avg, metric_meta) VALUES
+		($1, $2, 'garmin', 54, NULL, NULL),
+		($1, $3, 'garmin', 48, 53, '{"resting_heart_rate":{"source":"garmin"}}'),
+		($1, $4, 'garmin', NULL, 52, '{"resting_heart_rate_7d_avg":{"source":"garmin"}}')`,
+		userID, before, yesterday, today); err != nil {
+		t.Fatal(err)
+	}
+	status, err := getHealthStatus(t.Context(), pool, userID, "UTC", getHealthStatusArgs{Aspect: "resting_hr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(status["resting_hr"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"date":"` + before + `","platform_7d_avg_bpm":null,"resting_hr_bpm":54,"resting_hr_origin":"unknown"},` +
+		`{"date":"` + yesterday + `","platform_7d_avg_bpm":53,"resting_hr_bpm":48,"resting_hr_origin":"measured"},` +
+		`{"date":"` + today + `","platform_7d_avg_bpm":52,"resting_hr_bpm":null,"resting_hr_origin":null}]`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A single entry does not replace the mean of the night, a confirmed one does.
+func TestRecordHealthMetricReportsHRVDayValue(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa206"
+	insertToolTestUser(t, pool, userID, "agent-health-hrv-day")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM health_snapshots WHERE user_id = $1`, userID)
+	})
+	if _, err := pool.Exec(t.Context(), `INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
+		VALUES ($1, '2026-05-12T05:00:00Z', 48, 'garmin_fit')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args string
+		want bool
+	}{
+		{`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T07:00:00Z","value_ms":61}`, false},
+		{`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T07:00:00Z","value_ms":61,"override":true}`, true},
+	} {
+		err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+			got, err := executeRecordHealthMetric(t.Context(), &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: pool}}, Tx: tx}, userID, json.RawMessage(tc.args))
+			if err != nil {
+				return err
+			}
+			result := got.(map[string]any)
+			if _, noted := result["note"]; result["is_day_value"] != tc.want || noted == tc.want {
+				t.Errorf("%s: %v", tc.args, result)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestGetTrainingLoadCoversAllSports(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa207"
+	insertToolTestUser(t, pool, userID, "agent-training-load")
+	clearToolTestRows(t, pool, "pmc_daily", userID)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO pmc_daily (user_id, date, ctl, atl, sport_group) VALUES
+		($1, CURRENT_DATE, 50, 60, '__combined__'), ($1, CURRENT_DATE, 20, 60, 'running')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	load, err := getTrainingLoad(t.Context(), pool, userID, getTrainingLoadArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := load["pmc_data"].([]map[string]any); len(rows) != 1 || rows[0]["ctl"] != 50.0 {
+		t.Errorf("pmc_data = %v, want only the combined row", rows)
+	}
+	if acwr := load["current"].(map[string]any)["acwr"]; acwr != 1.2 {
+		t.Errorf("acwr = %v, want 1.2", acwr)
+	}
+}
+
+func TestGetHealthSleepAverages(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa104"
+	insertToolTestUser(t, pool, userID, "agent-health-sleep")
+	cleanup := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM health_sleep WHERE user_id = $1::uuid`, userID); err != nil {
+			t.Errorf("cleanup health_sleep: %v", err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	since := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	empty, err := getHealthSleep(ctx, pool, userID, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty["avg_total_h"] != nil || empty["avg_score"] != nil {
+		t.Errorf("averages without data = %v h, %v", empty["avg_total_h"], empty["avg_score"])
+	}
+	// Stages, no stages and no score, only a score.
+	if _, err := pool.Exec(ctx, `INSERT INTO health_sleep
+		(user_id, calendar_date, sleep_start_utc, sleep_end_utc, light_seconds, awake_seconds, score_overall) VALUES
+		($1, '2026-06-02', '2026-06-01T22:00:00Z', '2026-06-02T06:00:00Z', 21600, 7200, 70),
+		($1, '2026-06-03', '2026-06-02T22:00:00Z', '2026-06-03T06:00:00Z', NULL, NULL, NULL),
+		($1, '2026-06-04', '2026-06-04T00:00:00Z', '2026-06-04T00:00:00Z', NULL, NULL, 90)`, userID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := getHealthSleep(ctx, pool, userID, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["avg_total_h"] != 7.0 || got["avg_score"] != 80.0 {
+		t.Errorf("averages = %v h, %v, want 7 h, 80", got["avg_total_h"], got["avg_score"])
+	}
+	if last := got["data"].([]map[string]any)[2]; last["total_sleep_s"] != nil {
+		t.Errorf("sleep of a night with only a score = %v, want none", last["total_sleep_s"])
+	}
 }

@@ -4938,9 +4938,9 @@
     "stageTooltip": "{{stage}}: {{duration}}"
   },
   "healthOverview": {
-    "stepsToday": "Schritte heute",
+    "steps": "Schritte",
     "goal": "Ziel: {{value}}",
-    "sleepLastNight": "Schlaf letzte Nacht",
+    "sleep": "Schlaf",
     "score": "Score: {{value}}",
     "noMeasurement": "Keine Messung",
     "weight": "Gewicht",
@@ -5147,6 +5147,13 @@
     "goal": "Ziel: {{value}}",
     "score": "Score: {{value}}",
     "sevenDayAverage": "7-Tage Ø",
+    "hrvDayValue": "Tageswert (RMSSD)",
+    "hrvOtherReadings": "Weitere Messungen",
+    "hrvKinds": {
+      "snapshot": "Messung (RMSSD)",
+      "nightAverage": "Nachtmittel (RMSSD)",
+      "weeklyAverage": "HRV-Wochenmittel der Plattform"
+    },
     "weight": "Gewicht",
     "bodyFat": "Körperfett",
     "atlShortTerm": "ATL (kurzfristig)",
@@ -5170,6 +5177,9 @@
     "noTrainingLoadData": "Keine Trainingsbelastungs-Daten vorhanden"
   },
   "healthDialogs": {
+    "conflictTitle": "Vorhandene Werte ersetzen?",
+    "conflictMessage": "Für diesen Zeitpunkt gibt es eine Messung mit anderen Werten. Nur die von dir angegebenen Werte werden ersetzt.",
+    "replaceValues": "Werte ersetzen",
     "manualMeasurement": "Manuelle Messung eintragen",
     "dateTime": "Datum & Uhrzeit",
     "save": "Speichern",
@@ -7934,8 +7944,11 @@
           "retired": "ausgemustert"
         },
         "metric": {
+          "hrv_rmssd_override": "HRV (RMSSD) (vorhandenen Wert überschreiben)",
           "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours_override": "Schlafdauer (Stunden) (vorhandenen Wert überschreiben)",
           "sleep_hours": "Schlafdauer (Stunden)",
+          "weight_kg_override": "Gewicht (kg) (vorhandenen Wert überschreiben)",
           "weight_kg": "Gewicht (kg)"
         },
         "description": {
@@ -8591,6 +8604,7 @@
     }
   },
   "calendar": {
+    "hrvWeeklyShort": "Ø 7 T",
     "title": "Kalender",
     "healthData": "Gesundheitsdaten",
     "week": "Woche",
@@ -9495,7 +9509,7 @@
     },
     "hrvAnalysis": {
       "title": "HRV-Analyse",
-      "subtitle": "RMSSD-Trend mit Anomalie-Erkennung",
+      "subtitle": "Wochenmittel der Plattform mit Anomalie-Erkennung",
       "anomaly": "Anomalie",
       "anomalyCount_one": "{{count}} Anomalie",
       "anomalyCount_other": "{{count}} Anomalien",
@@ -9508,7 +9522,7 @@
     },
     "hrvCorrelation": {
       "title": "HRV-Korrelation",
-      "subtitle": "HRV vs. Trainingsstress (TSS Vortag)",
+      "subtitle": "HRV-Wochenmittel vs. Trainingsstress (TSS Vortag)",
       "xAxis": "TSS (Vortag)",
       "dataPoints_one": "{{count}} Datenpunkt",
       "dataPoints_other": "{{count}} Datenpunkte",
@@ -9539,7 +9553,7 @@
       "noData": "Keine Gesundheitsmetriken verfügbar",
       "metrics": {
         "rhr": "Ruhepuls",
-        "hrvRmssd": "HRV (RMSSD)",
+        "hrvRmssd": "HRV-Wochenmittel",
         "sleepDuration": "Schlafdauer",
         "sleepScore": "Schlafqualität",
         "weight": "Gewicht",
@@ -9592,7 +9606,6 @@
     "correlations": {
       "title": "Korrelationen",
       "noData": "Keine Korrelationsdaten verfügbar",
-      "labelNeutral": "{{strength}} (neutral)",
       "labelDirected": "{{strength}} {{direction}}",
       "strength": {
         "strong": "stark",
@@ -9602,7 +9615,11 @@
       "direction": {
         "positive": "positiv",
         "negative": "negativ"
-      }
+      },
+      "daysLater_one": "{{count}} Tag später",
+      "daysLater_other": "{{count}} Tage später",
+      "comparedDays_one": "{{count}} Tag verglichen",
+      "comparedDays_other": "{{count}} Tage verglichen"
     },
     "projection": {
       "title": "Ziel-Projektionen",
@@ -9660,7 +9677,9 @@
         "rampRateRisk": "Kritische Belastungsrampe",
         "recoveryDeficit": "Erholungsdefizit",
         "unknown": "Unbekannte Warnung"
-      }
+      },
+      "unusualValue": "Am {{date}}: {{value}}. Üblich sind {{low}} bis {{high}}.",
+      "showAll": "Alle {{count}} anzeigen"
     }
   },
   "analyticsTrainingStats": {

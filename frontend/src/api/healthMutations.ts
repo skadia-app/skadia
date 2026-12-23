@@ -4,6 +4,7 @@ import type { HealthWeightEntry, HealthBloodPressureEntry } from './health'
 // ── Blood Pressure ────────────────────────────────────────────────────────────
 
 export interface BloodPressureCreateInput {
+  override?: boolean
   measured_at: string // RFC3339
   systolic: number
   diastolic: number
@@ -17,6 +18,7 @@ export async function createBloodPressure(data: BloodPressureCreateInput): Promi
 // ── Weight ────────────────────────────────────────────────────────────────────
 
 export interface WeightCreateInput {
+  override?: boolean
   measured_at_utc: string // RFC3339
   weight_g: number
   bmi?: number | null

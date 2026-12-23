@@ -75,8 +75,6 @@ func TestActivityAnalyticsUseISOOffsets(t *testing.T) {
 		) f(user_id, started_at, timezone, distance_m, tss);
 		CREATE TEMP VIEW activity_fusion_memberships AS
 		SELECT NULL::uuid AS merged_id, NULL::uuid AS source_id, NULL::text AS user_id WHERE false;
-		CREATE TEMP VIEW health_readiness_scores AS
-		SELECT 'rider'::text AS user_id, DATE '2026-01-03' AS calendar_date, 50::double precision AS hrv_weekly_avg_ms;
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -108,18 +106,6 @@ func TestActivityAnalyticsUseISOOffsets(t *testing.T) {
 		want := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 		if len(got) != 1 || !got[0].Equal(want) {
 			t.Errorf("active dates = %v, want [%s]", got, want)
-		}
-	})
-	t.Run("HRV join uses the previous local day", func(t *testing.T) {
-		date := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
-		var gotDate time.Time
-		var hrv, tss float64
-		err := pool.QueryRow(ctx, hrvCorrelationQuery(), "rider", date, date).Scan(&gotDate, &hrv, &tss)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !gotDate.Equal(date) || hrv != 50 || tss != 80 {
-			t.Errorf("HRV join returned %s, HRV %.0f, TSS %.0f; want %s, 50, 80", gotDate, hrv, tss, date)
 		}
 	})
 }

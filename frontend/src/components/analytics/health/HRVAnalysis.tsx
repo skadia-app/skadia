@@ -37,6 +37,7 @@ export default function HRVAnalysisChart() {
   const { t, i18n } = useTranslation()
   const [range, setRange] = useState<DateRange | null>(null)
   const changepoints = useChangepoints('hrv_rmssd', 180)
+  const weeklyLabel = t('healthCharts.hrvKinds.weeklyAverage')
   const baselineLabel = t('analyticsHealthInsights.hrvAnalysis.baselineBand')
   const locale = i18n.language || FALLBACK_LANGUAGE
   const formatOneDecimal = (value: number) =>
@@ -66,8 +67,9 @@ export default function HRVAnalysisChart() {
     const mean = data.baseline_mean
     const std = data.baseline_std
 
-    const upperBand = dates.map(() => mean + std)
-    const lowerBand = dates.map(() => mean - std)
+    // The band is stacked: its lower edge, then its height.
+    const lowerEdge = dates.map(() => mean - std)
+    const bandHeight = dates.map(() => 2 * std)
 
     const anomalyDates = new Set(data.anomalies ?? [])
     const markPointData = points
@@ -85,7 +87,7 @@ export default function HRVAnalysisChart() {
       backgroundColor: 'transparent',
       grid: { left: 52, right: 20, top: 44, bottom: 40 },
       legend: {
-        data: ['RMSSD', baselineLabel],
+        data: [weeklyLabel, baselineLabel],
         top: 8,
         textStyle: { fontSize: 10, color: '#9ca3af' },
         itemHeight: 8,
@@ -138,29 +140,29 @@ export default function HRVAnalysisChart() {
       dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
       series: [
         {
-          name: baselineLabel,
-          type: 'line',
-          data: upperBand,
-          showSymbol: false,
-          lineStyle: { opacity: 0 },
-          areaStyle: { color: 'rgba(156,163,175,0.0)', origin: 'auto' },
-          stack: 'baseline-band',
-          z: 0,
-        },
-        {
           name: '_baseline-lower',
           type: 'line',
-          data: lowerBand,
+          data: lowerEdge,
           showSymbol: false,
           lineStyle: { opacity: 0 },
-          areaStyle: { color: 'rgba(156,163,175,0.2)', origin: 'auto' },
           stack: 'baseline-band',
           z: 0,
           tooltip: { show: false },
           legendHoverLink: false,
         },
         {
-          name: 'RMSSD',
+          name: baselineLabel,
+          type: 'line',
+          data: bandHeight,
+          showSymbol: false,
+          lineStyle: { opacity: 0 },
+          itemStyle: { color: '#9ca3af' },
+          areaStyle: { color: 'rgba(156,163,175,0.2)' },
+          stack: 'baseline-band',
+          z: 0,
+        },
+        {
+          name: weeklyLabel,
           type: 'scatter',
           data: rmssdValues,
           symbolSize: 5,
@@ -198,7 +200,7 @@ export default function HRVAnalysisChart() {
         },
       ],
     }
-  }, [data, changepoints, baselineLabel, formatOneDecimal, t])
+  }, [data, changepoints, weeklyLabel, baselineLabel, formatOneDecimal, t])
 
   const anomalyCount = data?.anomalies?.length ?? 0
 

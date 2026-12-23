@@ -1,0 +1,244 @@
+package database
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+var (
+	ErrIncompleteSleep = errors.New("sleep requires a complete window or an existing night")
+	ErrHealthConflict  = errors.New("existing health metric requires explicit override")
+)
+
+type healthWriter interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// healthMetadata builds the provenance that merge_health_metrics compares.
+func healthMetadata(source string, o *model.HealthOrigin) map[string]any {
+	reading := map[string]any{}
+	if !o.ObservedAt.IsZero() {
+		reading["at"] = o.ObservedAt.UnixMicro()
+	}
+	if o.ExportState != "" {
+		reading["export"] = o.ExportState
+	}
+	if o.ExportFile != "" {
+		reading["pos"] = []any{o.ExportFile, o.ExportRecord}
+	}
+	meta := map[string]any{"all": reading}
+	for _, field := range o.Provisional {
+		meta[field] = map[string]any{"provisional": true}
+	}
+	if o.FITOffsetSeconds != nil {
+		meta["fit_offset"] = *o.FITOffsetSeconds
+	}
+	if o.DateOnly || source == "mobile" || model.IsManualSource(source) {
+		// An explicit false tells an exact time from the dates that earlier
+		// versions stored at a fixed hour.
+		meta["date_only"] = o.DateOnly
+	}
+	if o.MeasurementKey != "" {
+		meta["key"] = o.MeasurementKey
+	}
+	return meta
+}
+
+// Construct statements once from fixed column lists. The database merges
+// values and their provenance together while holding the conflict lock.
+type healthStatement struct {
+	table    string
+	upsert   string
+	partial  string
+	assigned string // all columns but the key
+}
+
+func newHealthStatement(table, columns string) healthStatement {
+	fields := strings.Fields(strings.ReplaceAll(columns, ",", " "))
+	fields = append(fields, "metric_meta")
+	assignments := strings.Join(fields[2:], ", ")
+	args := make([]string, len(fields))
+	for i := range args {
+		args[i] = fmt.Sprintf("$%d", i+1)
+	}
+	merge := func(candidate string) string {
+		return fmt.Sprintf(`(%s) = (SELECT %s FROM jsonb_populate_record(NULL::%s,
+    merge_health_metrics(to_jsonb(current_row), %s)) AS merged)`, assignments, assignments, table, candidate)
+	}
+	// The detour gives submitted values the types, and thereby the precision
+	// and notation, of the columns they are compared with.
+	patch := fmt.Sprintf("to_jsonb(jsonb_populate_record(NULL::%s, $3::jsonb))", table)
+	// The second column names the submitted fields whose stored value differs.
+	returning := func(candidate string) string {
+		return fmt.Sprintf(` RETURNING (to_jsonb(current_row) - 'metric_meta') || jsonb_build_object('extra_data',current_row.extra_data::text),
+    (SELECT array_agg(k ORDER BY k)
+       FROM (SELECT to_jsonb(current_row) AS stored OFFSET 0) AS once, jsonb_each(%s) AS offered(k,v)
+      WHERE v <> 'null' AND k NOT IN ('source_type','metric_meta','title','time_of_day','created_at')
+        AND v IS DISTINCT FROM once.stored->k)`, candidate)
+	}
+	list := strings.Join(fields, ", ")
+	return healthStatement{
+		table:    table,
+		assigned: assignments,
+		// The empty branch of the UNION gives the parameters the types of the
+		// columns. A new row passes the same rule with an empty stored record.
+		upsert: fmt.Sprintf(`WITH input AS (SELECT %[2]s FROM %[1]s WHERE false UNION ALL SELECT %[3]s)
+ INSERT INTO %[1]s AS current_row (%[2]s)
+ SELECT %[2]s FROM jsonb_populate_record(NULL::%[1]s,
+    (SELECT merge_health_metrics('{}', to_jsonb(input)) FROM input))
+ ON CONFLICT (user_id,%[4]s) DO UPDATE SET %[5]s`, table, list, strings.Join(args, ", "), fields[1], merge("to_jsonb(EXCLUDED)")) + returning("(SELECT to_jsonb(input) FROM input)"),
+		partial: fmt.Sprintf("UPDATE %s AS current_row SET %s WHERE user_id=$1 AND %s=$2", table, merge(patch), fields[1]) + returning(patch),
+	}
+}
+
+// writeHealth runs a merge statement. An entry by a person receives the stored
+// row, so the caller can show the values that count.
+func writeHealth(ctx context.Context, q healthWriter, query, source string, origin *model.HealthOrigin, record any, args ...any) error {
+	var raw []byte
+	var notStored []string
+	err := q.QueryRow(ctx, query, args...).Scan(&raw, &notStored)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "P4001" {
+		return ErrHealthConflict
+	}
+	if err != nil {
+		return err
+	}
+	if origin != nil {
+		origin.NotStored = notStored
+	}
+	if model.IsManualSource(source) {
+		return json.Unmarshal(raw, record)
+	}
+	return nil
+}
+
+// healthPatch is the JSON form of a partial sleep record with its provenance.
+func healthPatch(s *model.HealthSleep) (map[string]any, error) {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	var patch map[string]any
+	if err := json.Unmarshal(raw, &patch); err != nil {
+		return nil, err
+	}
+	delete(patch, "sleep_start_utc")
+	delete(patch, "sleep_end_utc")
+	delete(patch, "created_at")
+	patch["metric_meta"] = healthMetadata(s.SourceType, &s.Origin)
+	return patch, nil
+}
+
+// UpsertMobileSleep accepts a stage-only first reading. The two mandatory
+// timestamps retain the legacy UTC midnight fallback only on insert. Keep
+// placeholders at mobile priority, even for an explicit stage override.
+func (db *DB) UpsertMobileSleep(ctx context.Context, s *model.HealthSleep) error {
+	if s.SleepStartUTC != nil && s.SleepEndUTC != nil {
+		return db.UpsertHealthSleep(ctx, s)
+	}
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := lockSleep(ctx, tx, s.UserID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO health_sleep
+		    (user_id,calendar_date,sleep_start_utc,sleep_end_utc,source_type,metric_meta)
+		    VALUES ($1,$2,$2::date::timestamp AT TIME ZONE 'UTC',$2::date::timestamp AT TIME ZONE 'UTC',
+		            'mobile','{"sleep_start_utc":{"source":"mobile","placeholder":true}}')
+		    ON CONFLICT (user_id,calendar_date) DO NOTHING`, s.UserID, s.CalendarDate)
+		if err != nil {
+			return err
+		}
+		if err := writePartialSleep(ctx, tx, s); err != nil {
+			return err
+		}
+		// One end of the night alone does not describe it.
+		if s.SleepStartUTC != nil {
+			s.Origin.NotStored = append(s.Origin.NotStored, "sleep_start_utc")
+		}
+		if s.SleepEndUTC != nil {
+			s.Origin.NotStored = append(s.Origin.NotStored, "sleep_end_utc")
+		}
+		return nil
+	})
+}
+
+func writePartialSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) error {
+	patch, err := healthPatch(s)
+	if err != nil {
+		return err
+	}
+	return writeHealth(ctx, tx, sleepStatement.partial, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, patch)
+}
+
+// withOrigin completes the JSON form of a row that moves into another one.
+// Values stored before sources were recorded would otherwise pass as new.
+const withOrigin = ` || CASE WHEN metric_meta IS NULL THEN '{"metric_meta":{"all":{"legacy":true}}}'::jsonb ELSE '{}' END`
+
+// reconcileMeasurement moves the rows under which earlier imports stored the
+// same measurement to its present time. It finds them by the key of the
+// measurement or, if they have none, by the legacy time and the predicate
+// match on the values ($5 and up). Manual rows and independently recorded
+// measurements are never candidates. Table and predicate come exclusively from
+// fixed text.
+func reconcileMeasurement(ctx context.Context, tx pgx.Tx, statement healthStatement, uid, source string, at time.Time, o model.HealthOrigin, match string, values ...any) error {
+	if o.MeasurementKey == "" || source != "garmin" {
+		return nil
+	}
+	table := statement.table
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, uid+":"+table+":"+o.MeasurementKey); err != nil {
+		return err
+	}
+	// Two readings of the same local time are at most 26 hours apart. The
+	// bounds let the search use the index.
+	where := ` WHERE user_id=$1 AND measured_at_utc<>$2
+        AND measured_at_utc BETWEEN $2::timestamptz - interval '2 days' AND $2::timestamptz + interval '2 days'
+        AND source_type='garmin' AND (metric_meta->>'key'=$3 OR (metric_meta IS NULL AND measured_at_utc=$4 AND ` + match + `))`
+	args := append([]any{uid, at, o.MeasurementKey, o.LegacyAt}, values...)
+	_, err := tx.Exec(ctx, "UPDATE "+table+" SET measured_at_utc=$2"+where+
+		" AND NOT EXISTS(SELECT 1 FROM "+table+" WHERE user_id=$1 AND measured_at_utc=$2)", args...)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+		return ErrHealthConflict
+	}
+	if err != nil {
+		return err
+	}
+	// An already occupied time can contain a newer reading. Only supplement
+	// missing fields. Any conflict rolls the deletion back with the upsert.
+	rows, err := tx.Query(ctx, "DELETE FROM "+table+" AS prior"+where+" RETURNING to_jsonb(prior)"+withOrigin, args...)
+	if err != nil {
+		return err
+	}
+	previous, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil || len(previous) == 0 {
+		return err
+	}
+	var owner string
+	if err := tx.QueryRow(ctx, "SELECT source_type FROM "+table+" WHERE user_id=$1 AND measured_at_utc=$2 FOR UPDATE", uid, at).Scan(&owner); err != nil {
+		return err
+	}
+	if model.IsManualSource(owner) {
+		return ErrHealthConflict
+	}
+	for _, raw := range previous {
+		var patch []byte
+		err = tx.QueryRow(ctx, `SELECT jsonb_object_agg(k,v) FROM `+table+` dest
+            CROSS JOIN jsonb_each($3::jsonb) AS item(k,v)
+            WHERE dest.user_id=$1 AND dest.measured_at_utc=$2
+              AND (k IN ('source_type','metric_meta') OR to_jsonb(dest)->>k IS NULL)`, uid, at, raw).Scan(&patch)
+		if err != nil {
+			return err
+		}
+		if err := writeHealth(ctx, tx, statement.partial, "garmin", nil, nil, uid, at, patch); err != nil {
+			return err
+		}
+	}
+	return nil
+}

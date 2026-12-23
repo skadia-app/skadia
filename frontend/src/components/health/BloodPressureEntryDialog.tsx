@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { useHealthEntryMutation } from './useHealthEntryMutation'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { useToast } from '@/lib/toast'
 import { createBloodPressure } from '@/api/healthMutations'
@@ -87,25 +88,23 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
 
   const category = canPreview ? classifyBloodPressure(systolic, diastolic) : null
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      const measured = new Date(measuredAt).toISOString()
-      return createBloodPressure({
-        measured_at: measured,
-        systolic,
-        diastolic,
-        pulse,
-      })
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['health', 'blood-pressure'] })
-      addToast({ type: 'success', title: t('healthDialogs.bloodPressure.saved') })
-      onClose()
-    },
-    onError: err => {
-      addToast({ type: 'error', title: t('healthDialogs.saveFailed'), message: String(err), duration: 0 })
-    },
+  const mutation = useHealthEntryMutation(createBloodPressure, () => {
+    queryClient.invalidateQueries({ queryKey: ['health', 'blood-pressure'] })
+    addToast({ type: 'success', title: t('healthDialogs.bloodPressure.saved') })
+    onClose()
   })
+
+  function submit() {
+    const measured = new Date(measuredAt).toISOString()
+    mutation.mutate({
+      measured_at: measured,
+      systolic,
+      diastolic,
+      pulse,
+    })
+  }
+
+  if (mutation.confirmation) return mutation.confirmation
 
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-sm">
@@ -221,8 +220,8 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
           {t('common.cancel')}
         </button>
         <button
-          onClick={() => mutation.mutate()}
-          disabled={!canSubmit || mutation.isPending}
+          onClick={submit}
+          disabled={!canSubmit || !measuredAt || mutation.isPending}
           className="cursor-pointer px-4 py-2 rounded-md text-sm font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {mutation.isPending ? t('healthDialogs.saving') : t('healthDialogs.save')}

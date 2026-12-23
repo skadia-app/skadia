@@ -34,7 +34,7 @@ export default function BloodPressureChart() {
     >()
     for (const entry of data) {
       if (entry.systolic == null && entry.diastolic == null) continue
-      const date = entry.measured_at_utc.split('T')[0]
+      const date = entry.calendar_date
       const existing = byDate.get(date)
       if (existing) {
         if (entry.systolic != null) {

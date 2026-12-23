@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -23,30 +22,18 @@ var minSaneTimestamp = time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // parsedMonitoringBData holds the pure decode output of a monitoring_b FIT file.
 type parsedMonitoringBData struct {
-	Samples         []model.MonitoringSample
-	RestingHRByDate map[string]int
-	FileTS          time.Time // earliest valid message timestamp, used for ShadowFS naming
+	Samples   []model.MonitoringSample
+	RestingHR restingHR
+	FileTS    time.Time // earliest valid message timestamp, used for ShadowFS naming
 }
 
 // decodeMonitoringB decodes a raw monitoring_b FIT payload into typed samples without any I/O.
-func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error) {
+// Local days follow the offset in the file, else the account zone.
+func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parsedMonitoringBData, error) {
 	dec := decoder.New(bytes.NewReader(raw), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()
 	if err != nil {
 		return parsedMonitoringBData{}, fmt.Errorf("decode monitoring_b FIT: %w", err)
-	}
-
-	// Derive file timestamp from first valid message timestamp for ShadowFS tags.
-	fileTS := time.Now().UTC()
-	for i := range fit.Messages {
-		rawTS := fit.Messages[i].FieldValueByNum(253) // field 253 = timestamp
-		if rawTS.Valid(basetype.Uint32) {
-			ts := datetime.ToTime(rawTS.Uint32())
-			if !ts.IsZero() && !ts.Before(minSaneTimestamp) {
-				fileTS = ts
-				break
-			}
-		}
 	}
 
 	// --- Pass 1: Collect all messages into typed slices ---
@@ -71,8 +58,9 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 		hasHsaBB     bool
 		hasHsaSpo2   bool
 
-		restingHRByDate = make(map[string]int)
+		resting restingHR
 	)
+	offsets := collectFITOffsets(fit.Messages)
 
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
@@ -365,21 +353,8 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 				hsaSpo2 = append(hsaSpo2, sample)
 			}
 
-		case 211: // MonitoringHrData — resting HR
-			mhr := mesgdef.NewMonitoringHrData(msg)
-			if mhr.Timestamp.IsZero() || mhr.Timestamp.Before(minSaneTimestamp) {
-				continue
-			}
-			rhr := 0
-			if mhr.CurrentDayRestingHeartRate != 0xFF {
-				rhr = int(mhr.CurrentDayRestingHeartRate)
-			} else if mhr.RestingHeartRate != 0xFF {
-				rhr = int(mhr.RestingHeartRate)
-			}
-			if rhr > 0 && rhr < 250 {
-				calDate := mhr.Timestamp.UTC().Format("2006-01-02")
-				restingHRByDate[calDate] = rhr
-			}
+		case typedef.MesgNumMonitoringHrData: // 211 — resting HR
+			resting.add(msg, offsets, account)
 		}
 	}
 
@@ -446,9 +421,9 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 	}
 
 	return parsedMonitoringBData{
-		Samples:         samples,
-		RestingHRByDate: restingHRByDate,
-		FileTS:          fileTS,
+		Samples:   samples,
+		RestingHR: resting,
+		FileTS:    firstFITTimestamp(fit.Messages),
 	}, nil
 }
 
@@ -461,7 +436,11 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 //  2. Merge into final []model.MonitoringSample with source priority (HSA > legacy).
 func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) error {
 	var writes fitWrites
-	parsed, err := decodeMonitoringB(data, userID)
+	account, err := loadUserLocation(ctx, db, userID)
+	if err != nil {
+		return err
+	}
+	parsed, err := decodeMonitoringB(data, userID, account)
 	if err != nil {
 		return err
 	}
@@ -479,20 +458,7 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		slog.Info("processMonitoringBFIT: inserted samples", "user_id", userID, "count", len(parsed.Samples))
 	}
 
-	// Upsert resting HR
-	for calDate, rhr := range parsed.RestingHRByDate {
-		rhrVal := rhr
-		summary := &model.HealthDailySummary{
-			UserID:           userID,
-			CalendarDate:     calDate,
-			RestingHeartRate: &rhrVal,
-			SourceType:       "garmin_fit",
-		}
-		if err := db.UpsertHealthDailySummary(ctx, summary); err != nil {
-			writes.record(err)
-		}
-	}
-
+	parsed.RestingHR.store(ctx, db, userID, &writes)
 	return writes.err
 }
 
@@ -506,7 +472,7 @@ func hsaInterval(processingInterval uint16) time.Duration {
 }
 
 // mergeMonitoringSample merges non-nil fields from src into dst.
-// Existing non-nil fields in dst are NOT overwritten (first writer wins).
+// Except for SpO2, existing fields in dst are not overwritten.
 func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 	if dst.HeartRate == nil && src.HeartRate != nil {
 		dst.HeartRate = src.HeartRate
@@ -538,11 +504,12 @@ func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 	if dst.RespirationRate == nil && src.RespirationRate != nil {
 		dst.RespirationRate = src.RespirationRate
 	}
-	if dst.SpO2Pct == nil && src.SpO2Pct != nil {
-		dst.SpO2Pct = src.SpO2Pct
-	}
-	if dst.SpO2Confidence == nil && src.SpO2Confidence != nil {
-		dst.SpO2Confidence = src.SpO2Confidence
+	// Value and confidence belong to one reading. Of two readings the higher
+	// value counts, then the higher confidence, as in InsertMonitoringSamples.
+	if src.SpO2Pct != nil && (dst.SpO2Pct == nil || *src.SpO2Pct > *dst.SpO2Pct ||
+		*src.SpO2Pct == *dst.SpO2Pct && src.SpO2Confidence != nil &&
+			(dst.SpO2Confidence == nil || *src.SpO2Confidence > *dst.SpO2Confidence)) {
+		dst.SpO2Pct, dst.SpO2Confidence = src.SpO2Pct, src.SpO2Confidence
 	}
 	if dst.WristTemperatureC == nil && src.WristTemperatureC != nil {
 		dst.WristTemperatureC = src.WristTemperatureC

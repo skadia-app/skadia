@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -32,19 +31,6 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 	fit, err := dec.Decode()
 	if err != nil {
 		return parsedSpo2Data{}, fmt.Errorf("decode spo2 FIT: %w", err)
-	}
-
-	// Derive file timestamp from first valid message timestamp for ShadowFS tags.
-	fileTS := time.Now().UTC()
-	for i := range fit.Messages {
-		rawTS := fit.Messages[i].FieldValueByNum(253) // field 253 = timestamp
-		if rawTS.Valid(basetype.Uint32) {
-			ts := datetime.ToTime(rawTS.Uint32())
-			if !ts.IsZero() && !ts.Before(minSaneTimestamp) {
-				fileTS = ts
-				break
-			}
-		}
 	}
 
 	var snapshots []model.HealthSpO2Snapshot
@@ -108,7 +94,7 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 		}
 	}
 
-	return parsedSpo2Data{Snapshots: snapshots, FileTS: fileTS}, nil
+	return parsedSpo2Data{Snapshots: snapshots, FileTS: firstFITTimestamp(fit.Messages)}, nil
 }
 
 // processSpO2FIT parses a Garmin SpO2 FIT file (type 58) and upserts blood-oxygen

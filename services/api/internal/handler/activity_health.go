@@ -20,7 +20,7 @@ func (h *Handler) GetActivityHealthContext(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	hc, err := h.DB.GetHealthContextForActivity(r.Context(), userID, activity.StartedAt)
+	hc, err := h.DB.GetHealthContextForActivity(r.Context(), userID, activity.ID, activity.StartedAt)
 	if err != nil {
 		slog.Error("get health context failed", "activity_id", activity.ID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get health context", r.URL.Path)

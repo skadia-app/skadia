@@ -4938,9 +4938,9 @@
     "stageTooltip": "{{stage}}: {{duration}}"
   },
   "healthOverview": {
-    "stepsToday": "Pasos hoy",
+    "steps": "Pasos",
     "goal": "Objetivo: {{value}}",
-    "sleepLastNight": "Sueño de anoche",
+    "sleep": "Sueño",
     "score": "Score: {{value}}",
     "noMeasurement": "Sin medición",
     "weight": "Peso",
@@ -5147,6 +5147,13 @@
     "goal": "Objetivo: {{value}}",
     "score": "Score: {{value}}",
     "sevenDayAverage": "Media 7 días",
+    "hrvDayValue": "Valor del día (RMSSD)",
+    "hrvOtherReadings": "Otras mediciones",
+    "hrvKinds": {
+      "snapshot": "Medición (RMSSD)",
+      "nightAverage": "Media de la noche (RMSSD)",
+      "weeklyAverage": "Media semanal de HRV de la plataforma"
+    },
     "weight": "Peso",
     "bodyFat": "Grasa corporal",
     "atlShortTerm": "ATL (corto plazo)",
@@ -5170,6 +5177,9 @@
     "noTrainingLoadData": "No hay datos de carga de entrenamiento disponibles"
   },
   "healthDialogs": {
+    "conflictTitle": "¿Reemplazar los valores existentes?",
+    "conflictMessage": "Hay una medición con otros valores a esa hora. Solo se reemplazarán los campos que has rellenado.",
+    "replaceValues": "Reemplazar valores",
     "manualMeasurement": "Introducir medición manual",
     "dateTime": "Fecha & hora",
     "save": "Guardar",
@@ -7934,8 +7944,11 @@
           "retired": "retirado"
         },
         "metric": {
+          "hrv_rmssd_override": "HRV (RMSSD) (sustituir el valor existente)",
           "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours_override": "duración del sueño (horas) (sustituir el valor existente)",
           "sleep_hours": "duración del sueño (horas)",
+          "weight_kg_override": "peso (kg) (sustituir el valor existente)",
           "weight_kg": "peso (kg)"
         },
         "description": {
@@ -8591,6 +8604,7 @@
     }
   },
   "calendar": {
+    "hrvWeeklyShort": "media 7 d",
     "title": "Calendario",
     "healthData": "Datos de salud",
     "week": "Semana",
@@ -9495,7 +9509,7 @@
     },
     "hrvAnalysis": {
       "title": "Análisis HRV",
-      "subtitle": "Tendencia RMSSD con detección de anomalías",
+      "subtitle": "Media semanal de la plataforma con detección de anomalías",
       "anomaly": "Anomalía",
       "anomalyCount_one": "{{count}} anomalía",
       "anomalyCount_other": "{{count}} anomalías",
@@ -9508,7 +9522,7 @@
     },
     "hrvCorrelation": {
       "title": "Correlación HRV",
-      "subtitle": "HRV vs. Training Stress (TSS del día anterior)",
+      "subtitle": "Media semanal de HRV vs. Training Stress (TSS del día anterior)",
       "xAxis": "TSS (día anterior)",
       "dataPoints_one": "{{count}} punto de datos",
       "dataPoints_other": "{{count}} puntos de datos",
@@ -9539,7 +9553,7 @@
       "noData": "No hay métricas de salud disponibles",
       "metrics": {
         "rhr": "Frecuencia cardiaca en reposo",
-        "hrvRmssd": "HRV (RMSSD)",
+        "hrvRmssd": "Media semanal de HRV",
         "sleepDuration": "Duración del sueño",
         "sleepScore": "Calidad del sueño",
         "weight": "Peso",
@@ -9592,7 +9606,6 @@
     "correlations": {
       "title": "Correlaciones",
       "noData": "No hay datos de correlación disponibles",
-      "labelNeutral": "{{strength}} (neutral)",
       "labelDirected": "{{strength}} {{direction}}",
       "strength": {
         "strong": "fuerte",
@@ -9602,7 +9615,11 @@
       "direction": {
         "positive": "positiva",
         "negative": "negativa"
-      }
+      },
+      "daysLater_one": "{{count}} día después",
+      "daysLater_other": "{{count}} días después",
+      "comparedDays_one": "{{count}} día comparado",
+      "comparedDays_other": "{{count}} días comparados"
     },
     "projection": {
       "title": "Proyecciones de objetivos",
@@ -9660,7 +9677,9 @@
         "rampRateRisk": "Rampa de carga crítica",
         "recoveryDeficit": "Déficit de recuperación",
         "unknown": "Advertencia desconocida"
-      }
+      },
+      "unusualValue": "El {{date}}: {{value}}. Lo habitual es entre {{low}} y {{high}}.",
+      "showAll": "Mostrar los {{count}}"
     }
   },
   "analyticsTrainingStats": {

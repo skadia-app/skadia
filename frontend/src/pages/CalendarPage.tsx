@@ -24,7 +24,8 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { fetchActivities } from '@/api/activities'
 import { fetchPMC } from '@/api/stats'
 import { fetchHealthDailySummary, fetchHealthSleep, fetchHealthHRV } from '@/api/health'
-import type { HealthDailySummary, HealthSleep, HealthHRVSnapshot } from '@/api/health'
+import type { HealthDailySummary, HealthSleep, HealthHRVEntry } from '@/api/health'
+import { hrvEntryByDay, readHrvEntry } from '@/lib/healthHrv'
 import type { Activity } from '@/api/types'
 import type { PMCDataPoint } from '@/api/stats'
 import { sportColor, sportLabel } from '@/lib/sportTaxonomy'
@@ -234,15 +235,7 @@ export default function CalendarPage() {
     return map
   }, [healthSleepData])
 
-  const healthHRVByDate = useMemo(() => {
-    const map = new Map<string, HealthHRVSnapshot>()
-    for (const h of healthHRVData ?? []) {
-      const dk = h.measured_at_utc.slice(0, 10)
-      const existing = map.get(dk)
-      if (!existing || h.time_of_day === 'MORNING') map.set(dk, h)
-    }
-    return map
-  }, [healthHRVData])
+  const healthHRVByDate = useMemo(() => hrvEntryByDay(healthHRVData ?? []), [healthHRVData])
 
   // ── Build weeks array ─────────────────────────────────────────────────────
   const weeks = useMemo(() => {
@@ -544,7 +537,7 @@ interface WeekGridProps {
   showHealthData: boolean
   healthDailyByDate: Map<string, HealthDailySummary>
   healthSleepByDate: Map<string, HealthSleep>
-  healthHRVByDate: Map<string, HealthHRVSnapshot>
+  healthHRVByDate: Map<string, HealthHRVEntry>
   t: ReturnType<typeof useTranslation>['t']
   locale: string
   dateLocale: DateFnsLocale
@@ -683,7 +676,7 @@ interface DayCellProps {
   showHealthData: boolean
   healthDaily?: HealthDailySummary
   healthSleep?: HealthSleep
-  healthHRV?: HealthHRVSnapshot
+  healthHRV?: HealthHRVEntry
   t: ReturnType<typeof useTranslation>['t']
   dateLocale: DateFnsLocale
 }
@@ -704,10 +697,10 @@ function DayCell({
   const shown = activities.slice(0, MAX_CARDS_PER_CELL)
   const extra = activities.length - MAX_CARDS_PER_CELL
 
+  const hrv = healthHRV ? readHrvEntry(healthHRV) : null
+
   // Task 5: Sleep duration in hours
-  const sleepH = healthSleep
-    ? ((healthSleep.deep_seconds ?? 0) + (healthSleep.light_seconds ?? 0) + (healthSleep.rem_seconds ?? 0)) / 3600
-    : null
+  const sleepH = healthSleep?.sleep_seconds != null ? healthSleep.sleep_seconds / 3600 : null
 
   return (
     <td
@@ -764,8 +757,8 @@ function DayCell({
                 <span className="tabular-nums">{sleepH.toFixed(1)}h</span>
               </div>
             )}
-            {healthHRV?.rmssd_ms != null && (
-              <div className="flex items-center gap-0.5">
+            {hrv?.value != null && (
+              <div className="flex items-center gap-0.5" title={t(hrv.labelKey)}>
                 <svg
                   className="w-2.5 h-2.5 text-violet-500 shrink-0"
                   fill="none"
@@ -775,7 +768,10 @@ function DayCell({
                 >
                   <polyline points="2,12 5,12 7,6 9,18 11,10 13,14 15,12 22,12" />
                 </svg>
-                <span className="tabular-nums">{Math.round(healthHRV.rmssd_ms)}</span>
+                <span className="tabular-nums">
+                  {Math.round(hrv.value)}{' '}
+                  {healthHRV?.series_kind === 'weekly_avg' ? t('calendar.hrvWeeklyShort') : 'HRV'}
+                </span>
               </div>
             )}
           </div>

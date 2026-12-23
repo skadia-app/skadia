@@ -1,9 +1,12 @@
 package analytics
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -14,7 +17,7 @@ const (
 	correlationsCacheKey = "correlations"
 	minPairs             = 10
 	maxLagDays           = 7
-	topN                 = 20
+	correlationDays      = 180
 )
 
 // CorrelationEntry represents a single feature-pair correlation result.
@@ -53,32 +56,14 @@ var correlationPairs = []metricPair{
 // ComputeCorrelations berechnet Pearson + Spearman zwischen Metriken mit Lag-Analyse
 // (0–7 Tage) und schreibt das Ergebnis in analytics_cache (key: "correlations").
 //
-// Nutzt die Top-20 Paare (sortiert nach |r_pearson|).
+// Each pair of metrics appears once, with its strongest day offset.
+// A metric that cannot be read only leaves out its own pairs.
+//
 // Graceful skip pro Metrik-Paar: weniger als 10 überlappende Tage → überspringen.
 func ComputeCorrelations(ctx context.Context, db *database.DB, userID string) error {
-	// Fetch all needed time series (180 days)
-	hrv, err := fetchSeriesHRV(ctx, db, userID)
-	if err != nil {
-		hrv = map[string]float64{}
-	}
-	tss, err := fetchSeriesTSS(ctx, db, userID)
-	if err != nil {
-		tss = map[string]float64{}
-	}
-	atl, err := fetchSeriesATL(ctx, db, userID)
-	if err != nil {
-		atl = map[string]float64{}
-	}
-	sleepScore, err := fetchSeriesSleepScore(ctx, db, userID)
-	if err != nil {
-		sleepScore = map[string]float64{}
-	}
-
-	series := map[string]map[string]float64{
-		"hrv_rmssd":   hrv,
-		"tss":         tss,
-		"atl":         atl,
-		"sleep_score": sleepScore,
+	series, failed := fetchDailySeriesSet(ctx, db, userID, []string{"hrv_rmssd", "tss", "atl", "sleep_score"}, correlationDays)
+	if len(series) == 0 {
+		return failed
 	}
 
 	// Collect all dates across all series
@@ -149,82 +134,30 @@ func ComputeCorrelations(ctx context.Context, db *database.DB, userID string) er
 		}
 	}
 
-	// Sort by abs_r descending, take top-N
-	sort.Slice(allCorrelations, func(i, j int) bool {
-		return allCorrelations[i].AbsR > allCorrelations[j].AbsR
-	})
-	totalEvaluated := len(allCorrelations)
-	if len(allCorrelations) > topN {
-		allCorrelations = allCorrelations[:topN]
-	}
-
 	result := CorrelationsResult{
-		Correlations:        allCorrelations,
-		TotalPairsEvaluated: totalEvaluated,
+		Correlations:        strongestPerPair(allCorrelations),
+		TotalPairsEvaluated: len(allCorrelations),
 	}
 
 	data, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
-	return db.UpsertAnalyticsCache(ctx, userID, correlationsCacheKey, data)
+	return errors.Join(failed, db.UpsertAnalyticsCache(ctx, userID, correlationsCacheKey, data))
 }
 
-// --- Series fetchers ---
-
-func fetchSeriesHRV(ctx context.Context, db *database.DB, userID string) (map[string]float64, error) {
-	return fetchSeriesSQL(ctx, db, userID, `
-		SELECT measured_at_utc::date AS date, AVG(rmssd_ms) AS value
-		FROM health_snapshots
-		WHERE user_id = $1 AND measured_at_utc > NOW() - interval '180 days'
-		  AND rmssd_ms IS NOT NULL
-		GROUP BY 1 ORDER BY 1
-	`)
-}
-
-func fetchSeriesTSS(ctx context.Context, db *database.DB, userID string) (map[string]float64, error) {
-	return fetchSeriesSQL(ctx, db, userID, `
-		SELECT date, tss AS value FROM pmc_daily
-		WHERE user_id = $1 AND date > CURRENT_DATE - 180 AND tss IS NOT NULL
-		ORDER BY date
-	`)
-}
-
-func fetchSeriesATL(ctx context.Context, db *database.DB, userID string) (map[string]float64, error) {
-	return fetchSeriesSQL(ctx, db, userID, `
-		SELECT date, atl AS value FROM pmc_daily
-		WHERE user_id = $1 AND date > CURRENT_DATE - 180 AND atl IS NOT NULL
-		ORDER BY date
-	`)
-}
-
-func fetchSeriesSleepScore(ctx context.Context, db *database.DB, userID string) (map[string]float64, error) {
-	return fetchSeriesSQL(ctx, db, userID, `
-		SELECT calendar_date AS date, score_overall::float AS value
-		FROM health_sleep
-		WHERE user_id = $1 AND calendar_date > CURRENT_DATE - 180
-		  AND score_overall IS NOT NULL
-		ORDER BY calendar_date
-	`)
-}
-
-func fetchSeriesSQL(ctx context.Context, db *database.DB, userID, query string) (map[string]float64, error) {
-	rows, err := db.Pool.Query(ctx, query, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	m := make(map[string]float64)
-	for rows.Next() {
-		var dateStr string
-		var val float64
-		if err := rows.Scan(&dateStr, &val); err != nil {
-			continue
-		}
-		m[dateStr] = val
-	}
-	return m, rows.Err()
+// strongestPerPair keeps the day offset with the strongest correlation of each
+// pair of metrics, the smaller offset on a tie, and sorts the pairs by it.
+func strongestPerPair(all []CorrelationEntry) []CorrelationEntry {
+	sorted := slices.Clone(all)
+	slices.SortStableFunc(sorted, func(a, b CorrelationEntry) int { return cmp.Compare(b.AbsR, a.AbsR) })
+	seen := map[metricPair]bool{}
+	return slices.DeleteFunc(sorted, func(c CorrelationEntry) bool {
+		pair := metricPair{c.FeatureA, c.FeatureB}
+		known := seen[pair]
+		seen[pair] = true
+		return known
+	})
 }
 
 // --- Statistical functions ---
