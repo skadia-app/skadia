@@ -76,17 +76,15 @@ type LLMSystemConfig struct {
 }
 
 type LLMSystemConfigUpdate struct {
-	Revision           *int64  `json:"revision,omitempty,string"`
-	ReasoningEffort    *string `json:"reasoning_effort,omitempty"`
-	ReasoningEffortSet bool    `json:"-"`
-	BackendType        string  `json:"backend_type"`
-	APIBase            *string `json:"api_base,omitempty"`
-	ModelName          *string `json:"model_name,omitempty"`
-	ContextWindow      *int    `json:"context_window,omitempty"`
-	ContextWindowSet   bool    `json:"-"`
-	APIKey             *string `json:"api_key,omitempty"` // plaintext input, encrypted before storage
-	APIKeyState        string  `json:"api_key_state,omitempty"`
-	Enabled            bool    `json:"enabled"`
+	Revision        *int64           `json:"revision,omitempty,string"`
+	ReasoningEffort Optional[string] `json:"reasoning_effort"`
+	BackendType     string           `json:"backend_type"`
+	APIBase         *string          `json:"api_base,omitempty"`
+	ModelName       *string          `json:"model_name,omitempty"`
+	ContextWindow   Optional[int]    `json:"context_window"`
+	APIKey          *string          `json:"api_key,omitempty"` // plaintext input, encrypted before storage
+	APIKeyState     string           `json:"api_key_state,omitempty"`
+	Enabled         bool             `json:"enabled"`
 }
 
 func (u *LLMSystemConfigUpdate) UnmarshalJSON(data []byte) error {
@@ -100,8 +98,6 @@ func (u *LLMSystemConfigUpdate) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = LLMSystemConfigUpdate(decoded)
-	_, u.ContextWindowSet = raw["context_window"]
-	_, u.ReasoningEffortSet = raw["reasoning_effort"]
 	if _, ok := raw["revision"]; ok && (u.Revision == nil || *u.Revision < 0) {
 		return fmt.Errorf("revision must be a nonnegative decimal string")
 	}
