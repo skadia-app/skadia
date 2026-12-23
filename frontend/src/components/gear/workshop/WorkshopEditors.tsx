@@ -9,6 +9,7 @@ import {
   type WorkshopTarget,
   type WorkshopView,
 } from '@/api/workshop'
+import type { GearFormDraft } from '@/components/GearForm'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useOptionalToast } from '@/lib/toast'
@@ -66,6 +67,7 @@ type Editor =
       kind: 'equipment'
       intent: EquipmentIntent
       status?: GearStatus
+      draft?: GearFormDraft
       time: ChangeTimeValue
       original?: Original
     }
@@ -106,6 +108,8 @@ export interface WorkshopEditorsInput {
   /** Load the complete account inventory, e.g. while a rotation needs spare parts. */
   inventoryNeeded?: boolean
   renderCostFields?: (context: CareCostContext) => ReactNode
+  /** Entries of the original equipment form; its editor opens with them. */
+  draft?: GearFormDraft
 }
 
 /** What an open editor works on: the entries as they were when it opened. */
@@ -137,13 +141,16 @@ export function useWorkshopEditors({
   asOf,
   inventoryNeeded = false,
   renderCostFields,
+  draft,
 }: WorkshopEditorsInput) {
   const { t } = useTranslation()
   const schema = useGearSchema()
   const actionLabel = usePartActionLabel()
   const mountingTitle = useMountingTitle()
   const toast = useOptionalToast()
-  const [editor, setEditor] = useState<Editor>()
+  const [editor, setEditor] = useState<Editor | undefined>(
+    draft && { kind: 'equipment', intent: gear ? 'edit' : 'create', draft, time: { mode: 'now' } },
+  )
   // Editors need the frozen definitions (templates, slots, fields) of every
   // possible parent and replacement; the server sends them only on request.
   const inventory = useRecords(inventoryQuery, inventoryNeeded || !!editor, true)
@@ -487,6 +494,7 @@ export function useWorkshopEditors({
           row={base.gearRow}
           categoryScope={categoryScope}
           status={editor.status}
+          draft={editor.draft}
           at={resolved.ok ? resolved.at : undefined}
           anchor={resolved.ok ? resolved.anchor : undefined}
           beforeId={resolved.ok ? resolved.beforeId : undefined}

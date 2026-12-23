@@ -8809,7 +8809,8 @@
         "stay": "Para que no pierdas lo que has escrito, la página solo cambia cuando termines o abras el taller.",
         "carryAction": "Llevar los datos",
         "open": "Abrir el taller",
-        "later": "Más tarde"
+        "later": "Más tarde",
+        "parts": "En el formulario anterior también cambiaste piezas: {{names}}. Introdúcelo en la sección Piezas."
       }
     },
     "home": {

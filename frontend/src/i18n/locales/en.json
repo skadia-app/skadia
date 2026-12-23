@@ -8809,7 +8809,8 @@
         "stay": "To keep your entries here, the page only switches once you are done or open the workshop.",
         "carryAction": "Take entries along",
         "open": "Open the workshop",
-        "later": "Later"
+        "later": "Later",
+        "parts": "You also changed parts in the previous form: {{names}}. Enter that under Parts."
       }
     },
     "home": {

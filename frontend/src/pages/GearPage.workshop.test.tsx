@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import { row, workshopResponse, type HomeAccount } from '@/test/workshopHomeFixtures'
-import { downloadGearDocument } from '@/api/gear'
+import { createGear, downloadGearDocument } from '@/api/gear'
 import { ApiError } from '@/api/client'
 import type { GearMergePanelProps } from '@/components/GearMergePanel'
 import { useCatalogDrafts } from '@/components/gear/workshop/catalog/drafts'
@@ -144,6 +144,53 @@ beforeEach(async () => {
     },
     legacy: { activated: false, rows: [], notices: [], operations: [] },
   }
+})
+
+describe('GearPage while the account moves to the workshop', () => {
+  async function move(client: QueryClient) {
+    server.accounts.legacy.activated = true
+    await client.invalidateQueries({ queryKey: ['workshop'] })
+  }
+
+  it('keeps an open form, continues with its entries in the workshop and saves nothing by itself', async () => {
+    const user = userEvent.setup()
+    server.user = 'legacy'
+    const { client } = renderPage('/gear?type=bike')
+    await user.click(await screen.findByRole('button', { name: 'Add gear' }))
+    await user.type(screen.getByLabelText(/^Name/), 'Winter bike')
+    await user.type(screen.getByLabelText('Brand'), 'Example')
+    await move(client)
+    expect(await screen.findByText('Your equipment is now kept in the workshop')).toBeInTheDocument()
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Winter bike')
+    await user.click(screen.getByRole('button', { name: 'Take entries along' }))
+    const editor = await screen.findByRole('dialog')
+    expect(within(editor).getByLabelText(/^Name/)).toHaveValue('Winter bike')
+    expect(within(editor).getByLabelText('Brand')).toHaveValue('Example')
+    expect(createGear).not.toHaveBeenCalled()
+    expect(server.requests.some(request => /preview|commit/.test(request.path))).toBe(false)
+  })
+
+  it('switches by itself once a postponed form is closed, and at once without a form', async () => {
+    const user = userEvent.setup()
+    server.user = 'legacy'
+    const { client } = renderPage('/gear?type=bike')
+    await user.click(await screen.findByRole('button', { name: 'Add gear' }))
+    await user.type(screen.getByLabelText(/^Name/), 'Winter bike')
+    await move(client)
+    await user.click(await screen.findByRole('button', { name: 'Later' }))
+    expect(screen.queryByText('Your equipment is now kept in the workshop')).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Winter bike')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText('legacy alerts')).not.toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    cleanup()
+    server.accounts.legacy.activated = false
+    const idle = renderPage('/gear?type=bike')
+    expect(await screen.findByText('legacy alerts')).toBeInTheDocument()
+    await move(idle.client)
+    await waitFor(() => expect(screen.queryByText('legacy alerts')).not.toBeInTheDocument())
+  })
 })
 
 describe('GearPage in the workshop', () => {

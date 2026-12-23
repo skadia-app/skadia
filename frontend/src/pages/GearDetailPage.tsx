@@ -9,7 +9,7 @@ import { ApiError } from '@/api/client'
 import { fetchGear, fetchGearDetail, updateGear, updateGearStatus, getGearCosts } from '@/api/gear'
 import type { Gear, GearStatus } from '@/api/types'
 import { useWorkshop, type WorkshopView } from '@/api/workshop'
-import GearForm from '@/components/GearForm'
+import GearForm, { type GearFormDraft } from '@/components/GearForm'
 import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import GearDetailTabs from '@/components/gear/detail/GearDetailTabs'
 import BikeSetupsSection from '@/components/gear/detail/BikeSetupsSection'
@@ -20,6 +20,7 @@ import { EquipmentCosts } from '@/components/gear/workshop/detail/EquipmentCosts
 import { EquipmentOverview } from '@/components/gear/workshop/detail/EquipmentOverview'
 import { HistoryPanel } from '@/components/gear/workshop/history/HistoryPanel'
 import { PageSkeleton } from '@/components/gear/workshop/PageSkeleton'
+import { useHeldDraft } from '@/components/gear/workshop/HeldDraft'
 import { useWorkshopSelection } from '@/components/gear/workshop/selection'
 import { useRecords } from '@/components/gear/workshop/useRecords'
 import { useWorkshopNotice } from '@/components/gear/workshop/useWorkshopNotice'
@@ -84,7 +85,8 @@ function GearDetail({ id }: { id?: string }) {
   const [search, setSearch] = useSearchParams()
   const workshop = useWorkshopMode(id)
   // Original editors can meet an account that was taken over meanwhile, e.g. in another tab.
-  const required = useWorkshopRequired(workshop.mode === 'legacy')
+  const held = useHeldDraft(workshop.mode === 'workshop')
+  const required = useWorkshopRequired(workshop.mode === 'legacy' || held.held)
 
   const { data: gear, isLoading } = useQuery({
     queryKey: ['gear-detail', id],
@@ -96,7 +98,7 @@ function GearDetail({ id }: { id?: string }) {
     queryKey: ['gear-costs', id],
     queryFn: () => getGearCosts(id!),
     // The workshop has its own cost page; only the original page shows this total.
-    enabled: !!id && workshop.mode === 'legacy',
+    enabled: !!id && workshop.mode !== 'pending' && (!workshop.view || held.held),
   })
 
   // A total that could not be refreshed may be wrong by now.
@@ -106,10 +108,10 @@ function GearDetail({ id }: { id?: string }) {
   const redirect = redirectLocation(workshop.view, id, search)
   // A workshop that failed to load must not strip its deep links, e.g. a history or costs tab.
   useEffect(() => {
-    if (workshop.mode === 'pending' || redirect || workshop.unavailable) return
+    if (workshop.mode === 'pending' || redirect || workshop.unavailable || held.held) return
     const next = normalizeDetailSearch(search, workshop.mode === 'workshop')
     if (next) setSearch(next, { replace: true, preventScrollReset: true })
-  }, [search, setSearch, workshop.mode, redirect, workshop.unavailable])
+  }, [search, setSearch, workshop.mode, redirect, workshop.unavailable, held.held])
 
   function cacheGear(updated: Gear) {
     queryClient.setQueryData(['gear-detail', id], updated)
@@ -147,12 +149,12 @@ function GearDetail({ id }: { id?: string }) {
     )
   }
 
-  if (workshop.view) {
-    return <WorkshopDetail key={gear.id} gear={gear} base={workshop.view} />
+  if (workshop.view && !held.held) {
+    return <WorkshopDetail key={gear.id} gear={gear} base={workshop.view} draft={held.carried} />
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" {...held.watch}>
       <Link
         to="/gear"
         className="inline-flex items-center gap-1 text-sm text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 transition-colors"
@@ -162,6 +164,7 @@ function GearDetail({ id }: { id?: string }) {
 
       <WorkshopAccountNotice
         required={required}
+        held={held}
         onRetry={workshop.unavailable ? workshop.retry : undefined}
         takeover={workshop.takeover}
       />
@@ -177,6 +180,7 @@ function GearDetail({ id }: { id?: string }) {
             onSave={data => updateMutation.mutate(data)}
             onCancel={() => setEditing(false)}
             isSaving={updateMutation.isPending}
+            draftRef={held.draft}
           />
         </div>
       ) : (
@@ -198,7 +202,16 @@ function GearDetail({ id }: { id?: string }) {
   )
 }
 
-function WorkshopDetail({ gear, base }: { gear: Gear; base: WorkshopView }) {
+function WorkshopDetail({
+  gear,
+  base,
+  draft,
+}: {
+  gear: Gear
+  base: WorkshopView
+  /** Entries of the original form made before the account moved here. */
+  draft?: GearFormDraft
+}) {
   const { t } = useTranslation()
   const selection = useWorkshopSelection(base.zone)
   const links = useWorkshopLinks(gear.id)
@@ -222,6 +235,7 @@ function WorkshopDetail({ gear, base }: { gear: Gear; base: WorkshopView }) {
     rows,
     links,
     categoryScope,
+    draft,
     asOf: selection.historical ? view.asOf : undefined,
     inventoryNeeded: tab === 'wear' && links.search.get('care') === 'rotation',
   })

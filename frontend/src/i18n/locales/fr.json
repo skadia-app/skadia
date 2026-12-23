@@ -8809,7 +8809,8 @@
         "stay": "Pour que tes saisies ne soient pas perdues, la page ne change que lorsque tu as terminé ou que tu ouvres l’atelier.",
         "carryAction": "Reprendre les saisies",
         "open": "Ouvrir l’atelier",
-        "later": "Plus tard"
+        "later": "Plus tard",
+        "parts": "Dans l’ancien formulaire, tu as aussi modifié des pièces : {{names}}. Saisis-le dans la section Pièces."
       }
     },
     "home": {

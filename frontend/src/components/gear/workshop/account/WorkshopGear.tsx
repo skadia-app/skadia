@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { ChevronDown, FolderCog, ListChecks, PackagePlus, Plus, Shapes } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopChange, WorkshopTarget, WorkshopView } from '@/api/workshop'
+import type { GearFormDraft } from '@/components/GearForm'
 import GearMergePanel from '@/components/GearMergePanel'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -51,10 +52,12 @@ function mergeChange(source: WorkshopTarget, primary: WorkshopTarget): WorkshopC
 export interface WorkshopGearProps {
   /** The live inventory head of the account; its revision starts every confirmation. */
   view: WorkshopView
+  /** New equipment entered in the original form before the account moved here. */
+  draft?: GearFormDraft
 }
 
 /** The equipment page of an account whose history is kept in the workshop. */
-export function WorkshopGear({ view }: WorkshopGearProps) {
+export function WorkshopGear({ view, draft }: WorkshopGearProps) {
   const { t, i18n } = useTranslation()
   const care = useCareSummary(view.zone)
   const selection = useWorkshopSelection(view.zone)
@@ -67,6 +70,7 @@ export function WorkshopGear({ view }: WorkshopGearProps) {
     rows: [],
     links,
     categoryScope: filters.category,
+    draft,
     inventoryNeeded: tab !== 'home',
   })
   const rows = editors.inventory

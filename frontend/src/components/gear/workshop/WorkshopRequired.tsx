@@ -8,6 +8,7 @@ import { workshopWriteProblem, type WorkshopWriteProblem } from '@/api/workshopG
 import { workshopProblemMessage, workshopRecovery } from './workshopProblem'
 import { primaryClass, secondaryClass } from './controls'
 import { GEAR_READ_KEYS } from '@/lib/queryKeys'
+import type { useHeldDraft } from './HeldDraft'
 import { WorkshopTakeoverNotice } from './WorkshopTakeoverNotice'
 import { workshopTargetHref } from './workshopLinks'
 import type { WorkshopTakeoverState } from '@/api/workshop'
@@ -124,15 +125,18 @@ function WorkshopUnavailableNotice({ onRetry }: { onRetry: () => void }) {
 }
 
 /**
- * The one notice above an original page: a refused write first, then a workshop
- * that could not be read (`onRetry` set), then the state of the takeover.
+ * The one notice above an original page: a refused write first, then entries
+ * kept open, then a workshop that could not be read (`onRetry` set), then the
+ * state of the takeover.
  */
 export function WorkshopAccountNotice({
   required,
+  held,
   onRetry,
   takeover,
 }: {
   required: ReturnType<typeof useWorkshopRequired>
+  held: ReturnType<typeof useHeldDraft>
   onRetry?: () => void
   takeover?: WorkshopTakeoverState
 }) {
@@ -140,10 +144,11 @@ export function WorkshopAccountNotice({
     return (
       <WorkshopRequiredNotice
         problem={required.problem}
-        onOpen={required.open}
+        onOpen={() => (held.release() ? required.reload() : required.open())}
         onReload={required.reload}
         onDismiss={required.dismiss}
       />
     )
+  if (held.held) return held.notice
   return onRetry ? <WorkshopUnavailableNotice onRetry={onRetry} /> : <WorkshopTakeoverNotice takeover={takeover} />
 }

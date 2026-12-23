@@ -21,6 +21,7 @@ import {
   updateChainRotation,
   listBikeSetups,
   updateBikeSetup,
+  updateGear,
   updateGearStatus,
   uploadGearDocument,
   uploadComponentDocument,
@@ -167,7 +168,6 @@ vi.mock('@/api/client', async importOriginal => ({
 }))
 
 vi.mock('@/components/GearDocumentSection', () => ({ default: () => null }))
-vi.mock('@/components/GearForm', () => ({ default: () => null }))
 vi.mock('@/components/gear/workshop/detail/EquipmentOverview', () => ({
   EquipmentOverview: () => <p>workshop overview body</p>,
 }))
@@ -1455,6 +1455,23 @@ describe('GearDetailPage when the workshop cannot be read', () => {
 })
 
 describe('GearDetailPage writes that now belong in the workshop', () => {
+  it('takes the entries of the open form along when the server refuses to save them', async () => {
+    const user = userEvent.setup()
+    const problem = { status: 409, code: 'workshop_preview_required', target: { kind: 'part', id: 'c1' } }
+    vi.mocked(updateGear).mockRejectedValueOnce(new ApiError(409, JSON.stringify(problem), problem))
+    renderPage('/gear/g1')
+    await user.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    const name = screen.getByLabelText(/^Name/)
+    await user.clear(name)
+    await user.type(name, 'Umbenanntes Rad')
+    mockWorkshop.activated['owner-a'] = true
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await user.click(await screen.findByRole('button', { name: 'In der Werkstatt öffnen' }))
+    const editor = await screen.findByRole('dialog')
+    expect(within(editor).getByLabelText(/^Name/)).toHaveValue('Umbenanntes Rad')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/gear/g1')
+  })
+
   it('offers to open the workshop when the server requires a preview', async () => {
     const user = userEvent.setup()
     const problem = { status: 409, code: 'workshop_preview_required', title: 'Workshop preview required' }

@@ -8809,7 +8809,8 @@
         "stay": "Damit deine Eingaben hier nicht verloren gehen, wechselt die Seite erst, wenn du fertig bist oder die Werkstatt öffnest.",
         "carryAction": "Eingaben übernehmen",
         "open": "Werkstatt öffnen",
-        "later": "Später"
+        "later": "Später",
+        "parts": "Im bisherigen Formular hast du auch Teile geändert: {{names}}. Trage das im Bereich Teile ein."
       }
     },
     "home": {

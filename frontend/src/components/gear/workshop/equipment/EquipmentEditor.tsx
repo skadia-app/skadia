@@ -5,6 +5,7 @@ import type { WorkshopLink } from '@/api/workshop'
 import GearForm from '@/components/GearForm'
 import GearGeometryTab from '@/components/gear/GearGeometryTab'
 import GearSportsTab from '@/components/gear/GearSportsTab'
+import { deepEqual } from '@/lib/deepEqual'
 import { useGearSchema } from '@/lib/gearSchema'
 import { gearTypeAppliesToTarget } from '@/lib/gearSchemaHelpers'
 import { supportedTimeZones } from '@/lib/taskSchedule'
@@ -54,6 +55,7 @@ function EquipmentEditorDialog({
   row,
   categoryScope,
   status,
+  draft,
   at,
   anchor,
   beforeId,
@@ -77,7 +79,7 @@ function EquipmentEditorDialog({
   const [openings, setOpenings] = useState<OpeningDraft>({})
   // The limit of each kind and the chosen way to the parts stay while the type is still being decided.
   const [limits, setLimits] = useState<Partial<Record<EquipmentFocus['key'], string>>>({})
-  const [assembly, setAssembly] = useState<Assembly>('')
+  const [assembly, setAssembly] = useState<Assembly>(newEquipment && draft?.componentEdits?.length ? 'parts' : '')
   const [nextStatus, setNextStatus] = useState<GearStatus>(status ?? item?.status ?? 'active')
   const [store, setStore] = useState(false)
   const [nextZone, setNextZone] = useState(zone ?? 'UTC')
@@ -95,6 +97,16 @@ function EquipmentEditorDialog({
   const requiresClassification = identityEditor && !supportsEquipmentIdentity(evidence)
   const rawType = item && !schema.gearTypes.some(type => type.key === item.type) ? item.type : undefined
   const geometryItem = item && equipmentGeometryItem(item, schema)
+  // The original form also edited the parts of existing equipment; here they are changed one by one.
+  const draftParts = newEquipment
+    ? []
+    : (draft?.componentEdits ?? []).filter(
+        part =>
+          !deepEqual(
+            part,
+            gear?.components?.find(known => known.id === part.id),
+          ),
+      )
 
   function submit(action: () => void) {
     setError(undefined)
@@ -173,7 +185,12 @@ function EquipmentEditorDialog({
   }
 
   return (
-    <WorkshopDialog title={t(`workshop.equipment.titles.${intent}`)} maxWidth="max-w-3xl" onClose={onClose}>
+    <WorkshopDialog
+      title={t(`workshop.equipment.titles.${intent}`)}
+      maxWidth="max-w-3xl"
+      edited={!!draft}
+      onClose={onClose}
+    >
       {!newEquipment && intent !== 'zone' && item && <p className={mutedClass}>{item.name}</p>}
       {requiresClassification ? (
         <div className="space-y-2">
@@ -207,9 +224,15 @@ function EquipmentEditorDialog({
               {t(`workshop.equipment.errors.${error.code}`, { detail: error.detail })}
             </p>
           )}
+          {draftParts.length > 0 && (
+            <p role="status" className="text-sm text-neutral-600 dark:text-neutral-400">
+              {t('workshop.detail.held.parts', { names: draftParts.map(part => part.name).join(', ') })}
+            </p>
+          )}
           {(newEquipment || intent === 'edit') && (
             <GearForm
               gear={newEquipment ? undefined : item}
+              draft={draft}
               catalogFor={(schema, typeKey) =>
                 withRecorded(schema, row, { typeKey, templateKey: row?.identity?.templateKey })
               }

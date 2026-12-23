@@ -8809,7 +8809,8 @@
         "stay": "Per non perdere i dati inseriti, la pagina cambia solo quando hai finito o apri il Workshop.",
         "carryAction": "Riprendi i dati",
         "open": "Apri il Workshop",
-        "later": "Più tardi"
+        "later": "Più tardi",
+        "parts": "Nel modulo precedente hai modificato anche dei componenti: {{names}}. Inseriscili nella sezione Componenti."
       }
     },
     "home": {

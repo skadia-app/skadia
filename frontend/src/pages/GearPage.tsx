@@ -28,6 +28,7 @@ import MaintenanceAlerts from '@/components/MaintenanceAlerts'
 import GearMergePanel from '@/components/GearMergePanel'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useWorkshop, type WorkshopTakeoverState } from '@/api/workshop'
+import { useHeldDraft } from '@/components/gear/workshop/HeldDraft'
 import { WorkshopGear } from '@/components/gear/workshop/account/WorkshopGear'
 import { PageSkeleton } from '@/components/gear/workshop/PageSkeleton'
 import { useWorkshopRequired, WorkshopAccountNotice } from '@/components/gear/workshop/WorkshopRequired'
@@ -49,12 +50,17 @@ export default function GearPage() {
 
 function AccountGearPage({ user }: { user: string }) {
   const head = useWorkshop({ view: 'inventory', limit: 1 })
-  if (head.data?.activated) return <WorkshopGear view={head.data} />
+  const held = useHeldDraft(!!head.data?.activated)
+  if (head.data?.activated && !held.held) return <WorkshopGear view={head.data} draft={held.carried} />
   if (user !== 'anon' && !head.data && !head.isError) {
     return <PageSkeleton />
   }
   return (
-    <LegacyGearPage takeover={head.data?.takeover} onRetry={head.isError ? () => void head.refetch() : undefined} />
+    <LegacyGearPage
+      takeover={head.data?.takeover}
+      held={held}
+      onRetry={head.isError ? () => void head.refetch() : undefined}
+    />
   )
 }
 
@@ -62,9 +68,17 @@ function AccountGearPage({ user }: { user: string }) {
  * The original overview. `onRetry` is set when the workshop could not be
  * read; writes the server already expects in the workshop offer to open it.
  */
-function LegacyGearPage({ takeover, onRetry }: { takeover?: WorkshopTakeoverState; onRetry?: () => void }) {
+function LegacyGearPage({
+  takeover,
+  held,
+  onRetry,
+}: {
+  takeover?: WorkshopTakeoverState
+  held: ReturnType<typeof useHeldDraft>
+  onRetry?: () => void
+}) {
   const required = useWorkshopRequired()
-  const notice = <WorkshopAccountNotice required={required} onRetry={onRetry} takeover={takeover} />
+  const notice = <WorkshopAccountNotice required={required} held={held} onRetry={onRetry} takeover={takeover} />
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const { t, i18n } = useTranslation()
@@ -123,7 +137,7 @@ function LegacyGearPage({ takeover, onRetry }: { takeover?: WorkshopTakeoverStat
     }
 
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" {...held.watch}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
@@ -187,6 +201,7 @@ function LegacyGearPage({ takeover, onRetry }: { takeover?: WorkshopTakeoverStat
             </h2>
             <GearForm
               categoryScope={categoryScope ?? 'other'}
+              draftRef={held.draft}
               onSave={data => createMutation.mutate(data)}
               onCancel={() => setShowForm(false)}
               isSaving={createMutation.isPending}
