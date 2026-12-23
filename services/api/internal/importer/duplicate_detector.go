@@ -209,83 +209,127 @@ func sameLegDuration(leg model.Activity, incoming *model.ActivityData) bool {
 	return stored <= 0 || duration <= 0 || math.Abs(stored-duration) <= math.Max(5, 0.02*stored)
 }
 
-// CheckTier2 prüft ob zwei bereits importierte Aktivitäten fusioniert werden sollten.
-// activityID ist die Referenz-Aktivität; threshold ist der GPS-Schwellwert (0–100, Default 75).
-// timeWindowMin ist das Zeitfenster für Kandidaten-Suche (Default 30).
-// Gibt FusionCandidates zurück (GPS-Ähnlichkeit >= threshold).
+// CheckTier2 compares one activity with all partners of FindFusionCandidates and
+// returns the matches (GPS coverage >= threshold in percent). timeWindowMin is
+// the time window of the search (default 30). The candidate job compares pair by
+// pair (Tier2Comparer); this is the reference its tests compare with.
 func CheckTier2(ctx context.Context, db *database.DB, userID string, activityID string, threshold float64, timeWindowMin int) ([]FusionCandidate, error) {
-	return CheckTier2WithMaxDuration(ctx, db, userID, activityID, threshold, timeWindowMin, 0)
-}
-
-// CheckTier2WithMaxDuration behaves like CheckTier2 while forwarding a precomputed
-// per-user maximum activity duration (seconds) to FindFusionCandidatesWithMaxDuration.
-func CheckTier2WithMaxDuration(ctx context.Context, db *database.DB, userID string, activityID string, threshold float64, timeWindowMin int, maxDurationSec int64) ([]FusionCandidate, error) {
-	if threshold <= 0 {
-		threshold = 75
-	}
-	if timeWindowMin <= 0 {
-		timeWindowMin = 30
-	}
-
-	// Zeitfenster-Kandidaten (existierende DB-Abfrage)
-	candidateIDs, err := db.FindFusionCandidatesWithMaxDuration(ctx, userID, activityID, timeWindowMin, maxDurationSec)
-	if err != nil || len(candidateIDs) == 0 {
+	partnerIDs, err := db.FindFusionCandidates(ctx, userID, activityID, timeWindowMin)
+	if err != nil {
 		return nil, err
 	}
-
-	trackA, err := loadFusionRoute(ctx, db, userID, activityID)
-	if err != nil {
-		return nil, fmt.Errorf("load reference GPS: %w", err)
+	var results []FusionCandidate
+	comparer := NewTier2Comparer(db, userID, threshold)
+	for _, partnerID := range partnerIDs {
+		candidate, err := comparer.Compare(ctx, activityID, partnerID)
+		if err != nil {
+			return nil, err
+		}
+		if candidate != nil {
+			results = append(results, *candidate)
+		}
 	}
-	if len(trackA.points) < 10 {
+	return results, nil
+}
+
+// Tier2CompareVersion is the version of the comparison of two recordings. It is
+// part of the fingerprint of stored results (database.LoadFusionPass): a result
+// of another version is compared again. Raise it with every change that can give
+// a different FusionCandidate for the same recordings, in Compare or in anything
+// it uses: loadFusionRoute, validLatLngs, routeCoverage and countFields.
+// TestTier2CompareVersion_Golden fails when such a change is forgotten.
+const Tier2CompareVersion = 1
+
+// Tier2 comparison rules, part of Tier2CompareVersion.
+const (
+	tier2MinPoints = 10 // a shorter route matches nothing
+	tier2RadiusM   = 50 // distance at which a point lies on the other route
+)
+
+// Tier2Comparer compares the routes of recordings that ran at the same time.
+// It keeps the route of the last first activity, so ordering the pairs by it
+// avoids reading that stream again.
+type Tier2Comparer struct {
+	db        *database.DB
+	userID    string
+	threshold float64
+	lastID    string
+	lastRoute gpsRoute
+}
+
+// NewTier2Comparer returns a comparer for one user. threshold is the GPS
+// threshold in percent (default 75).
+func NewTier2Comparer(db *database.DB, userID string, threshold float64) *Tier2Comparer {
+	if threshold <= 0 {
+		threshold = model.DefaultGPSDuplicateThreshold
+	}
+	return &Tier2Comparer{db: db, userID: userID, threshold: threshold}
+}
+
+// Compare returns the candidate for the pair, or nil when the routes do not
+// match. The values do not depend on the order of the two activities.
+// Changed results need a new Tier2CompareVersion.
+func (c *Tier2Comparer) Compare(ctx context.Context, idA, idB string) (*FusionCandidate, error) {
+	if c.lastID != idA {
+		route, err := loadFusionRoute(ctx, c.db, c.userID, idA)
+		if err != nil {
+			return nil, fmt.Errorf("load reference GPS: %w", err)
+		}
+		c.lastID, c.lastRoute = idA, route
+	}
+	if len(c.lastRoute.points) < tier2MinPoints {
+		return nil, nil
+	}
+	routeB, err := loadFusionRoute(ctx, c.db, c.userID, idB)
+	if err != nil {
+		return nil, fmt.Errorf("load candidate GPS: %w", err)
+	}
+	if len(routeB.points) < tier2MinPoints {
 		return nil, nil
 	}
 
-	var results []FusionCandidate
-	for _, candidateID := range candidateIDs {
-		trackB, err := loadFusionRoute(ctx, db, userID, candidateID)
-		if err != nil {
-			return nil, fmt.Errorf("load candidate GPS: %w", err)
-		}
-		if len(trackB.points) < 10 {
-			continue
-		}
-
-		// Route coverage against the full polyline, so long tracks are not
-		// penalised for sparse subsampling (50 m radius). A pair is a candidate
-		// when either track lies on the other (max); the stored value is the
-		// mutual coverage (min), so only recordings of the same route reach
-		// the threshold for automatic grouping, while a partial recording
-		// stays in the queue for the user to decide.
-		aInB, bInA := routeCoverage(trackA, trackB, 50)
-		if math.Max(aInB, bInA) < threshold {
-			continue
-		}
-		pct := math.Min(aInB, bInA)
-
-		// Zeitdifferenz
-		var timeDiff float64
-		actA, _ := db.GetActivity(ctx, activityID)
-		actB, _ := db.GetActivity(ctx, candidateID)
-		if actA != nil && actB != nil {
-			timeDiff = math.Abs(actB.StartedAt.Sub(actA.StartedAt).Seconds())
-		}
-
-		results = append(results, FusionCandidate{
-			ActivityIDA:    activityID,
-			ActivityIDB:    candidateID,
-			OverlapPercent: pct,
-			FieldRichnessA: countFields(actA),
-			FieldRichnessB: countFields(actB),
-			TimeDiffSec:    timeDiff,
-		})
+	// Route coverage against the full polyline, so long tracks are not
+	// penalised for sparse subsampling (50 m radius). A pair is a candidate
+	// when either track lies on the other (max); the stored value is the
+	// mutual coverage (min), so only recordings of the same route reach
+	// the threshold for automatic grouping, while a partial recording
+	// stays in the queue for the user to decide.
+	// The projection depends on the order of the tracks, so the order is fixed.
+	first, second := c.lastRoute, routeB
+	if idA > idB {
+		first, second = second, first
 	}
-	return results, nil
+	firstInSecond, secondInFirst := routeCoverage(first, second, tier2RadiusM)
+	if math.Max(firstInSecond, secondInFirst) < c.threshold {
+		return nil, nil
+	}
+
+	var timeDiff float64
+	actA, err := c.db.GetActivity(ctx, idA)
+	if err != nil {
+		return nil, fmt.Errorf("load reference activity: %w", err)
+	}
+	actB, err := c.db.GetActivity(ctx, idB)
+	if err != nil {
+		return nil, fmt.Errorf("load candidate activity: %w", err)
+	}
+	if actA != nil && actB != nil {
+		timeDiff = math.Abs(actB.StartedAt.Sub(actA.StartedAt).Seconds())
+	}
+	return &FusionCandidate{
+		ActivityIDA:    idA,
+		ActivityIDB:    idB,
+		OverlapPercent: math.Min(firstInSecond, secondInFirst),
+		FieldRichnessA: countFields(actA),
+		FieldRichnessB: countFields(actB),
+		TimeDiffSec:    timeDiff,
+	}, nil
 }
 
 // loadFusionRoute reads each underlying stream at full resolution. Keep the
 // leg boundaries for segment indexing but sample the entire route together
 // so a short leg has the same weight as in an uninterrupted recording.
+// Changed routes need a new Tier2CompareVersion.
 func loadFusionRoute(ctx context.Context, db *database.DB, userID, activityID string) (gpsRoute, error) {
 	ids, err := db.GetFusionTrackIDs(ctx, userID, activityID)
 	if err != nil {
@@ -327,6 +371,8 @@ func extractLatLngFromData(streams []model.StreamPoint) []LatLng {
 }
 
 // countFields zählt wie viele Metrik-Felder einer Aktivität gesetzt sind.
+// database.fusionSideInputsSQL uses the same fields and conditions; keep both in
+// step. Changed counts need a new Tier2CompareVersion.
 func countFields(a *model.Activity) int {
 	if a == nil {
 		return 0

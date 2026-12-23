@@ -1564,6 +1564,7 @@
       "photosIndexed": "{{current}} / {{total}} photos indexed",
       "photosAnalyzed": "{{current}} / {{total}} photos analyzed",
       "activities": "{{current}} / {{total}} activities",
+      "recordingPairs": "{{current}} / {{total}} pairs compared",
       "categories": "{{current}} / {{total}} categories",
       "tours": "{{current}} / {{total}} tours",
       "tiles": "{{current}} / {{total}} tiles",
@@ -1602,7 +1603,9 @@
       "dataImportPhase": "Importing phase {{phase}}",
       "generic": "Processing",
       "unknownCode": "Unknown phase",
-      "valueCheckPreview": "Preview"
+      "valueCheckPreview": "Preview",
+      "fusionFullCheck": "Comparing all recordings",
+      "fusionChangeCheck": "Comparing new and changed recordings"
     },
     "segmentEntity": "Segment \"{{name}}\"",
     "segmentFallback": "Segment",
@@ -11856,9 +11859,12 @@
       "gpsSimilarityPairs": "GPS similarity pairs",
       "computing": "Computing...",
       "noGpsPairs": "No GPS similarity pairs detected.",
+      "rescan": "Compare all recordings again",
       "toasts": {
         "dismissFailedTitle": "Dismiss failed",
-        "dismissFailedMessage": "Candidate could not be ignored."
+        "dismissFailedMessage": "Candidate could not be ignored.",
+        "rescanFailedTitle": "Comparison not started",
+        "rescanFailedMessage": "The recordings could not be compared again. Try again later."
       }
     },
     "fusion": {

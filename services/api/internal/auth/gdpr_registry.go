@@ -153,6 +153,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"analytics_cache":                                Derived,
 	"enrichment_errors":                              Derived,
 	"fusion_candidates":                              Derived,
+	"fusion_pair_checks":                             Derived, // pairs already compared for fusion_candidates, regenerable
 	"heatmap_lines":                                  Derived,
 	"heatmap_points":                                 Derived,
 	"heatmap_trail_matches":                          Derived,

@@ -49,6 +49,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Sport type conflicts in which both sources fit the stored sport are marked in the import queue, and one button closes all of them after a confirmation; the activities keep their sport. In the API these entries have `settled: true` in `GET /api/v1/import-queue`, and `POST /api/v1/import-queue/resolve-settled` closes them and returns their number in `resolved`.
 - Imports no longer ask again about a photo you discarded in the import queue. If you upload it to an activity, or an import finds its activity, it is added as usual. Photos you assigned are not asked about again either if Skadia already keeps a nearly identical one. In the API, `GET` and `DELETE /api/v1/import-queue/ignored-photos` count and clear these photos.
 - The import queue shows how many photos imports no longer ask about. “Ask again” lets the next import ask about them, after a confirmation.
+- A button on the page of the fusion candidates compares all recordings again, as does `POST /api/v1/fusion-queue/rescan`. Dismissed candidates stay dismissed.
 
 ### Changed
 
@@ -110,6 +111,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The import history shows why a file was skipped, for example because it is already present, disabled on the device or outside the selected period. Before, every skipped file was called a duplicate.
 - FIT files that add nothing count as skipped in the import history: a course or segment that is already present, a segment that is disabled on the device, and a sensor file or workout without usable data. The response to such an upload contains `skip_reason`.
 - The dialog for a sport type conflict shows each source once, as a card you select. The third card keeps the current sport and names it. Before you apply a sport, you can switch electric assist, indoor and virtual on or off if they fit the sport. The import queue calls the matching button “Keep current” instead of “Discard”.
+- The search for possible duplicates (fusion candidates) compares only new and changed recordings with those of the same time instead of all of them after every import, deletion or change. Changes during a run no longer repeat the whole search, and an interrupted run continues where it stopped. The first search after the update compares all recordings once. Saving the import settings compares only the pairs that a changed overlap threshold or time window concerns.
+- The jobs menu shows whether the search for fusion candidates compares all recordings or only new and changed ones, and counts the compared pairs.
 
 ### Removed
 
@@ -304,6 +307,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A sport type conflict in the import queue whose activity no longer exists can be discarded.
 - Photos you uploaded without a capture time or without exactly one matching activity can be assigned in the import queue. Before, this ended with an error.
 - After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
+- The time window of the search for fusion candidates stays between 1 and 120 minutes. `PUT /api/v1/settings/import` stores 30 minutes instead of a value outside of this range, and a value outside of it that was stored before counts as 30 minutes.
+- Notifications about fusion candidates count only those that are left for you to decide. Before, they also counted recordings that were grouped automatically, and the page of the candidates could be empty.
 
 ### Security
 

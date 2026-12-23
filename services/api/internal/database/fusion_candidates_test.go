@@ -200,25 +200,17 @@ func TestFindFusionCandidates_TemporalOverlapAndFallback(t *testing.T) {
 	day2LateEnd := day2.Add(8 * time.Hour)
 	day2LateID := seedOverlapTestActivity(t, pool, userID, day2LateStart, &day2LateEnd, nil, true)
 
-	maxDurSec, err := db.GetMaxFusionActivityDurationSec(ctx, userID)
+	gotFromLong, err := db.FindFusionCandidates(ctx, userID, day2LongID, 30)
 	if err != nil {
-		t.Fatalf("GetMaxFusionActivityDurationSec: %v", err)
-	}
-	if maxDurSec < 10*3600 {
-		t.Fatalf("maxDurSec = %d, want >= %d", maxDurSec, 10*3600)
-	}
-
-	gotFromLong, err := db.FindFusionCandidatesWithMaxDuration(ctx, userID, day2LongID, 30, maxDurSec)
-	if err != nil {
-		t.Fatalf("FindFusionCandidatesWithMaxDuration(long): %v", err)
+		t.Fatalf("FindFusionCandidates(long): %v", err)
 	}
 	if !slices.Contains(gotFromLong, day2LateID) {
 		t.Errorf("long ride missed late-started 2nd device (6h offset, 2h overlap); got=%v", gotFromLong)
 	}
 
-	gotFromLate, err := db.FindFusionCandidatesWithMaxDuration(ctx, userID, day2LateID, 30, maxDurSec)
+	gotFromLate, err := db.FindFusionCandidates(ctx, userID, day2LateID, 30)
 	if err != nil {
-		t.Fatalf("FindFusionCandidatesWithMaxDuration(late): %v", err)
+		t.Fatalf("FindFusionCandidates(late): %v", err)
 	}
 	if !slices.Contains(gotFromLate, day2LongID) {
 		t.Errorf("late-started 2nd device missed long ride via max-duration lower bound; got=%v", gotFromLate)

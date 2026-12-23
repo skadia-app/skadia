@@ -5,22 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -179,7 +179,15 @@ const (
 	fusionNotifyTimeout        = 5 * time.Second
 	fusionFailureNotifyWindow  = 30 * time.Minute
 	maxFusionCatchupPasses     = 2
-	maxFusionReplaceRetries    = 3
+	// Attempts of a step or pair that keeps failing with a transient error, and
+	// the wait between them (see fusionRetryDelay): 1, 2, 4 and 8 seconds.
+	maxFusionAttempts   = 5
+	firstFusionRetry    = time.Second
+	longestFusionRetry  = 10 * time.Second
+	fusionOutageErrors  = 3 // failures in a row after which a pass checks the database
+	fusionStoreBatch    = 50
+	fusionStoreInterval = 5 * time.Second
+	fusionStoreTimeout  = 5 * time.Second // for the results an unfinished pass still has
 )
 
 func (h *Handler) fusionQueueDebounce() time.Duration {
@@ -327,47 +335,37 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 
 	h.cancelPendingFusionQueueTimer(userID)
 	shutdown.Go("fusion-queue-compute-"+jobID, func(bgCtx context.Context) {
-		h.runFusionQueueCompute(bgCtx, jobID, userID, state.InvalidationSeq)
+		h.runFusionQueueCompute(bgCtx, jobID, userID)
 	})
 	return true
 }
 
-func isFusionCtxCancelled(ctx context.Context, err error) bool {
-	if ctx.Err() != nil {
-		return true
-	}
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-}
-
-func isRetryableFusionReplaceError(err error) bool {
+// isTransientFusionError reports whether trying again can help. An error without
+// SQLSTATE did not come from a statement, for example a lost connection.
+func isTransientFusionError(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	if !ok {
-		return false
-	}
-	return pgErr.Code == "40P01" || pgErr.Code == "40001" || pgErr.Code == "23503"
-}
-
-func isTransientFusionTier2Error(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
-	if netErr, ok := errors.AsType[net.Error](err); ok && netErr != nil {
+	switch pgErr.Code {
+	case "55P03", "23503": // lock not available; an activity deleted meanwhile
 		return true
 	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		if pgErr.Code == "40P01" || pgErr.Code == "40001" {
-			return true
-		}
-		// Class 08 (connection exception), 53 (insufficient resources),
-		// 57 (operator intervention / admin shutdown).
-		if strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "53") || strings.HasPrefix(pgErr.Code, "57") {
-			return true
-		}
+	switch pgErr.Code[:min(2, len(pgErr.Code))] {
+	// Connection, transaction rollback (deadlock), resources, operator
+	// intervention (shutdown, cancelled statement).
+	case "08", "40", "53", "57":
+		return true
 	}
 	return false
+}
+
+// isFusionPairError reports a transient error that may concern a single pair: a
+// cancelled statement, as by a statement timeout with very long recordings, or
+// an error that did not come from the server.
+func isFusionPairError(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return !ok || pgErr.Code == "57014"
 }
 
 func (h *Handler) completeFusionJob(jobID string, failed bool, errorText string, opts database.CompleteJobOptions) {
@@ -396,33 +394,278 @@ func (h *Handler) completeFusionJobCancelled(jobID string) {
 	})
 }
 
-func (h *Handler) replaceFusionCandidatesWithRetry(ctx context.Context, userID string, candidates []database.FusionCandidateInsert, computedSeq int64) (int, error) {
-	var lastErr error
-	for attempt := range maxFusionReplaceRetries {
-		newCount, err := h.DB.ReplaceFusionCandidatesReturningNewCount(ctx, userID, candidates, computedSeq)
-		if err == nil {
-			return newCount, nil
-		}
-		lastErr = err
-		if isFusionCtxCancelled(ctx, err) || !isRetryableFusionReplaceError(err) || attempt == maxFusionReplaceRetries-1 {
-			return 0, err
-		}
-		slog.Warn("fusion queue compute: retryable DB error replacing candidates, retrying replace step",
-			"user_id", userID, "attempt", attempt+1, "error", err)
-		backoff := time.Duration(25*(1<<attempt)) * time.Millisecond
-		select {
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		case <-time.After(backoff):
-		}
-	}
-	return 0, lastErr
+// fusionRetryDelay is the wait after the given number of failed attempts.
+func fusionRetryDelay(failed int) time.Duration {
+	return min(firstFusionRetry<<(failed-1), longestFusionRetry)
 }
 
-// runFusionQueueCompute executes Tier-2 duplicate detection in the background,
-// updates fusion_candidates, runs clique integration, and handles bounded
-// catch-up if new activities arrive while the job is running.
-func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID string, startSeq int64) {
+func (h *Handler) waitFusionRetry(ctx context.Context, failed int) error {
+	delay := fusionRetryDelay
+	if h.fusionRetryDelay != nil {
+		delay = h.fusionRetryDelay
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(delay(failed)):
+		return nil
+	}
+}
+
+// retryFusionStep repeats a database step of a pass while it fails with a
+// transient error.
+func (h *Handler) retryFusionStep(ctx context.Context, step string, run func() error) error {
+	for failed := 1; ; failed++ {
+		err := run()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil || errors.Is(err, database.ErrNotFound) || !isTransientFusionError(err) || failed == maxFusionAttempts {
+			return fmt.Errorf("%s: %w", step, err)
+		}
+		slog.Warn("fusion queue compute: transient error, trying again", "step", step, "attempt", failed, "error", err)
+		if err := h.waitFusionRetry(ctx, failed); err != nil {
+			return err
+		}
+	}
+}
+
+// fusionPairCompare compares the recordings of one pair; nil means no match.
+type fusionPairCompare func(ctx context.Context, activityIDA, activityIDB string) (*importer.FusionCandidate, error)
+
+// fusionComparison compares the pending pairs of a pass and stores the results
+// on the way.
+type fusionComparison struct {
+	h       *Handler
+	compare fusionPairCompare
+	store   func(ctx context.Context, results []database.FusionPairResult) error
+	// ping reports whether the database answers.
+	ping func(ctx context.Context) error
+	// progress receives the number of pairs that are done.
+	progress func(done int)
+
+	done        int
+	unstored    []database.FusionPairResult
+	storedAt    time.Time
+	storeFailed bool
+	failed      []database.FusionPair
+	failures    map[[2]string]int // by pair, while the database answered
+}
+
+// run returns the pairs that could not be compared because of an error of their
+// own. They keep their stored candidate and are compared again by the next
+// pass. A pair that fails with a transient error is tried again after the
+// others and given up after maxFusionAttempts failures. Failures while the
+// database does not answer do not count for the pair; if that lasts, run fails.
+// Results it has are stored in any case, so the next pass continues there.
+func (c *fusionComparison) run(ctx context.Context, pairs []database.FusionPair) (failed []database.FusionPair, err error) {
+	c.storedAt = time.Now()
+	defer func() {
+		if err == nil || (c.storeFailed && ctx.Err() == nil) {
+			return
+		}
+		storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fusionStoreTimeout)
+		defer cancel()
+		if storeErr := c.flush(storeCtx); storeErr != nil {
+			slog.Warn("fusion queue compute: storing the results of an unfinished pass failed", "error", storeErr)
+		}
+	}()
+	c.failures = make(map[[2]string]int)
+	for attempt := 1; ; attempt++ {
+		doneBefore := c.done
+		round, err := c.round(ctx, pairs)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.flush(ctx); err != nil {
+			return nil, err
+		}
+		if c.done > doneBefore {
+			attempt = 1
+		}
+		if pairs, err = c.remaining(round, attempt); err != nil {
+			return nil, err
+		}
+		if len(pairs) == 0 {
+			return c.failed, nil
+		}
+		if err := c.h.waitFusionRetry(ctx, attempt); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// remaining returns the pairs of a round that are to be compared again and
+// gives up those that failed too often. attempt counts the rounds without
+// progress.
+func (c *fusionComparison) remaining(round fusionRound, attempt int) ([]database.FusionPair, error) {
+	pairs := slices.Clone(round.untried)
+	for _, f := range round.failed {
+		key := [2]string{f.pair.ActivityIDA, f.pair.ActivityIDB}
+		if !round.outage {
+			c.failures[key]++
+		}
+		switch {
+		case round.outage && attempt >= maxFusionAttempts:
+			return nil, f.err
+		case c.failures[key] < maxFusionAttempts:
+			pairs = append(pairs, f.pair)
+		case isFusionPairError(f.err):
+			c.failed = append(c.failed, f.pair)
+			c.advance(1)
+		default:
+			return nil, f.err
+		}
+	}
+	return pairs, nil
+}
+
+// fusionRound is what a round of comparisons has not finished.
+type fusionRound struct {
+	failed  []fusionPairFailure // with a transient error
+	untried []database.FusionPair
+	// outage is set when the database did not answer after a failure.
+	outage bool
+}
+
+type fusionPairFailure struct {
+	pair database.FusionPair
+	err  error
+}
+
+// round compares each pair once. It leaves the rest untried when several pairs
+// in a row have failed and the database does not answer.
+func (c *fusionComparison) round(ctx context.Context, pairs []database.FusionPair) (round fusionRound, err error) {
+	inARow := 0
+	for i, pair := range pairs {
+		if ctx.Err() != nil {
+			return round, ctx.Err()
+		}
+		match, err := c.compare(ctx, pair.ActivityIDA, pair.ActivityIDB)
+		if err != nil {
+			if ctx.Err() != nil {
+				return round, err
+			}
+			slog.Warn("fusion queue compute: tier-2 check failed",
+				"id_a", pair.ActivityIDA, "id_b", pair.ActivityIDB, "error", err)
+			if isTransientFusionError(err) {
+				round.failed = append(round.failed, fusionPairFailure{pair, err})
+				if inARow++; inARow == fusionOutageErrors {
+					if c.ping(ctx) != nil {
+						round.untried, round.outage = pairs[i+1:], true
+						return round, nil
+					}
+					inARow = 0
+				}
+				continue
+			}
+			c.failed = append(c.failed, pair)
+		} else {
+			c.unstored = append(c.unstored, fusionPairResult(pair, match))
+		}
+		inARow = 0
+		c.advance(1)
+		if len(c.unstored) >= fusionStoreBatch || time.Since(c.storedAt) >= fusionStoreInterval {
+			if err := c.flush(ctx); err != nil {
+				return round, err
+			}
+		}
+	}
+	round.outage = inARow > 0 && c.ping(ctx) != nil
+	return round, nil
+}
+
+func (c *fusionComparison) advance(pairs int) {
+	c.done += pairs
+	c.progress(c.done)
+}
+
+func (c *fusionComparison) flush(ctx context.Context) error {
+	if len(c.unstored) > 0 {
+		if err := c.store(ctx, c.unstored); err != nil {
+			c.storeFailed = true
+			return err
+		}
+	}
+	c.unstored, c.storedAt = nil, time.Now()
+	return nil
+}
+
+func fusionPairResult(pair database.FusionPair, match *importer.FusionCandidate) database.FusionPairResult {
+	result := database.FusionPairResult{Pair: pair}
+	if match != nil {
+		result.Candidate = &database.FusionCandidateInsert{
+			ActivityIDA:    pair.ActivityIDA,
+			ActivityIDB:    pair.ActivityIDB,
+			OverlapPercent: match.OverlapPercent,
+			FieldRichnessA: match.FieldRichnessA,
+			FieldRichnessB: match.FieldRichnessB,
+			TimeDiffSec:    match.TimeDiffSec,
+		}
+	}
+	return result
+}
+
+// runFusionPass compares the pairs whose result is not known yet, stores the
+// outcome and groups the matching recordings.
+func (h *Handler) runFusionPass(ctx context.Context, jobID, userID string) error {
+	var pass database.FusionPass
+	if err := h.retryFusionStep(ctx, "load fusion pairs", func() (err error) {
+		pass, err = h.DB.LoadFusionPass(ctx, userID, importer.Tier2CompareVersion)
+		return err
+	}); err != nil {
+		return err
+	}
+	pending := pass.Pending()
+	slog.Info("fusion queue compute: comparing", "job_id", jobID, "pairs", len(pending), "listed", len(pass.Pairs))
+	h.DB.StartBackgroundJobPhase(ctx, jobID, pass.JobPhase(), int64(len(pending))) //nolint:errcheck
+
+	comparison := fusionComparison{
+		h:       h,
+		compare: h.fusionCompare,
+		store: func(ctx context.Context, results []database.FusionPairResult) error {
+			return h.retryFusionStep(ctx, "store fusion results", func() error {
+				return h.DB.StoreFusionResults(ctx, userID, pass, results)
+			})
+		},
+		ping: h.DB.Pool.Ping,
+		progress: func(done int) {
+			h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(done)) //nolint:errcheck
+		},
+	}
+	if comparison.compare == nil {
+		comparison.compare = importer.NewTier2Comparer(h.DB, userID, pass.Threshold).Compare
+	}
+	failed, err := comparison.run(ctx, pending)
+	if err != nil {
+		return err
+	}
+	var outcome database.FusionPassOutcome
+	if err := h.retryFusionStep(ctx, "apply fusion pass", func() (err error) {
+		outcome, err = h.DB.ApplyFusionPass(ctx, userID, pass, failed)
+		return err
+	}); err != nil {
+		return err
+	}
+
+	// Clique integration: automatically group duplicate cliques into RecordingGroups.
+	if outcome.Applied && len(pass.Pairs) > 0 {
+		if err := h.runCliqueIntegration(ctx, userID, pass.Threshold, outcome.Unsettled); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			// Non-fatal: clique integration does not fail the job.
+			slog.Warn("fusion queue compute: clique integration failed", "error", err)
+		}
+	}
+	return nil
+}
+
+// runFusionQueueCompute executes Tier-2 duplicate detection in the background
+// and handles bounded catch-up if activities change while the job is running.
+// A pass compares only new and changed pairs (see database.LoadFusionPass), so
+// a catch-up pass does not repeat the work of the pass before.
+func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID string) {
 	start := time.Now()
 
 	defer func() {
@@ -434,162 +677,28 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 
 	slog.Info("fusion queue compute: starting", "job_id", jobID, "user_id", userID)
 
-	currentSeq := startSeq
-	totalNewCandidates := 0
-	lastCandidateCount := 0
 	var followUpDelay time.Duration
 
 	for pass := 0; pass <= maxFusionCatchupPasses; pass++ {
-		if ctx.Err() != nil {
-			h.completeFusionJobCancelled(jobID)
-			return
-		}
-
-		settings, err := h.DB.GetImportSettings(ctx, userID)
-		if err != nil && isFusionCtxCancelled(ctx, err) {
-			h.completeFusionJobCancelled(jobID)
-			return
-		}
-		threshold := 75.0
-		timeWindowMin := 30
-		if settings != nil {
-			threshold = float64(settings.GPSDuplicateThreshold)
-			if settings.FusionTimeWindowMin > 0 {
-				timeWindowMin = settings.FusionTimeWindowMin
-			}
-		}
-
-		activityIDs, err := h.DB.GetFusionQueueActivities(ctx, userID, 0)
-		if err != nil {
-			if isFusionCtxCancelled(ctx, err) {
-				h.completeFusionJobCancelled(jobID)
-				return
-			}
-			slog.Error("fusion queue compute: load activities failed", "error", err)
-			h.completeFusionJobFailed(userID, jobID, err.Error())
-			return
-		}
-
-		if len(activityIDs) < 2 {
-			if _, err := h.replaceFusionCandidatesWithRetry(ctx, userID, nil, currentSeq); err != nil {
-				if isFusionCtxCancelled(ctx, err) {
-					h.completeFusionJobCancelled(jobID)
-					return
-				}
-				slog.Error("fusion queue compute: clear candidates failed", "error", err)
-				h.completeFusionJobFailed(userID, jobID, err.Error())
-				return
-			}
-			lastCandidateCount = 0
-		} else {
-			maxDurationSec, err := h.DB.GetMaxFusionActivityDurationSec(ctx, userID)
-			if err != nil {
-				if isFusionCtxCancelled(ctx, err) {
-					h.completeFusionJobCancelled(jobID)
-					return
-				}
-				slog.Warn("fusion queue compute: load max activity duration failed, computing on demand", "error", err)
-				maxDurationSec = 0
-			}
-
-			h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(len(activityIDs))) //nolint:errcheck
-			if pass > 0 {
-				h.DB.UpdateBackgroundJobProgress(ctx, jobID, 0) //nolint:errcheck
-			}
-
-			seen := make(map[string]bool)
-			var candidates []database.FusionCandidateInsert
-			var transientTier2Err error
-
-			for i, actID := range activityIDs {
-				if ctx.Err() != nil {
-					h.completeFusionJobCancelled(jobID)
-					return
-				}
-
-				matches, err := importer.CheckTier2WithMaxDuration(ctx, h.DB, userID, actID, threshold, timeWindowMin, maxDurationSec)
-				if err != nil {
-					if isFusionCtxCancelled(ctx, err) {
-						h.completeFusionJobCancelled(jobID)
-						return
-					}
-					slog.Warn("fusion queue compute: tier-2 check failed", "id", actID, "error", err)
-					if isTransientFusionTier2Error(err) && transientTier2Err == nil {
-						transientTier2Err = err
-					}
-					continue
-				}
-				for _, c := range matches {
-					actA, actB := c.ActivityIDA, c.ActivityIDB
-					richA, richB := c.FieldRichnessA, c.FieldRichnessB
-					if actA > actB {
-						actA, actB = actB, actA
-						richA, richB = richB, richA
-					}
-					key := actA + ":" + actB
-					if seen[key] {
-						continue
-					}
-					seen[key] = true
-					candidates = append(candidates, database.FusionCandidateInsert{
-						ActivityIDA:    actA,
-						ActivityIDB:    actB,
-						OverlapPercent: c.OverlapPercent,
-						FieldRichnessA: richA,
-						FieldRichnessB: richB,
-						TimeDiffSec:    c.TimeDiffSec,
-					})
-				}
-				h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)) //nolint:errcheck
-			}
-
+		if err := h.runFusionPass(ctx, jobID, userID); err != nil {
 			if ctx.Err() != nil {
 				h.completeFusionJobCancelled(jobID)
 				return
 			}
-
-			if transientTier2Err != nil {
-				// Retry transient DB/network errors within the catch-up budget without
-				// advancing fusion_computed_seq on partial results; non-transient
-				// per-activity errors are logged and skipped above.
-				if pass < maxFusionCatchupPasses {
-					continue
-				}
-				slog.Error("fusion queue compute: persistent transient tier-2 error", "job_id", jobID, "error", transientTier2Err)
-				h.completeFusionJobFailed(userID, jobID, transientTier2Err.Error())
+			if errors.Is(err, database.ErrNotFound) {
+				slog.Info("fusion queue compute: the account no longer exists", "job_id", jobID)
+				h.completeFusionJob(jobID, false, "", database.CompleteJobOptions{SuppressSuccessNotification: true})
 				return
 			}
-
-			newCount, err := h.replaceFusionCandidatesWithRetry(ctx, userID, candidates, currentSeq)
-			if err != nil {
-				if isFusionCtxCancelled(ctx, err) {
-					h.completeFusionJobCancelled(jobID)
-					return
-				}
-				slog.Error("fusion queue compute: replace candidates failed", "error", err)
-				h.completeFusionJobFailed(userID, jobID, err.Error())
-				return
-			}
-			totalNewCandidates += newCount
-			lastCandidateCount = len(candidates)
-
-			// Clique integration: automatically group duplicate cliques into RecordingGroups.
-			if len(candidates) > 0 {
-				if err := h.runCliqueIntegration(ctx, userID, threshold); err != nil {
-					if isFusionCtxCancelled(ctx, err) {
-						h.completeFusionJobCancelled(jobID)
-						return
-					}
-					// Non-fatal: clique integration does not fail the job.
-					slog.Warn("fusion queue compute: clique integration failed", "error", err)
-				}
-			}
+			slog.Error("fusion queue compute: pass failed", "job_id", jobID, "error", err)
+			h.completeFusionJobFailed(userID, jobID, err.Error())
+			return
 		}
 
 		// Re-check staleness in case additional uploads arrived during this run.
 		nextState, err := h.DB.GetFusionCacheState(ctx, userID)
 		if err != nil {
-			if isFusionCtxCancelled(ctx, err) {
+			if ctx.Err() != nil {
 				h.completeFusionJobCancelled(jobID)
 				return
 			}
@@ -613,37 +722,30 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 			followUpDelay = max(debounce, fusionQueueRescheduleSlack)
 			break
 		}
-		currentSeq = nextState.InvalidationSeq
 	}
+
+	// Includes what interrupted passes have stored. The user is notified BEFORE
+	// the job is marked completed, so clients observing completion immediately
+	// see the updated unread count.
+	notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
+	totalNewCandidates, err := h.DB.AnnounceNewFusionCandidates(notifCtx, userID, func(tx pgx.Tx, count int) error {
+		title := fmt.Sprintf("%d possible fusion candidates found", count)
+		if count == 1 {
+			title = "1 possible fusion candidate found"
+		}
+		return database.NotifyUserKeyed(notifCtx, tx, userID, "fusion", title, "",
+			"notifications.fusion.candidatesFound", map[string]any{"count": count})
+	})
+	if err != nil {
+		slog.Warn("fusion queue compute: announce new candidates failed", "user_id", userID, "error", err)
+	}
+	notifCancel()
 
 	slog.Info("fusion queue compute: done",
 		"user_id", userID,
-		"candidates", lastCandidateCount,
 		"new_candidates", totalNewCandidates,
 		"duration", time.Since(start),
 	)
-
-	// Emit the user-facing notification BEFORE marking the job completed so clients
-	// observing completion immediately see the updated unread count.
-	if totalNewCandidates > 0 {
-		fallbackTitle := fmt.Sprintf("%d possible fusion candidates found", totalNewCandidates)
-		if totalNewCandidates == 1 {
-			fallbackTitle = "1 possible fusion candidate found"
-		}
-		notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
-		if err := h.DB.CreateNotificationKeyed(
-			notifCtx,
-			userID,
-			"fusion",
-			fallbackTitle,
-			"",
-			"notifications.fusion.candidatesFound",
-			map[string]any{"count": totalNewCandidates},
-		); err != nil {
-			slog.Warn("fusion queue compute: create candidates notification failed", "user_id", userID, "error", err)
-		}
-		notifCancel()
-	}
 
 	h.completeFusionJob(jobID, false, "", database.CompleteJobOptions{
 		SuppressSuccessNotification: true,
@@ -656,11 +758,19 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 
 // runCliqueIntegration lädt alle Fusion-Kandidatenpaare, baut Cliquen und
 // legt für jede Clique eine RecordingGroup an (oder erweitert eine bestehende).
-func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, threshold float64) error {
+// The pairs in unsettled are left out: their stored coverage may be outdated.
+func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, threshold float64, unsettled []database.FusionPair) error {
 	pairs, err := h.DB.GetAllFusionCandidatePairs(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("load fusion candidate pairs: %w", err)
 	}
+	outdated := make(map[[2]string]bool, len(unsettled))
+	for _, p := range unsettled {
+		outdated[[2]string{p.ActivityIDA, p.ActivityIDB}] = true
+	}
+	pairs = slices.DeleteFunc(pairs, func(p model.PairData) bool {
+		return outdated[[2]string{p.ActivityIDA, p.ActivityIDB}]
+	})
 	if len(pairs) == 0 {
 		return nil
 	}
@@ -788,6 +898,35 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 		}
 	}
 	return nil
+}
+
+// RescanFusionQueue compares all recordings of the user again, also the pairs
+// whose result is stored. Dismissed pairs stay dismissed.
+//
+// POST /api/v1/fusion-queue/rescan
+//
+// Answers 202 {"computing": bool} like GetFusionQueue. A job that is already
+// running does the rescan in its next pass or leaves it to a job that follows;
+// no second one runs at the same time. With
+// fewer than two recordings there is nothing to compare and computing is false.
+func (h *Handler) RescanFusionQueue(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	var state database.FusionCacheState
+	err := h.DB.RequestFusionRescan(r.Context(), userID)
+	if err == nil {
+		state, err = h.DB.GetFusionCacheState(r.Context(), userID)
+	}
+	if err != nil {
+		slog.Error("fusion queue: rescan failed", "user_id", userID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start the rescan", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]bool{
+		"computing": h.triggerFusionQueueCompute(r.Context(), userID, state, true),
+	})
 }
 
 // DismissFusionCandidate markiert ein Fusion-Kandidatenpaar als ignoriert,

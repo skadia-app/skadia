@@ -1564,6 +1564,7 @@
       "photosIndexed": "{{current}} / {{total}} fotos indexadas",
       "photosAnalyzed": "{{current}} / {{total}} fotos analizadas",
       "activities": "{{current}} / {{total}} actividades",
+      "recordingPairs": "{{current}} / {{total}} pares comparados",
       "categories": "{{current}} / {{total}} categorías",
       "tours": "{{current}} / {{total}} tours",
       "tiles": "{{current}} / {{total}} teselas",
@@ -1602,7 +1603,9 @@
       "dataImportPhase": "Importando fase {{phase}}",
       "generic": "Procesando",
       "unknownCode": "Fase desconocida",
-      "valueCheckPreview": "Vista previa"
+      "valueCheckPreview": "Vista previa",
+      "fusionFullCheck": "Comparando todas las grabaciones",
+      "fusionChangeCheck": "Comparando las grabaciones nuevas y modificadas"
     },
     "segmentEntity": "Segmento \"{{name}}\"",
     "segmentFallback": "Segmento",
@@ -11856,9 +11859,12 @@
       "gpsSimilarityPairs": "Pares de similitud GPS",
       "computing": "Calculando...",
       "noGpsPairs": "No se detectaron pares de similitud GPS.",
+      "rescan": "Volver a comparar todas las grabaciones",
       "toasts": {
         "dismissFailedTitle": "No se pudo ignorar",
-        "dismissFailedMessage": "No se pudo ignorar el candidato."
+        "dismissFailedMessage": "No se pudo ignorar el candidato.",
+        "rescanFailedTitle": "Comparación no iniciada",
+        "rescanFailedMessage": "No se pudieron volver a comparar las grabaciones. Inténtalo de nuevo más tarde."
       }
     },
     "fusion": {

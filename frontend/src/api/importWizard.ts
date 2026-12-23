@@ -134,6 +134,11 @@ export async function getFusionQueue(limit = 20, signal?: AbortSignal): Promise<
   return apiClient<FusionQueueResponse>(`/fusion-queue?limit=${limit}`, { signal })
 }
 
+/** Compares all recordings again, not only new and changed ones. */
+export async function rescanFusionQueue(): Promise<Pick<FusionQueueResponse, 'computing'>> {
+  return apiClient<Pick<FusionQueueResponse, 'computing'>>('/fusion-queue/rescan', { method: 'POST' })
+}
+
 export async function dismissFusionCandidate(activityIdA: string, activityIdB: string): Promise<void> {
   return apiClient<void>('/fusion-candidates/dismiss', {
     method: 'POST',

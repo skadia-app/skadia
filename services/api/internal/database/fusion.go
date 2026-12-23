@@ -5,12 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// fusionRefSQL is the condition for an activity a to look for partners: it has
+// GPS and is neither absorbed into a fusion nor the result of one.
+const fusionRefSQL = `a.has_gps = TRUE
+		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
+		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id)`
+
+// fusionEffectiveEndSQL is the stored end of an activity (activitytime), or
+// NULL when the row stores neither an end after the start nor a duration.
+func fusionEffectiveEndSQL(alias string) string {
+	return `NULLIF(` + strings.ReplaceAll(activitytime.StoredEndSQL, "a.", alias+".") + `, ` + alias + `.started_at)`
+}
 
 // GetFusionQueueActivities gibt Aktivitäten eines Users zurück
 // die GPS-Daten haben und noch nicht als Fusion-Quelle oder Merge-Ziel bekannt sind.
@@ -25,13 +39,7 @@ func (db *DB) GetFusionQueueActivities(ctx context.Context, userID string, limit
 		SELECT a.id
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND a.has_gps = TRUE
-		  AND NOT EXISTS (
-		      SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id
-		  )
-		  AND NOT EXISTS (
-		      SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id
-		  )
+		  AND ` + fusionRefSQL + `
 		ORDER BY a.started_at DESC`
 	var rows pgx.Rows
 	var err error
@@ -78,28 +86,15 @@ func FusionTrackIDsOn(ctx context.Context, q Querier, userID, activityID string)
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// GetMaxFusionActivityDurationSec returns the longest effective duration in
-// seconds among a user's GPS activities (using ended_at when ended_at > started_at,
-// otherwise elapsed_time_s when > 0). Callers running FindFusionCandidates across
-// many activities compute this once per run so the candidate query can use a
-// lossless index range scan on (user_id, started_at).
-func (db *DB) GetMaxFusionActivityDurationSec(ctx context.Context, userID string) (int64, error) {
+// maxFusionDurationSec returns the longest effective duration in seconds among
+// a user's GPS activities. It bounds the index range scan of fusionPartnersSQL
+// and does not affect which activities are found.
+func maxFusionDurationSec(ctx context.Context, q Querier, userID string) (int64, error) {
 	var maxSec int64
-	err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(
-			CEIL(MAX(
-				CASE
-					WHEN ended_at IS NOT NULL AND ended_at > started_at
-						THEN EXTRACT(EPOCH FROM (ended_at - started_at))
-					WHEN elapsed_time_s IS NOT NULL AND elapsed_time_s > 0
-						THEN elapsed_time_s::double precision
-					ELSE 0
-				END
-			))::bigint,
-			0
-		)
-		FROM activities
-		WHERE user_id = $1 AND has_gps = TRUE`,
+	err := q.QueryRow(ctx, `
+		SELECT COALESCE(CEIL(MAX(EXTRACT(EPOCH FROM (`+fusionEffectiveEndSQL("a")+` - a.started_at))))::bigint, 0)
+		FROM activities a
+		WHERE a.user_id = $1 AND a.has_gps = TRUE`,
 		userID,
 	).Scan(&maxSec)
 	if err != nil {
@@ -108,104 +103,62 @@ func (db *DB) GetMaxFusionActivityDurationSec(ctx context.Context, userID string
 	return maxSec, nil
 }
 
-// FindFusionCandidates finds GPS activities that temporally overlap with the
-// given activity, or start within timeWindowMin minutes when either activity
-// lacks both a valid ended_at (> started_at) and a positive elapsed_time_s.
+// fusionReferenceSQL selects the columns fusionPartnersSQL reads from ref.
+var fusionReferenceSQL = `
+	SELECT a.id, a.user_id, COALESCE(a.parent_id, a.id) AS recording_id, a.started_at,
+	       ` + fusionEffectiveEndSQL("a") + ` AS eff_end
+	FROM activities a`
+
+// fusionPartnersSQL is the lateral subquery that lists the partners of a row
+// ref (see fusionReferenceSQL): GPS activities that temporally overlap with it,
+// or start within the time window when either side has no effective end.
 // Sport type is intentionally unfiltered because dual-device recordings may log
 // different sport types. Already-merged activities (merged_id) remain eligible
 // so a third device imported later can still be paired; absorbed source
-// activities (source_id) are excluded. Returns up to 10 candidate activity IDs
-// ordered by closest start time.
-func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityID string, timeWindowMin int) ([]string, error) {
-	return db.FindFusionCandidatesWithMaxDuration(ctx, userID, activityID, timeWindowMin, 0)
-}
-
-// FindFusionCandidatesWithMaxDuration behaves like FindFusionCandidates while
-// reusing a precomputed maxDurationSec from GetMaxFusionActivityDurationSec.
-// Passing maxDurationSec <= 0 computes the user's maximum duration on demand.
-func (db *DB) FindFusionCandidatesWithMaxDuration(ctx context.Context, userID string, activityID string, timeWindowMin int, maxDurationSec int64) ([]string, error) {
-	if timeWindowMin <= 0 {
-		timeWindowMin = 30
-	}
-	if maxDurationSec <= 0 {
-		var err error
-		maxDurationSec, err = db.GetMaxFusionActivityDurationSec(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	timeWindowSec := int64(timeWindowMin * 60)
-	var candidateIDs []string
-	rows, err := db.Pool.Query(ctx, `
-        WITH ref AS (
-            SELECT
-                COALESCE(a.parent_id, a.id) AS recording_id,
-                a.user_id,
-                a.started_at,
-                CASE
-                    WHEN a.ended_at IS NOT NULL AND a.ended_at > a.started_at THEN a.ended_at
-                    WHEN a.elapsed_time_s IS NOT NULL AND a.elapsed_time_s > 0
-                        THEN a.started_at + (a.elapsed_time_s * INTERVAL '1 second')
-                    ELSE NULL
-                END AS eff_end
-            FROM activities a
-            WHERE a.id = $1 AND a.user_id = $2
-        ),
-        scoped AS (
-            SELECT
-                b.id,
-                b.started_at,
-                ref.started_at AS ref_started_at,
-                ref.eff_end AS ref_eff_end,
-                CASE
-                    WHEN b.ended_at IS NOT NULL AND b.ended_at > b.started_at THEN b.ended_at
-                    WHEN b.elapsed_time_s IS NOT NULL AND b.elapsed_time_s > 0
-                        THEN b.started_at + (b.elapsed_time_s * INTERVAL '1 second')
-                    ELSE NULL
-                END AS b_eff_end
-            FROM ref
-            JOIN activities b
-              ON b.user_id = ref.user_id
-             -- Never compare a recording with itself, its legs or their siblings.
-             AND COALESCE(b.parent_id, b.id) <> ref.recording_id
-             AND b.has_gps = TRUE
-             -- Lossless index range bounds on (user_id, started_at):
-             -- no activity with duration <= $4 can overlap ref if it started earlier
-             -- than ref.started_at - max($4, $3), and no activity can overlap ref or
-             -- satisfy the fallback window if it started after max(ref.eff_end, ref.started_at + $3).
-             AND b.started_at >= ref.started_at - (GREATEST($4::bigint, $3::bigint) * INTERVAL '1 second')
-             AND b.started_at <= GREATEST(
-                 COALESCE(ref.eff_end, ref.started_at),
-                 ref.started_at + ($3::bigint * INTERVAL '1 second')
-             )
-             AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
-        )
-        SELECT s.id
-        FROM scoped s
-        WHERE (
-            -- Temporal overlap when both activities have a valid effective end timestamp
-            -- (ended_at > started_at, or started_at + elapsed_time_s when elapsed_time_s > 0).
+// activities (source_id) are excluded. It lists up to 10 activities, the
+// closest start time first.
+// $2 is the time window and $3 the result of maxFusionDurationSec, in seconds.
+var fusionPartnersSQL = `
+        SELECT b.id
+        FROM activities b
+        CROSS JOIN LATERAL (SELECT ` + fusionEffectiveEndSQL("b") + ` AS eff_end) s
+        WHERE b.user_id = ref.user_id
+          -- Never compare a recording with itself, its legs or their siblings.
+          AND COALESCE(b.parent_id, b.id) <> ref.recording_id
+          AND b.has_gps = TRUE
+          -- Lossless index range bounds on (user_id, started_at):
+          -- no activity with duration <= $3 can overlap ref if it started earlier
+          -- than ref.started_at - max($3, $2), and no activity can overlap ref or
+          -- satisfy the fallback window if it started after max(ref.eff_end, ref.started_at + $2).
+          AND b.started_at >= ref.started_at - (GREATEST($3::bigint, $2::bigint) * INTERVAL '1 second')
+          AND b.started_at <= GREATEST(
+              COALESCE(ref.eff_end, ref.started_at),
+              ref.started_at + ($2::bigint * INTERVAL '1 second')
+          )
+          AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
+          AND (
+            -- Temporal overlap when both activities have an effective end.
             -- Require at least 25% overlap of the shorter activity AND a minimum absolute
             -- floor (up to 60s, capped at 50% of the shorter activity) to reject sequential
             -- back-to-back recordings with minor clock skew while preserving late-start or
             -- early-battery-drain dual-device recordings regardless of start-time offset.
             (
-                s.ref_eff_end IS NOT NULL
-                AND s.b_eff_end IS NOT NULL
-                AND s.started_at < s.ref_eff_end
-                AND s.b_eff_end > s.ref_started_at
-                AND EXTRACT(EPOCH FROM (LEAST(s.ref_eff_end, s.b_eff_end) - GREATEST(s.ref_started_at, s.started_at)))
+                ref.eff_end IS NOT NULL
+                AND s.eff_end IS NOT NULL
+                AND b.started_at < ref.eff_end
+                AND s.eff_end > ref.started_at
+                AND EXTRACT(EPOCH FROM (LEAST(ref.eff_end, s.eff_end) - GREATEST(ref.started_at, b.started_at)))
                     >= GREATEST(
                         LEAST(
                             60.0,
                             0.5 * LEAST(
-                                EXTRACT(EPOCH FROM (s.ref_eff_end - s.ref_started_at)),
-                                EXTRACT(EPOCH FROM (s.b_eff_end - s.started_at))
+                                EXTRACT(EPOCH FROM (ref.eff_end - ref.started_at)),
+                                EXTRACT(EPOCH FROM (s.eff_end - b.started_at))
                             )
                         ),
                         0.25 * LEAST(
-                            EXTRACT(EPOCH FROM (s.ref_eff_end - s.ref_started_at)),
-                            EXTRACT(EPOCH FROM (s.b_eff_end - s.started_at))
+                            EXTRACT(EPOCH FROM (ref.eff_end - ref.started_at)),
+                            EXTRACT(EPOCH FROM (s.eff_end - b.started_at))
                         )
                     )
             )
@@ -213,30 +166,42 @@ func (db *DB) FindFusionCandidatesWithMaxDuration(ctx context.Context, userID st
             -- Fallback to the start-time window only when either activity lacks both
             -- a valid ended_at and a positive elapsed_time_s.
             (
-                (s.ref_eff_end IS NULL OR s.b_eff_end IS NULL)
-                AND ABS(EXTRACT(EPOCH FROM (s.started_at - s.ref_started_at))) <= $3
+                (ref.eff_end IS NULL OR s.eff_end IS NULL)
+                AND ABS(EXTRACT(EPOCH FROM (b.started_at - ref.started_at))) <= $2
             )
         )
-        ORDER BY ABS(EXTRACT(EPOCH FROM (s.started_at - s.ref_started_at))) ASC, s.id ASC
-        LIMIT 10`,
-		activityID, userID, timeWindowSec, maxDurationSec,
+        ORDER BY ABS(EXTRACT(EPOCH FROM (b.started_at - ref.started_at))) ASC, b.id ASC
+        LIMIT 10`
+
+// FindFusionCandidates lists the partners of one activity by the rule of
+// fusionPartnersSQL. The candidate job lists all pairs at once
+// (LoadFusionPass); this is the reference its tests compare with.
+func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityID string, timeWindowMin int) ([]string, error) {
+	if timeWindowMin <= 0 {
+		timeWindowMin = model.DefaultFusionTimeWindowMin
+	}
+	maxDurationSec, err := maxFusionDurationSec(ctx, db.Pool, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Pool.Query(ctx, `
+		WITH ref AS (`+fusionReferenceSQL+` WHERE a.user_id = $1 AND a.id = $4)
+		SELECT partner.id::text FROM ref CROSS JOIN LATERAL (`+fusionPartnersSQL+`) partner`,
+		userID, int64(timeWindowMin)*60, maxDurationSec, activityID,
 	)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		candidateIDs = append(candidateIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return candidateIDs, nil
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
+
+// fusionPairInOneGroupSQL is the condition for the two activities of the
+// candidate fc to belong to the same recording group. Nothing is left to decide
+// for such a pair.
+const fusionPairInOneGroupSQL = `EXISTS (
+	SELECT 1 FROM recording_group_members ga
+	JOIN recording_group_members gb ON gb.group_id = ga.group_id
+	WHERE ga.activity_id = fc.activity_id_a AND gb.activity_id = fc.activity_id_b)`
 
 // FusionCandidateRow ist das Ergebnis einer GetCachedFusionCandidates-Abfrage,
 // inklusive der zugehörigen Aktivitäts-Metadaten für beide Seiten des Paares.
@@ -275,7 +240,7 @@ type FusionCandidateRow struct {
 	GroupIDB            *string
 }
 
-// FusionCandidateInsert beschreibt einen einzelnen Eintrag für ReplaceFusionCandidates.
+// FusionCandidateInsert holds the values a pass stores for a matching pair.
 type FusionCandidateInsert struct {
 	ActivityIDA    string
 	ActivityIDB    string
@@ -404,16 +369,7 @@ func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limi
 		LEFT JOIN recording_group_members rgm_a ON rgm_a.activity_id = fc.activity_id_a
 		LEFT JOIN recording_group_members rgm_b ON rgm_b.activity_id = fc.activity_id_b
 		WHERE fc.user_id = $1 AND fc.dismissed_at IS NULL
-		-- Exclude candidates where both activities are already in the *same* group.
-		-- NOTE: All three NOT-NULL checks are required — not redundant.
-		-- SQL NULL semantics: (X = NULL) evaluates to NULL, not FALSE.
-		-- Without the rgm_b.group_id IS NOT NULL guard, the case
-		-- (rgm_a.group_id = X, rgm_b.group_id = NULL) would yield
-		-- (true AND NULL) = NULL, NOT NULL = NULL, and WHERE treats
-		-- NULL as FALSE — silently filtering out pairs where one side
-		-- is in a group and the other isn't, which is the legitimate
-		-- Tier-2 edge case we want to show.
-		AND NOT (rgm_a.group_id IS NOT NULL AND rgm_b.group_id IS NOT NULL AND rgm_a.group_id = rgm_b.group_id)
+		AND NOT `+fusionPairInOneGroupSQL+`
 		ORDER BY fc.overlap_percent DESC
 		LIMIT $2`,
 		userID, limit,
@@ -444,33 +400,11 @@ func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limi
 	return result, nil
 }
 
-// canonicalFusionCandidate normalizes a candidate pair so ActivityIDA < ActivityIDB
-// (matching the primary key and DismissFusionCandidate ordering), swapping field
-// richness values when the endpoints are swapped.
-func canonicalFusionCandidate(c FusionCandidateInsert) FusionCandidateInsert {
-	if c.ActivityIDA > c.ActivityIDB {
-		c.ActivityIDA, c.ActivityIDB = c.ActivityIDB, c.ActivityIDA
-		c.FieldRichnessA, c.FieldRichnessB = c.FieldRichnessB, c.FieldRichnessA
-	}
-	return c
-}
-
-// ReplaceFusionCandidates replaces all cached fusion candidates for a user in a
-// single transaction, preserving existing dismissed_at timestamps and monotonically
-// advancing fusion_computed_seq via GREATEST.
-func (db *DB) ReplaceFusionCandidates(ctx context.Context, userID string, candidates []FusionCandidateInsert, computedSeq int64) error {
-	_, err := db.ReplaceFusionCandidatesReturningNewCount(ctx, userID, candidates, computedSeq)
-	return err
-}
-
-// SyncEmptyFusionCandidatesIfUnchanged atomically clears non-dismissed fusion
-// candidates and advances fusion_computed_seq when a user has fewer than two
-// eligible GPS activities, no running fusion_queue_compute job, and no newer
-// invalidation has occurred since expectedInvalidationSeq.
-// Locks users FOR NO KEY UPDATE first and prunes unlocked rows via FOR UPDATE
-// SKIP LOCKED to avoid deadlocking with concurrent DELETE FROM activities.
-// Returns true if the fast-path sync was applied, or false if skipped because
-// state changed concurrently or locked rows prevented a full sync.
+// SyncEmptyFusionCandidatesIfUnchanged applies an empty pass when a user has
+// fewer than two eligible GPS activities, no running fusion_queue_compute job,
+// and no newer invalidation has occurred since expectedInvalidationSeq.
+// Returns true if the cache is computed now, or false if skipped because state
+// changed concurrently or locked rows prevented a full sync.
 func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID string, expectedInvalidationSeq int64) (bool, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -478,25 +412,21 @@ func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID s
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if _, err := tx.Exec(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('fusion_candidates:' || $1, 0))`,
-		userID,
-	); err != nil {
-		return false, fmt.Errorf("acquire fusion_candidates advisory lock: %w", err)
+	if err := lockFusionPassesTx(ctx, tx, userID); err != nil {
+		return false, err
 	}
 
-	var currentInvalidationSeq, currentComputedSeq int64
+	var currentInvalidationSeq int64
 	if err := tx.QueryRow(ctx,
-		`SELECT fusion_invalidation_seq, fusion_computed_seq
-		 FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+		`SELECT fusion_invalidation_seq FROM users WHERE id = $1 FOR NO KEY UPDATE`,
 		userID,
-	).Scan(&currentInvalidationSeq, &currentComputedSeq); err != nil {
+	).Scan(&currentInvalidationSeq); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
 		return false, fmt.Errorf("load user fusion sequence: %w", err)
 	}
-	if currentInvalidationSeq != expectedInvalidationSeq || currentComputedSeq >= expectedInvalidationSeq {
+	if currentInvalidationSeq != expectedInvalidationSeq {
 		return false, nil
 	}
 
@@ -520,9 +450,7 @@ func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID s
 			SELECT 1
 			FROM activities a
 			WHERE a.user_id = $1
-			  AND a.has_gps = TRUE
-			  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
-			  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id)
+			  AND `+fusionRefSQL+`
 			LIMIT 2
 		) s`,
 		userID,
@@ -533,384 +461,25 @@ func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID s
 		return false, nil
 	}
 
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM fusion_candidates fc
-		 WHERE (fc.user_id, fc.activity_id_a, fc.activity_id_b) IN (
-			SELECT fc2.user_id, fc2.activity_id_a, fc2.activity_id_b
-			FROM fusion_candidates fc2
-			WHERE fc2.user_id = $1 AND fc2.dismissed_at IS NULL
-			FOR UPDATE SKIP LOCKED
-		 )`,
-		userID,
-	); err != nil {
-		return false, fmt.Errorf("clear stale fusion candidates: %w", err)
+	outcome, err := applyFusionPassTx(ctx, tx, userID, FusionPass{InvalidationSeq: expectedInvalidationSeq}, nil)
+	if err != nil {
+		return false, err
 	}
-
-	var remainingNonDismissed bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS(
-			SELECT 1 FROM fusion_candidates
-			WHERE user_id = $1 AND dismissed_at IS NULL
-		)`,
-		userID,
-	).Scan(&remainingNonDismissed); err != nil {
-		return false, fmt.Errorf("check remaining fusion candidates: %w", err)
-	}
-	if remainingNonDismissed {
-		if err := tx.Commit(ctx); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-
-	if _, err := tx.Exec(ctx,
-		`UPDATE users SET fusion_computed_seq = GREATEST(fusion_computed_seq, $2) WHERE id = $1`,
-		userID, expectedInvalidationSeq,
-	); err != nil {
-		return false, fmt.Errorf("update fusion_computed_seq: %w", err)
-	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
-	return true, nil
-}
-
-// ReplaceFusionCandidatesReturningNewCount replaces all non-dismissed cached
-// fusion candidates for a user in a single transaction using in-place upserts so
-// existing and concurrent dismissed_at updates survive under READ COMMITTED.
-//
-// Concurrency protocol against concurrent DELETE FROM activities (which locks
-// activities -> fusion_candidates via ON DELETE CASCADE -> users via trigger):
-//  1. Serialize fusion-cache writers per user via pg_advisory_xact_lock and
-//     acquire users FOR NO KEY UPDATE first (aborting as a no-op when
-//     computedSeq < current fusion_computed_seq).
-//  2. Lock referenced activities with FOR KEY SHARE SKIP LOCKED so this
-//     transaction never blocks waiting on a concurrent DELETE holding FOR UPDATE
-//     on an activity while that DELETE waits for users.
-//  3. Prune stale non-dismissed rows strictly via FOR UPDATE SKIP LOCKED so
-//     this transaction never blocks on rows already locked by a concurrent
-//     cascade delete or dismissal.
-//  4. If any referenced activity or stale row was skipped because it was locked
-//     (and still exists in the table), do NOT advance fusion_computed_seq so a
-//     later retry or catch-up pass reconciles the state even if the concurrent
-//     transaction rolls back.
-func (db *DB) ReplaceFusionCandidatesReturningNewCount(ctx context.Context, userID string, candidates []FusionCandidateInsert, computedSeq int64) (int, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	if _, err := tx.Exec(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('fusion_candidates:' || $1, 0))`,
-		userID,
-	); err != nil {
-		return 0, fmt.Errorf("acquire fusion_candidates advisory lock: %w", err)
-	}
-
-	var currentComputedSeq int64
-	if err := tx.QueryRow(ctx,
-		`SELECT fusion_computed_seq FROM users WHERE id = $1 FOR NO KEY UPDATE`,
-		userID,
-	).Scan(&currentComputedSeq); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil
-		}
-		return 0, fmt.Errorf("load user fusion_computed_seq: %w", err)
-	}
-	if computedSeq < currentComputedSeq {
-		return 0, nil
-	}
-
-	type pairKey struct {
-		a string
-		b string
-	}
-
-	// Normalize and deduplicate incoming candidates to canonical (A < B) order.
-	normalized := make([]FusionCandidateInsert, 0, len(candidates))
-	seenIncoming := make(map[pairKey]bool, len(candidates))
-	activityIDSet := make(map[string]bool, len(candidates)*2)
-	for _, raw := range candidates {
-		if raw.ActivityIDA == "" || raw.ActivityIDB == "" || raw.ActivityIDA == raw.ActivityIDB {
-			continue
-		}
-		c := canonicalFusionCandidate(raw)
-		key := pairKey{a: c.ActivityIDA, b: c.ActivityIDB}
-		if seenIncoming[key] {
-			continue
-		}
-		seenIncoming[key] = true
-		normalized = append(normalized, c)
-		activityIDSet[c.ActivityIDA] = true
-		activityIDSet[c.ActivityIDB] = true
-	}
-
-	// Lock surviving referenced activities without blocking on concurrent deletes
-	// (FOR KEY SHARE SKIP LOCKED). If a skipped activity still exists, keep
-	// advanceSeq=false so fusion_computed_seq is not advanced over a skipped pair.
-	advanceSeq := true
-	surviving := make([]FusionCandidateInsert, 0, len(normalized))
-	survivingActIDs := make([]string, 0, len(activityIDSet))
-	if len(activityIDSet) > 0 {
-		actIDs := make([]string, 0, len(activityIDSet))
-		for id := range activityIDSet {
-			actIDs = append(actIDs, id)
-		}
-		slices.Sort(actIDs)
-
-		alive := make(map[string]bool, len(actIDs))
-		aRows, err := tx.Query(ctx,
-			`SELECT id FROM activities
-			 WHERE user_id = $1 AND id = ANY($2)
-			 ORDER BY id ASC
-			 FOR KEY SHARE SKIP LOCKED`,
-			userID, actIDs,
-		)
-		if err != nil {
-			return 0, fmt.Errorf("lock candidate activities: %w", err)
-		}
-		for aRows.Next() {
-			var id string
-			if err := aRows.Scan(&id); err != nil {
-				aRows.Close()
-				return 0, fmt.Errorf("scan candidate activity id: %w", err)
-			}
-			alive[id] = true
-		}
-		if err := aRows.Err(); err != nil {
-			aRows.Close()
-			return 0, fmt.Errorf("iterate candidate activity ids: %w", err)
-		}
-		aRows.Close()
-
-		if len(alive) < len(actIDs) {
-			missingIDs := make([]string, 0, len(actIDs)-len(alive))
-			for _, id := range actIDs {
-				if !alive[id] {
-					missingIDs = append(missingIDs, id)
-				}
-			}
-			var lockedButPresent bool
-			if err := tx.QueryRow(ctx,
-				`SELECT EXISTS(
-					SELECT 1 FROM activities WHERE user_id = $1 AND id = ANY($2)
-				)`,
-				userID, missingIDs,
-			).Scan(&lockedButPresent); err != nil {
-				return 0, fmt.Errorf("check skipped candidate activities: %w", err)
-			}
-			if lockedButPresent {
-				advanceSeq = false
-			}
-		}
-
-		seenSurvivingAct := make(map[string]bool, len(alive))
-		for _, c := range normalized {
-			if alive[c.ActivityIDA] && alive[c.ActivityIDB] {
-				surviving = append(surviving, c)
-				if !seenSurvivingAct[c.ActivityIDA] {
-					seenSurvivingAct[c.ActivityIDA] = true
-					survivingActIDs = append(survivingActIDs, c.ActivityIDA)
-				}
-				if !seenSurvivingAct[c.ActivityIDB] {
-					seenSurvivingAct[c.ActivityIDB] = true
-					survivingActIDs = append(survivingActIDs, c.ActivityIDB)
-				}
-			}
-		}
-	}
-
-	existingKeys := make(map[pairKey]bool)
-	rows, err := tx.Query(ctx,
-		`SELECT activity_id_a, activity_id_b
-		 FROM fusion_candidates
-		 WHERE user_id = $1`,
-		userID,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("load existing fusion candidates: %w", err)
-	}
-	for rows.Next() {
-		var a, b string
-		if err := rows.Scan(&a, &b); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("scan existing fusion candidate: %w", err)
-		}
-		if a > b {
-			a, b = b, a
-		}
-		existingKeys[pairKey{a: a, b: b}] = true
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, fmt.Errorf("iterate existing fusion candidates: %w", err)
-	}
-	rows.Close()
-
-	// Look up current recording-group memberships for surviving candidate activities
-	// so pairs already belonging to the same recording group are not counted as new.
-	groupByActivity := make(map[string]string, len(survivingActIDs))
-	if len(survivingActIDs) > 0 {
-		gRows, err := tx.Query(ctx,
-			`SELECT activity_id, group_id
-			 FROM recording_group_members
-			 WHERE activity_id = ANY($1)`,
-			survivingActIDs,
-		)
-		if err != nil {
-			return 0, fmt.Errorf("load recording group memberships: %w", err)
-		}
-		for gRows.Next() {
-			var actID, groupID string
-			if err := gRows.Scan(&actID, &groupID); err != nil {
-				gRows.Close()
-				return 0, fmt.Errorf("scan recording group membership: %w", err)
-			}
-			groupByActivity[actID] = groupID
-		}
-		if err := gRows.Err(); err != nil {
-			gRows.Close()
-			return 0, fmt.Errorf("iterate recording group memberships: %w", err)
-		}
-		gRows.Close()
-	}
-
-	// Upsert surviving candidates in place so dismissed_at is never cleared and
-	// concurrent DismissFusionCandidate updates are not lost to PG EvalPlanQual.
-	newCandidatesCount := 0
-	if len(surviving) > 0 {
-		batch := &pgx.Batch{}
-		keepA := make([]string, len(surviving))
-		keepB := make([]string, len(surviving))
-		for i, c := range surviving {
-			keepA[i] = c.ActivityIDA
-			keepB[i] = c.ActivityIDB
-			key := pairKey{a: c.ActivityIDA, b: c.ActivityIDB}
-			if !existingKeys[key] {
-				ga := groupByActivity[c.ActivityIDA]
-				gb := groupByActivity[c.ActivityIDB]
-				if ga == "" || ga != gb {
-					newCandidatesCount++
-				}
-			}
-			batch.Queue(
-				`INSERT INTO fusion_candidates
-					(user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec, computed_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-				ON CONFLICT (user_id, activity_id_a, activity_id_b) DO UPDATE
-				SET overlap_percent  = EXCLUDED.overlap_percent,
-				    field_richness_a = EXCLUDED.field_richness_a,
-				    field_richness_b = EXCLUDED.field_richness_b,
-				    time_diff_sec    = EXCLUDED.time_diff_sec,
-				    computed_at      = NOW()`,
-				userID, c.ActivityIDA, c.ActivityIDB, c.OverlapPercent, c.FieldRichnessA, c.FieldRichnessB, c.TimeDiffSec,
-			)
-		}
-		br := tx.SendBatch(ctx, batch)
-		for i := range surviving {
-			if _, err := br.Exec(); err != nil {
-				br.Close() //nolint:errcheck
-				return 0, fmt.Errorf("upsert fusion candidate %d: %w", i, err)
-			}
-		}
-		if err := br.Close(); err != nil {
-			return 0, fmt.Errorf("close batch: %w", err)
-		}
-
-		// Delete stale non-dismissed rows using FOR UPDATE SKIP LOCKED so we never
-		// deadlock with a concurrent ON DELETE CASCADE from activities.
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM fusion_candidates fc
-			 WHERE (fc.user_id, fc.activity_id_a, fc.activity_id_b) IN (
-			     SELECT fc2.user_id, fc2.activity_id_a, fc2.activity_id_b
-			     FROM fusion_candidates fc2
-			     WHERE fc2.user_id = $1
-			       AND fc2.dismissed_at IS NULL
-			       AND NOT EXISTS (
-			           SELECT 1
-			           FROM unnest($2::uuid[], $3::uuid[]) AS keep(a, b)
-			           WHERE keep.a = fc2.activity_id_a AND keep.b = fc2.activity_id_b
-			       )
-			     FOR UPDATE SKIP LOCKED
-			 )`,
-			userID, keepA, keepB,
-		); err != nil {
-			return 0, fmt.Errorf("prune stale fusion candidates: %w", err)
-		}
-
-		if advanceSeq {
-			var skippedStale bool
-			if err := tx.QueryRow(ctx,
-				`SELECT EXISTS(
-					SELECT 1
-					FROM fusion_candidates fc
-					WHERE fc.user_id = $1
-					  AND fc.dismissed_at IS NULL
-					  AND NOT EXISTS (
-					      SELECT 1
-					      FROM unnest($2::uuid[], $3::uuid[]) AS keep(a, b)
-					      WHERE keep.a = fc.activity_id_a AND keep.b = fc.activity_id_b
-					  )
-				)`,
-				userID, keepA, keepB,
-			).Scan(&skippedStale); err != nil {
-				return 0, fmt.Errorf("check skipped stale fusion candidates: %w", err)
-			}
-			if skippedStale {
-				advanceSeq = false
-			}
-		}
-	} else {
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM fusion_candidates fc
-			 WHERE (fc.user_id, fc.activity_id_a, fc.activity_id_b) IN (
-			     SELECT fc2.user_id, fc2.activity_id_a, fc2.activity_id_b
-			     FROM fusion_candidates fc2
-			     WHERE fc2.user_id = $1 AND fc2.dismissed_at IS NULL
-			     FOR UPDATE SKIP LOCKED
-			 )`,
-			userID,
-		); err != nil {
-			return 0, fmt.Errorf("clear non-dismissed fusion candidates: %w", err)
-		}
-		if advanceSeq {
-			var skippedStale bool
-			if err := tx.QueryRow(ctx,
-				`SELECT EXISTS(
-					SELECT 1 FROM fusion_candidates
-					WHERE user_id = $1 AND dismissed_at IS NULL
-				)`,
-				userID,
-			).Scan(&skippedStale); err != nil {
-				return 0, fmt.Errorf("check remaining fusion candidates: %w", err)
-			}
-			if skippedStale {
-				advanceSeq = false
-			}
-		}
-	}
-
-	if advanceSeq {
-		if _, err := tx.Exec(ctx,
-			`UPDATE users SET fusion_computed_seq = GREATEST(fusion_computed_seq, $2) WHERE id = $1`,
-			userID, computedSeq,
-		); err != nil {
-			return 0, fmt.Errorf("update fusion_computed_seq: %w", err)
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-	return newCandidatesCount, nil
+	return outcome.Complete, nil
 }
 
 // InvalidateFusionCache increments fusion_invalidation_seq and updates
-// fusion_invalidated_at with wall-clock time for a user.
+// fusion_invalidated_at with wall-clock time for a user. The next pass finds
+// out itself which pairs changed; use RequestFusionRescan to compare all.
 func (db *DB) InvalidateFusionCache(ctx context.Context, userID string) error {
-	_, err := db.Pool.Exec(ctx,
+	return invalidateFusionCacheOn(ctx, db.Pool, userID)
+}
+
+func invalidateFusionCacheOn(ctx context.Context, q Querier, userID string) error {
+	_, err := q.Exec(ctx,
 		`UPDATE users
 		 SET fusion_invalidation_seq = fusion_invalidation_seq + 1,
 		     fusion_invalidated_at = clock_timestamp()
@@ -921,6 +490,30 @@ func (db *DB) InvalidateFusionCache(ctx context.Context, userID string) error {
 		return fmt.Errorf("invalidate fusion cache: %w", err)
 	}
 	return nil
+}
+
+// RequestFusionRescan invalidates the cache like InvalidateFusionCache and
+// makes the next pass compare every pair again. A pass that is running does so
+// in a catch-up pass; only the comparisons it is storing right now count as
+// done.
+func (db *DB) RequestFusionRescan(ctx context.Context, userID string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// The users row first and no wait for the rows of an activity that is
+		// being deleted: that transaction holds them and then needs the users row.
+		if err := invalidateFusionCacheOn(ctx, tx, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM fusion_pair_checks
+			 WHERE ctid = ANY (ARRAY(
+			     SELECT ctid FROM fusion_pair_checks WHERE user_id = $1 FOR UPDATE SKIP LOCKED
+			 ))`,
+			userID,
+		); err != nil {
+			return fmt.Errorf("forget compared fusion pairs: %w", err)
+		}
+		return nil
+	})
 }
 
 // DeleteFusionCandidatesForActivity löscht alle gecachten Kandidatenpaare

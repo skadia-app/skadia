@@ -2,10 +2,12 @@ package database
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -71,7 +73,61 @@ func TestGetFusionCacheState_NewAndNonexistentUserNotStale(t *testing.T) {
 	}
 }
 
-func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonicSeq(t *testing.T) {
+// applyFusionMatches runs a pass that listed and compared exactly these matching
+// pairs and returns the number of new candidates.
+func applyFusionMatches(ctx context.Context, db *DB, userID string, seq int64, matches ...FusionCandidateInsert) (int, error) {
+	pass := FusionPass{InvalidationSeq: seq}
+	var results []FusionPairResult
+	for _, m := range matches {
+		pair := FusionPair{ActivityIDA: m.ActivityIDA, ActivityIDB: m.ActivityIDB, Fingerprint: "test"}
+		pass.Pairs = append(pass.Pairs, pair)
+		results = append(results, FusionPairResult{Pair: pair, Candidate: &m})
+	}
+	if err := db.StoreFusionResults(ctx, userID, pass, results); err != nil {
+		return 0, err
+	}
+	if _, err := db.ApplyFusionPass(ctx, userID, pass, nil); err != nil {
+		return 0, err
+	}
+	return db.AnnounceNewFusionCandidates(ctx, userID, func(pgx.Tx, int) error { return nil })
+}
+
+// Candidates of a notification that could not be stored are announced by the
+// next job.
+func TestAnnounceNewFusionCandidates_FailedNotification(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := t.Context()
+	userID := seedFusionTestUser(t, pool)
+	now := time.Now().UTC().Truncate(time.Second)
+	end := now.Add(30 * time.Minute)
+	low, high := seedFusionTestActivity(t, pool, userID, now, &end, true), seedFusionTestActivity(t, pool, userID, now, &end, true)
+	if low > high {
+		low, high = high, low
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec, announced)
+		 VALUES ($1, $2, $3, 90, 1, 1, 0, false)`, userID, low, high); err != nil {
+		t.Fatal(err)
+	}
+
+	errNotify := errors.New("not stored")
+	if _, err := db.AnnounceNewFusionCandidates(ctx, userID, func(pgx.Tx, int) error { return errNotify }); !errors.Is(err, errNotify) {
+		t.Fatalf("error = %v, want that of the notification", err)
+	}
+	for _, want := range []int{1, 0} {
+		notified := 0
+		n, err := db.AnnounceNewFusionCandidates(ctx, userID, func(_ pgx.Tx, count int) error {
+			notified = count
+			return nil
+		})
+		if err != nil || n != want || notified != want {
+			t.Errorf("announced %d, notified of %d, %v, want %d", n, notified, err, want)
+		}
+	}
+}
+
+func TestApplyFusionPass_PreservesDismissedAndMonotonicSeq(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
 	ctx := context.Background()
@@ -83,23 +139,22 @@ func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonic
 	act2 := seedFusionTestActivity(t, pool, userID, now.Add(time.Minute), &end, true)
 	act3 := seedFusionTestActivity(t, pool, userID, now.Add(2*time.Minute), &end, true)
 
-	// Pass endpoints in non-canonical order (high, low) to verify normalization.
-	high, low := act1, act2
-	if high < low {
-		high, low = low, high
+	low, high := act1, act2
+	if low > high {
+		low, high = high, low
 	}
 
 	// First discovery: 1 new candidate.
-	newCount, err := db.ReplaceFusionCandidatesReturningNewCount(ctx, userID, []FusionCandidateInsert{
-		{
-			ActivityIDA:    high,
-			ActivityIDB:    low,
+	newCount, err := applyFusionMatches(ctx, db, userID, 5,
+		FusionCandidateInsert{
+			ActivityIDA:    low,
+			ActivityIDB:    high,
 			OverlapPercent: 92.5,
-			FieldRichnessA: 7,
-			FieldRichnessB: 4,
+			FieldRichnessA: 4,
+			FieldRichnessB: 7,
 			TimeDiffSec:    60,
 		},
-	}, 5)
+	)
 	if err != nil {
 		t.Fatalf("first replace: %v", err)
 	}
@@ -107,7 +162,6 @@ func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonic
 		t.Fatalf("first newCount = %d, want 1", newCount)
 	}
 
-	// Verify canonical ordering and swapped richness stored in DB.
 	var storedA, storedB string
 	var richA, richB int
 	if err := pool.QueryRow(ctx,
@@ -131,7 +185,7 @@ func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonic
 		t.Fatalf("dismiss candidate: %v", err)
 	}
 
-	newCount, err = db.ReplaceFusionCandidatesReturningNewCount(ctx, userID, nil, 3)
+	newCount, err = applyFusionMatches(ctx, db, userID, 3)
 	if err != nil {
 		t.Fatalf("stale-seq nil replace: %v", err)
 	}
@@ -148,7 +202,7 @@ func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonic
 		t.Fatalf("query dismissed_at after stale replace: %v", err)
 	}
 	if dismissedAt == nil {
-		t.Fatal("dismissed_at was cleared by ReplaceFusionCandidates, want preserved")
+		t.Fatal("dismissed_at was cleared by ApplyFusionPass, want preserved")
 	}
 
 	// GetAllFusionCandidatePairs (used by clique integration) must exclude dismissed pairs.
@@ -175,11 +229,11 @@ func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonic
 		t.Fatalf("CreateRecordingGroup: %v", err)
 	}
 	missingActID := uuid.NewString()
-	newCount, err = db.ReplaceFusionCandidatesReturningNewCount(ctx, userID, []FusionCandidateInsert{
-		{ActivityIDA: low, ActivityIDB: high, OverlapPercent: 92.5},
-		{ActivityIDA: act2, ActivityIDB: act3, OverlapPercent: 95.0},
-		{ActivityIDA: act1, ActivityIDB: missingActID, OverlapPercent: 99.0},
-	}, 6)
+	newCount, err = applyFusionMatches(ctx, db, userID, 6,
+		FusionCandidateInsert{ActivityIDA: low, ActivityIDB: high, OverlapPercent: 92.5},
+		FusionCandidateInsert{ActivityIDA: min(act2, act3), ActivityIDB: max(act2, act3), OverlapPercent: 95.0},
+		FusionCandidateInsert{ActivityIDA: min(act1, missingActID), ActivityIDB: max(act1, missingActID), OverlapPercent: 99.0},
+	)
 	if err != nil {
 		t.Fatalf("third replace: %v", err)
 	}
@@ -188,7 +242,7 @@ func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonic
 	}
 
 	// Empty recompute at seq 7 must preserve dismissed rows while clearing non-dismissed rows.
-	if _, err := db.ReplaceFusionCandidatesReturningNewCount(ctx, userID, nil, 7); err != nil {
+	if _, err := applyFusionMatches(ctx, db, userID, 7); err != nil {
 		t.Fatalf("fourth replace (empty): %v", err)
 	}
 	var remainingTotal, remainingNonDismissed int
@@ -204,7 +258,7 @@ func TestReplaceFusionCandidatesReturningNewCount_PreservesDismissedAndMonotonic
 	}
 }
 
-func TestReplaceFusionCandidatesReturningNewCount_SkipsLockedActivityWithoutAdvancingSeq(t *testing.T) {
+func TestApplyFusionPass_SkipsLockedActivityWithoutAdvancingSeq(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
 	ctx := context.Background()
@@ -231,16 +285,16 @@ func TestReplaceFusionCandidatesReturningNewCount_SkipsLockedActivityWithoutAdva
 		t.Fatalf("lock act2 FOR UPDATE: %v", err)
 	}
 
-	// ReplaceFusionCandidatesReturningNewCount must NOT block/deadlock, must skip
+	// ApplyFusionPass must NOT block/deadlock, must skip
 	// the locked pair, and must NOT advance fusion_computed_seq so a rollback of
 	// lockTx cannot lose the candidate.
 	replaceCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	newCount, err := db.ReplaceFusionCandidatesReturningNewCount(replaceCtx, userID, []FusionCandidateInsert{
-		{ActivityIDA: act1, ActivityIDB: act2, OverlapPercent: 95.0},
-	}, stateBefore.InvalidationSeq)
+	newCount, err := applyFusionMatches(replaceCtx, db, userID, stateBefore.InvalidationSeq,
+		FusionCandidateInsert{ActivityIDA: min(act1, act2), ActivityIDB: max(act1, act2), OverlapPercent: 95.0},
+	)
 	if err != nil {
-		t.Fatalf("ReplaceFusionCandidatesReturningNewCount under activity lock: %v", err)
+		t.Fatalf("ApplyFusionPass under activity lock: %v", err)
 	}
 	if newCount != 0 {
 		t.Fatalf("newCount with locked activity = %d, want 0", newCount)
@@ -259,9 +313,9 @@ func TestReplaceFusionCandidatesReturningNewCount_SkipsLockedActivityWithoutAdva
 	if err := lockTx.Rollback(ctx); err != nil {
 		t.Fatalf("rollback lock tx: %v", err)
 	}
-	newCount, err = db.ReplaceFusionCandidatesReturningNewCount(ctx, userID, []FusionCandidateInsert{
-		{ActivityIDA: act1, ActivityIDB: act2, OverlapPercent: 95.0},
-	}, stateBefore.InvalidationSeq)
+	newCount, err = applyFusionMatches(ctx, db, userID, stateBefore.InvalidationSeq,
+		FusionCandidateInsert{ActivityIDA: min(act1, act2), ActivityIDB: max(act1, act2), OverlapPercent: 95.0},
+	)
 	if err != nil {
 		t.Fatalf("replace after rollback: %v", err)
 	}

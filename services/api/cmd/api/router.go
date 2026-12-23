@@ -882,6 +882,7 @@ func mountAPIRoutes(
 
 			// Fusion Queue (Tier-2 GPS-Similarity)
 			r.Get("/fusion-queue", h.GetFusionQueue)
+			r.Post("/fusion-queue/rescan", h.RescanFusionQueue)
 			r.Post("/fusion-candidates/dismiss", h.DismissFusionCandidate)
 
 			// Recording Groups

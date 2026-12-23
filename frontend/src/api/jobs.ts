@@ -118,6 +118,9 @@ export interface ActiveJob {
     | `data_import_phase_${number}`
     // Value re-check dry run, set at insert (source: handler/lease_jobs.go)
     | 'value_check_preview'
+    // Fusion candidate passes (source: database/fusion_pass.go)
+    | 'fusion_full_check'
+    | 'fusion_change_check'
     // Dynamic: BRouter preprocessing steps e.g. brouter_OsmFastCutter (source: osm/brouter.go)
     | `brouter_${string}`
     // Dynamic: per-region import progress e.g. region_1_europe (source: handler/osm_import.go)
