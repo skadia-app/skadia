@@ -7148,6 +7148,7 @@
       "limitInput": "Limit ({{unit}})",
       "positiveLimit": "Enter a limit greater than zero.",
       "missingPosition": "Choose a position.",
+      "missingSpeeds": "Enter the number of speeds of {{name}}.",
       "every": "Every {{limit}}",
       "noLimit": "No change interval set",
       "members": "Chains taking turns",
@@ -7186,7 +7187,14 @@
         "mountedOn": "Mounted on {{name}}",
         "presumedOn": "Presumably on {{name}}",
         "inAssembly": "Part of the assembly {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Number of speeds not confirmed yet"
+      },
+      "speedField": "Speeds",
+      "speedsFor": "Number of speeds of {{name}}",
+      "speedStored": "Will be saved with the part.",
+      "speedStoredDrive": "The drivetrain runs {{drive}}-speed. Will be saved with the part."
     },
     "care": {
       "title": "Maintenance plan",

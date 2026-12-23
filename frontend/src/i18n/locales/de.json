@@ -7148,6 +7148,7 @@
       "limitInput": "Grenze ({{unit}})",
       "positiveLimit": "Gib eine Grenze größer als null ein.",
       "missingPosition": "Wähle eine Position.",
+      "missingSpeeds": "Trag noch die Gangzahl von {{name}} ein.",
       "every": "Alle {{limit}}",
       "noLimit": "Kein Wechselintervall festgelegt",
       "members": "Ketten im Wechsel",
@@ -7186,7 +7187,14 @@
         "mountedOn": "Montiert an {{name}}",
         "presumedOn": "Vermutlich an {{name}}",
         "inAssembly": "Gehört zur Baugruppe {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Gangzahl noch nicht bestätigt"
+      },
+      "speedField": "Gangzahl",
+      "speedsFor": "Gangzahl von {{name}}",
+      "speedStored": "Wird am Teil gespeichert.",
+      "speedStoredDrive": "Gefahren wird {{drive}}-fach. Wird am Teil gespeichert."
     },
     "care": {
       "title": "Wartungsplan",

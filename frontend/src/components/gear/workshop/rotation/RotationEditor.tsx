@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
@@ -10,13 +10,19 @@ import { NumberField } from '../NumberField'
 import { brandModelName } from '../identityCodes'
 import { partPositionLabel, partStateLabel } from '../partPresentation'
 import { secondaryClass, inputClass, CareForm } from '../controls'
+import { SpeedField } from './SpeedField'
 import type { RotationProps } from './types'
 import type { RotationGroup, RotationView, WorkshopRow } from '@/api/workshop'
 import {
+  driveSpeeds,
   groupSettings,
   holderText,
+  missesSpeeds,
+  partSpeeds,
   rotationEligiblePart,
   rotationPlace,
+  speedMisfit,
+  typedSpeeds,
   type RotationLock,
   type RotationPlace,
 } from './rotationModel'
@@ -43,7 +49,8 @@ interface RotationEditorProps {
   /** What the form starts with instead of the current settings. */
   draft?: Partial<RotationGroup>
   onClose: () => void
-  onSave: (value: Omit<RotationGroup, 'createdAt'>) => void
+  /** The group, and the numbers of speeds to record on its parts. */
+  onSave: (value: Omit<RotationGroup, 'createdAt'>, speeds: readonly { partId: string; speeds: number }[]) => void
 }
 
 export function RotationEditor({
@@ -76,6 +83,7 @@ export function RotationEditor({
   const [memberIds, setMemberIds] = useState([...(initial.memberIds ?? []), ...joining])
   const [explicit, setExplicit] = useState(!!initial.order?.length)
   const [order, setOrder] = useState([...(initial.order ?? initial.memberIds ?? []), ...joining])
+  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
   const [metric, setMetric] = useState<RotationMetric>(initial.interval?.metric ?? 'distance_m')
   const [hasLimit, setHasLimit] = useState(!!initial.interval || !!intervalOnly)
   const originalLimit = (candidate: RotationMetric) =>
@@ -100,11 +108,31 @@ export function RotationEditor({
   )
   const rows = new Map(inventory.filter(row => row.target.kind === 'part').map(part => [part.target.id, part]))
   const label = (id: string) => labels.get(id) ?? t('workshop.parts.unnamedPart')
+  const asksSpeeds = (id: string) => missesSpeeds(schema, rows.get(id), currentSlot)
+  function speedsOf(id: string) {
+    const part = rows.get(id)
+    return part && (partSpeeds(schema, part) ?? (asksSpeeds(id) ? typedSpeeds(typed[id]) : undefined))
+  }
+  const drive = driveSpeeds(
+    gear,
+    currentSlot,
+    memberIds.map(id => ({ speeds: speedsOf(id), mounted: rows.get(id)?.today.gearId === gearId })),
+  )
+  // Members the group already had may stay as they are; only a new one must fit.
   const isNew = (id: string) => !group?.memberIds.includes(id)
+  const misfit = (id: string) => speedMisfit(speedsOf(id), drive, t)
+  const missesOwnSpeeds = (id: string) => asksSpeeds(id) && typedSpeeds(typed[id]) === undefined
+  const unfit = intervalOnly
+    ? undefined
+    : memberIds.find(id => (isNew(id) || !!typed[id]) && (missesOwnSpeeds(id) || !!misfit(id)))
   /** What keeps the group from being saved. */
   function problem() {
     if (!position) return t('workshop.rotation.missingPosition')
     if (!validLimit) return t('workshop.rotation.positiveLimit')
+    if (!unfit) return undefined
+    return missesOwnSpeeds(unfit)
+      ? t('workshop.rotation.missingSpeeds', { name: label(unfit) })
+      : `${label(unfit)}: ${misfit(unfit)}`
   }
   const candidates: Candidate[] = [
     ...inventory
@@ -183,18 +211,24 @@ export function RotationEditor({
           event.preventDefault()
           if (problem()) return
           const interval = hasLimit ? { metric, limit: canonicalLimit } : undefined
-          if (group && intervalOnly) onSave({ ...groupSettings(group), interval })
+          if (group && intervalOnly) onSave({ ...groupSettings(group), interval }, [])
           else
-            onSave({
-              id: group?.id ?? '',
-              gearId,
-              position,
-              legacy: group?.legacy,
-              name: name.trim() || undefined,
-              memberIds,
-              order: explicit && memberIds.length ? order : undefined,
-              interval,
-            })
+            onSave(
+              {
+                id: group?.id ?? '',
+                gearId,
+                position,
+                legacy: group?.legacy,
+                name: name.trim() || undefined,
+                memberIds,
+                order: explicit && memberIds.length ? order : undefined,
+                interval,
+              },
+              memberIds.flatMap(id => {
+                const speeds = asksSpeeds(id) && typedSpeeds(typed[id])
+                return speeds ? [{ partId: id, speeds }] : []
+              }),
+            )
         }}
       >
         {!intervalOnly && (
@@ -288,10 +322,15 @@ export function RotationEditor({
                       {list.map(candidate => {
                         const { id, part, lock } = candidate
                         const checked = memberIds.includes(id)
+                        const speeds = part && partSpeeds(schema, part)
+                        const wrong = misfit(id)
                         const facts = [
                           part && brandModelName(part),
+                          speeds !== undefined && !wrong && t('workshop.rotation.join.speeds', { count: speeds }),
                           otherGroups.has(id) && t('workshop.rotation.memberOf', { group: otherGroups.get(id) }),
                           whereabouts(candidate),
+                          wrong,
+                          asksSpeeds(id) && t('workshop.rotation.reservation.unknownSpeed'),
                         ].filter(Boolean)
                         return (
                           <MemberChoice
@@ -299,9 +338,19 @@ export function RotationEditor({
                             name={label(id)}
                             facts={facts.join(' · ')}
                             checked={checked}
-                            locked={!checked && isNew(id) && !!lock}
+                            locked={!checked && isNew(id) && (!!lock || !!wrong)}
                             onToggle={() => toggleMember(id)}
-                          />
+                          >
+                            {checked && asksSpeeds(id) && (
+                              <SpeedField
+                                name={label(id)}
+                                value={typed[id] ?? ''}
+                                drive={drive}
+                                required={isNew(id)}
+                                onChange={value => setTyped(previous => ({ ...previous, [id]: value }))}
+                              />
+                            )}
+                          </MemberChoice>
                         )
                       })}
                     </ul>
@@ -375,17 +424,19 @@ function MemberChoice({
   checked,
   locked,
   onToggle,
+  children,
 }: {
   name: string
   facts: string
   checked: boolean
   locked: boolean
   onToggle: () => void
+  children?: ReactNode
 }) {
   const id = useId()
   return (
-    <li className="py-2 text-sm">
-      <label className={`flex min-w-0 items-start gap-2 ${locked ? '' : 'cursor-pointer'}`}>
+    <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-2 text-sm">
+      <label className={`flex min-w-0 flex-1 basis-56 items-start gap-2 ${locked ? '' : 'cursor-pointer'}`}>
         <input
           type="checkbox"
           checked={checked}
@@ -406,6 +457,7 @@ function MemberChoice({
           )}
         </span>
       </label>
+      {children}
     </li>
   )
 }

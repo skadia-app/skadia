@@ -7148,6 +7148,7 @@
       "limitInput": "Limite ({{unit}})",
       "positiveLimit": "Saisis une limite supérieure à zéro.",
       "missingPosition": "Choisis une position.",
+      "missingSpeeds": "Indique encore le nombre de vitesses de {{name}}.",
       "every": "Tous les {{limit}}",
       "noLimit": "Aucun intervalle de remplacement défini",
       "members": "Chaînes en alternance",
@@ -7186,7 +7187,14 @@
         "mountedOn": "Montée sur {{name}}",
         "presumedOn": "Probablement sur {{name}}",
         "inAssembly": "Fait partie de l’ensemble {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Nombre de vitesses pas encore confirmé"
+      },
+      "speedField": "Vitesses",
+      "speedsFor": "Nombre de vitesses de {{name}}",
+      "speedStored": "Sera enregistré avec la pièce.",
+      "speedStoredDrive": "La transmission a {{drive}} vitesses. Sera enregistré avec la pièce."
     },
     "care": {
       "title": "Plan d’entretien",

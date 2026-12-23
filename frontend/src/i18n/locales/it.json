@@ -7148,6 +7148,7 @@
       "limitInput": "Limite ({{unit}})",
       "positiveLimit": "Inserisci un limite maggiore di zero.",
       "missingPosition": "Scegli una posizione.",
+      "missingSpeeds": "Inserisci il numero di velocità di {{name}}.",
       "every": "Ogni {{limit}}",
       "noLimit": "Nessun intervallo di sostituzione impostato",
       "members": "Catene a rotazione",
@@ -7186,7 +7187,14 @@
         "mountedOn": "Montata su {{name}}",
         "presumedOn": "Probabilmente su {{name}}",
         "inAssembly": "Fa parte del gruppo {{name}}"
-      }
+      },
+      "reservation": {
+        "unknownSpeed": "Numero di velocità non ancora confermato"
+      },
+      "speedField": "Velocità",
+      "speedsFor": "Numero di velocità di {{name}}",
+      "speedStored": "Verrà salvato con il componente.",
+      "speedStoredDrive": "La trasmissione ha {{drive}} velocità. Verrà salvato con il componente."
     },
     "care": {
       "title": "Piano di manutenzione",
