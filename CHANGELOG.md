@@ -45,6 +45,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Sport type conflicts and possible duplicates in the import queue show the activity they are about: title, date, place, key figures such as distance, duration, pace, heart rate or power, and the shape of the track. A conflict also names the sport stored now, and the dialog shows the same summary. The activity opens in a new tab, and the date of the import is labelled as such. `GET /api/v1/import-queue` contains the summary in the new field `activity_summary`.
 - You can look at a PDF in the import queue before you choose its type and the gear it belongs to.
 - The import queue can be filtered by type, with the number of entries of each, and sorted by the date of the import or of the activity.
+- Sport type conflicts in which both sources fit the stored sport are marked in the import queue, and one button closes all of them after a confirmation; the activities keep their sport. In the API these entries have `settled: true` in `GET /api/v1/import-queue`, and `POST /api/v1/import-queue/resolve-settled` closes them and returns their number in `resolved`.
 
 ### Changed
 

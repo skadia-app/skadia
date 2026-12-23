@@ -11,6 +11,7 @@ import {
   deleteQueueItem,
   resolvePdfQueueItem,
   downloadQueueFile,
+  resolveSettledSportConflicts,
   type ImportQueueItem,
 } from '@/api/importQueue'
 import { fetchGear } from '@/api/gear'
@@ -37,6 +38,7 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
+import ConfirmModal from '@/components/ConfirmModal'
 import DocumentPreviewPanel from '@/components/DocumentPreviewPanel'
 import { SportChoiceCard } from '@/components/SportChoiceCard'
 import SportConflictModal from '@/components/SportConflictModal'
@@ -621,20 +623,23 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
 
   const isPending = resolveMutation.isPending
 
-  // Both sources report the same complete tuple — nothing to choose between.
+  // Both sources report the same complete tuple: one answer for both.
   const isSameTuple = sources ? sportConflictTuplesEqual(sources.platform, sources.file) : false
 
   const currentTuple = activity && activitySportTuple(activity)
 
+  const platformLabel = importSourceLabel(item.metadata?.platform_source, t)
+  const fileLabel = importSourceLabel(item.metadata?.file_source, t)
+
   // A non-selectable source tuple would be rejected by the API, so its card
   // opens the sport picker on that sport family instead of applying it.
-  const renderChoice = (side: SportConflictSide, source?: string) => {
+  const renderChoice = (side: SportConflictSide, caption: string) => {
     const tuple = tuples[side]
     if (!tuple) return null
     const opensPicker = !isSelectableSportConflictSource(tuple)
     return (
       <SportChoiceCard
-        caption={importSourceLabel(source, t)}
+        caption={caption}
         sport={sportConflictTupleLabel(tuple, language)}
         hint={opensPicker ? t('activityOperations.sportConflict.chooseSpecificSport') : undefined}
         // Without its activity there is nothing to apply the sport to.
@@ -661,13 +666,15 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
         )
       )}
 
-      {sources && isSameTuple ? (
+      {item.settled ? (
         <>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            {t('importQueue.messages.noRealConflict')}{' '}
-            <span className="font-medium text-neutral-700 dark:text-neutral-200">
-              {sportConflictTupleLabel(sources.platform, language)}
-            </span>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            {t('importQueue.messages.settledConflict')}{' '}
+            {currentTuple && (
+              <span className="font-medium text-neutral-900 dark:text-neutral-100">
+                {sportConflictTupleLabel(currentTuple, language)}
+              </span>
+            )}
           </p>
           <button
             type="button"
@@ -682,8 +689,8 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
         <div role="group" aria-label={t('importQueue.messages.whichSport')} className="space-y-2">
           <p className="text-sm text-neutral-700 dark:text-neutral-300">{t('importQueue.messages.whichSport')}</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {renderChoice('platform', item.metadata?.platform_source)}
-            {renderChoice('file', item.metadata?.file_source)}
+            {renderChoice('platform', isSameTuple ? `${platformLabel} · ${fileLabel}` : platformLabel)}
+            {!isSameTuple && renderChoice('file', fileLabel)}
             {currentTuple && (
               <SportChoiceCard
                 className="max-sm:col-span-2"
@@ -800,9 +807,11 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
 
 export default function ImportQueueTab() {
   const { t } = useTranslation()
+  const { addToast } = useToast()
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<ImportQueueFilter>('all')
   const [sort, setSort] = useState<ImportQueueSort>('importDate')
+  const [confirmSettled, setConfirmSettled] = useState(false)
 
   const {
     data: items = [],
@@ -819,6 +828,23 @@ export default function ImportQueueTab() {
     queryClient.invalidateQueries({ queryKey: ['import-queue'] })
     queryClient.invalidateQueries({ queryKey: ['import-queue-count'] })
   }, [queryClient])
+
+  const settledMutation = useMutation({
+    mutationFn: () => resolveSettledSportConflicts(),
+    onSuccess: count => addToast({ type: 'success', title: t('importQueue.settled.done', { count }) }),
+    onError: err =>
+      addToast({
+        type: 'error',
+        title: t('importQueue.errors.resolveConflictFailed'),
+        message: importReasonLabel(importRequestReason(err), t),
+        duration: 0,
+      }),
+    // A failure can come after some of the entries are closed.
+    onSettled: () => {
+      setConfirmSettled(false)
+      onRefresh()
+    },
+  })
 
   if (isLoading) {
     return (
@@ -853,6 +879,7 @@ export default function ImportQueueTab() {
   // The last entry of the chosen type may be done by now.
   const activeFilter = filters.some(entry => entry.filter === filter) ? filter : 'all'
   const shown = importQueueView(items, activeFilter, sort)
+  const settledCount = shown.filter(item => item.settled).length
 
   return (
     <div className="space-y-3">
@@ -890,9 +917,34 @@ export default function ImportQueueTab() {
         </div>
       )}
 
+      {settledCount > 1 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-600 dark:text-neutral-400">
+          <span>{t('importQueue.settled.hint', { count: settledCount })}</span>
+          <button
+            type="button"
+            onClick={() => setConfirmSettled(true)}
+            className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            {t('importQueue.settled.action')}
+          </button>
+        </div>
+      )}
+
       {shown.map(item => (
         <QueueItemCard key={item.id} item={item} onRefresh={onRefresh} />
       ))}
+
+      {confirmSettled && (
+        <ConfirmModal
+          title={t('importQueue.settled.confirmTitle')}
+          message={t('importQueue.settled.confirmMessage')}
+          confirmLabel={t('importQueue.settled.action')}
+          confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+          isPending={settledMutation.isPending}
+          onConfirm={() => settledMutation.mutate()}
+          onClose={() => setConfirmSettled(false)}
+        />
+      )}
     </div>
   )
 }

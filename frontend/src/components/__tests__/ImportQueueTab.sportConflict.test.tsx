@@ -116,7 +116,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     const file = { sportType: 'cycling', subType: 'road' }
     await renderQueue(conflictItem(platform, file))
 
-    expect(screen.queryByText(/No real conflict/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No contradiction/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: `Strava ${label(platform)}` })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: `FIT file ${label(file)}` }))
@@ -136,7 +136,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
     const file = { sportType: 'cycling', subType: 'mountain' }
     await renderQueue(conflictItem(platform, file))
 
-    expect(screen.queryByText(/No real conflict/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No contradiction/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: `FIT file ${label(file)}` }))
 
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledTimes(1))
@@ -184,14 +184,30 @@ describe('ImportQueueTab sport conflict tuples', () => {
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', undefined))
   })
 
-  it('keeps the dismiss-only view when both complete tuples match', async () => {
+  it('only offers to close a conflict the server calls settled', async () => {
     const tuple = { sportType: 'cycling', subType: 'road' }
-    await renderQueue(conflictItem(tuple, tuple))
+    await renderQueue({ ...conflictItem(tuple, tuple), settled: true })
 
-    expect(screen.getByText(/No real conflict/)).toBeInTheDocument()
+    expect(screen.getByText(/No contradiction/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Strava/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Resolve' }))
 
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', undefined))
+  })
+
+  it('offers one answer when both sources agree but the activity has another sport', async () => {
+    const tuple = { sportType: 'cycling', subType: 'road' }
+    await renderQueue(conflictItem(tuple, tuple))
+
+    expect(screen.queryByText(/No contradiction/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: `Strava · FIT file ${label(tuple)}` }))
+
+    await waitFor(() =>
+      expect(mocks.resolveSportConflict).toHaveBeenCalledWith(
+        'activity-1',
+        expect.objectContaining({ sport_type: 'cycling', sub_type: 'road' }),
+      ),
+    )
   })
 
   it('opens the sport picker for a non-selectable side instead of submitting it', async () => {

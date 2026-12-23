@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   patchQueueItem: vi.fn(),
   deleteQueueItem: vi.fn(),
   downloadQueueFile: vi.fn(),
+  resolveSettledSportConflicts: vi.fn(),
   addToast: vi.fn(),
 }))
 
@@ -25,6 +26,7 @@ vi.mock('@/api/importQueue', () => ({
   deleteQueueItem: mocks.deleteQueueItem,
   resolvePdfQueueItem: vi.fn(),
   downloadQueueFile: mocks.downloadQueueFile,
+  resolveSettledSportConflicts: mocks.resolveSettledSportConflicts,
 }))
 
 vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
@@ -128,5 +130,28 @@ describe('ImportQueueTab triage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(await screen.findByText('photo.fit')).toBeInTheDocument()
     expect(screen.getByText('receipt.fit')).toBeInTheDocument()
+  })
+
+  it('closes the conflicts without a contradiction after a confirmation', async () => {
+    mocks.resolveSettledSportConflicts.mockResolvedValue(2)
+    const conflict = (id: string, settled?: boolean) =>
+      queueItem(id, 'sport_conflict', {
+        settled,
+        metadata: { activity_id: id, platform_sport: 'running', file_sport: 'running' },
+      })
+    renderQueue([conflict('one', true), conflict('two', true), conflict('three')])
+
+    expect(await screen.findByText('2 sport conflicts without a contradiction')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve all' }))
+    expect(mocks.resolveSettledSportConflicts).not.toHaveBeenCalled()
+
+    mocks.fetchImportQueue.mockResolvedValue([conflict('three')])
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Resolve all' }))
+
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: '2 sport conflicts resolved' }),
+    )
+    await waitFor(() => expect(screen.queryByText(/without a contradiction/)).not.toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

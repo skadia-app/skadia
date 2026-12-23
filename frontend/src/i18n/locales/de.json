@@ -254,10 +254,10 @@
     "messages": {
       "missingExif": "Das EXIF-Aufnahmedatum fehlt; wähle die passende Aktivität manuell aus.",
       "pdfUntyped": "Wähle die Dokumentart und die Ausrüstung, an der das PDF abgelegt werden soll.",
-      "noRealConflict": "Kein echter Konflikt - beide Quellen melden",
       "unsupportedItem": "Dieser Eintrag kann nicht automatisch verarbeitet werden.",
       "whichSport": "Welche Sportart stimmt?",
-      "importErrorHint": "Die Originaldatei ist hier nicht gespeichert. Importiere sie noch einmal und verwirf danach diesen Eintrag."
+      "importErrorHint": "Die Originaldatei ist hier nicht gespeichert. Importiere sie noch einmal und verwirf danach diesen Eintrag.",
+      "settledConflict": "Kein Widerspruch, beide Quellen passen zur aktuellen Sportart:"
     },
     "pdfTypes": {
       "receipt": "Beleg",
@@ -304,6 +304,15 @@
       "label": "Sortieren",
       "importDate": "Zuletzt importiert",
       "activityDate": "Neueste Aktivität"
+    },
+    "settled": {
+      "hint_one": "{{count}} Sport-Konflikt ohne Widerspruch",
+      "hint_other": "{{count}} Sport-Konflikte ohne Widerspruch",
+      "action": "Alle auflösen",
+      "confirmTitle": "Konflikte ohne Widerspruch auflösen?",
+      "confirmMessage": "Bei diesen Einträgen passen beide Quellen zur gespeicherten Sportart. Sie werden geschlossen, und jede Aktivität behält ihre Sportart.",
+      "done_one": "{{count}} Sport-Konflikt aufgelöst",
+      "done_other": "{{count}} Sport-Konflikte aufgelöst"
     }
   },
   "mapLayers": {
