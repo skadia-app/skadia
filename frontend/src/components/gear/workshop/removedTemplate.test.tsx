@@ -7,6 +7,7 @@ import { i18n } from '@/i18n/i18n'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { fakeRow } from '@/test/workshopFakeServer'
+import { transfer } from './apply/transfer'
 import { withType } from './editor/catalog'
 import { PartEditor } from './PartEditor'
 
@@ -80,6 +81,26 @@ describe.each([
       templateKey: 'personal.part',
       attributes: { [field.key]: { value: 25, unit: 'mm' } },
     })
+  })
+
+  it('still lets a stored part take over its fields', () => {
+    const existing = row('part', 'bike.saddle')
+    const source = { ...row('part', 'bike.saddle'), attributes: { [field.key]: { value: 40, unit: 'mm' } } }
+    const result = transfer(
+      {
+        schema,
+        target: existing.target,
+        existing,
+        source,
+        identity: { name: 'Item', typeKey: 'bike.saddle', templateKey: 'personal.part' },
+        at,
+        zone: 'UTC',
+        language: 'en',
+        operations: [],
+      } as never,
+      { sourceFields: [field.key] },
+    )
+    expect(result.attributes).toEqual({ [field.key]: { value: 40, unit: 'mm' } })
   })
 
   it('is not offered for a new part', () => {
