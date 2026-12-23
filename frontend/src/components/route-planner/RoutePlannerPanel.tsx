@@ -276,8 +276,6 @@ export interface RoutePlannerPanelProps {
   onRetryFailedLegs: () => void
   // Optional: existing route being edited
   editingRoute?: PlannedRoute | null
-  editingRouteId?: string | null
-  editingRouteVersion?: number | null
   isSaving?: boolean
   /** False while lines or elevations are still to come: a saved gap would never be filled. */
   canSave: boolean
@@ -533,7 +531,7 @@ export default function RoutePlannerPanel({
       <div className="flex flex-col overflow-hidden flex-1 min-h-0">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-100 dark:border-neutral-800 flex-shrink-0">
-          <div className="flex items-center gap-2 flex-1">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
             {/* Route icon */}
             <svg className="w-4 h-4 text-accent-DEFAULT flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
               <path
@@ -542,7 +540,10 @@ export default function RoutePlannerPanel({
                 clipRule="evenodd"
               />
             </svg>
-            <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+            <span
+              className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate"
+              title={editingRoute?.name}
+            >
               {editingRoute
                 ? t('routePlanner.panel.editingRoute', { name: editingRoute.name })
                 : t('routePlanner.panel.planRoute')}

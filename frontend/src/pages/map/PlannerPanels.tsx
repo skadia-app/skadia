@@ -95,8 +95,7 @@ export function PlannerSidebar({
             calculationError={planner.calculationError}
             onClearError={planner.clearError}
             onRetryFailedLegs={() => void planner.retryFailedLegs()}
-            editingRouteId={planner.editingRouteId}
-            editingRouteVersion={planner.editingRouteVersion}
+            editingRoute={planner.loadedRoute}
             isSaving={planner.profile.isSaving}
             canSave={planner.canSave}
             lazyFillPendingSave={planner.lazyFillPendingSave}

@@ -40,6 +40,8 @@ describe('Saving in the route planner', () => {
       total_elevation_gain: 40,
       elevation_profile: expect.arrayContaining([{ dist_m: 2000, ele_m: 510 }]),
     })
+    expect(screen.getByText('Route: Seerunde')).toBeInTheDocument()
+    expect(saveButton()).toHaveTextContent('Aktualisieren')
     // The planner keeps its own state instead of loading the route.
     expect(planner().segments).toBe(segments)
 
@@ -202,6 +204,15 @@ describe('Saving in the route planner', () => {
     await release()
     await untilSavable()
     expect(saveButton()).not.toHaveAttribute('title')
+  })
+
+  it('names the route that saving updates', async () => {
+    const { planner } = await renderPlanner({ saved: [makePlannedRoute({ id: 'known', name: 'Seerunde' })] })
+    expect(screen.getByText('Route: Seerunde')).toBeInTheDocument()
+    expect(saveButton()).toHaveTextContent('Aktualisieren')
+    await act(async () => planner().clear())
+    expect(screen.getByText('Route planen')).toBeInTheDocument()
+    expect(saveButton()).toHaveTextContent('Speichern')
   })
 
   describe('of a route that was changed elsewhere', () => {

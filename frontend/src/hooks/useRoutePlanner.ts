@@ -87,6 +87,7 @@ export function useRoutePlanner() {
     isElectric: state.isElectric,
     isCalculating,
     calculationError: calculationErrorOf(state),
+    loadedRoute: state.loadedRoute,
     editingRouteId: state.editingRouteId,
     /** Changes when another route is planned, also one with the same ID. */
     editSession: state.editSession,
