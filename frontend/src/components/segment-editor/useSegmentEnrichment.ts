@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { suggestSegmentEnrichment } from '@/api/segments'
 import { useCapabilities } from '@/hooks/useCapabilities'
-import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { featureMissing } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import type { SegmentMetadata } from './SegmentSidebar'
@@ -22,7 +22,7 @@ export function useSegmentEnrichment({ mode, track, drawnCoords, segType, patchM
   const { t, i18n } = useTranslation()
   const { addToast } = useToast()
   const { data: caps } = useCapabilities()
-  const segmentEnrichmentSuggestUnavailable = !!caps && !featureAvailable(caps, 'segment_enrichment_suggest')
+  const segmentEnrichmentSuggestUnavailable = featureMissing(caps, 'segment_enrichment_suggest')
 
   // ── Enrichment state ─────────────────────────────────────────────────────
   const [enrichmentSources, setEnrichmentSources] = useState<

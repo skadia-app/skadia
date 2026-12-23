@@ -2,8 +2,8 @@ import { useCallback, useMemo, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
 import { routeElevationProfile } from './routePlanner/legElevations'
-import { calculationErrorOf, isRouting, withDismissedFailures } from './routePlanner/legWork'
-import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
+import { calculationErrorOf, isIncomplete, isRouting, withDismissedFailures } from './routePlanner/legWork'
+import { emptyRoute, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useLegQueue } from './routePlanner/useLegQueue'
@@ -57,41 +57,7 @@ export function useRoutePlanner() {
     [segments, places, savedProfile],
   )
 
-  const setSportType = useCallback(
-    (sportType: string, subType?: string | null) => {
-      updateState(s => ({ ...s, sportType, subType: subType ?? null }))
-    },
-    [updateState],
-  )
-
-  const setRouteModifiers = useCallback(
-    (modifiers: { isElectric?: boolean; isIndoor?: boolean; isVirtual?: boolean; isCommute?: boolean }) => {
-      updateState(s => ({
-        ...s,
-        isElectric: modifiers.isElectric ?? s.isElectric,
-        isIndoor: modifiers.isIndoor ?? s.isIndoor,
-        isVirtual: modifiers.isVirtual ?? s.isVirtual,
-        isCommute: modifiers.isCommute ?? s.isCommute,
-      }))
-    },
-    [updateState],
-  )
-
-  const clear = useCallback(() => {
-    updateState(s => ({
-      ...INITIAL_STATE,
-      editSession: Symbol(),
-      profileConfig: s.profileConfig,
-      sportType: s.sportType,
-      subType: s.subType,
-      isElectric: s.isElectric,
-      isIndoor: s.isIndoor,
-      isVirtual: s.isVirtual,
-      isCommute: s.isCommute,
-      routingEngine: s.routingEngine,
-      brouterProfile: s.brouterProfile,
-    }))
-  }, [updateState])
+  const clear = useCallback(() => updateState(emptyRoute), [updateState])
 
   const clearError = useCallback(() => {
     updateState(withDismissedFailures)
@@ -105,23 +71,20 @@ export function useRoutePlanner() {
     sportType: state.sportType,
     subType: state.subType,
     isElectric: state.isElectric,
-    isIndoor: state.isIndoor,
-    isVirtual: state.isVirtual,
-    isCommute: state.isCommute,
     isCalculating,
     calculationError: calculationErrorOf(state),
-    editingRouteId: state.editingRouteId,
-    editingRouteVersion: state.editingRouteVersion,
+    loadedRoute: state.loadedRoute,
+    editingRouteId: state.loadedRoute?.id ?? null,
+    /** Changes when another route is planned, also one with the same ID. */
+    editSession: state.editSession,
     routeSchemaVersion: state.routeSchemaVersion,
     routingEngine: state.routingEngine,
     brouterProfile: state.brouterProfile,
     totals: segmentTotals(state.segments),
-    canSave: state.waypoints.length >= 2 && !isCalculating && !saving.isSaving,
+    canSave: state.waypoints.length >= 2 && !isIncomplete(state) && !saving.isSaving,
     isDirty: state.waypoints.length > 0,
     ...waypoints,
     ...offroad,
-    setSportType,
-    setRouteModifiers,
     setRoutingEngine: routing.setRoutingEngine,
     setBrouterProfile: routing.setBrouterProfile,
     ...loading,
@@ -129,7 +92,6 @@ export function useRoutePlanner() {
     clearError,
     retryFailedLegs,
     capabilities: capabilities.data ?? null,
-    capabilitiesLoading: capabilities.isLoading,
     elevationProfile,
     profile: {
       config: state.profileConfig,

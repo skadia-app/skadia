@@ -160,8 +160,7 @@ describe('RoutePlannerPanel capability gates', () => {
         },
       ],
       totalDistanceM: 1000,
-      editingRouteId: 'route-1',
-      editingRouteVersion: 7,
+      editingRoute: { id: 'route-1', name: 'Seerunde', version: 7 } as RoutePlannerPanelProps['editingRoute'],
     })
 
     expect(screen.queryByText('KURS VERÖFFENTLICHEN')).not.toBeInTheDocument()

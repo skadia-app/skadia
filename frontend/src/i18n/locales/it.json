@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Escursionismo",
-        "trekking": "Trekking",
         "fastbike": "Bici da strada",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2502,18 +2501,13 @@
       "noTagsFound": "Nessun tag trovato",
       "name": "Nome",
       "namePlaceholder": "ad es. Traversata alpina tappa 1",
-      "newRouteHint": "Nuovo percorso - salvato separatamente",
       "description": "Descrizione",
       "descriptionPlaceholder": "Markdown è supportato...",
       "sport": "Sport",
       "difficulty": "Difficoltà",
       "difficultyPlaceholder": "ad es. T3, difficile",
       "eDrive": "Assistenza elettrica",
-      "tags": "Tag",
-      "autoTag": "Auto-tag",
-      "autoTagDescription": "Assegna tag automaticamente in base al percorso",
-      "routingProfile": "Profilo di routing",
-      "profileOverrideHint": "Diverso dal profilo attuale del planner ({{profile}})"
+      "tags": "Tag"
     },
     "save": {
       "title": "Salva percorso",
@@ -2521,14 +2515,14 @@
       "cancel": "Annulla",
       "save": "Salva",
       "saving": "Salvataggio...",
-      "saveAsNew": "Salva come nuovo percorso",
-      "savingAsNew": "Salvataggio come nuovo percorso...",
       "updated": "Percorso aggiornato",
-      "savedAsNew": "Salvato come nuovo percorso",
       "saveFailed": "Salvataggio non riuscito",
-      "errors": {
-        "missingGeometry": "Il percorso non ha geometria. Imposta prima i waypoint e calcola un percorso."
-      }
+      "tryAgain": "Riprova più tardi.",
+      "tagsFailed": "I tag non sono stati salvati",
+      "tagsFailedMessage": "Il percorso è salvato, ma senza i tag. Salva di nuovo per aggiungerli.",
+      "savedWithoutTags": "Il percorso è salvato, ma senza i tag.",
+      "notSaved": "«{{name}}» non è stato salvato",
+      "legFailed": "Non è stato possibile calcolare un segmento del percorso."
     },
     "routeCard": {
       "difficulty": {
@@ -2665,6 +2659,7 @@
       "descent": "Discesa",
       "showHeatmap": "Mostra Heatmap",
       "lazyFillSaveHint": "Il profilo altimetrico è stato aggiunto automaticamente - salva",
+      "saveWaits": "Potrai salvare appena il percorso e i suoi dati altimetrici saranno caricati",
       "saving": "Salvataggio...",
       "update": "Aggiorna",
       "save": "Salva",

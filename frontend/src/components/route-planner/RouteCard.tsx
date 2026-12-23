@@ -121,7 +121,7 @@ const DIFFICULTY_CONFIG: Record<string, { labelKey: string; className: string }>
   },
 }
 
-function RouteDifficultyBadge({ difficulty }: { difficulty?: string }) {
+function RouteDifficultyBadge({ difficulty }: { difficulty: PlannedRoute['difficulty'] }) {
   const { t } = useTranslation()
   if (!difficulty) return null
   const cfg = DIFFICULTY_CONFIG[difficulty]

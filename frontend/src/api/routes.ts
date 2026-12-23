@@ -1,4 +1,4 @@
-import { apiClient, apiUpload, apiDownload } from './client'
+import { apiClient, apiDownload, apiUpload, storeETagForPath } from './client'
 import type { Tag } from './tags'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
@@ -48,15 +48,15 @@ export interface RoutePhoto {
 export interface PlannedRoute {
   id: string
   name: string
-  description?: string // Markdown
+  description?: string | null // Markdown
   sport_type: string
   sub_type?: string | null
   is_electric?: boolean
   is_indoor?: boolean
   is_virtual?: boolean
   is_commute?: boolean
-  difficulty?: string
-  profile: string // BRouter profile
+  difficulty?: string | null
+  profile: string // Profile of the router in routing_engine
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]
   total_distance_m?: number
@@ -405,7 +405,10 @@ export async function getRoute(id: string): Promise<PlannedRoute> {
 }
 
 export async function createRoute(route: Partial<PlannedRoute>): Promise<PlannedRoute> {
-  return apiClient('/routes', { method: 'POST', body: route })
+  const created = await apiClient<PlannedRoute>('/routes', { method: 'POST', body: route })
+  // The ETag of the answer was stored for the list. Updates of the new route need it.
+  if (created.version != null) storeETagForPath(`/routes/${created.id}`, `"${created.version}"`)
+  return created
 }
 
 export async function updateRoute(id: string, route: Partial<PlannedRoute>): Promise<PlannedRoute> {

@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Hiking",
-        "trekking": "Trekking",
         "fastbike": "Road bike",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2502,18 +2501,13 @@
       "noTagsFound": "No tags found",
       "name": "Name",
       "namePlaceholder": "e.g. Alpine crossing stage 1",
-      "newRouteHint": "New route - saved separately",
       "description": "Description",
       "descriptionPlaceholder": "Markdown is supported...",
       "sport": "Sport",
       "difficulty": "Difficulty",
       "difficultyPlaceholder": "e.g. T3, hard",
       "eDrive": "E-drive",
-      "tags": "Tags",
-      "autoTag": "Auto-tag",
-      "autoTagDescription": "Assign tags automatically based on the route",
-      "routingProfile": "Routing profile",
-      "profileOverrideHint": "Different from the current planner profile ({{profile}})"
+      "tags": "Tags"
     },
     "save": {
       "title": "Save route",
@@ -2521,14 +2515,14 @@
       "cancel": "Cancel",
       "save": "Save",
       "saving": "Saving...",
-      "saveAsNew": "Save as new route",
-      "savingAsNew": "Saving as new route...",
       "updated": "Route updated",
-      "savedAsNew": "Saved as new route",
       "saveFailed": "Save failed",
-      "errors": {
-        "missingGeometry": "The route has no geometry. Set waypoints and calculate a route first."
-      }
+      "tryAgain": "Try again later.",
+      "tagsFailed": "Tags were not saved",
+      "tagsFailedMessage": "The route is saved, but without the tags. Save again to add them.",
+      "savedWithoutTags": "The route is saved, but without the tags.",
+      "notSaved": "“{{name}}” was not saved",
+      "legFailed": "A segment of the route could not be calculated."
     },
     "routeCard": {
       "difficulty": {
@@ -2665,6 +2659,7 @@
       "descent": "Descent",
       "showHeatmap": "Show Heatmap",
       "lazyFillSaveHint": "Elevation profile was added automatically - please save",
+      "saveWaits": "You can save as soon as the route and its elevation data have loaded",
       "saving": "Saving...",
       "update": "Update",
       "save": "Save",

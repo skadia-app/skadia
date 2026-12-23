@@ -65,6 +65,11 @@ export function featureAvailable(caps: Capabilities | null | undefined, key: str
   return caps?.[key] === true
 }
 
+/** Whether a feature is known to be missing. It is not while the capabilities are still unknown. */
+export function featureMissing(caps: Capabilities | null | undefined, key: string): boolean {
+  return caps != null && !featureAvailable(caps, key)
+}
+
 export function featureReason(caps: Capabilities | null | undefined, key: string): string | undefined {
   return caps?.features?.[key]?.reason
 }

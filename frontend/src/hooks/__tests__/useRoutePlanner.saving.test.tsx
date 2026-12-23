@@ -7,6 +7,7 @@ import {
   createPlannerFixture,
   getElevationAtVerticesChunkedMock,
   computeInternalRouteMock,
+  addToastMock,
   makeProfileSeg,
   makeWpList,
   makeTestRoute,
@@ -124,7 +125,161 @@ describe('useRoutePlanner reads the current state in actions', () => {
       await saving
     })
     expect(result.current.editingRouteId).toBeNull()
-    expect(result.current.editingRouteVersion).toBeNull()
+  })
+
+  it('cannot be saved while elevations are still to come', async () => {
+    const { result } = await renderReady()
+    const elevations: ((profile: unknown) => void)[] = []
+    getElevationAtVerticesChunkedMock.mockImplementation(() => new Promise(resolve => elevations.push(resolve)))
+    const profile = [
+      { dist_m: 0, ele_m: 42 },
+      { dist_m: 200, ele_m: 55 },
+    ]
+    const route = makeTestRoute({ segments: [makeProfileSeg('wp1', 'wp2', 200)] })
+    act(() => result.current.loadRoute(route))
+    expect(result.current.canSave).toBe(false)
+    await act(async () => elevations[0](profile))
+    expect(result.current.canSave).toBe(true)
+
+    act(() => result.current.makeSegmentOffroad({ from: 'wp1', to: 'wp2' }))
+    expect(result.current).toMatchObject({ isCalculating: false, canSave: false })
+    await act(async () => elevations[1](profile))
+    expect(result.current.canSave).toBe(true)
+  })
+
+  it.each(['arrives', 'fails'])('updates the elevations of an old route once the open leg %s', async outcome => {
+    const { result } = await renderReady()
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    let answer!: (route: unknown) => void
+    computeInternalRouteMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        answer = resolve
+      }),
+    )
+    await act(async () => result.current.loadRoute(makeTestRoute({ route_schema_version: 0 })))
+    act(() => result.current.addWaypoint([47.2, 11.2]))
+    let forced!: Promise<PlannedRoute | null>
+    await act(async () => {
+      forced = result.current.forceMigrateAndSave()
+    })
+    expect(updateRoute).not.toHaveBeenCalled()
+
+    const line = okRoute([
+      [11.1, 47.1],
+      [11.2, 47.2],
+    ])
+    await act(async () => answer(outcome === 'arrives' ? line : { status: 'timeout' }))
+    await act(async () => void (await forced))
+    if (outcome === 'fails') {
+      expect(updateRoute).not.toHaveBeenCalled()
+      return
+    }
+    expect(updateRoute).toHaveBeenCalledTimes(1)
+    const [, payload] = vi.mocked(updateRoute).mock.calls[0]
+    expect(payload.segments).toHaveLength(2)
+    expect(payload.segments![1].geometry?.coordinates).toEqual(line.features[0].geometry.coordinates)
+  })
+
+  it('does not save a gap when a leg fails while the elevations of an old route load', async () => {
+    const { result } = await renderReady()
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const elevations: (() => void)[] = []
+    getElevationAtVerticesChunkedMock.mockImplementation(
+      () => new Promise(resolve => elevations.push(() => resolve([{ dist_m: 0, ele_m: 42 }]))),
+    )
+    const route = makeTestRoute({ route_schema_version: 0, segments: [makeProfileSeg('wp1', 'wp2', 200)] })
+    computeInternalRouteMock.mockResolvedValueOnce({ status: 'timeout' })
+    let forced!: Promise<PlannedRoute | null>
+    await act(async () => {
+      result.current.loadRoute(route)
+      result.current.addWaypoint([47.2, 11.2])
+      forced = result.current.forceMigrateAndSave()
+    })
+    expect(result.current.calculationError).not.toBeNull()
+    await act(async () => {
+      for (const arrive of elevations) arrive()
+      expect(await forced).toBeNull()
+    })
+    expect(updateRoute).not.toHaveBeenCalled()
+    expect(result.current.routeSchemaVersion).toBe(0)
+    expect(addToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'error', message: 'Ein Abschnitt der Route konnte nicht berechnet werden.' }),
+    )
+  })
+
+  it('does not save a gap when a leg that had failed before loses its line', async () => {
+    const { result } = await renderReady()
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const elevations: (() => void)[] = []
+    getElevationAtVerticesChunkedMock.mockImplementation(
+      () => new Promise(resolve => elevations.push(() => resolve([{ dist_m: 0, ele_m: 42 }]))),
+    )
+    const wps = makeWpList('wp1', 'wp2', 'wp3')
+    const segments = [makeProfileSeg('wp1', 'wp2', 200), makeProfileSeg('wp2', 'wp3', 200)]
+    computeInternalRouteMock.mockResolvedValue({ status: 'timeout' })
+    await act(async () =>
+      result.current.loadRoute(makeTestRoute({ waypoints: wps, segments, route_schema_version: 0 })),
+    )
+    await act(async () => void result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+    expect(result.current.calculationError).not.toBeNull()
+    expect(result.current.segments).toHaveLength(2)
+
+    let forced!: Promise<PlannedRoute | null>
+    await act(async () => {
+      forced = result.current.forceMigrateAndSave()
+      result.current.moveWaypoint('wp3', [47.4, 11.4])
+    })
+    expect(result.current.segments).toHaveLength(1)
+    await act(async () => {
+      for (const arrive of elevations) arrive()
+      expect(await forced).toBeNull()
+    })
+    expect(updateRoute).not.toHaveBeenCalled()
+  })
+
+  it('updates the elevations of an old route with a leg that had failed before', async () => {
+    const { result } = await renderReady()
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    computeInternalRouteMock.mockResolvedValueOnce({ status: 'timeout' })
+    await act(async () => {
+      result.current.loadRoute(makeTestRoute({ route_schema_version: 0 }))
+      result.current.addWaypoint([47.2, 11.2])
+    })
+    expect(result.current.calculationError).not.toBeNull()
+    await act(async () => void (await result.current.forceMigrateAndSave()))
+    expect(updateRoute).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates a new route that is saved again before it exists', async () => {
+    const { result } = await renderReady()
+    const { createRoute, updateRoute } = await import('@/api/routes')
+    vi.mocked(createRoute).mockClear()
+    vi.mocked(updateRoute).mockClear()
+    const draft = makeTestRoute()
+    let finish!: () => void
+    vi.mocked(createRoute).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve({ ...draft, id: 'created', version: 1 })
+        }),
+    )
+    let saving!: Promise<PlannedRoute[]>
+    await act(async () => {
+      result.current.loadRouteDraft(draft)
+      saving = Promise.all([result.current.profile.saveRouteAsync({}), result.current.profile.saveRouteAsync({})])
+    })
+    expect(createRoute).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      finish()
+      await saving
+    })
+    expect(createRoute).toHaveBeenCalledTimes(1)
+    expect(updateRoute).toHaveBeenCalledTimes(1)
+    expect(updateRoute).toHaveBeenCalledWith('created', expect.anything())
   })
 
   it('abandons a forced migration when the same object is loaded again', async () => {

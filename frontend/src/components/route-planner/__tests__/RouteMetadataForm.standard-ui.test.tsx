@@ -15,7 +15,18 @@ function renderForm() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <RouteMetadataForm currentProfile="hiking-mountain" onChange={vi.fn()} />
+      <RouteMetadataForm
+        values={{
+          name: '',
+          description: '',
+          sport_type: 'hiking',
+          sub_type: '',
+          is_electric: false,
+          difficulty: '',
+          tag_ids: [],
+        }}
+        onChange={vi.fn()}
+      />
     </QueryClientProvider>,
   )
 }
@@ -28,7 +39,6 @@ describe('RouteMetadataForm standard route UI', () => {
     expect(screen.queryByText('Indoor')).not.toBeInTheDocument()
     expect(screen.queryByText('Virtuell')).not.toBeInTheDocument()
     expect(screen.queryByText('Pendeln')).not.toBeInTheDocument()
-    expect(screen.getByText('Routing-Profil')).toBeInTheDocument()
-    expect(screen.queryByText('Routing-Profil (Override)')).not.toBeInTheDocument()
+    expect(screen.queryByText('Routing-Profil')).not.toBeInTheDocument()
   })
 })

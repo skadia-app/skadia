@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { computeInternalRoute, computeRoute, type Capabilities, type RouteWaypoint } from '@/api/routes'
 import { CAPABILITIES_QUERY_KEY, type useCapabilities } from '@/hooks/useCapabilities'
-import { featureAvailable, isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
+import { featureMissing, isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
 import { buildSegmentFromFeature } from './geometry'
 import { loadElevations } from './legElevations'
@@ -62,7 +62,7 @@ export function useLegQueue(
     const s = getState()
     cancelOutdated(running, s)
     const routers = queryClient.getQueryData<Capabilities>(CAPABILITIES_QUERY_KEY)
-    const missing = s.routingEngine === 'badrouter' && routers !== undefined && !featureAvailable(routers, 'badrouter')
+    const missing = s.routingEngine === 'badrouter' && featureMissing(routers, 'badrouter')
 
     const calculate = async (from: RouteWaypoint, to: RouteWaypoint, token: symbol, signal: AbortSignal) => {
       const fail = (failure: RoutingFailure) => updateState(now => withFailedLeg(now, legKey(from, to), token, failure))

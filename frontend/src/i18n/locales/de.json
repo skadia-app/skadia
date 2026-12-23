@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Wandern",
-        "trekking": "Trekking",
         "fastbike": "Rennrad",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2502,18 +2501,13 @@
       "noTagsFound": "Keine Tags gefunden",
       "name": "Name",
       "namePlaceholder": "z.B. Alpenüberquerung Etappe 1",
-      "newRouteHint": "Neue Route - wird separat gespeichert",
       "description": "Beschreibung",
       "descriptionPlaceholder": "Markdown wird unterstützt...",
       "sport": "Sportart",
       "difficulty": "Schwierigkeit",
       "difficultyPlaceholder": "z.B. T3, schwer",
       "eDrive": "E-Antrieb",
-      "tags": "Tags",
-      "autoTag": "Auto-Tag",
-      "autoTagDescription": "Tags automatisch anhand der Route vergeben",
-      "routingProfile": "Routing-Profil",
-      "profileOverrideHint": "Abweichend vom aktuellen Planer-Profil ({{profile}})"
+      "tags": "Tags"
     },
     "save": {
       "title": "Route speichern",
@@ -2521,14 +2515,14 @@
       "cancel": "Abbrechen",
       "save": "Speichern",
       "saving": "Speichert...",
-      "saveAsNew": "Als neue Route speichern",
-      "savingAsNew": "Als neue Route...",
       "updated": "Route aktualisiert",
-      "savedAsNew": "Als neue Route gespeichert",
       "saveFailed": "Fehler beim Speichern",
-      "errors": {
-        "missingGeometry": "Die Route hat keine Geometrie. Bitte zuerst Wegpunkte setzen und eine Strecke berechnen lassen."
-      }
+      "tryAgain": "Versuche es später noch einmal.",
+      "tagsFailed": "Tags wurden nicht gespeichert",
+      "tagsFailedMessage": "Die Route ist gespeichert, aber ohne die Tags. Speichere noch einmal, um sie zu ergänzen.",
+      "savedWithoutTags": "Die Route ist gespeichert, aber ohne die Tags.",
+      "notSaved": "„{{name}}“ wurde nicht gespeichert",
+      "legFailed": "Ein Abschnitt der Route konnte nicht berechnet werden."
     },
     "routeCard": {
       "difficulty": {
@@ -2665,6 +2659,7 @@
       "descent": "Abstieg",
       "showHeatmap": "Heatmap anzeigen",
       "lazyFillSaveHint": "Höhenprofil wurde automatisch ergänzt - bitte speichern",
+      "saveWaits": "Speichern geht, sobald Strecke und Höhendaten geladen sind",
       "saving": "Speichern...",
       "update": "Aktualisieren",
       "save": "Speichern",

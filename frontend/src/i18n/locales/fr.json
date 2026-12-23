@@ -2491,7 +2491,6 @@
     "metadata": {
       "brouterProfiles": {
         "hikingMountain": "Randonnée",
-        "trekking": "Trekking",
         "fastbike": "Vélo de route",
         "mtb": "Mountainbike",
         "gravel": "Gravel",
@@ -2502,18 +2501,13 @@
       "noTagsFound": "Aucun tag trouvé",
       "name": "Nom",
       "namePlaceholder": "p. ex. Traversée alpine étape 1",
-      "newRouteHint": "Nouvel itinéraire - enregistré séparément",
       "description": "Description",
       "descriptionPlaceholder": "Markdown est pris en charge...",
       "sport": "Sport",
       "difficulty": "Difficulté",
       "difficultyPlaceholder": "p. ex. T3, difficile",
       "eDrive": "Assistance électrique",
-      "tags": "Tags",
-      "autoTag": "Auto-tag",
-      "autoTagDescription": "Attribuer automatiquement les tags à partir de l'itinéraire",
-      "routingProfile": "Profil de routage",
-      "profileOverrideHint": "Différent du profil actuel du planificateur ({{profile}})"
+      "tags": "Tags"
     },
     "save": {
       "title": "Enregistrer l'itinéraire",
@@ -2521,14 +2515,14 @@
       "cancel": "Annuler",
       "save": "Enregistrer",
       "saving": "Enregistrement...",
-      "saveAsNew": "Enregistrer comme nouvel itinéraire",
-      "savingAsNew": "Enregistrement comme nouvel itinéraire...",
       "updated": "Itinéraire mis à jour",
-      "savedAsNew": "Enregistré comme nouvel itinéraire",
       "saveFailed": "Échec de l'enregistrement",
-      "errors": {
-        "missingGeometry": "L’itinéraire n’a pas de géométrie. Place d’abord des points de passage et calcule un itinéraire."
-      }
+      "tryAgain": "Réessaie plus tard.",
+      "tagsFailed": "Les tags n’ont pas été enregistrés",
+      "tagsFailedMessage": "L’itinéraire est enregistré, mais sans les tags. Enregistre à nouveau pour les ajouter.",
+      "savedWithoutTags": "L’itinéraire est enregistré, mais sans les tags.",
+      "notSaved": "« {{name}} » n’a pas été enregistré",
+      "legFailed": "Un segment de l’itinéraire n’a pas pu être calculé."
     },
     "routeCard": {
       "difficulty": {
@@ -2665,6 +2659,7 @@
       "descent": "Descente",
       "showHeatmap": "Afficher Heatmap",
       "lazyFillSaveHint": "Le profil d’altitude a été ajouté automatiquement. Enregistre l’itinéraire.",
+      "saveWaits": "Tu pourras enregistrer dès que l’itinéraire et ses données d’altitude seront chargés",
       "saving": "Enregistrement...",
       "update": "Mettre à jour",
       "save": "Enregistrer",

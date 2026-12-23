@@ -95,8 +95,7 @@ export function PlannerSidebar({
             calculationError={planner.calculationError}
             onClearError={planner.clearError}
             onRetryFailedLegs={() => void planner.retryFailedLegs()}
-            editingRouteId={planner.editingRouteId}
-            editingRouteVersion={planner.editingRouteVersion}
+            editingRoute={planner.loadedRoute}
             isSaving={planner.profile.isSaving}
             canSave={planner.canSave}
             lazyFillPendingSave={planner.lazyFillPendingSave}
@@ -195,21 +194,11 @@ export function PlannerDialogs({
       {/* Route Save Dialog */}
       {showSaveDialog && (
         <RouteSaveDialog
-          waypoints={planner.waypoints}
-          segments={planner.segments}
-          currentProfile={planner.profile.name}
-          currentSportType={planner.sportType}
-          currentSubType={planner.subType}
-          currentIsElectric={planner.isElectric}
-          currentIsIndoor={planner.isIndoor}
-          currentIsVirtual={planner.isVirtual}
-          currentIsCommute={planner.isCommute}
-          editingRouteId={planner.editingRouteId}
+          sportType={planner.sportType}
+          subType={planner.subType}
+          isElectric={planner.isElectric}
+          onSave={planner.profile.saveRouteAsync}
           onClose={() => setShowSaveDialog(false)}
-          onSaved={saved => {
-            planner.loadRoute(saved)
-            setShowSaveDialog(false)
-          }}
         />
       )}
     </>

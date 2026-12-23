@@ -27,8 +27,6 @@ export interface RoutePlannerState {
   failedLegs: Record<string, LegFailure>
   /** The error of a calculation other than that of a leg, see `calculationErrorOf`. */
   calculationError: RouteCalculationError | null
-  editingRouteId: string | null
-  editingRouteVersion: number | null
   routingEngine: RoutingEngine
   brouterProfile: string
   // Each load or clear starts a new edit, even for the same object or an unsaved draft.
@@ -58,8 +56,6 @@ export const INITIAL_STATE: RoutePlannerState = {
   pendingLegs: {},
   failedLegs: {},
   calculationError: null,
-  editingRouteId: null,
-  editingRouteVersion: null,
   routingEngine: 'badrouter',
   brouterProfile: 'hiking-mountain',
   routeStats: null,
@@ -90,6 +86,40 @@ export function usePlannerState() {
   }, [])
 
   return { state, getState, updateState }
+}
+
+/** A new route with the settings of the current one. Everything that starts another route builds on it. */
+export const emptyRoute = (s: RoutePlannerState): RoutePlannerState => ({
+  ...INITIAL_STATE,
+  editSession: Symbol(),
+  profileConfig: s.profileConfig,
+  sportType: s.sportType,
+  subType: s.subType,
+  isElectric: s.isElectric,
+  isIndoor: s.isIndoor,
+  isVirtual: s.isVirtual,
+  isCommute: s.isCommute,
+  routingEngine: s.routingEngine,
+  brouterProfile: s.brouterProfile,
+})
+
+/** What the planner takes from the route it edits, after loading and after saving it. */
+export function savedRouteState(route: PlannedRoute) {
+  return {
+    loadedRoute: route,
+    ...sportOf(route),
+  } satisfies Partial<RoutePlannerState>
+}
+
+export function sportOf(route: PlannedRoute) {
+  return {
+    sportType: route.sport_type,
+    subType: route.sub_type ?? null,
+    isElectric: route.is_electric ?? false,
+    isIndoor: route.is_indoor ?? false,
+    isVirtual: route.is_virtual ?? false,
+    isCommute: route.is_commute ?? false,
+  } satisfies Partial<RoutePlannerState>
 }
 
 export type PlannerActions = Pick<ReturnType<typeof usePlannerState>, 'getState' | 'updateState'>

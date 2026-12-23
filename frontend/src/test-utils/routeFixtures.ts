@@ -31,7 +31,7 @@
  * ```
  */
 import type { RouteStats } from '@/hooks/useRoutePlanner'
-import type { RouteSuggestion } from '@/api/routes'
+import type { PlannedRoute, RouteSuggestion } from '@/api/routes'
 
 /** Minimal coordinate array (3 points), enough for buildProfile + buildHighlight. */
 const DEFAULT_COORDS: number[][] = [
@@ -89,6 +89,25 @@ export function makeFakeSuggestion(overrides: Partial<RouteSuggestion> = {}): Ro
         },
       ],
     },
+    ...overrides,
+  }
+}
+
+/** A saved route without places. Tests add their own waypoints and segments. */
+export function makeFakeRoute(overrides: Partial<PlannedRoute> = {}): PlannedRoute {
+  return {
+    id: 'example-route',
+    name: '',
+    sport_type: 'hiking',
+    profile: 'hiking',
+    waypoints: [],
+    segments: [],
+    time_override: false,
+    auto_tag: false,
+    photos: [],
+    tags: [],
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
     ...overrides,
   }
 }

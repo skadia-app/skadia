@@ -9,7 +9,7 @@ import {
   type RouteSuggestion,
   type RouteWaypoint,
 } from '@/api/routes'
-import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { featureMissing } from '@/lib/deploymentCapabilities'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { useToast } from '@/lib/toast'
 import { migrateRoute, migrateRouteCached, needsMigration } from '../migrateRoute'
@@ -25,38 +25,24 @@ import { savedProfileOf } from './legElevations'
 import { openLegs, withMissingElevations, withReplacedSegments } from './legWork'
 import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
-import { profileNameForRoute } from './profileNames'
+import { brouterProfileForRoute, profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
-import type { PlannerActions, RoutePlannerState } from './state'
+import { emptyRoute, savedRouteState, sportOf, type PlannerActions, type RoutePlannerState } from './state'
+import { ROUTE_TOASTS } from './useRouteSaving'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 
 function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
   return {
-    ...state,
-    editSession: Symbol(),
-    loadedRoute: saved ? route : null,
-    editingRouteId: saved ? route.id : null,
-    editingRouteVersion: saved ? (route.version ?? null) : null,
+    ...emptyRoute(state),
+    ...(saved ? savedRouteState(route) : sportOf(route)),
     routeSchemaVersion: saved ? (route.route_schema_version ?? 0) : null,
     waypoints: route.waypoints,
     segments: route.segments,
     profileConfig: { profile: profileNameForRoute(route) },
-    sportType: route.sport_type,
-    subType: route.sub_type ?? null,
-    isElectric: route.is_electric ?? false,
-    isIndoor: route.is_indoor ?? false,
-    isVirtual: route.is_virtual ?? false,
-    isCommute: route.is_commute ?? false,
-    pendingLegs: {},
-    failedLegs: {},
-    calculationError: null,
+    brouterProfile: brouterProfileForRoute(route) ?? state.brouterProfile,
     savedProfile: savedProfileOf(route),
     routeStats: routeStatsForLoadedRoute(route),
-    statsCache: {},
-    pendingFill: null,
-    lazyFillPendingSave: false,
     routingEngine: route.routing_engine ?? state.routingEngine,
-    dirtyEngines: { badrouter: false, brouter: false },
   }
 }
 
@@ -119,7 +105,7 @@ export function useRouteLoading(
   // The page loads its first route with the callback of its first render, when
   // the capabilities may not have been known yet.
   const badRouterMissing = useRef(false)
-  badRouterMissing.current = capabilities !== undefined && !featureAvailable(capabilities, 'badrouter')
+  badRouterMissing.current = featureMissing(capabilities, 'badrouter')
 
   const load = useCallback(
     (incoming: PlannedRoute, mode: 'saved' | 'draft') => {
@@ -167,6 +153,7 @@ export function useRouteLoading(
               title: t('routePlanner.hook.elevationMigrationFailed'),
               message: t('routePlanner.hook.elevationMigrationIncomplete'),
               duration: 0,
+              group: ROUTE_TOASTS,
             })
           },
         )
@@ -177,30 +164,6 @@ export function useRouteLoading(
 
   const loadRoute = useCallback((route: PlannedRoute) => load(route, 'saved'), [load])
   const loadRouteDraft = useCallback((route: PlannedRoute) => load(route, 'draft'), [load])
-
-  const loadWaypoints = useCallback(
-    (waypoints: RouteWaypoint[]) => {
-      updateState(s => ({
-        ...s,
-        editSession: Symbol(),
-        loadedRoute: null,
-        pendingFill: null,
-        lazyFillPendingSave: false,
-        waypoints,
-        segments: [],
-        pendingLegs: {},
-        failedLegs: {},
-        calculationError: null,
-        editingRouteId: null,
-        editingRouteVersion: null,
-        savedProfile: null,
-        routeStats: null,
-        statsCache: {},
-        routeSchemaVersion: null,
-      }))
-    },
-    [updateState],
-  )
 
   // Keep the suggestion's exact line and metrics. Re-routing just its
   // endpoints can produce a completely different route.
@@ -245,29 +208,18 @@ export function useRouteLoading(
       }
       const stats = statsFromSuggestion(s, coords)
       const load = (st: RoutePlannerState): RoutePlannerState => ({
-        ...st,
-        editSession: Symbol(),
-        loadedRoute: null,
-        pendingFill: null,
-        lazyFillPendingSave: false,
+        ...emptyRoute(st),
         waypoints: [startWp, endWp],
         segments: [segment],
         statsCache: { [segmentKey(segment)]: stats },
         routeStats: stats,
-        editingRouteId: null,
-        editingRouteVersion: null,
-        routeSchemaVersion: null,
-        calculationError: null,
-        pendingLegs: {},
-        failedLegs: {},
         routingEngine: 'badrouter',
         dirtyEngines: { ...st.dirtyEngines, badrouter: false },
-        savedProfile: null,
       })
       updateState(st => withMissingElevations(load(st)))
     },
     [updateState, resetScalePin, t],
   )
 
-  return { loadRoute, loadRouteDraft, loadWaypoints, loadSuggestion }
+  return { loadRoute, loadRouteDraft, loadSuggestion }
 }

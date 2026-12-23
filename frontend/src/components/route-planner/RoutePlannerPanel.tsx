@@ -276,10 +276,8 @@ export interface RoutePlannerPanelProps {
   onRetryFailedLegs: () => void
   // Optional: existing route being edited
   editingRoute?: PlannedRoute | null
-  editingRouteId?: string | null
-  editingRouteVersion?: number | null
   isSaving?: boolean
-  /** False while the route is being calculated: a saved gap would never be filled. */
+  /** False while lines or elevations are still to come: a saved gap would never be filled. */
   canSave: boolean
   lazyFillPendingSave?: boolean
 }
@@ -454,7 +452,18 @@ export default function RoutePlannerPanel({
     }
   }
 
+  // The buttons of the notice disappear with it. Without a new place for the
+  // focus, the keyboard would start over at the top of the page.
+  const failureAreaRef = useRef<HTMLDivElement>(null)
+  const keepFocusInPanel = () => failureAreaRef.current?.focus({ preventScroll: true })
+
   const hasRoute = waypoints.length >= 2
+  const saveHint =
+    hasRoute && !canSave && !isSaving
+      ? t('routePlanner.panel.saveWaits')
+      : lazyFillPendingSave
+        ? t('routePlanner.panel.lazyFillSaveHint')
+        : undefined
 
   const handleDragStart = useCallback((e: React.DragEvent, index: number) => {
     dragIndexRef.current = index
@@ -527,7 +536,7 @@ export default function RoutePlannerPanel({
       <div className="flex flex-col overflow-hidden flex-1 min-h-0">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-100 dark:border-neutral-800 flex-shrink-0">
-          <div className="flex items-center gap-2 flex-1">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
             {/* Route icon */}
             <svg className="w-4 h-4 text-accent-DEFAULT flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
               <path
@@ -536,7 +545,10 @@ export default function RoutePlannerPanel({
                 clipRule="evenodd"
               />
             </svg>
-            <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+            <span
+              className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate"
+              title={editingRoute?.name}
+            >
               {editingRoute
                 ? t('routePlanner.panel.editingRoute', { name: editingRoute.name })
                 : t('routePlanner.panel.planRoute')}
@@ -865,17 +877,28 @@ export default function RoutePlannerPanel({
           </div>
 
           {/* Why the last route calculation failed */}
-          {calculationError && (
-            <RouteFailureNotice
-              error={calculationError}
-              waypoints={waypoints}
-              segments={segments}
-              onMakeSegmentOffroad={onMakeSegmentOffroad}
-              onRetry={onRetryFailedLegs}
-              onDismiss={onClearError}
-              badRouterAvailable={badRouterAvailable}
-            />
-          )}
+          <div ref={failureAreaRef} tabIndex={-1} className="outline-none">
+            {calculationError && (
+              <RouteFailureNotice
+                error={calculationError}
+                waypoints={waypoints}
+                segments={segments}
+                onMakeSegmentOffroad={key => {
+                  keepFocusInPanel()
+                  onMakeSegmentOffroad(key)
+                }}
+                onRetry={() => {
+                  keepFocusInPanel()
+                  onRetryFailedLegs()
+                }}
+                onDismiss={() => {
+                  keepFocusInPanel()
+                  onClearError?.()
+                }}
+                badRouterAvailable={badRouterAvailable}
+              />
+            )}
+          </div>
         </div>
 
         {/* ── Fixed lower area (stats + buttons) ────────────────────────── */}
@@ -964,12 +987,12 @@ export default function RoutePlannerPanel({
             <div className="flex gap-2">
               <button
                 onClick={onSave}
-                disabled={!hasRoute || isSaving || !canSave}
+                disabled={!canSave}
                 className={[
                   'flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium transition-colors cursor-pointer',
                   lazyFillPendingSave && !isSaving ? 'ring-2 ring-amber-400 animate-pulse' : '',
                 ].join(' ')}
-                title={lazyFillPendingSave ? t('routePlanner.panel.lazyFillSaveHint') : undefined}
+                title={saveHint}
               >
                 {isSaving ? (
                   <>
