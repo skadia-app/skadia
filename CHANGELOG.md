@@ -310,6 +310,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
 - The time window of the search for fusion candidates stays between 1 and 120 minutes. `PUT /api/v1/settings/import` stores 30 minutes instead of a value outside of this range, and a value outside of it that was stored before counts as 30 minutes.
 - Notifications about fusion candidates count only those that are left for you to decide. Before, they also counted recordings that were grouped automatically, and the page of the candidates could be empty.
+- A group of recordings no longer disappears from the activity list when a merged activity in it is merged again with a recording outside the group. Before, an original hidden behind the merged activity could become the primary recording. Existing groups keep their primary recording until their members change.
 
 ### Security
 

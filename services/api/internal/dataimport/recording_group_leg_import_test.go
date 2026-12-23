@@ -118,44 +118,50 @@ func TestImportReleasesMultisportLegsFromGroups(t *testing.T) {
 }
 
 // A fusion source points at its result through parent_id like a leg does, but
-// a merge inside a group keeps it as a member.
+// a merge inside a group keeps it as a member. The automatic rule, which runs
+// again for the imported group, does not choose it.
 func TestImportKeepsFusionSourcesInGroups(t *testing.T) {
-	pool := testDB(t)
-	userID := createTestUser(t, pool)
-	srcUser, group, merged, source, other := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
-	start := time.Date(2026, 5, 9, 6, 0, 0, 0, time.UTC).Format(time.RFC3339)
-	activity := func(id, title string, parentID any) map[string]any {
-		return map[string]any{"id": id, "user_id": srcUser, "title": title, "sport_type": "cycling", "started_at": start, "parent_id": parentID}
-	}
-	member := func(id string) map[string]any {
-		return map[string]any{"group_id": group, "activity_id": id, "is_fused": id == merged}
-	}
-	src := openZipSource(t, buildExportZip(t, zipBuildOpts{
-		columns: map[string][]string{
-			"recording_groups":            {"id", "user_id", "sport_type", "primary_activity_id", "primary_choice"},
-			"activities":                  {"id", "user_id", "title", "sport_type", "started_at", "parent_id"},
-			"recording_group_members":     {"group_id", "activity_id", "is_fused"},
-			"activity_fusion_memberships": {"merged_id", "source_id", "field_key", "user_id"},
-		},
-		activities: []map[string]any{activity(merged, "merged", nil), activity(source, "source", merged), activity(other, "other", nil)},
-		extraFiles: map[string][]byte{
-			"data/recording_groups.json": mustMarshalJSON(t, []map[string]any{{"id": group, "user_id": srcUser,
-				"sport_type": "cycling", "primary_activity_id": merged, "primary_choice": "user"}}),
-			"data/recording_group_members.json": mustMarshalJSON(t, []map[string]any{member(merged), member(source), member(other)}),
-			"data/activity_fusion_memberships.json": mustMarshalJSON(t, []map[string]any{
-				{"merged_id": merged, "source_id": source, "field_key": "gps", "user_id": srcUser}}),
-		},
-	}))
-	if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: src, TargetUserID: userID}); err != nil {
-		t.Fatalf("RunImport: %v", err)
-	}
-	var linked, isMember bool
-	if err := pool.QueryRow(t.Context(), `SELECT parent_id IS NOT NULL,
-		EXISTS (SELECT 1 FROM recording_group_members m WHERE m.activity_id = a.id)
-		FROM activities a WHERE user_id = $1 AND title = 'source'`, userID).Scan(&linked, &isMember); err != nil {
-		t.Fatal(err)
-	}
-	if !linked || !isMember {
-		t.Errorf("source linked to its result = %v, member = %v; want both", linked, isMember)
+	for _, choice := range []string{"user", "auto"} {
+		t.Run(choice, func(t *testing.T) {
+			pool := testDB(t)
+			userID := createTestUser(t, pool)
+			srcUser, group, merged, source, other := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+			start := time.Date(2026, 5, 9, 6, 0, 0, 0, time.UTC).Format(time.RFC3339)
+			activity := func(id, title string, parentID, heartRate any) map[string]any {
+				return map[string]any{"id": id, "user_id": srcUser, "title": title, "sport_type": "cycling", "started_at": start, "parent_id": parentID, "avg_heart_rate": heartRate}
+			}
+			member := func(id string) map[string]any {
+				return map[string]any{"group_id": group, "activity_id": id, "is_fused": id == merged}
+			}
+			src := openZipSource(t, buildExportZip(t, zipBuildOpts{
+				columns: map[string][]string{
+					"recording_groups":            {"id", "user_id", "sport_type", "primary_activity_id", "primary_choice"},
+					"activities":                  {"id", "user_id", "title", "sport_type", "started_at", "parent_id", "avg_heart_rate"},
+					"recording_group_members":     {"group_id", "activity_id", "is_fused"},
+					"activity_fusion_memberships": {"merged_id", "source_id", "field_key", "user_id"},
+				},
+				activities: []map[string]any{activity(merged, "merged", nil, nil), activity(source, "source", merged, 140), activity(other, "other", nil, nil)},
+				extraFiles: map[string][]byte{
+					"data/recording_groups.json": mustMarshalJSON(t, []map[string]any{{"id": group, "user_id": srcUser,
+						"sport_type": "cycling", "primary_activity_id": merged, "primary_choice": choice}}),
+					"data/recording_group_members.json": mustMarshalJSON(t, []map[string]any{member(merged), member(source), member(other)}),
+					"data/activity_fusion_memberships.json": mustMarshalJSON(t, []map[string]any{
+						{"merged_id": merged, "source_id": source, "field_key": "gps", "user_id": srcUser}}),
+				},
+			}))
+			if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: src, TargetUserID: userID}); err != nil {
+				t.Fatalf("RunImport: %v", err)
+			}
+			var linked, isMember, isPrimary bool
+			if err := pool.QueryRow(t.Context(), `SELECT parent_id IS NOT NULL,
+				EXISTS (SELECT 1 FROM recording_group_members m WHERE m.activity_id = a.id),
+				EXISTS (SELECT 1 FROM recording_groups g WHERE g.primary_activity_id = a.id)
+				FROM activities a WHERE user_id = $1 AND title = 'source'`, userID).Scan(&linked, &isMember, &isPrimary); err != nil {
+				t.Fatal(err)
+			}
+			if !linked || !isMember || isPrimary {
+				t.Errorf("source linked to its result = %v, member = %v, primary = %v; want true, true, false", linked, isMember, isPrimary)
+			}
+		})
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -148,4 +149,64 @@ func TestJoinRecordingGroup_OtherUsersGroup(t *testing.T) {
 	if joined, err := db.JoinRecordingGroup(t.Context(), other, group.ID, insertMinimalActivity(t, db, other)); joined || !errors.Is(err, database.ErrNotFound) {
 		t.Errorf("joined = %v, err = %v; want ErrNotFound", joined, err)
 	}
+}
+
+// A fusion inside a group keeps its sources as members. Whoever joins or
+// leaves afterwards, the group stays in the activity list with a recording
+// that is not one of the hidden sources.
+func TestFusionInGroupStaysListed(t *testing.T) {
+	pool := fusionTestPool(t)
+	t.Cleanup(shutdown.Reset)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+	userID := insertTestUser(t, pool)
+	first := insertPrimaryChoiceActivity(t, db, userID, 600, 100000, 4)
+	second := insertPrimaryChoiceActivity(t, db, userID, 600, 100000, 4)
+	group, err := db.CreateRecordingGroup(t.Context(), userID, []string{first, second}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := mergeInRecordingGroup(t, h, userID, group.ID, first, second)
+	assertOnlyListed := func(step, want string) {
+		t.Helper()
+		if primary, _ := primaryChoiceState(t, pool, group.ID); primary != want {
+			t.Errorf("%s: primary = %s, want %s", step, primary, want)
+		}
+		list, err := db.ListActivities(t.Context(), userID, "", 100, "started_at", "desc", model.ActivityFilters{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Activities) != 1 || list.Activities[0].ID != want {
+			t.Errorf("%s: list = %+v, want only %s", step, list.Activities, want)
+		}
+	}
+	assertOnlyListed("after the merge", merged)
+
+	// Members come and go under the automatic rule.
+	if _, err := pool.Exec(t.Context(), `UPDATE recording_groups SET primary_choice = 'auto' WHERE id = $1`, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	joiner := insertPrimaryChoiceActivity(t, db, userID, 100, 9000, 1)
+	if _, err := db.JoinRecordingGroup(t.Context(), userID, group.ID, joiner); err != nil {
+		t.Fatal(err)
+	}
+	assertOnlyListed("after a join", merged)
+	if err := db.DeleteActivity(t.Context(), userID, joiner); err != nil {
+		t.Fatal(err)
+	}
+	assertOnlyListed("after a member left", merged)
+}
+
+// mergeInRecordingGroup merges members of a group inside the group and
+// returns the result.
+func mergeInRecordingGroup(t *testing.T, h *Handler, userID, groupID string, sources ...string) string {
+	t.Helper()
+	rr := requestRecordingGroup(t, h.FusionMerge, userID, "", map[string]any{
+		"sources": sources, "field_map": map[string]string{"gps": sources[0]}, "group_id": groupID,
+	})
+	var merged fusionMergeResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &merged); err != nil || rr.Code != http.StatusCreated {
+		t.Fatalf("merge: status = %d, body = %s, err %v", rr.Code, rr.Body, err)
+	}
+	return merged.ID
 }
