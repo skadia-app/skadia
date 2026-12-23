@@ -146,6 +146,69 @@ func TestAdminStreamDedup_Validation(t *testing.T) {
 	}
 }
 
+// A caller may start the next batch as soon as a job is reported as finished,
+// so the cluster lock of the run must be free by then.
+func TestAdminStreamDedupReleasesClusterLockBeforeJobIsFinished(t *testing.T) {
+	ctx := context.Background()
+	other := &database.DB{Pool: testdb.Open(t)}
+	type lockState struct {
+		free bool
+		err  error
+	}
+	seen := make(chan lockState, 1)
+	// The hook runs right after the statement that ends the job, before the
+	// job run continues, and looks at the lock from another session.
+	pool := hookedTestPool(t, queryHook{
+		text: "finished_at = NOW(), error = NULLIF",
+		onEnd: func() {
+			lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			unlock, free, err := other.TryAcquireAdminStreamDedupLock(lockCtx)
+			if free {
+				unlock()
+			}
+			select {
+			case seen <- lockState{free, err}:
+			default: // Only the first job end counts.
+			}
+		},
+	})
+	cleanupSystemDedupJobs(t, pool)
+	_, _ = pool.Exec(ctx, `DELETE FROM background_jobs WHERE user_id = $1 AND job_type = $2`,
+		adminStreamDedupSystemUser, adminStreamDedupJobType)
+
+	h := &Handler{DB: &database.DB{Pool: pool}, AnalyticsInvalidator: &event.FakeInvalidator{}}
+	r := buildAdminStreamDedupTestRouter(h)
+	body, _ := json.Marshal(map[string]any{
+		"user_id":       insertDedupTestUser(t, ctx, pool),
+		"conflict_mode": "skip",
+		"limit":         10,
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/admin/streams/dedup/dry-run", bytes.NewReader(body)))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("dry-run status = %d, want 202: %s", rec.Code, rec.Body.String())
+	}
+	var started map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	if rep := waitForDedupJob(t, r, started["job_id"].(string)); rep.Status != "completed" {
+		t.Fatalf("job status = %q, want completed: %+v", rep.Status, rep)
+	}
+	select {
+	case state := <-seen:
+		if state.err != nil {
+			t.Fatalf("try the cluster lock: %v", state.err)
+		}
+		if !state.free {
+			t.Fatal("the cluster lock was still held when the job was reported as finished")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the statement that ends the job was not seen")
+	}
+}
+
 func TestAdminStreamDedup_DryRunApplyCursorAndSingleAnalyticsInvalidation(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
