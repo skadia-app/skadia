@@ -1,4 +1,4 @@
-import { useState, useId, useCallback, useEffect, useRef } from 'react'
+import { useState, useId, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, Link } from 'react-router-dom'
 import type { MapOverlayState } from '@/lib/mapFilterState'
@@ -160,6 +160,9 @@ interface DragState {
   overKey: string | null
 }
 
+/** Stands for the empty end of a zone as the place to drop on. */
+const zoneEndKey = (zone: LayerEntry['zone']): string => `__zone-end-${zone}`
+
 function useLayerDrag(onMoveTo: LayerPanelProps['onMoveTo']) {
   const [state, setState] = useState<DragState>({ draggingKey: null, overKey: null })
 
@@ -211,7 +214,7 @@ function useLayerDrag(onMoveTo: LayerPanelProps['onMoveTo']) {
   const onDragOverZone = useCallback((e: React.DragEvent, zone: 'above' | 'below') => {
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
-    const sentinel = `__zone-end-${zone}`
+    const sentinel = zoneEndKey(zone)
     setState(s => (s.overKey === sentinel ? s : { ...s, overKey: sentinel }))
   }, [])
 
@@ -611,21 +614,10 @@ type LayerDragApi = ReturnType<typeof useLayerDrag>
 function renderLayerRow(
   entry: LayerEntry,
   drag: RowDragProps,
-  rest: Pick<
-    LayerPanelProps,
-    | 'overlayState'
-    | 'onOverlayChange'
-    | 'coverageState'
-    | 'onCoverageUpdate'
-    | 'onCoverageToggleLayer'
-    | 'overlayStatus'
-    | 'userOverlays'
-    | 'onPatchUserLayer'
-    | 'onLiveOpacityPreview'
-  >,
+  panel: LayerPanelState,
   visibility: (key: string) => { enabled: boolean; label: string | null },
   t: (key: string) => string,
-): React.ReactNode {
+): ReactNode {
   if ((SYSTEM_ABOVE_KEYS as readonly string[]).includes(entry.key)) {
     const meta = SYSTEM_ABOVE_META[entry.key as SystemAboveKey]
     const vis = visibility(meta.visKey)
@@ -635,8 +627,8 @@ function renderLayerRow(
         <SummitsRow
           key={entry.key}
           drag={drag}
-          overlayState={rest.overlayState}
-          onOverlayChange={rest.onOverlayChange}
+          overlayState={panel.overlayState}
+          onOverlayChange={panel.onOverlayChange}
           label={vis.label ?? t(meta.fallbackKey)}
         />
       )
@@ -645,8 +637,8 @@ function renderLayerRow(
       <SimpleVectorRow
         key={entry.key}
         drag={drag}
-        checked={Boolean(rest.overlayState[meta.flag])}
-        onChange={v => rest.onOverlayChange(meta.flag, v)}
+        checked={Boolean(panel.overlayState[meta.flag])}
+        onChange={v => panel.onOverlayChange(meta.flag, v)}
         label={vis.label ?? t(meta.fallbackKey)}
       />
     )
@@ -660,23 +652,23 @@ function renderLayerRow(
         key={entry.key}
         drag={drag}
         group={coverageGroup}
-        state={rest.coverageState[coverageGroup.key]}
-        onUpdate={rest.onCoverageUpdate}
-        onToggleLayer={rest.onCoverageToggleLayer}
+        state={panel.coverageState[coverageGroup.key]}
+        onUpdate={panel.onCoverageUpdate}
+        onToggleLayer={panel.onCoverageToggleLayer}
       />
     )
   }
 
-  const userOverlay = rest.userOverlays.find(layer => userLayerEntryKey(layer) === entry.key)
+  const userOverlay = panel.userOverlays.find(layer => userLayerEntryKey(layer) === entry.key)
   if (userOverlay) {
     return (
       <UserLayerRow
         key={entry.key}
         drag={drag}
         layer={userOverlay}
-        status={rest.overlayStatus[userMapLayerId(userOverlay)]}
-        onPatch={rest.onPatchUserLayer}
-        onLiveOpacity={rest.onLiveOpacityPreview}
+        status={panel.overlayStatus[userMapLayerId(userOverlay)]}
+        onPatch={panel.onPatchUserLayer}
+        onLiveOpacity={panel.onLiveOpacityPreview}
       />
     )
   }
@@ -697,105 +689,64 @@ function buildRowDrag(entryKey: string, dnd: LayerDragApi): RowDragProps {
   }
 }
 
-function AboveZone(
-  props: Pick<
-    LayerPanelProps,
-    | 'overlayState'
-    | 'onOverlayChange'
-    | 'layerEntries'
-    | 'coverageState'
-    | 'onCoverageUpdate'
-    | 'onCoverageToggleLayer'
-    | 'overlayStatus'
-    | 'userOverlays'
-    | 'onPatchUserLayer'
-    | 'onLiveOpacityPreview'
-  > & { dnd: LayerDragApi },
-) {
+/** The layers above or below the activities. `children` follow the ones the user can arrange. */
+function LayerZone({
+  zone,
+  label,
+  className = '',
+  panel,
+  dnd,
+  children,
+}: {
+  zone: LayerEntry['zone']
+  label: string
+  className?: string
+  panel: LayerPanelState
+  dnd: LayerDragApi
+  children?: ReactNode
+}) {
   const { visibility } = useSystemLayerVisibility()
   const { t } = useTranslation()
-  const dnd = props.dnd
-
-  const aboveEntries = props.layerEntries.filter(e => e.zone === 'above')
+  const entries = panel.layerEntries.filter(e => e.zone === zone)
 
   return (
-    <div className="space-y-0.5">
-      <ZoneHeader icon="above" label={t('map.layers.aboveActivities')} />
-      {aboveEntries.map(entry => renderLayerRow(entry, buildRowDrag(entry.key, dnd), props, visibility, t))}
+    <div className={`space-y-0.5 ${className}`}>
+      <ZoneHeader icon={zone} label={label} />
+      {entries.map(entry => renderLayerRow(entry, buildRowDrag(entry.key, dnd), panel, visibility, t))}
       <div
-        onDragOver={e => dnd.onDragOverZone(e, 'above')}
-        onDrop={e => dnd.onDropZone(e, 'above')}
+        onDragOver={e => dnd.onDragOverZone(e, zone)}
+        onDrop={e => dnd.onDropZone(e, zone)}
         className={`relative h-2 mx-1 rounded transition-colors ${
-          dnd.state.draggingKey && dnd.state.overKey === '__zone-end-above'
+          dnd.state.draggingKey && dnd.state.overKey === zoneEndKey(zone)
             ? 'bg-accent-DEFAULT/20 before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-accent-DEFAULT'
             : ''
         }`}
         aria-hidden="true"
       />
+      {children}
     </div>
   )
 }
 
-function BelowZone(
-  props: Pick<
-    LayerPanelProps,
-    | 'overlayState'
-    | 'onOverlayChange'
-    | 'coverageState'
-    | 'onCoverageUpdate'
-    | 'onCoverageToggleLayer'
-    | 'layerEntries'
-    | 'overlayStatus'
-    | 'userOverlays'
-    | 'onPatchUserLayer'
-    | 'onLiveOpacityPreview'
-    | 'systemOverlays'
-    | 'systemOverlayEnabled'
-    | 'systemOverlayOpacity'
-    | 'onToggleSystemOverlay'
-    | 'onSetSystemOverlayOpacity'
-  > & { dnd: LayerDragApi },
-) {
-  const { visibility } = useSystemLayerVisibility()
-  const { t } = useTranslation()
-  const dnd = props.dnd
-
-  const belowEntries = props.layerEntries.filter(e => e.zone === 'below')
-
+function InstanceOverlays({ panel }: { panel: LayerPanelState }) {
+  if (panel.systemOverlays.length === 0) return null
   return (
-    <div className="space-y-0.5 bg-neutral-50/60 dark:bg-neutral-900/30 rounded -mx-1 px-1 pt-1 pb-1">
-      <ZoneHeader icon="below" label={t('map.layers.belowActivities')} />
-      {belowEntries.map(entry => renderLayerRow(entry, buildRowDrag(entry.key, dnd), props, visibility, t))}
-      <div
-        onDragOver={e => dnd.onDragOverZone(e, 'below')}
-        onDrop={e => dnd.onDropZone(e, 'below')}
-        className={`relative h-2 mx-1 rounded transition-colors ${
-          dnd.state.draggingKey && dnd.state.overKey === '__zone-end-below'
-            ? 'bg-accent-DEFAULT/20 before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-accent-DEFAULT'
-            : ''
-        }`}
-        aria-hidden="true"
-      />
-
-      {props.systemOverlays.length > 0 && (
-        <>
-          <div className="mt-1 mb-0.5 mx-2 border-t border-neutral-200 dark:border-neutral-700" />
-          <MapLayerSections layers={props.systemOverlays} headingClassName="px-2 pt-1 pb-0.5">
-            {layer => (
-              <InstanceOverlayRow
-                key={layer.key}
-                layer={layer}
-                status={props.overlayStatus[mapLayerId(layer)]}
-                enabled={props.systemOverlayEnabled[layer.key] ?? false}
-                opacity={props.systemOverlayOpacity[layer.key] ?? layer.default_opacity}
-                onToggle={props.onToggleSystemOverlay}
-                onSetOpacity={props.onSetSystemOverlayOpacity}
-              />
-            )}
-          </MapLayerSections>
-        </>
-      )}
-    </div>
+    <>
+      <div className="mt-1 mb-0.5 mx-2 border-t border-neutral-200 dark:border-neutral-700" />
+      <MapLayerSections layers={panel.systemOverlays} headingClassName="px-2 pt-1 pb-0.5">
+        {layer => (
+          <InstanceOverlayRow
+            key={layer.key}
+            layer={layer}
+            status={panel.overlayStatus[mapLayerId(layer)]}
+            enabled={panel.systemOverlayEnabled[layer.key] ?? false}
+            opacity={panel.systemOverlayOpacity[layer.key] ?? layer.default_opacity}
+            onToggle={panel.onToggleSystemOverlay}
+            onSetOpacity={panel.onSetSystemOverlayOpacity}
+          />
+        )}
+      </MapLayerSections>
+    </>
   )
 }
 
@@ -843,37 +794,16 @@ export function LayerPanel(props: LayerPanelProps) {
             </button>
           </div>
           <div className="px-2 py-2 space-y-2 max-h-[min(70vh,calc(100dvh-11.5rem-var(--map-controls-bottom,1rem)))] overflow-y-auto">
-            <AboveZone
+            <LayerZone zone="above" label={t('map.layers.aboveActivities')} panel={props} dnd={dnd} />
+            <LayerZone
+              zone="below"
+              label={t('map.layers.belowActivities')}
+              className="bg-neutral-50/60 dark:bg-neutral-900/30 rounded -mx-1 px-1 pt-1 pb-1"
+              panel={props}
               dnd={dnd}
-              overlayState={props.overlayState}
-              onOverlayChange={props.onOverlayChange}
-              coverageState={props.coverageState}
-              onCoverageUpdate={props.onCoverageUpdate}
-              onCoverageToggleLayer={props.onCoverageToggleLayer}
-              layerEntries={props.layerEntries}
-              overlayStatus={props.overlayStatus}
-              userOverlays={props.userOverlays}
-              onPatchUserLayer={props.onPatchUserLayer}
-              onLiveOpacityPreview={props.onLiveOpacityPreview}
-            />
-            <BelowZone
-              dnd={dnd}
-              overlayState={props.overlayState}
-              onOverlayChange={props.onOverlayChange}
-              coverageState={props.coverageState}
-              onCoverageUpdate={props.onCoverageUpdate}
-              onCoverageToggleLayer={props.onCoverageToggleLayer}
-              layerEntries={props.layerEntries}
-              overlayStatus={props.overlayStatus}
-              userOverlays={props.userOverlays}
-              onPatchUserLayer={props.onPatchUserLayer}
-              onLiveOpacityPreview={props.onLiveOpacityPreview}
-              systemOverlays={props.systemOverlays}
-              systemOverlayEnabled={props.systemOverlayEnabled}
-              systemOverlayOpacity={props.systemOverlayOpacity}
-              onToggleSystemOverlay={props.onToggleSystemOverlay}
-              onSetSystemOverlayOpacity={props.onSetSystemOverlayOpacity}
-            />
+            >
+              <InstanceOverlays panel={props} />
+            </LayerZone>
           </div>
           <div className="px-3 py-2 border-t border-neutral-200 dark:border-neutral-700">
             <Link
