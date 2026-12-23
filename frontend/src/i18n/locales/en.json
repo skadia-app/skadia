@@ -7759,6 +7759,14 @@
       "recordFor": "Log maintenance for {{name}}",
       "recordReadingFor": "Record a reading for {{name}}",
       "editFor": "Edit {{name}}",
+      "measurements": {
+        "title": "Measurement series",
+        "addSeries": "New series",
+        "empty": "No measurement series yet.",
+        "editReading": "Edit reading from {{date}}",
+        "chart": "Trend of {{name}}",
+        "beyondLimit": "{{value}} · wear limit reached"
+      },
       "attach": {
         "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
         "part": "Stored part",

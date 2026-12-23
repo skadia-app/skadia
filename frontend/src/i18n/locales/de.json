@@ -7759,6 +7759,14 @@
       "recordFor": "Wartung für {{name}} erfassen",
       "recordReadingFor": "Messwert für {{name}} erfassen",
       "editFor": "{{name}} bearbeiten",
+      "measurements": {
+        "title": "Messreihen",
+        "addSeries": "Neue Messreihe",
+        "empty": "Noch keine Messreihe angelegt.",
+        "editReading": "Messwert vom {{date}} bearbeiten",
+        "chart": "Verlauf von {{name}}",
+        "beyondLimit": "{{value}} · Verschleißgrenze erreicht"
+      },
       "attach": {
         "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
         "part": "Teil aus dem Lager",

@@ -7759,6 +7759,14 @@
       "recordFor": "Enregistrer un entretien pour {{name}}",
       "recordReadingFor": "Enregistrer une mesure pour {{name}}",
       "editFor": "Modifier {{name}}",
+      "measurements": {
+        "title": "Séries de mesures",
+        "addSeries": "Nouvelle série",
+        "empty": "Aucune série de mesures pour l’instant.",
+        "editReading": "Modifier la mesure du {{date}}",
+        "chart": "Évolution de {{name}}",
+        "beyondLimit": "{{value}} · seuil d’usure atteint"
+      },
       "attach": {
         "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
         "part": "Pièce en stock",

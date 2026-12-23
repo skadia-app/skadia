@@ -7759,6 +7759,14 @@
       "recordFor": "Registrar mantenimiento de {{name}}",
       "recordReadingFor": "Registrar una medición de {{name}}",
       "editFor": "Editar {{name}}",
+      "measurements": {
+        "title": "Series de medición",
+        "addSeries": "Nueva serie",
+        "empty": "Aún no hay series de medición.",
+        "editReading": "Editar la medición del {{date}}",
+        "chart": "Evolución de {{name}}",
+        "beyondLimit": "{{value}} · límite de desgaste alcanzado"
+      },
       "attach": {
         "help": "Elige una pieza almacenada para montarla en {{name}}. La posición y el momento los defines en el siguiente paso.",
         "part": "Pieza almacenada",

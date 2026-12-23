@@ -7759,6 +7759,14 @@
       "recordFor": "Registra manutenzione per {{name}}",
       "recordReadingFor": "Registra una misura per {{name}}",
       "editFor": "Modifica {{name}}",
+      "measurements": {
+        "title": "Serie di misure",
+        "addSeries": "Nuova serie",
+        "empty": "Ancora nessuna serie di misure.",
+        "editReading": "Modifica la misura del {{date}}",
+        "chart": "Andamento di {{name}}",
+        "beyondLimit": "{{value}} · soglia di usura raggiunta"
+      },
       "attach": {
         "help": "Scegli un componente in magazzino da montare su {{name}}. Posizione e momento li imposti al passo successivo.",
         "part": "Componente in magazzino",
