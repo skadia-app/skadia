@@ -111,9 +111,9 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 	imp := &model.UserProfileImport{}
 	switch profile.Gender {
 	case "MALE":
-		imp.Gender = "male"
+		imp.Gender = "M"
 	case "FEMALE":
-		imp.Gender = "female"
+		imp.Gender = "F"
 	}
 
 	// Older imports stored the biometric value, which is the one for running,

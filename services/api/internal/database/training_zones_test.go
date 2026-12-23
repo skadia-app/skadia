@@ -170,6 +170,20 @@ func TestGetTrainingZones_UnsetSubSportIsWholeSport(t *testing.T) {
 	}
 }
 
+func TestGetUserProfile_GenderOfOlderImports(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	user := trainingZonesTestUser(t, pool)
+	for stored, want := range map[string]string{"male": "M", "female": "F", "F": "F", "O": "O", "": ""} {
+		if _, err := pool.Exec(t.Context(), `UPDATE users SET gender = $2 WHERE id = $1`, user, stored); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := db.GetUserProfile(t.Context(), user); err != nil || p.Gender != want {
+			t.Errorf("stored %q: profile %+v, error %v, want %q", stored, p, err, want)
+		}
+	}
+}
+
 func TestSetUserProfileFieldsIfNull_RunningFTP(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}

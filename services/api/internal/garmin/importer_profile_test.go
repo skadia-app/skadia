@@ -135,7 +135,7 @@ func TestProfileImporter_InvalidBirthDate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.BirthDate != nil || p.Gender != "female" || p.HeightCm == nil || *p.HeightCm != 172 || p.WeightKg == nil || *p.WeightKg != 64 || p.LthrBpm == nil || *p.LthrBpm != 168 || p.FtpW == nil || *p.FtpW != 240 {
+	if p.BirthDate != nil || p.Gender != "F" || p.HeightCm == nil || *p.HeightCm != 172 || p.WeightKg == nil || *p.WeightKg != 64 || p.LthrBpm == nil || *p.LthrBpm != 168 || p.FtpW == nil || *p.FtpW != 240 {
 		t.Errorf("profile %+v, want everything but the birth date", p)
 	}
 }

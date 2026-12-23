@@ -463,7 +463,7 @@ type SensorResponse struct {
 
 // UserProfileImport holds data extracted from FIT user_profile + zones_target messages.
 type UserProfileImport struct {
-	Gender        string
+	Gender        string // "M" or "F", as in UserProfile
 	AgeYears      int
 	HeightCm      int
 	WeightKg      float32

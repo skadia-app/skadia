@@ -80,7 +80,8 @@ func (db *DB) GetUserProfile(ctx context.Context, userID string) (*model.UserPro
 	var p model.UserProfile
 	var birthDate *time.Time
 	err := db.Pool.QueryRow(ctx,
-		`SELECT birth_date, COALESCE(gender,''), height_cm, weight_kg, ftp_w, lthr_bpm,
+		// Older account imports stored male and female as words.
+		`SELECT birth_date, CASE gender WHEN 'male' THEN 'M' WHEN 'female' THEN 'F' ELSE COALESCE(gender,'') END, height_cm, weight_kg, ftp_w, lthr_bpm,
 		        max_hr_bpm, max_hr_detected_bpm, resting_hr_bpm
 		 FROM users WHERE id = $1`,
 		userID,
