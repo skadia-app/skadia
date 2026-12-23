@@ -7595,6 +7595,14 @@
         "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
         "legendOpen": "Début ou fin ouverts"
       },
+      "attach": {
+        "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
+        "part": "Pièce en stock",
+        "none": "Aucune pièce adaptée en stock.",
+        "choose": "Choisis une pièce du stock.",
+        "next": "Suivant",
+        "fromStock": "Monter une pièce du stock"
+      },
       "age": {
         "label": "Âge : {{age}}",
         "years_one": "{{count}} an",

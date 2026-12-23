@@ -7595,6 +7595,14 @@
         "barMeaning": "Le barre mostrano per quanto tempo un componente è rimasto montato. Tempo in movimento e distanza provengono dalle tue attività.",
         "legendOpen": "Inizio o fine aperti"
       },
+      "attach": {
+        "help": "Scegli un componente in magazzino da montare su {{name}}. Posizione e momento li imposti al passo successivo.",
+        "part": "Componente in magazzino",
+        "none": "Nessun componente adatto in magazzino.",
+        "choose": "Scegli un componente dal magazzino.",
+        "next": "Avanti",
+        "fromStock": "Monta un componente dal magazzino"
+      },
       "age": {
         "label": "Età: {{age}}",
         "years_one": "{{count}} anno",

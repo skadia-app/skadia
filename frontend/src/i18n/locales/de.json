@@ -7595,6 +7595,14 @@
         "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
         "legendOpen": "Beginn oder Ende offen"
       },
+      "attach": {
+        "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
+        "part": "Teil aus dem Lager",
+        "none": "Im Lager liegt kein passendes Teil.",
+        "choose": "Wähle ein Teil aus dem Lager.",
+        "next": "Weiter",
+        "fromStock": "Teil aus dem Lager montieren"
+      },
       "age": {
         "label": "Alter: {{age}}",
         "years_one": "{{count}} Jahr",

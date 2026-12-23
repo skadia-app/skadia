@@ -7595,6 +7595,14 @@
         "barMeaning": "Las barras muestran cuánto tiempo estuvo montada una pieza. El tiempo en movimiento y la distancia proceden de tus actividades.",
         "legendOpen": "Inicio o fin abiertos"
       },
+      "attach": {
+        "help": "Elige una pieza almacenada para montarla en {{name}}. La posición y el momento los defines en el siguiente paso.",
+        "part": "Pieza almacenada",
+        "none": "No hay ninguna pieza adecuada en el almacén.",
+        "choose": "Elige una pieza del almacén.",
+        "next": "Siguiente",
+        "fromStock": "Montar una pieza del almacén"
+      },
       "age": {
         "label": "Antigüedad: {{age}}",
         "years_one": "{{count}} año",

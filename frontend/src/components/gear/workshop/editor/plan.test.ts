@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { WorkshopLocation, WorkshopRow } from '@/api/workshop'
 import { gearSchema, type PartDefaults } from '@/lib/generatedGearSchema'
 import { metadata, removalDisposition, targets, withType } from './catalog'
+import { attachable } from './AttachPart'
 import { suggestedSlot } from './placement'
 import { occupancy } from './positions'
 import {
@@ -406,6 +407,30 @@ it('creates a reserve of the requested type without assigning a mount', () => {
 
 describe('Stored assemblies', () => {
   const storedWheel = row('spareWheel', 'bike.wheel', { state: 'stored', free: true })
+  const looseTire = row('looseTire', 'bike.tire', { state: 'stored', free: true })
+  const looseChain = row('looseChain', 'bike.chain', { state: 'stored', free: true })
+  const oldTire = row('oldTire', 'bike.tire', { state: 'retired', free: true })
+  const stock = [storedWheel, looseTire, looseChain, oldTire, ...inventory]
+
+  it('offers only free stored parts that fit the assembly and mounts the chosen one there', () => {
+    const candidates = attachable(gearSchema, storedWheel, [bike], stock).map(part => part.target.id)
+    expect(candidates).toContain('looseTire')
+    expect(candidates).not.toContain('looseChain')
+    expect(candidates).not.toContain('oldTire')
+    expect(candidates).not.toContain('tire')
+    const input: EditorInput = {
+      ...base,
+      intent: 'transfer',
+      row: looseTire,
+      inventory: stock,
+      initialParent: 'part:spareWheel',
+    }
+    expect(initialDraft(gearSchema, input).parent).toBe('part:spareWheel')
+    const plan = make(input, { slot: 'tire' })
+    expect(plan.problem).toBeUndefined()
+    expect(plan.changes[0].data.moves).toEqual([{ partId: 'looseTire', parentId: 'spareWheel', slot: 'tire' }])
+  })
+
   it('starts a swap with another type when the switch was chosen directly', () => {
     const input: EditorInput = { ...base, row: fill, initialTypeKey: 'bike.tube' }
     expect(initialDraft(gearSchema, input).identity.typeKey).toBe('bike.tube')

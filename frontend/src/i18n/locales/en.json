@@ -7595,6 +7595,14 @@
         "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
         "legendOpen": "Start or end open"
       },
+      "attach": {
+        "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
+        "part": "Stored part",
+        "none": "No matching part in storage.",
+        "choose": "Choose a part from stock.",
+        "next": "Next",
+        "fromStock": "Fit a part from storage"
+      },
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",
