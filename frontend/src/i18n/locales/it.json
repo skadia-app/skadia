@@ -6798,8 +6798,8 @@
       "addPhotoShort": "+ Foto",
       "deleteMessage": "La foto verrà eliminata definitivamente.",
       "deleteTitle": "Eliminare la foto?",
-      "empty": "Nessuna immagine. Trascina foto qui o usa il pulsante.",
-      "title": "Immagini",
+      "empty": "Nessuna foto. Trascina qui le foto o usa “Aggiungi foto”.",
+      "title": "Foto",
       "uploadFailed": "Caricamento non riuscito: {{message}}",
       "uploading": "Caricamento..."
     },

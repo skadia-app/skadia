@@ -6798,8 +6798,8 @@
       "addPhotoShort": "+ Foto",
       "deleteMessage": "Das Foto wird unwiderruflich gelöscht.",
       "deleteTitle": "Foto löschen?",
-      "empty": "Noch keine Bilder. Fotos hierher ziehen oder Button nutzen.",
-      "title": "Bilder",
+      "empty": "Noch keine Fotos. Zieh Fotos hierher oder nutze „Foto hinzufügen“.",
+      "title": "Fotos",
       "uploadFailed": "Upload fehlgeschlagen: {{message}}",
       "uploading": "Wird hochgeladen..."
     },

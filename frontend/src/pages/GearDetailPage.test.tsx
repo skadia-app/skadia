@@ -118,6 +118,7 @@ vi.mock('@/lib/modal', () => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
+  useCurrentUserId: () => 'owner-a',
 }))
 
 vi.mock('@/components/GearDocumentSection', () => ({ default: () => null }))

@@ -1,46 +1,28 @@
 import { useState, useEffect } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import {
-  fetchGearDocuments,
-  uploadGearDocument,
-  deleteGearDocument,
-  downloadGearDocumentBlob,
-  uploadComponentDocument,
-  listComponentDocuments,
-} from '@/api/gear'
+import { uploadGearDocument, deleteGearDocument, downloadGearDocumentBlob, uploadComponentDocument } from '@/api/gear'
 import type { GearDocument } from '@/api/types'
 import { useModal } from '@/lib/modal'
 import { Spinner } from '@/components/ui/Spinner'
+import { useComponentDocuments, useDocumentRefresh, useGearDocuments } from '../useDocuments'
 
 function useGearImages(owner: 'gear' | 'component', id: string) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const { openModal } = useModal()
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
-  const { queryKey, queryFn, upload } =
-    owner === 'gear'
-      ? {
-          queryKey: ['gear-documents', id],
-          queryFn: () => fetchGearDocuments(id),
-          upload: (file: File) => uploadGearDocument(id, file),
-        }
-      : {
-          queryKey: ['component-documents', id],
-          queryFn: () => listComponentDocuments(id),
-          upload: (file: File) => uploadComponentDocument(id, file),
-        }
-  const { data: documents = [] } = useQuery({ queryKey, queryFn, enabled: !!id })
+  const gearDocuments = useGearDocuments(id, { enabled: owner === 'gear' })
+  const componentDocuments = useComponentDocuments(id, { enabled: owner === 'component' })
+  const { data: documents = [] } = owner === 'gear' ? gearDocuments : componentDocuments
+  const refresh = useDocumentRefresh()
   const images = documents.filter(doc => doc.content_type.startsWith('image/'))
   const uploadMutation = useMutation({
-    mutationFn: upload,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey })
-    },
+    mutationFn: (file: File) => (owner === 'gear' ? uploadGearDocument(id, file) : uploadComponentDocument(id, file)),
+    onSuccess: refresh,
   })
   const deleteMutation = useMutation({
     mutationFn: (docId: string) => deleteGearDocument(docId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    onSuccess: refresh,
   })
 
   function handleFiles(files: FileList | null) {

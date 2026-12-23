@@ -6798,8 +6798,8 @@
       "addPhotoShort": "+ Photo",
       "deleteMessage": "La photo sera supprimée définitivement.",
       "deleteTitle": "Supprimer la photo ?",
-      "empty": "Aucune image. Dépose des photos ici ou utilise le bouton.",
-      "title": "Images",
+      "empty": "Aucune photo. Dépose des photos ici ou utilise « Ajouter une photo ».",
+      "title": "Photos",
       "uploadFailed": "Échec du téléversement : {{message}}",
       "uploading": "Téléversement..."
     },

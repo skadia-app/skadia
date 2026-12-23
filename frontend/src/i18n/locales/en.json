@@ -6798,8 +6798,8 @@
       "addPhotoShort": "+ Photo",
       "deleteMessage": "The photo will be permanently deleted.",
       "deleteTitle": "Delete photo?",
-      "empty": "No images yet. Drop photos here or use the button.",
-      "title": "Images",
+      "empty": "No photos yet. Drop photos here or use “Add photo”.",
+      "title": "Photos",
       "uploadFailed": "Upload failed: {{message}}",
       "uploading": "Uploading..."
     },

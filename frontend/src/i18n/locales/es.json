@@ -6798,8 +6798,8 @@
       "addPhotoShort": "+ Foto",
       "deleteMessage": "La foto se eliminará definitivamente.",
       "deleteTitle": "¿Eliminar foto?",
-      "empty": "No hay imágenes. Suelta fotos aquí o usa el botón.",
-      "title": "Imágenes",
+      "empty": "No hay fotos. Suelta fotos aquí o usa «Añadir foto».",
+      "title": "Fotos",
       "uploadFailed": "Error al subir: {{message}}",
       "uploading": "Subiendo..."
     },
