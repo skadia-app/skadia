@@ -595,7 +595,7 @@ func (h *Handler) finishRenameJob(ctx context.Context, jobID string, runErr erro
 	if failed {
 		errText = legacyJobErrorText(ctx, runErr)
 	}
-	if err := completeJob(h.DB, completeJobPause, jobID, failed, errText, database.CompleteJobOptions{
+	if err := h.endJob(jobID, failed, errText, database.CompleteJobOptions{
 		SuppressSuccessNotification: true,
 		SuppressFailureNotification: true,
 	}); err != nil {

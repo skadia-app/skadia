@@ -140,11 +140,11 @@ func (h *Handler) ResumeJob(j tasks.LegacyJob) {
 // reaper ends an orphan: failed with error 'interrupted', without a
 // notification.
 func (h *Handler) failUnresumableJob(jobID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = h.DB.CompleteBackgroundJobWithOptions(ctx, jobID, true, tasks.CodeInterrupted, database.CompleteJobOptions{
+	if err := h.endJob(jobID, true, tasks.CodeInterrupted, database.CompleteJobOptions{
 		SuppressFailureNotification: true,
-	})
+	}); err != nil {
+		slog.Warn("resume: fail unresumable job", "job_id", jobID, "error", err)
+	}
 }
 
 // finishResumedJob ends the row of a resume function whose work returned.
@@ -161,7 +161,7 @@ func (h *Handler) finishResumedJob(ctx context.Context, jobID string, workErr er
 	if failed {
 		errText = legacyJobErrorText(ctx, workErr)
 	}
-	if err := h.DB.CompleteBackgroundJob(context.Background(), jobID, failed, errText); err != nil {
+	if err := h.endJob(jobID, failed, errText, database.CompleteJobOptions{}); err != nil {
 		slog.Warn("resume: complete job failed", "job_id", jobID, "error", err)
 	}
 }

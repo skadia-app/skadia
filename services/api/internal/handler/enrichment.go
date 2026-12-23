@@ -163,10 +163,8 @@ func (h *Handler) runEnrichmentBackfill(ctx context.Context, userID, jobID strin
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("enrichment backfill failed", "job_id", jobID, "error", err)
 	}
-	finishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	message := legacyJobErrorText(ctx, err)
-	if err := h.DB.CompleteBackgroundJob(finishCtx, jobID, message != "", message); err != nil {
+	if err := h.endJob(jobID, message != "", message, database.CompleteJobOptions{}); err != nil {
 		slog.Error("finish enrichment backfill failed", "job_id", jobID, "error", err)
 	}
 }

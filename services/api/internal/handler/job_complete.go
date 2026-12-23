@@ -24,9 +24,10 @@ type jobCompleter interface {
 
 // completeJob ends the row of a job from the run that owns it. The update
 // does not depend on the context of the run, which may have ended, and is
-// tried again after pause when it fails: the reaper only ends the rows of
-// workers that are gone, so while this process lives nothing else ends the
-// row, and a row left on 'running' blocks the next job of its type.
+// tried again after pause when it fails. A row that is not ended goes
+// wrong either way: for a job the task engine tracks, the heartbeat ends it
+// as interrupted or runs it again; any other row stays on 'running' while
+// this process lives and blocks the next job of its type.
 //
 // An attempt that fails after its update was committed is followed by one
 // that finds the row ended and sends no notification; a caller that relies
@@ -45,4 +46,9 @@ func completeJob(db jobCompleter, pause time.Duration, jobID string, failed bool
 		}
 	}
 	return err
+}
+
+// endJob ends the row of a job of this handler from its run, see completeJob.
+func (h *Handler) endJob(jobID string, failed bool, errText string, opts database.CompleteJobOptions) error {
+	return completeJob(h.DB, completeJobPause, jobID, failed, errText, opts)
 }

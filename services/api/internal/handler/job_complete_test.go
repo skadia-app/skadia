@@ -27,8 +27,7 @@ func (c *failingCompleter) CompleteBackgroundJobWithOptions(ctx context.Context,
 	return nil
 }
 
-// A completion that fails is tried again: nothing else ends the row while
-// the process lives.
+// A completion that fails is tried again.
 func TestCompleteJobRetriesAFailedUpdate(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
