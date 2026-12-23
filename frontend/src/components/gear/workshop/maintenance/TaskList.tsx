@@ -1,4 +1,5 @@
 import { Wrench } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CareStatus, Forecast, type ListActions, TargetContext, TaskConditions, taskOrigin } from './CareLists'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -6,12 +7,12 @@ import { usePlaceLabel } from '../usePlaceLabel'
 import { remindsOf, targetKey } from '../rows'
 import { dueRule } from './conditionText'
 import { mutedClass, primaryClass, secondaryClass } from '../controls'
-import { attention, isStored, type CareState, type Reminder } from './noticeState'
+import { attention, isStored, reminder, type CareState, type Reminder } from './noticeState'
 import { careTone } from './careTone'
 import { listColumns, listGrid, rowActionsClass, rowClass } from './listLayout'
 import { RowActions } from './RowActions'
 import type { CareRow } from './types'
-import type { DueState, ServiceTask, TaskForecast, TaskStatus } from '@/api/workshop'
+import type { DueState, Notice, ServiceTask, TaskForecast, TaskStatus } from '@/api/workshop'
 import { partDate } from '../dates'
 
 type Section = 'due' | 'clarify' | 'next' | 'stored' | 'completed' | 'retired'
@@ -32,18 +33,20 @@ const order: CareState[] = ['overdue', 'due', 'wearLimit', 'dueSoon', 'unclear',
 const rank = (entry: Reminder) => order.indexOf(entry.state) - (entry.reported ? 0.5 : 0)
 
 /** How much of its limit an entry has used. A deadline without a limit has no share and follows the others. */
-function usedShare({ status }: TaskEntry) {
-  const { minimum, limit } = status?.conditions?.[status.primary] ?? { minimum: -1, limit: 1 }
+function usedShare(entry: TaskEntry | NoticeEntry) {
+  const status = 'notice' in entry ? entry.notice.task : entry.status
+  const rotation = 'notice' in entry ? entry.notice.rotation : undefined
+  const { minimum, limit } = rotation ?? status?.conditions?.[status.primary] ?? { minimum: -1, limit: 1 }
   return limit > 0 ? minimum / limit : -1
 }
 
-function dueTime({ status, forecast }: TaskEntry) {
-  const dueAt = status?.dueAt ?? forecast?.dueAt
+function dueTime(entry: TaskEntry | NoticeEntry) {
+  const dueAt = 'notice' in entry ? entry.notice.dueAt : (entry.status?.dueAt ?? entry.forecast?.dueAt)
   return dueAt ? Date.parse(dueAt) : Number.POSITIVE_INFINITY
 }
 
 /** The order of the server's notices: the state, then the share of the limit, then the date. */
-function byUrgency(a: TaskEntry, b: TaskEntry) {
+function byUrgency(a: TaskEntry | NoticeEntry, b: TaskEntry | NoticeEntry) {
   if (rank(a) !== rank(b)) return rank(a) - rank(b)
   if (usedShare(a) !== usedShare(b)) return usedShare(b) - usedShare(a)
   return dueTime(a) === dueTime(b) ? 0 : dueTime(a) - dueTime(b)
@@ -54,6 +57,10 @@ interface TaskEntry extends Reminder {
   task: ServiceTask
   status?: TaskStatus
   forecast?: TaskForecast
+}
+
+interface NoticeEntry extends Reminder {
+  notice: Notice
 }
 
 function taskEntries(rows: readonly CareRow[]): TaskEntry[] {
@@ -84,19 +91,30 @@ function sectionOf(item: Reminder, stored: boolean): Section {
 
 export function TaskList({
   rows,
+  notices,
+  renderNotice,
+  complete,
   ...props
 }: ListActions & {
   rows: readonly CareRow[]
+  /** Reminders without a task in `rows`, e.g. wear limits and rotations. */
+  notices: readonly Notice[]
+  renderNotice: (notice: Notice) => ReactNode
+  /** Whether every reminder is loaded, so that a section can state its size. */
+  complete: boolean
 }) {
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
   const place = usePlaceLabel(rows)
   const gears = new Map(rows.filter(row => row.target.kind === 'gear').map(row => [row.target.id, row]))
-  const entries = taskEntries(rows)
+  const entries: (TaskEntry | NoticeEntry)[] = [
+    ...notices.map(notice => ({ notice, ...reminder(notice) })),
+    ...taskEntries(rows),
+  ]
   if (!entries.length) return <p className={mutedClass}>{t('workshop.care.empty.tasks')}</p>
-  const grouped = new Map<Section, TaskEntry[]>()
+  const grouped = new Map<Section, (TaskEntry | NoticeEntry)[]>()
   for (const entry of entries) {
-    const section = sectionOf(entry, isStored(entry.row, gears))
+    const section = sectionOf(entry, 'notice' in entry ? !!entry.notice.stored : isStored(entry.row, gears))
     grouped.set(section, [...(grouped.get(section) ?? []), entry])
   }
   const nothingDue = !grouped.has('due')
@@ -115,12 +133,18 @@ export function TaskList({
           listed && (
             <section key={section} className={`space-y-1 ${listColumns}`}>
               <h4 className={`text-sm font-semibold md:col-span-full ${tone ?? ''}`}>
-                {t('workshop.care.stateHeading', { state: t(heading), count: listed.length })}
+                {complete ? t('workshop.care.stateHeading', { state: t(heading), count: listed.length }) : t(heading)}
               </h4>
               <ul
                 className={`divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800 ${listColumns}`}
               >
                 {listed.map(entry => {
+                  if ('notice' in entry)
+                    return (
+                      <li key={`notice:${entry.notice.id}`} className={rowClass}>
+                        {renderNotice(entry.notice)}
+                      </li>
+                    )
                   const { row, task, status, forecast, state } = entry
                   const gear =
                     row.target.kind === 'gear'

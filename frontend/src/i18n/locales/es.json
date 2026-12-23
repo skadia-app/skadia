@@ -7240,7 +7240,9 @@
         "unclear": "Por aclarar"
       },
       "notices": {
-        "task": "Tarea de mantenimiento"
+        "task": "Tarea de mantenimiento",
+        "measurement": "Aviso de medición",
+        "rotation": "Aviso de rotación"
       },
       "states": {
         "current": "Al día",

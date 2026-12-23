@@ -573,6 +573,11 @@ const careRow = (overrides: Partial<NonNullable<CareRow['care']>> = {}): CareRow
     ...overrides,
   },
 })
+const notice = (overrides: Partial<Notice> & Pick<Notice, 'id' | 'kind' | 'state'>): Notice => ({
+  target: gear,
+  gearId: gear.id,
+  ...overrides,
+})
 const board = (rows: Notice[], counts: Partial<NoticePage['counts']> = {}): NoticePage => ({
   counts: { ...countNotices(rows), ...counts },
   matches: rows.length,
@@ -670,10 +675,56 @@ describe('Workshop combined care view', () => {
     expect(screen.getAllByRole('heading', { level: 4 }).map(item => item.textContent)).toEqual(['Ausgemustert · 1'])
     expect(screen.getByText('Heute ist nichts fällig')).toBeInTheDocument()
   })
+
+  it('takes a reading from a reached wear limit in the plan', () => {
+    const latest = reading('worn', since, 1, 0.6)
+    const wear = notice({
+      id: series.id,
+      kind: 'measurement',
+      state: 'wearLimit',
+      name: 'Längung',
+      measurement: measurement(latest, true),
+    })
+    render(<WorkshopMaintenance {...props} rows={[careRow()]} notices={board([wear])} />)
+    fireEvent.click(button('Messwert erfassen'))
+    expect(dialog().getByLabelText('Messreihe')).toHaveValue(series.id)
+  })
 })
 
 describe('Workshop care view notice focus', () => {
   beforeEach(() => rotationView.mockClear())
+
+  it('follows a rotation notice to the rotation tab and hands the view the focused group', () => {
+    const rotation = notice({
+      id: 'rotation-a',
+      kind: 'rotation',
+      state: 'due',
+      name: 'Kettenwechsel',
+      rotation: {
+        id: 'rotation-a',
+        target: gear,
+        metric: 'distance_m',
+        limit: 500000,
+        minimum: 500000,
+        complete: true,
+      },
+    })
+    render(<WorkshopMaintenance {...props} rows={[]} rotation={rotationView} notices={board([rotation])} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Kettenwechsel' }))
+    expect(rotationView).toHaveBeenLastCalledWith(expect.objectContaining({ focusId: 'rotation-a' }))
+    expect(screen.getByText('Rotationsansicht')).toBeInTheDocument()
+    fireEvent.click(button('Aufgaben'))
+    fireEvent.click(button('Kettenrotation'))
+    expect(rotationView).toHaveBeenLastCalledWith(expect.objectContaining({ focusId: undefined }))
+  })
+
+  it('hands a rotation notice to the page when the plan has no rotation tab', () => {
+    const onRotationNotice = vi.fn()
+    const rotation = notice({ id: 'rotation-a', kind: 'rotation', state: 'due', name: 'Kettenwechsel' })
+    render(<WorkshopMaintenance {...props} rows={[]} notices={board([rotation])} onRotationNotice={onRotationNotice} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Kettenwechsel' }))
+    expect(onRotationNotice).toHaveBeenCalledWith(rotation)
+  })
 
   it('replaces the lists with the list status', () => {
     render(
@@ -921,6 +972,47 @@ describe('Workshop care plan wording', () => {
     state,
     primary: 0,
     dueAt,
+  })
+
+  it('tells reminders of one name apart by place and equipment and says where they come from', () => {
+    const tyre = (id: string, position: string, key?: string): CareRow => ({
+      name: 'Allroundreifen',
+      target: { kind: 'part', id },
+      today: { gearId: 'bike', position } as CareRow['today'],
+      care: { ...care, definitions: [{ ...task, id: `${id}-check`, name: 'Prüfen', key }] } as CareRow['care'],
+    })
+    const wear = notice({
+      id: 'pads-wear',
+      kind: 'measurement',
+      state: 'wearLimit',
+      name: 'Belagstärke',
+      target: { kind: 'part', id: 'pads' },
+      targetName: 'Bremsbelag',
+      gearName: 'Alltagsrad',
+      measurement: {
+        id: 'pads-wear',
+        target: { kind: 'part', id: 'pads' },
+        key: 'pads',
+        unit: 'mm',
+        direction: 'decreasing',
+        limit: 1,
+        latest: { id: 'reading', seriesId: 'pads-wear', at: start, order: 1, value: 0.8 },
+        warning: true,
+      },
+    })
+    render(
+      <WorkshopMaintenance
+        {...props}
+        rows={[{ name: 'Alltagsrad', target: gear }, tyre('a', 'tire_front', 'inspect'), tyre('b', 'tire_rear')]}
+        notices={{ counts: countNotices([wear]), matches: 1, rows: [wear] }}
+      />,
+    )
+    expect(careItem('a-check')?.textContent).toMatch(/Vorderreifen · Alltagsrad.*Aus den Vorgaben/)
+    expect(careItem('b-check')?.textContent).toMatch(/Hinterreifen · Alltagsrad/)
+    expect(careItem('b-check')?.textContent).not.toContain('Aus den Vorgaben')
+    expect(button('Belagstärke').closest('li')?.textContent).toMatch(
+      /Bremsbelag.*Alltagsrad.*0,8 mm · Hinweis bei 1 mm oder weniger/,
+    )
   })
 
   it('explains a missing forecast, shows a calendar deadline once and names the equipment in the log', () => {

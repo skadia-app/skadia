@@ -4,20 +4,23 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { MeasurementList, TargetName, WorkLog } from './CareLists'
+import { CareStatus, MeasurementList, TargetContext, TargetName, taskOrigin, WorkLog } from './CareLists'
 import { targetKey, nameOf } from '../rows'
-import { fieldClass, inputClass, mutedClass, primaryClass, secondaryClass } from '../controls'
+import { fieldClass, inputClass, linkClass, mutedClass, primaryClass, secondaryClass } from '../controls'
 import { deletableEvent } from './commands'
 import { DeleteCareEditor } from './DeleteCareEditor'
 import { MeasurementEditor } from './MeasurementEditor'
 import { TaskEditor } from './TaskEditor'
 import { TaskList } from './TaskList'
+import { rowActionsClass } from './listLayout'
 import type { CareChange, CareEditor, CareTab, CareView, MaintenanceProps } from './types'
-import type { CareSection } from '@/api/workshop'
+import type { CareSection, Notice, ServiceSeries } from '@/api/workshop'
 import { useCareEditorRecords } from './useCareEditorRecords'
 import { WorkEditor } from './WorkEditor'
 import { ReadState, SkeletonRows } from '../readState'
+import { useCareSummary } from '../careSummary'
 import { useCareRow } from '../useCareRow'
+import { usePlaceLabel } from '../usePlaceLabel'
 import { partDate } from '../dates'
 import { WorkshopDialog } from '../WorkshopDialog'
 
@@ -37,30 +40,40 @@ export function WorkshopMaintenance(props: MaintenanceProps) {
 
 function MaintenancePanel(props: MaintenanceProps) {
   const { t, i18n } = useTranslation()
-  const { rows, zone, now, events, points, onTargetSelect, hasMore, onLoadMore, focusId } = props
+  const { rows, zone, now, events, points, notices, onTargetSelect, onRotationNotice, hasMore, onLoadMore, focusId } =
+    props
+  const care = useCareSummary(zone)
+  const place = usePlaceLabel(rows)
   const [localTab, setLocalTab] = useState<CareView>('tasks')
   const [editor, edit] = useState<CareEditor | null>(null)
+  const [noticeFocus, setNoticeFocus] = useState<string>()
   const panel = useRef<HTMLDivElement>(null)
   const requestedTab = props.tab ?? localTab
   const tab = requestedTab === 'rotation' && !props.rotation ? 'tasks' : requestedTab
+  const focus = noticeFocus ?? focusId
 
   function selectTab(value: CareView) {
     setLocalTab(value)
+    setNoticeFocus(undefined)
     props.onTabChange?.(value)
   }
 
   useEffect(() => {
-    if (editor || !focusId || !panel.current) return
+    if (editor || !focus || !panel.current) return
     const node = Array.from(panel.current.querySelectorAll<HTMLElement>('[data-care-id]')).find(
-      el => el.dataset.careId === focusId,
+      el => el.dataset.careId === focus,
     )
     if (node) {
       node.focus({ preventScroll: true })
       node.scrollIntoView?.({ block: 'nearest' })
     }
-  }, [editor, tab, focusId, rows, events])
+  }, [editor, tab, focus, rows, events])
 
-  const section: CareSection | undefined = tab === 'measurements' ? 'points' : tab === 'log' ? 'events' : undefined
+  const tasksInRows = new Set(rows.flatMap(row => (row.care?.definitions ?? []).map(task => task.id)))
+  const extraNotices = (notices?.rows ?? []).filter(notice => !notice.task || !tasksInRows.has(notice.task.id))
+  const byTarget = new Map(rows.map(row => [targetKey(row.target), row]))
+  const section: CareSection | undefined =
+    tab === 'tasks' ? 'notices' : tab === 'measurements' ? 'points' : tab === 'log' ? 'events' : undefined
   const heading = tab === 'tasks' || tab === 'measurements' ? listActions[tab].heading : undefined
   const action = tab === 'rotation' ? undefined : listActions[tab].action
   const today = partDate(now, zone, i18n.language)
@@ -68,6 +81,68 @@ function MaintenancePanel(props: MaintenanceProps) {
 
   const edited = editor?.kind === 'event' || editor?.kind === 'deleteEvent' ? editor.event : undefined
   const assemblyWork = edited && !deletableEvent(edited) ? edited : undefined
+
+  function canFollow(notice: Notice, series?: ServiceSeries) {
+    if (series) return true
+    if (notice.kind === 'rotation') return !!(props.rotation || onRotationNotice)
+    return !!onTargetSelect
+  }
+
+  function followNotice(notice: Notice, series?: ServiceSeries) {
+    if (series) {
+      selectTab('measurements')
+      setNoticeFocus(series.id)
+    } else if (notice.kind === 'rotation' && props.rotation) {
+      selectTab('rotation')
+      setNoticeFocus(notice.id)
+    } else if (notice.kind === 'rotation') onRotationNotice?.(notice)
+    else onTargetSelect?.(notice.target)
+  }
+
+  function renderNotice(notice: Notice) {
+    const row = byTarget.get(targetKey(notice.target))
+    const series = row?.care?.series?.find(item => item.id === notice.measurement?.id)
+    const origin = notice.kind === 'task' ? taskOrigin(notice, t) : undefined
+    return (
+      <>
+        <div className="space-y-1">
+          <TargetContext
+            row={row ?? { target: notice.target, name: notice.targetName ?? '' }}
+            onTargetSelect={onTargetSelect}
+            context={[
+              place(notice.position, row?.name ?? notice.targetName),
+              notice.target.kind === 'part' ? notice.gearName : undefined,
+            ]}
+          />
+          <button
+            type="button"
+            className={`${linkClass} text-start font-semibold`}
+            disabled={!canFollow(notice, series)}
+            onClick={() => followNotice(notice, series)}
+          >
+            {series?.name || notice.name || t(`workshop.care.notices.${notice.kind}`)}
+          </button>
+          {origin && <p className={mutedClass}>{origin}</p>}
+        </div>
+        <div className="space-y-1">
+          <CareStatus state={notice.state} />
+          <p className={mutedClass}>{care.summary(notice).interval}</p>
+        </div>
+        {notice.measurement && (
+          <div className={rowActionsClass}>
+            <button
+              type="button"
+              className={`h-9 ${secondaryClass}`}
+              onClick={() => edit({ kind: 'point', target: notice.target, seriesId: notice.id })}
+            >
+              <Ruler className="size-4" aria-hidden="true" />
+              {t('workshop.care.actions.addReading')}
+            </button>
+          </div>
+        )}
+      </>
+    )
+  }
 
   return (
     <section className="space-y-4">
@@ -124,12 +199,14 @@ function MaintenancePanel(props: MaintenanceProps) {
         <div ref={panel} className="space-y-4 p-4">
           {tab !== 'rotation' && props.listStatus}
           {props.loading && tab !== 'rotation' && <SkeletonRows rows={4} />}
-          {tab === 'tasks' && !props.listStatus && !props.loading && <TaskList {...listProps} />}
+          {tab === 'tasks' && !props.listStatus && !props.loading && (
+            <TaskList {...listProps} notices={extraNotices} renderNotice={renderNotice} complete={!hasMore?.notices} />
+          )}
           {tab === 'measurements' && !props.listStatus && <MeasurementList {...listProps} points={points ?? []} />}
           {tab === 'log' && !props.listStatus && (
             <WorkLog {...listProps} events={events ?? []} correctsWork={!!props.renderWorkCorrection} />
           )}
-          {tab === 'rotation' && props.rotation?.({ focusId, edit })}
+          {tab === 'rotation' && props.rotation?.({ focusId: focus, edit })}
           {section && hasMore?.[section] && onLoadMore && (
             <button type="button" className={secondaryClass} onClick={() => onLoadMore(section)}>
               {t('workshop.care.actions.more')}

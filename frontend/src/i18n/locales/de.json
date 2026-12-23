@@ -7240,7 +7240,9 @@
         "unclear": "Stand klären"
       },
       "notices": {
-        "task": "Wartungsaufgabe"
+        "task": "Wartungsaufgabe",
+        "measurement": "Messhinweis",
+        "rotation": "Rotationshinweis"
       },
       "states": {
         "current": "Im Plan",

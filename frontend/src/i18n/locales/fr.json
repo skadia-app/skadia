@@ -7240,7 +7240,9 @@
         "unclear": "À clarifier"
       },
       "notices": {
-        "task": "Tâche d’entretien"
+        "task": "Tâche d’entretien",
+        "measurement": "Alerte de mesure",
+        "rotation": "Alerte de rotation"
       },
       "states": {
         "current": "Dans les temps",

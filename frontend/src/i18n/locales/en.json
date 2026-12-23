@@ -7240,7 +7240,9 @@
         "unclear": "To clarify"
       },
       "notices": {
-        "task": "Maintenance task"
+        "task": "Maintenance task",
+        "measurement": "Measurement notice",
+        "rotation": "Rotation notice"
       },
       "states": {
         "current": "On schedule",

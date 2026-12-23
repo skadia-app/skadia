@@ -7240,7 +7240,9 @@
         "unclear": "Da chiarire"
       },
       "notices": {
-        "task": "Intervento di manutenzione"
+        "task": "Intervento di manutenzione",
+        "measurement": "Avviso di misurazione",
+        "rotation": "Avviso di rotazione"
       },
       "states": {
         "current": "Nei tempi",
