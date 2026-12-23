@@ -124,7 +124,7 @@ export function gearTypeOptionsForScope(
   scope: GearCategoryScope,
   language?: SupportedLanguage,
 ): GearTypeOption[] {
-  return schema.gearTypes
+  return offered(schema.gearTypes)
     .filter(gt => gearTypeMatchesScope(gt.key, scope, schema))
     .filter(gt => gt.defaultAssignmentRoleKey !== 'consumable')
     .filter(gt => !hasManualChild(schema, gt.key))
@@ -134,20 +134,42 @@ export function gearTypeOptionsForScope(
 
 // ── Attribute helpers ─────────────────────────────────────────────────────────
 
-export function gearTypeAttributes(schema: GearSchema, typeKey: string): Attribute[] {
+/** Stored values, whose hidden fields are kept, or 'all' for every field a value is valid for. */
+type HiddenFields = Readonly<Record<string, unknown>> | null | 'all'
+
+/** Fields to offer for an equipment type. Fields the catalog hides appear only with a stored value. */
+export function gearTypeAttributes(schema: GearSchema, typeKey: string, hidden?: HiddenFields): Attribute[] {
+  return resolveAttributes(schema, gearTypeAncestors(schema, typeKey), hidden)
+}
+
+/** Fields to offer for a part type. Fields the catalog hides appear only with a stored value. */
+export function componentTypeAttributes(schema: GearSchema, typeKey: string, hidden?: HiddenFields): Attribute[] {
+  return resolveAttributes(schema, typeAncestry(componentTypeMap(schema), typeKey).reverse(), hidden)
+}
+
+function resolveAttributes(
+  schema: GearSchema,
+  types: readonly { attributeKeys?: string[]; hiddenAttributeKeys?: string[] }[],
+  hidden?: HiddenFields,
+): Attribute[] {
   const attrByKey = new Map(schema.attributes.map(a => [a.key, a]))
-  const seen = new Set<string>()
-  const out: Attribute[] = []
-  for (const ancestor of gearTypeAncestors(schema, typeKey)) {
-    for (const key of ancestor.attributeKeys) {
-      if (seen.has(key)) continue
-      const attr = attrByKey.get(key)
-      if (!attr) continue
-      seen.add(key)
-      out.push(withEffectiveUnits(schema, attr))
-    }
+  const offered = new Map<string, boolean>()
+  for (const type of types) {
+    for (const key of type.attributeKeys ?? []) offered.set(key, true)
+    for (const key of type.hiddenAttributeKeys ?? []) offered.set(key, false)
   }
-  return out
+  return [...offered].flatMap(([key, shown]) => {
+    const attr = attrByKey.get(key)
+    return attr && (shown || hidden === 'all' || hidden?.[key] != null) ? [withEffectiveUnits(schema, attr)] : []
+  })
+}
+
+/** Types or templates to offer: without hidden ones, except the one already chosen. */
+export function offered<T extends { key: string; hidden?: boolean }>(
+  items: readonly T[] | undefined,
+  chosen?: string,
+): T[] {
+  return (items ?? []).filter(item => !item.hidden || item.key === chosen)
 }
 
 function withEffectiveUnits(schema: GearSchema, attr: Attribute): Attribute {
@@ -168,6 +190,10 @@ export function typesByKey<T extends { key: string }>(types: readonly T[] = []):
     typeMaps.set(types, map)
   }
   return map
+}
+
+export function componentTypeMap(schema: Pick<GearSchema, 'componentTypes'>) {
+  return typesByKey(schema.componentTypes)
 }
 
 /** The type followed by the types above it; ends at an unknown type or a circle. */

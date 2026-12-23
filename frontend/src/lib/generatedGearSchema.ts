@@ -89,6 +89,8 @@ export interface GearType {
   parentKey?: string;
   defaultAssignmentRoleKey: string;
   attributeKeys: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
   modifierKeys: string[];
   slots?: GearTypeSlot[];
   recommended?: RecommendedConstraints;
@@ -101,6 +103,8 @@ export interface ComponentType {
   parentKey?: string;
   subtypeKeys?: string[];
   attributeKeys?: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
 }
 
 export interface GearSchema {
@@ -15723,6 +15727,7 @@ export const gearSchema: GearSchema = {
       "parentKey": "shoes",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [],
+      "hidden": true,
       "modifierKeys": []
     },
     {
@@ -16668,6 +16673,9 @@ export const gearSchema: GearSchema = {
         "bike.rack_mount",
         "bike.fender_mount",
         "serial_number"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.bottom_bracket"
       ]
     },
     {
@@ -16700,6 +16708,10 @@ export const gearSchema: GearSchema = {
         "bike.fork.daempfung.ventil_system",
         "bike.fork.daempfung.einstellungen",
         "serial_number"
+      ],
+      "hiddenAttributeKeys": [
+        "fork_construction",
+        "bike.fork.kategorie"
       ]
     },
     {
@@ -16726,6 +16738,10 @@ export const gearSchema: GearSchema = {
         "bike.shock.daempfung.einstellungen",
         "bike.shock.daempfung.piggyback",
         "serial_number"
+      ],
+      "hiddenAttributeKeys": [
+        "shock_construction",
+        "bike.shock.kategorie"
       ]
     },
     {
@@ -16806,6 +16822,9 @@ export const gearSchema: GearSchema = {
         "bike.frame_bearing.position",
         "quantity",
         "dimensions"
+      ],
+      "hiddenAttributeKeys": [
+        "position"
       ]
     },
     {
@@ -16917,6 +16936,9 @@ export const gearSchema: GearSchema = {
         "bike.bottom_bracket_standard",
         "bike.bottom_bracket",
         "dimensions"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.bottom_bracket"
       ]
     },
     {
@@ -17108,6 +17130,9 @@ export const gearSchema: GearSchema = {
         "bike.axle_length_mm",
         "dimensions",
         "bike.cable_length_mm"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.axle_length_mm"
       ]
     },
     {
@@ -17126,6 +17151,10 @@ export const gearSchema: GearSchema = {
         "bike.axle_length_mm",
         "dimensions",
         "bike.cable_length_mm"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.axle_length_mm",
+        "dimensions"
       ]
     },
     {
@@ -17255,7 +17284,11 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position",
         "dimensions"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
       "key": "bike.rear_tire",
@@ -17271,7 +17304,11 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "position",
         "dimensions"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
       "key": "bike.tire",
@@ -17386,7 +17423,11 @@ export const gearSchema: GearSchema = {
       "parentKey": "bike.brake_pads",
       "attributeKeys": [
         "position"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
       "key": "bike.rear_brake_pads",
@@ -17401,7 +17442,11 @@ export const gearSchema: GearSchema = {
       "parentKey": "bike.brake_pads",
       "attributeKeys": [
         "position"
-      ]
+      ],
+      "hiddenAttributeKeys": [
+        "position"
+      ],
+      "hidden": true
     },
     {
       "key": "bike.brake_pads",
@@ -17437,6 +17482,9 @@ export const gearSchema: GearSchema = {
         "position.front_rear",
         "dimensions",
         "bike.brake_disc_diameter_mm"
+      ],
+      "hiddenAttributeKeys": [
+        "dimensions"
       ]
     },
     {
@@ -17455,6 +17503,9 @@ export const gearSchema: GearSchema = {
         "bike.axle_length_mm",
         "dimensions",
         "bike.cable_length_mm"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.axle_length_mm"
       ]
     },
     {
@@ -17765,7 +17816,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "ebike.display_mount",
         "ebike.display_connection"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "ebike.remote",
@@ -17779,7 +17831,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "ebike.remote_position"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "ebike.speed_sensor",
@@ -17793,7 +17846,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "ebike.sensor_position"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "ebike.spoke_magnet",
@@ -17807,7 +17861,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "ebike.spoke_magnet_position"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "ebike.charging_port",
@@ -17821,7 +17876,8 @@ export const gearSchema: GearSchema = {
       },
       "attributeKeys": [
         "dimensions"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "ebike.cable_harness",
@@ -17836,7 +17892,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "bike.axle_length_mm",
         "dimensions"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "ebike.shifting_battery",
@@ -17851,7 +17908,8 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "voltage_v",
         "energy_wh"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "ebike.lighting_battery",
@@ -17867,7 +17925,8 @@ export const gearSchema: GearSchema = {
         "voltage_v",
         "energy_wh",
         "ebike.shifting_battery_mount"
-      ]
+      ],
+      "hidden": true
     },
     {
       "key": "bike.rack",
@@ -18023,6 +18082,27 @@ export const gearSchema: GearSchema = {
         "bike.wheel_size",
         "material",
         "serial_number"
+      ],
+      "hiddenAttributeKeys": [
+        "bike.frame_type",
+        "bike.frame_design",
+        "bike.frame_material",
+        "bike.wheel_size_front",
+        "bike.wheel_size_rear",
+        "bike.frame_size_alpha",
+        "bike.frame_size_cm",
+        "bike.cable_routing",
+        "bike.rear_axle_standard",
+        "bike.bottom_bracket_standard",
+        "bike.headtube_type",
+        "bike.front_derailleur_mount",
+        "bike.max_chainring_teeth",
+        "shock_mount",
+        "bike.shock_eye_to_eye_mm",
+        "bike.shock_stroke_mm",
+        "bike.shock_hardware",
+        "bike.kickstand_mount",
+        "bike.rack_mount"
       ]
     },
     {
@@ -18039,6 +18119,9 @@ export const gearSchema: GearSchema = {
       "attributeKeys": [
         "axle_standard",
         "dimensions"
+      ],
+      "hiddenAttributeKeys": [
+        "position.front_rear"
       ]
     },
     {

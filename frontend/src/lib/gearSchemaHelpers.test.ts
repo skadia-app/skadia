@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { gearSchema } from './generatedGearSchema'
 import {
   assignmentRoleLabel,
+  componentTypeAttributes,
   gearSchemaLabel,
   gearSchemaLabelCandidates,
   gearTypeDefaultsToPrimary,
@@ -68,6 +69,30 @@ describe('gearTypeDefaultsToPrimary', () => {
     expect(gearTypeDefaultsToPrimary(gearSchema, 'bike.road')).toBe(true)
     expect(gearTypeDefaultsToPrimary(gearSchema, 'helmet')).toBe(false)
     expect(gearTypeDefaultsToPrimary(gearSchema, 'not-a-type')).toBe(false)
+  })
+})
+
+describe('hidden catalog entries', () => {
+  const position = (values?: Record<string, unknown> | 'all') =>
+    componentTypeAttributes(gearSchema, 'bike.front_tire', values)
+      .map(field => field.key)
+      .filter(key => key.startsWith('position'))
+
+  it('offers one position field per side and keeps a stored value of the other one', () => {
+    expect(position()).toEqual(['position.front_rear'])
+    expect(position({ position: 'front' })).toEqual(['position.front_rear', 'position'])
+    expect(position('all')).toEqual(['position.front_rear', 'position'])
+  })
+
+  it('offers a field again that a subtype lists itself', () => {
+    const schema = {
+      ...gearSchema,
+      componentTypes: [
+        ...(gearSchema.componentTypes ?? []),
+        { key: 'personal.tire', labelDe: 'Eigener', parentKey: 'bike.front_tire', attributeKeys: ['position'] },
+      ],
+    }
+    expect(componentTypeAttributes(schema, 'personal.tire').map(field => field.key)).toContain('position')
   })
 })
 

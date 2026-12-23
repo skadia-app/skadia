@@ -162,6 +162,8 @@ type GearType struct {
 	ParentKey                string                  `yaml:"parent_key,omitempty"`
 	DefaultAssignmentRoleKey string                  `yaml:"default_assignment_role_key"`
 	AttributeKeys            []string                `yaml:"attribute_keys,omitempty"`
+	HiddenAttributeKeys      []string                `yaml:"hidden_attribute_keys,omitempty"`
+	Hidden                   bool                    `yaml:"hidden,omitempty"`
 	ModifierKeys             []string                `yaml:"modifier_keys,omitempty"`
 	ApplicableSports         []Predicate             `yaml:"applicable_sports,omitempty"`
 	Slots                    []GearTypeSlot          `yaml:"slots,omitempty"`
@@ -177,6 +179,11 @@ type ComponentType struct {
 	ParentKey     string    `yaml:"parent_key,omitempty"`
 	SubtypeKeys   []string  `yaml:"subtype_keys,omitempty"`
 	AttributeKeys []string  `yaml:"attribute_keys,omitempty"`
+	// HiddenAttributeKeys are own or inherited fields that are no longer
+	// offered for this type and its subtypes. Stored values stay valid.
+	HiddenAttributeKeys []string `yaml:"hidden_attribute_keys,omitempty"`
+	// Hidden types are not offered for new parts. Existing parts keep them.
+	Hidden bool `yaml:"hidden,omitempty"`
 }
 
 // Schema is the parsed, validated representation of a gear-schema.yaml file.

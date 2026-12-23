@@ -2404,6 +2404,7 @@ component_types:
       - bike.rack_mount
       - bike.fender_mount
       - serial_number
+    hidden_attribute_keys: [bike.bottom_bracket]
   - key: bike.fork
     label_de: Gabel
     labels: {de: Gabel, en: Fork, fr: Fourche, it: Forcella, es: Horquilla}
@@ -2427,6 +2428,7 @@ component_types:
       - bike.fork.daempfung.ventil_system
       - bike.fork.daempfung.einstellungen
       - serial_number
+    hidden_attribute_keys: [fork_construction, bike.fork.kategorie]
   - key: bike.shock
     label_de: Dämpfer
     labels: {de: Dämpfer, en: Shock, fr: Amortisseur, it: Ammortizzatore, es: Amortiguador}
@@ -2444,6 +2446,7 @@ component_types:
       - bike.shock.daempfung.einstellungen
       - bike.shock.daempfung.piggyback
       - serial_number
+    hidden_attribute_keys: [shock_construction, bike.shock.kategorie]
   - key: bike.coil_shock
     label_de: Stahlfederdämpfer
     labels: {de: "Stahlfederdämpfer", en: "Coil shock", fr: "Amortisseur à ressort hélicoïdal", it: "Ammortizzatore a molla", es: "Amortiguador de muelle"}
@@ -2466,6 +2469,7 @@ component_types:
     label_de: Rahmenlager
     labels: {de: "Rahmenlager", en: "Frame bearing", fr: "Roulement de cadre", it: "Cuscinetto telaio", es: "Rodamiento de cuadro"}
     attribute_keys: [position, bike.frame_bearing.position, quantity, dimensions]
+    hidden_attribute_keys: [position]
   - key: bike.headset
     label_de: Steuersatz
     labels: {de: "Steuersatz", en: "Headset", fr: "Jeu de direction", it: "Serie sterzo", es: "Dirección"}
@@ -2495,6 +2499,7 @@ component_types:
     label_de: Tretlager
     labels: {de: Tretlager, en: Bottom bracket, fr: Boîtier de pédalier, it: Movimento centrale, es: Pedalier}
     attribute_keys: [bike.bottom_bracket_standard, bike.bottom_bracket, dimensions]
+    hidden_attribute_keys: [bike.bottom_bracket]
   - key: bike.cassette
     label_de: Kassette
     labels: {de: Kassette, en: Cassette, fr: Cassette, it: Cassetta, es: Casete}
@@ -2548,10 +2553,12 @@ component_types:
     label_de: Bowdenzug
     labels: {de: "Bowdenzug", en: "Bowden cable", fr: "Câble Bowden", it: "Cavo Bowden", es: "Cable Bowden"}
     attribute_keys: [bike.cable_function, bike.axle_length_mm, dimensions, bike.cable_length_mm]
+    hidden_attribute_keys: [bike.axle_length_mm]
   - key: bike.cable_housing
     label_de: Zughülle
     labels: {de: "Zughülle", en: "Cable housing", fr: "Gaine de câble", it: "Guaina cavo", es: "Funda de cable"}
     attribute_keys: [bike.cable_function, bike.cable_housing_diameter_mm, bike.axle_length_mm, dimensions, bike.cable_length_mm]
+    hidden_attribute_keys: [bike.axle_length_mm, dimensions]
   # ---- Bike: wheels & tires ----
   - key: bike.rim
     label_de: Felge
@@ -2582,15 +2589,19 @@ component_types:
     labels: {de: "Felgenband", en: "Rim tape", fr: "Fond de jante", it: "Nastro cerchio", es: "Fondo de llanta"}
     attribute_keys: [position.front_rear, bike.rim_tape_type, bike.rim_tape_width_mm, bike.wheel_size]
   - key: bike.front_tire
+    hidden: true
     label_de: Vorderreifen
     labels: {de: Vorderreifen, en: Front tire, fr: Pneu avant, it: Pneumatico anteriore, es: Neumático delantero}
     parent_key: bike.tire
     attribute_keys: [position, dimensions]
+    hidden_attribute_keys: [position]
   - key: bike.rear_tire
+    hidden: true
     label_de: Hinterreifen
     labels: {de: Hinterreifen, en: Rear tire, fr: Pneu arrière, it: Pneumatico posteriore, es: Neumático trasero}
     parent_key: bike.tire
     attribute_keys: [position, dimensions]
+    hidden_attribute_keys: [position]
   - key: bike.tire
     label_de: Reifen
     labels: {de: Reifen, en: Tire, fr: Pneu, it: Pneumatico, es: Neumático}
@@ -2618,15 +2629,19 @@ component_types:
     labels: {de: Bremse, en: Brake, fr: Frein, it: Freno, es: Freno}
     attribute_keys: [position.front_rear, brake_type, brake_actuation]
   - key: bike.front_brake_pads
+    hidden: true
     label_de: Bremsbeläge vorne
     labels: {de: Bremsbeläge vorne, en: Front brake pads, fr: Plaquettes avant, it: Pastiglie freno anteriori, es: Pastillas de freno delanteras}
     parent_key: bike.brake_pads
     attribute_keys: [position]
+    hidden_attribute_keys: [position]
   - key: bike.rear_brake_pads
+    hidden: true
     label_de: Bremsbeläge hinten
     labels: {de: Bremsbeläge hinten, en: Rear brake pads, fr: Plaquettes arrière, it: Pastiglie freno posteriori, es: Pastillas de freno traseras}
     parent_key: bike.brake_pads
     attribute_keys: [position]
+    hidden_attribute_keys: [position]
   - key: bike.brake_pads
     label_de: Bremsbeläge
     labels: {de: Bremsbeläge, en: Brake pads, fr: Plaquettes de frein, it: Pastiglie freno, es: Pastillas de freno}
@@ -2636,10 +2651,12 @@ component_types:
     label_de: Bremsscheibe
     labels: {de: Bremsscheibe, en: Brake rotor, fr: Disque de frein, it: Disco freno, es: Disco de freno}
     attribute_keys: [position.front_rear, dimensions, bike.brake_disc_diameter_mm]
+    hidden_attribute_keys: [dimensions]
   - key: bike.brake_hose
     label_de: Bremsleitung
     labels: {de: Bremsleitung, en: Brake hose, fr: Durite de frein, it: Tubo freno, es: Latiguillo de freno}
     attribute_keys: [position.front_rear, bike.brake_line_type, bike.axle_length_mm, dimensions, bike.cable_length_mm]
+    hidden_attribute_keys: [bike.axle_length_mm]
   # ---- Bike: cockpit ----
   - key: bike.handlebar
     label_de: Lenker
@@ -2722,34 +2739,42 @@ component_types:
     attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
   # ---- E-bike specific component types (Step 2Z-A) ----
   - key: ebike.display
+    hidden: true
     label_de: E-Bike-Display
     labels: {de: E-Bike-Display, en: E-bike display, fr: Écran de VAE, it: Display per e-bike, es: Pantalla de bicicleta eléctrica}
     attribute_keys: [ebike.display_mount, ebike.display_connection]
   - key: ebike.remote
+    hidden: true
     label_de: E-Bike-Bedieneinheit
     labels: {de: E-Bike-Bedieneinheit, en: E-bike control unit, fr: Commande de VAE, it: Comando per e-bike, es: Mando de bicicleta eléctrica}
     attribute_keys: [ebike.remote_position]
   - key: ebike.speed_sensor
+    hidden: true
     label_de: Geschwindigkeitssensor (E-Bike)
     labels: {de: Geschwindigkeitssensor (E-Bike), en: Speed sensor (e-bike), fr: Capteur de vitesse (VAE), it: Sensore velocità (e-bike), es: Sensor de velocidad (bicicleta eléctrica)}
     attribute_keys: [ebike.sensor_position]
   - key: ebike.spoke_magnet
+    hidden: true
     label_de: Speichenmagnet (E-Bike)
     labels: {de: Speichenmagnet (E-Bike), en: Spoke magnet (e-bike), fr: Aimant de rayon (VAE), it: Magnete raggio (e-bike), es: Imán de radio (bicicleta eléctrica)}
     attribute_keys: [ebike.spoke_magnet_position]
   - key: ebike.charging_port
+    hidden: true
     label_de: Ladebuchse (E-Bike)
     labels: {de: Ladebuchse (E-Bike), en: Charging port (e-bike), fr: Prise de charge (VAE), it: Presa di ricarica (e-bike), es: Toma de carga (bicicleta eléctrica)}
     attribute_keys: [dimensions]
   - key: ebike.cable_harness
+    hidden: true
     label_de: Kabelbaum (E-Bike)
     labels: {de: Kabelbaum (E-Bike), en: Wiring harness (e-bike), fr: Faisceau de câbles (VAE), it: Cablaggio (e-bike), es: Cableado (bicicleta eléctrica)}
     attribute_keys: [bike.axle_length_mm, dimensions]
   - key: ebike.shifting_battery
+    hidden: true
     label_de: Schaltungsakku (E-Bike)
     labels: {de: Schaltungsakku (E-Bike), en: Shifting battery (e-bike), fr: Batterie de transmission (VAE), it: Batteria cambio (e-bike), es: Batería de cambio (bicicleta eléctrica)}
     attribute_keys: [voltage_v, energy_wh]
   - key: ebike.lighting_battery
+    hidden: true
     label_de: Beleuchtungsakku (E-Bike)
     labels: {de: Beleuchtungsakku (E-Bike), en: Lighting battery (e-bike), fr: Batterie d’éclairage (VAE), it: Batteria luci (e-bike), es: Batería de luces (bicicleta eléctrica)}
     attribute_keys: [voltage_v, energy_wh, ebike.shifting_battery_mount]
@@ -2797,11 +2822,13 @@ component_types:
     labels: {de: "Unicycle-Gabel/Rahmen", en: "Unicycle fork/frame", fr: "Fourche/cadre de monocycle", it: "Forcella/telaio monociclo", es: "Horquilla/cuadro de monociclo"}
     parent_key: bike.frame
     attribute_keys: [bike.wheel_size, material, serial_number]
+    hidden_attribute_keys: [bike.frame_type, bike.frame_design, bike.frame_material, bike.wheel_size_front, bike.wheel_size_rear, bike.frame_size_alpha, bike.frame_size_cm, bike.cable_routing, bike.rear_axle_standard, bike.bottom_bracket_standard, bike.headtube_type, bike.front_derailleur_mount, bike.max_chainring_teeth, shock_mount, bike.shock_eye_to_eye_mm, bike.shock_stroke_mm, bike.shock_hardware, bike.kickstand_mount, bike.rack_mount]
   - key: unicycle.hub
     label_de: Unicycle-Nabe
     labels: {de: "Unicycle-Nabe", en: "Unicycle hub", fr: "Moyeu de monocycle", it: "Mozzo monociclo", es: "Buje de monociclo"}
     parent_key: bike.hub
     attribute_keys: [axle_standard, dimensions]
+    hidden_attribute_keys: [position.front_rear]
   # Tandem parts
   - key: tandem.synchro_drive
     label_de: Tandem-Synchronantrieb
@@ -3618,6 +3645,7 @@ gear_types:
     default_assignment_role_key: worn
 
   - key: shoes.ski
+    hidden: true
     label_de: Skischuhe
     labels: {de: "Skischuhe", en: "Ski boots", fr: "Chaussures de ski", it: "Scarponi da sci", es: "Botas de esquí"}
     scope: shoes

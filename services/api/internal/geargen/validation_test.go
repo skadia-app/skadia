@@ -731,3 +731,11 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRejectsHiddenAttributeOutsideType(t *testing.T) {
+	s := validSchemaForValidation()
+	s.GearTypes[0].HiddenAttributeKeys = []string{"missing"}
+	if err := geargen.Validate(s, taxonomyDir(t), modifiersPath(t)); err == nil || !strings.Contains(err.Error(), "hidden_attribute_key") {
+		t.Fatalf("hidden field outside the type: %v", err)
+	}
+}

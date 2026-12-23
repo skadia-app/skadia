@@ -122,6 +122,8 @@ type GearType struct {
 	ParentKey                string                  ` + "`" + `json:"parentKey,omitempty"` + "`" + `
 	DefaultAssignmentRoleKey string                  ` + "`" + `json:"defaultAssignmentRoleKey"` + "`" + `
 	AttributeKeys            []string                ` + "`" + `json:"attributeKeys"` + "`" + `
+	HiddenAttributeKeys      []string                ` + "`" + `json:"hiddenAttributeKeys,omitempty"` + "`" + `
+	Hidden                   bool                    ` + "`" + `json:"hidden,omitempty"` + "`" + `
 	ModifierKeys             []string                ` + "`" + `json:"modifierKeys"` + "`" + `
 	Slots                    []GearTypeSlot          ` + "`" + `json:"slots,omitempty"` + "`" + `
 	Recommended              *RecommendedConstraints ` + "`" + `json:"recommended,omitempty"` + "`" + `
@@ -135,6 +137,11 @@ type ComponentType struct {
 	ParentKey     string          ` + "`" + `json:"parentKey,omitempty"` + "`" + `
 	SubtypeKeys   []string        ` + "`" + `json:"subtypeKeys,omitempty"` + "`" + `
 	AttributeKeys []string        ` + "`" + `json:"attributeKeys,omitempty"` + "`" + `
+	// HiddenAttributeKeys are own or inherited fields that are no longer
+	// offered for this type and its subtypes. Stored values stay valid.
+	HiddenAttributeKeys []string ` + "`" + `json:"hiddenAttributeKeys,omitempty"` + "`" + `
+	// Hidden types are not offered for new parts. Existing parts keep them.
+	Hidden bool ` + "`" + `json:"hidden,omitempty"` + "`" + `
 }
 
 // GearSchema holds all gear schema definitions.
@@ -207,6 +214,7 @@ type GearSchema struct {
 		// Always emit both slice fields so they marshal as [] not null/omitted.
 		fmt.Fprintf(&buf, "\t\t\tAttributeKeys: %s,\n", goStringSlice(gt.AttributeKeys))
 		fmt.Fprintf(&buf, "\t\t\tModifierKeys: %s,\n", goStringSlice(gt.ModifierKeys))
+		writeGoHidden(&buf, gt.HiddenAttributeKeys, gt.Hidden)
 		if len(gt.Slots) > 0 {
 			buf.WriteString("\t\t\tSlots: []GearTypeSlot{\n")
 			for _, s := range gt.Slots {
@@ -239,6 +247,7 @@ type GearSchema struct {
 			if len(ct.AttributeKeys) > 0 {
 				fmt.Fprintf(&buf, "\t\t\tAttributeKeys: %s,\n", goStringSlice(ct.AttributeKeys))
 			}
+			writeGoHidden(&buf, ct.HiddenAttributeKeys, ct.Hidden)
 			buf.WriteString("\t\t},\n")
 		}
 		buf.WriteString("\t},\n")
@@ -324,6 +333,15 @@ func LookupUnitGroup(key string) (UnitGroup, bool) {
 		return nil, fmt.Errorf("format generated Go: %w\n--- source ---\n%s", err, buf.String())
 	}
 	return formatted, nil
+}
+
+func writeGoHidden(buf *bytes.Buffer, attributes []string, hidden bool) {
+	if len(attributes) > 0 {
+		fmt.Fprintf(buf, "\t\t\tHiddenAttributeKeys: %s,\n", goStringSlice(attributes))
+	}
+	if hidden {
+		buf.WriteString("\t\t\tHidden: true,\n")
+	}
 }
 
 func writeGoAttributes(buf *bytes.Buffer, attrs []Attribute, depth int) {

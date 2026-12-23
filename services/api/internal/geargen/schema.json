@@ -196,6 +196,12 @@
           "type": "array",
           "items": {"type": "string"}
         },
+        "hidden_attribute_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string"}
+        },
+        "hidden": {"type": "boolean"},
         "modifier_keys": {
           "type": "array",
           "items": {"type": "string"}
@@ -239,7 +245,13 @@
         "attribute_keys": {
           "type": "array",
           "items": {"type": "string"}
-        }
+        },
+        "hidden_attribute_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string"}
+        },
+        "hidden": {"type": "boolean"}
       }
     },
     "locale_map": {

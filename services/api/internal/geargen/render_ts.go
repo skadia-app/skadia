@@ -105,6 +105,8 @@ export interface GearType {
   parentKey?: string;
   defaultAssignmentRoleKey: string;
   attributeKeys: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
   modifierKeys: string[];
   slots?: GearTypeSlot[];
   recommended?: RecommendedConstraints;
@@ -117,6 +119,8 @@ export interface ComponentType {
   parentKey?: string;
   subtypeKeys?: string[];
   attributeKeys?: string[];
+  hiddenAttributeKeys?: string[];
+  hidden?: boolean;
 }
 
 export interface GearSchema {
@@ -200,17 +204,21 @@ export interface GearSchema {
 		ParentKey                string                    `json:"parentKey,omitempty"`
 		DefaultAssignmentRoleKey string                    `json:"defaultAssignmentRoleKey"`
 		AttributeKeys            []string                  `json:"attributeKeys"`
+		HiddenAttributeKeys      []string                  `json:"hiddenAttributeKeys,omitempty"`
+		Hidden                   bool                      `json:"hidden,omitempty"`
 		ModifierKeys             []string                  `json:"modifierKeys"`
 		Slots                    []tsGearTypeSlot          `json:"slots,omitempty"`
 		Recommended              *tsRecommendedConstraints `json:"recommended,omitempty"`
 	}
 	type tsComponentType struct {
-		Key           string    `json:"key"`
-		LabelDe       string    `json:"labelDe"`
-		Labels        LocaleMap `json:"labels"`
-		ParentKey     string    `json:"parentKey,omitempty"`
-		SubtypeKeys   []string  `json:"subtypeKeys,omitempty"`
-		AttributeKeys []string  `json:"attributeKeys,omitempty"`
+		Key                 string    `json:"key"`
+		LabelDe             string    `json:"labelDe"`
+		Labels              LocaleMap `json:"labels"`
+		ParentKey           string    `json:"parentKey,omitempty"`
+		SubtypeKeys         []string  `json:"subtypeKeys,omitempty"`
+		AttributeKeys       []string  `json:"attributeKeys,omitempty"`
+		HiddenAttributeKeys []string  `json:"hiddenAttributeKeys,omitempty"`
+		Hidden              bool      `json:"hidden,omitempty"`
 	}
 	type tsGearSchema struct {
 		AssignmentRoles []tsAssignmentRole `json:"assignmentRoles"`
@@ -301,6 +309,8 @@ export interface GearSchema {
 			ParentKey:                gt.ParentKey,
 			DefaultAssignmentRoleKey: gt.DefaultAssignmentRoleKey,
 			AttributeKeys:            attrKeys,
+			HiddenAttributeKeys:      gt.HiddenAttributeKeys,
+			Hidden:                   gt.Hidden,
 			ModifierKeys:             modKeys,
 		}
 		for _, s := range gt.Slots {
@@ -323,12 +333,14 @@ export interface GearSchema {
 	}
 	for _, ct := range schema.ComponentTypes {
 		data.ComponentTypes = append(data.ComponentTypes, tsComponentType{
-			Key:           ct.Key,
-			LabelDe:       ct.LabelDE,
-			Labels:        labelsFor(ct.LabelDE, ct.Labels),
-			ParentKey:     ct.ParentKey,
-			SubtypeKeys:   ct.SubtypeKeys,
-			AttributeKeys: ct.AttributeKeys,
+			Key:                 ct.Key,
+			LabelDe:             ct.LabelDE,
+			Labels:              labelsFor(ct.LabelDE, ct.Labels),
+			ParentKey:           ct.ParentKey,
+			SubtypeKeys:         ct.SubtypeKeys,
+			AttributeKeys:       ct.AttributeKeys,
+			HiddenAttributeKeys: ct.HiddenAttributeKeys,
+			Hidden:              ct.Hidden,
 		})
 	}
 

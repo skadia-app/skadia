@@ -95,6 +95,8 @@ func Validate(schema *Schema, taxonomyDir, modifiersPath string) error {
 		errs = append(errs, kgErrs...)
 	}
 
+	errs = append(errs, validateHiddenAttributes(schema)...)
+
 	// Load gear modifier audience from modifiers.yaml.
 	gearModifierKeys, err := applicablemodifiers.LoadForSubsystem(modifiersPath, "gear")
 	if err != nil {
@@ -181,6 +183,28 @@ func Validate(schema *Schema, taxonomyDir, modifiersPath string) error {
 		return fmt.Errorf("gear schema cross-reference errors:\n  %s", strings.Join(errs, "\n  "))
 	}
 	return nil
+}
+
+// validateHiddenAttributes ensures that a type hides only fields it or an
+// ancestor lists. The field stays listed, so that stored values remain valid.
+func validateHiddenAttributes(schema *Schema) []string {
+	var errs []string
+	check := func(kind string, types map[string]catalog.Type, key string, hidden []string) {
+		listed := catalog.AttributeKeys(types, key)
+		for _, field := range hidden {
+			if !listed[field] {
+				errs = append(errs, fmt.Sprintf("%s %q: hidden_attribute_key %q is not a field of this type", kind, key, field))
+			}
+		}
+	}
+	registry := schema.WorkshopCatalog()
+	for _, gt := range schema.GearTypes {
+		check("gear_type", registry.GearTypes, gt.Key, gt.HiddenAttributeKeys)
+	}
+	for _, ct := range schema.ComponentTypes {
+		check("component_type", registry.ComponentTypes, ct.Key, ct.HiddenAttributeKeys)
+	}
+	return errs
 }
 
 // collectAttrKeys recursively collects all attribute keys (including subfields) into dest.
