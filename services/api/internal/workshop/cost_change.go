@@ -1,5 +1,104 @@
 package workshop
 
+import (
+	"fmt"
+
+	"github.com/skadia-app/skadia/services/api/internal/currencies"
+)
+
+// The operation provides the booking instant and subject. A native posting
+// keeps its first operation ID across corrections. A receipt can document
+// many service entries, independently of whether it is itself a charge.
+type CostChange struct {
+	Posting   *CostEntry     `json:"posting,omitempty"`
+	Receipt   *CostReceipt   `json:"receipt,omitempty"`
+	Decision  *CostDecision  `json:"decision,omitempty"`
+	Duplicate *CostDuplicate `json:"duplicate,omitempty"`
+}
+
+type CostEntry struct {
+	Kind             CostKind         `json:"kind"`
+	State            CostState        `json:"state"`
+	PayerGearID      string           `json:"payerGearId,omitempty"`
+	Storage          bool             `json:"storage,omitempty"`
+	Amount           string           `json:"amount,omitempty"`
+	Currency         string           `json:"currency,omitempty"`
+	ServiceID        string           `json:"serviceId,omitempty"`
+	LegacyServiceID  string           `json:"legacyServiceId,omitempty"`
+	FundingPostingID string           `json:"fundingPostingId,omitempty"`
+	ChargeReceiptID  string           `json:"chargeReceiptId,omitempty"`
+	ReceiptIDs       []string         `json:"receiptIds,omitempty"`
+	Legacy           *LegacyReference `json:"legacy,omitempty"`
+}
+
+type CostDecision struct {
+	PostingID string           `json:"postingId"`
+	Action    CostCancellation `json:"action"`
+}
+
+func (e CostEntry) posting(op Operation) CostPosting {
+	p := CostPosting{ID: op.ID, Target: op.Target, At: op.At.UTC(), Kind: e.Kind, State: e.State,
+		PayerGearID: e.PayerGearID, Storage: e.Storage, Amount: e.Amount, Currency: e.Currency,
+		ServiceID: e.ServiceID, FundingPostingID: e.FundingPostingID, ChargeReceiptID: e.ChargeReceiptID, ReceiptIDs: e.ReceiptIDs}
+	if e.LegacyServiceID != "" {
+		p.ServiceID = e.LegacyServiceID
+	}
+	if e.Legacy != nil {
+		p.ID = e.Legacy.JournalID()
+	}
+	if op.Target.Kind == "account" {
+		p.Target = Target{}
+	}
+	return p
+}
+
+func (c *CostChange) Validate(op Operation) error {
+	if c == nil || op.Kind != "cost" || op.ID == "" || op.At.IsZero() || op.Target.ID == "" || !op.Target.valid() && op.Target.Kind != "account" {
+		return fmt.Errorf("invalid cost operation")
+	}
+	n := 0
+	for _, yes := range []bool{c.Posting != nil, c.Receipt != nil, c.Decision != nil, c.Duplicate != nil} {
+		if yes {
+			n++
+		}
+	}
+	if n != 1 {
+		return fmt.Errorf("expected exactly one cost action")
+	}
+	switch {
+	case c.Posting != nil:
+		e := c.Posting
+		if e.ServiceID != "" && e.LegacyServiceID != "" || e.Kind == CostDocument && e.State != CostBooked ||
+			op.Target.Kind == "account" && (e.Kind != CostPurchase || !e.Storage) {
+			return fmt.Errorf("invalid posting references")
+		}
+		if r := e.Legacy; r != nil && (r.ID == "" || !legacyCostKind(r.Kind)) {
+			return fmt.Errorf("invalid posting source")
+		}
+		if e.FundingPostingID != "" && e.Kind != CostPurchase {
+			return fmt.Errorf("only material withdrawals can use an earlier purchase")
+		}
+		return ValidateNewCostPosting(e.posting(op))
+	case c.Receipt != nil:
+		r := *c.Receipt
+		if r.ID == "" || r.Ambiguous || normalizeMoney(&r.Amount, &r.Currency) != nil ||
+			r.Amount != "" && !currencies.Known(r.Currency) || r.Split && r.Amount == "" {
+			return fmt.Errorf("invalid receipt")
+		}
+	case c.Decision != nil:
+		d := c.Decision
+		if d.PostingID == "" || d.Action != KeepCost && d.Action != ReverseCost {
+			return fmt.Errorf("invalid posting decision")
+		}
+	case c.Duplicate != nil:
+		d := c.Duplicate
+		if d.CanonicalID == "" || d.DuplicateID == "" || d.CanonicalID == d.DuplicateID {
+			return fmt.Errorf("invalid duplicate decision")
+		}
+	}
+	return nil
+}
+
 func legacyCostKind(kind string) bool {
 	return kind == GearTarget || kind == legacyComponent || kind == legacyEvent
 }

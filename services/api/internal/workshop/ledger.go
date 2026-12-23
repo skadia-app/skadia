@@ -439,6 +439,13 @@ func CorrectCostPosting(original, replacement CostPosting) (CostPosting, error) 
 	return normalizePosting(replacement)
 }
 
+type CostCancellation string
+
+const (
+	KeepCost    CostCancellation = "keep"
+	ReverseCost CostCancellation = "reverse"
+)
+
 func cloneCostPosting(p CostPosting) CostPosting {
 	p.ReceiptIDs = slices.Clone(p.ReceiptIDs)
 	p.SourceIDs = slices.Clone(p.SourceIDs)
