@@ -1,6 +1,17 @@
 import { useCallback } from 'react'
 import type { RouteWaypoint } from '@/api/routes'
-import { isRouting, legKey, legKeys, withMissingElevations, withPendingLegs, withWaypoints } from './legWork'
+import { isDrawn, type ControlPoint } from './geometry'
+import {
+  isRouting,
+  legKey,
+  legKeys,
+  openLegs,
+  withDrawnLeg,
+  withJoinedDrawings,
+  withMissingElevations,
+  withPendingLegs,
+  withWaypoints,
+} from './legWork'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, segmentKey } from './stats'
 import { joinLegs } from './waypointLegs'
@@ -33,10 +44,29 @@ function withoutImportedMarker(s: RoutePlannerState, wpId: string): RoutePlanner
   }
 }
 
-/** The keys of the legs that end or start at a waypoint. */
-function legsAt(waypoints: RouteWaypoint[], wpId: string): string[] {
-  const idx = waypoints.findIndex(w => w.id === wpId)
-  return idx < 0 ? [] : legKeys(waypoints.slice(Math.max(0, idx - 1), idx + 2))
+/** Moves a waypoint. Drawn legs follow it, the others are calculated. */
+function withMovedWaypoint(s: RoutePlannerState, wpId: string, latlng: ControlPoint): RoutePlannerState {
+  const old = s.waypoints.find(w => w.id === wpId)
+  if (!old) return s
+  const waypoints = s.waypoints.map(w => (w === old ? { ...w, latlng } : w))
+  const idx = s.waypoints.indexOf(old)
+  const open = new Set(openLegs(s))
+  let next: RoutePlannerState = { ...s, waypoints }
+  for (const i of [idx - 1, idx]) {
+    const [from, to] = [waypoints[i], waypoints[i + 1]]
+    if (!from || !to) continue
+    const key = legKey(from, to)
+    const drawing = s.segments.find(segment => segmentKey(segment) === key && isDrawn(segment))
+    if (drawing) {
+      const points = drawing.control_points ?? []
+      const moved = i === idx ? [latlng, ...points.slice(1)] : [...points.slice(0, -1), latlng]
+      next = withDrawnLeg(next, [from, to], moved, drawing)
+    }
+    // The old line of a way stays visible until the new one arrives. A way that
+    // was to replace the drawing is tried again from the new place.
+    if (!drawing || open.has(key)) next = withPendingLegs(next, [key], !drawing)
+  }
+  return next
 }
 
 export function useWaypointEditing({ updateState }: PlannerActions) {
@@ -68,9 +98,8 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
         const [before, after] = [s.waypoints[idx - 1], s.waypoints[idx + 1]]
         const gap = before && after ? [legKey(before, after)] : []
         const joined = withoutImportedMarker(s, wpId)
-        return joined
-          ? withMissingElevations(withWaypoints(joined, remaining), gap)
-          : withPendingLegs(withWaypoints(s, remaining), gap)
+        if (joined) return withMissingElevations(withWaypoints(joined, remaining), gap)
+        return withJoinedDrawings(s, idx) ?? withPendingLegs(withWaypoints(s, remaining), gap)
       })
     },
     [updateState],
@@ -78,12 +107,7 @@ export function useWaypointEditing({ updateState }: PlannerActions) {
 
   const moveWaypoint = useCallback(
     (wpId: string, latlng: [number, number]) => {
-      updateState(s => {
-        const waypoints = s.waypoints.map(w => (w.id === wpId ? { ...w, latlng } : w))
-        // The old lines stay visible until the new ones arrive.
-        const legs = legsAt(waypoints, wpId)
-        return legs.length > 0 ? withPendingLegs({ ...s, waypoints }, legs, true) : { ...s, waypoints }
-      })
+      updateState(s => withMovedWaypoint(s, wpId, latlng))
     },
     [updateState],
   )

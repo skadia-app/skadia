@@ -84,9 +84,11 @@ export function withLeg(s: RoutePlannerState, segment: RouteSegment): RoutePlann
   return { ...withoutSavedLineError(withoutLegWork(s, [key])), segments }
 }
 
-/** Whether a leg is waiting for its line or has failed, as shown to the user. */
-export function hasOpenLegs(s: RoutePlannerState): boolean {
-  return isRouting(s) || Object.values(s.failedLegs).some(failure => !failure.dismissed)
+const failedLegKeys = (s: RoutePlannerState) => Object.keys(s.failedLegs).filter(key => !s.failedLegs[key].dismissed)
+
+/** The legs that wait for their line or have failed, as shown to the user. */
+export function openLegs(s: RoutePlannerState): string[] {
+  return [...Object.keys(s.pendingLegs).filter(key => isRouting(s, key)), ...failedLegKeys(s)]
 }
 
 const drawnKeys = (s: RoutePlannerState) => new Set(s.segments.filter(isDrawn).map(segmentKey))
@@ -103,10 +105,7 @@ export function withDismissedFailures(s: RoutePlannerState): RoutePlannerState {
 
 /** Calculates the legs again whose failure is shown. */
 export function withRetriedLegs(s: RoutePlannerState): RoutePlannerState {
-  return withPendingLegs(
-    s,
-    Object.keys(s.failedLegs).filter(key => !s.failedLegs[key].dismissed),
-  )
+  return withPendingLegs(s, failedLegKeys(s))
 }
 
 /** Lets legs be calculated, in the same change of the state that makes it necessary. */
@@ -178,11 +177,70 @@ export function withDrawnLeg(
   return withPendingElevations(withSettledRouter({ ...next, statsCache, routeStats }), [key])
 }
 
+/**
+ * Two drawn legs around a waypoint that goes become one, also when no way was
+ * found to replace one of them. Null for other legs.
+ */
+export function withJoinedDrawings(s: RoutePlannerState, idx: number): RoutePlannerState | null {
+  const [before, removed, after] = [s.waypoints[idx - 1], s.waypoints[idx], s.waypoints[idx + 1]]
+  if (!before || !after) return null
+  const [first, second] = [legKey(before, removed), legKey(removed, after)].map(key =>
+    s.segments.find(segment => segmentKey(segment) === key && isDrawn(segment) && !isRouting(s, key)),
+  )
+  if (!first || !second) return null
+  const next = withDrawnLeg(
+    withWaypoints(
+      s,
+      s.waypoints.filter(waypoint => waypoint !== removed),
+    ),
+    [before, after],
+    [...(first.control_points ?? []).slice(0, -1), ...(second.control_points ?? []).slice(1)],
+    { smooth: first.smooth && second.smooth },
+  )
+  return s.routeStats ? { ...next, routeStats: withReplacedLine(s.routeStats, s.segments, next.segments) } : next
+}
+
 /** The current drawing of a leg instead of the way that was to replace it. */
 export function withKeptDrawing(s: RoutePlannerState, key: string): RoutePlannerState {
   const elevationsDue = s.pendingLegs[key]?.elevationsDue
   const kept = withSettledRouter(withoutLegWork(s, [key]))
   return elevationsDue ? withPendingElevations(kept, [key]) : kept
+}
+
+/** The keys of the drawings that a way is to replace. */
+const replacedDrawings = (s: RoutePlannerState) => {
+  const drawn = drawnKeys(s)
+  return openLegs(s).filter(key => drawn.has(key))
+}
+
+/** Calculates all legs with changed settings. Drawings stay, unless a way is to replace them. */
+export function withRecalculation(s: RoutePlannerState, dropLines = false): RoutePlannerState {
+  const kept = drawnKeys(s)
+  for (const key of replacedDrawings(s)) kept.delete(key)
+  const next: RoutePlannerState = {
+    ...s,
+    segments: dropLines ? s.segments.filter(isDrawn) : s.segments,
+    // The way details of the old lines no longer apply.
+    routeStats: null,
+    statsCache: {},
+  }
+  return withSettledRouter(
+    withPendingLegs(
+      next,
+      legKeys(s.waypoints).filter(key => !kept.has(key)),
+    ),
+  )
+}
+
+/** Another router. A saved route already has its lines: they are only calculated again for changed settings. */
+export function withRoutingEngine(s: RoutePlannerState, routingEngine: RoutePlannerState['routingEngine']) {
+  if (s.routingEngine === routingEngine) return s
+  const next = { ...s, routingEngine }
+  const replaced = replacedDrawings(s)
+  const isCurrent = !s.dirtyEngines[routingEngine] && openLegs(s).length === replaced.length
+  return s.editingRouteId !== null && s.segments.length > 0 && isCurrent
+    ? withPendingLegs(next, replaced)
+    : withRecalculation(next, true)
 }
 
 const isPending = (s: RoutePlannerState, key: string, token: symbol) => s.pendingLegs[key]?.token === token

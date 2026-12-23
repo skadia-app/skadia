@@ -135,6 +135,116 @@ describe('useRoutePlanner keeps drawn legs', () => {
     })
   })
 
+  it.each([
+    ['at its start', 'b', 1],
+    ['at its end', 'c', 1],
+  ])('follows a moved waypoint %s and keeps its shape', async (_, moved, i) => {
+    const result = await renderWith(routed(0), drawn(1), routed(2))
+    const to: LatLng = [47.19, 11.17]
+    await act(async () => result.current.moveWaypoint(moved, to))
+
+    const segment = result.current.segments[i]
+    expect(segment).toMatchObject({ mode: 'offroad', smooth: true })
+    expect(segment.control_points).toEqual(
+      moved === 'b' ? [to, between(1), PLACES[2].latlng] : [PLACES[1].latlng, between(1), to],
+    )
+    const coordinates = segment.geometry!.coordinates
+    expect(coordinates.at(moved === 'b' ? 0 : -1)).toEqual([expect.closeTo(11.17, 8), expect.closeTo(47.19, 8)])
+    // Only the way on the other side of the waypoint is calculated.
+    expect(computeInternalRouteMock).toHaveBeenCalledOnce()
+    const { totals, segments } = result.current
+    const lengths = segments.map(leg => leg.total_distance_m ?? leg.distance_m)
+    expect(totals.distance_m).toBeCloseTo(lengths[0] + lengths[1] + lengths[2], 0)
+  })
+
+  it('keeps a control point that did not lie on its waypoint', async () => {
+    const beside: LatLng = [47.01, 11.01]
+    const result = await renderWith(drawn(0, [beside, PLACES[1].latlng]))
+    await act(async () => result.current.moveWaypoint('a', [47.02, 11]))
+    expect(result.current.segments[0].control_points).toEqual([[47.02, 11], beside, PLACES[1].latlng])
+  })
+
+  it('draws straight between the waypoints when there are too few control points', async () => {
+    const result = await renderWith(drawn(0, []))
+    await act(async () => result.current.moveWaypoint('a', [47.02, 11]))
+    expect(result.current.segments[0].control_points).toEqual([[47.02, 11], PLACES[1].latlng])
+
+    await act(async () => result.current.removeControlPoint(key('a', 'b'), 0))
+    expect(result.current.segments[0].control_points).toEqual([[47.02, 11], PLACES[1].latlng])
+  })
+
+  it.each(['profile', 'engine', 'router profile'])('stays when the %s changes', async change => {
+    const brouter = vi
+      .spyOn(await import('@/api/routes'), 'computeRoute')
+      .mockImplementation(async ([from, to]) => wayBetween(from, to) as never)
+    const result = await renderWith(routed(0), drawn(1))
+    const kept = result.current.segments[1]
+    // A saved route is calculated by another router only when its settings have changed.
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+    computeInternalRouteMock.mockClear()
+    brouter.mockClear()
+
+    if (change === 'profile') await act(async () => result.current.profile.setAndRecalculate({ profile: 'gravel' }))
+    if (change !== 'profile') {
+      await act(async () => result.current.setBrouterProfile('trekking'))
+      await act(async () => result.current.setRoutingEngine('brouter'))
+    }
+    if (change === 'router profile') await act(async () => result.current.setBrouterProfile('fastbike'))
+
+    const calls = change === 'profile' ? computeInternalRouteMock.mock.calls : brouter.mock.calls
+    expect(calls).toHaveLength(change === 'router profile' ? 2 : 1)
+    expect(result.current.segments).toHaveLength(2)
+    expect(result.current.segments[1]).toBe(kept)
+    expect(result.current).toMatchObject({ isCalculating: false, calculationError: null })
+  })
+
+  it('stays when the order of the waypoints changes around it', async () => {
+    const result = await renderWith(routed(0), drawn(1), routed(2))
+    const kept = result.current.segments[1]
+    const [a, b, c, d] = result.current.waypoints
+    await act(async () => result.current.reorderWaypoints([d, b, c, a]))
+    expect(result.current.segments[1]).toBe(kept)
+    expect(result.current.segments).toHaveLength(3)
+  })
+
+  it.each([
+    [true, true],
+    [true, false],
+  ])('becomes one with the next drawing without the waypoint between them (smooth: %s, %s)', async (first, second) => {
+    const result = await renderWith({ ...drawn(0), smooth: first }, { ...drawn(1), smooth: second })
+    await act(async () => result.current.removeWaypoint('b'))
+
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+    expect(result.current.segments).toHaveLength(1)
+    const [segment] = result.current.segments
+    expect(segment).toMatchObject({ from_waypoint: 'a', to_waypoint: 'c', mode: 'offroad', smooth: first && second })
+    expect(segment.control_points).toEqual([PLACES[0].latlng, between(0), between(1), PLACES[2].latlng])
+    expect(segment.elevation_profile).toHaveLength(3)
+    expect(result.current.totals.distance_m).toBeCloseTo(segment.distance_m, 1)
+  })
+
+  it('gets its missing ends back before it is joined with the next drawing', async () => {
+    const [a, b, c] = PLACES.map(waypoint => waypoint.latlng)
+    const result = await renderWith(drawn(0, []), drawn(1, [between(1), c]))
+    expect(result.current.segments.map(segment => segment.control_points)).toEqual([
+      [a, b],
+      [b, between(1), c],
+    ])
+    await act(async () => result.current.removeWaypoint('b'))
+    expect(result.current.segments[0].control_points).toEqual([a, between(1), c])
+  })
+
+  it('stays when a place of an imported route beside it is removed', async () => {
+    const route = routeOf(drawn(0), routed(1), routed(2))
+    route.waypoints = route.waypoints.map(w => (w.id === 'b' ? { ...w, poi_name: 'Spring' } : w))
+    const { result } = await renderReady()
+    await act(async () => result.current.loadRoute(route))
+    await act(async () => result.current.removeWaypoint('b'))
+    // The place joins a drawing and a way, so there is no line to keep.
+    expect(computeInternalRouteMock).toHaveBeenCalledOnce()
+    expect(result.current.segments.map(segment => segment.mode)).toEqual(['routed', 'routed'])
+  })
+
   describe('and the way details of a saved route behind it', () => {
     /** A saved route with details for the first and the last of three ways, the second one replaced by a drawing. */
     async function renderWithDetails() {
@@ -206,6 +316,23 @@ describe('useRoutePlanner keeps drawn legs', () => {
       const { coordinates, forest_ranges } = result.current.routeStats!
       expect(forest_ranges!.map(({ from, to }) => rounded(coordinates.slice(from, to)))).toEqual([lines[0], lines[1]])
     })
+
+    it('keep their place when two drawings are joined', async () => {
+      const route = routeOf(drawn(0), drawn(1), routed(2))
+      route.enrichment = { enrichment_version: 1, forest_ranges: [{ from: 4, to: 6 }] }
+      const { result } = await renderReady()
+      await act(async () => result.current.loadRoute(route))
+      await act(async () => result.current.removeWaypoint('b'))
+      const { coordinates, forest_ranges } = result.current.routeStats!
+      expect(rounded(coordinates.slice(forest_ranges![0].from, forest_ranges![0].to))).toEqual(lines[1])
+    })
+  })
+
+  it('is replaced by a way when the waypoint next to a calculated leg goes', async () => {
+    const result = await renderWith(drawn(0), routed(1))
+    await act(async () => result.current.removeWaypoint('b'))
+    expect(computeInternalRouteMock).toHaveBeenCalledOnce()
+    expect(result.current.segments).toMatchObject([{ from_waypoint: 'a', to_waypoint: 'c', mode: 'routed' }])
   })
 
   describe('while it is replaced by a way', () => {
@@ -263,6 +390,20 @@ describe('useRoutePlanner keeps drawn legs', () => {
       expect(result.current.segments[0].mode).toBe('routed')
     })
 
+    it('is tried with another router alone when the ways of the saved route are unchanged', async () => {
+      const brouter = vi
+        .spyOn(await import('@/api/routes'), 'computeRoute')
+        .mockImplementation(async ([from, to]) => wayBetween(from, to) as never)
+      brouter.mockClear()
+      const { result, answers } = await startReplacing(drawn(0), routed(1))
+      const way = result.current.segments[1]
+      await answers[0]({ status: 'no_route' })
+      await act(async () => result.current.setRoutingEngine('brouter'))
+      expect(brouter).toHaveBeenCalledOnce()
+      expect(result.current.segments[0].mode).toBe('routed')
+      expect(result.current.segments[1]).toBe(way)
+    })
+
     it('leaves nothing to calculate for a router whose last way was replaced by a drawing', async () => {
       const brouter = vi.spyOn(await import('@/api/routes'), 'computeRoute')
       brouter.mockClear()
@@ -277,6 +418,33 @@ describe('useRoutePlanner keeps drawn legs', () => {
       expect(computeInternalRouteMock).not.toHaveBeenCalled()
     })
 
+    it('follows its waypoint, and the way leads to the new place', async () => {
+      const { result, answers } = await startReplacing(drawn(0))
+      const to: LatLng = [47.12, 11.12]
+      await act(async () => result.current.moveWaypoint('b', to))
+      expect(result.current.segments[0].control_points).toEqual([PLACES[0].latlng, between(0), to])
+      expect(computeInternalRouteMock.mock.lastCall!.slice(0, 2)).toEqual([PLACES[0].latlng, to])
+
+      await answers[1]({ status: 'no_route' })
+      const [segment] = result.current.segments
+      expect(segment.mode).toBe('offroad')
+      // The elevations of the moved line are loaded when it stays.
+      expect(segment.elevation_profile!.map(p => p.ele_m)).toEqual([500, 530, 510])
+    })
+
+    it('is tried again from the new place after a failure, but joined with the next drawing as it is', async () => {
+      const { result, answers } = await startReplacing(drawn(0), drawn(1))
+      await answers[0]({ status: 'no_route' })
+      await act(async () => result.current.moveWaypoint('b', [47.12, 11.12]))
+      expect(answers).toHaveLength(2)
+      await answers[1]({ status: 'no_route' })
+      expect(result.current.segments.map(segment => segment.mode)).toEqual(['offroad', 'offroad'])
+
+      await act(async () => result.current.removeWaypoint('b'))
+      expect(result.current.segments.map(segment => segment.mode)).toEqual(['offroad'])
+      expect(answers).toHaveLength(2)
+    })
+
     it('is named after a gap in the notice, which offers to draw the first leg', async () => {
       const { result, answers } = await startReplacing(drawn(0), routed(1))
       await answers[0]({ status: 'timeout' })
@@ -285,6 +453,21 @@ describe('useRoutePlanner keeps drawn legs', () => {
       expect(result.current.calculationError).toMatchObject({ status: 'no_route', fromWaypointId: 'b' })
       await act(async () => result.current.makeSegmentOffroad(key('b', 'c')))
       expect(result.current.calculationError).toMatchObject({ status: 'timeout', fromWaypointId: 'a' })
+    })
+
+    it('is calculated with changed settings, but no longer after its failure was closed', async () => {
+      const { result, answers } = await startReplacing(drawn(0))
+      await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+      expect(answers).toHaveLength(2)
+      await answers[1]({ status: 'no_route' })
+      await act(async () => result.current.profile.setAndRecalculate({ profile: 'gravel' }))
+      expect(answers).toHaveLength(3)
+      await answers[2]({ status: 'no_route' })
+      act(() => result.current.clearError())
+      await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+      expect(answers).toHaveLength(3)
+      expect(result.current).toMatchObject({ calculationError: null, isCalculating: false })
+      expect(result.current.segments[0].mode).toBe('offroad')
     })
   })
 })

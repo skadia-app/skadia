@@ -89,6 +89,18 @@ function betweenWaypoints([from, to]: [RouteWaypoint, RouteWaypoint], points: Co
   return starts && ends ? points : [...(starts ? [] : [from.latlng]), ...points, ...(ends ? [] : [to.latlng])]
 }
 
+/** Loaded segments. The control points of drawn ones start and end at their waypoints. */
+export function withControlPointsAtEnds(segments: RouteSegment[], waypoints: RouteWaypoint[]): RouteSegment[] {
+  const completed = segments.map(segment => {
+    const ends = isDrawn(segment) && legEnds(waypoints, segment.from_waypoint, segment.to_waypoint)
+    if (!ends) return segment
+    const points = segment.control_points ?? []
+    const complete = betweenWaypoints(ends, points)
+    return complete === points ? segment : { ...segment, control_points: complete }
+  })
+  return completed.every((segment, i) => segment === segments[i]) ? segments : completed
+}
+
 /**
  * A leg drawn through control points, or straight without any between its
  * waypoints. Of an earlier drawing only its elevations stay, stretched to the new

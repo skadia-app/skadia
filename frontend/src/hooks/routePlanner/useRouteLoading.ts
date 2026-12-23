@@ -18,10 +18,11 @@ import {
   buildSegmentFromFeature,
   extractElevationProfile,
   segmentsInWaypointOrder,
+  withControlPointsAtEnds,
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
 import { savedProfileOf } from './legElevations'
-import { hasOpenLegs, withMissingElevations, withReplacedSegments } from './legWork'
+import { openLegs, withMissingElevations, withReplacedSegments } from './legWork'
 import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { profileNameForRoute } from './profileNames'
@@ -124,7 +125,9 @@ export function useRouteLoading(
     (incoming: PlannedRoute, mode: 'saved' | 'draft') => {
       resetScalePin()
       const loaded = routeWithGeometryFallback(incoming)
-      const route = { ...loaded, segments: segmentsInWaypointOrder(loaded.segments, loaded.waypoints) }
+      const { waypoints } = loaded
+      const segments = withControlPointsAtEnds(loaded.segments, waypoints)
+      const route = { ...loaded, segments: segmentsInWaypointOrder(segments, waypoints) }
       const saved = mode === 'saved'
       updateState(s => withLoadedRoute(s, route, saved))
 
@@ -146,7 +149,7 @@ export function useRouteLoading(
         void hydrateSavedLine(route).then(changes =>
           finish(s => {
             // Legs that were edited meanwhile replace the saved line anyway.
-            const unchanged = s.segments === route.segments && !hasOpenLegs(s)
+            const unchanged = s.segments === route.segments && openLegs(s).length === 0
             return withMissingElevations(unchanged ? { ...s, ...changes } : s)
           }),
         )
