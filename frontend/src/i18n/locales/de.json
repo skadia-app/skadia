@@ -7599,6 +7599,9 @@
       "coveredByOpening": "Im Anfangsstand enthalten",
       "countedAtFirstActivity": "Ersten gezählten Abschnitt öffnen",
       "overrides": "Korrekturen der Zuordnung",
+      "fill": {
+        "initialUnknown": "Unbekannt"
+      },
       "timeline": {
         "title": "Montagezeitleiste",
         "chart": "Zeitleiste",

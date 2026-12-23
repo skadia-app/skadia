@@ -5,8 +5,9 @@ import type { WorkshopChange } from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUser } from '@/providers/UserProvider'
+import { AssemblyFields } from './editor/AssemblyFields'
 import { Balances } from './editor/Balances'
-import { parentKey } from './editor/catalog'
+import { defaultsFor, parentKey } from './editor/catalog'
 import { Destination } from './editor/Destination'
 import { rowTitle } from './editor/fields'
 import { fieldClass, FormActions, inputClass, mutedClass, secondaryClass } from './controls'
@@ -16,6 +17,7 @@ import type { CatalogChange } from './editor/OwnType'
 import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext } from './editor/plan'
 import { OccupiedPositions, type SwapOther } from './editor/PositionFields'
 import { nameOf } from './rows'
+import { usePartActionLabel } from './usePartActionLabel'
 import { CopyChoices, Replacement } from './editor/Replacement'
 
 export type { PartEditorContext, PartEditorIntent } from './editor/plan'
@@ -23,6 +25,8 @@ export interface PartEditorProps extends EditorInput {
   renderTime: () => ReactNode
   onReview: (changes: WorkshopChange[], context: PartEditorContext) => void
   onCancel: () => void
+  /** The form went from replacing a fill or set to working on it, or back. */
+  onMode?: (intent: 'swap' | 'work') => void
   /** Saves a personal part type or remembered field names from inside the editor. */
   onCatalog?: CatalogChange
   /** Goes on with the swap of the part that holds the position in question. */
@@ -45,20 +49,34 @@ export function PartEditor(props: PartEditorProps) {
 function EditorForm(props: PartEditorProps) {
   const { t } = useTranslation()
   const schema = useGearSchema()
+  const actionLabel = usePartActionLabel()
   const { units } = useUser()
-  const { intent, row, inventory, equipment, onCancel, pending } = props
+  const { row, inventory, equipment, onCancel, pending } = props
+  const [intent, setIntent] = useState(props.intent)
+  const previous = useRef<Draft | undefined>(undefined)
   const [draft, setDraft] = useState(() => initialDraft(schema, props))
   const [attempted, setAttempted] = useState(false)
   const form = useRef<HTMLFormElement>(null)
 
-  const plan = planPart(schema, props, draft, units)
+  const plan = planPart(schema, { ...props, intent }, draft, units)
   const { problem, source } = plan
   const update = (patch: Partial<Draft>) => setDraft(prev => ({ ...prev, ...patch }))
   const fields = { schema, plan, draft, update }
+  const sourceType = source && defaultsFor(schema, source)
+  const assembly = source?.at.parentId && (sourceType?.behavior === 'fill' || sourceType?.behavior === 'set')
   const swapping = intent === 'swap'
   const registering = intent === 'create'
   const editing = intent === 'edit'
   const moving = intent === 'transfer'
+  const working = intent === 'work'
+  const changeMode = (next: 'swap' | 'work') => {
+    setIntent(next)
+    props.onMode?.(next)
+    const restored = previous.current
+    previous.current = draft
+    setDraft(restored ?? initialDraft(schema, { ...props, intent: next }))
+    setAttempted(false)
+  }
   const { context } = plan
   function review() {
     if (reportInvalidField(form.current)) return
@@ -122,17 +140,26 @@ function EditorForm(props: PartEditorProps) {
     >
       <fieldset disabled={pending} className="min-w-0 space-y-4">
         {source && (
-          <div>
-            <p className="font-semibold">{rowTitle(source)}</p>
-            {parentKey(source) && (
-              <p className={mutedClass}>
-                {[
-                  source.at.gearId && equipment.find(p => p.target.id === source.at.gearId)?.name,
-                  source.at.parentId && inventory.find(p => p.target.id === source.at.parentId)?.name,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold">{rowTitle(source)}</p>
+              {parentKey(source) && (
+                <p className={mutedClass}>
+                  {[
+                    source.at.gearId && equipment.find(p => p.target.id === source.at.gearId)?.name,
+                    source.at.parentId && inventory.find(p => p.target.id === source.at.parentId)?.name,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+            {assembly && (swapping || working) && (
+              <button type="button" className={secondaryClass} onClick={() => changeMode(swapping ? 'work' : 'swap')}>
+                {swapping
+                  ? actionLabel('work', source)
+                  : t(plan.sourceFill ? 'workshop.editor.renewOrSwitch' : 'workshop.editor.replaceSet')}
+              </button>
             )}
           </div>
         )}
@@ -151,14 +178,15 @@ function EditorForm(props: PartEditorProps) {
           </IdentityFields>
         )}
         {swapping && !plan.discardOnly && <CopyChoices {...fields} />}
+        <AssemblyFields {...fields} zone={props.zone} />
         {(editing || plan.isNew) && !plan.fill && <Balances {...fields} units={units} zone={props.zone} />}
         {!editing && !registering && (
           <label className={fieldClass}>
-            <span>{t('workshop.editor.reason')}</span>
+            <span>{t(working ? 'gearPages.form.notes' : 'workshop.editor.reason')}</span>
             <input className={inputClass} value={draft.note} onChange={e => update({ note: e.target.value })} />
           </label>
         )}
-        {problem && problem !== 'occupied' && (attempted || problem === 'history') && (
+        {problem && problem !== 'occupied' && (attempted || problem === 'replaceSet' || problem === 'history') && (
           <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
             {t('workshop.editor.errors.' + problem, {
               name: source && nameOf(source),

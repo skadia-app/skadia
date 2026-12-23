@@ -398,6 +398,75 @@ describe('Replacing a part taken over without a position', () => {
   })
 })
 
+it('shows how much is filled in before and after topping up, replacing and removing a fill', () => {
+  const row = (
+    id: string,
+    typeKey: string,
+    at: Partial<WorkshopRow['at']>,
+    extra: Partial<WorkshopRow> = {},
+  ): WorkshopRow => {
+    const where = { state: 'mounted' as const, active: true, free: false, reminders: true, ...at }
+    const target = { kind: 'part', id }
+    return { name: id, typeKey, review: 'none', target, at: where, today: where, totals: {}, lifetime: {}, ...extra }
+  }
+  const wheel = row('wheel', 'bike.wheel', { gearId: 'bike', slot: 'wheel_rear' })
+  const place = { gearId: 'bike', parentId: 'wheel', slot: 'sealant' }
+  const sealant = row('sealant', 'bike.tubeless_sealant', place, { fill: { initialMl: 90, refilledMl: 30 } })
+  const after = () => screen.getByText('Afterwards').nextSibling?.textContent
+  show({ intent: 'work', row: sealant, equipment: [], inventory: [wheel, sealant] })
+  expect(screen.getByText('Filled so far').nextSibling).toHaveTextContent('120 mL')
+  expect(after()).toBe('—')
+  set('Volume', '0.04')
+  set('Unit', 'l')
+  expect(after()).toBe('160 mL')
+  fireEvent.click(screen.getByRole('button', { name: 'Replace fill or change setup' }))
+  expect(after()).toBe('90 mL')
+  cleanup()
+  // Without a recorded first fill the total is only what was added at least.
+  const open = { ...sealant, fill: { refilledMl: 30 } }
+  show({ intent: 'swap', row: open, initialTypeKey: 'bike.tube', equipment: [], inventory: [wheel, open] })
+  expect(screen.getByText('Filled so far').nextSibling).toHaveTextContent('at least 30 mL')
+  expect(after()).toBe('No fill')
+})
+
+it('says how long ago each bottle to refill from was bought', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-19T12:00:00Z'))
+  try {
+    const where = { state: 'mounted' as const, active: true, free: false, reminders: true }
+    const stored = { state: 'active' as const, active: true, free: true, reminders: true }
+    const row = (id: string, kind: string, typeKey: string, at: WorkshopRow['at'], extra: Partial<WorkshopRow> = {}) =>
+      ({
+        name: id,
+        typeKey,
+        review: 'none',
+        target: { kind, id },
+        at,
+        today: at,
+        totals: {},
+        lifetime: {},
+        ...extra,
+      }) as WorkshopRow
+    const bike = row('bike', 'gear', 'bike', stored)
+    const wheel = row('wheel', 'part', 'bike.wheel', { ...where, gearId: 'bike', slot: 'wheel_rear' })
+    const sealant = row(
+      'sealant',
+      'part',
+      'bike.tubeless_sealant',
+      { ...where, gearId: 'bike', parentId: 'wheel', slot: 'sealant' },
+      { fill: { initialMl: 90, refilledMl: 0 } },
+    )
+    const bottle = row('bottle', 'gear', 'bike.consumable.tire_sealant', stored, {
+      name: 'Sealant bottle',
+      age: { since: '2026-08-10', basis: 'purchase' },
+    })
+    show({ intent: 'work', row: sealant, equipment: [bike, bottle], inventory: [wheel, sealant], zone: 'UTC' })
+    expect(screen.getByRole('option', { name: /Sealant bottle · bought 4 months ago/ })).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('asks what is added before where it goes and names the place on a mounted wheel by its side', () => {
   const row = (id: string, typeKey: string, kind: string, location: Partial<WorkshopRow['at']>): WorkshopRow => {
     const here = { state: 'mounted' as const, free: false, active: true, reminders: true, ...location }

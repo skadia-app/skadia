@@ -7599,6 +7599,9 @@
       "coveredByOpening": "Incluido en el valor inicial",
       "countedAtFirstActivity": "Abrir el primer tramo contabilizado",
       "overrides": "Correcciones de asignación",
+      "fill": {
+        "initialUnknown": "Desconocido"
+      },
       "timeline": {
         "title": "Cronología de montaje",
         "chart": "Cronología",

@@ -272,7 +272,34 @@ const sealant = fakeRow('part', 'sealant', 'Dichtmilch', 'bike.tubeless_sealant'
   number: 3,
   ...mounted('bike', 'wheel'),
 })
+const spokes = fakeRow('part', 'spokes', 'Speichen', 'bike.spoke', {
+  number: 4,
+  attributes: { quantity: 32 },
+  ...mounted('bike', 'wheel', 'spoke'),
+})
+
 describe('assembly work round trips', () => {
+  it('records each top-up once, also when the response to a repeated confirmation is lost', async () => {
+    connect({ a: { rows: [bike, wheel, sealant] } })
+    const editor = await open(partEditor({ intent: 'work', source: 'sealant' }))
+    set('Volume', '35')
+    review()
+    await apply()
+    await waitFor(() => expect(operations()).toHaveLength(1))
+    set('Volume', '46')
+    review()
+    server.loseNextCommitResponse()
+    await apply()
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry saving' }))
+    await waitFor(() => expect(server.operations()).toHaveLength(2))
+    editor.unmount()
+    await reload()
+    expect(operations()).toEqual(['work|Dichtmilch|refill 35 ml', 'work|Dichtmilch|refill 46 ml'])
+    expect(server.commits().map(call => (call.body as { requestId: string }).requestId)).toSatisfy(
+      (ids: string[]) => new Set(ids).size === 2 && ids.length === 3,
+    )
+  })
+
   it('keeps the fill with its wheel when the wheel goes into storage', async () => {
     connect({ a: { rows: [bike, wheel, sealant] } })
     const editor = await open(partEditor({ intent: 'store', source: 'wheel' }))
@@ -283,6 +310,25 @@ describe('assembly work round trips', () => {
     await reload()
     expect(persisted()).toEqual(['Tourenrad|active|-', 'Laufrad alt #1|stored|-', 'Dichtmilch #3|mounted|Laufrad alt'])
     expect(operations()).toEqual(['move|Laufrad alt'])
+  })
+
+  it('sends only valid partial spoke replacements and leaves the set untouched', async () => {
+    connect({ a: { rows: [bike, wheel, spokes] } })
+    const editor = await open(partEditor({ intent: 'work', source: 'spokes' }))
+    for (const count of ['0', '1.5', '33', '32']) {
+      set('Number replaced', count)
+      review()
+    }
+    expect(server.calls.some(call => call.path.endsWith('/preview'))).toBe(false)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    set('Number replaced', '2')
+    review()
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+    await reload()
+    expect(operations()).toEqual(['work|Speichen|partialReplacement 2'])
+    expect(persisted()).toContain('Speichen #4|mounted|Laufrad alt')
   })
 })
 

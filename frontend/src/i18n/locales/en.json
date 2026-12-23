@@ -7599,6 +7599,9 @@
       "coveredByOpening": "Covered by opening balance",
       "countedAtFirstActivity": "Open first counted leg",
       "overrides": "Assignment corrections",
+      "fill": {
+        "initialUnknown": "Unknown"
+      },
       "timeline": {
         "title": "Mounting timeline",
         "chart": "Timeline",
