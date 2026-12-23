@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { ActiveJob } from '@/api/jobs'
+import { createInvalidationThrottle } from '@/lib/invalidationThrottle'
 import {
   VALUE_CHECK_ROOT,
   VALUE_CHECK_STATUS_ROOT,
@@ -206,44 +207,7 @@ export function invalidateAfterSplit(
 
 // ── Account-wide invalidation after runs over many activities ──────────────
 
-/**
- * Minimum gap between two account-wide invalidations triggered by
- * `stream_recompute` completions: a run over many activities completes one
- * per changed activity, and refetching every list each time would flood the
- * API while the run is still going.
- */
-export const ACCOUNT_WIDE_INVALIDATION_GAP_MS = 30_000
-
-let lastAccountWideInvalidation = Number.NEGATIVE_INFINITY
-// One deferred invalidation at the end of the gap for completions that fell
-// inside it, so the last change of a burst is never lost.
-let trailingInvalidation: ReturnType<typeof setTimeout> | null = null
-let trailingClient: QueryClient | null = null
-
-function cancelTrailingInvalidation(): void {
-  if (trailingInvalidation !== null) clearTimeout(trailingInvalidation)
-  trailingInvalidation = null
-  trailingClient = null
-}
-
-/** Test hook: forget the last account-wide invalidation and drop a deferred one. */
-export function resetAccountWideInvalidationThrottle(): void {
-  lastAccountWideInvalidation = Number.NEGATIVE_INFINITY
-  cancelTrailingInvalidation()
-}
-
-/**
- * After a real value re-check or bulk run ended (completed, cancelled or failed:
- * a run commits item by item, so the items written before it stopped changed):
- * any activity of the account may have new totals or a new review state, so
- * every detail, per-activity reader, value-check read, list and cross-activity
- * aggregate is stale.
- * Dry runs write nothing and never call this.
- */
-export function invalidateAfterValueRun(qc: QueryClient): void {
-  lastAccountWideInvalidation = Date.now()
-  // This one covers whatever a deferred invalidation was waiting for.
-  cancelTrailingInvalidation()
+function invalidateValueReaders(qc: QueryClient): void {
   for (const key of [
     'activity',
     VALUE_CHECK_ROOT,
@@ -258,6 +222,23 @@ export function invalidateAfterValueRun(qc: QueryClient): void {
   for (const key of PER_ACTIVITY_READER_KEYS) {
     qc.invalidateQueries({ queryKey: [key], predicate: isNotStoredStreams })
   }
+}
+
+const accountWideInvalidation = createInvalidationThrottle(invalidateValueReaders)
+
+/** Test hook: forget the last account-wide invalidation and drop a deferred one. */
+export const resetAccountWideInvalidationThrottle = accountWideInvalidation.reset
+
+/**
+ * After a real value re-check or bulk run ended (completed, cancelled or failed:
+ * a run commits item by item, so the items written before it stopped changed):
+ * any activity of the account may have new totals or a new review state, so
+ * every detail, per-activity reader, value-check read, list and cross-activity
+ * aggregate is stale.
+ * Dry runs write nothing and never call this.
+ */
+export function invalidateAfterValueRun(qc: QueryClient): void {
+  accountWideInvalidation.now(qc)
 }
 
 /** Phase of a value re-check job that is a dry run (preview). */
@@ -294,20 +275,7 @@ export function invalidateForFinishedValueJob(qc: QueryClient, job: ActiveJob, j
     // A running dry run invalidates nothing when it ends, so it does not hold this back.
     const valueRunGoing = jobs.some(j => j.status === 'running' && isRealValueRun(j))
     if (valueRunGoing) return true
-    const wait = lastAccountWideInvalidation + ACCOUNT_WIDE_INVALIDATION_GAP_MS - Date.now()
-    if (wait > 0) {
-      trailingClient = qc
-      if (trailingInvalidation === null) {
-        trailingInvalidation = setTimeout(() => {
-          const client = trailingClient
-          trailingInvalidation = null
-          trailingClient = null
-          if (client) invalidateAfterValueRun(client)
-        }, wait)
-      }
-      return true
-    }
-    invalidateAfterValueRun(qc)
+    accountWideInvalidation.request(qc)
     return true
   }
   return false

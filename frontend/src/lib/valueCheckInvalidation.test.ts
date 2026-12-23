@@ -1,9 +1,9 @@
+import { ACCOUNT_WIDE_INVALIDATION_GAP_MS } from './invalidationThrottle'
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActiveJob } from '@/api/jobs'
 import {
-  ACCOUNT_WIDE_INVALIDATION_GAP_MS,
   invalidateAfterDerivedRecompute,
   invalidateAfterEditApply,
   invalidateAfterSplit,
