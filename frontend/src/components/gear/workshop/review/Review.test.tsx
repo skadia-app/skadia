@@ -1,6 +1,12 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { WorkshopLegacyConflict, WorkshopPreview, WorkshopView, WorkshopRow } from '@/api/workshop'
+import type {
+  WorkshopLegacyConflict,
+  WorkshopPreview,
+  WorkshopProposal,
+  WorkshopView,
+  WorkshopRow,
+} from '@/api/workshop'
 import { legacyPointHelp } from './legacyPoints'
 import { ReviewCenter } from './ReviewCenter'
 import { ReviewImpact } from './ReviewImpact'
@@ -783,6 +789,90 @@ it('asks for the part type of an import and names the equipment it belongs to', 
   expect(screen.queryByRole('button', { name: 'Vorschlag zur Freigabe prüfen' })).toBeNull()
   fireEvent.click(within(row).getByRole('button', { name: 'Teileart wählen' }))
   expect(within(screen.getByRole('dialog')).getByText(/Danach steht das Teil bei Trail bike als unklar/)).toBeTruthy()
+})
+
+const proposal = {
+  activityId: 'ride-1',
+  gearId: 'trail',
+  role: 'primary',
+  title: 'Morgenrunde',
+  source: 'import',
+  proposedStart: '2026-03-01T08:00:00Z',
+  startedAt: '2026-03-01T08:00:00Z',
+  state: 'active',
+  reason: 'unconfirmed',
+  usage: { distance_m: 20_000, moving_time_s: 3600 },
+  parts: 2,
+} as const satisfies WorkshopProposal
+const approval = (id: string) =>
+  expect.objectContaining({
+    kind: 'assignmentReview',
+    target: { kind: 'gear', id: 'trail' },
+    data: { review: { activityId: id, decision: 'approve' } },
+  })
+
+function showProposals(proposals: WorkshopProposal[]) {
+  const bike = (id: string, name: string) => ({ ...fixture, name, typeKey: 'bike', target: { kind: 'gear', id } })
+  hooks.pages.mockReturnValue(success(view({ proposals, counts: { ...view().counts, proposals: proposals.length } })))
+  const review = vi.fn()
+  render(
+    <ReviewCenter
+      view={view()}
+      inventory={[bike('trail', 'Trail bike'), bike('road', 'Road bike')]}
+      onReview={review}
+    />,
+  )
+  return review
+}
+
+it('confirms the clear proposals of a period together and leaves the rest open', () => {
+  const review = showProposals([
+    proposal,
+    { ...proposal, activityId: 'ride-2', title: 'Abendrunde', startedAt: '2026-03-05T08:00:00Z' },
+    { ...proposal, activityId: 'ride-3', title: 'Doppelt', reason: 'ambiguous' },
+    { ...proposal, activityId: 'ride-3', gearId: 'road', title: 'Doppelt', reason: 'ambiguous' },
+    { ...proposal, activityId: 'ride-4', title: 'Unklar', state: 'unknown', reason: 'statusUnknown' },
+  ])
+  const group = within(screen.getByRole('heading', { name: 'Trail bike' }).closest('li') as HTMLElement)
+  expect(group.getAllByRole('status')[0]).toHaveTextContent('2 von 4 Aktivitäten ausgewählt · 40,0 km · 2 Std.')
+  expect(group.getByText('Mehrere Ausrüstungen kommen infrage, auch: Road bike')).toBeInTheDocument()
+  expect(group.getByText('Für diesen Zeitpunkt ist kein Status der Ausrüstung bekannt.')).toBeInTheDocument()
+  expect(group.getAllByText(/zählt auch für 2 Teile/)).toHaveLength(4)
+  fireEvent.click(group.getByRole('button', { name: 'Auswahl zuordnen (2)' }))
+  expect(review).toHaveBeenLastCalledWith([approval('ride-1'), approval('ride-2')])
+  // An exception and a shorter period.
+  fireEvent.change(group.getByLabelText('Von'), { target: { value: '2026-03-02' } })
+  expect(group.getAllByRole('status')[0]).toHaveTextContent('1 von 1 Aktivität ausgewählt · 20,0 km')
+  fireEvent.click(group.getByRole('checkbox', { name: /Abendrunde/ }))
+  expect(group.getByRole('button', { name: 'Auswahl zuordnen (0)' })).toBeDisabled()
+  expect(group.getByRole('button', { name: 'Auswahl zuordnen (0)' })).toHaveAccessibleDescription(
+    'Wähle mindestens eine Aktivität aus.',
+  )
+})
+
+it('names the role of gear next to the main gear and does not count it as an alternative', () => {
+  showProposals([
+    { ...proposal, reason: 'ambiguous' },
+    { ...proposal, gearId: 'road', reason: 'ambiguous' },
+    { ...proposal, gearId: 'shoes', role: 'worn' },
+  ])
+  expect(screen.getByText(/ · Getragen · /)).toBeInTheDocument()
+  expect(screen.getByText('Mehrere Ausrüstungen kommen infrage, auch: Road bike')).toBeInTheDocument()
+  expect(screen.queryByText(/Hauptausrüstung/)).not.toBeInTheDocument()
+})
+
+it('assigns an ambiguous activity only when it is chosen, and none without a valid status', () => {
+  const review = showProposals([
+    { ...proposal, reason: 'ambiguous' },
+    { ...proposal, activityId: 'ride-4', title: 'Unklar', state: 'stored', reason: 'inactive' },
+  ])
+  expect(screen.getByRole('button', { name: 'Auswahl zuordnen (0)' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Alle im Zeitraum auswählen' }))
+  expect(screen.getByText(/^1 ausgewählte Aktivität lässt sich erst zuordnen/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Auswahl zuordnen (1)' }))
+  expect(review).toHaveBeenLastCalledWith([approval('ride-1')])
+  fireEvent.click(screen.getByRole('button', { name: 'Auswahl ablehnen (2)' }))
+  expect(review.mock.lastCall?.[0]).toHaveLength(2)
 })
 
 it('offers to add the missing mounting of a review point under one name', () => {

@@ -6676,6 +6676,7 @@
       "documents": "Propuestas de documentos",
       "documentNumber": "Documento {{number}}",
       "approveDocument": "Revisar la aprobación de la propuesta",
+      "proposals": "Propuestas de asignación",
       "assignmentConflicts": "Asignaciones contradictorias",
       "historyConflicts": "Elementos del historial para revisar",
       "legacyCount_one": "{{count}} entrada",
@@ -6952,6 +6953,31 @@
         "preview": "Las horas son en {{zone}}. La vista previa muestra los efectos y el uso de cada montaje.",
         "previewOpen": "Sin final, el montaje dura hasta el siguiente cambio registrado. Las horas son en {{zone}}. La vista previa muestra los efectos y el uso de cada montaje.",
         "changeType": "Cambiar tipo de pieza"
+      },
+      "assignment": {
+        "selected_one": "{{selected}} de {{count}} actividad seleccionada",
+        "selected_other": "{{selected}} de {{count}} actividades seleccionadas",
+        "open_one": "{{count}} propuesta no es clara y necesita tu decisión.",
+        "open_other": "{{count}} propuestas no son claras y necesitan tu decisión.",
+        "entries": "Actividades individuales",
+        "all": "Seleccionar todas las del período",
+        "select": "{{title}}, {{date}}",
+        "parts_one": "cuenta también para {{count}} pieza",
+        "parts_other": "cuenta también para {{count}} piezas",
+        "counts": "Cada actividad cuenta una vez para {{gear}} y una vez para cada pieza montada en ese momento.",
+        "withoutStatus_one": "{{count}} actividad seleccionada solo se puede asignar si el equipamiento estaba activo entonces. Corrige antes el estado.",
+        "withoutStatus_other": "{{count}} actividades seleccionadas solo se pueden asignar si el equipamiento estaba activo entonces. Corrige antes el estado.",
+        "limit": "Como máximo {{max}} a la vez. Las demás quedan abiertas después.",
+        "chooseOne": "Selecciona al menos una actividad.",
+        "approve": "Asignar selección ({{count}})",
+        "reject": "Rechazar selección ({{count}})",
+        "reason": {
+          "ambiguous": "Hay varios equipamientos posibles, también: {{others}}",
+          "timeChanged": "La hora de inicio de la actividad ha cambiado. La propuesta era para {{date}}.",
+          "statusUnknown": "No se conoce el estado del equipamiento en ese momento.",
+          "inactive": "El equipamiento no estaba activo entonces. Estado: {{state}}",
+          "unconfirmed": "Clara, pero aún sin confirmar"
+        }
       },
       "rotation": {
         "concerns": "Afecta a {{name}}",
@@ -8315,6 +8341,8 @@
       "equipmentOn": "Configuración del {{date}}",
       "snapshotDay": "Fecha de referencia",
       "currentEquipment": "Configuración actual",
+      "partOn": "Estado de esta pieza el {{date}}",
+      "leavePartDay": "Salir de esta fecha",
       "activityStart": "Configuración al inicio de la actividad",
       "invalidRange": "Introduce una fecha de inicio y otra de fin válidas en orden cronológico.",
       "invalidSnapshot": "Elige el día de hoy o uno anterior.",

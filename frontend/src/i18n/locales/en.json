@@ -6676,6 +6676,7 @@
       "documents": "Document proposals",
       "documentNumber": "Document {{number}}",
       "approveDocument": "Preview proposal approval",
+      "proposals": "Assignment proposals",
       "assignmentConflicts": "Conflicting assignments",
       "historyConflicts": "Historical review items",
       "legacyCount_one": "{{count}} entry",
@@ -6952,6 +6953,31 @@
         "preview": "Times are in {{zone}}. The preview shows the effects and the usage of each mounting.",
         "previewOpen": "Without an end, the mounting lasts until the next recorded change. Times are in {{zone}}. The preview shows the effects and the usage of each mounting.",
         "changeType": "Change part type"
+      },
+      "assignment": {
+        "selected_one": "{{selected}} of {{count}} activity selected",
+        "selected_other": "{{selected}} of {{count}} activities selected",
+        "open_one": "{{count}} proposal is not clear and needs your decision.",
+        "open_other": "{{count}} proposals are not clear and need your decision.",
+        "entries": "Individual activities",
+        "all": "Select all in the period",
+        "select": "{{title}}, {{date}}",
+        "parts_one": "also counts for {{count}} part",
+        "parts_other": "also counts for {{count}} parts",
+        "counts": "Each activity counts once for {{gear}} and once for every part mounted at the time.",
+        "withoutStatus_one": "{{count}} selected activity can only be assigned once the equipment was active at that time. Correct the status first.",
+        "withoutStatus_other": "{{count}} selected activities can only be assigned once the equipment was active at that time. Correct the status first.",
+        "limit": "At most {{max}} at a time. The others stay open afterwards.",
+        "chooseOne": "Select at least one activity.",
+        "approve": "Assign selection ({{count}})",
+        "reject": "Reject selection ({{count}})",
+        "reason": {
+          "ambiguous": "Several pieces of equipment are possible, also: {{others}}",
+          "timeChanged": "The start time of the activity has changed. The proposal was made for {{date}}.",
+          "statusUnknown": "The status of the equipment at this time is not known.",
+          "inactive": "The equipment was not active then. Status: {{state}}",
+          "unconfirmed": "Clear, but not confirmed yet"
+        }
       },
       "rotation": {
         "concerns": "Concerns {{name}}",
@@ -8315,6 +8341,8 @@
       "equipmentOn": "Equipment on {{date}}",
       "snapshotDay": "Snapshot date",
       "currentEquipment": "Current equipment",
+      "partOn": "State of this part on {{date}}",
+      "leavePartDay": "Leave this date",
       "activityStart": "Equipment at activity start",
       "invalidRange": "Enter a valid start and end date in chronological order.",
       "invalidSnapshot": "Choose today or an earlier date.",

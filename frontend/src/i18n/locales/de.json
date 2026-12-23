@@ -6676,6 +6676,7 @@
       "documents": "Belegvorschläge",
       "documentNumber": "Beleg {{number}}",
       "approveDocument": "Vorschlag zur Freigabe prüfen",
+      "proposals": "Zuordnungsvorschläge",
       "assignmentConflicts": "Widersprüchliche Zuordnungen",
       "historyConflicts": "Historische Prüffälle",
       "legacyCount_one": "{{count}} Eintrag",
@@ -6952,6 +6953,31 @@
         "preview": "Zeiten gelten in {{zone}}. Die Vorschau zeigt die Folgen und die Nutzung je Montage.",
         "previewOpen": "Ohne Ende gilt die Montage bis zum nächsten eingetragenen Wechsel. Zeiten gelten in {{zone}}. Die Vorschau zeigt die Folgen und die Nutzung je Montage.",
         "changeType": "Teileart ändern"
+      },
+      "assignment": {
+        "selected_one": "{{selected}} von {{count}} Aktivität ausgewählt",
+        "selected_other": "{{selected}} von {{count}} Aktivitäten ausgewählt",
+        "open_one": "{{count}} Vorschlag ist nicht eindeutig und braucht deine Entscheidung.",
+        "open_other": "{{count}} Vorschläge sind nicht eindeutig und brauchen deine Entscheidung.",
+        "entries": "Einzelne Aktivitäten",
+        "all": "Alle im Zeitraum auswählen",
+        "select": "{{title}}, {{date}}",
+        "parts_one": "zählt auch für {{count}} Teil",
+        "parts_other": "zählt auch für {{count}} Teile",
+        "counts": "Jede Aktivität zählt einmal für {{gear}} und einmal für jedes Teil, das dabei montiert war.",
+        "withoutStatus_one": "{{count}} ausgewählte Aktivität lässt sich erst zuordnen, wenn die Ausrüstung zu dieser Zeit aktiv war. Korrigiere dafür den Status.",
+        "withoutStatus_other": "{{count}} ausgewählte Aktivitäten lassen sich erst zuordnen, wenn die Ausrüstung zu dieser Zeit aktiv war. Korrigiere dafür den Status.",
+        "limit": "Höchstens {{max}} auf einmal. Die übrigen bleiben danach offen.",
+        "chooseOne": "Wähle mindestens eine Aktivität aus.",
+        "approve": "Auswahl zuordnen ({{count}})",
+        "reject": "Auswahl ablehnen ({{count}})",
+        "reason": {
+          "ambiguous": "Mehrere Ausrüstungen kommen infrage, auch: {{others}}",
+          "timeChanged": "Die Startzeit der Aktivität hat sich geändert. Vorgeschlagen wurde für {{date}}.",
+          "statusUnknown": "Für diesen Zeitpunkt ist kein Status der Ausrüstung bekannt.",
+          "inactive": "Die Ausrüstung war da nicht aktiv. Status: {{state}}",
+          "unconfirmed": "Eindeutig, aber noch nicht bestätigt"
+        }
       },
       "rotation": {
         "concerns": "Betrifft {{name}}",
@@ -8315,6 +8341,8 @@
       "equipmentOn": "Ausstattung am {{date}}",
       "snapshotDay": "Stichtag",
       "currentEquipment": "Aktuelle Ausstattung",
+      "partOn": "Stand dieses Teils am {{date}}",
+      "leavePartDay": "Stichtag verlassen",
       "activityStart": "Ausstattung beim Aktivitätsstart",
       "invalidRange": "Gib ein gültiges Anfangs- und Enddatum in dieser Reihenfolge ein.",
       "invalidSnapshot": "Wähle heute oder einen früheren Tag.",

@@ -6676,6 +6676,7 @@
       "documents": "Proposte da documenti",
       "documentNumber": "Documento {{number}}",
       "approveDocument": "Verifica l’approvazione della proposta",
+      "proposals": "Proposte di assegnazione",
       "assignmentConflicts": "Assegnazioni in conflitto",
       "historyConflicts": "Voci storiche da verificare",
       "legacyCount_one": "{{count}} voce",
@@ -6952,6 +6953,31 @@
         "preview": "Gli orari sono in {{zone}}. L’anteprima mostra gli effetti e l’utilizzo per montaggio.",
         "previewOpen": "Senza una fine, il montaggio vale fino al prossimo cambio registrato. Gli orari sono in {{zone}}. L’anteprima mostra gli effetti e l’utilizzo per montaggio.",
         "changeType": "Cambia tipo di componente"
+      },
+      "assignment": {
+        "selected_one": "{{selected}} di {{count}} attività selezionata",
+        "selected_other": "{{selected}} di {{count}} attività selezionate",
+        "open_one": "{{count}} proposta non è univoca e richiede una tua decisione.",
+        "open_other": "{{count}} proposte non sono univoche e richiedono una tua decisione.",
+        "entries": "Singole attività",
+        "all": "Seleziona tutte nel periodo",
+        "select": "{{title}}, {{date}}",
+        "parts_one": "conta anche per {{count}} componente",
+        "parts_other": "conta anche per {{count}} componenti",
+        "counts": "Ogni attività conta una volta per {{gear}} e una volta per ogni componente montato in quel momento.",
+        "withoutStatus_one": "{{count}} attività selezionata si può assegnare solo se l’attrezzatura era attiva in quel momento. Correggi prima lo stato.",
+        "withoutStatus_other": "{{count}} attività selezionate si possono assegnare solo se l’attrezzatura era attiva in quel momento. Correggi prima lo stato.",
+        "limit": "Al massimo {{max}} alla volta. Le altre restano poi aperte.",
+        "chooseOne": "Seleziona almeno un’attività.",
+        "approve": "Assegna selezione ({{count}})",
+        "reject": "Rifiuta selezione ({{count}})",
+        "reason": {
+          "ambiguous": "Sono possibili più attrezzature, anche: {{others}}",
+          "timeChanged": "L’ora di inizio dell’attività è cambiata. La proposta era per {{date}}.",
+          "statusUnknown": "Lo stato dell’attrezzatura in quel momento non è noto.",
+          "inactive": "L’attrezzatura non era attiva in quel momento. Stato: {{state}}",
+          "unconfirmed": "Univoca, ma non ancora confermata"
+        }
       },
       "rotation": {
         "concerns": "Riguarda {{name}}",
@@ -8315,6 +8341,8 @@
       "equipmentOn": "Configurazione del {{date}}",
       "snapshotDay": "Data di riferimento",
       "currentEquipment": "Configurazione attuale",
+      "partOn": "Stato di questo componente al {{date}}",
+      "leavePartDay": "Lascia questa data",
       "activityStart": "Configurazione all’inizio dell’attività",
       "invalidRange": "Inserisci una data di inizio e una di fine valide in ordine cronologico.",
       "invalidSnapshot": "Scegli oggi o una data precedente.",

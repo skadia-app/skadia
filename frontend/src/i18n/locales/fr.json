@@ -6676,6 +6676,7 @@
       "documents": "Propositions issues de documents",
       "documentNumber": "Document {{number}}",
       "approveDocument": "Prévisualiser la validation de la proposition",
+      "proposals": "Propositions d’attribution",
       "assignmentConflicts": "Attributions contradictoires",
       "historyConflicts": "Éléments d’historique à vérifier",
       "legacyCount_one": "{{count}} entrée",
@@ -6952,6 +6953,31 @@
         "preview": "Les heures sont en {{zone}}. L’aperçu montre les effets et l’utilisation par montage.",
         "previewOpen": "Sans fin, le montage dure jusqu’au prochain changement enregistré. Les heures sont en {{zone}}. L’aperçu montre les effets et l’utilisation par montage.",
         "changeType": "Changer le type de pièce"
+      },
+      "assignment": {
+        "selected_one": "{{selected}} activité sur {{count}} sélectionnée",
+        "selected_other": "{{selected}} activités sur {{count}} sélectionnées",
+        "open_one": "{{count}} proposition n’est pas claire et attend ta décision.",
+        "open_other": "{{count}} propositions ne sont pas claires et attendent ta décision.",
+        "entries": "Activités individuelles",
+        "all": "Tout sélectionner dans la période",
+        "select": "{{title}}, {{date}}",
+        "parts_one": "compte aussi pour {{count}} pièce",
+        "parts_other": "compte aussi pour {{count}} pièces",
+        "counts": "Chaque activité compte une fois pour {{gear}} et une fois pour chaque pièce montée à ce moment.",
+        "withoutStatus_one": "{{count}} activité sélectionnée ne peut être attribuée que si l’équipement était actif à ce moment. Corrige d’abord l’état.",
+        "withoutStatus_other": "{{count}} activités sélectionnées ne peuvent être attribuées que si l’équipement était actif à ce moment. Corrige d’abord l’état.",
+        "limit": "{{max}} au maximum à la fois. Les autres restent ensuite ouvertes.",
+        "chooseOne": "Sélectionne au moins une activité.",
+        "approve": "Attribuer la sélection ({{count}})",
+        "reject": "Refuser la sélection ({{count}})",
+        "reason": {
+          "ambiguous": "Plusieurs équipements sont possibles, aussi : {{others}}",
+          "timeChanged": "L’heure de départ de l’activité a changé. La proposition concernait le {{date}}.",
+          "statusUnknown": "L’état de l’équipement à ce moment n’est pas connu.",
+          "inactive": "L’équipement n’était pas actif à ce moment. État : {{state}}",
+          "unconfirmed": "Clair, mais pas encore confirmé"
+        }
       },
       "rotation": {
         "concerns": "Concerne {{name}}",
@@ -8315,6 +8341,8 @@
       "equipmentOn": "Configuration du {{date}}",
       "snapshotDay": "Date de référence",
       "currentEquipment": "Configuration actuelle",
+      "partOn": "État de cette pièce au {{date}}",
+      "leavePartDay": "Quitter cette date",
       "activityStart": "Configuration au début de l’activité",
       "invalidRange": "Saisis une date de début et une date de fin valides dans l’ordre chronologique.",
       "invalidSnapshot": "Choisis aujourd’hui ou une date antérieure.",

@@ -22,6 +22,7 @@ import { ActivityName } from './ActivityName'
 import { ConversionEditor } from './ConversionEditor'
 import { MountingEditor } from './MountingEditor'
 import { awaitsType, ProposalEditor } from './ProposalEditor'
+import { ProposalGroups } from './ProposalGroups'
 import { ReviewFactEditor, type ReviewFact } from './ReviewFactEditor'
 import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
 import { reviewChange } from './reviewModel'
@@ -49,8 +50,10 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       : { view: 'inventory', section: 'items', limit: 1 },
   )
   const live = items.data?.pages[0] ?? view
+  const hasProposals = !!live?.counts.proposals
   const hasConflicts = !!live?.counts.conflicts
   const hasLegacy = !!live?.counts.legacyConflicts
+  const proposals = useWorkshopPages({ view: 'inventory', section: 'proposals', limit: 200 }, hasProposals)
   const conflicts = useWorkshopPages({ view: 'inventory', section: 'conflicts' }, hasConflicts)
   const legacy = useWorkshopPages({ view: 'inventory', section: 'legacyConflicts' }, hasLegacy)
   const [conversion, setConversion] = useState<WorkshopRow>()
@@ -71,6 +74,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   )
   const documents = [...rows.values()].filter(row => row.review === 'pending_review' && !awaitsType(row))
   const imports = [...rows.values()].filter(awaitsType)
+  const proposalsList = hasProposals ? (proposals.data?.pages.flatMap(page => page.proposals ?? []) ?? []) : []
   const conflictsList = hasConflicts ? (conflicts.data?.pages.flatMap(page => page.conflicts) ?? []) : []
   const legacyList = hasLegacy ? (legacy.data?.pages.flatMap(page => page.legacyConflicts) ?? []) : []
   const anchors = live?.anchorIssues ?? []
@@ -95,6 +99,8 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   }
 
   useAllPages(items, paging)
+  // A period is confirmed as a whole, with totals over every proposal in it.
+  useAllPages(proposals, hasProposals)
 
   function approveDocument(row: WorkshopRow) {
     onReview([reviewChange('approve', row.target, { identity: { typeKey: row.typeKey, approveProposal: true } })])
@@ -134,9 +140,10 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
         />
       )}
       <RestoreNotices notices={restores} date={date} />
-      {(items.isFetching || (hasConflicts && conflicts.isPending) || (hasLegacy && legacy.isPending)) && (
-        <Loading text={t('workshop.review.loading')} />
-      )}
+      {(items.isFetching ||
+        (hasProposals && proposals.isPending) ||
+        (hasConflicts && conflicts.isPending) ||
+        (hasLegacy && legacy.isPending)) && <Loading text={t('workshop.review.loading')} />}
       {items.isError && <LoadFailed retryText={t('workshop.review.retry')} onRetry={items.refetch} />}
       {gearReview.length > 0 && (
         <ReviewList title={t('workshop.review.conversion.list')}>
@@ -210,6 +217,19 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
               </div>
             </li>
           ))}
+        </ReviewList>
+      )}
+      {(proposalsList.length > 0 || proposals.isError) && (
+        <ReviewList title={t('workshop.review.proposals')}>
+          <ProposalGroups
+            proposals={proposalsList}
+            zone={workshopZone}
+            disabled={guarded}
+            gearName={id => name(id, 'gear')}
+            onActivity={links.onActivity}
+            onReview={onReview}
+          />
+          <LoadReview state={proposals} />
         </ReviewList>
       )}
       {(conflictsList.length > 0 || conflicts.isError) && (
@@ -309,12 +329,14 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
       )}
       {active &&
         items.isSuccess &&
+        (!hasProposals || proposals.isSuccess) &&
         (!hasConflicts || conflicts.isSuccess) &&
         (!hasLegacy || legacy.isSuccess) &&
         (!paging || !items.hasNextPage) &&
         !gearReview.length &&
         !documents.length &&
         !imports.length &&
+        !proposalsList.length &&
         !conflictsList.length &&
         !legacyList.length &&
         !anchors.length &&
