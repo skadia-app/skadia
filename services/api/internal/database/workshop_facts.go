@@ -35,7 +35,7 @@ func loadWorkshopAssignments(ctx context.Context, q Querier, userID string, gear
 		var r workshop.Assignment
 		cols := []any{&r.AssignmentID, &r.RoleKey, &r.GearID, &r.ActivityID, &r.DistanceMOverride, &r.MovingTimeSOverride}
 		err := row.Scan(append(cols, workshopActivityValues(&r)...)...)
-		return r, err
+		return r.PossibleReadings(), err
 	})
 }
 

@@ -53,6 +53,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A button on the page of the fusion candidates compares all recordings again, as does `POST /api/v1/fusion-queue/rescan`. Dismissed candidates stay dismissed.
 - The page of a recording group shows whether its primary recording was chosen automatically or by you, or is the result of a fusion. "Choose automatically" hands your choice back, and the primary recording then follows the members of the group again. In the API, send `{"automatic": true}` to `PATCH /api/v1/recording-groups/{id}/primary`.
 - Fusion candidates can be grouped without merging them. If one of the two already belongs to a group of recordings, the other joins it. Statistics then count only the primary recording, and both stay as they are. The new endpoint is `POST /api/v1/recording-groups` with `activity_ids`.
+- Equipment keeps a complete history. Parts can be mounted, swapped, transferred, stored and retired, also with a past date, and distance, moving time, elevation and other usage are counted for the time a part was really mounted. Corrections and cancelled entries stay traceable.
+- The new equipment overview shows bikes, shoes, skis and other gear with their condition, what is due, and your stock of parts. Each item has one page for parts, maintenance, costs, history and documents.
+- Plan maintenance by distance, time, elevation, uses or date, record work and measurements, and see when something will be due. Due work appears on the overview and in the calendar.
+- Rotate several chains or other parts on one bike. The number of speeds decides whether a chain fits; an unknown number is asked once.
+- Record purchases, services and refunds with receipts, split a receipt across parts, and compare costs per distance or hour between parts, items and periods.
+- Templates describe which parts belong to a kind of bike or other gear. Use the supplied ones, change them or create your own, together with your own part types.
 
 ### Changed
 
@@ -121,6 +127,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The search for possible duplicates (fusion candidates) compares only new and changed recordings with those of the same time instead of all of them after every import, deletion or change. Changes during a run no longer repeat the whole search, and an interrupted run continues where it stopped. The first search after the update compares all recordings once. Saving the import settings compares only the pairs that a changed overlap threshold or time window concerns.
 - The jobs menu shows whether the search for fusion candidates compares all recordings or only new and changed ones, and counts the compared pairs.
 - Requests that add a member to a group of recordings, change its primary recording, dissolve it or undo a merge answer with `409` and the code `fusion_busy` while another fusion runs, as a merge does. An activity that was merged into another one and therefore cannot join is answered with `400` as before, now with the code `fusion_source`.
+- Existing equipment is converted to the new history automatically after the upgrade. Everything recorded so far is kept; what the old records leave open, such as an unknown mounting date, is marked and can be clarified later. Dates follow the time zone of your account. Until an account is converted, its previous pages stay in use.
+- Deleting an item in a converted account keeps its parts in stock instead of deleting them.
+- Administrators can stop further accounts from being converted with `WORKSHOP_AUTO_TAKEOVER=false`. Accounts already converted stay converted.
 
 ### Removed
 
@@ -330,6 +339,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A dismissed recording is no longer grouped automatically with the result of a merge when it was dismissed for one of the merged recordings. The page of the fusion candidates offers the two for you to decide. After undoing the merge, the candidate stays dismissed; before, it appeared again.
 - API instances that start at the same time apply pending migrations one after the other. Before, two of them could run the same migration. Instances of an earlier version do not take part.
 - A migration that the database server aborts to resolve a deadlock now runs again. Before, the upgrade stopped right away and left the database marked as dirty. If the deadlock keeps returning, the upgrade stops as before.
+- The documents of an item load again if one of them was saved with an amount that is not a number, which the API accepted in earlier versions. The amount is removed, the document stays. Restoring an older data export does the same and says so.
+- Impossible values that earlier versions stored, such as an infinite distance from a faulty file or a service date without a calendar day, no longer keep the totals of an item from being updated. The value counts as unknown, the activity or part still counts, and a service is dated to the day it was entered.
 
 ### Security
 

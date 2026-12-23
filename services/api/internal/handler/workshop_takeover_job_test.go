@@ -110,7 +110,7 @@ func TestWorkshopTakeoverJob(t *testing.T) {
 
 func TestWorkshopAutoTakeoverSetting(t *testing.T) {
 	def, ok := settings.KeysByKey[settings.WorkshopAutoTakeoverKey]
-	if !ok || def.Default != "false" || def.EnvVar != "WORKSHOP_AUTO_TAKEOVER" || def.Validate("maybe") == nil {
+	if !ok || def.Default != "true" || def.UnavailableDefault != "false" || def.EnvVar != "WORKSHOP_AUTO_TAKEOVER" || def.Validate("maybe") == nil {
 		t.Fatalf("setting %+v", def)
 	}
 	for value, want := range map[string]bool{"true": true, "false": false} {

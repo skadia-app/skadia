@@ -86,6 +86,7 @@ func loadAssignmentProposals(ctx context.Context, q Querier, owner string, p wor
 		if err := row.Scan(append(cols, workshopActivityValues(&r.fact)...)...); err != nil {
 			return r, err
 		}
+		r.fact = r.fact.PossibleReadings()
 		r.StartedAt = r.fact.StartedAt.UTC()
 		r.State = p.Lifecycle.AssignmentState(r.GearID, r.StartedAt)
 		r.fact.GearID, r.fact.ActivityID, r.fact.RoleKey = r.GearID, r.ActivityID, r.Role

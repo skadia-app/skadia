@@ -142,7 +142,7 @@ type GearMaintenanceComponent struct {
 // Rank before paging. Events and interval details are grouped independently
 // for the visible component IDs only. The aggregate always returns one row,
 // including the totals when the requested page is empty.
-const maintenancePageSQL = maintenanceEvaluationSQL + `, ranked AS (
+var maintenancePageSQL = maintenanceEvaluationSQL + `, ranked AS (
 	SELECT e.*, row_number() OVER (PARTITION BY component_id ORDER BY priority, ratio DESC NULLS LAST, interval_id) AS position,
 	       count(*) OVER (PARTITION BY component_id) AS interval_count
 	FROM (
@@ -168,7 +168,7 @@ const maintenancePageSQL = maintenanceEvaluationSQL + `, ranked AS (
 		'current_value', current_value, 'threshold_value', threshold_value, 'due_status', due_status,
 		'due_ratio', CASE WHEN r.ratio <= 1.7976931348623157e308 THEN round(r.ratio, 3) END,
 		'last_service_at', (last_service_at AT TIME ZONE 'UTC')::date,
-		'last_service_metric_value', CASE WHEN abs(last_service_metric_value) < 'Infinity' THEN last_service_metric_value END,
+		'last_service_metric_value', ` + finiteSQL("last_service_metric_value") + `,
 		'next_due_at', (next_due_at AT TIME ZONE 'UTC')::date
 	) ORDER BY r.position) AS intervals
 	FROM page p JOIN ranked r USING (component_id)
@@ -179,8 +179,8 @@ const maintenancePageSQL = maintenanceEvaluationSQL + `, ranked AS (
 		'Fields', json_build_object(
 			'component_id', p.component_id, 'component_name', component_name, 'component_type', component_type,
 			'gear_id', gear_id, 'gear_name', gear_name, 'status', status, 'is_retired', is_retired,
-			'total_distance_km', CASE WHEN abs(total_distance_m) < 'Infinity' THEN round((total_distance_m/1000)::numeric, 1) END,
-			'total_elevation_gain_m', CASE WHEN abs(total_elevation_gain_m) < 'Infinity' THEN total_elevation_gain_m END,
+			'total_distance_km', round(((` + finiteSQL("total_distance_m") + `)/1000)::numeric, 1),
+			'total_elevation_gain_m', ` + finiteSQL("total_elevation_gain_m") + `,
 			'total_activities', total_activities,
 			'installed_at', (installed_at AT TIME ZONE 'UTC')::date, 'removed_at', (removed_at AT TIME ZONE 'UTC')::date,
 			'last_service_event_at', last_service_event_at

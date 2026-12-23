@@ -302,6 +302,9 @@ func (e *Engine) importTable(
 		}
 		if spec.Name == "gear_documents" {
 			e.normalizeImportedGearDocumentType(ctx, userID, prepared)
+			if clearImportedDocumentAmount(prepared) {
+				rowWarnings = append(rowWarnings, "removed a document amount that is not a number")
+			}
 		}
 
 		if _, err := tx.Exec(ctx, "SAVEPOINT import_row"); err != nil {
