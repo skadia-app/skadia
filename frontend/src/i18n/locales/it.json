@@ -8558,7 +8558,8 @@
         "help": "Inserisci l’utilizzo totale fino al momento selezionato. Lascia vuoto un campo per conservarne il valore.",
         "estimated": "Valore stimato: {{metric}}",
         "existing": "Valore precedente {{value}} · {{date}}",
-        "recorded": "I valori iniziali registrati si modificano nella cronologia."
+        "recorded": "I valori iniziali registrati si modificano nella cronologia.",
+        "none": "Nessun valore iniziale registrato."
       },
       "zone": {
         "label": "Fuso orario del Workshop",
@@ -8768,6 +8769,11 @@
     "detail": {
       "retroactive": {
         "choose": "Cosa vuoi registrare in questo momento?"
+      },
+      "overview": {
+        "recentChanges": "Ultime modifiche",
+        "facts": "Acquisto e stato",
+        "status": "Stato"
       },
       "tabs": {
         "data": "Dati di base"

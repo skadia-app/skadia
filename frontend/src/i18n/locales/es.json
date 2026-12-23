@@ -8558,7 +8558,8 @@
         "help": "Introduce el uso acumulado hasta el momento seleccionado. Deja un campo en blanco para mantener su valor.",
         "estimated": "Valor estimado: {{metric}}",
         "existing": "Valor anterior {{value}} · {{date}}",
-        "recorded": "Los valores iniciales registrados se modifican en el historial."
+        "recorded": "Los valores iniciales registrados se modifican en el historial.",
+        "none": "Aún no hay valores iniciales registrados."
       },
       "zone": {
         "label": "Zona horaria del taller",
@@ -8768,6 +8769,11 @@
     "detail": {
       "retroactive": {
         "choose": "¿Qué quieres registrar en este momento?"
+      },
+      "overview": {
+        "recentChanges": "Últimos cambios",
+        "facts": "Compra y estado",
+        "status": "Estado"
       },
       "tabs": {
         "data": "Datos básicos"

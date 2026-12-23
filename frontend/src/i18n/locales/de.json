@@ -8558,7 +8558,8 @@
         "help": "Erfasse die gesamte Nutzung bis zum gewählten Zeitpunkt. Leere Felder lassen den Anfangsstand unverändert.",
         "estimated": "Geschätzt: {{metric}}",
         "existing": "Bisher {{value}} · Stand {{date}}",
-        "recorded": "Erfasste Anfangsstände änderst du in der Historie."
+        "recorded": "Erfasste Anfangsstände änderst du in der Historie.",
+        "none": "Noch keine Anfangsstände erfasst."
       },
       "zone": {
         "label": "Zeitzone der Werkstatt",
@@ -8768,6 +8769,11 @@
     "detail": {
       "retroactive": {
         "choose": "Was möchtest du zu diesem Zeitpunkt nachtragen?"
+      },
+      "overview": {
+        "recentChanges": "Letzte Änderungen",
+        "facts": "Kauf und Status",
+        "status": "Status"
       },
       "tabs": {
         "data": "Stammdaten"

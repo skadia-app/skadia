@@ -8558,7 +8558,8 @@
         "help": "Saisis l’utilisation cumulée jusqu’à la date sélectionnée. Laisse un champ vide pour conserver sa valeur.",
         "estimated": "Estimation : {{metric}}",
         "existing": "Valeur initiale précédente {{value}} · {{date}}",
-        "recorded": "Les valeurs initiales enregistrées se modifient dans l’historique."
+        "recorded": "Les valeurs initiales enregistrées se modifient dans l’historique.",
+        "none": "Aucune valeur initiale enregistrée."
       },
       "zone": {
         "label": "Fuseau horaire de l’atelier",
@@ -8768,6 +8769,11 @@
     "detail": {
       "retroactive": {
         "choose": "Que veux-tu consigner à ce moment ?"
+      },
+      "overview": {
+        "recentChanges": "Dernières modifications",
+        "facts": "Achat et statut",
+        "status": "Statut"
       },
       "tabs": {
         "data": "Données de base"

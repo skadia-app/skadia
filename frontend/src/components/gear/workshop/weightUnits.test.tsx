@@ -3,7 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { WorkshopRow } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
+import { detailProps } from '@/test/workshopDetailFixtures'
 import { fakeRow } from '@/test/workshopFakeServer'
+import { EquipmentOverview } from './detail/EquipmentOverview'
 import { EquipmentEditor } from './equipment/EquipmentEditor'
 import { PartEditor } from './PartEditor'
 
@@ -39,6 +41,12 @@ it('takes and shows the weight of equipment in pounds', () => {
   expect(weight).toHaveValue('20,5')
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
   expect(review.mock.calls[0][0][0].data.identity.weightG).toBe(9299)
+})
+
+it('names the weight of equipment in pounds on its page', () => {
+  const props = detailProps()
+  render(<EquipmentOverview {...props} gear={{ ...props.gear, weight_g: 8000 }} />)
+  expect(screen.getByText('Weight').nextElementSibling).toHaveTextContent('17.637 lb')
 })
 
 it('shows the weight of the newest data once a part is loaded again', () => {

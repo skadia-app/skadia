@@ -8558,7 +8558,8 @@
         "help": "Enter the total usage up to the selected time. Leave a field blank to keep its existing reading.",
         "estimated": "Estimated: {{metric}}",
         "existing": "Previous balance {{value}} · {{date}}",
-        "recorded": "Recorded opening balances are changed in the history."
+        "recorded": "Recorded opening balances are changed in the history.",
+        "none": "No opening balances recorded yet."
       },
       "zone": {
         "label": "Workshop time zone",
@@ -8768,6 +8769,11 @@
     "detail": {
       "retroactive": {
         "choose": "What would you like to record at this time?"
+      },
+      "overview": {
+        "recentChanges": "Recent changes",
+        "facts": "Purchase and status",
+        "status": "Status"
       },
       "tabs": {
         "data": "Master data"
