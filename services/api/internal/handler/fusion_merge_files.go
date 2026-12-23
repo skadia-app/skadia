@@ -100,7 +100,7 @@ func fusionActivitySchemaTagsInput(format, source string, activity *model.Activi
 
 // Capture the result's current stream revision under the postprocessing
 // lock. The originals are optional metadata donors, never a second timeline.
-func (h *Handler) fitLevelMerge(ctx context.Context, p fusionFinalizeParams) ([]string, error) {
+func (h *Handler) fitLevelMerge(ctx context.Context, p fusionFinalizeParams) ([]fusionWarning, error) {
 	if h.ShadowFS == nil {
 		return nil, fmt.Errorf("file storage unavailable")
 	}
@@ -164,12 +164,12 @@ func (h *Handler) fitLevelMerge(ctx context.Context, p fusionFinalizeParams) ([]
 		return r
 	}
 	recording := build()
-	var warnings []string
+	var warnings []fusionWarning
 	for _, original := range p.originals {
 		if err := h.addFusionOriginal(ctx, recording, p.userID, original); err != nil {
 			slog.Warn("fusion-merge: source metadata unavailable", "error", err)
 			if len(warnings) == 0 {
-				warnings = append(warnings, "Some original FIT metadata could not be included in the merged file.")
+				warnings = append(warnings, fusionWarning{Code: "file_details_incomplete", Message: "Some original FIT metadata could not be included in the merged file."})
 			}
 		}
 	}
@@ -180,7 +180,7 @@ func (h *Handler) fitLevelMerge(ctx context.Context, p fusionFinalizeParams) ([]
 		if err != nil {
 			return nil, err
 		}
-		warnings = []string{"Original FIT metadata could not be encoded. The file contains the merged measurements."}
+		warnings = []fusionWarning{{Code: "file_details_missing", Message: "Original FIT metadata could not be encoded. The file contains the merged measurements."}}
 	}
 	// Validate with the same parser and assignment projection used by metrics
 	// replay. Session fields not yet expressible by this synthetic original

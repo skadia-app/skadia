@@ -94,7 +94,7 @@ func (h *Handler) prepareFusionMerge(w http.ResponseWriter, r *http.Request, use
 	if req.hasGroup() {
 		group, err := h.DB.GetRecordingGroup(r.Context(), *req.GroupID)
 		if err != nil || group == nil {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
+			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", "recording group not found", fusionCodeSourceMissing, r.URL.Path)
 			return nil, false
 		}
 		if group.UserID != userID {
@@ -135,7 +135,7 @@ func (h *Handler) loadAndVerifyActivities(w http.ResponseWriter, r *http.Request
 	for _, id := range ids {
 		act, err := h.DB.GetActivity(r.Context(), id)
 		if err != nil || act == nil {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", fmt.Sprintf("activity %s not found", id), r.URL.Path)
+			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", fmt.Sprintf("activity %s not found", id), fusionCodeSourceMissing, r.URL.Path)
 			return nil, false
 		}
 		if act.UserID != userID {
@@ -167,11 +167,11 @@ func (m *fusionMergeInput) checkSourcesTx(w http.ResponseWriter, r *http.Request
 	}
 	if lockErr != nil {
 		if errors.Is(lockErr, database.ErrNotFound) {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", missing, r.URL.Path)
+			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", missing, fusionCodeSourceMissing, r.URL.Path)
 		} else if errors.Is(lockErr, database.ErrFusionSourceGroupChanged) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", lockErr.Error(), r.URL.Path)
+			writeFusionConflict(w, r, fusionCodeSourcesChanged, lockErr.Error())
 		} else if dbErr, ok := errors.AsType[*pgconn.PgError](lockErr); ok && dbErr.Code == "55P03" {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", busy, r.URL.Path)
+			writeFusionConflict(w, r, fusionCodeBusy, busy)
 		} else {
 			slog.Error("fusion-merge: lock source activities failed", "error", lockErr)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
@@ -192,13 +192,13 @@ func (m *fusionMergeInput) checkSourcesTx(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	if alreadyFused {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", ErrAlreadyFused.Error(), r.URL.Path)
+		writeFusionConflict(w, r, fusionCodeAlreadyMerged, ErrAlreadyFused.Error())
 		return false
 	}
 	// Legacy fusion also uses parent_id, so check memberships first to keep
 	// returning a conflict for a source already hidden by an earlier merge.
 	if hasChild {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "select the whole recording instead of an individual leg", r.URL.Path)
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", "select the whole recording instead of an individual leg", fusionCodeSourceIsLeg, r.URL.Path)
 		return false
 	}
 	// A source that is being split in one step changes its window and

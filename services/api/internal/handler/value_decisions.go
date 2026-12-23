@@ -464,11 +464,7 @@ func writeDEMUnavailable(w http.ResponseWriter, r *http.Request, reason string, 
 		Reason:      reason,
 		CoveragePct: pct,
 	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusUnprocessableEntity)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Error("failed to encode JSON response", "error", err)
-	}
+	httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, body)
 }
 
 // writeValueCheckState writes 200 with the activity's value_check and the
@@ -511,11 +507,7 @@ func writeSplitInProgress(w http.ResponseWriter, r *http.Request, split database
 		Instance: r.URL.Path,
 		Split:    database.ActivityValueTransitionSplit{SplitAt: split.At, NewActivityID: split.NewActivityID},
 	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusConflict)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Error("failed to encode JSON response", "error", err)
-	}
+	httputil.WriteProblemBody(w, http.StatusConflict, body)
 }
 
 func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request, activityID string, err error) {
@@ -538,11 +530,7 @@ func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request
 			Instance:   r.URL.Path,
 			ValueCheck: vc,
 		}
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusConflict)
-		if encErr := json.NewEncoder(w).Encode(body); encErr != nil {
-			slog.Error("failed to encode JSON response", "error", encErr)
-		}
+		httputil.WriteProblemBody(w, http.StatusConflict, body)
 	case errors.As(err, &inProgress):
 		writeSplitInProgress(w, r, inProgress.Split)
 	case errors.Is(err, database.ErrValueTransitionPending):

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -51,7 +52,7 @@ func TestGetGearSchemaReturnsCompleteSchema(t *testing.T) {
 		t.Fatalf("decode response: %v", err)
 	}
 
-	for _, key := range []string{"assignmentRoles", "optionSets", "unitGroups", "attributes", "gearTypes", "componentTypes", "version"} {
+	for _, key := range []string{"assignmentRoles", "optionSets", "unitGroups", "attributes", "gearTypes", "componentTypes", "templates", "version"} {
 		if _, ok := body[key]; !ok {
 			t.Errorf("response missing top-level key %q", key)
 		}
@@ -322,7 +323,7 @@ func TestGetGearSchemaJSONKeysAreCamelCase(t *testing.T) {
 	}
 
 	// Top-level keys.
-	for _, k := range []string{"assignmentRoles", "optionSets", "unitGroups", "attributes", "gearTypes", "componentTypes", "version"} {
+	for _, k := range []string{"assignmentRoles", "optionSets", "unitGroups", "attributes", "gearTypes", "componentTypes", "templates", "version"} {
 		requireKey(raw, "top-level", k)
 	}
 
@@ -379,5 +380,35 @@ func TestGetGearSchemaJSONKeysAreCamelCase(t *testing.T) {
 		if len(k) > 0 && k[0] >= 'A' && k[0] <= 'Z' {
 			t.Errorf("optionSets[0]: unexpected PascalCase key %q", k)
 		}
+	}
+}
+
+func TestGearWritesUseAccountFields(t *testing.T) {
+	h, owner := gearSchemaTestHandler(t)
+	_, other := gearSchemaTestHandler(t)
+	const key = "helmet.extra_note"
+	err := h.DB.UpsertGearSchemaDefinition(t.Context(), owner, "helmet", gear.UserSchemaDefinition{
+		TypeKey: "helmet", ExtraAttrKeys: []string{key}, ExtraAttributes: []gear.Attribute{{Key: key, LabelDE: "Notiz", ValueType: "string"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"name": "Guard", "type": "helmet", "attributes": map[string]any{key: "fitted"}}
+	if rr := doCreateGear(t, h, other, body); rr.Code != http.StatusBadRequest {
+		t.Fatalf("unregistered field: %d %s", rr.Code, rr.Body)
+	}
+	rr := doCreateGear(t, h, owner, body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("registered field: %d %s", rr.Code, rr.Body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	rr = doUpdateGear(t, h, owner, created.ID, map[string]any{"attributes": map[string]any{key: "adjusted"}})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("updated field: %d %s", rr.Code, rr.Body)
 	}
 }

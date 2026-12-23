@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
 func TestCreateGearWriteToolAuditAndIdempotency(t *testing.T) {
@@ -124,8 +127,8 @@ func TestCreateGearStoresInitialComponents(t *testing.T) {
 	if componentCount != 2 {
 		t.Fatalf("component count = %d, want 2", componentCount)
 	}
-	if len(componentTypes) != 2 || componentTypes[0] != "chain" || componentTypes[1] != "chain" {
-		t.Fatalf("component types = %#v, want normalized chain types", componentTypes)
+	if len(componentTypes) != 2 || componentTypes[0] != "bike.chain" || componentTypes[1] != "bike.chain" {
+		t.Fatalf("component types = %#v, want catalog keys", componentTypes)
 	}
 }
 
@@ -158,8 +161,29 @@ func TestCreateGearNormalizesGermanInitialComponentType(t *testing.T) {
 	if err := fx.pool.QueryRow(ctx, `SELECT type FROM gear_components WHERE gear_id = $1`, gearID).Scan(&componentType); err != nil {
 		t.Fatalf("select component type: %v", err)
 	}
-	if componentType != "chain" {
-		t.Fatalf("component type = %q, want chain", componentType)
+	if componentType != "bike.chain" {
+		t.Fatalf("component type = %q, want bike.chain", componentType)
+	}
+}
+
+func TestCreateChainRotationTakesRotationMetrics(t *testing.T) {
+	var schema struct {
+		Properties struct {
+			Metric struct{ Enum []gearmetrics.Metric } `json:"swap_interval_metric_key"`
+		}
+	}
+	if err := json.Unmarshal(createChainRotationInputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := schema.Properties.Metric.Enum, gearmetrics.For(gearmetrics.Rotation); !slices.Equal(got, want) {
+		t.Errorf("schema offers %v, want %v", got, want)
+	}
+	for _, d := range gearmetrics.Definitions() {
+		args := fmt.Sprintf(`{"gear_id":"%s","name":"Rotation","component_ids":["%s","%s"],"swap_interval_metric_key":"%s","swap_interval_value":1}`,
+			uuid.NewString(), uuid.NewString(), uuid.NewString(), d.Metric)
+		if _, err := parseCreateChainRotationArgs(json.RawMessage(args)); (err == nil) != d.Metric.Is(gearmetrics.Rotation) {
+			t.Errorf("%s: %v", d.Metric, err)
+		}
 	}
 }
 
@@ -230,8 +254,8 @@ func TestAddGearComponentNormalizesGermanComponentType(t *testing.T) {
 	if err := fx.pool.QueryRow(ctx, `SELECT type FROM gear_components WHERE id = $1`, componentID).Scan(&componentType); err != nil {
 		t.Fatalf("select component type: %v", err)
 	}
-	if componentType != "chain" {
-		t.Fatalf("component type = %q, want chain", componentType)
+	if componentType != "bike.chain" {
+		t.Fatalf("component type = %q, want bike.chain", componentType)
 	}
 }
 
@@ -589,4 +613,31 @@ func gearWriteEnvelope(t *testing.T, fx gearToolFixture, allowedTools ...string)
 			}, nil
 		}},
 	})
+}
+
+func TestAddGearComponentRejectsNonFinitePurchaseDate(t *testing.T) {
+	fx := newGearToolFixture(t)
+	ctx := context.Background()
+	envelope := gearWriteEnvelope(t, fx, "add_gear_component")
+	sessionID := uuid.NewString()
+	run := func(callID, date string) error {
+		args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Wheel","type":"wheel","purchase_date":"` + date + `"}`)
+		req := ToolExecutionRequest{UserID: fx.userID, SessionID: sessionID, ToolCallID: callID, ToolName: "add_gear_component", Args: args}
+		if _, err := envelope.PrepareConfirmation(ctx, req); err != nil {
+			t.Fatalf("PrepareConfirmation: %v", err)
+		}
+		confirmEnvelopeTool(t, envelope, sessionID, callID)
+		_, err := envelope.ExecuteConfirmed(ctx, req)
+		return err
+	}
+	if err := run("call-bad-date", "infinity"); err == nil || !strings.Contains(err.Error(), "INVALID_ARGUMENT") {
+		t.Fatalf("infinity purchase date: err = %v, want INVALID_ARGUMENT", err)
+	}
+	if err := run("call-good-date", "2025-03-30"); err != nil {
+		t.Fatalf("valid purchase date: %v", err)
+	}
+	var n int
+	if err := fx.pool.QueryRow(ctx, `SELECT count(*) FROM gear_components WHERE gear_id = $1`, fx.gearID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("components = %d (%v), want 1", n, err)
+	}
 }

@@ -53,7 +53,7 @@ Format:
       "brand": "Marke falls bekannt",
       "model": "Modellname falls bekannt",
       "price": 123.45,
-      "currency": "EUR",
+      "currency": "Waehrung der Rechnung als ISO-4217-Code",
       "quantity": 1
     }
   ],
@@ -74,6 +74,12 @@ def _gear_type_and_scope(raw_type: str | None) -> tuple[str, str]:
     if value in {"bike", "bicycle", "frame"}:
         return "bike", "bike"
     return "other", "other"
+
+
+def _currency_code(raw: object) -> str | None:
+    """The ISO 4217 code a document states; None lets the account's currency apply."""
+    value = raw.strip().upper() if isinstance(raw, str) else ""
+    return value if re.fullmatch(r"[A-Z]{3}", value) else None
 
 
 def not_configured_payload(role: str) -> dict:
@@ -465,7 +471,8 @@ async def process_document(
                                   purchase_price, currency, review_status,
                                   source_document_id, created_at)
                 SELECT gen_random_uuid(), $1, $2, $3, $4, $5, $6,
-                       $7, $8, 'pending_review', $9, NOW()
+                       $7, stated.currency, 'pending_review', $9, NOW()
+                FROM (SELECT coalesce($8::text, (SELECT currency FROM users WHERE id = $1)) AS currency) stated
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM gear
@@ -476,7 +483,7 @@ async def process_document(
                       AND brand IS NOT DISTINCT FROM $5
                       AND model IS NOT DISTINCT FROM $6
                       AND purchase_price IS NOT DISTINCT FROM $7
-                      AND currency IS NOT DISTINCT FROM $8
+                      AND currency IS NOT DISTINCT FROM stated.currency
                 )
                 """,
                 user_id,
@@ -486,7 +493,7 @@ async def process_document(
                 product.get("brand"),
                 product.get("model"),
                 product.get("price"),
-                product.get("currency", "EUR"),
+                _currency_code(product.get("currency")),
                 doc_id,
             )
 

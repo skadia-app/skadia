@@ -134,8 +134,8 @@ func TestFusionMerge_SoftRejectedLiftCandidatesCopied(t *testing.T) {
 	// Non-fatal warning about lift candidates is possible on DB error, but should
 	// not be present when the copy succeeds.
 	for _, w := range warnings {
-		if strings.Contains(strings.ToLower(w), "lift") || strings.Contains(strings.ToLower(w), "reject") {
-			t.Errorf("unexpected lift/reject warning (indicates copy failed): %q", w)
+		if w.Code == "lifts_may_return" {
+			t.Errorf("unexpected lift/reject warning (indicates copy failed): %v", w)
 		}
 	}
 
@@ -265,8 +265,8 @@ func TestFusionMerge_SoftRejectedLiftCandidatesSameStartLogsWarning(t *testing.T
 	// user-visible warning string (we don't want the merge result page to show
 	// an error for a known-harmless structural constraint).
 	for _, w := range warnings {
-		if strings.Contains(strings.ToLower(w), "lift") || strings.Contains(strings.ToLower(w), "reject") {
-			t.Errorf("unexpected lift/reject warning for same-start conflict drop: %q", w)
+		if w.Code == "lifts_may_return" {
+			t.Errorf("unexpected lift/reject warning for same-start conflict drop: %v", w)
 		}
 	}
 
@@ -370,7 +370,7 @@ func TestFusionMerge_SoftRejectedLiftCandidateCopyFailureIsNonFatal(t *testing.T
 	// A user-visible warning must be present to indicate the copy failed.
 	found := false
 	for _, w := range warnings {
-		if strings.Contains(strings.ToLower(w), "lift") || strings.Contains(strings.ToLower(w), "reject") {
+		if w.Code == "lifts_may_return" {
 			found = true
 			break
 		}

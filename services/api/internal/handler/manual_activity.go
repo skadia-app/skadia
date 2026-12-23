@@ -5,14 +5,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -189,7 +193,34 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		data.WorkoutRpe = *req.WorkoutRpe
 	}
 
-	activity, err := h.DB.InsertActivity(r.Context(), userID, data)
+	var activity *model.Activity
+	if req.GearID == "" {
+		activity, err = h.DB.InsertActivity(r.Context(), userID, data)
+	} else {
+		// A rejected explicit choice must leave no partially created activity.
+		ctx := r.Context()
+		err = h.DB.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+			if err := database.LockWorkshopAssignmentsTx(ctx, tx, userID); err != nil {
+				return err
+			}
+			var err error
+			activity, err = h.DB.InsertActivityTx(ctx, tx, userID, data)
+			if err != nil {
+				return err
+			}
+			_, err = database.SetUserPrimaryGearTx(ctx, tx, userID, req.GearID, []string{activity.ID})
+			return err
+		})
+		if _, conflict := errors.AsType[*database.WorkshopAssignmentConflict](err); conflict || errors.Is(err, database.ErrNotFound) {
+			// Rollback is certain for these pre-commit failures. Never delete
+			// the source on an ambiguous commit error.
+			h.cleanupUnreferencedFiles(ctx, userID, []string{manualFileID})
+			if !writeWorkshopAssignmentConflict(w, r, err) {
+				httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+			}
+			return
+		}
+	}
 	if err != nil {
 		slog.Error("manual activity: insert failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create activity", r.URL.Path)
@@ -243,7 +274,7 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 	}
 
 	if req.GearID != "" {
-		err = h.DB.AssignManualActivityGear(r.Context(), userID, activity.ID, req.GearID)
+		err = h.DB.RefreshDirectGearUsage(r.Context(), userID, []string{req.GearID})
 	} else {
 		err = h.DB.AssignGearByRulesForActivity(r.Context(), userID, activity.ID, req.SportType, req.SubType,
 			sport.ModifierValues{IsElectric: req.IsElectric, IsVirtual: req.IsVirtual, IsIndoor: req.IsIndoor})

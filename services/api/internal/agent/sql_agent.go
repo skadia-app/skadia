@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -150,6 +151,9 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 	if err := ValidateSQL(sql); err != nil {
 		return nil, false, fmt.Errorf("SQL validation failed: %w", err)
 	}
+	if err := a.checkCurrentSources(ctx, sql, userID); err != nil {
+		return nil, false, err
+	}
 
 	tx, err := a.db.ReadonlyPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -196,6 +200,29 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 		return result[:maxRows], true, nil
 	}
 	return result, false, nil
+}
+
+// journalKept names the tables whose contents the workshop journal keeps once
+// an account has switched; they then end at the switch. Dedicated tools
+// answer from the journal.
+var journalKept = []string{"gear_service_events", "gear_service_intervals"}
+
+func (a *SQLAgent) checkCurrentSources(ctx context.Context, sql, userID string) error {
+	analysis, err := AnalyzeSQL(sql)
+	if err != nil {
+		return sqlStatement
+	}
+	if !slices.ContainsFunc(analysis.Tables, func(table string) bool { return slices.Contains(journalKept, table) }) {
+		return nil
+	}
+	switched, err := a.db.WorkshopTakenOver(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if switched {
+		return sqlSource
+	}
+	return nil
 }
 
 func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {

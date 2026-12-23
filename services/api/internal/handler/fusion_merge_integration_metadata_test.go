@@ -136,7 +136,7 @@ func TestFusionMetadataOverrides_AggregateFailureReturnsWarning(t *testing.T) {
 	}
 	found := false
 	for _, w := range warns {
-		if strings.Contains(strings.ToLower(w), "aggregate") || strings.Contains(strings.ToLower(w), "override") {
+		if w.Code == "values_not_updated" {
 			found = true
 			break
 		}

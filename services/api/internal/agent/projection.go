@@ -271,7 +271,7 @@ func fitMaintenance(data map[string]any, try func(any) bool) bool {
 			rows := make([]any, 0, len(intervals))
 			for _, raw := range intervals {
 				interval, _ := raw.(map[string]any)
-				row := pickFields(interval, "interval_id", "metric_key", "unit", "threshold_value", "current_value", "due_status")
+				row := pickFields(interval, "interval_id", "metric_key", "unit", "threshold_value", "current_value", "due_status", "reported_status")
 				if names && interval["interval_name"] != nil {
 					row["interval_name"] = interval["interval_name"]
 				}

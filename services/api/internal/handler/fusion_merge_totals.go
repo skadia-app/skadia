@@ -18,7 +18,7 @@ import (
 // Derive GPS availability and aggregate values from the completed stream.
 // Keep the selected sources' totals where the stream has no measurement.
 // An aggregate failure also skips elevation, yielding a single warning.
-func (h *Handler) computeFusionTotals(ctx context.Context, tx database.Querier, p fusionFinalizeParams) (*database.FileTotals, string, error) {
+func (h *Handler) computeFusionTotals(ctx context.Context, tx database.Querier, p fusionFinalizeParams) (*database.FileTotals, *fusionWarning, error) {
 	if _, err := tx.Exec(ctx, `
 		UPDATE activities SET has_gps = EXISTS(
 			SELECT 1 FROM activity_streams
@@ -32,14 +32,14 @@ func (h *Handler) computeFusionTotals(ctx context.Context, tx database.Querier, 
 
 	totals, err := readFusionTotalsColumns(ctx, tx, p.merged.ID, p.metadataSourceID, p.fieldMap)
 	if err != nil {
-		return nil, "", fmt.Errorf("read merged totals: %w", err)
+		return nil, nil, fmt.Errorf("read merged totals: %w", err)
 	}
 	streamTotals, err := recomputeFusionAggregates(ctx, tx, p.merged.ID)
 	if err != nil {
 		slog.Warn("fusion-merge: aggregate recompute from streams failed",
 			"action", "fusion_merge_aggregate_recompute_nonfatal",
 			"merged_id", p.merged.ID, "error", err)
-		return &totals, "aggregate recompute failed — merged activity retains metadata-source stats", nil
+		return &totals, &fusionWarning{Code: "values_not_updated", Message: "aggregate recompute failed — merged activity retains metadata-source stats"}, nil
 	}
 	totals.DistanceM = coalesceF64(streamTotals.DistanceM, totals.DistanceM)
 	totals.AvgSpeedMS = coalesceF64(streamTotals.AvgSpeedMS, totals.AvgSpeedMS)
@@ -50,14 +50,14 @@ func (h *Handler) computeFusionTotals(ctx context.Context, tx database.Querier, 
 		slog.Warn("fusion-merge: elevation compute failed",
 			"action", "fusion_merge_elevation_compute_nonfatal",
 			"merged_id", p.merged.ID, "error", err)
-		return &totals, "elevation could not be computed from streams — values may be approximate", nil
+		return &totals, &fusionWarning{Code: "elevation_approximate", Message: "elevation could not be computed from streams — values may be approximate"}, nil
 	}
 	if hasData {
 		totals.ElevationGainM, totals.ElevationLossM = &gain, &loss
 		slog.Debug("fusion-merge: elevation computed from streams",
 			"activity_id", p.merged.ID, "gain_m", gain, "loss_m", loss)
 	}
-	return &totals, "", nil
+	return &totals, nil, nil
 }
 
 // readFusionTotalsColumns returns the governed totals the merged activity

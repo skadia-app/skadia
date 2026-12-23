@@ -182,7 +182,7 @@ func TestFusionMergeActivityTags_InsertFailureReturnsWarning(t *testing.T) {
 	}
 	found := false
 	for _, w := range warns {
-		if strings.Contains(strings.ToLower(w), "tag") {
+		if w.Code == "tags_incomplete" {
 			found = true
 			break
 		}
@@ -274,7 +274,7 @@ func TestFusionMerge_GearCopyFailureReturnsWarning(t *testing.T) {
 	}
 	found := false
 	for _, w := range warnings {
-		if strings.Contains(strings.ToLower(w), "gear") {
+		if w.Code == "gear_not_copied" {
 			found = true
 			break
 		}

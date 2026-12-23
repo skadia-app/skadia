@@ -2,12 +2,10 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -88,7 +86,7 @@ func (h *Handler) DeleteCustomMap(w http.ResponseWriter, r *http.Request) {
 	if httputil.HandleDBErr(w, r, err, "custom map not found") {
 		return
 	}
-	h.cleanupMarkerImageFiles(r.Context(), userID, imageFileIDs)
+	h.cleanupUnreferencedFiles(r.Context(), userID, imageFileIDs)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -177,7 +175,7 @@ func (h *Handler) DeleteCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if imageFileID != nil {
-		h.cleanupMarkerImageFiles(r.Context(), userID, []string{*imageFileID})
+		h.cleanupUnreferencedFiles(r.Context(), userID, []string{*imageFileID})
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -265,7 +263,7 @@ func (h *Handler) UploadCustomMapMarkerImage(w http.ResponseWriter, r *http.Requ
 	updated, previousFileID, err := h.DB.SetCustomMapMarkerImage(r.Context(), markerID, mapID, userID, &rec.ID)
 	if err != nil {
 		// Remove an unlinked upload even if the request context was canceled.
-		h.cleanupMarkerImageFiles(r.Context(), userID, []string{rec.ID})
+		h.cleanupUnreferencedFiles(r.Context(), userID, []string{rec.ID})
 		httputil.HandleDBErr(w, r, err, "marker not found")
 		return
 	}
@@ -331,31 +329,7 @@ func (h *Handler) writeMarkerImageResult(w http.ResponseWriter, r *http.Request,
 		CleanupPending bool `json:"cleanup_pending,omitempty"`
 	}{CustomMapMarker: marker}
 	if previousFileID != nil {
-		result.CleanupPending = h.cleanupMarkerImageFiles(r.Context(), marker.UserID, []string{*previousFileID})
+		result.CleanupPending = h.cleanupUnreferencedFiles(r.Context(), marker.UserID, []string{*previousFileID})
 	}
 	httputil.WriteJSON(w, http.StatusOK, result)
-}
-
-func (h *Handler) cleanupMarkerImageFiles(ctx context.Context, userID string, fileIDs []string) bool {
-	if len(fileIDs) == 0 {
-		return false
-	}
-	storage, ok := h.ShadowFS.(interface {
-		DeleteUnreferencedWithCleanup(context.Context, string, string) (bool, error)
-	})
-	if !ok {
-		slog.Warn("reference-aware marker image cleanup requires unified storage", "file_ids", fileIDs)
-		return true
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	pending := false
-	for _, fileID := range fileIDs {
-		incomplete, err := storage.DeleteUnreferencedWithCleanup(ctx, userID, fileID)
-		if err != nil {
-			slog.Warn("marker image cleanup failed", "file_id", fileID, "error", err)
-		}
-		pending = pending || incomplete || err != nil
-	}
-	return pending
 }
