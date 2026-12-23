@@ -6616,6 +6616,8 @@
         "keep": "Mantieni come attrezzatura",
         "convert": "Crea un componente in magazzino",
         "link": "Collega a un componente esistente",
+        "source": "Voce di attrezzatura originale",
+        "destination": "Componente di destinazione",
         "overlap": "Inserisci gli intervalli di montaggio in ordine cronologico senza sovrapposizioni.",
         "impacts": "Effetti della conversione",
         "targetEffect": "La destinazione conservata è {{name}}.",
@@ -6624,11 +6626,15 @@
         "acceptActivity": "Conferma utilizzo aggiuntivo",
         "acceptChild": "Trasferisci questo sottocomponente",
         "acceptMount": "Conferma sostituzione",
-        "recheck": "Verifica di nuovo"
+        "sameEvent": "Stesso evento",
+        "separateEvents": "Mantieni eventi distinti",
+        "recheck": "Verifica di nuovo",
+        "payer": "Costi attribuiti a {{name}}"
       },
       "fact": {
         "status": "Correggi lo stato",
-        "opening": "Registra un valore iniziale"
+        "opening": "Registra un valore iniziale",
+        "estimated": "Stimato"
       },
       "legacy": {
         "unknownName": "Voce dell’inventario",
@@ -6704,7 +6710,8 @@
         "dismissEffect": "Il caso è considerato risolto. Rotazione, montaggi e misurazioni restano invariati. Puoi annullare questa scelta nella cronologia."
       },
       "problems": {
-        "mounts": "Indica luogo, posizione e periodo di ogni montaggio."
+        "mounts": "Indica luogo, posizione e periodo di ogni montaggio.",
+        "readings": "Scegli un valore per ogni indicatore."
       }
     },
     "catalog": {

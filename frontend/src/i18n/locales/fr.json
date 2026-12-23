@@ -6616,6 +6616,8 @@
         "keep": "Conserver comme équipement",
         "convert": "Créer une pièce en stock",
         "link": "Lier à une pièce existante",
+        "source": "Équipement d’origine",
+        "destination": "Pièce de destination",
         "overlap": "Saisis les intervalles de montage dans l’ordre chronologique sans chevauchement.",
         "impacts": "Effets de la conversion",
         "targetEffect": "La destination conservée est {{name}}.",
@@ -6624,11 +6626,15 @@
         "acceptActivity": "Confirmer l’utilisation supplémentaire",
         "acceptChild": "Reprendre cette sous-pièce",
         "acceptMount": "Confirmer ce remplacement",
-        "recheck": "Vérifier à nouveau"
+        "sameEvent": "Même événement",
+        "separateEvents": "Conserver deux événements distincts",
+        "recheck": "Vérifier à nouveau",
+        "payer": "Coûts imputés à {{name}}"
       },
       "fact": {
         "status": "Corriger l’état",
-        "opening": "Consigner une valeur initiale"
+        "opening": "Consigner une valeur initiale",
+        "estimated": "Estimé"
       },
       "legacy": {
         "unknownName": "Entrée d’inventaire",
@@ -6704,7 +6710,8 @@
         "dismissEffect": "Le cas est considéré comme réglé. La rotation, les montages et les mesures restent inchangés. Tu peux annuler ce choix dans l’historique."
       },
       "problems": {
-        "mounts": "Indique le lieu, l’emplacement et la période de chaque montage."
+        "mounts": "Indique le lieu, l’emplacement et la période de chaque montage.",
+        "readings": "Choisis un relevé pour chaque indicateur."
       }
     },
     "catalog": {

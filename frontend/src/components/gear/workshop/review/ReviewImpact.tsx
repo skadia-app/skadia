@@ -1,15 +1,21 @@
+import type { TFunction } from 'i18next'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopSpan } from '@/api/workshop'
+import type { WorkshopMetric, WorkshopOpening, WorkshopSpan } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
+import { defaultCareName } from '@/lib/careNames'
 import { assignmentRoleLabel } from '@/lib/gearSchemaHelpers'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { partPositionLabel } from '../partPresentation'
-import { inlineLinkClass, secondaryClass } from '../controls'
+import { compareChangeInstants } from '../changeTimeValue'
+import { formatUsageMetric, readingMetrics, usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { operationKindLabel, partPositionLabel } from '../partPresentation'
+import { inlineLinkClass, PrimaryAction, secondaryClass } from '../controls'
 import { partDate } from '../dates'
+import { useAmountText } from '../costs/PostingFacts'
 import { ReceiptLinks } from '../costs/ReceiptControls'
-import { addReplacedMount, amendConversion } from './reviewModel'
-import type { ReviewConversion, ReviewConversionInput, ReviewImpactProps } from './reviewTypes'
+import { addReplacedMount, addReviewEvent, amendConversion } from './reviewModel'
+import type { ReviewConversion, ReviewConversionEvent, ReviewConversionInput, ReviewImpactProps } from './reviewTypes'
 
 const stale = {
   conversionStaleActivity: 'additionalActivities',
@@ -45,6 +51,8 @@ interface ReviewConflict {
   activityId?: string
   partId?: string
   mount?: WorkshopSpan
+  source?: ReviewConversionEvent
+  target?: ReviewConversionEvent
 }
 
 export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone = 'UTC', ...links }: ReviewImpactProps) {
@@ -120,6 +128,8 @@ export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone =
           onAmend &&
           ((update: (input: ReviewConversionInput) => ReviewConversionInput) =>
             onAmend(amendConversion(changes, issue.target.id, update)))
+        const source = issue.parameters?.source as Partial<Record<WorkshopMetric, WorkshopOpening>> | undefined
+        const target = issue.parameters?.target as Partial<Record<WorkshopMetric, WorkshopOpening>> | undefined
         const dependency = typeof issue.parameters?.id === 'string' ? issue.parameters.id : undefined
         const ruleId = typeof issue.parameters?.ruleId === 'string' ? issue.parameters.ruleId : undefined
         const openActivityId =
@@ -130,6 +140,8 @@ export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone =
         const activityId = conflict?.activityId
         const mount = conflict?.mount
         const child = conflict?.partId
+        const from = conflict?.source
+        const to = conflict?.target
         const staleField = stale[issue.code as keyof typeof stale]
         return (
           <section
@@ -161,6 +173,16 @@ export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone =
               <button type="button" className={secondaryClass} onClick={() => links.onPart?.(child)}>
                 {name(child)}
               </button>
+            )}
+            {issue.code === 'conversionOpening' && source && target && amend && (
+              <OpeningChoices
+                source={source}
+                target={target}
+                zone={zone}
+                onSave={openingChoices =>
+                  amend(input => ({ ...input, openingChoices: { ...input.openingChoices, ...openingChoices } }))
+                }
+              />
             )}
             {issue.code === 'conversionAdditionalActivity' && activityId && amend && (
               <button
@@ -206,6 +228,40 @@ export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone =
                 )}
               </>
             )}
+            {!!from && !!to && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <EventSummary event={from} zone={zone} name={name} title={t('workshop.review.conversion.source')} />
+                <EventSummary event={to} zone={zone} name={name} title={t('workshop.review.conversion.destination')} />
+              </div>
+            )}
+            {!!from && !!to && amend && (
+              <div className="flex flex-wrap gap-2">
+                {issue.code === 'conversionDuplicateEvent' && (
+                  <button
+                    type="button"
+                    className={secondaryClass}
+                    onClick={() =>
+                      amend(input =>
+                        addReviewEvent(input, { source: from.record, target: to.record, decision: 'same' }),
+                      )
+                    }
+                  >
+                    {t('workshop.review.conversion.sameEvent')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={secondaryClass}
+                  onClick={() =>
+                    amend(input =>
+                      addReviewEvent(input, { source: from.record, target: to.record, decision: 'separate' }),
+                    )
+                  }
+                >
+                  {t('workshop.review.conversion.separateEvents')}
+                </button>
+              </div>
+            )}
             {staleField && amend && (
               <button
                 type="button"
@@ -218,6 +274,112 @@ export function ReviewImpact({ preview, changes, onAmend, inventory = [], zone =
           </section>
         )
       })}
+    </div>
+  )
+}
+
+function OpeningChoices({
+  source,
+  target,
+  zone,
+  onSave,
+}: {
+  source: Partial<Record<WorkshopMetric, WorkshopOpening>>
+  target: Partial<Record<WorkshopMetric, WorkshopOpening>>
+  zone: string
+  onSave: (values: Partial<Record<WorkshopMetric, 'source' | 'target'>>) => void
+}) {
+  const { t } = useTranslation()
+  const units = useUnitFormatters()
+  const id = useId()
+  const [values, setValues] = useState<Partial<Record<WorkshopMetric, 'source' | 'target'>>>({})
+  const metrics = readingMetrics.filter(metric => {
+    const left = source[metric],
+      right = target[metric]
+    return (
+      left &&
+      right &&
+      (left.value !== right.value ||
+        compareChangeInstants(left.at, right.at) !== 0 ||
+        left.estimated !== right.estimated)
+    )
+  })
+  if (!metrics.length) return null
+  return (
+    <div className="space-y-2">
+      {metrics.map(metric => (
+        <fieldset className="rounded-lg border border-neutral-200 p-2 dark:border-neutral-800" key={metric}>
+          <legend className="px-1 text-sm font-medium">{t(usageMetricLabels[metric])}</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(['source', 'target'] as const).map(side => {
+              const item = (side === 'source' ? source : target)[metric]
+              if (!item) return null
+              return (
+                <label key={side} className="flex items-baseline gap-1.5 text-xs">
+                  <input
+                    className="accent-accent-DEFAULT"
+                    name={`${id}-${metric}`}
+                    type="radio"
+                    checked={values[metric] === side}
+                    onChange={() => setValues(previous => ({ ...previous, [metric]: side }))}
+                  />
+                  <span>
+                    {t(
+                      side === 'source'
+                        ? 'workshop.review.conversion.source'
+                        : 'workshop.review.conversion.destination',
+                    )}{' '}
+                    · {formatUsageMetric(metric, item.value, units)} · {partDate(item.at, zone, units.options.locale)}
+                    {item.estimated && ` · ${t('workshop.review.fact.estimated')}`}
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <PrimaryAction
+          problem={metrics.every(metric => values[metric]) ? undefined : t('workshop.review.problems.readings')}
+          onAction={() => onSave(values)}
+        />
+      </div>
+    </div>
+  )
+}
+
+/** Names an event by its work, measurement or kind of booking instead of the keys of the record. */
+function eventLabel({ kind, key }: ReviewConversionEvent, t: TFunction, language: string) {
+  if (kind === 'posting') return t([`workshop.costs.kinds.${key}`, 'workshop.costs.fields.posting'])
+  const name = key && defaultCareName(key, language)
+  return name || t(operationKindLabel(kind === 'measurement' ? 'measurementPoint' : kind))
+}
+
+function EventSummary({
+  event,
+  title,
+  zone,
+  name,
+}: {
+  event: ReviewConversionEvent
+  title: string
+  zone: string
+  name: (id: string) => string
+}) {
+  const { t, i18n } = useTranslation()
+  const units = useUnitFormatters()
+  const amountText = useAmountText()
+  const amount = event.amount || (event.hundredths === undefined ? undefined : (event.hundredths / 100).toFixed(2))
+  return (
+    <div className="min-w-0 space-y-1 rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800">
+      <p className="font-semibold">{title}</p>
+      <p className="wrap-anywhere">
+        {eventLabel(event, t, i18n.language)}
+        {event.at && ` · ${partDate(event.at, zone, units.options.locale, true)}`}
+      </p>
+      {amount && <p>{amountText({ amount, currency: event.currency })}</p>}
+      {event.payerGearId && <p>{t('workshop.review.conversion.payer', { name: name(event.payerGearId) })}</p>}
+      {!!event.documentIds?.length && <DocumentLinks ids={event.documentIds} />}
     </div>
   )
 }

@@ -6616,6 +6616,8 @@
         "keep": "Conservar como equipamiento",
         "convert": "Crear una pieza en almacén",
         "link": "Vincular a una pieza existente",
+        "source": "Registro de equipamiento original",
+        "destination": "Pieza de destino",
         "overlap": "Introduce intervalos de montaje en orden cronológico y sin solapamientos.",
         "impacts": "Efectos de la conversión",
         "targetEffect": "El destino conservado es {{name}}.",
@@ -6624,11 +6626,15 @@
         "acceptActivity": "Confirmar el uso adicional",
         "acceptChild": "Transferir esta subpieza",
         "acceptMount": "Confirmar este reemplazo",
-        "recheck": "Volver a revisar"
+        "sameEvent": "Mismo evento",
+        "separateEvents": "Conservar eventos separados",
+        "recheck": "Volver a revisar",
+        "payer": "Costes asignados a {{name}}"
       },
       "fact": {
         "status": "Corregir estado",
-        "opening": "Registrar un valor inicial"
+        "opening": "Registrar un valor inicial",
+        "estimated": "Estimado"
       },
       "legacy": {
         "unknownName": "Registro del inventario",
@@ -6704,7 +6710,8 @@
         "dismissEffect": "El caso se considera resuelto. La rotación, los montajes y las mediciones no cambian. Puedes anularlo en el historial."
       },
       "problems": {
-        "mounts": "Indica lugar, posición y periodo de cada montaje."
+        "mounts": "Indica lugar, posición y periodo de cada montaje.",
+        "readings": "Elige un valor para cada indicador."
       }
     },
     "catalog": {

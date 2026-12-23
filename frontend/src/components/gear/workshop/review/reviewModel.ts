@@ -1,6 +1,6 @@
 import type { WorkshopChange, WorkshopSpan, WorkshopTarget } from '@/api/workshop'
 import { compareChangeInstants, isPastInstant } from '../changeTimeValue'
-import type { ReviewChange, ReviewConversionInput, ReviewMount } from './reviewTypes'
+import type { ReviewChange, ReviewConversionInput, ReviewEventChoice, ReviewMount } from './reviewTypes'
 
 type ReviewTarget = WorkshopChange<object>['target']
 
@@ -114,6 +114,22 @@ export function amendConversion(
     const data = change.data as { conversion: ReviewConversionInput }
     return { ...change, data: { conversion: amend(data.conversion) } }
   })
+}
+
+export function addReviewEvent(input: ReviewConversionInput, next: ReviewEventChoice): ReviewConversionInput {
+  return {
+    ...input,
+    eventChoices: [
+      ...(input.eventChoices ?? []).filter(
+        choice =>
+          choice.source.id !== next.source.id ||
+          choice.source.kind !== next.source.kind ||
+          choice.target.id !== next.target.id ||
+          choice.target.kind !== next.target.kind,
+      ),
+      next,
+    ],
+  }
 }
 
 export function addReplacedMount(input: ReviewConversionInput, mount: WorkshopSpan): ReviewConversionInput {

@@ -6616,6 +6616,8 @@
         "keep": "Keep as equipment",
         "convert": "Create a stored part",
         "link": "Link to an existing part",
+        "source": "Existing equipment entry",
+        "destination": "Destination part",
         "overlap": "Enter mounting intervals in chronological order without overlaps.",
         "impacts": "Conversion effects",
         "targetEffect": "The retained destination is {{name}}.",
@@ -6624,11 +6626,15 @@
         "acceptActivity": "Confirm additional activity",
         "acceptChild": "Transfer this subpart",
         "acceptMount": "Confirm this replacement",
-        "recheck": "Review again"
+        "sameEvent": "Same event",
+        "separateEvents": "Keep separate events",
+        "recheck": "Review again",
+        "payer": "Costs count towards {{name}}"
       },
       "fact": {
         "status": "Correct status",
-        "opening": "Record an opening balance"
+        "opening": "Record an opening balance",
+        "estimated": "Estimated"
       },
       "legacy": {
         "unknownName": "Inventory entry",
@@ -6704,7 +6710,8 @@
         "dismissEffect": "The case counts as settled. The rotation, mountings and measurements stay as they are. You can cancel this in the history."
       },
       "problems": {
-        "mounts": "Enter the place, position and period of every mounting."
+        "mounts": "Enter the place, position and period of every mounting.",
+        "readings": "Choose a reading for every metric."
       }
     },
     "catalog": {

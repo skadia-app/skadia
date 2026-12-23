@@ -6616,6 +6616,8 @@
         "keep": "Als Ausrüstung behalten",
         "convert": "Als Teil ins Lager übernehmen",
         "link": "Vorhandenem Teil zuordnen",
+        "source": "Bisheriger Ausrüstungseintrag",
+        "destination": "Zielteil",
         "overlap": "Gib Montageabschnitte in zeitlicher Reihenfolge ohne Überschneidungen ein.",
         "impacts": "Folgen der Umstellung",
         "targetEffect": "Das verbleibende Ziel ist {{name}}.",
@@ -6624,11 +6626,15 @@
         "acceptActivity": "Zusätzlichen Einsatz bestätigen",
         "acceptChild": "Dieses Unterteil übernehmen",
         "acceptMount": "Diesen Ersatz bestätigen",
-        "recheck": "Erneut abgleichen"
+        "sameEvent": "Dasselbe Ereignis",
+        "separateEvents": "Getrennte Ereignisse behalten",
+        "recheck": "Erneut abgleichen",
+        "payer": "Kosten zählen zu {{name}}"
       },
       "fact": {
         "status": "Status korrigieren",
-        "opening": "Anfangsstand erfassen"
+        "opening": "Anfangsstand erfassen",
+        "estimated": "Geschätzt"
       },
       "legacy": {
         "unknownName": "Bestandseintrag",
@@ -6704,7 +6710,8 @@
         "dismissEffect": "Der Fall gilt als erledigt. Rotation, Montagen und Messungen bleiben, wie sie sind. In der Historie kannst du das stornieren."
       },
       "problems": {
-        "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an."
+        "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an.",
+        "readings": "Wähle für jede Kennzahl einen Stand."
       }
     },
     "catalog": {
