@@ -11040,7 +11040,6 @@
       "saveFailed": "Salvataggio non riuscito"
     },
     "validation": {
-      "nameRequiredTitle": "Nome richiesto",
       "nameRequiredMessage": "Assegna un nome al segmento.",
       "selectionTooShortTitle": "Selezione troppo corta",
       "selectionTooShortMessage": "Seleziona almeno 2 punti traccia.",
@@ -11048,7 +11047,6 @@
       "segmentTooShortMessage": "Disegna almeno 2 punti.",
       "checkpointsRequiredTitle": "Partenza e arrivo richiesti",
       "checkpointsRequiredMessage": "Imposta almeno due checkpoint.",
-      "scopeRequiredTitle": "Condivisione richiesta",
       "scopeRequiredMessage": "Scegli una condivisione per i segmenti condivisi."
     },
     "checkpoint": {

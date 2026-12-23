@@ -11040,7 +11040,6 @@
       "saveFailed": "Échec de l’enregistrement"
     },
     "validation": {
-      "nameRequiredTitle": "Nom requis",
       "nameRequiredMessage": "Donne un nom au segment.",
       "selectionTooShortTitle": "Sélection trop courte",
       "selectionTooShortMessage": "Sélectionne au moins 2 points de la trace.",
@@ -11048,7 +11047,6 @@
       "segmentTooShortMessage": "Dessine au moins 2 points.",
       "checkpointsRequiredTitle": "Départ et arrivée requis",
       "checkpointsRequiredMessage": "Place au moins deux checkpoints.",
-      "scopeRequiredTitle": "Partage requis",
       "scopeRequiredMessage": "Choisis le mode de partage des segments partagés."
     },
     "checkpoint": {

@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 /** What the editor hands to the bar of every mode. */
 export interface SegmentEditorBarActions {
   onSave: () => void
+  saving: boolean
 }
 
 interface SegmentEditorBarProps extends SegmentEditorBarActions {
@@ -16,7 +17,7 @@ interface SegmentEditorBarProps extends SegmentEditorBarActions {
 }
 
 /** The bar below the map: the tools of a mode, and saving at the same place in all of them. */
-export function SegmentEditorBar({ header, children, canSave, onSave }: SegmentEditorBarProps) {
+export function SegmentEditorBar({ header, children, canSave, onSave, saving }: SegmentEditorBarProps) {
   const { t } = useTranslation()
   return (
     <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-3 py-2">
@@ -27,11 +28,12 @@ export function SegmentEditorBar({ header, children, canSave, onSave }: SegmentE
           type="button"
           onClick={onSave}
           disabled={!canSave}
+          aria-disabled={saving}
           className={cn(
             'ml-auto h-8 rounded-md px-3 text-xs font-medium text-white transition-colors shadow-sm',
             'bg-accent-DEFAULT hover:bg-accent-600',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1',
-            'disabled:pointer-events-none disabled:opacity-40',
+            'disabled:pointer-events-none disabled:opacity-40 aria-disabled:opacity-40',
           )}
         >
           {t('common.save')}

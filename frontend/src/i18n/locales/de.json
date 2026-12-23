@@ -11040,7 +11040,6 @@
       "saveFailed": "Speichern fehlgeschlagen"
     },
     "validation": {
-      "nameRequiredTitle": "Name erforderlich",
       "nameRequiredMessage": "Bitte gib dem Segment einen Namen.",
       "selectionTooShortTitle": "Zu kurze Auswahl",
       "selectionTooShortMessage": "Wähle mindestens 2 Trackpunkte aus.",
@@ -11048,7 +11047,6 @@
       "segmentTooShortMessage": "Zeichne mindestens 2 Punkte.",
       "checkpointsRequiredTitle": "Start und Ziel erforderlich",
       "checkpointsRequiredMessage": "Setze mindestens zwei Checkpoints.",
-      "scopeRequiredTitle": "Freigabe erforderlich",
       "scopeRequiredMessage": "Wähle eine Freigabe für geteilte Segmente."
     },
     "checkpoint": {

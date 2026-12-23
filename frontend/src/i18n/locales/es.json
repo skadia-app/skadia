@@ -11040,7 +11040,6 @@
       "saveFailed": "Error al guardar"
     },
     "validation": {
-      "nameRequiredTitle": "Nombre obligatorio",
       "nameRequiredMessage": "Ponle un nombre al segmento.",
       "selectionTooShortTitle": "Selección demasiado corta",
       "selectionTooShortMessage": "Selecciona al menos 2 puntos del track.",
@@ -11048,7 +11047,6 @@
       "segmentTooShortMessage": "Dibuja al menos 2 puntos.",
       "checkpointsRequiredTitle": "Inicio y meta obligatorios",
       "checkpointsRequiredMessage": "Coloca al menos dos checkpoints.",
-      "scopeRequiredTitle": "Permiso obligatorio",
       "scopeRequiredMessage": "Elige un permiso para segmentos compartidos."
     },
     "checkpoint": {

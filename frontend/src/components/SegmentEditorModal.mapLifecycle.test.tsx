@@ -1105,3 +1105,56 @@ describe('Drawing a segment', () => {
     ])
   })
 })
+
+describe('Saving with something missing', () => {
+  beforeEach(() => {
+    maps.length = 0
+    baseMap.style = null
+    createSegment.mockClear()
+  })
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+  const nameField = () => screen.getByRole('textbox', { name: 'Name' })
+
+  it('focuses the missing name and marks it until there is one', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    expect(nameField()).toHaveAttribute('aria-invalid', 'false')
+
+    save()
+    expect(nameField()).toHaveFocus()
+    expect(nameField()).toHaveAccessibleDescription('Bitte gib dem Segment einen Namen.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Bitte gib dem Segment einen Namen.')
+    expect(createSegment).not.toHaveBeenCalled()
+
+    fireEvent.change(nameField(), { target: { value: 'Test line' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('focuses the missing sharing scope', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.change(nameField(), { target: { value: 'Test line' } })
+    fireEvent.change(screen.getByDisplayValue('Privat'), { target: { value: 'shared' } })
+    save()
+    const scope = screen.getByRole('combobox', { name: 'Segment-Freigabe' })
+    expect(scope).toHaveFocus()
+    expect(scope).toHaveAccessibleDescription('Wähle eine Freigabe für geteilte Segmente.')
+    expect(createSegment).not.toHaveBeenCalled()
+  })
+
+  it('does not send a second request while saving', async () => {
+    let finish = (_: { id: string; name: string }) => {}
+    createSegment.mockReturnValueOnce(new Promise(resolve => (finish = resolve)))
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.change(nameField(), { target: { value: 'Test line' } })
+    save()
+    const button = screen.getByRole('button', { name: 'Speichern' })
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    // A disabled button would lose the focus, and with it the keyboard would leave the editor.
+    expect(button).toBeEnabled()
+    save()
+    expect(createSegment).toHaveBeenCalledTimes(1)
+    await act(async () => finish({ id: 'segment-test', name: 'Test line' }))
+  })
+})

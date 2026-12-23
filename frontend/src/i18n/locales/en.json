@@ -11040,7 +11040,6 @@
       "saveFailed": "Save failed"
     },
     "validation": {
-      "nameRequiredTitle": "Name required",
       "nameRequiredMessage": "Please give the segment a name.",
       "selectionTooShortTitle": "Selection too short",
       "selectionTooShortMessage": "Select at least 2 track points.",
@@ -11048,7 +11047,6 @@
       "segmentTooShortMessage": "Draw at least 2 points.",
       "checkpointsRequiredTitle": "Start and finish required",
       "checkpointsRequiredMessage": "Set at least two checkpoints.",
-      "scopeRequiredTitle": "Sharing scope required",
       "scopeRequiredMessage": "Choose a sharing scope for shared segments."
     },
     "checkpoint": {

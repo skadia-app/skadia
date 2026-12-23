@@ -1,5 +1,5 @@
 // frontend/src/components/SegmentEditorModal.tsx
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { useCallback, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -62,11 +62,26 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   const enrichment = useSegmentEnrichment({ mode, track, drawnCoords, segType: meta.segType, patchMeta })
 
-  const { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication } = useSegmentPublication({
+  const detailsRef = useRef<HTMLDivElement | null>(null)
+  const focusMissingField = () => {
+    flushSync(() => {}) // The field has to be marked before it can be found.
+    detailsRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+  }
+
+  const {
+    handleSave,
+    saving,
+    privacyConfirmOpen,
+    cancelPublication,
+    confirmPublication,
+    resetPublication,
+    missingField,
+  } = useSegmentPublication({
     mode,
     meta,
     sourceActivityId,
     onSuccess,
+    onMissingField: focusMissingField,
     geometry: { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls },
   })
 
@@ -84,8 +99,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const handleFullReset = useCallback(() => {
     handleTrackReset()
     clearCheckpoints()
+    resetPublication()
     resetMetadata()
-  }, [handleTrackReset, clearCheckpoints, resetMetadata])
+  }, [handleTrackReset, clearCheckpoints, resetPublication, resetMetadata])
 
   const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
 
@@ -112,6 +128,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   useSegmentDrawingKeys(drawingKeysOn, drawing, nudgeSelected, workAreaRef)
   useUndoShortcuts({ undo: drawing.undo, redo: drawing.redo, enabled: drawingKeysOn })
 
+  const barActions = { onSave: handleSave, saving }
+
   // ── Render ────────────────────────────────────────────────────────────────
   const content = (
     <div
@@ -133,10 +151,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         {/* Sidebar remains editable while selecting a segment. */}
         {/* min-h-0 is required so that div participates in flex shrinking and
             allows the child SegmentSidebar's overflow-y-auto to actually scroll. */}
-        <div className="flex min-h-0 w-72 shrink-0 flex-col">
+        <div ref={detailsRef} className="flex min-h-0 w-72 shrink-0 flex-col">
           <SegmentSidebar
             mode={mode}
             meta={meta}
+            missingField={missingField}
             onMetaChange={patchMeta}
             info={info}
             allSportTypes={allSportTypes}
@@ -180,19 +199,19 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
               onReverse={track.handleTrackReverse}
               onReset={handleRangeReset}
               onResetAll={handleFullReset}
-              onSave={handleSave}
+              {...barActions}
               onHover={track.setHoverIndex}
             />
           )}
           {mode === 'draw' && (
-            <DrawModeBottomBar drawing={drawing} distanceKm={info?.distanceKm ?? 0} onSave={handleSave} />
+            <DrawModeBottomBar drawing={drawing} distanceKm={info?.distanceKm ?? 0} {...barActions} />
           )}
-          {mode === 'lap' && <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} onSave={handleSave} />}
+          {mode === 'lap' && <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} {...barActions} />}
           {mode === 'checkpoint' && (
             <CheckpointModeBottomBar
               controlCount={checkpointControls.length}
               onClear={clearCheckpoints}
-              onSave={handleSave}
+              {...barActions}
             />
           )}
         </div>
