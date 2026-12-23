@@ -8313,6 +8313,7 @@
         },
         "bought": "acquistato {{ago}}"
       },
+      "latestReading": "{{name}}: {{value}}",
       "places": {
         "stored": "Usati e in magazzino",
         "archive": "Archivio"

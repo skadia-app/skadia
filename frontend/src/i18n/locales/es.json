@@ -8313,6 +8313,7 @@
         },
         "bought": "comprado {{ago}}"
       },
+      "latestReading": "{{name}}: {{value}}",
       "places": {
         "stored": "Usadas y almacenadas",
         "archive": "Archivo"

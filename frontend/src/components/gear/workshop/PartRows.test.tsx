@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { WorkshopLocation, WorkshopRow } from '@/api/workshop'
+import type { WorkshopCounter, WorkshopLocation, WorkshopMetric, WorkshopRow } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import type { ComponentType } from '@/lib/generatedGearSchema'
 import { PartGroups } from './PartRows'
@@ -39,11 +39,15 @@ function part(id: string, name: string, typeKey: string, location: Partial<Works
   }
 }
 
-function show(rows: WorkshopRow[], extra: { gearId?: string; template?: WorkshopTemplate } = {}) {
+function show(
+  rows: WorkshopRow[],
+  extra: { gearId?: string; template?: WorkshopTemplate; metrics?: WorkshopMetric[] } = {},
+) {
   return render(
     <PartGroups
       rows={rows}
       onSelect={vi.fn()}
+      metrics={extra.metrics ?? []}
       types={types}
       zone="UTC"
       mount="current"
@@ -109,9 +113,63 @@ it('names where a mounted part is on the account lists', () => {
   expect(within(wheels).getByText('Tire · Stored')).toBeInTheDocument()
 })
 
+it('says what the figures without a heading count', () => {
+  const reading = (value: number, certainty = 'exact') => ({ value, minimum: value, certainty }) as WorkshopCounter
+  const lace = part('lace', 'Lace', 'shoes.laces', { gearId: 'trail' })
+  const totals = {
+    activity_count: reading(8),
+    elevation_gain_m: reading(500),
+    elevation_loss_m: reading(500, 'minimum'),
+  }
+  show([{ ...lace, totals }], { metrics: ['activity_count', 'elevation_gain_m', 'elevation_loss_m'] })
+  for (const text of ['8 runs', '↑ 500 m', '↓ ≥ 500 m']) expect(screen.getByText(text)).toBeInTheDocument()
+})
+
 it('names a position from the template that has it on lists across equipment', () => {
   show([part('tire', 'Front tire', 'bike.tire', { gearId: 'trail', position: 'tire_front', slot: 'tire_front' })])
   expect(screen.getByText(/^Trail bike · Tire · Front tire$/)).toBeInTheDocument()
+})
+
+it('shows the age of a part', () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2027-06-15T10:00:00Z'))
+  try {
+    const tire = {
+      ...part('tire', 'Tire', 'bike.tire', { gearId: 'trail' }),
+      age: { since: '2026-03-01', basis: 'purchase' },
+    }
+    show([tire, part('fork', 'Fork', 'bike.fork', { gearId: 'trail' })])
+    const age = screen.getByText('Age: 1 year 3 months')
+    expect(age.getAttribute('title')).toBe('bought on Mar 1, 2026')
+    expect(screen.queryByText(/^Age:/, { selector: 'span' })).toBe(age)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('shows the latest chain elongation, also in stock', () => {
+  const chain = {
+    ...part('chain', 'Chain', 'bike.chain', { state: 'stored', free: true }),
+    care: {
+      definitions: [],
+      tasks: [],
+      forecasts: null,
+      series: null,
+      measurements: [
+        {
+          id: 'wear',
+          key: 'chain_elongation',
+          unit: '%',
+          direction: 'increasing' as const,
+          target: { kind: 'part', id: 'chain' },
+          warning: false,
+          latest: { id: 'p1', seriesId: 'wear', at: '2027-06-01T08:00:00Z', order: 1, value: 0.45 },
+        },
+      ],
+    },
+  }
+  show([chain, part('other', 'Spare chain', 'bike.chain', { state: 'stored', free: true })])
+  expect(screen.getAllByText(/^Elongation: /).map(item => item.textContent)).toEqual(['Elongation: 0.45 %'])
 })
 
 it('names type and position once when both read the same', () => {

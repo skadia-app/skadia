@@ -1,17 +1,20 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopMount, WorkshopRow } from '@/api/workshop'
+import type { WorkshopMetric, WorkshopMount, WorkshopRow } from '@/api/workshop'
 import type { SupportedLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { ComponentType, WorkshopTemplate } from '@/lib/generatedGearSchema'
 import { type EffectiveGearSchema, useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { PartFacts } from './PartFacts'
 import { PartIcon, resolvePartIcon } from './PartIcon'
 import { partPositionLabel, partStateLabel, partTypeLabel } from './partPresentation'
+import { usageText } from './activityLabel'
 import { inlineLinkClass } from './controls'
 import { partDate } from './dates'
-import { partGroupNamer } from './partGroups'
+import { usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { partGroup, partGroupNamer } from './partGroups'
 import { groupPartRows, partTreeNodes, type PartTreeNode } from './partTree'
 import { brandModelName } from './identityCodes'
 import { PartNumber } from './PartNumber'
@@ -20,6 +23,7 @@ interface RowProps {
   rows: WorkshopRow[]
   selectedPartId?: string | null
   onSelect: (id: string) => void
+  metrics: readonly WorkshopMetric[]
   equipmentNames?: ReadonlyMap<string, string>
   types: ReadonlyMap<string, ComponentType>
   gearId?: string
@@ -136,6 +140,7 @@ function PartTreeRow({
   expandResults: boolean
 }) {
   const { t } = useTranslation()
+  const units = useUnitFormatters()
   const { row } = node
   const key = `part:${row.target.id}`
   const open =
@@ -185,6 +190,14 @@ function PartTreeRow({
                 // The tree lines show the assembly; screen readers get it by name.
                 <p className="sr-only">{parents.join(' › ')}</p>
               )}
+              <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-medium tabular-nums">
+                {props.metrics.map(metric => (
+                  <span key={metric} title={t(usageMetricLabels[metric])}>
+                    {usageText(t, metric, row.totals, units, partGroup(props.types, row.typeKey)?.sport)}
+                  </span>
+                ))}
+                <PartFacts row={row} zone={props.zone} />
+              </div>
             </PartName>
           </div>
         </div>
