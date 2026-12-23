@@ -430,7 +430,7 @@ func (f *SegmentFormatter) setAside(ctx context.Context, id string, want int) (b
 	if _, err := DeleteArtifactRow(ctx, f.cfg.DB, KindBRouterSegment, id); err != nil {
 		return false, err
 	}
-	return osm.SetAsideSegment(segments, id, want)
+	return osm.SetAsideSegment(ctx, segments, id, want)
 }
 
 // current returns a with the area as it is now and the cells it still has:
