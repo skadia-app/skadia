@@ -170,7 +170,7 @@ describe('SettingsPage unit preferences', () => {
 
     expect(await screen.findByText('Map settings')).toBeInTheDocument()
     expect(screen.getByText('3,281 ft')).toBeInTheDocument()
-    expect(screen.getByText('328 ft')).toBeInTheDocument()
+    expect(await screen.findByText('328 ft')).toBeInTheDocument()
     expect(screen.getByText('328 ft (fast)')).toBeInTheDocument()
     expect(screen.getByText('6.2 mi')).toBeInTheDocument()
     expect(screen.getByText('6.2 mi (generous)')).toBeInTheDocument()

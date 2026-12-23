@@ -185,26 +185,6 @@ func ensureActivityTrackOn(ctx context.Context, tx pgx.Tx, activityID string) er
 // rebuild, and concurrent activity deletion cannot AB-BA deadlock or hit a
 // foreign-key violation. Returns nil when the activity no longer exists.
 func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
-	var (
-		userID                     string
-		hasGPS, excludePre, secPre bool
-	)
-	if err := db.Pool.QueryRow(ctx,
-		`SELECT user_id::text, has_gps, exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1`,
-		activityID,
-	).Scan(&userID, &hasGPS, &excludePre, &secPre); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		return fmt.Errorf("rebuild heatmap data: load activity: %w", err)
-	}
-	intervalM := 20 // default
-	if hasGPS && !excludePre && !secPre {
-		if v, err := db.GetUserHeatmapInterval(ctx, userID); err == nil {
-			intervalM = v
-		}
-	}
-
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("rebuild heatmap data: begin tx: %w", err)
@@ -218,11 +198,12 @@ func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
 		return fmt.Errorf("rebuild heatmap data: advisory lock: %w", err)
 	}
 
-	var isVirtual, excludeHeatmap, isGroupSecondary bool
+	var userID string
+	var hasGPS, isVirtual, excludeHeatmap, isGroupSecondary bool
 	if err := tx.QueryRow(ctx,
-		`SELECT has_gps, is_virtual, exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1 FOR NO KEY UPDATE`,
+		`SELECT user_id::text, has_gps, is_virtual, exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1 FOR NO KEY UPDATE`,
 		activityID,
-	).Scan(&hasGPS, &isVirtual, &excludeHeatmap, &isGroupSecondary); err != nil {
+	).Scan(&userID, &hasGPS, &isVirtual, &excludeHeatmap, &isGroupSecondary); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -237,7 +218,11 @@ func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
 	}
 
 	if hasGPS && !isVirtual && !excludeHeatmap && !isGroupSecondary {
-		if err := insertHeatmapRebuildTx(ctx, tx, activityID, intervalM); err != nil {
+		settings, err := loadHeatmapSettings(ctx, tx, userID)
+		if err != nil {
+			return fmt.Errorf("rebuild heatmap data: %w", err)
+		}
+		if err := insertHeatmapRebuildTx(ctx, tx, activityID, settings.SamplingIntervalM); err != nil {
 			return err
 		}
 	}

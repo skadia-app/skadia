@@ -13,9 +13,14 @@ func (h *Handler) BackfillHeatmap(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	interval, _ := h.DB.GetUserHeatmapInterval(r.Context(), userID)
+	settings, err := h.DB.GetHeatmapSettings(r.Context(), userID)
+	if err != nil {
+		slog.Error("backfill heatmap failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to backfill heatmap", r.URL.Path)
+		return
+	}
 
-	count, err := h.DB.BackfillHeatmapAll(r.Context(), userID, interval)
+	count, err := h.DB.BackfillHeatmapAll(r.Context(), userID, settings.SamplingIntervalM)
 	if err != nil {
 		slog.Error("backfill heatmap failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to backfill heatmap", r.URL.Path)
@@ -23,24 +28,6 @@ func (h *Handler) BackfillHeatmap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("heatmap backfill complete", "user_id", userID, "processed", count)
-	httputil.WriteJSON(w, http.StatusOK, map[string]int{"processed": count})
-}
-
-func (h *Handler) BackfillHeatmapPoints(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	interval, _ := h.DB.GetUserHeatmapInterval(r.Context(), userID)
-
-	count, err := h.DB.BackfillHeatmapAll(r.Context(), userID, interval)
-	if err != nil {
-		slog.Error("backfill heatmap points failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to backfill heatmap points", r.URL.Path)
-		return
-	}
-
-	slog.Info("heatmap points backfill complete", "user_id", userID, "processed", count)
 	httputil.WriteJSON(w, http.StatusOK, map[string]int{"processed": count})
 }
 

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -113,5 +114,61 @@ func TestInsertWeatherReadings_MissingActivityNoOp(t *testing.T) {
 	}}
 	if err := db.InsertWeatherReadings(context.Background(), uuid.NewString(), readings); err != nil {
 		t.Fatalf("InsertWeatherReadings for missing activity returned error: %v", err)
+	}
+}
+
+// The spacing of the heatmap points is a setting of the account. If it cannot
+// be read, the stored points stay instead of getting the default spacing.
+func TestRebuildHeatmapData_UnreadableSettingsKeepPoints(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	userID, actID := uuid.NewString(), uuid.NewString()
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO users (id, username, email, registration_source, heatmap_sample_interval_m)
+		  VALUES ($1::uuid, 'hm-' || $1::text, $1::text || '@example.test', 'test', 100)`, []any{userID}},
+		{`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps) VALUES ($1, $2, 'running', NOW(), true)`, []any{actID, userID}},
+		{`INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
+		  SELECT $1, l, l, ST_Envelope(l), 2 FROM (SELECT ST_GeomFromText('LINESTRING(11 47, 11.01 47.01)', 4326) AS l) line`, []any{actID}},
+	} {
+		if _, err := pool.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	points := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_points WHERE activity_id = $1`, actID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := db.RebuildHeatmapData(ctx, actID); err != nil {
+		t.Fatal(err)
+	}
+	before := points()
+	if before < 10 || before > 30 {
+		t.Fatalf("%d points, want one about every 100 m", before)
+	}
+	failing := &DB{Pool: testdb.OpenFailing(t, "heatmap_sample_interval_m")}
+	for name, rebuild := range map[string]func() error{
+		"RebuildHeatmapData":           func() error { return failing.RebuildHeatmapData(ctx, actID) },
+		"RebuildActivityHeatmapAtomic": func() error { return failing.RebuildActivityHeatmapAtomic(ctx, userID, actID) },
+	} {
+		if err := rebuild(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: error = %v, want that of the failed read", name, err)
+		}
+	}
+	if got := points(); got != before {
+		t.Errorf("%d points, want the %d stored ones", got, before)
+	}
+	if s, err := failing.GetHeatmapSettings(ctx, userID); !errors.Is(err, context.Canceled) {
+		t.Errorf("settings = %+v, %v; want the error", s, err)
+	}
+	if s, err := db.GetHeatmapSettings(ctx, uuid.NewString()); err != nil || s.SamplingIntervalM != 20 || s.TeleportThresholdM != 2000 || !s.TeleportFilterMap || !s.TeleportFilterActivity {
+		t.Errorf("settings of an unknown user = %+v, %v; want the defaults", s, err)
 	}
 }
