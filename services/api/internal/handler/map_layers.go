@@ -23,9 +23,7 @@ import (
 )
 
 // GetMapLayers — public (any authenticated user).
-// Returns only enabled layers so users never see disabled URLs. A layer that is
-// loaded through the Skadia server comes without its address, which may name an
-// internal server, and without the name of its header.
+// Returns only enabled layers so users never see disabled URLs.
 // Returns { layers: [...], system_visibility: { key: {...}, ... } }.
 func (h *Handler) GetMapLayers(w http.ResponseWriter, r *http.Request) {
 	h.getMapLayersInternal(w, r, false)
@@ -45,10 +43,10 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	for i := range layers {
-		layer := &layers[i]
-		layer.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
-		if layer.ProxyThroughBackend && !includeDisabled {
-			layer.URLTemplate, layer.AuthHeader = nil, nil
+		if includeDisabled {
+			h.prepareMapLayerForAdmin(&layers[i])
+		} else {
+			h.prepareMapLayerForUsers(&layers[i])
 		}
 	}
 	vis, err := h.DB.ListSystemLayerVisibility(r.Context())
@@ -114,7 +112,7 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeMapLayerSaveError(w, r, err)
 	default:
-		m.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, m.ID, &m.MapLayerFields)
+		h.prepareMapLayerForAdmin(&m)
 		httputil.WriteJSON(w, http.StatusCreated, m)
 	}
 }
@@ -212,6 +210,22 @@ func (h *Handler) BulkSortMapLayers(w http.ResponseWriter, r *http.Request) {
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
+
+// prepareMapLayerForAdmin completes a layer of the instance for an answer to an
+// administrator.
+func (h *Handler) prepareMapLayerForAdmin(layer *model.MapLayer) {
+	layer.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
+}
+
+// prepareMapLayerForUsers completes a layer of the instance for an answer to any
+// user. One that is loaded through the Skadia server loses its address, which may
+// name an internal server, and the name of its header.
+func (h *Handler) prepareMapLayerForUsers(layer *model.MapLayer) {
+	h.prepareMapLayerForAdmin(layer) // first: the version depends on the address
+	if layer.ProxyThroughBackend {
+		layer.URLTemplate, layer.AuthHeader = nil, nil
+	}
+}
 
 // bulkSortLayers answers a request to reorder layers of the instance or of a
 // user. sort runs in a SERIALIZABLE transaction, so it is tried up to 3 times
