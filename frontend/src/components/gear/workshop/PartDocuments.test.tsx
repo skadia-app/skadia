@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { deleteGearDocument, listComponentDocuments, uploadComponentDocument } from '@/api/gear'
 import { ModalContainer } from '@/components/Modal'
 import { i18n } from '@/i18n/i18n'
+import { MAX_DOCUMENT_BYTES } from '@/lib/documentUpload'
 import { ModalProvider } from '@/lib/modal'
 import { PartDocuments } from './PartDocuments'
 
@@ -65,4 +66,14 @@ it('says when a photo could not be uploaded', async () => {
   show()
   await user.upload(screen.getByLabelText('+ Photo'), new File(['x'], 'photo.png', { type: 'image/png' }))
   expect((await screen.findByRole('alert')).textContent).toBe('Upload failed: too large')
+})
+
+it('says that a file is too large without sending it', async () => {
+  show()
+  await screen.findByText('Chain receipt')
+  const file = new File(['x'], 'scan.pdf', { type: 'application/pdf' })
+  Object.defineProperty(file, 'size', { value: MAX_DOCUMENT_BYTES + 1 })
+  await userEvent.setup().upload(screen.getByLabelText('Add document'), file)
+  expect(await screen.findByRole('alert')).toHaveTextContent('The file is larger than 30 MB')
+  expect(uploadComponentDocument).not.toHaveBeenCalled()
 })

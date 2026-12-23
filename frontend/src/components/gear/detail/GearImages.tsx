@@ -5,6 +5,7 @@ import { X } from 'lucide-react'
 import { uploadGearDocument, deleteGearDocument, downloadGearDocumentBlob, uploadComponentDocument } from '@/api/gear'
 import { gearCard, gearCardHeader, gearCardTitle } from './gearCard'
 import type { GearDocument } from '@/api/types'
+import { checkedDocument, uploadFailure } from '@/lib/documentUpload'
 import { useModal } from '@/lib/modal'
 import { Spinner } from '@/components/ui/Spinner'
 import { useComponentDocuments, useDocumentRefresh, useGearDocuments } from '../useDocuments'
@@ -42,7 +43,10 @@ function useGearImages(owner: 'gear' | 'component', id: string) {
   const refresh = useDocumentRefresh()
   const images = documents.filter(doc => doc.content_type.startsWith('image/'))
   const uploadMutation = useMutation({
-    mutationFn: (file: File) => (owner === 'gear' ? uploadGearDocument(id, file) : uploadComponentDocument(id, file)),
+    mutationFn: async (file: File) =>
+      owner === 'gear'
+        ? uploadGearDocument(id, checkedDocument(file))
+        : uploadComponentDocument(id, checkedDocument(file)),
     onSuccess: refresh,
   })
   const deleteMutation = useMutation({
@@ -89,7 +93,7 @@ function PhotoErrors({ upload, deletion }: { upload: Error | null; deletion: boo
   if (!upload && !deletion) return null
   return (
     <div role="alert" className="mt-2 text-sm text-rose-700 dark:text-rose-300">
-      {upload && <p>{t('gearPages.images.uploadFailed', { message: upload.message })}</p>}
+      {upload && <p>{uploadFailure(upload, t, t('gearPages.images.uploadFailed', { message: upload.message }))}</p>}
       {deletion && <p>{t('gearPages.images.deleteFailed')}</p>}
     </div>
   )

@@ -202,6 +202,31 @@ describe('GearDocumentSection', () => {
     })
   })
 
+  it('says when a document is too large instead of ignoring it', async () => {
+    vi.mocked(uploadGearDocument).mockClear()
+    renderSection()
+    await userEvent.click(await screen.findByRole('button', { name: /Dokument hinzufügen/ }))
+    const pick = (name: string, size: number) => {
+      const file = new File(['%PDF'], name, { type: 'application/pdf' })
+      Object.defineProperty(file, 'size', { value: size })
+      return userEvent.upload(document.querySelector('input[type="file"]')!, file)
+    }
+    const limit = 30 * 1024 * 1024
+    await pick('manual.pdf', limit)
+    expect(screen.getByText('manual.pdf')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    // The file chosen before is not uploaded in place of the refused one.
+    await pick('scan.pdf', limit + 1)
+    expect(screen.getByRole('alert')).toHaveTextContent('größer als 30 MB')
+    expect(screen.queryByText('manual.pdf')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Hochladen' })).toBeDisabled()
+
+    await pick('manual.pdf', limit)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Hochladen' })).toBeEnabled()
+  })
+
   it('gives the reason of the server when it refuses a document', async () => {
     const detail = 'document_amount must be a number from 0 to 99999999.99'
     vi.mocked(uploadGearDocument).mockRejectedValueOnce(new ApiError(400, JSON.stringify({ detail }), { detail }))

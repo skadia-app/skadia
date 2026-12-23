@@ -13,6 +13,7 @@ import { linkClass } from '@/components/gear/workshop/controls'
 import { formatMoney, parseCurrency } from '@/lib/currency'
 import DocumentPreviewPanel from '@/components/DocumentPreviewPanel'
 import { fmtBytes } from '@/lib/format'
+import { MAX_DOCUMENT_BYTES } from '@/lib/documentUpload'
 import { useDocumentRefresh, useGearDocuments } from '@/components/gear/useDocuments'
 
 const COMPACT_INPUT_CLASS =
@@ -372,6 +373,7 @@ function UploadDialog({
 }) {
   const { t } = useTranslation()
   const [file, setFile] = useState<File | null>(null)
+  const [tooLarge, setTooLarge] = useState(false)
   const [docType, setDocType] = useState('receipt')
   const [title, setTitle] = useState('')
   const [docDate, setDocDate] = useState('')
@@ -393,16 +395,23 @@ function UploadDialog({
     onSuccess: data => onSuccess(data),
   })
 
+  function choose(chosen: File | undefined) {
+    if (!chosen) return
+    const fits = chosen.size <= MAX_DOCUMENT_BYTES
+    setFile(fits ? chosen : null)
+    setTooLarge(!fits)
+  }
+
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
     setDragOver(false)
-    const f = e.dataTransfer.files[0]
-    if (f && f.size <= 10 * 1024 * 1024) setFile(f)
+    choose(e.dataTransfer.files[0])
   }, [])
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]
-    if (f && f.size <= 10 * 1024 * 1024) setFile(f)
+    choose(e.target.files?.[0])
+    // Choosing the same file again counts as a new choice.
+    e.target.value = ''
   }, [])
 
   return (
@@ -479,6 +488,12 @@ function UploadDialog({
             </div>
           )}
         </div>
+
+        {tooLarge && (
+          <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+            {t('gearPages.documents.fileTooLarge')}
+          </p>
+        )}
 
         {/* Form fields */}
         <div className="grid grid-cols-2 gap-3">
