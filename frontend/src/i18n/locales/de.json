@@ -10693,9 +10693,7 @@
       "clarify": "Stand klären"
     },
     "gear": {
-      "title": "Ausrüstung",
-      "none": "Keine Ausrüstung",
-      "remove": "Entfernen"
+      "title": "Ausrüstung"
     },
     "filters": {
       "trigger": "Filter",

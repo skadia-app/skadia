@@ -10693,9 +10693,7 @@
       "clarify": "Chiarisci lo stato"
     },
     "gear": {
-      "title": "Attrezzatura",
-      "none": "Nessuna attrezzatura",
-      "remove": "Rimuovi"
+      "title": "Attrezzatura"
     },
     "filters": {
       "trigger": "Filtri",

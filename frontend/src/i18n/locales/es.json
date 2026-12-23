@@ -10693,9 +10693,7 @@
       "clarify": "Aclarar el estado"
     },
     "gear": {
-      "title": "Equipamiento",
-      "none": "Sin equipo",
-      "remove": "Quitar"
+      "title": "Equipamiento"
     },
     "filters": {
       "trigger": "Filtros",

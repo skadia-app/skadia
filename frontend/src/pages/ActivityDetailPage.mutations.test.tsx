@@ -107,7 +107,6 @@ vi.mock('@/components/ActivityCharts', () => ({
 vi.mock('@/components/MapFullscreen', () => ({ default: () => null }))
 vi.mock('@/components/WeatherBadge', () => ({ default: () => null }))
 vi.mock('@/components/GeoTagsList', () => ({ default: () => null }))
-vi.mock('@/components/GearSelector', () => ({ default: () => null }))
 vi.mock('@/components/ActivityPhotoSection', () => ({ default: () => null }))
 vi.mock('@/components/LapTable', () => ({ default: () => null }))
 vi.mock('@/components/SplitTable', () => ({ default: () => null }))

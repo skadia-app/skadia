@@ -10693,9 +10693,7 @@
       "clarify": "Clarify status"
     },
     "gear": {
-      "title": "Gear",
-      "none": "No gear",
-      "remove": "Remove"
+      "title": "Gear"
     },
     "filters": {
       "trigger": "Filters",
