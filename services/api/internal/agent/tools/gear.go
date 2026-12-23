@@ -731,16 +731,21 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 		}
 		components = append(components, row)
 		for _, interval := range c.Intervals {
-			if interval["due_status"] != "overdue" && interval["due_status"] != "due_soon" {
+			reported := interval["reported_status"]
+			if interval["due_status"] != "overdue" && interval["due_status"] != "due_soon" && reported == nil {
 				continue
 			}
-			alerts = append(alerts, map[string]any{
+			alert := map[string]any{
 				"gear_id": row["gear_id"], "gear_name": row["gear_name"],
 				"component_id": row["component_id"], "component_name": row["component_name"],
 				"interval_id": interval["interval_id"], "interval_name": interval["interval_name"],
 				"metric_key": interval["metric_key"], "is_overdue": interval["due_status"] == "overdue",
 				"current_value": interval["current_value"], "threshold_value": interval["threshold_value"],
-			})
+			}
+			if reported != nil {
+				alert["reported_status"] = reported
+			}
+			alerts = append(alerts, alert)
 		}
 	}
 	result := map[string]any{
