@@ -304,7 +304,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 8, PhasesTotal: totalPhases, Message: "Resolving deferred references..."})
 	}
-	if err := e.runPhase5b(ctx, input.TargetUserID, idMap, deferredFKs); err != nil {
+	if err := e.runPhase5b(ctx, input.TargetUserID, idMap, deferredFKs, result); err != nil {
 		return result, fmt.Errorf("RunImport phase 8 (deferred FKs): %w", err)
 	}
 	result.PhasesCompleted++

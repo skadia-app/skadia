@@ -47,7 +47,8 @@ export async function setGroupSportType(groupId: string, sport: string | Recordi
 /**
  * Add an activity to an existing recording group.
  * Idempotent: 200 if already a member.
- * Throws ApiError with status 409 if the activity belongs to a different group.
+ * Throws ApiError with status 409 if the activity belongs to a different group,
+ * and with the code multisport_leg if it is a leg of a multisport activity.
  */
 export async function addGroupMember(groupId: string, activityId: string): Promise<void> {
   return apiClient<void>(`/recording-groups/${groupId}/members`, {
