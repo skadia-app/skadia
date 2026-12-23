@@ -170,6 +170,33 @@ func TestValueRecheck_IndoorChange(t *testing.T) {
 	}
 }
 
+// The sport decides which of two power channels applies. A change between a
+// sport on foot and another one recomputes the derived results, even when the
+// totals stay as they are.
+func TestValueRecheck_SportOnFootRecomputesDerived(t *testing.T) {
+	e := newRecheckEnv(t)
+	id := e.activity(vtAct{})
+	for _, c := range []struct {
+		sport  string
+		derive bool
+	}{{"hiking", false}, {"running", false}, {"cycling", true}, {"swimming", false}, {"walking", true}} {
+		if _, err := e.pool.Exec(e.ctx, `DELETE FROM activity_derived_recompute_queue WHERE activity_id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.db.UpdateActivity(e.ctx, id, e.user, &model.ActivityUpdate{SportType: &c.sport}); err != nil {
+			t.Fatalf("%s: %v", c.sport, err)
+		}
+		var derive bool
+		if err := e.pool.QueryRow(e.ctx, `SELECT COALESCE(bool_or(recompute_derived), false)
+			FROM activity_derived_recompute_queue WHERE activity_id = $1`, id).Scan(&derive); err != nil {
+			t.Fatal(err)
+		}
+		if derive != c.derive {
+			t.Errorf("change to %s: derived results queued = %v, want %v", c.sport, derive, c.derive)
+		}
+	}
+}
+
 // vtGroupWithDecision builds a group of own and a faster sibling, with
 // own's distance decided from the sibling.
 func vtGroupWithDecision(t *testing.T, e *vtEnv) (own, sib, groupID string, ref vtRef) {

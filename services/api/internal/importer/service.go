@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -902,6 +903,7 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	if err := normalizeImportedActivitySport(data); err != nil {
 		return nil, err
 	}
+	pmc.ApplyDeveloperPower(data, model.NewRecordingKind(false, data.SportType))
 	data.ImportPendingHash = ""
 	if data.FileHash == "" && len(fileBytes) > 0 {
 		data.FileHash = fmt.Sprintf("%x", sha256.Sum256(fileBytes))
@@ -1252,7 +1254,7 @@ func (s *Service) compareStreamRichness(ctx context.Context, newData *model.Acti
 		if sp.Cadence != nil {
 			hasCadence = true
 		}
-		if sp.PowerW != nil {
+		if sp.PowerW != nil || activityutil.DeveloperPower(sp.DeveloperFields) != nil {
 			hasPower = true
 		}
 		if sp.TemperatureC != nil {

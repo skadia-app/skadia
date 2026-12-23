@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -54,6 +55,14 @@ func (w Window) Filter(points []model.StreamPoint) []model.StreamPoint {
 		}
 	}
 	return result
+}
+
+// FillPower fills the power of points, a whole recording, by the rule of the
+// part inside the window (activityutil.FillPower): what an activity shows is
+// decided by the points it shows. If those have no power above 0 W, all points
+// decide, so that the average of a descent is 0 W.
+func (w Window) FillPower(points []model.StreamPoint, kind model.RecordingKind) {
+	activityutil.FillStreamPowerAs(points, w.Filter(points), kind)
 }
 
 // ResolveWindow replays the stored trims and splits of an activity, oldest

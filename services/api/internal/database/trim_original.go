@@ -28,12 +28,15 @@ type TrimOriginal struct {
 	ElapsedS  *int       `json:"elapsed_time_s"`
 	TimerS    *int       `json:"timer_time_s"`
 
-	AvgHR   *float64 `json:"avg_heart_rate"`
-	MaxHR   *int     `json:"max_heart_rate"`
-	AvgPW   *float64 `json:"avg_power_w"`
-	MaxPW   *int     `json:"max_power_w"`
-	AvgCad  *float64 `json:"avg_cadence"`
-	AvgTemp *float64 `json:"avg_temperature_c"`
+	AvgHR *float64 `json:"avg_heart_rate"`
+	MaxHR *int     `json:"max_heart_rate"`
+	AvgPW *float64 `json:"avg_power_w"`
+	MaxPW *int     `json:"max_power_w"`
+	// NormalizedPW is also nil in earlier trims, which did not record it. In
+	// both cases the points provide the value when the trim is discarded.
+	NormalizedPW *float64 `json:"normalized_power_w,omitempty"`
+	AvgCad       *float64 `json:"avg_cadence"`
+	AvgTemp      *float64 `json:"avg_temperature_c"`
 
 	StartLat *float64 `json:"start_lat"`
 	StartLng *float64 `json:"start_lng"`
@@ -106,12 +109,12 @@ func LoadTrimOriginalTx(ctx context.Context, tx pgx.Tx, id string, recording Rep
 	o := &TrimOriginal{Recording: recording.recordingKey()}
 	if err := tx.QueryRow(ctx, `
 		SELECT started_at, ended_at, elapsed_time_s, timer_time_s,
-		       avg_heart_rate, max_heart_rate, avg_power_w, max_power_w, avg_cadence, avg_temperature_c,
+		       avg_heart_rate, max_heart_rate, avg_power_w, max_power_w, normalized_power_w, avg_cadence, avg_temperature_c,
 		       ST_Y(start_location::geometry), ST_X(start_location::geometry),
 		       ST_Y(end_location::geometry), ST_X(end_location::geometry)
 		FROM activities WHERE id = $1`, id).Scan(
 		&o.StartedAt, &o.EndedAt, &o.ElapsedS, &o.TimerS,
-		&o.AvgHR, &o.MaxHR, &o.AvgPW, &o.MaxPW, &o.AvgCad, &o.AvgTemp,
+		&o.AvgHR, &o.MaxHR, &o.AvgPW, &o.MaxPW, &o.NormalizedPW, &o.AvgCad, &o.AvgTemp,
 		&o.StartLat, &o.StartLng, &o.EndLat, &o.EndLng); err != nil {
 		return nil, fmt.Errorf("load values before trim: %w", err)
 	}
@@ -139,13 +142,14 @@ func (db *DB) RestoreTrimOriginalTx(ctx context.Context, tx pgx.Tx, id string, o
 			started_at = $2, ended_at = $3, elapsed_time_s = $4, timer_time_s = $5,
 			avg_heart_rate = $6, max_heart_rate = $7, avg_power_w = $8, max_power_w = $9,
 			avg_cadence = $10, avg_temperature_c = $11,
+			normalized_power_w = COALESCE($16, normalized_power_w),
 			start_location = CASE WHEN $12::float8 IS NULL THEN NULL
 			                      ELSE ST_SetSRID(ST_MakePoint($13::float8, $12::float8), 4326) END,
 			end_location   = CASE WHEN $14::float8 IS NULL THEN NULL
 			                      ELSE ST_SetSRID(ST_MakePoint($15::float8, $14::float8), 4326) END
 		WHERE id = $1`, id, o.StartedAt, o.EndedAt, o.ElapsedS, o.TimerS,
 		o.AvgHR, o.MaxHR, o.AvgPW, o.MaxPW, o.AvgCad, o.AvgTemp,
-		o.StartLat, o.StartLng, o.EndLat, o.EndLng); err != nil {
+		o.StartLat, o.StartLng, o.EndLat, o.EndLng, o.NormalizedPW); err != nil {
 		return TotalsChange{}, fmt.Errorf("restore values before trim: %w", err)
 	}
 	ch, err := db.ApplyActivityTotalsTx(ctx, tx, id, TotalsOptions{File: &FileTotals{

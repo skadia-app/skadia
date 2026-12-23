@@ -11,10 +11,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 )
 
 // An edit can precede the first replay of an old recording. Recover its
@@ -182,7 +183,7 @@ func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, use
 			if err != nil {
 				return false, none, err
 			}
-			return true, ch, h.storeAerobicDecouplingTx(ctx, tx, activityID, info.Merged, window.Within(w))
+			return true, ch, h.storeUntrimmedTx(ctx, tx, activityID, info.RecordingKind, window.Within(w), original.NormalizedPW == nil)
 		}
 	}
 	// The current row only knows the trimmed range, but keeps all events.
@@ -198,17 +199,22 @@ func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, use
 	return true, ch, err
 }
 
-// storeAerobicDecouplingTx derives the aerobic decoupling of a window whose
-// other values were restored: the trim record does not hold it.
-func (h *Handler) storeAerobicDecouplingTx(ctx context.Context, tx pgx.Tx, activityID string, merged bool, window editor.Window) error {
+// storeUntrimmedTx derives the values of a window that its trim record does not
+// hold: the aerobic decoupling and, if asked, the normalized power.
+func (h *Handler) storeUntrimmedTx(ctx context.Context, tx pgx.Tx, activityID string, kind model.RecordingKind, window editor.Window, normalizedPower bool) error {
 	streams, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
 	if err != nil {
 		return err
 	}
-	activityutil.FillStreamPower(streams, merged)
-	if _, err := tx.Exec(ctx, `UPDATE activities SET aerobic_decoupling = $2 WHERE id = $1`,
-		activityID, enrichment.AerobicDecoupling(window.Filter(streams))); err != nil {
-		return fmt.Errorf("update aerobic decoupling: %w", err)
+	window.FillPower(streams, kind)
+	points := window.Filter(streams)
+	power, hasPower := pmc.PowerTotalsOf(points)
+	if _, err := tx.Exec(ctx, `UPDATE activities SET
+			aerobic_decoupling = $2,
+			normalized_power_w = CASE WHEN $3 THEN NULLIF($4::float8, 0) ELSE normalized_power_w END
+		WHERE id = $1`,
+		activityID, enrichment.AerobicDecoupling(points), normalizedPower && hasPower, power.NormalizedW); err != nil {
+		return fmt.Errorf("update values after a trim: %w", err)
 	}
 	return nil
 }
@@ -222,8 +228,8 @@ func (h *Handler) restoreWindowTx(ctx context.Context, tx pgx.Tx, activityID str
 	if err != nil {
 		return none, err
 	}
-	activityutil.FillStreamPower(streams, info.Merged)
 	window = window.Within(timing.Window)
+	window.FillPower(streams, info.RecordingKind)
 	points := window.Filter(streams)
 	totals, err := windowTotals(points, info.SportType, info.SubType)
 	if err != nil {

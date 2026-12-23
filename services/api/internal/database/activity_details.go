@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -822,4 +823,38 @@ func (db *DB) DeleteClimbProEvents(ctx context.Context, activityID string) error
 		return fmt.Errorf("delete climb pro events: %w", err)
 	}
 	return nil
+}
+
+// UpdateLapPower replaces the power of the stored laps and segment laps of an
+// activity. power returns the values of a time range.
+func (db *DB) UpdateLapPower(ctx context.Context, activityID string, power func(start, end time.Time) (avg, highest, normalized *int)) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		for table, endSQL := range map[string]string{
+			"activity_laps":         "end_time",
+			"activity_segment_laps": "start_time + total_elapsed_time_s * interval '1 second'",
+		} {
+			rows, err := tx.Query(ctx, `SELECT id::text, start_time, `+endSQL+` FROM `+table+`
+				WHERE activity_id = $1 AND start_time IS NOT NULL AND `+endSQL+` IS NOT NULL ORDER BY id`, activityID)
+			if err != nil {
+				return fmt.Errorf("load %s: %w", table, err)
+			}
+			type lap struct {
+				ID         string
+				Start, End time.Time
+			}
+			laps, err := pgx.CollectRows(rows, pgx.RowToStructByPos[lap])
+			if err != nil {
+				return fmt.Errorf("load %s: %w", table, err)
+			}
+			for _, l := range laps {
+				avg, highest, normalized := power(l.Start, l.End)
+				if _, err := tx.Exec(ctx, `UPDATE `+table+`
+					SET avg_power_w = $2, max_power_w = $3, normalized_power_w = $4 WHERE id = $1`,
+					l.ID, avg, highest, normalized); err != nil {
+					return fmt.Errorf("update power of %s: %w", table, err)
+				}
+			}
+		}
+		return nil
+	})
 }

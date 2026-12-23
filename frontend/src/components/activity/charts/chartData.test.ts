@@ -28,4 +28,13 @@ describe('foot pod power in the activity charts', () => {
   it('shows nothing for a sensor without any reading above 0 W', () => {
     expect(footPodPower(0, 65535, 0)).toEqual([NaN, NaN, NaN])
   })
+
+  it('is not shown a second time when it is the power of the activity', () => {
+    const streams = [250.4, 260].map((w, i) => ({
+      time: new Date(Date.UTC(2026, 0, 1, 10, 0, i)).toISOString(),
+      power_w: Math.round(w),
+      developer_fields: { Power: w },
+    })) as unknown as StreamPoint[]
+    expect(buildChartData(streams).strydPower).toEqual([NaN, NaN])
+  })
 })

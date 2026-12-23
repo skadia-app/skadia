@@ -5,10 +5,12 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func fillIntervalPower(pts []intervalStream, merged bool) {
-	activityutil.FillPower(pts, func(p *intervalStream) (time.Time, **float64) { return p.T, &p.PowerW }, merged)
+	activityutil.FillPower(pts, model.RecordingKind{Merged: merged},
+		func(p *intervalStream) (time.Time, **float64) { return p.T, &p.PowerW }, nil)
 }
 
 // A coasting phase inside an interval session is recovery. Earlier FIT imports

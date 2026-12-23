@@ -54,12 +54,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -464,7 +464,7 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	if parsed {
 		trimWindow = trimWindow.Within(bounds)
 	}
-	activityutil.FillStreamPower(streams, activity.merged)
+	trimWindow.FillPower(streams, activity.kind)
 	points := trimWindow.Filter(streams)
 	totals, err := windowTotals(points, activity.sportType, activity.subType)
 	if err != nil {
@@ -515,7 +515,7 @@ type editActivity struct {
 	endedAt            *time.Time
 	title              *string
 	sportType, subType string
-	merged             bool // merged from several recordings
+	kind               model.RecordingKind
 }
 
 // loadEditActivityTx reads the edited activity in tx
@@ -526,13 +526,14 @@ func loadEditActivityTx(ctx context.Context, q database.Querier, activityID stri
 		SELECT user_id::text, started_at, ended_at, title, COALESCE(sport_type, ''), COALESCE(sub_type, ''),
 		       `+database.MergedActivitySQL("activities")+`
 		FROM activities WHERE id = $1`, activityID).
-		Scan(&a.userID, &a.startedAt, &a.endedAt, &a.title, &a.sportType, &a.subType, &a.merged)
+		Scan(&a.userID, &a.startedAt, &a.endedAt, &a.title, &a.sportType, &a.subType, &a.kind.Merged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, database.ErrActivityNotFound
 	}
 	if err != nil {
 		return a, fmt.Errorf("load activity: %w", err)
 	}
+	a.kind = model.NewRecordingKind(a.kind.Merged, a.sportType)
 	return a, nil
 }
 
@@ -574,6 +575,9 @@ func windowTotals(points []model.StreamPoint, sportType, subType string) (editor
 		return totals, err
 	}
 	totals.AerobicDecoupling = enrichment.AerobicDecoupling(points)
+	if power, ok := pmc.PowerTotalsOf(points); ok && power.NormalizedW > 0 {
+		totals.NormalizedPW = &power.NormalizedW
+	}
 	return totals, nil
 }
 
@@ -582,7 +586,8 @@ func windowTotals(points []model.StreamPoint, sportType, subType string) (editor
 // heart rate, power, cadence, temperature and the start and end position. A
 // value the window points cannot provide (heart rate, power, cadence,
 // temperature) keeps the stored value; a window without positions is stored
-// as no position. The governed totals follow through applyWindowTotals.
+// as no position, one with too little power as no normalized power. The
+// governed totals follow through applyWindowTotals.
 func applyWindowColumns(ctx context.Context, q database.Querier, activityID string, m editor.WindowTotals, markEdited bool) error {
 	_, err := q.Exec(ctx,
 		`UPDATE activities SET
@@ -594,6 +599,7 @@ func applyWindowColumns(ctx context.Context, q database.Querier, activityID stri
 			max_heart_rate  = COALESCE($6, max_heart_rate),
 			avg_power_w     = COALESCE($7, avg_power_w),
 			max_power_w     = COALESCE($8, max_power_w),
+			normalized_power_w = CASE WHEN $7::float8 IS NULL THEN normalized_power_w ELSE $18::float8 END,
 			avg_cadence     = COALESCE($9, avg_cadence),
 			avg_temperature_c = COALESCE($10, avg_temperature_c),
 			start_location  = CASE WHEN $11::float8 IS NULL THEN NULL
@@ -614,7 +620,7 @@ func applyWindowColumns(ctx context.Context, q database.Querier, activityID stri
 		m.AvgCad,
 		m.AvgTemp,
 		m.StartLat, m.StartLng,
-		m.EndLat, m.EndLng, m.TimerS, markEdited, m.AerobicDecoupling,
+		m.EndLat, m.EndLng, m.TimerS, markEdited, m.AerobicDecoupling, m.NormalizedPW,
 	)
 	if err != nil {
 		return fmt.Errorf("update window values: %w", err)
@@ -840,12 +846,15 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	window1, window2 := editor.Window{From: current.From, To: &s.splitAt}, editor.Window{From: &s.splitAt, To: current.To}
 	p.part1, p.part2 = window1.Filter(streams), window2.Filter(streams)
 	// The parts keep the stored power: part 2 is stored as it is.
-	filled := slices.Clone(streams)
-	activityutil.FillStreamPower(filled, act.merged)
-	if p.metrics1, err = windowTotals(window1.Filter(filled), act.sportType, act.subType); err != nil {
+	filled := func(window editor.Window) []model.StreamPoint {
+		points := slices.Clone(streams)
+		window.FillPower(points, act.kind)
+		return window.Filter(points)
+	}
+	if p.metrics1, err = windowTotals(filled(window1), act.sportType, act.subType); err != nil {
 		return p, &splitRejection{http.StatusUnprocessableEntity, "split point too close to activity start (fewer than 2 stream points in part 1)"}
 	}
-	if p.metrics2, err = windowTotals(window2.Filter(filled), act.sportType, act.subType); err != nil {
+	if p.metrics2, err = windowTotals(filled(window2), act.sportType, act.subType); err != nil {
 		return p, &splitRejection{http.StatusUnprocessableEntity, "split point too close to activity end (fewer than 2 stream points in part 2)"}
 	}
 	p.events = basis.Events
@@ -948,7 +957,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			avg_power_w, max_power_w,
 			avg_cadence, avg_temperature_c,
 			start_location, end_location,
-			has_edits, aerobic_decoupling
+			has_edits, aerobic_decoupling, normalized_power_w
 		)
 		SELECT
 			$2, user_id,
@@ -971,7 +980,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			     ELSE ST_SetSRID(ST_MakePoint($18::float8, $17::float8), 4326) END,
 			CASE WHEN $19::float8 IS NULL THEN NULL
 			     ELSE ST_SetSRID(ST_MakePoint($20::float8, $19::float8), 4326) END,
-			true, $22
+			true, $22, $23
 		FROM activities WHERE id = $1`,
 		s.activityID, s.newID, origTitle,
 		p.metrics2.StartedAt,
@@ -985,7 +994,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		p.metrics2.AvgPW, p.metrics2.MaxPW,
 		p.metrics2.AvgCad, p.metrics2.AvgTemp,
 		p.metrics2.StartLat, p.metrics2.StartLng,
-		p.metrics2.EndLat, p.metrics2.EndLng, p.metrics2.TimerS, p.metrics2.AerobicDecoupling,
+		p.metrics2.EndLat, p.metrics2.EndLng, p.metrics2.TimerS, p.metrics2.AerobicDecoupling, p.metrics2.NormalizedPW,
 	)
 	if err != nil {
 		return ch1, ch2, fmt.Errorf("create split activity: %w", err)

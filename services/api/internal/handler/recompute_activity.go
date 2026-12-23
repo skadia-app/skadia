@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 )
 
 // activityRecompute binds the selected work to one activity and its owner.
@@ -176,6 +177,7 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 			return nil, fmt.Errorf("keep edit window: %w", err)
 		}
 	}
+	pmc.ApplyDeveloperPower(data, model.NewRecordingKind(info.Merged, sportType))
 
 	if r.scope.doStreams {
 		if err := r.replaceStreams(ctx, data); err != nil {

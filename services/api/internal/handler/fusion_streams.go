@@ -201,6 +201,9 @@ func finalizeStreamsMerge(ctx context.Context, q database.Querier, tempName, mer
 
 // Only validated column names from validStreamFields may enter the query.
 func fusionMergeStreamColumn(ctx context.Context, q database.Querier, tempName, sourceID, column string) error {
+	if column == "power_w" {
+		return fusionMergeStreamPower(ctx, q, tempName, sourceID)
+	}
 	query := fmt.Sprintf(`
 		UPDATE %s t
 		SET %s = s.%s
@@ -214,6 +217,35 @@ func fusionMergeStreamColumn(ctx context.Context, q database.Querier, tempName, 
 		WHERE t.time = s.time`,
 		tempName, column, column, column, column, column)
 	_, err := q.Exec(ctx, query, sourceID)
+	return err
+}
+
+// fusionMergeStreamPower copies both power channels of the source, the device
+// and the developer field: which one applies is decided on reading
+// (activityutil.FillPower). A channel the source does not have at a point is
+// removed there.
+func fusionMergeStreamPower(ctx context.Context, q database.Querier, tempName, sourceID string) error {
+	_, err := q.Exec(ctx, fmt.Sprintf(`
+		UPDATE %[1]s t
+		SET power_w = s.power_w,
+		    developer_fields = CASE
+		        WHEN s.developer IS NULL THEN NULLIF(t.developer_fields - '%[2]s', '{}'::jsonb)
+		        ELSE COALESCE(t.developer_fields, jsonb_strip_nulls(jsonb_build_object('%[3]s', s.format)))
+		             || jsonb_build_object('%[2]s', s.developer)
+		    END
+		FROM (
+			SELECT time, MAX(power_w) AS power_w, MAX(developer) AS developer, MAX(format) AS format
+			FROM (
+				SELECT activity_id, time, power_w, %[4]s AS developer,
+				       (developer_fields->>'%[3]s')::float8 AS format
+				FROM activity_streams
+			) activity_streams
+			WHERE activity_id = $1%[5]s
+			  AND (power_w IS NOT NULL OR developer IS NOT NULL)
+			GROUP BY time
+		) s
+		WHERE t.time = s.time`, tempName, model.DeveloperPowerField, model.DeveloperFieldsFormatKey,
+		database.DeveloperPowerSQL, fusion.StreamWindowSQL), sourceID)
 	return err
 }
 
