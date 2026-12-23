@@ -55,6 +55,7 @@ var (
 
 type result struct {
 	ok      int
+	partial int
 	skipped int
 	errors  int
 }
@@ -246,6 +247,8 @@ func run(ctx context.Context) error {
 			switch status {
 			case "OK":
 				res.ok++
+			case "PARTIAL":
+				res.partial++
 			default:
 				// "SKIP (duplicate)", "SKIP (registry)", etc.
 				res.skipped++
@@ -257,7 +260,7 @@ func run(ctx context.Context) error {
 		restoreValueDecisions(ctx, db, p.activityID, p.decisions, idMap)
 	}
 
-	fmt.Printf("\nErgebnis: %d OK, %d Skip, %d Fehler\n", res.ok, res.skipped, res.errors)
+	fmt.Printf("\nErgebnis: %d OK, %d unvollständig (PARTIAL, siehe Warnungen), %d Skip, %d Fehler\n", res.ok, res.partial, res.skipped, res.errors)
 	return nil
 }
 
@@ -693,7 +696,8 @@ func restoreOne(
 	// subErr tracks whether any non-fatal sub-insert failed.
 	var subErr error
 
-	if activityID == "" {
+	inserted := activityID == ""
+	if inserted {
 		// Neue Aktivität: Kern-Einfügung (activity + user_files + file_id) in einer Transaktion.
 		// Sub-Daten (streams, track, etc.) werden danach best-effort eingefügt —
 		// identisch zum normalen Importer-Pattern (service.go PostProcess).
@@ -832,18 +836,6 @@ func restoreOne(
 			}
 		}
 
-		// Heatmap (skip for heatmap-excluded activities).
-		if len(actData.TrackPoints) >= 2 && !activity.ExcludeFromHeatmap {
-			var subTypePtr *string
-			if actData.SubType != "" {
-				subTypePtr = &actData.SubType
-			}
-			interval, _ := db.GetUserHeatmapInterval(ctx, userID)
-			if err := db.InsertHeatmapData(ctx, userID, activityID, actData.SportType, subTypePtr, actData.StartedAt, interval); err != nil {
-				slog.Warn("insert heatmap data fehlgeschlagen", "id", activityID, "error", err)
-				subErr = err
-			}
-		}
 	} else {
 		// Für replace/enrich: user_files + file_id-Link in einer kleinen Transaktion registrieren.
 		txErr := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
@@ -886,14 +878,60 @@ func restoreOne(
 	}
 
 	// Apply user-editable fields from .meta sidecar (not recoverable from FIT file alone).
+	// The display settings come first and on their own, so another field that
+	// cannot be stored does not take them along. The heatmap follows them.
+	var settingsErr error
 	if meta.SchemaVersion > 0 {
+		settingsErr = applyMetaDisplaySettings(ctx, db, activityID, meta, inserted)
 		applyMetaUserFields(ctx, db, activityID, meta)
+	}
+	if settingsErr != nil {
+		slog.Warn("restore: apply display settings failed", "activity_id", activityID, "error", settingsErr)
+		subErr = settingsErr
+	} else if err := db.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
+		slog.Warn("restore: rebuild heatmap failed", "activity_id", activityID, "error", err)
+		subErr = err
 	}
 
 	if subErr != nil {
 		return "PARTIAL", activityID, nil
 	}
 	return "OK", activityID, nil
+}
+
+// applyMetaDisplaySettings restores what limits where and to whom the activity
+// is shown. An existing activity keeps its stored limits: the narrower
+// setting counts, and one missing in the .meta sidecar, as in older files,
+// changes nothing. A newly inserted activity takes the visibility of the file
+// instead of the default it was inserted with.
+func applyMetaDisplaySettings(ctx context.Context, db *database.DB, activityID string, meta sidecar.MetaFile, inserted bool) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var visibility string
+		var stored map[string]any
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(visibility, ''), data_visibility FROM activities WHERE id = $1 FOR UPDATE`,
+			activityID).Scan(&visibility, &stored); err != nil {
+			return err
+		}
+		switch {
+		case meta.Visibility == "":
+		case inserted:
+			visibility = model.NarrowestVisibility(meta.Visibility)
+		default:
+			visibility = model.NarrowestVisibility(visibility, meta.Visibility)
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE activities
+			SET visibility = NULLIF($2, ''),
+			    hide_map = COALESCE(hide_map, false) OR $3,
+			    data_visibility = $4,
+			    is_virtual = is_virtual OR $5,
+			    exclude_from_heatmap = exclude_from_heatmap OR $6,
+			    exclude_from_stats = exclude_from_stats OR $7
+			WHERE id = $1`,
+			activityID, visibility, meta.HideMap, model.CombineDataVisibility(stored, meta.DataVisibility),
+			meta.IsVirtual, meta.ExcludeFromHeatmap, meta.ExcludeFromStats)
+		return err
+	})
 }
 
 // applyMetaUserFields updates user-editable fields on the restored activity from the .meta sidecar.
@@ -908,11 +946,6 @@ func applyMetaUserFields(ctx context.Context, db *database.DB, activityID string
 	if meta.Description != "" {
 		sets = append(sets, fmt.Sprintf("description = $%d", argN))
 		args = append(args, meta.Description)
-		argN++
-	}
-	if meta.Visibility != "" {
-		sets = append(sets, fmt.Sprintf("visibility = $%d", argN))
-		args = append(args, meta.Visibility)
 		argN++
 	}
 	if meta.WorkoutFeel != nil {
@@ -939,10 +972,7 @@ func applyMetaUserFields(ctx context.Context, db *database.DB, activityID string
 		val   bool
 	}{
 		{"is_electric", meta.IsElectric || meta.IsElectricOld},
-		{"is_virtual", meta.IsVirtual},
 		{"is_manual_entry", meta.IsManualEntry},
-		{"exclude_from_heatmap", meta.ExcludeFromHeatmap},
-		{"exclude_from_stats", meta.ExcludeFromStats},
 		{"is_indoor", meta.IsIndoor},
 		{"is_commute", meta.IsCommute},
 		{"exclude_lift_subtraction", meta.ExcludeLiftSubtraction},
