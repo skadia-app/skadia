@@ -4,13 +4,24 @@ import { useWorkshop, type WorkshopFilters, type WorkshopQuery, type WorkshopRow
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { PartIcon } from './PartIcon'
+import { careActions } from './careActions'
+import type { CareEditor } from './maintenance/types'
 import { assemblyTemplate, layoutOf } from './editor/catalog'
+import { useCareSummary } from './careSummary'
+import { PartMaintenance } from './PartMaintenance'
 import { formatPartAge, partAgeBasis } from './partAge'
 import { partDate } from './dates'
-import { partPositionLabel, partStateLabel, partTypeLabel } from './partPresentation'
+import {
+  partPositionLabel,
+  partStateLabel,
+  partTypeLabel,
+  type WorkshopPartChange,
+  type WorkshopPartMaintenance,
+} from './partPresentation'
 import { secondaryClass } from './controls'
 import type { WorkshopSelection } from './selection'
 import { brandModelName } from './identityCodes'
+import { confirmed } from './rows'
 import { PartNumber } from './PartNumber'
 import { ReadState } from './readState'
 import { componentTypeMap } from '@/lib/gearSchemaHelpers'
@@ -20,8 +31,12 @@ export interface PartDetailProps {
   query: WorkshopFilters
   selection: WorkshopSelection
   onClose?: () => void
+  onChange?: WorkshopPartChange
+  maintenance?: WorkshopPartMaintenance
   equipmentNames?: ReadonlyMap<string, string>
   positionLabel?: (position: string) => string
+  /** Opens a maintenance or measurement editor for this part. */
+  onCare?: (editor: CareEditor) => void
   /** Parts of the page, used to name the assembly that holds the part. */
   parts?: readonly WorkshopRow[]
   /** Shown beside the list, so there is nothing to go back to: closing is a plain cross. */
@@ -33,8 +48,11 @@ export function PartDetail({
   query,
   selection,
   onClose,
+  onChange,
+  maintenance: listed,
   equipmentNames,
   positionLabel,
+  onCare,
   parts = [],
   beside = false,
 }: PartDetailProps) {
@@ -55,6 +73,9 @@ export function PartDetail({
   }
   const detail = useWorkshop(partQuery, selection.rangeValid && selection.asOfValid)
   const row: WorkshopRow | undefined = detail.data?.part
+  // A part that left the list it was opened from, e.g. a tyre stored by a swap, keeps its own reminders.
+  const care = useCareSummary(detail.data?.zone)
+  const maintenance = listed ?? (row && care.parts([row], []).get(row.target.id))
   // What holds this part: the assembly, with its template, or else the equipment, with its layout.
   const location = selection.historical ? row?.at : row?.today
   const parentId = location?.parentId
@@ -91,9 +112,15 @@ export function PartDetail({
     location.slot &&
     ((!location.parentId && positionLabel?.(location.slot)) ||
       partPositionLabel(location.slot, holderTemplate, language, schema))
+  // A proposal takes no changes before it is confirmed.
+  const actions = !!onChange && !selection.historical && confirmed(row)
   const typeLabel = partTypeLabel(schema, row, language)
   const types = componentTypeMap(schema)
+  // A retired or consumed part has left service: it takes no work.
+  const ended = location.state === 'retired' || location.state === 'consumed'
   const age = row.age && formatPartAge(row.age, zone, t)
+  const { record, edit } = careActions(row, onChange, onCare)
+
   return (
     <article className="min-w-0 space-y-3">
       {onClose && !beside && (
@@ -149,6 +176,16 @@ export function PartDetail({
               .join(' · ')}
           </span>
         )}
+      </div>
+      <div className="space-y-3 pt-1">
+        <PartMaintenance
+          heading
+          value={maintenance ?? { tasks: [] }}
+          onCreate={actions && !ended ? () => onChange?.('interval', row) : undefined}
+          onRecord={actions ? record : undefined}
+          onEdit={actions && onCare ? edit : undefined}
+        />
+        <p className="text-xs text-neutral-600 dark:text-neutral-400">{t('workshop.parts.todayState')}</p>
       </div>
     </article>
   )

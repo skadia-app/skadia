@@ -13,6 +13,7 @@ import type {
 } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { PartDetail, type PartDetailProps } from './PartDetail'
+import { PartMaintenance } from './PartMaintenance'
 import { useWorkshopSelection } from './selection'
 
 const hooks = vi.hoisted(() => ({ workshop: vi.fn() }))
@@ -200,6 +201,148 @@ it('announces loading instead of an empty detail', () => {
   hooks.workshop.mockReturnValue({ data: undefined, isError: false })
   show()
   expect(screen.getByRole('status').textContent).toMatch(/loading parts/i)
+})
+
+it('keeps interval figures, capped progress and the state wording readable without colour', async () => {
+  const create = vi.fn()
+  const open = vi.fn()
+  const user = userEvent.setup()
+  const { rerender } = render(
+    <PartMaintenance
+      onCreate={create}
+      value={{
+        tasks: [
+          {
+            id: 'a',
+            label: 'Replace tire',
+            state: 'overdue',
+            interval: 'every 500 km',
+            detail: '20 km overdue',
+            ratio: 1.4,
+          },
+          { id: 'b', label: 'Inspect tread', state: 'warning', interval: 'every 30 h', ratio: 0.9, onOpen: open },
+          { id: 'c', label: 'Tread depth', state: 'measurement' },
+          { id: 'd', label: 'Check pressure', state: 'unknown', ratio: Number.NaN },
+        ],
+      }}
+    />,
+  )
+  expect(screen.getByText('20 km overdue')).toBeTruthy()
+  expect(screen.getByText('· every 500 km')).toBeTruthy()
+  expect(screen.getByText('Due soon')).toBeTruthy()
+  expect(screen.getByText('Measurement warning')).toBeTruthy()
+  expect(screen.getByText('Unknown status')).toBeTruthy()
+  const bars = screen.getAllByRole('progressbar')
+  expect(bars.map(bar => bar.getAttribute('aria-label'))).toEqual(['Replace tire', 'Inspect tread'])
+  expect(bars[0].getAttribute('aria-valuenow')).toBe('100')
+  expect((bars[0].firstElementChild as HTMLElement).style.width).toBe('100%')
+  expect(bars[0].getAttribute('aria-valuetext')).toMatch(/Overdue/)
+  expect(bars[1].getAttribute('aria-valuenow')).toBe('90')
+  await user.click(screen.getByRole('button', { name: 'Inspect tread' }))
+  expect(open).toHaveBeenCalledOnce()
+  expect(screen.queryByText(/no regular maintenance planned/i)).toBeNull()
+
+  rerender(<PartMaintenance heading onCreate={create} value={{ tasks: [], hasRecurring: false }} />)
+  expect(screen.getByText(/no regular maintenance planned/i)).toBeTruthy()
+  screen.getByRole('button', { name: /plan maintenance/i }).focus()
+  await user.keyboard('{Enter}')
+  expect(create).toHaveBeenCalledOnce()
+
+  rerender(<PartMaintenance heading value={{ tasks: [], hasRecurring: false }} />)
+  expect(screen.getByText(/no regular maintenance planned/i)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /plan maintenance/i })).toBeNull()
+})
+
+const tread = {
+  id: 'tread-series',
+  operationId: 'op-series',
+  target: { kind: 'part', id: 'tire' },
+  name: 'Tread depth',
+  key: 'tread',
+  unit: 'mm',
+  direction: 'decreasing' as const,
+  limit: 2,
+}
+const inspect = {
+  id: 'check',
+  target: { kind: 'part', id: 'tire' },
+  name: 'Inspect tread',
+  start: mountedFirst,
+  zone: 'UTC',
+  conditions: [{ metric: 'distance_m' as const, limit: 500000 }],
+}
+const cared: WorkshopRow = {
+  ...tire,
+  care: {
+    tasks: null,
+    forecasts: null,
+    definitions: [inspect],
+    series: [tread],
+    measurements: [
+      {
+        ...tread,
+        latest: { id: 'p2', seriesId: tread.id, at: day('2026-05-20'), order: 2, value: 2.3 },
+        warning: false,
+      },
+    ],
+  },
+}
+it('records and edits each interval and measurement from links below its bar', async () => {
+  respond(cared)
+  const onChange = vi.fn()
+  const onCare = vi.fn()
+  const user = userEvent.setup()
+  show('', {
+    onChange,
+    onCare,
+    maintenance: {
+      tasks: [
+        { id: 'check', label: 'Inspect tread', state: 'due', kind: 'maintenance', ratio: 1 },
+        { id: 'tread-series', label: 'Tread depth', state: 'measurement', kind: 'measurement' },
+        { id: 'chains', label: 'Rotation', state: 'upcoming', kind: 'rotation' },
+      ],
+    },
+  })
+  expect(screen.getByRole('heading', { name: 'Maintenance plan' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Log maintenance for Inspect tread' }))
+  expect(onChange).toHaveBeenLastCalledWith('service', expect.objectContaining({ name: 'Front tire' }), 'check')
+  await user.click(screen.getByRole('button', { name: 'Edit Inspect tread' }))
+  expect(onCare).toHaveBeenLastCalledWith({ kind: 'task', target: tire.target, task: inspect })
+  await user.click(screen.getByRole('button', { name: 'Record a reading for Tread depth' }))
+  expect(onCare).toHaveBeenLastCalledWith({ kind: 'point', target: tire.target, seriesId: 'tread-series' })
+  await user.click(screen.getByRole('button', { name: 'Edit Tread depth' }))
+  expect(onCare).toHaveBeenLastCalledWith({ kind: 'series', target: tire.target, series: tread })
+  // A rotation is managed with its group, not from the part.
+  expect(screen.queryByRole('button', { name: 'Edit Rotation' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Plan maintenance' }))
+  expect(onChange).toHaveBeenLastCalledWith('interval', expect.objectContaining({ name: 'Front tire' }))
+})
+
+it('shows the reminders of a part that left the list it was opened from', () => {
+  const stored: WorkshopRow = {
+    ...cared,
+    today: { ...tire.today, state: 'stored', gearId: undefined, position: undefined, slot: undefined, free: true },
+    care: {
+      ...cared.care!,
+      measurements: [],
+      tasks: [
+        {
+          id: 'check',
+          target: tire.target,
+          oneOff: false,
+          since: mountedFirst,
+          state: 'overdue',
+          primary: 0,
+          conditions: [{ metric: 'elapsed_days', limit: 30, minimum: 80, maximum: 80, complete: true }],
+        },
+      ] as never,
+    },
+  }
+  respond(stored)
+  // The list held the part while it was mounted; after the swap it brings no maintenance along.
+  show('', { maintenance: undefined })
+  expect(screen.getByText('Inspect tread')).toBeTruthy()
+  expect(screen.getByText(/50 days over/i)).toBeTruthy()
 })
 
 it('shows the age of a tire and the date it counts from', () => {
