@@ -192,10 +192,12 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 		return nil, nil, nil, nil, 0, fmt.Errorf("batch endpoint load: %w", err)
 	}
 
+	source := effortSource{activityID: activityID, userID: userID, sportType: sportType, subType: subType, gearID: gearID, stream: gpsStream}
+
 	for _, cand := range candidates {
 		// Lap segments: use crossing detection instead of sub-track matching
 		if cand.SegmentType == "lap" {
-			lapEfforts, count := matchLapSegment(activityID, userID, sportType, subType, gearID, &cand, gpsStream)
+			lapEfforts, count := matchLapSegment(source, cand)
 			allEfforts = append(allEfforts, lapEfforts...)
 			matchCount += count
 			if count > 0 {
@@ -261,43 +263,13 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 				continue
 			}
 
-			// 7. Compute elapsed time
-			startTime := subTrack[0].Time
-			endTime := subTrack[len(subTrack)-1].Time
-			elapsedS := int(endTime.Sub(startTime).Seconds())
-			if elapsedS < minSegmentEffortTimeS {
+			// 7. Elapsed time
+			if elapsedSeconds(gpsStream, trav.startIdx, trav.endIdx) < minSegmentEffortTimeS {
 				continue
 			}
 
-			// 8+9. In-memory metrics from GPS stream (no DB round-trip).
-			avgSpeed, avgHR, avgPower, elevGain := computeEffortMetrics(gpsStream, trav.startIdx, trav.endIdx)
-
-			// 9. Compute distance for this effort.
-			distM := estimateSubTrackLength(subTrack)
-			var distPtr *float64
-			if distM > 0 {
-				distPtr = &distM
-			}
-
-			effort := &model.SegmentEffort{
-				SegmentID:        cand.SegmentID,
-				SegmentVersionID: cand.VersionID,
-				ActivityID:       activityID,
-				UserID:           userID,
-				StartedAt:        startTime,
-				ElapsedTimeS:     elapsedS,
-				IsReverse:        trav.isReverse,
-				SportType:        sportType,
-				SubType:          subType,
-				GearID:           gearID,
-				AvgSpeedMs:       avgSpeed,
-				AvgHeartRate:     avgHR,
-				AvgPowerW:        avgPower,
-				DistanceM:        distPtr,
-				ElevationGainM:   elevGain,
-			}
-			database.ApplyCandidateEligibilityToEffort(effort, cand)
-
+			// 8. In-memory metrics from GPS stream (no DB round-trip).
+			effort := source.effort(cand, trav.startIdx, trav.endIdx, trav.isReverse)
 			allEfforts = append(allEfforts, effort)
 			matchedSegmentIDs[cand.SegmentID] = struct{}{}
 			matchCount++
@@ -305,7 +277,7 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 				"activity_id", activityID,
 				"segment_id", cand.SegmentID,
 				"hausdorff_m", hausdorffM,
-				"elapsed_s", elapsedS,
+				"elapsed_s", effort.ElapsedTimeS,
 				"is_reverse", trav.isReverse)
 		}
 	}
@@ -325,6 +297,46 @@ func collectSegmentEfforts(ctx context.Context, db *database.DB, activityID, use
 	}
 
 	return allEfforts, checkpointMatches, matchedSegmentIDs, candidateSegmentIDs, matchCount, nil
+}
+
+// effortSource is the activity that efforts are taken from.
+type effortSource struct {
+	activityID, userID string
+	sportType, subType string
+	gearID             *string
+	stream             []database.GPSStreamPoint
+}
+
+// effort is the ride over a segment between two points of the stream, both included.
+func (a effortSource) effort(cand database.CandidateSegment, startIdx, endIdx int, isReverse bool) *model.SegmentEffort {
+	avgSpeed, avgHR, avgPower, elevGain := computeEffortMetrics(a.stream, startIdx, endIdx)
+	var distance *float64
+	if distM := estimateSubTrackLength(a.stream[startIdx : endIdx+1]); distM > 0 {
+		distance = &distM
+	}
+	effort := &model.SegmentEffort{
+		SegmentID:        cand.SegmentID,
+		SegmentVersionID: cand.VersionID,
+		ActivityID:       a.activityID,
+		UserID:           a.userID,
+		StartedAt:        a.stream[startIdx].Time,
+		ElapsedTimeS:     elapsedSeconds(a.stream, startIdx, endIdx),
+		IsReverse:        isReverse,
+		SportType:        a.sportType,
+		SubType:          a.subType,
+		GearID:           a.gearID,
+		AvgSpeedMs:       avgSpeed,
+		AvgHeartRate:     avgHR,
+		AvgPowerW:        avgPower,
+		DistanceM:        distance,
+		ElevationGainM:   elevGain,
+	}
+	database.ApplyCandidateEligibilityToEffort(effort, cand)
+	return effort
+}
+
+func elapsedSeconds(stream []database.GPSStreamPoint, startIdx, endIdx int) int {
+	return int(stream[endIdx].Time.Sub(stream[startIdx].Time).Seconds())
 }
 
 // traversal represents a detected pass through a segment.
@@ -503,12 +515,8 @@ const lapMinGapM = 100.0 // minimum GPS distance between two crossings
 // It finds all GPS points within lapFinishProximityM of the finish_point stored in
 // segment_type_meta, groups them into crossing events separated by lapMinGapM,
 // and creates one segment_effort per crossing pair.
-func matchLapSegment(
-	activityID, userID, sportType, subType string,
-	gearID *string,
-	cand *database.CandidateSegment,
-	gpsStream []database.GPSStreamPoint,
-) ([]*model.SegmentEffort, int) {
+func matchLapSegment(source effortSource, cand database.CandidateSegment) ([]*model.SegmentEffort, int) {
+	gpsStream := source.stream
 	// Extract finish_point from segment_type_meta
 	finishLat, finishLng, ok := extractFinishPoint(cand.TypeMeta)
 	if !ok {
@@ -532,49 +540,15 @@ func matchLapSegment(
 	for i := 1; i < len(crossings); i++ {
 		startIdx := crossings[i-1]
 		endIdx := crossings[i]
-		subTrack := gpsStream[startIdx : endIdx+1]
-
-		startTime := subTrack[0].Time
-		endTime := subTrack[len(subTrack)-1].Time
-		elapsedS := int(endTime.Sub(startTime).Seconds())
-		if elapsedS < minSegmentEffortTimeS {
+		if elapsedSeconds(gpsStream, startIdx, endIdx) < minSegmentEffortTimeS {
 			continue
 		}
-
-		// In-memory metrics from GPS stream (no DB round-trip).
-		avgSpeed, avgHR, avgPower, elevGain := computeEffortMetrics(gpsStream, startIdx, endIdx)
-
-		// Compute distance for this lap effort.
-		distM := estimateSubTrackLength(subTrack)
-		var distPtr *float64
-		if distM > 0 {
-			distPtr = &distM
-		}
-
-		effort := &model.SegmentEffort{
-			SegmentID:        cand.SegmentID,
-			SegmentVersionID: cand.VersionID,
-			ActivityID:       activityID,
-			UserID:           userID,
-			StartedAt:        startTime,
-			ElapsedTimeS:     elapsedS,
-			IsReverse:        false, // laps have no direction concept
-			SportType:        sportType,
-			SubType:          subType,
-			GearID:           gearID,
-			AvgSpeedMs:       avgSpeed,
-			AvgHeartRate:     avgHR,
-			AvgPowerW:        avgPower,
-			DistanceM:        distPtr,
-			ElevationGainM:   elevGain,
-		}
-		database.ApplyCandidateEligibilityToEffort(effort, *cand)
-		efforts = append(efforts, effort)
+		efforts = append(efforts, source.effort(cand, startIdx, endIdx, false)) // laps have no direction concept
 	}
 
 	count := len(efforts)
 	if count > 0 {
-		slog.Info("lap segment matched", "activity_id", activityID,
+		slog.Info("lap segment matched", "activity_id", source.activityID,
 			"segment_id", cand.SegmentID, "laps", count)
 	}
 	return efforts, count
