@@ -141,11 +141,26 @@ func TestGarminGearNotes(t *testing.T) {
 			t.Errorf("%s: notes %v, want %v", step, got, want)
 		}
 	}
-	retired := future.Format(time.DateOnly)
-	want("first import", notes(), map[string]string{importutil.ReviewNewActivity: past.Format(time.DateOnly), importutil.ReviewInactiveGear: retired})
+	// The notes name the calendar day of the stored activity, which is not the
+	// one in UTC around midnight.
+	day := func(start time.Time) string {
+		t.Helper()
+		var id string
+		if err := db.Pool.QueryRow(ctx, `SELECT id::text FROM activities WHERE user_id=$1 AND started_at=$2`, userID, start).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		d, err := db.ActivityDay(ctx, userID, id, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	first := notes()
+	recorded, retired := day(past), day(future)
+	want("first import", first, map[string]string{importutil.ReviewNewActivity: recorded, importutil.ReviewInactiveGear: retired})
 	want("again", notes(), map[string]string{importutil.ReviewInactiveGear: retired})
 	if _, err := db.Pool.Exec(ctx, `DELETE FROM workshop_assignment_reviews WHERE user_id=$1`, userID); err != nil {
 		t.Fatal(err)
 	}
-	want("known activity", notes(), map[string]string{importutil.ReviewKnownActivity: past.Format(time.DateOnly), importutil.ReviewInactiveGear: retired})
+	want("known activity", notes(), map[string]string{importutil.ReviewKnownActivity: recorded, importutil.ReviewInactiveGear: retired})
 }
