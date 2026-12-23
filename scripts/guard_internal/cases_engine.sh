@@ -4308,21 +4308,26 @@ else
     echo "SKIP: negative control of filename-templates ($OLD_REF already carries .githooks/filename-templates.allow)"
 fi
 
-# Exercise the complete pull request body, including the disclosure and
-# trailer. Wording can warn, but a private value must stop delivery.
+# Exercise the complete pull request body, including the trailer. The template
+# itself raises no wording warning. Wording can warn, but a private value must
+# stop delivery.
 ept_body=$(git -C "$REPO_ROOT" show HEAD:.github/pull_request_template.md) || exit 2
 ept_title="feat: add the view"
 for ept_form in blank filled; do
     if [ "$ept_form" = filled ]; then
-        ept_body=${ept_body/__________/"Zz Tool ($AGENT_B)"}
-        ept_body+=$'\n\n'"Assisted-by: Zz Tool ($AGENT_B)"
+        case $ept_body in *"Assisted-by: <Tool> (<Model>)"*) ok ;; *) bad "template: trailer placeholder" ;; esac
+        ept_body=${ept_body/"<Tool> (<Model>)"/"Zz Tool ($AGENT_B)"}
+        ept_body="See $WF_WORD, written with $AGENT_B."$'\n\n'"$ept_body"
     fi
     gg "$GR" "$TMP/in.none" pr create -t "$ept_title" -b "$ept_body"
     passes "template: $ept_form"
     same_args "template: $ept_form" pr create -t "$ept_title" -b "$ept_body"
-    expect_out "[workflow-wording] argument 6: workflow term:" "template: $ept_form checklist warning"
     if [ "$ept_form" = filled ]; then
-        expect_out "[agent-model] argument 6: agent/model name:" "template: disclosure warning"
+        expect_out "[workflow-wording] argument 6: workflow term:" "template: workflow warning"
+        expect_count 1 '\[agent-model\] argument 6: agent/model name:' "template: agent name warning, trailer exempt"
+    else
+        expect_no_out "[workflow-wording]" "template: no workflow warning when blank"
+        expect_no_out "[agent-model]" "template: no agent name warning when blank"
     fi
     pp_tmp_empty "$GR" "template: $ept_form"
 done

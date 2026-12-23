@@ -1,43 +1,26 @@
 name: Bug report
-description: Report a defect in code, container build, or runtime behaviour.
-title: "Bug: "
+description: Something does not work as it should.
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        For SECURITY vulnerabilities — do NOT use this form. See SECURITY.md
-        for the private-disclosure path.
+        Issues are public. Remove names, places, GPS data, tokens and passwords from text, logs, files and screenshots.
+        Report security problems [privately](https://github.com/skadia-app/skadia/security/advisories/new) instead.
 
   - type: textarea
     id: what-happened
     attributes:
-      label: What happened
-      description: Describe the actual behaviour you observed.
-    validations:
-      required: true
-
-  - type: textarea
-    id: what-expected
-    attributes:
-      label: What you expected
-      description: What should have happened instead?
+      label: What happened?
+      description: What did you see, and what did you expect instead? Screenshots help.
     validations:
       required: true
 
   - type: textarea
     id: repro
     attributes:
-      label: How to reproduce
-      description: |
-        Step-by-step instructions. Include input data shapes if relevant
-        (synthetic FIT/GPX, OAuth flow, browser actions, etc.). Exact
-        endpoint URLs, example payloads, and the smallest possible
-        reproduction help triage move fastest.
-      value: |
-        1.
-        2.
-        3.
+      label: How can it be reproduced?
+      description: List the steps. If it happens only sometimes or you cannot repeat it, say so.
     validations:
       required: true
 
@@ -45,48 +28,42 @@ body:
     id: version
     attributes:
       label: Skadia version
-      description: Commit SHA or release tag.
-      placeholder: e.g. abc1234 or v0.1.0
+      description: Shown in the settings under "About Skadia". If you cannot open them, run `git rev-parse --short HEAD` in the Skadia folder.
+      placeholder: e.g. 1a2b3c4d5e6f
     validations:
       required: true
 
   - type: dropdown
-    id: deployment
+    id: installation
     attributes:
-      label: Deployment shape
+      label: How does Skadia run?
       options:
-        - docker compose (default)
-        - bare-metal / systemd
-        - dev mode (npm run dev / go run)
-        - other (describe in additional context)
+        - Linux with Docker
+        - Linux with Podman
+        - Windows with WSL2
+        - Windows with Git Bash
+        - Development setup
+        - Something else (describe below)
+        - I do not know
     validations:
       required: true
 
   - type: input
-    id: host-os
-    attributes:
-      label: Host OS + kernel version
-      placeholder: e.g. Fedora 43, kernel 6.19.12 / Ubuntu 24.04 / Debian 13
-
-  - type: input
     id: browser
     attributes:
-      label: Browser (if frontend bug)
-      placeholder: e.g. Firefox 132 / Chromium 130 / Safari 18
+      label: Browser and device
+      description: Only for problems in the web interface.
+      placeholder: e.g. Firefox on Android
 
   - type: textarea
     id: logs
     attributes:
-      label: Logs / output
-      description: |
-        Relevant log lines, error messages, stack traces. Redact tokens
-        and personal data before pasting.
+      label: Logs
+      description: Error messages, or the output of `./scripts/compose.sh logs --tail 200 api`.
       render: text
 
   - type: textarea
     id: additional
     attributes:
-      label: Additional context
-      description: |
-        Anything else: related issues, recent config changes, third-party
-        platforms involved (Garmin/Strava/Komoot import), etc.
+      label: Anything else?
+      description: For example the operating system, recent changes to your setup, or the file format or service you imported from.

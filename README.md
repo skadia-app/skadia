@@ -29,7 +29,7 @@ Skadia is a self-hosted platform for sports activities, training analytics, maps
 
 Alongside activity and health analytics, Skadia automatically groups simultaneous multi-device recordings and lets you fuse their best sensor streams reversibly, automates tagging and gear assignment through a rules engine with dry-run previews, and detects and subtracts mechanical lifts. Locally on your server, it runs offline maps, outdoor route planning, and OpenStreetMap enrichment that detects passed summits and passes and breaks down tracks by surface, way type, forest coverage, and trail difficulty (SAC, MTB, via ferrata). An optional AI assistant (local or via an external LLM endpoint) can query and analyze your data, preview routes, and apply tool-assisted changes with confirmation. Skadia supports single- and multi-user setups with a web interface in five languages (`de`, `en`, `fr`, `it`, `es`).
 
-> **Status:** Active pre-release development. Prebuilt container images are not yet published, and public long-form documentation is still being prepared. Review `.env.example` and backup settings before storing production data.
+> **Status:** Active pre-release development. Prebuilt container images are not yet published, and public long-form documentation is still being prepared. Review `.env.example` and backup settings before storing production data. Expect security problems at this stage: keep Skadia off the public internet and give access only to people you trust.
 
 ---
 
@@ -137,7 +137,7 @@ Open the URL shown at the end of `./scripts/setup.sh` (by default `http://localh
 - **Local S3 via Garage:** If you choose *Local S3 via Garage* as storage, the wizard offers to initialize Garage at the end. If you skip that, run `./scripts/init-garage.sh --start` before `./scripts/compose.sh up`, otherwise the API cannot start.
 - **Admin account:** When the wizard creates the admin account, sign in with the **email address** you entered, not the username. Without an admin account from the wizard, the first account registered in the browser becomes the administrator. If the admin settings in `.env` are invalid, the API does not start and logs the reason.
 - **First build:** Prebuilt container images are not yet published, so the first `--build` compiles the web app and API locally (plus geospatial tools, and PyTorch if the ML service is enabled). Expect several minutes and multiple GB of downloaded base images and packages.
-- **Access from other machines:** By default Skadia only listens on `127.0.0.1`. For LAN or internet access, choose the server mode in `./scripts/setup.sh`: a public domain with HTTPS via Let's Encrypt, plain HTTP on port 80 for a trusted local network, or your own reverse proxy in front of Skadia.
+- **Access from other machines:** By default Skadia only listens on `127.0.0.1`. For LAN or internet access, choose the server mode in `./scripts/setup.sh`: a public domain with HTTPS via Let's Encrypt, plain HTTP on port 80 for a trusted local network, or your own reverse proxy in front of Skadia. Making Skadia reachable from the internet is not recommended at this stage, see [SECURITY.md](SECURITY.md).
 - **Ports and memory:** If port `8080` is taken, the wizard offers a free port and updates the URLs. It also picks PostgreSQL memory defaults from the detected RAM; see [Resource Usage](#resource-usage).
 - **First geodata region (optional):** Open **Settings -> Admin -> Geodata** to add a region for local maps, routing, elevation, and OSM enrichment. Start with a small region first, as larger areas are resource-intensive and can take hours to import. Activities imported before adding a region can be enriched afterwards via **Workshop -> Reprocess**.
 - `./scripts/compose.sh` runs Compose with the runtime and settings chosen during setup; use it for all later Compose commands.
@@ -300,7 +300,7 @@ For local ML service development, copy `docker-compose.override.example.yml` to 
 - [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md): Recognized recording devices, sensors, smart trainers, and FIT developer apps
 - [CHANGELOG.md](CHANGELOG.md): Detailed change history
 - [CONTRIBUTING.md](CONTRIBUTING.md): Development workflow, hooks, and pull-request conventions
-- [SECURITY.md](SECURITY.md): Security scope and private vulnerability reporting
+- [SECURITY.md](SECURITY.md): Security status and private vulnerability reporting
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): Upstream licenses, runtime images, and data-source attributions
 
 For questions use GitHub Discussions, for bugs and feature requests open a GitHub Issue, and for security vulnerabilities follow [SECURITY.md](SECURITY.md).
