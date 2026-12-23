@@ -735,8 +735,9 @@ func ImportCoverageTableNamesForGDPRGuard() map[string]bool {
 	}
 	for _, table := range []string{
 		"workshop_requests", "workshop_operations", // restored as one journal after reference resolution
-		"users",      // data/profile.json is handled by runPhase1.
-		"user_files", // metadata plus blobs are handled by importAllFiles.
+		"workshop_takeover_checks", // restored with the journal it describes
+		"users",                    // data/profile.json is handled by runPhase1.
+		"user_files",               // metadata plus blobs are handled by importAllFiles.
 	} {
 		covered[table] = true
 	}

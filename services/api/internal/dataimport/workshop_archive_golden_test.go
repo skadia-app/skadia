@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -81,5 +83,54 @@ func TestWorkshopRestoreArchiveV1Fixture(t *testing.T) {
 	}
 	if want["identities"] == 0 || want["costOperations"] == 0 || want["merges"] == 0 {
 		t.Fatalf("fixture lost its coverage: %v", want)
+	}
+}
+
+// The summary of the switch returns with the history. It refers to nothing
+// in the source account, and a damaged one never holds the history back.
+func TestWorkshopRestoreTakeoverSummary(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	for name, tc := range map[string]struct {
+		summary string
+		want    bool
+	}{
+		"complete": {`[{"outcome":"activated","checked_at":"2025-03-01T10:00:00Z","zone":"Europe/Paris","zone_source":"profile",
+ "reconciliation":{"at":"2025-03-01T10:00:00Z","before":{"gear":2},"after":{"gear":2},"conflicts":1,"readings":[{"reference":{"id":"source"}}]}}]`, true},
+		"without comparison": {`[{"outcome":"activated","checked_at":"2025-03-01T10:00:00Z"}]`, false},
+		"damaged":            {`[{"reconciliation":3}]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "workshop_archive_v1"))); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "data", "workshop_takeover_checks.json"), []byte(tc.summary), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			owner := createTestUser(t, pool)
+			result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: NewDirSource(dir), TargetUserID: owner})
+			if err != nil || result.WorkshopNotice != "" {
+				t.Fatalf("restore: %v %+v", err, result)
+			}
+			view, err := (&database.DB{Pool: pool}).WorkshopView(ctx, owner, database.WorkshopQuery{})
+			if err != nil || !view.Activated {
+				t.Fatalf("history not restored: %v", err)
+			}
+			got := view.Takeover
+			if !tc.want {
+				if got.Reconciliation != nil || got.CheckedAt != nil {
+					t.Fatalf("summary %+v", got)
+				}
+				return
+			}
+			if got.Reconciliation == nil || got.Reconciliation.Before.Gear != 2 || got.Reconciliation.Conflicts != 1 || got.Zone != "Europe/Paris" || got.ZoneSource != "profile" {
+				t.Fatalf("summary %+v", got)
+			}
+			var stored string
+			if err := pool.QueryRow(ctx, `SELECT reconciliation::text FROM workshop_takeover_checks WHERE user_id=$1`, owner).Scan(&stored); err != nil || strings.Contains(stored, "readings") {
+				t.Fatalf("stored %s: %v", stored, err)
+			}
+		})
 	}
 }

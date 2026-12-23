@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -125,6 +127,37 @@ type WorkshopTakeoverCosts struct {
 	CurrencyAmounts int    `json:"currencyAmounts,omitempty"`
 	GearPayers      int    `json:"gearPayers,omitempty"`
 	StockPayers     int    `json:"stockPayers,omitempty"`
+}
+
+// WorkshopTakeoverSummary is the archived row of an automatic switch. The
+// names are the columns of workshop_takeover_checks.
+type WorkshopTakeoverSummary struct {
+	CheckedAt  time.Time `json:"checked_at"`
+	Zone       string    `json:"zone"`
+	ZoneSource string    `json:"zone_source"`
+	// Reconciliation leaves out the stored readings, whose references are
+	// those of the source account; nothing shows them after the switch.
+	Reconciliation *WorkshopTakeoverReconciliation `json:"reconciliation"`
+}
+
+// RestoreWorkshopTakeoverSummary stores the summary of the switch with a
+// journal restored in the same transaction. It reports false when the
+// journal did not switch the account or the archive holds no comparison.
+func RestoreWorkshopTakeoverSummary(ctx context.Context, tx pgx.Tx, userID string, s WorkshopTakeoverSummary) (bool, error) {
+	if s.Reconciliation == nil || s.CheckedAt.IsZero() {
+		return false, nil
+	}
+	reconciliation, err := json.Marshal(s.Reconciliation)
+	if err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO workshop_takeover_checks(user_id,outcome,checked_at,zone,zone_source,reconciliation)
+ SELECT $1::uuid,'activated',$2,$3,$4,$5 WHERE `+workshopActiveSQL("$1::uuid")+`
+ ON CONFLICT (user_id) DO NOTHING`, userID, s.CheckedAt, s.Zone, s.ZoneSource, reconciliation)
+	if err != nil {
+		return false, fmt.Errorf("restore workshop takeover summary: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func summarizeLegacyCostDefaults(defaults []workshop.LegacyCostDefault) *WorkshopTakeoverCosts {

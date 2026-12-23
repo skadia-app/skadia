@@ -177,10 +177,14 @@ func (e *Engine) restoreWorkshopJournal(ctx context.Context, input ImportInput, 
 		if err != nil {
 			return err
 		}
+		summary, err := restoreTakeoverSummary(ctx, tx, archive, input.TargetUserID, result)
+		if err != nil {
+			return err
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
-		result.EntitiesImported += len(history) + len(requests)
+		result.EntitiesImported += len(history) + len(requests) + summary
 		result.warnAligned(aligned)
 		return nil
 	})
@@ -291,6 +295,28 @@ func remapArchivedJournal(ctx context.Context, tx pgx.Tx, userID string, entries
 		history = append(history, op)
 	}
 	return history, restoreTakeoverPartNumbers(ctx, tx, userID, history)
+}
+
+// restoreTakeoverSummary restores what the switch to the restored history
+// compared. The history is complete without it, so a summary the archive
+// holds damaged only leaves a warning.
+func restoreTakeoverSummary(ctx context.Context, tx pgx.Tx, archive *workshopArchive, userID string, result *ImportResult) (int, error) {
+	summaries, err := readCompleteTable[database.WorkshopTakeoverSummary](archive, "workshop_takeover_checks")
+	if err == nil && len(summaries) > 1 {
+		err = errors.New("more than one summary")
+	}
+	if err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("workshop takeover summary not restored: %v", err))
+		return 0, nil
+	}
+	if len(summaries) == 0 {
+		return 0, nil
+	}
+	restored, err := database.RestoreWorkshopTakeoverSummary(ctx, tx, userID, summaries[0])
+	if err != nil || !restored {
+		return 0, err
+	}
+	return 1, nil
 }
 
 // A converted row is deliberately hidden from inventory and retained only
