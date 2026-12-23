@@ -8502,12 +8502,35 @@
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
-      "undoTitle": "Annuler le dernier point",
-      "undo": "Annuler",
-      "clearConfirm": "Supprimer tous les points ?",
       "clearTitle": "Supprimer tous les points",
-      "doubleClickHint": "Double-clic pour fermer la ligne",
-      "resetTitle": "Réinitialiser à l’état enregistré"
+      "undo": "Annuler",
+      "redo": "Rétablir",
+      "undoStep": "Annuler : {{step}}",
+      "redoStep": "Rétablir : {{step}}",
+      "finish": "Terminé",
+      "selectedPoint": "Point sélectionné",
+      "round": "Arrondi",
+      "corner": "Angle",
+      "roundTitle": "Point arrondi : la ligne le traverse en douceur",
+      "cornerTitle": "Point d’angle : la ligne tourne net ici",
+      "deletePoint": "Supprimer le point",
+      "hints": {
+        "empty": "Clique sur la carte pour placer le premier point.",
+        "drawing": "Clique pour ajouter d’autres points. Entrée, un double-clic ou « Terminé » met fin au tracé.",
+        "editing": "Fais glisser les points ou déplace-les avec les flèches du clavier. Un clic sur la ligne insère un point.",
+        "full": "Il n’est pas possible de placer plus de {{max}} points."
+      },
+      "steps": {
+        "add": "point placé",
+        "insert": "point inséré",
+        "move": "point déplacé",
+        "delete": "point supprimé",
+        "round": "point arrondi",
+        "corner": "angle défini",
+        "reverse": "sens inversé",
+        "clear": "tous les points supprimés"
+      },
+      "continue": "Continuer le tracé"
     },
     "track": {
       "brushHint": "· Glisser la brosse = sélection · Déplacer = position · Défiler = zoom",
@@ -8528,8 +8551,7 @@
     },
     "common": {
       "reverseDirection": "Inverser le sens",
-      "reverse": "Inverser",
-      "reset": "Reset"
+      "reverse": "Inverser"
     },
     "climbTypes": {
       "standard": "Plat/Mixte",

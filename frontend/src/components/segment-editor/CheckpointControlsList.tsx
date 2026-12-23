@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CheckpointControl } from '@/api/segments'
 import ZoneEditor, { type ZoneData } from '@/components/ZoneEditor'
+import { EDIT_COLOR } from './editorColors'
 
 export function CheckpointControlsList(props: {
   controls: CheckpointControl[]
@@ -25,7 +26,10 @@ export function CheckpointControlsList(props: {
               className="rounded-md border border-neutral-200 dark:border-neutral-700"
             >
               <div className="flex items-center gap-2 px-2 py-1.5">
-                <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-orange-100 text-xs font-semibold text-orange-800 dark:bg-orange-950 dark:text-orange-200">
+                <span
+                  className="flex h-6 min-w-6 items-center justify-center rounded-full border-2 bg-white text-xs font-semibold text-neutral-900"
+                  style={{ borderColor: EDIT_COLOR }}
+                >
                   {index === 0
                     ? t('segmentEditor.checkpoint.startShort')
                     : index === props.controls.length - 1

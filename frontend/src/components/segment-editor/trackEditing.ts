@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import { haversineM } from '@/lib/geoUtils'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
+import { EDIT_COLOR } from './editorColors'
+import { editLineLayers } from './editorLayers'
 import type { TrackPoint } from './TrackModeBottomBar'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
@@ -17,12 +19,12 @@ export function useSegmentTrackState(trackPoints: TrackPoint[]) {
 
   // ── Hover-index: driven by TrackModeBottomBar chart hover ────────────────
   // Null = no hover; a number = index into editedTrackPoints.
-  // The MapLibre hover-point layer reads this to place the orange circle marker.
+  // The MapLibre hover-point layer reads this to place the circle marker.
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
 
   const initialRange = useMemo<[number, number]>(() => [0, Math.max(0, trackPoints.length - 1)], [trackPoints.length])
   const [range, setRange] = useState<[number, number]>(initialRange)
-  // hasUserSelection: false = no orange sub-segment layer rendered (e.g. after Reset).
+  // hasUserSelection: false = no highlighted sub-segment layer rendered (e.g. after Reset).
   // Becomes true on first map click-to-place or drag/brush interaction.
   const [hasUserSelection, setHasUserSelection] = useState(false)
 
@@ -72,7 +74,7 @@ export function useSegmentTrackMap(
     const map = mapRef.current
     if (!map || mode !== 'track') return
     if (styleVersion === 0) return
-    // No orange sub-segment when hasUserSelection is false (e.g. after Reset).
+    // No highlighted sub-segment when hasUserSelection is false (e.g. after Reset).
     if (!hasUserSelection) {
       const src = map.getSource('segment-preview') as maplibregl.GeoJSONSource | undefined
       if (src) {
@@ -93,14 +95,9 @@ export function useSegmentTrackMap(
       src.setData(geom)
     } else {
       map.addSource('segment-preview', { type: 'geojson', data: geom })
-      map.addLayer({
-        id: 'segment-preview-line',
-        type: 'line',
-        source: 'segment-preview',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        // Highlight the sub-segment in opaque orange with line width 4.
-        paint: { 'line-color': '#F97316', 'line-width': 4, 'line-opacity': 1.0 },
-      })
+      // The arrows of the track also show the direction of the selected section.
+      const arrows = map.getLayer('activity-track-arrows') ? 'activity-track-arrows' : undefined
+      for (const layer of editLineLayers('segment-preview-line', 'segment-preview')) map.addLayer(layer, arrows)
     }
   }, [mapRef, mode, range, editedTrackPoints, hasUserSelection, styleVersion])
 
@@ -137,7 +134,7 @@ export function useSegmentTrackMap(
           source: 'hover-point',
           paint: {
             'circle-radius': 8,
-            'circle-color': '#F97316',
+            'circle-color': EDIT_COLOR,
             'circle-stroke-color': '#ffffff',
             'circle-stroke-width': 2,
             'circle-opacity': 0.95,
