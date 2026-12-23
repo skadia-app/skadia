@@ -3,10 +3,10 @@ package database
 // visibleActivityFilter counts each recording once: it drops the secondaries of
 // a recording group, the hidden sources of a fusion, and the legs of either.
 // The rule itself is the view skadia_activity_recordings, which the ML
-// service reads as well.
+// service reads as well. See CountedActivitySQL for IS NOT DISTINCT FROM.
 const visibleActivityFilter = `EXISTS (
         SELECT 1 FROM skadia_activity_recordings recording
-        WHERE recording.activity_id = a.id AND recording.user_id = a.user_id
+        WHERE recording.activity_id = a.id AND recording.user_id IS NOT DISTINCT FROM a.user_id
           AND NOT recording.is_secondary
     )`
 

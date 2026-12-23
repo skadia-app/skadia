@@ -38,10 +38,14 @@ var countingAreaColumns = [...]string{
 // activity is left out there. The activity row must be aliased as a. The rule
 // itself is the view skadia_counted_activities, which the ML service reads as
 // well.
+//
+// The user is compared with IS NOT DISTINCT FROM so that the planner looks each
+// activity up by its id. With = it may read all activities of the user for each
+// one, if it does not know yet how many there are.
 func CountedActivitySQL(area CountingArea) string {
 	return `EXISTS (
         SELECT 1 FROM skadia_counted_activities counted
-        WHERE counted.activity_id = a.id AND counted.user_id = a.user_id
+        WHERE counted.activity_id = a.id AND counted.user_id IS NOT DISTINCT FROM a.user_id
           AND counted.` + countingAreaColumns[area] + `
     )`
 }
