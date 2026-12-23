@@ -6809,6 +6809,9 @@
       "fact": {
         "status": "Corregir estado",
         "opening": "Registrar un valor inicial",
+        "explain": "Introduce una hora comprobada en {{zone}}. Comprueba los efectos en la vista previa.",
+        "amount": "Valor",
+        "amountUnit": "Valor ({{unit}})",
         "estimated": "Estimado"
       },
       "legacy": {
@@ -6919,6 +6922,8 @@
         "dismissEffect": "El caso se considera resuelto. La rotación, los montajes y las mediciones no cambian. Puedes anularlo en el historial."
       },
       "problems": {
+        "start": "Indica un inicio en el pasado.",
+        "value": "Indica el valor como número a partir de cero.",
         "mounts": "Indica lugar, posición y periodo de cada montaje.",
         "readings": "Elige un valor para cada indicador."
       }

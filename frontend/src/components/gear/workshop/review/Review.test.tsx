@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { WorkshopLegacyConflict, WorkshopPreview, WorkshopView, WorkshopRow } from '@/api/workshop'
 import { legacyPointHelp } from './legacyPoints'
@@ -404,6 +404,55 @@ it('opens the bookings of the equipment a part is mounted on and names that equi
   fireEvent.click(within(row).getByRole('button', { name: 'Buchungen öffnen' }))
   expect(bookings).toHaveBeenCalledWith('trail', 'legacy:gear_components:tyre-purchase')
   expect(history).not.toHaveBeenCalled()
+})
+
+it('asks for an opening balance where the takeover found an invalid stored total', () => {
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        items: [existing],
+        legacyConflicts: [
+          {
+            target: part,
+            record: { kind: 'gear_components', id: part.id },
+            code: 'invalid_total',
+            subject: 'balance',
+            action: 'opening',
+            source: 'gear_components',
+            metric: 'distance_m',
+          },
+        ],
+        counts: { ...view().counts, legacyConflicts: 1 },
+      }),
+    ),
+  )
+  const review = vi.fn()
+  render(<ReviewCenter onReview={review} />)
+  const group = screen.getByText('Ungültiger Gesamtwert nicht übernommen').closest('li') as HTMLElement
+  expect(group).toHaveTextContent('Bis du einen Anfangsstand erfasst, zählt nur die Nutzung aus deinen Aktivitäten.')
+  expect(group).toHaveTextContent('Test chain · Distanz')
+  fireEvent.click(within(group).getByRole('button', { name: 'Anfangsstand erfassen' }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByRole('combobox')).toHaveValue('distance_m')
+  fireEvent.change(within(dialog).getByLabelText('Beginn'), { target: { value: '2026-03-01' } })
+  fireEvent.change(within(dialog).getByLabelText(/^Beginn: Uhrzeit/), { target: { value: '08:00' } })
+  fireEvent.change(within(dialog).getByLabelText('Wert (km)'), { target: { value: '420' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Änderungen prüfen' }))
+  expect(review).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        kind: 'opening',
+        target: part,
+        at: '2026-03-01T07:00:00.000Z',
+        data: { balances: { distance_m: 420_000 }, estimated: false },
+      }),
+    ],
+    expect.any(Function),
+  )
+  // The inputs stay until the change is saved, so that going back from the preview keeps them.
+  expect(within(dialog).getByLabelText('Wert (km)')).toHaveValue('420')
+  act(() => review.mock.lastCall?.[1]())
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('asks to assign the positions of mounted parts in the parts list of the gear', () => {

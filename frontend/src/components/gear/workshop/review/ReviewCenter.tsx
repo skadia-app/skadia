@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   useWorkshopPages,
@@ -12,6 +14,7 @@ import { anchorDrifts } from '../activityAnchors'
 import { linkClass, secondaryClass } from '../controls'
 import { partDate } from '../dates'
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { ReviewFactEditor, type ReviewFact } from './ReviewFactEditor'
 import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
 import { RestoreNotices } from './RestoreNotices'
 import { TakeoverReport } from './TakeoverReport'
@@ -35,6 +38,7 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
   const live = items.data?.pages[0] ?? view
   const hasLegacy = !!live?.counts.legacyConflicts
   const legacy = useWorkshopPages({ view: 'inventory', section: 'legacyConflicts' }, hasLegacy)
+  const [fact, setFact] = useState<ReviewFact>()
   const workshopZone = live?.zone ?? 'UTC'
   const active = live?.activated === true
   const rows = new Map(
@@ -70,7 +74,8 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
 
   /** The step that settles a point, here or on the page that holds it; undefined where only the item itself helps. */
   function settle(issue: WorkshopLegacyConflict) {
-    const { target, action } = issue
+    const { target, metric, action } = issue
+    if (action === 'opening') return () => setFact({ target, metric })
     const open = legacyPointLink(issue, gearOf(target), links)
     return open ?? (action === 'positions' ? () => openTarget(target, links) : undefined)
   }
@@ -155,6 +160,18 @@ export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZon
         !anchors.length &&
         !restores.length &&
         !moreCases && <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('workshop.review.empty')}</p>}
+      {fact &&
+        !guarded &&
+        createPortal(
+          <ReviewFactEditor
+            fact={fact}
+            row={rows.get(fact.target.id)}
+            zone={workshopZone}
+            onClose={() => setFact(undefined)}
+            onReview={onReview}
+          />,
+          document.body,
+        )}
     </section>
   )
 }

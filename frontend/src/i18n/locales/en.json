@@ -6809,6 +6809,9 @@
       "fact": {
         "status": "Correct status",
         "opening": "Record an opening balance",
+        "explain": "Enter a factual time in {{zone}}. Check the effect in the preview.",
+        "amount": "Value",
+        "amountUnit": "Value ({{unit}})",
         "estimated": "Estimated"
       },
       "legacy": {
@@ -6919,6 +6922,8 @@
         "dismissEffect": "The case counts as settled. The rotation, mountings and measurements stay as they are. You can cancel this in the history."
       },
       "problems": {
+        "start": "Enter a start in the past.",
+        "value": "Enter the value as a number of zero or more.",
         "mounts": "Enter the place, position and period of every mounting.",
         "readings": "Choose a reading for every metric."
       }

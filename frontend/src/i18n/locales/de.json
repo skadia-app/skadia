@@ -6809,6 +6809,9 @@
       "fact": {
         "status": "Status korrigieren",
         "opening": "Anfangsstand erfassen",
+        "explain": "Gib einen belegten Zeitpunkt in {{zone}} ein. Prüfe die Folgen in der Vorschau.",
+        "amount": "Wert",
+        "amountUnit": "Wert ({{unit}})",
         "estimated": "Geschätzt"
       },
       "legacy": {
@@ -6919,6 +6922,8 @@
         "dismissEffect": "Der Fall gilt als erledigt. Rotation, Montagen und Messungen bleiben, wie sie sind. In der Historie kannst du das stornieren."
       },
       "problems": {
+        "start": "Gib einen Beginn in der Vergangenheit an.",
+        "value": "Gib den Wert als Zahl ab null an.",
         "mounts": "Gib zu jeder Montage Ort, Position und Zeitraum an.",
         "readings": "Wähle für jede Kennzahl einen Stand."
       }
