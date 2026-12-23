@@ -10,6 +10,7 @@ import {
   buildCombinedProfileFromSegments,
   densifyLineString,
   extractElevationProfile,
+  isDrawn,
   segmentsInWaypointOrder,
   withSampledElevations,
 } from './geometry'
@@ -36,7 +37,7 @@ export async function loadElevations(
       return null
     }
   }
-  if (segment.mode === 'offroad' && segment.geometry) {
+  if (isDrawn(segment) && segment.geometry) {
     const geometry = densifyLineString(segment.geometry, OFFROAD_DENSIFY_STEP_M)
     return withSampledElevations({ ...segment, geometry }, await sample(geometry))
   }

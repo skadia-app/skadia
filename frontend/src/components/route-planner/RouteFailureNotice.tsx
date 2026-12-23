@@ -1,7 +1,7 @@
 // Notice of the route planner panel when a route could not be calculated:
 // says why (no way, no routing data, routing service down, took too long,
 // other error) and, for a failed segment, offers to calculate it again or to
-// draw it offroad instead.
+// draw it offroad instead. A drawing that a way was to replace is still there.
 // Without routing data, the notice names the router that has none, and
 // admins get a link (in a new tab, so the planning stays) that adds the area
 // with that router's feature in the Daten tab.
@@ -11,10 +11,11 @@ import { Link } from 'react-router-dom'
 import { getAdminSettings } from '@/api/adminSettings'
 import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { maxBBoxSqDegFrom } from '@/api/geodata'
-import type { RouteWaypoint } from '@/api/routes'
+import type { RouteSegment, RouteWaypoint } from '@/api/routes'
 import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
 import { featureLabel } from '@/components/geodata/geodataLabels'
 import type { RouteCalculationError, RoutingEngine, RoutingFailureStatus, SegmentKey } from '@/hooks/useRoutePlanner'
+import { isDrawn, legEnds } from '@/hooks/routePlanner/geometry'
 import { useUser } from '@/providers/UserProvider'
 import { ROUTING_ENGINE_FEATURE, routingDataAdminLink } from './routingDataLink'
 
@@ -52,6 +53,7 @@ const SECONDARY_BUTTON =
 export interface RouteFailureNoticeProps {
   error: RouteCalculationError
   waypoints: RouteWaypoint[]
+  segments: RouteSegment[]
   onMakeSegmentOffroad: (key: SegmentKey) => void
   /** Calculates the failed segments again. */
   onRetry?: () => void
@@ -63,15 +65,16 @@ export interface RouteFailureNoticeProps {
   badRouterAvailable?: boolean
 }
 
-/** Whether `key` still names two neighbouring waypoints. */
-function isCurrentSegment(waypoints: RouteWaypoint[], key: SegmentKey): boolean {
-  const i = waypoints.findIndex(w => w.id === key.from)
-  return i >= 0 && waypoints[i + 1]?.id === key.to
+/** Whether `key` still names two neighbouring waypoints without a drawing between them. */
+function canBeDrawn(waypoints: RouteWaypoint[], segments: RouteSegment[], key: SegmentKey): boolean {
+  const isDrawnAlready = segments.some(s => s.from_waypoint === key.from && s.to_waypoint === key.to && isDrawn(s))
+  return !isDrawnAlready && legEnds(waypoints, key.from, key.to) !== null
 }
 
 export default function RouteFailureNotice({
   error,
   waypoints,
+  segments,
   onMakeSegmentOffroad,
   onRetry,
   onDismiss,
@@ -115,7 +118,7 @@ export default function RouteFailureNotice({
     error.kind === 'routing' && error.source === 'segment'
       ? { from: error.fromWaypointId, to: error.toWaypointId }
       : null
-  const offroadSegment = segment && isCurrentSegment(waypoints, segment) ? segment : null
+  const offroadSegment = segment && canBeDrawn(waypoints, segments, segment) ? segment : null
 
   return (
     <div

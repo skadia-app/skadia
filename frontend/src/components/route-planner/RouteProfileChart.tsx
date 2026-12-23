@@ -15,6 +15,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
 import type { RouteStats } from '@/hooks/useRoutePlanner'
 import { useECharts } from '@/hooks/useECharts'
+import { isDrawn } from '@/hooks/routePlanner/geometry'
 import { placeSegments } from '@/hooks/routePlanner/routeAxis'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
@@ -100,7 +101,7 @@ export function buildProfile(raw: RouteElevationPoint[], segments: RouteSegment[
   if (safeRaw.length < 2) return []
 
   const offroadRanges = placeSegments(segments)
-    .filter(({ segment }) => segment.mode === 'offroad')
+    .filter(({ segment }) => isDrawn(segment))
     .map(({ startM, lengthM }) => ({ start: startM, end: startM + lengthM }))
 
   // Spec §6 Class A: null ele_m = DEM coverage gap. Keep null points so ECharts
@@ -250,7 +251,7 @@ export function buildSubSegmentRanges(segments: RouteSegment[]): DistRangeWaySur
           surface: sub.surface,
         })
       }
-    } else if (seg.mode === 'offroad') {
+    } else if (isDrawn(seg)) {
       out.push({
         startDistM: startM,
         endDistM: startM + lengthM,

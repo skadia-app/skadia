@@ -1,5 +1,5 @@
 import type { CoordRange, PassedSummit, PlannedRoute, RouteSegment, RouteSuggestion } from '@/api/routes'
-import { appendCoordinates, segmentsInWaypointOrder } from './geometry'
+import { appendCoordinates, isDrawn, segmentsInWaypointOrder } from './geometry'
 
 const enrichmentKeys = [
   'forest_pct',
@@ -58,9 +58,64 @@ export function deserializeRouteStats(enrichment: Record<string, unknown> | null
 export function routeStatsForLoadedRoute(route: PlannedRoute): RouteStats | null {
   const stats = deserializeRouteStats(route.enrichment)
   if (!stats) return null
-  const sorted = segmentsInWaypointOrder(route.segments, route.waypoints)
-  for (const segment of sorted) appendCoordinates(stats.coordinates, segment.geometry?.coordinates)
-  return stats
+  return { ...stats, coordinates: joinedCoordinates(segmentsInWaypointOrder(route.segments, route.waypoints)) }
+}
+
+function joinedCoordinates(ordered: RouteSegment[]): number[][] {
+  const coordinates: number[][] = []
+  for (const segment of ordered) appendCoordinates(coordinates, segment.geometry?.coordinates)
+  return coordinates
+}
+
+/**
+ * Way details of the whole route after neighbouring segments got another line.
+ * Those of the replaced line go, and the later ranges move with their line.
+ */
+export function withReplacedLine(stats: RouteStats, before: RouteSegment[], after: RouteSegment[]): RouteStats {
+  const isSame = (a?: RouteSegment, b?: RouteSegment) => a !== undefined && b !== undefined && a.geometry === b.geometry
+  const shorter = Math.min(before.length, after.length)
+  let first = 0
+  while (first < shorter && isSame(before[first], after[first])) first++
+  if (first === before.length && first === after.length) return stats
+  let same = 0
+  while (same < shorter - first && isSame(before.at(-1 - same), after.at(-1 - same))) same++
+
+  const coordinates = joinedCoordinates(after)
+  const startIdx = joinedCoordinates(before.slice(0, first)).length - 1
+  const endIdx = joinedCoordinates(before.slice(0, before.length - same)).length - 1
+  const shift = coordinates.length - joinedCoordinates(before).length
+  // Neighbouring lines share a vertex, and the end of a range is exclusive.
+  const move = (ranges: CoordRange[]) =>
+    ranges.flatMap(({ from, to }) => {
+      if (to <= startIdx + 1) return [{ from, to }]
+      if (from >= endIdx) return [{ from: from + shift, to: to + shift }]
+      const isBefore = from < startIdx
+      const isAfter = to > endIdx + 1
+      return [
+        ...(isBefore ? [{ from, to: startIdx + 1 }] : []),
+        ...(isAfter ? [{ from: endIdx + shift, to: to + shift }] : []),
+      ]
+    })
+  const moveAll = <T extends RangeMap | null>(map: T) =>
+    map && Object.fromEntries(Object.entries(map).map(([key, ranges]) => [key, move(ranges)]))
+
+  // Drawings have no way details, but count for the shares.
+  const lengthOf = (segments: RouteSegment[]) => segments.reduce((sum, segment) => sum + segment.distance_m, 0)
+  const isDrawing = after.slice(first, after.length - same).every(isDrawn)
+  const scale = isDrawing ? lengthOf(before) / (lengthOf(after) || 1) : 1
+  const share = (pct: number | null) => pct && Math.min(1, pct * scale)
+  return {
+    ...stats,
+    coordinates,
+    forest_pct: share(stats.forest_pct),
+    protected_pct: share(stats.protected_pct),
+    forest_ranges: stats.forest_ranges && move(stats.forest_ranges),
+    protected_ranges: stats.protected_ranges && move(stats.protected_ranges),
+    sac_ranges: moveAll(stats.sac_ranges),
+    mtb_ranges: moveAll(stats.mtb_ranges),
+    vf_ranges: moveAll(stats.vf_ranges),
+    vf_unknown_ranges: stats.vf_unknown_ranges && move(stats.vf_unknown_ranges),
+  }
 }
 
 function appendRanges(target: CoordRange[], ranges: CoordRange[] | null, offset: number) {

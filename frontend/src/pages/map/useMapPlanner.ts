@@ -238,7 +238,8 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       setWaypointType: (_id: string, _type: import('@/api/routes').RouteWaypoint['type']) => {
         // type assignment is managed automatically by useRoutePlanner
       },
-      toggleOffroad: planner.toggleOffroad,
+      makeSegmentOffroad: planner.makeSegmentOffroad,
+      putSegmentOnWays: planner.putSegmentOnWays,
       updateControlPoint: planner.updateControlPoint,
       insertControlPoint: planner.insertControlPoint,
       removeControlPoint: planner.removeControlPoint,
@@ -255,7 +256,8 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       planner.moveWaypoint,
       planner.removeWaypoint,
       planner.insertViaWaypoint,
-      planner.toggleOffroad,
+      planner.makeSegmentOffroad,
+      planner.putSegmentOnWays,
       planner.updateControlPoint,
       planner.insertControlPoint,
       planner.removeControlPoint,

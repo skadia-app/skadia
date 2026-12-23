@@ -72,28 +72,65 @@ export function buildSegmentFromFeature(
   }
 }
 
+export type ControlPoint = RouteWaypoint['latlng']
+
+export const isDrawn = (segment: RouteSegment) => segment.mode === 'offroad'
+
+const samePlace = (a: ControlPoint, b: ControlPoint) => haversineM(...a, ...b) < 1
+
 /**
- * Rebuild geometry for an offroad segment from its control points. Lengths and
- * approaches of an earlier routed line are dropped. The elevation samples are
- * stretched to the new length until the new line has been sampled.
+ * Control points that start and end at the waypoints of their leg. Everything
+ * else relies on that. Older drawings may end beside a waypoint, then they keep
+ * that point, or may have lost their ends.
  */
-export function rebuildOffroadGeometry(seg: RouteSegment): RouteSegment {
-  const cps = seg.control_points ?? []
-  const lineCoords = seg.smooth ? catmullRom(cps) : [...cps]
-  // Convert to GeoJSON [lng, lat] for geometry
-  const geoCoords = lineCoords.map(([lat, lng]) => [lng, lat] as [number, number])
-  const distanceM = polylineDistanceM(lineCoords)
-  const profileEndM = seg.elevation_profile?.at(-1)?.dist_m
+function betweenWaypoints([from, to]: [RouteWaypoint, RouteWaypoint], points: ControlPoint[]): ControlPoint[] {
+  const starts = points.length > 0 && samePlace(points[0], from.latlng)
+  const ends = points.length > (starts ? 1 : 0) && samePlace(points.at(-1)!, to.latlng)
+  return starts && ends ? points : [...(starts ? [] : [from.latlng]), ...points, ...(ends ? [] : [to.latlng])]
+}
+
+/** Loaded segments. The control points of drawn ones start and end at their waypoints. */
+export function withControlPointsAtEnds(segments: RouteSegment[], waypoints: RouteWaypoint[]): RouteSegment[] {
+  const completed = segments.map(segment => {
+    const ends = isDrawn(segment) && legEnds(waypoints, segment.from_waypoint, segment.to_waypoint)
+    if (!ends) return segment
+    const points = segment.control_points ?? []
+    const complete = betweenWaypoints(ends, points)
+    return complete === points ? segment : { ...segment, control_points: complete }
+  })
+  return completed.every((segment, i) => segment === segments[i]) ? segments : completed
+}
+
+/**
+ * A leg drawn through control points, or straight without any between its
+ * waypoints. Of an earlier drawing only its elevations stay, stretched to the new
+ * length until the new line has been sampled.
+ */
+export function drawnSegment(
+  ends: [RouteWaypoint, RouteWaypoint],
+  points: ControlPoint[],
+  drawing: Partial<RouteSegment> = {},
+): RouteSegment {
+  const [from, to] = ends
+  const controlPoints = betweenWaypoints(ends, points)
+  const { smooth = true, elevation_profile, elevation_gain = 0, elevation_loss = 0 } = drawing
+  const line = smooth ? catmullRom(controlPoints) : controlPoints
+  const distanceM = polylineDistanceM(line)
+  const profileEndM = elevation_profile?.at(-1)?.dist_m
   const stretch = profileEndM ? distanceM / profileEndM : 1
   return {
-    ...seg,
-    geometry: geoCoords.length >= 2 ? { type: 'LineString', coordinates: geoCoords } : undefined,
+    from_waypoint: from.id,
+    to_waypoint: to.id,
+    mode: 'offroad',
+    geometry: { type: 'LineString', coordinates: line.map(([lat, lng]) => [lng, lat]) },
+    control_points: controlPoints,
+    smooth,
     distance_m: distanceM,
-    total_distance_m: undefined,
-    approach_from: undefined,
-    approach_to: undefined,
-    elevation_profile: seg.elevation_profile?.map(p => ({ ...p, dist_m: p.dist_m * stretch })),
+    elevation_gain,
+    elevation_loss,
     elevation_estimated: true,
+    elevation_profile: elevation_profile?.map(p => ({ ...p, dist_m: p.dist_m * stretch })),
+    sub_segments: [],
   }
 }
 

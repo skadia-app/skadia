@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RouteWaypoint } from '@/api/routes'
+import type { RouteSegment, RouteWaypoint } from '@/api/routes'
 import { GEODATA_ADMIN_PATH } from '@/components/geodata/AvailableRegions'
 import type { RouteCalculationError, RoutingFailureStatus } from '@/hooks/useRoutePlanner'
 import RouteFailureNotice from '../RouteFailureNotice'
@@ -57,7 +57,7 @@ function routingError(
 
 function renderNotice(
   error: RouteCalculationError,
-  props: { badRouterAvailable?: boolean; onRetry?: () => void } = {},
+  props: { badRouterAvailable?: boolean; onRetry?: () => void; segments?: RouteSegment[] } = {},
 ) {
   const onMakeSegmentOffroad = vi.fn()
   const onDismiss = vi.fn()
@@ -68,6 +68,7 @@ function renderNotice(
         <RouteFailureNotice
           error={error}
           waypoints={waypoints}
+          segments={[]}
           onMakeSegmentOffroad={onMakeSegmentOffroad}
           onDismiss={onDismiss}
           {...props}
@@ -109,6 +110,12 @@ describe('RouteFailureNotice', () => {
     renderNotice(routingError('no_route', { fromWaypointId: 'a', toWaypointId: 'c' }))
     expect(screen.queryByRole('button', { name: 'Offroad-Segment anlegen' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Schließen' })).toBeInTheDocument()
+  })
+
+  it('does not offer offroad when the segment is still drawn', () => {
+    const drawn = { from_waypoint: 'a', to_waypoint: 'b', mode: 'offroad' } as RouteSegment
+    renderNotice(routingError('no_route'), { segments: [drawn], onRetry: vi.fn() })
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['Erneut versuchen', 'Schließen'])
   })
 
   it('says that a saved line stays and offers no offroad segment', () => {

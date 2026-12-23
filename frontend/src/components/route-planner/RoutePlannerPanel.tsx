@@ -8,6 +8,7 @@ import { useModal } from '@/lib/modal'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { effectiveProfile, withProfileValue } from '@/lib/routingProfiles'
 import { useRoutingProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
+import { isDrawn } from '@/hooks/routePlanner/geometry'
 import { segmentLengthM } from '@/hooks/routePlanner/routeAxis'
 import { fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -188,12 +189,12 @@ const WaypointItem = memo(function WaypointItem({
             )}
             <span
               className={`px-1 rounded text-[9px] font-medium ${
-                segmentAfter.mode === 'offroad'
+                isDrawn(segmentAfter)
                   ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400'
                   : 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400'
               }`}
             >
-              {segmentAfter.mode === 'offroad' ? t('routePlanner.panel.offroad') : t('routePlanner.panel.route')}
+              {isDrawn(segmentAfter) ? t('routePlanner.panel.offroad') : t('routePlanner.panel.route')}
             </span>
           </div>
         )}
@@ -868,6 +869,7 @@ export default function RoutePlannerPanel({
             <RouteFailureNotice
               error={calculationError}
               waypoints={waypoints}
+              segments={segments}
               onMakeSegmentOffroad={onMakeSegmentOffroad}
               onRetry={onRetryFailedLegs}
               onDismiss={onClearError}

@@ -122,7 +122,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
     )
   })
 
-  it('toggleOffroad back to routed in the same batch as loading a route computes the segment', async () => {
+  it('putSegmentOnWays in the same batch as loading a route computes the segment', async () => {
     const route = makeTestRoute({
       segments: [
         {
@@ -151,7 +151,7 @@ describe('useRoutePlanner reads the current state in actions', () => {
 
     await act(async () => {
       result.current.loadRoute(route)
-      result.current.toggleOffroad({ from: 'wp1', to: 'wp2' })
+      result.current.putSegmentOnWays({ from: 'wp1', to: 'wp2' })
     })
 
     await waitFor(() => {

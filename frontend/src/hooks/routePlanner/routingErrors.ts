@@ -167,7 +167,7 @@ export function savedLineError(
   return routingErrorOf(failure.status, 'badrouter', 'saved_route', [failedSegment(failure, from, to, points)])
 }
 
-/** The error of failed legs in travel order: the reason of the first one, with all legs it applies to. */
+/** The error of failed legs: the reason of the first one, with all legs it applies to. */
 export function legFailureError(
   failed: { from: RouteWaypoint; to: RouteWaypoint; failure: LegFailure }[],
 ): RouteCalculationError | null {
