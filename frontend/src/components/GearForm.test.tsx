@@ -27,6 +27,54 @@ describe('GearForm', () => {
     expect(screen.queryByPlaceholderText('z. B. Regler, Anzug, Computer')).not.toBeInTheDocument()
   })
 
+  it('finds types of every category while none is chosen and takes the category from the type', () => {
+    const onSave = vi.fn()
+    render(<GearForm onSave={onSave} onCancel={() => {}} />)
+    const category = screen.getByRole('combobox', { name: 'Kategorie' })
+    expect(category).toHaveValue('')
+
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Hardtail' } })
+    const type = screen.getByRole('combobox', { name: 'Typ' })
+    fireEvent.focus(type)
+    fireEvent.change(type, { target: { value: 'mtb' } })
+    const options = screen.getAllByRole('option').filter(option => option.closest('[role="listbox"]'))
+    expect(options.length).toBeGreaterThan(1)
+    fireEvent.mouseDown(options[0])
+    fireEvent.click(options[0])
+    expect(category).toHaveValue('bike')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'bike', type: expect.stringMatching(/^bike\.mtb/) }),
+    )
+  })
+
+  it('keeps a free type when its category follows and drops a type of another category', () => {
+    const onSave = vi.fn()
+    render(<GearForm onSave={onSave} onCancel={() => {}} />)
+    const category = screen.getByRole('combobox', { name: 'Kategorie' })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Prototyp' } })
+    const type = () => screen.getByRole('combobox', { name: 'Typ' })
+    fireEvent.focus(type())
+    fireEvent.change(type(), { target: { value: 'Eigenbau' } })
+    expect(category).toBeRequired()
+    expect(category).toHaveValue('')
+    fireEvent.change(category, { target: { value: 'bike' } })
+    expect(type()).toHaveValue('Eigenbau')
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: 'bike', type: 'other', sub_type: 'Eigenbau' }),
+    )
+
+    fireEvent.change(type(), { target: { value: 'mtb' } })
+    const option = screen.getAllByRole('option').filter(item => item.closest('[role="listbox"]'))[0]
+    fireEvent.mouseDown(option)
+    fireEvent.click(option)
+    expect(type()).not.toHaveValue('mtb')
+    fireEvent.change(category, { target: { value: 'diving' } })
+    expect(type()).toHaveValue('')
+  })
+
   it('submits a manually entered type under the current scope', () => {
     const onSave = vi.fn()
     render(<GearForm categoryScope="diving" onSave={onSave} onCancel={() => {}} />)
@@ -47,6 +95,23 @@ describe('GearForm', () => {
         sub_type: 'dos',
       }),
     )
+  })
+
+  it('saves the type whose name was typed in full and says when a name becomes a personal one', () => {
+    const onSave = vi.fn()
+    render(<GearForm onSave={onSave} onCancel={() => {}} />)
+    const type = screen.getByRole('combobox', { name: 'Typ' })
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Alpha' } })
+    fireEvent.change(type, { target: { value: 'renn' } })
+    expect(screen.getByText(/„renn“ steht nicht in der Liste/)).toBeInTheDocument()
+    fireEvent.change(type, { target: { value: 'rennrad' } })
+    expect(screen.queryByText(/steht nicht in der Liste/)).not.toBeInTheDocument()
+    fireEvent.submit(type.closest('form')!)
+    expect(onSave).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'bike.road', scope: 'bike', sub_type: null }),
+    )
+    fireEvent.blur(type)
+    expect(type).toHaveValue('Rennrad')
   })
 
   it('derives predicate defaults from stored predicates when saving', () => {

@@ -6688,6 +6688,8 @@
       "sensor": "Sensore"
     },
     "form": {
+      "category": "Categoria",
+      "chooseCategory": "Scegli una categoria",
       "addDefault": "Aggiungi sport predefinito",
       "allSportSubtypes": "Tutte le varianti {{label}}",
       "brand": "Marca",
@@ -6752,7 +6754,8 @@
           "apparel": "es. 180",
           "other": "Peso in grammi"
         }
-      }
+      },
+      "customTypeHint": "“{{value}}” non è nell’elenco e viene salvato come nome personale in “Altro”."
     },
     "documents": {
       "add": "+ Aggiungi documento",

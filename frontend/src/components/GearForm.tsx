@@ -8,13 +8,19 @@ import { getActiveSchema, useGearSchemaQuery } from '@/lib/gearSchema'
 import type { Attribute, GearSchema, RecommendedAttribute } from '@/lib/gearSchema'
 import {
   gearSchemaLabel,
+  gearTypeNamed,
   gearTypeOptionsForScope,
   gearTypeAttributes,
   gearTypeScope,
   optionSetOptions,
   schemaAttributeDefaults,
 } from '@/lib/gearSchemaHelpers'
-import type { GearCategoryScope, GearTypeOption } from '@/lib/gearSchemaTypes'
+import {
+  GEAR_CATEGORY_SCOPES,
+  gearCategoryLabel,
+  type GearCategoryScope,
+  type GearTypeOption,
+} from '@/lib/gearSchemaTypes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
 import ComponentSlotList from '@/components/gear/ComponentSlotList'
@@ -31,6 +37,7 @@ import {
   FormActions,
   inputClass,
   linkButtonClass,
+  mutedClass,
   secondaryClass,
 } from '@/components/gear/workshop/controls'
 import { isIdentityCodeKey } from '@/components/gear/workshop/identityCodes'
@@ -41,6 +48,7 @@ import { isIdentityCodeKey } from '@/components/gear/workshop/identityCodes'
 
 interface GearFormProps {
   gear?: Gear | null
+  /** The category new equipment starts in; it can be changed in the form. */
   categoryScope?: GearCategoryScope
   onSave: (data: Partial<Gear>) => void
   onCancel: () => void
@@ -110,39 +118,56 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
   // Derive scope: prefer explicit prop, then derive from type, then fallback to 'other'.
   const sameType = gear?.type === type
-  const scope: GearCategoryScope = categoryScope ?? gearTypeScope(schema, type, sameType ? gear?.scope : null)
-  const attributes: Record<string, unknown> = {
-    ...(!gear ? schemaAttributeDefaults(schema.gearTypes, type, catalog?.schema.gearAttributeDefaults) : {}),
+  const [chosenCategory, setChosenCategory] = useState<GearCategoryScope | ''>(gear ? '' : (categoryScope ?? ''))
+  const scope = (gear ? categoryScope : chosenCategory) || gearTypeScope(schema, type, sameType ? gear?.scope : null)
+  // Counts up to restart the type search once a category change drops the chosen type.
+  const [typeSearch, setTypeSearch] = useState(0)
+  // New equipment without a category is searched across all of them; its type then names the category.
+  const allCategories = !gear && !chosenCategory
+  const attributesOf = (typeKey: string): Record<string, unknown> => ({
+    ...(!gear ? schemaAttributeDefaults(schema.gearTypes, typeKey, catalog?.schema.gearAttributeDefaults) : {}),
     ...gear?.attributes,
     ...attributeEdits,
-  }
+  })
+  const attributes = attributesOf(type)
 
   // Schema-driven type options scoped to the current category.
   const typeOptions = useMemo((): GearTypeOption[] => {
-    const scoped = gearTypeOptionsForScope(schema, scope, language)
+    const scoped = allCategories
+      ? [
+          ...new Map(
+            GEAR_CATEGORY_SCOPES.flatMap(category => gearTypeOptionsForScope(schema, category, language)).map(
+              option => [option.value, option],
+            ),
+          ).values(),
+        ]
+      : gearTypeOptionsForScope(schema, scope, language)
     if (type && !scoped.some(opt => opt.value === type)) {
       const current = schema.gearTypes.find(gt => gt.key === type)
       if (current) return [{ value: current.key, label: gearSchemaLabel(current, language) }, ...scoped]
       if (type === gear?.type) return [{ value: type, label: type }, ...scoped]
     }
     return scoped
-  }, [schema, scope, type, language, gear?.type])
+  }, [schema, scope, allCategories, type, language, gear?.type])
 
   // Auto-select single option for new gear (no gear.id) in 'other' scope.
   useEffect(() => {
-    if (!isLoadingCatalog && !gear && !type && scope === 'other' && typeOptions.length === 1) {
+    if (!isLoadingCatalog && !gear && !type && chosenCategory === 'other' && typeOptions.length === 1) {
       setType(typeOptions[0].value)
     }
-  }, [gear, isLoadingCatalog, scope, type, typeOptions])
+  }, [gear, isLoadingCatalog, chosenCategory, type, typeOptions])
 
+  const named = (text: string) => gearTypeNamed(schema, text, allCategories ? undefined : scope, language)
   const selectedSchemaType = schema.gearTypes.find(gt => gt.key === type)
   const showCustomSubType = type !== '' && (!selectedSchemaType || type === 'other')
-  const selectedAttributes = type
-    ? gearTypeAttributes(schema, type, attributes).filter(
-        // Catalog-wide codes such as the model year have their own inputs.
-        attr => attr.key !== GEAR_MODIFIER_ATTRIBUTE_KEY && !isIdentityCodeKey(attr.key),
-      )
-    : []
+  const attributeFields = (typeKey: string, values: Record<string, unknown>) =>
+    typeKey
+      ? gearTypeAttributes(schema, typeKey, values).filter(
+          // Catalog-wide codes such as the model year have their own inputs.
+          attr => attr.key !== GEAR_MODIFIER_ATTRIBUTE_KEY && !isIdentityCodeKey(attr.key),
+        )
+      : []
+  const selectedAttributes = attributeFields(type, attributes)
   const hasSlots = (selectedSchemaType?.slots?.length ?? 0) > 0
 
   const sportOptions = useMemo(
@@ -218,6 +243,15 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     }
   }
 
+  function handleCategoryChange(next: GearCategoryScope | '') {
+    setChosenCategory(next)
+    // A type of another category would contradict the choice.
+    if (next && type && !gearTypeOptionsForScope(schema, next, language).some(option => option.value === type)) {
+      handleTypeChange('')
+      setTypeSearch(count => count + 1)
+    }
+  }
+
   function addDefaultPredicate() {
     const sportKey = sportOptions[0]?.value ?? 'generic'
     setDefaultPredicateRows(prev => [...prev, newPredicateRow(prev.length, sportKey)])
@@ -233,17 +267,24 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    const customType = customTypeLabel.trim()
-    const payloadType = type || (customType ? 'other' : '')
+    // A name typed in full is that type, also without picking it from the list.
+    const chosenType = type || (named(customTypeLabel) ?? '')
+    const customType = chosenType ? '' : customTypeLabel.trim()
+    const payloadType = chosenType || (customType ? 'other' : '')
     if (!name.trim() || !payloadType) return
     if (hasDuplicateDefaultPredicates) return
     const defaultSportPredicates = predicatesFromRows(defaultPredicateRows)
-    const payloadSubType = type ? (showCustomSubType || sameType ? subType.trim() || null : null) : customType || null
+    const payloadSubType = chosenType
+      ? showCustomSubType || sameType
+        ? subType.trim() || null
+        : null
+      : customType || null
 
-    const allowedAttributeKeys = new Set(selectedAttributes.map(attr => attr.key))
-    const isMullet = attributes[MULLET_WHEEL_PAIR.unified] === 'mullet'
+    const values = attributesOf(chosenType)
+    const allowedAttributeKeys = new Set(attributeFields(chosenType, values).map(attr => attr.key))
+    const isMullet = values[MULLET_WHEEL_PAIR.unified] === 'mullet'
     const payloadAttributes = Object.fromEntries(
-      Object.entries(withoutEmptyValues(attributes)).filter(([key]) => {
+      Object.entries(withoutEmptyValues(values)).filter(([key]) => {
         if (key === GEAR_MODIFIER_ATTRIBUTE_KEY) return false
         if (
           !allowedAttributeKeys.has(key) &&
@@ -267,7 +308,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     onSave({
       name: name.trim(),
       ...(!sameType ? { type: payloadType } : {}),
-      scope,
+      scope: type || !chosenType || chosenCategory ? scope : gearTypeScope(schema, chosenType, null),
       sub_type: payloadSubType,
       brand: brand.trim() || null,
       model: model.trim() || null,
@@ -281,28 +322,57 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     })
   }
 
+  // In the order of the fields: existing equipment starts with its name, new equipment with its type.
+  const missing = [
+    !type && !customTypeLabel.trim() && t('gearPages.form.typeRequiredError'),
+    !name.trim() && t('gearPages.form.nameRequiredError'),
+  ]
   const problem =
-    (!name.trim() && t('gearPages.form.nameRequiredError')) ||
-    (!type && !customTypeLabel.trim() && t('gearPages.form.typeRequiredError')) ||
+    (gear ? [...missing].reverse() : missing).find(text => !!text) ||
     (hasDuplicateDefaultPredicates ? t('workshop.editor.errors.above') : undefined)
+
+  const nameField = (
+    <div className={fieldClass}>
+      <label htmlFor="gear-name">{t('gearPages.form.nameRequired')}</label>
+      <input
+        id="gear-name"
+        type="text"
+        value={name}
+        onChange={e => setName(e.target.value)}
+        required
+        className={inputClass}
+        placeholder={t(`gearPages.form.placeholders.name.${scope}`)}
+      />
+    </div>
+  )
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      <div className={fieldClass}>
-        <label htmlFor="gear-name">{t('gearPages.form.nameRequired')}</label>
-        <input
-          id="gear-name"
-          type="text"
-          value={name}
-          onChange={e => setName(e.target.value)}
-          required
-          className={inputClass}
-          placeholder={t(`gearPages.form.placeholders.name.${scope}`)}
-        />
-      </div>
+      {gear && nameField}
+
+      {!gear && (
+        <div className={fieldClass}>
+          <label htmlFor="gear-category">{t('gearPages.form.category')}</label>
+          <select
+            id="gear-category"
+            value={chosenCategory || (type ? scope : '')}
+            onChange={e => handleCategoryChange(e.target.value as GearCategoryScope | '')}
+            required
+            className={inputClass}
+          >
+            <option value="">{t('gearPages.form.chooseCategory')}</option>
+            {GEAR_CATEGORY_SCOPES.map(category => (
+              <option key={category} value={category}>
+                {gearCategoryLabel(category, language)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Type — schema-driven searchable combobox */}
       <SearchableOptionSelect
+        key={typeSearch}
         label={t('gearPages.form.type')}
         value={type}
         options={typeOptions}
@@ -310,7 +380,12 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
         listboxLabel={t('gearPages.form.typeSuggestions')}
         onChange={handleTypeChange}
         onCustomValueChange={setCustomTypeLabel}
+        named={named}
       />
+      {!type && customTypeLabel.trim() && !named(customTypeLabel) && (
+        <p className={mutedClass}>{t('gearPages.form.customTypeHint', { value: customTypeLabel.trim() })}</p>
+      )}
+
       {/* Custom sub-type for schema-unknown types */}
       {showCustomSubType && (
         <div className={fieldClass}>
@@ -325,6 +400,8 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
           />
         </div>
       )}
+
+      {!gear && nameField}
 
       {scope === 'bike' && <GearModifierToggles values={modifiers} onChange={setModifier} />}
 
@@ -819,6 +896,7 @@ function SearchableOptionSelect({
   listboxLabel,
   onChange,
   onCustomValueChange,
+  named,
 }: {
   label: string
   value: string
@@ -827,6 +905,8 @@ function SearchableOptionSelect({
   listboxLabel: string
   onChange: (value: string) => void
   onCustomValueChange?: (value: string) => void
+  /** The type with exactly this name, chosen when the field is left. */
+  named: (text: string) => string | undefined
 }) {
   const { t } = useTranslation()
   const inputId = `${label.toLowerCase()}-combobox`
@@ -841,7 +921,10 @@ function SearchableOptionSelect({
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle || selected?.label === query) return options
-    return options.filter(opt => opt.label.toLowerCase().includes(needle))
+    // Type keys carry short forms the labels spell out, such as "mtb".
+    return options.filter(
+      opt => opt.label.toLowerCase().includes(needle) || opt.value.toLowerCase().split('.').includes(needle),
+    )
   }, [options, query, selected])
   const customValue = selected?.label === query ? '' : query.trim()
   const exactOption = options.some(opt => opt.label.toLowerCase() === customValue.toLowerCase())
@@ -866,7 +949,13 @@ function SearchableOptionSelect({
       className="relative"
       onBlur={e => {
         const nextFocus = e.relatedTarget as Node | null
-        if (!nextFocus || !e.currentTarget.contains(nextFocus)) setOpen(false)
+        if (nextFocus && e.currentTarget.contains(nextFocus)) return
+        const type = value ? undefined : named(query)
+        if (type) {
+          onChange(type)
+          onCustomValueChange?.('')
+        }
+        setOpen(false)
       }}
     >
       <div className={fieldClass}>

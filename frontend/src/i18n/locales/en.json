@@ -6688,6 +6688,8 @@
       "sensor": "Sensor"
     },
     "form": {
+      "category": "Category",
+      "chooseCategory": "Choose a category",
       "addDefault": "Add default sport",
       "allSportSubtypes": "All {{label}} variants",
       "brand": "Brand",
@@ -6752,7 +6754,8 @@
           "apparel": "e.g. 180",
           "other": "Weight in grams"
         }
-      }
+      },
+      "customTypeHint": "“{{value}}” is not in the list and is saved as your own name under “Other”."
     },
     "documents": {
       "add": "+ Add document",
