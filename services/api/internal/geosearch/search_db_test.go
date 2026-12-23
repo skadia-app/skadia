@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -499,6 +500,127 @@ func TestLocalSearchLongStreetSkipsSimilarStreets(t *testing.T) {
 		if n := db.similarQueriesOn("osm_ways"); n != 0 {
 			t.Fatalf("%s: ran %d street similarity queries, want none", query, n)
 		}
+	}
+}
+
+// insertCappedStreet stores a street of 40 contiguous segments of about 76 m,
+// 3 km in all, east of 13 degrees. The first and the last ten have the lowest
+// ids and fill the budget of the name in a search for five results. The
+// longest segment, a secondary road, is one of those that query does not read.
+func insertCappedStreet(t *testing.T, tx pgx.Tx, name string) {
+	t.Helper()
+	const segments = 40
+	budget := streetSegmentsPerName(5)
+	if budget != 20 {
+		t.Fatalf("test needs a budget of 20 segments, have %d", budget)
+	}
+	var ways []testWay
+	for i := range segments {
+		id := int64(-980000 + i)
+		if i >= budget/2 && i < segments-budget/2 {
+			id += 1000
+		}
+		ways = append(ways, testWay{id, name, "residential", 13 + float64(i)*0.001, 0.001})
+	}
+	ways[segments/2].highway = "secondary"
+	ways[segments/2].length = 0.0015
+	insertWays(t, tx, ways...)
+}
+
+// A street whose middle segments exceed the segment budget of its name comes
+// back once: a follow-up query reads the segments between its two parts. It
+// runs after the place queries, so it never takes their time.
+func TestLocalSearchConnectsPartsOfCappedStreet(t *testing.T) {
+	tx := localSearchTestTx(t)
+	insertCappedStreet(t, tx, "Wzkstreet")
+	for kind, queries := range map[string]int{"street": 2, "all": 4} {
+		db := &countingQueryer{inner: tx}
+		got, err := searchLocal(NewLocalDBSearcher(db), context.Background(), SearchOptions{Query: "Wzkstreet", Type: kind, Limit: 5})
+		if err != nil {
+			t.Fatalf("SearchLocal: %v", err)
+		}
+		if keys := resultKeys(got); strings.Join(keys, ",") != "Wzkstreet/street/secondary" {
+			t.Fatalf("%s: results = %q, want the street once, with the type of its longest segment", kind, keys)
+		}
+		if len(db.queries) != queries || !strings.Contains(db.queries[queries-1], "ST_MakeEnvelope") {
+			t.Fatalf("%s: ran %d queries, want %d with the follow-up query last", kind, len(db.queries), queries)
+		}
+	}
+}
+
+// The follow-up query keeps to the area of the search, reports distances
+// from the reference point, and is left out without enough time.
+func TestConnectStreetsBounds(t *testing.T) {
+	tx := localSearchTestTx(t)
+	ctx := context.Background()
+	insertCappedStreet(t, tx, "Wzkstreet")
+	areaTo := func(maxLng float64) (area []byte) {
+		t.Helper()
+		if err := tx.QueryRow(ctx, `SELECT ST_AsBinary(ST_MakeEnvelope(12.9, 46.9, $1::float8, 47.1, 4326))`, maxLng).Scan(&area); err != nil {
+			t.Fatal(err)
+		}
+		return area
+	}
+	for _, tc := range []struct {
+		name    string
+		budget  time.Duration
+		near    *Point
+		area    []byte
+		streets int
+	}{
+		{name: "whole street", budget: searchBudget, streets: 1},
+		{name: "reference point", budget: searchBudget, near: &Point{Lat: 47, Lng: 13.02}, streets: 1},
+		{name: "area with the street", budget: searchBudget, area: areaTo(13.1), streets: 1},
+		{name: "area without the middle", budget: searchBudget, area: areaTo(13.009), streets: 2},
+		{name: "too little time", budget: areaBudgetReserve + minSimilarQueryBudget/2, streets: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := queryInput{text: "Wzkstreet", limit: 5, streets: true}
+			start := time.Now()
+			l := &localSearch{s: NewLocalDBSearcher(tx), deadline: start.Add(searchBudget), hard: start.Add(hardSearchLimit)}
+			found, err := l.queryStreets(ctx, buildStreetNameQuery(in), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := collapseStreetSegments(found.segments); len(got) != 2 {
+				t.Fatalf("the name query found %d streets, want the two parts", len(got))
+			}
+			in.near, in.area = tc.near, tc.area
+			start = time.Now()
+			l.deadline, l.hard = start.Add(tc.budget), start.Add(tc.budget)
+			if err := l.connectStreets(ctx, in, &found); err != nil {
+				t.Fatal(err)
+			}
+			got := collapseStreetSegments(found.segments)
+			if len(got) != tc.streets {
+				t.Fatalf("got %d streets, want %d", len(got), tc.streets)
+			}
+			if tc.near != nil && (got[0].DistanceM == nil || *got[0].DistanceM > 1) {
+				t.Fatalf("distance = %v, want that of the segment at the reference point", got[0].DistanceM)
+			}
+		})
+	}
+}
+
+// Parts farther apart than one street can span need no follow-up query.
+func TestLocalSearchKeepsDistantStreetsOfCappedName(t *testing.T) {
+	tx := localSearchTestTx(t)
+	var ways []testWay
+	for i := range 30 {
+		lng := 14 + float64(i)*0.001
+		if i >= 10 {
+			lng += 0.2 // 15 km east
+		}
+		ways = append(ways, testWay{int64(-985000 + i), "Wzjstreet", "residential", lng, 0.001})
+	}
+	insertWays(t, tx, ways...)
+	db := &countingQueryer{inner: tx}
+	got, err := searchLocal(NewLocalDBSearcher(db), context.Background(), SearchOptions{Query: "Wzjstreet", Type: "street", Limit: 5})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if len(got) != 2 || len(db.queries) != 1 {
+		t.Fatalf("results = %q with %d queries, want two streets with one query", resultKeys(got), len(db.queries))
 	}
 }
 
