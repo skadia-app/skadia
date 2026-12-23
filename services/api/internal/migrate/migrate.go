@@ -9,9 +9,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 //go:embed migrations/*.up.sql
@@ -25,13 +29,21 @@ type schemaVersionQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// migrationDB is what the runner needs from a database handle. Run passes the
+// connection that holds the migration lock; a pool satisfies it as well.
+type migrationDB interface {
+	schemaVersionQuerier
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
+}
+
 type SchemaVersionStatus struct {
 	Version int64
 	Dirty   bool
 }
 
-func ensureSchemaMigrations(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, `
+func ensureSchemaMigrations(ctx context.Context, db migrationDB) error {
+	_, err := db.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version BIGINT PRIMARY KEY NOT NULL,
 			dirty   BOOLEAN NOT NULL DEFAULT false
@@ -42,9 +54,9 @@ func ensureSchemaMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func repairFinalizedMigrationAliases(ctx context.Context, pool *pgxpool.Pool) error {
+func repairFinalizedMigrationAliases(ctx context.Context, db migrationDB) error {
 	for provisional, final := range finalizedMigrationAliases {
-		if _, err := pool.Exec(ctx, `
+		if _, err := db.Exec(ctx, `
 			UPDATE schema_migrations
 			   SET version = $2
 			 WHERE version = $1
@@ -54,7 +66,7 @@ func repairFinalizedMigrationAliases(ctx context.Context, pool *pgxpool.Pool) er
 			   )`, provisional, final); err != nil {
 			return fmt.Errorf("repair finalized migration alias %d -> %d: %w", provisional, final, err)
 		}
-		if _, err := pool.Exec(ctx, `
+		if _, err := db.Exec(ctx, `
 			DELETE FROM schema_migrations
 			 WHERE version = $1
 			   AND dirty = false
@@ -77,13 +89,17 @@ func normalizeFinalizedMigrationAlias(version int64) int64 {
 // CurrentVersion returns the effective schema version for a live database,
 // repairing known finalized provisional migration numbers first.
 func CurrentVersion(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
-	if err := ensureSchemaMigrations(ctx, pool); err != nil {
+	return currentVersion(ctx, pool)
+}
+
+func currentVersion(ctx context.Context, db migrationDB) (int64, error) {
+	if err := ensureSchemaMigrations(ctx, db); err != nil {
 		return 0, err
 	}
-	if err := repairFinalizedMigrationAliases(ctx, pool); err != nil {
+	if err := repairFinalizedMigrationAliases(ctx, db); err != nil {
 		return 0, err
 	}
-	return ReadSchemaVersion(ctx, pool)
+	return ReadSchemaVersion(ctx, db)
 }
 
 // ReadSchemaVersion returns the effective schema version visible to q. It does
@@ -185,11 +201,38 @@ func RequireCurrentSchema(ctx context.Context, q schemaVersionQuerier) error {
 	return nil
 }
 
+// runLockWait paces the wait for the migration lock. A process that gives up
+// at the limit exits with an error; its supervisor starts it again and it
+// waits anew.
+var runLockWait = dbutil.SessionLockWait{Poll: time.Second, LogEvery: 30 * time.Second, Limit: 30 * time.Minute}
+
 // Run reads the current schema version from schema_migrations and applies
 // all embedded *.up.sql files with a higher version number, each inside
 // its own transaction. It creates the schema_migrations table if missing.
+//
+// Processes that start together, such as the replicas of one deployment, run
+// one after the other. Otherwise two of them could apply the same migration,
+// or one could mark a migration dirty that the other has already finished.
+// A process of an earlier version does not take the lock.
 func Run(ctx context.Context, pool *pgxpool.Pool) error {
-	current, err := CurrentVersion(ctx, pool)
+	return run(ctx, pool, runLockWait)
+}
+
+// run holds the migration lock while it reads the version and applies the
+// migrations, all on the connection that holds the lock: if that session is
+// lost, the lock is free for the next process and this one cannot write any
+// more.
+func run(ctx context.Context, pool *pgxpool.Pool, wait dbutil.SessionLockWait) error {
+	lock, err := dbutil.WaitSessionLock(ctx, pool, dbutil.SchemaMigrationsLockKey, "schema migrations", wait)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	return applyPendingMigrations(ctx, lock.Conn())
+}
+
+func applyPendingMigrations(ctx context.Context, db migrationDB) error {
+	current, err := currentVersion(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -224,7 +267,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool) error {
 	slog.Info("pending migrations", "current", current, "pending", len(pending))
 
 	for _, m := range pending {
-		if err := applyPendingMigration(ctx, pool, m); err != nil {
+		if err := applyPendingMigration(ctx, db, m); err != nil {
 			return err
 		}
 	}
@@ -233,7 +276,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMigration) error {
+func applyPendingMigration(ctx context.Context, db migrationDB, m embeddedMigration) error {
 	sql, err := migrationFS.ReadFile(path.Join("migrations", m.name))
 	if err != nil {
 		return fmt.Errorf("read migration %s: %w", m.name, err)
@@ -243,12 +286,16 @@ func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMi
 	if err != nil {
 		return err
 	}
+	return applyMigration(ctx, db, m, statement)
+}
 
+// applyMigration runs statement as migration m and records it.
+func applyMigration(ctx context.Context, db migrationDB, m embeddedMigration, statement string) error {
 	_, topic, _ := strings.Cut(m.name, "_")
 	if topic == "activity_detail_stream.up.sql" || topic == "enrichment_status_errors.up.sql" ||
 		topic == "activity_title_settings.up.sql" || topic == "activity_measurement_reads.up.sql" ||
 		topic == "activity_zone_profile.up.sql" || topic == "best_effort_request_rules.up.sql" {
-		applied, err := applyMigrationAtomically(ctx, pool, m.version, statement)
+		applied, err := applyMigrationAtomically(ctx, db, m.version, statement)
 		if err != nil {
 			return fmt.Errorf("apply migration %d (%s): %w", m.version, m.name, err)
 		}
@@ -259,14 +306,36 @@ func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMi
 	}
 
 	// Mark version as dirty before executing
-	if _, err := pool.Exec(ctx,
+	if _, err := db.Exec(ctx,
 		`INSERT INTO schema_migrations (version, dirty) VALUES ($1, true)
 		 ON CONFLICT (version) DO UPDATE SET dirty = true`, m.version); err != nil {
 		return fmt.Errorf("mark migration %d dirty: %w", m.version, err)
 	}
 
-	// Execute migration in a transaction
-	tx, err := pool.Begin(ctx)
+	if err := executeMigration(ctx, db, m, statement); err != nil {
+		return err
+	}
+
+	// Mark clean and remove old version row. This runs on the session of the
+	// migration: when that session is lost after the commit above, the
+	// version stays dirty although the migration is applied. Without the
+	// lock this process must not write, and the next start refuses until
+	// the state has been checked by hand.
+	if _, err := db.Exec(ctx, `DELETE FROM schema_migrations WHERE version < $1`, m.version); err != nil {
+		return fmt.Errorf("clean old versions after %d: %w", m.version, err)
+	}
+	if _, err := db.Exec(ctx,
+		`UPDATE schema_migrations SET dirty = false WHERE version = $1`, m.version); err != nil {
+		return fmt.Errorf("mark migration %d clean: %w", m.version, err)
+	}
+
+	slog.Info("migration applied", "version", m.version, "file", m.name)
+	return nil
+}
+
+// executeMigration runs statement in one transaction.
+func executeMigration(ctx context.Context, db migrationDB, m embeddedMigration, statement string) error {
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("begin tx for migration %d: %w", m.version, err)
 	}
@@ -277,26 +346,15 @@ func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMi
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit migration %d: %w", m.version, err)
 	}
-
-	// Mark clean and remove old version row
-	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version < $1`, m.version); err != nil {
-		return fmt.Errorf("clean old versions after %d: %w", m.version, err)
-	}
-	if _, err := pool.Exec(ctx,
-		`UPDATE schema_migrations SET dirty = false WHERE version = $1`, m.version); err != nil {
-		return fmt.Errorf("mark migration %d clean: %w", m.version, err)
-	}
-
-	slog.Info("migration applied", "version", m.version, "file", m.name)
 	return nil
 }
 
 // applyMigrationAtomically keeps the first-statement policy check,
 // schema changes and version bookkeeping in one transaction. Refusing an
 // incompatible policy must not leave the database marked dirty.
-func applyMigrationAtomically(ctx context.Context, pool *pgxpool.Pool, version int64, statement string) (bool, error) {
+func applyMigrationAtomically(ctx context.Context, db migrationDB, version int64, statement string) (bool, error) {
 	applied := false
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		// Serialize this migration with other attempts before rereading its
 		// current version. Ordinary version reads can proceed.
 		if _, err := tx.Exec(ctx, "LOCK TABLE schema_migrations IN SHARE ROW EXCLUSIVE MODE"); err != nil {

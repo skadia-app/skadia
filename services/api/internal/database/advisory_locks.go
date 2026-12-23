@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
-// Advisory lock IDs for pg_advisory_xact_lock and, where noted, the
-// session-level pg_try_advisory_lock.
+// Advisory lock IDs for pg_advisory_xact_lock and, where noted, for
+// session-level locks.
 //
 // Postgres advisory locks use int64 keys. We allocate each feature a unique
 // key so that different features can't accidentally block each other.
@@ -54,6 +55,11 @@ const (
 	// required OSM indexes (session-level lock, held by the osm package,
 	// which defines the value because it cannot import this package).
 	LockOSMRequiredIndexes int64 = osm.OSMRequiredIndexesLockKey
+
+	// LockSchemaMigrations lets only one process at a time apply migrations
+	// (session-level lock, held by the migrate package; see the constant in
+	// dbutil for why it is defined there).
+	LockSchemaMigrations int64 = dbutil.SchemaMigrationsLockKey
 )
 
 // TryAcquireHotfolderFileLock coordinates replicas even when their mount

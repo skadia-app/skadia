@@ -3,10 +3,16 @@ package migrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 type fakeSchemaRow struct {
@@ -97,4 +103,112 @@ func TestRequireCurrentSchema(t *testing.T) {
 	if err := RequireCurrentSchema(ctx, fakeSchemaQuerier{version: latest, dirty: true}); err == nil {
 		t.Fatal("dirty schema accepted")
 	}
+}
+
+// privateSchemaPool returns a pool whose unqualified names resolve to a new
+// schema first. A test that uses it has its own schema_migrations table and
+// leaves the one of the test database alone.
+func privateSchemaPool(t *testing.T, maxConns int32) (pool *pgxpool.Pool, schema string) {
+	t.Helper()
+	ctx := t.Context()
+	schema = fmt.Sprintf("migrate_test_%d", time.Now().UnixNano())
+	shared := testdb.Open(t)
+	if _, err := shared.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := shared.Exec(context.WithoutCancel(ctx), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Errorf("drop %s: %v", schema, err)
+		}
+	})
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	cfg.MaxConns = maxConns
+	pool, err = pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := ensureSchemaMigrations(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool, schema
+}
+
+var testLockWait = dbutil.SessionLockWait{Poll: 10 * time.Millisecond, LogEvery: time.Hour, Limit: time.Minute}
+
+// requireRunLockFree fails the test when a session still holds the migration lock.
+func requireRunLockFree(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	lock, err := dbutil.TrySessionLock(t.Context(), pool, dbutil.SchemaMigrationsLockKey, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lock == nil {
+		t.Fatal("the migration lock is still held")
+	}
+	lock.Unlock()
+}
+
+func TestRunWaitsForAnotherProcess(t *testing.T) {
+	ctx := t.Context()
+	shared := testdb.Open(t)
+	// One connection is enough: the migrations run on the one with the lock.
+	pool, schema := privateSchemaPool(t, 1)
+	latest, err := LatestEmbeddedVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version, dirty) VALUES ($1, false)`, latest); err != nil {
+		t.Fatal(err)
+	}
+	wait := testLockWait
+	if err := run(ctx, pool, wait); err != nil {
+		t.Fatalf("Run without another process: %v", err)
+	}
+	requireRunLockFree(t, shared)
+
+	other, err := dbutil.WaitSessionLock(ctx, shared, dbutil.SchemaMigrationsLockKey, "test", wait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Unlock()
+
+	limited := wait
+	limited.Limit = 100 * time.Millisecond
+	if err := run(ctx, pool, limited); err == nil || !strings.Contains(err.Error(), "lock not acquired within") {
+		t.Fatalf("Run at the wait limit: %v, want it to give up", err)
+	}
+	cancelled, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	err = run(cancelled, pool, wait)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run with an ending context: %v, want it to stop waiting", err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, pool, wait) }()
+	select {
+	case err := <-done:
+		t.Fatalf("Run finished while another process held the lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	// Run must read the version under the lock. The other process changes it
+	// here while Run waits, and Run has to see that change.
+	if _, err := shared.Exec(ctx, "UPDATE "+schema+".schema_migrations SET dirty = true"); err != nil {
+		t.Fatal(err)
+	}
+	other.Unlock()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "is dirty") {
+			t.Fatalf("Run after the other process left a dirty version: %v, want the dirty refusal", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not go on after the other process released the lock")
+	}
+	requireRunLockFree(t, shared)
 }

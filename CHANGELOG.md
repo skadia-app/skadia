@@ -328,6 +328,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The training load is updated after every change of a group of recordings: when recordings are grouped, one joins, another becomes the primary recording or the group is dissolved. Before, the curve kept the old values until the next import.
 - A recording that is imported after the other recordings of a trip were merged joins the group of the merged activity if both cover the whole route. Before, it was not compared if it was the only recording without a merge. The merged activity stays the primary recording and does not change.
 - A dismissed recording is no longer grouped automatically with the result of a merge when it was dismissed for one of the merged recordings. The page of the fusion candidates offers the two for you to decide. After undoing the merge, the candidate stays dismissed; before, it appeared again.
+- API instances that start at the same time apply pending migrations one after the other. Before, two of them could run the same migration. Instances of an earlier version do not take part.
 
 ### Security
 
