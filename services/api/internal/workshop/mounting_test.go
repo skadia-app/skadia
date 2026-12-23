@@ -213,6 +213,50 @@ func TestMountingOfAnAssemblyAndWithWork(t *testing.T) {
 	}
 }
 
+// A mounting that reaches into a time the part was out of use names that
+// period; one that ends before it is planned as usual.
+func TestMountingWhilePartWasOutOfUse(t *testing.T) {
+	j := chainSwaps()
+	j.add("status", "first", day(12), "", `{"state":"retired"}`)
+	j.add("status", "first", day(16), "", `{"state":"stored"}`)
+	j.add("status", "second", day(22), "", `{"state":"consumed"}`)
+	for _, tc := range []struct {
+		name   string
+		stated Mounting
+		want   string
+	}{
+		{"into the retired period", correct("first", 0, 14, 18), "mountRetired first 12-16"},
+		{"open end", correct("second", 0, 21, 0), "mountConsumed second 22-1"},
+		{"predecessor would move along", correct("second", 10, 13, 20), "mountRetired first 12-16"},
+		{"after it", correct("first", 0, 17, 19), ""},
+		{"up to it", correct("second", 10, 11, 20), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.stated.Slot = "belt"
+			if tc.stated.Start != (time.Time{}) {
+				tc.stated.Slot = "chain"
+			}
+			p, err := Replay(j.ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, findings, err := p.PlanMountings(j.ops, []Mounting{tc.stated}, day(30))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, f := range findings {
+				if f.Code == MountingRetired || f.Code == MountingConsumed {
+					got = append(got, fmt.Sprintf("%s %s %d-%d", f.Code, f.Other, f.Start.Day(), f.End.Day()))
+				}
+			}
+			if strings.Join(got, ", ") != tc.want || (len(changes) == 0) != (tc.want != "") {
+				t.Fatalf("got %q, want %q, entries %+v", got, tc.want, changes)
+			}
+		})
+	}
+}
+
 // mounted lists what a history records, and what it should record once the
 // given mountings are stated.
 func mounted(t *testing.T, p Projection, stated ...Mounting) string {

@@ -41,6 +41,10 @@ const (
 	// MountingWithWork: the entry records more than mounts, such as assembly
 	// work, and has to be corrected itself.
 	MountingWithWork = "mountWithWork"
+	// MountingRetired and MountingConsumed: the part itself or the assembly
+	// it would sit in was out of use during [Start, End).
+	MountingRetired  = "mountRetired"
+	MountingConsumed = "mountConsumed"
 )
 
 // MountingFinding concerns the recorded mounting [Start, End) of Other.
@@ -121,6 +125,7 @@ func (p Projection) PlanMountings(history []Operation, stated []Mounting, now ti
 			return nil, nil, p.nameEntries(contradiction(err, x.latest(m)))
 		}
 	}
+	x.outOfUse(p.Lifecycle)
 	if x.blocked() {
 		return nil, x.findings, nil
 	}
@@ -148,6 +153,47 @@ func (x *mountingPlan) latest(m Mounting) ContradictingEntry {
 		}
 	}
 	return entry
+}
+
+// outOfUse returns the first period in the window during which a part cannot
+// be mounted, or cannot take another one in as its parent. It follows
+// checkMount: an assembly retired later may retain its children.
+func (l Lifecycle) outOfUse(id string, in Window, parent bool) (string, Window, bool) {
+	history := l.statuses[Target{PartTarget, id}]
+	for i, c := range history {
+		if c.State != StatusConsumed && c.State != StatusRetired || parent && c.State == StatusRetired && c.At.After(in.Start) {
+			continue
+		}
+		w := Window{Start: c.At}
+		if i+1 < len(history) {
+			w.End = history[i+1].At
+		}
+		if !w.Start.Equal(w.End) && w.Overlaps(in) {
+			return c.State, w, true
+		}
+	}
+	return "", Window{}, false
+}
+
+// outOfUse looks for changed mountings during which the part or its assembly
+// was retired or used up. Neighbours that move along are checked as well.
+func (x *mountingPlan) outOfUse(l Lifecycle) {
+	for _, part := range x.touched {
+		for _, s := range x.desired[part] {
+			if slices.ContainsFunc(x.recorded[part], func(r mountSpan) bool { return r.place == s.place && r.window().Clip(s.window()) == s.window() }) {
+				continue
+			}
+			for _, id := range []string{part, s.place.parent} {
+				if state, w, ok := l.outOfUse(id, s.window(), id != part); ok {
+					code := MountingRetired
+					if state == StatusConsumed {
+						code = MountingConsumed
+					}
+					x.findings = append(x.findings, MountingFinding{Code: code, PartID: part, Other: id, Start: w.Start, End: w.End})
+				}
+			}
+		}
+	}
 }
 
 // verified compiles the entries and replays them. A mounting lasts until an
