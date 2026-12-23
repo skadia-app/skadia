@@ -5,9 +5,29 @@ import (
 	"slices"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
+
+// ClassifyGearType deliberately ignores names, scopes and key prefixes.
+// The legacy electric bike key predates the catalog.
+func ClassifyGearType(c gear.AccountCatalog, key string) string {
+	r := c.WorkshopCatalog()
+	_, equipment := r.GearTypes[key]
+	_, component := r.ComponentTypes[key]
+	equipment = equipment || key == "e_bike"
+	switch {
+	case equipment && component:
+		return "ambiguous"
+	case equipment:
+		return ""
+	case component:
+		return "componentOnly"
+	default:
+		return "unknown"
+	}
+}
 
 // ConversionInput contains decisions only. Mounts are explicit, separately
 // dated changes in the same request, including historical corrections.
@@ -110,6 +130,15 @@ func (v Conversion) transfer() identityTransfer {
 		OpeningChoices: v.OpeningChoices, EventChoices: v.EventChoices}
 }
 
+// ApplyOpenings moves a single balance per metric. Both source operations
+// remain in the journal. Reject a correction that invalidates a prior choice.
+func (v Conversion) ApplyOpenings(p *Projection) error {
+	if v.Action == "keep" {
+		return nil
+	}
+	return v.transfer().applyOpenings(p)
+}
+
 // TransferChildren rewrites only the working copy of the mount graph. The
 // caller rebuilds and validates the whole graph, including earlier periods.
 func (v Conversion) TransferChildren(changes []Change) {
@@ -130,4 +159,23 @@ func (v Conversion) TransferChildren(changes []Change) {
 			changes[i].Moves[j] = m
 		}
 	}
+}
+
+func (v *Conversion) Remap(resolve ReferenceMapper) error {
+	r := remapper{resolve: resolve}
+	r.ref(GearTarget, &v.SourceGearID)
+	r.ref(PartTarget, &v.PartID)
+	r.refs(PartTarget, v.ChildIDs)
+	r.refs(legacyDocument, v.DocumentIDs)
+	r.refs(activityRecord, v.AdditionalActivities)
+	for i := range v.Assignments {
+		r.ref(activityRecord, &v.Assignments[i].ActivityID)
+	}
+	for i := range v.ReplacedMounts {
+		m := &v.ReplacedMounts[i]
+		r.ref(GearTarget, &m.GearID)
+		r.ref(PartTarget, &m.PartID)
+	}
+	r.choices(v.EventChoices)
+	return r.err
 }

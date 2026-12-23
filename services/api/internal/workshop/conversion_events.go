@@ -102,3 +102,12 @@ func withCalendarDays(events []ConversionEvent, zone *time.Location) []Conversio
 	}
 	return events
 }
+
+// MergeEvents projects matching events once without destroying either
+// source record. A suspected pair stays separate until explicitly resolved.
+func (v Conversion) MergeEvents(events []ConversionEvent) ([]ConversionEvent, []ConversionConflict) {
+	if v.Action == "keep" {
+		return slices.Clone(events), nil
+	}
+	return v.transfer().mergeEvents(events)
+}
