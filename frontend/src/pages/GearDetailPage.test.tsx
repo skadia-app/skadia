@@ -28,6 +28,7 @@ import {
   createBikeSetup,
   activateBikeSetup,
   fetchComponentPresets,
+  getGearCosts,
 } from '@/api/gear'
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
@@ -175,6 +176,24 @@ describe('GearDetailPage tabs', () => {
     vi.mocked(getChainRotation).mockResolvedValue(null)
     vi.mocked(listBikeSetups).mockResolvedValue([])
     vi.mocked(fetchComponentPresets).mockResolvedValue([])
+  })
+
+  it('drops a total once it covers several currencies or cannot be refreshed', async () => {
+    const total = { gear_id: 'g1', user_id: 'owner', name: 'Testrad', total_cost: 100, currency: 'EUR' }
+    vi.mocked(getGearCosts).mockResolvedValueOnce(total)
+    const { client } = renderPage()
+    expect(await screen.findByText(/^100,00\s€$/)).toBeInTheDocument()
+    vi.mocked(getGearCosts).mockResolvedValueOnce('mixedCurrencies')
+    await client.invalidateQueries({ queryKey: ['gear-costs'] })
+    expect(await screen.findByText(/mehreren Währungen/)).toBeInTheDocument()
+    expect(screen.queryByText(/^100,00\s€$/)).toBeNull()
+
+    vi.mocked(getGearCosts).mockResolvedValueOnce(total)
+    await client.invalidateQueries({ queryKey: ['gear-costs'] })
+    expect(await screen.findByText(/^100,00\s€$/)).toBeInTheDocument()
+    vi.mocked(getGearCosts).mockRejectedValueOnce(new Error('offline'))
+    await client.invalidateQueries({ queryKey: ['gear-costs'] })
+    await waitFor(() => expect(screen.queryByText(/^100,00\s€$/)).toBeNull())
   })
 
   it('updates the cached gear and status badge after changing status', async () => {

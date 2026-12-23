@@ -22,11 +22,14 @@ export default function GearDetailPage() {
     enabled: !!id,
   })
 
-  const { data: costSummary } = useQuery({
+  const costs = useQuery({
     queryKey: ['gear-costs', id],
     queryFn: () => getGearCosts(id!),
     enabled: !!id,
   })
+
+  // A total that could not be refreshed may be wrong by now.
+  const costSummary = costs.isError ? undefined : costs.data
 
   function cacheGear(updated: Gear) {
     queryClient.setQueryData(['gear-detail', id], updated)
