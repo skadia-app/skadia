@@ -6739,6 +6739,7 @@
       "gearTypes": "Tipi di attrezzatura",
       "attributes": "Campi",
       "new": {
+        "templates": "Nuovo modello",
         "componentTypes": "Nuovo tipo di componente",
         "gearTypes": "Nuovo tipo di attrezzatura",
         "attributes": "Nuovo campo"

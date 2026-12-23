@@ -41,10 +41,41 @@ async function show(rows: { equipment?: WorkshopRow[]; inventory?: WorkshopRow[]
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const set = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
 describe('Personal catalog', () => {
-  it('passes saved templates to application', async () => {
-    const { apply } = await show()
+  it('passes saved templates to application and copies groups into an independent draft for review', async () => {
+    const { review, apply } = await show()
     fireEvent.click(screen.getAllByRole('button', { name: 'Use template' })[0])
     expect(apply).toHaveBeenCalledWith(bike)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy as personal template' })[0])
+    set('Name', 'Winter')
+    fireEvent.click(screen.getByText('Display groups'))
+    click('Add group')
+    fireEvent.change(screen.getAllByLabelText('Group').at(-1)!, { target: { value: 'Grip' } })
+    click('Review changes')
+    expect(review).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          kind: 'catalog',
+          data: {
+            catalog: {
+              ...own,
+              templates: [
+                expect.objectContaining({
+                  key: expect.stringMatching(/^personal\./),
+                  slots: bike.slots,
+                  groups: expect.objectContaining({ ...bike.groups }),
+                }),
+              ],
+            },
+          },
+        }),
+      ],
+      'r1',
+      expect.any(Function),
+    )
+    const copy = review.mock.calls[0][0][0].data.catalog.templates[0]
+    expect(Object.values(copy.groups)).toContainEqual({ de: 'Grip', en: 'Grip' })
+    expect(copy.labels).toEqual({ de: 'Winter', en: 'Winter' })
+    expect(Object.values(bike.groups ?? {})).not.toContainEqual({ de: 'Grip', en: 'Grip' })
   })
   it('keeps a draft usable after other workshop changes and saves it on top of the newest state', async () => {
     const { review, changeRevision } = await show()
@@ -131,6 +162,34 @@ describe('Personal catalog', () => {
     const later = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(later)
     expect(later.defaultPrevented).toBe(false)
+  })
+  it('does not review a rule with a number that cannot be read, even in a closed section', async () => {
+    const { review } = await show()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy as personal template' })[0])
+    set('Name', 'Winter')
+    const position = screen.getByText('Brakes · Front brake').closest('details')!
+    position.open = true
+    fireEvent(position, new Event('toggle'))
+    fireEvent.click(await within(position).findByRole('button', { name: 'Add maintenance task' }))
+    fireEvent.change(within(position).getByLabelText('Task name'), { target: { value: 'Clean' } })
+    const limit = within(position)
+      .getAllByLabelText(/^Limit/)
+      .at(-1)!
+    fireEvent.change(limit, { target: { value: '500' } })
+    const warning = within(position).getAllByLabelText('Warning threshold (%)').at(-1)!
+    fireEvent.change(warning, { target: { value: '0,5x' } })
+    position.open = false
+    fireEvent(position, new Event('toggle'))
+    click('Review changes')
+    expect(review).not.toHaveBeenCalled()
+    expect(position.open).toBe(true)
+    expect(warning).toHaveFocus()
+    expect(warning).toHaveValue('0,5x')
+    fireEvent.change(warning, { target: { value: '0,5' } })
+    click('Review changes')
+    expect(review.mock.calls[0][0][0].data.catalog.templates[0].slots).toContainEqual(
+      expect.objectContaining({ tasks: expect.arrayContaining([expect.objectContaining({ warningPercent: 0.5 })]) }),
+    )
   })
   it('gives up the default with the field and says so', async () => {
     const { review } = await show()

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Attribute, ComponentType } from '@/lib/generatedGearSchema'
 import ConfirmModal from '@/components/ConfirmModal'
-import { Plus, ChevronLeft } from 'lucide-react'
+import { Copy, Plus, ChevronLeft } from 'lucide-react'
 import type { WorkshopChange, WorkshopRow } from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchemaQuery, type EffectiveGearSchema, type PersonalCatalog } from '@/lib/gearSchema'
@@ -14,9 +14,11 @@ import { fieldFormat } from '../editor/options'
 import { fieldValueText } from '../partFields'
 import { useLabels } from './controls'
 import { AttributeEditor, EquipmentType, PartType } from './Types'
+import { TemplateEditor } from './TemplateEditor'
 import {
   mergeDraft,
   catalogChange,
+  copyTemplate,
   createEntry,
   kinds,
   overridesOf,
@@ -131,6 +133,7 @@ function Edit({
     key => snapshot.attributes.concat(schema.attributes).find(a => a.key === key) ?? [],
   )
   const fields = { PartIcon, schema, draft, change, typeKey: key }
+  const template = draft.templates?.find(v => v.key === key)
   const errors = attempted ? validate(snapshot, draft) : []
   const name = item ? title(item, language) : ''
   const submit = () => {
@@ -167,6 +170,7 @@ function Edit({
         </p>
       )}
       <fieldset disabled={pending || !!blocked} className="min-w-0 space-y-3">
+        {kind === 'templates' && template && <TemplateEditor key={key} {...fields} template={template} />}
         {kind === 'componentTypes' && <PartType {...fields} />}
         {kind === 'gearTypes' && <EquipmentType {...fields} />}
         {kind === 'attributes' && <AttributeEditor {...fields} />}
@@ -431,12 +435,10 @@ function Catalog({
                     </select>
                   </div>
                 )}
-                {kind !== 'templates' && (
-                  <button type="button" className={primaryClass} onClick={() => add(createEntry(kind))}>
-                    <Plus className="size-4" aria-hidden />
-                    {t('workshop.catalog.new.' + kind)}
-                  </button>
-                )}
+                <button type="button" className={primaryClass} onClick={() => add(createEntry(kind))}>
+                  <Plus className="size-4" aria-hidden />
+                  {t('workshop.catalog.new.' + kind)}
+                </button>
               </div>
               {!list.length && <p>{t('gearPages.form.noMatches')}</p>}
               {[true, false].map(personal => {
@@ -446,8 +448,8 @@ function Catalog({
                   const template = kind === 'templates' ? (item as Template) : undefined
                   const extended = hasOverride(item)
                   const editable =
-                    kind !== 'templates' &&
-                    (personal || kind !== 'attributes' || ('optionSetKey' in item && item.optionSetKey))
+                    personal ||
+                    (kind !== 'templates' && (kind !== 'attributes' || ('optionSetKey' in item && item.optionSetKey)))
                   return (
                     <li
                       key={item.key}
@@ -476,6 +478,17 @@ function Catalog({
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          {template && (
+                            <button
+                              type="button"
+                              className={linkButtonClass}
+                              aria-describedby={description}
+                              onClick={() => add(copyTemplate(template))}
+                            >
+                              <Copy className="size-4" aria-hidden />
+                              {t(personal ? 'workshop.catalog.duplicate' : 'workshop.catalog.copy')}
+                            </button>
+                          )}
                           {editable && (
                             <button
                               type="button"

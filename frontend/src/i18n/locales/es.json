@@ -6739,6 +6739,7 @@
       "gearTypes": "Tipos de equipamiento",
       "attributes": "Campos",
       "new": {
+        "templates": "Nueva plantilla",
         "componentTypes": "Nuevo tipo de pieza",
         "gearTypes": "Nuevo tipo de equipamiento",
         "attributes": "Nuevo campo"

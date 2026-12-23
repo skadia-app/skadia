@@ -6739,6 +6739,7 @@
       "gearTypes": "Equipment types",
       "attributes": "Fields",
       "new": {
+        "templates": "New template",
         "componentTypes": "New part type",
         "gearTypes": "New equipment type",
         "attributes": "New field"

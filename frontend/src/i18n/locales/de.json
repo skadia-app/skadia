@@ -6739,6 +6739,7 @@
       "gearTypes": "Ausrüstungstypen",
       "attributes": "Felder",
       "new": {
+        "templates": "Neue Vorlage",
         "componentTypes": "Neuer Teiletyp",
         "gearTypes": "Neuer Ausrüstungstyp",
         "attributes": "Neues Feld"

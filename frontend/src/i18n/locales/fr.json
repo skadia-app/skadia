@@ -6739,6 +6739,7 @@
       "gearTypes": "Types d’équipement",
       "attributes": "Champs",
       "new": {
+        "templates": "Nouveau modèle",
         "componentTypes": "Nouveau type de pièce",
         "gearTypes": "Nouveau type d’équipement",
         "attributes": "Nouveau champ"
