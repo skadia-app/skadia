@@ -581,11 +581,31 @@ func (tr *gearLookupTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d p
 }
 func (*gearLookupTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func TestActivitiesImporterLinksMultipleGearItemsBySportFit(t *testing.T) {
-	rideStart := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
-	runStart := time.Date(2026, 6, 2, 8, 0, 0, 0, time.UTC)
+// inBothAccountStates runs an import test for an account before and after its
+// switch to the workshop history, where the outcome is the same for recordings
+// since the switch. start is a full second to place the recordings at.
+func inBothAccountStates(t *testing.T, test func(t *testing.T, db *database.DB, userID string, start time.Time)) {
+	for name, switched := range map[string]bool{"before the switch": false, "after the switch": true} {
+		t.Run(name, func(t *testing.T) {
+			db, userID := garminGearTestDB(t)
+			start := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+			if switched {
+				if res, err := db.RunWorkshopTakeover(t.Context(), userID, database.WorkshopTakeoverOptions{}); err != nil || res.Outcome != database.WorkshopTakeoverActivated {
+					t.Fatalf("takeover: %+v %v", res, err)
+				}
+				start = time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+			}
+			test(t, db, userID, start)
+		})
+	}
+}
 
-	db, userID := garminGearTestDB(t)
+func TestActivitiesImporterLinksMultipleGearItemsBySportFit(t *testing.T) {
+	inBothAccountStates(t, testLinksMultipleGearItemsBySportFit)
+}
+
+func testLinksMultipleGearItemsBySportFit(t *testing.T, db *database.DB, userID string, rideStart time.Time) {
+	runStart := rideStart.AddDate(0, 0, 1)
 	ctx := context.Background()
 	svc := importer.NewService(db, nil, nil)
 	t.Cleanup(svc.Close)
@@ -721,12 +741,50 @@ func TestActivitiesImporterLinksMultipleGearItemsBySportFit(t *testing.T) {
 	}
 }
 
-func TestActivitiesImporterReimportBackfillsMissingGearOnly(t *testing.T) {
-	t1 := time.Date(2026, 7, 1, 8, 0, 0, 0, time.UTC)
-	t2 := time.Date(2026, 7, 2, 8, 0, 0, 0, time.UTC)
-	t3 := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
+// The gear follows the sport the summary names for a recording without one.
+func TestActivitiesImporterGearFollowsReportedSport(t *testing.T) {
+	inBothAccountStates(t, func(t *testing.T, db *database.DB, userID string, start time.Time) {
+		svc := importer.NewService(db, nil, nil)
+		t.Cleanup(svc.Close)
+		dir := t.TempDir()
+		writeGarminActivitiesZip(t, dir, map[string][]byte{"athlete@example.com_9910001.tcx": syntheticTCX("Other", start)})
+		writeGarminFitnessFile(t, dir, "athlete_summarizedActivities.json", fmt.Sprintf(
+			`[{"summarizedActivitiesExport": [{"activityId": 5100001, "startTimeGmt": %d, "activityType": "running"}]}]`, start.UnixMilli()))
+		writeGarminFitnessFile(t, dir, "athlete_gear.json", `[{
+			"gearDTOS": [
+				{"gearPk": 1001, "uuid": "2222bbbb-2222-2222-2222-222222222222", "gearTypeName": "Road Bike", "gearStatusName": "active", "customMakeModel": "Test Road Bike"},
+				{"gearPk": 1002, "uuid": "1111aaaa-1111-1111-1111-111111111111", "gearTypeName": "Running Shoes", "gearStatusName": "active", "customMakeModel": "Test Run Shoes"}
+			],
+			"gearActivityDTOs": {
+				"1001": [{"activityId": 5100001, "gearPk": 1001}],
+				"1002": [{"activityId": 5100001, "gearPk": 1002}]
+			}
+		}]`)
+		params := ImportParams{DB: db, UserID: userID, Source: NewDirSource(dir), ImportService: svc}
+		if res, err := (&GearImporter{}).Import(t.Context(), params); err != nil || res.Imported != 2 {
+			t.Fatalf("gear: %+v %v", res, err)
+		}
+		if res, err := (&ActivitiesImporter{}).Import(t.Context(), params); err != nil || res.Imported != 1 || len(res.Errors) != 0 {
+			t.Fatalf("activities: %+v %v", res, err)
+		}
+		var got string
+		if err := db.Pool.QueryRow(t.Context(), `SELECT a.sport_type||': '||string_agg(g.type||'='||s.role_key, ', ' ORDER BY g.type)
+			FROM activities a JOIN activity_gear_assignments s ON s.activity_id=a.id JOIN gear g ON g.id=s.gear_id
+			WHERE a.user_id=$1 GROUP BY a.id`, userID).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != "running: bike.road=additional, shoes.running=primary" {
+			t.Fatalf("gear of the run: %s", got)
+		}
+	})
+}
 
-	db, userID := garminGearTestDB(t)
+func TestActivitiesImporterReimportBackfillsMissingGearOnly(t *testing.T) {
+	inBothAccountStates(t, testReimportBackfillsMissingGearOnly)
+}
+
+func testReimportBackfillsMissingGearOnly(t *testing.T, db *database.DB, userID string, t1 time.Time) {
+	t2, t3 := t1.AddDate(0, 0, 1), t1.AddDate(0, 0, 2)
 	ctx := context.Background()
 	svc := importer.NewService(db, nil, nil)
 	t.Cleanup(svc.Close)
@@ -919,5 +977,134 @@ func TestGarminActivityGearStaysWithOwner(t *testing.T) {
 		if !slices.Equal(got, wantIDs) {
 			t.Errorf("resolved gear = %v, want %v", got, wantIDs)
 		}
+	}
+}
+
+func TestAssignGarminGear(t *testing.T) {
+	ctx := t.Context()
+	db, owner := garminGearTestDB(t)
+	ids := map[string]string{}
+	for _, g := range [][2]string{{"bike", "bike"}, {"spare", "bike"}, {"shoes", "shoes.running"}} {
+		id, _, err := db.ImportGarminGear(ctx, owner, []string{g[0]}, &model.GearCreate{Name: g[0], Type: g[1]}, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[g[0]] = id
+	}
+	start := time.Unix(1700000000, 0)
+	type list = []string
+	for name, tc := range map[string]struct {
+		sports      []string
+		recording   int64
+		sharedStart []int64
+		assignments map[int64][][]string // 1 is the recording, 11 and up its legs
+		want        [][]string
+		candidates  [][]string
+		whole       []string
+		open        bool
+		canAsk      bool
+	}{
+		"gear of single parts":     {sports: list{"running", "cycling", "running"}, recording: 1, assignments: map[int64][][]string{12: {{"bike"}}, 13: {{"shoes"}}}, want: [][]string{nil, {"bike"}, {"shoes"}}},
+		"gear of the recording":    {sports: list{"running", "cycling"}, recording: 1, assignments: map[int64][][]string{1: {{"bike"}, {"shoes"}}}, want: [][]string{{"shoes"}, {"bike"}}},
+		"shoes for either run":     {sports: list{"running", "cycling", "running"}, recording: 1, assignments: map[int64][][]string{1: {{"shoes"}}, 12: {{"bike"}}}, want: [][]string{nil, {"bike"}, nil}, candidates: [][]string{{"shoes"}, nil, {"shoes"}}, canAsk: true},
+		"shoes for two runs":       {sports: list{"running", "cycling", "running"}, recording: 1, assignments: map[int64][][]string{1: {{"shoes"}, {"bike"}}}, want: [][]string{nil, {"bike"}, nil}, whole: list{"shoes"}},
+		"two bikes for one part":   {sports: list{"running", "cycling"}, recording: 1, assignments: map[int64][][]string{12: {{"bike"}, {"spare"}}}, want: [][]string{nil, {"bike", "spare"}}},
+		"shoes fit no part":        {sports: list{"swimming", "cycling"}, recording: 1, assignments: map[int64][][]string{1: {{"shoes"}}}, whole: list{"shoes"}},
+		"shoes next to a part's":   {sports: list{"swimming", "cycling"}, recording: 1, assignments: map[int64][][]string{1: {{"shoes"}}, 12: {{"bike"}}}, want: [][]string{nil, {"bike"}}, open: true},
+		"unknown gear of a part":   {sports: list{"running", "cycling"}, recording: 1, assignments: map[int64][][]string{1: {{"bike"}}, 12: {{"sold"}}}, open: true},
+		"single activity":          {sports: list{"cycling"}, recording: 3, assignments: map[int64][][]string{3: {{"shoes"}}}, want: [][]string{{"shoes"}}},
+		"single activity, two IDs": {sports: list{"cycling"}, sharedStart: []int64{1, 2}, assignments: map[int64][][]string{1: {{"bike"}}}, candidates: [][]string{{"bike"}}, open: true},
+		"two IDs, can ask":         {sports: list{"cycling"}, sharedStart: []int64{1, 2}, assignments: map[int64][][]string{1: {{"bike"}}}, candidates: [][]string{{"bike"}}, canAsk: true},
+		"sports not split":         {sports: list{"multisport"}, recording: 3, assignments: map[int64][][]string{3: {{"bike"}}}, open: true},
+		"gear the account has not": {sports: list{"cycling"}, recording: 3, assignments: map[int64][][]string{3: {{"sold"}}}, open: true},
+		"one item unknown":         {sports: list{"cycling"}, recording: 3, assignments: map[int64][][]string{3: {{"bike"}, {"sold"}}}, want: [][]string{{"bike"}}, open: true},
+		"second ID of the gear":    {sports: list{"cycling"}, recording: 3, assignments: map[int64][][]string{3: {{"old", "bike"}, {"bike", "pk:1"}}}, want: [][]string{{"bike"}}},
+		"no gear in the export":    {sports: list{"cycling"}, recording: 3},
+	} {
+		var parts []*model.ActivityData
+		var legIDs []int64
+		for i, sport := range tc.sports {
+			parts = append(parts, &model.ActivityData{SportType: sport, StartedAt: start.Add(time.Duration(i) * time.Minute)})
+			legIDs = append(legIDs, int64(11+i))
+		}
+		byKey, err := loadGarminActivityGear(ctx, ImportParams{DB: db, UserID: owner}, tc.assignments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded := &recordedGear{params: ImportParams{DB: db, UserID: owner}, assignments: tc.assignments, byKey: byKey, known: true, canAsk: tc.canAsk,
+			sharedStart: map[int64][]int64{start.Unix(): tc.sharedStart}}
+		meta := importer.ImportMetadata{GarminActivityID: tc.recording}
+		var open bool
+		if len(parts) == 1 {
+			open = recorded.assignActivity(parts[0], tc.recording)
+		} else if open, err = recorded.assignRecording(ctx, &meta, legIDs, parts); err != nil {
+			t.Fatal(err)
+		}
+		if open != tc.open {
+			t.Errorf("%s: open = %v", name, open)
+		}
+		same := func(got []string, wantNames []string) bool {
+			var want []string
+			for _, g := range wantNames {
+				want = append(want, ids[g])
+			}
+			return slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want)))
+		}
+		if !same(meta.ImportGearIDs, tc.whole) {
+			t.Errorf("%s: whole recording %q", name, meta.ImportGearIDs)
+		}
+		for i, part := range parts {
+			var want, candidates []string
+			if tc.want != nil {
+				want = tc.want[i]
+			}
+			if tc.candidates != nil {
+				candidates = tc.candidates[i]
+			}
+			if !same(part.ImportGearIDs, want) || !same(part.ImportGearCandidates, candidates) {
+				t.Errorf("%s, part %d: assigned %q, candidates %q", name, i+1, part.ImportGearIDs, part.ImportGearCandidates)
+			}
+		}
+	}
+
+	incomplete := &recordedGear{params: ImportParams{DB: db, UserID: owner}}
+	part := &model.ActivityData{SportType: "cycling", StartedAt: start}
+	if open := incomplete.assignActivity(part, 3); !open || !part.ImportGearUnavailable {
+		t.Errorf("incomplete export: open = %v", open)
+	}
+}
+
+// The day that names an activity in the import notes is that of the activity,
+// which can differ from the day in UTC.
+func TestGearReviewNamesTheLocalDay(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	svc := importer.NewService(db, nil, nil)
+	t.Cleanup(svc.Close)
+	start := time.Date(2026, 7, 1, 23, 30, 0, 0, time.UTC)
+	dir := t.TempDir()
+	writeGarminActivitiesZip(t, dir, map[string][]byte{"athlete@example.com_9970001.tcx": syntheticTCX("Biking", start)})
+	writeGarminFitnessFile(t, dir, "athlete_summarizedActivities.json", fmt.Sprintf(
+		`[{"summarizedActivitiesExport":[{"activityId":5600001,"startTimeGmt":%d}]}]`, start.UnixMilli()))
+	writeGarminFitnessFile(t, dir, "athlete_gear.json", `[{
+  "gearDTOS":[{"gearPk":3001,"uuid":"ef12c001-16a1-4180-b5ef-d9bb4e64c0a1","gearTypeName":"Bike","gearStatusName":"active","customMakeModel":"Test bike"}],
+  "gearActivityDTOs":{"3001":[{"activityId":5600001,"gearPk":3001}]}
+}]`)
+	result, err := (&ActivitiesImporter{}).Import(t.Context(), ImportParams{DB: db, UserID: userID, Source: NewDirSource(dir), ImportService: svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT id FROM activities WHERE user_id = $1`, userID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	day, err := db.ActivityDay(t.Context(), userID, id, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if day != "2026-07-02" {
+		t.Fatalf("the test needs an activity whose day differs from UTC, got %s", day)
+	}
+	if len(result.Review) != 1 || !slices.Equal(result.Review[0].Names, []string{day}) {
+		t.Errorf("review = %+v, want the activity named %s", result.Review, day)
 	}
 }
