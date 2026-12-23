@@ -1015,6 +1015,7 @@
       "namePlaceholder": "Nombre",
       "descriptionPlaceholder": "Descripción (opcional)",
       "color": "Color",
+      "useMapColor": "Usar el color del mapa",
       "imageUploadFailed": "Error al subir la imagen",
       "replaceImage": "Sustituir imagen",
       "addImage": "Añadir imagen",
