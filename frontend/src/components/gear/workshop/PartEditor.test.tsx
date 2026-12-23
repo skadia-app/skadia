@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
@@ -181,4 +181,116 @@ describe('PartEditor', () => {
       attributes: { quantity: 32 },
     })
   })
+})
+
+it('suggests the catalog positions of equipment without a template and keeps a free name', () => {
+  const where = { state: 'active' as const, free: false, active: true, reminders: true }
+  const bike: WorkshopRow = {
+    name: 'Commuter',
+    typeKey: 'bike',
+    review: 'none',
+    target: { kind: 'gear', id: 'commuter' },
+    at: where,
+    today: where,
+    totals: {},
+    lifetime: {},
+    identity: {
+      name: 'Commuter',
+      typeKey: 'bike',
+      definition: { typeKey: 'bike', target: { kind: 'gear', id: 'commuter' } },
+    },
+  }
+  show({ equipment: [bike], gearId: 'commuter', initialTypeKey: 'bike.tire' })
+  const position = screen.getByRole('combobox', { name: 'Position (optional)' })
+  const options = [...position.querySelectorAll('option')].map(option => option.textContent)
+  expect(options[0]).toBe('No position')
+  expect(options.at(-1)).toBe('Other position …')
+  expect(options).toHaveLength(4)
+  expect(screen.queryByRole('textbox', { name: 'Position name' })).toBeNull()
+  fireEvent.change(position, { target: { value: '\u0000other' } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Position name' }), { target: { value: 'Trailer' } })
+  expect(screen.getByRole('textbox', { name: 'Position name' })).toHaveValue('Trailer')
+  cleanup()
+
+  // A part of a wheel gets the positions of both wheels rather than a field for a name.
+  show({ equipment: [bike], gearId: 'commuter', initialTypeKey: 'bike.brake_rotor' })
+  const rotor = screen.getByRole('combobox', { name: 'Position (optional)' })
+  expect([...rotor.querySelectorAll('option')].slice(1, -1).map(option => option.textContent)).toEqual([
+    'Brake rotor, front',
+    'Brake rotor, rear',
+  ])
+})
+
+describe('Replacing a part taken over without a position', () => {
+  const placed = (id: string, location: Partial<WorkshopRow['at']>): WorkshopRow => {
+    const here = { state: 'mounted' as const, active: true, free: false, reminders: true, ...location }
+    const kind = id === 'bike' ? 'gear' : 'part'
+    const typeKey = id === 'bike' ? 'bike' : 'bike.brake'
+    return {
+      name: id,
+      typeKey,
+      review: 'none',
+      target: { kind, id },
+      at: here,
+      today: here,
+      totals: {},
+      lifetime: {},
+      identity: {
+        typeKey,
+        name: id,
+        definition: { typeKey, target: { kind, id }, template: gearSchema.templates?.find(t => t.key === typeKey) },
+      },
+    }
+  }
+  const bike = placed('bike', { state: 'active' })
+  const spare = placed('spareBrake', { state: 'stored', free: true, active: false })
+
+  describe('when other parts hold the positions', () => {
+    const front = placed('frontBrake', { gearId: 'bike', slot: 'brake_front' })
+    const choices = (label: string) =>
+      [...screen.getByLabelText<HTMLSelectElement>(label).options].slice(1).map(o => [o.text, o.disabled])
+
+    it('shows a taken position with the part there and does not offer it', () => {
+      show({ intent: 'transfer', row: spare, equipment: [bike], inventory: [front, spare], initialParent: 'gear:bike' })
+      expect(choices('Position')).toEqual([
+        ['Front brake · occupied by frontBrake', true],
+        ['Rear brake', false],
+      ])
+      expect(screen.getByLabelText('Position')).toHaveValue('brake_rear')
+    })
+  })
+})
+
+it('asks what is added before where it goes and names the place on a mounted wheel by its side', () => {
+  const row = (id: string, typeKey: string, kind: string, location: Partial<WorkshopRow['at']>): WorkshopRow => {
+    const here = { state: 'mounted' as const, free: false, active: true, reminders: true, ...location }
+    const template = gearSchema.templates?.find(entry => entry.key === typeKey)
+    const definition = { typeKey, target: { kind, id }, template }
+    return {
+      name: id,
+      typeKey,
+      review: 'none',
+      target: { kind, id },
+      at: here,
+      today: here,
+      totals: {},
+      lifetime: {},
+      identity: { name: id, typeKey, definition },
+    }
+  }
+  const bike = row('Commuter', 'bike', 'gear', { state: 'active' })
+  const wheel = row('Wheel A', 'bike.wheel', 'part', { gearId: 'Commuter', slot: 'wheel_front' })
+  show({ equipment: [bike], inventory: [wheel], gearId: 'Commuter' })
+  const typeField = screen.getByRole('combobox', { name: 'Type' })
+  const place = screen.getByRole('combobox', { name: 'Mount on' })
+  expect(typeField.compareDocumentPosition(place) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // No position is offered before the type says which ones fit.
+  expect(screen.queryByRole('combobox', { name: /position/i })).toBeNull()
+  type('Brake rotor')
+  // The rotor goes on the wheel, which the bike offers together with its side.
+  const position = screen.getByRole('combobox', { name: 'Position (optional)' })
+  const front = screen.getByRole<HTMLOptionElement>('option', { name: /^Brake rotor, front · Wheel A/ })
+  fireEvent.change(position, { target: { value: front.value } })
+  expect(screen.getByRole('combobox', { name: 'Mount on' })).toHaveValue('part:Wheel A')
+  expect(screen.getAllByRole('combobox', { name: 'Position' })[0]).toHaveDisplayValue('Brake rotor, front')
 })

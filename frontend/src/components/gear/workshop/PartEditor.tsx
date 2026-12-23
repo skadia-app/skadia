@@ -6,6 +6,7 @@ import { useAuthSessionRevision } from '@/lib/authSession'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUser } from '@/providers/UserProvider'
 import { parentKey } from './editor/catalog'
+import { Destination } from './editor/Destination'
 import { rowTitle } from './editor/fields'
 import { fieldClass, FormActions, inputClass, mutedClass, secondaryClass } from './controls'
 import { reportInvalidField, revealField } from '../formValidity'
@@ -49,6 +50,7 @@ function EditorForm(props: PartEditorProps) {
   const fields = { schema, plan, draft, update }
   const registering = intent === 'create'
   const editing = intent === 'edit'
+  const moving = intent === 'transfer'
   const { context } = plan
   function review() {
     if (reportInvalidField(form.current)) return
@@ -67,6 +69,24 @@ function EditorForm(props: PartEditorProps) {
     }
     props.onReview(plan.changes, context)
   }
+  const rows = [...equipment, ...inventory]
+  const destination = (
+    <Destination
+      schema={schema}
+      parents={plan.parents}
+      rows={rows}
+      typeKey={plan.typeKey}
+      selected={draft.parent}
+      positions={plan.positions}
+      occupantOf={plan.occupantOf}
+      slotKey={plan.slotKey}
+      stock={registering && !plan.fill}
+      currentSlot={source?.at.slot}
+      onParent={(parent, slot) => update({ parent, slot, children: {} })}
+      onSlot={slot => update({ slot, children: {} })}
+      onPlace={(parent, slot) => update({ parent, slot, children: {} })}
+    />
+  )
   // A new part shows the time only once it goes somewhere.
   const timed = !registering || !!draft.parent || problem === 'time'
   const time = <div data-error="time unavailable">{props.renderTime()}</div>
@@ -96,10 +116,17 @@ function EditorForm(props: PartEditorProps) {
             )}
           </div>
         )}
+        {moving && destination}
         {!registering && time}
         {(editing || plan.isNew) && (
           <IdentityFields {...fields} onCatalog={props.onCatalog}>
-            {registering && timed && time}
+            {/* What the part is decides where it fits, so its type comes before the place. */}
+            {registering && (
+              <>
+                {destination}
+                {timed && time}
+              </>
+            )}
           </IdentityFields>
         )}
         {!editing && !registering && (

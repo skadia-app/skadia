@@ -220,6 +220,19 @@ describe('part editor round trips', () => {
     expect(operations()).toEqual(['create|Road'])
   })
 
+  it('tells equipment of the same name apart in the preview, as in the choice before', async () => {
+    const twin = (id: string, model: string) => fakeRow('gear', id, 'Commuter', 'bike', { scope: 'bike', model })
+    connect({ a: { rows: [twin('one', 'City 1'), twin('two', 'City 2'), bike] } })
+    await open(partEditor())
+    type('Bell')
+    set('Name', 'Ding')
+    set('Mount on', 'gear:two')
+    review()
+    const dialog = within(await screen.findByRole('dialog'))
+    expect((await dialog.findAllByText(/Commuter · City 2/)).length).toBeGreaterThan(0)
+    expect(dialog.queryByText(/City 1/)).toBeNull()
+  })
+
   it('ignores a second click on the confirmation while the first is being saved', async () => {
     connect({ a: { rows: [bike, wheel, cassette] } })
     const editor = await open(partEditor({ intent: 'swap', source: 'wheel' }))
@@ -270,6 +283,46 @@ describe('assembly work round trips', () => {
     await reload()
     expect(persisted()).toEqual(['Tourenrad|active|-', 'Laufrad alt #1|stored|-', 'Dichtmilch #3|mounted|Laufrad alt'])
     expect(operations()).toEqual(['move|Laufrad alt'])
+  })
+})
+
+describe('transfer round trips', () => {
+  it('moves a part from the equipment onto an assembly and keeps it there after a reload', async () => {
+    const tire = fakeRow('part', 'tire', 'Reifen', 'bike.tire', { number: 3, ...mounted('bike') })
+    // Only an assembly with a position for tires takes the tire.
+    const template = gearSchema.templates?.find(item => item.key === 'bike.wheel')
+    const assembly = {
+      ...wheel,
+      identity: { ...wheel.identity, definition: { ...wheel.identity?.definition, template } },
+    }
+    connect({ a: { rows: [bike, assembly as typeof wheel, tire] } })
+    const editor = await open(partEditor({ intent: 'transfer', source: 'tire' }))
+    set('Mount on', 'part:wheel')
+    review()
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toContain('Reifen #3|mounted|Laufrad alt')
+    expect(operations()).toEqual(['move|Reifen'])
+  })
+})
+
+describe('replacement round trips', () => {
+  const pairA = fakeRow('gear', 'pairA', 'Schuhe A', 'shoes')
+  const pairB = fakeRow('gear', 'pairB', 'Schuhe B', 'shoes')
+  const insole = fakeRow('part', 'insole', 'Einlegesohle', 'insole', { number: 1, ...mounted('pairA') })
+
+  it('moves insoles between pairs of shoes', async () => {
+    connect({ a: { rows: [pairA, pairB, insole] } })
+    const editor = await open(partEditor({ intent: 'transfer', source: 'insole' }))
+    set('Mount on', 'gear:pairB')
+    review()
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toContain('Einlegesohle #1|mounted|Schuhe B')
   })
 })
 
