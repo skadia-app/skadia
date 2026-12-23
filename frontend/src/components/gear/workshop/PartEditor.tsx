@@ -178,7 +178,7 @@ function EditorForm(props: PartEditorProps) {
           </IdentityFields>
         )}
         {swapping && !plan.discardOnly && <CopyChoices {...fields} />}
-        <AssemblyFields {...fields} zone={props.zone} />
+        <AssemblyFields {...fields} equipment={equipment} zone={props.zone} />
         {(editing || plan.isNew) && !plan.fill && <Balances {...fields} units={units} zone={props.zone} />}
         {!editing && !registering && (
           <label className={fieldClass}>

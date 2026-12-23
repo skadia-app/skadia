@@ -398,6 +398,41 @@ describe('Replacing a part taken over without a position', () => {
   })
 })
 
+it('starts a fill renewed with its assembly at the amount the old fill started with', () => {
+  const place = (id: string, typeKey: string, location: Partial<WorkshopRow['at']>): WorkshopRow => {
+    const where = { state: 'mounted' as const, active: true, free: false, reminders: true, ...location }
+    const target = { kind: typeKey === 'bike' ? 'gear' : 'part', id }
+    return {
+      name: id,
+      typeKey,
+      review: 'none',
+      target,
+      at: where,
+      today: where,
+      totals: {},
+      lifetime: {},
+      identity: {
+        typeKey,
+        name: id,
+        condition: 'new',
+        attributes: {},
+        definition: { target, typeKey, template: gearSchema.templates?.find(t => t.key === typeKey) },
+      },
+    }
+  }
+  const bike = place('bike', 'bike', { state: 'active' })
+  const wheel = place('wheel', 'bike.wheel', { gearId: 'bike', slot: 'wheel_rear' })
+  const tape = place('tape', 'bike.rim_tape', { gearId: 'bike', parentId: 'wheel', slot: 'rim_tape' })
+  const tire = place('tire', 'bike.tire', { gearId: 'bike', parentId: 'wheel', slot: 'tire' })
+  const sealant = {
+    ...place('sealant', 'bike.tubeless_sealant', { gearId: 'bike', parentId: 'wheel', slot: 'sealant' }),
+    fill: { initialMl: 90, refilledMl: 30 },
+  }
+  show({ intent: 'swap', row: tape, equipment: [bike], inventory: [wheel, tape, tire, sealant] })
+  set('sealant', 'renew')
+  expect(screen.getByLabelText('Volume')).toHaveProperty('value', '90')
+})
+
 it('shows how much is filled in before and after topping up, replacing and removing a fill', () => {
   const row = (
     id: string,

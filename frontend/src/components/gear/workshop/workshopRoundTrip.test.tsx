@@ -174,6 +174,8 @@ function type(label: string) {
 const review = () => fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
 const apply = async () =>
   fireEvent.click(await screen.findByRole('button', { name: i18n.t('workshop.changes.preview.confirm') }))
+const back = () => fireEvent.click(screen.getByRole('button', { name: i18n.t('workshop.changes.preview.back') }))
+
 const mounted = (gearId: string, parentId?: string, slot?: string) => {
   const location = { state: 'mounted', free: false, active: true, reminders: true, gearId, parentId, slot } as const
   return { today: location, at: location }
@@ -181,6 +183,8 @@ const mounted = (gearId: string, parentId?: string, slot?: string) => {
 const bike = fakeRow('gear', 'bike', 'Tourenrad', 'bike', { scope: 'bike' })
 const wheel = fakeRow('part', 'wheel', 'Laufrad alt', 'bike.wheel', { number: 1, ...mounted('bike') })
 const cassette = fakeRow('part', 'cassette', 'Kassette', 'bike.cassette', { number: 2, ...mounted('bike', 'wheel') })
+const baseline = ['Tourenrad|active|-', 'Laufrad alt #1|mounted|Tourenrad', 'Kassette #2|mounted|Laufrad alt']
+
 type EditorProps = Partial<ComponentProps<typeof PartEditor>> & { source?: string }
 const parts = (view: WorkshopView) => view.items.filter(row => row.target.kind === 'part')
 const gears = (view: WorkshopView) => view.items.filter(row => row.target.kind === 'gear')
@@ -231,6 +235,75 @@ describe('part editor round trips', () => {
     const dialog = within(await screen.findByRole('dialog'))
     expect((await dialog.findAllByText(/Commuter · City 2/)).length).toBeGreaterThan(0)
     expect(dialog.queryByText(/City 1/)).toBeNull()
+  })
+
+  it('keeps the stored state when the review is abandoned, and the draft in the editor', async () => {
+    connect({ a: { rows: [bike, wheel, cassette] } })
+    const editor = await open(partEditor({ intent: 'swap', source: 'wheel' }))
+    set('Name', 'Laufrad neu')
+    fireEvent.change(screen.getByLabelText(/^Kassette/), { target: { value: 'take' } })
+    review()
+    await screen.findByRole('button', { name: 'Apply change' })
+    back()
+    expect(screen.getByLabelText('Name')).toHaveValue('Laufrad neu')
+    expect(server.commits()).toHaveLength(0)
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual(baseline)
+    expect(operations()).toEqual([])
+  })
+
+  it('swaps a wheel and hands its cassette over in one step that is visible after a reload', async () => {
+    connect({ a: { rows: [bike, wheel, cassette] } })
+    const editor = await open(partEditor({ intent: 'swap', source: 'wheel' }))
+    set('Name', 'Laufrad neu')
+    fireEvent.change(screen.getByLabelText(/^Kassette/), { target: { value: 'take' } })
+    review()
+    await apply()
+    await waitFor(() => expect(persisted()).toContain('Laufrad neu #3|mounted|Tourenrad'))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual([
+      'Tourenrad|active|-',
+      'Laufrad alt #1|stored|-',
+      'Kassette #2|mounted|Laufrad neu',
+      'Laufrad neu #3|mounted|Tourenrad',
+    ])
+    expect(operations()).toEqual(['create|Laufrad neu', 'move|Laufrad neu'])
+  })
+
+  it('shows a conflict for a stale revision, keeps the draft and applies it once refreshed', async () => {
+    connect({ a: { rows: [bike, wheel, cassette] } })
+    const editor = await open(partEditor({ intent: 'swap', source: 'wheel' }))
+    set('Name', 'Laufrad neu')
+    fireEvent.change(screen.getByLabelText(/^Kassette/), { target: { value: 'take' } })
+    review()
+    await screen.findByRole('button', { name: 'Apply change' })
+    server.foreignWrite(fakeRow('part', 'bell', 'Klingel', 'bike.bell'))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your equipment has changed in the meantime')
+    expect(screen.getByLabelText('Name')).toHaveValue('Laufrad neu')
+    // The rejected batch left no half-finished mounting behind.
+    expect(
+      server.rows().map(row => [row.name, row.today.state, row.today.parentId ?? row.today.gearId ?? '-']),
+    ).toEqual([
+      ['Tourenrad', 'active', '-'],
+      ['Laufrad alt', 'mounted', 'bike'],
+      ['Kassette', 'mounted', 'wheel'],
+      ['Klingel', 'stored', '-'],
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(2))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual([
+      'Tourenrad|active|-',
+      'Laufrad alt #1|stored|-',
+      'Kassette #2|mounted|Laufrad neu',
+      'Klingel|stored|-',
+      'Laufrad neu #4|mounted|Tourenrad',
+    ])
   })
 
   it('ignores a second click on the confirmation while the first is being saved', async () => {
