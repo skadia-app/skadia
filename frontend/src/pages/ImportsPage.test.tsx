@@ -41,6 +41,11 @@ vi.mock('@/api/routes', () => ({
   getCapabilities: mocks.getCapabilities,
 }))
 
+vi.mock('@/providers/UserProvider', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/providers/UserProvider')>()),
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+}))
+
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: vi.fn() }),
 }))
@@ -99,6 +104,17 @@ const sportConflictItem: ImportQueueItem = {
   status: 'pending',
   filename: 'activity.fit',
   created_at: '2026-04-13T09:00:00Z',
+  activity_summary: {
+    id: 'activity-1',
+    title: 'Synthetische Einheit',
+    title_is_manual: true,
+    started_at: '2026-04-12T08:00:00Z',
+    sport_type: 'training',
+    is_electric: false,
+    is_indoor: false,
+    is_virtual: false,
+    has_gps: false,
+  },
   metadata: {
     activity_id: 'activity-1',
     platform_sport: 'training',
@@ -371,7 +387,7 @@ describe('ImportsPage', () => {
     expect(await screen.findByText('Sport-Typ-Konflikt')).toBeInTheDocument()
     expect(screen.getByText(/Strava/i)).toBeInTheDocument()
     expect(screen.getByText(/FIT-Datei/i)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Zur Aktivität/i })).toHaveAttribute('href', '/activities/activity-1')
+    expect(screen.getByRole('link', { name: 'Synthetische Einheit' })).toHaveAttribute('href', '/activities/activity-1')
     expect(screen.queryByRole('button', { name: /Aktivität zuordnen/i })).not.toBeInTheDocument()
   })
 

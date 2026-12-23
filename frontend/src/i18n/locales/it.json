@@ -257,7 +257,8 @@
       "unsupportedItem": "Questo elemento non può essere elaborato automaticamente.",
       "whichSport": "Qual è lo sport giusto?",
       "importErrorHint": "Il file originale non è salvato qui. Importalo di nuovo e poi scarta questo elemento.",
-      "settledConflict": "Nessuna contraddizione, entrambe le fonti corrispondono allo sport attuale:"
+      "settledConflict": "Nessuna contraddizione, entrambe le fonti corrispondono allo sport attuale:",
+      "activityGone": "Questa attività non esiste più. Puoi scartare l'elemento."
     },
     "pdfTypes": {
       "receipt": "Ricevuta",
@@ -276,7 +277,6 @@
       "deleting": "Eliminazione...",
       "resolve": "Risolvi",
       "resolving": "Risoluzione...",
-      "openActivity": "Apri attività →",
       "openActivityInNewTab": "Apri l'attività in una nuova scheda",
       "viewPdf": "Visualizza PDF"
     },

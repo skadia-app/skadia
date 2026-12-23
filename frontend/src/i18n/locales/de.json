@@ -257,7 +257,8 @@
       "unsupportedItem": "Dieser Eintrag kann nicht automatisch verarbeitet werden.",
       "whichSport": "Welche Sportart stimmt?",
       "importErrorHint": "Die Originaldatei ist hier nicht gespeichert. Importiere sie noch einmal und verwirf danach diesen Eintrag.",
-      "settledConflict": "Kein Widerspruch, beide Quellen passen zur aktuellen Sportart:"
+      "settledConflict": "Kein Widerspruch, beide Quellen passen zur aktuellen Sportart:",
+      "activityGone": "Diese Aktivität gibt es nicht mehr. Du kannst den Eintrag verwerfen."
     },
     "pdfTypes": {
       "receipt": "Beleg",
@@ -276,7 +277,6 @@
       "deleting": "Wird gelöscht...",
       "resolve": "Auflösen",
       "resolving": "Wird aufgelöst...",
-      "openActivity": "Zur Aktivität →",
       "openActivityInNewTab": "Aktivität in neuem Tab öffnen",
       "viewPdf": "PDF ansehen"
     },

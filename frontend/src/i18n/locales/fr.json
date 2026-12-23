@@ -257,7 +257,8 @@
       "unsupportedItem": "Cet élément ne peut pas être traité automatiquement.",
       "whichSport": "Quel sport est le bon ?",
       "importErrorHint": "Le fichier d'origine n'est pas conservé ici. Importe-le à nouveau, puis ignore cet élément.",
-      "settledConflict": "Aucune contradiction, les deux sources correspondent au sport actuel :"
+      "settledConflict": "Aucune contradiction, les deux sources correspondent au sport actuel :",
+      "activityGone": "Cette activité n'existe plus. Tu peux ignorer l'élément."
     },
     "pdfTypes": {
       "receipt": "Reçu",
@@ -276,7 +277,6 @@
       "deleting": "Suppression...",
       "resolve": "Résoudre",
       "resolving": "Résolution...",
-      "openActivity": "Ouvrir l'activité →",
       "openActivityInNewTab": "Ouvrir l'activité dans un nouvel onglet",
       "viewPdf": "Voir le PDF"
     },

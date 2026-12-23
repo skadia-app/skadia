@@ -14,6 +14,7 @@ import {
   resolveSettledSportConflicts,
   type ImportQueueItem,
 } from '@/api/importQueue'
+import type { ActivityPreview } from '@/api/activitySummary'
 import { fetchGear } from '@/api/gear'
 import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
@@ -574,11 +575,41 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
 // ---------------------------------------------------------------------------
 
 function SportConflictItem({ item, onRefresh }: ItemProps) {
+  return item.activity_summary ? (
+    <SportConflictQuestion item={item} activity={item.activity_summary} onRefresh={onRefresh} />
+  ) : (
+    <OrphanedSportConflict item={item} onRefresh={onRefresh} />
+  )
+}
+
+/** Nobody can answer for an activity that is gone, only the entry itself can be removed. */
+function OrphanedSportConflict({ item, onRefresh }: ItemProps) {
+  const { t } = useTranslation()
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteQueueItem(item.id),
+    onSuccess: onRefresh,
+  })
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('importQueue.messages.activityGone')}</p>
+      <button
+        type="button"
+        onClick={() => deleteMutation.mutate()}
+        disabled={deleteMutation.isPending}
+        className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+      >
+        {deleteMutation.isPending ? t('importQueue.actions.discarding') : t('importQueue.actions.discard')}
+      </button>
+      <QueueActionError error={deleteMutation.error} />
+    </div>
+  )
+}
+
+function SportConflictQuestion({ item, activity, onRefresh }: ItemProps & { activity: ActivityPreview }) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const { addToast } = useToast()
-  const activityId = item.metadata?.activity_id
-  const activity = item.activity_summary
   // Legacy items may carry only one side; each present side stays choosable.
   const tuples: Record<SportConflictSide, SportConflictSourceTuple | null> = {
     platform: sportConflictSourceTuple(item.metadata, 'platform', activity),
@@ -591,17 +622,12 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
   const resolveMutation = useMutation({
     // Without a side the conflict is cleared and the imported sport is kept.
     mutationFn: async (side?: SportConflictSide) => {
-      if (activityId) {
-        const tuple = side ? tuples[side] : null
-        const payload = tuple ? sportConflictSourcePayload(tuple) : undefined
-        await resolveSportConflict(activityId, payload)
-      } else {
-        await deleteQueueItem(item.id)
-      }
+      const tuple = side ? tuples[side] : null
+      await resolveSportConflict(activity.id, tuple ? sportConflictSourcePayload(tuple) : undefined)
     },
     onSuccess: onRefresh,
     onError: (err, side) => {
-      if (side && activityId && isInvalidSportTupleError(err)) {
+      if (side && isInvalidSportTupleError(err)) {
         // The conflict stays pending; let the user pick a specific sport.
         addToast({
           type: 'error',
@@ -626,7 +652,7 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
   // Both sources report the same complete tuple: one answer for both.
   const isSameTuple = sources ? sportConflictTuplesEqual(sources.platform, sources.file) : false
 
-  const currentTuple = activity && activitySportTuple(activity)
+  const currentTuple = activitySportTuple(activity)
 
   const platformLabel = importSourceLabel(item.metadata?.platform_source, t)
   const fileLabel = importSourceLabel(item.metadata?.file_source, t)
@@ -642,8 +668,7 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
         caption={caption}
         sport={sportConflictTupleLabel(tuple, language)}
         hint={opensPicker ? t('activityOperations.sportConflict.chooseSpecificSport') : undefined}
-        // Without its activity there is nothing to apply the sport to.
-        disabled={isPending || !activityId}
+        disabled={isPending}
         onClick={() => (opensPicker ? setPickerSide(side) : resolveMutation.mutate(side))}
       />
     )
@@ -651,30 +676,15 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
 
   return (
     <div className="space-y-3">
-      {activity ? (
-        <ActivityPreviewSummary activity={activity} linked />
-      ) : (
-        activityId && (
-          <Link
-            to={`/activities/${activityId}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-block text-xs text-accent-DEFAULT hover:underline"
-          >
-            {t('importQueue.actions.openActivity')}
-          </Link>
-        )
-      )}
+      <ActivityPreviewSummary activity={activity} linked />
 
       {item.settled ? (
         <>
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
             {t('importQueue.messages.settledConflict')}{' '}
-            {currentTuple && (
-              <span className="font-medium text-neutral-900 dark:text-neutral-100">
-                {sportConflictTupleLabel(currentTuple, language)}
-              </span>
-            )}
+            <span className="font-medium text-neutral-900 dark:text-neutral-100">
+              {sportConflictTupleLabel(currentTuple, language)}
+            </span>
           </p>
           <button
             type="button"
@@ -691,37 +701,20 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {renderChoice('platform', isSameTuple ? `${platformLabel} · ${fileLabel}` : platformLabel)}
             {!isSameTuple && renderChoice('file', fileLabel)}
-            {currentTuple && (
-              <SportChoiceCard
-                className="max-sm:col-span-2"
-                caption={t('activityOperations.sportConflict.keepCurrent')}
-                sport={sportConflictTupleLabel(currentTuple, language)}
-                disabled={isPending}
-                onClick={() => resolveMutation.mutate(undefined)}
-              />
-            )}
-          </div>
-          {!currentTuple && (
-            <button
-              type="button"
-              onClick={() => resolveMutation.mutate(undefined)}
+            <SportChoiceCard
+              className="max-sm:col-span-2"
+              caption={t('activityOperations.sportConflict.keepCurrent')}
+              sport={sportConflictTupleLabel(currentTuple, language)}
               disabled={isPending}
-              className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {activityId ? t('activityOperations.sportConflict.keepCurrent') : t('importQueue.actions.discard')}
-            </button>
-          )}
+              onClick={() => resolveMutation.mutate(undefined)}
+            />
+          </div>
         </div>
       )}
 
-      {pickerSide && activityId && (
+      {pickerSide && (
         <SportConflictModal
-          activity={{
-            id: activityId,
-            ...activity,
-            sport_conflict: activity && item.metadata,
-            sport_conflict_pending: true,
-          }}
+          activity={{ ...activity, sport_conflict: item.metadata, sport_conflict_pending: true }}
           open
           initialFocusSide={pickerSide}
           onClose={() => setPickerSide(null)}

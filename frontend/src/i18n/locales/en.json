@@ -257,7 +257,8 @@
       "unsupportedItem": "This item cannot be processed automatically.",
       "whichSport": "Which sport is right?",
       "importErrorHint": "The original file is not stored here. Import it again, then discard this entry.",
-      "settledConflict": "No contradiction, both sources fit the current sport:"
+      "settledConflict": "No contradiction, both sources fit the current sport:",
+      "activityGone": "This activity no longer exists. You can discard the entry."
     },
     "pdfTypes": {
       "receipt": "Receipt",
@@ -276,7 +277,6 @@
       "deleting": "Deleting...",
       "resolve": "Resolve",
       "resolving": "Resolving...",
-      "openActivity": "Open activity →",
       "openActivityInNewTab": "Open activity in a new tab",
       "viewPdf": "View PDF"
     },

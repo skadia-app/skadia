@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ImportQueueTab from '../ImportQueueTab'
+import type { ActivityPreview } from '@/api/activitySummary'
 import type { ImportQueueItem } from '@/api/importQueue'
 import { ApiError } from '@/api/client'
 import { INVALID_SPORT_TUPLE_CODE } from '@/api/sportConflict'
@@ -15,9 +16,10 @@ const mocks = vi.hoisted(() => ({
   fetchImportQueue: vi.fn(),
   deleteQueueItem: vi.fn(),
   resolveSportConflict: vi.fn(),
-  apiFetch: vi.fn(),
   addToast: vi.fn(),
 }))
+
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 
 vi.mock('@/api/importQueue', () => ({
   fetchImportQueue: mocks.fetchImportQueue,
@@ -36,11 +38,6 @@ vi.mock('@/api/sportConflict', async importOriginal => ({
   resolveSportConflict: mocks.resolveSportConflict,
 }))
 
-vi.mock('@/lib/auth', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/auth')>()),
-  apiFetch: mocks.apiFetch,
-}))
-
 vi.mock('@/api/activities', () => ({
   fetchActivities: vi.fn(async () => ({ activities: [] })),
 }))
@@ -49,8 +46,9 @@ vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: mocks.addToast }),
 }))
 
+let queryClient: QueryClient
+
 function wrapper({ children }: { children: ReactNode }) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>{children}</MemoryRouter>
@@ -58,8 +56,17 @@ function wrapper({ children }: { children: ReactNode }) {
   )
 }
 
-const jsonResponse = (body: unknown) =>
-  new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+const activity: ActivityPreview = {
+  id: 'activity-1',
+  title: 'Synthetic outing',
+  title_is_manual: true,
+  started_at: '2026-05-30T08:00:00Z',
+  sport_type: 'walking',
+  is_electric: false,
+  is_indoor: false,
+  is_virtual: false,
+  has_gps: false,
+}
 
 type Tuple = Partial<SportConflictSourceTuple> & { sportType: string }
 
@@ -71,6 +78,7 @@ function conflictItem(platform: Tuple, file: Tuple): ImportQueueItem {
     status: 'pending',
     filename: 'upload.fit',
     created_at: '2026-05-31T10:00:00Z',
+    activity_summary: activity,
     metadata: {
       activity_id: 'activity-1',
       platform_source: 'strava',
@@ -98,16 +106,17 @@ const label = (tuple: Tuple) =>
 async function renderQueue(item: ImportQueueItem) {
   mocks.fetchImportQueue.mockResolvedValue([item])
   render(<ImportQueueTab />, { wrapper })
-  await screen.findByRole('link', { name: 'Open activity →' })
+  await screen.findByRole('link', { name: activity.title ?? '' })
 }
 
 describe('ImportQueueTab sport conflict tuples', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mocks.deleteQueueItem.mockReset()
     mocks.fetchImportQueue.mockReset()
     mocks.resolveSportConflict.mockReset()
     mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved' })
-    mocks.apiFetch.mockReset()
     mocks.addToast.mockReset()
   })
 
@@ -175,13 +184,41 @@ describe('ImportQueueTab sport conflict tuples', () => {
     })
   })
 
+  it('keeps a virtual activity virtual with a source that does not name it', async () => {
+    const item = conflictItem({ sportType: 'running' }, { sportType: 'cycling', isVirtual: true })
+    if (item.activity_summary) item.activity_summary = { ...item.activity_summary, is_virtual: true }
+    await renderQueue(item)
+
+    fireEvent.click(screen.getByRole('button', { name: `Strava ${label({ sportType: 'running', isVirtual: true })}` }))
+    await waitFor(() =>
+      expect(mocks.resolveSportConflict).toHaveBeenCalledWith(
+        'activity-1',
+        expect.objectContaining({ sport_type: 'running', is_virtual: true }),
+      ),
+    )
+  })
+
   it('keeps the current sport instead of offering to discard the conflict', async () => {
     await renderQueue(conflictItem({ sportType: 'cycling' }, { sportType: 'running' }))
 
     expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Keep current' }))
+    fireEvent.click(screen.getByRole('button', { name: `Keep current ${label({ sportType: 'walking' })}` }))
 
     await waitFor(() => expect(mocks.resolveSportConflict).toHaveBeenCalledWith('activity-1', undefined))
+  })
+
+  it('removes the entry of an activity that no longer exists without answering it', async () => {
+    const item = { ...conflictItem({ sportType: 'cycling' }, { sportType: 'running' }), activity_summary: undefined }
+    mocks.fetchImportQueue.mockResolvedValue([item])
+    render(<ImportQueueTab />, { wrapper })
+
+    expect(await screen.findByText(/activity no longer exists/)).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Strava/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+
+    await waitFor(() => expect(mocks.deleteQueueItem).toHaveBeenCalledWith('queue-1'))
+    expect(mocks.resolveSportConflict).not.toHaveBeenCalled()
   })
 
   it('only offers to close a conflict the server calls settled', async () => {
@@ -214,22 +251,12 @@ describe('ImportQueueTab sport conflict tuples', () => {
     const platform = { sportType: 'training', isIndoor: true }
     const file = { sportType: 'running', subType: 'street' }
     const item = conflictItem(platform, file)
-    mocks.apiFetch.mockResolvedValue(
-      jsonResponse({
-        id: 'activity-1',
-        sport_type: 'training',
-        sub_type: null,
-        sport_conflict_pending: true,
-        sport_conflict: item.metadata,
-      }),
-    )
     await renderQueue(item)
 
     expect(screen.queryByRole('button', { name: `Strava ${label(platform)}` })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: `Strava ${label(platform)} Choose a specific sport` }))
 
     expect(await screen.findByText(/can't be applied as is/)).toBeInTheDocument()
-    expect(mocks.apiFetch).toHaveBeenCalledWith('/api/v1/activities/activity-1', expect.anything())
     expect(mocks.resolveSportConflict).not.toHaveBeenCalled()
   })
 
@@ -237,7 +264,6 @@ describe('ImportQueueTab sport conflict tuples', () => {
     mocks.resolveSportConflict.mockRejectedValue(
       new ApiError(400, 'non-selectable sport tuple', { code: INVALID_SPORT_TUPLE_CODE }),
     )
-    mocks.apiFetch.mockResolvedValue(jsonResponse({ id: 'activity-1', sport_conflict_pending: true }))
     const platform = { sportType: 'cycling', subType: 'road' }
     await renderQueue(conflictItem(platform, { sportType: 'running' }))
 
@@ -284,6 +310,7 @@ describe('ImportQueueTab sport conflict tuples', () => {
       status: 'pending',
       filename: 'upload.fit',
       created_at: '2026-05-31T10:00:00Z',
+      activity_summary: activity,
       metadata: { activity_id: 'activity-1', platform_sport: 'cycling', platform_source: 'strava' },
     }
     await renderQueue(item)

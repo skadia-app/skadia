@@ -292,6 +292,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The preview of a document of a gear item fits the width of a phone.
 - If the PDF viewer cannot be loaded, the preview of a document says so and that you can still download the document.
 - The preview of a document can be used with the keyboard: the focus moves into it, stays there and returns when it closes.
+- A sport type conflict in the import queue whose activity no longer exists can be discarded.
 
 ### Security
 
