@@ -901,7 +901,7 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
               </svg>
             </button>
           </div>
-          <div className="px-2 py-2 space-y-2 max-h-[70vh] overflow-y-auto">
+          <div className="px-2 py-2 space-y-2 max-h-[min(70vh,calc(100dvh-11.5rem-var(--map-controls-bottom,1rem)))] overflow-y-auto">
             <AboveZone
               dnd={dnd}
               overlayState={props.overlayState}

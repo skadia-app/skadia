@@ -10,6 +10,7 @@ import { UserCustomLayersSection } from './UserCustomLayersSection'
 import type { UserMapLayer } from '@/api/mapLayers'
 import { ApiError } from '@/api/client'
 import { findMapLayerTemplate } from '@/lib/mapLayerTemplates'
+import { wms130 } from '@/test/wmsService'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -180,11 +181,38 @@ describe('UserCustomLayersSection', () => {
     })
   })
 
+  it('stores a chosen layer of a map service without further changes', async () => {
+    const service = wms130({ layers: '<Layer><Name>relief</Name><Title>Relief</Title><CRS>EPSG:3857</CRS></Layer>' })
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(service)))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
+    fireEvent.click(screen.getByText(/^Kartendienst durchsuchen/))
+    fireEvent.change(screen.getByLabelText('Adresse des Dienstes'), {
+      target: { value: 'https://maps.example.org/wms' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ebenen anzeigen', hidden: true }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Relief/, hidden: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    vi.unstubAllGlobals()
+
+    await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledOnce())
+    expect(mockCreateUserMapLayer.mock.calls[0][0]).toMatchObject({
+      name: 'Relief',
+      role: 'overlay',
+      url_template: expect.stringMatching(/^https:\/\/maps\.example\.org\/wms\?SERVICE=WMS&.*&LAYERS=relief&STYLES=&/),
+      attribution: 'Karten von Beispielland',
+      tile_size: 512,
+      enabled: true,
+    })
+  })
+
   it('offers templates only for new layers', async () => {
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])
     expect(screen.getByLabelText('Name')).toHaveValue('Layer A')
     expect(screen.queryByLabelText('Aus Vorlage (optional)')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Kartendienst durchsuchen/)).not.toBeInTheDocument()
   })
 
   it('409 duplicate name shows toast', async () => {

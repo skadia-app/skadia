@@ -3,6 +3,7 @@ import * as maplibregl from '@/lib/maplibre'
 import type { StyleSpecification } from 'maplibre-gl'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
+import { keepControlsAboveAttribution } from '@/lib/mapAttribution'
 import { createViewportWriter, type StoredViewport } from '@/lib/mapViewport'
 
 export interface RoutePlannerMapHandle {
@@ -119,7 +120,8 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
       center: initialCenter,
       zoom: initialZoom,
       clickTolerance: 5,
-      attributionControl: { compact: false },
+      // Without a choice here the sources can be folded away on narrow maps only.
+      attributionControl: {},
       transformRequest: mapRequestTransform,
     })
 
@@ -158,9 +160,11 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
 
     const ro = new ResizeObserver(() => map.resize())
     ro.observe(container)
+    const endAttribution = keepControlsAboveAttribution(container)
 
     return () => {
       ro.disconnect()
+      endAttribution()
       hoverMarkerRef.current?.remove()
       hoverMarkerRef.current = null
       map.remove()
