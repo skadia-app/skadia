@@ -6728,6 +6728,17 @@
       }
     },
     "catalog": {
+      "attributes": "Campi",
+      "assignment": "Ruolo di assegnazione predefinito",
+      "behavior": "Uso del componente",
+      "reusable": "Componente riutilizzabile",
+      "set": "Set di componenti",
+      "fill": "Liquido di consumo",
+      "closure": "Posizioni necessarie per chiudere il gruppo",
+      "fieldType": "Tipo di campo",
+      "groups": "Gruppi di visualizzazione",
+      "inherits": "Riprende i dati da",
+      "inputs": "Campi del modello",
       "kind": {
         "string": "Testo",
         "number": "Numero",
@@ -6739,14 +6750,38 @@
         "unit_number": "Numero con unità",
         "object": "Sottocampi"
       },
+      "metrics": "Metriche",
+      "quantity": "Campo per quantità o volume",
+      "rotation": "Misura di usura per la rotazione",
+      "scope": "Categoria",
+      "scopes": "Categorie",
+      "source": "Materiale di consumo",
+      "speed": "Campo del numero di rapporti",
+      "synonyms": "Altri termini di ricerca",
+      "target": "Tipo di attrezzatura o gruppo",
+      "translations": "Traduzioni",
+      "visibility": "Mostra se",
+      "icon": "Icona",
       "otherTypes": "Altri tipi di componenti",
       "typeFieldOptions": "{{names}} e altri {{count}}",
       "areas": {
         "several": "In più ambiti",
         "none": "Non ancora usato da un tipo"
       },
+      "unknownField": "Voce non più esistente",
       "discardConfirm": "Scarta",
-      "discardCancel": "Continua a modificare"
+      "discardCancel": "Continua a modificare",
+      "fact": {
+        "task": "Regola di manutenzione",
+        "measurement": "Misurazione",
+        "default": "Valore predefinito",
+        "options": "Opzioni proprie",
+        "either": "al posto di {{others}}",
+        "multiple": "più componenti possibili",
+        "without": "senza {{positions}}",
+        "when": "solo con {{field}}: {{values}}",
+        "whenOptional": "con {{field}}: {{values}}, possibile con {{optional}}"
+      }
     },
     "costs": {
       "actions": {

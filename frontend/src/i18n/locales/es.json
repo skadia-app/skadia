@@ -6728,6 +6728,17 @@
       }
     },
     "catalog": {
+      "attributes": "Campos",
+      "assignment": "Rol de asignación predeterminado",
+      "behavior": "Uso de la pieza",
+      "reusable": "Pieza reutilizable",
+      "set": "Juego de piezas",
+      "fill": "Líquido consumible",
+      "closure": "Posiciones necesarias para cerrar el conjunto",
+      "fieldType": "Tipo de campo",
+      "groups": "Grupos de visualización",
+      "inherits": "Toma los datos de",
+      "inputs": "Campos de la plantilla",
       "kind": {
         "string": "Texto",
         "number": "Número",
@@ -6739,14 +6750,38 @@
         "unit_number": "Número con unidad",
         "object": "Subcampos"
       },
+      "metrics": "Métricas",
+      "quantity": "Campo de cantidad o volumen",
+      "rotation": "Medida de desgaste para la rotación",
+      "scope": "Categoría",
+      "scopes": "Categorías",
+      "source": "Material consumible",
+      "speed": "Campo del número de marchas",
+      "synonyms": "Otros términos de búsqueda",
+      "target": "Tipo de equipamiento o conjunto",
+      "translations": "Traducciones",
+      "visibility": "Mostrar si",
+      "icon": "Icono",
       "otherTypes": "Otros tipos de pieza",
       "typeFieldOptions": "{{names}} y {{count}} más",
       "areas": {
         "several": "En varias áreas",
         "none": "Aún sin usar en ningún tipo"
       },
+      "unknownField": "Entrada que ya no existe",
       "discardConfirm": "Descartar",
-      "discardCancel": "Seguir editando"
+      "discardCancel": "Seguir editando",
+      "fact": {
+        "task": "Regla de mantenimiento",
+        "measurement": "Medición",
+        "default": "Valor predeterminado",
+        "options": "Opciones propias",
+        "either": "en lugar de {{others}}",
+        "multiple": "varias piezas posibles",
+        "without": "sin {{positions}}",
+        "when": "solo con {{field}}: {{values}}",
+        "whenOptional": "con {{field}}: {{values}}, posible con {{optional}}"
+      }
     },
     "costs": {
       "actions": {

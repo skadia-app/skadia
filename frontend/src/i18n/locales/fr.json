@@ -6728,6 +6728,17 @@
       }
     },
     "catalog": {
+      "attributes": "Champs",
+      "assignment": "Rôle d’affectation par défaut",
+      "behavior": "Utilisation de la pièce",
+      "reusable": "Pièce réutilisable",
+      "set": "Jeu de pièces",
+      "fill": "Liquide consommable",
+      "closure": "Positions requises pour fermer l’ensemble",
+      "fieldType": "Type de champ",
+      "groups": "Groupes d’affichage",
+      "inherits": "Reprend les données de",
+      "inputs": "Champs du modèle",
       "kind": {
         "string": "Texte",
         "number": "Nombre",
@@ -6739,14 +6750,38 @@
         "unit_number": "Nombre avec unité",
         "object": "Sous-champs"
       },
+      "metrics": "Indicateurs",
+      "quantity": "Champ de quantité ou de volume",
+      "rotation": "Mesure d’usure pour la rotation",
+      "scope": "Catégorie",
+      "scopes": "Catégories",
+      "source": "Consommable utilisé",
+      "speed": "Champ du nombre de vitesses",
+      "synonyms": "Autres termes de recherche",
+      "target": "Type d’équipement ou d’ensemble",
+      "translations": "Traductions",
+      "visibility": "Afficher si",
+      "icon": "Icône",
       "otherTypes": "Autres types de pièces",
       "typeFieldOptions": "{{names}} et {{count}} autres",
       "areas": {
         "several": "Dans plusieurs domaines",
         "none": "Pas encore utilisé par un type"
       },
+      "unknownField": "Entrée qui n’existe plus",
       "discardConfirm": "Abandonner",
-      "discardCancel": "Continuer la modification"
+      "discardCancel": "Continuer la modification",
+      "fact": {
+        "task": "Règle d’entretien",
+        "measurement": "Mesure",
+        "default": "Valeur par défaut",
+        "options": "Options personnelles",
+        "either": "au lieu de {{others}}",
+        "multiple": "plusieurs pièces possibles",
+        "without": "sans {{positions}}",
+        "when": "seulement avec {{field}} : {{values}}",
+        "whenOptional": "avec {{field}} : {{values}}, possible avec {{optional}}"
+      }
     },
     "costs": {
       "actions": {

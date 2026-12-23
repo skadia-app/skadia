@@ -6728,6 +6728,17 @@
       }
     },
     "catalog": {
+      "attributes": "Felder",
+      "assignment": "Standardrolle bei Zuordnung",
+      "behavior": "Verwendung des Teils",
+      "reusable": "Wiederverwendbares Teil",
+      "set": "Satz",
+      "fill": "Verbrauchbare Füllung",
+      "closure": "Zum Schließen erforderliche Positionen",
+      "fieldType": "Feldart",
+      "groups": "Anzeigegruppen",
+      "inherits": "Übernimmt Angaben von",
+      "inputs": "Eingabefelder der Vorlage",
       "kind": {
         "string": "Text",
         "number": "Zahl",
@@ -6739,14 +6750,38 @@
         "unit_number": "Zahl mit Einheit",
         "object": "Unterfelder"
       },
+      "metrics": "Kennzahlen",
+      "quantity": "Feld für Stückzahl oder Volumen",
+      "rotation": "Verschleißmessung für Rotation",
+      "scope": "Bereich",
+      "scopes": "Bereiche",
+      "source": "Verbrauchsmaterial als Quelle",
+      "speed": "Feld für Gangzahl",
+      "synonyms": "Weitere Suchbegriffe",
+      "target": "Ausrüstungs- oder Baugruppentyp",
+      "translations": "Übersetzungen",
+      "visibility": "Anzeigen, wenn",
+      "icon": "Symbol",
       "otherTypes": "Weitere Teiletypen",
       "typeFieldOptions": "{{names}} und {{count}} weitere",
       "areas": {
         "several": "In mehreren Bereichen",
         "none": "Noch keinem Typ zugeordnet"
       },
+      "unknownField": "Nicht mehr vorhandener Eintrag",
       "discardConfirm": "Verwerfen",
-      "discardCancel": "Weiter bearbeiten"
+      "discardCancel": "Weiter bearbeiten",
+      "fact": {
+        "task": "Wartungsregel",
+        "measurement": "Messvorgabe",
+        "default": "Vorgabewert",
+        "options": "Eigene Optionen",
+        "either": "statt {{others}}",
+        "multiple": "mehrere Teile möglich",
+        "without": "ohne {{positions}}",
+        "when": "nur bei {{field}}: {{values}}",
+        "whenOptional": "bei {{field}}: {{values}}, möglich bei {{optional}}"
+      }
     },
     "costs": {
       "actions": {

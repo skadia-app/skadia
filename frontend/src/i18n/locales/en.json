@@ -6728,6 +6728,17 @@
       }
     },
     "catalog": {
+      "attributes": "Fields",
+      "assignment": "Default assignment role",
+      "behavior": "How the part is used",
+      "reusable": "Reusable part",
+      "set": "Set of parts",
+      "fill": "Consumable fill",
+      "closure": "Positions required to close the assembly",
+      "fieldType": "Field type",
+      "groups": "Display groups",
+      "inherits": "Takes details from",
+      "inputs": "Template inputs",
       "kind": {
         "string": "Text",
         "number": "Number",
@@ -6739,14 +6750,38 @@
         "unit_number": "Number with unit",
         "object": "Nested fields"
       },
+      "metrics": "Metrics",
+      "quantity": "Quantity or volume field",
+      "rotation": "Wear measure for rotation",
+      "scope": "Category",
+      "scopes": "Categories",
+      "source": "Consumable source",
+      "speed": "Field for number of speeds",
+      "synonyms": "Additional search terms",
+      "target": "Equipment or assembly type",
+      "translations": "Translations",
+      "visibility": "Show when",
+      "icon": "Icon",
       "otherTypes": "Other part types",
       "typeFieldOptions": "{{names}} and {{count}} more",
       "areas": {
         "several": "In several areas",
         "none": "Not used by any type yet"
       },
+      "unknownField": "Entry that no longer exists",
       "discardConfirm": "Discard",
-      "discardCancel": "Keep editing"
+      "discardCancel": "Keep editing",
+      "fact": {
+        "task": "Maintenance rule",
+        "measurement": "Measurement",
+        "default": "Default value",
+        "options": "Own options",
+        "either": "instead of {{others}}",
+        "multiple": "several parts possible",
+        "without": "without {{positions}}",
+        "when": "only with {{field}}: {{values}}",
+        "whenOptional": "with {{field}}: {{values}}, possible with {{optional}}"
+      }
     },
     "costs": {
       "actions": {
