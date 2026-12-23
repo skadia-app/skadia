@@ -1,0 +1,81 @@
+name: Map templates
+
+# Asks the services behind the map templates (frontend/src/lib/mapLayerTemplates.ts)
+# whether they still send images to browsers, still offer the layers and still
+# name the terms of use that were checked. A failed scheduled run opens an issue.
+
+on:
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/map-templates.yml
+      - frontend/live/**
+      - frontend/src/lib/mapLayerTemplates.ts
+      - frontend/src/lib/wmsAddress.ts
+      - frontend/vitest.live.config.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: map-templates-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Map templates / services
+    # Forks have no use for the schedule.
+    if: github.event_name != 'schedule' || github.repository == 'skadia-app/skadia'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        # actions/setup-node v7.1.0 - pinned by SHA.
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --ignore-scripts
+
+      - name: Ask the services
+        working-directory: frontend
+        # Shorter than the limit of the job: reaching that one cancels the job,
+        # and a cancelled run is not reported.
+        timeout-minutes: 60
+        run: |
+          npm run test:live && exit
+          [ "$GITHUB_EVENT_NAME" = schedule ] || exit 1
+          echo "Asking again after 10 minutes, a service may have been down."
+          sleep 600
+          npm run test:live
+
+  report:
+    name: Report a failed scheduled run
+    needs: check
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure

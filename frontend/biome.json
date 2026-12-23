@@ -2,7 +2,13 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", "vite.config.ts", "vite-plugins/**/*.ts"]
+    "includes": [
+      "src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+      "live/**/*.ts",
+      "vite.config.ts",
+      "vitest.live.config.ts",
+      "vite-plugins/**/*.ts"
+    ]
   },
   "formatter": {
     "enabled": true,
