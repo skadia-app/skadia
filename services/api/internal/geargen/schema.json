@@ -238,6 +238,7 @@
         "label_de": {"type": "string", "minLength": 1},
         "labels": {"$ref": "#/$defs/locale_map"},
         "parent_key": {"type": "string"},
+        "workshop": {"$ref": "#/$defs/part_defaults"},
         "subtype_keys": {
           "type": "array",
           "items": {"type": "string"}
@@ -252,6 +253,20 @@
           "items": {"type": "string"}
         },
         "hidden": {"type": "boolean"}
+      }
+    },
+    "key": {"type": "string", "pattern": "^[a-z][a-z0-9_.]*$"},
+    "keys": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/key"}},
+    "part_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "behavior": {"enum": ["reusable", "set", "fill"]},
+        "icon": {"$ref": "#/$defs/key"},
+        "scopes": {"$ref": "#/$defs/keys"},
+        "mounts_on": {"$ref": "#/$defs/keys"},
+        "quantity_attribute": {"$ref": "#/$defs/key"},
+        "source_gear_type": {"$ref": "#/$defs/key"}
       }
     },
     "locale_map": {

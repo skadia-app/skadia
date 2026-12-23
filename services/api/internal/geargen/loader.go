@@ -9,6 +9,8 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
+
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
 //go:embed schema.json
@@ -173,12 +175,13 @@ type GearType struct {
 // ComponentType describes a reusable component kind (e.g. bike fork, shock)
 // with optional subtypes and associated attribute keys.
 type ComponentType struct {
-	Key           string    `yaml:"key"`
-	LabelDE       string    `yaml:"label_de"`
-	Labels        LocaleMap `yaml:"labels"`
-	ParentKey     string    `yaml:"parent_key,omitempty"`
-	SubtypeKeys   []string  `yaml:"subtype_keys,omitempty"`
-	AttributeKeys []string  `yaml:"attribute_keys,omitempty"`
+	Workshop      *catalog.PartDefaults `yaml:"workshop"`
+	Key           string                `yaml:"key"`
+	LabelDE       string                `yaml:"label_de"`
+	Labels        LocaleMap             `yaml:"labels"`
+	ParentKey     string                `yaml:"parent_key,omitempty"`
+	SubtypeKeys   []string              `yaml:"subtype_keys,omitempty"`
+	AttributeKeys []string              `yaml:"attribute_keys,omitempty"`
 	// HiddenAttributeKeys are own or inherited fields that are no longer
 	// offered for this type and its subtypes. Stored values stay valid.
 	HiddenAttributeKeys []string `yaml:"hidden_attribute_keys,omitempty"`

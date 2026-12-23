@@ -163,7 +163,7 @@ func (s GearSchema) WorkshopCatalog() catalog.Registry {
 		r.AddGearType(gt.Key, catalog.Type{ParentKey: gt.ParentKey, Scope: gt.Scope, AttributeKeys: gt.AttributeKeys, Role: gt.DefaultAssignmentRoleKey})
 	}
 	for _, ct := range s.ComponentTypes {
-		r.AddComponentType(ct.Key, catalog.Type{ParentKey: ct.ParentKey, AttributeKeys: ct.AttributeKeys})
+		r.AddComponentType(ct.Key, catalog.Type{ParentKey: ct.ParentKey, AttributeKeys: ct.AttributeKeys, Workshop: ct.Workshop})
 	}
 	for _, a := range s.Attributes {
 		r.AddAttribute(a.Key, catalog.Attribute{ValueType: a.ValueType, OptionSetKey: a.OptionSetKey, UnitGroup: a.UnitGroup})

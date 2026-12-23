@@ -716,6 +716,14 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 	}{
 		{"cycle", func(r *catalog.Registry) { r.ComponentTypes["bike.tire"] = catalog.Type{ParentKey: "bike.front_tire"} }, "cyclic parent"},
 		{"unknown parent", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"] = catalog.Type{ParentKey: "missing"} }, "parent"},
+		{"invalid set", func(r *catalog.Registry) {
+			r.ComponentTypes["bike.spoke"].Workshop.QuantityAttribute = "bike.spoke_type"
+		}, "quantity"},
+		{"wrong source", func(r *catalog.Registry) { r.ComponentTypes["bike.tubeless_sealant"].Workshop.SourceGearType = "bike" }, "consumable"},
+		{"unknown carrier", func(r *catalog.Registry) { r.ComponentTypes["bike.chainring"].Workshop.MountsOn = []string{"missing"} }, "mount on"},
+		{"nonvolume", func(r *catalog.Registry) {
+			r.ComponentTypes["bike.tubeless_sealant"].Workshop.QuantityAttribute = "quantity"
+		}, "volume"},
 		{"duplicate key", func(r *catalog.Registry) { r.AddComponentType("bike.chain", catalog.Type{}) }, "duplicate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -96,7 +96,17 @@ export interface GearType {
   recommended?: RecommendedConstraints;
 }
 
+export interface PartDefaults {
+  behavior?: 'reusable' | 'set' | 'fill';
+  icon?: string;
+  scopes?: string[];
+  mountsOn?: string[];
+  quantityAttribute?: string;
+  sourceGearType?: string;
+}
+
 export interface ComponentType {
+  workshop?: PartDefaults;
   key: string;
   labelDe: string;
   labels?: LocalizedString;
@@ -16636,6 +16646,13 @@ export const gearSchema: GearSchema = {
   ],
   "componentTypes": [
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "frame",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.frame",
       "labelDe": "Rahmen",
       "labels": {
@@ -16679,6 +16696,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "fork",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.fork",
       "labelDe": "Gabel",
       "labels": {
@@ -16715,6 +16739,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "shock",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shock",
       "labelDe": "Dämpfer",
       "labels": {
@@ -16780,6 +16811,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shock_spring",
       "labelDe": "Dämpferfeder",
       "labels": {
@@ -16794,6 +16831,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.derailleur_hanger",
       "labelDe": "Schaltauge",
       "labels": {
@@ -16808,6 +16851,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.frame_bearing",
       "labelDe": "Rahmenlager",
       "labels": {
@@ -16828,6 +16877,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.headset",
       "labelDe": "Steuersatz",
       "labels": {
@@ -16844,6 +16899,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.spacer",
       "labelDe": "Spacer",
       "labels": {
@@ -16860,6 +16921,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.thru_axle",
       "labelDe": "Steckachse",
       "labels": {
@@ -16878,6 +16945,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.quick_release",
       "labelDe": "Schnellspanner",
       "labels": {
@@ -16894,6 +16967,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.crank_arms",
       "labelDe": "Kurbelarme",
       "labels": {
@@ -16909,6 +16988,15 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.crank_arms"
+        ]
+      },
       "key": "bike.chainring",
       "labelDe": "Kettenblatt",
       "labels": {
@@ -16923,6 +17011,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bottom_bracket",
       "labelDe": "Tretlager",
       "labels": {
@@ -16942,6 +17036,17 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "cassette",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.hub",
+          "bike.freehub_body"
+        ]
+      },
       "key": "bike.cassette",
       "labelDe": "Kassette",
       "labels": {
@@ -16956,6 +17061,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "chain",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.chain",
       "labelDe": "Kette",
       "labels": {
@@ -16970,6 +17082,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "belt",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.belt",
       "labelDe": "Riemen",
       "labels": {
@@ -16986,6 +17105,16 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "pedals",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.crank_arms"
+        ]
+      },
       "key": "bike.pedals",
       "labelDe": "Pedale",
       "labels": {
@@ -17000,6 +17129,16 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "power_meter",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.crank_arms"
+        ]
+      },
       "key": "bike.power_meter",
       "labelDe": "Leistungsmesser",
       "labels": {
@@ -17016,6 +17155,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.rear_derailleur",
       "labelDe": "Schaltwerk",
       "labels": {
@@ -17027,6 +17172,12 @@ export const gearSchema: GearSchema = {
       }
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.front_derailleur",
       "labelDe": "Umwerfer",
       "labels": {
@@ -17041,6 +17192,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shift_lever",
       "labelDe": "Schalthebel",
       "labels": {
@@ -17057,6 +17214,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.trigger",
       "labelDe": "Trigger",
       "labels": {
@@ -17072,6 +17235,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.jockey_wheels",
       "labelDe": "Schaltröllchen",
       "labels": {
@@ -17088,6 +17257,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.chain_guide",
       "labelDe": "Kettenführung",
       "labels": {
@@ -17102,6 +17277,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bashguard",
       "labelDe": "Bashguard",
       "labels": {
@@ -17116,6 +17297,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bowden_cable",
       "labelDe": "Bowdenzug",
       "labels": {
@@ -17136,6 +17323,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.cable_housing",
       "labelDe": "Zughülle",
       "labels": {
@@ -17158,6 +17351,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "rim",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.rim",
       "labelDe": "Felge",
       "labels": {
@@ -17175,6 +17375,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "wheel",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.wheel",
       "labelDe": "Laufrad",
       "labels": {
@@ -17190,6 +17397,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "hub",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.hub",
       "labelDe": "Nabe",
       "labels": {
@@ -17205,6 +17419,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.freehub_body",
       "labelDe": "Freilaufkörper",
       "labels": {
@@ -17221,6 +17441,14 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "set",
+        "icon": "spoke",
+        "scopes": [
+          "bike"
+        ],
+        "quantityAttribute": "quantity"
+      },
       "key": "bike.spoke",
       "labelDe": "Speichen",
       "labels": {
@@ -17238,6 +17466,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.spoke_nipple",
       "labelDe": "Speichennippel",
       "labels": {
@@ -17254,6 +17488,16 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "rim_tape",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.rim"
+        ]
+      },
       "key": "bike.rim_tape",
       "labelDe": "Felgenband",
       "labels": {
@@ -17311,6 +17555,16 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "tire",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.rim"
+        ]
+      },
       "key": "bike.tire",
       "labelDe": "Reifen",
       "labels": {
@@ -17330,6 +17584,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "tube",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.tube",
       "labelDe": "Schlauch",
       "labels": {
@@ -17347,6 +17608,16 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.rim",
+          "bike.tube"
+        ]
+      },
       "key": "bike.valve",
       "labelDe": "Ventil",
       "labels": {
@@ -17363,6 +17634,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.brake_lever",
       "labelDe": "Bremshebel",
       "labels": {
@@ -17378,6 +17655,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shift_brake_lever",
       "labelDe": "Schalt-Bremshebel",
       "labels": {
@@ -17395,6 +17678,13 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "brake",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.brake",
       "labelDe": "Bremse",
       "labels": {
@@ -17449,6 +17739,16 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "brake_pads",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.brake"
+        ]
+      },
       "key": "bike.brake_pads",
       "labelDe": "Bremsbeläge",
       "labels": {
@@ -17469,6 +17769,16 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "brake_rotor",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.hub"
+        ]
+      },
       "key": "bike.brake_rotor",
       "labelDe": "Bremsscheibe",
       "labels": {
@@ -17488,6 +17798,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.brake_hose",
       "labelDe": "Bremsleitung",
       "labels": {
@@ -17509,6 +17825,16 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "handlebar",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.stem"
+        ]
+      },
       "key": "bike.handlebar",
       "labelDe": "Lenker",
       "labels": {
@@ -17527,6 +17853,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.stem",
       "labelDe": "Vorbau",
       "labels": {
@@ -17542,6 +17874,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.grips",
       "labelDe": "Griffe",
       "labels": {
@@ -17557,6 +17895,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.handlebar_tape",
       "labelDe": "Lenkerband",
       "labels": {
@@ -17572,6 +17916,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bar_ends",
       "labelDe": "Lenkerhörnchen",
       "labels": {
@@ -17583,6 +17933,18 @@ export const gearSchema: GearSchema = {
       }
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "icon": "saddle",
+        "scopes": [
+          "bike"
+        ],
+        "mountsOn": [
+          "bike.seatpost",
+          "bike.suspension_seatpost",
+          "bike.dropper_post"
+        ]
+      },
       "key": "bike.saddle",
       "labelDe": "Sattel",
       "labels": {
@@ -17594,6 +17956,12 @@ export const gearSchema: GearSchema = {
       }
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.seatpost",
       "labelDe": "Sattelstütze",
       "labels": {
@@ -17610,6 +17978,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.suspension_seatpost",
       "labelDe": "Gefederte Sattelstütze",
       "labels": {
@@ -17628,6 +18002,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.dropper_post",
       "labelDe": "Absenkbare Sattelstütze",
       "labels": {
@@ -17646,6 +18026,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.seat_clamp",
       "labelDe": "Sattelklemme",
       "labels": {
@@ -17661,6 +18047,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.motor",
       "labelDe": "Motor",
       "labels": {
@@ -17677,6 +18069,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.battery",
       "labelDe": "Akku",
       "labels": {
@@ -17693,6 +18091,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.display",
       "labelDe": "Display",
       "labels": {
@@ -17708,6 +18112,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.remote",
       "labelDe": "Bedieneinheit",
       "labels": {
@@ -17722,6 +18132,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.speed_sensor",
       "labelDe": "Geschwindigkeitssensor",
       "labels": {
@@ -17736,6 +18152,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.spoke_magnet",
       "labelDe": "Speichenmagnet",
       "labels": {
@@ -17750,6 +18172,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.charge_port",
       "labelDe": "Ladebuchse",
       "labels": {
@@ -17761,6 +18189,12 @@ export const gearSchema: GearSchema = {
       }
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.wiring_harness",
       "labelDe": "Kabelbaum",
       "labels": {
@@ -17772,6 +18206,12 @@ export const gearSchema: GearSchema = {
       }
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.shifting_battery",
       "labelDe": "Schaltungsakku",
       "labels": {
@@ -17788,6 +18228,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.lighting_battery",
       "labelDe": "Beleuchtungsakku",
       "labels": {
@@ -17804,6 +18250,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.display",
       "labelDe": "E-Bike-Display",
       "labels": {
@@ -17820,6 +18272,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.remote",
       "labelDe": "E-Bike-Bedieneinheit",
       "labels": {
@@ -17835,6 +18293,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.speed_sensor",
       "labelDe": "Geschwindigkeitssensor (E-Bike)",
       "labels": {
@@ -17850,6 +18314,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.spoke_magnet",
       "labelDe": "Speichenmagnet (E-Bike)",
       "labels": {
@@ -17865,6 +18335,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.charging_port",
       "labelDe": "Ladebuchse (E-Bike)",
       "labels": {
@@ -17880,6 +18356,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.cable_harness",
       "labelDe": "Kabelbaum (E-Bike)",
       "labels": {
@@ -17896,6 +18378,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.shifting_battery",
       "labelDe": "Schaltungsakku (E-Bike)",
       "labels": {
@@ -17912,6 +18400,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "ebike.lighting_battery",
       "labelDe": "Beleuchtungsakku (E-Bike)",
       "labels": {
@@ -17929,6 +18423,12 @@ export const gearSchema: GearSchema = {
       "hidden": true
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.rack",
       "labelDe": "Gepäckträger",
       "labels": {
@@ -17945,6 +18445,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.fenders",
       "labelDe": "Schutzbleche",
       "labels": {
@@ -17961,6 +18467,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.kickstand",
       "labelDe": "Ständer",
       "labels": {
@@ -17977,6 +18489,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.light",
       "labelDe": "Licht",
       "labels": {
@@ -17994,6 +18512,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.dynamo",
       "labelDe": "Dynamo",
       "labels": {
@@ -18010,6 +18534,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.bell",
       "labelDe": "Klingel",
       "labels": {
@@ -18024,6 +18554,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.chain_guard",
       "labelDe": "Kettenschutz",
       "labels": {
@@ -18038,6 +18574,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "bike.training_wheels",
       "labelDe": "Stützräder",
       "labels": {
@@ -18053,6 +18595,15 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "fill",
+        "icon": "tubeless_sealant",
+        "scopes": [
+          "bike"
+        ],
+        "quantityAttribute": "volume",
+        "sourceGearType": "bike.consumable.tire_sealant"
+      },
       "key": "bike.tubeless_sealant",
       "labelDe": "Dichtmilch",
       "labels": {
@@ -18125,6 +18676,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "tandem.synchro_drive",
       "labelDe": "Tandem-Synchronantrieb",
       "labels": {
@@ -18139,6 +18696,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "cargo.load_platform",
       "labelDe": "Ladefläche",
       "labels": {
@@ -18154,6 +18717,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "recumbent.seat",
       "labelDe": "Liegerad-Sitz",
       "labels": {
@@ -18169,6 +18738,12 @@ export const gearSchema: GearSchema = {
       ]
     },
     {
+      "workshop": {
+        "behavior": "reusable",
+        "scopes": [
+          "bike"
+        ]
+      },
       "key": "trike.axle",
       "labelDe": "Trike-Achse",
       "labels": {

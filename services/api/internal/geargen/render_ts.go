@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 )
 
@@ -112,7 +113,17 @@ export interface GearType {
   recommended?: RecommendedConstraints;
 }
 
+export interface PartDefaults {
+  behavior?: 'reusable' | 'set' | 'fill';
+  icon?: string;
+  scopes?: string[];
+  mountsOn?: string[];
+  quantityAttribute?: string;
+  sourceGearType?: string;
+}
+
 export interface ComponentType {
+  workshop?: PartDefaults;
   key: string;
   labelDe: string;
   labels?: LocalizedString;
@@ -211,14 +222,15 @@ export interface GearSchema {
 		Recommended              *tsRecommendedConstraints `json:"recommended,omitempty"`
 	}
 	type tsComponentType struct {
-		Key                 string    `json:"key"`
-		LabelDe             string    `json:"labelDe"`
-		Labels              LocaleMap `json:"labels"`
-		ParentKey           string    `json:"parentKey,omitempty"`
-		SubtypeKeys         []string  `json:"subtypeKeys,omitempty"`
-		AttributeKeys       []string  `json:"attributeKeys,omitempty"`
-		HiddenAttributeKeys []string  `json:"hiddenAttributeKeys,omitempty"`
-		Hidden              bool      `json:"hidden,omitempty"`
+		Workshop            *catalog.PartDefaults `json:"workshop,omitempty"`
+		Key                 string                `json:"key"`
+		LabelDe             string                `json:"labelDe"`
+		Labels              LocaleMap             `json:"labels"`
+		ParentKey           string                `json:"parentKey,omitempty"`
+		SubtypeKeys         []string              `json:"subtypeKeys,omitempty"`
+		AttributeKeys       []string              `json:"attributeKeys,omitempty"`
+		HiddenAttributeKeys []string              `json:"hiddenAttributeKeys,omitempty"`
+		Hidden              bool                  `json:"hidden,omitempty"`
 	}
 	type tsGearSchema struct {
 		AssignmentRoles []tsAssignmentRole `json:"assignmentRoles"`
@@ -333,6 +345,7 @@ export interface GearSchema {
 	}
 	for _, ct := range schema.ComponentTypes {
 		data.ComponentTypes = append(data.ComponentTypes, tsComponentType{
+			Workshop:            ct.Workshop,
 			Key:                 ct.Key,
 			LabelDe:             ct.LabelDE,
 			Labels:              labelsFor(ct.LabelDE, ct.Labels),

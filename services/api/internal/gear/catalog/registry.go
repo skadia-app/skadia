@@ -18,6 +18,7 @@ type Registry struct {
 type Type struct {
 	ParentKey, Scope, Role string
 	AttributeKeys          []string
+	Workshop               *PartDefaults
 }
 
 type Attribute struct {
@@ -47,6 +48,29 @@ func (r *Registry) AddComponentType(key string, t Type)     { add(r, r.Component
 func (r *Registry) AddAttribute(key string, a Attribute)    { add(r, r.Attributes, key, a) }
 func (r *Registry) AddUnits(key string, units []string)     { add(r, r.Units, key, units) }
 func (r *Registry) AddOptions(key string, options []string) { add(r, r.OptionSets, key, options) }
+
+// Part returns the effective defaults, following actual parent keys.
+// An unrecognized type or a cycle cannot acquire a valid fallback.
+func (r Registry) Part(key string) (PartDefaults, bool) {
+	var p PartDefaults
+	for range len(r.ComponentTypes) {
+		t, ok := r.ComponentTypes[key]
+		if !ok {
+			return PartDefaults{}, false
+		}
+		if t.Workshop != nil {
+			p = p.Inherit(*t.Workshop)
+		}
+		if t.ParentKey == "" {
+			if p.Behavior == "" {
+				p.Behavior = BehaviorReusable
+			}
+			return p, true
+		}
+		key = t.ParentKey
+	}
+	return PartDefaults{}, false
+}
 
 // IsA reports whether a type is the other one or a specialization of it.
 func IsA(types map[string]Type, key, ancestor string) bool {
