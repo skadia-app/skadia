@@ -337,6 +337,10 @@ func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	testdb.LockForRoleReplay(ctx, t, tx)
 	// Remove later views that use the installation role helper.
+	_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
+	if _, err := tx.Exec(ctx, liftDown); err != nil {
+		t.Fatalf("apply activity lift reads down: %v", err)
+	}
 	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
 	if _, err := tx.Exec(ctx, zoneProfileDown); err != nil {
 		t.Fatalf("apply activity zone profile down: %v", err)

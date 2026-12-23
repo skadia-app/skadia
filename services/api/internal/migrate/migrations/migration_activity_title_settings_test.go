@@ -29,6 +29,8 @@ func titleSettingsTx(t *testing.T) pgx.Tx {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	_, liftDown := migrationSQLFilesByTopic(t, "activity_lift_reads")
+	titleSettingsExec(t, tx, liftDown)
 	return tx
 }
 
