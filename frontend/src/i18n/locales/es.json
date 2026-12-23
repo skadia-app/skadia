@@ -8347,6 +8347,8 @@
         "detachDriftedAnchor": "La corrección fija una fecha y retira el vínculo desactualizado con la actividad.",
         "state": "Estado registrado",
         "reason": "Motivo",
+        "notIncluded": "No formaba parte de esta operación",
+        "noPart": "Deja al menos una pieza en la operación o anula la operación completa.",
         "count": "Número de piezas",
         "volume": "Cantidad en {{unit}}",
         "note": "Nota",

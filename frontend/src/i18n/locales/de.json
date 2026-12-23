@@ -8347,6 +8347,8 @@
         "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug.",
         "state": "Erfasster Status",
         "reason": "Grund",
+        "notIncluded": "War nicht Teil dieses Vorgangs",
+        "noPart": "Lass mindestens ein Teil im Vorgang oder storniere den ganzen Vorgang.",
         "count": "Stückzahl",
         "volume": "Menge in {{unit}}",
         "note": "Notiz",

@@ -16,7 +16,7 @@ export type MoveProblems = Record<string, string | undefined>
 
 interface Props extends Pick<FactProps, 'rows' | 'targetLabel'> {
   operation: WorkshopOperation
-  /** The moves as corrected so far. */
+  /** The moves as corrected so far; a part that is missing was taken out of the operation. */
   moves: readonly WorkshopMove[]
   /** The time of the correction, empty while it is not valid. */
   at: string
@@ -38,7 +38,7 @@ export function MoveCorrections(props: Props) {
   )
 }
 
-/** Where every part is with the corrected moves. */
+/** Where every part is with the corrected moves. A part taken out holds nothing here; the server finds its place. */
 function withMoves(rows: readonly WorkshopRow[], recorded: readonly WorkshopMove[], moves: readonly WorkshopMove[]) {
   const ids = new Set(recorded.map(move => move.partId))
   return rows.map(row => {
@@ -116,15 +116,22 @@ function MoveFields({
     if (outdated) report()
   }, [outdated, found])
 
-  function update(partId: string, next: WorkshopMove) {
-    onChange(moves.map(move => (move.partId === partId ? next : move)))
+  // Work that was done on a part, or with it, keeps the part in the operation.
+  const worked = new Set(operation.data?.actions?.flatMap(action => [action.partId, action.replacementPartId]))
+
+  function update(partId: string, next: WorkshopMove | undefined) {
+    const result = recorded.flatMap(move => {
+      const current = move.partId === partId ? next : moves.find(item => item.partId === move.partId)
+      return current ? [current] : []
+    })
+    onChange(result)
   }
 
   return recorded.map(original => {
-    const move = moves.find(item => item.partId === original.partId) ?? original
+    const move = moves.find(item => item.partId === original.partId)
     const target = { kind: 'part' as const, id: original.partId }
-    const holder = holderOf(move)
-    const placement = placeMove(schema, placed, move)
+    const holder = move && holderOf(move)
+    const placement = move && placeMove(schema, placed, move)
     const selected = holder ? targetKey(holder) : ''
     const place = (key: string, slot: string) => {
       const [kind, id] = key.split(':')
@@ -143,22 +150,35 @@ function MoveFields({
         <legend className="px-1 text-sm font-medium wrap-anywhere">
           {historyTargetName(target, rows, targetLabel, t)}
         </legend>
-        <Destination
-          schema={schema}
-          parents={placement?.parents ?? []}
-          rows={placed}
-          typeKey={lookup(placed, target)?.typeKey}
-          selected={selected}
-          selectedLabel={holder && historyTargetName(holder, rows, targetLabel, t)}
-          currentSlot={move.slot ?? original.slot}
-          positions={placement ? positionsFor(placement, move.slot) : []}
-          occupantOf={placement?.occupantOf ?? (() => undefined)}
-          slotKey={move.slot}
-          stock
-          onParent={place}
-          onPlace={place}
-          onSlot={slot => place(selected, slot)}
-        />
+        {move && (
+          <Destination
+            schema={schema}
+            parents={placement?.parents ?? []}
+            rows={placed}
+            typeKey={lookup(placed, target)?.typeKey}
+            selected={selected}
+            selectedLabel={holder && historyTargetName(holder, rows, targetLabel, t)}
+            currentSlot={move.slot ?? original.slot}
+            positions={placement ? positionsFor(placement, move.slot) : []}
+            occupantOf={placement?.occupantOf ?? (() => undefined)}
+            slotKey={move.slot}
+            stock
+            onParent={place}
+            onPlace={place}
+            onSlot={slot => place(selected, slot)}
+          />
+        )}
+        {recorded.length > 1 && !worked.has(original.partId) && (
+          <label className="flex cursor-pointer items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-accent-DEFAULT"
+              checked={!move}
+              onChange={event => update(original.partId, event.target.checked ? undefined : original)}
+            />
+            {t('workshop.history.correction.notIncluded')}
+          </label>
+        )}
       </fieldset>
     )
   })

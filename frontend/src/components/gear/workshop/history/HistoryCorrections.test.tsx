@@ -193,6 +193,46 @@ describe('Corrections in the history', () => {
     expect(dialog().getByText(/^Alle 3 Teile bleiben in deinem Bestand/)).toBeInTheDocument()
   })
 
+  it('takes a part out of a mounting of several parts and back in', async () => {
+    const part = await correctMounting()
+    const out = (await part('Kette')).getByRole('checkbox', { name: 'War nicht Teil dieses Vorgangs' })
+    fireEvent.click(out)
+    expect((await part('Kette')).queryByRole('combobox')).toBeNull()
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      {
+        kind: 'move',
+        supersedes: 'mounting',
+        target: { id: 'front' },
+        data: { moves: [{ partId: 'front' }, { partId: 'rear' }] },
+      },
+    ])
+    fireEvent.click(out)
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      {
+        data: { moves: [{ partId: 'front' }, { partId: 'rear' }, { partId: 'chain', gearId: 'bike', slot: 'chain' }] },
+      },
+    ])
+  })
+
+  it('takes out the part a mounting is recorded under, but not every part', async () => {
+    const part = await correctMounting()
+    const takeOut = async (name: string) =>
+      fireEvent.click((await part(name)).getByRole('checkbox', { name: 'War nicht Teil dieses Vorgangs' }))
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    await takeOut('Vorderrad')
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      { supersedes: 'mounting', data: { moves: [{ partId: 'rear' }, { partId: 'chain' }] } },
+    ])
+    await takeOut('Hinterrad')
+    expect(button).toBeEnabled()
+    await takeOut('Kette')
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription('Lass mindestens ein Teil im Vorgang oder storniere den ganzen Vorgang.')
+  })
+
   it('offers the places and positions a transfer offers', async () => {
     const part = await correctMounting()
     const wheel = await part('Hinterrad')

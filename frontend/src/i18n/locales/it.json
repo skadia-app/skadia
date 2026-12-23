@@ -8347,6 +8347,8 @@
         "detachDriftedAnchor": "La correzione registra un momento fisso e rimuove il collegamento obsoleto all’attività.",
         "state": "Stato registrato",
         "reason": "Motivo",
+        "notIncluded": "Non faceva parte di questa operazione",
+        "noPart": "Lascia almeno un componente nell’operazione oppure annulla l’intera operazione.",
         "count": "Numero di pezzi",
         "volume": "Quantità in {{unit}}",
         "note": "Nota",

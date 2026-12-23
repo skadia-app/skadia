@@ -8347,6 +8347,8 @@
         "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link.",
         "state": "Recorded state",
         "reason": "Reason",
+        "notIncluded": "Was not part of this operation",
+        "noPart": "Keep at least one part in the operation, or cancel the whole operation.",
         "count": "Number of pieces",
         "volume": "Quantity in {{unit}}",
         "note": "Note",

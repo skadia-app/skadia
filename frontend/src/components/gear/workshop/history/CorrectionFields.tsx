@@ -134,6 +134,8 @@ export function resolvedCorrection(
 ): Correction {
   const resolved = resolveChangeTime(draft.time, correctionTimeContext(operation, draft, base, drift), now)
   if (!resolved.ok) return { problem: 'workshop.editor.errors.time' }
+  if (operation.data?.moves?.length && !draft.data.moves?.length)
+    return { problem: 'workshop.history.correction.noPart' }
   const misplaced = draft.data.moves?.map(move => draft.moveProblems?.[move.partId]).find(Boolean)
   if (misplaced) return { problem: misplaced }
   for (const [index, action] of (draft.data.actions ?? []).entries()) {
