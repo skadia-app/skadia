@@ -851,6 +851,14 @@ export interface MaintenanceAlert {
   is_overdue: boolean
   current_value: number
   threshold_value: number
+  /** The value comes from earlier records without a proven interval start. */
+  unconfirmed?: boolean
+  /** The catalog default behind the interval. */
+  interval_key?: string
+  /** The calendar date (YYYY-MM-DD) of a deadline, which counts no usage. */
+  due_on?: string
+  /** The unit of a measurement's values. */
+  unit?: string
 }
 
 export interface BikeSetupComponentEntry {
