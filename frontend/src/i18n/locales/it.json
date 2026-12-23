@@ -7178,7 +7178,8 @@
         "addReading": "Registra misurazione",
         "setLimit": "Imposta una soglia",
         "addCondition": "Aggiungi condizione",
-        "removeCondition": "Rimuovi condizione"
+        "removeCondition": "Rimuovi condizione",
+        "clarify": "Chiarisci lo stato"
       },
       "fields": {
         "name": "Nome dell’intervento",
@@ -7212,6 +7213,8 @@
         "reading": "Misurazione",
         "missingLimit": "Questa serie di misurazioni non ha una soglia di usura. Nulla ti avviserà quando il componente sarà usurato.",
         "readingUnit": "Misurazione in {{unit}}",
+        "target": "Attrezzatura o componente",
+        "chooseTarget": "Scegli un’attrezzatura o un componente",
         "unknownStart": "L’inizio è ancora sconosciuto",
         "unknownStartHelp": "Senza un inizio, lo stato precedente resta visibile come avviso.",
         "calendarStart": "I giorni di calendario contano dal primo montaggio del componente, finché non registri una manutenzione. Scegli una data per contare da un altro giorno.",
@@ -7284,7 +7287,14 @@
         "log": "Nessun lavoro registrato in questo periodo."
       },
       "editor": {
-        "deleteTask": "Elimina intervento"
+        "task": "Intervento di manutenzione",
+        "event": "Voce di manutenzione",
+        "series": "Serie di misurazioni",
+        "point": "Registra o correggi una misurazione",
+        "deleteTask": "Elimina intervento",
+        "deleteEvent": "Elimina voce di manutenzione",
+        "deleteSeries": "Elimina serie di misurazioni",
+        "deletePoint": "Elimina misurazione"
       },
       "delete": {
         "deleteTask": "Eliminando l’intervento rimuovi il suo intervallo e gli avvisi attuali.",
@@ -7315,6 +7325,7 @@
         "unclear_other": "{{count}} da chiarire",
         "stored": "{{count}} in magazzino"
       },
+      "targetMissing": "Questo componente non è disponibile qui. Aprilo dal magazzino o dalla sua attrezzatura e riprova.",
       "origin": {
         "default": "Dalle impostazioni predefinite",
         "earlier": "Da voci precedenti"

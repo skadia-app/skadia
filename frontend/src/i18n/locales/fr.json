@@ -7178,7 +7178,8 @@
         "addReading": "Consigner une mesure",
         "setLimit": "Définir un seuil",
         "addCondition": "Ajouter une condition",
-        "removeCondition": "Supprimer la condition"
+        "removeCondition": "Supprimer la condition",
+        "clarify": "Clarifier l’état"
       },
       "fields": {
         "name": "Nom de la tâche",
@@ -7212,6 +7213,8 @@
         "reading": "Mesure",
         "missingLimit": "Cette série de mesures n’a pas de seuil d’usure. Rien ne te préviendra donc quand la pièce sera usée.",
         "readingUnit": "Mesure en {{unit}}",
+        "target": "Équipement ou pièce",
+        "chooseTarget": "Choisis un équipement ou une pièce",
         "unknownStart": "Le début est encore inconnu",
         "unknownStartHelp": "Sans début, l’ancien état reste visible comme remarque.",
         "calendarStart": "Les jours calendaires comptent à partir du premier montage de la pièce, jusqu’à ce que tu enregistres un entretien. Choisis une date pour compter à partir d’un autre jour.",
@@ -7284,7 +7287,14 @@
         "log": "Aucune intervention enregistrée sur cette période."
       },
       "editor": {
-        "deleteTask": "Supprimer la tâche"
+        "task": "Tâche d’entretien",
+        "event": "Entrée d’entretien",
+        "series": "Série de mesures",
+        "point": "Consigner ou corriger une mesure",
+        "deleteTask": "Supprimer la tâche",
+        "deleteEvent": "Supprimer l’entrée d’entretien",
+        "deleteSeries": "Supprimer la série de mesures",
+        "deletePoint": "Supprimer la mesure"
       },
       "delete": {
         "deleteTask": "Supprimer cette tâche retire son intervalle et ses alertes actuelles.",
@@ -7315,6 +7325,7 @@
         "unclear_other": "{{count}} à clarifier",
         "stored": "{{count}} en stock"
       },
+      "targetMissing": "Cette pièce n’est pas disponible ici. Ouvre-la dans le stock ou sur son équipement, puis réessaie.",
       "origin": {
         "default": "Issue des réglages par défaut",
         "earlier": "Issue d’anciennes entrées"

@@ -7178,7 +7178,8 @@
         "addReading": "Record reading",
         "setLimit": "Set a limit",
         "addCondition": "Add condition",
-        "removeCondition": "Remove condition"
+        "removeCondition": "Remove condition",
+        "clarify": "Clarify status"
       },
       "fields": {
         "name": "Task name",
@@ -7212,6 +7213,8 @@
         "reading": "Reading",
         "missingLimit": "This measurement series has no wear limit, so nothing will tell you when the part is worn.",
         "readingUnit": "Reading in {{unit}}",
+        "target": "Equipment or part",
+        "chooseTarget": "Choose equipment or part",
         "unknownStart": "The start is still unknown",
         "unknownStartHelp": "Without a start, the earlier status stays visible as a notice.",
         "calendarStart": "Calendar days count from when the part was first mounted, until you record maintenance. Choose a date if they should count from another day.",
@@ -7284,7 +7287,14 @@
         "log": "No work recorded in this period."
       },
       "editor": {
-        "deleteTask": "Delete task"
+        "task": "Maintenance task",
+        "event": "Service entry",
+        "series": "Measurement series",
+        "point": "Record or correct a reading",
+        "deleteTask": "Delete task",
+        "deleteEvent": "Delete service entry",
+        "deleteSeries": "Delete measurement series",
+        "deletePoint": "Delete reading"
       },
       "delete": {
         "deleteTask": "Deleting this task removes its interval and current notices.",
@@ -7315,6 +7325,7 @@
         "unclear_other": "{{count}} to clarify",
         "stored": "{{count}} in stock"
       },
+      "targetMissing": "This part is not available here. Open it in the stock or on its equipment and try again there.",
       "origin": {
         "default": "From the defaults",
         "earlier": "From earlier entries"

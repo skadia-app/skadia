@@ -7178,7 +7178,8 @@
         "addReading": "Messwert erfassen",
         "setLimit": "Grenze festlegen",
         "addCondition": "Bedingung hinzufügen",
-        "removeCondition": "Bedingung entfernen"
+        "removeCondition": "Bedingung entfernen",
+        "clarify": "Stand klären"
       },
       "fields": {
         "name": "Name der Aufgabe",
@@ -7212,6 +7213,8 @@
         "reading": "Messwert",
         "missingLimit": "Diese Messreihe hat keine Verschleißgrenze. Deshalb weist dich nichts darauf hin, wenn das Teil verschlissen ist.",
         "readingUnit": "Messwert in {{unit}}",
+        "target": "Ausrüstung oder Teil",
+        "chooseTarget": "Ausrüstung oder Teil auswählen",
         "unknownStart": "Beginn ist noch unbekannt",
         "unknownStartHelp": "Ohne Beginn bleibt der alte Stand als Hinweis sichtbar.",
         "calendarStart": "Kalendertage zählen ab der ersten Montage des Teils, bis du eine Wartung erfasst. Wähle ein Datum, wenn sie ab einem anderen Tag zählen sollen.",
@@ -7284,7 +7287,14 @@
         "log": "In diesem Zeitraum sind keine Arbeiten erfasst."
       },
       "editor": {
-        "deleteTask": "Aufgabe löschen"
+        "task": "Wartungsaufgabe",
+        "event": "Wartungseintrag",
+        "series": "Messreihe",
+        "point": "Messwert erfassen oder korrigieren",
+        "deleteTask": "Aufgabe löschen",
+        "deleteEvent": "Wartungseintrag löschen",
+        "deleteSeries": "Messreihe löschen",
+        "deletePoint": "Messwert löschen"
       },
       "delete": {
         "deleteTask": "Beim Löschen der Aufgabe entfallen ihr Intervall und ihre aktuellen Hinweise.",
@@ -7315,6 +7325,7 @@
         "unclear_other": "{{count}} zu klären",
         "stored": "{{count}} im Lager"
       },
+      "targetMissing": "Dieses Teil ist hier nicht verfügbar. Öffne es im Lager oder an seiner Ausrüstung und versuche es dort erneut.",
       "origin": {
         "default": "Aus den Vorgaben",
         "earlier": "Aus früheren Einträgen"

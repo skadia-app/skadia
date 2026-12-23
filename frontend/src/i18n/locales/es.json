@@ -7178,7 +7178,8 @@
         "addReading": "Registrar medición",
         "setLimit": "Definir un límite",
         "addCondition": "Añadir condición",
-        "removeCondition": "Quitar condición"
+        "removeCondition": "Quitar condición",
+        "clarify": "Aclarar el estado"
       },
       "fields": {
         "name": "Nombre de la tarea",
@@ -7212,6 +7213,8 @@
         "reading": "Valor medido",
         "missingLimit": "Esta serie de mediciones no tiene límite de desgaste. Nada te avisará cuando la pieza esté gastada.",
         "readingUnit": "Valor medido en {{unit}}",
+        "target": "Equipamiento o pieza",
+        "chooseTarget": "Elige equipamiento o pieza",
         "unknownStart": "El inicio aún se desconoce",
         "unknownStartHelp": "Sin un inicio, el estado anterior sigue visible como aviso.",
         "calendarStart": "Los días naturales cuentan desde el primer montaje de la pieza hasta que registres un mantenimiento. Elige una fecha si deben contar desde otro día.",
@@ -7284,7 +7287,14 @@
         "log": "No hay trabajos registrados en este periodo."
       },
       "editor": {
-        "deleteTask": "Eliminar tarea"
+        "task": "Tarea de mantenimiento",
+        "event": "Entrada de mantenimiento",
+        "series": "Serie de mediciones",
+        "point": "Registrar o corregir una medición",
+        "deleteTask": "Eliminar tarea",
+        "deleteEvent": "Eliminar entrada de mantenimiento",
+        "deleteSeries": "Eliminar serie de mediciones",
+        "deletePoint": "Eliminar medición"
       },
       "delete": {
         "deleteTask": "Al eliminar la tarea se retiran su intervalo y sus avisos actuales.",
@@ -7315,6 +7325,7 @@
         "unclear_other": "{{count}} por aclarar",
         "stored": "{{count}} en almacén"
       },
+      "targetMissing": "Esta pieza no está disponible aquí. Ábrela en el almacén o en su equipamiento e inténtalo de nuevo.",
       "origin": {
         "default": "De los valores predeterminados",
         "earlier": "De entradas anteriores"
