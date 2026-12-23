@@ -12,6 +12,9 @@ type Labels map[string]string
 
 // PartDefaults are suggestions for a new instance. RotationMeasurement
 // opts a type into rotation and names the wear series used by that rotation.
+// RemovalDefault preselects what happens to a removed part that is not
+// swapped elsewhere: RemovalRetire for wear parts that are rarely refitted,
+// empty to keep it in stock. It is a suggestion only; storing stays possible.
 // Ages marks parts that age with time regardless of use, such as tyres and
 // fills; the workshop shows their age.
 type PartDefaults struct {
@@ -27,6 +30,7 @@ type PartDefaults struct {
 	SourceGearType      string               `yaml:"source_gear_type" json:"sourceGearType,omitempty"`
 	SpeedAttribute      string               `yaml:"speed_attribute" json:"speedAttribute,omitempty"`
 	RotationMeasurement string               `yaml:"rotation_measurement" json:"rotationMeasurement,omitempty"`
+	RemovalDefault      string               `yaml:"removal_default" json:"removalDefault,omitempty"`
 	Ages                bool                 `yaml:"ages" json:"ages,omitempty"`
 	Measurements        []MeasurementDefault `yaml:"measurements" json:"measurements,omitempty"`
 	Tasks               []TaskDefault        `yaml:"tasks" json:"tasks,omitempty"`
@@ -42,6 +46,12 @@ const (
 // MaxSubfieldDepth limits the nesting of attribute subfields. A root
 // attribute has depth 0, its immediate subfields have depth 1.
 const MaxSubfieldDepth = 5
+
+// Removal defaults of PartDefaults.RemovalDefault.
+const (
+	RemovalStore  = "store"
+	RemovalRetire = "retire"
+)
 
 type MeasurementDefault struct {
 	Key       string   `yaml:"key" json:"key"`
@@ -74,6 +84,7 @@ func (p PartDefaults) Inherit(parent PartDefaults) PartDefaults {
 	p.RotationMeasurement = cmp.Or(p.RotationMeasurement, parent.RotationMeasurement)
 	p.SourceGearType = cmp.Or(p.SourceGearType, parent.SourceGearType)
 	p.QuantityAttribute = cmp.Or(p.QuantityAttribute, parent.QuantityAttribute)
+	p.RemovalDefault = cmp.Or(p.RemovalDefault, parent.RemovalDefault)
 	p.Ages = p.Ages || parent.Ages
 	if p.Scopes == nil {
 		p.Scopes = parent.Scopes

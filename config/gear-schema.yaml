@@ -2760,6 +2760,8 @@ component_types:
       scopes: [bike]
       mounts_on: [bike.rim]
       icon: rim_tape
+      # Tape is a wear part and is rarely refitted to another rim.
+      removal_default: retire
       synonyms:
         - {de: Dichtband, en: Tubeless tape, fr: Ruban tubeless, it: Nastro tubeless, es: Cinta tubeless}
     label_de: Felgenband

@@ -724,6 +724,10 @@ func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
 		}, "quantity"},
 		{"wrong source", func(r *catalog.Registry) { r.ComponentTypes["bike.tubeless_sealant"].Workshop.SourceGearType = "bike" }, "consumable"},
 		{"unknown carrier", func(r *catalog.Registry) { r.ComponentTypes["bike.chainring"].Workshop.MountsOn = []string{"missing"} }, "mount on"},
+		{"unknown removal", func(r *catalog.Registry) { r.ComponentTypes["bike.rim_tape"].Workshop.RemovalDefault = "discard" }, "removal"},
+		{"fill removal", func(r *catalog.Registry) {
+			r.ComponentTypes["bike.tubeless_sealant"].Workshop.RemovalDefault = catalog.RemovalRetire
+		}, "removal"},
 		{"nonvolume", func(r *catalog.Registry) {
 			r.ComponentTypes["bike.tubeless_sealant"].Workshop.QuantityAttribute = "quantity"
 		}, "volume"},

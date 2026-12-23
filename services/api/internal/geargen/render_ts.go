@@ -147,6 +147,7 @@ export interface PartDefaults {
   sourceGearType?: string;
   speedAttribute?: string;
   rotationMeasurement?: string;
+  removalDefault?: 'store' | 'retire';
   ages?: boolean;
   measurements?: MeasurementDefault[];
   tasks?: TaskDefault[];

@@ -276,6 +276,7 @@
         "source_gear_type": {"$ref": "#/$defs/key"},
         "speed_attribute": {"$ref": "#/$defs/key"},
         "rotation_measurement": {"$ref": "#/$defs/key"},
+        "removal_default": {"enum": ["store", "retire"]},
         "ages": {"type": "boolean"},
         "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement_default"}},
         "tasks": {"type": "array", "items": {"$ref": "#/$defs/task_default"}}

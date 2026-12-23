@@ -35,3 +35,18 @@ func TestBrakePadsHaveNoDefaultUsageInterval(t *testing.T) {
 		t.Fatalf("expected the brake pad types, found %d", pads)
 	}
 }
+
+// Rim tape is suggested for disposal when removed; other parts, the tyre
+// and tube included, are stored by default.
+func TestRimTapeRemovalDefault(t *testing.T) {
+	r := Schema.WorkshopCatalog()
+	tape, ok := r.Part("bike.rim_tape")
+	if !ok || tape.RemovalDefault != catalog.RemovalRetire || tape.Behavior != "reusable" {
+		t.Fatalf("rim tape %+v", tape)
+	}
+	for _, key := range []string{"bike.tire", "bike.tube", "bike.chain", "bike.tubeless_sealant"} {
+		if p, _ := r.Part(key); p.RemovalDefault != "" {
+			t.Errorf("%s removal default %q", key, p.RemovalDefault)
+		}
+	}
+}

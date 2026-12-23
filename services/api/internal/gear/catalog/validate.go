@@ -91,6 +91,16 @@ func (r Registry) validatePart(key string, p PartDefaults) error {
 	default:
 		return fmt.Errorf("unknown behavior %q", p.Behavior)
 	}
+	switch p.RemovalDefault {
+	case "", RemovalStore:
+	case RemovalRetire:
+		// A fill is consumed whenever it leaves its assembly.
+		if p.Behavior == BehaviorFill {
+			return fmt.Errorf("a fill has no removal default")
+		}
+	default:
+		return fmt.Errorf("unknown removal default %q", p.RemovalDefault)
+	}
 	if p.SpeedAttribute != "" && (!attributes[p.SpeedAttribute] || r.Attributes[p.SpeedAttribute].ValueType != "number") {
 		return fmt.Errorf("invalid speed attribute %q", p.SpeedAttribute)
 	}

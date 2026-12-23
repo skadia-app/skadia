@@ -130,6 +130,7 @@ export interface PartDefaults {
   sourceGearType?: string;
   speedAttribute?: string;
   rotationMeasurement?: string;
+  removalDefault?: 'store' | 'retire';
   ages?: boolean;
   measurements?: MeasurementDefault[];
   tasks?: TaskDefault[];
@@ -17935,7 +17936,8 @@ export const gearSchema: GearSchema = {
             "fr": "Ruban tubeless",
             "it": "Nastro tubeless"
           }
-        ]
+        ],
+        "removalDefault": "retire"
       },
       "key": "bike.rim_tape",
       "labelDe": "Felgenband",

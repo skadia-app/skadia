@@ -4452,6 +4452,7 @@ var Schema = GearSchema{
 				Synonyms: []catalog.Labels{
 					catalog.Labels{"de": "Dichtband", "en": "Tubeless tape", "es": "Cinta tubeless", "fr": "Ruban tubeless", "it": "Nastro tubeless"},
 				},
+				RemovalDefault: "retire",
 			},
 		},
 		{
