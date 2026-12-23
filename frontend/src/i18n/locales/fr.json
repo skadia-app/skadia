@@ -8181,6 +8181,7 @@
       "loadMore": "Afficher la suite",
       "otherGroup": "Autres pièces",
       "unnamedPart": "Pièce",
+      "toggleChildren": "Sous-pièces de {{name}}",
       "status": {
         "new": "Jamais montée",
         "mounted": "Montée",

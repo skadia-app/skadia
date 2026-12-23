@@ -8181,6 +8181,7 @@
       "loadMore": "Load more",
       "otherGroup": "Other parts",
       "unnamedPart": "Part",
+      "toggleChildren": "Subparts of {{name}}",
       "status": {
         "new": "Never mounted",
         "mounted": "Mounted",

@@ -8181,6 +8181,7 @@
       "loadMore": "Mehr laden",
       "otherGroup": "Weitere Teile",
       "unnamedPart": "Teil",
+      "toggleChildren": "Unterteile von {{name}}",
       "status": {
         "new": "Noch nie montiert",
         "mounted": "Montiert",

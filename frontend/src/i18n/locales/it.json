@@ -8181,6 +8181,7 @@
       "loadMore": "Carica altro",
       "otherGroup": "Altri componenti",
       "unnamedPart": "Componente",
+      "toggleChildren": "Sottocomponenti di {{name}}",
       "status": {
         "new": "Mai montato",
         "mounted": "Montato",
