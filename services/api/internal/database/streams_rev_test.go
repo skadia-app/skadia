@@ -88,7 +88,7 @@ func TestStreamsRev_CountsEveryStreamRowWrite(t *testing.T) {
 	}
 	expect("refused empty ReplaceStreams", 5)
 
-	if err := db.RebuildActivityTrack(ctx, id); err != nil {
+	if _, err := db.RebuildActivityTrack(ctx, id); err != nil {
 		t.Fatalf("RebuildActivityTrack: %v", err)
 	}
 	expect("RebuildActivityTrack (lock only)", 5)

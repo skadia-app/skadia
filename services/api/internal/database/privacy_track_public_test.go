@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -9,9 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // Synthetic straight track along latitude 47.0 from lon 11.000 to 11.020
@@ -218,8 +221,8 @@ func TestTrackPublic_MidRouteZoneKeepsBothOutsideParts(t *testing.T) {
 	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
 	f.addCircleZone(t, ptZoneLon, ptZoneRadiusM)
 
-	if err := f.db.SyncTrackPublicIfNeeded(ctx, f.activityID, f.userID); err != nil {
-		t.Fatalf("SyncTrackPublicIfNeeded: %v", err)
+	if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
+		t.Fatalf("RecomputeAllTrackPublic: %v", err)
 	}
 
 	// Every heatmap write path decomposes the parts without bridging the gap.
@@ -299,8 +302,8 @@ func TestTrackPublic_FullyMaskedStoresEmptyAndNoHeatmap(t *testing.T) {
 	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
 	f.addCircleZone(t, ptZoneLon, 5000)
 
-	if err := f.db.SyncTrackPublicIfNeeded(ctx, f.activityID, f.userID); err != nil {
-		t.Fatalf("SyncTrackPublicIfNeeded: %v", err)
+	if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
+		t.Fatalf("RecomputeAllTrackPublic: %v", err)
 	}
 	if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
 		t.Fatalf("RebuildHeatmapData: %v", err)
@@ -337,8 +340,8 @@ func TestTrackPublic_OutAndBackKeepsBothPassages(t *testing.T) {
 	// Home zone at the start/end of the ride.
 	f.addCircleZone(t, ptTrackLonFrom, ptZoneRadiusM)
 
-	if err := f.db.ComputeTrackPublic(ctx, f.activityID, f.userID); err != nil {
-		t.Fatalf("ComputeTrackPublic: %v", err)
+	if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
+		t.Fatalf("RecomputeAllTrackPublic: %v", err)
 	}
 	var (
 		parts                int
@@ -373,8 +376,8 @@ func TestTrackPublic_SelfCrossingTrackStaysOnePart(t *testing.T) {
 	); err != nil {
 		t.Fatalf("insert privacy zone: %v", err)
 	}
-	if err := f.db.ComputeTrackPublic(ctx, f.activityID, f.userID); err != nil {
-		t.Fatalf("ComputeTrackPublic: %v", err)
+	if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
+		t.Fatalf("RecomputeAllTrackPublic: %v", err)
 	}
 	var (
 		parts, points int
@@ -511,5 +514,186 @@ func TestHeatmapTrackLines_SplitsPartsAndJumps(t *testing.T) {
 	}
 	if lines != 3 {
 		t.Fatalf("heatmap lines = %d, want 3", lines)
+	}
+}
+
+// Every way of storing a track masks active zones in the same write, without
+// the caller asking for it, and stores no mask without a zone.
+func TestTrackPublic_EveryTrackWriteMasksActiveZones(t *testing.T) {
+	ctx := context.Background()
+	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
+	start := time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)
+	var points []model.TrackPoint
+	var streams []model.StreamPoint
+	for i := range 21 {
+		lon := ptTrackLonFrom + float64(i)*0.001
+		points = append(points, model.TrackPoint{Lat: ptTrackLat, Lng: lon})
+		streams = append(streams, model.StreamPoint{Time: start.Add(time.Duration(i) * time.Second), Lat: new(ptTrackLat), Lng: new(lon)})
+	}
+	if err := f.db.InsertStreams(ctx, f.activityID, streams); err != nil {
+		t.Fatal(err)
+	}
+	writes := map[string]func() error{
+		"InsertTrack":         func() error { return f.db.InsertTrack(ctx, f.activityID, points) },
+		"InsertTrackWithRate": func() error { return f.db.InsertTrackWithRate(ctx, f.activityID, points, true) },
+		"EnsureActivityTrack": func() error { return f.db.EnsureActivityTrack(ctx, f.activityID) },
+		"RebuildActivityTrack": func() error {
+			_, err := f.db.RebuildActivityTrack(ctx, f.activityID)
+			return err
+		},
+	}
+	for _, existing := range []bool{true, false} {
+		for name, write := range writes {
+			t.Run(fmt.Sprintf("%s/existing track %t", name, existing), func(t *testing.T) {
+				zoneID := f.addCircleZone(t, ptZoneLon, ptZoneRadiusM)
+				if !existing {
+					if err := f.db.DeleteTrack(ctx, f.activityID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := write(); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
+					t.Fatal(err)
+				}
+				f.assertSplitAroundZone(t)
+
+				if _, err := f.pool.Exec(ctx, `DELETE FROM user_privacy_zones WHERE id = $1`, zoneID); err != nil {
+					t.Fatal(err)
+				}
+				if err := write(); err != nil {
+					t.Fatal(err)
+				}
+				var unmasked bool
+				if err := f.pool.QueryRow(ctx, `SELECT track_public IS NULL FROM activity_tracks WHERE activity_id = $1`, f.activityID).Scan(&unmasked); err != nil {
+					t.Fatal(err)
+				}
+				if !unmasked {
+					t.Fatal("track_public is set without an active zone")
+				}
+			})
+		}
+	}
+}
+
+// A track write that has to wait for a zone change masks with the new zones.
+func TestTrackPublic_WriteWaitingForZoneChangeUsesNewZones(t *testing.T) {
+	ctx := context.Background()
+	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
+	var points []model.TrackPoint
+	for i := range 21 {
+		points = append(points, model.TrackPoint{Lat: ptTrackLat, Lng: ptTrackLonFrom + float64(i)*0.001})
+	}
+
+	zoneTx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zoneTx.Rollback(ctx) //nolint:errcheck
+	if _, err := zoneTx.Exec(ctx, `SELECT 1 FROM activity_tracks WHERE activity_id = $1 FOR UPDATE`, f.activityID); err != nil {
+		t.Fatal(err)
+	}
+	pids := make(chan int32, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error {
+			var pid int32
+			if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+				return err
+			}
+			pids <- pid
+			return f.db.InsertTrackTx(ctx, tx, f.activityID, points)
+		})
+	}()
+	var pid int32
+	select {
+	case pid = <-pids:
+	case err := <-done:
+		t.Fatalf("writer ended early: %v", err)
+	}
+	f.waitUntilBlocked(t, `$1 = pid`, pid)
+	if _, err := zoneTx.Exec(ctx, `
+		INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+		VALUES ($1, 'Zone', 'circle', ST_SetSRID(ST_MakePoint($2, $3), 4326), $4, true)`,
+		f.userID, ptZoneLon, ptTrackLat, ptZoneRadiusM); err != nil {
+		t.Fatal(err)
+	}
+	if err := zoneTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.RebuildHeatmapData(ctx, f.activityID); err != nil {
+		t.Fatal(err)
+	}
+	f.assertSplitAroundZone(t)
+}
+
+// waitUntilBlocked waits until a session that matches the condition on
+// pg_stat_activity waits for a lock.
+func (f ptFixture) waitUntilBlocked(t *testing.T, condition string, arg any) {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := f.pool.QueryRow(context.Background(), `
+			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			               WHERE datname = current_database() AND wait_event_type = 'Lock' AND `+condition+`)`, arg).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+	}
+	t.Fatal("no session waits for the lock")
+}
+
+// A zone change that has to wait for a track write masks the new track, also
+// when the write replaces the row or the old track lies outside the zone.
+func TestTrackPublic_ZoneChangeWaitingForWriteMasksNewTrack(t *testing.T) {
+	ctx := context.Background()
+	var points []model.TrackPoint
+	for i := range 21 {
+		points = append(points, model.TrackPoint{Lat: ptTrackLat, Lng: ptTrackLonFrom + float64(i)*0.001})
+	}
+	for name, replace := range map[string]bool{"updated row": false, "replaced row": true} {
+		t.Run(name, func(t *testing.T) {
+			// The stored track ends before the new zone: masked with the zone
+			// further away, it needs no change of its own.
+			f := privacyTrackTestFixture(t, ptLineWKT(ptTrackLonFrom, ptTrackLonFrom+0.001, ptTrackLonFrom+0.002))
+			f.addCircleZone(t, ptTrackLonTo+0.5, ptZoneRadiusM)
+			if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
+				t.Fatal(err)
+			}
+			writeTx, err := f.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writeTx.Rollback(ctx) //nolint:errcheck
+			if replace {
+				if err := f.db.DeleteTrackTx(ctx, writeTx, f.activityID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.db.InsertTrackTx(ctx, writeTx, f.activityID, points); err != nil {
+				t.Fatal(err)
+			}
+			f.addCircleZone(t, ptZoneLon, ptZoneRadiusM)
+			var writer int32
+			if err := writeTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&writer); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- f.db.RecomputeAllTrackPublic(ctx, f.userID) }()
+			f.waitUntilBlocked(t, `$1 = ANY(pg_blocking_pids(pid))`, writer)
+			if err := writeTx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			f.assertSplitAroundZone(t)
+		})
 	}
 }

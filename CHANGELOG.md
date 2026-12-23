@@ -211,6 +211,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The second part of a split activity now takes over the hidden map, the visibility of individual values and the exclusions from heatmap and statistics from the original. Parts split earlier keep their settings, so check them if you had limited the original.
 - An activity you excluded from the heatmap stays excluded when its recording is imported again, a multisport activity is recalculated, you choose the sport for several recordings of the same activity or for a merged recording, or you switch “virtual” on and off while editing. If you mark a virtual activity as not virtual, it returns to the heatmap. If a new import turns a virtual activity into a real one, it stays excluded until you lift the exclusion yourself.
 - Sharing a segment asks for the same confirmation as publishing it when its source activity crosses an active privacy zone. The confirmation is stored apart from the segment and holds for one request, so Skadia asks again the next time. `PUT /api/v1/segments/{id}` returns `409` without it and accepts `privacy_zone_confirmed`.
+- Privacy zones now also apply to the stored track of the second part of a split activity, of a merged recording and of an activity restored from the library, and with it to your heatmap. For existing activities, saving a privacy zone again updates tracks and heatmap.
 
 ---
 

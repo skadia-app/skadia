@@ -408,7 +408,7 @@ func TestStreamTimeRange_TrackRebuildCountUsesRange(t *testing.T) {
 	}
 	rebuild := func(stage string) bool {
 		t.Helper()
-		hasGPS, err := db.RebuildActivityTrackAndPublic(ctx, id, "")
+		hasGPS, err := db.RebuildActivityTrack(ctx, id)
 		if err != nil {
 			t.Fatalf("%s: %v", stage, err)
 		}
