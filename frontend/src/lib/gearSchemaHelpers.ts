@@ -9,12 +9,19 @@ import type { GearCategoryScope, GearTypeOption } from './gearSchemaTypes'
 import { isGearCategoryScope } from './gearSchemaTypes'
 
 type GearSchemaLabelSource = {
+  key?: string
   labelDe: string
   labels?: Parameters<typeof localizeString>[0]
 }
 
 export function gearSchemaLabel(item: GearSchemaLabelSource, language?: SupportedLanguage): string {
-  return localizeString(item.labels, language) || item.labelDe
+  return (
+    localizeString(item.labels, language) ||
+    item.labelDe ||
+    Object.values(item.labels ?? {}).find(Boolean) ||
+    item.key ||
+    ''
+  )
 }
 
 export function gearSchemaLabelCandidates(item: GearSchemaLabelSource): string[] {
@@ -111,12 +118,32 @@ export function gearTypeMatchesScope(typeKey: string, scope: GearCategoryScope, 
   return gearTypeScope(schema, typeKey) === scope
 }
 
+/** Whether a key belongs to an entry the account added itself rather than to the shared catalog. */
+export function isPersonalKey(key: string) {
+  return key.startsWith('personal.')
+}
+
+/** Whether a type is one the account has deleted; it stays hidden in the catalog to name the items recorded with it. */
+export function isRemovedType(type: { key: string; hidden?: boolean }) {
+  return !!type.hidden && isPersonalKey(type.key)
+}
+
+/** The type of a new item like one of this type: a deleted type gives way to the closest one above it, if any. */
+export function typeForNew(
+  types: readonly { key: string; parentKey?: string; hidden?: boolean }[] | undefined,
+  key: string,
+) {
+  const ancestry = typeAncestry(typesByKey(types), key)
+  return ancestry.length ? (ancestry.find(type => !isRemovedType(type))?.key ?? '') : key
+}
+
 function hasManualChild(schema: GearSchema, typeKey: string): boolean {
   // A parent type that has at least one selectable child should not appear itself
   // as a selectable option (user selects the leaf, not the parent).
   // The generated schema does not have a manual_selectable flag; we use the
   // heuristic that if any gear type has parentKey === typeKey it is a parent.
-  return schema.gearTypes.some(gt => gt.parentKey === typeKey)
+  // Adding a personal subtype must not remove an existing type from the picker.
+  return schema.gearTypes.some(gt => gt.parentKey === typeKey && !isPersonalKey(gt.key))
 }
 
 export function gearTypeOptionsForScope(
@@ -218,6 +245,16 @@ export function typeAncestry<T extends { parentKey?: string }>(types: ReadonlyMa
 /** Whether equipment with this assignment role takes parts; supplies and sensors do not. */
 export function holdsParts(assignmentRole: string | undefined): boolean {
   return assignmentRole !== 'consumable' && assignmentRole !== 'sensor'
+}
+
+export function schemaAttributeDefaults(
+  types: readonly { key: string; parentKey?: string }[],
+  typeKey: string,
+  defaults: Readonly<Record<string, Record<string, unknown>>> | undefined,
+): Record<string, unknown> {
+  if (!defaults) return {}
+  const ancestors = typeAncestry(typesByKey(types), typeKey).reverse()
+  return Object.assign({}, ...ancestors.map(type => defaults[type.key]))
 }
 
 // ── Option set resolution (supports future extends chain) ─────────────────────
