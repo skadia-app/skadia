@@ -2,25 +2,25 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { isAuthenticated, sessionTemporarilyUnavailable, tryRestoreSession } from '@/lib/auth'
+import { useAuthSessionRevision } from '@/lib/authSession'
 
 export default function AuthGuard() {
   const { t } = useTranslation()
   const [checking, setChecking] = useState(true)
-  const [authed, setAuthed] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const location = useLocation()
+  const sessionRevision = useAuthSessionRevision()
+  const authed = isAuthenticated()
 
   useEffect(() => {
     if (!checking) return
     if (isAuthenticated()) {
-      setAuthed(true)
       setChecking(false)
       return
     }
 
     tryRestoreSession().then(ok => {
       setUnavailable(!ok && sessionTemporarilyUnavailable())
-      setAuthed(ok)
       setChecking(false)
     })
   }, [checking])
@@ -49,5 +49,5 @@ export default function AuthGuard() {
     return <Navigate to={`/login?returnTo=${returnTo}`} replace />
   }
 
-  return <Outlet />
+  return <Outlet key={sessionRevision} />
 }
