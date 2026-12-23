@@ -6645,7 +6645,8 @@
         "add": "Montage nachtragen"
       },
       "rotation": {
-        "dismissed": "Prüffall verwerfen: {{point}}"
+        "dismissed": "Prüffall verwerfen: {{point}}",
+        "dismissEffect": "Der Fall gilt als erledigt. Rotation, Montagen und Messungen bleiben, wie sie sind. In der Historie kannst du das stornieren."
       }
     },
     "catalog": {
@@ -6773,13 +6774,28 @@
       }
     },
     "rotation": {
+      "create": "Rotationsgruppe anlegen",
+      "interval": "Wechselintervall",
       "every": "Alle {{limit}}",
       "noLimit": "Kein Wechselintervall festgelegt",
       "members": "Ketten im Wechsel",
+      "order": "Wechselreihenfolge",
+      "automaticOrder": "Das geeignete Teil mit der längsten Lagerzeit zuerst verwenden.",
+      "dissolve": "Gruppe auflösen",
+      "dissolveEffect": "Montagen, Wartungen und Messungen bleiben erhalten.",
+      "remaining": "Nächster Wechsel in {{value}}",
+      "due": "Wechsel fällig",
+      "overdue": "Wechsel {{value}} überfällig",
+      "unclear": "Wechselfälligkeit unklar",
+      "sequence": "{{from}} → {{to}}",
       "state": {
         "mountedElsewhere": "Anderswo montiert",
         "attachedToAssembly": "An einer Baugruppe montiert"
       },
+      "impact": "Auswirkungen auf die Rotation",
+      "currentStint": "Laufender Einsatz",
+      "addedMembers": "Neu im Wechsel",
+      "removedMembers": "Nicht mehr im Wechsel",
       "join": {
         "mountedOn": "Montiert an {{name}}",
         "presumedOn": "Vermutlich an {{name}}",

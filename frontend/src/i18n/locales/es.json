@@ -6645,7 +6645,8 @@
         "add": "Añadir montaje pasado"
       },
       "rotation": {
-        "dismissed": "Descartar el caso: {{point}}"
+        "dismissed": "Descartar el caso: {{point}}",
+        "dismissEffect": "El caso se considera resuelto. La rotación, los montajes y las mediciones no cambian. Puedes anularlo en el historial."
       }
     },
     "catalog": {
@@ -6773,13 +6774,28 @@
       }
     },
     "rotation": {
+      "create": "Añadir grupo de rotación",
+      "interval": "Intervalo de cambio",
       "every": "Cada {{limit}}",
       "noLimit": "Sin intervalo de cambio",
       "members": "Cadenas en rotación",
+      "order": "Orden de cambio",
+      "automaticOrder": "Usar primero la pieza apta que lleve más tiempo almacenada.",
+      "dissolve": "Disolver grupo",
+      "dissolveEffect": "Se conservan los montajes, los mantenimientos y las mediciones.",
+      "remaining": "Próximo cambio en {{value}}",
+      "due": "Cambio pendiente",
+      "overdue": "Cambio vencido por {{value}}",
+      "unclear": "Vencimiento del cambio incierto",
+      "sequence": "{{from}} → {{to}}",
       "state": {
         "mountedElsewhere": "Montada en otro equipamiento",
         "attachedToAssembly": "Fijada a un conjunto"
       },
+      "impact": "Efectos en la rotación",
+      "currentStint": "Montaje actual",
+      "addedMembers": "Añadidas a la rotación",
+      "removedMembers": "Retiradas de la rotación",
       "join": {
         "mountedOn": "Montada en {{name}}",
         "presumedOn": "Probablemente en {{name}}",

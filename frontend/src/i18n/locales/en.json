@@ -6645,7 +6645,8 @@
         "add": "Add past mounting"
       },
       "rotation": {
-        "dismissed": "Dismiss case: {{point}}"
+        "dismissed": "Dismiss case: {{point}}",
+        "dismissEffect": "The case counts as settled. The rotation, mountings and measurements stay as they are. You can cancel this in the history."
       }
     },
     "catalog": {
@@ -6773,13 +6774,28 @@
       }
     },
     "rotation": {
+      "create": "Add rotation group",
+      "interval": "Change interval",
       "every": "Every {{limit}}",
       "noLimit": "No change interval set",
       "members": "Chains taking turns",
+      "order": "Change order",
+      "automaticOrder": "Use the longest-stored eligible member first.",
+      "dissolve": "Dissolve group",
+      "dissolveEffect": "The existing mounts, maintenance and measurements are retained.",
+      "remaining": "Next change in {{value}}",
+      "due": "Change due",
+      "overdue": "Change overdue by {{value}}",
+      "unclear": "Change status unknown",
+      "sequence": "{{from}} → {{to}}",
       "state": {
         "mountedElsewhere": "Mounted elsewhere",
         "attachedToAssembly": "Attached to an assembly"
       },
+      "impact": "Rotation effects",
+      "currentStint": "Current installation",
+      "addedMembers": "Added to the rotation",
+      "removedMembers": "Removed from the rotation",
       "join": {
         "mountedOn": "Mounted on {{name}}",
         "presumedOn": "Presumably on {{name}}",

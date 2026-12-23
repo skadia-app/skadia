@@ -9,6 +9,7 @@ import type {
 } from '@/api/workshop'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import type { WorkshopSlot } from '@/lib/generatedGearSchema'
+import { formatUsageMetric, type RotationMetric } from '@/lib/gearUsageMetrics'
 import { defaultsFor, definitionOf, excluded, isType, layoutOf, metadata, type TypedPart } from '../editor/catalog'
 import { serializeIdentity } from '../editor/plan'
 import { confirmed, lookup, nameOf } from '../rows'
@@ -90,6 +91,19 @@ export function speedMisfit(speeds: number | undefined, drive: number | undefine
   return speeds !== undefined && drive !== undefined && speeds !== drive
     ? t('workshop.changes.preview.speedMismatch', { speeds, drive })
     : undefined
+}
+
+/** What is left until the limit, in words; a negative rest is past it, a missing one unclear. */
+export function limitStatus(
+  metric: RotationMetric,
+  left: number | undefined,
+  units: Parameters<typeof formatUsageMetric>[2],
+  t: TFunction,
+) {
+  if (left === undefined) return t('workshop.rotation.unclear')
+  if (left < 0) return t('workshop.rotation.overdue', { value: formatUsageMetric(metric, -left, units) })
+  if (left === 0) return t('workshop.rotation.due')
+  return t('workshop.rotation.remaining', { value: formatUsageMetric(metric, left, units) })
 }
 
 /** Records the number of speeds on a part that has none. */

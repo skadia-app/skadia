@@ -6645,7 +6645,8 @@
         "add": "Ajouter un montage passé"
       },
       "rotation": {
-        "dismissed": "Ignorer ce cas : {{point}}"
+        "dismissed": "Ignorer ce cas : {{point}}",
+        "dismissEffect": "Le cas est considéré comme réglé. La rotation, les montages et les mesures restent inchangés. Tu peux annuler ce choix dans l’historique."
       }
     },
     "catalog": {
@@ -6773,13 +6774,28 @@
       }
     },
     "rotation": {
+      "create": "Ajouter un groupe de rotation",
+      "interval": "Intervalle de remplacement",
       "every": "Tous les {{limit}}",
       "noLimit": "Aucun intervalle de remplacement défini",
       "members": "Chaînes en alternance",
+      "order": "Ordre de remplacement",
+      "automaticOrder": "Utiliser en premier la pièce admissible stockée depuis le plus longtemps.",
+      "dissolve": "Dissoudre le groupe",
+      "dissolveEffect": "Les montages, les entretiens et les mesures sont conservés.",
+      "remaining": "Prochain remplacement dans {{value}}",
+      "due": "Remplacement à faire",
+      "overdue": "Remplacement en retard de {{value}}",
+      "unclear": "Échéance de remplacement incertaine",
+      "sequence": "{{from}} → {{to}}",
       "state": {
         "mountedElsewhere": "Montée ailleurs",
         "attachedToAssembly": "Fixée à un ensemble"
       },
+      "impact": "Effets sur la rotation",
+      "currentStint": "Montage en cours",
+      "addedMembers": "Ajoutées à la rotation",
+      "removedMembers": "Retirées de la rotation",
       "join": {
         "mountedOn": "Montée sur {{name}}",
         "presumedOn": "Probablement sur {{name}}",
