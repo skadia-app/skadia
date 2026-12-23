@@ -13,6 +13,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import { ArrowLeftRight, ZoomIn } from 'lucide-react'
 import { useRangeBrush } from '@/hooks/useRangeBrush'
+import { haversineM } from '@/lib/geoUtils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn, findClosestIdx } from '@/lib/utils'
 import { EDIT_COLOR } from './editorColors'
@@ -69,8 +70,7 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
     for (let i = 1; i < trackPoints.length; i++) {
       const a = trackPoints[i - 1]
       const b = trackPoints[i]
-      const d = haversineKm(a.lat, a.lng, b.lat, b.lng)
-      km.push(km[i - 1] + d)
+      km.push(km[i - 1] + haversineM(a.lat, a.lng, b.lat, b.lng) / 1000)
     }
     return { elevationSeries: elev, hasElevation: has, cumulativeKm: km }
   }, [trackPoints])
@@ -787,14 +787,4 @@ function PillGroup({
       </button>
     </div>
   )
-}
-
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371
-  const dLat = ((lat2 - lat1) * Math.PI) / 180
-  const dLng = ((lng2 - lng1) * Math.PI) / 180
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)))
 }
