@@ -308,15 +308,22 @@ func TestSQLAgentSegmentsDoNotShowZoneConfirmations(t *testing.T) {
 	})
 
 	suffix := uuid.NewString()
-	for _, confirmed := range []bool{true, false} {
+	for _, confirmed := range []bool{false, true} {
+		if confirmed {
+			if _, err := db.Pool.Exec(ctx, `
+				INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+				VALUES ($1, 'Synthetic', 'circle', ST_SetSRID(ST_MakePoint(8, 49), 4326), 50, true)`, ownerID); err != nil {
+				t.Fatalf("insert privacy zone: %v", err)
+			}
+		}
 		segment, err := db.CreateSegment(ctx, ownerID, &model.SegmentCreate{
-			Name:                           fmt.Sprintf("zone-%t-%s", confirmed, suffix),
-			SportGroup:                     "bike",
-			SegmentType:                    "standard",
-			Visibility:                     "public",
-			GeoJSONTrack:                   `{"type":"LineString","coordinates":[[8,49],[8.001,49.001]]}`,
-			SourceActivityID:               &activityID,
-			SourceActivityPublishConfirmed: confirmed,
+			Name:                 fmt.Sprintf("zone-%t-%s", confirmed, suffix),
+			SportGroup:           "bike",
+			SegmentType:          "standard",
+			Visibility:           "public",
+			GeoJSONTrack:         `{"type":"LineString","coordinates":[[8,49],[8.001,49.001]]}`,
+			SourceActivityID:     &activityID,
+			PrivacyZoneConfirmed: confirmed,
 		})
 		if err != nil {
 			t.Fatalf("create segment: %v", err)

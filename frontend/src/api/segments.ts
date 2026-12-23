@@ -61,6 +61,8 @@ export interface Segment {
   visibility: SegmentVisibility
   access_scope_id?: string | null
   effective_permissions?: string[]
+  /** only for the owner: a private zone made the segment private at this time */
+  zone_hidden_at?: string
   created_by: string
   created_at: string
   track_geojson?: string
@@ -147,6 +149,7 @@ export type SegmentVersionValidityUpdate = {
   reason?: string
   recalculate: boolean
   equivalence_decision?: 'continue_group' | 'new_group' | 'version_specific'
+  privacy_zone_confirmed?: boolean
 }
 
 export type SegmentGeometryUpdate = {
@@ -158,6 +161,7 @@ export type SegmentGeometryUpdate = {
   recalculate: boolean
   equivalence_decision?: 'continue_group' | 'new_group' | 'version_specific'
   equivalence_evidence?: Record<string, unknown>
+  privacy_zone_confirmed?: boolean
 }
 
 export type SegmentVersionRevision = {
@@ -208,8 +212,8 @@ export interface CreateSegmentPayload {
   bidirectional?: boolean
   course_kind?: CourseKind
   controls?: CheckpointControl[]
-  /** Required when public/shared creation from a source activity intersects an active privacy zone. */
-  source_activity_publish_confirmed?: boolean
+  /** answers the 409 that showing a segment in a privacy zone returns; holds for this request only */
+  privacy_zone_confirmed?: boolean
 }
 
 export interface CreateCheckpointCoursePayload {
@@ -221,8 +225,14 @@ export interface CreateCheckpointCoursePayload {
   allowed_predicates?: SportPredicate[] | null
   controls: CheckpointControl[]
   source_activity_id?: string
-  /** Required when public/shared creation from a source activity intersects an active privacy zone. */
-  source_activity_publish_confirmed?: boolean
+  /** answers the 409 that showing a segment in a privacy zone returns; holds for this request only */
+  privacy_zone_confirmed?: boolean
+}
+
+/** Names a segment in answers about something else. */
+export interface SegmentRef {
+  id: string
+  name: string
 }
 
 export interface SegmentsResponse {
@@ -250,6 +260,8 @@ export interface FetchSegmentsOpts {
   elevation_kind?: 'flat' | 'hilly' | 'uphill' | 'downhill'
   /** comma-separated: "public", "private", "shared", or combinations */
   visibility?: string
+  /** only own segments that a private zone made private */
+  zone_hidden?: boolean
   /** "any" = OR between SAC and MTB; "all" (default) = AND */
   difficulty_match?: 'any' | 'all'
   course_kind?: CourseKind
@@ -275,6 +287,7 @@ export async function fetchSegments(params: FetchSegmentsOpts = {}): Promise<Seg
   if (params.surface) qs.set('surface', params.surface)
   if (params.elevation_kind) qs.set('elevation_kind', params.elevation_kind)
   if (params.visibility) qs.set('visibility', params.visibility)
+  if (params.zone_hidden) qs.set('zone_hidden', 'true')
   if (params.difficulty_match) qs.set('difficulty_match', params.difficulty_match)
   if (params.course_kind) qs.set('course_kind', params.course_kind)
   if (params.course_kinds?.length) qs.set('course_kinds', params.course_kinds.join(','))
@@ -390,18 +403,18 @@ export async function recomputeSegment(segmentId: string): Promise<SegmentRecalc
 }
 
 export type PublishSegmentOptions = {
-  sourceActivityPublishConfirmed?: boolean
+  privacyZoneConfirmed?: boolean
 }
 
 export async function publishSegment(
   id: string,
   options: PublishSegmentOptions = {},
 ): Promise<SegmentRecalculationRunResponse> {
-  const body: { operation_id: string; source_activity_publish_confirmed?: boolean } = {
+  const body: { operation_id: string; privacy_zone_confirmed?: boolean } = {
     operation_id: crypto.randomUUID(),
   }
-  if (options.sourceActivityPublishConfirmed) {
-    body.source_activity_publish_confirmed = true
+  if (options.privacyZoneConfirmed) {
+    body.privacy_zone_confirmed = true
   }
   return apiClient<SegmentRecalculationRunResponse>(`/segments/${id}/publish`, {
     method: 'POST',
@@ -453,10 +466,11 @@ export async function rollbackSegmentVersionRevision(
   segmentId: string,
   revisionId: string,
   reason?: string,
+  privacyZoneConfirmed?: boolean,
 ): Promise<SegmentVersionRevision> {
   return apiClient<SegmentVersionRevision>(`/segments/${segmentId}/versions/revisions/${revisionId}/rollback`, {
     method: 'POST',
-    body: { reason },
+    body: { reason, privacy_zone_confirmed: privacyZoneConfirmed },
   })
 }
 

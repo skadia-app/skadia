@@ -37,3 +37,4 @@
 - elapsed time = Elapsed time, device timer = Device timer, moving time = Moving time.
 - Power: power while pedalling = average without coasting, i.e. without 0 W.
 - Drawing (segment editor, route planner): undo, redo, placed point, round / corner (kind of a point), done, continue drawing.
+- Private zones: private zone = private zone, hidden by a private zone = hidden by a private zone (the segment was made private because it touched a zone), keep private = keep private, share again = share again.

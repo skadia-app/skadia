@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { createCheckpointCourse, createSegment, type CheckpointControl } from '@/api/segments'
+import { isPublishPrivacyConfirmationError } from '@/lib/segmentPrivacyConfirmation'
 import { useToast } from '@/lib/toast'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import type { SegmentMetadata } from './SegmentSidebar'
@@ -32,24 +33,10 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
   const { t } = useTranslation()
   const { addToast } = useToast()
   const [privacyConfirmOpen, setPrivacyConfirmOpen] = useState(false)
-  const [sourceActivityPublishConfirmed, setSourceActivityPublishConfirmed] = useState(false)
-  const sourceActivityPublishConfirmedRef = useRef(false)
-
-  const resetPublicationConsent = useCallback(() => {
-    sourceActivityPublishConfirmedRef.current = false
-    setSourceActivityPublishConfirmed(false)
-  }, [])
-
-  useEffect(() => {
-    sourceActivityPublishConfirmedRef.current = sourceActivityPublishConfirmed
-  }, [sourceActivityPublishConfirmed])
-  useEffect(() => {
-    resetPublicationConsent()
-  }, [checkpointControls, resetPublicationConsent])
 
   // ── Save mutation ─────────────────────────────────────────────────────────
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (zoneConfirmed: boolean) => {
       if (mode === 'checkpoint') {
         const { userEditedBidirectional, ...savePayload } = meta
         void userEditedBidirectional
@@ -65,7 +52,7 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
           access_scope_id: savePayload.visibility === 'shared' ? (savePayload.accessScopeId ?? null) : undefined,
           controls: checkpointControls,
           source_activity_id: sourceActivityId,
-          source_activity_publish_confirmed: sourceActivityPublishConfirmedRef.current,
+          privacy_zone_confirmed: zoneConfirmed || undefined,
         })
       }
       // Build coordinates array (note: editedTrackPoints includes reverse)
@@ -111,7 +98,7 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
         climb_type: savePayload.climbType ?? 'standard',
         geojson_track,
         source_activity_id: sourceActivityId,
-        source_activity_publish_confirmed: sourceActivityPublishConfirmedRef.current,
+        privacy_zone_confirmed: zoneConfirmed || undefined,
       })
     },
     onSuccess: created => {
@@ -128,6 +115,10 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
       onSuccess(created)
     },
     onError: err => {
+      if (isPublishPrivacyConfirmationError(err)) {
+        setPrivacyConfirmOpen(true)
+        return
+      }
       addToast({ type: 'error', title: t('segmentEditor.toasts.saveFailed'), message: String(err) })
     },
   })
@@ -179,11 +170,7 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
       })
       return
     }
-    if (sourceActivityId && meta.visibility !== 'private' && !sourceActivityPublishConfirmed) {
-      setPrivacyConfirmOpen(true)
-      return
-    }
-    saveMutation.mutate()
+    saveMutation.mutate(false)
   }, [
     meta.name,
     meta.visibility,
@@ -192,8 +179,6 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
     range,
     drawnCoords.length,
     checkpointControls.length,
-    sourceActivityId,
-    sourceActivityPublishConfirmed,
     saveMutation,
     addToast,
     t,
@@ -201,11 +186,9 @@ export function useSegmentPublication({ mode, meta, sourceActivityId, onSuccess,
 
   const cancelPublication = useCallback(() => setPrivacyConfirmOpen(false), [])
   const confirmPublication = useCallback(() => {
-    sourceActivityPublishConfirmedRef.current = true
-    setSourceActivityPublishConfirmed(true)
     setPrivacyConfirmOpen(false)
-    saveMutation.mutate()
+    saveMutation.mutate(true)
   }, [saveMutation])
 
-  return { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication, resetPublicationConsent }
+  return { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication }
 }

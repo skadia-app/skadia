@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import SegmentEditModal from './SegmentEditModal'
@@ -54,8 +54,16 @@ vi.mock('./segment-editor/MapPreview', () => ({
 }))
 
 vi.mock('./target-objects/VisibilityAccessField', () => ({
-  default: ({ onChange }: { onChange: (next: { visibility: string; access_scope_id?: string | null }) => void }) => (
+  default: ({
+    options,
+    onChange,
+  }: {
+    options?: string[]
+    onChange: (next: { visibility: string; access_scope_id?: string | null }) => void
+  }) => (
     <>
+      <select aria-label="Sichtbarkeit" />
+      <output aria-label="Auswahl">{options?.join(' ') ?? 'alle'}</output>
       <button type="button" onClick={() => onChange({ visibility: 'public', access_scope_id: null })}>
         Öffentlich wählen
       </button>
@@ -88,14 +96,14 @@ function segmentFixture(overrides: Partial<Segment> = {}): Segment {
   }
 }
 
-function renderModal(segment: Segment = segmentFixture()) {
+function renderModal(segment: Segment = segmentFixture(), focusVisibility = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const onClose = vi.fn(() => view.unmount())
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <SegmentEditModal segment={segment} onClose={onClose} />
+      <SegmentEditModal segment={segment} onClose={onClose} focusVisibility={focusVisibility} />
     </QueryClientProvider>,
   )
   return onClose
@@ -112,6 +120,11 @@ describe('SegmentEditModal', () => {
     mocks.addToast.mockReset()
     mocks.fetchSegment.mockImplementation((id: string) => Promise.resolve(segmentFixture({ id })))
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
+  })
+
+  it('starts at the visibility on request', async () => {
+    renderModal(segmentFixture(), true)
+    expect(screen.getByRole('combobox', { name: 'Sichtbarkeit' })).toHaveFocus()
   })
 
   it('marks checkpoint controls immutable and saves only changed metadata', async () => {
@@ -208,10 +221,10 @@ describe('SegmentEditModal', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Geteilt wählen' }))
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    const modal = await latestModal('Privacy-Zone bestätigen?')
-    expect(modal.message).toContain('Teile das Segment nur')
+    const modal = await latestModal('In einer privaten Zone')
+    expect(modal.message).toContain('privaten Zonen')
     expect(screen.queryByText(/Fehler beim Speichern/)).not.toBeInTheDocument()
-    press(modal, 'Trotzdem teilen')
+    press(modal, 'Trotzdem freigeben')
 
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     const access = { visibility: 'shared', access_scope_id: 'scope-1' }
@@ -219,6 +232,16 @@ describe('SegmentEditModal', () => {
       ['seg-1', access],
       ['seg-1', { ...access, privacy_zone_confirmed: true }],
     ])
+  })
+
+  it('lets admins only withdraw segments of others', async () => {
+    renderModal(segmentFixture({ visibility: 'public' }))
+    await waitFor(() => expect(screen.getByLabelText('Auswahl')).toHaveTextContent('alle'))
+    cleanup()
+
+    mocks.getMe.mockResolvedValue({ user_id: 'admin-1', is_admin: true })
+    renderModal(segmentFixture({ visibility: 'public' }))
+    await waitFor(() => expect(screen.getByLabelText('Auswahl')).toHaveTextContent('private public'))
   })
 
   it('saves other changes, closes and then publishes a shared segment', async () => {
@@ -235,13 +258,13 @@ describe('SegmentEditModal', () => {
     expect(mocks.publishSegment).not.toHaveBeenCalled()
 
     press(publishQuestion, 'Veröffentlichen')
-    press(await latestModal('Privacy-Zone bestätigen?'), 'Trotzdem veröffentlichen')
+    press(await latestModal('In einer privaten Zone'), 'Trotzdem freigeben')
 
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Segment veröffentlicht' })),
     )
     expect(mocks.updateSegment.mock.calls).toEqual([['seg-1', { name: 'Neuer Name' }]])
-    expect(mocks.publishSegment.mock.calls).toEqual([['seg-1'], ['seg-1', { sourceActivityPublishConfirmed: true }]])
+    expect(mocks.publishSegment.mock.calls).toEqual([['seg-1'], ['seg-1', { privacyZoneConfirmed: true }]])
   })
 
   it('cannot be cancelled while saving', async () => {

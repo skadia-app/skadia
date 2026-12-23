@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -335,6 +337,41 @@ func TestRouteDerivedCourseCannotBypassPublicationGateThroughSegmentPublish(t *t
 	if published {
 		t.Fatal("route-derived segment publish returned published=true")
 	}
+}
+
+// A course published from a route and withdrawn later can be published again
+// like any other segment: the route was reviewed for the public.
+func TestWithdrawnRouteCourseCanBePublishedAgain(t *testing.T) {
+	f := newSegmentZoneFixture(t)
+	f.setZone(t, true)
+	publication, err := f.publishRoute(t, nil, "public", true)
+	if err != nil {
+		t.Fatalf("publishRoute: %v", err)
+	}
+	segmentID := publication.CourseSegmentID
+	if _, err := f.db.UpdateSegment(t.Context(), segmentID, f.ownerID, false, &model.SegmentUpdate{Visibility: new("private")}); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	publish := func(confirmed bool) error {
+		_, _, _, err := f.db.PublishSegmentAndSeedRecalculationRun(t.Context(), segmentID, f.ownerID, false, uuid.NewString(), confirmed, nil)
+		return err
+	}
+	if err := publish(false); !errors.Is(err, ErrSegmentPublishPrivacyConfirmationRequired) {
+		t.Fatalf("publish again without confirmation: %v", err)
+	}
+	if err := publish(true); err != nil {
+		t.Fatalf("publish again: %v", err)
+	}
+	assertSegmentVersionVisibility(t, f.db, segmentID, "public", 1)
+
+	// The private version published last from the route was not reviewed.
+	if _, err := f.publishRoute(t, publication, "private", false); err != nil {
+		t.Fatalf("publish a private version: %v", err)
+	}
+	if err := publish(true); !errors.Is(err, ErrRoutePublicationValidation) {
+		t.Fatalf("publish an unreviewed version: %v", err)
+	}
+	assertSegmentVersionVisibility(t, f.db, segmentID, "private", 2)
 }
 
 func TestRoutePublicationPrivacyRejectsBlockedComponentStates(t *testing.T) {

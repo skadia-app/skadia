@@ -120,6 +120,9 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		elevationKind = *create.ElevationKind
 	}
 	visibility := model.SegmentVisibilityOrDefault(create.Visibility)
+	if err := lockZonesForNewSegmentTx(ctx, tx, userID, visibility); err != nil {
+		return nil, err
+	}
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, create.AccessScopeID, userID); err != nil {
 		return nil, err
 	}
@@ -168,11 +171,6 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		return nil, fmt.Errorf("insert segment version: %w", err)
 	}
 	s.TrackGeoJSON = &returnedTrackGeoJSON
-	if create.SourceActivityID != nil && (visibility == "public" || visibility == "shared") && create.SourceActivityPublishConfirmed {
-		if err := recordSegmentZoneConfirmationTx(ctx, tx, s.ID, versionID, userID); err != nil {
-			return nil, err
-		}
-	}
 
 	// Update distance_m via PostGIS
 	_, err = tx.Exec(ctx, `
@@ -190,6 +188,9 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 	}
 
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, s.ID); err != nil {
+		return nil, err
+	}
+	if err := confirmSegmentZoneOverlapTx(ctx, tx, s.ID, userID, create.PrivacyZoneConfirmed); err != nil {
 		return nil, err
 	}
 

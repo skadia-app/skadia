@@ -151,6 +151,7 @@ func (e *Engine) prepareRow(
 	case "segments":
 		out["visibility"] = "private"
 		out["access_scope_id"] = nil
+		out["zone_hidden_at"] = nil
 	case "workshop_accounts":
 		// Activation and preview revisions are local to the destination.
 		out["taken_over_at"] = nil

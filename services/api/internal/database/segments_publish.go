@@ -10,32 +10,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PublishSegment makes a private or shared segment public.
-// The owner may publish; admins may publish any segment (isAdmin skips the ownership check).
-// Returns false if segment not found, not owned (and not admin), or already public.
-func (db *DB) PublishSegment(ctx context.Context, segmentID, actorID string, isAdmin bool) (bool, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return false, fmt.Errorf("begin publish segment tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	published, _, _, err := db.publishSegmentTx(ctx, tx, segmentID, actorID, isAdmin, false)
-	if err != nil {
-		return false, err
-	}
-	if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
-		return false, err
-	}
-	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("commit publish segment tx: %w", err)
-	}
-	return published, nil
-}
-
-func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segmentID, actorID string, isAdmin bool, operationID string, sourceActivityPublishConfirmed bool, metadata map[string]any) (bool, string, int, error) {
+// PublishSegmentAndSeedRecalculationRun makes a private or shared segment
+// public and queues matching for all users. The result is false if the segment
+// is public already.
+func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segmentID, actorID string, isAdmin bool, operationID string, privacyZoneConfirmed bool, metadata map[string]any) (bool, string, int, error) {
 	if strings.TrimSpace(operationID) == "" {
 		return false, "", 0, fmt.Errorf("%w: operation_id is required", ErrSegmentValidation)
 	}
@@ -44,7 +22,18 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 		return false, "", 0, fmt.Errorf("begin publish segment tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	published, ownerID, name, err := db.publishSegmentTx(ctx, tx, segmentID, actorID, isAdmin, sourceActivityPublishConfirmed)
+	scope := SegmentRecalculationScope{
+		SegmentID:       segmentID,
+		IncludeAllUsers: true,
+		OperationID:     operationID,
+	}
+	reason := "segment publish recompute"
+	idempotencyKey := segmentRecalculationOperationKey(scope, reason)
+	// A repeated request must not publish again what was withdrawn since.
+	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
+		return runID != "", runID, total, err
+	}
+	published, ownerID, name, err := db.publishSegmentTx(ctx, tx, segmentID, actorID, isAdmin, privacyZoneConfirmed)
 	if err != nil {
 		return false, "", 0, err
 	}
@@ -73,14 +62,7 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	if err != nil {
 		return false, "", 0, fmt.Errorf("marshal publish recalculation metadata: %w", err)
 	}
-	scope := SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     ownerID,
-		IncludeAllUsers: true,
-		OperationID:     operationID,
-	}
-	reason := "segment publish recompute"
-	idempotencyKey := segmentRecalculationIdempotencyKey(scope, reason)
+	scope.OwnerUserID = ownerID
 	runID, total, err := seedSegmentRecalculationRunTx(ctx, tx, actorID, scope, reason, idempotencyKey, metadataJSON)
 	if err != nil {
 		return false, "", 0, err
@@ -91,79 +73,54 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	return true, runID, total, nil
 }
 
-func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, isAdmin bool, sourceActivityPublishConfirmed bool) (bool, string, string, error) {
+func (db *DB) publishSegmentTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, isAdmin bool, privacyZoneConfirmed bool) (bool, string, string, error) {
+	if err := authorizeSegmentExposureTx(ctx, tx, segmentID, actorID, isAdmin); err != nil {
+		return false, "", "", err
+	}
 	if err := ensureSegmentPublishAllowedTx(ctx, tx, segmentID); err != nil {
 		return false, "", "", err
 	}
-	query := `
+	var ownerID, name string
+	if err := tx.QueryRow(ctx, `
 		SELECT s.created_by::text, s.name
 		FROM segments s
-		` + activeSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "id") + `
+		`+activeSegmentCourseVersionLateral("JOIN", "s.id", "s.course_kind", "NOW()", "id")+`
 		WHERE s.id = $1
-		  AND s.visibility IN ('private', 'shared')`
-	args := []any{segmentID}
-	if !isAdmin {
-		query += " AND s.created_by = $2"
-		args = append(args, actorID)
-	}
-	query += " FOR UPDATE OF s"
-
-	var ownerID, name string
-	if err := tx.QueryRow(ctx, query, args...).Scan(&ownerID, &name); err != nil {
+		  AND s.visibility IN ('private', 'shared')
+	`, segmentID).Scan(&ownerID, &name); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, "", "", nil
 		}
 		return false, "", "", fmt.Errorf("load segment publish state: %w", err)
 	}
-	if err := confirmSegmentZoneOverlapTx(ctx, tx, segmentID, actorID, sourceActivityPublishConfirmed); err != nil {
+	if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, "public", nil); err != nil {
 		return false, "", "", err
 	}
-	if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, "public", nil); err != nil {
+	if err := confirmSegmentZoneOverlapTx(ctx, tx, segmentID, actorID, privacyZoneConfirmed); err != nil {
 		return false, "", "", err
 	}
 	return true, ownerID, name, nil
 }
 
-func sourceActivityIntersectsActivePrivacyZonesTx(ctx context.Context, q Querier, userID, activityID string) (bool, error) {
-	var intersects bool
-	err := q.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM activities a
-			JOIN activity_tracks t ON t.activity_id = a.id
-			JOIN user_privacy_zones z ON z.user_id = a.user_id
-			WHERE a.id = $2
-			  AND a.user_id = $1
-			  AND z.is_active = true
-			  AND t.track_full IS NOT NULL
-			  AND ST_Intersects(
-			      t.track_full,
-			      CASE
-			          WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL THEN z.polygon
-			          ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
-			      END
-			  )
-		)
-	`, userID, activityID).Scan(&intersects)
-	if err != nil {
-		return false, fmt.Errorf("check source activity privacy-zone intersection: %w", err)
-	}
-	return intersects, nil
-}
-
+// ensureSegmentPublishAllowedTx keeps courses made from a route behind the
+// review of the route: they can be published here only if the state published
+// last from the route was public, that is after they were withdrawn.
 func ensureSegmentPublishAllowedTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	var routeDerived bool
+	var audience string
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM route_course_publications
-			WHERE course_segment_id = $1
-			  AND publication_state = 'published'
-		)
-	`, segmentID).Scan(&routeDerived); err != nil {
+		SELECT visibility_snapshot
+		FROM route_course_publications
+		WHERE course_segment_id = $1
+		  AND publication_state = 'published'
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1
+	`, segmentID).Scan(&audience); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		return fmt.Errorf("check route-derived segment publish: %w", err)
 	}
-	if routeDerived {
+	if audience != "public" {
 		return fmt.Errorf("%w: route-derived courses must be published through route publication", ErrRoutePublicationValidation)
 	}
 	return nil

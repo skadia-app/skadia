@@ -10,24 +10,27 @@ import (
 )
 
 type Segment struct {
-	ID                   string                        `json:"id" db:"id"`
-	CreatedBy            string                        `json:"created_by" db:"created_by"`
-	Name                 string                        `json:"name" db:"name"`
-	Description          *string                       `json:"description,omitempty" db:"description"`
-	SportGroup           string                        `json:"sport_group" db:"sport_group"`
-	AllowedPredicates    []sport.Predicate             `json:"allowed_predicates" db:"allowed_predicates"`
-	SegmentType          string                        `json:"segment_type" db:"segment_type"`
-	SegmentTypeMeta      json.RawMessage               `json:"segment_type_meta" db:"segment_type_meta"`
-	SourceActivityID     *string                       `json:"source_activity_id,omitempty" db:"source_activity_id"`
-	OsmLiftID            *int64                        `json:"osm_lift_id,omitempty" db:"osm_lift_id"`
-	DistanceM            *float64                      `json:"distance_m,omitempty" db:"distance_m"`
-	ElevationGainM       *float64                      `json:"elevation_gain_m,omitempty" db:"elevation_gain_m"`
-	EffortCount          int                           `json:"effort_count" db:"effort_count"`
-	AthleteCount         int                           `json:"athlete_count" db:"athlete_count"`
-	RiddenCount          int                           `json:"ridden_count" db:"ridden_count"`
-	IsFavorite           bool                          `json:"is_favorite" db:"is_favorite"`
-	Visibility           string                        `json:"visibility" db:"visibility"`
-	AccessScopeID        *string                       `json:"access_scope_id,omitempty" db:"access_scope_id"`
+	ID                string            `json:"id" db:"id"`
+	CreatedBy         string            `json:"created_by" db:"created_by"`
+	Name              string            `json:"name" db:"name"`
+	Description       *string           `json:"description,omitempty" db:"description"`
+	SportGroup        string            `json:"sport_group" db:"sport_group"`
+	AllowedPredicates []sport.Predicate `json:"allowed_predicates" db:"allowed_predicates"`
+	SegmentType       string            `json:"segment_type" db:"segment_type"`
+	SegmentTypeMeta   json.RawMessage   `json:"segment_type_meta" db:"segment_type_meta"`
+	SourceActivityID  *string           `json:"source_activity_id,omitempty" db:"source_activity_id"`
+	OsmLiftID         *int64            `json:"osm_lift_id,omitempty" db:"osm_lift_id"`
+	DistanceM         *float64          `json:"distance_m,omitempty" db:"distance_m"`
+	ElevationGainM    *float64          `json:"elevation_gain_m,omitempty" db:"elevation_gain_m"`
+	EffortCount       int               `json:"effort_count" db:"effort_count"`
+	AthleteCount      int               `json:"athlete_count" db:"athlete_count"`
+	RiddenCount       int               `json:"ridden_count" db:"ridden_count"`
+	IsFavorite        bool              `json:"is_favorite" db:"is_favorite"`
+	Visibility        string            `json:"visibility" db:"visibility"`
+	AccessScopeID     *string           `json:"access_scope_id,omitempty" db:"access_scope_id"`
+	// ZoneHiddenAt is set for the owner only, while the segment is private
+	// because it lies in one of the owner's privacy zones.
+	ZoneHiddenAt         *time.Time                    `json:"zone_hidden_at,omitempty" db:"zone_hidden_at"`
 	EffectivePermissions []string                      `json:"effective_permissions,omitempty" db:"effective_permissions"`
 	RouteHash            *string                       `json:"route_hash,omitempty" db:"route_hash"`
 	CreatedAt            time.Time                     `json:"created_at" db:"created_at"`
@@ -53,6 +56,12 @@ func SegmentVisibilityOrDefault(visibility string) string {
 	return cmp.Or(strings.TrimSpace(visibility), DefaultSegmentVisibility)
 }
 
+// SegmentRef names a segment in answers about something else.
+type SegmentRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type SegmentCreate struct {
 	Name              string              `json:"name"`
 	SportGroup        string              `json:"sport_group"`
@@ -70,7 +79,10 @@ type SegmentCreate struct {
 	Bidirectional     *bool               `json:"bidirectional,omitempty"`      // nil = use sport-group default
 	CourseKind        string              `json:"course_kind,omitempty"`
 	Controls          []CheckpointControl `json:"controls,omitempty"`
-	// Required when public/shared creation from a source activity intersects an active privacy zone.
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that
+	// creating a public or shared segment can return. It holds for this request.
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
+	// SourceActivityPublishConfirmed is the earlier name of PrivacyZoneConfirmed.
 	SourceActivityPublishConfirmed bool `json:"source_activity_publish_confirmed,omitempty"`
 	// RouteHash identifies an imported segment. Clients cannot set it.
 	RouteHash *string `json:"-"`
@@ -116,6 +128,8 @@ type SegmentVersionValidityUpdate struct {
 	Reason              string     `json:"reason,omitempty"`
 	Recalculate         bool       `json:"recalculate"`
 	EquivalenceDecision string     `json:"equivalence_decision,omitempty"`
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type SegmentGeometryUpdate struct {
@@ -127,6 +141,8 @@ type SegmentGeometryUpdate struct {
 	Recalculate         bool            `json:"recalculate"`
 	EquivalenceDecision string          `json:"equivalence_decision,omitempty"`
 	EquivalenceEvidence map[string]any  `json:"equivalence_evidence,omitempty"`
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required".
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type SegmentVersionRevision struct {
@@ -295,8 +311,8 @@ type CheckpointCourseCreate struct {
 	AllowedPredicates []sport.Predicate   `json:"allowed_predicates,omitempty"`
 	Controls          []CheckpointControl `json:"controls"`
 	SourceActivityID  *string             `json:"source_activity_id,omitempty"`
-	// Required when public/shared creation from a source activity intersects an active privacy zone.
-	SourceActivityPublishConfirmed bool `json:"source_activity_publish_confirmed,omitempty"`
+	// PrivacyZoneConfirmed as in SegmentCreate.
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type CheckpointMatchedEffort struct {
@@ -374,6 +390,7 @@ type ListSegmentsParams struct {
 	Surface          string // komma-separiert
 	ElevationKind    string // "flat" | "hilly" | "uphill" | "downhill"
 	VisibilityFilter string // comma-separated: "public", "shared", "private", combinations, "" (= visible to caller)
+	ZoneHidden       bool   // only own segments that a privacy zone made private
 	DifficultyMatch  string // "any" | "all" | "" (= Default: "all")
 	// VisibleAccessScopeIDs is a pre-resolved viewer scope set for link-token or
 	// dynamic-audience reads. Search queries use it as an indexed UUID array and

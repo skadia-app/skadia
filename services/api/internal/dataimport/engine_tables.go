@@ -117,7 +117,16 @@ func (e *Engine) runSingleTXPhase(
 			})
 		}
 		targetCols := schemaMap[spec.Name]
-		if err := e.importTable(ctx, tx, spec, input.Source, idMap, input.TargetUserID, targetCols, exportMigration, result, input.OnProgress, deferredFKs); err != nil {
+		importTable := func(tx pgx.Tx) error {
+			return e.importTable(ctx, tx, spec, input.Source, idMap, input.TargetUserID, targetCols, exportMigration, result, input.OnProgress, deferredFKs)
+		}
+		var err error
+		if spec.Name == "user_privacy_zones" {
+			_, err = database.ChangePrivacyZonesTx(ctx, tx, input.TargetUserID, importTable)
+		} else {
+			err = importTable(tx)
+		}
+		if err != nil {
 			return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
 		}
 		if spec.Name == "activity_value_decisions" {

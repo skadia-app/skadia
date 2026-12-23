@@ -1680,6 +1680,14 @@
     "workshopTakeoverFailed": {
       "title": "Werkstatthistorie konnte nicht eingerichtet werden",
       "body": "Mindestens ein Konto nutzt weiter seine bisherigen Ausrüstungsdaten. Die Ursache steht im Serverprotokoll unter „workshop_takeover“. Nach einem Update des Servers startet automatisch ein neuer Versuch."
+    },
+    "privacy": {
+      "segmentsHidden": {
+        "title_one": "{{count}} Segment ist jetzt privat",
+        "title_other": "{{count}} Segmente sind jetzt privat",
+        "body_one": "Es liegt in einer deiner privaten Zonen. Auf seiner Seite kannst du es wieder freigeben.",
+        "body_other": "Sie liegen in einer deiner privaten Zonen. Auf ihren Seiten kannst du sie wieder freigeben."
+      }
     }
   },
   "admin": {
@@ -5419,6 +5427,13 @@
     "deactivate": "Deaktivieren",
     "deleteTitle": "\"{{name}}\" wirklich löschen?",
     "deleteMessage": "Die private Zone wird unwiderruflich entfernt.",
+    "hiddenSegments": {
+      "title_one": "{{count}} Segment ist jetzt privat",
+      "title_other": "{{count}} Segmente sind jetzt privat",
+      "message_one": "Es liegt in der Zone. Andere sehen es nicht mehr, bis du es wieder freigibst.",
+      "message_other": "Sie liegen in der Zone. Andere sehen sie nicht mehr, bis du sie wieder freigibst. Das geht einzeln auf der Seite des Segments.",
+      "showInList": "In der Liste zeigen"
+    },
     "overview": {
       "emptyMap": "Noch keine Zonen — erstelle deine erste Zone",
       "markerHint": "Klicke auf einen Marker, um die Zone zu bearbeiten."
@@ -6163,9 +6178,9 @@
       "exportFailedMessage": "Der Export konnte nicht erstellt werden."
     },
     "modals": {
-      "privacyTitle": "Privacy-Zone bestätigen?",
-      "privacyMessage": "Die Quellaktivität schneidet eine aktive Privacy-Zone. Veröffentliche das Segment nur, wenn die aktuelle Segment- oder Kursgeometrie trotzdem öffentlich sichtbar sein soll.",
-      "publishAnyway": "Trotzdem veröffentlichen",
+      "privacyTitle": "In einer privaten Zone",
+      "privacyMessage": "Das Segment liegt in einer deiner privaten Zonen. Wer es sehen darf, sieht seine ganze Strecke, auch in der Zone.",
+      "showAnyway": "Trotzdem freigeben",
       "publishTitle": "Segment veröffentlichen?",
       "publishAdminMessage": "Admin-Aktion: Du veröffentlichst ein fremdes Segment. Alle Nutzer können es danach sehen, alle Aktivitäten werden rückwirkend gematcht. Der Ersteller wird nicht benachrichtigt.",
       "publishMessage": "Alle Nutzer können das Segment danach sehen. Ein Recompute-Job wird gestartet.",
@@ -6189,6 +6204,12 @@
     },
     "minimap": {
       "noMapData": "Keine Kartendaten verfügbar"
+    },
+    "zoneHidden": {
+      "message": "Das Segment wurde privat gestellt, weil es eine deiner privaten Zonen berührt hat. Andere sehen es nicht mehr.",
+      "share": "Wieder freigeben",
+      "keepPrivate": "Privat lassen",
+      "keepPrivateFailed": "Segment konnte nicht geändert werden"
     }
   },
   "segmentEdit": {
@@ -6220,9 +6241,7 @@
     "modals": {
       "reverseTitle": "Richtung umkehren?",
       "reverseWithEfforts": "Die Richtung wird als neue Segmentversion gespeichert. Bestehende Efforts bleiben ihrer ursprünglichen Version zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",
-      "reverseMessage": "Richtung des Segments als neue Version speichern?",
-      "sharePrivacyMessage": "Die Quellaktivität schneidet eine aktive Privacy-Zone. Teile das Segment nur, wenn alle mit Zugriff die aktuelle Segment- oder Kursgeometrie trotzdem sehen dürfen.",
-      "shareAnyway": "Trotzdem teilen"
+      "reverseMessage": "Richtung des Segments als neue Version speichern?"
     },
     "errors": {
       "forbidden": "Keine Berechtigung: Du bist nicht der Besitzer dieses Segments.",
@@ -10852,7 +10871,8 @@
       "difficultyMatchAria": "Schwierigkeits-Kombinationsmodus",
       "surface": "Oberfläche",
       "elevationProfile": "Höhenprofil",
-      "visibility": "Sichtbarkeit"
+      "visibility": "Sichtbarkeit",
+      "zoneHidden": "Nur wegen privater Zone verborgene"
     },
     "elevationKinds": {
       "flat": "Flach",
@@ -10894,11 +10914,13 @@
     },
     "empty": {
       "default": "Keine Segmente gefunden.",
-      "riddenOrOwn": "Keine gefahrenen oder eigenen Segmente gefunden."
+      "riddenOrOwn": "Keine gefahrenen oder eigenen Segmente gefunden.",
+      "zoneHidden": "Kein Segment ist wegen einer privaten Zone verborgen."
     },
     "cards": {
       "ownEfforts_one": "{{count}} eigener",
-      "ownEfforts_other": "{{count}} eigene"
+      "ownEfforts_other": "{{count}} eigene",
+      "zoneHidden": "Wegen privater Zone verborgen"
     },
     "performance": {
       "title": "Leistungsverlauf",
@@ -11116,10 +11138,6 @@
       "title": "Änderungen verwerfen?",
       "message": "Du hast ungespeicherte Änderungen. Wenn du jetzt schließt, gehen sie verloren.",
       "confirm": "Änderungen verwerfen"
-    },
-    "privacy": {
-      "title": "Exakte Geometrie veröffentlichen?",
-      "message": "Dieser Kurs entsteht aus einer Aktivität. Beim Veröffentlichen wird die gewählte Kursgeometrie nicht gekürzt oder verändert."
     },
     "mapPreviewUnavailable": "Kartenvorschau nicht verfügbar",
     "map": {

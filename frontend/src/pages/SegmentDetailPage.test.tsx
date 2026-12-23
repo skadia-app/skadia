@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import SegmentDetailPage from './SegmentDetailPage'
 const mocks = vi.hoisted(() => ({
   fetchSegment: vi.fn(),
   publishSegment: vi.fn(),
+  updateSegment: vi.fn(),
   getMe: vi.fn(),
   openModal: vi.fn(),
   addToast: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('@/api/segments', async () => {
     ...actual,
     fetchSegment: mocks.fetchSegment,
     publishSegment: mocks.publishSegment,
+    updateSegment: mocks.updateSegment,
     recomputeSegment: vi.fn(),
     deleteSegment: vi.fn().mockResolvedValue(undefined),
     exportSegment: vi.fn(),
@@ -77,7 +79,9 @@ vi.mock('@/components/target-overlays/TargetOverlayTabs', () => ({
   default: () => <div data-testid="target-overlay-tabs" />,
 }))
 vi.mock('@/components/SegmentEditModal', () => ({
-  default: () => <div data-testid="segment-edit-modal" />,
+  default: ({ focusVisibility }: { focusVisibility?: boolean }) => (
+    <div data-testid="segment-edit-modal" data-focus-visibility={focusVisibility} />
+  ),
 }))
 vi.mock('@/components/DifficultyBadge', () => ({
   default: () => <span data-testid="difficulty-badge" />,
@@ -135,20 +139,18 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
   })
 
-  it('confirms a privacy-zone publish conflict and retries with source_activity_publish_confirmed', async () => {
+  it('confirms a privacy-zone publish conflict and retries with privacy_zone_confirmed', async () => {
     mocks.publishSegment
       .mockRejectedValueOnce(
         new ApiError(
           409,
           JSON.stringify({
             title: 'Privacy Confirmation Required',
-            detail:
-              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+            detail: 'the segment lies in one of your active privacy zones; confirm to show it to others',
           }),
           {
             title: 'Privacy Confirmation Required',
-            detail:
-              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+            detail: 'the segment lies in one of your active privacy zones; confirm to show it to others',
           },
         ),
       )
@@ -165,18 +167,28 @@ describe('SegmentDetailPage publish privacy gate', () => {
     })
     const confirmationModal = await waitFor(() => {
       const latest = mocks.openModal.mock.calls.at(-1)?.[0]
-      expect(latest.title).toBe('Privacy-Zone bestätigen?')
+      expect(latest.title).toBe('In einer privaten Zone')
       return latest
     })
-    expect(confirmationModal.message).toContain('aktive Privacy-Zone')
+    expect(confirmationModal.message).toContain('privaten Zonen')
 
-    confirmationModal.buttons
-      .find((button: { label: string }) => button.label === 'Trotzdem veröffentlichen')
-      ?.onClick()
+    confirmationModal.buttons.find((button: { label: string }) => button.label === 'Trotzdem freigeben')?.onClick()
 
     await waitFor(() => {
-      expect(mocks.publishSegment).toHaveBeenLastCalledWith('seg-1', { sourceActivityPublishConfirmed: true })
+      expect(mocks.publishSegment).toHaveBeenLastCalledWith('seg-1', { privacyZoneConfirmed: true })
     })
+  })
+
+  it('offers admins to publish lifts from map data only', async () => {
+    mocks.getMe.mockResolvedValue({ user_id: 'admin-1', is_admin: true })
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Veröffentlichen' })).not.toBeInTheDocument()
+    cleanup()
+
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ segment_type: 'lift', osm_lift_id: 1 }))
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Veröffentlichen' })).toBeInTheDocument()
   })
 
   it('publishes a shared segment and shows why the server refuses', async () => {
@@ -274,5 +286,26 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(screen.getByText('+328 ft')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('1.61 km')
     expect(document.body).not.toHaveTextContent('+100 m')
+  })
+
+  it('explains why a private zone hid the segment and lets the owner decide', async () => {
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ zone_hidden_at: '2026-12-01T08:00:00Z' }))
+    mocks.updateSegment.mockRejectedValueOnce(new ApiError(500, '', {})).mockResolvedValueOnce(segmentFixture())
+    renderPage()
+
+    expect(await screen.findByText(/weil es eine deiner privaten Zonen berührt hat/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Wieder freigeben' }))
+    expect(screen.getByTestId('segment-edit-modal')).toHaveAttribute('data-focus-visibility', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Privat lassen' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Segment konnte nicht geändert werden' }),
+      ),
+    )
+    mocks.fetchSegment.mockResolvedValue(segmentFixture())
+    fireEvent.click(screen.getByRole('button', { name: 'Privat lassen' }))
+    await waitFor(() => expect(screen.queryByText(/weil es eine deiner privaten Zonen/)).not.toBeInTheDocument())
+    expect(mocks.updateSegment).toHaveBeenLastCalledWith('seg-1', { visibility: 'private' })
   })
 })

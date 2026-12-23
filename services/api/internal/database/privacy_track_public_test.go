@@ -479,9 +479,8 @@ func TestTrackPublic_InvalidPolygonZoneStillMasks(t *testing.T) {
 		t.Fatalf("RecomputeAllTrackPublic with an invalid polygon zone: %v", err)
 	}
 	var (
-		parts         int
-		hitsCircle    bool
-		intersectsAny bool
+		parts      int
+		hitsCircle bool
 	)
 	if err := f.pool.QueryRow(ctx, `
 		SELECT ST_NumGeometries(track_public),
@@ -494,10 +493,6 @@ func TestTrackPublic_InvalidPolygonZoneStillMasks(t *testing.T) {
 	// The bowtie and the circle each cut the straight track once.
 	if parts != 3 || hitsCircle {
 		t.Fatalf("track_public parts=%d hitsCircle=%v; want 3 parts outside both zones", parts, hitsCircle)
-	}
-	intersectsAny, err := f.db.ActivityTrackIntersectsActivePrivacyZones(ctx, f.userID, f.activityID)
-	if err != nil || !intersectsAny {
-		t.Fatalf("ActivityTrackIntersectsActivePrivacyZones = %v, %v; want true, nil", intersectsAny, err)
 	}
 }
 

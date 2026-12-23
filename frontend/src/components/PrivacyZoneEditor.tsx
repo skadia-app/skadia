@@ -1,5 +1,5 @@
 import { useRef, useEffect, useState, useCallback } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
@@ -7,7 +7,7 @@ import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { applyMapStyle } from '@/lib/applyMapStyle'
 import { setMapEditorCursor } from '@/lib/mapEditorCursor'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { createPrivacyZone, updatePrivacyZone, type PrivacyZone } from '@/api/privacy'
+import { createPrivacyZone, updatePrivacyZone, type PrivacyZone, type SavedPrivacyZone } from '@/api/privacy'
 import ColorPicker from '@/components/ColorPicker'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
@@ -18,6 +18,8 @@ import { DEFAULT_PRIVACY_ZONE_COLOR, safeCssColor } from '@/lib/cssColor'
 interface Props {
   zone: PrivacyZone | null
   onClose: () => void
+  /** Called instead of onClose once the zone is stored. */
+  onSaved: (zone: SavedPrivacyZone) => void
 }
 
 type ZoneMode = 'circle' | 'polygon'
@@ -37,10 +39,9 @@ function circleToPolygonPoints(center: [number, number], radiusM: number, steps 
   return pts
 }
 
-export default function PrivacyZoneEditor({ zone, onClose }: Props) {
+export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
   const { t } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
-  const queryClient = useQueryClient()
   const { addToast } = useToast()
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -129,10 +130,9 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
 
   const createMut = useMutation({
     mutationFn: createPrivacyZone,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['privacy-zones'] })
+    onSuccess: saved => {
       addToast({ type: 'success', title: t('privacyZones.editor.created') })
-      onClose()
+      onSaved(saved)
     },
     onError: error => {
       addToast({
@@ -146,10 +146,9 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
   const updateMut = useMutation({
     mutationFn: ({ id, data }: { id: string; data: Parameters<typeof updatePrivacyZone>[1] }) =>
       updatePrivacyZone(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['privacy-zones'] })
+    onSuccess: saved => {
       addToast({ type: 'success', title: t('privacyZones.editor.updated') })
-      onClose()
+      onSaved(saved)
     },
     onError: error => {
       addToast({

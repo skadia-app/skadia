@@ -233,16 +233,9 @@ func TestUpdateSegmentNewVersionRollsBackVersionWhenProjectionRebuildFails(t *te
 
 func TestPublishSegmentRebuildsCourseEligibilityProjection(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
-	ctx := context.Background()
 	segmentID, _ := insertCourseEligibilitySegmentFixture(t, db, userID, "standard", "bike", nil)
 
-	ok, err := db.PublishSegment(ctx, segmentID, userID, false)
-	if err != nil {
-		t.Fatalf("PublishSegment: %v", err)
-	}
-	if !ok {
-		t.Fatalf("PublishSegment returned false")
-	}
+	publishTestSegment(t, db, segmentID, userID)
 	if got := countCourseEligibilityRows(t, db, segmentID); got == 0 {
 		t.Fatalf("publish did not rebuild course eligibility projection")
 	}

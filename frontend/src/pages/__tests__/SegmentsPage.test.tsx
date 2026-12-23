@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { Profiler, type ProfilerOnRenderCallback } from 'react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { SegmentEditorModalProps } from '@/components/SegmentEditorModal'
 import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
@@ -84,7 +84,12 @@ vi.mock('@/providers/UserProvider', () => ({
 
 function LocationProbe() {
   const location = useLocation()
-  return <div data-testid="location-search">{location.search}</div>
+  return (
+    <>
+      <div data-testid="location-search">{location.search}</div>
+      <Link to="/segments?zone_hidden=true">hidden segments</Link>
+    </>
+  )
 }
 
 function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCallback) {
@@ -161,6 +166,68 @@ describe('SegmentsPage filters', () => {
       expect(screen.getByRole('checkbox', { name: label })).not.toBeChecked()
     }
     expect(screen.getByText('Keine Segmente gefunden.')).toBeInTheDocument()
+  })
+
+  it('shows segments of every kind that a private zone hid', async () => {
+    mocks.fetchSegments.mockResolvedValue({
+      segments: [
+        {
+          id: 'seg-hidden',
+          name: 'Example climb',
+          sport_group: 'bike',
+          segment_type: 'lap',
+          segment_type_meta: {},
+          effort_count: 0,
+          athlete_count: 0,
+          ridden_count: 0,
+          is_favorite: false,
+          visibility: 'private',
+          zone_hidden_at: '2026-12-01T08:00:00Z',
+          created_by: 'user-1',
+          created_at: '2026-05-22T00:00:00Z',
+          bidirectional: true,
+        },
+      ],
+      has_more: false,
+    })
+    renderSegmentsPage('/segments?zone_hidden=true')
+
+    expect(await screen.findByRole('img', { name: 'Wegen privater Zone verborgen' })).toBeInTheDocument()
+    expect(mocks.fetchSegments).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        zone_hidden: true,
+        segment_types: 'standard,trail,lap,lift,wintersport,wassersport',
+        course_kinds: ['line', 'checkpoint_sequence'],
+      }),
+    )
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Checkpoint-Kurse', checked: true }))
+    expect(await screen.findByRole('checkbox', { name: 'Checkpoint-Kurse', checked: false })).toBeInTheDocument()
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Nur wegen privater Zone verborgene' }))
+    await waitFor(() => expect(screen.getByTestId('location-search')).toBeEmptyDOMElement())
+    expect(mocks.fetchSegments).toHaveBeenLastCalledWith(
+      expect.objectContaining({ zone_hidden: undefined, segment_types: 'standard,trail,wintersport,wassersport' }),
+    )
+  })
+
+  it('starts with every kind when the filter for hidden segments is switched on', async () => {
+    renderSegmentsPage('/segments?segment_types=trail&visibility=public')
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Nur wegen privater Zone verborgene' }))
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(/^\?zone_hidden=true$/))
+    expect(await screen.findByText('Kein Segment ist wegen einer privaten Zone verborgen.')).toBeInTheDocument()
+  })
+
+  it('follows a link to the hidden segments while the list is open', async () => {
+    renderSegmentsPage('/segments?search=example')
+    expect(await screen.findByDisplayValue('example')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Nur wegen privater Zone verborgene' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('link', { name: 'hidden segments' }))
+    expect(
+      await screen.findByRole('checkbox', { name: 'Nur wegen privater Zone verborgene', checked: true }),
+    ).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('example')).not.toBeInTheDocument()
   })
 
   it('lists ridden and own segments until all segments are requested', async () => {

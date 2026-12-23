@@ -42,7 +42,7 @@ func (h *Handler) UpdateSegmentVersionValidity(w http.ResponseWriter, r *http.Re
 		update,
 	)
 	if err != nil {
-		writeSegmentVersionWorkflowError(w, r, err)
+		writeSegmentVersionChangeError(w, r, err)
 		return
 	}
 	if revision.RecalculationRunID != nil {
@@ -77,7 +77,7 @@ func (h *Handler) UpdateSegmentVersionGeometry(w http.ResponseWriter, r *http.Re
 		update,
 	)
 	if err != nil {
-		writeSegmentVersionWorkflowError(w, r, err)
+		writeSegmentVersionChangeError(w, r, err)
 		return
 	}
 	if revision.RecalculationRunID != nil {
@@ -95,7 +95,8 @@ func (h *Handler) RollbackSegmentVersionRevision(w http.ResponseWriter, r *http.
 		return
 	}
 	var body struct {
-		Reason string `json:"reason"`
+		Reason               string `json:"reason"`
+		PrivacyZoneConfirmed bool   `json:"privacy_zone_confirmed"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
@@ -108,9 +109,10 @@ func (h *Handler) RollbackSegmentVersionRevision(w http.ResponseWriter, r *http.
 		userID,
 		middleware.GetIsAdmin(r.Context()),
 		body.Reason,
+		body.PrivacyZoneConfirmed,
 	)
 	if err != nil {
-		writeSegmentVersionWorkflowError(w, r, err)
+		writeSegmentVersionChangeError(w, r, err)
 		return
 	}
 	if revision.RecalculationRunID != nil {
@@ -234,6 +236,9 @@ func decodeSegmentVersionValidityUpdate(r *http.Request) (model.SegmentVersionVa
 	if v, ok := raw["equivalence_decision"]; ok {
 		_ = json.Unmarshal(v, &update.EquivalenceDecision)
 	}
+	if v, ok := raw["privacy_zone_confirmed"]; ok {
+		_ = json.Unmarshal(v, &update.PrivacyZoneConfirmed)
+	}
 	return update, nil
 }
 
@@ -273,6 +278,14 @@ func parseBoundedIntQuery(r *http.Request, key string, fallback, min, max int) i
 		return max
 	}
 	return value
+}
+
+// writeSegmentVersionChangeError is writeSegmentVersionWorkflowError for a step
+// that changes the course people see.
+func writeSegmentVersionChangeError(w http.ResponseWriter, r *http.Request, err error) {
+	if !writeSegmentExposureError(w, r, err) {
+		writeSegmentVersionWorkflowError(w, r, err)
+	}
 }
 
 func writeSegmentVersionWorkflowError(w http.ResponseWriter, r *http.Request, err error) {

@@ -1680,6 +1680,14 @@
     "workshopTakeoverFailed": {
       "title": "Impossibile configurare la cronologia del Workshop",
       "body": "Almeno un account continua a usare i dati precedenti dell’attrezzatura. Il log del server indica la causa alla voce “workshop_takeover”. Un nuovo tentativo parte automaticamente dopo un aggiornamento del server."
+    },
+    "privacy": {
+      "segmentsHidden": {
+        "title_one": "{{count}} segmento è ora privato",
+        "title_other": "{{count}} segmenti sono ora privati",
+        "body_one": "Si trova in una delle tue zone private. Puoi condividerlo di nuovo nella sua pagina.",
+        "body_other": "Si trovano in una delle tue zone private. Puoi condividerli di nuovo nelle loro pagine."
+      }
     }
   },
   "admin": {
@@ -5419,6 +5427,13 @@
     "deactivate": "Disattiva",
     "deleteTitle": "Eliminare davvero \"{{name}}\"?",
     "deleteMessage": "La zona privata verrà rimossa definitivamente.",
+    "hiddenSegments": {
+      "title_one": "{{count}} segmento è ora privato",
+      "title_other": "{{count}} segmenti sono ora privati",
+      "message_one": "Si trova nella zona. Gli altri non lo vedono più finché non lo condividi di nuovo.",
+      "message_other": "Si trovano nella zona. Gli altri non li vedono più finché non li condividi di nuovo. Puoi farlo nella pagina di ogni segmento.",
+      "showInList": "Mostra nell'elenco"
+    },
     "overview": {
       "emptyMap": "Ancora nessuna zona — crea la prima zona",
       "markerHint": "Fai clic su un marker per modificare la zona."
@@ -6163,9 +6178,9 @@
       "exportFailedMessage": "Non è stato possibile creare l'export."
     },
     "modals": {
-      "privacyTitle": "Confermare la Privacy Zone?",
-      "privacyMessage": "L'attività sorgente attraversa una Privacy Zone attiva. Pubblica il segmento solo se la geometria attuale del segmento o del percorso può comunque essere visibile pubblicamente.",
-      "publishAnyway": "Pubblica comunque",
+      "privacyTitle": "In una zona privata",
+      "privacyMessage": "Il segmento si trova in una delle tue zone private. Chi può vederlo vede tutto il percorso, anche nella zona.",
+      "showAnyway": "Mostra comunque",
       "publishTitle": "Pubblicare il segmento?",
       "publishAdminMessage": "Azione admin: stai pubblicando un segmento di un altro utente. Dopo la pubblicazione tutti gli utenti potranno vederlo e tutte le attività saranno matchate retroattivamente. Il creatore non verrà notificato.",
       "publishMessage": "Dopo la pubblicazione tutti gli utenti potranno vedere il segmento. Verrà avviato un job Recompute.",
@@ -6189,6 +6204,12 @@
     },
     "minimap": {
       "noMapData": "Nessun dato mappa disponibile"
+    },
+    "zoneHidden": {
+      "message": "Il segmento è stato reso privato perché toccava una delle tue zone private. Gli altri non lo vedono più.",
+      "share": "Condividi di nuovo",
+      "keepPrivate": "Lascia privato",
+      "keepPrivateFailed": "Impossibile modificare il segmento"
     }
   },
   "segmentEdit": {
@@ -6220,9 +6241,7 @@
     "modals": {
       "reverseTitle": "Invertire la direzione?",
       "reverseWithEfforts": "La direzione verrà salvata come nuova versione del segmento. Gli effort esistenti restano assegnati alla loro versione originale. Questa azione non può essere annullata.",
-      "reverseMessage": "Salvare la direzione del segmento come nuova versione?",
-      "sharePrivacyMessage": "L'attività sorgente attraversa una Privacy Zone attiva. Condividi il segmento solo se chi ha accesso può comunque vedere la geometria attuale del segmento o del percorso.",
-      "shareAnyway": "Condividi comunque"
+      "reverseMessage": "Salvare la direzione del segmento come nuova versione?"
     },
     "errors": {
       "forbidden": "Nessuna autorizzazione: non sei il proprietario di questo segmento.",
@@ -10852,7 +10871,8 @@
       "difficultyMatchAria": "Modalità combinazione difficoltà",
       "surface": "Superficie",
       "elevationProfile": "Profilo altimetrico",
-      "visibility": "Visibilità"
+      "visibility": "Visibilità",
+      "zoneHidden": "Solo quelli nascosti da una zona privata"
     },
     "elevationKinds": {
       "flat": "Piatto",
@@ -10894,11 +10914,13 @@
     },
     "empty": {
       "default": "Nessun segmento trovato.",
-      "riddenOrOwn": "Nessun segmento percorso o creato da te."
+      "riddenOrOwn": "Nessun segmento percorso o creato da te.",
+      "zoneHidden": "Nessun segmento è nascosto da una zona privata."
     },
     "cards": {
       "ownEfforts_one": "{{count}} tuo",
-      "ownEfforts_other": "{{count}} tuoi"
+      "ownEfforts_other": "{{count}} tuoi",
+      "zoneHidden": "Nascosto da una zona privata"
     },
     "performance": {
       "title": "Andamento prestazioni",
@@ -11116,10 +11138,6 @@
       "title": "Scartare le modifiche?",
       "message": "Ci sono modifiche non salvate. Se chiudi ora, andranno perse.",
       "confirm": "Scarta modifiche"
-    },
-    "privacy": {
-      "title": "Pubblicare la geometria esatta?",
-      "message": "Questo percorso nasce da un’attività. La pubblicazione mantiene la geometria scelta senza tagli o modifiche."
     },
     "mapPreviewUnavailable": "Anteprima mappa non disponibile",
     "map": {

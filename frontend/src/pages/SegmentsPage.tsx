@@ -26,7 +26,7 @@ import { triggerBlobDownload } from '@/lib/utils'
 import SegmentEditorModal from '@/components/SegmentEditorModal'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
-import { Lock, Trash2, FilterX, ChevronDown, ChevronUp, Users } from 'lucide-react'
+import { EyeOff, Lock, Trash2, FilterX, ChevronDown, ChevronUp, Users } from 'lucide-react'
 import { SAC_SCALE_OPTIONS, MTB_SCALE_OPTIONS, SURFACE_DROPDOWN_OPTIONS } from '@/components/segment-editor/constants'
 import { Pill } from '@/components/ui/Pill'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -72,6 +72,11 @@ export function shouldFetchNextSegmentPage({
   return isIntersecting && hasNextPage && !isFetchingNextPage
 }
 
+/** Kinds the list shows without a choice. A zone can hide a segment of any kind, so that filter starts with all. */
+function defaultSegmentTypes(params: URLSearchParams): readonly string[] {
+  return params.get('zone_hidden') === 'true' ? SEGMENT_TYPES : DEFAULT_SEGMENT_TYPES
+}
+
 /** Adds the kind of a new segment to the type filter, so that the list shows it. Other filters stay. */
 function includeSegmentKind(params: URLSearchParams, segment: Segment): URLSearchParams {
   const next = new URLSearchParams(params)
@@ -79,9 +84,25 @@ function includeSegmentKind(params: URLSearchParams, segment: Segment): URLSearc
     next.set('checkpoint_courses', 'true')
     return next
   }
-  const types = next.get('segment_types')?.split(',').filter(Boolean) ?? DEFAULT_SEGMENT_TYPES
+  const types = next.get('segment_types')?.split(',').filter(Boolean) ?? defaultSegmentTypes(next)
   if (!types.includes(segment.segment_type)) next.set('segment_types', [...types, segment.segment_type].join(','))
   return next
+}
+
+/** Tells at the name of a segment who can see it. Public segments have no icon. */
+function VisibilityIcon({ segment }: { segment: Pick<Segment, 'visibility' | 'zone_hidden_at'> }) {
+  const { t } = useTranslation()
+  if (segment.zone_hidden_at) {
+    const label = t('segmentsList.cards.zoneHidden')
+    return (
+      <span title={label} className="flex-shrink-0">
+        <EyeOff role="img" aria-label={label} className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+      </span>
+    )
+  }
+  if (segment.visibility === 'private') return <Lock className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+  if (segment.visibility === 'shared') return <Users className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+  return null
 }
 
 export default function SegmentsPage() {
@@ -92,11 +113,12 @@ export default function SegmentsPage() {
 
   const sportGroup = searchParams.get('sport_group') ?? ''
   const segmentTypesParam = searchParams.get('segment_types')
+  const zoneHidden = searchParams.get('zone_hidden') === 'true'
   const terrainFilter = useMemo(
-    () => (segmentTypesParam === null ? DEFAULT_SEGMENT_TYPES : segmentTypesParam.split(',').filter(Boolean)),
-    [segmentTypesParam],
+    () => segmentTypesParam?.split(',').filter(Boolean) ?? [...defaultSegmentTypes(searchParams)],
+    [segmentTypesParam, zoneHidden],
   )
-  const includeCheckpointCourses = searchParams.get('checkpoint_courses') === 'true'
+  const includeCheckpointCourses = (searchParams.get('checkpoint_courses') ?? String(zoneHidden)) === 'true'
   const showAllSegments = searchParams.get('show_all_segments') === 'true'
   const search = searchParams.get('search') ?? ''
   // B3: Stable array references via useMemo — without this, every render creates a new
@@ -129,6 +151,7 @@ export default function SegmentsPage() {
       mtbFilter.length > 0 ||
       surfaceFilter.length > 0 ||
       visibilityFilter.length > 0 ||
+      zoneHidden ||
       !!elevationKind,
   )
 
@@ -143,6 +166,18 @@ export default function SegmentsPage() {
         const next = new URLSearchParams(prev)
         if (strValue) next.set(key, strValue)
         else next.delete(key)
+        return next
+      },
+      { replace: true },
+    )
+  }
+  const setZoneHiddenFilter = (on: boolean) => {
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        // Kinds and visibility start over: a hidden segment is always private.
+        for (const key of ['segment_types', 'checkpoint_courses', 'visibility', 'zone_hidden']) next.delete(key)
+        if (on) next.set('zone_hidden', 'true')
         return next
       },
       { replace: true },
@@ -228,6 +263,7 @@ export default function SegmentsPage() {
       setSearchInput(value)
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
       searchTimerRef.current = setTimeout(() => {
+        searchTimerRef.current = null
         setSearchParams(
           prev => {
             const next = new URLSearchParams(prev)
@@ -247,6 +283,14 @@ export default function SegmentsPage() {
     },
     [],
   )
+  // A link to this page can change the address while the page is open. What is
+  // being typed comes first.
+  useEffect(() => {
+    if (!searchTimerRef.current) setSearchInput(search)
+  }, [search])
+  useEffect(() => {
+    if (zoneHidden) setShowAdvanced(true)
+  }, [zoneHidden])
 
   const hasExplicitEmptySegmentTypes =
     segmentTypesParam !== null && terrainFilter.length === 0 && !includeCheckpointCourses
@@ -262,6 +306,7 @@ export default function SegmentsPage() {
       surface: surfaceFilter.length > 0 ? surfaceFilter.join(',') : undefined,
       elevation_kind: elevationKind || undefined,
       visibility: visibilityFilter.length > 0 ? visibilityFilter.join(',') : undefined,
+      zone_hidden: zoneHidden || undefined,
       difficulty_match:
         (sacFilter.length > 0 || mtbFilter.length > 0) && difficultyMatch === 'any' ? ('any' as const) : undefined,
       ...(includeCheckpointCourses && includeLineCourses
@@ -281,6 +326,7 @@ export default function SegmentsPage() {
       surfaceFilter,
       elevationKind,
       visibilityFilter,
+      zoneHidden,
       difficultyMatch,
     ],
   )
@@ -492,8 +538,9 @@ export default function SegmentsPage() {
     surfaceFilter.length +
     (elevationKind ? 1 : 0) +
     (visibilityFilter.length === 1 ? 1 : 0) +
-    (includeCheckpointCourses ? 1 : 0)
-  const riddenOrOwnEmpty = segments.length === 0 && !showAllSegments && !hasExplicitEmptySegmentTypes
+    (zoneHidden ? 1 : 0) +
+    (includeCheckpointCourses !== zoneHidden ? 1 : 0)
+  const riddenOrOwnEmpty = segments.length === 0 && !showAllSegments && !zoneHidden && !hasExplicitEmptySegmentTypes
 
   return (
     <div>
@@ -581,7 +628,7 @@ export default function SegmentsPage() {
               <input
                 type="checkbox"
                 checked={includeCheckpointCourses}
-                onChange={e => setFilter('checkpoint_courses', e.target.checked ? 'true' : null)}
+                onChange={e => setFilter('checkpoint_courses', e.target.checked ? 'true' : zoneHidden ? 'false' : null)}
                 className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
               />
               <span className="text-sm text-neutral-700 dark:text-neutral-300">
@@ -841,6 +888,17 @@ export default function SegmentsPage() {
                   )
                 })}
               </div>
+              <label className="flex items-center gap-1.5 pt-1.5 cursor-pointer group">
+                <input
+                  type="checkbox"
+                  checked={zoneHidden}
+                  onChange={e => setZoneHiddenFilter(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
+                />
+                <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">
+                  {t('segmentsList.filters.zoneHidden')}
+                </span>
+              </label>
             </div>
           </div>
         )}
@@ -928,7 +986,7 @@ export default function SegmentsPage() {
       {segments.length === 0 ? (
         <div className="flex flex-col items-center justify-center h-48 gap-3 text-neutral-400">
           <p className="text-sm">
-            {riddenOrOwnEmpty ? t('segmentsList.empty.riddenOrOwn') : t('segmentsList.empty.default')}
+            {t(`segmentsList.empty.${zoneHidden ? 'zoneHidden' : riddenOrOwnEmpty ? 'riddenOrOwn' : 'default'}`)}
           </p>
           {riddenOrOwnEmpty && (
             <button
@@ -976,8 +1034,7 @@ export default function SegmentsPage() {
                   <h3 className="font-medium text-neutral-900 dark:text-neutral-100 group-hover:text-accent-DEFAULT transition-colors truncate">
                     {segment.name}
                   </h3>
-                  {segment.visibility === 'private' && <Lock className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />}
-                  {segment.visibility === 'shared' && <Users className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />}
+                  <VisibilityIcon segment={segment} />
                   {segment.course_kind !== 'checkpoint_sequence' &&
                     ['trail', 'wintersport'].includes(segment.segment_type) && (
                       <DifficultyBadge

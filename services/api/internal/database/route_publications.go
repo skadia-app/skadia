@@ -152,6 +152,9 @@ func (db *DB) publishRouteSnapshotAsCourseTx(ctx context.Context, tx pgx.Tx, inp
 	trustedCompatibilityEvidence := map[string]any(nil)
 	switch publishPolicy {
 	case "new_course":
+		if err := lockZonesForNewSegmentTx(ctx, tx, input.ActorUserID, visibility); err != nil {
+			return nil, err
+		}
 		segmentID, versionID, err = db.CreateRouteDerivedCourseTx(ctx, tx, RouteDerivedCourseInput{
 			Snapshot:            snapshot,
 			ActorUserID:         input.ActorUserID,
@@ -161,6 +164,9 @@ func (db *DB) publishRouteSnapshotAsCourseTx(ctx context.Context, tx pgx.Tx, inp
 			EquivalenceDecision: equivalenceDecision,
 			OperationID:         input.OperationID,
 		})
+		if err == nil {
+			err = confirmSegmentZoneOverlapTx(ctx, tx, segmentID, input.ActorUserID, input.PrivacyZoneConfirmed)
+		}
 	default:
 		continueFromVersionID := ""
 		if equivalenceDecision == "continue_group" {
@@ -176,6 +182,9 @@ func (db *DB) publishRouteSnapshotAsCourseTx(ctx context.Context, tx pgx.Tx, inp
 			OperationID:         input.OperationID,
 		}, target.CourseSegmentID, continueFromVersionID)
 		segmentID = target.CourseSegmentID
+		if err == nil {
+			err = confirmSegmentZoneOverlapTx(ctx, tx, segmentID, input.ActorUserID, input.PrivacyZoneConfirmed)
+		}
 	}
 	if err != nil {
 		return nil, err

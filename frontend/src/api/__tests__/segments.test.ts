@@ -133,11 +133,11 @@ describe('segment API', () => {
     apiClientMock.mockResolvedValueOnce({ status: 'queued', run_id: 'run-1' })
     vi.stubGlobal('crypto', { randomUUID: () => 'op-1' })
 
-    await publishSegment('seg-1', { sourceActivityPublishConfirmed: true })
+    await publishSegment('seg-1', { privacyZoneConfirmed: true })
 
     expect(apiClientMock).toHaveBeenCalledWith('/segments/seg-1/publish', {
       method: 'POST',
-      body: { operation_id: 'op-1', source_activity_publish_confirmed: true },
+      body: { operation_id: 'op-1', privacy_zone_confirmed: true },
     })
   })
 

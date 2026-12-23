@@ -40,7 +40,7 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if versioned && !update.NewVersion {
 		return nil, fmt.Errorf("%w: changes to segment type, type details, allowed sports and direction require new_version", ErrSegmentValidation)
 	}
-	zoneConfirmed, err := current.applyAccessUpdateTx(ctx, tx, segmentID, update)
+	widened, err := current.applyAccessUpdateTx(ctx, tx, segmentID, userID, update)
 	if err != nil {
 		return nil, err
 	}
@@ -58,14 +58,13 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 			return nil, err
 		}
 	}
-	// A confirmation belongs to the version people see, which may be new.
-	if zoneConfirmed {
-		if err := recordActiveSegmentZoneConfirmationTx(ctx, tx, segmentID, userID); err != nil {
+	if update.NewVersion || len(changes.set) > 0 {
+		if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
 			return nil, err
 		}
 	}
-	if update.NewVersion || len(changes.set) > 0 {
-		if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
+	if widened {
+		if err := confirmSegmentZoneOverlapTx(ctx, tx, segmentID, userID, update.PrivacyZoneConfirmed); err != nil {
 			return nil, err
 		}
 	}
@@ -79,6 +78,8 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 // segmentUpdateState is the stored state an update is compared with.
 type segmentUpdateState struct {
 	ownerID       string
+	mapLift       bool
+	zoneHidden    bool
 	visibility    string
 	accessScopeID *string
 	segmentType   string
@@ -93,11 +94,12 @@ func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID st
 	var state segmentUpdateState
 	var predicates []byte
 	err := tx.QueryRow(ctx, `
-		SELECT created_by, COALESCE(visibility, 'public'), access_scope_id, segment_type, segment_type_meta, allowed_predicates, bidirectional
-		FROM segments
-		WHERE id = $1 AND ($3 OR created_by = $2)
+		SELECT s.created_by, `+importedLiftSQL("s")+`, s.zone_hidden_at IS NOT NULL, COALESCE(s.visibility, 'public'), s.access_scope_id,
+		       s.segment_type, s.segment_type_meta, s.allowed_predicates, s.bidirectional
+		FROM segments s
+		WHERE s.id = $1 AND ($3 OR s.created_by = $2)
 		FOR UPDATE
-	`, segmentID, userID, isAdmin).Scan(&state.ownerID, &state.visibility, &state.accessScopeID,
+	`, segmentID, userID, isAdmin).Scan(&state.ownerID, &state.mapLift, &state.zoneHidden, &state.visibility, &state.accessScopeID,
 		&state.segmentType, &state.typeMeta, &predicates, &state.bidirectional)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -111,9 +113,9 @@ func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID st
 	return &state, nil
 }
 
-// applyAccessUpdateTx changes who may see the segment and tells whether the
-// request confirmed an overlap with a privacy zone.
-func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID string, update *model.SegmentUpdate) (bool, error) {
+// applyAccessUpdateTx changes who may see the segment and tells whether that
+// may now be more people than before.
+func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, actorID string, update *model.SegmentUpdate) (bool, error) {
 	visibility, accessScopeID := s.visibility, s.accessScopeID
 	if update.Visibility != nil {
 		visibility = strings.TrimSpace(*update.Visibility)
@@ -126,7 +128,14 @@ func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx,
 		accessScopeID = nil
 	}
 	if visibility == s.visibility && equalStringPtr(accessScopeID, s.accessScopeID) {
+		// The owner keeps a segment private that a privacy zone made private.
+		if s.zoneHidden && update.Visibility != nil && s.ownerID == actorID {
+			return false, setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
+		}
 		return false, nil
+	}
+	if visibility != "private" && s.visibility != "public" && s.ownerID != actorID && !s.mapLift {
+		return false, ErrSegmentNotAuthorized
 	}
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, accessScopeID, s.ownerID); err != nil {
 		return false, err
@@ -134,14 +143,8 @@ func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx,
 	if visibility == "public" {
 		return false, fmt.Errorf("%w: publish the segment to make it public", ErrSegmentValidation)
 	}
-	zoneConfirmed := false
-	if visibility == "shared" && s.visibility != "public" {
-		var err error
-		if zoneConfirmed, err = checkSegmentZoneOverlapTx(ctx, tx, segmentID, update.PrivacyZoneConfirmed); err != nil {
-			return false, err
-		}
-	}
-	return zoneConfirmed, setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
+	widened := visibility == "shared" && s.visibility != "public"
+	return widened, setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
 }
 
 func equalStringPtr(a, b *string) bool {

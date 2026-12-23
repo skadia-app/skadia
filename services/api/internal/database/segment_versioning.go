@@ -209,6 +209,30 @@ func LoadSegmentVersionSnapshotTx(ctx context.Context, tx pgx.Tx, segmentID stri
 	return snapshot, nil
 }
 
+// beginSegmentCourseChangeTx locks the segment for a change of its course and
+// returns its versions before the change, with their hash.
+func beginSegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, segmentID, actorUserID string, isAdmin bool) (SegmentVersionSnapshot, string, error) {
+	if err := authorizeSegmentExposureTx(ctx, tx, segmentID, actorUserID, isAdmin); err != nil {
+		return SegmentVersionSnapshot{}, "", err
+	}
+	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	if err != nil {
+		return SegmentVersionSnapshot{}, "", err
+	}
+	hash, err := segmentVersionSnapshotHash(before)
+	return before, hash, err
+}
+
+// finishSegmentCourseChangeTx returns the versions after the change, unless a
+// privacy zone needs a confirmation for them.
+func finishSegmentCourseChangeTx(ctx context.Context, tx pgx.Tx, before SegmentVersionSnapshot, segmentID, actorUserID string, confirmed bool) (SegmentVersionSnapshot, error) {
+	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	if err != nil {
+		return after, err
+	}
+	return after, confirmSegmentCourseChangeTx(ctx, tx, before, after, actorUserID, confirmed)
+}
+
 func (db *DB) UpdateSegmentVersionValidity(ctx context.Context, segmentID, versionID, actorUserID string, isAdmin bool, update model.SegmentVersionValidityUpdate) (*model.SegmentVersionRevision, error) {
 	if strings.TrimSpace(update.OperationID) == "" {
 		return nil, fmt.Errorf("%w: operation_id is required", ErrSegmentValidation)
@@ -219,14 +243,7 @@ func (db *DB) UpdateSegmentVersionValidity(ctx context.Context, segmentID, versi
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if err := authorizeSegmentOwnerTx(ctx, tx, segmentID, actorUserID, isAdmin); err != nil {
-		return nil, err
-	}
-	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return nil, err
-	}
-	beforeHash, err := segmentVersionSnapshotHash(before)
+	before, beforeHash, err := beginSegmentCourseChangeTx(ctx, tx, segmentID, actorUserID, isAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +303,7 @@ func (db *DB) UpdateSegmentVersionValidity(ctx context.Context, segmentID, versi
 	if err != nil {
 		return nil, err
 	}
-	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	after, err := finishSegmentCourseChangeTx(ctx, tx, before, segmentID, actorUserID, update.PrivacyZoneConfirmed)
 	if err != nil {
 		return nil, err
 	}
@@ -313,14 +330,7 @@ func (db *DB) UpdateSegmentVersionGeometry(ctx context.Context, segmentID, versi
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if err := authorizeSegmentOwnerTx(ctx, tx, segmentID, actorUserID, isAdmin); err != nil {
-		return nil, err
-	}
-	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return nil, err
-	}
-	beforeHash, err := segmentVersionSnapshotHash(before)
+	before, beforeHash, err := beginSegmentCourseChangeTx(ctx, tx, segmentID, actorUserID, isAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +418,7 @@ func (db *DB) UpdateSegmentVersionGeometry(ctx context.Context, segmentID, versi
 	if err != nil {
 		return nil, err
 	}
-	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	after, err := finishSegmentCourseChangeTx(ctx, tx, before, segmentID, actorUserID, update.PrivacyZoneConfirmed)
 	if err != nil {
 		return nil, err
 	}
@@ -422,25 +432,18 @@ func (db *DB) UpdateSegmentVersionGeometry(ctx context.Context, segmentID, versi
 	return revision, nil
 }
 
-func (db *DB) RollbackSegmentVersionRevision(ctx context.Context, segmentID, revisionID, actorUserID string, isAdmin bool, reason string) (*model.SegmentVersionRevision, error) {
+func (db *DB) RollbackSegmentVersionRevision(ctx context.Context, segmentID, revisionID, actorUserID string, isAdmin bool, reason string, confirmed bool) (*model.SegmentVersionRevision, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin segment revision rollback: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if err := authorizeSegmentOwnerTx(ctx, tx, segmentID, actorUserID, isAdmin); err != nil {
+	before, beforeHash, err := beginSegmentCourseChangeTx(ctx, tx, segmentID, actorUserID, isAdmin)
+	if err != nil {
 		return nil, err
 	}
 	operationID := "rollback:" + revisionID
-	before, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
-	if err != nil {
-		return nil, err
-	}
-	beforeHash, err := segmentVersionSnapshotHash(before)
-	if err != nil {
-		return nil, err
-	}
 	inputHash, err := segmentVersionOperationInputHash("rollback_revision", map[string]any{
 		"revision_id": revisionID,
 		"reason":      reason,
@@ -496,7 +499,7 @@ func (db *DB) RollbackSegmentVersionRevision(ctx context.Context, segmentID, rev
 	if err != nil {
 		return nil, err
 	}
-	after, err := LoadSegmentVersionSnapshotTx(ctx, tx, segmentID)
+	after, err := finishSegmentCourseChangeTx(ctx, tx, before, segmentID, actorUserID, confirmed)
 	if err != nil {
 		return nil, err
 	}
@@ -1017,7 +1020,7 @@ func createSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, segmentID, 
 	if err != nil {
 		return nil, err
 	}
-	idempotencyKey := segmentRecalculationIdempotencyKey(scope)
+	idempotencyKey := segmentRecalculationOperationKey(scope, "")
 	runID, _, err := seedSegmentRecalculationRunTx(ctx, tx, actorUserID, scope, reason, idempotencyKey, metadata)
 	if err != nil {
 		return nil, err

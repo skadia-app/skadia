@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -17,6 +17,7 @@ import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
+import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 
 // Shared Components
@@ -51,6 +52,8 @@ interface SaveRequest {
 interface Props {
   segment: Segment
   onClose: () => void
+  /** Starts at the question who may see the segment. */
+  focusVisibility?: boolean
 }
 
 function isSegType(value: unknown): value is SegType {
@@ -61,7 +64,13 @@ function isClimbType(value: unknown): value is ClimbType {
   return typeof value === 'string' && CLIMB_TYPES.includes(value as ClimbType)
 }
 
-export default function SegmentEditModal({ segment: initialSegment, onClose }: Props) {
+/** An admin may only withdraw the segment of someone else. */
+function withdrawOptions(current: SegmentVisibility): SegmentVisibility[] {
+  return current === 'private' ? ['private'] : ['private', current]
+}
+
+export default function SegmentEditModal({ segment: initialSegment, onClose, focusVisibility }: Props) {
+  const visibilityRef = useRef<HTMLDivElement>(null)
   const qc = useQueryClient()
   const { t, i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
@@ -138,7 +147,8 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
 
   const { openModal } = useModal()
   const { addToast } = useToast()
-  const { askToPublish } = usePublishSegment()
+  const { askToPublish, canPublish } = usePublishSegment()
+  const askAboutZone = useZoneConfirmation()
   const { data: capabilities } = useCapabilities()
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
@@ -205,19 +215,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
       finish(publish)
     },
     onError: (error, { payload, publish }) => {
-      if (!isPublishPrivacyConfirmationError(error)) return
-      openModal({
-        title: t('segmentDetail.modals.privacyTitle'),
-        message: t('segmentEdit.modals.sharePrivacyMessage'),
-        buttons: [
-          { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-          {
-            label: t('segmentEdit.modals.shareAnyway'),
-            variant: 'destructive',
-            onClick: () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }),
-          },
-        ],
-      })
+      askAboutZone(error, () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }))
     },
   })
 
@@ -237,6 +235,10 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
       addToast({ type: 'error', title: t('segmentEdit.toasts.reverseFailed'), duration: 0 })
     },
   })
+
+  useEffect(() => {
+    if (focusVisibility) visibilityRef.current?.querySelector('select')?.focus()
+  }, [focusVisibility])
 
   // A request that runs cannot be taken back, so the dialog stays until it ends.
   const isSaving = saveMut.isPending || reverseMutation.isPending
@@ -417,10 +419,11 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         </div>
       )}
 
-      <div className="space-y-2">
+      <div ref={visibilityRef} className="space-y-2">
         <VisibilityAccessField
           visibility={visibility}
           accessScopeId={accessScopeId}
+          options={canPublish(initialSegment) ? undefined : withdrawOptions(initialSegment.visibility)}
           onChange={next => {
             setVisibility(next.visibility as SegmentVisibility)
             setAccessScopeId(next.access_scope_id ?? null)

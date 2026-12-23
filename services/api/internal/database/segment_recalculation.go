@@ -61,24 +61,6 @@ func (db *DB) SeedSegmentRecalculationRun(ctx context.Context, actorUserID strin
 	if strings.TrimSpace(reason) == "" {
 		reason = "segment recalculation"
 	}
-	idempotencyKey := strings.TrimSpace(scope.IdempotencyKey)
-	if idempotencyKey == "" {
-		idempotencyKey = segmentRecalculationIdempotencyKey(scope, reason)
-	}
-
-	var existingID string
-	var existingTotal int
-	err := db.Pool.QueryRow(ctx, `
-		SELECT id, total_activities
-		FROM segment_recalculation_runs
-		WHERE idempotency_key = $1`, idempotencyKey).Scan(&existingID, &existingTotal)
-	if err == nil {
-		return existingID, existingTotal, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", 0, fmt.Errorf("lookup existing segment recalculation run: %w", err)
-	}
-
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
@@ -93,6 +75,14 @@ func (db *DB) SeedSegmentRecalculationRun(ctx context.Context, actorUserID strin
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	idempotencyKey := strings.TrimSpace(scope.IdempotencyKey)
+	if idempotencyKey == "" {
+		idempotencyKey = segmentRecalculationOperationKey(scope, reason)
+		runID, total, err := pendingSegmentRecalculationRunTx(ctx, tx, scope, reason)
+		if err != nil || runID != "" {
+			return runID, total, err
+		}
+	}
 	runID, total, err := seedSegmentRecalculationRunTx(ctx, tx, actorUserID, scope, reason, idempotencyKey, metadataJSON)
 	if err != nil {
 		return "", 0, err
@@ -103,30 +93,67 @@ func (db *DB) SeedSegmentRecalculationRun(ctx context.Context, actorUserID strin
 	return runID, total, nil
 }
 
-func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID string, scope SegmentRecalculationScope, reason, idempotencyKey string, metadataJSON []byte) (string, int, error) {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('segment_recalc:' || $1, 0))`, scope.SegmentID); err != nil {
-		return "", 0, fmt.Errorf("lock segment recalculation seed: %w", err)
+// lockSegmentRecalculationSeedTx lets one request at a time look for or create
+// a run of the segment. It locks the segment itself, like every step that
+// changes the segment and asks for a recalculation at its end.
+func lockSegmentRecalculationSeedTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR UPDATE`, segmentID); err != nil {
+		return fmt.Errorf("lock segment for its recalculation: %w", err)
 	}
+	return nil
+}
 
-	var existingID string
-	var existingTotal int
-	err := tx.QueryRow(ctx, `
+// pendingSegmentRecalculationRunTx returns the unfinished run that already
+// does what is requested, or an empty ID.
+func pendingSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, scope SegmentRecalculationScope, reason string) (string, int, error) {
+	if err := lockSegmentRecalculationSeedTx(ctx, tx, scope.SegmentID); err != nil {
+		return "", 0, err
+	}
+	return scanSegmentRecalculationRun(tx.QueryRow(ctx, `
 		SELECT id, total_activities
 		FROM segment_recalculation_runs
-		WHERE idempotency_key = $1`, idempotencyKey).Scan(&existingID, &existingTotal)
-	if err == nil {
-		return existingID, existingTotal, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+		WHERE segment_id = $1
+		  AND status IN ('queued', 'running')
+		  AND starts_with(idempotency_key, $2)
+		LIMIT 1`, scope.SegmentID, segmentRecalculationScopeKey(scope, reason)))
+}
+
+// segmentRecalculationRunByKeyTx returns the run that an earlier request with
+// this key created, or an empty ID.
+func segmentRecalculationRunByKeyTx(ctx context.Context, tx pgx.Tx, idempotencyKey string) (string, int, error) {
+	return scanSegmentRecalculationRun(tx.QueryRow(ctx, `
+		SELECT id, total_activities
+		FROM segment_recalculation_runs
+		WHERE idempotency_key = $1`, idempotencyKey))
+}
+
+func scanSegmentRecalculationRun(row pgx.Row) (string, int, error) {
+	var runID string
+	var total int
+	if err := row.Scan(&runID, &total); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", 0, nil
+		}
 		return "", 0, fmt.Errorf("lookup existing segment recalculation run: %w", err)
+	}
+	return runID, total, nil
+}
+
+// seedSegmentRecalculationRunTx creates a run and replaces unfinished ones of
+// the segment. A request repeated with the same key gets its first run back.
+func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID string, scope SegmentRecalculationScope, reason, idempotencyKey string, metadataJSON []byte) (string, int, error) {
+	if err := lockSegmentRecalculationSeedTx(ctx, tx, scope.SegmentID); err != nil {
+		return "", 0, err
+	}
+	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
+		return runID, total, err
 	}
 
 	var segmentOwner, visibility string
 	if err := tx.QueryRow(ctx, `
 		SELECT created_by, visibility
 		FROM segments
-		WHERE id = $1
-		FOR UPDATE`, scope.SegmentID).Scan(&segmentOwner, &visibility); err != nil {
+		WHERE id = $1`, scope.SegmentID).Scan(&segmentOwner, &visibility); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", 0, ErrSegmentNotFound
 		}
@@ -146,6 +173,7 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 		}
 	}
 
+	var total int
 	var generation int64
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO segment_recalculation_segment_state (segment_id, generation)
@@ -191,10 +219,10 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 		)
 		WHERE id = $1
 		RETURNING total_activities
-	`, runID).Scan(&existingTotal); err != nil {
+	`, runID).Scan(&total); err != nil {
 		return "", 0, fmt.Errorf("update segment recalculation activity count: %w", err)
 	}
-	if existingTotal == 0 {
+	if total == 0 {
 		if _, err := tx.Exec(ctx, `
 			UPDATE segment_recalculation_runs
 			SET status = 'completed',
@@ -204,10 +232,18 @@ func seedSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, actorUserID s
 			return "", 0, fmt.Errorf("complete empty segment recalculation run: %w", err)
 		}
 	}
-	return runID, existingTotal, nil
+	return runID, total, nil
 }
 
-func segmentRecalculationIdempotencyKey(scope SegmentRecalculationScope, reasons ...string) string {
+// segmentRecalculationOperationKey identifies the run of one request. A later
+// request gets a run of its own, also when it covers the same scope.
+func segmentRecalculationOperationKey(scope SegmentRecalculationScope, reason string) string {
+	return segmentRecalculationScopeKey(scope, reason) + stableOperationHash(scope.OperationID, "operation")
+}
+
+// segmentRecalculationScopeKey is the common start of the keys of all runs
+// that recalculate the same.
+func segmentRecalculationScopeKey(scope SegmentRecalculationScope, reason string) string {
 	from := "unbounded"
 	if scope.FromAt != nil {
 		from = scope.FromAt.UTC().Format(time.RFC3339Nano)
@@ -220,16 +256,13 @@ func segmentRecalculationIdempotencyKey(scope SegmentRecalculationScope, reasons
 	if scope.IncludeAllUsers {
 		audience = "all_users"
 	}
-	reason := ""
-	if len(reasons) > 0 {
-		reason = reasons[0]
-	}
 	return "segment:" + scope.SegmentID +
 		":reason:" + segmentRecalculationReasonClass(reason) +
 		":audience:" + audience +
 		":from:" + from +
 		":until:" + until +
-		":policy:segment_recalculation_v1"
+		":policy:segment_recalculation_v1" +
+		":operation:"
 }
 
 func segmentRecalculationReasonClass(reason string) string {
@@ -451,7 +484,14 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	return &claim, nil
 }
 
+// ValidateSegmentRecalculationActivityClaimTx locks a claimed activity and its
+// run until the efforts are stored. The segment comes first, as in
+// lockSegmentRecalculationSeedTx: storing an effort needs it, and a step that
+// changes the segment replaces its runs afterwards.
 func ValidateSegmentRecalculationActivityClaimTx(ctx context.Context, tx pgx.Tx, claim SegmentRecalculationActivityClaim) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE id = $1 FOR KEY SHARE`, claim.SegmentID); err != nil {
+		return fmt.Errorf("lock segment of a recalculated activity: %w", err)
+	}
 	var runStatus, activityStatus string
 	var runGeneration, currentGeneration int64
 	err := tx.QueryRow(ctx, `

@@ -237,6 +237,7 @@ type PublishRouteSnapshotInput struct {
 	TargetCourseSegmentVersionID *string
 	CompatibilityEvidence        map[string]any
 	OperationID                  string
+	PrivacyZoneConfirmed         bool
 }
 
 type RouteRelationship struct {

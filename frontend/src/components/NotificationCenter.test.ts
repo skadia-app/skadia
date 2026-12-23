@@ -33,6 +33,22 @@ describe('localizeNotification', () => {
     expect(localizeNotification(item).title).toBe('Garmin import - Morning Ride completed')
   })
 
+  it.each([
+    [1, '1 Segment ist jetzt privat'],
+    [3, '3 Segmente sind jetzt privat'],
+  ])('names how many segments a private zone hid (%i)', (count, title) => {
+    const item: NotificationItem = {
+      id: 'n-privacy',
+      category: 'privacy',
+      title: 'Segments are private now',
+      read: false,
+      created_at: '2026-12-01T00:00:00Z',
+      data: { key: 'notifications.privacy.segmentsHidden', params: { count } },
+    }
+    expect(localizeNotification(item).title).toBe(title)
+    expect(localizeNotification(item).body).toContain('deiner privaten Zonen')
+  })
+
   it('keeps legacy rendered title and body as fallback', () => {
     const item: NotificationItem = {
       id: 'n2',

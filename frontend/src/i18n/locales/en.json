@@ -1680,6 +1680,14 @@
     "workshopTakeoverFailed": {
       "title": "Workshop history could not be set up",
       "body": "At least one account keeps using its previous equipment data. The server log names the cause under “workshop_takeover”. A new attempt starts automatically after a server update."
+    },
+    "privacy": {
+      "segmentsHidden": {
+        "title_one": "{{count}} segment is private now",
+        "title_other": "{{count}} segments are private now",
+        "body_one": "It lies in one of your private zones. You can share it again on its page.",
+        "body_other": "They lie in one of your private zones. You can share them again on their pages."
+      }
     }
   },
   "admin": {
@@ -5419,6 +5427,13 @@
     "deactivate": "Deactivate",
     "deleteTitle": "Really delete \"{{name}}\"?",
     "deleteMessage": "The private zone will be permanently removed.",
+    "hiddenSegments": {
+      "title_one": "{{count}} segment is private now",
+      "title_other": "{{count}} segments are private now",
+      "message_one": "It lies in the zone. Others can no longer see it until you share it again.",
+      "message_other": "They lie in the zone. Others can no longer see them until you share them again. You can do that on the page of each segment.",
+      "showInList": "Show in the list"
+    },
     "overview": {
       "emptyMap": "No zones yet — create your first zone",
       "markerHint": "Click a marker to edit the zone."
@@ -6163,9 +6178,9 @@
       "exportFailedMessage": "The export could not be created."
     },
     "modals": {
-      "privacyTitle": "Confirm Privacy Zone?",
-      "privacyMessage": "The source activity intersects an active Privacy Zone. Publish the segment only if the current segment or course geometry may still be publicly visible.",
-      "publishAnyway": "Publish anyway",
+      "privacyTitle": "In a private zone",
+      "privacyMessage": "The segment lies in one of your private zones. Everyone who may see it sees its whole course, including the part in the zone.",
+      "showAnyway": "Show it anyway",
       "publishTitle": "Publish segment?",
       "publishAdminMessage": "Admin action: you are publishing a segment owned by another user. All users can see it afterwards, and all activities will be matched retroactively. The creator will not be notified.",
       "publishMessage": "All users can see the segment afterwards. A Recompute job will be started.",
@@ -6189,6 +6204,12 @@
     },
     "minimap": {
       "noMapData": "No map data available"
+    },
+    "zoneHidden": {
+      "message": "The segment was made private because it touched one of your private zones. Others can no longer see it.",
+      "share": "Share again",
+      "keepPrivate": "Keep private",
+      "keepPrivateFailed": "Segment could not be changed"
     }
   },
   "segmentEdit": {
@@ -6220,9 +6241,7 @@
     "modals": {
       "reverseTitle": "Reverse direction?",
       "reverseWithEfforts": "The direction will be stored as a new segment version. Existing efforts stay assigned to their original version. This action cannot be undone.",
-      "reverseMessage": "Store the segment direction as a new version?",
-      "sharePrivacyMessage": "The source activity intersects an active Privacy Zone. Share the segment only if everyone with access may still see the current segment or course geometry.",
-      "shareAnyway": "Share anyway"
+      "reverseMessage": "Store the segment direction as a new version?"
     },
     "errors": {
       "forbidden": "No permission: you are not the owner of this segment.",
@@ -10852,7 +10871,8 @@
       "difficultyMatchAria": "Difficulty combination mode",
       "surface": "Surface",
       "elevationProfile": "Elevation profile",
-      "visibility": "Visibility"
+      "visibility": "Visibility",
+      "zoneHidden": "Only those hidden by a private zone"
     },
     "elevationKinds": {
       "flat": "Flat",
@@ -10894,11 +10914,13 @@
     },
     "empty": {
       "default": "No segments found.",
-      "riddenOrOwn": "No segments found that you have ridden or created."
+      "riddenOrOwn": "No segments found that you have ridden or created.",
+      "zoneHidden": "No segment is hidden by a private zone."
     },
     "cards": {
       "ownEfforts_one": "{{count}} own",
-      "ownEfforts_other": "{{count}} own"
+      "ownEfforts_other": "{{count}} own",
+      "zoneHidden": "Hidden by a private zone"
     },
     "performance": {
       "title": "Performance trend",
@@ -11116,10 +11138,6 @@
       "title": "Discard changes?",
       "message": "You have unsaved changes. If you close now, they will be lost.",
       "confirm": "Discard changes"
-    },
-    "privacy": {
-      "title": "Publish exact geometry?",
-      "message": "This course is created from an activity. Publishing keeps the selected course geometry untrimmed and unchanged."
     },
     "mapPreviewUnavailable": "Map preview unavailable",
     "map": {

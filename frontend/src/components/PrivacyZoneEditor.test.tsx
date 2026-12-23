@@ -144,14 +144,15 @@ const zone: PrivacyZone = {
 
 function editor(initial: PrivacyZone | null = zone) {
   const onClose = vi.fn()
+  const onSaved = vi.fn()
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
   const ui = () => (
     <QueryClientProvider client={client}>
-      <PrivacyZoneEditor zone={initial} onClose={onClose} />
+      <PrivacyZoneEditor zone={initial} onClose={onClose} onSaved={onSaved} />
     </QueryClientProvider>
   )
   const result = render(ui())
-  return { ...result, onClose, refresh: () => result.rerender(ui()) }
+  return { ...result, onClose, onSaved, refresh: () => result.rerender(ui()) }
 }
 
 function map() {
@@ -269,6 +270,19 @@ describe('PrivacyZoneEditor map styles', () => {
 })
 
 describe('PrivacyZoneEditor save requests', () => {
+  it.each([false, true])('hands over the answer of the server when editing=%s', async editing => {
+    const answer = { ...zone, hidden_segments: [{ id: 'segment-1', name: 'Example climb' }] }
+    mocks.apiClient.mockResolvedValue(answer)
+    const view = editor(editing ? zone : null)
+    load()
+    fireEvent.change(screen.getByPlaceholderText('privacyZones.editor.namePlaceholder'), {
+      target: { value: 'Example zone' },
+    })
+    save()
+    await waitFor(() => expect(view.onSaved).toHaveBeenCalledWith(answer))
+    expect(view.onClose).not.toHaveBeenCalled()
+  })
+
   it.each([false, true])('preserves ordinary circle payload when editing=%s', async editing => {
     editor(editing ? zone : null)
     load()

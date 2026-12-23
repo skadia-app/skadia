@@ -105,6 +105,9 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 	if err != nil {
 		return nil, err
 	}
+	if err := lockZonesForNewSegmentTx(ctx, tx, userID, visibility); err != nil {
+		return nil, err
+	}
 
 	s, err := scanCreatedSegment(tx.QueryRow(ctx, `
 			INSERT INTO segments (
@@ -149,11 +152,6 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 		return nil, fmt.Errorf("insert checkpoint segment version: %w", err)
 	}
 	s.TrackGeoJSON = &returnedTrackGeoJSON
-	if input.SourceActivityID != nil && (visibility == "public" || visibility == "shared") && input.SourceActivityPublishConfirmed {
-		if err := recordSegmentZoneConfirmationTx(ctx, tx, s.ID, versionID, userID); err != nil {
-			return nil, err
-		}
-	}
 
 	for _, control := range input.Controls {
 		if _, err := tx.Exec(ctx, `
@@ -176,6 +174,9 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 		return nil, err
 	}
 	if err := rebuildCheckpointCourseProjectionTx(ctx, tx, s.ID); err != nil {
+		return nil, err
+	}
+	if err := confirmSegmentZoneOverlapTx(ctx, tx, s.ID, userID, input.PrivacyZoneConfirmed); err != nil {
 		return nil, err
 	}
 	controls, err := getCheckpointControlsTx(ctx, tx, versionID)

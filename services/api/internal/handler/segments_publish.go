@@ -18,8 +18,10 @@ import (
 )
 
 type segmentPublishRequest struct {
-	OperationID                    string `json:"operation_id"`
-	SourceActivityPublishConfirmed bool   `json:"source_activity_publish_confirmed,omitempty"`
+	OperationID          string `json:"operation_id"`
+	PrivacyZoneConfirmed bool   `json:"privacy_zone_confirmed,omitempty"`
+	// SourceActivityPublishConfirmed is the earlier name of PrivacyZoneConfirmed.
+	SourceActivityPublishConfirmed bool `json:"source_activity_publish_confirmed,omitempty"`
 }
 
 func decodeSegmentPublishRequest(r *http.Request) (segmentPublishRequest, error) {
@@ -35,6 +37,7 @@ func decodeSegmentPublishRequest(r *http.Request) (segmentPublishRequest, error)
 	} else {
 		req.OperationID = strings.TrimSpace(req.OperationID)
 	}
+	req.PrivacyZoneConfirmed = req.PrivacyZoneConfirmed || req.SourceActivityPublishConfirmed
 	return req, nil
 }
 
@@ -57,7 +60,7 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get segment to verify ownership and retrieve name for job display.
-	// Admins may publish any non-public segment they can read.
+	// Admins may publish lifts from map data; the database checks that.
 	seg, err := h.DB.GetSegment(r.Context(), id, userID, isAdmin, false)
 
 	if err != nil {
@@ -74,16 +77,15 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	published, runID, total, err := h.DB.PublishSegmentAndSeedRecalculationRun(r.Context(), id, userID, isAdmin, publishReq.OperationID, publishReq.SourceActivityPublishConfirmed, map[string]any{
+	published, runID, total, err := h.DB.PublishSegmentAndSeedRecalculationRun(r.Context(), id, userID, isAdmin, publishReq.OperationID, publishReq.PrivacyZoneConfirmed, map[string]any{
 		"source":      "segment_publish",
 		"visibility":  "user_visible",
 		"entity_name": seg.Name,
 	})
+	if writeSegmentExposureError(w, r, err) {
+		return
+	}
 	if err != nil {
-		if errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired) {
-			writeSegmentPrivacyConfirmationRequired(w, r)
-			return
-		}
 		if errors.Is(err, database.ErrRoutePublicationValidation) {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
 			return
@@ -106,8 +108,19 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// writeSegmentPrivacyConfirmationRequired answers a request that would show a
-// segment to more people although its source activity crosses a privacy zone.
-func writeSegmentPrivacyConfirmationRequired(w http.ResponseWriter, r *http.Request) {
-	httputil.WriteError(w, http.StatusConflict, "Privacy Confirmation Required", "source activity intersects an active privacy zone; confirm publishing the current segment/course geometry", r.URL.Path)
+// writeSegmentExposureError answers a request that would show more people a
+// segment, or another course of it, and was refused for that reason. It
+// reports whether it did.
+func writeSegmentExposureError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired):
+		httputil.WriteProblem(w, http.StatusConflict, "Privacy Confirmation Required",
+			"the segment lies in one of your active privacy zones; confirm to show it to others",
+			"segment_publish_privacy_confirmation_required", r.URL.Path)
+	case errors.Is(err, database.ErrSegmentNotAuthorized):
+		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "only the owner may show a segment to more people or change its course", r.URL.Path)
+	default:
+		return false
+	}
+	return true
 }

@@ -16,6 +16,7 @@ import { triggerBlobDownload } from '@/lib/utils'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
 import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
 import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerformanceChart'
+import { ZoneHiddenNotice } from '@/components/SegmentDetail/ZoneHiddenNotice'
 import { FavoriteButton } from '@/components/SegmentDetail/FavoriteButton'
 import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
 import SegmentEditModal from '@/components/SegmentEditModal'
@@ -50,7 +51,7 @@ export default function SegmentDetailPage() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
-  const [showEdit, setShowEdit] = useState(false)
+  const [showEdit, setShowEdit] = useState<'all' | 'visibility' | null>(null)
   const [localPending, setLocalPending] = useState(false)
   const [dateFrom, setDateFrom] = useState<string | undefined>(undefined)
   const [dateTo, setDateTo] = useState<string | undefined>(undefined)
@@ -69,7 +70,7 @@ export default function SegmentDetailPage() {
     staleTime: 60_000,
   })
 
-  const { askToPublish, isPublishing } = usePublishSegment()
+  const { askToPublish, canPublish, isPublishing } = usePublishSegment()
 
   const deleteMut = useMutation({
     mutationFn: () => deleteSegment(id!),
@@ -136,14 +137,14 @@ export default function SegmentDetailPage() {
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/segments"
           className="flex items-center gap-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
         >
           <ArrowLeft size={16} /> {t('navigation.segments')}
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* #2 fix: only DateRangePicker here — ActivityFilters removed */}
           <DateRangePicker
             dateFrom={dateFrom ?? ''}
@@ -155,7 +156,7 @@ export default function SegmentDetailPage() {
           />
           {!isImportedLift(segment) && canManageSegment && (
             <button
-              onClick={() => setShowEdit(true)}
+              onClick={() => setShowEdit('all')}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
             >
               <Pencil size={14} /> {t('segmentDetail.actions.edit')}
@@ -196,18 +197,15 @@ export default function SegmentDetailPage() {
           >
             <MapIcon size={14} /> {t('segmentDetail.actions.openMap')}
           </button>
-          {/* Publish: for the creator or an admin while the segment is not public */}
-          {segmentPublishAvailable &&
-            segment.visibility !== 'public' &&
-            (segment.created_by === me?.user_id || me?.is_admin) && (
-              <button
-                onClick={() => askToPublish(segment)}
-                disabled={isPublishing}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors disabled:opacity-50"
-              >
-                {t('segmentDetail.actions.publish')}
-              </button>
-            )}
+          {segmentPublishAvailable && segment.visibility !== 'public' && canPublish(segment) && (
+            <button
+              onClick={() => askToPublish(segment)}
+              disabled={isPublishing}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors disabled:opacity-50"
+            >
+              {t('segmentDetail.actions.publish')}
+            </button>
+          )}
 
           {/* Delete: visible for creator or admin, not for OSM lift segments */}
           {!isImportedLift(segment) && canManageSegment && (
@@ -235,6 +233,8 @@ export default function SegmentDetailPage() {
           <FavoriteButton segmentId={id!} />
         </div>
       </div>
+
+      {segment.zone_hidden_at && <ZoneHiddenNotice segmentId={segment.id} onShare={() => setShowEdit('visibility')} />}
 
       {/* Title + Metadata */}
       <div>
@@ -353,8 +353,9 @@ export default function SegmentDetailPage() {
       {showEdit && (
         <SegmentEditModal
           segment={segment}
+          focusVisibility={showEdit === 'visibility'}
           onClose={() => {
-            setShowEdit(false)
+            setShowEdit(null)
             queryClient.invalidateQueries({ queryKey: ['segment', id] })
           }}
         />

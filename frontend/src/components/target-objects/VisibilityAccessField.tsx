@@ -14,12 +14,19 @@ import { targetVisibilityLabel } from './targetLabels'
 interface VisibilityAccessFieldProps {
   visibility: TargetVisibility
   accessScopeId?: string | null
+  /** Choices the user has; all by default. */
+  options?: TargetVisibility[]
   onChange: (next: { visibility: TargetVisibility; access_scope_id?: string | null }) => void
 }
 
 const VISIBILITY_OPTIONS: TargetVisibility[] = ['private', 'shared', 'public']
 
-export default function VisibilityAccessField({ visibility, accessScopeId, onChange }: VisibilityAccessFieldProps) {
+export default function VisibilityAccessField({
+  visibility,
+  accessScopeId,
+  options = VISIBILITY_OPTIONS,
+  onChange,
+}: VisibilityAccessFieldProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [newScopeLabel, setNewScopeLabel] = useState('')
@@ -67,7 +74,7 @@ export default function VisibilityAccessField({ visibility, accessScopeId, onCha
             }}
             className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
           >
-            {VISIBILITY_OPTIONS.map(option => (
+            {options.map(option => (
               <option key={option} value={option}>
                 {targetVisibilityLabel(option, t)}
               </option>
