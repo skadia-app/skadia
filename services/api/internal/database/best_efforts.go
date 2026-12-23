@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -45,12 +46,12 @@ func (db *DB) AcquireBestEffortLock(ctx context.Context, userID string) (context
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		conn, err := db.tryBestEffortSession(ctx, userID)
+		lock, err := dbutil.TrySessionLock(ctx, db.Pool, bestefforts.BestEffortLockKey(userID), bestEffortLockName(userID))
 		if err != nil {
 			return nil, nil, err
 		}
-		if conn != nil {
-			return context.WithValue(ctx, bestEffortSessionKey{db.Pool}, conn), newBestEffortUnlocker(conn, bestefforts.BestEffortLockKey(userID), userID), nil
+		if lock != nil {
+			return context.WithValue(ctx, bestEffortSessionKey{db.Pool}, lock.Conn()), lock.Unlock, nil
 		}
 		timer := time.NewTimer(backoff + time.Duration(rand.Int64N(int64(backoff/2))))
 		select {
@@ -67,33 +68,12 @@ func (db *DB) AcquireBestEffortLock(ctx context.Context, userID string) (context
 
 // TryAcquireBestEffortLock attempts one acquisition. Call unlock if acquired.
 func (db *DB) TryAcquireBestEffortLock(ctx context.Context, userID string) (func(), bool, error) {
-	conn, err := db.tryBestEffortSession(ctx, userID)
-	if err != nil || conn == nil {
-		return nil, false, err
-	}
-	return newBestEffortUnlocker(conn, bestefforts.BestEffortLockKey(userID), userID), true, nil
+	return db.TryAcquireSessionAdvisoryLock(ctx, bestefforts.BestEffortLockKey(userID), bestEffortLockName(userID))
 }
 
-func (db *DB) tryBestEffortSession(ctx context.Context, userID string) (*pgxpool.Conn, error) {
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire connection for best effort lock: %w", err)
-	}
-	var acquired bool
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", bestefforts.BestEffortLockKey(userID)).Scan(&acquired); err != nil {
-		// A cancellation can race with lock acquisition on the server.
-		destroyPooledConn(conn)
-		return nil, fmt.Errorf("try best effort lock: %w", err)
-	}
-	if !acquired {
-		conn.Release()
-		return nil, nil
-	}
-	return conn, nil
-}
-
-func newBestEffortUnlocker(conn *pgxpool.Conn, key int64, userID string) func() {
-	return sessionAdvisoryUnlock(conn, key, "best efforts of user "+userID)
+// bestEffortLockName names the lock of one user in errors and log lines.
+func bestEffortLockName(userID string) string {
+	return "best efforts of user " + userID
 }
 
 // DeleteOrphanedBestEfforts removes best_efforts rows for the user whose

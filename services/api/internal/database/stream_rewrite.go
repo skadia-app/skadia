@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -74,10 +75,7 @@ var ErrEmptyStreamReplacement = errors.New("refusing to replace a stored stream 
 // the slot to pgxpool so a connection that might still hold a session-scoped
 // advisory lock is never reused by another caller.
 func destroyPooledConn(conn *pgxpool.Conn) {
-	closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = conn.Conn().Close(closeCtx)
-	conn.Release()
+	dbutil.DestroyPooledConn(conn)
 }
 
 // forceCustomPlanTx makes every statement of tx plan with its actual parameter

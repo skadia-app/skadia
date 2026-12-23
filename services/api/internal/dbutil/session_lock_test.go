@@ -1,0 +1,224 @@
+package dbutil_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
+)
+
+// A key no other code uses.
+const testLockKey int64 = 0x64627574696c5f74
+
+var quickWait = dbutil.SessionLockWait{Poll: 10 * time.Millisecond, LogEvery: time.Hour, Limit: time.Minute}
+
+func tryLock(t *testing.T, pool *pgxpool.Pool) *dbutil.SessionLock {
+	t.Helper()
+	lock, err := dbutil.TrySessionLock(t.Context(), pool, testLockKey, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lock
+}
+
+func TestTrySessionLock(t *testing.T) {
+	pool := testdb.Open(t)
+	lock := tryLock(t, pool)
+	if lock == nil {
+		t.Fatal("free lock not acquired")
+	}
+	var held int
+	if err := lock.Conn().QueryRow(t.Context(),
+		`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()`).Scan(&held); err != nil || held != 1 {
+		t.Fatalf("advisory locks of the locked connection = %d, %v; want 1", held, err)
+	}
+	if second := tryLock(t, pool); second != nil {
+		second.Unlock()
+		t.Fatal("lock acquired twice")
+	}
+
+	lock.Unlock()
+	lock.Unlock()
+	if got := pool.Stat().AcquiredConns(); got != 0 {
+		t.Fatalf("connections still acquired after Unlock = %d", got)
+	}
+	again := tryLock(t, pool)
+	if again == nil {
+		t.Fatal("lock not free after Unlock")
+	}
+	again.Unlock()
+}
+
+// failedLockQuery lets the attempt to take a lock end with an error, while
+// the context of the caller stays alive.
+type failedLockQuery struct{}
+
+func (failedLockQuery) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(data.SQL, "pg_try_advisory_lock") {
+		return ctx
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	return stopped
+}
+
+func (failedLockQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// After a lock query that failed, nobody knows whether the session holds the
+// lock. Its connection must not serve the next caller.
+func TestTrySessionLockClosesTheSessionAfterAFailedQuery(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	cfg.ConnConfig.Tracer = failedLockQuery{}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	backend := func() (pid int) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		return pid
+	}
+	before := backend()
+	if lock, err := dbutil.TrySessionLock(t.Context(), pool, testLockKey, "test"); err == nil {
+		if lock != nil {
+			lock.Unlock()
+		}
+		t.Fatal("the failed lock query went unnoticed")
+	}
+	if after := backend(); after == before {
+		t.Fatal("the session of the failed lock query serves the next caller")
+	}
+}
+
+// The work that a lock protects runs on its connection, so it must fail as
+// soon as the session is gone and the lock is free for others.
+func TestSessionLockEndsWithItsSession(t *testing.T) {
+	pool := testdb.Open(t)
+	lock := tryLock(t, pool)
+	if lock == nil {
+		t.Fatal("free lock not acquired")
+	}
+	var pid int
+	if err := lock.Conn().QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `SELECT pg_terminate_backend($1)`, pid); err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := dbutil.WaitSessionLock(t.Context(), pool, testLockKey, "test", quickWait)
+	if err != nil {
+		t.Fatalf("lock after its session ended: %v", err)
+	}
+	defer next.Unlock()
+	if _, err := lock.Conn().Exec(t.Context(), `SELECT 1`); err == nil {
+		t.Fatal("statement on the lost session succeeded")
+	}
+	lock.Unlock()
+	// The pool gives the slot of a closed connection back in the background.
+	deadline := time.Now().Add(5 * time.Second)
+	for pool.Stat().AcquiredConns() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("connections acquired = %d, want only the one of the next holder", pool.Stat().AcquiredConns())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestWaitSessionLock(t *testing.T) {
+	pool := testdb.Open(t)
+	holder := tryLock(t, pool)
+	if holder == nil {
+		t.Fatal("free lock not acquired")
+	}
+	defer holder.Unlock()
+
+	limited := quickWait
+	limited.Limit = 50 * time.Millisecond
+	if _, err := dbutil.WaitSessionLock(t.Context(), pool, testLockKey, "test", limited); err == nil || !strings.Contains(err.Error(), "lock not acquired within") {
+		t.Fatalf("wait at its limit: %v", err)
+	}
+	cancelled, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	_, err := dbutil.WaitSessionLock(cancelled, pool, testLockKey, "test", quickWait)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("wait with an ending context: %v", err)
+	}
+
+	type result struct {
+		lock *dbutil.SessionLock
+		err  error
+	}
+	started := make(chan struct{})
+	done := make(chan result, 1)
+	go func() {
+		close(started)
+		lock, err := dbutil.WaitSessionLock(context.WithoutCancel(t.Context()), pool, testLockKey, "test", quickWait)
+		done <- result{lock, err}
+	}()
+	<-started
+	// A waiting process must not sit in a statement: the server would list
+	// it with a lock request that is not granted.
+	for range 30 {
+		var blocked int
+		if err := pool.QueryRow(t.Context(),
+			`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&blocked); err != nil || blocked != 0 {
+			t.Fatalf("sessions blocked on an advisory lock = %d, %v; want 0", blocked, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case r := <-done:
+		t.Fatalf("wait ended while the lock was held: %v", r.err)
+	default:
+	}
+	holder.Unlock()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatalf("wait after the release: %v", r.err)
+		}
+		r.lock.Unlock()
+	case <-time.After(30 * time.Second):
+		t.Fatal("wait did not end after the release")
+	}
+}
+
+// The limit must also end an attempt that cannot even get a connection.
+func TestWaitSessionLockLimitBoundsAHangingAttempt(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	only, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer only.Release()
+
+	limited := quickWait
+	limited.Limit = 100 * time.Millisecond
+	if _, err := dbutil.WaitSessionLock(t.Context(), pool, testLockKey, "test", limited); err == nil || !strings.Contains(err.Error(), "lock not acquired within") {
+		t.Fatalf("wait without a free connection: %v, want it to end at the limit", err)
+	}
+}

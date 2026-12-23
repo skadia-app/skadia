@@ -3,11 +3,9 @@ package database
 import (
 	"context"
 	"fmt"
-	"log/slog"
-	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // backgroundJobTerminalStatuses lists background_jobs statuses after which a
@@ -164,67 +162,27 @@ func (db *DB) deleteExpiredBackgroundJobs(ctx context.Context, policy Background
 	return total, nil
 }
 
-// TryAcquireSessionAdvisoryLock pins a pooled connection and tries the
-// session-level advisory lock key on it. When acquired is true, the caller
-// must call unlock, which releases the lock and returns the connection, or
-// closes the backend session if the unlock fails so the lock cannot leak
-// into a reused connection.
+// TryAcquireSessionAdvisoryLock tries the session-level advisory lock key on
+// a connection of the pool; see dbutil.TrySessionLock. When acquired is true,
+// the caller must call unlock.
 func (db *DB) TryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name string) (unlock func(), acquired bool, err error) {
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, false, fmt.Errorf("acquire connection for %s lock: %w", name, err)
+	lock, err := dbutil.TrySessionLock(ctx, db.Pool, key, name)
+	if err != nil || lock == nil {
+		return nil, false, err
 	}
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
-		if ctx.Err() != nil {
-			destroyPooledConn(conn)
-		} else {
-			conn.Release()
-		}
-		return nil, false, fmt.Errorf("pg_try_advisory_lock %s: %w", name, err)
-	}
-	if !acquired {
-		conn.Release()
-		return nil, false, nil
-	}
-	return sessionAdvisoryUnlock(conn, key, name), true, nil
+	return lock.Unlock, true, nil
 }
 
 // AcquireSessionAdvisoryLock is TryAcquireSessionAdvisoryLock for a caller
-// that waits for the lock: it returns when the lock is held or ctx ends.
-// The caller must call unlock. For a waiter that gives up, pgx cancels the
-// statement and closes the session, which drops a lock the server granted
-// in the meantime.
+// that waits for the lock: it returns when the lock is held or ctx ends; see
+// dbutil.AcquireSessionLock. The caller must call unlock.
+//
+// The library rename takes its lock this way. Its job row keeps a second run
+// of the same account and file type from starting, so it rarely has to wait.
 func (db *DB) AcquireSessionAdvisoryLock(ctx context.Context, key int64, name string) (unlock func(), err error) {
-	conn, err := db.Pool.Acquire(ctx)
+	lock, err := dbutil.AcquireSessionLock(ctx, db.Pool, key, name)
 	if err != nil {
-		return nil, fmt.Errorf("acquire connection for %s lock: %w", name, err)
+		return nil, err
 	}
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
-		// The session may still be waiting for the lock or hold it: it is
-		// closed so that the lock cannot stay on a reused connection.
-		destroyPooledConn(conn)
-		return nil, fmt.Errorf("pg_advisory_lock %s: %w", name, err)
-	}
-	return sessionAdvisoryUnlock(conn, key, name), nil
-}
-
-// sessionAdvisoryUnlock returns the release of a session-level advisory lock
-// held on conn. It does not depend on the context of the caller, runs once,
-// and returns the connection to the pool, or closes the backend session when
-// the unlock fails so that the lock cannot leak into a reused connection.
-func sessionAdvisoryUnlock(conn *pgxpool.Conn, key int64, name string) func() {
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			var unlocked bool
-			if err := conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock($1)`, key).Scan(&unlocked); err != nil || !unlocked {
-				slog.Warn("advisory unlock failed; closing backend session", "lock", name, "unlocked", unlocked, "error", err)
-				destroyPooledConn(conn)
-				return
-			}
-			conn.Release()
-		})
-	}
+	return lock.Unlock, nil
 }
