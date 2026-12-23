@@ -9,6 +9,7 @@ import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { compareChangeInstants } from './changeTimeValue'
 import { formatVolume, formatWorkshopTotal } from './format'
+import { PartDocuments } from './PartDocuments'
 import { PartIcon } from './PartIcon'
 import { measurementText, measurementNumber } from './maintenance/conditionText'
 import { careActions } from './careActions'
@@ -38,6 +39,7 @@ import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { usePartSelection, type WorkshopSelection } from './selection'
 import { brandModelName } from './identityCodes'
 import { confirmed } from './rows'
+import { LinkList } from './IdentityExtras'
 import { PartNumber } from './PartNumber'
 import { ReadState } from './readState'
 import { componentTypeMap } from '@/lib/gearSchemaHelpers'
@@ -61,7 +63,7 @@ export interface PartDetailProps {
   beside?: boolean
 }
 
-type DetailTab = 'maintenance' | 'usage' | 'history' | 'measurements'
+type DetailTab = 'maintenance' | 'usage' | 'history' | 'measurements' | 'documents'
 
 const mainAction = 'grow basis-24 whitespace-nowrap'
 export function PartDetail({
@@ -131,6 +133,7 @@ export function PartDetail({
       </div>
     )
   }
+  const identity = row.identity
   const namedGearId = location.gearId ?? location.presumedGearId
   const gearName = namedGearId && equipmentNames?.get(namedGearId)
   // A part in an assembly is named with the assembly and its position there, e.g. a tyre on its wheel.
@@ -144,6 +147,7 @@ export function PartDetail({
   // The history names positions on the equipment, e.g. the rear tyre.
   const timelinePosition = (key: string) =>
     positionLabel?.(key) || partPositionLabel(key, holderGear ? holderTemplate : undefined, language, schema)
+  const photoTab = 'documents'
   // A proposal takes no changes before it is confirmed.
   const actions = !!onChange && !selection.historical && confirmed(row)
   const typeLabel = partTypeLabel(schema, row, language)
@@ -166,6 +170,7 @@ export function PartDetail({
     ),
   ]
   const swaps = offersSwap(schema, row, location)
+  const documents = <PartDocuments partId={partId} readOnly={selection.historical} />
 
   const { record, edit } = careActions(row, onChange, onCare)
 
@@ -242,6 +247,13 @@ export function PartDetail({
           </button>
         )}
       </div>
+      {/* Notes and links are master data: they stay in view whichever tab is open. */}
+      {identity?.notes && (
+        <p className="wrap-anywhere whitespace-pre-wrap text-sm text-neutral-700 dark:text-neutral-300">
+          {identity.notes}
+        </p>
+      )}
+      <LinkList links={identity?.links ?? row.links} />
       {actions && (
         <div className={ended ? 'flex justify-end' : 'flex items-start gap-2'}>
           {/* The main actions keep their labels on one line; a narrow panel stacks them beside the menu. */}
@@ -309,7 +321,7 @@ export function PartDetail({
           aria-label={t('workshop.parts.detailTabs')}
           className="h-auto w-full flex-wrap justify-start gap-x-1 rounded-none border-b border-neutral-200 bg-transparent p-0 dark:border-neutral-800 dark:bg-transparent"
         >
-          {['maintenance', 'usage', 'history', ...(renderMeasurements ? ['measurements'] : [])].map(tab => (
+          {['maintenance', 'usage', 'history', ...(renderMeasurements ? ['measurements'] : []), photoTab].map(tab => (
             <TabsTrigger
               key={tab}
               value={tab}
@@ -364,6 +376,16 @@ export function PartDetail({
             {renderMeasurements(row, selection.historical)}
           </TabsContent>
         )}
+        <TabsContent value={photoTab} className="space-y-3 pt-1">
+          {identity?.purchasedAt && (
+            <p className="text-sm">
+              {t('gearPages.detail.purchased', {
+                date: formatLocalDay(identity.purchasedAt, i18n.language) ?? identity.purchasedAt,
+              })}
+            </p>
+          )}
+          {documents}
+        </TabsContent>
       </Tabs>
     </article>
   )

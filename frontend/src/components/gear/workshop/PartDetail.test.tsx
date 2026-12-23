@@ -23,6 +23,7 @@ import type { WorkshopPartMaintenance } from './partPresentation'
 import { useWorkshopSelection } from './selection'
 
 const hooks = vi.hoisted(() => ({ pages: vi.fn(), workshop: vi.fn() }))
+vi.mock('./PartDocuments', () => ({ PartDocuments: () => <p>Documents stub</p> }))
 vi.mock('@/api/workshop', () => ({ useWorkshopPages: hooks.pages, useWorkshop: hooks.workshop }))
 vi.mock('@/providers/UserProvider', () => ({
   useCurrentUserId: () => 'synthetic-owner',
@@ -699,6 +700,24 @@ it('names a cost entry, its amount and a receipt deleted since, at the date it w
   expect(screen.queryByText(/^cost$/)).toBeNull()
 })
 
+it('moves between the detail tabs with the arrow keys and shows the matching panel', async () => {
+  respond()
+  const user = userEvent.setup()
+  show()
+  const maintenance = tab(/^maintenance$/i)
+  maintenance.focus()
+  expect(maintenance.getAttribute('aria-selected')).toBe('true')
+  await user.keyboard('{ArrowRight}')
+  expect(document.activeElement).toBe(tab(/^usage$/i))
+  expect(tab(/^usage$/i).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('button', { name: /^in period$/i })).toBeTruthy()
+  await user.keyboard('{ArrowRight}{ArrowRight}')
+  expect(document.activeElement).toBe(tab(/^photos and documents$/i))
+  expect(screen.getByText('Documents stub')).toBeTruthy()
+  await user.keyboard('{ArrowRight}')
+  expect(document.activeElement).toBe(maintenance)
+})
+
 it('adds the measurements tab only when measurements are provided', () => {
   respond()
   show('', { renderMeasurements: () => <p>Measurements stub</p> })
@@ -846,6 +865,31 @@ it('says since when the current fill is in and how often it was refilled since',
     expect(screen.getByText('Fill date unknown · 1 refill')).toBeTruthy()
   } finally {
     vi.useRealTimers()
+  }
+})
+
+it('keeps the notes and links of a part in view on every tab', async () => {
+  // The shape the server sends: notes only in the identity, links in both places, a null top-level note.
+  const links = [{ url: 'https://example.test/tyre', label: 'Tyre page' }]
+  respond({
+    ...tire,
+    notes: null,
+    links,
+    identity: {
+      name: tire.name,
+      typeKey: tire.typeKey,
+      notes: 'Synthetic tyre note',
+      links,
+      purchasedAt: '2026-08-21',
+      definition: { target: tire.target, typeKey: tire.typeKey },
+    },
+  } as unknown as WorkshopRow)
+  const user = userEvent.setup()
+  show()
+  for (const name of [/^maintenance$/i, /^usage$/i, /^history$/i, /^photos and documents$/i]) {
+    await user.click(tab(name))
+    expect(screen.getByText('Synthetic tyre note')).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Tyre page/ }).getAttribute('href')).toBe('https://example.test/tyre')
   }
 })
 
