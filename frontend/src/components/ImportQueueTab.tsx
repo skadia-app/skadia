@@ -28,7 +28,8 @@ import {
   type SportConflictSide,
   type SportConflictSourceTuple,
 } from '@/lib/sportConflict'
-import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { localeForLanguage } from '@/i18n/languages'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import SportConflictModal from '@/components/SportConflictModal'
@@ -52,11 +53,6 @@ function formatBytes(bytes?: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
-function currentLanguage(language: string): SupportedLanguage {
-  const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
 function isKnownItemType(type: string): type is ImportQueueItem['item_type'] {
@@ -99,7 +95,7 @@ interface ActivitySearchDropdownProps {
 
 function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearchDropdownProps) {
   const { t, i18n } = useTranslation()
-  const language = currentLanguage(i18n.language)
+  const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
@@ -287,7 +283,7 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
 
 function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
   const { t, i18n } = useTranslation()
-  const locale = localeForLanguage(currentLanguage(i18n.language))
+  const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
   const [selectedActivityId, setSelectedActivityId] = useState('')
   const [selectedActivityTitle, setSelectedActivityTitle] = useState('')
 
@@ -544,7 +540,7 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
 
 function SportConflictItem({ item, onRefresh }: ItemProps) {
   const { t, i18n } = useTranslation()
-  const language = currentLanguage(i18n.language)
+  const language = supportedLanguageFrom(i18n.language)
   const { addToast } = useToast()
   const activityId = item.metadata?.activity_id
   // Legacy items may carry only one side; each present side stays choosable.
@@ -749,7 +745,7 @@ function FallbackItem({ item, onRefresh }: ItemProps) {
 
 function QueueItemCard({ item, onRefresh }: ItemProps) {
   const { t, i18n } = useTranslation()
-  const locale = localeForLanguage(currentLanguage(i18n.language))
+  const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 space-y-3">
       <div className="flex items-center gap-2">

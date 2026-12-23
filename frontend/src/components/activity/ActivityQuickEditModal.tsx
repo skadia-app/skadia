@@ -29,6 +29,7 @@ import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { getTagBadgeStyle, resolveTagByIdOrName, selectableTags } from '@/lib/tagUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
+import { activityPlaceText } from '@/lib/activityFacts'
 import { fmtTime } from '@/lib/format'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { QuickEditApplicableModifierKeys } from '@/lib/generatedQuickEditApplicableModifiers'
@@ -50,14 +51,6 @@ const FALLBACK_TAG_COLORS = ['#F97316', '#3B82F6', '#22C55E', '#A855F7', '#F43F5
 
 function hasPatchValues(patch: Record<string, unknown>): boolean {
   return Object.keys(patch).length > 0
-}
-
-function activityLocationText(activity: Activity): string | null {
-  const { start_city, end_city, start_state, start_country } = activity
-  if (!start_city) return null
-  const region = [start_state, start_country].filter(Boolean).join(', ')
-  const place = end_city && end_city !== start_city ? `${start_city} → ${end_city}` : start_city
-  return region ? `${place} · ${region}` : place
 }
 
 function currentLanguage(language: string): SupportedLanguage {
@@ -302,7 +295,7 @@ export default function ActivityQuickEditModal({
       )
     })
   const recordingDeviceName = baseActivity.recording_device_name || baseActivity.source_device
-  const locationText = activityLocationText(baseActivity)
+  const locationText = activityPlaceText(baseActivity)
   const hasMapContext = Boolean(baseActivity.sunrise_at || baseActivity.sunset_at || locationText)
   const elevationValue =
     [formatElevationGain(baseActivity.elevation_gain_m), formatElevationLoss(baseActivity.elevation_loss_m)]

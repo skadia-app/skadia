@@ -5,7 +5,8 @@ import { ArrowLeft, ArrowUpRight, GripHorizontal, MapPin, Maximize2, Play, X } f
 import type { TrackPreviewItem } from '@/api/heatmap'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { SportIcon } from '@/components/SportIcon'
-import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { activityPlaceText } from '@/lib/activityFacts'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtDateTime, fmtDuration } from '@/lib/format'
 import { formatSpeedValue } from '@/lib/sportFieldLabels'
@@ -42,20 +43,13 @@ export function TrackPreviewCard({
   const { t, i18n } = useTranslation()
   const unitFormatters = useUnitFormatters()
 
-  const baseLanguage = i18n.language?.split('-')[0] ?? ''
-  const language: SupportedLanguage = isSupportedLanguage(baseLanguage) ? baseLanguage : FALLBACK_LANGUAGE
-
+  const language = supportedLanguageFrom(i18n.language)
   const color = getSportColor(item.sport_type)
   const title = displayActivityTitle(item, t('activities.row.noTitle'))
   const sportLabel = sportDetailLabel(item.sport_type, item.sub_type, language)
   const dateTimeLabel = fmtDateTime(item.started_at, item.timezone, unitFormatters.options.locale)
 
-  const region = [item.start_state, item.start_country].filter(Boolean).join(', ')
-  const cityLabel = item.start_city
-    ? item.end_city && item.end_city !== item.start_city
-      ? `${item.start_city} → ${item.end_city}`
-      : item.start_city
-    : null
+  const place = activityPlaceText(item)
 
   const elevationGain = unitFormatters.formatElevationGain(item.elevation_gain_m)
   const durationSeconds = item.moving_time_s ?? item.elapsed_time_s
@@ -183,13 +177,10 @@ export function TrackPreviewCard({
           </div>
         </div>
 
-        {cityLabel && (
+        {place && (
           <p className="flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400 min-w-0">
             <MapPin className="w-3.5 h-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
-            <span className="truncate">
-              {cityLabel}
-              {region ? ` · ${region}` : ''}
-            </span>
+            <span className="truncate">{place}</span>
           </p>
         )}
 

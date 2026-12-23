@@ -13,6 +13,7 @@ import {
   sportConflictTupleLabel,
   type SportConflictSide,
 } from '@/lib/sportConflict'
+import { importSourceLabel } from '@/lib/importSource'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
 
@@ -243,23 +244,6 @@ export default function SportConflictModal({
 
   if (!open) return null
 
-  const sourceLabel = (src: string) => {
-    switch (src) {
-      case 'strava':
-        return 'Strava'
-      case 'garmin':
-        return 'Garmin'
-      case 'komoot':
-        return 'Komoot'
-      case 'fit':
-      case 'gpx':
-      case 'tcx':
-        return t(`activityOperations.sportConflict.sources.${src}`)
-      default:
-        return t('activityOperations.sportConflict.sources.unknown')
-    }
-  }
-
   const selectionButtonClass = (key: string) =>
     selection?.key === key
       ? 'bg-accent-DEFAULT text-white shadow-sm hover:bg-accent-600'
@@ -299,7 +283,7 @@ export default function SportConflictModal({
             {(['platform', 'file'] as const).map(side => (
               <div key={side} className="bg-neutral-100 dark:bg-neutral-800 rounded-lg p-3 text-center">
                 <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                  {sourceLabel((side === 'platform' ? conflict?.platform_source : conflict?.file_source) ?? '')}
+                  {importSourceLabel(side === 'platform' ? conflict?.platform_source : conflict?.file_source, t)}
                 </div>
                 <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
                   {sportConflictTupleLabel(sources[side], language)}
