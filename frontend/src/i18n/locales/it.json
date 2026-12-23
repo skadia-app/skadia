@@ -7283,6 +7283,15 @@
         "readings": "Ancora nessuna misurazione registrata.",
         "log": "Nessun lavoro registrato in questo periodo."
       },
+      "editor": {
+        "deleteTask": "Elimina intervento"
+      },
+      "delete": {
+        "deleteTask": "Eliminando l’intervento rimuovi il suo intervallo e gli avvisi attuali.",
+        "deleteEvent": "L’anteprima mostra come l’eliminazione della voce modifica i contatori interessati.",
+        "deleteSeries": "Eliminando la serie rimuovi il suo avviso di usura dal piano di manutenzione.",
+        "deletePoint": "La verifica dell’usura userà la misurazione restante più recente."
+      },
       "impact": {
         "title": "Effetti sulla manutenzione"
       },
@@ -7359,7 +7368,8 @@
         "quantity": "Indica che cosa viene misurato.",
         "unit": "Indica un’unità.",
         "measurementLimit": "Indica la soglia di usura come numero.",
-        "reading": "Indica la misurazione come numero."
+        "reading": "Indica la misurazione come numero.",
+        "bookings": "Scegli cosa fare di ogni registrazione."
       },
       "dependents": {
         "title": "Cosa vuoi fare delle voci registrate?",
@@ -7996,6 +8006,7 @@
         "untitled": "Attività"
       },
       "correction": {
+        "readOnly": "Registrato come riferimento",
         "detachDriftedAnchor": "La correzione registra un momento fisso e rimuove il collegamento obsoleto all’attività."
       },
       "route": {

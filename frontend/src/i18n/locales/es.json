@@ -7283,6 +7283,15 @@
         "readings": "Aún no hay mediciones registradas.",
         "log": "No hay trabajos registrados en este periodo."
       },
+      "editor": {
+        "deleteTask": "Eliminar tarea"
+      },
+      "delete": {
+        "deleteTask": "Al eliminar la tarea se retiran su intervalo y sus avisos actuales.",
+        "deleteEvent": "La vista previa muestra cómo la eliminación cambia los contadores de las tareas afectadas.",
+        "deleteSeries": "Al eliminar la serie se retira su aviso de desgaste del plan de mantenimiento.",
+        "deletePoint": "La comprobación del desgaste usará la medición restante más reciente."
+      },
       "impact": {
         "title": "Efectos sobre el mantenimiento"
       },
@@ -7359,7 +7368,8 @@
         "quantity": "Indica qué se mide.",
         "unit": "Indica una unidad.",
         "measurementLimit": "Indica el límite de desgaste como número.",
-        "reading": "Indica el valor medido como número."
+        "reading": "Indica el valor medido como número.",
+        "bookings": "Decide qué hacer con cada apunte."
       },
       "dependents": {
         "title": "¿Qué quieres hacer con las entradas registradas?",
@@ -7996,6 +8006,7 @@
         "untitled": "Actividad"
       },
       "correction": {
+        "readOnly": "Registrado como referencia",
         "detachDriftedAnchor": "La corrección fija una fecha y retira el vínculo desactualizado con la actividad."
       },
       "route": {

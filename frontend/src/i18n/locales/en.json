@@ -7283,6 +7283,15 @@
         "readings": "No readings recorded yet.",
         "log": "No work recorded in this period."
       },
+      "editor": {
+        "deleteTask": "Delete task"
+      },
+      "delete": {
+        "deleteTask": "Deleting this task removes its interval and current notices.",
+        "deleteEvent": "The preview shows how deleting this entry changes the affected task counters.",
+        "deleteSeries": "Deleting the series removes its wear notice from the maintenance plan.",
+        "deletePoint": "The series will use the latest remaining reading for wear checks."
+      },
       "impact": {
         "title": "Effects on maintenance"
       },
@@ -7359,7 +7368,8 @@
         "quantity": "Enter what is measured.",
         "unit": "Enter a unit.",
         "measurementLimit": "Enter the wear limit as a number.",
-        "reading": "Enter the reading as a number."
+        "reading": "Enter the reading as a number.",
+        "bookings": "Decide what happens to each booking."
       },
       "dependents": {
         "title": "What should happen to the recorded entries?",
@@ -7996,6 +8006,7 @@
         "untitled": "Activity"
       },
       "correction": {
+        "readOnly": "Recorded for reference",
         "detachDriftedAnchor": "The correction records a fixed time and removes the outdated activity link."
       },
       "route": {

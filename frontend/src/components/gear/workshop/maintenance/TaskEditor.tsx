@@ -1,3 +1,4 @@
+import { Trash2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { intervalMetrics, isWholeMetric, metricInput } from '@/lib/gearUsageMetrics'
@@ -11,7 +12,7 @@ import { isWorkshopDay } from '../dates'
 import { careService } from './commands'
 import { defaultWarningPercent, reminderLead, validCareCondition, warningPercent } from './condition'
 import { dueRule, reminderRule } from './conditionText'
-import { CareForm, fieldClass, inputClass, linkClass, mutedClass } from '../controls'
+import { CareForm, fieldClass, inputClass, linkButtonClass, linkClass, mutedClass } from '../controls'
 import { OpeningShareFields, openingShares, shareChanges, validShares, type ShareInput } from './OpeningShareFields'
 import type { CareEditorRecords } from './useCareEditorRecords'
 import { type CareChange, type CareRow, type MaintenanceProps } from './types'
@@ -34,6 +35,8 @@ interface TaskEditorProps extends Pick<MaintenanceProps, 'zone'>, CareEditorReco
   /** The editor was opened to settle the start and earlier usage of `task`. */
   clarify?: boolean
   sharesPending?: ReactNode
+  /** Leaves the form for the removal of the task. */
+  onDelete?: (task: ServiceTask) => void
   onReview: (changes: CareChange[]) => void
   onClose: () => void
 }
@@ -47,6 +50,7 @@ export function TaskEditor({
   drifts,
   activities,
   sharesPending,
+  onDelete,
   onReview,
   onClose,
 }: TaskEditorProps) {
@@ -327,6 +331,12 @@ export function TaskEditor({
             onChange={(metric, value) => setShareInput(fields => ({ ...fields, [metric]: value }))}
           />
         </>
+      )}
+      {task && onDelete && (
+        <button type="button" className={linkButtonClass} onClick={() => onDelete(task)}>
+          <Trash2 className="size-4" aria-hidden="true" />
+          {t('workshop.care.editor.deleteTask')}
+        </button>
       )}
     </CareForm>
   )

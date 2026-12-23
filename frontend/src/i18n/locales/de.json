@@ -7283,6 +7283,15 @@
         "readings": "Noch keine Messwerte erfasst.",
         "log": "In diesem Zeitraum sind keine Arbeiten erfasst."
       },
+      "editor": {
+        "deleteTask": "Aufgabe löschen"
+      },
+      "delete": {
+        "deleteTask": "Beim Löschen der Aufgabe entfallen ihr Intervall und ihre aktuellen Hinweise.",
+        "deleteEvent": "Die Vorschau zeigt, wie das Löschen dieses Eintrags die betroffenen Aufgabenzähler ändert.",
+        "deleteSeries": "Beim Löschen der Messreihe entfällt ihr Verschleißhinweis im Wartungsplan.",
+        "deletePoint": "Für die Verschleißprüfung gilt danach der jüngste verbleibende Messwert."
+      },
       "impact": {
         "title": "Folgen für die Wartung"
       },
@@ -7359,7 +7368,8 @@
         "quantity": "Gib an, was gemessen wird.",
         "unit": "Gib eine Einheit an.",
         "measurementLimit": "Gib die Verschleißgrenze als Zahl an.",
-        "reading": "Gib den Messwert als Zahl an."
+        "reading": "Gib den Messwert als Zahl an.",
+        "bookings": "Entscheide, was mit jeder Buchung geschehen soll."
       },
       "dependents": {
         "title": "Was soll mit den erfassten Einträgen geschehen?",
@@ -7996,6 +8006,7 @@
         "untitled": "Aktivität"
       },
       "correction": {
+        "readOnly": "Nur zur Nachverfolgung",
         "detachDriftedAnchor": "Die Korrektur erfasst einen festen Zeitpunkt und löst den veralteten Aktivitätsbezug."
       },
       "route": {
