@@ -1305,11 +1305,7 @@ func writeSplitRequiresRecordedAltitude(w http.ResponseWriter, r *http.Request, 
 		Instance:              r.URL.Path,
 		ReapplyElevationModel: oneStep,
 	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusUnprocessableEntity)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Error("failed to encode JSON response", "error", err)
-	}
+	httputil.WriteProblemBody(w, http.StatusUnprocessableEntity, body)
 }
 
 // nilIfZero returns nil for a zero value, for columns that store no value

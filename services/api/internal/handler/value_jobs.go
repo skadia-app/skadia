@@ -173,11 +173,7 @@ func writeValueJobNotRunning(w http.ResponseWriter, r *http.Request, job *databa
 		JobID:     job.ID,
 		JobStatus: job.Status,
 	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusConflict)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Error("failed to encode JSON response", "error", err)
-	}
+	httputil.WriteProblemBody(w, http.StatusConflict, body)
 }
 
 // valueJobBody builds the response of a value job.
