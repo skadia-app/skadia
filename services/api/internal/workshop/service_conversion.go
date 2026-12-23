@@ -87,6 +87,14 @@ func serviceRecord(e ServiceEvent) LegacyReference {
 	return LegacyReference{Kind: operationRecord, ID: e.ID}
 }
 
+// ConversionEvents supplies the same stable identities to preview and
+// replay, even after a correction of an imported event. An unkeyed task
+// cannot rule out a suspected duplicate by display name alone. Events on
+// the same calendar day of the current workshop zone are suspected pairs.
+func (l ServiceLedger) ConversionEvents(costs CostLedger) []ConversionEvent {
+	return l.conversionEvents(costs, l.zone)
+}
+
 func (l ServiceLedger) conversionEvents(costs CostLedger, zone *time.Location) []ConversionEvent {
 	tasks, series := map[string]string{}, map[string]string{}
 	for _, a := range l.Tasks {
