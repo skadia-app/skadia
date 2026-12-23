@@ -7,6 +7,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/currencies"
 )
 
 // LegacyReport is the immutable takeover record. Evidence retains even those
@@ -221,6 +223,7 @@ const (
 	LegacyInvalidIdentity      = "invalid_identity"
 	LegacyUnresolvedAssignment = "unresolved_assignment"
 	LegacyBalanceLoss          = "balance_loss"
+	LegacyCostOverflow         = "cost_overflow"
 	LegacySourceTotals         = "source_totals"
 )
 
@@ -352,6 +355,7 @@ func ReconcileLegacy(at time.Time, e LegacyEvidence, rows []Assignment) (LegacyR
 		return LegacyReport{}, err
 	}
 	r.checkRotations(timeline)
+	r.resolveCosts(items)
 	uses, err := ResolveUsage(rows, timeline.Effective)
 	if err != nil {
 		return LegacyReport{}, err
@@ -428,10 +432,114 @@ func (r *LegacyReport) checkRotations(t Timeline) {
 	}
 }
 
+func legacyAmounts(counts LegacyTotals, costs []LegacyCost) (LegacyTotals, error) {
+	counts.Amounts = map[string]int64{}
+	for _, cost := range costs {
+		if cost.Currency == "" {
+			counts.UnknownCurrency++
+			continue
+		}
+		sum := counts.Amounts[cost.Currency]
+		if (cost.Hundredths > 0 && sum > math.MaxInt64-cost.Hundredths) || (cost.Hundredths < 0 && sum < math.MinInt64-cost.Hundredths) {
+			return counts, unbalanced(LegacyCostOverflow, "")
+		}
+		counts.Amounts[cost.Currency] = sum + cost.Hundredths
+	}
+	return counts, nil
+}
+
+// resolveCosts completes legacy amounts from evidence of the same account
+// only. A currency follows when the account never used another one. A part
+// purchase or service is paid by the only gear the part was ever recorded
+// at, or by stock for a part never recorded at any gear. Documents stay
+// evidence awaiting review.
+func (r *LegacyReport) resolveCosts(items map[Target]LegacyItem) {
+	gears := map[string]map[string]bool{}
+	at := func(part, gear string) {
+		if part == "" {
+			return
+		}
+		if gears[part] == nil {
+			gears[part] = map[string]bool{}
+		}
+		if gear != "" {
+			gears[part][gear] = true
+		}
+	}
+	for _, item := range r.Evidence.Items {
+		if item.Target.Kind == PartTarget {
+			at(item.Target.ID, item.GearID)
+		}
+	}
+	for _, l := range r.Evidence.Locations {
+		at(l.PartID, l.GearID)
+	}
+	for _, s := range r.Evidence.Swaps {
+		at(s.OldPartID, s.GearID)
+		at(s.NewPartID, s.GearID)
+	}
+	currency := ""
+	if len(r.Evidence.Currencies) == 1 && currencies.Known(r.Evidence.Currencies[0]) {
+		currency = r.Evidence.Currencies[0]
+	}
+	for _, cost := range r.Evidence.Costs {
+		if cost.Record.Kind == legacyDocument {
+			continue
+		}
+		d := LegacyCostDefault{Record: cost.Record}
+		if cost.Currency == "" && currency != "" {
+			d.Currency, d.CurrencyBasis = currency, "account"
+		}
+		if cost.GearID == "" && cost.PartID != "" {
+			if _, known := items[Target{PartTarget, cost.PartID}]; known {
+				switch seen := gears[cost.PartID]; len(seen) {
+				case 0:
+					d.Storage, d.PayerBasis = true, "stock"
+				case 1:
+					for id := range seen {
+						if items[Target{GearTarget, id}].confirmed() {
+							d.PayerGearID, d.PayerBasis = id, "gear"
+						}
+					}
+				}
+			}
+		}
+		if d.CurrencyBasis != "" || d.PayerBasis != "" {
+			r.CostDefaults = append(r.CostDefaults, d)
+		}
+	}
+}
+
 func (r *LegacyReport) reconcileBalances(index UsageIndex, assignments int) error {
 	e := r.Evidence
 	counts := LegacyTotals{Assignments: len(e.Locations), ActivityAssignments: assignments, Swaps: len(e.Swaps), Rotations: len(e.Rotations), Members: len(e.Members), Costs: len(e.Costs)}
-	r.Before, r.After = counts, counts
+	before, err := legacyAmounts(counts, e.Costs)
+	if err != nil {
+		return err
+	}
+	resolved := ApplyLegacyCostDefaults(e.Costs, r.CostDefaults)
+	after, err := legacyAmounts(counts, resolved)
+	if err != nil {
+		return err
+	}
+	// One review point per cause, so that the causes can be grouped.
+	for _, cost := range resolved {
+		target := Target{GearTarget, cost.GearID}
+		if cost.PartID != "" {
+			target = Target{PartTarget, cost.PartID}
+		}
+		switch {
+		case cost.Record.Kind == legacyDocument:
+			r.conflict(target, cost.Record, "cost_review")
+			continue
+		case cost.Currency == "":
+			r.conflict(target, cost.Record, "cost_currency")
+		}
+		if cost.Date == "" {
+			r.conflict(target, cost.Record, "cost_date")
+		}
+	}
+	r.Before, r.After = before, after
 	r.Before.PartUsage, r.After.PartUsage = map[Metric]float64{}, map[Metric]float64{}
 	r.Before.GearUsage, r.After.GearUsage = map[Metric]float64{}, map[Metric]float64{}
 	// Legacy totals of a rotation member counted every activity on its gear

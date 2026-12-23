@@ -225,6 +225,66 @@ func TestLegacyFillFollowsItsAssembly(t *testing.T) {
 	}
 }
 
+// Legacy amounts are completed from the account's own evidence only: the
+// one currency it ever used, the only gear a part was recorded at, stock
+// for a part never at any gear. Everything else stays a review point per
+// cause, and the source rows stay unchanged.
+func TestLegacyCostDefaults(t *testing.T) {
+	moved := legacyItem("moved", "b", "")
+	items := []LegacyItem{legacyItem("a", "", ""), legacyItem("b", "", ""), legacyItem("onA", "a", ""), legacyItem("stock", "", ""), moved}
+	items[3].Target.Kind = PartTarget
+	costs := []LegacyCost{
+		{Record: LegacyReference{"gear", "a"}, GearID: "a", Currency: "EUR", Hundredths: 100000, Date: "2025-01-01"},
+		{Record: LegacyReference{"gear_components", "onA"}, PartID: "onA", Hundredths: 4000, Date: "2025-02-01"},
+		{Record: LegacyReference{"gear_components", "stock"}, PartID: "stock", Hundredths: 3000},
+		{Record: LegacyReference{"gear_components", "moved"}, PartID: "moved", Hundredths: 2000, Date: "2025-03-01"},
+		{Record: LegacyReference{"gear_service_events", "s"}, PartID: "onA", ServiceID: "s", Hundredths: 850, Date: "2025-04-01"},
+		{Record: LegacyReference{"gear_documents", "d"}, GearID: "a", Currency: "EUR", Hundredths: 850, Date: "2025-04-01"},
+	}
+	e := LegacyEvidence{Items: items, Costs: costs, Currencies: []string{"EUR"},
+		Locations: []LegacyLocation{{ID: "l", PartID: "moved", GearID: "a", Start: legacyAt(1), End: legacyAt(2)}}}
+	r, _ := legacyReport(t, e)
+	byRecord := map[string]LegacyCostDefault{}
+	for _, d := range r.CostDefaults {
+		byRecord[d.Record.ID] = d
+	}
+	if d := byRecord["onA"]; d.Currency != "EUR" || d.CurrencyBasis != "account" || d.PayerGearID != "a" || d.PayerBasis != "gear" {
+		t.Fatalf("part on one gear %+v", d)
+	}
+	if d := byRecord["stock"]; !d.Storage || d.PayerBasis != "stock" || d.PayerGearID != "" {
+		t.Fatalf("stock part %+v", d)
+	}
+	if d := byRecord["moved"]; d.PayerBasis != "" || d.Currency != "EUR" {
+		t.Fatalf("part on two gears %+v", d)
+	}
+	if d := byRecord["s"]; d.PayerGearID != "a" || d.Currency != "EUR" {
+		t.Fatalf("service %+v", d)
+	}
+	if _, ok := byRecord["d"]; ok || r.Before.UnknownCurrency != 4 || r.After.UnknownCurrency != 0 || r.After.Amounts["EUR"] != 100000+4000+3000+2000+850+850 || r.Before.Amounts["EUR"] != 100850 {
+		t.Fatalf("totals before %+v after %+v defaults %+v", r.Before, r.After, r.CostDefaults)
+	}
+	if hasLegacyConflict(r, "cost_currency") || !hasLegacyConflict(r, "cost_date") || !hasLegacyConflict(r, "cost_review") || e.Costs[1].Currency != "" {
+		t.Fatalf("conflicts %+v", r.Conflicts)
+	}
+	resolved := ApplyLegacyCostDefaults(e.Costs, r.CostDefaults)
+	if resolved[1].GearID != "a" || !resolved[2].Storage || resolved[3].GearID != "" || e.Costs[1].GearID != "" {
+		t.Fatalf("applied %+v", resolved)
+	}
+
+	// Two currencies leave the currency open, one review point per amount.
+	e.Currencies = []string{"CHF", "EUR"}
+	r, _ = legacyReport(t, e)
+	n := 0
+	for _, c := range r.Conflicts {
+		if c.Code == "cost_currency" {
+			n++
+		}
+	}
+	if n != 4 || r.After.UnknownCurrency != 4 {
+		t.Fatalf("two currencies: %d review points, %+v", n, r.After)
+	}
+}
+
 // The legacy swap order dates the rotation windows. A rotation that went
 // round more than once hides the earlier windows and stays a review case;
 // two active members are no rotation the swaps can date.
