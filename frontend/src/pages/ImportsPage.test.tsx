@@ -148,6 +148,22 @@ describe('ImportsPage', () => {
     expect(container.textContent).not.toContain('private response')
   })
 
+  it('shows why a file was skipped', async () => {
+    const entries = [
+      makeLogEntry({ status: 'skipped', skip_reason: 'duplicate' }),
+      makeLogEntry({ id: 'log-2', status: 'skipped', skip_reason: 'disabled' }),
+      makeLogEntry({ id: 'log-3', status: 'skipped', skip_reason: 'private reason' }),
+      makeLogEntry({ id: 'log-4', status: 'skipped' }),
+    ]
+    mocks.getImports.mockResolvedValue({ entries, total: entries.length })
+    const { container } = renderImportsPage('/imports?view=history')
+    expect(await screen.findByText('Bereits vorhanden')).toBeInTheDocument()
+    expect(screen.getByText('Auf dem Gerät deaktiviert')).toBeInTheDocument()
+    // One badge for each entry and the option of the status filter.
+    expect(screen.getAllByText('Übersprungen')).toHaveLength(entries.length + 1)
+    expect(container.textContent).not.toContain('private reason')
+  })
+
   it('opens the unresolved tab by default when manual review items are pending', async () => {
     mocks.fetchImportQueueCount.mockResolvedValue(1)
     mocks.fetchImportQueue.mockResolvedValue([reviewItem])

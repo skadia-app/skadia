@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -19,15 +20,23 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
+
+// archivingFS accepts every file.
+type archivingFS struct{ shadowfs.ShadowFS }
+
+func (archivingFS) Put(context.Context, shadowfs.FileEntry, io.Reader) (shadowfs.FileRecord, error) {
+	return shadowfs.FileRecord{}, nil
+}
 
 // An imported segment finds the activities that were stored before it.
 func TestImportedSegmentMatchesStoredActivities(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	for name, importFile := range map[string]func(t *testing.T, h *Handler, userID string, file []byte){
 		"single file": func(t *testing.T, h *Handler, userID string, file []byte) {
-			if _, handled, err := h.routeFIT(context.Background(), userID, file); !handled || err != nil {
-				t.Fatalf("route = %v, %v", handled, err)
+			if result, err := h.routeFIT(context.Background(), userID, file); !result.Handled || err != nil {
+				t.Fatalf("route = %+v, %v", result, err)
 			}
 		},
 		"export": func(t *testing.T, h *Handler, userID string, file []byte) {
@@ -67,6 +76,7 @@ func zipOf(t *testing.T, name string, content []byte) []byte {
 func testImportedSegmentMatching(t *testing.T, importFile func(t *testing.T, h *Handler, userID string, file []byte)) {
 	h, userID := komootImportTestHandler(t)
 	h.Config = &HandlerConfig{DeploymentProfile: "full", StorageMode: "s3-external", StorageBackend: "s3"}
+	h.ShadowFS = archivingFS{}
 	h.ImportService = importer.NewService(h.DB, nil, nil)
 	t.Cleanup(h.ImportService.Close)
 	ctx := context.Background()

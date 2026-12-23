@@ -8,9 +8,12 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -101,7 +104,7 @@ func TestMonitoringProgressCancellationStartsNoNewHistory(t *testing.T) {
 	user := insertGarminProgressTestUser(t, db)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	result, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}}), DB: db, UserID: user, OnProgress: func(int, int, string) { cancel() }})
+	result, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}}), DB: db, UserID: user, OnProgress: func(int, int, string) { cancel() }, ShadowFS: &archiveOnly{}})
 	if !errors.Is(err, context.Canceled) || result.Imported != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -126,7 +129,8 @@ func TestMonitoringRecognizedReadFailuresKeepTheirType(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-			}})
+			}, ShadowFS: &archiveOnly{},
+			})
 			if err != nil || result.Imported != 1 || len(result.Errors) != 1 {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
@@ -154,7 +158,7 @@ func TestMonitoringUnsupportedFITLeavesNoHistory(t *testing.T) {
 	if available, count, err := (&MonitoringFITImporter{}).Detect(src); err != nil || available || count != 0 {
 		t.Fatalf("settings detect=%v/%d err=%v", available, count, err)
 	}
-	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user})
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 0 || len(result.Errors) != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -169,7 +173,7 @@ func TestMonitoringCountsOnlyForProgressConsumer(t *testing.T) {
 			db := monitoringTestDB(t)
 			user := insertGarminProgressTestUser(t, db)
 			src := &monitoringObservedSource{DirSource: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}})}
-			params := ImportParams{Source: src, DB: db, UserID: user}
+			params := ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}}
 			if progress {
 				params.OnProgress = func(int, int, string) {}
 			}
@@ -240,7 +244,7 @@ func TestMonitoringRepeatedCourseIsSkipped(t *testing.T) {
 	user := insertGarminProgressTestUser(t, db)
 	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM routes WHERE user_id=$1`, user) })
 	src := monitoringExport(t, [][2]string{{"course.fit", string(syntheticCourseFIT(t))}})
-	params := ImportParams{Source: src, DB: db, UserID: user}
+	params := ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}}
 	first, err := (&MonitoringFITImporter{}).Import(t.Context(), params)
 	if err != nil || first.Imported != 1 {
 		t.Fatalf("first=%+v err=%v", first, err)
@@ -252,6 +256,36 @@ func TestMonitoringRepeatedCourseIsSkipped(t *testing.T) {
 	rows := readMonitoringHistory(t, db, user)
 	if len(rows) != 2 || rows[1].status != "skipped" {
 		t.Fatalf("history=%+v", rows)
+	}
+	checkMonitoringSkipReason(t, db, user, skippedDuplicate)
+	var described int
+	if err := db.Pool.QueryRow(t.Context(), `SELECT COUNT(*) FROM import_log WHERE user_id = $1
+		AND metadata->>'fit_file_type' = $2 AND metadata->>'data_type' = 'non_activity'`, user, fmt.Sprint(fitFileTypeCourse)).Scan(&described); err != nil || described != 2 {
+		t.Errorf("%d entries with the file type, want 2: %v", described, err)
+	}
+}
+
+// An archive whose sensor files hold no measurements is not a failed one.
+func TestMonitoringArchiveWithoutMeasurementsIsSkipped(t *testing.T) {
+	db := monitoringTestDB(t)
+	user := insertGarminProgressTestUser(t, db)
+	empty, err := encodeSyntheticFIT([]proto.Message{syntheticFileID(typedef.FileMonitoringB, time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := monitoringExport(t, [][2]string{{"sensor.fit", string(empty)}})
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, ShadowFS: &archiveOnly{}})
+	if err != nil || result.Imported != 0 || result.Skipped != 1 || len(result.Errors) != 0 {
+		t.Errorf("result=%+v err=%v", result, err)
+	}
+	checkMonitoringSkipReason(t, db, user, skippedNoData)
+}
+
+func checkMonitoringSkipReason(t *testing.T, db *database.DB, user, want string) {
+	t.Helper()
+	var reason string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT skip_reason FROM import_log WHERE user_id = $1 AND status = 'skipped'`, user).Scan(&reason); err != nil || reason != want {
+		t.Errorf("skip reason %q, want %q: %v", reason, want, err)
 	}
 }
 
@@ -268,7 +302,8 @@ func TestMonitoringOperationTimeoutContinuesWithHealthySensor(t *testing.T) {
 				return nil
 			}}
 			result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: monitoringExport(t, [][2]string{{"timeout.fit", fit}, {"healthy.fit", fit}}), DB: db, UserID: user, ShadowFS: storage})
-			if err != nil || result.Imported != 1 || storage.calls != 2 || len(result.Errors) != 1 {
+			if err != nil || result.Imported != 1 || storage.calls != 2 || len(result.Errors) != 1 ||
+				len(result.Failures) != 1 || result.Failures[0].Reason != importutil.FailedFileNotStored {
 				t.Fatalf("result=%+v err=%v calls=%d", result, err, storage.calls)
 			}
 			rows := readMonitoringHistory(t, db, user)
@@ -306,7 +341,7 @@ func TestMonitoringAlreadyCanceledDoesNotFindArchives(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	src := &monitoringObservedSource{DirSource: monitoringExport(t)}
-	_, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: src})
+	_, err := (&MonitoringFITImporter{}).Import(ctx, ImportParams{Source: src, ShadowFS: &archiveOnly{}})
 	if !errors.Is(err, context.Canceled) || src.finds != 0 || src.opens != 0 {
 		t.Fatalf("err=%v finds=%d opens=%d", err, src.finds, src.opens)
 	}
@@ -324,7 +359,7 @@ func TestMonitoringSupportedCountMatchesFinalProgress(t *testing.T) {
 		t.Fatalf("detect=%v/%d err=%v", available, count, err)
 	}
 	var progress []string
-	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, OnProgress: func(_, _ int, msg string) { progress = append(progress, msg) }})
+	result, err := (&MonitoringFITImporter{}).Import(t.Context(), ImportParams{Source: src, DB: db, UserID: user, OnProgress: func(_, _ int, msg string) { progress = append(progress, msg) }, ShadowFS: &archiveOnly{}})
 	if err != nil || result.Imported != 1 || len(result.Errors) != 0 || len(progress) != 1 || progress[0] != "monitoring: 1/1" {
 		t.Fatalf("result=%+v err=%v progress=%v", result, err, progress)
 	}
@@ -342,7 +377,8 @@ func TestMonitoringSingleRecognizedReadFailureHasSensorHistory(t *testing.T) {
 		if err := src.file.Close(); err != nil {
 			t.Fatal(err)
 		}
-	}})
+	}, ShadowFS: &archiveOnly{},
+	})
 	if err != nil || result.Imported != 0 || len(result.Errors) != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

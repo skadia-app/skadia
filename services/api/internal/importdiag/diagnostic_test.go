@@ -27,6 +27,9 @@ func TestLogReasonKeepsOnlyTheDatabaseCode(t *testing.T) {
 	if got := LogReason(err); got != "database error (SQLSTATE 23505)" {
 		t.Fatalf("reason %q", got)
 	}
+	if got := LogReason(SomeRecordsFailed(err)); got != "some records failed: database error (SQLSTATE 23505)" {
+		t.Fatalf("reason %q", got)
+	}
 	if got := LogReason(errors.New("open private.fit")); got != "processing failed" {
 		t.Fatalf("reason %q", got)
 	}

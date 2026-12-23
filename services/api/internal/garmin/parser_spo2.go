@@ -89,15 +89,15 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 //
 // Strategy: opportunistic — only SDK-standard messages 269 (Spo2Data) and 305
 // (HsaSpo2Data) are processed. Proprietary msg 318 is silently skipped.
-// If neither standard message is found, the function returns nil without error.
-func processSpO2FIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+// If neither standard message is found, the file counts as skipped.
+func processSpO2FIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	parsed, err := decodeSpO2(data, userID)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "spo2", fmt.Sprintf("spo2_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
-		return err
+	if err := storeHealthFIT(ctx, fs, data, userID, "spo2", fmt.Sprintf("spo2_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+		return "", err
 	}
 
 	var writes fitWrites
@@ -108,11 +108,12 @@ func processSpO2FIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, 
 			writes.record(upsertErr)
 			continue
 		}
+		writes.record(nil)
 		count++
 	}
 
 	if count > 0 {
 		slog.Info("processSpO2FIT: upserted snapshots", "user_id", userID, "count", count)
 	}
-	return writes.err
+	return writes.result()
 }

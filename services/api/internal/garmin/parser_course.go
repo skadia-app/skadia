@@ -22,20 +22,14 @@ import (
 )
 
 // processCourseFIT parses a Garmin course FIT file (type 6) and imports the
-// GPS track as a planned route in Skadia.
-func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	_, err := processCourseFITWithResult(ctx, db, fs, data, userID)
-	return err
-}
-
-// processCourseFITWithResult also reports whether a route was created, so the
-// archive importer can count a repeat or a file without geometry as skipped.
-func processCourseFITWithResult(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (bool, error) {
+// GPS track as a planned route in Skadia. A route the user already has and a
+// file without a track are skipped.
+func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	// Decode FIT messages.
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()
 	if err != nil {
-		return false, fmt.Errorf("processCourseFIT: decode: %w", err)
+		return "", fmt.Errorf("processCourseFIT: decode: %w", err)
 	}
 
 	// Store original FIT file in ShadowFS with file_type "route".
@@ -52,8 +46,8 @@ func processCourseFITWithResult(ctx context.Context, db *database.DB, fs shadowf
 				}
 			}
 		}
-		if err := storeHealthFIT(ctx, db, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS); err != nil {
-			return false, err
+		if err := storeHealthFIT(ctx, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS); err != nil {
+			return "", err
 		}
 	}
 
@@ -135,7 +129,7 @@ func processCourseFITWithResult(ctx context.Context, db *database.DB, fs shadowf
 
 	if len(points) < 2 {
 		slog.Info("processCourseFIT: skipping course with < 2 GPS points")
-		return false, nil
+		return skippedNoGeometry, nil
 	}
 
 	// --- Build GeoJSON LineString ---
@@ -173,13 +167,14 @@ func processCourseFITWithResult(ctx context.Context, db *database.DB, fs shadowf
 
 	_, created, err := db.CreateRouteFromImportIfAbsent(ctx, userID, route)
 	if err != nil {
-		return false, fmt.Errorf("processCourseFIT: create route: %w", err)
+		return "", fmt.Errorf("processCourseFIT: create route: %w", err)
 	}
 
-	if created {
-		slog.Info("processCourseFIT: route imported", "sport", sportType, "points", len(points))
+	if !created {
+		return skippedDuplicate, nil
 	}
-	return created, nil
+	slog.Info("processCourseFIT: route imported", "sport", sportType, "points", len(points))
+	return "", nil
 }
 
 // coursePointTypeName maps a FIT CoursePoint enum to a string label.

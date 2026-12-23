@@ -4230,10 +4230,24 @@
         "pending": "En attente",
         "processing": "Traitement",
         "completed": "Terminé",
-        "skipped": "Doublon",
+        "skipped": "Ignoré",
         "queued": "À vérifier",
         "error": "Erreur",
         "unknownCode": "Statut inconnu"
+      },
+      "skipReasons": {
+        "alreadyPresent": "Déjà présent",
+        "alreadyPresentCorrected": "Déjà présent, informations corrigées",
+        "dateFiltered": "Hors de la période choisie",
+        "dateUnreadable": "Date illisible",
+        "formatUnsupported": "Format de fichier non pris en charge",
+        "notActivity": "Pas une activité",
+        "sportUnknown": "Sport non reconnu",
+        "limitReached": "Limite atteinte",
+        "noGeometry": "Aucune donnée de tracé",
+        "noData": "Aucune donnée exploitable",
+        "disabled": "Désactivé sur l’appareil",
+        "workshopReview": "Correspondance à vérifier dans l’atelier"
       },
       "elapsed": {
         "seconds": "il y a {{count}} s",

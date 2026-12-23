@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -128,10 +129,13 @@ func TestMetricsFIT_AcclimationIsNoHRV(t *testing.T) {
 // archiveOnly records the files handed to the archive.
 type archiveOnly struct {
 	shadowfs.ShadowFS
+	mu    sync.Mutex
 	files []shadowfs.FileEntry
 }
 
 func (a *archiveOnly) Put(_ context.Context, entry shadowfs.FileEntry, _ io.Reader) (shadowfs.FileRecord, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.files = append(a.files, entry)
 	return shadowfs.FileRecord{}, nil
 }
@@ -146,7 +150,7 @@ func TestMonitorMain_StoresStatusWithoutWeeklyMean(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := &archiveOnly{}
-	if err := processMonitorMainFIT(t.Context(), p.DB, archive, raw, p.UserID); err != nil {
+	if _, err := processMonitorMainFIT(t.Context(), p.DB, archive, raw, p.UserID); err != nil {
 		t.Fatal(err)
 	}
 	if len(archive.files) != 1 {

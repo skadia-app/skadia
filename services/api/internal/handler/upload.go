@@ -108,13 +108,11 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 	// Route monitoring FIT files (health data, no activity created)
 	if format == "fit" {
-		ftype, handled, routeErr := h.routeFIT(r.Context(), userID, decompressed)
+		result, routeErr := h.routeFIT(r.Context(), userID, decompressed)
+		if result.Handled {
+			h.recordFIT(r.Context(), userID, "upload", filename, hashStr, int64(len(decompressed)), result, routeErr)
+		}
 		if routeErr != nil {
-			sz := int64(len(decompressed))
-			tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
-			tracker.Processing(r.Context())
-			tracker.SetFileHash(r.Context(), hashStr)
-			tracker.Error(r.Context(), routeErr)
 			if errors.Is(routeErr, shadowfs.ErrQuotaExceeded) {
 				writeMediaUploadProblem(w, r, routeErr)
 				return
@@ -123,20 +121,11 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 				importdiag.SafeErrorReason(routeErr), "")
 			return
 		}
-		if handled {
-			sz := int64(len(decompressed))
-			tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
-			tracker.Processing(r.Context())
-			tracker.SetFileHash(r.Context(), hashStr)
-			tracker.Completed(r.Context(), "")
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{
-				"status":    "completed",
-				"data_type": "non_activity",
-				"fit_type":  ftype,
-			})
+		if result.Handled {
+			httputil.WriteJSON(w, http.StatusOK, fitImportResponse(result))
 			return
 		}
-		// handled==false → activity or unknown → continue to activity import below
+		// Not handled → activity or unknown → continue to activity import below
 	}
 
 	// For FIT files try multi-session parsing to detect multisport activities.
@@ -476,13 +465,35 @@ func (h *Handler) uploadOverlapID(ctx context.Context, userID string, data *mode
 	return overlap.ID
 }
 
-// routeFIT stores the content of a FIT file that is not an activity. handled
-// is false if the file has to go through the activity import.
-func (h *Handler) routeFIT(ctx context.Context, userID string, data []byte) (ftype uint8, handled bool, err error) {
-	ftype = garmin.ReadFITFileType(data)
-	handled, err = garmin.RouteFITByType(ctx, h.DB, h.ShadowFS, data, userID, ftype)
-	if err == nil && garmin.ImportTypeForFITType(ftype) == model.ImportTypeSegment {
+// routeFIT stores the content of a FIT file that is not an activity.
+func (h *Handler) routeFIT(ctx context.Context, userID string, data []byte) (garmin.FITResult, error) {
+	result, err := garmin.RouteFITByType(ctx, h.DB, h.ShadowFS, data, userID, garmin.ReadFITFileType(data))
+	if err == nil && result.ImportType == model.ImportTypeSegment {
 		h.startSegmentRecalculationRuns("segment-import")
 	}
-	return ftype, handled, err
+	return result, err
+}
+
+// recordFIT adds a FIT file that is not an activity to the import history. The
+// file has been handled, so a client that has left does not prevent the entry.
+func (h *Handler) recordFIT(ctx context.Context, userID, source, filename, hash string, size int64, result garmin.FITResult, err error) {
+	if err != nil {
+		slog.Warn("fit import failed", "source", source, "type", result.Type, "reason", importdiag.LogReason(err))
+	}
+	ctx = context.WithoutCancel(ctx)
+	tracker := h.DB.NewImportTracker(ctx, userID, source, filename, &size, nil, result.ImportType)
+	tracker.Processing(ctx)
+	tracker.SetFileHash(ctx, hash)
+	result.Record(ctx, tracker, err)
+}
+
+// fitImportResponse is the answer to an uploaded FIT file that is not an
+// activity. The status stays "completed" for a file that added nothing;
+// skip_reason tells why.
+func fitImportResponse(result garmin.FITResult) map[string]any {
+	response := map[string]any{"status": "completed", "data_type": "non_activity", "fit_type": result.Type}
+	if result.Skipped != "" {
+		response["skip_reason"] = result.Skipped
+	}
+	return response
 }

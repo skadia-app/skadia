@@ -154,14 +154,14 @@ func decodeSport(raw []byte) (parsedSportData, error) {
 
 // processSportFIT parses a Garmin sport FIT file (type 3) and upserts training zone
 // definitions for HR, power and speed zones into the database.
-func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "sport", "sport.fit", time.Now().UTC()); err != nil {
-		return err
+func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
+	if err := storeHealthFIT(ctx, fs, data, userID, "sport", "sport.fit", time.Now().UTC()); err != nil {
+		return "", err
 	}
 
 	parsed, err := decodeSport(data)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	sortEntries := func(entries []sportZoneEntry) ([]string, []float64) {
@@ -218,5 +218,5 @@ func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		upsert("thresholds", nil, nil)
 	}
 
-	return writes.err
+	return writes.result()
 }

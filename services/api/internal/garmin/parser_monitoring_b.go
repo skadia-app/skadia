@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -408,32 +407,33 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 // Two-pass approach:
 //  1. Collect all messages into typed slices, track HSA presence flags.
 //  2. Merge into final []model.MonitoringSample with source priority (HSA > legacy).
-func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) error {
+func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) (skipped string, err error) {
 	var writes fitWrites
 	account, err := loadUserLocation(ctx, db, userID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	parsed, err := decodeMonitoringB(data, userID, account)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "monitoring_b",
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitoring_b",
 		fmt.Sprintf("monitoring_b_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
-		return err
+		return "", err
 	}
 
 	if len(parsed.Samples) > 0 {
 		if err := db.InsertMonitoringSamples(ctx, parsed.Samples); err != nil {
-			return fmt.Errorf("insert monitoring samples: %w", err)
+			writes.record(fmt.Errorf("insert monitoring samples: %w", err))
+		} else {
+			writes.record(nil)
+			window.include(parsed.Samples)
 		}
-		window.include(parsed.Samples)
-		slog.Info("processMonitoringBFIT: inserted samples", "user_id", userID, "count", len(parsed.Samples))
 	}
 
 	parsed.RestingHR.store(ctx, db, userID, &writes)
-	return writes.err
+	return writes.result()
 }
 
 // hsaInterval returns the processing interval as a time.Duration.

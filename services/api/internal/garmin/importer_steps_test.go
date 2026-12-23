@@ -627,7 +627,7 @@ func TestRestingHR_ProvisionalOnExportDay(t *testing.T) {
 	p := healthJSONUser(t)
 	device := func() {
 		t.Helper()
-		if err := processMonitoringBFIT(t.Context(), p.DB, nil, raw, p.UserID, nil); err != nil {
+		if _, err := processMonitoringBFIT(t.Context(), p.DB, &archiveOnly{}, raw, p.UserID, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

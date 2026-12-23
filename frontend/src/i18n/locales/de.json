@@ -4230,10 +4230,24 @@
         "pending": "Wartend",
         "processing": "Verarbeitung",
         "completed": "Fertig",
-        "skipped": "Duplikat",
+        "skipped": "Übersprungen",
         "queued": "Zu prüfen",
         "error": "Fehler",
         "unknownCode": "Unbekannter Status"
+      },
+      "skipReasons": {
+        "alreadyPresent": "Bereits vorhanden",
+        "alreadyPresentCorrected": "Bereits vorhanden, Angaben korrigiert",
+        "dateFiltered": "Außerhalb des gewählten Zeitraums",
+        "dateUnreadable": "Datum nicht lesbar",
+        "formatUnsupported": "Nicht unterstütztes Dateiformat",
+        "notActivity": "Keine Aktivität",
+        "sportUnknown": "Sportart nicht erkannt",
+        "limitReached": "Limit erreicht",
+        "noGeometry": "Keine Streckendaten",
+        "noData": "Keine verwertbaren Daten",
+        "disabled": "Auf dem Gerät deaktiviert",
+        "workshopReview": "Zuordnung in der Werkstatt prüfen"
       },
       "elapsed": {
         "seconds": "vor {{count}} s",

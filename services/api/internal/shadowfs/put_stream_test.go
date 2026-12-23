@@ -148,6 +148,15 @@ func (b *recordingStreamingBackend) WriteStream(_ context.Context, path string, 
 	return b.write(path, data, contentType, expectedHash)
 }
 
+func (b *recordingStreamingBackend) WriteNew(ctx context.Context, _ string, data io.Reader, expectedHash string, nextName func() (string, error)) (string, int64, string, error) {
+	path, err := nextName()
+	if err != nil {
+		return "", 0, "", err
+	}
+	written, hash, err := b.WriteStream(ctx, path, data, "", true, expectedHash, nil)
+	return path, written, hash, err
+}
+
 func (b *recordingStreamingBackend) write(path string, data io.Reader, contentType, expectedHash string) (int64, string, error) {
 	b.lastPath = path
 	b.lastContentType = contentType
@@ -278,6 +287,36 @@ func testDistinctUploads(t *testing.T, prehash bool) {
 	remaining, err := io.ReadAll(stored)
 	if err != nil || !bytes.Equal(remaining, content) {
 		t.Fatalf("remaining image content = %q, err = %v", remaining, err)
+	}
+}
+
+// After a change of the storage target the edits of an activity follow with the
+// next save.
+func TestEditSidecarFollowsTheStorageTarget(t *testing.T) {
+	pool := testdb.Open(t)
+	base, objects := t.TempDir(), t.TempDir()
+	userID := createPutStreamTestUser(t)
+	parentType, parentID := "activity", uuid.NewString()
+	for _, target := range []string{"s3", "local"} {
+		store := NewUnifiedShadowFS(pool, NewLocalBackend(base), NewLocalBackend(objects), target, base, NewSchemaRenderer(), nil, 1, 0, "library", "", "")
+		content := []byte("edits stored in " + target)
+		rec, err := store.Put(t.Context(), FileEntry{
+			UserID: userID, FileType: "edit", ContentType: "application/json", FileName: "edits.json",
+			SizeBytes: int64(len(content)), FileHash: sha256Hex(content), ParentType: &parentType, ParentID: &parentID,
+		}, bytes.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := store.Get(t.Context(), userID, rec.ID)
+		if err != nil {
+			t.Errorf("%s: %v", target, err)
+			continue
+		}
+		got, err := io.ReadAll(file)
+		file.Close()
+		if err != nil || !bytes.Equal(got, content) {
+			t.Errorf("%s: read %q, %v", target, got, err)
+		}
 	}
 }
 

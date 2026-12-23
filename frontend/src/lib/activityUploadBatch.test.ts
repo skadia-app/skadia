@@ -43,6 +43,15 @@ describe('classifyUploadResponse', () => {
     })
   })
 
+  it.each([
+    ['duplicate', 'duplicate'],
+    ['disabled', 'processed'],
+  ])('maps a FIT file skipped as %s to %s', (skip_reason, state) => {
+    expect(
+      classifyUploadResponse({ status: 'completed', data_type: 'non_activity', fit_type: 34, skip_reason }),
+    ).toEqual({ state })
+  })
+
   it('maps a duplicate response to duplicate and keeps the existing activity id', () => {
     expect(classifyUploadResponse({ status: 'duplicate', activity_id: 'act-3' })).toEqual({
       state: 'duplicate',

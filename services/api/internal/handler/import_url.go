@@ -39,10 +39,10 @@ type importBytesResult struct {
 	// Multisport is true when a multi-session FIT file was imported. In this
 	// case Activity holds the parent activity.
 	Multisport bool
-	// MonitoringHandled is true when the file was a non-activity FIT (monitoring,
-	// HRV, sleep, course, workout, segment) and was routed to its respective
-	// table instead of becoming an activity.
-	MonitoringHandled bool
+	// FIT is set when the file was a non-activity FIT (monitoring, HRV, sleep,
+	// course, workout, segment) and was routed to its respective table instead
+	// of becoming an activity.
+	FIT *garmin.FITResult
 }
 
 // ImportFromURL imports an activity from an external URL.
@@ -130,11 +130,8 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if result.MonitoringHandled {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":    "completed",
-			"data_type": "non_activity",
-		})
+	if result.FIT != nil {
+		httputil.WriteJSON(w, http.StatusOK, fitImportResponse(*result.FIT))
 		return
 	}
 
@@ -207,27 +204,20 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	// before attempting activity parse. Without this, monitoring FITs would be
 	// treated as broken activities. Mirrors the pattern in upload.go and hotfolder.go.
 	if format == "fit" {
-		ftype, handled, routeErr := h.routeFIT(ctx, userID, fileBytes)
+		result, routeErr := h.routeFIT(ctx, userID, fileBytes)
+		if result.Handled {
+			h.recordFIT(ctx, userID, "url", filename, hashStr, int64(len(fileBytes)), result, routeErr)
+		}
 		if routeErr != nil {
-			sz := int64(len(fileBytes))
-			monTracker := h.DB.NewImportTracker(ctx, userID, "url", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
-			monTracker.Processing(ctx)
-			monTracker.SetFileHash(ctx, hashStr)
-			monTracker.Error(ctx, routeErr)
 			if errors.Is(routeErr, shadowfs.ErrQuotaExceeded) {
 				return nil, &importError{importErrQuota, importdiag.SafeErrorReason(routeErr)}
 			}
 			return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(routeErr)}
 		}
-		if handled {
-			sz := int64(len(fileBytes))
-			monTracker := h.DB.NewImportTracker(ctx, userID, "url", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
-			monTracker.Processing(ctx)
-			monTracker.SetFileHash(ctx, hashStr)
-			monTracker.Completed(ctx, "")
-			return &importBytesResult{MonitoringHandled: true}, nil
+		if result.Handled {
+			return &importBytesResult{FIT: &result}, nil
 		}
-		// handled==false → activity FIT → continue below
+		// Not handled → activity FIT → continue below
 	}
 
 	// Resolve user's conflict strategy for duplicate handling

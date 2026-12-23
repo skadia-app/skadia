@@ -22,6 +22,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -158,8 +159,9 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 			}
 			continue
 		}
-		importType, known := importTypeForFIT(kind)
-		if err == nil && (!known || importType == model.ImportTypeActivity) {
+		detected := fitTypes[kind]
+		importType, known := detected.importType, detected.process != nil
+		if err == nil && !known {
 			continue
 		}
 		if err == nil {
@@ -185,7 +187,7 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 		failed := func(reason string, err error) bool {
 			fail(reason, f.Name, err)
 			if tracker != nil {
-				tracker.Error(context.WithoutCancel(ctx), err)
+				FITResult{Type: kind, ImportType: importType}.Record(ctx, tracker, err)
 			} else if known && importType == model.ImportTypeMonitoring {
 				history.failed(err)
 			}
@@ -206,8 +208,9 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 			continue
 		}
 		if !known {
-			importType, known = importTypeForFIT(ftype)
-			if !known || importType == model.ImportTypeActivity {
+			kind, detected = ftype, fitTypes[ftype]
+			importType, known = detected.importType, detected.process != nil
+			if !known {
 				continue
 			}
 			if interrupted() {
@@ -219,28 +222,27 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 			hash := sha256.Sum256(data)
 			tracker.SetFileHash(ctx, hex.EncodeToString(hash[:]))
 		}
-		created := true
-		if ftype == fitFileTypeCourse {
-			created, err = processCourseFITWithResult(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID)
-		} else {
-			_, err = routeFITByType(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID, ftype, &r.window)
-		}
+		outcome, err := routeFITByType(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID, ftype, &r.window)
 		if err != nil {
-			if failed(importutil.FailedEntryNotSaved, err) {
+			reason := importutil.FailedEntryNotSaved
+			if _, ok := errors.AsType[notArchivedError](err); ok {
+				reason = importutil.FailedFileNotStored
+			}
+			if failed(reason, err) {
 				return
 			}
 			continue
 		}
-		if !created {
+		if outcome.Skipped != "" {
 			r.Skipped++
-			tracker.Skipped(context.WithoutCancel(ctx), "", nil)
 		} else {
 			r.Imported++
-			if importType == model.ImportTypeMonitoring {
-				history.imported++
-			} else {
-				tracker.Completed(context.WithoutCancel(ctx), "")
-			}
+		}
+		switch {
+		case tracker != nil:
+			outcome.Record(ctx, tracker, nil)
+		case outcome.Skipped == "":
+			history.imported++
 		}
 	}
 	// No unfinished entry remains. A cancellation arriving after this point
@@ -313,6 +315,8 @@ func (h *monitoringArchiveHistory) finish(ctx context.Context) {
 		h.tracker.Error(done, h.interrupted)
 	case !h.complete:
 		h.tracker.Error(done, ctx.Err())
+	case h.imported == 0 && h.first == nil:
+		h.tracker.Skipped(done, skippedNoData, nil)
 	case h.imported == 0:
 		h.tracker.Error(done, h.first)
 	default:
@@ -429,65 +433,29 @@ func ReadFITFileType(data []byte) uint8 {
 	return readFITFileType(data)
 }
 
-// RouteFITByType routes a non-activity FIT file to the appropriate parser.
-// Returns (true, nil) if handled, (false, nil) if the caller should handle it
-// (e.g. as activity), or (true, err) on processing error.
-func RouteFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, ftype uint8) (handled bool, err error) {
-	return routeFITByType(ctx, db, fs, data, userID, ftype, nil)
-}
-
-func routeFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, ftype uint8, window *monitoringWindow) (bool, error) {
-	switch ftype {
-	case fitFileTypeMonitorMain:
-		return true, processMonitorMainFIT(ctx, db, fs, data, userID)
-	case fitFileTypeMetrics:
-		return true, processMetricsFIT(ctx, db, fs, data, userID)
-	case fitFileTypeMonitoringA, fitFileTypeMonitoringDaily, fitFileTypeMonitoringB:
-		return true, processMonitoringBFIT(ctx, db, fs, data, userID, window)
-	case fitFileTypeSleep:
-		return true, processSleepFIT(ctx, db, fs, data, userID, window)
-	case fitFileTypeSpO2:
-		return true, processSpO2FIT(ctx, db, fs, data, userID)
-	case fitFileTypeSport:
-		return true, processSportFIT(ctx, db, fs, data, userID)
-	case fitFileTypeWorkout:
-		return true, processWorkoutFIT(ctx, db, fs, data, userID)
-	case fitFileTypeCourse:
-		return true, processCourseFIT(ctx, db, fs, data, userID)
-	case fitFileTypeWeight:
-		return true, processWeightFIT(ctx, db, fs, data, userID)
-	case fitFileTypeSegment:
-		return true, processSegmentFIT(ctx, db, fs, data, userID)
-	case fitFileTypeActivity:
-		return false, nil
-	default:
-		return false, nil
-	}
-}
-
 // ProcessMonitoringFIT parses a monitoring FIT file and upserts the health data
 // into the database. Returns nil if the file was processed successfully, or an
 // error if the file type is not a supported type.
 func ProcessMonitoringFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
 	ftype := readFITFileType(data)
-	handled, err := RouteFITByType(ctx, db, fs, data, userID, ftype)
+	result, err := RouteFITByType(ctx, db, fs, data, userID, ftype)
 	if err != nil {
 		return err
 	}
-	if !handled {
+	if !result.Handled {
 		return fmt.Errorf("unsupported monitoring FIT file type: %d", ftype)
 	}
 	return nil
 }
 
-func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	account, err := loadUserLocation(ctx, db, userID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	result := parseMonitorMainFIT(data, userID, account)
 	if result == nil {
-		return errors.New("invalid format")
+		return "", errors.New("invalid format")
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
@@ -502,8 +470,8 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
-		return err
+	if err := storeHealthFIT(ctx, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+		return "", err
 	}
 
 	for i := range result.HRVSnapshots {
@@ -514,17 +482,17 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 		writes.record(db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues))
 	}
 	result.RestingHR.store(ctx, db, userID, &writes)
-	return writes.err
+	return writes.result()
 }
 
-func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (skipped string, err error) {
 	account, err := loadUserLocation(ctx, db, userID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	result := parseMetricsFIT(data, userID, account)
 	if result == nil {
-		return errors.New("invalid format")
+		return "", errors.New("invalid format")
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
@@ -535,13 +503,13 @@ func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		}
 	}
 	var writes fitWrites
-	if err := storeHealthFIT(ctx, db, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
-		return err
+	if err := storeHealthFIT(ctx, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+		return "", err
 	}
 	for _, readiness := range result.TrainingReadiness {
 		writes.record(db.UpsertHealthReadinessScore(ctx, readiness))
 	}
-	return writes.err
+	return writes.result()
 }
 
 // hrvStatusExtra holds the extra HRV-status fields stored in health_snapshots.extra_data.
@@ -766,8 +734,7 @@ func (m *MonitoringFITImporter) detect(ctx context.Context, src ExportSource) (b
 			if err == errLateFITID {
 				inconclusive = true
 			}
-			importType, known := importTypeForFIT(kind)
-			if err == nil && known && importType != model.ImportTypeActivity {
+			if err == nil && fitTypes[kind].process != nil {
 				count++
 			}
 		}
@@ -792,51 +759,31 @@ func (m *MonitoringFITImporter) Import(ctx context.Context, params ImportParams)
 	return &run.ImportResult, ctx.Err()
 }
 
-// ImportTypeForFITType maps a FIT file_id type code to the corresponding
-// import_log import_type value. Used by callers of RouteFITByType (upload,
-// hotfolder, import_url) to refine the tracker's type after the actual FIT
-// type is known. Unknown / non-routed types fall back to "monitoring" with
-// a warning so future FIT types surface in logs.
-func ImportTypeForFITType(ftype uint8) string {
-	importType, known := importTypeForFIT(ftype)
-	if !known {
-		slog.Warn("ImportTypeForFITType: unknown FIT type, falling back to monitoring",
-			"ftype", ftype)
-		return model.ImportTypeMonitoring
-	}
-	return importType
+// fitWrites collects the outcome of the independent writes of one file. A
+// failed one does not stop the others.
+type fitWrites struct {
+	stored bool
+	failed error // the first failure, or a later interruption
 }
-
-// importTypeForFIT reports the import type of every FIT type Skadia reads.
-func importTypeForFIT(ftype uint8) (importType string, known bool) {
-	switch ftype {
-	case fitFileTypeActivity:
-		return model.ImportTypeActivity, true
-	case fitFileTypeWorkout:
-		return model.ImportTypeWorkout, true
-	case fitFileTypeCourse:
-		return model.ImportTypeRoute, true
-	case fitFileTypeSegment:
-		return model.ImportTypeSegment, true
-	// Sport profile FITs (type 3) are intentionally bucketed as "monitoring" to match
-	// Garmin Connect export grouping — they are config blobs, not measurement data,
-	// but the user-facing import history groups them with health uploads.
-	case fitFileTypeWeight,
-		fitFileTypeMonitoringA, fitFileTypeMonitoringDaily, fitFileTypeMonitoringB,
-		fitFileTypeSleep, fitFileTypeSpO2, fitFileTypeMonitorMain,
-		fitFileTypeMetrics, fitFileTypeSport:
-		return model.ImportTypeMonitoring, true
-	}
-	return "", false
-}
-
-// Continue independent upserts, retaining one failure even for large files.
-type fitWrites struct{ err error }
 
 func (w *fitWrites) record(err error) {
-	if w.err == nil {
-		w.err = err
+	if err == nil {
+		w.stored = true
+	} else if w.failed == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		w.failed = err
 	}
+}
+
+// result distinguishes a file of which a part was stored from a failed one and
+// from one without anything to store.
+func (w *fitWrites) result() (skipped string, err error) {
+	switch {
+	case w.failed != nil && w.stored:
+		return "", importdiag.SomeRecordsFailed(w.failed)
+	case w.failed == nil && !w.stored:
+		return skippedNoData, nil
+	}
+	return "", w.failed
 }
 
 // monitoringWindow covers only successfully committed sample batches.

@@ -1,6 +1,7 @@
 package shadowfs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,12 @@ import (
 // ResolveCollision appends _1, _2 etc. to the file stem if a file already
 // exists at basePath + relativePath. Returns the collision-free relative path.
 func ResolveCollision(basePath, relativePath string) string {
+	return resolveCollision(basePath, relativePath, func(string) bool { return false })
+}
+
+// resolveCollision also passes over the names that are taken although no such
+// file exists.
+func resolveCollision(basePath, relativePath string, taken func(string) bool) string {
 	cleaned := filepath.Clean(relativePath)
 	if cleaned == "" || cleaned == "." || cleaned == ".." || filepath.IsAbs(cleaned) ||
 		strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
@@ -23,11 +30,11 @@ func ResolveCollision(basePath, relativePath string) string {
 	}
 	defer root.Close()
 
-	if _, err := root.Stat(cleaned); err != nil {
-		// Stat failed — either the file doesn't exist (no collision) or there was
-		// a permissions/IO error. In both cases we return relativePath. If a permission
-		// error caused a false "no collision", the subsequent O_EXCL open in writeFile
-		// will fail and trigger the race-retry loop, so no data is silently overwritten.
+	free := func(name string) bool {
+		_, err := root.Lstat(filepath.Clean(name))
+		return errors.Is(err, os.ErrNotExist) && !taken(name)
+	}
+	if free(relativePath) {
 		return relativePath
 	}
 
@@ -36,7 +43,7 @@ func ResolveCollision(basePath, relativePath string) string {
 
 	for i := 1; i < 1000; i++ {
 		candidate := fmt.Sprintf("%s_%d%s", stem, i, ext)
-		if _, err := root.Stat(filepath.Clean(candidate)); err != nil {
+		if free(candidate) {
 			return candidate
 		}
 	}

@@ -96,6 +96,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Merging equipment shows a preview first: what moves, what is combined and what stands in the way. `POST /api/v1/gear/{id}/merge` now requires the `digest` returned by `POST /api/v1/gear/{id}/merge/preview`.
 - Equipment imports report every item, part and assignment they could not match with certainty, with the original text, instead of guessing. Same-named items stay separate, parts are offered for review, and importing the same export again creates no duplicates.
 - Imports recognise more part types and accept exports with missing columns. Shoes, helmets and other gear recorded next to a bike are offered for the activity, and an activity whose recording already has a bike does not get a second one.
+- The import history shows why a file was skipped, for example because it is already present, disabled on the device or outside the selected period. Before, every skipped file was called a duplicate.
+- FIT files that add nothing count as skipped in the import history: a course or segment that is already present, a segment that is disabled on the device, and a sensor file or workout without usable data. The response to such an upload contains `skip_reason`.
 
 ### Removed
 
@@ -104,6 +106,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- When the same sensor file, course, workout or segment is imported twice at the same time, its original file is stored once. An import no longer fails because another one takes the same file name at that moment.
+- If the measurements of a Garmin sensor file cannot be stored completely, the import keeps the rest, such as the resting heart rate of the day, and the import history says that some records failed.
+- On narrow screens the import history can be scrolled sideways. Before, the duration, the activity and the date were cut off.
+- The import history lists a sensor file, course, workout or segment from the hot folder under its own type when the import fails. Before, it appeared as an activity.
 - The place search lists a street with a very common name once. Before, a long street could appear as several results when the map data splits it into many parts.
 - The buttons above a segment wrap on narrow screens. Before, some of them were outside of the page.
 - Segments you publish again, and segments whose earlier version you restore, get their efforts calculated again. The same goes for a second manual recalculation. Before, Skadia returned the finished run of the first request and calculated nothing.

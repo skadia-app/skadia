@@ -68,8 +68,8 @@ func TestImportFileBytes_MonitoringFITRoutedToHealthTables(t *testing.T) {
 	if importErr != nil {
 		t.Fatalf("importFileBytes: %v", importErr)
 	}
-	if result == nil || !result.MonitoringHandled {
-		t.Fatalf("want MonitoringHandled=true, got %+v", result)
+	if result == nil || result.FIT == nil {
+		t.Fatalf("want a handled FIT file, got %+v", result)
 	}
 
 	var importType, status string

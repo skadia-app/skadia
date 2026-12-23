@@ -184,6 +184,19 @@ func (t *ImportTracker) Error(ctx context.Context, err error) {
 	}
 }
 
+// Finish marks an entry without an activity by its outcome: an error, the
+// reason why nothing was imported, or neither.
+func (t *ImportTracker) Finish(ctx context.Context, skipped string, err error) {
+	switch {
+	case err != nil:
+		t.Error(ctx, err)
+	case skipped != "":
+		t.Skipped(ctx, skipped, nil)
+	default:
+		t.Completed(ctx, "")
+	}
+}
+
 // SetMetadata writes JSONB metadata to the entry.
 func (t *ImportTracker) SetMetadata(ctx context.Context, metadata []byte) {
 	if t.logID == "" {

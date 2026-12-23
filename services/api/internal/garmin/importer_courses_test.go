@@ -320,7 +320,7 @@ func TestCourseFITKeepsMarkers(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM routes WHERE user_id = $1`, userID)
 	})
-	if err := processCourseFIT(ctx, db, nil, syntheticCourseFIT(t), userID); err != nil {
+	if _, err := processCourseFIT(ctx, db, &archiveOnly{}, syntheticCourseFIT(t), userID); err != nil {
 		t.Fatal(err)
 	}
 	routes, err := db.ListRoutes(ctx, userID, 10, 0)
