@@ -82,8 +82,8 @@ func (db *DB) EnrichImportedActivity(ctx context.Context, userID, id string, dat
 	return submitted, db.AfterTotalsChange(ctx, change)
 }
 
-// FillImportedDescription adds the text of a connected service to an activity
-// that never had a description. An empty one has been cleared by the user. It
+// FillImportedDescription adds the text of a connected service or of a manual
+// original to an activity that never had a description. An empty one has been cleared by the user. It
 // reports whether the activity has changed.
 func (db *DB) FillImportedDescription(ctx context.Context, userID, id, description string) (bool, error) {
 	if description == "" {

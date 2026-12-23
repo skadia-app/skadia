@@ -163,8 +163,11 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 		fields := manualSidecarEnrichmentFields(original.sidecar, existing)
 		if len(fields) > 0 {
 			if err := r.h.DB.UpdateEnrichmentFields(ctx, r.activityID, fields); err != nil {
-				slog.Error("reprocess: update title/description failed", "id", r.activityID, "error", err)
+				slog.Error("reprocess: update title failed", "id", r.activityID, "error", err)
 			}
+		}
+		if _, err := r.h.DB.FillImportedDescription(ctx, r.userID, r.activityID, original.sidecar.Description); err != nil {
+			slog.Error("reprocess: fill description failed", "id", r.activityID, "error", err)
 		}
 	}
 

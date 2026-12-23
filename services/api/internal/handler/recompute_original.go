@@ -395,13 +395,12 @@ func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model
 	}
 }
 
+// manualSidecarEnrichmentFields returns the title of the original, unless the
+// user has set one. The description has its own rule (FillImportedDescription).
 func manualSidecarEnrichmentFields(mf *sidecar.ManualActivityFile, existing *model.Activity) map[string]any {
 	enrichFields := make(map[string]any)
 	if mf.Title != "" && (existing == nil || !existing.TitleIsManual) {
 		enrichFields["title"] = mf.Title
-	}
-	if mf.Description != "" {
-		enrichFields["description"] = mf.Description
 	}
 	return enrichFields
 }
