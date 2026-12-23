@@ -15,7 +15,7 @@ import {
   eachDayOfInterval,
   getDay,
 } from 'date-fns'
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Wrench } from 'lucide-react'
 import * as echarts from 'echarts/core'
 import type { EChartsCoreOption } from 'echarts/core'
 import { HeatmapChart } from 'echarts/charts'
@@ -40,7 +40,13 @@ import { localeForLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useCalendarMaintenance } from '@/components/calendar/useCalendarMaintenance'
 import { entriesByDay, type CalendarMaintenanceEntry } from '@/components/calendar/maintenanceEntries'
-import { MaintenanceDay, MaintenanceLegend, useMaintenanceText } from '@/components/calendar/CalendarMaintenance'
+import {
+  MaintenanceDay,
+  MaintenanceLegend,
+  MaintenanceOverlay,
+  maintenanceMarkerLabel,
+  useMaintenanceText,
+} from '@/components/calendar/CalendarMaintenance'
 
 echarts.use([HeatmapChart, CalendarComponent, TooltipComponent, VisualMapComponent, CanvasRenderer])
 
@@ -190,6 +196,10 @@ export default function CalendarPage() {
   })
 
   const yearActivities = yearActivitiesData?.activities ?? []
+  const yearMaintenanceByDate = useMemo(
+    () => entriesByDay(maintenance.entries, yearStart, yearEnd),
+    [maintenance.entries, yearStart, yearEnd],
+  )
 
   const yearActivitiesByDate = useMemo(() => {
     const map = new Map<string, Activity[]>()
@@ -511,7 +521,11 @@ export default function CalendarPage() {
         </div>
       </div>
 
-      {tab === 'weeks' && maintenanceByDate.size > 0 && <MaintenanceLegend />}
+      {maintenance.active &&
+        maintenance.shown &&
+        (tab === 'year'
+          ? yearViewMode === 'calendar' && yearMaintenanceByDate.size > 0
+          : maintenanceByDate.size > 0) && <MaintenanceLegend />}
 
       {tab === 'weeks' ? (
         <WeekGridView
@@ -533,6 +547,7 @@ export default function CalendarPage() {
         <YearCalendarView
           year={selectedYear}
           activitiesByDate={yearActivitiesByDate}
+          maintenanceByDate={yearMaintenanceByDate}
           navigate={navigate}
           monthDayLabels={monthDayLabels}
           locale={locale}
@@ -923,6 +938,7 @@ function ActivityCard({ activity, onClick }: ActivityCardProps) {
 interface YearCalendarViewProps {
   year: number
   activitiesByDate: Map<string, Activity[]>
+  maintenanceByDate: Map<string, CalendarMaintenanceEntry[]>
   navigate: (path: string) => void
   monthDayLabels: string[]
   locale: string
@@ -937,6 +953,7 @@ function mondayFirstDayIndex(d: Date): number {
 function YearCalendarView({
   year,
   activitiesByDate,
+  maintenanceByDate,
   navigate,
   monthDayLabels,
   locale,
@@ -978,6 +995,7 @@ function YearCalendarView({
           days={days}
           leadingBlanks={leadingBlanks}
           activitiesByDate={activitiesByDate}
+          maintenanceByDate={maintenanceByDate}
           navigate={navigate}
           frozenDate={frozenDate}
           onFreezeToggle={handleFreezeToggle}
@@ -996,6 +1014,7 @@ interface MonthCardProps {
   days: Date[]
   leadingBlanks: number
   activitiesByDate: Map<string, Activity[]>
+  maintenanceByDate: Map<string, CalendarMaintenanceEntry[]>
   navigate: (path: string) => void
   frozenDate: string | null
   onFreezeToggle: (key: string) => void
@@ -1008,12 +1027,14 @@ function MonthCard({
   days,
   leadingBlanks,
   activitiesByDate,
+  maintenanceByDate,
   navigate,
   frozenDate,
   onFreezeToggle,
   monthDayLabels,
   locale,
 }: MonthCardProps) {
+  const maintenanceText = useMaintenanceText(locale)
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
       {/* Month header */}
@@ -1043,6 +1064,8 @@ function MonthCard({
               key={key}
               day={day}
               activities={dayActivities}
+              maintenance={maintenanceByDate.get(key) ?? NO_MAINTENANCE}
+              maintenanceText={maintenanceText}
               navigate={navigate}
               frozenDate={frozenDate}
               onFreezeToggle={onFreezeToggle}
@@ -1060,16 +1083,30 @@ function MonthCard({
 interface MonthDayCellProps {
   day: Date
   activities: Activity[]
+  maintenance: CalendarMaintenanceEntry[]
+  maintenanceText: ReturnType<typeof useMaintenanceText>
   navigate: (path: string) => void
   frozenDate: string | null
   onFreezeToggle: (key: string) => void
   locale: string
 }
 
-function MonthDayCell({ day, activities, navigate, frozenDate, onFreezeToggle, locale }: MonthDayCellProps) {
+function MonthDayCell({
+  day,
+  activities,
+  maintenance,
+  maintenanceText,
+  navigate,
+  frozenDate,
+  onFreezeToggle,
+  locale,
+}: MonthDayCellProps) {
   const { formatDistance } = useUnitFormatters()
   const today = isToday(day)
   const hasActivities = activities.length > 0
+  const hasMaintenance = maintenance.length > 0
+  const hasContent = hasActivities || hasMaintenance
+  const maintenanceDue = maintenance.some(entry => entry.timing === 'due')
   const key = dateKey(day)
   const isFrozen = frozenDate === key
 
@@ -1085,14 +1122,14 @@ function MonthDayCell({ day, activities, navigate, frozenDate, onFreezeToggle, l
     <div className="relative flex flex-col items-center pb-1.5 group" data-calendar-day={key}>
       {/* Day number */}
       <div
-        onClick={hasActivities ? () => onFreezeToggle(key) : undefined}
+        onClick={hasContent ? () => onFreezeToggle(key) : undefined}
         className={[
           'w-6 h-6 flex items-center justify-center rounded-full text-[11px] font-medium transition-all',
-          hasActivities ? 'cursor-pointer' : 'cursor-default',
+          hasContent ? 'cursor-pointer' : 'cursor-default',
           isFrozen ? 'ring-2 ring-offset-1 ring-[color:var(--color-accent-DEFAULT)] scale-110' : '',
           today
             ? 'text-white font-bold'
-            : hasActivities
+            : hasContent
               ? 'text-neutral-700 dark:text-neutral-200'
               : 'text-neutral-400 dark:text-neutral-600',
         ].join(' ')}
@@ -1107,9 +1144,17 @@ function MonthDayCell({ day, activities, navigate, frozenDate, onFreezeToggle, l
         {day.getDate()}
       </div>
 
-      {/* Activity dots */}
-      {hasActivities && (
+      {/* Activity dots, then a wrench mark for maintenance */}
+      {hasContent && (
         <div className="flex items-center justify-center gap-0.5 mt-0.5 h-2">
+          {hasMaintenance && (
+            <span title={maintenanceMarkerLabel(maintenance, maintenanceText)} className="flex">
+              <Wrench
+                className={`size-2 shrink-0 ${maintenanceDue ? 'text-rose-500' : 'text-neutral-500 dark:text-neutral-400'}`}
+                aria-hidden="true"
+              />
+            </span>
+          )}
           {shownDots.map(a => (
             <div
               key={a.id}
@@ -1124,7 +1169,7 @@ function MonthDayCell({ day, activities, navigate, frozenDate, onFreezeToggle, l
       )}
 
       {/* Overlay — hover (pointer-events-none) OR frozen (clickable) */}
-      {hasActivities && (
+      {hasContent && (
         <div
           className={[
             'absolute bottom-full left-1/2 -translate-x-1/2 mb-1 z-50',
@@ -1153,6 +1198,7 @@ function MonthDayCell({ day, activities, navigate, frozenDate, onFreezeToggle, l
                 </button>
               )}
             </div>
+            <MaintenanceOverlay entries={maintenance} text={maintenanceText} />
             {activities.map(a => {
               const color = sportColor(a.sport_type)
               const label = sportLabel(a.sport_type, a.sub_type)

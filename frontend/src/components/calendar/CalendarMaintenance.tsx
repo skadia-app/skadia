@@ -179,6 +179,13 @@ export function MaintenanceOverlay({ entries, text }: DayProps) {
   ))
 }
 
+/** The equipment with maintenance on a day, for the marker of the year view. */
+export function maintenanceMarkerLabel(entries: readonly CalendarMaintenanceEntry[], text: MaintenanceText) {
+  return groupByEquipment(entries)
+    .map(group => text.equipment(group.equipment))
+    .join(', ')
+}
+
 /** Explains the three kinds of entry while maintenance is shown. */
 export function MaintenanceLegend() {
   const { t } = useTranslation()
