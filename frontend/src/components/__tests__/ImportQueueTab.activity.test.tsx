@@ -29,6 +29,8 @@ vi.mock('@/api/importQueue', () => ({
   patchQueueItem: vi.fn(),
   deleteQueueItem: vi.fn(),
   resolvePdfQueueItem: vi.fn(),
+  fetchIgnoredPhotoCount: vi.fn(async () => 0),
+  clearIgnoredPhotos: vi.fn(),
 }))
 
 vi.mock('@/api/sportConflict', async importOriginal => ({

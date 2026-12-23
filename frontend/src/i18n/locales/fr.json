@@ -313,6 +313,14 @@
       "confirmMessage": "Pour ces éléments, les deux sources correspondent au sport enregistré. Ils sont fermés et chaque activité garde son sport.",
       "done_one": "{{count}} conflit de sport résolu",
       "done_other": "{{count}} conflits de sport résolus"
+    },
+    "ignoredPhotos": {
+      "hint_one": "L'import ne pose plus de question sur {{count}} photo.",
+      "hint_other": "L'import ne pose plus de question sur {{count}} photos.",
+      "action": "Demander à nouveau",
+      "confirmTitle": "Demander à nouveau pour ces photos ?",
+      "confirmMessage": "Si le prochain import ne trouve pas d'activité pour l'une de ces photos, il la remettra dans la file d'attente, même si tu l'as ignorée.",
+      "done": "Le prochain import posera à nouveau la question pour ces photos."
     }
   },
   "mapLayers": {

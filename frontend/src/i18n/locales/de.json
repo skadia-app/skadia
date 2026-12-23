@@ -313,6 +313,14 @@
       "confirmMessage": "Bei diesen Einträgen passen beide Quellen zur gespeicherten Sportart. Sie werden geschlossen, und jede Aktivität behält ihre Sportart.",
       "done_one": "{{count}} Sport-Konflikt aufgelöst",
       "done_other": "{{count}} Sport-Konflikte aufgelöst"
+    },
+    "ignoredPhotos": {
+      "hint_one": "Bei {{count}} Foto fragt der Import nicht mehr nach.",
+      "hint_other": "Bei {{count}} Fotos fragt der Import nicht mehr nach.",
+      "action": "Wieder fragen",
+      "confirmTitle": "Wieder nach den Fotos fragen?",
+      "confirmMessage": "Findet der nächste Import zu einem dieser Fotos keine Aktivität, legt er es wieder in die Warteschlange, auch wenn du es verworfen hast.",
+      "done": "Der nächste Import fragt wieder nach diesen Fotos."
     }
   },
   "mapLayers": {

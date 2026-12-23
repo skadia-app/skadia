@@ -313,6 +313,14 @@
       "confirmMessage": "In these entries, both sources fit the stored sport. They are closed, and every activity keeps its sport.",
       "done_one": "{{count}} sport conflict resolved",
       "done_other": "{{count}} sport conflicts resolved"
+    },
+    "ignoredPhotos": {
+      "hint_one": "Imports no longer ask about {{count}} photo.",
+      "hint_other": "Imports no longer ask about {{count}} photos.",
+      "action": "Ask again",
+      "confirmTitle": "Ask about the photos again?",
+      "confirmMessage": "If the next import finds no activity for one of these photos, it puts the photo in the queue again, even if you discarded it.",
+      "done": "The next import asks about these photos again."
     }
   },
   "mapLayers": {

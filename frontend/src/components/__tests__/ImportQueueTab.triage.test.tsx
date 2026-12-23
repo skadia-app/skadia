@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   deleteQueueItem: vi.fn(),
   downloadQueueFile: vi.fn(),
   resolveSettledSportConflicts: vi.fn(),
+  fetchIgnoredPhotoCount: vi.fn(),
+  clearIgnoredPhotos: vi.fn(),
   addToast: vi.fn(),
 }))
 
@@ -27,6 +29,8 @@ vi.mock('@/api/importQueue', () => ({
   resolvePdfQueueItem: vi.fn(),
   downloadQueueFile: mocks.downloadQueueFile,
   resolveSettledSportConflicts: mocks.resolveSettledSportConflicts,
+  fetchIgnoredPhotoCount: mocks.fetchIgnoredPhotoCount,
+  clearIgnoredPhotos: mocks.clearIgnoredPhotos,
 }))
 
 vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
@@ -70,6 +74,7 @@ describe('ImportQueueTab triage', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
     for (const mock of Object.values(mocks)) mock.mockReset()
+    mocks.fetchIgnoredPhotoCount.mockResolvedValue(0)
   })
 
   it('says what to do about an import error instead of offering a retry', async () => {
@@ -105,6 +110,35 @@ describe('ImportQueueTab triage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View PDF' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The document could not be loaded.')
+  })
+
+  it('counts a discarded photo and asks about it again on request', async () => {
+    renderQueue([queueItem('photo', 'image_no_match')])
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    expect(screen.queryByText(/no longer ask about/)).not.toBeInTheDocument()
+
+    // The photo was the last entry, so the notice belongs to the empty queue.
+    mocks.fetchImportQueue.mockResolvedValue([])
+    mocks.fetchIgnoredPhotoCount.mockResolvedValue(1)
+    expect(await screen.findByText('No open items')).toBeInTheDocument()
+    expect(await screen.findByText('Imports no longer ask about 1 photo.')).toBeInTheDocument()
+
+    const askAgain = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Ask again' }))
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(mocks.clearIgnoredPhotos).not.toHaveBeenCalled()
+
+    mocks.clearIgnoredPhotos.mockRejectedValueOnce(new Error('offline'))
+    askAgain()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    mocks.fetchIgnoredPhotoCount.mockResolvedValue(0)
+    askAgain()
+    await waitFor(() => expect(screen.queryByText(/no longer ask about/)).not.toBeInTheDocument())
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }))
   })
 
   it('filters by type and returns to all entries when the last one of a type is done', async () => {

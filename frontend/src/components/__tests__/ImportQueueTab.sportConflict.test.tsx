@@ -27,6 +27,8 @@ vi.mock('@/api/importQueue', () => ({
   patchQueueItem: vi.fn(),
   deleteQueueItem: mocks.deleteQueueItem,
   resolvePdfQueueItem: vi.fn(),
+  fetchIgnoredPhotoCount: vi.fn(async () => 0),
+  clearIgnoredPhotos: vi.fn(),
 }))
 
 vi.mock('@/api/gear', () => ({

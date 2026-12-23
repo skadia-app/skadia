@@ -112,6 +112,16 @@ export async function downloadQueueFile(id: string): Promise<Blob> {
   return (await apiDownload(`/import-queue/${id}/preview`)).blob
 }
 
+/** Number of photos imports no longer ask about. */
+export async function fetchIgnoredPhotoCount(): Promise<number> {
+  return (await apiClient<{ count: number }>('/import-queue/ignored-photos')).count
+}
+
+/** Lets the next import ask about these photos again. */
+export async function clearIgnoredPhotos(): Promise<void> {
+  return apiClient<void>('/import-queue/ignored-photos', { method: 'DELETE' })
+}
+
 export async function deleteQueueItem(id: string): Promise<void> {
   return apiClient<void>(`/import-queue/${id}`, { method: 'DELETE' })
 }
