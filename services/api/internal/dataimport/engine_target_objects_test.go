@@ -2,6 +2,7 @@ package dataimport
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -280,6 +281,10 @@ func TestRunImportRebuildsTargetObjectProjections(t *testing.T) {
 	foundCollection := false
 	for _, collection := range collections {
 		if collection.Name == "Imported target collection" && collection.OwnerMemberCount == 1 {
+			var kinds map[string]int
+			if err := json.Unmarshal(collection.OwnerCountsByKind, &kinds); err != nil || kinds["place"] != 1 {
+				t.Errorf("imported counts by kind = %s, %v, want one place", collection.OwnerCountsByKind, err)
+			}
 			foundCollection = true
 			break
 		}

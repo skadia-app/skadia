@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
@@ -276,6 +278,76 @@ func TestSQLAgentValueDecisionsAreScopedToUser(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0]["activity_id"] != activityIDs[0] {
 		t.Fatalf("rows = %#v, want only activity %s", rows, activityIDs[0])
+	}
+}
+
+// Zone confirmations are visible to the API only.
+func TestSQLAgentSegmentsDoNotShowZoneConfirmations(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLAgentTestDB(t)
+	agent := NewSQLAgent(db)
+
+	var ownerID, viewerID string
+	for _, target := range []*string{&ownerID, &viewerID} {
+		name := "sqlagent-seg-" + uuid.NewString()
+		if err := db.Pool.QueryRow(ctx, `
+			INSERT INTO users (username, email, registration_source)
+			VALUES ($1, $2, 'test') RETURNING id`, name, name+"@example.test").Scan(target); err != nil {
+			t.Fatalf("insert user: %v", err)
+		}
+	}
+	var activityID string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO activities (user_id, sport_type, title, started_at)
+		VALUES ($1, 'cycling', 'Synthetic', now()) RETURNING id`, ownerID).Scan(&activityID); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, ownerID)
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = ANY($1::uuid[])`, []string{ownerID, viewerID})
+	})
+
+	suffix := uuid.NewString()
+	for _, confirmed := range []bool{true, false} {
+		segment, err := db.CreateSegment(ctx, ownerID, &model.SegmentCreate{
+			Name:                           fmt.Sprintf("zone-%t-%s", confirmed, suffix),
+			SportGroup:                     "bike",
+			SegmentType:                    "standard",
+			Visibility:                     "public",
+			GeoJSONTrack:                   `{"type":"LineString","coordinates":[[8,49],[8.001,49.001]]}`,
+			SourceActivityID:               &activityID,
+			SourceActivityPublishConfirmed: confirmed,
+		})
+		if err != nil {
+			t.Fatalf("create segment: %v", err)
+		}
+		var stored bool
+		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM segment_zone_confirmations WHERE segment_id = $1)`, segment.ID).Scan(&stored); err != nil {
+			t.Fatalf("load confirmation: %v", err)
+		}
+		if stored != confirmed {
+			t.Fatalf("confirmation stored = %t, want %t", stored, confirmed)
+		}
+	}
+
+	rows, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM segments WHERE name LIKE '%`+suffix+`' ORDER BY name`, viewerID, 10)
+	if err != nil {
+		t.Fatalf("ExecuteSQL: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("visible segments = %d, want 2", len(rows))
+	}
+	for column, value := range rows[0] {
+		switch column {
+		case "id", "name", "created_at":
+			continue
+		}
+		if !reflect.DeepEqual(value, rows[1][column]) {
+			t.Errorf("column %s tells the segments apart: %v and %v", column, value, rows[1][column])
+		}
+	}
+	if _, _, err := agent.ExecuteSQL(ctx, `SELECT * FROM segment_zone_confirmations`, viewerID, 10); err == nil {
+		t.Error("segment_zone_confirmations is readable")
 	}
 }
 

@@ -119,45 +119,23 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 		return nil, err
 	}
 
-	var s model.Segment
-	var scannedPredicatesJSON []byte
-	err = tx.QueryRow(ctx, `
+	s, err := scanCreatedSegment(tx.QueryRow(ctx, `
 			INSERT INTO segments (
 				created_by, name, description, sport_group, segment_type,
 				segment_type_meta, source_activity_id, terrain_type, climb_type,
 				elevation_kind, visibility, access_scope_id, allowed_predicates,
-				bidirectional, course_kind, source_activity_publish_confirmed_at,
-				source_activity_publish_confirmed_by
+				bidirectional, course_kind
 			)
 			VALUES (
 				$1, $2, $3, $4, 'standard',
 				'{}'::jsonb, $5, 'standard', 'standard',
 				'flat', $6, $7, $8,
-				false, 'checkpoint_sequence',
-				CASE WHEN $5::uuid IS NOT NULL AND $6 IN ('public', 'shared') AND $9 THEN NOW() ELSE NULL END,
-				CASE WHEN $5::uuid IS NOT NULL AND $6 IN ('public', 'shared') AND $9 THEN $1::uuid ELSE NULL END
+				false, 'checkpoint_sequence'
 			)
-		RETURNING id, created_by, name, description, sport_group,
-		          allowed_predicates, segment_type, segment_type_meta,
-		          source_activity_id, osm_lift_id, distance_m, elevation_gain_m,
-		          effort_count, athlete_count, visibility, access_scope_id,
-		          route_hash, created_at, terrain_type, climb_type,
-		          elevation_kind, bidirectional, course_kind
-		`, userID, input.Name, input.Description, sportGroup, input.SourceActivityID,
-		visibility, input.AccessScopeID, allowedPredicatesJSON, input.SourceActivityPublishConfirmed).Scan(
-		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
-		&scannedPredicatesJSON, &s.SegmentType, &s.SegmentTypeMeta,
-		&s.SourceActivityID, &s.OsmLiftID, &s.DistanceM, &s.ElevationGainM,
-		&s.EffortCount, &s.AthleteCount, &s.Visibility, &s.AccessScopeID,
-		&s.RouteHash, &s.CreatedAt, &s.TerrainType, &s.ClimbType,
-		&s.ElevationKind, &s.Bidirectional, &s.CourseKind,
-	)
+		RETURNING `+createdSegmentColumns, userID, input.Name, input.Description, sportGroup, input.SourceActivityID,
+		visibility, input.AccessScopeID, allowedPredicatesJSON))
 	if err != nil {
 		return nil, fmt.Errorf("insert checkpoint segment: %w", err)
-	}
-	s.AllowedPredicates, err = decodeSegmentPredicates(scannedPredicatesJSON)
-	if err != nil {
-		return nil, fmt.Errorf("decode checkpoint segment predicates: %w", err)
 	}
 
 	var versionID string
@@ -185,12 +163,8 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 	}
 	s.TrackGeoJSON = &returnedTrackGeoJSON
 	if input.SourceActivityID != nil && (visibility == "public" || visibility == "shared") && input.SourceActivityPublishConfirmed {
-		if _, err := tx.Exec(ctx, `
-			UPDATE segments
-			SET source_activity_publish_confirmed_segment_version_id = $2
-			WHERE id = $1
-		`, s.ID, versionID); err != nil {
-			return nil, fmt.Errorf("store checkpoint source activity publish confirmation version: %w", err)
+		if err := recordSegmentZoneConfirmationTx(ctx, tx, s.ID, versionID, userID); err != nil {
+			return nil, err
 		}
 	}
 
@@ -223,7 +197,7 @@ func createCheckpointCourseTx(ctx context.Context, tx pgx.Tx, userID string, inp
 	}
 	s.Controls = controls
 	s.ControlSummary = checkpointControlSummary(controls)
-	return &s, nil
+	return s, nil
 }
 
 func (db *DB) GetCheckpointControls(ctx context.Context, segmentVersionID string) ([]model.CheckpointControl, error) {

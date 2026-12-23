@@ -227,9 +227,6 @@ func (db *DB) ArchiveTargetCollection(ctx context.Context, userID, id string) er
 	if err := rebuildTargetCollectionSummaryTx(ctx, tx, id); err != nil {
 		return err
 	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "collection", id); err != nil {
-		return err
-	}
 	return tx.Commit(ctx)
 }
 
@@ -276,32 +273,58 @@ func (db *DB) GetTargetCollectionWithAccess(ctx context.Context, userID, id stri
 
 func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTargetCollectionsParams) ([]model.TargetCollectionSummary, error) {
 	args, where := targetCollectionVisibilityWhere("s", params)
-	query := `
-		SELECT collection_id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
-		       name, collection_kind, visibility, access_scope_id,
-		       CASE WHEN bounds IS NULL THEN NULL ELSE ST_AsGeoJSON(bounds)::text END,
-		       owner_member_count, public_member_count,
-		       owner_counts_by_kind, owner_counts_by_role,
-		       public_counts_by_kind, public_counts_by_role,
-		       ` + governanceEffectivePermissionsSQL("collection", "s.collection_id", "$1::uuid") + `,
-		       updated_at, archived_at
+	page := `
+		SELECT s.*
 		FROM target_collection_summary_projection s
 		WHERE s.archived_at IS NULL
 		  AND ` + where
 	if len(params.CollectionKinds) > 0 {
 		args = append(args, params.CollectionKinds)
-		query += fmt.Sprintf(" AND s.collection_kind = ANY($%d::text[])", len(args))
+		page += fmt.Sprintf(" AND s.collection_kind = ANY($%d::text[])", len(args))
 	}
 	if strings.TrimSpace(params.Search) != "" {
 		args = append(args, "%"+strings.TrimSpace(params.Search)+"%")
-		query += fmt.Sprintf(" AND s.name ILIKE $%d", len(args))
+		page += fmt.Sprintf(" AND s.name ILIKE $%d", len(args))
 	}
 	if params.BBox != nil {
 		args = append(args, params.BBox.MinLon, params.BBox.MinLat, params.BBox.MaxLon, params.BBox.MaxLat)
-		query += fmt.Sprintf(" AND s.bounds && ST_MakeEnvelope($%d, $%d, $%d, $%d, 4326)", len(args)-3, len(args)-2, len(args)-1, len(args))
+		page += fmt.Sprintf(" AND s.bounds && ST_MakeEnvelope($%d, $%d, $%d, $%d, 4326)", len(args)-3, len(args)-2, len(args)-1, len(args))
 	}
-	query += fmt.Sprintf(" ORDER BY s.updated_at DESC, s.collection_id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	page += fmt.Sprintf(" ORDER BY s.updated_at DESC, s.collection_id DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	args = append(args, targetLimit(params.Limit), targetOffset(params.Offset))
+
+	// Members change their visibility on their own, so public counts are not
+	// stored but counted for the collections of this page.
+	query := `
+		SELECT s.collection_id, s.owner_user_id, s.lifecycle_owner_kind, s.lifecycle_owner_ref,
+		       s.name, s.collection_kind, s.visibility, s.access_scope_id,
+		       CASE WHEN s.bounds IS NULL THEN NULL ELSE ST_AsGeoJSON(s.bounds)::text END,
+		       s.owner_member_count, pub.member_count,
+		       s.owner_counts_by_kind, s.owner_counts_by_role,
+		       pub.counts_by_kind, pub.counts_by_role,
+		       ` + governanceEffectivePermissionsSQL("collection", "s.collection_id", "$1::uuid") + `,
+		       s.updated_at, s.archived_at
+		FROM (` + page + `) s
+		CROSS JOIN LATERAL (
+			WITH members AS MATERIALIZED (
+				SELECT m.member_kind, COALESCE(NULLIF(m.role, ''), 'member') AS role_key
+				FROM target_collection_members m
+				WHERE m.collection_id = s.collection_id
+				  AND m.removed_at IS NULL
+				  AND ` + publicCollectionMemberSQL("m") + `
+			)
+			SELECT
+				(SELECT COUNT(*)::int FROM members) AS member_count,
+				(
+					SELECT COALESCE(jsonb_object_agg(member_kind, n ORDER BY member_kind), '{}'::jsonb)
+					FROM (SELECT member_kind, COUNT(*)::int AS n FROM members GROUP BY member_kind) kinds
+				) AS counts_by_kind,
+				(
+					SELECT COALESCE(jsonb_object_agg(role_key, n ORDER BY role_key), '{}'::jsonb)
+					FROM (SELECT role_key, COUNT(*)::int AS n FROM members GROUP BY role_key) roles
+				) AS counts_by_role
+		) pub
+		ORDER BY s.updated_at DESC, s.collection_id DESC`
 
 	rows, err := db.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -326,6 +349,27 @@ func (db *DB) ListTargetCollections(ctx context.Context, params model.ListTarget
 		out = append(out, summary)
 	}
 	return out, rows.Err()
+}
+
+// publicCollectionMemberSQL reports whether everyone who may see the collection
+// may also see this member. alias names a target_collection_members row.
+func publicCollectionMemberSQL(alias string) string {
+	return strings.ReplaceAll(`(m.membership_visibility <> 'owner_only' AND CASE m.member_kind
+		WHEN 'place' THEN EXISTS (SELECT 1 FROM target_places p WHERE p.id = m.member_id AND p.visibility = 'public' AND p.archived_at IS NULL)
+		WHEN 'region' THEN EXISTS (SELECT 1 FROM target_regions r WHERE r.id = m.member_id AND r.visibility = 'public' AND r.archived_at IS NULL)
+		WHEN 'collection' THEN EXISTS (SELECT 1 FROM target_collections c WHERE c.id = m.member_id AND c.visibility = 'public' AND c.archived_at IS NULL)
+		WHEN 'course' THEN EXISTS (SELECT 1 FROM segments s WHERE s.id = m.member_id AND s.visibility = 'public')
+		WHEN 'route_publication' THEN EXISTS (
+			SELECT 1
+			FROM route_course_publications rcp
+			JOIN segments s ON s.id = rcp.course_segment_id
+			WHERE rcp.id = m.member_id
+			  AND rcp.retired_at IS NULL
+			  AND s.visibility = 'public'
+		)
+		WHEN 'external_ref' THEN m.membership_visibility = 'public_safe'
+		ELSE false
+	END)`, "m.", alias+".")
 }
 
 func (db *DB) AddTargetCollectionMember(ctx context.Context, userID, collectionID string, input model.TargetCollectionMemberCreate) (*model.TargetCollectionMember, error) {
@@ -389,9 +433,6 @@ func (db *DB) AddTargetCollectionMember(ctx context.Context, userID, collectionI
 		return nil, err
 	}
 	if err := rebuildTargetCollectionSummaryTx(ctx, tx, collectionID); err != nil {
-		return nil, err
-	}
-	if err := rebuildCollectionsForMemberSourceTx(ctx, tx, "collection", collectionID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -531,26 +572,31 @@ func rebuildTargetCollectionMemberReverseIndexTx(ctx context.Context, tx pgx.Tx,
 }
 
 func rebuildCollectionsForMemberSourceTx(ctx context.Context, tx pgx.Tx, memberKind, memberID string) error {
-	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT collection_id
+	return rebuildTargetCollectionSummariesTx(ctx, tx, `id IN (
+		SELECT collection_id
 		FROM target_collection_member_reverse_index
 		WHERE member_kind = $1
 		  AND member_id = $2
-	`, memberKind, memberID)
+	)`, memberKind, memberID)
+}
+
+// RebuildOwnedTargetCollectionSummariesTx rebuilds the summaries of all
+// collections of a user.
+func RebuildOwnedTargetCollectionSummariesTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	return rebuildTargetCollectionSummariesTx(ctx, tx, `owner_user_id = $1`, userID)
+}
+
+// rebuildTargetCollectionSummariesTx rebuilds the summaries of the collections
+// that match the condition, in ID order so that transactions do not block each
+// other.
+func rebuildTargetCollectionSummariesTx(ctx context.Context, tx pgx.Tx, condition string, args ...any) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM target_collections WHERE `+condition+` ORDER BY id`, args...)
 	if err != nil {
-		return fmt.Errorf("load affected collections: %w", err)
+		return fmt.Errorf("load collections to rebuild: %w", err)
 	}
-	defer rows.Close()
-	var collectionIDs []string
-	for rows.Next() {
-		var collectionID string
-		if err := rows.Scan(&collectionID); err != nil {
-			return err
-		}
-		collectionIDs = append(collectionIDs, collectionID)
-	}
-	if err := rows.Err(); err != nil {
-		return err
+	collectionIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("load collections to rebuild: %w", err)
 	}
 	for _, collectionID := range collectionIDs {
 		if err := rebuildTargetCollectionSummaryTx(ctx, tx, collectionID); err != nil {
@@ -560,6 +606,8 @@ func rebuildCollectionsForMemberSourceTx(ctx context.Context, tx pgx.Tx, memberK
 	return nil
 }
 
+// rebuildTargetCollectionSummaryTx stores what depends on the collection, its
+// membership and the outline of its public places and regions.
 func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collectionID string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM target_collection_summary_projection WHERE collection_id = $1`, collectionID); err != nil {
 		return fmt.Errorf("delete collection summary projection: %w", err)
@@ -574,61 +622,16 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 		member_geoms AS (
 			SELECT p.geom
 			FROM active_members m
-			JOIN target_places p ON m.member_kind = 'place' AND p.id = m.member_id AND p.archived_at IS NULL
-			WHERE m.membership_visibility <> 'owner_only'
-			  AND p.visibility = 'public'
+			JOIN target_places p ON m.member_kind = 'place' AND p.id = m.member_id
+			WHERE `+publicCollectionMemberSQL("m")+`
 			UNION ALL
 			SELECT r.geom
 			FROM active_members m
-			JOIN target_regions r ON m.member_kind = 'region' AND r.id = m.member_id AND r.archived_at IS NULL
-			WHERE m.membership_visibility <> 'owner_only'
-			  AND r.visibility = 'public'
+			JOIN target_regions r ON m.member_kind = 'region' AND r.id = m.member_id
+			WHERE `+publicCollectionMemberSQL("m")+`
 		),
 			member_counts AS (
-				SELECT
-					COUNT(*)::int AS owner_member_count,
-					COUNT(*) FILTER (
-						WHERE membership_visibility <> 'owner_only'
-						  AND (
-							(member_kind = 'place' AND EXISTS (SELECT 1 FROM target_places p WHERE p.id = member_id AND p.visibility = 'public' AND p.archived_at IS NULL))
-							OR (member_kind = 'region' AND EXISTS (SELECT 1 FROM target_regions r WHERE r.id = member_id AND r.visibility = 'public' AND r.archived_at IS NULL))
-							OR (member_kind = 'collection' AND EXISTS (SELECT 1 FROM target_collections c WHERE c.id = member_id AND c.visibility = 'public' AND c.archived_at IS NULL))
-							OR (member_kind = 'course' AND EXISTS (SELECT 1 FROM segments s WHERE s.id = member_id AND s.visibility = 'public'))
-							OR (member_kind = 'route_publication' AND EXISTS (
-								SELECT 1
-								FROM route_course_publications rcp
-								JOIN segments s ON s.id = rcp.course_segment_id
-								WHERE rcp.id = member_id
-								  AND rcp.retired_at IS NULL
-								  AND s.visibility = 'public'
-							))
-							OR (member_id IS NULL AND membership_visibility = 'public_safe')
-						  )
-					)::int AS public_member_count
-				FROM active_members
-			),
-			member_visibility AS (
-				SELECT
-					m.*,
-					(
-						m.membership_visibility <> 'owner_only'
-						AND (
-							(m.member_kind = 'place' AND EXISTS (SELECT 1 FROM target_places p WHERE p.id = m.member_id AND p.visibility = 'public' AND p.archived_at IS NULL))
-							OR (m.member_kind = 'region' AND EXISTS (SELECT 1 FROM target_regions r WHERE r.id = m.member_id AND r.visibility = 'public' AND r.archived_at IS NULL))
-							OR (m.member_kind = 'collection' AND EXISTS (SELECT 1 FROM target_collections c WHERE c.id = m.member_id AND c.visibility = 'public' AND c.archived_at IS NULL))
-							OR (m.member_kind = 'course' AND EXISTS (SELECT 1 FROM segments s WHERE s.id = m.member_id AND s.visibility = 'public'))
-							OR (m.member_kind = 'route_publication' AND EXISTS (
-								SELECT 1
-								FROM route_course_publications rcp
-								JOIN segments s ON s.id = rcp.course_segment_id
-								WHERE rcp.id = m.member_id
-								  AND rcp.retired_at IS NULL
-								  AND s.visibility = 'public'
-							))
-							OR (m.member_id IS NULL AND m.membership_visibility = 'public_safe')
-						)
-					) AS public_visible
-				FROM active_members m
+				SELECT COUNT(*)::int AS owner_member_count FROM active_members
 			),
 			owner_counts_by_kind AS (
 				SELECT COALESCE(jsonb_object_agg(member_kind, member_count ORDER BY member_kind), '{}'::jsonb) AS counts
@@ -646,24 +649,6 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 					GROUP BY COALESCE(NULLIF(role, ''), 'member')
 				) grouped
 			),
-			public_counts_by_kind AS (
-				SELECT COALESCE(jsonb_object_agg(member_kind, member_count ORDER BY member_kind), '{}'::jsonb) AS counts
-				FROM (
-					SELECT member_kind, COUNT(*)::int AS member_count
-					FROM member_visibility
-					WHERE public_visible
-					GROUP BY member_kind
-				) grouped
-			),
-			public_counts_by_role AS (
-				SELECT COALESCE(jsonb_object_agg(role_key, member_count ORDER BY role_key), '{}'::jsonb) AS counts
-				FROM (
-					SELECT COALESCE(NULLIF(role, ''), 'member') AS role_key, COUNT(*)::int AS member_count
-					FROM member_visibility
-					WHERE public_visible
-					GROUP BY COALESCE(NULLIF(role, ''), 'member')
-				) grouped
-			),
 			bounds AS (
 				SELECT CASE WHEN COUNT(*) = 0 THEN NULL ELSE ST_Envelope(ST_Collect(geom)) END AS geom
 				FROM member_geoms
@@ -671,24 +656,21 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 			INSERT INTO target_collection_summary_projection (
 				collection_id, owner_user_id, lifecycle_owner_kind, lifecycle_owner_ref,
 				name, collection_kind, visibility, access_scope_id, bounds,
-				owner_member_count, public_member_count,
+				owner_member_count,
 				owner_counts_by_kind, owner_counts_by_role,
-				public_counts_by_kind, public_counts_by_role,
 				updated_at, archived_at
 			)
 			SELECT
 				c.id, c.owner_user_id, c.lifecycle_owner_kind, c.lifecycle_owner_ref,
 				c.name, c.collection_kind, c.visibility, c.access_scope_id, b.geom,
-				COALESCE(mc.owner_member_count, 0), COALESCE(mc.public_member_count, 0),
-				ock.counts, ocr.counts, pck.counts, pcr.counts,
+				mc.owner_member_count,
+				ock.counts, ocr.counts,
 				c.updated_at, c.archived_at
 			FROM target_collections c
 			CROSS JOIN bounds b
 			CROSS JOIN member_counts mc
 			CROSS JOIN owner_counts_by_kind ock
 			CROSS JOIN owner_counts_by_role ocr
-			CROSS JOIN public_counts_by_kind pck
-			CROSS JOIN public_counts_by_role pcr
 			WHERE c.id = $1
 			  AND c.archived_at IS NULL
 			ON CONFLICT (collection_id) DO UPDATE SET
@@ -701,11 +683,8 @@ func rebuildTargetCollectionSummaryTx(ctx context.Context, tx pgx.Tx, collection
 			access_scope_id = EXCLUDED.access_scope_id,
 				bounds = EXCLUDED.bounds,
 				owner_member_count = EXCLUDED.owner_member_count,
-				public_member_count = EXCLUDED.public_member_count,
 				owner_counts_by_kind = EXCLUDED.owner_counts_by_kind,
 				owner_counts_by_role = EXCLUDED.owner_counts_by_role,
-				public_counts_by_kind = EXCLUDED.public_counts_by_kind,
-				public_counts_by_role = EXCLUDED.public_counts_by_role,
 				updated_at = EXCLUDED.updated_at,
 				archived_at = EXCLUDED.archived_at
 	`, collectionID); err != nil {
@@ -807,22 +786,14 @@ func (db *DB) listTargetCollectionMembers(ctx context.Context, collectionID, use
 		           )
 		           WHEN m.member_kind = 'course' THEN (
 		               course.id IS NOT NULL
-		               AND (
-		                   course.visibility = 'public'
-		                   OR course.created_by = $2::uuid
-		                   OR (course.visibility = 'shared' AND course.access_scope_id = ANY($3::uuid[]))
-		                   OR `+governanceTargetVisibleSQL("'course'", "course.id", "$2::uuid")+`
-		               )
+		               AND `+readableSegmentSQL("course", "$2::uuid", "false", "$3::uuid[]")+`
 		           )
 		           WHEN m.member_kind = 'route_publication' THEN (
 		               publication.id IS NOT NULL
 		               AND publication.retired_at IS NULL
 		               AND (
 		                   publication.actor_user_id = $2::uuid
-		                   OR publication_course.visibility = 'public'
-		                   OR publication_course.created_by = $2::uuid
-		                   OR (publication_course.visibility = 'shared' AND publication_course.access_scope_id = ANY($3::uuid[]))
-		                   OR `+governanceTargetVisibleSQL("'course'", "publication_course.id", "$2::uuid")+`
+		                   OR `+readableSegmentSQL("publication_course", "$2::uuid", "false", "$3::uuid[]")+`
 		               )
 		           )
 		           WHEN m.member_kind = 'privacy_zone' THEN privacy_zone.id IS NOT NULL
@@ -830,16 +801,7 @@ func (db *DB) listTargetCollectionMembers(ctx context.Context, collectionID, use
 		           WHEN m.member_kind = 'external_ref' THEN m.membership_visibility = 'public_safe'
 		           ELSE false
 		       END, false) AS viewer_visible,
-		       COALESCE(CASE
-		           WHEN m.membership_visibility = 'owner_only' THEN false
-		           WHEN m.member_id IS NULL THEN m.membership_visibility = 'public_safe'
-		           WHEN m.member_kind IN ('place', 'region') THEN obj.object_id IS NOT NULL AND obj.visibility = 'public'
-		           WHEN m.member_kind = 'collection' THEN child.collection_id IS NOT NULL AND child.visibility = 'public'
-		           WHEN m.member_kind = 'course' THEN course.id IS NOT NULL AND course.visibility = 'public'
-		           WHEN m.member_kind = 'route_publication' THEN publication.id IS NOT NULL AND publication.retired_at IS NULL AND publication_course.visibility = 'public'
-		           WHEN m.member_kind = 'external_ref' THEN m.membership_visibility = 'public_safe'
-		           ELSE false
-		       END, false) AS public_visible
+		       `+publicCollectionMemberSQL("m")+` AS public_visible
 		FROM target_collection_members m
 		LEFT JOIN target_object_search_projection obj
 		  ON m.member_kind IN ('place', 'region')
@@ -956,14 +918,9 @@ func targetCourseVisible(ctx context.Context, db *DB, id, userID string, visible
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM segments
-			WHERE id = $1
-			  AND (
-				visibility = 'public'
-				OR created_by = $2::uuid
-				OR (visibility = 'shared' AND access_scope_id = ANY($3::uuid[]))
-				OR `+governanceTargetVisibleSQL("'course'", "id", "$2::uuid")+`
-			  )
+			FROM segments s
+			WHERE s.id = $1
+			  AND `+readableSegmentSQL("s", "$2::uuid", "false", "$3::uuid[]")+`
 		)
 	`, id, userArg, visibleScopes).Scan(&exists); err != nil {
 		return false, err
@@ -986,10 +943,7 @@ func targetRoutePublicationVisible(ctx context.Context, db *DB, id, userID strin
 			  AND rcp.retired_at IS NULL
 			  AND (
 				rcp.actor_user_id = $2::uuid
-				OR s.visibility = 'public'
-				OR s.created_by = $2::uuid
-				OR (s.visibility = 'shared' AND s.access_scope_id = ANY($3::uuid[]))
-				OR `+governanceTargetVisibleSQL("'course'", "s.id", "$2::uuid")+`
+				OR `+readableSegmentSQL("s", "$2::uuid", "false", "$3::uuid[]")+`
 			  )
 		)
 	`, id, userArg, visibleScopes).Scan(&exists); err != nil {

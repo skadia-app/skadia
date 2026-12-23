@@ -177,6 +177,22 @@ describe('SegmentDetailPage publish privacy gate', () => {
     })
   })
 
+  it('publishes a shared segment and shows why the server refuses', async () => {
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ visibility: 'shared', access_scope_id: 'scope-1' }))
+    mocks.publishSegment.mockRejectedValueOnce(new ApiError(422, '', { detail: 'nicht erlaubt' }))
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    const question = mocks.openModal.mock.calls.at(-1)?.[0]
+    question.buttons.find((button: { label: string }) => button.label === 'Veröffentlichen')?.onClick()
+
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Veröffentlichung fehlgeschlagen', message: 'nicht erlaubt' }),
+      ),
+    )
+  })
+
   it('exposes supported edit and delete actions for checkpoint courses', async () => {
     mocks.fetchSegment.mockResolvedValue(
       segmentFixture({

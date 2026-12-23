@@ -314,6 +314,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Reason the server gives for refusing a request; undefined for other failures. */
+export function refusalDetail(error: unknown): string | undefined {
+  if (!(error instanceof ApiError) || error.status >= 500) return undefined
+  const detail = error.json?.detail ?? error.json?.message
+  return typeof detail === 'string' && detail !== '' ? detail : undefined
+}
+
 /** Build an ApiError from a non-ok fetch Response, parsing JSON when possible. */
 async function apiErrorFromResponse(res: Response): Promise<ApiError> {
   const text = await res.text()

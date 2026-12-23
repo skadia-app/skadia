@@ -64,6 +64,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The chat assistant no longer stores health values for a day in the future or before 1900.
 - One date range applies to all charts of the health tab. Charts without data take one line, sleep is shown as hours and minutes, and days are written in your language.
 - Daily health summaries have the new fields `resting_heart_rate_7d_avg` and `resting_heart_rate_origin`. On days without a measured resting heart rate, the training load uses the seven-day average before the value of the profile.
+- Visibility and sharing of a segment can be changed without a new version, so it keeps its leaderboard. This also works for checkpoint courses. `PUT /api/v1/segments/{id}` accepts `visibility` and `access_scope_id` without `new_version`, and values that equal the stored ones no longer count as a change.
 
 ### Removed
 
@@ -170,6 +171,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Insights show unusual values of resting heart rate, HRV, sleep score and SpO₂ with their usual range, newest first, and correlations between sleep, HRV and training load. Before, both lists always stayed empty.
 - The training load projection, trend changes and the chat assistant use the load over all sports instead of mixing it with the values of single sports.
 - The HRV analysis also shows seven-day averages that only device files contain and draws the baseline range at the right height, and the tabs of the analysis pages can be scrolled on narrow screens instead of running under the filter button.
+- The name and description of a segment can be saved in the edit dialog without creating a new version, and a description can be removed. The dialog also keeps the surface of standard and lap segments, saves other changes and closes before it asks to publish, and can publish a shared segment.
+- Restoring an earlier state of a segment keeps its current visibility.
+- The number of public entries in a collection is always current, also after a segment, a course from a route or a collection in it changes its visibility or is deleted.
+- A new version of a course published from a route is matched by the type and sports of that route instead of those of the version before it.
+- `POST /api/v1/segments` returns the stored `bidirectional` and `course_kind` of the new segment.
 
 ### Security
 
@@ -182,6 +188,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Uploaded exports now use the shared ownership rules for the signed-in account.
 - The second part of a split activity now takes over the hidden map, the visibility of individual values and the exclusions from heatmap and statistics from the original. Parts split earlier keep their settings, so check them if you had limited the original.
 - An activity you excluded from the heatmap stays excluded when its recording is imported again, a multisport activity is recalculated, you choose the sport for several recordings of the same activity or for a merged recording, or you switch “virtual” on and off while editing. If you mark a virtual activity as not virtual, it returns to the heatmap. If a new import turns a virtual activity into a real one, it stays excluded until you lift the exclusion yourself.
+- Sharing a segment asks for the same confirmation as publishing it when its source activity crosses an active privacy zone. The confirmation is stored apart from the segment and holds for one request, so Skadia asks again the next time. `PUT /api/v1/segments/{id}` returns `409` without it and accepts `privacy_zone_confirmed`.
 
 ---
 

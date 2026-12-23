@@ -386,6 +386,48 @@ func TestCollectionSummaryInvalidatesWhenMemberChanges(t *testing.T) {
 	}
 }
 
+func TestCollectionCountsFollowMemberCollections(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	ctx := t.Context()
+	viewerID := insertObjectAccessTestUser(t, db)
+	parent := createTargetCollectionFixture(t, db, ownerID, "count parent", "public", nil)
+	child := createTargetCollectionFixture(t, db, ownerID, "count child", "public", nil)
+	addTargetCollectionMemberFixture(t, db, ownerID, parent.ID, "collection", child.ID, "member")
+
+	for _, step := range []struct {
+		visibility string
+		want       int
+	}{{"public", 1}, {"private", 0}, {"public", 1}} {
+		if _, err := db.UpdateTargetCollection(ctx, ownerID, child.ID, model.TargetCollectionUpdate{Visibility: &step.visibility}); err != nil {
+			t.Fatalf("UpdateTargetCollection: %v", err)
+		}
+		// Others see the public count as the number of entries.
+		summaries, err := db.ListTargetCollections(ctx, model.ListTargetCollectionsParams{UserID: viewerID, Search: "count parent", Limit: 500})
+		if err != nil {
+			t.Fatalf("ListTargetCollections: %v", err)
+		}
+		summary := findTargetCollectionSummary(t, summaries, parent.ID)
+		if summary.OwnerMemberCount != step.want || summary.PublicMemberCount != step.want {
+			t.Errorf("child %s: entries %d, public %d, want %d", step.visibility, summary.OwnerMemberCount, summary.PublicMemberCount, step.want)
+		}
+		wantKinds := map[string]int{}
+		if step.want > 0 {
+			wantKinds["collection"] = step.want
+		}
+		assertCollectionCountMap(t, summary.PublicCountsByKind, wantKinds)
+	}
+	if err := db.ArchiveTargetCollection(ctx, ownerID, child.ID); err != nil {
+		t.Fatalf("ArchiveTargetCollection: %v", err)
+	}
+	summaries, err := db.ListTargetCollections(ctx, model.ListTargetCollectionsParams{UserID: viewerID, Search: "count parent", Limit: 500})
+	if err != nil {
+		t.Fatalf("ListTargetCollections: %v", err)
+	}
+	if got := findTargetCollectionSummary(t, summaries, parent.ID).PublicMemberCount; got != 0 {
+		t.Errorf("child archived: public members = %d, want 0", got)
+	}
+}
+
 func TestCollectionRejectsRecursiveMembershipDepth(t *testing.T) {
 	db, ownerID := segmentPRTestDB(t)
 	ctx := context.Background()

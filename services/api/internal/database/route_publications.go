@@ -446,23 +446,27 @@ func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, 
 	`, segmentID, trackGeoJSON, input.ActorUserID).Scan(&versionID); err != nil {
 		return "", nil, fmt.Errorf("insert route-derived course version: %w", err)
 	}
+	if err := setSegmentAccessTx(ctx, tx, []string{segmentID}, input.Visibility, input.AccessScopeID); err != nil {
+		return "", nil, err
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE segments
 		SET name = $2,
 		    description = $3,
 		    segment_type = $4,
-		    visibility = $5,
-		    access_scope_id = $6,
-		    route_hash = $7,
-		    distance_m = $8,
-		    elevation_gain_m = $9,
-		    sport_group = $10,
-		    allowed_predicates = $11
+		    route_hash = $5,
+		    distance_m = $6,
+		    elevation_gain_m = $7,
+		    sport_group = $8,
+		    allowed_predicates = $9
 		WHERE id = $1
-	`, segmentID, input.Snapshot.RouteName, input.Snapshot.RouteDescription, segmentType, input.Visibility,
-		input.AccessScopeID, input.Snapshot.GeometryHash, input.Snapshot.TotalDistanceM, input.Snapshot.TotalElevationGain,
+	`, segmentID, input.Snapshot.RouteName, input.Snapshot.RouteDescription, segmentType,
+		input.Snapshot.GeometryHash, input.Snapshot.TotalDistanceM, input.Snapshot.TotalElevationGain,
 		segmentSportGroupFromPredicates(predicates), predicatesJSON); err != nil {
 		return "", nil, fmt.Errorf("update route-derived course segment: %w", err)
+	}
+	if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
+		return "", nil, err
 	}
 	trustedEvidence := map[string]any(nil)
 	if strings.TrimSpace(continueFromVersionID) != "" {
@@ -475,9 +479,6 @@ func (db *DB) CreateRouteDerivedCourseVersionTx(ctx context.Context, tx pgx.Tx, 
 		return "", nil, err
 	}
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, segmentID); err != nil {
-		return "", nil, err
-	}
-	if err := syncPublishedCourseProjectionAccessTx(ctx, tx, segmentID); err != nil {
 		return "", nil, err
 	}
 	return versionID, trustedEvidence, nil
@@ -799,23 +800,6 @@ func validateRoutePublicationPrivacyGateTx(ctx context.Context, tx pgx.Tx, snaps
 	}
 	if needsOwnerConfirmation && ownerApprovedAt == nil {
 		return fmt.Errorf("%w: %s privacy review requires owner confirmation", ErrRoutePublicationValidation, visibility)
-	}
-	return nil
-}
-
-func syncPublishedCourseProjectionAccessTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	_, err := tx.Exec(ctx, `
-		UPDATE route_course_profile_projection p
-		SET visibility = s.visibility,
-		    access_scope_id = s.access_scope_id,
-		    generated_at = NOW()
-		FROM segments s
-		WHERE p.subject_kind = 'published_course'
-		  AND p.subject_id = s.id
-		  AND s.id = $1
-	`, segmentID)
-	if err != nil {
-		return fmt.Errorf("sync published course projection access: %w", err)
 	}
 	return nil
 }

@@ -349,28 +349,90 @@ func TestPublishSegmentFromPrivacyZoneSourceRequiresCurrentVersionConfirmation_D
 	if !published {
 		t.Fatal("publish with confirmation returned published=false")
 	}
-	var confirmedVersionID, activeVersionID *string
-	if err := pool.QueryRow(context.Background(), `
-		SELECT s.source_activity_publish_confirmed_segment_version_id::text, sv.id::text
-		FROM segments s
-		JOIN LATERAL (
-			SELECT id
-			FROM segment_versions
-			WHERE segment_id = s.id
-			  AND matching_contract_key = 'course_gps_v1'
-			  AND matching_contract_version = 1
-			  AND validity_basis <> 'rollback_retired'
-			  AND (valid_from_at IS NULL OR valid_from_at <= NOW())
-			  AND (valid_until_at IS NULL OR NOW() < valid_until_at)
-			ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC, version_number DESC
-			LIMIT 1
-		) sv ON true
-		WHERE s.id = $1
-	`, seg.ID).Scan(&confirmedVersionID, &activeVersionID); err != nil {
-		t.Fatalf("load publish confirmation version: %v", err)
+	assertSourceActivityPublishConfirmationStored(t, pool, seg.ID, userID)
+}
+
+func TestSharingSegmentAsksForZoneConfirmationEachTime_DB(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	r := chi.NewRouter()
+	r.Post("/api/v1/segments", h.CreateSegment)
+	r.Put("/api/v1/segments/{id}", h.UpdateSegment)
+	shutdown.Shutdown(time.Millisecond)
+	t.Cleanup(shutdown.Reset)
+
+	userID := insertTestUser(t, pool)
+	viewerID := insertTestUser(t, pool)
+	pts := [][2]float64{{49.0000, 8.0000}, {49.0010, 8.0010}}
+	actID := insertActivityWithTrack(t, h.DB, userID, "cycling", "LINESTRING(8 49, 8.001 49.001)", pts)
+	insertActivePrivacyZone(t, pool, userID, "POINT(8 49)", 100)
+	scope, err := h.DB.CreateObjectAccessScope(t.Context(), model.ObjectAccessScopeInput{
+		OwnerUserID: userID, CreatedBy: userID, ScopeKind: "manual",
+		Grants: []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &viewerID}},
+	})
+	if err != nil {
+		t.Fatalf("CreateObjectAccessScope: %v", err)
 	}
-	if confirmedVersionID == nil || activeVersionID == nil || *confirmedVersionID != *activeVersionID {
-		t.Fatalf("confirmed version = %v, active version = %v", confirmedVersionID, activeVersionID)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM object_access_scopes WHERE id = $1`, scope.ID)
+	})
+
+	for name, geometry := range map[string]string{
+		"line": `"segment_type":"standard","geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[8,49],[8.001,49.001]]}"`,
+		"checkpoints": `"course_kind":"checkpoint_sequence","controls":[
+			{"sequence_index":0,"role":"start","primitive":"point","geometry_shape":"point","geometry":{"type":"Point","coordinates":[8,49]},"hit_radius_m":30,"required":true},
+			{"sequence_index":1,"role":"finish","primitive":"point","geometry_shape":"point","geometry":{"type":"Point","coordinates":[8.001,49.001]},"hit_radius_m":30,"required":true}
+		]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := performSegmentRequest(t, r, http.MethodPost, "/api/v1/segments",
+				`{"name":"zone `+name+`","sport_group":"bike","visibility":"private","source_activity_id":"`+actID+`",`+geometry+`}`, userID)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create status = %d, body: %s", rec.Code, rec.Body.String())
+			}
+			var seg model.Segment
+			if err := json.Unmarshal(rec.Body.Bytes(), &seg); err != nil {
+				t.Fatalf("unmarshal segment: %v", err)
+			}
+			setAccess := func(step, body string, wantStatus int, wantVisibility string) {
+				t.Helper()
+				rec := performSegmentRequest(t, r, http.MethodPut, "/api/v1/segments/"+seg.ID, body, userID)
+				var visibility string
+				if err := pool.QueryRow(t.Context(), `SELECT visibility FROM segments WHERE id = $1`, seg.ID).Scan(&visibility); err != nil {
+					t.Fatalf("load visibility: %v", err)
+				}
+				if rec.Code != wantStatus || visibility != wantVisibility {
+					t.Fatalf("%s: status %d, segment %s, want %d and %s; body: %s", step, rec.Code, visibility, wantStatus, wantVisibility, rec.Body.String())
+				}
+			}
+			share := `{"visibility":"shared","access_scope_id":"` + scope.ID + `"}`
+			shareConfirmed := `{"visibility":"shared","access_scope_id":"` + scope.ID + `","privacy_zone_confirmed":true}`
+			withdraw := `{"visibility":"private"}`
+			publish := func(step string, confirmed bool, wantErr error) {
+				t.Helper()
+				_, _, _, err := h.DB.PublishSegmentAndSeedRecalculationRun(t.Context(), seg.ID, userID, false, "zone-"+name+"-"+step, confirmed, nil)
+				if !errors.Is(err, wantErr) {
+					t.Fatalf("%s: publish error = %v, want %v", step, err, wantErr)
+				}
+			}
+
+			setAccess("share", share, http.StatusConflict, "private")
+			setAccess("share confirmed", shareConfirmed, http.StatusOK, "shared")
+			assertSourceActivityPublishConfirmationStored(t, pool, seg.ID, userID)
+			publish("shared to public", false, database.ErrSegmentPublishPrivacyConfirmationRequired)
+			publish("shared to public confirmed", true, nil)
+			setAccess("public to shared", share, http.StatusOK, "shared")
+			setAccess("withdraw", withdraw, http.StatusOK, "private")
+			setAccess("share again", share, http.StatusConflict, "private")
+			publish("publish again", false, database.ErrSegmentPublishPrivacyConfirmationRequired)
+			if name == "line" {
+				setAccess("share with a new version",
+					`{"visibility":"shared","access_scope_id":"`+scope.ID+`","privacy_zone_confirmed":true,"new_version":true}`,
+					http.StatusOK, "shared")
+				assertSourceActivityPublishConfirmationStored(t, pool, seg.ID, userID)
+			}
+		})
 	}
 }
 
@@ -829,20 +891,30 @@ func insertActivePrivacyZone(t *testing.T, pool *pgxpool.Pool, userID, centerWKT
 
 func assertSourceActivityPublishConfirmationStored(t *testing.T, pool *pgxpool.Pool, segmentID, userID string) {
 	t.Helper()
-	var confirmedAt *time.Time
-	var confirmedBy *string
+	var confirmedBy, confirmedVersionID, activeVersionID *string
 	if err := pool.QueryRow(context.Background(), `
-		SELECT source_activity_publish_confirmed_at, source_activity_publish_confirmed_by::text
-		FROM segments
-		WHERE id = $1
-	`, segmentID).Scan(&confirmedAt, &confirmedBy); err != nil {
-		t.Fatalf("load source activity publish confirmation: %v", err)
-	}
-	if confirmedAt == nil {
-		t.Fatalf("source_activity_publish_confirmed_at is nil for segment %s", segmentID)
+		SELECT c.confirmed_by::text, c.segment_version_id::text, sv.id::text
+		FROM segments s
+		LEFT JOIN segment_zone_confirmations c ON c.segment_id = s.id
+		JOIN LATERAL (
+			SELECT id
+			FROM segment_versions
+			WHERE segment_id = s.id
+			  AND validity_basis <> 'rollback_retired'
+			  AND (valid_from_at IS NULL OR valid_from_at <= NOW())
+			  AND (valid_until_at IS NULL OR NOW() < valid_until_at)
+			ORDER BY COALESCE(valid_from_at, '-infinity'::timestamptz) DESC, version_number DESC
+			LIMIT 1
+		) sv ON true
+		WHERE s.id = $1
+	`, segmentID).Scan(&confirmedBy, &confirmedVersionID, &activeVersionID); err != nil {
+		t.Fatalf("load segment privacy zone confirmation: %v", err)
 	}
 	if confirmedBy == nil || *confirmedBy != userID {
-		t.Fatalf("source_activity_publish_confirmed_by = %v, want %s", confirmedBy, userID)
+		t.Fatalf("confirmed_by = %v, want %s", confirmedBy, userID)
+	}
+	if *confirmedVersionID != *activeVersionID {
+		t.Fatalf("confirmed version = %s, active version = %s", *confirmedVersionID, *activeVersionID)
 	}
 }
 

@@ -699,3 +699,34 @@ func insertRoutePublicationReviewStates(t *testing.T, db *DB, snapshotID, snapsh
 	`, snapshotID, snapshotHash, audienceClass, state, "review-"+state)
 	return err
 }
+
+func TestRoutePublicationNewVersionUsesNewMatchingSettings(t *testing.T) {
+	db, userID := routeSubTypeTestDB(t)
+	ctx := t.Context()
+	first := publishSearchTestCourse(t, db, userID, "matching settings v1", "matching-settings-v1")
+	_, snapshot := createRoutePublicationTestSnapshot(t, db, userID, "matching settings v2")
+	second, err := db.PublishRouteSnapshotAsCourse(ctx, model.PublishRouteSnapshotInput{
+		RouteSnapshotID:              snapshot.ID,
+		ActorUserID:                  userID,
+		SourceRouteVersion:           snapshot.SourceRouteVersion,
+		PublishPolicy:                "new_version_same_course",
+		Visibility:                   "private",
+		CompatibilityPreset:          "trail",
+		TargetPublicationID:          &first.ID,
+		TargetCourseSegmentID:        &first.CourseSegmentID,
+		TargetCourseSegmentVersionID: &first.CourseSegmentVersionID,
+		OperationID:                  "matching-settings-v2",
+	})
+	if err != nil {
+		t.Fatalf("PublishRouteSnapshotAsCourse: %v", err)
+	}
+	for versionID, want := range map[string]string{first.CourseSegmentVersionID: "standard", second.CourseSegmentVersionID: "trail"} {
+		var got string
+		if err := db.Pool.QueryRow(ctx, `SELECT eligibility_segment_type FROM segment_versions WHERE id = $1`, versionID).Scan(&got); err != nil {
+			t.Fatalf("load version: %v", err)
+		}
+		if got != want {
+			t.Errorf("version %s has type %s, want %s", versionID, got, want)
+		}
+	}
+}
