@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GearDocumentSection from './GearDocumentSection'
+import { ApiError } from '@/api/client'
 import { downloadGearDocument, fetchGearDocuments, uploadGearDocument } from '@/api/gear'
 import type { GearDocument } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
@@ -180,6 +181,19 @@ describe('GearDocumentSection', () => {
       document_amount: 20,
       document_currency: 'SEK',
     })
+  })
+
+  it('gives the reason of the server when it refuses a document', async () => {
+    const detail = 'document_amount must be a number from 0 to 99999999.99'
+    vi.mocked(uploadGearDocument).mockRejectedValueOnce(new ApiError(400, JSON.stringify({ detail }), { detail }))
+    renderSection()
+    await userEvent.click(await screen.findByRole('button', { name: /Dokument hinzufügen/ }))
+    await userEvent.upload(
+      document.querySelector('input[type="file"]')!,
+      new File(['%PDF'], 'bill.pdf', { type: 'application/pdf' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Hochladen' }))
+    expect(await screen.findByText(`Hochladen fehlgeschlagen: ${detail}`)).toBeInTheDocument()
   })
 
   it('leaves amounts to the cost page where there is one', async () => {
