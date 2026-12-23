@@ -80,8 +80,7 @@ func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, l
 // may still use the same name as another zone.
 func (db *DB) withZoneCreation(ctx context.Context, userID string, create func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`,
-			dbutil.AdvisoryLockKey("privacy_zone_create:"+userID)); err != nil {
+		if err := lockPrivacyZonesTx(ctx, tx, userID, true); err != nil {
 			return err
 		}
 		return create(tx)
@@ -268,27 +267,6 @@ func lockTrackRow(ctx context.Context, tx pgx.Tx, activityID string) error {
 		return fmt.Errorf("lock track: %w", err)
 	}
 	return nil
-}
-
-// ActivityTrackIntersectsActivePrivacyZones reports whether the stored full
-// activity track touches any active privacy zone owned by the same user.
-func (db *DB) ActivityTrackIntersectsActivePrivacyZones(ctx context.Context, userID, activityID string) (bool, error) {
-	var intersects bool
-	err := db.Pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM activities a
-			JOIN activity_tracks t ON t.activity_id = a.id
-			WHERE a.id = $2
-			  AND a.user_id = $1
-			  AND t.track_full IS NOT NULL
-			  AND ST_Intersects(t.track_full, skadia_privacy_zones_geom($1::uuid))
-		)
-	`, userID, activityID).Scan(&intersects)
-	if err != nil {
-		return false, fmt.Errorf("check source activity privacy-zone intersection: %w", err)
-	}
-	return intersects, nil
 }
 
 // RecomputeAllTrackPublic recalculates track_public for all activities of a

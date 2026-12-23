@@ -70,7 +70,10 @@ type SegmentCreate struct {
 	Bidirectional     *bool               `json:"bidirectional,omitempty"`      // nil = use sport-group default
 	CourseKind        string              `json:"course_kind,omitempty"`
 	Controls          []CheckpointControl `json:"controls,omitempty"`
-	// Required when public/shared creation from a source activity intersects an active privacy zone.
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that
+	// creating a public or shared segment can return. It holds for this request.
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
+	// SourceActivityPublishConfirmed is the earlier name of PrivacyZoneConfirmed.
 	SourceActivityPublishConfirmed bool `json:"source_activity_publish_confirmed,omitempty"`
 	// RouteHash identifies an imported segment. Clients cannot set it.
 	RouteHash *string `json:"-"`
@@ -295,8 +298,8 @@ type CheckpointCourseCreate struct {
 	AllowedPredicates []sport.Predicate   `json:"allowed_predicates,omitempty"`
 	Controls          []CheckpointControl `json:"controls"`
 	SourceActivityID  *string             `json:"source_activity_id,omitempty"`
-	// Required when public/shared creation from a source activity intersects an active privacy zone.
-	SourceActivityPublishConfirmed bool `json:"source_activity_publish_confirmed,omitempty"`
+	// PrivacyZoneConfirmed as in SegmentCreate.
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type CheckpointMatchedEffort struct {
