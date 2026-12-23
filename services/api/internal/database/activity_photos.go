@@ -287,7 +287,7 @@ func (db *DB) ListPhotoFeed(ctx context.Context, userID, sort string, limit, off
 			a.distance_m      AS act_distance_m,
 			a.moving_time_s   AS act_moving_time_s,
 			a.elevation_gain_m AS act_elevation_gain_m,
-			ST_AsGeoJSON(at.track_simplified) AS act_track_geojson,
+			` + trackPreviewSQL("at.track_simplified", 500) + ` AS act_track_geojson,
 			a.location_lat    AS act_lat,
 			a.location_lng    AS act_lng,
 			a.timezone        AS act_timezone

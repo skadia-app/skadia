@@ -1,6 +1,10 @@
 package database
 
-import "github.com/skadia-app/skadia/services/api/internal/model"
+import (
+	"strconv"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
 
 // activitySummarySQL lists the columns of a model.ActivitySummary for the
 // activities row alias, in the order of activitySummaryDest.
@@ -25,4 +29,12 @@ func activitySummaryDest(s *model.ActivitySummary) []any {
 		&s.DistanceM, &s.ElevationGainM, &s.MovingTimeS, &s.TimerTimeS, &s.ElapsedTimeS,
 		&s.AvgSpeedMS, &s.AvgHeartRate, &s.AvgPowerW,
 	}
+}
+
+// trackPreviewSQL returns the GeoJSON line of a track for drawing it as a
+// picture of about the given size in pixels. It leaves out points that move the
+// line by less than one of them.
+func trackPreviewSQL(track string, pixels int) string {
+	return `ST_AsGeoJSON(ST_Simplify(` + track + `,
+			GREATEST(ST_XMax(` + track + `) - ST_XMin(` + track + `), ST_YMax(` + track + `) - ST_YMin(` + track + `)) / ` + strconv.Itoa(pixels) + `, true), 5)`
 }
