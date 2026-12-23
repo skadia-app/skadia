@@ -10,6 +10,7 @@ import { rowTitle } from './editor/fields'
 import { fieldClass, FormActions, inputClass, mutedClass, secondaryClass } from './controls'
 import { reportInvalidField, revealField } from '../formValidity'
 import { IdentityFields } from './editor/IdentityFields'
+import type { CatalogChange } from './editor/OwnType'
 import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext } from './editor/plan'
 import { nameOf } from './rows'
 
@@ -18,6 +19,8 @@ export interface PartEditorProps extends EditorInput {
   renderTime: () => ReactNode
   onReview: (changes: WorkshopChange[], context: PartEditorContext) => void
   onCancel: () => void
+  /** Saves a personal part type or remembered field names from inside the editor. */
+  onCatalog?: CatalogChange
   pending?: boolean
 }
 
@@ -94,7 +97,11 @@ function EditorForm(props: PartEditorProps) {
           </div>
         )}
         {!registering && time}
-        {(editing || plan.isNew) && <IdentityFields {...fields}>{registering && timed && time}</IdentityFields>}
+        {(editing || plan.isNew) && (
+          <IdentityFields {...fields} onCatalog={props.onCatalog}>
+            {registering && timed && time}
+          </IdentityFields>
+        )}
         {!editing && !registering && (
           <label className={fieldClass}>
             <span>{t('workshop.editor.reason')}</span>

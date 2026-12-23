@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { deepEqual } from '@/lib/deepEqual'
 import { isEmptyValue } from '@/lib/emptyValue'
@@ -23,6 +23,7 @@ import {
 } from './catalog'
 import { grid, Section, SelectField, type FieldsProps } from './fields'
 import { fieldClass, inputClass, linkButtonClass } from '../controls'
+import { type CatalogChange, OwnTypeForm, ownType, rememberFields } from './OwnType'
 import { formatLocalDay } from '../dates'
 import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
 import { NumberField } from '../NumberField'
@@ -96,8 +97,10 @@ export function IdentityFields({
   draft,
   plan,
   update,
+  onCatalog,
   children,
 }: FieldsProps & {
+  onCatalog?: CatalogChange
   /** Shown right after the type and the name. */
   children?: ReactNode
 }) {
@@ -117,6 +120,11 @@ export function IdentityFields({
   const catalog = catalogFor(identity)
   const fields = technicalFields(catalog, { ...identity, attributes: { ...attributes, ...stored } })
   const templates = offered(templatesFor(catalog, identity.typeKey), identity.templateKey)
+  const [ownForm, setOwnForm] = useState(false)
+  // Catalog changes are saved on their own; the draft follows once the schema has them.
+  const [pendingType, setPendingType] = useState<string>()
+  const [pendingFields, setPendingFields] = useState<Map<string, string>>()
+  const catalogEditable = !!onCatalog && plan.isNew
   const types = partTypeOptions(schema, language, t, identity.typeKey)
   function choose(key: string) {
     if (key === identity.typeKey) return
@@ -164,6 +172,33 @@ export function IdentityFields({
     if (lost.length || kept.length) setConfirm({ next: candidate, lost, kept })
     else apply(candidate)
   }
+  useEffect(() => {
+    if (!pendingType || !schema.componentTypes?.some(type => type.key === pendingType)) return
+    setPendingType(undefined)
+    choose(pendingType)
+  }, [pendingType, schema])
+  useEffect(() => {
+    if (!pendingFields) return
+    const known = new Set(fields.map(field => field.key))
+    if (![...pendingFields.values()].every(key => known.has(key))) return
+    setPendingFields(undefined)
+    const values = { ...attributes }
+    for (const field of extras) {
+      const key = pendingFields.get(field.key)
+      if (!key) continue
+      values[key] = field.unitGroup ? { value: field.value, unit: field.unit } : field.value
+    }
+    patch({ attributes: values, freeFields: extras.filter(field => !pendingFields.has(field.key)) })
+  }, [pendingFields, schema])
+  function createType(input: { name: string; parentKey?: string; fields: string[] }) {
+    const { key, add } = ownType(input, language)
+    setOwnForm(false)
+    onCatalog?.(add, () => setPendingType(key))
+  }
+  function remember() {
+    const { keys, add } = rememberFields(identity.typeKey, extras, language)
+    if (keys.size) onCatalog?.(add, () => setPendingFields(keys))
+  }
   const typeLabel = (key: string) => types.find(t => t.key === key)?.displayLabel ?? t('workshop.parts.unknownType')
   const codes = identityCodesFor('part')
   const summary = [
@@ -189,6 +224,12 @@ export function IdentityFields({
             onChange={choose}
             compact
           />
+          {catalogEditable && !ownForm && (
+            <button type="button" className={`${linkButtonClass} justify-self-start`} onClick={() => setOwnForm(true)}>
+              <Plus aria-hidden className="size-4" />
+              {t('workshop.editor.ownType.open')}
+            </button>
+          )}
         </div>
         <label className={fieldClass} data-error="name">
           <span>{t('gearPages.form.name')}</span>
@@ -200,6 +241,7 @@ export function IdentityFields({
           />
         </label>
       </div>
+      {ownForm && <OwnTypeForm schema={schema} onCreate={createType} onCancel={() => setOwnForm(false)} />}
       {children}
       <div>
         <Section title={t('workshop.editor.technical')} summary={summary}>
@@ -284,6 +326,11 @@ export function IdentityFields({
                 <Plus aria-hidden className="size-4" />
                 {t('workshop.editor.addField')}
               </button>
+              {catalogEditable && identity.typeKey && extras.some(field => field.label.trim()) && (
+                <button className={linkButtonClass} type="button" onClick={remember}>
+                  {t('workshop.editor.ownType.remember', { type: typeLabel(identity.typeKey) })}
+                </button>
+              )}
             </div>
           </div>
           <label className={fieldClass}>
