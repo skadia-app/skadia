@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkshopRow } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { apiFetch } from '@/lib/auth'
+import { resetAuthSession } from '@/lib/authSession'
 import { fakeRow } from '@/test/workshopFakeServer'
+import { pick } from '@/test/picker'
 import { CatalogManager } from './CatalogManager'
 import { mergeDraft } from './model'
 
@@ -19,18 +21,22 @@ const schema = mergeDraft(
 )
 beforeEach(async () => {
   await i18n.changeLanguage('en')
+  // A new session also drops the draft an earlier test left open.
+  resetAuthSession()
   vi.mocked(apiFetch).mockImplementation(async () => Response.json(schema, { headers: { ETag: '"catalog"' } }))
 })
 async function show(rows: { equipment?: WorkshopRow[]; inventory?: WorkshopRow[] } = {}) {
-  const apply = vi.fn()
+  const review = vi.fn(),
+    apply = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const view = (revision: string) => (
     <QueryClientProvider client={client}>
-      <CatalogManager revision="r1" onApply={apply} {...rows} />
-    </QueryClientProvider>,
+      <CatalogManager revision={revision} onReview={review} onApply={apply} {...rows} />
+    </QueryClientProvider>
   )
+  const { rerender, unmount } = render(view('r1'))
   await screen.findByRole('searchbox')
-  return { apply }
+  return { review, apply, unmount, changeRevision: () => rerender(view('r2')) }
 }
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const set = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
@@ -39,6 +45,94 @@ describe('Personal catalog', () => {
     const { apply } = await show()
     fireEvent.click(screen.getAllByRole('button', { name: 'Use template' })[0])
     expect(apply).toHaveBeenCalledWith(bike)
+  })
+  it('keeps a draft usable after other workshop changes and saves it on top of the newest state', async () => {
+    const { review, changeRevision } = await show()
+    click('Part types')
+    click('New part type')
+    set('Name', 'Travel set')
+    changeRevision()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Review changes' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+    click('Review changes')
+    expect(review).toHaveBeenCalledWith([expect.objectContaining({ kind: 'catalog' })], 'r2', expect.any(Function))
+  })
+  it('keeps entered values but blocks a draft once the catalog changed elsewhere', async () => {
+    const { review, changeRevision } = await show()
+    click('Part types')
+    click('New part type')
+    set('Name', 'Travel set')
+    pick('Takes details from', 'Spoke')
+    vi.mocked(apiFetch).mockImplementation(async () => Response.json(schema, { headers: { ETag: '"other"' } }))
+    changeRevision()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your catalog was changed elsewhere')
+    expect(screen.getByLabelText('Name')).toHaveValue('Travel set')
+    expect(screen.getByRole('button', { name: 'Review changes' })).toBeDisabled()
+    expect(review).not.toHaveBeenCalled()
+  })
+  it('shows the saved entry although an earlier search would hide it', async () => {
+    const { review, changeRevision } = await show()
+    click('Part types')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'chain' } })
+    click('New part type')
+    set('Name', 'Travel set')
+    click('Review changes')
+    const [[change], , saved] = review.mock.calls[0]
+    const next = mergeDraft(schema, change.data.catalog)
+    vi.mocked(apiFetch).mockImplementation(async () => Response.json(next, { headers: { ETag: '"saved"' } }))
+    changeRevision()
+    act(() => saved())
+    expect(screen.getByText('“Travel set” is saved.')).toBeInTheDocument()
+    expect((await screen.findByText('Travel set')).closest('li')).toHaveFocus()
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+  })
+  it('keeps an unsaved draft across views, warns before the page closes and asks before discarding it', async () => {
+    const { unmount } = await show()
+    click('Part types')
+    click('New part type')
+    set('Name', 'Travel set')
+    unmount()
+    const leave = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leave)
+    expect(leave.defaultPrevented).toBe(true)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <CatalogManager revision="r1" onReview={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByLabelText('Name')).toHaveValue('Travel set')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled())
+    click('Cancel')
+    click('Keep editing')
+    expect(screen.getByLabelText('Name')).toHaveValue('Travel set')
+    click('Cancel')
+    click('Discard')
+    expect(await screen.findByRole('searchbox')).toBeInTheDocument()
+    const later = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(later)
+    expect(later.defaultPrevented).toBe(false)
+  })
+  it('gives up the default with the field and says so', async () => {
+    const { review } = await show()
+    click('Part types')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Saddle' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Customize' })[0])
+    pick('Add field', 'Finish')
+    fireEvent.click(screen.getByText('Default values'))
+    await screen.findByRole('combobox', { name: 'Set a default value' })
+    pick('Set a default value', 'Finish')
+    click('Review changes')
+    // A default without a value names the field it is about.
+    expect(screen.getByRole('alert')).toHaveTextContent('Saddle · Finish · The default value does not fit')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+    expect(screen.getAllByRole('status')[0]).toHaveTextContent('The default value for Finish is removed')
+    expect(screen.queryByRole('alert')).toBeNull()
+    click('Review changes')
+    expect(review.mock.calls[0][0][0].data.catalog.componentOverrides['bike.saddle']).toEqual({
+      attributeKeys: [],
+      attributeDefaults: {},
+    })
   })
 })
 
@@ -56,23 +150,24 @@ describe('Part type overview', () => {
     await show()
     fireEvent.click(screen.getByRole('button', { name: 'Part types' }))
     const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
-    const found = () => screen.queryAllByText(/^Used in:/).map(line => line.closest('li')!.textContent)
+    const extend = () =>
+      screen.queryAllByRole('button', { name: 'Customize' }).map(button => button.closest('li')!.textContent)
     search('Rear sprockets')
-    expect(found()).toEqual([expect.stringMatching(/^Cassette/)])
+    expect(extend()).toEqual([expect.stringMatching(/^Cassette/)])
     search('Front tire')
-    expect(found()).toEqual([expect.stringMatching(/^Tire/)])
+    expect(extend()).toEqual([expect.stringMatching(/^Tire/)])
     search('Brakes')
-    expect(found()).toContainEqual(expect.stringMatching(/^Brake hose/))
+    expect(extend()).toContainEqual(expect.stringMatching(/^Brake hose/))
     search('')
     set('Wear and consumables', 'consumable')
-    expect(found()).toEqual([expect.stringMatching(/^Tubeless sealant/)])
+    expect(extend()).toEqual([expect.stringMatching(/^Tubeless sealant/)])
     set('Wear and consumables', 'wear')
-    expect(found()).toContainEqual(expect.stringMatching(/^Chain/))
-    expect(found()).not.toContainEqual(expect.stringMatching(/^Fork/))
+    expect(extend()).toContainEqual(expect.stringMatching(/^Chain/))
+    expect(extend()).not.toContainEqual(expect.stringMatching(/^Fork/))
   })
 })
 
-describe('Explanations of the entries', () => {
+describe('Explanations before editing', () => {
   const rows = {
     equipment: [fakeRow('gear', 'g', 'Tourer', 'bike')],
     inventory: [
@@ -80,13 +175,17 @@ describe('Explanations of the entries', () => {
       fakeRow('part', 'b', 'Saddle B', 'bike.saddle'),
     ],
   }
-  it('says where an entry is used and which parts a change affects', async () => {
+  it('says where an entry is used and which parts a change affects, not what the page shows anyway', async () => {
     await show(rows)
     click('Part types')
     expect(screen.getByText(/Fields and default values apply to new parts/)).toBeInTheDocument()
+    expect(screen.queryByText(/for example, has|decides which fields/)).not.toBeInTheDocument()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Chain' } })
     const chain = screen.getByText('Chain').closest('li')!
     expect(chain).toHaveTextContent(/Used in: 1 part · template/)
+    fireEvent.click(within(chain).getByRole('button', { name: 'Customize' }))
+    expect(screen.getByText(/Used in: 1 part/)).toBeInTheDocument()
+    expect(screen.getByText(/Fields and default values apply to new parts/)).toBeInTheDocument()
   })
   it('shows the kind of a field with an example value', async () => {
     await show(rows)
