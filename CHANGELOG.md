@@ -214,6 +214,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Publishing a route as a course answers with `400` instead of a server error if no course accepts its sport.
 - Processing a manually entered activity again keeps a description you changed or removed. Descriptions removed before this update cannot be told apart from missing ones, so they come back once.
 - Building routing tiles stops with an error when the surroundings data of an area is damaged. Before, the tiles lost the weights for forest, water, noise and traffic without a message. The existing tiles stay in use.
+- Equal best efforts keep their rank: the earlier one ranks first in personal records and in activity details. Before, their order could change from one request to the next.
 
 ### Security
 
