@@ -7105,10 +7105,14 @@
         "restFailed": "Could not check whether the receipt is fully booked."
       },
       "decisions": {
+        "title": "Decide what happens to each booking",
         "loading": "Loading linked bookings…",
         "loadFailed": "The bookings could not be loaded.",
+        "choose": "Keep or reverse?",
         "keep": "Keep booking",
-        "reverse": "Reverse booking"
+        "reverse": "Reverse booking",
+        "receiptsPreserved": "The receipts stay available for all choices.",
+        "assemblyCost": "This booking refers to work created by the assembly operation."
       },
       "impact": {
         "title": "Effects on costs"

@@ -7105,10 +7105,14 @@
         "restFailed": "Impossibile verificare se il giustificativo è registrato per intero."
       },
       "decisions": {
+        "title": "Scegli cosa fare di ogni registrazione",
         "loading": "Caricamento delle registrazioni collegate…",
         "loadFailed": "Non è stato possibile caricare le registrazioni.",
+        "choose": "Mantenere o stornare?",
         "keep": "Mantieni la registrazione",
-        "reverse": "Storna la registrazione"
+        "reverse": "Storna la registrazione",
+        "receiptsPreserved": "I giustificativi restano disponibili con qualsiasi scelta.",
+        "assemblyCost": "Questa registrazione si riferisce al lavoro creato dall’operazione sul gruppo."
       },
       "impact": {
         "title": "Effetti sui costi"

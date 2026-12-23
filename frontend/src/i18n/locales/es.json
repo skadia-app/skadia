@@ -7105,10 +7105,14 @@
         "restFailed": "No se pudo comprobar si el justificante está registrado por completo."
       },
       "decisions": {
+        "title": "Decidir qué hacer con cada apunte",
         "loading": "Cargando los apuntes vinculados…",
         "loadFailed": "No se pudieron cargar los apuntes.",
+        "choose": "¿Conservar o anular?",
         "keep": "Conservar apunte",
-        "reverse": "Anular apunte"
+        "reverse": "Anular apunte",
+        "receiptsPreserved": "Los justificantes se conservan con cualquier elección.",
+        "assemblyCost": "Este apunte se refiere a un trabajo generado por la operación del conjunto."
       },
       "impact": {
         "title": "Efectos sobre los costes"

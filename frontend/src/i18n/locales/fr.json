@@ -7105,10 +7105,14 @@
         "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé."
       },
       "decisions": {
+        "title": "Décider du sort de chaque écriture",
         "loading": "Chargement des écritures liées…",
         "loadFailed": "Les écritures n’ont pas pu être chargées.",
+        "choose": "Conserver ou contrepasser ?",
         "keep": "Conserver l’écriture",
-        "reverse": "Contrepasser l’écriture"
+        "reverse": "Contrepasser l’écriture",
+        "receiptsPreserved": "Les justificatifs restent disponibles quel que soit ton choix.",
+        "assemblyCost": "Cette écriture se rapporte à une intervention créée par l’opération sur l’ensemble."
       },
       "impact": {
         "title": "Effets sur les coûts"

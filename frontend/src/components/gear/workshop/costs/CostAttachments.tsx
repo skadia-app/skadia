@@ -1,25 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { GearDocument } from '@/api/types'
-import { useWorkshop, type WorkshopRef, type WorkshopCostView } from '@/api/workshop'
+import { useWorkshop, type CostPosting, type WorkshopRef, type WorkshopCostView } from '@/api/workshop'
 import { parseCurrency } from '@/lib/currency'
 import { useAccountCurrency } from '@/providers/UserProvider'
 import { useGearDocuments } from '../../useDocuments'
 import { mutedClass } from '../controls'
-import type { CareCostEntry } from '../maintenance/types'
+import type { CareCostContext, CareCostEntry, CareCostRemoval } from '../maintenance/types'
 import {
   costCommand,
   formatCostAmount,
   parseAmount,
   payerEntry,
+  postingDecision,
   registerReceiptLinks,
   serviceReference,
 } from './ledgerCommands'
 import { useAmountProblem } from './amountProblem'
+import { CostDecisionFields, type CostChoices } from './CostDecisions'
 import { FundingField, MoneyFields, PayerField } from './PostingEditor'
 import { PriceChoice, type PriceState } from './PriceChoice'
 import { ReceiptLinks, ReceiptPicker } from './ReceiptControls'
-import type { CostChange, CostEntry, CostRow, PartCostContext } from './types'
+import type { CostCancellation, CostChange, CostEntry, CostRow, PartCostContext } from './types'
 import { lookup } from '../rows'
 import { LoadFailed, Loading } from '../readState'
 
@@ -56,12 +58,46 @@ function equipmentOf(target: WorkshopRef, rows: readonly CostRow[]) {
   return lookup(rows, target)?.today?.gearId ?? ''
 }
 
-export function ServiceCostFields({ context, ...props }: AttachProps & { context: CareCostEntry }) {
+export function ServiceCostFields({ context, ...props }: AttachProps & { context: CareCostContext }) {
+  if (context.action === 'delete') return <ServiceCostDecisions {...props} context={context} />
   return <AttachCost {...props} context={context} service={context} />
 }
 
 export function PartCostFields({ context, ...props }: AttachProps & { context: PartCostContext & { ref?: string } }) {
   return <AttachCost {...props} context={context} />
+}
+
+function ServiceCostDecisions({
+  context,
+  costs,
+  documents,
+  onRetryCosts,
+}: Omit<AttachProps, 'rows'> & { context: CareCostRemoval }) {
+  const [choices, setChoices] = useState<CostChoices>({})
+  const removed = new Map(context.removed.map(entry => [entry.id, entry]))
+  const cannotKeep = ({ serviceId }: CostPosting) => !!removed.get(serviceId ?? '')?.reverseOnly
+  const postings = costs?.postings?.filter(posting => !!posting.serviceId && removed.has(posting.serviceId)) ?? []
+  const valid =
+    !!costs &&
+    postings.every(posting => choices[posting.id] && !(choices[posting.id] === 'keep' && cannotKeep(posting)))
+  usePublish(
+    valid
+      ? postings.map(posting => postingDecision(posting, choices[posting.id] as CostCancellation, context.at))
+      : null,
+    context.setChanges,
+  )
+  if (!costs) return <MissingCosts onRetry={onRetryCosts} />
+  if (!postings.length) return null
+  return (
+    <CostDecisionFields
+      postings={postings}
+      choices={choices}
+      onChange={(id, choice) => setChoices(previous => ({ ...previous, [id]: choice }))}
+      cannotKeep={cannotKeep}
+      documents={documents}
+      receipts={costs.receipts}
+    />
+  )
 }
 
 function AttachCost({

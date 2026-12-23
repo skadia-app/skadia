@@ -7105,10 +7105,14 @@
         "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist."
       },
       "decisions": {
+        "title": "Folgen für jede Buchung festlegen",
         "loading": "Verknüpfte Buchungen werden geladen…",
         "loadFailed": "Die Buchungen konnten nicht geladen werden.",
+        "choose": "Behalten oder stornieren?",
         "keep": "Buchung behalten",
-        "reverse": "Buchung stornieren"
+        "reverse": "Buchung stornieren",
+        "receiptsPreserved": "Die Belege bleiben bei jeder Auswahl erhalten.",
+        "assemblyCost": "Diese Buchung bezieht sich auf Arbeit aus dem Baugruppenvorgang."
       },
       "impact": {
         "title": "Folgen für die Kosten"
