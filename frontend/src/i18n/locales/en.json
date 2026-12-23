@@ -6537,6 +6537,11 @@
       }
     }
   },
+  "workshop": {
+    "editor": {
+      "decimalReading": "Read as {{value}}"
+    }
+  },
   "gearPages": {
     "actions": {
       "add": "Add",
@@ -10245,7 +10250,8 @@
       "clicks": "clicks",
       "turns": "turns",
       "pieces": "pieces"
-    }
+    },
+    "invalid": "Enter a number."
   },
   "activityTables": {
     "splits": {
