@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/currencies"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -31,6 +32,8 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		Locale      *string `json:"locale,omitempty"`
 		Units       *string `json:"units,omitempty"`
 		Timezone    *string `json:"timezone,omitempty"`
+		// Currency is an ISO 4217 code; an empty string removes the default.
+		Currency *string `json:"currency,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
@@ -65,9 +68,14 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Currency != nil && *req.Currency != "" && !currencies.Known(*req.Currency) {
+		httputil.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_currency"})
+		return
+	}
+
 	err := h.DB.UpdateAccount(r.Context(), userID, database.AccountUpdate{
 		Username: req.Username, DisplayName: req.DisplayName,
-		Locale: req.Locale, Units: req.Units, Timezone: req.Timezone,
+		Locale: req.Locale, Units: req.Units, Timezone: req.Timezone, Currency: req.Currency,
 	})
 	if errors.Is(err, database.ErrUnknownTimeZone) {
 		httputil.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_timezone"})
@@ -116,6 +124,7 @@ func writeMeResponse(w http.ResponseWriter, r *http.Request, h *Handler, userID 
 		RegistrationSource: user.RegistrationSrc,
 		Locale:             user.Locale,
 		Units:              user.Units,
+		Currency:           user.Currency,
 		Timezone:           tz,
 	}
 	httputil.WriteJSON(w, http.StatusOK, resp)

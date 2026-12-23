@@ -128,7 +128,7 @@ func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Act
 	// Register before changing even the elapsed time. Writing the pending
 	// file identity opens a bounded handoff until PostProcess takes the
 	// activity lock, assigns the imported gear and completes the refresh.
-	if err := s.DB.BeginRuleGearImport(ctx, existing.UserID, existing.ID, ""); err != nil {
+	if _, err := s.DB.BeginRuleGearImport(ctx, existing.UserID, existing.ID, database.RecordedGear{}); err != nil {
 		return fmt.Errorf("begin replacement gear import: %w", err)
 	}
 	if err := s.DB.ReplaceActivityMetrics(ctx, existing.UserID, existing.ID, data, isDifferentFile(existing, data), preserveSport); err != nil {

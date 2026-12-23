@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
@@ -22,7 +23,10 @@ func (h *Handler) GetChainRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	group, err := h.DB.GetChainRotation(r.Context(), gearID)
+	group, err := h.DB.WorkshopChainRotation(r.Context(), userID, gearID)
+	if writeRotationPosition(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("get chain rotation failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get chain rotation", r.URL.Path)
@@ -34,6 +38,16 @@ func (h *Handler) GetChainRotation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, group)
+}
+
+// writeRotationPosition answers a request that names only the gear when the
+// gear has several rotations.
+func writeRotationPosition(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, database.ErrWorkshopRotationPreview) {
+		return false
+	}
+	httputil.WriteMachineError(w, http.StatusConflict, "workshop_rotation_position", "select a drive position in the workshop", nil)
+	return true
 }
 
 func (h *Handler) CreateChainRotation(w http.ResponseWriter, r *http.Request) {
@@ -62,8 +76,15 @@ func (h *Handler) CreateChainRotation(w http.ResponseWriter, r *http.Request) {
 
 	group, err := h.DB.CreateChainRotation(r.Context(), userID, gearID, &create)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrGearNotFound) || errors.Is(err, database.ErrComponentNotFound) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "chain rotation members must belong to this gear", r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrRotationMetric) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
 		}
 		slog.Error("create chain rotation failed", "error", err)
@@ -85,33 +106,21 @@ func (h *Handler) SwapChain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Find the chain rotation group for this gear
-	group, err := h.DB.GetChainRotation(r.Context(), gearID)
+	group, err := h.DB.SwapGearChain(r.Context(), userID, gearID)
 	if err != nil {
-		slog.Error("get chain rotation for swap failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get chain rotation", r.URL.Path)
-		return
-	}
-	if group == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found for this gear", r.URL.Path)
-		return
-	}
-
-	if err := h.DB.SwapChain(r.Context(), group.ID); err != nil {
+		if writeRotationPosition(w, err) || writeWorkshopConflict(w, r, err) {
+			return
+		}
+		if errors.Is(err, database.ErrChainRotationNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found for this gear", r.URL.Path)
+			return
+		}
 		slog.Error("swap chain failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to swap chain", r.URL.Path)
 		return
 	}
 
-	// Return updated group
-	updated, err := h.DB.GetChainRotation(r.Context(), gearID)
-	if err != nil {
-		slog.Error("get chain rotation after swap failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get chain rotation", r.URL.Path)
-		return
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, updated)
+	httputil.WriteJSON(w, http.StatusOK, group)
 }
 
 func (h *Handler) UpdateChainRotation(w http.ResponseWriter, r *http.Request) {
@@ -120,11 +129,6 @@ func (h *Handler) UpdateChainRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groupID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyChainRotationOwnership(r.Context(), groupID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
-		return
-	}
-
 	req, ok := httputil.DecodeJSON[struct {
 		Name                  *string  `json:"name,omitempty"`
 		SwapIntervalKM        *float64 `json:"swap_interval_km"`
@@ -152,7 +156,18 @@ func (h *Handler) UpdateChainRotation(w http.ResponseWriter, r *http.Request) {
 		req.Name = &trimmed
 	}
 
-	if err := h.DB.UpdateChainRotation(r.Context(), groupID, req.Name, req.SwapIntervalKM, req.SwapIntervalHM, req.SwapIntervalMetricKey, req.SwapIntervalValue); err != nil {
+	if err := h.DB.UpdateChainRotation(r.Context(), userID, groupID, req.Name, req.SwapIntervalKM, req.SwapIntervalHM, req.SwapIntervalMetricKey, req.SwapIntervalValue); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
+		if errors.Is(err, database.ErrRotationMetric) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrChainRotationNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
+			return
+		}
 		slog.Error("update chain rotation failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update chain rotation", r.URL.Path)
 		return
@@ -167,12 +182,10 @@ func (h *Handler) DeleteChainRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groupID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyChainRotationOwnership(r.Context(), groupID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
-		return
-	}
-
-	if err := h.DB.DeleteChainRotation(r.Context(), groupID); err != nil {
+	if err := h.DB.DeleteChainRotation(r.Context(), userID, groupID); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrChainRotationNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "chain rotation not found", r.URL.Path)
 			return

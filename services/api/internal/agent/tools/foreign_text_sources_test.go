@@ -35,6 +35,9 @@ var noneToolSourceReviews = map[string]map[string]string{
 		"osm_ways":              "routing graph costs only, no names",
 		"osm_ways_vertices_pgr": "vertex ids and coordinates only, no names",
 	},
+	"query_gear_maintenance": {
+		"gear_documents": "the workshop view behind it reads only photo document IDs (loadWorkshopPhotos), no file names or extracted text",
+	},
 	"resolve_entity": {
 		"segments": "read only for entity_type segment, which ForeignTextFor classifies external",
 	},

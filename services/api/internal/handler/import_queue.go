@@ -342,11 +342,11 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 
 	hash := sha256.Sum256(data)
 	hashStr := hex.EncodeToString(hash[:])
-	if exists, dupErr := h.DB.GearDocumentExistsByHashAndGear(r.Context(), userID, hashStr, req.GearID); dupErr != nil {
+	if existing, dupErr := h.DB.GearDocumentByHashAndGear(r.Context(), userID, hashStr, req.GearID); dupErr != nil {
 		slog.Error("resolve PDF queue item: duplicate check failed", "id", id, "reason", importdiag.LogReason(dupErr))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
 		return
-	} else if exists {
+	} else if existing != nil {
 		if err := h.DB.ResolveImportQueueItem(r.Context(), id, userID, ""); err != nil {
 			slog.Error("resolve PDF queue item: resolve duplicate queue failed", "id", id, "reason", importdiag.LogReason(err))
 			httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
@@ -397,8 +397,10 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.DB.InsertGearDocument(r.Context(), doc)
 	if err != nil {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, stored.ID); delErr != nil {
-			slog.Warn("resolve PDF queue item: cleanup stored document failed", "file_id", stored.ID, "reason", importdiag.LogReason(delErr))
+		h.discardUploadedFile(r.Context(), userID, stored.ID)
+		if gearDocumentTargetGone(err) {
+			httputil.WriteProblem(w, http.StatusNotFound, "Not Found", "equipment not found", "", "")
+			return
 		}
 		slog.Error("resolve PDF queue item: insert gear document failed", "id", id, "reason", importdiag.LogReason(err))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Database error", "database error", "", "")

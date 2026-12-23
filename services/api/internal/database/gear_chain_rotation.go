@@ -4,15 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/gearmetrics"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 func (db *DB) GetChainRotation(ctx context.Context, gearID string) (*model.ChainRotationGroup, error) {
+	return readChainRotation(ctx, db.Pool, gearID)
+}
+
+func readChainRotation(ctx context.Context, q Querier, gearID string) (*model.ChainRotationGroup, error) {
 	var g model.ChainRotationGroup
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT id, user_id, gear_id, name, swap_interval_km, swap_interval_hm,
 		        swap_interval_metric_key, swap_interval_value, created_at::text
 		 FROM chain_rotation_groups WHERE gear_id = $1`, gearID,
@@ -25,7 +32,17 @@ func (db *DB) GetChainRotation(ctx context.Context, gearID string) (*model.Chain
 		return nil, fmt.Errorf("get chain rotation: %w", err)
 	}
 
-	members, err := db.listChainMembers(ctx, g.ID)
+	// Older records hold the limit in one of two plain columns. State it the
+	// same way for all; contradicting columns stay as recorded.
+	recorded := workshop.LegacyInterval{Value: g.SwapIntervalValue, KM: g.SwapIntervalKM, HM: g.SwapIntervalHM}
+	if g.SwapIntervalMetricKey != nil {
+		recorded.Metric = workshop.Metric(*g.SwapIntervalMetricKey)
+	}
+	if interval, err := recorded.Decode(); err == nil {
+		setLegacyInterval(&g, interval)
+	}
+
+	members, err := listChainMembers(ctx, q, g.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -33,8 +50,8 @@ func (db *DB) GetChainRotation(ctx context.Context, gearID string) (*model.Chain
 	return &g, nil
 }
 
-func (db *DB) listChainMembers(ctx context.Context, groupID string) ([]model.ChainRotationMember, error) {
-	rows, err := db.Pool.Query(ctx,
+func listChainMembers(ctx context.Context, q Querier, groupID string) ([]model.ChainRotationMember, error) {
+	rows, err := q.Query(ctx,
 		`SELECT m.id, m.group_id, m.component_id, COALESCE(gc.name, ''), m.position, m.is_active,
 		 m.total_distance_m, m.total_elevation_gain_m, m.total_elevation_loss_m,
 		 m.total_moving_time_s, m.total_time_s, m.total_activities, m.last_swapped_at::text
@@ -79,30 +96,65 @@ type ChainRotationGroupCreate struct {
 	ComponentIDs          []string `json:"component_ids"`
 }
 
+func checkRotationMetric(key *string) error {
+	if key != nil && !gearmetrics.Metric(*key).Is(gearmetrics.Rotation) {
+		return ErrRotationMetric
+	}
+	return nil
+}
+
+// CreateChainRotation creates a rotation group of parts on the user's gear. A
+// switched account records it in the workshop journal.
 func (db *DB) CreateChainRotation(ctx context.Context, userID, gearID string, create *ChainRotationGroupCreate) (*model.ChainRotationGroup, error) {
+	if err := checkRotationMetric(create.SwapIntervalMetricKey); err != nil {
+		return nil, err
+	}
+	return translateWorkshop(ctx, db, userID, func() (*model.ChainRotationGroup, error) {
+		return db.createLegacyChainRotation(ctx, userID, gearID, create)
+	}, func() (*model.ChainRotationGroup, error) {
+		return db.createChainRotationDerived(ctx, userID, gearID, create)
+	})
+}
+
+func (db *DB) createLegacyChainRotation(ctx context.Context, userID, gearID string, create *ChainRotationGroupCreate) (*model.ChainRotationGroup, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	var g model.ChainRotationGroup
-	err = tx.QueryRow(ctx,
+	if _, err := CreateChainRotationTx(ctx, tx, userID, gearID, create); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit chain rotation: %w", err)
+	}
+
+	// Reload with members
+	return db.GetChainRotation(ctx, gearID)
+}
+
+// CreateChainRotationTx creates a rotation group with its members in the
+// caller's transaction and returns its ID.
+func CreateChainRotationTx(ctx context.Context, tx pgx.Tx, userID, gearID string, create *ChainRotationGroupCreate) (string, error) {
+	if err := checkRotationMetric(create.SwapIntervalMetricKey); err != nil {
+		return "", err
+	}
+	var groupID string
+	err := tx.QueryRow(ctx,
 		`INSERT INTO chain_rotation_groups (user_id, gear_id, name, swap_interval_km, swap_interval_hm, swap_interval_metric_key, swap_interval_value)
 		 SELECT $1, g.id, $3, $4, $5, $6, $7
 		 FROM gear g
 		 WHERE g.id = $2 AND g.user_id = $1
-		 RETURNING id, user_id, gear_id, name, swap_interval_km, swap_interval_hm,
-		           swap_interval_metric_key, swap_interval_value, created_at::text`,
+		 RETURNING id::text`,
 		userID, gearID, create.Name, create.SwapIntervalKM, create.SwapIntervalHM,
 		create.SwapIntervalMetricKey, create.SwapIntervalValue,
-	).Scan(&g.ID, &g.UserID, &g.GearID, &g.Name, &g.SwapIntervalKM, &g.SwapIntervalHM,
-		&g.SwapIntervalMetricKey, &g.SwapIntervalValue, &g.CreatedAt)
+	).Scan(&groupID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrGearNotFound
+			return "", ErrGearNotFound
 		}
-		return nil, fmt.Errorf("create chain rotation: %w", err)
+		return "", fmt.Errorf("create chain rotation: %w", err)
 	}
 
 	var validComponentCount int
@@ -113,10 +165,10 @@ func (db *DB) CreateChainRotation(ctx context.Context, userID, gearID string, cr
 		    AND id = ANY($2::uuid[])`,
 		gearID, create.ComponentIDs,
 	).Scan(&validComponentCount); err != nil {
-		return nil, fmt.Errorf("validate chain members: %w", err)
+		return "", fmt.Errorf("validate chain members: %w", err)
 	}
 	if validComponentCount != len(create.ComponentIDs) {
-		return nil, ErrComponentNotFound
+		return "", ErrComponentNotFound
 	}
 
 	for i, compID := range create.ComponentIDs {
@@ -124,24 +176,37 @@ func (db *DB) CreateChainRotation(ctx context.Context, userID, gearID string, cr
 		_, err = tx.Exec(ctx,
 			`INSERT INTO chain_rotation_members (group_id, component_id, position, is_active)
 			 VALUES ($1, $2, $3, $4)`,
-			g.ID, compID, i+1, isActive,
+			groupID, compID, i+1, isActive,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("create chain member: %w", err)
+			return "", fmt.Errorf("create chain member: %w", err)
 		}
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit chain rotation: %w", err)
-	}
-
-	// Reload with members
-	return db.GetChainRotation(ctx, gearID)
+	return groupID, nil
 }
 
 // UpdateChainRotation replaces the swap intervals and renames the group when
-// name is non-nil. A nil interval clears its column.
-func (db *DB) UpdateChainRotation(ctx context.Context, groupID string, name *string, intervalKM, intervalHM *float64, intervalMetricKey *string, intervalValue *float64) error {
+// name is non-nil. A nil interval clears its column. A switched account
+// records the settings in the workshop journal.
+func (db *DB) UpdateChainRotation(ctx context.Context, userID, groupID string, name *string, intervalKM, intervalHM *float64, intervalMetricKey *string, intervalValue *float64) error {
+	if err := checkRotationMetric(intervalMetricKey); err != nil {
+		return err
+	}
+	return translateWorkshopWrite(ctx, db, userID, func() error {
+		return db.updateLegacyChainRotation(ctx, userID, groupID, name, intervalKM, intervalHM, intervalMetricKey, intervalValue)
+	}, func() error {
+		interval, err := rotationLimit(intervalMetricKey, intervalValue, intervalKM, intervalHM)
+		if err != nil {
+			return err
+		}
+		return db.updateChainRotationDerived(ctx, userID, groupID, name, interval)
+	})
+}
+
+// ownedRotation limits a statement on a group to gear of the user.
+const ownedRotation = `gear_id IN (SELECT id FROM gear WHERE user_id = $%d)`
+
+func (db *DB) updateLegacyChainRotation(ctx context.Context, userID, groupID string, name *string, intervalKM, intervalHM *float64, intervalMetricKey *string, intervalValue *float64) error {
 	b := newSetBuilder(1)
 	if name != nil {
 		b.Set("name", *name)
@@ -151,19 +216,33 @@ func (db *DB) UpdateChainRotation(ctx context.Context, groupID string, name *str
 	b.Set("swap_interval_metric_key", intervalMetricKey)
 	b.Set("swap_interval_value", intervalValue)
 
-	args := append(b.Args(), groupID)
+	args := append(b.Args(), groupID, userID)
 	query := fmt.Sprintf(
-		`UPDATE chain_rotation_groups SET %s WHERE id = $%d`,
-		b.Clause(), b.NextIdx(),
+		`UPDATE chain_rotation_groups SET %s WHERE id = $%d AND `+ownedRotation,
+		b.Clause(), b.NextIdx(), b.NextIdx()+1,
 	)
-	if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+	tag, err := db.Pool.Exec(ctx, query, args...)
+	if err != nil {
 		return fmt.Errorf("update chain rotation: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrChainRotationNotFound
 	}
 	return nil
 }
 
-func (db *DB) DeleteChainRotation(ctx context.Context, groupID string) error {
-	tag, err := db.Pool.Exec(ctx, `DELETE FROM chain_rotation_groups WHERE id = $1`, groupID)
+// DeleteChainRotation deletes the user's group and leaves its parts where
+// they are. A switched account dissolves it in the workshop journal.
+func (db *DB) DeleteChainRotation(ctx context.Context, userID, groupID string) error {
+	return translateWorkshopWrite(ctx, db, userID, func() error {
+		return db.deleteLegacyChainRotation(ctx, userID, groupID)
+	}, func() error {
+		return db.deleteChainRotationDerived(ctx, userID, groupID)
+	})
+}
+
+func (db *DB) deleteLegacyChainRotation(ctx context.Context, userID, groupID string) error {
+	tag, err := db.Pool.Exec(ctx, `DELETE FROM chain_rotation_groups WHERE id = $1 AND `+fmt.Sprintf(ownedRotation, 2), groupID, userID)
 	if err != nil {
 		return fmt.Errorf("delete chain rotation: %w", err)
 	}
@@ -225,11 +304,64 @@ func (db *DB) SwapChain(ctx context.Context, groupID string) error {
 	return tx.Commit(ctx)
 }
 
-// VerifyChainRotationOwnership returns nil if the chain rotation group's gear belongs to the user.
-func (db *DB) VerifyChainRotationOwnership(ctx context.Context, groupID, userID string) error {
-	var id string
-	return db.Pool.QueryRow(ctx,
-		`SELECT crg.id FROM chain_rotation_groups crg JOIN gear g ON crg.gear_id = g.id
-		 WHERE crg.id = $1 AND g.user_id = $2`, groupID, userID,
-	).Scan(&id)
+// SwapGearChain mounts the next member of the gear's rotation and returns the
+// group afterwards. Once the workshop keeps the account's equipment, the
+// group, its mounted member and its next one come from the journal; the
+// older tables then only show the state before the switch.
+func (db *DB) SwapGearChain(ctx context.Context, userID, gearID string) (*model.ChainRotationGroup, error) {
+	err := translateWorkshopWrite(ctx, db, userID, func() error {
+		group, err := db.GetChainRotation(ctx, gearID)
+		if err != nil {
+			return err
+		}
+		if group == nil {
+			return ErrChainRotationNotFound
+		}
+		return db.SwapChain(ctx, group.ID)
+	}, func() error {
+		return db.swapGearChainDerived(ctx, userID, gearID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return db.WorkshopChainRotation(ctx, userID, gearID)
+}
+
+// swapGearChainDerived records the suggested swap. A paused rotation, or one
+// without a reserve that needs no confirmation, leaves the choice to the
+// workshop.
+func (db *DB) swapGearChainDerived(ctx context.Context, userID, gearID string) error {
+	var choice workshop.RotationMountChoice
+	err := withMaintenanceReader(ctx, db.Pool, userID, func(tx pgx.Tx) error {
+		x, err := currentWorkshop(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		view, err := gearRotation(gearID, x.v.Rotations)
+		if err != nil {
+			return err
+		}
+		if view == nil {
+			return ErrChainRotationNotFound
+		}
+		if view.NextPartID == "" {
+			return workshopConflict(WorkshopConflictMount)
+		}
+		choice, err = view.MountChoice(view.NextPartID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var moves []workshop.Move
+	if choice.OutgoingID != "" {
+		moves = append(moves, workshop.Move{PartID: choice.OutgoingID})
+	}
+	moves = append(moves, workshop.Move{PartID: choice.IncomingID, GearID: choice.GearID, Slot: choice.Position})
+	change, err := workshopMoveChange(WorkshopRef{Kind: workshop.PartTarget, ID: choice.IncomingID}, time.Now().UTC(), 0, moves...)
+	if err != nil {
+		return err
+	}
+	_, err = db.commitWorkshopCompat(ctx, userID, []WorkshopChange{change})
+	return err
 }

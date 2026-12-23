@@ -1,0 +1,32 @@
+[
+ {
+  "id": "dbf1550f-a653-41d5-ae9a-ee9d6e9290c4",
+  "user_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "recorded_at": "2026-12-19T15:35:24.853756+00:00",
+  "operation_count": 7
+ },
+ {
+  "id": "b3b713e6-a5c0-44d2-bd3b-4b6e10c0d29d",
+  "user_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "recorded_at": "2026-12-19T15:35:24.868769+00:00",
+  "operation_count": 3
+ },
+ {
+  "id": "97cff5c7-1667-4a9f-8e69-d74c230268b3",
+  "user_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "recorded_at": "2026-12-19T15:35:24.880995+00:00",
+  "operation_count": 3
+ },
+ {
+  "id": "b69f26d1-000b-4dc7-9c0c-91d2b693029e",
+  "user_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "recorded_at": "2026-12-19T15:35:24.910012+00:00",
+  "operation_count": 1
+ },
+ {
+  "id": "eb1ebb10-b58d-457c-9bda-3f40ad9678b8",
+  "user_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "recorded_at": "2026-12-19T15:35:24.92329+00:00",
+  "operation_count": 1
+ }
+]

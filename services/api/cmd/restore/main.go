@@ -1001,7 +1001,7 @@ func applyMetaUserFields(ctx context.Context, db *database.DB, activityID string
 		}
 	}
 	if primaryGearID != "" {
-		if err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, activityID, primaryGearID, "import"); err != nil {
+		if _, err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, activityID, primaryGearID, "import"); err != nil {
 			slog.Warn("restore: apply meta gear assignment failed", "activity_id", activityID, "gear_id", primaryGearID, "error", err)
 		}
 	}

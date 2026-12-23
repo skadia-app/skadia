@@ -51,6 +51,11 @@ func systemRuleWarning(row int) string {
 }
 
 func isRecoverableRuleRestoreErr(err error) bool {
+	// A converted item must not become a rule target again, even in an
+	// inactive definition. A concurrent conversion requires a fresh check.
+	if errors.Is(err, database.ErrWorkshopTarget) || errors.Is(err, database.ErrWorkshopStale) {
+		return false
+	}
 	return errors.Is(err, database.ErrSystemRuleActionsImmutable) ||
 		errors.Is(err, database.ErrInvalidRuleReference) ||
 		errors.Is(err, database.ErrRuleReference) ||

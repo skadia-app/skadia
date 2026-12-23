@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/tags"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // CommittedChangeOutcome is the actual result of a successful write, or
@@ -28,7 +29,7 @@ type StateLookup struct {
 func loadStateLookup(ctx context.Context, q database.Querier, userID string) (StateLookup, error) {
 	lookup := StateLookup{tags: map[string]tagInfo{}, gearNames: map[string]string{}}
 	rows, err := q.Query(ctx, `SELECT id::text,name,is_system,COALESCE(system_code,''),false FROM tags WHERE user_id=$1
- UNION ALL SELECT id::text,name,false,'',true FROM gear WHERE user_id=$1`, userID)
+ UNION ALL SELECT id::text,name,false,'',true FROM gear WHERE user_id=$1 AND `+workshop.NotConvertedSQL, userID)
 	if err != nil {
 		return lookup, err
 	}
@@ -190,7 +191,8 @@ type RuleEvalState struct {
 	removed                                 []string
 	overrideTagRemovals                     bool
 	values                                  map[string]any
-	eligibleGear                            []string
+	gearBlocks                              map[string]database.GearBlock // by gear that rules assign
+	gearKept                                []string                      // gear the user assigned in another role
 	gearProtected, titleManual, sportManual bool
 	sunBeforeVirtual                        any
 }

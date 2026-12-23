@@ -141,6 +141,19 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 		return nil, fmt.Errorf("RunImport: %s", validation.Warnings[0])
 	}
 
+	archive, err := openWorkshopArchive(input.Source, manifest)
+	if err == nil {
+		err = validateConversionOrigins(archive)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("workshop origins: %w", err)
+	}
+	workshopPlan, err := e.prepareWorkshopTarget(ctx, input, archive)
+	if err != nil {
+		return nil, fmt.Errorf("RunImport: workshop: %w", err)
+	}
+	result.workshop = workshopPlan
+
 	// ── 6. IDMap + schema introspection ──────────────────────────────────────
 	idMap := NewIDMap(manifest.UserID, input.TargetUserID)
 
@@ -213,6 +226,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	}
 	result.PhasesCompleted = 2
 
+	result.gear = newRestoredGear(manifest)
+	defer func() { result.gear = nil }()
+
 	// Phases 2, 3, 4 — single TX each
 	for _, phase := range []int{2, 3, 4} {
 		specs := byPhase[phase]
@@ -238,8 +254,6 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 5, PhasesTotal: totalPhases, Message: "Importing activities..."})
 	}
-	result.gear = newRestoredGear(manifest)
-	defer func() { result.gear = nil }()
 	activityCount, err := e.runPhase5Activities(ctx, input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs)
 	if err != nil {
 		return result, fmt.Errorf("RunImport phase 5: %w", err)
@@ -315,6 +329,20 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	}
 	if err := e.runSingleTXPhase(ctx, 9, byPhase[9], input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (JSONB remap): %w", err)
+	}
+	// The journal restores in its own transaction, as a whole or not at
+	// all. A journal the restore cannot complete leaves the restored
+	// equipment to switch like an archive from before the workshop history,
+	// and the workshop review says why.
+	journalErr := e.restoreWorkshopJournal(ctx, input, archive, idMap, result)
+	if journalErr != nil && (ctx.Err() != nil || database.IsTransientDBError(journalErr)) {
+		return result, fmt.Errorf("restore workshop: %w", journalErr)
+	}
+	if err := e.finishWorkshopRestore(ctx, input.TargetUserID, workshopPlan, journalErr, result); err != nil {
+		return result, fmt.Errorf("restore workshop: %w", err)
+	}
+	if err := e.dropUnusedDocumentFiles(ctx, archive, idMap, input.TargetUserID, result); err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("unused document files not removed: %v", err))
 	}
 	if err := refreshImportedTargetObjectState(ctx, e.DB, input.TargetUserID); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (target object state): %w", err)

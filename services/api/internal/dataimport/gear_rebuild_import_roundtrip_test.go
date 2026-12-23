@@ -12,10 +12,12 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // TestGearRebuildTablesRegisteredInAllTables verifies that all three new gear
@@ -273,5 +275,223 @@ func TestGearRebuildImportBackfillsLegacyAGAForLegacyGearID(t *testing.T) {
 	}
 	if source != "legacy" {
 		t.Errorf("expected source='legacy' from Phase 6c backfill, got %q", source)
+	}
+}
+
+func TestImportChainRotationWithChildFirstComponents(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	target := createTestUser(t, pool)
+	source, gear, group := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	root, drive := uuid.NewString(), uuid.NewString()
+	active, spare := uuid.NewString(), uuid.NewString()
+
+	// The export does not guarantee a parent-first order for components.
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    source,
+		schemaMigration: currentSchemaMigration(t, pool),
+		gear: []map[string]any{{
+			"id": gear, "user_id": source, "name": "Rotation Bike", "type": "bike",
+		}},
+		extraFiles: map[string][]byte{
+			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{
+				{"id": active, "gear_id": gear, "name": "A", "type": "chain", "parent_component_id": drive},
+				{"id": drive, "gear_id": gear, "name": "Drive", "type": "assembly", "parent_component_id": root},
+				{"id": root, "gear_id": gear, "name": "Frame", "type": "frame", "parent_component_id": nil},
+				{"id": spare, "gear_id": gear, "name": "B", "type": "chain", "parent_component_id": nil},
+			}),
+			"data/chain_rotation_groups.json": mustMarshalJSON(t, []map[string]any{{
+				"id": group, "user_id": source, "gear_id": gear, "name": "Rotation",
+				"swap_interval_metric_key": "distance_m", "swap_interval_value": 500000,
+			}}),
+			"data/chain_rotation_members.json": mustMarshalJSON(t, []map[string]any{
+				{"id": uuid.NewString(), "group_id": group, "component_id": spare, "position": 2, "is_active": false},
+				{"id": uuid.NewString(), "group_id": group, "component_id": active, "position": 1, "is_active": true},
+			}),
+		},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{
+		Source: openZipSource(t, archive), TargetUserID: target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.EntitiesFailed != 0 || result.EntitiesSkipped != 0 {
+		t.Fatalf("failed %d, skipped %d, errors %v, warnings %v", result.EntitiesFailed, result.EntitiesSkipped, result.Errors, result.Warnings)
+	}
+
+	var members, mounted, stored int
+	err = pool.QueryRow(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE m.position = 1 AND m.is_active AND c.name = 'A'
+		                        AND p.name = 'Drive' AND r.name = 'Frame' AND r.parent_component_id IS NULL),
+		       count(*) FILTER (WHERE m.position = 2 AND NOT m.is_active AND c.name = 'B'
+		                        AND c.parent_component_id IS NULL)
+		  FROM gear g
+		  JOIN chain_rotation_groups gr ON gr.gear_id = g.id AND gr.user_id = g.user_id
+		  JOIN chain_rotation_members m ON m.group_id = gr.id
+		  JOIN gear_components c ON c.id = m.component_id AND c.gear_id = g.id
+		  LEFT JOIN gear_components p ON p.id = c.parent_component_id AND p.gear_id = g.id
+		  LEFT JOIN gear_components r ON r.id = p.parent_component_id AND r.gear_id = g.id
+		 WHERE g.user_id = $1 AND g.id <> $2 AND gr.id <> $3
+		   AND gr.swap_interval_metric_key = 'distance_m' AND gr.swap_interval_value = 500000
+	`, target, gear, group).Scan(&members, &mounted, &stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if members != 2 || mounted != 1 || stored != 1 {
+		t.Errorf("restored members=%d, nested active=%d, spare=%d, want 2/1/1", members, mounted, stored)
+	}
+}
+
+func TestImportRejectsComponentParentCycle(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	target := createTestUser(t, pool)
+	source, gear := uuid.NewString(), uuid.NewString()
+	a, b := uuid.NewString(), uuid.NewString()
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    source,
+		schemaMigration: currentSchemaMigration(t, pool),
+		gear: []map[string]any{{
+			"id": gear, "user_id": source, "name": "Cycle Bike", "type": "bike",
+		}},
+		extraFiles: map[string][]byte{
+			"data/chain_rotation_groups.json": mustMarshalJSON(t, []map[string]any{{
+				"id": uuid.NewString(), "user_id": source, "gear_id": gear, "name": "Rotation",
+			}}),
+			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{
+				{"id": a, "gear_id": gear, "name": "A", "type": "assembly", "parent_component_id": b},
+				{"id": b, "gear_id": gear, "name": "B", "type": "assembly", "parent_component_id": a},
+			}),
+		},
+	})
+	_, err := newEngine(pool).RunImport(ctx, ImportInput{
+		Source: openZipSource(t, archive), TargetUserID: target,
+	})
+	if err == nil || !strings.Contains(err.Error(), "component parent cycle") {
+		t.Fatalf("expected a component parent cycle error, got %v", err)
+	}
+	assertRowCount(t, pool, "chain_rotation_groups", target, 0)
+	var count int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM gear_components c JOIN gear g ON c.gear_id = g.id WHERE g.user_id = $1
+	`, target).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("expected component rollback, got %d rows, err %v", count, err)
+	}
+}
+
+func TestWorkshopRestoreStoredAssembly(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	userID := createTestUser(t, pool)
+	source, root := uuid.NewString(), uuid.NewString()
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool),
+		extraFiles: map[string][]byte{
+			"data/workshop_accounts.json": mustMarshalJSON(t, []map[string]any{
+				{"user_id": source, "last_part_number": 98, "zone": "Europe/Berlin", "taken_over_at": "2026-01-02T00:00:00Z", "revision": 4},
+			}),
+			"data/gear_components.json": mustMarshalJSON(t, []map[string]any{
+				{"id": uuid.NewString(), "user_id": source, "gear_id": nil, "name": "Tyre", "type": "tyre", "part_number": 72, "status": "stored", "parent_component_id": root},
+				{"id": root, "user_id": source, "gear_id": nil, "name": "Wheel", "type": "wheel", "part_number": 17, "status": "stored", "parent_component_id": nil},
+			}),
+		},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, archive), TargetUserID: userID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.EntitiesFailed != 0 {
+		t.Fatal(result.Errors)
+	}
+	var count int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM gear_components c JOIN gear_components p ON p.id=c.parent_component_id
+ JOIN workshop_accounts a ON a.user_id=c.user_id
+ WHERE c.user_id=$1 AND c.gear_id IS NULL AND p.gear_id IS NULL AND c.part_number=72 AND p.part_number=17
+ AND a.zone='Europe/Berlin' AND a.last_part_number=98 AND a.revision=1 AND a.taken_over_at IS NULL`, userID).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("stored assembly count %d: %v", count, err)
+	}
+}
+
+func TestWorkshopRestoreAssignmentReview(t *testing.T) {
+	pool := testDB(t)
+	owner, source, gear, activity := createTestUser(t, pool), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	started := time.Now().UTC().Truncate(time.Microsecond)
+	archive := buildExportZip(t, zipBuildOpts{
+		sourceUserID: source,
+		gear:         []map[string]any{{"id": gear, "user_id": source, "name": "Tour", "type": "bike", "scope": "bike"}},
+		activities:   []map[string]any{{"id": activity, "user_id": source, "sport_type": "cycling", "started_at": started}},
+		extraFiles: map[string][]byte{"data/workshop_assignment_reviews.json": mustMarshalJSON(t, []map[string]any{
+			{"user_id": source, "activity_id": activity, "gear_id": gear, "started_at": started, "source": "rule"},
+		})},
+	})
+	if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: openZipSource(t, archive), TargetUserID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM workshop_assignment_reviews r
+ JOIN activities a ON a.id=r.activity_id AND a.user_id=r.user_id
+ JOIN gear g ON g.id=r.gear_id AND g.user_id=r.user_id
+ WHERE r.user_id=$1 AND r.started_at=$2 AND r.source='rule'`, owner, started).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("restored proposals %d: %v", count, err)
+	}
+	assertRowCount(t, pool, "activity_gear_assignments", owner, 0)
+}
+
+func TestWorkshopRestoreRespectsExistingHistory(t *testing.T) {
+	pool := testDB(t)
+	owner, source, gear, activity := createTestUser(t, pool), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	restore := func(withAssignment bool) error {
+		opts := zipBuildOpts{sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool), gear: []map[string]any{{"id": gear, "user_id": source, "name": "Tour", "type": "bike", "scope": "bike"}}}
+		if withAssignment {
+			opts.activities = []map[string]any{{"id": activity, "user_id": source, "sport_type": "cycling", "started_at": at.Add(-time.Hour)}}
+			opts.extraFiles = map[string][]byte{"data/activity_gear_assignments.json": mustMarshalJSON(t, []map[string]any{{"id": uuid.NewString(), "user_id": source, "activity_id": activity, "gear_id": gear, "source": "user", "role_key": "primary"}})}
+		}
+		_, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, buildExportZip(t, opts)), TargetUserID: owner})
+		return err
+	}
+	if err := restore(false); err != nil {
+		t.Fatal(err)
+	}
+	db := database.DB{Pool: pool}
+	view, err := db.WorkshopView(ctx, owner, database.WorkshopQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := database.WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision, Changes: []database.WorkshopChange{{Kind: "takeover", At: at, Target: database.WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)}}}
+	preview, err := db.PreviewWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	result, err := db.CommitWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Record the gear as stored before the takeover. An unknown state alone
+	// would not contradict the restored assignment.
+	var restored string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM gear WHERE user_id=$1`, owner).Scan(&restored); err != nil {
+		t.Fatal(err)
+	}
+	r = database.WorkshopRequest{RequestID: uuid.NewString(), Revision: result.Revision, Changes: []database.WorkshopChange{{Kind: "status", At: at.Add(-2 * time.Hour), Target: database.WorkshopRef{Kind: "gear", ID: restored}, Data: json.RawMessage(`{"state":"stored"}`)}}}
+	if preview, err = db.PreviewWorkshop(ctx, owner, r); err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	if _, err = db.CommitWorkshop(ctx, owner, r); err != nil {
+		t.Fatal(err)
+	}
+	// The archived use stays and shows up as a contradiction to review.
+	if err = restore(true); err != nil {
+		t.Fatal(err)
+	}
+	assertRowCount(t, pool, "activity_gear_assignments", owner, 1)
+	if view, err = db.WorkshopView(ctx, owner, database.WorkshopQuery{Section: "conflicts"}); err != nil || len(view.Conflicts) != 1 {
+		t.Fatalf("contradictions %d: %v", len(view.Conflicts), err)
 	}
 }

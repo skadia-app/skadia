@@ -50,7 +50,7 @@ func (db *DB) ForkRoute(ctx context.Context, sourceRouteID, userID, name, operat
 	fork.Name = name
 	fork.Photos = nil
 	fork.Tags = nil
-	newID, err := db.CreateRouteTx(ctx, tx, &fork)
+	newID, err := db.copyRouteTx(ctx, tx, &fork)
 	if err != nil {
 		return nil, "", err
 	}

@@ -177,18 +177,33 @@ func (db *DB) OpenReadonly(ctx context.Context, databaseURL string) error {
 	return nil
 }
 
-func (db *DB) WithUserTx(ctx context.Context, userID string, fn func(pgx.Tx) error) error {
+// beginUserTx begins a transaction in which row-level security shows the
+// records of userID only. The caller ends it.
+func beginUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, opts pgx.TxOptions) (pgx.Tx, error) {
 	if strings.TrimSpace(userID) == "" {
-		return fmt.Errorf("RLS context not initialized: userID is required")
+		return nil, fmt.Errorf("RLS context not initialized: userID is required")
 	}
-	tx, err := db.Pool.Begin(ctx)
+	tx, err := pool.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+		tx.Rollback(ctx)
+		return nil, fmt.Errorf("set local rls context: %w", err)
+	}
+	return tx, nil
+}
+
+func (db *DB) WithUserTx(ctx context.Context, userID string, fn func(pgx.Tx) error) error {
+	return withUserTx(ctx, db.Pool, userID, pgx.TxOptions{}, fn)
+}
+
+func withUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
+	tx, err := beginUserTx(ctx, pool, userID, opts)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		return fmt.Errorf("set local rls context: %w", err)
-	}
 	if err := fn(tx); err != nil {
 		return err
 	}

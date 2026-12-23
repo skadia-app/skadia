@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,29 +12,35 @@ import (
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 const gearSelectCols = `id, user_id, name, type, scope, sub_type, brand, model,
 	total_distance_m, total_time_s, total_moving_time_s,
 	total_elevation_gain_m, total_elevation_loss_m, total_activities,
 	purchased_at, retired_at, is_retired, status, applicable_sport_predicates, notes, created_at,
-	attributes, modifiers`
+	attributes, modifiers, coalesce(currency, ''), weight_g`
 
 func scanGear(row pgx.Row) (*model.Gear, error) {
 	return scanOptionalRow(row, scanGearRow)
 }
 
 func scanGearRow(g *model.Gear, row pgx.Row) error {
+	return scanGearColumns(g, row)
+}
+
+// scanGearColumns reads gearSelectCols and the columns selected after them.
+func scanGearColumns(g *model.Gear, row pgx.Row, more ...any) error {
 	// Decode binary dates before formatting them for the API.
 	var purchasedAt, retiredAt pgtype.Date
 	var predicateJSON, attributesJSON, modifiersJSON []byte
-	err := row.Scan(
+	err := row.Scan(append([]any{
 		&g.ID, &g.UserID, &g.Name, &g.Type, &g.Scope, &g.SubType, &g.Brand, &g.Model,
 		&g.TotalDistanceM, &g.TotalTimeS, &g.TotalMovingTimeS,
 		&g.TotalElevationGainM, &g.TotalElevationLossM, &g.TotalActivities,
 		&purchasedAt, &retiredAt, &g.IsRetired, &g.Status, &predicateJSON, &g.Notes, &g.CreatedAt,
-		&attributesJSON, &modifiersJSON,
-	)
+		&attributesJSON, &modifiersJSON, &g.Currency, &g.WeightG,
+	}, more...)...)
 	if err != nil {
 		return err
 	}
@@ -80,11 +87,11 @@ func (db *DB) ListGear(ctx context.Context, userID string, status string) ([]mod
 	var err error
 	if status != "" {
 		rows, err = db.Pool.Query(ctx,
-			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 AND status = $2 ORDER BY name`,
+			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 AND `+workshop.NotConvertedSQL+` AND status = $2 ORDER BY name`,
 			userID, status)
 	} else {
 		rows, err = db.Pool.Query(ctx,
-			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 ORDER BY name`,
+			`SELECT `+gearSelectCols+` FROM gear WHERE user_id = $1 AND `+workshop.NotConvertedSQL+` ORDER BY name`,
 			userID)
 	}
 	if err != nil {
@@ -110,6 +117,14 @@ func marshalGearPredicates(applicable, legacy *[]gearpkg.GearDefaultPredicate) (
 }
 
 func (db *DB) CreateGear(ctx context.Context, userID string, create *model.GearCreate) (*model.Gear, error) {
+	return translateWorkshop(ctx, db, userID, func() (*model.Gear, error) {
+		return db.createLegacyGear(ctx, userID, create)
+	}, func() (*model.Gear, error) {
+		return db.createGearDerived(ctx, userID, create)
+	})
+}
+
+func (db *DB) createLegacyGear(ctx context.Context, userID string, create *model.GearCreate) (*model.Gear, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create gear: begin tx: %w", err)
@@ -161,12 +176,14 @@ func (db *DB) CreateGearTx(ctx context.Context, tx pgx.Tx, userID string, create
 
 	g, err := scanGear(tx.QueryRow(ctx,
 		`INSERT INTO gear (user_id, name, type, scope, sub_type, brand, model, purchased_at,
-		                   applicable_sport_predicates, notes, attributes, modifiers)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12::jsonb)
+		                   applicable_sport_predicates, notes, attributes, modifiers, id, currency)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12::jsonb,
+		         COALESCE(NULLIF($13, '')::uuid, gen_random_uuid()),
+		         (SELECT currency FROM users WHERE id = $1))
 		 RETURNING `+gearSelectCols,
 		userID, create.Name, create.Type, scope, create.SubType, create.Brand, create.Model,
 		create.PurchasedAt, string(predicateJSON), create.Notes,
-		string(attrsJSON), string(modsJSON),
+		string(attrsJSON), string(modsJSON), create.ID,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create gear: %w", err)
@@ -200,7 +217,7 @@ func gearWithComponents(ctx context.Context, q Querier, g *model.Gear) (*model.G
 
 func (db *DB) GetGear(ctx context.Context, id string) (*model.Gear, error) {
 	g, err := scanGear(db.Pool.QueryRow(ctx,
-		`SELECT `+gearSelectCols+` FROM gear WHERE id = $1`, id,
+		`SELECT `+gearSelectCols+` FROM gear WHERE id = $1 AND `+workshop.NotConvertedSQL, id,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("get gear: %w", err)
@@ -212,7 +229,28 @@ func (db *DB) GetGear(ctx context.Context, id string) (*model.Gear, error) {
 	return gearWithComponents(ctx, db.Pool, g)
 }
 
+// UpdateGear changes the stated details of a gear item. It returns nil for
+// an unknown one. A switched account records the change in the workshop
+// journal; a proposal awaiting review has no entries there yet.
 func (db *DB) UpdateGear(ctx context.Context, id string, update *model.GearUpdate) (*model.Gear, error) {
+	var owner, review string
+	err := db.Pool.QueryRow(ctx, `SELECT user_id::text,review_status FROM gear WHERE id=$1 AND `+workshop.NotConvertedSQL, id).Scan(&owner, &review)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update gear: %w", err)
+	}
+	legacy := func() (*model.Gear, error) { return db.updateLegacyGear(ctx, id, update) }
+	if !workshop.Confirmed(review) {
+		return legacy()
+	}
+	return translateWorkshop(ctx, db, owner, legacy, func() (*model.Gear, error) {
+		return db.updateGearDerived(ctx, owner, id, update)
+	})
+}
+
+func (db *DB) updateLegacyGear(ctx context.Context, id string, update *model.GearUpdate) (*model.Gear, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("update gear: begin tx: %w", err)
@@ -228,6 +266,8 @@ func (db *DB) UpdateGear(ctx context.Context, id string, update *model.GearUpdat
 	return g, nil
 }
 
+// UpdateGearTx is UpdateGear in the caller's transaction, for accounts
+// without a workshop journal and for proposals.
 func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *model.GearUpdate) (*model.Gear, error) {
 	b, err := gearUpdateFields(update)
 	if err != nil {
@@ -237,7 +277,7 @@ func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *mo
 	if b.HasSets() {
 		args := append(b.Args(), id)
 		query := fmt.Sprintf(
-			`UPDATE gear SET %s WHERE id = $%d RETURNING `+gearSelectCols,
+			`UPDATE gear SET %s WHERE id = $%d AND `+workshop.NotConvertedSQL+` RETURNING `+gearSelectCols,
 			b.Clause(), b.NextIdx(),
 		)
 		g, err = scanGear(tx.QueryRow(ctx, query, args...))
@@ -248,7 +288,7 @@ func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *mo
 		// No top-level fields changed — just look up the row inside the tx so
 		// downstream component-apply still has a consistent owner snapshot.
 		g, err = scanGear(tx.QueryRow(ctx,
-			`SELECT `+gearSelectCols+` FROM gear WHERE id = $1`, id,
+			`SELECT `+gearSelectCols+` FROM gear WHERE id = $1 AND `+workshop.NotConvertedSQL, id,
 		))
 		if err != nil {
 			return nil, fmt.Errorf("update gear: lookup: %w", err)
@@ -337,66 +377,84 @@ func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 		b.Set("weight_g", *update.WeightG)
 	}
 	if len(reclassified) > 0 {
-		// The user's own classification of imported gear is final.
-		b.SetExpr("garmin_type_settled = garmin_type_settled OR (garmin_gear_id IS NOT NULL AND (" +
-			strings.Join(reclassified, " OR ") + "))")
+		b.SetExpr("garmin_type_settled = " + garminTypeSettledSQL(strings.Join(reclassified, " OR ")))
 	}
 	return b, nil
 }
 
-func (db *DB) RetireGear(ctx context.Context, id string) error {
-	tag, err := db.Pool.Exec(ctx, `UPDATE gear SET is_retired = true, status = 'retired' WHERE id = $1`, id)
+// DeleteGear returns the files of the deleted photos as cleanup candidates.
+// Photos show the equipment and go with it. Every other document belongs to
+// the account and only loses its link (gear_documents.gear_id is SET NULL).
+// An account without the workshop loses the parts of the gear with it. A
+// switched account keeps the history of gear in use: the gear is retired with
+// its photos and parts. Rejecting a proposal still deletes it.
+func (db *DB) DeleteGear(ctx context.Context, userID, gearID string) ([]string, error) {
+	var review string
+	err := db.Pool.QueryRow(ctx, `SELECT review_status FROM gear WHERE id=$1 AND user_id=$2 AND `+workshop.NotConvertedSQL, gearID, userID).Scan(&review)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGearNotFound
+	}
 	if err != nil {
-		return fmt.Errorf("retire gear: %w", err)
+		return nil, fmt.Errorf("delete gear: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrGearNotFound
+	legacy := func() ([]string, error) { return db.deleteLegacyGear(ctx, userID, gearID) }
+	if !workshop.Confirmed(review) {
+		return legacy()
 	}
-	return nil
+	return translateWorkshop(ctx, db, userID, legacy, func() ([]string, error) {
+		return nil, db.RecordGearStatus(ctx, userID, gearID, workshop.StatusRetired, "")
+	})
 }
 
-// DeleteGear permanently removes a gear item from the database.
-// FK constraints handle cascading:
-//   - gear_components.gear_id ON DELETE CASCADE  -> components are deleted
-//   - component_assignments.gear_id ON DELETE CASCADE -> assignments are deleted
-//   - chain_rotation_groups.gear_id ON DELETE CASCADE -> rotation groups are deleted
-//   - activity_gear_assignments.gear_id ON DELETE CASCADE -> activity-gear links are removed
-//     (replaced the legacy activities.gear_id ON DELETE SET NULL after 000355)
-func (db *DB) DeleteGear(ctx context.Context, userID, gearID string) error {
-	tag, err := db.Pool.Exec(ctx,
-		`DELETE FROM gear WHERE id = $1 AND user_id = $2`,
-		gearID, userID,
-	)
+func (db *DB) deleteLegacyGear(ctx context.Context, userID, gearID string) ([]string, error) {
+	var files []string
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// Lock first, so no photo can be attached between both deletions.
+		var locked bool
+		err := tx.QueryRow(ctx, `SELECT true FROM gear WHERE id=$1 AND user_id=$2 AND `+workshop.NotConvertedSQL+` FOR UPDATE`,
+			gearID, userID).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrGearNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock gear: %w", err)
+		}
+		if files, err = deleteSubjectPhotos(ctx, tx, userID, `gear_id=$2`, gearID); err != nil {
+			return err
+		}
+		partFiles, err := deleteLegacyGearPartsTx(ctx, tx, userID, gearID)
+		if err != nil {
+			return err
+		}
+		files = append(files, partFiles...)
+		if _, err := tx.Exec(ctx, `DELETE FROM gear WHERE id=$1 AND user_id=$2`, gearID, userID); err != nil {
+			return fmt.Errorf("delete gear: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("delete gear: %w", err)
+		return nil, err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrGearNotFound
-	}
-	return nil
+	return files, nil
 }
 
 // UpdateGearStatus changes the status of a gear item (active, stored, retired).
 // userID is required to prevent cross-user updates (defense-in-depth; caller also checks ownership).
+// A switched account records the change in the workshop journal.
 func (db *DB) UpdateGearStatus(ctx context.Context, id, userID, status string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("update gear status: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := db.UpdateGearStatusTx(ctx, tx, id, userID, status); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("update gear status: commit: %w", err)
-	}
-	return nil
+	return translateWorkshopWrite(ctx, db, userID, func() error {
+		return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+			return db.UpdateGearStatusTx(ctx, tx, id, userID, status)
+		})
+	}, func() error {
+		return db.RecordGearStatus(ctx, userID, id, status, "")
+	})
 }
 
 func (db *DB) UpdateGearStatusTx(ctx context.Context, tx pgx.Tx, id, userID, status string) error {
 	isRetired := status == "retired"
 	tag, err := tx.Exec(ctx,
-		`UPDATE gear SET status = $1, is_retired = $2 WHERE id = $3 AND user_id = $4`,
+		`UPDATE gear SET status = $1, is_retired = $2 WHERE id = $3 AND user_id = $4 AND `+workshop.NotConvertedSQL,
 		status, isRetired, id, userID,
 	)
 	if err != nil {
@@ -408,11 +466,12 @@ func (db *DB) UpdateGearStatusTx(ctx context.Context, tx pgx.Tx, id, userID, sta
 	return nil
 }
 
-// VerifyGearOwnership returns nil if the gear belongs to the user, pgx.ErrNoRows otherwise.
+// A converted row is kept for historical references only. The equipment
+// APIs cannot use it as an owned gear item, even for an earlier date.
 func (db *DB) VerifyGearOwnership(ctx context.Context, gearID, userID string) error {
 	var id string
 	return db.Pool.QueryRow(ctx,
-		`SELECT id FROM gear WHERE id = $1 AND user_id = $2`, gearID, userID,
+		`SELECT id FROM gear WHERE id = $1 AND user_id = $2 AND `+workshop.NotConvertedSQL, gearID, userID,
 	).Scan(&id)
 }
 
@@ -422,7 +481,7 @@ func (db *DB) GearOwnedBy(ctx context.Context, gearID, userID string) (bool, err
 	}
 	var owned bool
 	if err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM gear WHERE id = $1 AND user_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM gear WHERE id = $1 AND user_id = $2 AND `+workshop.NotConvertedSQL+`)`,
 		gearID, userID,
 	).Scan(&owned); err != nil {
 		return false, err
@@ -444,7 +503,7 @@ func (db *DB) FindGearByName(ctx context.Context, userID, name string) ([]GearNa
 	rows, err := db.Pool.Query(ctx,
 		`SELECT id, name, type, purchased_at
 		 FROM gear
-		 WHERE user_id = $1 AND name = $2
+		 WHERE user_id = $1 AND name = $2 AND `+workshop.NotConvertedSQL+`
 		 ORDER BY created_at`,
 		userID, name,
 	)

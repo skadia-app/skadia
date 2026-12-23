@@ -490,7 +490,7 @@ func TestUpdateChainRotationPersistsMetricInterval(t *testing.T) {
 
 	metric := "elevation_loss_m"
 	value := 12000.0
-	if err := db.UpdateChainRotation(ctx, group.ID, nil, nil, nil, &metric, &value); err != nil {
+	if err := db.UpdateChainRotation(ctx, userID, group.ID, nil, nil, nil, &metric, &value); err != nil {
 		t.Fatalf("UpdateChainRotation: %v", err)
 	}
 	updated, err := db.GetChainRotation(ctx, gearID)
@@ -528,7 +528,7 @@ func TestUpdateChainRotationRenamesGroup(t *testing.T) {
 
 	// Rename.
 	newName := "Renamed"
-	if err := db.UpdateChainRotation(ctx, group.ID, &newName, nil, nil, nil, nil); err != nil {
+	if err := db.UpdateChainRotation(ctx, userID, group.ID, &newName, nil, nil, nil, nil); err != nil {
 		t.Fatalf("UpdateChainRotation rename: %v", err)
 	}
 	got, err := db.GetChainRotation(ctx, gearID)
@@ -541,7 +541,7 @@ func TestUpdateChainRotationRenamesGroup(t *testing.T) {
 
 	// nil name must NOT clobber existing name.
 	km := 750.0
-	if err := db.UpdateChainRotation(ctx, group.ID, nil, &km, nil, nil, nil); err != nil {
+	if err := db.UpdateChainRotation(ctx, userID, group.ID, nil, &km, nil, nil, nil); err != nil {
 		t.Fatalf("UpdateChainRotation intervals only: %v", err)
 	}
 	got, err = db.GetChainRotation(ctx, gearID)
@@ -812,6 +812,30 @@ func TestMaintenanceAlertsFiltersByScopeAndAvoidsGlobalLimitStarvation(t *testin
 	}
 }
 
+// Equipment that became a part keeps no totals of its own. An assignment left
+// to it does not stop the refresh of the other equipment of the activity.
+func TestGearUsageRefreshSkipsConvertedGear(t *testing.T) {
+	db := mapLayerTestDB(t)
+	userID := insertTestUser(t, db)
+	bikeID, wheelID := insertGearForUsageTest(t, db, userID, "Bike"), insertGearForUsageTest(t, db, userID, "Wheel")
+	activityID := insertActivityForUsageTest(t, db, userID, bikeID, 5000, 600, 900, 100, 800)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source) VALUES ($1, $2, $3, 'additional', 'user')`, []any{userID, activityID, wheelID}},
+		{`UPDATE gear SET review_status = 'converted' WHERE id = $1`, []any{wheelID}},
+	} {
+		if _, err := db.Pool.Exec(t.Context(), q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	impacted, err := db.RefreshGearUsageForActivityMetricChange(t.Context(), activityID, userID)
+	if err != nil || len(impacted) != 1 || impacted[0] != bikeID {
+		t.Fatalf("refreshed %v, %v; want %s", impacted, err, bikeID)
+	}
+}
+
 // TestGearUsageRuleFailsafeOnMalformedConditions verifies that a malformed
 // rule does not abort RefreshGearUsageForActivityMetricChange. The gear stats
 // must still be updated and the function must return nil.
@@ -1055,7 +1079,7 @@ func TestGetComponentHistoryRoundTripsAttributes(t *testing.T) {
 		t.Fatalf("insert component assignment: %v", err)
 	}
 
-	history, err := db.GetComponentHistoryOwnerVerified(ctx, componentID)
+	history, err := db.GetComponentHistory(ctx, userID, componentID)
 	if err != nil {
 		t.Fatalf("GetComponentHistory: %v", err)
 	}
@@ -1260,11 +1284,12 @@ func TestGearDeliveryConsentAndUsageChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refresh := func() {
-		insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
+	refresh := func() string {
+		activity := insertActivityForUsageTest(t, db, owner, gear, 1000, 60, 90, 10, 20)
 		if err := db.RefreshDirectGearUsage(ctx, owner, []string{gear}); err != nil {
 			t.Fatal(err)
 		}
+		return activity
 	}
 	assertCounts := func(want int) {
 		t.Helper()
@@ -1273,7 +1298,7 @@ func TestGearDeliveryConsentAndUsageChanges(t *testing.T) {
 			t.Fatalf("applications %d, notifications %d, want %d: %v", count, notifications, want, err)
 		}
 	}
-	refresh()
+	activity := refresh()
 	assertCounts(0)
 	if _, err := db.Pool.Exec(ctx, `UPDATE automation_rules SET actions='[{"action":"notify","params":{"template":"Service due"}}]' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
@@ -1290,6 +1315,11 @@ func TestGearDeliveryConsentAndUsageChanges(t *testing.T) {
 		t.Fatal("stale definition approved")
 	}
 	if err := db.SetGearDelivery(ctx, owner, id, true, digest); err != nil {
+		t.Fatal(err)
+	}
+	assertCounts(0)
+	// Adding another role on the same activity leaves usage unchanged.
+	if _, err := db.AddActivityGearAssignment(ctx, owner, activity, gear, "carried"); err != nil {
 		t.Fatal(err)
 	}
 	assertCounts(0)
@@ -1339,7 +1369,7 @@ func TestGearImportWaitsForFinalUsageAndClaimsOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer release()
-		if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+		if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{}); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
@@ -1385,7 +1415,7 @@ func TestGearImportChangesBothTotalsAndProtectsManualAssignment(t *testing.T) {
 			}
 		}
 	}
-	if err := db.BeginRuleGearImport(ctx, owner, id, b); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{Items: []string{b}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.FinishRuleGearImport(ctx, owner, id, false); err != nil {
@@ -1395,7 +1425,7 @@ func TestGearImportChangesBothTotalsAndProtectsManualAssignment(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE activity_gear_assignments SET source='import' WHERE user_id=$1 AND activity_id=$2`, owner, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.BeginRuleGearImport(ctx, owner, id, b); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{Items: []string{b}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.RefreshDirectGearUsage(ctx, owner, []string{a, b}); err != nil {
@@ -1433,7 +1463,7 @@ func TestGearConcurrentCompletionWithDirectAssignment(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer release()
-		if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+		if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{}); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
@@ -1543,7 +1573,7 @@ func TestGearImportLostWorkerReleasesUsageWithoutDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(pending bool, distance float64, deliveries int) {
@@ -1901,5 +1931,137 @@ func TestGearUsageMetricRefreshDoesNotIncludeChildren(t *testing.T) {
 	got, err = db.RefreshGearUsageForActivityVisibilityChange(t.Context(), []string{parent}, user)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("visibility refresh affected %v, %v; want both parent and child gear", got, err)
+	}
+}
+
+func TestGearUsageCountsRolesOncePerMetric(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Test gear")
+	activity := insertActivityForUsageTest(t, db, owner, gear, 10000, 800, 900, 700, 500)
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activity_gear_assignments
+			(user_id, activity_id, gear_id, role_key, distance_m_override, moving_time_s_override)
+		VALUES ($1, $2, $3, 'worn', 7000, 750), ($1, $2, $3, 'carried', 7000, NULL)`,
+		owner, activity, gear); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET timer_time_s=elapsed_time_s WHERE id=$1`, activity); err != nil {
+		t.Fatal(err)
+	}
+	check := func(distance float64) {
+		t.Helper()
+		if err := db.UpdateGearStatsOwnerVerified(ctx, gear); err != nil {
+			t.Fatal(err)
+		}
+		g, err := db.GetGear(ctx, gear)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.TotalDistanceM != distance || g.TotalMovingTimeS != 750 || g.TotalTimeS != 900 ||
+			g.TotalElevationGainM != 700 || g.TotalElevationLossM != 500 || g.TotalActivities != 1 {
+			t.Errorf("distance/moving/elapsed/gain/loss/uses = %g/%d/%d/%g/%g/%d, want %g/750/900/700/500/1",
+				g.TotalDistanceM, g.TotalMovingTimeS, g.TotalTimeS, g.TotalElevationGainM, g.TotalElevationLossM, g.TotalActivities, distance)
+		}
+	}
+	check(7000)
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE activity_gear_assignments SET distance_m_override=6000
+		WHERE activity_id=$1 AND role_key='carried'`, activity); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
+
+func TestGearUsagePrefersAssignedLegsPerGear(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	shoes := insertGearForUsageTest(t, db, owner, "Test shoes")
+	watch := insertGearForUsageTest(t, db, owner, "Test watch")
+	whole := insertActivityForUsageTest(t, db, owner, shoes, 50000, 5000, 6000, 500, 300)
+	first := insertActivityForUsageTest(t, db, owner, shoes, 8000, 800, 900, 100, 50)
+	second := insertActivityForUsageTest(t, db, owner, shoes, 4000, 400, 450, 50, 20)
+	secondary := insertActivityForUsageTest(t, db, owner, watch, 8000, 800, 900, 100, 50)
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE activities SET parent_id=$1, is_group_secondary=(id=$4)
+		WHERE id IN ($2,$3,$4)`, whole, first, second, secondary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET timer_time_s=elapsed_time_s WHERE user_id=$1`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key)
+		VALUES ($1,$2,$3,'worn')`, owner, whole, watch); err != nil {
+		t.Fatal(err)
+	}
+	for gear, want := range map[string]usageTotals{
+		shoes: {distance: 12000, moving: 1200, elapsed: 1350, gain: 150, loss: 70, count: 1},
+		watch: {distance: 50000, moving: 5000, elapsed: 6000, gain: 500, loss: 300, count: 1},
+	} {
+		if err := db.UpdateGearStatsOwnerVerified(ctx, gear); err != nil {
+			t.Fatal(err)
+		}
+		g, err := db.GetGear(ctx, gear)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := usageTotals{distance: g.TotalDistanceM, moving: int(g.TotalMovingTimeS), elapsed: int(g.TotalTimeS),
+			gain: g.TotalElevationGainM, loss: g.TotalElevationLossM, count: g.TotalActivities}
+		if got != want {
+			t.Errorf("%s counters = %+v, want %+v", g.Name, got, want)
+		}
+	}
+}
+
+func TestWorkshopAssignmentsPreserveAccountEvidence(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner, other := insertTestUser(t, db), insertTestUser(t, db)
+	gear := insertGearForUsageTest(t, db, owner, "Test gear")
+	another := insertGearForUsageTest(t, db, owner, "Another item")
+	foreign := insertGearForUsageTest(t, db, other, "Test gear")
+	insertActivityForUsageTest(t, db, other, foreign, 5000, 60, 120, 10, 5)
+	parent := insertActivityForUsageTest(t, db, owner, another, 1000, 60, 120, 10, 5)
+	activity, assignment := uuid.NewString(), uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activities (user_id,id,parent_id,sport_type,started_at,distance_m,elevation_gain_m,
+			lift_distance_m,exclude_lift_subtraction)
+		VALUES ($1,$2,$3,'cycling','2026-01-01 10:00:00+01',0,10,0,NULL)`, owner, activity, parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activity_gear_assignments (user_id,id,activity_id,gear_id,role_key,moving_time_s_override)
+		VALUES ($1,$2,$3,$4,'carried',0)`, owner, assignment, activity, gear); err != nil {
+		t.Fatal(err)
+	}
+	all, err := loadWorkshopAssignments(ctx, db.Pool, owner, nil)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("all gear returned %d assignments, want 2, err=%v", len(all), err)
+	}
+	none, err := loadWorkshopAssignments(ctx, db.Pool, owner, []string{})
+	if err != nil || len(none) != 0 {
+		t.Fatalf("empty selection returned %d assignments, err=%v", len(none), err)
+	}
+	rows, err := loadWorkshopAssignments(ctx, db.Pool, owner, []string{gear, foreign})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("selected gear returned %d assignments, want 1, err=%v", len(rows), err)
+	}
+	r := rows[0]
+	if r.AssignmentID != assignment || r.GearID != gear || r.ActivityID != activity || r.ParentID != parent ||
+		r.RoleKey != "carried" || !r.StartedAt.Equal(time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)) ||
+		r.MovingTimeSOverride == nil || *r.MovingTimeSOverride != 0 || r.DistanceMOverride != nil ||
+		r.DistanceM == nil || *r.DistanceM != 0 || r.LiftDistanceM == nil || *r.LiftDistanceM != 0 ||
+		r.ElapsedTimeS != nil || r.MovingTimeS != nil || r.ElevationLossM != nil || r.ExcludeLiftSubtraction {
+		t.Errorf("unexpected assignment evidence: %+v", r)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary=true WHERE id=$1`, parent); err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := loadWorkshopAssignments(ctx, db.Pool, owner, nil)
+	if err != nil || len(hidden) != 2 || !hidden[0].IsGroupSecondary || !hidden[1].IsGroupSecondary {
+		t.Fatalf("hidden parent and leg must retain both assignments without usage: %+v, %v", hidden, err)
 	}
 }

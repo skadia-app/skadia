@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -734,7 +735,9 @@ func TestGearImportKeepsSameNamedItemsApart(t *testing.T) {
 }
 
 // A manual item and independently identified Garmin items may share a name
-// and type without sharing identity or activity assignments.
+// and type without sharing identity or activity assignments. That also holds
+// for an existing manual item: a name does not identify equipment, so the
+// restore keeps both and the duplicate suggestions offer to merge them.
 func TestGearImportKeepsManualAndGarminIdentitiesApart(t *testing.T) {
 	pool := testDB(t)
 	migration := currentSchemaMigration(t, pool)
@@ -750,12 +753,12 @@ func TestGearImportKeepsManualAndGarminIdentitiesApart(t *testing.T) {
 			ctx := t.Context()
 			userID, srcUser := createTestUser(t, pool), uuid.NewString()
 			const archivedNotes = "archived manual notes"
-			var existingManual string
-			wantNotes := archivedNotes
+			const existingNotes = "existing manual notes"
+			wantItems := len(tc.garminIDs)
 			if tc.seedManual {
-				existingManual, wantNotes = uuid.NewString(), "existing manual notes"
+				wantItems++
 				if _, err := pool.Exec(ctx, `INSERT INTO gear(id,user_id,name,type,scope,notes)
-					VALUES ($1,$2,'Twin shoes','shoes','shoes',$3)`, existingManual, userID, wantNotes); err != nil {
+					VALUES ($1,$2,'Twin shoes','shoes','shoes',$3)`, uuid.NewString(), userID, existingNotes); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -795,11 +798,11 @@ func TestGearImportKeepsManualAndGarminIdentitiesApart(t *testing.T) {
 			// Restore gear first, while the target remains eligible for a full
 			// restore. The next archive also exercises exact-ID reuse and FKs.
 			run(opts)
-			assertRowCount(t, pool, "gear", userID, 3)
+			assertRowCount(t, pool, "gear", userID, wantItems)
 			wantIDs := make([]string, len(tc.garminIDs))
 			for i, garminID := range tc.garminIDs {
 				if err := pool.QueryRow(ctx, `SELECT id::text FROM gear
-					WHERE user_id=$1 AND garmin_gear_id IS NOT DISTINCT FROM $2`, userID, garminID).Scan(&wantIDs[i]); err != nil {
+					WHERE user_id=$1 AND garmin_gear_id IS NOT DISTINCT FROM $2 AND notes IS DISTINCT FROM $3`, userID, garminID, existingNotes).Scan(&wantIDs[i]); err != nil {
 					t.Fatalf("lookup gear %v: %v", garminID, err)
 				}
 			}
@@ -807,7 +810,7 @@ func TestGearImportKeepsManualAndGarminIdentitiesApart(t *testing.T) {
 			opts.activities = activities
 			opts.extraFiles = map[string][]byte{"data/activity_gear_assignments.json": mustMarshalJSON(t, assignments)}
 			run(opts)
-			assertRowCount(t, pool, "gear", userID, 3)
+			assertRowCount(t, pool, "gear", userID, wantItems)
 			assertRowCount(t, pool, "activity_gear_assignments", userID, 3)
 			for i, wantID := range wantIDs {
 				var linked string
@@ -818,14 +821,18 @@ func TestGearImportKeepsManualAndGarminIdentitiesApart(t *testing.T) {
 				}
 			}
 
-			var manual, notes string
+			wantManual := []string{archivedNotes}
+			if tc.seedManual {
+				wantManual = append(wantManual, existingNotes)
+			}
+			var notes []string
 			var settled bool
-			if err := pool.QueryRow(ctx, `SELECT id::text, notes, garmin_type_settled FROM gear
-				WHERE user_id=$1 AND garmin_gear_id IS NULL`, userID).Scan(&manual, &notes, &settled); err != nil {
+			if err := pool.QueryRow(ctx, `SELECT array_agg(notes ORDER BY notes), bool_or(garmin_type_settled) FROM gear
+				WHERE user_id=$1 AND garmin_gear_id IS NULL`, userID).Scan(&notes, &settled); err != nil {
 				t.Fatal(err)
 			}
-			if (tc.seedManual && manual != existingManual) || notes != wantNotes || settled {
-				t.Errorf("manual gear changed: id=%s notes=%q settled=%v", manual, notes, settled)
+			if !slices.Equal(notes, wantManual) || settled {
+				t.Errorf("manual gear changed: notes=%q settled=%v", notes, settled)
 			}
 		})
 	}

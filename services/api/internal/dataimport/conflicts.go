@@ -32,14 +32,6 @@ func findByNaturalKey(ctx context.Context, tx pgx.Tx, spec tableSpec, userID str
 			return id, found, err
 		}
 	}
-	if spec.Name == "gear" {
-		// A Garmin ID identifies an item independently of its name and type.
-		// Without an exact match, restore it separately from manual gear.
-		if row["garmin_gear_id"] != nil {
-			return "", false, nil
-		}
-		return findByKeyColumns(ctx, tx, spec.Name, userCol, userID, spec.NaturalKey, spec.UniqueKeys, row)
-	}
 	var distinct [][]string
 	for _, key := range spec.UniqueKeys {
 		if !slices.ContainsFunc(key, func(col string) bool { return row[col] == nil }) {

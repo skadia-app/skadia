@@ -802,10 +802,10 @@ func TestRulesAndPreviewRespectFusionPrimaryGear(t *testing.T) {
 
 	fusionAct := insertTagConditionActivity(t, db, ctx, owner, "cycling")
 	ruleAct := insertTagConditionActivity(t, db, ctx, owner, "cycling")
-	if err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, fusionAct, fusionGear, "fusion"); err != nil {
+	if _, err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, fusionAct, fusionGear, "fusion"); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, ruleAct, fusionGear, "rule"); err != nil {
+	if _, err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, ruleAct, fusionGear, "rule"); err != nil {
 		t.Fatal(err)
 	}
 

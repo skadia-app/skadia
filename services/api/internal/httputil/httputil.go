@@ -77,9 +77,15 @@ func writeProblem(w http.ResponseWriter, problem model.ProblemDetail) {
 		slug = strings.ReplaceAll(http.StatusText(problem.Status), " ", "-")
 	}
 	problem.Type = "https://skadia.io/errors/" + slug
+	WriteProblemBody(w, problem.Status, problem)
+}
+
+// WriteProblemBody writes a problem+json response whose body carries members
+// beyond model.ProblemDetail.
+func WriteProblemBody(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(problem.Status)
-	if err := json.NewEncoder(w).Encode(problem); err != nil {
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
 		slog.Error("failed to encode JSON response", "error", err)
 	}
 }

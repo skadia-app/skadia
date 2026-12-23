@@ -2,19 +2,30 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
+
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/currencies"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -32,17 +43,33 @@ type docUploadConfig struct {
 	parentID string
 	// logPrefix is used in slog messages (e.g. "gear document", "component document").
 	logPrefix string
-	// readDocType controls whether doc_type is read from the form value (gear) or
-	// derived solely from the content type (component).
-	readDocType bool
-	// buildDoc returns a GearDocument with the caller-specific foreign-key field set.
-	buildDoc func(userID, docType string, titlePtr *string, filename, contentType string, size int64, hashStr string) *model.GearDocument
-	// dupCheck returns (exists, error) for the caller-specific duplicate query.
-	dupCheck func(userID, hashStr string) (bool, error)
-	// extractPDF enables PDF text extraction + DB update.
-	extractPDF bool
-	// publishEvent enables the NATS DocumentUploaded event.
-	publishEvent bool
+	// link is a document that names only the item it belongs to.
+	link model.GearDocument
+	// findDuplicate returns the document of the same item with the same content, or nil.
+	findDuplicate func(userID, hashStr string) (*model.GearDocument, error)
+	// process takes the doc_type from the form, and extracts and processes the
+	// text of a PDF. Without it the doc_type follows the content type.
+	process bool
+}
+
+// maxDocumentAmount is the largest amount the document_amount column holds.
+const maxDocumentAmount = 99_999_999.99
+
+// discardUploadedFile removes the file of a document that was not saved.
+// Storage may share one file between documents of the same content, so a file
+// that another record uses stays.
+func (h *Handler) discardUploadedFile(ctx context.Context, userID, fileID string) {
+	if fileID != "" && h.ShadowFS != nil {
+		h.cleanupUnreferencedFiles(ctx, userID, []string{fileID})
+	}
+}
+
+// gearDocumentTargetGone reports that the item of a document was deleted or
+// merged into another one while its file was uploaded.
+func gearDocumentTargetGone(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return errors.Is(err, database.ErrGearNotFound) || errors.Is(err, database.ErrComponentNotFound) ||
+		errors.Is(err, database.ErrServiceEventNotFound) || ok && pgErr.Code == "23503"
 }
 
 // processDocumentUpload implements the shared multipart upload pipeline used by
@@ -91,7 +118,7 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	hashStr := hex.EncodeToString(hash[:])
 
 	var docType string
-	if cfg.readDocType {
+	if cfg.process {
 		docType = r.FormValue("doc_type")
 	}
 	if docType == "" {
@@ -106,7 +133,7 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	if strings.HasPrefix(contentType, "image/") {
 		importType = model.ImportTypePhoto
 	}
-	shouldProcessDocument := cfg.extractPDF && cfg.publishEvent && contentType == "application/pdf" && h.DocumentUploadedPublisher != nil &&
+	shouldProcessDocument := cfg.process && contentType == "application/pdf" && h.DocumentUploadedPublisher != nil &&
 		h.featureNotAvailableReasonWithContext(r.Context(), capabilities.KeyDocumentML) == ""
 	parentMetaKey := "gear_id"
 	if cfg.parentType == "gear_component" {
@@ -121,33 +148,15 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	})
 
 	// Duplikat-Prüfung (per gear/component, not global — same file allowed on different items)
-	if exists, err := cfg.dupCheck(userID, hashStr); err == nil && exists {
+	// The answer names the document already there, so that callers can use it like a new one.
+	if existing, err := cfg.findDuplicate(userID, hashStr); err == nil && existing != nil {
 		tracker.Skipped(r.Context(), "duplicate", nil)
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "duplicate"})
+		httputil.WriteJSON(w, http.StatusOK, struct {
+			*model.GearDocument
+			Status string `json:"status"`
+		}{existing, "duplicate"})
 		return
 	}
-
-	// Determine file extension
-	ext := filepath.Ext(header.Filename)
-	if ext == "" {
-		switch contentType {
-		case "image/jpeg":
-			ext = ".jpg"
-		case "image/png":
-			ext = ".png"
-		case "image/webp":
-			ext = ".webp"
-		case "image/gif":
-			ext = ".gif"
-		case "image/tiff":
-			ext = ".tiff"
-		case "image/bmp":
-			ext = ".bmp"
-		case "application/pdf":
-			ext = ".pdf"
-		}
-	}
-	_ = ext // computed for potential future use (e.g. forced filename)
 
 	title := r.FormValue("title")
 	var titlePtr *string
@@ -162,8 +171,9 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	var documentAmountPtr *float64
 	if amountValue := strings.TrimSpace(r.FormValue("document_amount")); amountValue != "" {
 		amount, parseErr := strconv.ParseFloat(amountValue, 64)
-		if parseErr != nil || amount < 0 {
-			err := fmt.Errorf("document_amount must be a non-negative number")
+		// ParseFloat also accepts "NaN", which is neither below nor above a limit.
+		if parseErr != nil || !(amount >= 0 && amount <= maxDocumentAmount) {
+			err := fmt.Errorf("document_amount must be a number from 0 to %.2f", maxDocumentAmount)
 			tracker.Error(r.Context(), err)
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return
@@ -171,7 +181,13 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		documentAmountPtr = &amount
 	}
 	var documentCurrencyPtr *string
-	if currency := strings.TrimSpace(r.FormValue("document_currency")); currency != "" {
+	if currency := strings.ToUpper(strings.TrimSpace(r.FormValue("document_currency"))); currency != "" {
+		if !currencies.Known(currency) {
+			err := fmt.Errorf("document_currency must be an ISO 4217 currency code")
+			tracker.Error(r.Context(), err)
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			return
+		}
 		documentCurrencyPtr = &currency
 	}
 
@@ -212,7 +228,14 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		storedSizeBytes = rec.SizeBytes
 	}
 
-	doc := cfg.buildDoc(userID, docType, titlePtr, header.Filename, contentType, int64(len(data)), hashStr)
+	doc := cfg.link
+	doc.UserID = userID
+	doc.DocType = docType
+	doc.Title = titlePtr
+	doc.OriginalFilename = header.Filename
+	doc.ContentType = contentType
+	doc.FileSizeBytes = int64(len(data))
+	doc.FileHash = &hashStr
 	if shouldProcessDocument {
 		doc.ProcessingStatus = "pending"
 	} else {
@@ -222,15 +245,13 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	doc.DocumentAmount = documentAmountPtr
 	doc.DocumentCurrency = documentCurrencyPtr
 
-	result, err := h.DB.InsertGearDocument(r.Context(), doc)
+	result, err := h.DB.InsertGearDocument(r.Context(), &doc)
 	if err != nil {
 		tracker.Error(r.Context(), err)
-		// Clean up the already-stored file to avoid orphans.
-		if storedFileID != "" && h.ShadowFS != nil {
-			if delErr := h.ShadowFS.Delete(r.Context(), userID, storedFileID); delErr != nil {
-				slog.Warn(cfg.logPrefix+": shadowfs cleanup after db failure failed",
-					"file_id", storedFileID, "error", delErr)
-			}
+		h.discardUploadedFile(r.Context(), userID, storedFileID)
+		if gearDocumentTargetGone(err) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "equipment not found", r.URL.Path)
+			return
 		}
 		slog.Error("insert "+cfg.logPrefix+" failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Database error", "Failed to save document", r.URL.Path)
@@ -241,16 +262,11 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	if storedFileID != "" {
 		if setErr := h.DB.UpdateGearDocumentFileID(r.Context(), result.ID, storedFileID); setErr != nil {
 			tracker.Error(r.Context(), setErr)
-			if _, delDocErr := h.DB.DeleteGearDocument(r.Context(), result.ID, userID); delDocErr != nil {
+			if _, delDocErr := h.DB.DeleteGearDocument(context.WithoutCancel(r.Context()), result.ID, userID); delDocErr != nil {
 				slog.Warn(cfg.logPrefix+": cleanup document row after file link failure failed",
 					"doc_id", result.ID, "error", delDocErr)
 			}
-			if h.ShadowFS != nil {
-				if delErr := h.ShadowFS.Delete(r.Context(), userID, storedFileID); delErr != nil {
-					slog.Warn(cfg.logPrefix+": shadowfs cleanup after file link failure failed",
-						"file_id", storedFileID, "error", delErr)
-				}
-			}
+			h.discardUploadedFile(r.Context(), userID, storedFileID)
 			slog.Error(cfg.logPrefix+": failed to set file_id", "doc_id", result.ID, "file_id", storedFileID, "error", setErr)
 			httputil.WriteError(w, http.StatusInternalServerError, "Database error", "Failed to save document", r.URL.Path)
 			return
@@ -264,7 +280,7 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	// PDF text extraction via pdfcpu (best-effort)
 	var extractedText *string
 	var isTextPDF bool
-	if cfg.extractPDF && contentType == "application/pdf" {
+	if cfg.process && contentType == "application/pdf" {
 		if text := extractPDFText(r.Context(), data); text != "" {
 			extractedText = &text
 			isTextPDF = true
@@ -340,26 +356,13 @@ func (h *Handler) UploadGearDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.processDocumentUpload(w, r, userID, docUploadConfig{
-		parentType:   "gear",
-		parentID:     gearID,
-		logPrefix:    "gear document",
-		readDocType:  true,
-		extractPDF:   true,
-		publishEvent: true,
-		dupCheck: func(uid, hash string) (bool, error) {
-			return h.DB.GearDocumentExistsByHashAndGear(r.Context(), uid, hash, gearID)
-		},
-		buildDoc: func(uid, docType string, titlePtr *string, filename, contentType string, size int64, hashStr string) *model.GearDocument {
-			return &model.GearDocument{
-				UserID:           uid,
-				GearID:           &gearID,
-				DocType:          docType,
-				Title:            titlePtr,
-				OriginalFilename: filename,
-				ContentType:      contentType,
-				FileSizeBytes:    size,
-				FileHash:         &hashStr,
-			}
+		parentType: "gear",
+		parentID:   gearID,
+		logPrefix:  "gear document",
+		link:       model.GearDocument{GearID: &gearID},
+		process:    true,
+		findDuplicate: func(uid, hash string) (*model.GearDocument, error) {
+			return h.DB.GearDocumentByHashAndGear(r.Context(), uid, hash, gearID)
 		},
 	})
 }
@@ -377,26 +380,12 @@ func (h *Handler) UploadComponentDocument(w http.ResponseWriter, r *http.Request
 	}
 
 	h.processDocumentUpload(w, r, userID, docUploadConfig{
-		parentType:   "gear_component",
-		parentID:     componentID,
-		logPrefix:    "component document",
-		readDocType:  false,
-		extractPDF:   false,
-		publishEvent: false,
-		dupCheck: func(uid, hash string) (bool, error) {
-			return h.DB.GearDocumentExistsByHashAndComponent(r.Context(), uid, hash, componentID)
-		},
-		buildDoc: func(uid, docType string, titlePtr *string, filename, contentType string, size int64, hashStr string) *model.GearDocument {
-			return &model.GearDocument{
-				UserID:           uid,
-				ComponentID:      &componentID,
-				DocType:          docType,
-				Title:            titlePtr,
-				OriginalFilename: filename,
-				ContentType:      contentType,
-				FileSizeBytes:    size,
-				FileHash:         &hashStr,
-			}
+		parentType: "gear_component",
+		parentID:   componentID,
+		logPrefix:  "component document",
+		link:       model.GearDocument{ComponentID: &componentID},
+		findDuplicate: func(uid, hash string) (*model.GearDocument, error) {
+			return h.DB.GearDocumentByHashAndComponent(r.Context(), uid, hash, componentID)
 		},
 	})
 }

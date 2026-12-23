@@ -336,10 +336,8 @@ func (db *DB) refreshActivityGearStatsTx(ctx context.Context, tx pgx.Tx, userID,
 	}
 	rows.Close()
 
-	for _, gearID := range gearIDs {
-		if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, gearID); err != nil {
-			return nil, fmt.Errorf("update gear usage stats (gear_id=%s): %w", gearID, err)
-		}
+	if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, gearIDs...); err != nil {
+		return nil, fmt.Errorf("update gear usage stats (gear_ids=%v): %w", gearIDs, err)
 	}
 	return gearIDs, nil
 }

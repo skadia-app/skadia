@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -44,7 +43,7 @@ func TestServiceIntervalCRUD(t *testing.T) {
 	}
 
 	// --- List ---
-	intervals, err := db.ListServiceIntervals(ctx, componentID)
+	intervals, err := db.ListServiceIntervals(ctx, userID, componentID)
 	if err != nil {
 		t.Fatalf("ListServiceIntervals: %v", err)
 	}
@@ -55,9 +54,25 @@ func TestServiceIntervalCRUD(t *testing.T) {
 		t.Fatalf("id mismatch: got %q want %q", intervals[0].ID, created.ID)
 	}
 
+	// The use since the last service is the one the reminders evaluate.
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear_components SET total_distance_m=1900 WHERE id=$1`, componentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear_service_intervals SET last_service_metric_value=100 WHERE id=$1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	alerts, err := db.GetMaintenanceAlerts(ctx, userID, "")
+	if err != nil || len(alerts) != 1 {
+		t.Fatalf("alerts %+v: %v", alerts, err)
+	}
+	if intervals, err = db.ListServiceIntervals(ctx, userID, componentID); err != nil ||
+		intervals[0].CurrentValue == nil || *intervals[0].CurrentValue != 1800 || alerts[0].CurrentValue != 1800 {
+		t.Fatalf("progress %+v, alerts %+v: %v", intervals, alerts, err)
+	}
+
 	// --- Update ---
 	newValue := 3000.0
-	updated, err := db.UpdateServiceInterval(ctx, created.ID, &model.GearServiceIntervalUpdate{
+	updated, err := db.UpdateServiceInterval(ctx, userID, created.ID, &model.GearServiceIntervalUpdate{
 		IntervalValue: &newValue,
 	})
 	if err != nil {
@@ -72,20 +87,18 @@ func TestServiceIntervalCRUD(t *testing.T) {
 
 	// --- Ownership check ---
 	otherUserID := insertTestUser(t, db)
-	err = db.VerifyServiceIntervalOwnership(ctx, created.ID, otherUserID)
-	if !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("ownership check for wrong user: want pgx.ErrNoRows, got %v", err)
+	if got, err := db.UpdateServiceInterval(ctx, otherUserID, created.ID, &model.GearServiceIntervalUpdate{IntervalValue: &newValue}); got != nil || err != nil {
+		t.Fatalf("update for the wrong user: %+v %v", got, err)
 	}
-	err = db.VerifyServiceIntervalOwnership(ctx, created.ID, userID)
-	if err != nil {
-		t.Fatalf("ownership check for correct user: %v", err)
+	if err := db.DeleteServiceInterval(ctx, otherUserID, created.ID); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("delete for the wrong user: %v", err)
 	}
 
 	// --- Delete ---
-	if err := db.DeleteServiceInterval(ctx, created.ID); err != nil {
+	if err := db.DeleteServiceInterval(ctx, userID, created.ID); err != nil {
 		t.Fatalf("DeleteServiceInterval: %v", err)
 	}
-	intervals, err = db.ListServiceIntervals(ctx, componentID)
+	intervals, err = db.ListServiceIntervals(ctx, userID, componentID)
 	if err != nil {
 		t.Fatalf("ListServiceIntervals after delete: %v", err)
 	}

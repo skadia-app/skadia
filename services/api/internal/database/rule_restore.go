@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -11,7 +13,13 @@ import (
 // ValidateRestoredRule checks the complete effective definition under the
 // import transaction. The baseline actions come from the local template,
 // never from the backup. The caller handles read-only sync placeholders.
-func ValidateRestoredRule(ctx context.Context, q Querier, userID string, r *model.AutomationRule, baseline json.RawMessage) error {
+func ValidateRestoredRule(ctx context.Context, q pgx.Tx, userID string, r *model.AutomationRule, baseline json.RawMessage) error {
+	// Even an otherwise invalid user rule can be retained inactive for
+	// repair. Check the original references before any recoverable error.
+	effective := rules.SportTaxonomyRuleJSON{Actions: r.Actions, Branches: r.Branches, Conditions: r.Conditions, ConditionGroups: r.ConditionGroups}
+	if err := validateWorkshopRuleGearTx(ctx, q, userID, effective); err != nil {
+		return err
+	}
 	if r.IsSystem {
 		if isReadonlySyncRuleType(r.SystemType) {
 			return ErrSystemRuleActionsImmutable
@@ -22,7 +30,6 @@ func ValidateRestoredRule(ctx context.Context, q Querier, userID string, r *mode
 			branches = json.RawMessage("[]")
 		}
 		update := model.AutomationRuleUpdate{Actions: &r.Actions, Branches: branches}
-		effective := rules.SportTaxonomyRuleJSON{Actions: r.Actions, Branches: r.Branches, Conditions: r.Conditions, ConditionGroups: r.ConditionGroups}
 		if err := guardSystemRuleActions(ctx, q, userID, r.SystemType, &update, baseline, nil, effective); err != nil {
 			return err
 		}

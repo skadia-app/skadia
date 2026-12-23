@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -24,7 +25,7 @@ func (h *Handler) ListServiceEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	events, err := h.DB.ListServiceEvents(r.Context(), componentID)
+	events, err := h.DB.ListServiceEvents(r.Context(), userID, componentID)
 	if err != nil {
 		slog.Error("list service events failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list service events", r.URL.Path)
@@ -56,6 +57,9 @@ func (h *Handler) CreateServiceEvent(w http.ResponseWriter, r *http.Request) {
 
 	event, err := h.DB.CreateServiceEvent(r.Context(), componentID, &create)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("create service event failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create service event", r.URL.Path)
 		return
@@ -70,27 +74,11 @@ func (h *Handler) DeleteServiceEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	eventID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyServiceEventOwnership(r.Context(), eventID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "service event not found", r.URL.Path)
-		return
-	}
-
-	// Clean up document files linked to this service event before DB delete
-	// (ON DELETE CASCADE removes gear_documents rows; files must be removed first).
-	docEntries, listErr := h.DB.ListGearDocumentFileIDsByServiceEventID(r.Context(), eventID)
-	if listErr != nil {
-		slog.Warn("delete service event: list document file ids failed", "event_id", eventID, "error", listErr)
-	}
-	for _, e := range docEntries {
-		if h.ShadowFS != nil && e.FileID != "" {
-			if delErr := h.ShadowFS.Delete(r.Context(), userID, e.FileID); delErr != nil {
-				slog.Warn("delete service event: shadowfs delete document failed",
-					"event_id", eventID, "file_id", e.FileID, "error", delErr)
-			}
+	files, err := h.DB.DeleteServiceEvent(r.Context(), userID, eventID)
+	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
 		}
-	}
-
-	if err := h.DB.DeleteServiceEvent(r.Context(), eventID); err != nil {
 		if errors.Is(err, database.ErrServiceEventNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "service event not found", r.URL.Path)
 			return
@@ -100,6 +88,7 @@ func (h *Handler) DeleteServiceEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.cleanupUnreferencedFiles(r.Context(), userID, files)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -113,7 +102,7 @@ func (h *Handler) ListServiceIntervals(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "component not found", r.URL.Path)
 		return
 	}
-	intervals, err := h.DB.ListServiceIntervals(r.Context(), componentID)
+	intervals, err := h.DB.ListServiceIntervals(r.Context(), userID, componentID)
 	if err != nil {
 		slog.Error("list service intervals failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list service intervals", r.URL.Path)
@@ -142,6 +131,9 @@ func (h *Handler) CreateServiceInterval(w http.ResponseWriter, r *http.Request) 
 	}
 	interval, err := h.DB.CreateServiceInterval(r.Context(), componentID, &create)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("create service interval failed", "error", err)
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "failed to create service interval", r.URL.Path)
 		return
@@ -155,16 +147,15 @@ func (h *Handler) UpdateServiceInterval(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	intervalID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyServiceIntervalOwnership(r.Context(), intervalID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "service interval not found", r.URL.Path)
-		return
-	}
 	update, ok := httputil.DecodeJSON[model.GearServiceIntervalUpdate](w, r)
 	if !ok {
 		return
 	}
-	interval, err := h.DB.UpdateServiceInterval(r.Context(), intervalID, &update)
+	interval, err := h.DB.UpdateServiceInterval(r.Context(), userID, intervalID, &update)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("update service interval failed", "error", err)
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "failed to update service interval", r.URL.Path)
 		return
@@ -182,11 +173,14 @@ func (h *Handler) DeleteServiceInterval(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	intervalID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyServiceIntervalOwnership(r.Context(), intervalID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "service interval not found", r.URL.Path)
-		return
-	}
-	if err := h.DB.DeleteServiceInterval(r.Context(), intervalID); err != nil {
+	if err := h.DB.DeleteServiceInterval(r.Context(), userID, intervalID); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
+		if errors.Is(err, database.ErrServiceEventNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "service interval not found", r.URL.Path)
+			return
+		}
 		slog.Error("delete service interval failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete service interval", r.URL.Path)
 		return

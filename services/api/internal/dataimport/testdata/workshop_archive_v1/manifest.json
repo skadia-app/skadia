@@ -1,0 +1,13 @@
+{
+ "format_version": 1,
+ "skadia_version": "2026.12",
+ "schema_migration": 450,
+ "exported_at": "2026-12-19T16:00:00Z",
+ "user_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+ "entity_counts": {
+  "gear": 1,
+  "gear_components": 2,
+  "workshop_requests": 5,
+  "workshop_operations": 15
+ }
+}

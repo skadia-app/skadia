@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
@@ -69,13 +70,9 @@ func (h *Handler) DeleteGearDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete from ShadowFS (best-effort).
-	if h.ShadowFS != nil && fileID != "" {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, fileID); delErr != nil {
-			slog.Error("shadowfs delete failed", "file_id", fileID, "error", delErr)
-		}
+	if fileID != "" {
+		h.cleanupUnreferencedFiles(r.Context(), userID, []string{fileID})
 	}
-
 	w.WriteHeader(http.StatusNoContent)
 }
 

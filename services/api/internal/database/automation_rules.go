@@ -128,6 +128,11 @@ func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create
 	normalized.Conditions, normalized.ConditionGroups, normalized.Actions, normalized.Branches = candidate.Conditions, candidate.ConditionGroups, candidate.Actions, candidate.Branches
 	create = &normalized
 	condLogic = candidate.ConditionsLogic
+	if err := validateWorkshopRuleGearTx(ctx, tx, userID, rules.SportTaxonomyRuleJSON{
+		Conditions: create.Conditions, ConditionGroups: create.ConditionGroups, Actions: create.Actions, Branches: create.Branches,
+	}); err != nil {
+		return nil, err
+	}
 	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches, nil); err != nil {
 		return nil, err
 	}
@@ -250,9 +255,11 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 		}
 		if patch.Conditions != nil {
 			patch.Conditions = &candidate.Conditions
+			effective.Conditions = candidate.Conditions
 		}
 		if patch.ConditionGroups != nil {
 			patch.ConditionGroups = &candidate.ConditionGroups
+			effective.ConditionGroups = candidate.ConditionGroups
 		}
 		if patch.Actions != nil {
 			patch.Actions = &candidate.Actions
@@ -318,6 +325,9 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 		storedGearIDs, storedScheduleIDs = nil, nil
 	}
 	if update.RequiresValidation() {
+		if err := validateWorkshopRuleGearTx(ctx, tx, userID, effective); err != nil {
+			return nil, err
+		}
 		if err := validateRuleReferences(ctx, q, userID, effective.Actions, effective.Branches, storedScheduleIDs); err != nil {
 			return nil, err
 		}
