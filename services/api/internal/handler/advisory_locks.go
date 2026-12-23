@@ -31,6 +31,7 @@ package handler
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_postprocess:'||id, 0) | per-activity postprocess / fusion cleanup / delete serialization (outer)
 //	database/stream_rewrite.go                  | derived: hashtextextended('activity_streams:'||id, 0)     | per-activity stream rewrite / delete serialization (inner, tx-scoped)
 //	database/gdpr.go                            | derived: hashtextextended('gdpr_purge:'+userID, 0)       | per-user GDPR purge serialization (PostgreSQL builtin hash)
+//	database/map_layers_db.go                   | derived: hashtextextended('user_map_layers:'||userID, 0) | per-user limit of own map layers
 //	osm/pipeline.go                             | derived: int64(fnv32a(regionID))           | per-OSM-region import serialization
 //	osm/country_boundary_index.go               | CountryBoundaryIndexLockKey (fixed constant, see database.LockCountryBoundaryIndex) | country boundary index build
 //	osm/required_indexes.go                     | OSMRequiredIndexesLockKey (fixed constant, see database.LockOSMRequiredIndexes) | required OSM index maintenance
