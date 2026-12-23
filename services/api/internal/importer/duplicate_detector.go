@@ -209,10 +209,10 @@ func sameLegDuration(leg model.Activity, incoming *model.ActivityData) bool {
 	return stored <= 0 || duration <= 0 || math.Abs(stored-duration) <= math.Max(5, 0.02*stored)
 }
 
-// CheckTier2 prüft ob zwei bereits importierte Aktivitäten fusioniert werden sollten.
-// activityID ist die Referenz-Aktivität; threshold ist der GPS-Schwellwert (0–100, Default 75).
-// timeWindowMin ist das Zeitfenster für Kandidaten-Suche (Default 30).
-// Gibt FusionCandidates zurück (GPS-Ähnlichkeit >= threshold).
+// CheckTier2 compares one activity with all partners of FindFusionCandidates and
+// returns the matches (GPS coverage >= threshold in percent). timeWindowMin is
+// the time window of the search (default 30). The candidate job compares pair by
+// pair (Tier2Comparer); this is the reference its tests compare with.
 func CheckTier2(ctx context.Context, db *database.DB, userID string, activityID string, threshold float64, timeWindowMin int) ([]FusionCandidate, error) {
 	partnerIDs, err := db.FindFusionCandidates(ctx, userID, activityID, timeWindowMin)
 	if err != nil {
@@ -231,6 +231,20 @@ func CheckTier2(ctx context.Context, db *database.DB, userID string, activityID 
 	}
 	return results, nil
 }
+
+// Tier2CompareVersion is the version of the comparison of two recordings. It is
+// part of the fingerprint of stored results (database.LoadFusionPass): a result
+// of another version is compared again. Raise it with every change that can give
+// a different FusionCandidate for the same recordings, in Compare or in anything
+// it uses: loadFusionRoute, validLatLngs, routeCoverage and countFields.
+// TestTier2CompareVersion_Golden fails when such a change is forgotten.
+const Tier2CompareVersion = 1
+
+// Tier2 comparison rules, part of Tier2CompareVersion.
+const (
+	tier2MinPoints = 10 // a shorter route matches nothing
+	tier2RadiusM   = 50 // distance at which a point lies on the other route
+)
 
 // Tier2Comparer compares the routes of recordings that ran at the same time.
 // It keeps the route of the last first activity, so ordering the pairs by it
@@ -254,6 +268,7 @@ func NewTier2Comparer(db *database.DB, userID string, threshold float64) *Tier2C
 
 // Compare returns the candidate for the pair, or nil when the routes do not
 // match. The values do not depend on the order of the two activities.
+// Changed results need a new Tier2CompareVersion.
 func (c *Tier2Comparer) Compare(ctx context.Context, idA, idB string) (*FusionCandidate, error) {
 	if c.lastID != idA {
 		route, err := loadFusionRoute(ctx, c.db, c.userID, idA)
@@ -262,14 +277,14 @@ func (c *Tier2Comparer) Compare(ctx context.Context, idA, idB string) (*FusionCa
 		}
 		c.lastID, c.lastRoute = idA, route
 	}
-	if len(c.lastRoute.points) < 10 {
+	if len(c.lastRoute.points) < tier2MinPoints {
 		return nil, nil
 	}
 	routeB, err := loadFusionRoute(ctx, c.db, c.userID, idB)
 	if err != nil {
 		return nil, fmt.Errorf("load candidate GPS: %w", err)
 	}
-	if len(routeB.points) < 10 {
+	if len(routeB.points) < tier2MinPoints {
 		return nil, nil
 	}
 
@@ -284,7 +299,7 @@ func (c *Tier2Comparer) Compare(ctx context.Context, idA, idB string) (*FusionCa
 	if idA > idB {
 		first, second = second, first
 	}
-	firstInSecond, secondInFirst := routeCoverage(first, second, 50)
+	firstInSecond, secondInFirst := routeCoverage(first, second, tier2RadiusM)
 	if math.Max(firstInSecond, secondInFirst) < c.threshold {
 		return nil, nil
 	}
@@ -314,6 +329,7 @@ func (c *Tier2Comparer) Compare(ctx context.Context, idA, idB string) (*FusionCa
 // loadFusionRoute reads each underlying stream at full resolution. Keep the
 // leg boundaries for segment indexing but sample the entire route together
 // so a short leg has the same weight as in an uninterrupted recording.
+// Changed routes need a new Tier2CompareVersion.
 func loadFusionRoute(ctx context.Context, db *database.DB, userID, activityID string) (gpsRoute, error) {
 	ids, err := db.GetFusionTrackIDs(ctx, userID, activityID)
 	if err != nil {
@@ -355,6 +371,8 @@ func extractLatLngFromData(streams []model.StreamPoint) []LatLng {
 }
 
 // countFields zählt wie viele Metrik-Felder einer Aktivität gesetzt sind.
+// database.fusionSideInputsSQL uses the same fields and conditions; keep both in
+// step. Changed counts need a new Tier2CompareVersion.
 func countFields(a *model.Activity) int {
 	if a == nil {
 		return 0

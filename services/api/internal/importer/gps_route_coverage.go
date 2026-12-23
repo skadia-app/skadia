@@ -10,6 +10,7 @@ import (
 // routeCoverageMaxQueryPoints caps the number of query points per direction.
 // Matches the subsampling of GPSOverlapPercent so the per-pair cost stays in
 // the same range; only the target side is evaluated at full resolution.
+// Part of Tier2CompareVersion.
 const routeCoverageMaxQueryPoints = 300
 
 // routeCoverageMaxSegmentM is the longest gap between two consecutive track
@@ -22,6 +23,7 @@ const routeCoverageMaxQueryPoints = 300
 // Known limit: a recording whose regular point spacing exceeds 500 m (very
 // sparse sampling at high speed) degrades to a point-to-point comparison, i.e.
 // the behaviour of GPSOverlapPercent; it never scores lower than that.
+// Part of Tier2CompareVersion.
 const routeCoverageMaxSegmentM = 500.0
 
 // routeCoverageMinCellM is the smallest grid cell edge. Cells must be at least
@@ -31,7 +33,7 @@ const routeCoverageMaxSegmentM = 500.0
 const routeCoverageMinCellM = 50.0
 
 // routeCoverageRefSamples caps the number of coordinates used to pick the
-// projection's reference point.
+// projection's reference point. Part of Tier2CompareVersion.
 const routeCoverageRefSamples = 1001
 
 // gpsRoute contains valid coordinates in recording order. breaks lists the
@@ -65,10 +67,16 @@ type gpsRoute struct {
 // tracks spanning a few hundred kilometres.
 //
 // Points with non-finite or out-of-range coordinates are dropped first.
+//
+// Stored fusion candidates depend on every rule in this file. Changed results
+// need a new Tier2CompareVersion.
 func GPSRouteCoverage(a, b []LatLng, radiusM float64) (aInB, bInA float64) {
 	return routeCoverage(gpsRoute{points: validLatLngs(a)}, gpsRoute{points: validLatLngs(b)}, radiusM)
 }
 
+// routeCoverage is GPSRouteCoverage for routes with legs. Changed results need a
+// new Tier2CompareVersion; that includes the limits, the projection and the
+// segment grid it uses.
 func routeCoverage(a, b gpsRoute, radiusM float64) (aInB, bInA float64) {
 	if len(a.points) < 2 || len(b.points) < 2 {
 		return 0, 0
@@ -94,7 +102,7 @@ func GPSRouteCoveragePercent(a, b []LatLng, radiusM float64) float64 {
 
 // validLatLngs returns pts without points that cannot be projected: NaN or
 // infinite coordinates and values outside |lat| <= 90, |lng| <= 180. The input
-// is returned unchanged when every point is valid.
+// is returned unchanged when every point is valid. Part of Tier2CompareVersion.
 func validLatLngs(pts []LatLng) []LatLng {
 	valid := func(p LatLng) bool {
 		return !math.IsNaN(p.Lat) && !math.IsNaN(p.Lng) &&
