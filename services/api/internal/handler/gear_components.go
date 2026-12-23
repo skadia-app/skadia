@@ -41,6 +41,10 @@ func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	component, err := h.DB.CreateComponent(r.Context(), gearID, &create)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		writeInvalidPurchaseDate(w)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
@@ -84,6 +88,10 @@ func (h *Handler) UpdateComponent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	component, err := h.DB.UpdateComponent(r.Context(), id, req.Name, req.Type, req.Brand, req.Model, req.Notes, req.IsRetired, req.PurchasePrice, req.PurchaseDate, req.SerialNumber, req.WeightG, req.PresetGearTypeKey)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		writeInvalidPurchaseDate(w)
+		return
+	}
 	if err != nil {
 		slog.Error("update component failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update component", r.URL.Path)
@@ -398,6 +406,12 @@ func (h *Handler) SwapComponent(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.DB.SwapGearComponent(r.Context(), userID, gearID, req.SlotKey,
 		oldComponentID, req.NewComponentPayload, req.SwapDate, req.SwapReason)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		errBody := invalidPurchaseDateBody()
+		storeIdempotencyResponse(r, h, userID, swapRoute, http.StatusUnprocessableEntity, errBody)
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, errBody.Error, errBody.Message, errBody.Details)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			writeErrorIdempotent(w, r, h, userID, swapRoute, http.StatusBadRequest, "Bad Request", "parent component not found")

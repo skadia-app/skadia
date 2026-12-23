@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -25,12 +26,31 @@ const componentSelectCols = `id, gear_id, parent_component_id, name, type, type_
 	purchase_price, purchase_date, weight_g, serial_number,
 	installed_at, removed_at, is_retired, status, notes`
 
+// ErrInvalidPurchaseDate reports a component purchase date that is not a finite
+// calendar date in YYYY-MM-DD form.
+var ErrInvalidPurchaseDate = errors.New("purchase date must be a calendar date (YYYY-MM-DD)")
+
+// ValidatePurchaseDate accepts nil and finite calendar dates. Values such as
+// "infinity" or "-infinity" are accepted by the database date type but cannot
+// be represented as a calendar date.
+func ValidatePurchaseDate(v *string) error {
+	if v == nil {
+		return nil
+	}
+	d, err := time.Parse(time.DateOnly, *v)
+	if err != nil || d.Year() < 1 {
+		return ErrInvalidPurchaseDate
+	}
+	return nil
+}
+
 // scanComponentRow scans the columns listed in componentSelectCols (in order)
 // into c. attributesJSON is unmarshaled into c.Attributes. ErrNoRows is
 // surfaced to the caller so it can decide whether absent rows are an error.
 func scanComponentRow(c *model.GearComponent, row pgx.Row) error {
 	var attributesJSON []byte
-	var purchased, installed, removed *time.Time
+	var purchased pgtype.Date
+	var installed, removed pgtype.Timestamptz
 	err := row.Scan(
 		&c.ID, &c.GearID, &c.ParentComponentID, &c.Name, &c.Type,
 		&c.TypeKey, &c.SlotKey, &c.PresetGearTypeKey, &c.Brand, &c.Model,
@@ -43,15 +63,15 @@ func scanComponentRow(c *model.GearComponent, row pgx.Row) error {
 	if err != nil {
 		return err
 	}
-	c.PurchaseDate, c.InstalledAt, c.RemovedAt = nil, nil, nil
-	if purchased != nil {
-		c.PurchaseDate = new(purchased.Format(time.DateOnly))
+	// Stored infinite values have no calendar representation and read as unknown.
+	if purchased.Valid && purchased.InfinityModifier == pgtype.Finite {
+		c.PurchaseDate = new(purchased.Time.Format(time.DateOnly))
 	}
-	if installed != nil {
-		c.InstalledAt = new(installed.UTC().Format(time.RFC3339Nano))
+	if installed.Valid && installed.InfinityModifier == pgtype.Finite {
+		c.InstalledAt = new(installed.Time.UTC().Format(time.RFC3339Nano))
 	}
-	if removed != nil {
-		c.RemovedAt = new(removed.UTC().Format(time.RFC3339Nano))
+	if removed.Valid && removed.InfinityModifier == pgtype.Finite {
+		c.RemovedAt = new(removed.Time.UTC().Format(time.RFC3339Nano))
 	}
 	if len(attributesJSON) > 0 && string(attributesJSON) != "{}" {
 		if err := json.Unmarshal(attributesJSON, &c.Attributes); err != nil {
@@ -91,6 +111,9 @@ func listComponentsOn(ctx context.Context, q Querier, gearID string) ([]model.Ge
 }
 
 func (db *DB) CreateComponent(ctx context.Context, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
+	if err := ValidatePurchaseDate(create.PurchaseDate); err != nil {
+		return nil, err
+	}
 	return CreateComponentTx(ctx, db.Pool, gearID, create)
 }
 
@@ -163,6 +186,11 @@ func CreateComponentTx(ctx context.Context, q Querier, gearID string, create *mo
 // Server-only analytics columns (totals, activity counts) and timestamps are
 // never written from the client.
 func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID string, desired []model.GearComponentInput) error {
+	for i := range desired {
+		if err := ValidatePurchaseDate(desired[i].PurchaseDate); err != nil {
+			return err
+		}
+	}
 	// Defense-in-depth: confirm the gear belongs to userID before any write.
 	var ownerID string
 	if err := tx.QueryRow(ctx,
@@ -303,6 +331,9 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 // pointers leave the column unchanged. presetGearTypeKey supports clearing the
 // preset back to NULL by passing a pointer to the empty string.
 func (db *DB) UpdateComponent(ctx context.Context, id string, name, typ *string, brand, modelStr, notes *string, isRetired *bool, purchasePrice *float64, purchaseDate, serialNumber *string, weightG *int, presetGearTypeKey *string) (*model.GearComponent, error) {
+	if err := ValidatePurchaseDate(purchaseDate); err != nil {
+		return nil, err
+	}
 	b := newSetBuilder(1)
 
 	if name != nil {

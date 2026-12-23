@@ -169,6 +169,12 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 	create.DefaultSportPredicates = &predicates
 
 	gear, err := h.DB.CreateGear(r.Context(), userID, &create)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		errBody := invalidPurchaseDateBody()
+		storeIdempotencyResponse(r, h, userID, "POST /gear", http.StatusUnprocessableEntity, errBody)
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, errBody.Error, errBody.Message, errBody.Details)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			writeErrorIdempotent(w, r, h, userID, "POST /gear", http.StatusBadRequest, "Bad Request", "parent component not found")
@@ -303,6 +309,10 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	gear, err := h.DB.UpdateGear(r.Context(), id, &update)
+	if errors.Is(err, database.ErrInvalidPurchaseDate) {
+		writeInvalidPurchaseDate(w)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
@@ -443,4 +453,15 @@ func isKnownGearType(typeKey string) bool {
 		return true
 	}
 	return gearTypeLegacyAllowList[typeKey]
+}
+
+func invalidPurchaseDateBody() httputil.MachineError {
+	return httputil.MachineError{Error: "gear.invalid_purchase_date",
+		Message: database.ErrInvalidPurchaseDate.Error(),
+		Details: map[string]any{"field": "purchase_date"}}
+}
+
+func writeInvalidPurchaseDate(w http.ResponseWriter) {
+	b := invalidPurchaseDateBody()
+	httputil.WriteMachineError(w, http.StatusUnprocessableEntity, b.Error, b.Message, b.Details)
 }

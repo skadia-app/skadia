@@ -279,6 +279,9 @@ type SwapComponentResult struct {
 // SwapGearComponent atomically retires oldComponentID (if provided), inserts
 // newComponent, and records a swap event. Runs inside a transaction.
 func (db *DB) SwapGearComponent(ctx context.Context, userID, gearID, slotKey string, oldComponentID *string, newCreate *model.GearComponentCreate, swapDate, swapReason *string) (*SwapComponentResult, error) {
+	if err := ValidatePurchaseDate(newCreate.PurchaseDate); err != nil {
+		return nil, err
+	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("swap component: begin tx: %w", err)

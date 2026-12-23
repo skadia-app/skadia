@@ -228,6 +228,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Building routing tiles stops with an error when the surroundings data of an area is damaged. Before, the tiles lost the weights for forest, water, noise and traffic without a message. The existing tiles stay in use.
 - Equal best efforts keep their rank: the earlier one ranks first in personal records and in activity details. Before, their order could change from one request to the next.
 - The bulk rename for all accounts releases its lock when the client disconnects while the rename starts. Before, later bulk renames could report a rename in progress until the database connection that held the lock was closed.
+- Equipment with components that have a purchase date or a mounting time loads again on the equipment detail pages and when a setup is captured, instead of failing.
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.
 
 ### Security
