@@ -8,6 +8,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { SAVE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
 import { useIsMounted } from '@/hooks/useIsMounted'
+import { isSelectableSportTuple } from '@/lib/sportTaxonomy'
 import { useToast } from '@/lib/toast'
 import RouteMetadataForm, { type RouteMetadataValues } from './RouteMetadataForm'
 
@@ -70,7 +71,7 @@ export default function RouteSaveDialog({ sportType, subType, isElectric, onSave
     onSuccess: onClose,
   })
 
-  const isValid = metadata.name.trim().length > 0
+  const isValid = metadata.name.trim().length > 0 && isSelectableSportTuple(metadata.sport_type, metadata.sub_type)
   const handleClose = () => {
     if (isPending) return
     if (tagsFailed) {

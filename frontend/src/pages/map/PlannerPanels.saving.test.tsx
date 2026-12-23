@@ -53,6 +53,20 @@ describe('Saving in the route planner', () => {
     expect(server.sent('POST', '/routes')).toHaveLength(1)
   })
 
+  it.each(['unknown', 'skiing'])('asks for the sport of a new route with the sport %s', async sport_type => {
+    const { server } = await renderPlanner({ draft: makePlannedRoute({ sport_type, sub_type: null }) })
+    await openSaveDialog()
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByPlaceholderText(/Alpenüberquerung/), { target: { value: 'Seerunde' } })
+    expect(dialog.getByRole('combobox')).toHaveDisplayValue('Sportart wählen')
+    expect(dialog.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+
+    fireEvent.change(dialog.getByRole('combobox'), { target: { value: 'hiking:' } })
+    expect(dialog.queryByRole('option', { name: 'Sportart wählen' })).not.toBeInTheDocument()
+    await pressSaveInDialog()
+    expect(server.sent('POST', '/routes')[0].body).toMatchObject({ sport_type: 'hiking', sub_type: null })
+  })
+
   it('does not create the route again when its tags could not be saved', async () => {
     const { server } = await renderPlanner({ draft: makePlannedRoute() })
     server.answerOnce('PUT', '/routes/route1/tags', () => failure)

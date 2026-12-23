@@ -2,7 +2,7 @@ import { useState, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchTags } from '@/api/tags'
-import { OPEN_SPORT_TYPE, routeSportOptions } from '@/lib/sportTaxonomy'
+import { isSelectableSportTuple, routeSportOptions, sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { Tag } from '@/api/tags'
 
@@ -142,6 +142,9 @@ export default function RouteMetadataForm({ values, onChange }: Props) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const sportOptions = routeSportOptions(language)
+  const isOffered = sportOptions.some(
+    option => option.sportType === values.sport_type && (option.subType ?? '') === values.sub_type,
+  )
   const update = (patch: Partial<RouteMetadataValues>) => onChange({ ...values, ...patch })
 
   const inputClass =
@@ -191,8 +194,12 @@ export default function RouteMetadataForm({ values, onChange }: Props) {
             }}
             className={inputClass}
           >
-            {values.sport_type === OPEN_SPORT_TYPE && (
-              <option value={`${values.sport_type}:${values.sub_type}`}>{t('routesPage.openSport.choose')}</option>
+            {!isOffered && (
+              <option value={`${values.sport_type}:${values.sub_type}`}>
+                {isSelectableSportTuple(values.sport_type, values.sub_type)
+                  ? sportLabel(values.sport_type, values.sub_type, { language })
+                  : t('routesPage.openSport.choose')}
+              </option>
             )}
             {sportOptions.map(({ sportType, subType, label }) => (
               <option key={`${sportType}:${subType ?? ''}`} value={`${sportType}:${subType ?? ''}`}>
