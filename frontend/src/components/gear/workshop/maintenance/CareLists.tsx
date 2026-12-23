@@ -1,17 +1,24 @@
-import { Check, Clock, TriangleAlert } from 'lucide-react'
+import { Check, Clock, Ruler, TriangleAlert } from 'lucide-react'
 import type { TFunction } from 'i18next'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { parseLegacyId } from '../legacyReference'
-import { partDate } from '../dates'
+import { compareChangeInstants } from '../changeTimeValue'
+import { formatChangeInstant, partDate } from '../dates'
 import { CertaintyNotes } from '../CertaintyNotes'
-import { remainingText } from './conditionText'
+import { usePlaceLabel } from '../usePlaceLabel'
+import { measurementLimit, measurementText, remainingText } from './conditionText'
+import { nameOf } from '../rows'
 import { forecastInsufficient, forecastRangeText } from './forecastWindow'
-import { mutedClass } from '../controls'
+import { linkClass, mutedClass, secondaryClass } from '../controls'
 import { careTone } from './careTone'
+import { listGrid, rowActionsClass, rowClass } from './listLayout'
+import { RowActions } from './RowActions'
 import { attention, type CareState } from './noticeState'
-import type { ConditionStatus, TaskForecast, TaskStatus } from '@/api/workshop'
+import type { CareEditor, CareRow } from './types'
+import type { ConditionStatus, MeasurementPoint, ServicePoint, TaskForecast, TaskStatus } from '@/api/workshop'
 
 const statusIcon = {
   overdue: TriangleAlert,
@@ -171,8 +178,201 @@ export function Forecast({ forecast, zone }: { forecast: TaskForecast; zone: str
   )
 }
 
+export interface ListActions {
+  zone: string
+  edit: (editor: CareEditor) => void
+  onTargetSelect?: (target: CareRow['target']) => void
+}
+
 /** Where a task came from when nobody entered it by hand. */
 export function taskOrigin({ id, key }: { id: string; key?: string }, t: TFunction) {
   if (parseLegacyId(id)) return t('workshop.care.origin.earlier')
   return key ? t('workshop.care.origin.default') : undefined
+}
+
+/** A part with what tells it from others of its name: its place and its equipment. */
+export function TargetContext({
+  row,
+  onTargetSelect,
+  context,
+}: Pick<ListActions, 'onTargetSelect'> & { row: CareRow; context: readonly (string | undefined)[] }) {
+  const shown = context.filter(Boolean).join(' · ')
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2">
+      <TargetName row={row} onTargetSelect={onTargetSelect} />
+      {shown && <span className={`${mutedClass} [overflow-wrap:anywhere]`}>{shown}</span>}
+    </div>
+  )
+}
+
+export function TargetName({ row, onTargetSelect }: Pick<ListActions, 'onTargetSelect'> & { row: CareRow }) {
+  const name = nameOf(row)
+  return onTargetSelect ? (
+    <button
+      className={`${linkClass} text-start [overflow-wrap:anywhere]`}
+      type="button"
+      onClick={() => onTargetSelect(row.target)}
+    >
+      {name}
+    </button>
+  ) : (
+    <p className={`${mutedClass} [overflow-wrap:anywhere]`}>{name}</p>
+  )
+}
+
+function Trend({ points }: { points: readonly MeasurementPoint[] }) {
+  const { t } = useTranslation()
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const canvas = ref.current
+    const paint = canvas?.getContext('2d')
+    if (!canvas || !paint || points.length < 2) return
+    const start = Date.parse(points[0].at)
+    const duration = Date.parse(points[points.length - 1].at) - start
+    const values = points.map(point => point.value)
+    const min = Math.min(...values)
+    const span = Math.max(...values) - min
+    paint.clearRect(0, 0, canvas.width, canvas.height)
+    paint.strokeStyle = getComputedStyle(canvas).color
+    paint.lineWidth = 3
+    paint.beginPath()
+    points.forEach((point, index) => {
+      const x =
+        3 + (canvas.width - 6) * (duration ? (Date.parse(point.at) - start) / duration : index / (points.length - 1))
+      const y = span ? 3 + (canvas.height - 6) * (1 - (point.value - min) / span) : canvas.height / 2
+      if (index === 0) paint.moveTo(x, y)
+      else paint.lineTo(x, y)
+    })
+    paint.stroke()
+  }, [points])
+  return points.length > 1 ? (
+    <canvas
+      ref={ref}
+      width={176}
+      height={54}
+      className="h-7 w-24 text-accent-DEFAULT"
+      role="img"
+      aria-label={t('workshop.care.status.trend')}
+    />
+  ) : null
+}
+
+export function MeasurementList({
+  rows,
+  points,
+  ...props
+}: ListActions & {
+  rows: readonly CareRow[]
+  points: readonly ServicePoint[]
+}) {
+  const { t, i18n } = useTranslation()
+  const place = usePlaceLabel(rows)
+  const format = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 9 })
+  const entries = rows
+    .flatMap(row => {
+      const statuses = new Map(row.care?.measurements?.map(status => [status.id, status]))
+      return (row.care?.series ?? []).map(series => ({ row, series, status: statuses.get(series.id) }))
+    })
+    .sort((a, b) => Number(!!b.status?.warning) - Number(!!a.status?.warning))
+  const bySeries = new Map<string, ServicePoint[]>()
+  for (const point of points) {
+    const entries = bySeries.get(point.seriesId) ?? []
+    entries.push(point)
+    bySeries.set(point.seriesId, entries)
+  }
+  if (!entries.length) return <p className={mutedClass}>{t('workshop.care.empty.measurements')}</p>
+  return (
+    <ul
+      className={`divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800 ${listGrid}`}
+    >
+      {entries.map(({ row, series, status }) => {
+        const history = (bySeries.get(series.id) ?? []).sort(
+          (a, b) => compareChangeInstants(a.at, b.at) || a.order - b.order,
+        )
+        const latest = status ? status.latest : history[history.length - 1]
+        const editSeries = () => props.edit({ kind: 'series', target: row.target, series })
+        return (
+          <li key={series.id} data-care-id={series.id} tabIndex={-1} className={rowClass}>
+            <div className="min-w-0 space-y-1">
+              <TargetContext
+                row={row}
+                onTargetSelect={props.onTargetSelect}
+                context={[place(row.today?.position, row.name)]}
+              />
+              <p className="font-semibold [overflow-wrap:anywhere]">{series.name}</p>
+              {status?.warning && <CareStatus state="wearLimit" />}
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <div>
+                {latest ? (
+                  <>
+                    <p className="font-medium">{measurementText(latest.value, series.unit, format, t)}</p>
+                    <time className={mutedClass} dateTime={latest.at}>
+                      {formatChangeInstant(latest.at, i18n.language, props.zone)}
+                    </time>
+                  </>
+                ) : (
+                  <p className={mutedClass}>{t('workshop.care.empty.readings')}</p>
+                )}
+                {series.limit !== undefined ? (
+                  <p className={mutedClass}>{measurementLimit(series, format, t)}</p>
+                ) : (
+                  <p className={mutedClass}>
+                    {t('workshop.care.status.noLimit')}{' '}
+                    <button type="button" className={linkClass} onClick={editSeries}>
+                      {t('workshop.care.actions.setLimit')}
+                    </button>
+                  </p>
+                )}
+              </div>
+              <Trend points={history} />
+            </div>
+            <div className={rowActionsClass}>
+              <button
+                type="button"
+                className={`h-9 ${secondaryClass}`}
+                onClick={() => props.edit({ kind: 'point', target: row.target, seriesId: series.id })}
+              >
+                <Ruler className="size-4" aria-hidden="true" />
+                {t('workshop.care.actions.addReading')}
+              </button>
+              <RowActions
+                onEdit={editSeries}
+                onDelete={() => props.edit({ kind: 'deleteSeries', target: row.target, series })}
+              />
+            </div>
+            {!!history.length && (
+              <details className="text-sm md:col-span-full">
+                <summary className="cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-accent-DEFAULT">
+                  {t('workshop.care.status.readings', { count: history.length })}
+                </summary>
+                <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                  {[...history].reverse().map(point => (
+                    <li key={point.id} className="flex flex-wrap items-center gap-2 py-2">
+                      <time dateTime={point.at}>{formatChangeInstant(point.at, i18n.language, props.zone)}</time>
+                      <strong>{measurementText(point.value, series.unit, format, t)}</strong>
+                      <button
+                        type="button"
+                        className={linkClass}
+                        onClick={() => props.edit({ kind: 'point', target: row.target, point })}
+                      >
+                        {t('gearPages.actions.edit')}
+                      </button>
+                      <button
+                        type="button"
+                        className={linkClass}
+                        onClick={() => props.edit({ kind: 'deletePoint', target: row.target, point })}
+                      >
+                        {t('gearPages.actions.delete')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
 }

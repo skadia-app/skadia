@@ -6772,6 +6772,10 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "actions": {
+        "addReading": "Messwert erfassen",
+        "setLimit": "Grenze festlegen"
+      },
       "fields": {
         "series": "Messreihe"
       },
@@ -6837,6 +6841,7 @@
         "estimateProgress": "Etwa {{value}} von {{limit}}"
       },
       "empty": {
+        "measurements": "Noch keine Messreihen vorhanden.",
         "readings": "Noch keine Messwerte erfasst."
       },
       "impact": {

@@ -6772,6 +6772,10 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "actions": {
+        "addReading": "Record reading",
+        "setLimit": "Set a limit"
+      },
       "fields": {
         "series": "Measurement series"
       },
@@ -6837,6 +6841,7 @@
         "estimateProgress": "About {{value}} of {{limit}}"
       },
       "empty": {
+        "measurements": "No measurement series yet.",
         "readings": "No readings recorded yet."
       },
       "impact": {

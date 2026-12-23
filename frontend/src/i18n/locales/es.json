@@ -6772,6 +6772,10 @@
     },
     "care": {
       "stateHeading": "{{state}} · {{count}}",
+      "actions": {
+        "addReading": "Registrar medición",
+        "setLimit": "Definir un límite"
+      },
       "fields": {
         "series": "Serie de mediciones"
       },
@@ -6837,6 +6841,7 @@
         "estimateProgress": "Aproximadamente {{value}} de {{limit}}"
       },
       "empty": {
+        "measurements": "Aún no hay series de mediciones.",
         "readings": "Aún no hay mediciones registradas."
       },
       "impact": {
