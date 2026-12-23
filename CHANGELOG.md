@@ -184,6 +184,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A right click in the route planner only opens the menu of a line or removes a control point. Before, it also inserted a waypoint, or moved the point under the mouse. A click on a point without dragging it no longer moves it either.
 - Saving a new route in the route planner stores its distance, climb, elevation profile, way details and router, as updating a route already does. If only the tags cannot be saved, the planner says so, and saving again adds them instead of creating the route a second time.
 - The route planner asks for the sport before it saves a new route that has none yet, for example one that starts from an imported route without a sport. Before, saving failed.
+- If an imported route without a sport gets one elsewhere, for example in another tab, while it is open in the route planner, the planner offers to reload it when you save. Before, saving failed each time.
 - The route planner tells you when updating a route fails, or when it cannot load the elevations of an old one again.
 - The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.

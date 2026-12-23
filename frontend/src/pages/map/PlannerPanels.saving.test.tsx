@@ -101,6 +101,16 @@ describe('Saving in the route planner', () => {
     expect(screen.queryByText(/Speichere noch einmal/)).not.toBeInTheDocument()
   })
 
+  it('leaves an open sport out when it updates a route', async () => {
+    const route = makePlannedRoute({ id: 'known', sport_type: 'unknown', sub_type: null })
+    const { server } = await renderPlanner({ saved: [route] })
+    await untilSavable()
+    await act(async () => void fireEvent.click(saveButton()))
+    await waitFor(() => expect(server.sent('PATCH')).toHaveLength(1))
+    expect(server.sent('PATCH')[0].body).not.toHaveProperty('sport_type')
+    expect(server.sent('PATCH')[0].body).not.toHaveProperty('sub_type')
+  })
+
   it('stores the profile of the router that calculated the route', async () => {
     const route = makePlannedRoute({ id: 'known', routing_engine: 'brouter', profile: 'fastbike', is_commute: true })
     const { server } = await renderPlanner({ saved: [route] })

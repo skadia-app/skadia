@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { refusalDetail, storeETagForPath } from '@/api/client'
 import { createRoute, updateRoute, type PlannedRoute } from '@/api/routes'
+import { OPEN_SPORT_TYPE } from '@/lib/sportTaxonomy'
 import { useToast } from '@/lib/toast'
 import { migrateRoute } from '../migrateRoute'
 import { combinedCoordinates, segmentsInWaypointOrder, segmentTotals } from './geometry'
@@ -25,8 +26,8 @@ function routePayload(state: RoutePlannerState): Partial<PlannedRoute> | null {
     segments: state.segments,
     geometry_geojson: JSON.stringify({ type: 'LineString', coordinates }),
     profile: state.routingEngine === 'brouter' ? state.brouterProfile : state.profileConfig.profile,
-    sport_type: state.sportType,
-    sub_type: state.subType,
+    // The server refuses an open sport once the route has got one elsewhere, instead of reporting the conflict.
+    ...(state.sportType !== OPEN_SPORT_TYPE && { sport_type: state.sportType, sub_type: state.subType }),
     is_electric: state.isElectric,
     is_indoor: state.isIndoor,
     is_virtual: state.isVirtual,
