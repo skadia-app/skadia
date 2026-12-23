@@ -361,4 +361,46 @@ describe('Workshop history', () => {
     expect(dialog().getByText(/^„Laufrad“ bleibt in deinem Bestand/)).toBeTruthy()
     expect(dialog().queryByText(/^„Füllung/)).toBeNull()
   })
+
+  it('lists maintenance taken over from older records among the operations, by time and filter', () => {
+    const carried = (id: string, at: string) => ({
+      id,
+      target,
+      at,
+      order: 0,
+      legacy: true,
+      description: `Dichtmilch ${id}`,
+    })
+    const early = carried('early', '2025-04-01T08:00:00Z')
+    const late = carried('late', '2025-06-01T08:00:00Z')
+    const move = operation({ id: 'move', kind: 'move', data: { moves: [{ partId: target.id, parentId: parent.id }] } })
+    const { rerender } = show({ operations: [move], legacyServices: [early, late], section: 'operations' })
+    const list = document.querySelector('[data-operation="move"]')?.parentElement as HTMLElement
+    const entries = [...list.children].map(
+      item => item.getAttribute('data-operation') ?? item.getAttribute('data-service'),
+    )
+    expect(entries).toEqual(['late', 'move', 'early'])
+    expect(screen.getByText('Dichtmilch late')).toBeTruthy()
+    expect(document.querySelector('[data-service="late"] svg.lucide-wrench')).not.toBeNull()
+    expect(screen.queryByText('Keine Vorgänge in dieser Auswahl.')).toBeNull()
+
+    // An older page of operations may still hold entries after the taken-over maintenance.
+    const props = {
+      rows,
+      zone: 'Europe/Berlin',
+      view: { now: later },
+      onReview: vi.fn(),
+      section: 'operations' as const,
+    }
+    rerender(
+      <WorkshopHistory {...props} operations={[move]} legacyServices={[early, late]} hasMore={{ operations: true }} />,
+    )
+    expect(document.querySelector('[data-service="late"]')).not.toBeNull()
+    expect(document.querySelector('[data-service="early"]')).toBeNull()
+  })
+
+  it('says there are no operations when neither operations nor taken-over maintenance exist', () => {
+    show({ operations: [], legacyServices: [], section: 'operations' })
+    expect(screen.getByText('Keine Vorgänge in dieser Auswahl.')).toBeTruthy()
+  })
 })

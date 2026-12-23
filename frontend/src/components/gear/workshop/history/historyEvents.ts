@@ -1,4 +1,5 @@
 import type { WorkshopExchange, WorkshopMetric, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
+import { compareChangeInstants } from '../changeTimeValue'
 import { chronological } from './historyModel'
 
 /** Entries recorded together for one instant: a change with its new part, cost and work. */
@@ -88,4 +89,14 @@ export function exchangeTitle(exchanges: readonly WorkshopExchange[]) {
 export function leadingMetric(totals?: WorkshopTotals): WorkshopMetric | undefined {
   const metrics = (['distance_m', 'moving_time_s', 'activity_count'] as const).filter(metric => totals?.[metric])
   return metrics.find(metric => (totals?.[metric]?.value ?? 0) > 0) ?? metrics[0]
+}
+
+/** The oldest instant the loaded pages cover completely; entries of other lists before it have no place yet. */
+export function loadedSince(operations: readonly WorkshopOperation[], pinned?: string) {
+  return operations
+    .filter(operation => operation.id !== pinned)
+    .reduce<string | undefined>(
+      (first, operation) => (!first || compareChangeInstants(operation.at, first) < 0 ? operation.at : first),
+      undefined,
+    )
 }
