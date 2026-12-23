@@ -153,6 +153,36 @@ func TestUpdateMePersistsLocaleAndUnits(t *testing.T) {
 	}
 }
 
+func TestUpdateMeCurrencyIsOptional(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+
+	for _, step := range []struct {
+		body string
+		want string
+	}{
+		{body: `{"units":"metric"}`},
+		{body: `{"currency":"CHF"}`, want: "CHF"},
+		{body: `{"units":"imperial"}`, want: "CHF"},
+		{body: `{"currency":""}`},
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(step.body))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uid))
+		rr := httptest.NewRecorder()
+		h.UpdateMe(rr, req)
+		var resp struct {
+			Currency *string `json:"currency"`
+		}
+		if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil || rr.Code != http.StatusOK {
+			t.Fatalf("%s: status %d, %v", step.body, rr.Code, err)
+		}
+		if got := resp.Currency; (got == nil) != (step.want == "") || got != nil && *got != step.want {
+			t.Fatalf("%s: currency = %v, want %q", step.body, got, step.want)
+		}
+	}
+}
+
 func TestUpdateMeRejectsInvalidLocaleAndUnits(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
@@ -164,6 +194,7 @@ func TestUpdateMeRejectsInvalidLocaleAndUnits(t *testing.T) {
 	}{
 		{name: "locale", body: `{"locale":"pt"}`},
 		{name: "units", body: `{"units":"nautical"}`},
+		{name: "currency", body: `{"currency":"ABC"}`},
 		{name: "timezone_empty", body: `{"timezone":""}`},
 		{name: "timezone_local", body: `{"timezone":"Local"}`},
 		{name: "timezone_unknown", body: `{"timezone":"Mars/Base"}`},
