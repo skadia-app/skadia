@@ -98,7 +98,7 @@ function LoadedMapPage() {
   const onStyleReady = useCallback(() => setStyleVersion(v => v + 1), [])
   const { initialMapStyle, handleMapStyleLoad } = useMapStyle(mapRef, catalog, onStyleReady)
 
-  const [highlightedActivityId, setHighlightedActivityId] = useState<string | null>(null)
+  const [highlightedTrackIds, setHighlightedTrackIds] = useState<readonly string[]>([])
   const { teleportThresholdM, terraIncognitaData, terraIncognitaFetching } = useActivityLayers({
     mapRef,
     styleVersion,
@@ -106,7 +106,7 @@ function LoadedMapPage() {
     currentUserId,
     filters,
     viewMode,
-    highlightedActivityId,
+    highlightedTrackIds,
     globalSportColors,
   })
   const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(mapRef, styleVersion, showCustomMaps)
@@ -118,7 +118,7 @@ function LoadedMapPage() {
     styleVersion,
     filters,
     teleportThresholdM,
-    setHighlightedActivityId,
+    setHighlightedTrackIds,
     enabled: viewMode === 'tracks' && !plannerActive && !addMarkerModeMapID && !showIndoorAssign && !tags.picking,
   })
   useSegmentLayer(mapRef, styleVersion, showSegments)

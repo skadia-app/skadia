@@ -250,6 +250,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Merging activities no longer fails completely when only the title, tags, rejected lifts or a derived value cannot be copied. The merged activity is saved and a warning names what is missing. Tags that cannot be copied are left out completely, so the displayed tags always match the tag filters.
 - Undoing a merge now happens completely or not at all. If it fails, the merged activity, its source recordings and all files stay as they were, and undoing can be repeated.
 - The hint for a narrowly missed record shows the difference in the right unit for longest distance, longest duration, most elevation gain and biggest climb. Before, it appeared in watts.
+- Starting a recalculation, a backfill or an import in the background no longer goes wrong when the connection drops at that moment. Before, the app could report an error although the job had been created, and that job then stayed marked as running.
+- A rename of your library files that could not run is now shown as failed instead of completed, and it no longer stays marked as running when its final status could not be saved at the first attempt.
+- The search for duplicate recordings, the enrichment of map data, the maintenance after an elevation data import, the enrichment backfill, the recalculation of your best efforts and most recalculations that were resumed after a restart now try again when saving their final status fails. Before, such a job could stay marked as running, be shown as interrupted or run a second time.
+- Selecting tracks on the map lists a group of recordings once, with its primary recording. Before, a trip recorded by two devices appeared as two activities. `POST /api/v1/activities/track-previews` answers the same way, and the new field `track_ids` names the requested activities an entry stands for.
 
 ### Security
 

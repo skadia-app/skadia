@@ -244,8 +244,14 @@ it('ignores a stale track preview and keeps the editor active while the planner 
   fireEvent.click(screen.getByTitle(i18n.t('map.showRoutePlanner')))
   fireEvent.click(screen.getByTitle(i18n.t('routePlanner.panel.close')))
   expect(map.getLayer('route-planner-line')).toBe(false)
-  await act(async () => finish({ total: 1, items: [{ id: 'track' } as TrackPreviewsResponse['items'][number]] }))
-  expect(map.setFilter).toHaveBeenLastCalledWith('heatmap-track-highlight-line', ['==', ['get', 'activity_id'], ''])
+  await act(async () =>
+    finish({ total: 1, items: [{ id: 'track', track_ids: ['track'] } as TrackPreviewsResponse['items'][number]] }),
+  )
+  expect(map.setFilter).toHaveBeenLastCalledWith('heatmap-track-highlight-line', [
+    'in',
+    ['get', 'activity_id'],
+    ['literal', []],
+  ])
   expect(fetchTrackPreviews).toHaveBeenCalledTimes(1)
 })
 

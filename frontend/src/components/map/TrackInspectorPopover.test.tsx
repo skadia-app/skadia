@@ -39,6 +39,7 @@ vi.mock('@/components/AuthenticatedImage', () => ({
 function makeItem(overrides: Partial<TrackPreviewItem> = {}): TrackPreviewItem {
   return {
     id: 'act-1',
+    track_ids: ['act-1'],
     title: 'Morning Loop',
     display_title: 'Morning Loop',
     title_auto: null,

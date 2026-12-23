@@ -21,7 +21,9 @@ const (
 
 // GetTrackPreviews handles POST /api/v1/activities/track-previews.
 // It returns paginated activity metadata, tags, lead photo, and privacy-safe
-// bounding boxes for a batch of activity IDs owned by the authenticated user.
+// bounding boxes for a batch of activity IDs owned by the authenticated user. A
+// recording group is one entry: its primary recording with the requested
+// activities it stands for in track_ids.
 func (h *Handler) GetTrackPreviews(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
