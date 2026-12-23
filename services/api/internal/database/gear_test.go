@@ -760,6 +760,32 @@ func TestPendingReviewGearHasEffectiveSportPredicates(t *testing.T) {
 	}
 }
 
+// The review page shows what the document stated, so the list carries the
+// price with its currency beside the other details.
+func TestPendingReviewGearCarriesStatedDetails(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	proposal, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Review Bike", Type: "bike", Brand: new("Maker"), Model: new("Trail")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear SET review_status='pending_review',purchase_price=1299.5,currency='CHF',weight_g=9100 WHERE id=$1`, proposal.ID); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := db.ListPendingReviewGear(ctx, userID)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	if single, err := db.GetGear(ctx, proposal.ID); err != nil || single.WeightG == nil || *single.WeightG != 9100 {
+		t.Fatalf("gear = %+v, %v", single, err)
+	}
+	g := pending[0]
+	if g.PurchasePrice == nil || *g.PurchasePrice != 1299.5 || g.Currency != "CHF" || g.WeightG == nil || *g.WeightG != 9100 ||
+		g.Brand == nil || *g.Brand != "Maker" || g.Model == nil || *g.Model != "Trail" || g.ReviewStatus != "pending_review" {
+		t.Fatalf("pending gear = %+v", g)
+	}
+}
+
 func TestCorrectGarminGearOnReimport(t *testing.T) {
 	db, userID := gearTestDB(t)
 	ctx := t.Context()

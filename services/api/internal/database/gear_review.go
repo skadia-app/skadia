@@ -34,11 +34,11 @@ func (db *DB) UpdateGearReviewStatus(ctx context.Context, gearID, userID, status
 	return &g, nil
 }
 
-// ListPendingReviewGear returns gear items pending user review.
+// ListPendingReviewGear returns gear items pending user review with what their
+// document stated, including the price in Currency.
 func (db *DB) ListPendingReviewGear(ctx context.Context, userID string) ([]model.Gear, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, name, type, review_status, source_document_id, created_at,
-		        applicable_sport_predicates, modifiers
+		`SELECT `+gearSelectCols+`, review_status, source_document_id, purchase_price
 		 FROM gear WHERE user_id = $1 AND review_status = 'pending_review'
 		 ORDER BY created_at DESC`,
 		userID,
@@ -46,25 +46,9 @@ func (db *DB) ListPendingReviewGear(ctx context.Context, userID string) ([]model
 	if err != nil {
 		return nil, fmt.Errorf("list pending review gear: %w", err)
 	}
-	defer rows.Close()
-	var items []model.Gear
-	for rows.Next() {
-		var g model.Gear
-		var preds []gearpkg.GearDefaultPredicate
-		var modifiers map[string]any
-		if err := rows.Scan(&g.ID, &g.Name, &g.Type, &g.ReviewStatus, &g.SourceDocumentID, &g.CreatedAt,
-			&preds, &modifiers); err != nil {
-			return nil, fmt.Errorf("scan pending review gear: %w", err)
-		}
-		// Only a few columns are selected here; the derived sports are still
-		// filled so effective_sport_predicates is never null.
-		g.EffectiveSportPredicates = gearpkg.EffectiveSportPredicates(preds, g.Type, modifiers)
-		items = append(items, g)
-	}
-	if items == nil {
-		items = []model.Gear{}
-	}
-	return items, rows.Err()
+	return scanList(rows, func(g *model.Gear, row pgx.Row) error {
+		return scanGearColumns(g, row, &g.ReviewStatus, &g.SourceDocumentID, &g.PurchasePrice)
+	}, "pending review gear", "pending review gear")
 }
 
 // ErrGearMergeActivitiesChanged means the affected activity set changed while
