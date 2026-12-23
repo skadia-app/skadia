@@ -90,12 +90,17 @@ func (db *DB) GetGearDocument(ctx context.Context, docID string) (*model.GearDoc
 }
 
 // DeleteGearDocument deletes a gear document and returns its file_id for cleanup.
+// The account lock orders the deletion against the publication of new links
+// and the takeover. A receipt the journal refers to may be deleted: its
+// bookings keep their amounts and the cost view marks the receipt as deleted.
 func (db *DB) DeleteGearDocument(ctx context.Context, docID, userID string) (fileID string, err error) {
 	var fID *string
-	err = db.Pool.QueryRow(ctx,
-		`DELETE FROM gear_documents WHERE id = $1 AND user_id = $2 RETURNING file_id::text`,
-		docID, userID,
-	).Scan(&fID)
+	err = db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if err := lockWorkshop(ctx, tx, userID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `DELETE FROM gear_documents WHERE id = $1 AND user_id = $2 RETURNING file_id::text`, docID, userID).Scan(&fID)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -116,69 +121,17 @@ func (db *DB) UpdateGearDocumentFileID(ctx context.Context, docID, fileID string
 	return err
 }
 
-// ListGearDocumentFileIDsByGearID returns all (docID, fileID) pairs for documents
-// belonging to a gear item (directly or via its components).
-// Used by DeleteGear to clean up file storage.
-func (db *DB) ListGearDocumentFileIDsByGearID(ctx context.Context, gearID string) ([]struct {
-	DocID  string
-	FileID string
-}, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT id, COALESCE(file_id::text, '')
-		FROM gear_documents
-		WHERE gear_id = $1
-		   OR component_id IN (SELECT id FROM gear_components WHERE gear_id = $1)
-	`, gearID)
+// deleteSubjectPhotos deletes the photos that match where ($2 is the
+// subject ID) and returns their files as cleanup candidates.
+func deleteSubjectPhotos(ctx context.Context, tx pgx.Tx, userID, where, subjectID string) ([]string, error) {
+	var files []string
+	err := tx.QueryRow(ctx, `WITH photos AS (
+ DELETE FROM gear_documents WHERE user_id=$1 AND doc_type='photo' AND `+where+` RETURNING file_id)
+ SELECT coalesce(array_agg(file_id::text) FILTER (WHERE file_id IS NOT NULL), '{}') FROM photos`, userID, subjectID).Scan(&files)
 	if err != nil {
-		return nil, fmt.Errorf("list gear document file ids: %w", err)
+		return nil, fmt.Errorf("delete photos: %w", err)
 	}
-	defer rows.Close()
-
-	var results []struct {
-		DocID  string
-		FileID string
-	}
-	for rows.Next() {
-		var e struct {
-			DocID  string
-			FileID string
-		}
-		if err := rows.Scan(&e.DocID, &e.FileID); err != nil {
-			return nil, fmt.Errorf("scan gear document file id: %w", err)
-		}
-		results = append(results, e)
-	}
-	return results, rows.Err()
-}
-
-// ListGearDocumentFileIDsByServiceEventID returns the file_id for all documents
-// linked to a service event. Used by DeleteServiceEvent to clean up files before DB delete.
-func (db *DB) ListGearDocumentFileIDsByServiceEventID(ctx context.Context, eventID string) ([]struct {
-	FileID string
-}, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT COALESCE(file_id::text, '')
-		FROM gear_documents
-		WHERE service_event_id = $1
-	`, eventID)
-	if err != nil {
-		return nil, fmt.Errorf("list service event document file ids: %w", err)
-	}
-	defer rows.Close()
-
-	var results []struct {
-		FileID string
-	}
-	for rows.Next() {
-		var e struct {
-			FileID string
-		}
-		if err := rows.Scan(&e.FileID); err != nil {
-			return nil, fmt.Errorf("scan service event document file id: %w", err)
-		}
-		results = append(results, e)
-	}
-	return results, rows.Err()
+	return files, nil
 }
 
 func (db *DB) GetGearDocumentsByGearIDs(ctx context.Context, gearIDs []string) (map[string]string, error) {

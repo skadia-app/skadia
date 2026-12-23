@@ -398,15 +398,52 @@ func (db *DB) UpdateComponent(ctx context.Context, id string, name, typ *string,
 	return c, nil
 }
 
-func (db *DB) DeleteComponent(ctx context.Context, id string) error {
-	tag, err := db.Pool.Exec(ctx, `DELETE FROM gear_components WHERE id = $1`, id)
+// DeleteComponent returns the files of the deleted photos as cleanup
+// candidates. Photos of the part and of its services go with it; every other
+// document belongs to the account and only loses its link.
+func (db *DB) DeleteComponent(ctx context.Context, userID, id string) ([]string, error) {
+	var files []string
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var locked bool
+		err := tx.QueryRow(ctx, `SELECT true FROM gear_components WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrComponentNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock component: %w", err)
+		}
+		if files, err = deleteSubjectPhotos(ctx, tx, userID,
+			`(component_id=$2 OR service_event_id IN (SELECT id FROM gear_service_events WHERE component_id=$2))`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM gear_components WHERE id=$1 AND user_id=$2`, id, userID); err != nil {
+			return fmt.Errorf("delete component: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("delete component: %w", err)
+		return nil, err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrComponentNotFound
+	return files, nil
+}
+
+// deleteLegacyGearPartsTx deletes the parts of gear that is being deleted and
+// returns the files of their photos. Without the workshop a part exists only
+// on its gear: nothing would show it afterwards.
+func deleteLegacyGearPartsTx(ctx context.Context, tx pgx.Tx, userID, gearID string) ([]string, error) {
+	if active, err := workshopActive(ctx, tx, userID); err != nil || active {
+		return nil, err
 	}
-	return nil
+	const parts = `(SELECT id FROM gear_components WHERE user_id=$1 AND gear_id=$2)`
+	files, err := deleteSubjectPhotos(ctx, tx, userID,
+		`(component_id IN `+parts+` OR service_event_id IN (SELECT id FROM gear_service_events WHERE component_id IN `+parts+`))`, gearID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM gear_components WHERE user_id=$1 AND gear_id=$2`, userID, gearID); err != nil {
+		return nil, fmt.Errorf("delete parts of gear: %w", err)
+	}
+	return files, nil
 }
 
 func (db *DB) ListComponentPresets(ctx context.Context, gearType string) ([]model.ComponentTypePreset, error) {

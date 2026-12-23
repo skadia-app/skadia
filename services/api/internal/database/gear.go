@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 const gearSelectCols = `id, user_id, name, type, scope, sub_type, brand, model,
@@ -344,36 +346,40 @@ func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 	return b, nil
 }
 
-func (db *DB) RetireGear(ctx context.Context, id string) error {
-	tag, err := db.Pool.Exec(ctx, `UPDATE gear SET is_retired = true, status = 'retired' WHERE id = $1`, id)
+// DeleteGear returns the files of the deleted photos as cleanup candidates.
+// Photos show the equipment and go with it, and so do its parts. Every other
+// document belongs to the account and only loses its link
+// (gear_documents.gear_id is SET NULL).
+func (db *DB) DeleteGear(ctx context.Context, userID, gearID string) ([]string, error) {
+	var files []string
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// Lock first, so no photo can be attached between both deletions.
+		var locked bool
+		err := tx.QueryRow(ctx, `SELECT true FROM gear WHERE id=$1 AND user_id=$2 AND `+workshop.NotConvertedSQL+` FOR UPDATE`,
+			gearID, userID).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrGearNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock gear: %w", err)
+		}
+		if files, err = deleteSubjectPhotos(ctx, tx, userID, `gear_id=$2`, gearID); err != nil {
+			return err
+		}
+		partFiles, err := deleteLegacyGearPartsTx(ctx, tx, userID, gearID)
+		if err != nil {
+			return err
+		}
+		files = append(files, partFiles...)
+		if _, err := tx.Exec(ctx, `DELETE FROM gear WHERE id=$1 AND user_id=$2`, gearID, userID); err != nil {
+			return fmt.Errorf("delete gear: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("retire gear: %w", err)
+		return nil, err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrGearNotFound
-	}
-	return nil
-}
-
-// DeleteGear permanently removes a gear item from the database.
-// FK constraints handle cascading:
-//   - gear_components.gear_id ON DELETE CASCADE  -> components are deleted
-//   - component_assignments.gear_id ON DELETE CASCADE -> assignments are deleted
-//   - chain_rotation_groups.gear_id ON DELETE CASCADE -> rotation groups are deleted
-//   - activity_gear_assignments.gear_id ON DELETE CASCADE -> activity-gear links are removed
-//     (replaced the legacy activities.gear_id ON DELETE SET NULL after 000355)
-func (db *DB) DeleteGear(ctx context.Context, userID, gearID string) error {
-	tag, err := db.Pool.Exec(ctx,
-		`DELETE FROM gear WHERE id = $1 AND user_id = $2`,
-		gearID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("delete gear: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrGearNotFound
-	}
-	return nil
+	return files, nil
 }
 
 // UpdateGearStatus changes the status of a gear item (active, stored, retired).

@@ -97,42 +97,49 @@ func (db *DB) CreateServiceEvent(ctx context.Context, componentID string, create
 	return &e, nil
 }
 
-func (db *DB) DeleteServiceEvent(ctx context.Context, eventID string) error {
+// DeleteServiceEvent returns the files of the deleted photos as cleanup
+// candidates.
+func (db *DB) DeleteServiceEvent(ctx context.Context, userID, eventID string) ([]string, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin delete service event: %w", err)
+		return nil, fmt.Errorf("begin delete service event: %w", err)
 	}
 	defer tx.Rollback(ctx)
-
 	var componentID string
 	var intervalID *string
-	err = tx.QueryRow(ctx,
-		`SELECT component_id::text, interval_id::text FROM gear_service_events WHERE id = $1`,
-		eventID,
-	).Scan(&componentID, &intervalID)
+	// Lock the event first so a new receipt cannot be attached between
+	// preserving the evidence and deleting the service with its cascade.
+	err = tx.QueryRow(ctx, `SELECT s.component_id::text,s.interval_id::text FROM gear_service_events s
+ JOIN gear_components c ON c.id=s.component_id
+ WHERE s.id=$1 AND c.user_id=$2 FOR UPDATE OF s`, eventID, userID).Scan(&componentID, &intervalID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrServiceEventNotFound
+		return nil, ErrServiceEventNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("load service event: %w", err)
+		return nil, fmt.Errorf("lock service event: %w", err)
 	}
-
-	tag, err := tx.Exec(ctx, `DELETE FROM gear_service_events WHERE id = $1`, eventID)
+	// Photos of the service go with it. Every other document belongs to the
+	// account and stays with the part the service was done on.
+	if _, err = tx.Exec(ctx, `UPDATE gear_documents SET service_event_id=NULL,component_id=COALESCE(component_id,$3)
+ WHERE user_id=$2 AND service_event_id=$1 AND doc_type <> 'photo'`, eventID, userID, componentID); err != nil {
+		return nil, fmt.Errorf("retain service documents: %w", err)
+	}
+	files, err := deleteSubjectPhotos(ctx, tx, userID, `service_event_id=$2`, eventID)
 	if err != nil {
-		return fmt.Errorf("delete service event: %w", err)
+		return nil, err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrServiceEventNotFound
+	if _, err := tx.Exec(ctx, `DELETE FROM gear_service_events WHERE id=$1`, eventID); err != nil {
+		return nil, fmt.Errorf("delete service event: %w", err)
 	}
 	if intervalID != nil {
 		if err := recomputeServiceIntervalAfterEventDelete(ctx, tx, componentID, *intervalID); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit delete service event: %w", err)
+		return nil, fmt.Errorf("commit delete service event: %w", err)
 	}
-	return nil
+	return files, nil
 }
 
 func recomputeServiceIntervalAfterEventDelete(ctx context.Context, tx pgx.Tx, componentID, intervalID string) error {

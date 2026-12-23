@@ -349,8 +349,17 @@ func TestDeleteServiceEventRestoresPreviousIntervalReset(t *testing.T) {
 		t.Fatalf("CreateServiceEvent second: %v", err)
 	}
 
-	if err := db.DeleteServiceEvent(ctx, second.ID); err != nil {
+	var proof string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear_documents(user_id,service_event_id,doc_type,original_filename,content_type,file_size_bytes,file_hash,processing_status)
+ VALUES($1,$2,'invoice','Service','application/pdf',10,'test','processed') RETURNING id`, userID, second.ID).Scan(&proof); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteServiceEvent(ctx, userID, second.ID); err != nil {
 		t.Fatalf("DeleteServiceEvent: %v", err)
+	}
+	var retained bool
+	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM gear_documents WHERE id=$1 AND user_id=$2 AND service_event_id IS NULL AND component_id=$3)`, proof, userID, component.ID).Scan(&retained); err != nil || !retained {
+		t.Fatalf("lost service invoice: %v", err)
 	}
 	intervals, err := db.ListServiceIntervals(ctx, userID, component.ID)
 	if err != nil {

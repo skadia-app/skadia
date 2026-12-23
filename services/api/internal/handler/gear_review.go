@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -24,11 +25,7 @@ func (h *Handler) PatchGearReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ReviewStatus == "rejected" {
-		if err := h.DB.DeleteGear(r.Context(), userID, gearID); err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete gear", r.URL.Path)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
+		h.deleteOwnedGear(w, r, userID, gearID)
 		return
 	}
 	gear, err := h.DB.UpdateGearReviewStatus(r.Context(), gearID, userID, req.ReviewStatus)

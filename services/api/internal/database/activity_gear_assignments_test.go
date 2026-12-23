@@ -1212,7 +1212,7 @@ func TestBackfillActivityGearIgnoresDeletedPrimary(t *testing.T) {
 		}
 		ids = append(ids, item.ID)
 	}
-	if err := db.DeleteGear(ctx, user, ids[0]); err != nil {
+	if _, err := db.DeleteGear(ctx, user, ids[0]); err != nil {
 		t.Fatal(err)
 	}
 	if linked, err := db.BackfillActivityGear(ctx, user, id, ids[:1]); err != nil || linked {

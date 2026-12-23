@@ -71,27 +71,8 @@ func (h *Handler) DeleteServiceEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	eventID := chi.URLParam(r, "id")
-	if err := h.DB.VerifyServiceEventOwnership(r.Context(), eventID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "service event not found", r.URL.Path)
-		return
-	}
-
-	// Clean up document files linked to this service event before DB delete
-	// (ON DELETE CASCADE removes gear_documents rows; files must be removed first).
-	docEntries, listErr := h.DB.ListGearDocumentFileIDsByServiceEventID(r.Context(), eventID)
-	if listErr != nil {
-		slog.Warn("delete service event: list document file ids failed", "event_id", eventID, "error", listErr)
-	}
-	for _, e := range docEntries {
-		if h.ShadowFS != nil && e.FileID != "" {
-			if delErr := h.ShadowFS.Delete(r.Context(), userID, e.FileID); delErr != nil {
-				slog.Warn("delete service event: shadowfs delete document failed",
-					"event_id", eventID, "file_id", e.FileID, "error", delErr)
-			}
-		}
-	}
-
-	if err := h.DB.DeleteServiceEvent(r.Context(), eventID); err != nil {
+	files, err := h.DB.DeleteServiceEvent(r.Context(), userID, eventID)
+	if err != nil {
 		if errors.Is(err, database.ErrServiceEventNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "service event not found", r.URL.Path)
 			return
@@ -101,6 +82,7 @@ func (h *Handler) DeleteServiceEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.cleanupUnreferencedFiles(r.Context(), userID, files)
 	w.WriteHeader(http.StatusNoContent)
 }
 

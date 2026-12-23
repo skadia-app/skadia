@@ -345,30 +345,13 @@ func (h *Handler) DeleteGear(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	h.deleteOwnedGear(w, r, userID, chi.URLParam(r, "id"))
+}
 
-	// Ownership check BEFORE any file cleanup to prevent IDOR.
-	if err := h.DB.VerifyGearOwnership(r.Context(), id, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
-		return
-	}
-
-	// Clean up associated document files before deleting the gear row
-	// (ON DELETE CASCADE removes gear_documents rows; we must remove files first).
-	docEntries, listErr := h.DB.ListGearDocumentFileIDsByGearID(r.Context(), id)
-	if listErr != nil {
-		slog.Warn("delete gear: list document file ids failed", "gear_id", id, "error", listErr)
-	}
-	for _, e := range docEntries {
-		if h.ShadowFS != nil && e.FileID != "" {
-			if delErr := h.ShadowFS.Delete(r.Context(), userID, e.FileID); delErr != nil {
-				slog.Warn("delete gear: shadowfs delete document failed",
-					"gear_id", id, "file_id", e.FileID, "error", delErr)
-			}
-		}
-	}
-
-	if err := h.DB.DeleteGear(r.Context(), userID, id); err != nil {
+// deleteOwnedGear also answers the rejection of proposed gear.
+func (h *Handler) deleteOwnedGear(w http.ResponseWriter, r *http.Request, userID, id string) {
+	files, err := h.DB.DeleteGear(r.Context(), userID, id)
+	if err != nil {
 		if errors.Is(err, database.ErrGearNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
 			return
@@ -378,6 +361,7 @@ func (h *Handler) DeleteGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.cleanupUnreferencedFiles(r.Context(), userID, files)
 	w.WriteHeader(http.StatusNoContent)
 }
 
