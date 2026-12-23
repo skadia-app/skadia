@@ -8285,7 +8285,10 @@
         "wholeUsage": "Nutzung im gesamten Montageabschnitt",
         "showWhole": "Ganzen Abschnitt zeigen",
         "limitToSelection": "Auf gewählten Zeitraum begrenzen",
-        "removalReason": "Ausbaugrund · {{reason}}"
+        "removalReason": "Ausbaugrund · {{reason}}",
+        "unknownCount_one": "{{count}} Historieneintrag zur Klärung",
+        "unknownCount_other": "{{count}} Historieneinträge zur Klärung",
+        "resolveInReview": "Unter „Zuordnungen prüfen“ klären"
       },
       "usage": {
         "opening": "Mit Anfangsstand"

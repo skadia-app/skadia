@@ -8285,7 +8285,10 @@
         "wholeUsage": "Usage over the whole mounting period",
         "showWhole": "Show whole mounting period",
         "limitToSelection": "Limit to selected range",
-        "removalReason": "Removal reason · {{reason}}"
+        "removalReason": "Removal reason · {{reason}}",
+        "unknownCount_one": "{{count}} historical record to clarify",
+        "unknownCount_other": "{{count}} historical records to clarify",
+        "resolveInReview": "Resolve under “Check assignments”"
       },
       "usage": {
         "opening": "Includes opening balance"

@@ -8285,7 +8285,10 @@
         "wholeUsage": "Uso durante todo el periodo de montaje",
         "showWhole": "Mostrar el periodo completo",
         "limitToSelection": "Limitar al periodo seleccionado",
-        "removalReason": "Motivo del desmontaje · {{reason}}"
+        "removalReason": "Motivo del desmontaje · {{reason}}",
+        "unknownCount_one": "{{count}} registro histórico por aclarar",
+        "unknownCount_other": "{{count}} registros históricos por aclarar",
+        "resolveInReview": "Aclarar en «Revisar asignaciones»"
       },
       "usage": {
         "opening": "Incluye el valor inicial"

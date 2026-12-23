@@ -21,9 +21,13 @@ import {
 } from './historyEvents'
 import { sameInterval } from './historyModel'
 import { EvidenceList, IntervalDetail, IntervalList } from './IntervalHistory'
+import { legacyActionLabel, legacyPointHelp, legacyPointLabel } from '../review/legacyPoints'
+import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import type { HistoryIntervalContext, HistorySection, WorkshopHistoryProps, HistoryEdit } from './types'
 
 const tabs: HistorySection[] = ['intervals', 'operations', 'evidence']
+// Review points settled on a page of their own; the others are settled in the review.
+const elsewhere = new Set(['booking', 'positions', 'service'])
 
 export function WorkshopHistory(props: WorkshopHistoryProps) {
   const account = useCurrentUserId()
@@ -39,6 +43,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   const {
     view,
     historicalTarget,
+    onTargetSelect,
     onRetroactive,
     renderTimeline,
     renderEvidence,
@@ -49,6 +54,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   const operations = props.operations ?? view.operations ?? []
   const intervals = props.intervals ?? view.intervals ?? []
   const evidence = props.evidence ?? view.evidence ?? []
+  const legacyConflicts = props.legacyConflicts ?? view.legacyConflicts ?? []
   const [tab, changeTab] = useState<HistorySection>(
     props.section ?? (intervals.length || renderTimeline ? 'intervals' : 'operations'),
   )
@@ -279,6 +285,42 @@ function HistoryPanel(props: WorkshopHistoryProps) {
         >
           {t(props.loadingMore?.[activeSection] ? 'workshop.parts.loading' : 'workshop.history.actions.more')}
         </button>
+      )}
+      {!!legacyConflicts.length && activeSection === 'intervals' && (
+        <details className="rounded-lg border border-amber-200 px-3 py-2 text-sm dark:border-amber-800">
+          <summary className="cursor-pointer rounded font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT">
+            {t('workshop.history.interval.unknownCount', { count: legacyConflicts.length })}
+          </summary>
+          <ul className="mt-2 divide-y divide-amber-100 dark:divide-amber-900">
+            {legacyConflicts.map((item, index) => {
+              const help = legacyPointHelp(item.code, t)
+              return (
+                <li key={`${item.target.id}:${item.code}:${item.record.id}:${index}`} className="space-y-1 py-2">
+                  <p className="flex flex-wrap gap-x-2">
+                    <TargetLink
+                      target={item.target}
+                      rows={props.rows}
+                      targetLabel={props.targetLabel}
+                      onTargetSelect={onTargetSelect}
+                    />
+                    <span className="font-medium">{legacyPointLabel(item.code, t)}</span>
+                    {item.metric && usageMetricLabels[item.metric] && (
+                      <span className={mutedClass}>{t(usageMetricLabels[item.metric])}</span>
+                    )}
+                  </p>
+                  {help && <p className="text-xs text-neutral-600 dark:text-neutral-400">{help}</p>}
+                  {props.onLegacyConflict && (
+                    <button type="button" className={linkClass} onClick={() => props.onLegacyConflict?.(item)}>
+                      {elsewhere.has(item.action)
+                        ? legacyActionLabel(item, t)
+                        : t('workshop.history.interval.resolveInReview')}
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </details>
       )}
       {editor &&
         createPortal(

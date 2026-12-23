@@ -8285,7 +8285,10 @@
         "wholeUsage": "Utilizzo nell’intero periodo di montaggio",
         "showWhole": "Mostra l’intero periodo",
         "limitToSelection": "Limita al periodo selezionato",
-        "removalReason": "Motivo dello smontaggio · {{reason}}"
+        "removalReason": "Motivo dello smontaggio · {{reason}}",
+        "unknownCount_one": "{{count}} elemento della cronologia da chiarire",
+        "unknownCount_other": "{{count}} elementi della cronologia da chiarire",
+        "resolveInReview": "Chiarisci in “Verifica assegnazioni”"
       },
       "usage": {
         "opening": "Comprende il valore iniziale"

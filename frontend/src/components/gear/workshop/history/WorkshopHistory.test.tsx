@@ -495,4 +495,64 @@ describe('Workshop history', () => {
     show({ operations: [], legacyServices: [], section: 'operations' })
     expect(screen.getByText('Keine Vorgänge in dieser Auswahl.')).toBeTruthy()
   })
+  it('names the cause of each entry under review and the action that resolves it', () => {
+    const onLegacyConflict = vi.fn()
+    const undated = {
+      target,
+      record: { kind: 'gear_components', id: target.id },
+      code: 'cost_date',
+      subject: 'cost',
+      action: 'booking',
+      source: 'gear_components',
+    }
+    const unplaced = {
+      target: gear,
+      record: { kind: 'gear', id: gear.id },
+      code: 'positions_unresolved',
+      subject: 'mount',
+      action: 'positions',
+      source: 'workshop',
+    }
+    const unclear = {
+      target,
+      record: { kind: 'gear_components', id: target.id },
+      code: 'mount_conflict',
+      subject: 'mount',
+      action: 'mount',
+      source: 'x',
+    }
+    show({ section: 'intervals', intervals: [], legacyConflicts: [undated, unplaced, unclear], onLegacyConflict })
+    expect(screen.queryByText('Ein Historieneintrag muss geprüft werden.')).toBeNull()
+    expect(screen.getByText('Buchung ohne Datum')).toBeInTheDocument()
+    expect(screen.getByText(/Für diese Buchungen fehlt ein Datum/)).toBeInTheDocument()
+    expect(screen.getByText('Positionen zuordnen')).toBeInTheDocument()
+    expect(screen.getByText(/Ordne sie in der Teileliste zu/)).toBeInTheDocument()
+    expect(screen.getByText('Widersprüchliche Montagenachweise')).toBeInTheDocument()
+    fireEvent.click(button('Buchungen öffnen'))
+    fireEvent.click(button('Teileliste öffnen'))
+    fireEvent.click(button('Unter „Zuordnungen prüfen“ klären'))
+    expect(onLegacyConflict.mock.calls.map(([conflict]) => conflict.code)).toEqual([
+      'cost_date',
+      'positions_unresolved',
+      'mount_conflict',
+    ])
+  })
+  it('names the metric of an invalid total taken over as unknown', () => {
+    const onLegacyConflict = vi.fn()
+    const invalid = {
+      target,
+      record: { kind: 'gear_components', id: target.id },
+      code: 'invalid_total',
+      subject: 'balance',
+      action: 'opening',
+      source: 'gear_components',
+      metric: 'distance_m' as const,
+    }
+    show({ section: 'intervals', intervals: [], legacyConflicts: [invalid], onLegacyConflict })
+    const entry = screen.getByText('Ungültiger Gesamtwert nicht übernommen').closest('li') as HTMLElement
+    expect(entry).toHaveTextContent('Distanz')
+    expect(entry).toHaveTextContent('Bis du einen Anfangsstand erfasst')
+    fireEvent.click(button('Unter „Zuordnungen prüfen“ klären'))
+    expect(onLegacyConflict).toHaveBeenCalledWith(invalid)
+  })
 })

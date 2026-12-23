@@ -8285,7 +8285,10 @@
         "wholeUsage": "Utilisation sur toute la période de montage",
         "showWhole": "Afficher toute la période",
         "limitToSelection": "Limiter à la période sélectionnée",
-        "removalReason": "Motif du démontage · {{reason}}"
+        "removalReason": "Motif du démontage · {{reason}}",
+        "unknownCount_one": "{{count}} élément d’historique à clarifier",
+        "unknownCount_other": "{{count}} éléments d’historique à clarifier",
+        "resolveInReview": "Clarifier sous « Vérifier les affectations »"
       },
       "usage": {
         "opening": "Comprend le relevé initial"
