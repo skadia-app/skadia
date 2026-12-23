@@ -20,7 +20,7 @@ import { ContradictedEntry } from './ContradictedEntry'
 import { refusalMessages, type Refusal } from './refusal'
 import { lookup, nameOf } from './rows'
 import { usePartActionLabel } from './usePartActionLabel'
-import { CopyChoices, Replacement } from './editor/Replacement'
+import { CopyChoices, CopyIntervals, Replacement } from './editor/Replacement'
 
 export type { PartEditorContext, PartEditorIntent } from './editor/plan'
 export interface PartEditorProps extends EditorInput {
@@ -30,6 +30,7 @@ export interface PartEditorProps extends EditorInput {
   onCancel: () => void
   /** The form went from replacing a fill or set to working on it, or back. */
   onMode?: (intent: 'swap' | 'work') => void
+  renderExtras?: (context: PartEditorContext) => ReactNode
   /** Saves a personal part type or remembered field names from inside the editor. */
   onCatalog?: CatalogChange
   /** Goes on with the swap of the part that holds the position in question. */
@@ -71,7 +72,7 @@ function EditorForm(props: PartEditorProps) {
   const schema = useGearSchema()
   const actionLabel = usePartActionLabel()
   const { units } = useUser()
-  const { row, inventory, equipment, onCancel, pending } = props
+  const { row, inventory, equipment, onCancel, renderExtras, pending } = props
   const [intent, setIntent] = useState(props.intent)
   const previous = useRef<Draft | undefined>(undefined)
   const [draft, setDraft] = useState(() => initialDraft(schema, props))
@@ -244,6 +245,9 @@ function EditorForm(props: PartEditorProps) {
             <input className={inputClass} value={draft.note} onChange={e => update({ note: e.target.value })} />
           </label>
         )}
+        {/* The maintenance choices of a swap stay together: the old part's intervals, then the rules on offer. */}
+        {swapping && !plan.discardOnly && renderExtras && <CopyIntervals {...fields} />}
+        {renderExtras?.(context)}
         {problem && problem !== 'occupied' && (attempted || problem === 'replaceSet' || problem === 'history') && (
           <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
             {t('workshop.editor.errors.' + problem, {

@@ -32,11 +32,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect, type ComponentProps, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useWorkshop, type WorkshopChange, type WorkshopOperation, type WorkshopView } from '@/api/workshop'
+import {
+  useWorkshop,
+  type WorkshopRow,
+  type WorkshopChange,
+  type WorkshopOperation,
+  type WorkshopView,
+} from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { authSession, resetAuthSession } from '@/lib/authSession'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/workshopFakeServer'
+import { usePartDefaults } from './apply/usePartDefaults'
 import { CatalogManager } from './catalog/CatalogManager'
 import { pick } from '@/test/picker'
 import { mergeDraft } from './catalog/model'
@@ -442,6 +449,84 @@ describe('replacement round trips', () => {
     editor.unmount()
     await reload()
     expect(persisted()).toContain('Einlegesohle #1|mounted|Schuhe B')
+  })
+
+  function Defaults({ view, start, intent }: EditorContext & { intent: 'swap' }) {
+    const { applyDefaults, renderExtras } = usePartDefaults({
+      equipment: gears(view),
+      inventory: parts(view),
+      zone: view.zone,
+    })
+    return (
+      <PartEditor
+        at={at}
+        intent={intent}
+        row={view.items.find(row => row.target.id === 'spokes')}
+        equipment={gears(view)}
+        inventory={parts(view)}
+        onCancel={vi.fn()}
+        onReview={(changes: WorkshopChange[], context) => {
+          const batch = applyDefaults(changes, context)
+          if (batch) start(batch)
+        }}
+        renderTime={() => null}
+        renderExtras={renderExtras}
+      />
+    )
+  }
+  const job = {
+    tasks: null,
+    measurements: null,
+    forecasts: null,
+    series: null,
+    definitions: [
+      {
+        target: { kind: 'part', id: 'spokes' },
+        id: 'checkJob',
+        key: 'customInspection',
+        name: 'Inspect hardware',
+        start: '2025-01-03T02:00:00Z',
+        zone: 'UTC',
+        conditions: [{ metric: 'elapsed_days', limit: 7 }],
+      },
+    ],
+  } as unknown as WorkshopRow['care']
+  const worn = (): WorkshopRow =>
+    fakeRow('part', 'spokes', 'Speichen', 'bike.spoke', {
+      number: 4,
+      attributes: { quantity: 32 },
+      care: job,
+      ...mounted('bike', 'wheel', 'spoke'),
+    })
+
+  it('carries over only the recurring tasks and none of the technical details when asked', async () => {
+    connect({ a: { rows: [bike, wheel, worn()] } })
+    const editor = mount(<Page editor={context => <Defaults {...context} intent="swap" />} />)
+    await screen.findByRole('list', { name: 'Persisted' })
+    set('Name', 'Ersatz')
+    review()
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(3))
+    editor.unmount()
+    await reload()
+    expect(operations()).toEqual(['create|Ersatz', 'move|Ersatz', 'service|Ersatz|Inspect hardware'])
+  })
+
+  it('carries over only technical details when the tasks are left out', async () => {
+    connect({ a: { rows: [bike, wheel, worn()] } })
+    const editor = mount(<Page editor={context => <Defaults {...context} intent="swap" />} />)
+    await screen.findByRole('list', { name: 'Persisted' })
+    set('Name', 'Ersatz')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Copy recurring maintenance intervals' }))
+    fireEvent.click(screen.getByText('Copy technical details'))
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Quantity/ }))
+    review()
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(2))
+    editor.unmount()
+    await reload()
+    expect(operations().map(row => row.split('|').slice(0, 2).join('|'))).toEqual(['create|Ersatz', 'move|Ersatz'])
+    expect(operations()[0]).toContain('quantity')
   })
 })
 

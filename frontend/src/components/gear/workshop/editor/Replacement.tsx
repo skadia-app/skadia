@@ -170,6 +170,16 @@ export function Replacement({
   )
 }
 
+/** Whether the swap carries the recurring maintenance of the old part over to the new one. */
+export function CopyIntervals({ plan, update }: Pick<FieldsProps, 'plan' | 'update'>) {
+  const { t } = useTranslation()
+  return (
+    <Choice checked={plan.copyIntervals} onChange={copyIntervals => update({ copyIntervals })}>
+      {t('workshop.editor.copyIntervals')}
+    </Choice>
+  )
+}
+
 export function CopyChoices({ schema, draft, plan, update }: FieldsProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
