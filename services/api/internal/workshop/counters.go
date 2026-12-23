@@ -61,6 +61,8 @@ type Counter struct {
 	After     Evidence `json:"after"`
 }
 
+var usageMetrics = gearmetrics.For(gearmetrics.Counter)
+
 func validBalance(m Metric, v float64) bool {
 	return m.Is(gearmetrics.Counter) && validAmount(v) && (!m.Whole() || (v == math.Trunc(v) && v <= 1<<53))
 }

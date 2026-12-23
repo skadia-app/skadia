@@ -44,6 +44,18 @@ func (m Merge) validate(op Operation) error {
 	return validateConversionChoices(m.EventChoices)
 }
 
+// Transfer describes the merge in the terms shared with conversions.
+func (m Merge) transfer(source Target) identityTransfer {
+	t := identityTransfer{Source: source, Target: Target{source.Kind, m.PrimaryID}, EventChoices: m.EventChoices, merge: true}
+	if len(m.OpeningChoices) > 0 {
+		t.OpeningChoices = map[Metric]string{}
+		for metric, choice := range m.OpeningChoices {
+			t.OpeningChoices[metric] = map[string]string{"source": "source", "primary": "target"}[choice]
+		}
+	}
+	return t
+}
+
 // rewriteMoves attributes every recorded mount of a merged record to its
 // primary. The caller compares the rebuilt graph with the original one.
 func rewriteMoves(changes []Change, t identityTransfer) {
@@ -72,4 +84,58 @@ func rewriteMoves(changes []Change, t identityTransfer) {
 			changes[i].Moves[j] = next
 		}
 	}
+}
+
+// validateMerges checks only invariants of the journal itself. Whether a
+// record may be merged is decided once, when the merge is confirmed. Later
+// operations never re-evaluate that decision, so the account keeps replaying
+// whatever is recorded on the primary afterwards. A merged record receives
+// no later history and is never the primary of another merge.
+func (p Projection) validateMerges(recorded []Operation, effects map[string]Effects) error {
+	if len(p.Merges) == 0 {
+		return nil
+	}
+	merged := map[Target]int64{}
+	for _, op := range recorded {
+		if op.Kind == "merge" {
+			merged[op.Target] = op.Sequence
+		}
+	}
+	for source, primary := range p.Merges {
+		if p.Identities[source] == nil || p.Identities[primary] == nil || p.Merges[primary] != (Target{}) ||
+			source.Kind == GearTarget && p.Redirects[primary.ID] != "" {
+			return fmt.Errorf("unresolved merge of %s", source.ID)
+		}
+	}
+	for _, op := range recorded {
+		if op.Kind == "merge" {
+			continue
+		}
+		touched := []Target{op.Target}
+		for _, m := range effects[op.ID].Moves {
+			touched = append(touched, Target{PartTarget, m.PartID}, Target{PartTarget, m.ParentID}, Target{GearTarget, m.GearID})
+		}
+		for _, t := range touched {
+			if at, ok := merged[t]; ok && op.Sequence >= at {
+				return contradiction(fmt.Errorf("change to merged record %s", t.ID), op.entry())
+			}
+		}
+	}
+	for _, span := range p.Timeline.Direct {
+		if p.Merges[Target{GearTarget, span.GearID}] != (Target{}) || p.Merges[Target{PartTarget, span.PartID}] != (Target{}) ||
+			p.Merges[Target{PartTarget, span.ParentID}] != (Target{}) {
+			return contradiction(fmt.Errorf("unresolved mount on merged record"), entryAt(span.Start, span.StartOrder, Target{PartTarget, span.PartID}))
+		}
+	}
+	for _, e := range p.Assembly.Events {
+		for _, id := range []string{e.PartID, e.ParentID, e.ReplacementPartID} {
+			if p.Merges[Target{PartTarget, id}] != (Target{}) {
+				return contradiction(fmt.Errorf("assembly work on merged part"), entryAt(e.At, e.Order, Target{PartTarget, e.PartID}))
+			}
+		}
+		if p.Merges[Target{GearTarget, e.PurchaseGearID}] != (Target{}) {
+			return contradiction(fmt.Errorf("purchase by merged equipment"), entryAt(e.At, e.Order, Target{PartTarget, e.PartID}))
+		}
+	}
+	return nil
 }

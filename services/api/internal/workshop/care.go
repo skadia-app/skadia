@@ -3,6 +3,7 @@ package workshop
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -19,7 +20,7 @@ func (p *Projection) replayCare() error {
 	// the current workshop zone, so they keep their day after a zone change.
 	// Legacy maintenance keeps the zone of the takeover (LegacyServices.Zone).
 	zone := cmp.Or(p.Zone, legacy.Services.Zone, "UTC")
-	services, err := buildServices(p.journal, legacy.Services, at, zone, p.Assembly.Events, nil)
+	services, err := buildServices(p.journal, legacy.Services, at, zone, p.Assembly.Events, p.transfers)
 	if err != nil {
 		return err
 	}
@@ -29,6 +30,18 @@ func (p *Projection) replayCare() error {
 	costs, err := buildCosts(p.journal, legacy.Costs, zone, services, legacy.Services.Events...)
 	if err != nil {
 		return err
+	}
+	for _, t := range p.transfers {
+		services, costs, err = services.applyTransfer(t, costs)
+		if err != nil {
+			i := slices.IndexFunc(p.Operations, func(op Operation) bool {
+				return op.Target == t.Source && (op.Kind == "merge" || op.Kind == "conversion")
+			})
+			if i < 0 {
+				return fmt.Errorf("transfer of %s %q without an entry: %w", t.Source.Kind, t.Source.ID, err)
+			}
+			return contradiction(err, p.Operations[i].entry())
+		}
 	}
 	billed := map[string]bool{}
 	for _, event := range p.Assembly.Events {

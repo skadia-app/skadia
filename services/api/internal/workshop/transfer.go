@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -32,6 +33,61 @@ func (t identityTransfer) payer(id string) string {
 	return id
 }
 
+// applyOpenings moves a single balance per metric. Both source operations
+// remain in the journal. Reject a correction that invalidates a prior choice.
+func (t identityTransfer) applyOpenings(p *Projection) error {
+	from, to := p.Openings[t.Source], p.Openings[t.Target]
+	selected := map[Metric]Opening{}
+	for _, metric := range usageMetrics {
+		a, hasA := from[metric]
+		b, hasB := to[metric]
+		choice := t.OpeningChoices[metric]
+		if choice != "" && (!hasA || !hasB || choice != "source" && choice != "target") {
+			return fmt.Errorf("unmatched opening choice for %s", metric)
+		}
+		if !hasA && !hasB {
+			continue
+		}
+		if hasA && hasB && choice == "" && !sameOpening(a, b) {
+			return fmt.Errorf("choose one opening for %s", metric)
+		}
+		if !hasB || choice == "source" {
+			b = a
+		}
+		b.Target = t.Target
+		selected[metric] = b
+	}
+	delete(p.Openings, t.Source)
+	if len(selected) > 0 {
+		p.Openings[t.Target] = selected
+	}
+	return nil
+}
+
+// UsageMetrics lists the metrics that carry opening balances.
+func UsageMetrics() []Metric { return slices.Clone(usageMetrics) }
+
+// OpeningChoiceNeeded reports whether two openings of one item disagree.
+func OpeningChoiceNeeded(a, b Opening) bool { return !sameOpening(a, b) }
+
+func sameOpening(a, b Opening) bool {
+	return a.Value == b.Value && a.At.Equal(b.At) && a.Estimated == b.Estimated
+}
+
+// OpeningChoicesNeeded lists the metrics whose openings differ between the
+// two identities. Each needs an explicit choice before the transfer.
+func OpeningChoicesNeeded(p Projection, source, target Target) []Metric {
+	var out []Metric
+	for _, metric := range usageMetrics {
+		a, hasA := p.Openings[source][metric]
+		b, hasB := p.Openings[target][metric]
+		if hasA && hasB && !sameOpening(a, b) {
+			out = append(out, metric)
+		}
+	}
+	return out
+}
+
 func (t identityTransfer) suspect(a, b ConversionEvent) bool {
 	if t.merge && a.Kind == "posting" && b.Kind == "posting" && a.Key == string(CostPurchase) && b.Key == string(CostPurchase) {
 		// One physical item has one purchase. Two recorded purchases of the
@@ -39,6 +95,12 @@ func (t identityTransfer) suspect(a, b ConversionEvent) bool {
 		return true
 	}
 	return a.suspect(b)
+}
+
+// mergeEvents projects matching events once without destroying either
+// source record. A suspected pair stays separate until explicitly resolved.
+func (t identityTransfer) mergeEvents(events []ConversionEvent) ([]ConversionEvent, []ConversionConflict) {
+	return t.pairEvents(events, nil)
 }
 
 // pairEvents applies the recorded decisions. Revised events were corrected

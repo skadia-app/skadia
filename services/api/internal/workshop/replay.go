@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -29,11 +30,35 @@ func (p Projection) Confirmed(t Target, since time.Time) map[Metric]float64 {
 	return p.shares[shareKey{t, since.UTC()}]
 }
 
+// current follows a merge to the record that holds the history today. A
+// merged record is never the primary of another one, see validateMerges.
+func (p Projection) current(t Target) Target {
+	if primary, merged := p.Merges[t]; merged {
+		return primary
+	}
+	return t
+}
+
+// holder also follows a gear that was converted to a part.
+func (p Projection) holder(t Target) Target {
+	t = p.current(t)
+	if id := p.Redirects[t.ID]; t.Kind == GearTarget && id != "" {
+		return p.current(Target{PartTarget, id})
+	}
+	return t
+}
+
 // Projection is rebuilt from the live versions. It is never a second
 // writable representation of the journal.
 type Projection struct {
+	// Merges maps each merged record to its primary.
+	Merges      map[Target]Target
+	transfers   []identityTransfer
+	Rotations   []RotationGroup
 	Services    ServiceLedger
 	Costs       CostLedger
+	Conversions []Conversion
+	Redirects   map[string]string
 	versions    map[Target][]identityVersion
 	Definitions map[Target]AssemblyDefinition
 	Assembly    AssemblyHistory
@@ -88,6 +113,7 @@ func replayInventoryAndCare(history []Operation) (Projection, error) {
 
 func replayJournal(history []Operation) (Projection, error) {
 	var p Projection
+	p.Redirects = map[string]string{}
 	p.Identities = map[Target]*Identity{}
 	p.shares = make(map[shareKey]map[Metric]float64)
 	type share struct {
@@ -111,6 +137,34 @@ func replayJournal(history []Operation) (Projection, error) {
 	effects := p.journal.effects
 	for _, op := range recorded {
 		e := effects[op.ID]
+		if m := e.Merge; m != nil {
+			if p.Merges == nil {
+				p.Merges = map[Target]Target{}
+			}
+			t := m.transfer(op.Target)
+			if t.zone, err = LoadZone(p.Zone); err != nil {
+				return p, err
+			}
+			if p.Merges[op.Target] != (Target{}) || op.Target.Kind == GearTarget && p.Redirects[op.Target.ID] != "" {
+				return p, contradiction(fmt.Errorf("duplicate merge"), op.entry())
+			}
+			p.Merges[op.Target] = t.Target
+			p.transfers = append(p.transfers, t)
+		}
+		if v := e.Conversion; v != nil {
+			if p.Redirects[v.SourceGearID] != "" || p.Merges[Target{GearTarget, v.SourceGearID}] != (Target{}) {
+				return p, contradiction(fmt.Errorf("duplicate conversion"), op.entry())
+			}
+			if v.Action != "keep" {
+				t := v.transfer()
+				if t.zone, err = LoadZone(p.Zone); err != nil {
+					return p, err
+				}
+				p.Redirects[v.SourceGearID] = v.PartID
+				p.transfers = append(p.transfers, t)
+			}
+			p.Conversions = append(p.Conversions, *v)
+		}
 		if i := e.Identity; i != nil && (op.Kind == "create" || op.Kind == "approve") {
 			if p.Identities[op.Target] != nil {
 				return p, contradiction(fmt.Errorf("duplicate inventory declaration"), op.entry())
@@ -166,9 +220,25 @@ func replayJournal(history []Operation) (Projection, error) {
 		}
 	}
 	p.settlePlaces(recorded, effects)
+	ownOpenings := maps.Clone(p.Openings)
+	for _, t := range p.transfers {
+		if err := t.applyOpenings(&p); err != nil {
+			return p, err
+		}
+	}
 	for _, item := range shares {
 		key := item.key
+		for _, t := range p.transfers {
+			if key.Target == t.Source {
+				key.Target = t.Target
+			}
+		}
 		for m, v := range item.balances {
+			// A merge that kept the other record's opening discards the
+			// shares that split the discarded one.
+			if own, ok := ownOpenings[item.key.Target][m]; ok && key != item.key && own.At.Equal(item.at) && !sameOpening(own, p.Openings[key.Target][m]) {
+				continue
+			}
 			if p.shares[key] == nil {
 				p.shares[key] = map[Metric]float64{}
 			}
@@ -190,10 +260,38 @@ func replayJournal(history []Operation) (Projection, error) {
 	if err != nil {
 		return p, err
 	}
+	if len(p.transfers) > 0 {
+		changes := make([]Change, len(steps))
+		for i, step := range steps {
+			changes[i] = step.Change
+		}
+		for _, v := range p.Conversions {
+			if v.Action != "keep" {
+				v.TransferChildren(changes)
+			}
+		}
+		for _, t := range p.transfers {
+			if t.merge {
+				rewriteMoves(changes, t)
+			}
+		}
+		for i, c := range changes {
+			steps[i].Change = c
+		}
+	}
 	if err = p.replayInventory(steps); err != nil {
 		return p, err
 	}
-	return p, p.replayCare()
+	err = p.replayCare()
+	if err == nil {
+		err = p.validateMerges(recorded, effects)
+	}
+	for _, span := range p.Timeline.Direct {
+		if p.Redirects[span.GearID] != "" {
+			return p, contradiction(fmt.Errorf("unresolved child on conversion source"), entryAt(span.Start, span.StartOrder, Target{PartTarget, span.PartID}))
+		}
+	}
+	return p, err
 }
 
 // An unknown place only stands in for missing evidence. A mounting or status

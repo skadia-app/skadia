@@ -57,6 +57,10 @@ func (p *Projection) replayInventory(steps []AssemblyChange) error {
 			return edited[d.Target].Before(step.At)
 		})
 	}
+	for i := range p.Statuses {
+		gear := &p.Statuses[i].GearID
+		*gear = p.current(Target{GearTarget, *gear}).ID
+	}
 	layouts := layoutCatalog(p.Catalog)
 	h, err := replayAssemblies(catalog.Registry{}, layouts, steps, initial, p.Statuses, p.Legacy)
 	if err != nil {
