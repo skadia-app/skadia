@@ -88,10 +88,20 @@ export function usePlannerState() {
   return { state, getState, updateState }
 }
 
-/** A route that has not been saved yet. */
-export const NO_SAVED_ROUTE = {
-  loadedRoute: null,
-} satisfies Partial<RoutePlannerState>
+/** A new route with the settings of the current one. Everything that starts another route builds on it. */
+export const emptyRoute = (s: RoutePlannerState): RoutePlannerState => ({
+  ...INITIAL_STATE,
+  editSession: Symbol(),
+  profileConfig: s.profileConfig,
+  sportType: s.sportType,
+  subType: s.subType,
+  isElectric: s.isElectric,
+  isIndoor: s.isIndoor,
+  isVirtual: s.isVirtual,
+  isCommute: s.isCommute,
+  routingEngine: s.routingEngine,
+  brouterProfile: s.brouterProfile,
+})
 
 /** What the planner takes from the route it edits, after loading and after saving it. */
 export function savedRouteState(route: PlannedRoute) {

@@ -3,7 +3,7 @@ import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
 import { routeElevationProfile } from './routePlanner/legElevations'
 import { calculationErrorOf, isIncomplete, isRouting, withDismissedFailures } from './routePlanner/legWork'
-import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
+import { emptyRoute, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useLegQueue } from './routePlanner/useLegQueue'
@@ -57,21 +57,7 @@ export function useRoutePlanner() {
     [segments, places, savedProfile],
   )
 
-  const clear = useCallback(() => {
-    updateState(s => ({
-      ...INITIAL_STATE,
-      editSession: Symbol(),
-      profileConfig: s.profileConfig,
-      sportType: s.sportType,
-      subType: s.subType,
-      isElectric: s.isElectric,
-      isIndoor: s.isIndoor,
-      isVirtual: s.isVirtual,
-      isCommute: s.isCommute,
-      routingEngine: s.routingEngine,
-      brouterProfile: s.brouterProfile,
-    }))
-  }, [updateState])
+  const clear = useCallback(() => updateState(emptyRoute), [updateState])
 
   const clearError = useCallback(() => {
     updateState(withDismissedFailures)

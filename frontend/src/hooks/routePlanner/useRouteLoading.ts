@@ -27,30 +27,22 @@ import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { brouterProfileForRoute, profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
-import { NO_SAVED_ROUTE, savedRouteState, sportOf, type PlannerActions, type RoutePlannerState } from './state'
+import { emptyRoute, savedRouteState, sportOf, type PlannerActions, type RoutePlannerState } from './state'
 import { ROUTE_TOASTS } from './useRouteSaving'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 
 function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
   return {
-    ...state,
-    editSession: Symbol(),
-    ...(saved ? savedRouteState(route) : { ...NO_SAVED_ROUTE, ...sportOf(route) }),
+    ...emptyRoute(state),
+    ...(saved ? savedRouteState(route) : sportOf(route)),
     routeSchemaVersion: saved ? (route.route_schema_version ?? 0) : null,
     waypoints: route.waypoints,
     segments: route.segments,
     profileConfig: { profile: profileNameForRoute(route) },
     brouterProfile: brouterProfileForRoute(route) ?? state.brouterProfile,
-    pendingLegs: {},
-    failedLegs: {},
-    calculationError: null,
     savedProfile: savedProfileOf(route),
     routeStats: routeStatsForLoadedRoute(route),
-    statsCache: {},
-    pendingFill: null,
-    lazyFillPendingSave: false,
     routingEngine: route.routing_engine ?? state.routingEngine,
-    dirtyEngines: { badrouter: false, brouter: false },
   }
 }
 
@@ -216,22 +208,13 @@ export function useRouteLoading(
       }
       const stats = statsFromSuggestion(s, coords)
       const load = (st: RoutePlannerState): RoutePlannerState => ({
-        ...st,
-        editSession: Symbol(),
-        ...NO_SAVED_ROUTE,
-        pendingFill: null,
-        lazyFillPendingSave: false,
+        ...emptyRoute(st),
         waypoints: [startWp, endWp],
         segments: [segment],
         statsCache: { [segmentKey(segment)]: stats },
         routeStats: stats,
-        routeSchemaVersion: null,
-        calculationError: null,
-        pendingLegs: {},
-        failedLegs: {},
         routingEngine: 'badrouter',
         dirtyEngines: { ...st.dirtyEngines, badrouter: false },
-        savedProfile: null,
       })
       updateState(st => withMissingElevations(load(st)))
     },
