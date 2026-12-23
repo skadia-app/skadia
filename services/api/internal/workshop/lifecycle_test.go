@@ -1,9 +1,70 @@
 package workshop
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestLifecycleSuspendsForecastWithoutSplittingPhysicalMounts(t *testing.T) {
+	gear := Target{GearTarget, "same"}
+	part := Target{PartTarget, "same"}
+	start := time.Unix(1, 123).UTC()
+	at := func(day int) time.Time { return start.AddDate(0, 0, day) }
+	timeline, err := BuildTimeline([]Change{
+		{ID: "first", At: at(1), Moves: []Move{{PartID: "same", GearID: "same", Slot: "binding"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := []StatusChange{
+		{Target: gear, At: at(6), State: StatusActive},
+		{Target: gear, At: at(0), State: StatusActive, Source: "takeover"},
+		{Target: gear, At: at(2), State: StatusStored},
+		{Target: gear, At: at(4), State: StatusActive},
+		{Target: gear, At: at(5), State: StatusRetired},
+		{Target: part, At: at(0), State: StatusNew},
+	}
+	life, err := BuildLifecycle(timeline, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes[0].At != at(6) || life.At(gear, at(1)).Source != "takeover" || life.At(gear, at(-1)).State != StatusUnknown {
+		t.Fatalf("unexpected status origin: %+v", life)
+	}
+	for day, state := range []string{StatusActive, StatusActive, StatusStored, StatusStored, StatusActive, StatusRetired, StatusActive} {
+		got := life.At(part, at(day))
+		if day == 0 {
+			if got.State != StatusNew || !got.Free || got.Active {
+				t.Fatalf("before first mount: %+v", got)
+			}
+			continue
+		}
+		if got.State != StatusMounted || got.GearID != "same" || got.GearState != state || got.Free ||
+			got.Active != (state == StatusActive) || got.Reminders != (state != StatusRetired) {
+			t.Fatalf("day %d: %+v", day, got)
+		}
+	}
+	expected := []ActiveSpan{
+		{GearID: "same", Start: at(0), End: at(2)},
+		{GearID: "same", Start: at(4), End: at(5)},
+		{GearID: "same", Start: at(6)},
+	}
+	spans, err := eligibleSpans(UsageIndex{}.ActiveSpans(Projection{Lifecycle: life}), timeline.Effective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := spans[gear]; !slices.Equal(got, expected) {
+		t.Fatalf("gear spans: %+v", got)
+	}
+	expected[0].Start = at(1)
+	if got := spans[part]; !slices.Equal(got, expected) {
+		t.Fatalf("part spans: %+v", got)
+	}
+	if len(timeline.Effective) != 1 || !timeline.Effective[0].End.IsZero() {
+		t.Fatal("status split the mounting interval")
+	}
+}
 
 func TestLifecycleOrderedStorageAndReactivation(t *testing.T) {
 	at := time.Unix(10, 0).UTC()
@@ -153,6 +214,48 @@ func TestLifecycleDoesNotAddChildrenToUnavailableParent(t *testing.T) {
 		if _, err := BuildLifecycle(timeline, []StatusChange{change}); err == nil {
 			t.Fatalf("invalid parent: %+v", change)
 		}
+	}
+}
+
+func TestLifecycleActiveSpansRequireGearEvidenceOnTransfers(t *testing.T) {
+	at := time.Unix(1, 0).UTC()
+	first, move, end := at.Add(time.Hour), at.Add(2*time.Hour), at.Add(3*time.Hour)
+	timeline, err := BuildTimeline([]Change{
+		{ID: "install", At: at, Moves: []Move{{PartID: "p", GearID: "a"}}},
+		{ID: "transfer", At: move, Moves: []Move{{PartID: "p", GearID: "b"}}},
+		{ID: "detach", At: end, Moves: []Move{{PartID: "p"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b, part := Target{GearTarget, "a"}, Target{GearTarget, "b"}, Target{PartTarget, "p"}
+	life, err := BuildLifecycle(timeline, []StatusChange{
+		{Target: a, At: first, State: StatusActive},
+		{Target: a, At: move, State: StatusStored},
+		{Target: b, At: at, State: StatusActive},
+		{Target: b, At: move, State: StatusStored},
+		{Target: b, At: move, Order: 1, State: StatusActive},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := life.At(part, at); got.State != StatusMounted || got.GearState != StatusUnknown || got.Active {
+		t.Fatalf("unknown prehistory: %+v", got)
+	}
+	if got := life.AtOrder(part, move, 0); got.Active || got.GearState != StatusStored {
+		t.Fatalf("before reactivation: %+v", got)
+	}
+	spans, err := eligibleSpans(UsageIndex{}.ActiveSpans(Projection{Lifecycle: life}), timeline.Effective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := spans[part]; !slices.Equal(got, []ActiveSpan{
+		{GearID: "a", Start: first, End: move}, {GearID: "b", Start: move, End: end},
+	}) {
+		t.Fatalf("unexpected forecast periods: %+v", got)
+	}
+	if got := spans[b]; !slices.Equal(got, []ActiveSpan{{GearID: "b", Start: at}}) {
+		t.Fatalf("split day without interruption: %+v", got)
 	}
 }
 
