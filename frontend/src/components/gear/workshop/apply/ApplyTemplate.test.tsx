@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import type { WorkshopChange, WorkshopRow } from '@/api/workshop'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { i18n } from '@/i18n/i18n'
+import { ApplyTemplate } from './ApplyTemplate'
 import { usePartDefaults } from './usePartDefaults'
 import { PartEditor, type PartEditorContext } from '../PartEditor'
 
@@ -85,6 +86,157 @@ function job(source: WorkshopRow) {
   } as WorkshopRow['care']
 }
 describe('Application and replacement flow', () => {
+  it('creates a new root, a nested assembly and an accessory in a single review', () => {
+    const review = vi.fn()
+    const template = gearSchema.templates!.find(v => v.key === 'other')!
+    show(<ApplyTemplate {...setup} equipment={[]} inventory={[]} template={template} onReview={review} />)
+    select('Apply to', 'new')
+    fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: 'Travel kit' } })
+    const first = screen.getAllByRole('combobox').find(element => element.querySelector('option[value="existing"]'))!
+    fireEvent.change(first, { target: { value: 'new' } })
+    const nested = screen
+      .getAllByRole('combobox')
+      .filter(element => element.querySelector('option[value="existing"]'))[1]
+    fireEvent.change(nested, { target: { value: 'new' } })
+    submit()
+    expect(review).toHaveBeenCalledOnce()
+    expect(review.mock.calls[0][0]).toMatchObject([
+      {
+        kind: 'create',
+        target: { kind: 'gear', localRef: 'templateRoot' },
+        data: { identity: { name: 'Travel kit' } },
+      },
+      { kind: 'create', data: { identity: { templateKey: 'case' } } },
+      { kind: 'create' },
+      { kind: 'move', data: { moves: [{ gearId: 'templateRoot' }, { slot: 'insert' }] } },
+    ])
+  })
+  it('preselects the fixed positions of new equipment and leaves those an open setting decides', () => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    show(<ApplyTemplate {...setup} equipment={[]} inventory={[]} template={template} onReview={vi.fn()} />)
+    select('Apply to', 'new')
+    expect((screen.getByRole('combobox', { name: /Frame$/ }) as HTMLSelectElement).value).toBe('new')
+    expect((screen.getByRole('combobox', { name: /Shock$/ }) as HTMLSelectElement).value).toBe('skip')
+  })
+  it('shows positions a part without a position may fill as taken, not empty', () => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    const bike = { ...item('bike', 'bike'), target: { kind: 'gear', id: 'bike' } }
+    bike.at = { state: 'active', active: true, free: false, reminders: true }
+    const brake = item('Rear brake', 'bike.brake')
+    brake.at = { ...brake.at, gearId: 'bike' }
+    show(
+      <ApplyTemplate
+        {...setup}
+        equipment={[bike]}
+        inventory={[brake]}
+        target={bike}
+        template={template}
+        onReview={vi.fn()}
+      />,
+    )
+    const notes = screen.getAllByText('Mounted without a position, possibly here: Rear brake')
+    expect(notes).toHaveLength(2)
+    expect((screen.getByRole('combobox', { name: /Front brake$/ }) as HTMLSelectElement).value).toBe('skip')
+    expect((screen.getByRole('combobox', { name: /Rear brake$/ }) as HTMLSelectElement).value).toBe('skip')
+  })
+  it('tells equipment of the same name apart in the choice of target', () => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    const commuter = (id: string, model: string) => {
+      const row = { ...item(id, 'bike'), target: { kind: 'gear', id }, name: 'Commuter', model }
+      row.at = { state: 'active', active: true, free: false, reminders: true }
+      return row
+    }
+    show(
+      <ApplyTemplate
+        {...setup}
+        equipment={[commuter('one', 'City 1'), commuter('two', 'City 2')]}
+        inventory={[]}
+        template={template}
+        onReview={vi.fn()}
+      />,
+    )
+    // Different models already tell them apart.
+    const options = () => [...(screen.getByLabelText('Apply to') as HTMLSelectElement).options].map(o => o.textContent)
+    expect(options()).toEqual(expect.arrayContaining(['Commuter · City 1', 'Commuter · City 2']))
+    cleanup()
+    // The same model is told apart by when each was added.
+    const first = { ...commuter('one', 'City'), number: undefined }
+    const second = { ...commuter('two', 'City') }
+    const client = new QueryClient()
+    client.setQueryData(['gear-schema', 0], { schema: gearSchema, etag: 'w1' })
+    client.setQueryData(
+      ['gear'],
+      [
+        { id: 'one', created_at: '2026-01-01T10:00:00Z' },
+        { id: 'two', created_at: '2026-02-01T10:00:00Z' },
+      ],
+    )
+    render(
+      <QueryClientProvider client={client}>
+        <ApplyTemplate {...setup} equipment={[first, second]} inventory={[]} template={template} onReview={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    const titles = options().filter(title => title?.startsWith('Commuter'))
+    expect(titles).toHaveLength(2)
+    expect(new Set(titles).size).toBe(2)
+    expect(titles.every(title => title !== 'Commuter · City')).toBe(true)
+  })
+  it('shows positions an assembly fills as taken and names the assembly', () => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    const bike = { ...item('bike', 'bike'), target: { kind: 'gear', id: 'bike' } }
+    bike.at = { state: 'active', active: true, free: false, reminders: true }
+    const wheel = item('Back wheel', 'bike.wheel')
+    wheel.at = { ...wheel.at, gearId: 'bike', slot: 'wheel_rear' }
+    const tire = item('Grippy', 'bike.tire')
+    tire.at = { ...tire.at, gearId: 'bike', parentId: wheel.target.id, slot: 'tire', position: 'tire_rear' }
+    show(
+      <ApplyTemplate
+        {...setup}
+        equipment={[bike]}
+        inventory={[wheel, tire]}
+        target={bike}
+        template={template}
+        onReview={vi.fn()}
+      />,
+    )
+    const box = (name: RegExp) => screen.queryByRole<HTMLSelectElement>('combobox', { name })
+    // The place is offered once, with the wheel that holds the tire.
+    expect(screen.getByText('Grippy')).toBeTruthy()
+    expect(box(/Rear tire \(Rear wheel\)$/)?.value).toBe('keep')
+    expect(box(/Rear tire$/)).toBeNull()
+    expect(box(/Front tire$/)?.value).toBe('skip')
+    // Without its wheel in the template the tire is a part of the bike again.
+    fireEvent.change(box(/Rear wheel$/)!, { target: { value: 'store' } })
+    expect(screen.getByText('Mounted through an assembly: Grippy (Back wheel)')).toBeTruthy()
+  })
+  it('keeps the details of a position closed until something in them has to be settled', async () => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    show(<ApplyTemplate {...setup} equipment={[]} inventory={[]} template={template} onReview={vi.fn()} />)
+    select('Apply to', 'new')
+    const name = screen.getByDisplayValue('Frame')
+    const details = name.closest('details')!
+    expect(details.open).toBe(false)
+    fireEvent.change(name, { target: { value: '' } })
+    expect(details.open).toBe(true)
+    // The parts inside a wheel are named on the closed list.
+    const inside = screen.getByRole('combobox', { name: /Front tire \(Front wheel\)$/ }).closest('details')!
+    expect(inside.open).toBe(false)
+    expect(within(inside.querySelector('summary')!).getByText(/Front tire/)).toBeTruthy()
+    // An open list does not turn the arrows of the closed details in it.
+    fireEvent.click(inside.querySelector('summary')!)
+    const [own, ...others] = inside.querySelectorAll('summary > svg')
+    await waitFor(() => expect(own).toHaveClass('rotate-90'))
+    expect(others.length).toBeGreaterThan(0)
+    for (const arrow of others) expect(arrow).not.toHaveClass('rotate-90')
+  })
+  it('states a reminder the same way before and after a position is chosen', () => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    show(<ApplyTemplate {...setup} equipment={[]} inventory={[]} template={template} onReview={vi.fn()} />)
+    select('Apply to', 'new')
+    // Nothing names a lead for these rules, so the usual one applies in both places.
+    expect(screen.getAllByText(/: After .* · Reminder .* earlier$/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/No reminder beforehand/)).toBeNull()
+  })
   it('adds just the chosen recurring task to a replacement and keeps the editor fields', () => {
     const review = vi.fn(),
       parent = item('wheel', 'bike.wheel'),

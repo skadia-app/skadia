@@ -7,6 +7,7 @@ import { i18n } from '@/i18n/i18n'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { fakeRow } from '@/test/workshopFakeServer'
+import { ApplyTemplate } from './apply/ApplyTemplate'
 import { PartEditor } from './PartEditor'
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
@@ -72,6 +73,31 @@ it('removes the cleared numbers of a part', () => {
   const review = vi.fn()
   const part = row('part', 'bike.saddle')
   show(<PartEditor {...time} intent="edit" row={part} equipment={[]} inventory={[part]} onReview={review} />)
+  clearNumbers()
+  send('Review changes')
+  expect(attributes(review)).toEqual({})
+})
+
+it('does not apply a template with a number that cannot be read', () => {
+  const review = vi.fn()
+  show(<ApplyTemplate {...time} equipment={[]} inventory={[]} template={schema.templates!.at(-1)!} onReview={review} />)
+  fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'new' } })
+  fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: 'Kit' } })
+  const depth = screen.getByRole('textbox', { name: /Depth/ })
+  fireEvent.change(depth, { target: { value: '12,5x' } })
+  send('Review changes')
+  expect(review).not.toHaveBeenCalled()
+  expect(depth).toHaveFocus()
+  fireEvent.change(depth, { target: { value: '12,5' } })
+  send('Review changes')
+  expect(attributes(review)).toEqual({ 'test.depth': { value: 12.5, unit: 'mm' } })
+})
+
+it('leaves numbers cleared while a template is applied empty', () => {
+  const review = vi.fn()
+  show(<ApplyTemplate {...time} equipment={[]} inventory={[]} template={schema.templates!.at(-1)!} onReview={review} />)
+  fireEvent.change(screen.getByLabelText('Apply to'), { target: { value: 'new' } })
+  fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: 'Kit' } })
   clearNumbers()
   send('Review changes')
   expect(attributes(review)).toEqual({})

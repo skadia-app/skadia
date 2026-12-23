@@ -58,6 +58,17 @@ export interface PickSlot {
   volume?: string
   unit?: string
   closed?: boolean
+  /** What was entered under the other choices for this position, for going back to them. */
+  kept?: Partial<Record<NonNullable<PickSlot['mode']>, PickSlot>>
+}
+
+/**
+ * Another choice for a position; what was entered under the earlier one stays for a return to it. What happens to
+ * the part mounted there does not depend on the choice.
+ */
+export function switchMode(pick: PickSlot, from: NonNullable<PickSlot['mode']>, to: NonNullable<PickSlot['mode']>) {
+  const { kept, ...entered } = pick
+  return { ...kept?.[to], store: pick.store, mode: to, kept: { ...kept, [from]: entered } } satisfies PickSlot
 }
 export type Picks = Record<string, PickSlot>
 export interface Application extends Context {

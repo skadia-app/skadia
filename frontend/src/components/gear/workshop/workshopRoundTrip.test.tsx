@@ -44,6 +44,7 @@ import { authSession, resetAuthSession } from '@/lib/authSession'
 import { gearSchema } from '@/lib/generatedGearSchema'
 import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/workshopFakeServer'
 import { usePartDefaults } from './apply/usePartDefaults'
+import { ApplyTemplate } from './apply/ApplyTemplate'
 import { CatalogManager } from './catalog/CatalogManager'
 import { pick } from '@/test/picker'
 import { mergeDraft } from './catalog/model'
@@ -527,6 +528,49 @@ describe('replacement round trips', () => {
     await reload()
     expect(operations().map(row => row.split('|').slice(0, 2).join('|'))).toEqual(['create|Ersatz', 'move|Ersatz'])
     expect(operations()[0]).toContain('quantity')
+  })
+})
+
+describe('template round trips', () => {
+  const template = gearSchema.templates!.find(item => item.key === 'other')!
+  const choices = () =>
+    screen.getAllByRole('combobox').filter(element => element.querySelector('option[value="existing"]'))
+
+  it.each([
+    ['skip', 2],
+    ['new', 3],
+  ] as const)('creates the nested group only when it is chosen (%s)', async (mode, instances) => {
+    connect({ a: { rows: [] } })
+    const editor = mount(
+      <Page
+        editor={({ view, start }) => (
+          <ApplyTemplate
+            at={at}
+            zone="UTC"
+            equipment={gears(view)}
+            inventory={parts(view)}
+            template={template}
+            renderTime={() => null}
+            onCancel={vi.fn()}
+            onReview={changes => start(changes, () => {})}
+          />
+        )}
+      />,
+    )
+    await screen.findByRole('list', { name: 'Persisted' })
+    set('Apply to', 'new')
+    fireEvent.change(screen.getAllByLabelText('Name')[0], { target: { value: 'Travel kit' } })
+    fireEvent.change(choices()[0], { target: { value: 'new' } })
+    fireEvent.change(choices()[1], { target: { value: mode } })
+    review()
+    await apply()
+    await waitFor(() => expect(server.operations().length).toBeGreaterThan(0))
+    editor.unmount()
+    await reload()
+    const rows = persisted()
+    expect(rows).toHaveLength(instances)
+    expect(rows.slice(0, 2)).toEqual(['Travel kit|active|-', 'Case #1|mounted|Travel kit'])
+    expect(operations().filter(row => row.startsWith('create'))).toHaveLength(instances)
   })
 })
 
