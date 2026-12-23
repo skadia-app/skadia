@@ -400,6 +400,15 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		})
 	}
 
+	// The best way leads over a node of the source edge, for example between
+	// neighbouring edges. Nothing within the budget was better.
+	if dstVE != nil && bestDstCost < math.MaxFloat32 {
+		return &routeResult{
+			state: state, totalCost: bestDstCost,
+			expansions: expansions, durationMs: time.Since(start).Milliseconds(),
+			bestDstNode: bestDstNode,
+		}, nil
+	}
 	return nil, ErrNoRoute
 }
 
@@ -487,7 +496,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// chain[i+1].edgeHandle = edge from chain[i] to chain[i+1]
 
 	nEdges := len(chain) - 1
-	if nEdges <= 0 {
+	if nEdges <= 0 && srcVE == nil && dstVE == nil {
 		// single-point route
 		lat, lon, ele := reader.NodeCoord(chain[0].nodeID)
 		return &RouteResult{
