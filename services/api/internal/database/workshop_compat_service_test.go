@@ -1,9 +1,15 @@
 package database
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 func (f takeoverFixture) intervals(t *testing.T, part string) map[string]model.GearServiceInterval {
@@ -26,4 +32,138 @@ func (f takeoverFixture) events(t *testing.T, part string) []model.GearServiceEv
 		t.Fatal(err)
 	}
 	return events
+}
+
+// Intervals of the older endpoints are tasks in the workshop, whether they
+// were imported or planned there.
+func TestWorkshopCompatServiceIntervals(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	ctx := t.Context()
+	part := insertComponentForUsageTest(t, db, f.gear, "Chain")
+	imported, err := db.CreateServiceInterval(ctx, part, &model.GearServiceIntervalCreate{Name: "Clean", MetricKey: "distance_m", IntervalValue: 300000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range []string{"2024-02-03", "2024-04-05"} {
+		if _, err := db.CreateServiceEvent(ctx, part, &ServiceEventCreate{IntervalID: &imported.ID, PerformedAt: day, DistanceAtM: new(1200.)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	planned, err := db.CreateServiceInterval(ctx, part, &model.GearServiceIntervalCreate{Name: "Replace", MetricKey: "distance_m", IntervalValue: 2500000, IsRecurring: new(false)})
+	if err != nil || planned == nil || planned.Name != "Replace" || planned.IntervalValue != 2500000 || planned.IsRecurring {
+		t.Fatalf("planned: %+v %v", planned, err)
+	}
+	for _, id := range []string{imported.ID, planned.ID} {
+		got, err := db.UpdateServiceInterval(ctx, f.owner, id, &model.GearServiceIntervalUpdate{Name: new("Check"), MetricKey: new("moving_time_s"), IntervalValue: new(36000.), IsRecurring: new(true)})
+		if err != nil || got == nil || got.ID != id || got.Name != "Check" || got.MetricKey != "moving_time_s" || got.IntervalValue != 36000 || !got.IsRecurring {
+			t.Fatalf("update: %+v %v", got, err)
+		}
+	}
+	// A client sends back what it read.
+	before, read := f.operations(t), f.intervals(t, part)[imported.ID]
+	if _, err := db.UpdateServiceInterval(ctx, f.owner, imported.ID, &model.GearServiceIntervalUpdate{Name: &read.Name, MetricKey: &read.MetricKey,
+		IntervalValue: &read.IntervalValue, LastServiceAt: read.LastServiceAt}); err != nil || f.operations(t) != before {
+		t.Fatalf("an unchanged interval records nothing: %v", err)
+	}
+	_, err = db.UpdateServiceInterval(ctx, f.owner, imported.ID, &model.GearServiceIntervalUpdate{LastServiceAt: new("2024-01-01")})
+	wantConflict(t, WorkshopConflictHistory, err)
+
+	other := insertTestUser(t, db)
+	if got, err := db.UpdateServiceInterval(ctx, other, imported.ID, &model.GearServiceIntervalUpdate{Name: new("Mine")}); got != nil || err != nil {
+		t.Fatalf("interval of another account: %+v %v", got, err)
+	}
+	if err := db.DeleteServiceInterval(ctx, other, planned.ID); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("delete for another account: %v", err)
+	}
+	if _, err := db.CreateServiceEvent(ctx, part, &ServiceEventCreate{IntervalID: &planned.ID, PerformedAt: time.Now().UTC().Format(time.DateOnly), DistanceAtM: new(1500.)}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	for _, id := range []string{imported.ID, planned.ID} {
+		if err := db.DeleteServiceInterval(ctx, f.owner, id); err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+	}
+	if left := f.intervals(t, part); len(left) != 0 {
+		t.Fatalf("intervals left: %+v", left)
+	}
+	events := f.events(t, part)
+	if len(events) != 3 {
+		t.Fatalf("the work done stays: %+v", events)
+	}
+	for _, e := range events {
+		if e.IntervalID != nil || e.Description == nil || *e.Description != "Check" || e.DistanceAtM == nil {
+			t.Fatalf("kept work: %+v", e)
+		}
+	}
+}
+
+// A task counting several things states no single limit to change.
+func TestWorkshopCompatIntervalWithSeveralLimits(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	ctx := t.Context()
+	part := f.part(t, f.gear, "Chain", "bike.chain")
+	task := workshop.TaskDefinition{Name: "Clean", Start: time.Now().UTC(), Zone: "UTC",
+		Conditions: []workshop.MaintenanceCondition{{Metric: "distance_m", Limit: 100}, {Metric: "moving_time_s", Limit: 200}}}
+	result, err := db.commitWorkshopDraft(ctx, f.owner, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+		return d.service(workshopPart(part), d.at, "", workshop.ServiceChange{Task: &task})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := result.OperationIDs[0]
+	_, err = db.UpdateServiceInterval(ctx, f.owner, id, &model.GearServiceIntervalUpdate{IntervalValue: new(300.)})
+	wantConflict(t, WorkshopConflictLimit, err)
+	got, err := db.UpdateServiceInterval(ctx, f.owner, id, &model.GearServiceIntervalUpdate{MetricKey: new("moving_time_s"), IntervalValue: new(300.)})
+	if err != nil || len(got.Conditions) != 2 || got.Conditions[0].IntervalValue != 100 || got.Conditions[1].IntervalValue != 300 {
+		t.Fatalf("named limit: %+v %v", got, err)
+	}
+}
+
+// Deleting work cancels it with its amount, for imported entries as well,
+// and brings nothing back.
+func TestWorkshopCompatDeleteServiceEvent(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	ctx := t.Context()
+	part := insertComponentForUsageTest(t, db, f.gear, "Chain")
+	imported, err := db.CreateServiceEvent(ctx, part, &ServiceEventCreate{PerformedAt: "2024-02-03", Description: new("Waxed"), Cost: new(12.5), DistanceAtM: new(1200.)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	recorded, err := db.CreateServiceEvent(ctx, part, &ServiceEventCreate{PerformedAt: time.Now().UTC().Format(time.RFC3339), Description: new("Oiled"), DistanceAtM: new(1500.)})
+	if err != nil || recorded.DistanceAtM == nil || *recorded.DistanceAtM != 1500 {
+		t.Fatalf("recorded: %+v %v", recorded, err)
+	}
+	events := f.events(t, part)
+	if len(events) != 2 || events[0].DistanceAtM == nil || *events[0].DistanceAtM != 1500 || events[1].DistanceAtM == nil || *events[1].DistanceAtM != 1200 {
+		t.Fatalf("stated distances: %+v", events)
+	}
+	if events[1].Cost == nil || *events[1].Cost != 12.5 {
+		t.Fatalf("imported cost: %+v", events[1])
+	}
+	if _, err := db.DeleteServiceEvent(ctx, insertTestUser(t, db), imported.ID); !errors.Is(err, ErrServiceEventNotFound) {
+		t.Fatalf("work of another account: %v", err)
+	}
+	for _, id := range []string{imported.ID, recorded.ID} {
+		if files, err := db.DeleteServiceEvent(ctx, f.owner, id); err != nil || len(files) > 0 {
+			t.Fatalf("delete: %v %v", files, err)
+		}
+		if _, err := db.DeleteServiceEvent(ctx, f.owner, id); !errors.Is(err, ErrServiceEventNotFound) {
+			t.Fatalf("delete again: %v", err)
+		}
+	}
+	if left := f.events(t, part); len(left) != 0 {
+		t.Fatalf("work left: %+v", left)
+	}
+	if left := f.snapshot(t).projection.Costs.ServicePostings(imported.ID); len(left) != 0 {
+		t.Fatalf("amounts left: %+v", left)
+	}
 }

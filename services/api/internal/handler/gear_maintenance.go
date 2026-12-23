@@ -57,6 +57,9 @@ func (h *Handler) CreateServiceEvent(w http.ResponseWriter, r *http.Request) {
 
 	event, err := h.DB.CreateServiceEvent(r.Context(), componentID, &create)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("create service event failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create service event", r.URL.Path)
 		return
@@ -73,6 +76,9 @@ func (h *Handler) DeleteServiceEvent(w http.ResponseWriter, r *http.Request) {
 	eventID := chi.URLParam(r, "id")
 	files, err := h.DB.DeleteServiceEvent(r.Context(), userID, eventID)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrServiceEventNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "service event not found", r.URL.Path)
 			return
@@ -125,6 +131,9 @@ func (h *Handler) CreateServiceInterval(w http.ResponseWriter, r *http.Request) 
 	}
 	interval, err := h.DB.CreateServiceInterval(r.Context(), componentID, &create)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("create service interval failed", "error", err)
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "failed to create service interval", r.URL.Path)
 		return
@@ -144,6 +153,9 @@ func (h *Handler) UpdateServiceInterval(w http.ResponseWriter, r *http.Request) 
 	}
 	interval, err := h.DB.UpdateServiceInterval(r.Context(), userID, intervalID, &update)
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		slog.Error("update service interval failed", "error", err)
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "failed to update service interval", r.URL.Path)
 		return
@@ -162,6 +174,9 @@ func (h *Handler) DeleteServiceInterval(w http.ResponseWriter, r *http.Request) 
 	}
 	intervalID := chi.URLParam(r, "id")
 	if err := h.DB.DeleteServiceInterval(r.Context(), userID, intervalID); err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrServiceEventNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "service interval not found", r.URL.Path)
 			return

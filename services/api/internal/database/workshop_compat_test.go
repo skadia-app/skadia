@@ -1,8 +1,10 @@
 package database
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -181,5 +183,76 @@ func TestWorkshopCompatLeavesLegacyAccounts(t *testing.T) {
 	}
 	if n := f.operations(t); n != 0 {
 		t.Fatalf("legacy account got %d journal entries", n)
+	}
+}
+
+func TestWorkshopCompatPartStatusAndService(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	c, err := db.CreateComponent(t.Context(), f.gear, &model.GearComponentCreate{Name: "Chain", Type: "bike.chain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := "cleaned"
+	event, err := db.CreateServiceEvent(t.Context(), c.ID, &ServiceEventCreate{PerformedAt: "2020-01-02", Description: &note})
+	if err != nil || event.ID == "" {
+		t.Fatalf("service on a switched account: %+v %v", event, err)
+	}
+	cost := 5.0
+	_, err = db.CreateServiceEvent(t.Context(), c.ID, &ServiceEventCreate{PerformedAt: "2020-01-02", Description: &note, Cost: &cost})
+	if reason, _ := WorkshopConflictReason(err); reason != WorkshopConflictCost {
+		t.Fatalf("service cost: %v", err)
+	}
+	if err := db.UpdateComponentStatus(t.Context(), c.ID, f.owner, "active"); !IsWorkshopPreviewRequired(err) {
+		t.Fatalf("putting a part back needs a place: %v", err)
+	}
+	if err := db.UpdateComponentStatus(t.Context(), c.ID, f.owner, "stored"); err != nil {
+		t.Fatalf("store part: %v", err)
+	}
+	var gear *string
+	var status string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT gear_id::text,status FROM gear_components WHERE id=$1`, c.ID).Scan(&gear, &status); err != nil || gear != nil || status != "stored" {
+		t.Fatalf("stored part: gear=%v status=%q %v", gear, status, err)
+	}
+	if got := f.sources(t); got["service/manual"] != 1 || got["status/manual"] != 1 || got["move/manual"] != 2 {
+		t.Fatalf("journal: %v", got)
+	}
+}
+
+// Older endpoints list a task planned in the workshop by its own identity
+// and an imported one by its interval; both can be completed through them.
+func TestWorkshopCompatCompletesListedTasks(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	var part string
+	if err := db.Pool.QueryRow(t.Context(), `INSERT INTO gear_components(gear_id,name,type) VALUES($1,'Chain','bike.chain') RETURNING id::text`, f.gear).Scan(&part); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO gear_service_intervals(component_id,name,interval_type,metric_key,interval_value) VALUES($1,'Imported','distance_m','distance_m',5000)`, part)
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	at := time.Now().UTC().Add(-time.Minute)
+	data, err := json.Marshal(map[string]any{"service": map[string]any{"task": map[string]any{"name": "Planned", "start": at, "zone": "UTC",
+		"conditions": []map[string]any{{"metric": "distance_m", "limit": 1000}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.commitWorkshopCompat(t.Context(), f.owner, []WorkshopChange{{Kind: "service", At: at,
+		Target: WorkshopRef{Kind: workshop.PartTarget, ID: part}, Data: data}}); err != nil {
+		t.Fatal(err)
+	}
+	intervals, err := db.ListServiceIntervals(t.Context(), f.owner, part)
+	if err != nil || len(intervals) != 2 {
+		t.Fatalf("listed tasks: %+v %v", intervals, err)
+	}
+	for _, interval := range intervals {
+		if _, err := db.CreateServiceEvent(t.Context(), part, &ServiceEventCreate{IntervalID: &interval.ID, PerformedAt: time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+			t.Errorf("complete %s: %v", interval.Name, err)
+		}
+	}
+	events, err := db.ListServiceEvents(t.Context(), f.owner, part)
+	if err != nil || len(events) != 2 || events[0].IntervalID == nil || events[1].IntervalID == nil || *events[0].IntervalID == *events[1].IntervalID {
+		t.Fatalf("completed tasks: %+v %v", events, err)
 	}
 }
