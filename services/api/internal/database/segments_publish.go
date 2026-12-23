@@ -44,6 +44,17 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 		return false, "", 0, fmt.Errorf("begin publish segment tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	scope := SegmentRecalculationScope{
+		SegmentID:       segmentID,
+		IncludeAllUsers: true,
+		OperationID:     operationID,
+	}
+	reason := "segment publish recompute"
+	idempotencyKey := segmentRecalculationOperationKey(scope, reason)
+	// A repeated request must not publish again what was withdrawn since.
+	if runID, total, err := segmentRecalculationRunByKeyTx(ctx, tx, idempotencyKey); err != nil || runID != "" {
+		return runID != "", runID, total, err
+	}
 	published, ownerID, name, err := db.publishSegmentTx(ctx, tx, segmentID, actorID, isAdmin, sourceActivityPublishConfirmed)
 	if err != nil {
 		return false, "", 0, err
@@ -73,14 +84,7 @@ func (db *DB) PublishSegmentAndSeedRecalculationRun(ctx context.Context, segment
 	if err != nil {
 		return false, "", 0, fmt.Errorf("marshal publish recalculation metadata: %w", err)
 	}
-	scope := SegmentRecalculationScope{
-		SegmentID:       segmentID,
-		OwnerUserID:     ownerID,
-		IncludeAllUsers: true,
-		OperationID:     operationID,
-	}
-	reason := "segment publish recompute"
-	idempotencyKey := segmentRecalculationIdempotencyKey(scope, reason)
+	scope.OwnerUserID = ownerID
 	runID, total, err := seedSegmentRecalculationRunTx(ctx, tx, actorID, scope, reason, idempotencyKey, metadataJSON)
 	if err != nil {
 		return false, "", 0, err

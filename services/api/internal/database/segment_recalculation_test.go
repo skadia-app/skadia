@@ -111,6 +111,11 @@ func TestSeedSegmentRecalculationRunCoalescesEquivalentReasonAcrossOperations(t 
 	segmentID, _ := insertVersioningTestSegment(t, db, userID, "Seed Coalesce Operation")
 	from := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	until := from.Add(24 * time.Hour)
+	// A run without activities is finished at once and would not be shared.
+	insertVersioningTestActivity(t, db, userID, from.Add(time.Hour))
+	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
+		t.Fatalf("rebuild eligibility projection: %v", err)
+	}
 
 	firstID, firstTotal, err := db.SeedSegmentRecalculationRun(ctx, userID, SegmentRecalculationScope{
 		SegmentID:       segmentID,
@@ -134,7 +139,7 @@ func TestSeedSegmentRecalculationRunCoalescesEquivalentReasonAcrossOperations(t 
 	if err != nil {
 		t.Fatalf("SeedSegmentRecalculationRun second: %v", err)
 	}
-	if secondID != firstID || secondTotal != firstTotal {
+	if firstTotal != 1 || secondID != firstID || secondTotal != firstTotal {
 		t.Fatalf("second run = %s/%d, want coalesced %s/%d", secondID, secondTotal, firstID, firstTotal)
 	}
 	var runCount int

@@ -1017,7 +1017,7 @@ func createSegmentRecalculationRunTx(ctx context.Context, tx pgx.Tx, segmentID, 
 	if err != nil {
 		return nil, err
 	}
-	idempotencyKey := segmentRecalculationIdempotencyKey(scope)
+	idempotencyKey := segmentRecalculationOperationKey(scope, "")
 	runID, _, err := seedSegmentRecalculationRunTx(ctx, tx, actorUserID, scope, reason, idempotencyKey, metadata)
 	if err != nil {
 		return nil, err
