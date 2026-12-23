@@ -2,6 +2,7 @@ package osm
 
 import (
 	"context"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -13,7 +14,8 @@ import (
 )
 
 // TestTileServerOSMTablesMatchMartinConfig keeps tileServerOSMTables in step
-// with the table sources the tile server publishes.
+// with the table sources the tile server publishes. Only osm_pois stays
+// readable without being one.
 func TestTileServerOSMTablesMatchMartinConfig(t *testing.T) {
 	const martinConfig = "../../../martin/config.yaml"
 	raw, err := os.ReadFile(martinConfig)
@@ -30,19 +32,14 @@ func TestTileServerOSMTablesMatchMartinConfig(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		t.Fatalf("parse %s: %v", martinConfig, err)
 	}
-	configured := map[string]bool{}
+	want := map[string]bool{"osm_pois": true}
 	for _, src := range cfg.Postgres.Tables {
-		configured[src.Table] = true
-	}
-	for table := range configured {
-		if strings.HasPrefix(table, "osm_") && !tileServerOSMTables[table] {
-			t.Errorf("tile source table %s is missing from tileServerOSMTables", table)
+		if strings.HasPrefix(src.Table, "osm_") {
+			want[src.Table] = true
 		}
 	}
-	for table := range tileServerOSMTables {
-		if !configured[table] {
-			t.Errorf("tileServerOSMTables lists %s, which is no tile source", table)
-		}
+	if !maps.Equal(tileServerOSMTables, want) {
+		t.Errorf("tileServerOSMTables = %v, want %v", tileServerOSMTables, want)
 	}
 }
 

@@ -253,11 +253,13 @@ func TestMigration_TileServerRole_TableSourcesReadable(t *testing.T) {
 	ctx := context.Background()
 	tileServerRole := scopedTileRole(t, ctx, pool)
 
-	tables := readMartinTableSources(t)
-	if len(tables) == 0 {
-		t.Fatal("tile server config lists no table sources")
+	sources := readMartinTableSources(t)
+	if sources == nil {
+		sources = map[string]martinTableSource{}
 	}
-	for name, src := range tables {
+	// Published as a table before pois_mvt was a function.
+	sources["previous pois_mvt"] = martinTableSource{Schema: "public", Table: "osm_pois"}
+	for name, src := range sources {
 		var ok bool
 		if err := pool.QueryRow(ctx,
 			`SELECT has_table_privilege($1::name, format('%I.%I', $2::text, $3::text), 'SELECT')`,
@@ -520,11 +522,18 @@ func TestMigration_TileServerRole_DownRestoresAndUpReapplies(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	_, poisDown := migrationSQLFilesByTopic(t, "pois_mvt")
+	if _, err := tx.Exec(ctx, poisDown); err != nil {
+		t.Fatalf("apply POI tiles down: %v", err)
+	}
 	restoreHistoricalRoleGrants(ctx, t, tx)
 
 	sources := readMartinFunctionSources(t)
 	oids := map[string]uint32{}
 	for _, src := range sources {
+		if src.Function == "pois_mvt" {
+			continue // created after the tile server role
+		}
 		oids[src.Function] = tileFunctionOID(ctx, t, tx, src.Schema, src.Function)
 	}
 	helperConfig := func(signature string) []string {
