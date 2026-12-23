@@ -23,3 +23,8 @@ export function escapeHtml(value: string | number | boolean | null | undefined):
   if (value == null) return ''
   return String(value).replace(/[&<>"']/g, c => HTML_ESCAPES[c])
 }
+
+/** A link as HTML. Text and address are shown as they are, also when they contain markup. */
+export function htmlLink(text: string, url: string): string {
+  return `<a href="${escapeHtml(url)}">${escapeHtml(text)}</a>`
+}

@@ -75,10 +75,12 @@ function LoadedMapPage() {
     mapRelativeRef,
     topButtonsRef,
     baseStylesFullRowRef,
+    collapsedRowRef,
     viewModeGroupRef,
     searchRef,
     topOverlap,
     baseStylesCollapsed,
+    viewModesRaised,
   } = useMapLayout()
 
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
@@ -163,9 +165,11 @@ function LoadedMapPage() {
               panel={panel}
               baseStylesCollapsed={baseStylesCollapsed}
               baseStylesFullRowRef={baseStylesFullRowRef}
+              collapsedRowRef={collapsedRowRef}
             />
             <ViewModePicker
               viewModeGroupRef={viewModeGroupRef}
+              raised={viewModesRaised}
               viewMode={viewMode}
               setViewMode={setViewMode}
               isMapTilesLoading={isMapTilesLoading}
