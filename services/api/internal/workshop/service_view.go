@@ -21,6 +21,10 @@ func (v ServiceView) ForTarget(t Target) ServiceView {
 	return ServiceView{}
 }
 
+func (v ServiceView) Notices(locations map[Target]NoticeLocation, rotations []RotationProgress) (NoticeBoard, error) {
+	return BuildNotices(NoticeSet{Tasks: v.Tasks, Measurements: v.Measurements, Forecasts: v.Forecasts, Locations: locations, Rotations: rotations})
+}
+
 func (l ServiceLedger) Evaluate(p Projection, x UsageIndex, asOf time.Time) (ServiceView, error) {
 	var v ServiceView
 	if asOf.IsZero() {

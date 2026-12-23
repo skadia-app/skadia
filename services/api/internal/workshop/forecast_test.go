@@ -186,3 +186,89 @@ func TestForecastUsesRecordedRidesBeforeTakeover(t *testing.T) {
 		t.Fatalf("dated status %+v", f)
 	}
 }
+
+// The window widens with irregular usage and never falls below three days
+// or a tenth of the projected time on each side. Calendar limits and due
+// tasks get no window; a calendar-only task reports no missing data.
+func TestForecastWindowFollowsUsageRegularity(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	today := now.Truncate(24 * time.Hour)
+	active := []ActiveSpan{{GearID: "bike", Start: today.AddDate(-1, 0, 0)}}
+	index := func(every int, km float64) UsageIndex {
+		var rows []Assignment
+		for d := 1; d <= 90; d += every {
+			rows = append(rows, Assignment{ActivityID: fmt.Sprint(d), GearID: "bike", StartedAt: today.AddDate(0, 0, -d).Add(10 * time.Hour), DistanceM: new(km * 1000)})
+		}
+		uses, err := ResolveUsage(rows, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewUsageIndex(uses, time.UTC)
+	}
+	task := func(state DueState, remainingKM float64, deadline time.Time) TaskStatus {
+		return TaskStatus{ID: "t", Target: Target{GearTarget, "bike"}, State: state, DueAt: deadline, Primary: 0,
+			Conditions: []ConditionStatus{{Metric: DistanceM, Limit: 5e6, Remaining: remainingKM * 1000, Complete: true}}}
+	}
+	project := func(x UsageIndex, s TaskStatus) TaskForecast {
+		t.Helper()
+		got, err := x.Forecast(now, time.UTC, []TaskStatus{s}, active, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[0]
+	}
+	window := func(f TaskForecast) (int, int) {
+		t.Helper()
+		if f.DueWindow == nil || !f.Estimated || !f.DueAt.Equal(f.DueWindow.From) {
+			t.Fatalf("no estimate: %+v", f)
+		}
+		return CalendarDays(today, f.DueWindow.From, time.UTC), CalendarDays(today, f.DueWindow.Through, time.UTC)
+	}
+	daily := index(1, 10)
+	// Identical days: the minimum spread of three days, then a tenth.
+	if from, through := window(project(daily, task(Current, 100, time.Time{}))); from != 7 || through != 13 {
+		t.Fatalf("regular 100 km: %d..%d", from, through)
+	}
+	if from, through := window(project(daily, task(DueSoon, 1000, time.Time{}))); from != 90 || through != 110 {
+		t.Fatalf("regular 1000 km: %d..%d", from, through)
+	}
+	// A weekly ride of 70 km is the same mean rate, but far less regular.
+	weekly := index(7, 70)
+	from, through := window(project(weekly, task(Current, 1000, time.Time{})))
+	if through-from <= 20 || from > 90 || through < 110 {
+		t.Fatalf("weekly 1000 km: %d..%d", from, through)
+	}
+	// An exact deadline inside the window ends it; one before it decides.
+	inside := today.AddDate(0, 0, 100)
+	f := project(daily, task(Current, 1000, inside))
+	if from, through := window(f); from != 90 || through != 100 {
+		t.Fatalf("deadline inside: %d..%d", from, through)
+	}
+	before := today.AddDate(0, 0, 90)
+	if f := project(daily, task(Current, 1000, before)); f.Estimated || f.DueWindow != nil || !f.DueAt.Equal(before) || f.Conditions[0].DueWindow == nil {
+		t.Fatalf("deadline first: %+v", f)
+	}
+	// A task already due needs no estimate.
+	if f := project(daily, task(Due, 1000, time.Time{})); f.Estimated || f.DueWindow != nil {
+		t.Fatalf("due: %+v", f)
+	}
+	// Without enough data the shortfall is reported, for usage limits only.
+	none := NewUsageIndex(nil, time.UTC)
+	if f := project(none, task(Current, 1000, time.Time{})); f.DueWindow != nil || f.MissingDays != 0 || f.MissingUses != 5 {
+		t.Fatalf("no rides: %+v", f)
+	}
+	calendar := TaskStatus{ID: "c", Target: Target{GearTarget, "bike"}, State: Current, DueAt: before, Primary: 0,
+		Conditions: []ConditionStatus{{Metric: ElapsedDays, Limit: 90, Complete: true, DueAt: before}}}
+	if f := project(none, calendar); f.MissingDays != 0 || f.MissingUses != 0 || f.Estimated || f.DueWindow != nil || f.Conditions[0].DueWindow != nil {
+		t.Fatalf("calendar only: %+v", f)
+	}
+	// The notice carries the window of its task's forecast.
+	est := project(daily, task(Current, 100, time.Time{}))
+	board, err := BuildNotices(NoticeSet{Tasks: []TaskStatus{task(Current, 100, time.Time{})}, Forecasts: []TaskForecast{est}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := board.Ranked()[0]; n.DueWindow == nil || *n.DueWindow != *est.DueWindow || !n.Estimated || !n.DueAt.Equal(est.DueWindow.From) {
+		t.Fatalf("notice: %+v", n)
+	}
+}
