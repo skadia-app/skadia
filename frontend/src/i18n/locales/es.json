@@ -6842,7 +6842,8 @@
       },
       "empty": {
         "measurements": "Aún no hay series de mediciones.",
-        "readings": "Aún no hay mediciones registradas."
+        "readings": "Aún no hay mediciones registradas.",
+        "log": "No hay trabajos registrados en este periodo."
       },
       "impact": {
         "title": "Efectos sobre el mantenimiento"
@@ -7375,6 +7376,22 @@
       "noActivitiesYet": "Aún no hay actividades asignadas."
     },
     "history": {
+      "actions": {
+        "retroactive": "Registrar una operación pasada",
+        "snapshot": "Mostrar el equipamiento en ese momento",
+        "more": "Mostrar más",
+        "correct": "Corregir",
+        "cancelOperation": "Anular operación",
+        "reviewAnchors": "Revisar las horas de actividad modificadas",
+        "keepTime": "Conservar la hora",
+        "initialFill": "Llenado inicial",
+        "refill": "Recarga",
+        "keepFill": "Conservar el líquido",
+        "renewFill": "Renovar el líquido",
+        "discardFill": "Desechar el líquido",
+        "partialReplacement": "Sustitución parcial",
+        "repair": "Reparación"
+      },
       "activity": {
         "untitled": "Actividad"
       },

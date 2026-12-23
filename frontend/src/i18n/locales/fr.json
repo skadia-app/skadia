@@ -6842,7 +6842,8 @@
       },
       "empty": {
         "measurements": "Aucune série de mesures pour le moment.",
-        "readings": "Aucune mesure enregistrée pour le moment."
+        "readings": "Aucune mesure enregistrée pour le moment.",
+        "log": "Aucune intervention enregistrée sur cette période."
       },
       "impact": {
         "title": "Effets sur l’entretien"
@@ -7375,6 +7376,22 @@
       "noActivitiesYet": "Aucune activité attribuée pour l’instant."
     },
     "history": {
+      "actions": {
+        "retroactive": "Consigner une opération passée",
+        "snapshot": "Afficher l’équipement à cette date",
+        "more": "Afficher la suite",
+        "correct": "Corriger",
+        "cancelOperation": "Annuler l’opération",
+        "reviewAnchors": "Vérifier les horaires d’activité modifiés",
+        "keepTime": "Conserver la date",
+        "initialFill": "Remplissage initial",
+        "refill": "Appoint de liquide",
+        "keepFill": "Conservation du liquide",
+        "renewFill": "Renouvellement du liquide",
+        "discardFill": "Retrait du liquide",
+        "partialReplacement": "Remplacement partiel",
+        "repair": "Réparation"
+      },
       "activity": {
         "untitled": "Activité"
       },

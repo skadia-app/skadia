@@ -6842,7 +6842,8 @@
       },
       "empty": {
         "measurements": "Noch keine Messreihen vorhanden.",
-        "readings": "Noch keine Messwerte erfasst."
+        "readings": "Noch keine Messwerte erfasst.",
+        "log": "In diesem Zeitraum sind keine Arbeiten erfasst."
       },
       "impact": {
         "title": "Folgen für die Wartung"
@@ -7375,6 +7376,22 @@
       "noActivitiesYet": "Noch keine Aktivitäten zugeordnet."
     },
     "history": {
+      "actions": {
+        "retroactive": "Nachtrag erfassen",
+        "snapshot": "Ausstattung zu diesem Zeitpunkt zeigen",
+        "more": "Mehr anzeigen",
+        "correct": "Korrigieren",
+        "cancelOperation": "Stornieren",
+        "reviewAnchors": "Geänderte Aktivitätszeiten prüfen",
+        "keepTime": "Zeitpunkt beibehalten",
+        "initialFill": "Erstfüllung",
+        "refill": "Nachfüllen",
+        "keepFill": "Füllung beibehalten",
+        "renewFill": "Füllung erneuern",
+        "discardFill": "Füllung entsorgen",
+        "partialReplacement": "Teilersatz",
+        "repair": "Reparatur"
+      },
       "activity": {
         "untitled": "Aktivität"
       },

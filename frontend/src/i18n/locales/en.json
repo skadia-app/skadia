@@ -6842,7 +6842,8 @@
       },
       "empty": {
         "measurements": "No measurement series yet.",
-        "readings": "No readings recorded yet."
+        "readings": "No readings recorded yet.",
+        "log": "No work recorded in this period."
       },
       "impact": {
         "title": "Effects on maintenance"
@@ -7375,6 +7376,22 @@
       "noActivitiesYet": "No activities assigned yet."
     },
     "history": {
+      "actions": {
+        "retroactive": "Add a past operation",
+        "snapshot": "Show equipment at this time",
+        "more": "Show more",
+        "correct": "Correct",
+        "cancelOperation": "Cancel operation",
+        "reviewAnchors": "Review changed activity times",
+        "keepTime": "Keep the time",
+        "initialFill": "Initial fill",
+        "refill": "Refill",
+        "keepFill": "Retain fill",
+        "renewFill": "Renew fill",
+        "discardFill": "Discard fill",
+        "partialReplacement": "Partial replacement",
+        "repair": "Repair"
+      },
       "activity": {
         "untitled": "Activity"
       },

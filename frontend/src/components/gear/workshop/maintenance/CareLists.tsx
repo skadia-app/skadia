@@ -10,15 +10,25 @@ import { formatChangeInstant, partDate } from '../dates'
 import { CertaintyNotes } from '../CertaintyNotes'
 import { usePlaceLabel } from '../usePlaceLabel'
 import { measurementLimit, measurementText, remainingText } from './conditionText'
-import { nameOf } from '../rows'
+import { deletableEvent } from './commands'
+import { gearNames, nameOf } from '../rows'
 import { forecastInsufficient, forecastRangeText } from './forecastWindow'
 import { linkClass, mutedClass, secondaryClass } from '../controls'
 import { careTone } from './careTone'
+import { useCareRow } from '../useCareRow'
+import { workTitle } from './workTitle'
 import { listGrid, rowActionsClass, rowClass } from './listLayout'
 import { RowActions } from './RowActions'
 import { attention, type CareState } from './noticeState'
 import type { CareEditor, CareRow } from './types'
-import type { ConditionStatus, MeasurementPoint, ServicePoint, TaskForecast, TaskStatus } from '@/api/workshop'
+import type {
+  ConditionStatus,
+  MeasurementPoint,
+  ServiceEvent,
+  ServicePoint,
+  TaskForecast,
+  TaskStatus,
+} from '@/api/workshop'
 
 const statusIcon = {
   overdue: TriangleAlert,
@@ -374,5 +384,73 @@ export function MeasurementList({
         )
       })}
     </ul>
+  )
+}
+
+interface WorkLogProps extends ListActions {
+  rows: readonly CareRow[]
+  /** Whether entries of assembly work can be changed here as well. */
+  correctsWork: boolean
+}
+
+export function WorkLog({ events, ...props }: WorkLogProps & { events: readonly ServiceEvent[] }) {
+  const { t } = useTranslation()
+  const gears = gearNames(props.rows)
+  const sorted = [...events].sort((a, b) => compareChangeInstants(b.at, a.at) || b.order - a.order)
+  if (!sorted.length) return <p className={mutedClass}>{t('workshop.care.empty.log')}</p>
+  return (
+    <ul className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+      {sorted.map(event => (
+        <LogEntry key={event.id} {...props} event={event} gears={gears} />
+      ))}
+    </ul>
+  )
+}
+
+function LogEntry({
+  event,
+  rows,
+  gears,
+  correctsWork,
+  ...props
+}: WorkLogProps & { event: ServiceEvent; gears: ReadonlyMap<string, string> }) {
+  const { t, i18n } = useTranslation()
+  const { row } = useCareRow(event.target, rows)
+  const { title, tasks } = workTitle(event, row, i18n.language, t)
+  const gear = row && row.target.kind !== 'gear' ? gears.get(row.today?.gearId ?? '') : undefined
+  return (
+    <li
+      data-care-id={event.id}
+      tabIndex={-1}
+      className="flex flex-wrap items-start justify-between gap-2 rounded-sm py-3 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+    >
+      <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+        <time className={mutedClass} dateTime={event.at}>
+          {formatChangeInstant(event.at, i18n.language, props.zone)}
+        </time>
+        <p className="font-medium">{title}</p>
+        {row && <TargetContext row={row} onTargetSelect={props.onTargetSelect} context={[gear]} />}
+        {tasks && <p className={mutedClass}>{tasks}</p>}
+        {event.notes && <p className="whitespace-pre-wrap text-sm">{event.notes}</p>}
+      </div>
+      {(deletableEvent(event) || (correctsWork && !!event.operationId)) && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={secondaryClass}
+            onClick={() => props.edit({ kind: 'event', target: event.target, event })}
+          >
+            {t('gearPages.actions.edit')}
+          </button>
+          <button
+            type="button"
+            className={linkClass}
+            onClick={() => props.edit({ kind: 'deleteEvent', target: event.target, event })}
+          >
+            {t('gearPages.actions.delete')}
+          </button>
+        </div>
+      )}
+    </li>
   )
 }
