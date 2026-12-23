@@ -145,6 +145,81 @@ func TestNamesDecideNothing(t *testing.T) {
 	}
 }
 
+// Cases in which several places are given away at once, or one inside another.
+func TestWhoLeavesAPlace(t *testing.T) {
+	front := func(part string) Move { return wheelOn(part, "bike") }
+	direct := func(part string) Move { return Move{PartID: part, GearID: "bike", Slot: "tire_front"} }
+	for name, tc := range map[string]struct {
+		change func(b *workbench)
+		want   []string
+	}{
+		// The first wheel leaves with the tire it just got, which so takes no
+		// place on the bike.
+		"tire into the wheel that is replaced": {func(b *workbench) {
+			b.move("", 5, front("w1"))
+			b.move("", 6, direct("d"))
+			b.move("", 10, tireOn("a", "w1"), front("w2"))
+		}, []string{"a@w1/tire 10-", "d@bike/tire_front 6-", "w1@bike/wheel_front 5-10", "w2@bike/wheel_front 10-"}},
+		"wheel with its tire for another one": {func(b *workbench) {
+			b.move("", 1, front("w1"), tireOn("a", "w1"))
+			b.move("", 2, tireOn("b", "w2"))
+			b.move("", 10, front("w2"))
+		}, []string{"a@w1/tire 1-", "b@w2/tire 2-", "w1@bike/wheel_front 1-10", "w2@bike/wheel_front 10-"}},
+		"wheel with a tire for a wheel beside a tire": {func(b *workbench) {
+			b.move("", 1, front("w1"))
+			b.move("", 2, direct("d"))
+			b.move("", 3, tireOn("b", "w2"))
+			b.move("", 10, front("w2"))
+		}, []string{"b@w2/tire 3-", "d@bike/tire_front 2-10", "w1@bike/wheel_front 1-10", "w2@bike/wheel_front 10-"}},
+		"wheel to the bike beside a new tire": {func(b *workbench) {
+			b.move("", 1, tireOn("a", "w1"))
+			b.move("", 2, direct("b"))
+			b.move("", 10, front("w1"), direct("d"))
+		}, []string{"a@w1/tire 1-10", "b@bike/tire_front 2-10", "d@bike/tire_front 10-", "w1@bike/wheel_front 10-"}},
+		"two tires trade wheels": {func(b *workbench) {
+			b.move("", 1, front("w1"), tireOn("a", "w1"))
+			b.move("", 2, tireOn("b", "w2"))
+			b.move("", 10, tireOn("a", "w2"), tireOn("b", "w1"))
+		}, []string{"a@w1/tire 1-10", "a@w2/tire 10-", "b@w1/tire 10-", "b@w2/tire 2-10", "w1@bike/wheel_front 1-"}},
+		"one tire takes the wheel of another": {func(b *workbench) {
+			b.move("", 1, front("w1"), tireOn("a", "w1"))
+			b.move("", 2, tireOn("b", "w2"))
+			b.move("", 10, tireOn("b", "w1"))
+		}, []string{"a@w1/tire 1-10", "b@w1/tire 10-", "b@w2/tire 2-10", "w1@bike/wheel_front 1-"}},
+		"tire into a stored wheel": {func(b *workbench) {
+			b.move("", 1, tireOn("a", "w1"))
+			b.move("", 10, tireOn("b", "w1"))
+		}, []string{"a@w1/tire 1-10", "b@w1/tire 10-"}},
+		"tire and its wheel in one entry": {func(b *workbench) {
+			b.move("", 1, tireOn("a", "w1"))
+			b.move("", 2, front("w2"))
+			b.move("", 3, direct("d"))
+			b.move("", 10, tireOn("b", "w1"), front("w1"))
+		}, []string{"a@w1/tire 1-10", "b@w1/tire 10-", "d@bike/tire_front 3-10", "w1@bike/wheel_front 10-", "w2@bike/wheel_front 2-10"}},
+	} {
+		b := newWorkbench(t)
+		tc.change(b)
+		r := rand.New(rand.NewPCG(1, 2))
+		slices.Sort(tc.want)
+		for range 8 {
+			history, was := renamed(t, r, b.history)
+			p, err := Replay(history)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			for i := range p.Timeline.Direct {
+				s := &p.Timeline.Direct[i]
+				s.PartID, s.GearID, s.ParentID = was[s.PartID], was[s.GearID], was[s.ParentID]
+			}
+			got := b.mounts(p)
+			if slices.Sort(got); !slices.Equal(got, tc.want) {
+				t.Errorf("%s: %q, want %q", name, got, tc.want)
+				break
+			}
+		}
+	}
+}
+
 // Two assemblies that each take the place of the other with a part they just
 // got both leave.
 func TestAssembliesThatReplaceEachOtherBothLeave(t *testing.T) {
@@ -167,5 +242,25 @@ func TestAssembliesThatReplaceEachOtherBothLeave(t *testing.T) {
 	}
 	if want := map[string]bool{"left": false, "right": false, "a": true, "b": true}; !maps.Equal(open, want) {
 		t.Errorf("%v, want %v", open, want)
+	}
+}
+
+// A part can stand in the way at several places at once, here in the wheel
+// and on the bike. Each of them counts, so the answer is always the same.
+func TestEveryTakenPlaceIsChecked(t *testing.T) {
+	b := newWorkbench(t)
+	b.move("", 1, tireOn("a", "w1"))
+	entry := b.move("", 10, tireOn("b", "w1"), off("a"))
+	b.move(entry, 10, tireOn("b", "w1"), wheelOn("w1", "bike"))
+	r := rand.New(rand.NewPCG(1, 3))
+	for range 60 {
+		history, _ := renamed(t, r, b.history)
+		p, err := Replay(history)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.CheckPlaces(p, history[len(history)-1:], PlannedEntries{}); err == nil {
+			t.Fatal("a tire that the correction no longer names left its wheel unasked")
+		}
 	}
 }

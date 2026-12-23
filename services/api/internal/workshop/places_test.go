@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -194,6 +195,14 @@ func (b *workbench) move(supersedes string, day int, moves ...Move) string {
 	return op.ID
 }
 
+func (b *workbench) cancel(id string) {
+	b.t.Helper()
+	i := slices.IndexFunc(b.history, func(op Operation) bool { return op.ID == id })
+	b.add("cancel", b.history[i].At, b.history[i].Target, Effects{})
+	op := &b.history[len(b.history)-1]
+	op.Supersedes, op.Data = id, []byte(`{}`)
+}
+
 // mounts lists where the parts were, by day.
 func (b *workbench) mounts(p Projection) (out []string) {
 	for _, s := range p.Timeline.Direct {
@@ -210,3 +219,110 @@ func off(part string) Move         { return Move{PartID: part} }
 func chain(part string) Move       { return Move{PartID: part, GearID: "bike", Slot: "chain"} }
 func tireOn(part, on string) Move  { return Move{PartID: part, ParentID: on, Slot: "tire"} }
 func wheelOn(part, on string) Move { return Move{PartID: part, GearID: on, Slot: "wheel_front"} }
+
+// Correcting or cancelling an entry shifts which of the other parts yields.
+// That is no contradiction, and the entry is taken as it is.
+func TestCorrectionShiftsWhoYields(t *testing.T) {
+	inOrder := func(b *workbench) string {
+		b.move("", 1, chain("k1"))
+		middle := b.move("", 10, off("k1"), chain("k2"))
+		b.move("", 20, off("k2"), chain("k3"))
+		return middle
+	}
+	backwards := func(b *workbench) string {
+		last := b.move("", 20, chain("k2"))
+		b.move("", 5, chain("k1"))
+		return last
+	}
+	for name, tc := range map[string]struct {
+		change func(b *workbench)
+		want   []string
+	}{
+		"middle swap cancelled": {func(b *workbench) { b.cancel(inOrder(b)) },
+			[]string{"k1@bike/chain 1-20", "k3@bike/chain 20-"}},
+		"middle swap moved behind the last": {func(b *workbench) { b.move(inOrder(b), 22, off("k1"), chain("k2")) },
+			[]string{"k1@bike/chain 1-20", "k3@bike/chain 20-22", "k2@bike/chain 22-"}},
+		"first recorded moved later": {func(b *workbench) { b.move(backwards(b), 22, chain("k2")) },
+			[]string{"k1@bike/chain 5-22", "k2@bike/chain 22-"}},
+		"first recorded moved earlier": {func(b *workbench) { b.move(backwards(b), 18, chain("k2")) },
+			[]string{"k1@bike/chain 5-18", "k2@bike/chain 18-"}},
+		"another part at the same place": {func(b *workbench) {
+			first := b.move("", 10, tireOn("a", "w1"))
+			b.move("", 5, tireOn("b", "w1"))
+			b.move(first, 10, tireOn("d", "w1"))
+		}, []string{"b@w1/tire 5-10", "d@w1/tire 10-"}},
+		"saved again after a merge": {func(b *workbench) {
+			first := b.move("", 10, wheelOn("w1", "dup"))
+			b.move("", 5, wheelOn("w2", "dup"))
+			b.add("merge", b.day(40), Target{GearTarget, "dup"}, Effects{Merge: &Merge{PrimaryID: "bike"}})
+			b.move(first, 10, wheelOn("w1", "bike"))
+		}, []string{"w2@bike/wheel_front 5-10", "w1@bike/wheel_front 10-"}},
+	} {
+		b := newWorkbench(t)
+		tc.change(b)
+		p, err := Replay(b.history)
+		if err == nil {
+			err = p.CheckPlaces(p, b.history[len(b.history)-1:], PlannedEntries{})
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if got := b.mounts(p); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// Who takes a place has to say what happens to the part that holds it. The
+// refusal names the entry that brought that part there.
+func TestTakenPlaceIsRefusedWhenSaved(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(b *workbench) (holds string)
+		taken  bool
+	}{
+		"new entry": {func(b *workbench) string {
+			holds := b.move("", 1, chain("k1"))
+			b.move("", 10, chain("k2"))
+			return holds
+		}, true},
+		"new entry that names the part": {func(b *workbench) string {
+			b.move("", 1, chain("k1"))
+			b.move("", 10, chain("k2"), off("k1"))
+			return ""
+		}, false},
+		"new entry before the part came": {func(b *workbench) string {
+			b.move("", 10, chain("k1"))
+			b.move("", 1, chain("k2"))
+			return ""
+		}, false},
+		"tire inside an assembly": {func(b *workbench) string {
+			holds := b.move("", 1, wheelOn("w1", "bike"), tireOn("a", "w1"))
+			b.move("", 10, Move{PartID: "b", GearID: "bike", Slot: "tire_front"})
+			return holds
+		}, true},
+		"corrected to another place": {func(b *workbench) string {
+			holds := b.move("", 1, tireOn("a", "w1"))
+			entry := b.move("", 10, tireOn("b", "w2"))
+			b.move(entry, 10, tireOn("b", "w1"))
+			return holds
+		}, true},
+		"correction that adds a part": {func(b *workbench) string {
+			holds := b.move("", 1, chain("k1"))
+			entry := b.move("", 10, tireOn("b", "w2"))
+			b.move(entry, 10, tireOn("b", "w2"), chain("k2"))
+			return holds
+		}, true},
+	} {
+		b := newWorkbench(t)
+		holds := tc.change(b)
+		p, err := Replay(b.history)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		err = p.CheckPlaces(p, b.history[len(b.history)-1:], PlannedEntries{})
+		contradiction, named := errors.AsType[*ContradictionError](err)
+		if tc.taken != named || named && !slices.ContainsFunc(contradiction.Entries, func(e ContradictingEntry) bool { return e.OperationID == holds }) {
+			t.Errorf("%s: %v, %+v", name, err, contradiction)
+		}
+	}
+}

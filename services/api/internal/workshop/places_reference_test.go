@@ -2,6 +2,7 @@ package workshop
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -452,6 +453,47 @@ func lateHistory(t *testing.T, seed uint64, steps int) *lateAccount {
 	return a
 }
 
+// The replay ends exactly the mounts its definition says and refuses only
+// contradictions.
+func TestMountsFollowTheDefinition(t *testing.T) {
+	const accounts, steps = 25, 60
+	recorded, refused, yielded := 0, 0, 0
+	for seed := range uint64(accounts) {
+		a := newLateAccount(t, seed)
+		for range steps {
+			op, _ := a.next()
+			history := append(slices.Clone(a.history), op)
+			if _, err := ActiveOperations(history); err != nil {
+				continue
+			}
+			x := newReference(t, history)
+			p, err := Replay(history)
+			if err != nil {
+				refused++
+				if _, taken := errors.AsType[*slotConflictError](err); (taken || strings.Contains(err.Error(), "cycle through")) != x.contradiction() {
+					t.Fatalf("account %d: %v, contradiction %v\n%s", seed, err, x.contradiction(), journalText(history))
+				}
+				continue
+			}
+			if want := x.spans(); x.contradiction() || !slices.Equal(p.Timeline.Direct, want) {
+				t.Fatalf("account %d, contradiction %v\n%s got\n%s want\n%s", seed, x.contradiction(), journalText(history), spanText(p.Timeline.Direct), spanText(want))
+			}
+			checkEnds(t, p)
+			if p.Assembly.Blocked() {
+				continue
+			}
+			recorded++
+			if x.yielded > 0 {
+				yielded++
+			}
+			a.history, a.p = history, p
+		}
+	}
+	if recorded < accounts*steps/2 || yielded < recorded/4 || refused < accounts {
+		t.Errorf("%d entries recorded, %d with parts that yield, %d refused", recorded, yielded, refused)
+	}
+}
+
 // checkEnds makes sure that no use gets lost: whatever a part loses, an entry
 // names the part at that instant or another part holds its place from then on.
 // An assembly also leaves when an entry puts one part into it and another one
@@ -488,6 +530,144 @@ func checkEnds(t *testing.T, p Projection) {
 		}) {
 			t.Fatalf("nothing takes the place of %+v\n%s%s", s, journalText(p.Operations), spanText(p.Timeline.Direct))
 		}
+	}
+}
+
+// What counts is the live entries and when they took effect. Recorded anew
+// under other names and in any order, a history gives the same mounts: a
+// cancelled entry was never there, a corrected one always as it is now.
+func TestRecordingOrderDoesNotMatter(t *testing.T) {
+	const accounts, orders = 40, 4
+	corrected := 0
+	for seed := range uint64(accounts) {
+		a := lateHistory(t, seed, 60)
+		corrected += len(a.history) - len(a.p.Operations)
+		for n := range orders {
+			history := slices.Clone(a.p.Operations)
+			a.r.Shuffle(len(history), func(i, j int) { history[i], history[j] = history[j], history[i] })
+			// Entries of one instant keep the order they have there.
+			rank := map[time.Time]int{}
+			byInstant := map[time.Time][]Operation{}
+			for _, op := range a.p.Operations {
+				byInstant[op.At] = append(byInstant[op.At], op)
+			}
+			for i, op := range history {
+				history[i] = byInstant[op.At][rank[op.At]]
+				rank[op.At]++
+				history[i].ID, history[i].RequestID = fmt.Sprint("new", n, "-", i), fmt.Sprint("new", n, "-", i)
+				history[i].Sequence, history[i].Order = int64(i+1), 0
+				history[i].Supersedes, history[i].BeforeID = "", ""
+			}
+			p, err := Replay(history)
+			if err != nil {
+				t.Fatalf("account %d: %v\n%s", seed, err, journalText(history))
+			}
+			if !slices.Equal(p.Timeline.Direct, a.p.Timeline.Direct) || !slices.Equal(p.Timeline.Effective, a.p.Timeline.Effective) {
+				t.Fatalf("account %d\n%s got\n%s want\n%s", seed, journalText(history), spanText(p.Timeline.Direct), spanText(a.p.Timeline.Direct))
+			}
+		}
+	}
+	if corrected < 5*accounts {
+		t.Errorf("only %d entries corrected or cancelled", corrected)
+	}
+}
+
+// Saving an entry as it is changes nothing and asks nothing, also when it
+// names a record that was merged since.
+func TestSavingAnEntryUnchangedChangesNothing(t *testing.T) {
+	const accounts = 20
+	saved, merged := 0, 0
+	for seed := range uint64(accounts) {
+		a := lateHistory(t, seed, 40)
+		for _, pair := range [][2]Target{{}, {{GearTarget, "plain"}, {GearTarget, "laid"}}, {{PartTarget, "wheel0"}, {PartTarget, "wheel1"}}, {{PartTarget, "tire0"}, {PartTarget, "tire1"}}} {
+			history, p := a.history, a.p
+			rename := func(string, id string) string { return id }
+			if source := pair[0]; source != (Target{}) {
+				seq := int64(len(history) + 1)
+				history = append(slices.Clone(history), mergeTestOp(t, seq, "merge", a.start.AddDate(0, 0, 60), "merge", source, Effects{Merge: &Merge{PrimaryID: pair[1].ID}}))
+				var err error
+				if p, err = Replay(history); err != nil {
+					continue
+				}
+				merged++
+				rename = func(kind, id string) string {
+					if source == (Target{kind, id}) {
+						return pair[1].ID
+					}
+					return id
+				}
+			}
+			for _, op := range p.Operations {
+				if op.Kind != "move" {
+					continue
+				}
+				e, err := DecodeEffects(op)
+				if err != nil {
+					t.Fatal(err)
+				}
+				moves := make([]Move, len(e.Moves))
+				for i, m := range e.Moves {
+					m.PartID, m.ParentID, m.GearID = rename(PartTarget, m.PartID), rename(PartTarget, m.ParentID), rename(GearTarget, m.GearID)
+					moves[i] = m
+				}
+				again := mergeTestOp(t, int64(len(history)+1), "again", op.At, "move", Target{PartTarget, moves[0].PartID}, Effects{Moves: moves})
+				again.Supersedes = op.ID
+				got, err := Replay(append(slices.Clone(history), again))
+				if err == nil {
+					err = got.CheckPlaces(got, []Operation{again}, PlannedEntries{})
+				}
+				if err != nil {
+					t.Fatalf("account %d, %s: %v\n%s", seed, op.ID, err, journalText(history))
+				}
+				if !slices.Equal(got.Timeline.Direct, p.Timeline.Direct) {
+					t.Fatalf("account %d, %s\n%s got\n%s want\n%s", seed, op.ID, journalText(history), spanText(got.Timeline.Direct), spanText(p.Timeline.Direct))
+				}
+				saved++
+			}
+		}
+	}
+	if saved < 20*accounts || merged < accounts {
+		t.Errorf("only %d entries saved, %d merges", saved, merged)
+	}
+}
+
+// A new entry leaves every part it does not name where it is at that time.
+func TestNewEntryTakesNoPlaceUnasked(t *testing.T) {
+	const accounts = 20
+	accepted, refused := 0, 0
+	for seed := range uint64(accounts) {
+		a := lateHistory(t, seed, 30)
+		for range 30 {
+			op, keeps := a.next()
+			if keeps != "others" {
+				continue
+			}
+			p, err := Replay(append(slices.Clone(a.history), op))
+			if err != nil {
+				continue
+			}
+			e, err := DecodeEffects(op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(p.Operations, func(o Operation) bool { return o.ID == op.ID })
+			order := p.Operations[i].Order
+			taken := slices.ContainsFunc(p.Timeline.Direct, func(s DirectSpan) bool {
+				return s.End.Equal(op.At) && s.EndOrder == order && !slices.ContainsFunc(e.Moves, func(m Move) bool { return m.PartID == s.PartID })
+			})
+			err = p.CheckPlaces(p, []Operation{op}, PlannedEntries{})
+			if _, named := errors.AsType[*ContradictionError](err); taken != (err != nil) || taken != named {
+				t.Fatalf("account %d, takes a place %v: %v\n%s%s", seed, taken, err, journalText(append(a.history, op)), spanText(p.Timeline.Direct))
+			}
+			if taken {
+				refused++
+			} else {
+				accepted++
+			}
+		}
+	}
+	if accepted < 5*accounts || refused < accounts/4 {
+		t.Errorf("%d entries accepted, %d refused", accepted, refused)
 	}
 }
 
