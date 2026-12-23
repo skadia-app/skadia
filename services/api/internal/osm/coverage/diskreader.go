@@ -3,6 +3,7 @@ package coverage
 import (
 	"container/list"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -273,14 +274,20 @@ func (r *DiskCoverageReader) LoadLayer(layer string, tileID uint32) (*MappedGrid
 	return r.getGrid(layer, tileID)
 }
 
+// PreloadTile maps the grids of a tile. A layer without a file counts as
+// empty; a file that exists but cannot be read is an error, because SampleWay
+// would return zeros for it.
 func (r *DiskCoverageReader) PreloadTile(ctx context.Context, tileID uint32) error {
 	layers := slices.Concat(allVisLayers, internalTrafficLayers)
 	var loaded, missing int
 	for _, layer := range layers {
-		if _, err := r.getGrid(layer, tileID); err != nil {
-			missing++
-		} else {
+		switch _, err := r.getGrid(layer, tileID); {
+		case err == nil:
 			loaded++
+		case errors.Is(err, os.ErrNotExist):
+			missing++
+		default:
+			return fmt.Errorf("coverage: read layer %s of tile %d: %w", layer, tileID, err)
 		}
 	}
 	if loaded > 0 && missing > 0 {
