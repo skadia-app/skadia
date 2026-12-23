@@ -9,6 +9,24 @@ cleanup_dirs=()
 cleanup_dbs=()
 restore_specs=()
 
+# A test server is found through its record in the state directory, which
+# the suite replaces below. Name the server explicitly first, so the suite
+# uses it too and does not fall back to the development database server.
+suite_server="$(
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  [ "$TEST_DB_USES_SERVER" = 1 ] || exit 0
+  test_server_ensure_running >&2 || exit 1
+  printf '%s %s %s %s %s' "$SKADIA_TEST_PG_HOST" "$SKADIA_TEST_PG_PORT" \
+    "$SKADIA_TEST_PG_USER" "$SKADIA_TEST_PG_PASSWORD" "$SKADIA_TEST_PG_ADMIN_DB"
+)"
+if [ -n "$suite_server" ]; then
+  read -r SKADIA_TEST_PG_HOST SKADIA_TEST_PG_PORT SKADIA_TEST_PG_USER \
+    SKADIA_TEST_PG_PASSWORD SKADIA_TEST_PG_ADMIN_DB <<<"$suite_server"
+  export SKADIA_TEST_PG_HOST SKADIA_TEST_PG_PORT SKADIA_TEST_PG_USER \
+    SKADIA_TEST_PG_PASSWORD SKADIA_TEST_PG_ADMIN_DB
+fi
+
 # Keep gc lock/stamp files out of the repository's Git directory, and keep the
 # automatic gc off unless a test enables it explicitly.
 GC_STATE_DIR="$(mktemp -d)"
@@ -42,6 +60,8 @@ SQL
 
 cleanup() {
   local spec backup target
+  # A record that a server test left behind must not choose the server.
+  rm -f "$GC_STATE_DIR"/skadia-test-db-server-*.record
   # The suite's own worktree database also uses the fixture prefix; do not
   # leave it behind.
   cleanup_dbs+=("$FIX$(source "$SCRIPT_DIR/lib.sh"; worktree_slug 2>/dev/null)")
@@ -976,6 +996,495 @@ SQL
   echo "  PASS: gc drops expired readonly roles and preserves active ones"
 }
 
+# The tests of `server` replace the container runtime with a stub that logs
+# its arguments and keeps the state of one container and one volume in
+# files of $STUB_DIR:
+#   container   state of the container (running, exited, ...); no file, no
+#               container
+#   label       "1" for a container that test_db.sh created
+#   port, image what the container was started with
+#   volume      exists with the volume; holds its label
+#   fail_CMD    makes CMD fail (ps, inspect, rm, volume_ls, ...)
+#   run_state   state that "run" leaves (default running)
+#   run_sleep   seconds that "run" takes
+#   fd8         commands that inherited descriptor 8, the lock of the server
+# The stub reads its input to the end, as a wrapper around the container
+# command may do.
+# The port of the suite's own database server stands in for a test server
+# that answers, port 19 for one that does not.
+STUB_NAME=skadia-test-db-server
+STUB_VOLUME=skadia-test-db-server-data
+
+server_test_setup() {
+  STUB_DIR="$(mktemp -d)"
+  cleanup_dirs+=("$STUB_DIR")
+  cat > "$STUB_DIR/runtime" <<'STUB'
+#!/usr/bin/env bash
+d="$STUB_DIR"
+printf '%s\n' "$*" >> "$d/calls"
+if [ -e /proc/self/fd/8 ]; then echo "$1" >> "$d/fd8"; fi
+cat > /dev/null
+cmd="$1"; shift
+if [ "$cmd" = volume ]; then cmd="volume_$1"; shift; fi
+if [ -e "$d/fail_$cmd" ]; then echo "stub: $cmd fails" >&2; exit 125; fi
+case "$cmd" in
+  ps) if [ -f "$d/container" ]; then echo skadia-test-db-server; fi ;;
+  inspect)
+    case "$*" in
+      *HostPort*) cat "$d/port" ;;
+      *) printf '%s|%s|%s\n' "$(cat "$d/container")" "$(cat "$d/label" 2>/dev/null)" "$(cat "$d/image" 2>/dev/null)" ;;
+    esac ;;
+  logs) echo "stub log line" ;;
+  rm)
+    if [ "$1" != --force ] && [ "$(cat "$d/container" 2>/dev/null)" = running ]; then
+      echo "stub: the container is running" >&2
+      exit 2
+    fi
+    rm -f "$d/container" "$d/label" "$d/port" "$d/image" ;;
+  volume_ls) if [ -f "$d/volume" ]; then echo skadia-test-db-server-data; fi ;;
+  volume_inspect) cat "$d/volume" ;;
+  volume_rm) rm -f "$d/volume" ;;
+  volume_create) echo 1 > "$d/volume" ;;
+  run)
+    if [ -f "$d/run_sleep" ]; then sleep "$(cat "$d/run_sleep")"; fi
+    previous=''
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --publish) port="${2#*:}"; echo "${port%%:*}" > "$d/port" ;;
+        --label) echo 1 > "$d/label" ;;
+        postgres) if [ ! -f "$d/image" ]; then echo "$previous" > "$d/image"; fi ;;
+      esac
+      previous="$1"
+      shift
+    done
+    if [ -f "$d/run_state" ]; then cat "$d/run_state" > "$d/container"; else echo running > "$d/container"; fi ;;
+esac
+exit 0
+STUB
+  chmod +x "$STUB_DIR/runtime"
+  : > "$STUB_DIR/calls"
+  export STUB_DIR
+  SERVER_RECORD="$GC_STATE_DIR/skadia-test-db-server-$(id -u).record"
+  rm -f "$SERVER_RECORD"
+  LIVE_PORT="${SKADIA_TEST_PG_PORT:-5432}"
+  # The stand-in must accept the fixed credentials of a test server on the
+  # loopback address. The container of a test job and a test server do.
+  if ! PGPASSWORD=skadia_dev_password PGCONNECT_TIMEOUT=3 psql -h 127.0.0.1 -p "$LIVE_PORT" \
+      -U skadia -d postgres --no-psqlrc -tAc 'SELECT 1' >/dev/null 2>&1; then
+    if [ -n "${CI:-}" ]; then
+      echo "  FAIL: the database server of this suite does not accept the credentials of a test server"
+      TEST_FAILED=1
+    else
+      echo "  SKIP: the database server of this suite cannot stand in for a test server"
+    fi
+    return 1
+  fi
+}
+
+# stub_container puts a container of the given state into the stub.
+stub_container() {
+  echo "$1" > "$STUB_DIR/container"
+  echo "$2" > "$STUB_DIR/label"
+  echo "$3" > "$STUB_DIR/port"
+  echo "example/image:1" > "$STUB_DIR/image"
+}
+
+stub_calls() {
+  grep -c -- "$1" "$STUB_DIR/calls" || true
+}
+
+# server_sh runs test_db.sh with the stub, with short waits, with a lock of
+# its own and without the settings a developer may have exported. STUB_PORT
+# names the port for a new server.
+server_sh() {
+  local -a port=()
+  if [ -n "${STUB_PORT:-}" ]; then port=(SKADIA_TEST_PG_SERVER_PORT="$STUB_PORT"); fi
+  env -u SKADIA_TEST_PG_HOST -u SKADIA_TEST_PG_PORT -u SKADIA_TEST_PG_SERVER_MEMORY \
+    -u SKADIA_TEST_PG_SERVER_WAL_SIZE -u SKADIA_TEST_PG_SERVER_IMAGE -u SKADIA_TEST_PG_SERVER_PORT \
+    SKADIA_TEST_PG_RUNTIME="${STUB_RUNTIME:-$STUB_DIR/runtime}" \
+    SKADIA_TEST_PG_SERVER_LOCK_DIR="$STUB_DIR" \
+    SKADIA_TEST_PG_SERVER_WAIT_SECONDS="${STUB_WAIT:-1}" \
+    SKADIA_TEST_PG_SERVER_PATIENCE_SECONDS="${STUB_PATIENCE:-1}" \
+    SKADIA_TEST_PG_SERVER_LOCK_SECONDS="${STUB_LOCK:-60}" "${port[@]}" "$TEST_DB_SH" "$@"
+}
+
+# recorded_sh runs test_db.sh as a worktree that knows the server from its
+# record only.
+recorded_sh() {
+  env -u SKADIA_TEST_PG_HOST -u SKADIA_TEST_PG_PORT -u SKADIA_TEST_PG_RUNTIME \
+    -u SKADIA_TEST_PG_SERVER_PORT SKADIA_TEST_PG_SERVER_LOCK_DIR="$STUB_DIR" \
+    SKADIA_TEST_PG_SERVER_WAIT_SECONDS=1 SKADIA_TEST_PG_SERVER_PATIENCE_SECONDS=1 "$TEST_DB_SH" "$@"
+}
+
+test_server_record_selects_the_server() {
+  server_test_setup || return 0
+  local url
+  printf 'port=15999\nruntime=%s\n' "$STUB_DIR/runtime" > "$SERVER_RECORD"
+  url="$(env -u SKADIA_TEST_PG_HOST -u SKADIA_TEST_PG_PORT SKADIA_TEST_PG_USER=someone \
+    SKADIA_TEST_PG_PASSWORD=elsewhere "$TEST_DB_SH" emit-url)"
+  case "$url" in
+    *'//skadia:skadia_dev_password@127.0.0.1:15999/'*) echo "  PASS: the record sets host, port and the credentials of the test server" ;;
+    *) echo "  FAIL: record ignored: $url"; return 1 ;;
+  esac
+  url="$(env -u SKADIA_TEST_PG_HOST SKADIA_TEST_PG_PORT=15001 SKADIA_TEST_PG_USER=someone \
+    SKADIA_TEST_PG_PASSWORD=elsewhere "$TEST_DB_SH" emit-url)"
+  case "$url" in
+    *'//someone:elsewhere@localhost:15001/'*) echo "  PASS: an explicit port bypasses the record and keeps the caller's credentials" ;;
+    *) echo "  FAIL: explicit port lost: $url"; return 1 ;;
+  esac
+  url="$(env -u SKADIA_TEST_PG_PORT SKADIA_TEST_PG_HOST=db.example "$TEST_DB_SH" emit-url)"
+  case "$url" in
+    *'@db.example:5432/'*) echo "  PASS: an explicit host bypasses the record" ;;
+    *) echo "  FAIL: explicit host lost: $url"; return 1 ;;
+  esac
+  printf 'port=not-a-port\n' > "$SERVER_RECORD"
+  url="$(env -u SKADIA_TEST_PG_HOST -u SKADIA_TEST_PG_PORT "$TEST_DB_SH" emit-url)"
+  case "$url" in
+    *'@localhost:5432/'*) echo "  PASS: an invalid record is ignored" ;;
+    *) echo "  FAIL: invalid record used: $url"; return 1 ;;
+  esac
+  rm -f "$SERVER_RECORD"
+}
+
+test_server_up_starts_and_records() {
+  server_test_setup || return 0
+  local err run want key image compose="$SCRIPT_DIR/../../docker-compose.yml"
+  err="$(STUB_PORT="$LIVE_PORT" server_sh server up 2>&1 >/dev/null)"
+  run="$(grep '^run ' "$STUB_DIR/calls" || true)"
+  for want in "--name $STUB_NAME" "--label app.skadia.test-db-server=1" \
+      "--publish 127.0.0.1:$LIVE_PORT:5432" "--volume $STUB_VOLUME:/home/postgres/pgdata" \
+      "--tmpfs /home/postgres/wal:rw,size=1g,mode=1777" \
+      "POSTGRES_INITDB_WALDIR=/home/postgres/wal/pg_wal" "--memory 3g" \
+      "POSTGRES_PASSWORD=skadia_dev_password" \
+      "fsync=off" "full_page_writes=off" "timescaledb.telemetry_level=off"; do
+    case "$run" in
+      *"$want"*) ;;
+      *) echo "  FAIL: the start lacks '$want': $run"; return 1 ;;
+    esac
+  done
+  echo "  PASS: the container starts with its log in memory and without crash safety"
+  # The worker and connection settings are those of the development database.
+  for key in timescaledb.max_background_workers max_worker_processes max_parallel_workers max_connections; do
+    want="$(sed -n "s/^ *-c $key=\${[A-Z_]*:-\([0-9]*\)}\$/\1/p" "$compose")"
+    case "$run " in
+      *" -c $key=$want "*) ;;
+      *) echo "  FAIL: $key is not '$want' as in docker-compose.yml: $run"; return 1 ;;
+    esac
+  done
+  echo "  PASS: worker and connection settings follow docker-compose.yml"
+  image="docker.io/$(awk '$1 == "image:" { print $2; exit }' "$compose")"
+  case "$run" in
+    *" $image postgres "*) echo "  PASS: the image is the one of the postgres service, with its registry" ;;
+    *) echo "  FAIL: image '$image' not used: $run"; return 1 ;;
+  esac
+  assert_eq "$(cat "$SERVER_RECORD")" "port=$LIVE_PORT"$'\n'"runtime=$STUB_DIR/runtime"$'\n'"image=$image" "up records port, runtime and image"
+  assert_eq "$(stub_calls "^volume create --label app.skadia.test-db-server=1 $STUB_VOLUME\$")" "1" "up creates a labelled volume"
+  assert_eq "$(stub_calls '^\(rm\|volume rm\) ')" "0" "up removes nothing when nothing was there"
+  if [ -e "$STUB_DIR/fd8" ]; then
+    echo "  FAIL: the container command inherited the lock: $(sort -u "$STUB_DIR/fd8" | tr '\n' ' ')"
+    return 1
+  fi
+  echo "  PASS: the container command does not inherit the lock"
+  case "$err" in
+    *"from now on every worktree"*) echo "  PASS: the first start explains what changes" ;;
+    *) echo "  FAIL: no note after the first start: $err"; return 1 ;;
+  esac
+
+  # A second call finds the server running and changes nothing.
+  : > "$STUB_DIR/calls"
+  err="$(server_sh server up 2>&1 >/dev/null)"
+  assert_eq "$(stub_calls '^\(run\|rm\|volume\) ')" "0" "up leaves a running server alone"
+  assert_eq "$(sed -n 's/^port=//p' "$SERVER_RECORD")" "$LIVE_PORT" "the recorded port stays"
+  case "$err" in
+    *"from now on every worktree"*) echo "  FAIL: the note of the first start is repeated"; return 1 ;;
+  esac
+
+  # Another port needs a new server, which up never creates over a running one.
+  local rc=0
+  STUB_PORT=19 server_sh server up 2>/dev/null || rc=$?
+  assert_eq "$rc" "1" "up refuses to move a running server to another port"
+  assert_eq "$(stub_calls '^\(run\|rm\|volume\) ')" "0" "and leaves it alone"
+  rm -f "$SERVER_RECORD"
+}
+
+test_server_up_replaces_only_its_own_stopped_container() {
+  server_test_setup || return 0
+  stub_container exited 1 "$LIVE_PORT"
+  echo 1 > "$STUB_DIR/volume"
+  STUB_PORT="$LIVE_PORT" server_sh server up 2>/dev/null
+  assert_eq "$(tr '\n' '|' < "$STUB_DIR/calls" | grep -c -- "|rm $STUB_NAME|.*|volume rm $STUB_VOLUME|.*|run ")" "1" "up removes its stopped container and the data, then starts anew"
+  assert_eq "$(stub_calls '--force')" "0" "without forcing a removal"
+
+  # A stopped container or a volume of the same name that test_db.sh did
+  # not create stays.
+  rm -f "$SERVER_RECORD" "$STUB_DIR/volume"
+  stub_container exited "" "$LIVE_PORT"
+  : > "$STUB_DIR/calls"
+  local rc=0
+  server_sh server up 2>/dev/null || rc=$?
+  assert_eq "$rc" "1" "up fails for a foreign container"
+  assert_eq "$(stub_calls '^\(run\|rm\|volume rm\|volume create\) ')" "0" "and touches nothing"
+  rm -f "$STUB_DIR/container"
+  : > "$STUB_DIR/volume"
+  : > "$STUB_DIR/calls"
+  rc=0
+  server_sh server up 2>/dev/null || rc=$?
+  assert_eq "$rc" "1" "up fails for a foreign volume"
+  assert_eq "$(stub_calls '^\(run\|rm\|volume rm\|volume create\) ')" "0" "and touches nothing"
+  if [ -e "$SERVER_RECORD" ]; then
+    echo "  FAIL: a record was written although no server started"
+    return 1
+  fi
+}
+
+test_server_is_not_replaced_while_its_state_is_unclear() {
+  server_test_setup || return 0
+  local rc fail
+  # No answer from the container command is not a stopped container.
+  for fail in ps inspect; do
+    stub_container running 1 19
+    : > "$STUB_DIR/fail_$fail"
+    : > "$STUB_DIR/calls"
+    rc=0
+    server_sh server up 2>/dev/null || rc=$?
+    assert_eq "$rc" "1" "up fails when '$fail' fails"
+    assert_eq "$(stub_calls '^\(run\|rm\|volume\) ')" "0" "and removes or starts nothing"
+    rc=0
+    server_sh server down 2>/dev/null || rc=$?
+    assert_eq "$rc" "1" "down fails when '$fail' fails"
+    assert_eq "$(stub_calls '^\(run\|rm\|volume\) ')" "0" "and removes nothing"
+    rm -f "$STUB_DIR/fail_$fail"
+  done
+
+  # A paused container and one without a state are not stopped either.
+  local state
+  for state in paused ""; do
+    stub_container "$state" 1 19
+    : > "$STUB_DIR/calls"
+    rc=0
+    server_sh server up 2>/dev/null || rc=$?
+    assert_eq "$rc" "1" "up fails for a container in the state '$state'"
+    assert_eq "$(stub_calls '^\(run\|rm\|volume\) ')" "0" "and removes or starts nothing"
+  done
+  rm -f "$STUB_DIR/container"
+
+  # Nor is an unclear answer about the volume an absent volume.
+  echo 1 > "$STUB_DIR/volume"
+  for fail in volume_ls volume_inspect; do
+    : > "$STUB_DIR/fail_$fail"
+    : > "$STUB_DIR/calls"
+    rc=0
+    server_sh server up 2>/dev/null || rc=$?
+    assert_eq "$rc" "1" "up fails when '${fail/_/ }' fails"
+    assert_eq "$(stub_calls '^\(run\|rm\|volume rm\|volume create\) ')" "0" "and removes or starts nothing"
+    rm -f "$STUB_DIR/fail_$fail"
+  done
+  rm -f "$STUB_DIR/volume"
+
+  # A caller that does not get the lock gives up with a report.
+  local err
+  ( flock -x 9; sleep 3 ) 9>>"$STUB_DIR/skadia-test-db-server-$(id -u).lock" &
+  sleep 0.3
+  : > "$STUB_DIR/calls"
+  rc=0
+  err="$(STUB_LOCK=1 server_sh server up 2>&1 >/dev/null)" || rc=$?
+  wait
+  assert_eq "$rc" "1" "up fails when another caller keeps the lock"
+  assert_eq "$(cat "$STUB_DIR/calls")" "" "without a call of the container command"
+  case "$err" in
+    *"has held the lock"*) echo "  PASS: and says who is in the way" ;;
+    *) echo "  FAIL: no report about the lock: $err"; return 1 ;;
+  esac
+
+  # The same for the automatic start of ensure.
+  printf 'port=19\nruntime=%s\n' "$STUB_DIR/runtime" > "$SERVER_RECORD"
+  : > "$STUB_DIR/fail_ps"
+  : > "$STUB_DIR/calls"
+  rc=0
+  recorded_sh ensure >/dev/null 2>&1 || rc=$?
+  assert_eq "$rc" "1" "ensure fails when the state of the server is unclear"
+  assert_eq "$(stub_calls '^\(run\|rm\|volume\) ')" "0" "and removes or starts nothing"
+  rm -f "$SERVER_RECORD"
+}
+
+test_server_up_waits_for_a_running_container() {
+  server_test_setup || return 0
+  stub_container running 1 19
+  local rc=0 started="$SECONDS" err
+  err="$(STUB_PATIENCE=2 server_sh server up 2>&1 >/dev/null)" || rc=$?
+  assert_eq "$rc" "1" "up fails for a running container that does not answer"
+  if [ $((SECONDS - started)) -lt 2 ]; then
+    echo "  FAIL: up did not wait for the container"
+    return 1
+  fi
+  echo "  PASS: up waits for the container first"
+  assert_eq "$(stub_calls '^\(rm\|volume\|run\) ')" "0" "a running container is neither removed nor replaced"
+  case "$err" in
+    *"stub log line"*) echo "  PASS: the report shows the container log" ;;
+    *) echo "  FAIL: no container log in the report: $err"; return 1 ;;
+  esac
+  if [ -e "$SERVER_RECORD" ]; then
+    echo "  FAIL: a record was written for a server that does not answer"
+    return 1
+  fi
+
+  # A running container that answers is adopted, also by a checkout that
+  # has no record of it yet.
+  echo "$LIVE_PORT" > "$STUB_DIR/port"
+  server_sh server up 2>/dev/null
+  assert_eq "$(cat "$SERVER_RECORD")" "port=$LIVE_PORT"$'\n'"runtime=$STUB_DIR/runtime"$'\n'"image=example/image:1" "a running container that answers is recorded"
+  assert_eq "$(stub_calls '^run ')" "0" "and not started again"
+  rm -f "$SERVER_RECORD"
+}
+
+test_server_up_notices_a_container_that_stops() {
+  server_test_setup || return 0
+  echo exited > "$STUB_DIR/run_state"
+  local rc=0 started="$SECONDS" err
+  err="$(STUB_WAIT=60 STUB_PORT=19 server_sh server up 2>&1 >/dev/null)" || rc=$?
+  assert_eq "$rc" "1" "up fails when the new container stops"
+  if [ $((SECONDS - started)) -ge 30 ]; then
+    echo "  FAIL: up waited for a container that had stopped"
+    return 1
+  fi
+  case "$err" in
+    *"stopped right after its start"*"stub log line"*) echo "  PASS: up reports the stop with the container log at once" ;;
+    *) echo "  FAIL: unexpected report: $err"; return 1 ;;
+  esac
+  if [ -e "$SERVER_RECORD" ]; then
+    echo "  FAIL: a record was written for a server that stopped"
+    return 1
+  fi
+}
+
+test_server_up_runs_once_for_two_callers() {
+  server_test_setup || return 0
+  echo 1 > "$STUB_DIR/run_sleep"
+  local first second rc=0
+  STUB_PORT="$LIVE_PORT" server_sh server up 2>/dev/null &
+  first=$!
+  STUB_PORT="$LIVE_PORT" server_sh server up 2>/dev/null &
+  second=$!
+  wait "$first" || rc=$?
+  wait "$second" || rc=$?
+  assert_eq "$rc" "0" "two callers at once both succeed"
+  assert_eq "$(stub_calls '^run ')" "1" "and start one server"
+  rm -f "$SERVER_RECORD"
+}
+
+test_server_runtime_may_have_several_words() {
+  server_test_setup || return 0
+  local runtime="env STUB_WORD=1 $STUB_DIR/runtime"
+  STUB_RUNTIME="$runtime" STUB_PORT="$LIVE_PORT" server_sh server up 2>/dev/null
+  assert_eq "$(sed -n 's/^runtime=//p' "$SERVER_RECORD")" "$runtime" "a container command with a wrapper is recorded as given"
+  assert_eq "$(stub_calls '^run ')" "1" "and used for the start"
+  # Later calls take it from the record.
+  : > "$STUB_DIR/calls"
+  recorded_sh server down 2>/dev/null
+  assert_eq "$(stub_calls "^rm --force $STUB_NAME\$")" "1" "down uses the recorded container command"
+}
+
+test_ensure_starts_a_lost_server_again() {
+  server_test_setup || return 0
+  printf 'port=19\nruntime=%s\n' "$STUB_DIR/runtime" > "$SERVER_RECORD"
+  local rc=0 err
+  # The stub starts nothing that answers, so the start times out; the call
+  # must have been made with the recorded runtime and port.
+  err="$(recorded_sh ensure 2>&1 >/dev/null)" || rc=$?
+  assert_eq "$rc" "1" "ensure fails when the server cannot be started"
+  case "$err" in
+    *"does not answer; starting it again"*) echo "  PASS: ensure reports the lost server" ;;
+    *) echo "  FAIL: no report of the lost server: $err"; return 1 ;;
+  esac
+  assert_eq "$(stub_calls '^run .*--publish 127.0.0.1:19:5432 ')" "1" "ensure starts the server on its recorded port"
+
+  # Another worktree started the server again on another port: run follows
+  # the new record and goes on with the test database. Its command gets the
+  # input of the caller, which the container command must not read.
+  echo "$LIVE_PORT" > "$STUB_DIR/port"
+  : > "$STUB_DIR/calls"
+  local out
+  # The output starts with the report about the rebuilt database.
+  out="$(recorded_sh run -- cat 2>/dev/null <<<"input of the test command" | tail -n 1)"
+  assert_eq "$out" "input of the test command" "the command of run keeps its input when the server is looked up first"
+  assert_eq "$(sed -n 's/^port=//p' "$SERVER_RECORD")" "$LIVE_PORT" "run records the port the server runs on now"
+  assert_eq "$(stub_calls '^\(run\|rm\|volume\) ')" "0" "and leaves the running server alone"
+  local db
+  db="$FIX$(source "$SCRIPT_DIR/lib.sh"; worktree_slug)"
+  assert_eq "$(PGPASSWORD=skadia_dev_password psql -h 127.0.0.1 -p "$LIVE_PORT" -U skadia -d postgres \
+    --no-psqlrc -tAc "SELECT count(*) FROM pg_database WHERE datname = '$db'")" "1" "and creates the test database there"
+
+  # An explicit port never touches the container runtime.
+  : > "$STUB_DIR/calls"
+  SKADIA_TEST_PG_PORT="$LIVE_PORT" "$TEST_DB_SH" ensure >/dev/null 2>&1
+  assert_eq "$(cat "$STUB_DIR/calls")" "" "ensure with an explicit port leaves the server alone"
+  rm -f "$SERVER_RECORD"
+}
+
+test_server_down_and_status() {
+  server_test_setup || return 0
+  local out rc
+  out="$(server_sh server status)"
+  assert_eq "$out" "test server: not set up in this repository ('scripts/test_db.sh server up' starts it, or adopts one that runs)" "status without a server"
+  printf 'port=19\nruntime=%s\n' "$STUB_DIR/runtime" > "$SERVER_RECORD"
+  out="$(server_sh server status)"
+  assert_eq "$out" "test server: recorded on 127.0.0.1:19, not answering (the next ensure or run starts it again)" "status of a lost server"
+
+  # down keeps the record while the container is still there.
+  stub_container running 1 19
+  echo 1 > "$STUB_DIR/volume"
+  : > "$STUB_DIR/fail_rm"
+  rc=0
+  server_sh server down 2>/dev/null || rc=$?
+  assert_eq "$rc" "1" "down fails when the container cannot be removed"
+  if [ ! -e "$SERVER_RECORD" ]; then
+    echo "  FAIL: down dropped the record of a server that still runs"
+    return 1
+  fi
+  echo "  PASS: the server stays recorded"
+  rm -f "$STUB_DIR/fail_rm"
+
+  # A container of the same name that test_db.sh did not create stays.
+  echo "" > "$STUB_DIR/label"
+  : > "$STUB_DIR/calls"
+  rc=0
+  server_sh server down 2>/dev/null || rc=$?
+  assert_eq "$rc" "1" "down fails for a foreign container"
+  assert_eq "$(stub_calls '^\(rm\|volume rm\) ')" "0" "and removes nothing"
+  echo 1 > "$STUB_DIR/label"
+
+  : > "$STUB_DIR/calls"
+  server_sh server down 2>/dev/null
+  assert_eq "$(grep '^\(rm\|volume rm\) ' "$STUB_DIR/calls" | tr '\n' '|')" "rm --force $STUB_NAME|volume rm $STUB_VOLUME|" "down removes container and data"
+  if [ -e "$SERVER_RECORD" ]; then
+    echo "  FAIL: down left the record"
+    return 1
+  fi
+
+  # Once the container is gone the record goes too, also when the data
+  # cannot be removed: nothing would answer on the recorded port.
+  stub_container running 1 19
+  : > "$STUB_DIR/volume"
+  printf 'port=19\nruntime=%s\n' "$STUB_DIR/runtime" > "$SERVER_RECORD"
+  rc=0
+  server_sh server down 2>/dev/null || rc=$?
+  assert_eq "$rc" "1" "down fails for a foreign volume"
+  if [ -e "$SERVER_RECORD" ] || [ -e "$STUB_DIR/container" ]; then
+    echo "  FAIL: down left the container or its record"
+    return 1
+  fi
+  echo "  PASS: but removes the container and its record"
+  rm -f "$STUB_DIR/volume"
+
+  # Nothing to remove is no error.
+  : > "$STUB_DIR/calls"
+  server_sh server down 2>/dev/null
+  assert_eq "$(stub_calls '^\(rm\|volume rm\) ')" "0" "down without a server removes nothing"
+  rc=0
+  server_sh server sideways 2>/dev/null || rc=$?
+  assert_eq "$rc" "2" "an unknown server command exits 2"
+}
+
 run_test test_help_exits_zero
 run_test test_emit_url_format
 run_test test_emit_url_fails_outside_worktree
@@ -1010,6 +1519,16 @@ run_test test_ensure_and_run_auto_gc
 run_test test_auto_gc_skips_while_another_gc_runs
 run_test test_auto_gc_failure_does_not_break_ensure_or_run
 run_test test_gc_drops_expired_readonly_roles
+run_test test_server_record_selects_the_server
+run_test test_server_up_starts_and_records
+run_test test_server_up_replaces_only_its_own_stopped_container
+run_test test_server_is_not_replaced_while_its_state_is_unclear
+run_test test_server_up_waits_for_a_running_container
+run_test test_server_up_notices_a_container_that_stops
+run_test test_server_up_runs_once_for_two_callers
+run_test test_server_runtime_may_have_several_words
+run_test test_ensure_starts_a_lost_server_again
+run_test test_server_down_and_status
 
 echo ""
 echo "=== all tests passed ==="
