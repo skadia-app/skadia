@@ -46,6 +46,7 @@ type WorkshopRef struct {
 }
 
 type WorkshopChange struct {
+	Ref        string          `json:"ref,omitempty"`
 	Kind       string          `json:"kind"`
 	At         time.Time       `json:"at"`
 	Order      int64           `json:"order"`
@@ -634,6 +635,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	var err error
 	recorded := s.catalog
 	refs := workshopReferences{}
+	bindings := operationBindings{}
 	history := slices.Clone(s.history)
 	var sequence int64
 	if len(history) > 0 {
@@ -655,6 +657,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		op := workshop.Operation{ID: uuid.NewSHA1(uuid.MustParse(r.RequestID), []byte(s.owner+":"+strconv.Itoa(i))).String(),
 			RequestID: r.RequestID, Sequence: sequence, At: change.At.UTC(), Target: workshop.Target{Kind: change.Target.Kind, ID: target},
 			Kind: change.Kind, Version: 1, Data: change.Data, Source: "manual", Supersedes: change.Supersedes, BeforeID: change.BeforeID}
+		if change.Ref != "" && (op.Kind != "service" && op.Kind != "cost" || op.Supersedes != "" || !localWorkshopName.MatchString(change.Ref) || bindings[change.Ref] != "") {
+			return preview, p, invalidWorkshop(WorkshopInvalidRequest, nil)
+		}
 		if op.Kind == "takeover" {
 			if err := s.planTakeover(ctx, tx, &preview, &op); err != nil {
 				return preview, p, err
@@ -670,6 +675,14 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 			}
 			if op.Target.Kind == "account" && op.Target.ID == "" {
 				op.Target.ID = s.owner
+			}
+			if len(bindings) > 0 {
+				if err = bindings.bind(&op); err != nil {
+					return preview, p, invalidWorkshop(WorkshopInvalidData, err)
+				}
+			}
+			if change.Ref != "" {
+				bindings[change.Ref] = op.ID
 			}
 			op, err = workshop.RemapOperation(workshop.LeadPart(op), func(kind, id string) (string, error) {
 				if kind == "chain_rotation_groups" || kind == "chain_rotation_members" || kind == "gear_service_intervals" || kind == "gear_service_events" || kind == "gear_documents" || kind == "gear_components" {
