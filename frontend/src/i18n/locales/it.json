@@ -8284,6 +8284,8 @@
         "refillCount_other": "{{count}} rabbocchi",
         "noRefillCount": "nessun rabbocco"
       },
+      "events": "Modifiche",
+      "noEvents": "Nessuna modifica nel periodo",
       "timeline": {
         "title": "Cronologia dei montaggi",
         "chart": "Cronologia",

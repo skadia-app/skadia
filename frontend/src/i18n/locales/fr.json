@@ -8284,6 +8284,8 @@
         "refillCount_other": "{{count}} appoints",
         "noRefillCount": "aucun appoint"
       },
+      "events": "Modifications",
+      "noEvents": "Aucune modification sur la période",
       "timeline": {
         "title": "Chronologie des montages",
         "chart": "Chronologie",

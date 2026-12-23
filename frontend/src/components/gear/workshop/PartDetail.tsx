@@ -17,6 +17,7 @@ import { assemblyTemplate, layoutOf } from './editor/catalog'
 import { allowsIntent, offersSwap, type PartEditorIntent } from './editor/plan'
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
+import { PartOperations } from './PartOperations'
 import { usePartActionLabel } from './usePartActionLabel'
 import { PartUsage } from './PartUsage'
 import { formatAgeSince, formatPartAge, partAgeBasis } from './partAge'
@@ -348,7 +349,7 @@ export function PartDetail({
             }
           />
         </TabsContent>
-        <TabsContent value="history" className="pt-1">
+        <TabsContent value="history" className="space-y-4 pt-1">
           <Timeline
             query={partFilters}
             view={detail.data}
@@ -356,6 +357,7 @@ export function PartDetail({
             positionLabel={timelinePosition}
             onSnapshot={selection.setAsOf}
           />
+          <PartOperations query={partFilters} zone={zone} onSnapshot={selection.setAsOf} />
         </TabsContent>
         {renderMeasurements && (
           <TabsContent value="measurements" className="pt-1">

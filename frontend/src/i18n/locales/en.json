@@ -8284,6 +8284,8 @@
         "refillCount_other": "{{count}} refills",
         "noRefillCount": "no refills"
       },
+      "events": "Changes",
+      "noEvents": "No changes in this period",
       "timeline": {
         "title": "Mounting timeline",
         "chart": "Timeline",

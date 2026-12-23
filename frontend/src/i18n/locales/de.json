@@ -8284,6 +8284,8 @@
         "refillCount_other": "{{count}}× nachgefüllt",
         "noRefillCount": "nicht nachgefüllt"
       },
+      "events": "Änderungen",
+      "noEvents": "Keine Änderungen im Zeitraum",
       "timeline": {
         "title": "Montagezeitleiste",
         "chart": "Zeitleiste",

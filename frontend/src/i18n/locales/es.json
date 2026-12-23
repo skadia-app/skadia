@@ -8284,6 +8284,8 @@
         "refillCount_other": "{{count}} reposiciones",
         "noRefillCount": "sin reposiciones"
       },
+      "events": "Cambios",
+      "noEvents": "No hay cambios en el período",
       "timeline": {
         "title": "Cronología de montaje",
         "chart": "Cronología",

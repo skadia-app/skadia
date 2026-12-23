@@ -9,6 +9,7 @@ import type {
   WorkshopInterval,
   WorkshopLocation,
   WorkshopMetric,
+  WorkshopOperation,
   WorkshopQuery,
   WorkshopRow,
   WorkshopTotals,
@@ -155,6 +156,10 @@ const sections: WorkshopInterval[] = [
   },
 ]
 
+const operations: WorkshopOperation[] = [
+  { id: 'op-1', kind: 'move', at: day('2026-05-01'), revision: '1', requestId: 'r' } as unknown as WorkshopOperation,
+]
+
 function evidence(count: number): WorkshopEvidence[] {
   return Array.from({ length: count }, (_, index) => ({
     target: { kind: 'part', id: 'tire' },
@@ -195,6 +200,8 @@ function respond(row: WorkshopRow = tire, intervals = sections) {
         const count = request.interval ? 1 : request.from ? 2 : 3
         return success(view({ section: 'evidence', evidence: evidence(count), counts: { ...counts, evidence: count } }))
       }
+      case 'operations':
+        return success(view({ section: 'operations', operations }))
       default:
         return success(view({ section: 'intervals', intervals, items: [row] }))
     }
@@ -355,6 +362,22 @@ it('shows the lifetime figures and all linked activities when no range is select
   ])
 })
 
+it('reads lists of the part in full pages, whatever its own record needs', async () => {
+  respond()
+  const user = userEvent.setup()
+  show('?from=2026-05-01&through=2026-05-31')
+  await user.click(tab(/^usage$/i))
+  await user.click(screen.getByRole('button', { name: /^show activities$/i }))
+  await user.click(tab(/^history$/i))
+  const lists = hooks.pages.mock.calls.map(([request]) => request as WorkshopQuery)
+  for (const section of ['evidence', 'intervals', 'operations'])
+    expect(
+      lists.some(request => request.section === section),
+      section,
+    ).toBe(true)
+  expect(lists.filter(request => request.limit !== undefined && request.limit < 50)).toEqual([])
+})
+
 it('limits the evidence to one metric when its total is chosen', async () => {
   respond()
   const user = userEvent.setup()
@@ -503,6 +526,177 @@ it('shows the part at an earlier day chosen in its history and leaves the page a
   await user.click(screen.getByRole('button', { name: 'Leave this date' }))
   expect(status()).toBe('Mounted · First bicycle · Rear')
   expect(search()).toBe('?from=2026-01-01&through=2026-06-30')
+})
+
+it('opens the snapshot of a recorded change from the history list', async () => {
+  respond()
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^history$/i))
+  // A change recorded at midnight carries its date only.
+  await user.click(screen.getByRole('button', { name: 'May 1, 2026' }))
+  expect(screen.getByRole('status')).toHaveTextContent('State of this part on May 1, 2026')
+  expect(screen.getByTestId('search').textContent).toBe('')
+})
+
+it('lists maintenance taken over from older records among the changes, with its booked cost', async () => {
+  respond()
+  const base = hooks.pages.getMockImplementation()!
+  hooks.pages.mockImplementation((request: WorkshopQuery) =>
+    request.section === 'events'
+      ? success(
+          view({
+            section: 'events',
+            events: [
+              {
+                id: 'old-service',
+                legacy: true,
+                target: { kind: 'part', id: 'tire' },
+                at: day('2026-03-10'),
+                order: 1,
+                description: 'Sealant topped up',
+              },
+              // Recorded in the workshop: its operation is already listed.
+              {
+                id: 'new-service',
+                operationId: 'op-2',
+                target: { kind: 'part', id: 'tire' },
+                at: day('2026-04-01'),
+                order: 2,
+              },
+            ],
+          }),
+        )
+      : base(request),
+  )
+  hooks.workshop.mockImplementation((request: WorkshopQuery) =>
+    request.view === 'costs'
+      ? {
+          data: view({
+            costs: {
+              totals: null,
+              relatedPurchases: null,
+              issues: null,
+              receipts: null,
+              operations: null,
+              receiptOperations: null,
+              postings: [
+                {
+                  id: 'p1',
+                  kind: 'service',
+                  state: 'booked',
+                  amount: '12.50',
+                  currency: 'EUR',
+                  serviceId: 'old-service',
+                },
+                { id: 'p2', kind: 'service', state: 'booked', amount: '99.00', currency: 'EUR', serviceId: 'other' },
+              ],
+            },
+          }),
+          isError: false,
+        }
+      : { data: view({ part: tire }), isError: false },
+  )
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^history$/i))
+  const items = within(screen.getByRole('heading', { name: 'Changes' }).parentElement as HTMLElement).getAllByRole(
+    'listitem',
+  )
+  expect(items.map(item => item.textContent)).toEqual([
+    expect.stringMatching(/^Maintenance logged.*Sealant topped up.*€12\.50.*Mar 10, 2026/),
+    expect.stringMatching(/^Mounting change.*May 1, 2026/),
+  ])
+  expect(hooks.workshop).toHaveBeenCalledWith(expect.objectContaining({ view: 'costs', part: 'tire' }), true)
+})
+
+it('calls only work done maintenance, not the setup of a task or series', async () => {
+  respond()
+  const base = hooks.pages.getMockImplementation()!
+  const operation = (order: number, service: object) => ({
+    id: `op-${order}`,
+    kind: 'service',
+    at: day(`2026-04-0${order}`),
+    order,
+    target: { kind: 'part', id: 'tire' },
+    data: { service },
+  })
+  hooks.pages.mockImplementation((request: WorkshopQuery) =>
+    request.section === 'operations'
+      ? success(
+          view({
+            section: 'operations',
+            operations: [
+              operation(1, { task: { name: 'Check sealant' } }),
+              operation(2, { series: { name: 'Tread depth' } }),
+              operation(3, { point: { seriesId: 'op-2', value: 3 } }),
+              operation(4, { event: { description: 'Sealant topped up' } }),
+            ] as unknown as WorkshopOperation[],
+          }),
+        )
+      : base(request),
+  )
+  show()
+  await userEvent.setup().click(tab(/^history$/i))
+  const list = screen.getByRole('heading', { name: 'Changes' }).parentElement?.querySelector('ol')
+  expect([...(list?.children ?? [])].map(item => item.textContent)).toEqual([
+    expect.stringMatching(/^Maintenance plannedCheck sealant/),
+    expect.stringMatching(/^Measurement series set upTread depth/),
+    expect.stringMatching(/^Reading recorded/),
+    expect.stringMatching(/^Maintenance loggedSealant topped up/),
+  ])
+})
+
+it('names a cost entry, its amount and a receipt deleted since, at the date it was booked', async () => {
+  respond()
+  const base = hooks.pages.getMockImplementation()!
+  hooks.pages.mockImplementation((request: WorkshopQuery) =>
+    request.section === 'operations'
+      ? success(
+          view({
+            section: 'operations',
+            receipts: [{ id: 'bill', deleted: true }],
+            operations: [
+              {
+                id: 'op-cost',
+                kind: 'cost',
+                at: day('2026-02-22'),
+                order: 1,
+                target: { kind: 'part', id: 'tire' },
+                data: {
+                  cost: {
+                    posting: {
+                      kind: 'service',
+                      state: 'booked',
+                      amount: '89.00',
+                      currency: 'EUR',
+                      receiptIds: ['bill'],
+                    },
+                  },
+                },
+              } as unknown as WorkshopOperation,
+              {
+                id: 'op-timed',
+                kind: 'cost',
+                at: '2026-02-23T10:30:00Z',
+                order: 1,
+                target: { kind: 'part', id: 'tire' },
+                data: { cost: { posting: { kind: 'service', state: 'included' } } },
+              } as unknown as WorkshopOperation,
+            ],
+          }),
+        )
+      : base(request),
+  )
+  const user = userEvent.setup()
+  show()
+  await user.click(tab(/^history$/i))
+  const list = screen.getByRole('heading', { name: 'Changes' }).parentElement?.querySelector('ol')
+  expect([...(list?.children ?? [])].map(item => item.textContent)).toEqual([
+    'Booking€89.00Receipt deletedFeb 22, 2026',
+    expect.stringMatching(/^Booking.*Feb 23, 2026, 10:30 AM$/),
+  ])
+  expect(screen.queryByText(/^cost$/)).toBeNull()
 })
 
 it('adds the measurements tab only when measurements are provided', () => {
