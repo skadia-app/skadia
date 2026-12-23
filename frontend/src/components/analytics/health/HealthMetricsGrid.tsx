@@ -8,7 +8,8 @@ import { useTranslation } from 'react-i18next'
 import { fetchHealthBloodPressure, fetchHealthMetrics } from '@/api/analytics'
 import type { HealthMetric } from '@/api/analytics'
 import { useECharts } from '@/hooks/useECharts'
-import { toLocalISO } from '@/lib/dateUtils'
+import { addDays } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import { fmtDay, fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { weightInputUnit, weightToDisplayValue, type UnitFormatOptions } from '@/lib/units'
@@ -65,12 +66,6 @@ const METRICS: Record<string, { label: string; color: string }> = {
 const LATEST_WITHIN_DAYS = 365
 const SPARKLINE_DAYS = 30
 
-function daysAgo(days: number): string {
-  const date = new Date()
-  date.setDate(date.getDate() - days)
-  return toLocalISO(date)
-}
-
 /** The latest value and its unit. Counts and scores have none. */
 function formatMetric(metric: HealthMetric, unitOptions: UnitFormatOptions): [value: string, unit: string] {
   const { current, unit } = metric
@@ -104,11 +99,12 @@ interface MetricCardProps {
 
 function MetricCard({ name, value, unit, points, trend = 0 }: MetricCardProps) {
   const { t, i18n } = useTranslation()
+  const today = useAccountToday()
   const { label, color } = METRICS[name] ?? { label: null, color: '#6366f1' }
   const recent = useMemo(() => {
-    const from = daysAgo(SPARKLINE_DAYS)
+    const from = addDays(today, -SPARKLINE_DAYS)
     return points.filter(p => p.date >= from)
-  }, [points])
+  }, [points, today])
   const day = points[points.length - 1].date
   const change = new Intl.NumberFormat(i18n.language, {
     style: 'percent',
@@ -153,10 +149,9 @@ function MetricCard({ name, value, unit, points, trend = 0 }: MetricCardProps) {
 export default function HealthMetricsGrid() {
   const { t } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
-  const from = daysAgo(LATEST_WITHIN_DAYS)
+  const from = addDays(useAccountToday(), -LATEST_WITHIN_DAYS)
 
-  // Without an end both requests include the current day of the account, which
-  // can be ahead of the browser's.
+  // Without an end both requests include the current day of the account.
   const queryParams = new URLSearchParams({ from }).toString()
   const metricsQuery = useQuery({
     queryKey: ['analytics', 'health-metrics', queryParams],

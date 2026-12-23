@@ -14,26 +14,17 @@ import { normTz } from '@/lib/format'
 import { fetchHRVAnalysis } from '@/api/analytics'
 import type { HRVAnalysis } from '@/api/analytics'
 import { ReadinessCardCompact } from '@/components/analytics/ReadinessCard'
-import { toLocalISO } from '@/lib/dateUtils'
+import { addDays } from '@/lib/accountDay'
+import { parseLocalISO } from '@/lib/dateUtils'
+import { useAccountToday } from '@/providers/UserProvider'
 import MaintenanceAlerts from '@/components/MaintenanceAlerts'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────
 
-function startOfWeekISO(): string {
-  const d = new Date()
-  const day = d.getDay()
-  // Monday = start of week (European convention)
-  const diff = day === 0 ? 6 : day - 1
-  d.setDate(d.getDate() - diff)
-  d.setHours(0, 0, 0, 0)
-  return toLocalISO(d)
-}
-
-function sevenDaysAgo(): string {
-  const d = new Date()
-  d.setDate(d.getDate() - 7)
-  return toLocalISO(d)
+/** Monday of the week of day. */
+function startOfWeek(day: string): string {
+  return addDays(day, -((parseLocalISO(day).getDay() + 6) % 7))
 }
 
 // ── Component ────────────────────────────────────────────────────────────────────
@@ -42,6 +33,7 @@ export default function DashboardPage() {
   const { t, i18n } = useTranslation()
   const { formatDistance, formatDistanceCompact, formatElevation, formatElevationGain } = useUnitFormatters()
   const navigate = useNavigate()
+  const today = useAccountToday()
   const activeLanguage = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const locale = localeForLanguage(activeLanguage)
 
@@ -54,7 +46,7 @@ export default function DashboardPage() {
     retry: false,
   })
 
-  const weekStart = startOfWeekISO()
+  const weekStart = startOfWeek(today)
   const { data: weekActivitiesData } = useQuery({
     queryKey: ['activities-this-week', weekStart],
     queryFn: () => fetchActivities(undefined, 50, undefined, undefined, { dateFrom: weekStart }),
@@ -62,11 +54,12 @@ export default function DashboardPage() {
     retry: false,
   })
 
+  const hrvFrom = addDays(today, -7)
   const { data: hrv } = useQuery<HRVAnalysis | null>({
-    queryKey: ['analytics', 'hrv', '7d'],
+    queryKey: ['analytics', 'hrv', '7d', hrvFrom],
     queryFn: async () => {
       try {
-        return await fetchHRVAnalysis('from=' + sevenDaysAgo())
+        return await fetchHRVAnalysis('from=' + hrvFrom)
       } catch {
         return null
       }

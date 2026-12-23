@@ -2,13 +2,16 @@ import { useEffect, useRef, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { DayPicker, useDayPicker } from 'react-day-picker'
+import { presetToRange, yearOf, type RangePreset } from '@/lib/accountDay'
 import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
 import { dateFnsLocaleForLanguage } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import 'react-day-picker/style.css'
 import type { DateRange } from 'react-day-picker'
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
+import { useAccountToday } from '@/providers/UserProvider'
 
 // ─── Custom Month/Year Caption ─────────────────────────────────────────────────
 
@@ -23,7 +26,7 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
   const d = calendarMonth.date
   const year = d.getFullYear()
   const month = d.getMonth()
-  const currentYear = new Date().getFullYear()
+  const currentYear = yearOf(useAccountToday())
 
   const years = useMemo(() => {
     const result: number[] = []
@@ -138,57 +141,13 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
 
 // ─── Shortcuts ─────────────────────────────────────────────────────────────────
 
-function today() {
-  return new Date()
-}
-
-const SHORTCUTS: { key: string; getRange: () => [Date, Date] }[] = [
-  {
-    key: 'last30Days',
-    getRange: () => {
-      const to = today()
-      const from = new Date(to)
-      from.setDate(from.getDate() - 30)
-      return [from, to]
-    },
-  },
-  {
-    key: 'last365Days',
-    getRange: () => {
-      const to = today()
-      const from = new Date(to)
-      from.setFullYear(from.getFullYear() - 1)
-      return [from, to]
-    },
-  },
-  {
-    key: 'thisMonth',
-    getRange: () => {
-      const n = today()
-      return [new Date(n.getFullYear(), n.getMonth(), 1), new Date(n.getFullYear(), n.getMonth() + 1, 0)]
-    },
-  },
-  {
-    key: 'lastMonth',
-    getRange: () => {
-      const n = today()
-      return [new Date(n.getFullYear(), n.getMonth() - 1, 1), new Date(n.getFullYear(), n.getMonth(), 0)]
-    },
-  },
-  {
-    key: 'thisYear',
-    getRange: () => {
-      const y = today().getFullYear()
-      return [new Date(y, 0, 1), new Date(y, 11, 31)]
-    },
-  },
-  {
-    key: 'lastYear',
-    getRange: () => {
-      const y = today().getFullYear() - 1
-      return [new Date(y, 0, 1), new Date(y, 11, 31)]
-    },
-  },
+const SHORTCUTS: { key: string; preset: RangePreset }[] = [
+  { key: 'last30Days', preset: '30d' },
+  { key: 'last365Days', preset: '1y' },
+  { key: 'thisMonth', preset: 'thisMonth' },
+  { key: 'lastMonth', preset: 'lastMonth' },
+  { key: 'thisYear', preset: 'thisYear' },
+  { key: 'lastYear', preset: 'ly' },
 ]
 
 function formatDisplay(from: string, to: string, t: ReturnType<typeof useTranslation>['t'], locale: string): string {
@@ -212,6 +171,8 @@ interface DateRangePickerProps {
   /** Hide the picker's own trigger button — only the popover renders.
    *  Caller is responsible for mounting/unmounting the component to control visibility. */
   triggerless?: boolean
+  /** Side of the button the popover is anchored to on wide screens. */
+  align?: 'left' | 'right'
   /** Called when the popover closes (outside click, ESC, range completion).
    *  Lets a parent dismiss the wrapper. */
   onClose?: () => void
@@ -229,12 +190,14 @@ export default function DateRangePicker({
   onChange,
   defaultOpen,
   triggerless,
+  align = 'right',
   onClose,
 }: DateRangePickerProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
   const dateFnsLocale = dateFnsLocaleForLanguage(language)
+  const today = useAccountToday()
   const [open, setOpen] = useState(defaultOpen ?? false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -277,15 +240,23 @@ export default function DateRangePicker({
       )}
 
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-20 bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-800 flex">
+        <div
+          className={cn(
+            'z-50 flex flex-col bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-800',
+            // Next to the button there is only room on wide screens.
+            'fixed inset-x-2 bottom-2 mx-auto w-fit max-h-[85dvh] overflow-y-auto',
+            'xl:absolute xl:inset-x-auto xl:bottom-auto xl:top-full xl:mt-1 xl:mx-0 xl:w-max xl:z-20 xl:max-h-none xl:overflow-visible xl:flex-row',
+            align === 'left' ? 'xl:left-0' : 'xl:right-0',
+          )}
+        >
           {/* Shortcuts */}
-          <div className="flex flex-col justify-center gap-0.5 p-2 border-r border-neutral-100 dark:border-neutral-800 min-w-36">
+          <div className="flex flex-wrap justify-center gap-0.5 p-2 border-b border-neutral-100 dark:border-neutral-800 min-w-36 xl:flex-col xl:flex-nowrap xl:border-b-0 xl:border-r">
             {SHORTCUTS.map(s => (
               <button
                 key={s.key}
                 onClick={() => {
-                  const [f, t] = s.getRange()
-                  onChange(toLocalISO(f), toLocalISO(t))
+                  const { from, to } = presetToRange(s.preset, today)
+                  onChange(from, to)
                   setOpen(false)
                 }}
                 className="px-3 py-1.5 text-xs text-left rounded-lg text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors whitespace-nowrap"
@@ -299,6 +270,7 @@ export default function DateRangePicker({
           <DayPicker
             mode="range"
             numberOfMonths={2}
+            today={parseLocalISO(today)}
             selected={{
               from: dateFrom ? parseLocalISO(dateFrom) : undefined,
               to: dateTo ? parseLocalISO(dateTo) : undefined,
@@ -313,7 +285,7 @@ export default function DateRangePicker({
               // Hide default Nav arrows — our custom MonthYearCaption renders prev/next inline.
               Nav: HiddenNav,
             }}
-            className="p-3 text-sm"
+            className="p-3 text-sm [&_.rdp-months]:justify-center"
           />
         </div>
       )}

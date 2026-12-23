@@ -14,9 +14,8 @@ func (h *Handler) GetHRV(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, err := h.accountDates(r, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+	from, to, ok := h.accountDates(w, r, userID)
+	if !ok {
 		return
 	}
 
@@ -75,9 +74,8 @@ func (h *Handler) GetHRVCorrelation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, err := h.accountDates(r, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+	from, to, ok := h.accountDates(w, r, userID)
+	if !ok {
 		return
 	}
 
@@ -163,9 +161,8 @@ func (h *Handler) GetSleep(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, err := h.accountDates(r, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+	from, to, ok := h.accountDates(w, r, userID)
+	if !ok {
 		return
 	}
 
@@ -221,9 +218,8 @@ func (h *Handler) GetWeight(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, err := h.accountDates(r, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+	from, to, ok := h.accountDates(w, r, userID)
+	if !ok {
 		return
 	}
 
@@ -267,9 +263,12 @@ func (h *Handler) GetActivityGlucose(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := ParseFilters(r)
+	from, to, ok := h.accountDates(w, r, userID)
+	if !ok {
+		return
+	}
 
-	points, err := h.DB.GetActivityGlucose(r.Context(), userID, filter.From, filter.To)
+	points, err := h.DB.GetActivityGlucose(r.Context(), userID, from, to)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Glucose Query Failed",
 			err.Error(), r.URL.Path)
@@ -285,9 +284,8 @@ func (h *Handler) GetHealthMetrics(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to, err := h.accountDates(r, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+	from, to, ok := h.accountDates(w, r, userID)
+	if !ok {
 		return
 	}
 

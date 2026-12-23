@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { YearProgressionYearData } from '@/api/analytics'
 import type { MetricKey } from '@/hooks/useYearProgression'
+import { yearOf } from '@/lib/accountDay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useAccountToday } from '@/providers/UserProvider'
 
 const FIXED_METRIC_META: Partial<Record<MetricKey, { unit: string; factor: number; decimals: number }>> = {
   moving_time_s: { unit: 'h', factor: 1 / 3600, decimals: 1 },
@@ -116,9 +118,11 @@ export default function YearComparisonTable({
   metric,
   lockedDate,
   onLockedDateChange,
-  currentYear = new Date().getFullYear(),
+  currentYear: givenYear,
 }: YearComparisonTableProps) {
   const { t } = useTranslation()
+  const today = useAccountToday()
+  const currentYear = givenYear ?? yearOf(today)
   const unitFormatters = useUnitFormatters()
 
   const formatValue = (raw: number): string => {

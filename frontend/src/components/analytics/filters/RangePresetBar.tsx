@@ -1,19 +1,15 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import DateRangePicker from '@/components/DateRangePicker'
-import { toLocalISO } from '@/lib/dateUtils'
+import { presetToRange, type DateRange, type RangePreset } from '@/lib/accountDay'
 import { cn } from '@/lib/utils'
+import { useAccountToday } from '@/providers/UserProvider'
 
-export type PresetValue = '7d' | '30d' | '90d' | '180d' | '1y' | '365d' | 'all' | 'custom'
+export type PresetValue = RangePreset | 'custom'
 
 export interface Preset {
   value: PresetValue
   label?: string
-}
-
-export interface DateRange {
-  from: string
-  to: string
 }
 
 interface Props {
@@ -25,38 +21,9 @@ interface Props {
   dense?: boolean
 }
 
-export function presetToRange(value: PresetValue): DateRange {
-  const to = new Date()
-  const from = new Date()
-  switch (value) {
-    case '7d':
-      from.setDate(from.getDate() - 7)
-      break
-    case '30d':
-      from.setDate(from.getDate() - 30)
-      break
-    case '90d':
-      from.setDate(from.getDate() - 90)
-      break
-    case '180d':
-      from.setDate(from.getDate() - 180)
-      break
-    case '365d':
-      from.setDate(from.getDate() - 365)
-      break
-    case '1y':
-      from.setFullYear(from.getFullYear() - 1)
-      break
-    case 'all':
-      return { from: '0001-01-01', to: toLocalISO(to) }
-    case 'custom':
-      return { from: toLocalISO(from), to: toLocalISO(to) }
-  }
-  return { from: toLocalISO(from), to: toLocalISO(to) }
-}
-
 export default function RangePresetBar({ presets, value, onChange, dense }: Props) {
   const { t } = useTranslation()
+  const today = useAccountToday()
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [showPicker, setShowPicker] = useState(false)
@@ -75,7 +42,7 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
       return
     }
     setShowPicker(false)
-    onChange(presetToRange(preset.value), preset.value)
+    onChange(presetToRange(preset.value, today), preset.value)
   }
 
   function handleCustomChange(from: string, to: string) {
@@ -131,13 +98,14 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
 
           {showPicker && (
             // Render the picker popover directly — no intermediate "Zeitraum" trigger.
-            <div data-testid="date-range-picker-wrapper" className="absolute top-full mt-1 right-0 z-30">
+            <div data-testid="date-range-picker-wrapper" className="absolute top-full mt-1 left-0 z-50 xl:z-30">
               <DateRangePicker
                 dateFrom={customFrom}
                 dateTo={customTo}
                 onChange={handleCustomChange}
                 defaultOpen
                 triggerless
+                align="left"
                 onClose={() => setShowPicker(false)}
               />
             </div>

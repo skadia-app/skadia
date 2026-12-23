@@ -210,9 +210,8 @@ func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	from, to, err := h.accountDates(r, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+	from, to, ok := h.accountDates(w, r, userID)
+	if !ok {
 		return
 	}
 	splitBySport := r.URL.Query().Get("split_by_sport") == "true"

@@ -11,6 +11,7 @@ const userPrefs = vi.hoisted(() => ({ locale: 'de', units: 'metric' as 'metric' 
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => userPrefs,
+  useAccountToday: () => '2024-06-15',
 }))
 
 beforeEach(() => {
@@ -89,6 +90,11 @@ describe('YearComparisonTable — Δ calculations', () => {
     render(
       <YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />,
     )
+    expect(screen.getAllByText('Ø').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('takes the current year from the account', () => {
+    render(<YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex })} />)
     expect(screen.getAllByText('Ø').length).toBeGreaterThanOrEqual(1)
   })
 

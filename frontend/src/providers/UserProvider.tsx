@@ -5,6 +5,7 @@ import { getMe, updateMe, type MeData } from '@/api/auth'
 import { i18n, setLanguagePreference } from '@/i18n/i18n'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
+import { dayIn } from '@/lib/accountDay'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { invalidateGearReads } from '@/lib/queryKeys'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -144,4 +145,13 @@ export function useCurrentUserId(): string {
 /** Currency the account sets for new amounts, or undefined when the user chooses each time. */
 export function useAccountCurrency(): string | undefined {
   return useContext(UserContext)?.user?.currency ?? undefined
+}
+
+/**
+ * The current calendar day of the account, `YYYY-MM-DD`. The API counts days in
+ * the zone of the account, which can differ from the browser's. Without a
+ * UserProvider the browser's zone applies.
+ */
+export function useAccountToday(): string {
+  return dayIn(new Date(), useContext(UserContext)?.timezone)
 }

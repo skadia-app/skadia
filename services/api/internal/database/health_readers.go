@@ -23,8 +23,7 @@ type healthRows[T any] struct {
 // healthWindow selects the rows between two bounds, $2 and $3 of user $1.
 type healthWindow struct {
 	with, filter string
-	zoned        bool   // needs the account zone as $4
-	localDay     string // join that provides local_day, needs the account zone
+	localDay     string // join that provides local_day, needs the account zone as $4
 }
 
 // Treat date-only bounds as whole account days. Explicit instants retain
@@ -68,19 +67,16 @@ const healthDay = `to_char(calendar_date, 'YYYY-MM-DD')`
 var (
 	// dayWindow is for tables with one row per calendar day.
 	dayWindow = healthWindow{filter: `WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date`}
-	// instantWindow is for readings that count at their instant.
-	instantWindow = healthWindow{with: healthBounds, zoned: true,
-		filter: `CROSS JOIN bounds WHERE user_id = $1 AND measured_at_utc BETWEEN first_at AND last_at`}
 	// measurementWindow is for readings that count for the day of their
 	// measurement, see the SQL function health_local_day.
-	measurementWindow = healthWindow{with: measurementBounds, zoned: true, localDay: localDayJoin,
+	measurementWindow = healthWindow{with: measurementBounds, localDay: localDayJoin,
 		filter: `CROSS JOIN window_bounds` + localDayJoin + measurementFilter}
 )
 
 // between returns the rows from..to in ascending order.
 func (h healthRows[T]) between(ctx context.Context, db *DB, userID, from, to string) ([]T, error) {
 	args := []any{userID, from, to}
-	if h.window.zoned {
+	if h.window.localDay != "" {
 		zone, err := db.AccountTimeZone(ctx, userID)
 		if err != nil {
 			return nil, err
@@ -271,11 +267,11 @@ func (db *DB) GetLatestHealthTrainingLoad(ctx context.Context, userID string) (*
 }
 
 var stressRecords = healthRows[model.HealthStressSnapshot]{
-	table: "health_stress_snapshots", key: "measured_at_utc", window: instantWindow,
-	columns: `user_id, measured_at_utc, stress_level, source_type, extra_data, created_at`,
+	table: "health_stress_snapshots", key: "measured_at_utc", window: measurementWindow,
+	columns: `user_id, ` + localDay + `, measured_at_utc, stress_level, source_type, extra_data, created_at`,
 	fields: func(s *model.HealthStressSnapshot) []any {
 		return []any{
-			&s.UserID, &s.MeasuredAtUTC, &s.StressLevel, &s.SourceType, &s.ExtraData, &s.CreatedAt,
+			&s.UserID, &s.CalendarDate, &s.MeasuredAtUTC, &s.StressLevel, &s.SourceType, &s.ExtraData, &s.CreatedAt,
 		}
 	},
 }
@@ -289,11 +285,11 @@ func (db *DB) GetLatestHealthStress(ctx context.Context, userID string) (*model.
 }
 
 var spO2Records = healthRows[model.HealthSpO2Snapshot]{
-	table: "health_spo2_snapshots", key: "measured_at_utc", window: instantWindow,
-	columns: `user_id, measured_at_utc, spo2_pct, source_type, extra_data, confidence, created_at`,
+	table: "health_spo2_snapshots", key: "measured_at_utc", window: measurementWindow,
+	columns: `user_id, ` + localDay + `, measured_at_utc, spo2_pct, source_type, extra_data, confidence, created_at`,
 	fields: func(s *model.HealthSpO2Snapshot) []any {
 		return []any{
-			&s.UserID, &s.MeasuredAtUTC, &s.SpO2Pct, &s.SourceType, &s.ExtraData, &s.Confidence, &s.CreatedAt,
+			&s.UserID, &s.CalendarDate, &s.MeasuredAtUTC, &s.SpO2Pct, &s.SourceType, &s.ExtraData, &s.Confidence, &s.CreatedAt,
 		}
 	},
 }

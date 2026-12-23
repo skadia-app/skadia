@@ -238,6 +238,7 @@ type HealthTrainingLoad struct {
 type HealthStressSnapshot struct {
 	Origin        HealthOrigin `json:"-"`
 	UserID        string       `json:"user_id"`
+	CalendarDate  string       `json:"calendar_date,omitempty"` // day of the measurement, set on reading
 	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
 	StressLevel   *float64     `json:"stress_level"`
 	SourceType    string       `json:"source_type"`
@@ -249,6 +250,7 @@ type HealthStressSnapshot struct {
 type HealthSpO2Snapshot struct {
 	Origin        HealthOrigin `json:"-"`
 	UserID        string       `json:"user_id"`
+	CalendarDate  string       `json:"calendar_date,omitempty"` // day of the measurement, set on reading
 	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
 	SpO2Pct       *float64     `json:"spo2_pct"`
 	Confidence    *int16       `json:"confidence,omitempty"`

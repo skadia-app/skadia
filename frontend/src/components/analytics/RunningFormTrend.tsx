@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as echarts from 'echarts/core'
 import type { YAXisOption, LineSeriesOption } from 'echarts/types/dist/shared'
@@ -14,7 +14,8 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { fetchRunningFormBaseline, fetchRunningFormTrend } from '@/api/analytics'
 import { useECharts } from '@/hooks/useECharts'
-import { toLocalISO } from '@/lib/dateUtils'
+import { presetToRange, type DateRange } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { escapeHtml } from '@/lib/html'
 
@@ -33,24 +34,6 @@ type TimeRange = '3m' | '6m' | '1y' | 'all'
 
 const TIME_RANGES: TimeRange[] = ['3m', '6m', '1y', 'all']
 
-function getDateRange(range: TimeRange): { from: string | undefined; to: string | undefined } {
-  if (range === 'all') return { from: undefined, to: undefined }
-  const to = new Date()
-  const from = new Date()
-  switch (range) {
-    case '3m':
-      from.setMonth(from.getMonth() - 3)
-      break
-    case '6m':
-      from.setMonth(from.getMonth() - 6)
-      break
-    case '1y':
-      from.setFullYear(from.getFullYear() - 1)
-      break
-  }
-  return { from: toLocalISO(from), to: toLocalISO(to) }
-}
-
 function fmt(v: number | null | undefined, locale: string, decimals = 1): string {
   if (v == null) return '—'
   return new Intl.NumberFormat(locale, {
@@ -61,6 +44,7 @@ function fmt(v: number | null | undefined, locale: string, decimals = 1): string
 
 export default function RunningFormTrend() {
   const { t, i18n } = useTranslation()
+  const today = useAccountToday()
   const [range, setRange] = useState<TimeRange>('3m')
   const locale = i18n.language || FALLBACK_LANGUAGE
   const dutyFactorLabel = t('analyticsHealthInsights.runningForm.dutyFactor')
@@ -68,7 +52,7 @@ export default function RunningFormTrend() {
   const gctAsymmetryLabel = t('analyticsHealthInsights.runningForm.gctAsymmetryShort')
   const medianLabel = t('analyticsHealthInsights.common.median')
 
-  const { from, to } = useMemo(() => getDateRange(range), [range])
+  const { from, to }: Partial<DateRange> = range === 'all' ? {} : presetToRange(range, today)
 
   const { data: baseline, isLoading: baselineLoading } = useQuery({
     queryKey: ['running-form', 'baseline'],

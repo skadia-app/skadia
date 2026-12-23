@@ -19,7 +19,7 @@ vi.mock('@/api/auth', () => ({
   updateMe: authMock.updateMe,
 }))
 
-import { UserProvider, useUser } from './UserProvider'
+import { UserProvider, useAccountToday, useUser } from './UserProvider'
 
 const baseUser = {
   user_id: 'user-1',
@@ -203,5 +203,17 @@ describe('UserProvider preferences', () => {
       expect(queryClient.getQueryState(['calendar-pmc', '2026-01-01', '2026-01-31'])?.isInvalidated).toBe(true)
     })
     expect(authMock.getMe).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes the current day from the zone of the account', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-15T11:30:00Z') })
+    try {
+      authMock.getMe.mockResolvedValue({ ...baseUser, timezone: 'Pacific/Kiritimati' })
+      const Today = () => <p>{useAccountToday()}</p>
+      renderProvider(<Today />)
+      expect(await screen.findByText('2026-06-16')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

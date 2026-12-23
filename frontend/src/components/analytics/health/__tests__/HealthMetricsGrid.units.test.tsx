@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mocks.userPrefs,
+  useAccountToday: () => '2026-06-15',
 }))
 
 vi.mock('@/hooks/useECharts', async () => {

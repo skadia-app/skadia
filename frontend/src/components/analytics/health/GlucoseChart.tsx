@@ -46,7 +46,7 @@ export default function GlucoseChart() {
       if (!data || data.length === 0) return { series: [] }
 
       const points = data.map(p => ({
-        value: [p.started_at.split('T')[0], Math.round(p.avg_glucose * 10) / 10] as [string, number],
+        value: [p.calendar_date, Math.round(p.avg_glucose * 10) / 10] as [string, number],
         itemStyle: { color: glucoseColor(p.avg_glucose) },
       }))
 

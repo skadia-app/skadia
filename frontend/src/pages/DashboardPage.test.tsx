@@ -17,6 +17,7 @@ vi.mock('@/api/activities', () => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => userPrefs,
+  useAccountToday: () => '2026-06-15',
 }))
 
 vi.mock('@/api/gear', () => ({

@@ -34,6 +34,7 @@ const mockUserPrefs = vi.hoisted(() => ({ locale: 'en', units: 'imperial' }))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
+  useAccountToday: () => '2026-06-15',
 }))
 
 const mockFetchWeightAnalysis = vi.fn()

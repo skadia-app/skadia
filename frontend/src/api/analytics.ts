@@ -328,6 +328,7 @@ export interface CorrelationInsight {
 
 export interface HealthStressEntry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   stress_level: number | null
   source_type: string
@@ -336,6 +337,7 @@ export interface HealthStressEntry {
 
 export interface HealthSpO2Entry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   spo2_pct: number | null
   source_type: string
@@ -529,6 +531,7 @@ export async function fetchHealthFitnessAge(from: string, to: string): Promise<H
 
 export interface ActivityGlucosePoint {
   activity_id: string
+  calendar_date: string
   started_at: string
   avg_glucose: number
 }

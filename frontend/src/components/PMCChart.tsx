@@ -14,7 +14,8 @@ import {
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { fetchPMC } from '@/api/stats'
-import { toLocalISO } from '@/lib/dateUtils'
+import { presetToRange, yearOf } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import type { PMCDataPoint } from '@/api/stats'
 import { useECharts } from '@/hooks/useECharts'
 import { escapeHtml } from '@/lib/html'
@@ -42,45 +43,11 @@ const rangeLabels: Record<TimeRange, string> = {
   all: 'analyticsPmc.rangeLabels.all',
 }
 
-function getDateRange(range: TimeRange): { from: string; to: string } {
-  if (range === 'ly') {
-    const year = new Date().getFullYear() - 1
-    return { from: `${year}-01-01`, to: `${year}-12-31` }
-  }
-  const to = new Date()
-  const from = new Date()
-  switch (range) {
-    case '1m':
-      from.setMonth(from.getMonth() - 1)
-      break
-    case '3m':
-      from.setMonth(from.getMonth() - 3)
-      break
-    case '6m':
-      from.setMonth(from.getMonth() - 6)
-      break
-    case '1y':
-      from.setFullYear(from.getFullYear() - 1)
-      break
-    case 'all':
-      return { from: '0001-01-01', to: toLocalISO(to) }
-  }
-  return {
-    from: toLocalISO(from),
-    to: toLocalISO(to),
-  }
-}
-
 export default function PMCChart() {
   const { t } = useTranslation()
   const [range, setRange] = useState<TimeRange | null>('3m')
-  const today = toLocalISO(new Date())
-  const threeMonthsAgo = (() => {
-    const d = new Date()
-    d.setMonth(d.getMonth() - 3)
-    return toLocalISO(d)
-  })()
-  const [dateFrom, setDateFrom] = useState(threeMonthsAgo)
+  const today = useAccountToday()
+  const [dateFrom, setDateFrom] = useState(() => presetToRange('3m', today).from)
   const [dateTo, setDateTo] = useState(today)
   const [isZoomed, setIsZoomed] = useState(false)
   const chartInstanceRef = useRef<echarts.ECharts | null>(null)
@@ -88,7 +55,7 @@ export default function PMCChart() {
   // When a preset range is selected, update the date fields to match
   const handleRangeClick = (r: TimeRange) => {
     setRange(r)
-    const { from, to } = getDateRange(r)
+    const { from, to } = presetToRange(r, today)
     setDateFrom(from)
     setDateTo(to)
   }
@@ -106,10 +73,10 @@ export default function PMCChart() {
   // Compute from/to: if a preset is active use it, otherwise use date fields
   const { from, to } = useMemo(() => {
     if (range !== null) {
-      return getDateRange(range)
+      return presetToRange(range, today)
     }
     return { from: dateFrom, to: dateTo }
-  }, [range, dateFrom, dateTo])
+  }, [range, dateFrom, dateTo, today])
 
   const {
     data: pmcData,
@@ -348,7 +315,7 @@ export default function PMCChart() {
               <button
                 key={r}
                 onClick={() => handleRangeClick(r)}
-                title={t(`analyticsPmc.rangeTooltips.${r}`, { year: new Date().getFullYear() - 1 })}
+                title={t(`analyticsPmc.rangeTooltips.${r}`, { year: yearOf(today) - 1 })}
                 className={
                   r === range
                     ? 'cursor-pointer px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium'

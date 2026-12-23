@@ -57,6 +57,7 @@ vi.mock('@/components/analytics/ChangepointMarkers', () => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'de', units: 'metric' }),
+  useAccountToday: () => '2026-06-15',
 }))
 
 // ── API mocks ─────────────────────────────────────────────────────────────────
@@ -78,7 +79,6 @@ vi.mock('@/api/analytics', () => ({
 
 import HealthTab from '../HealthTab'
 import * as analytics from '@/api/analytics'
-import { presetToRange } from '@/components/analytics/filters/RangePresetBar'
 
 const chartsWithParams = {
   hrv: vi.mocked(analytics.fetchHRVAnalysis),
@@ -132,16 +132,16 @@ describe('HealthTab range', () => {
   })
 
   it('has one picker that sets the range of every chart', async () => {
-    await waitFor(() => expect(requestedRanges()).toEqual(everyChart(presetToRange('30d'))))
+    await waitFor(() => expect(requestedRanges()).toEqual(everyChart({ from: '2026-05-16', to: '2026-06-15' })))
     fireEvent.click(screen.getByRole('button', { name: 'Letzte 7 Tage' }))
-    await waitFor(() => expect(requestedRanges()).toEqual(everyChart(presetToRange('7d'))))
+    await waitFor(() => expect(requestedRanges()).toEqual(everyChart({ from: '2026-06-08', to: '2026-06-15' })))
     expect(screen.getAllByRole('button', { name: /Tage|Jahr/ })).toHaveLength(4)
   })
 
   it('keeps the latest values when the range changes', async () => {
     await waitFor(() => expect(analytics.fetchHealthMetrics).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: '90 Tage' }))
-    await waitFor(() => expect(requestedRanges()).toEqual(everyChart(presetToRange('90d'))))
+    await waitFor(() => expect(requestedRanges()).toEqual(everyChart({ from: '2026-03-17', to: '2026-06-15' })))
     expect(analytics.fetchHealthMetrics).toHaveBeenCalledTimes(1)
   })
 
