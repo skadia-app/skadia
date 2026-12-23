@@ -780,7 +780,7 @@ func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
 
 	// Import gear handoff and deferred import rule writes must also preserve
 	// source='fusion' and leave totals intact once finalized.
-	if err := db.BeginRuleGearImport(ctx, owner, fusionActivity, ruleGear); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, fusionActivity, RecordedGear{Items: []string{ruleGear}}); err != nil {
 		t.Fatalf("BeginRuleGearImport fusion: %v", err)
 	}
 	changed, err = db.ApplyImportGearChange(ctx, owner, fusionActivity, ruleGear)

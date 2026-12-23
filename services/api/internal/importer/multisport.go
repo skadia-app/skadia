@@ -25,6 +25,7 @@ type MultisportResult struct {
 	Completed     bool // finished the first import of this recording, which had been interrupted
 	Status        string
 	Children      []*ActivityResult
+	Gear          model.GearOutcome // of the recording and all its legs
 }
 
 // MultisportSessionHash identifies a leg by its position in the parsed FIT,
@@ -33,21 +34,26 @@ func MultisportSessionHash(fileHash string, index int) string {
 	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d", fileHash, index)))
 }
 
-// recordingGear returns the gear of a recording kept as one activity: its own,
-// or that of all legs if only they name any.
+// recordingGear returns the gear of a recording kept as one activity: its own
+// and that of all legs.
 func recordingGear(meta ImportMetadata, sessions []*model.ActivityData) *model.ActivityData {
-	gear := &model.ActivityData{ImportGearIDs: meta.ImportGearIDs, ImportGearUnavailable: meta.ImportGearUnavailable}
-	if len(meta.ImportGearIDs) != 0 {
-		return gear
-	}
-	for _, leg := range sessions {
-		for _, id := range leg.ImportGearIDs {
-			if !slices.Contains(gear.ImportGearIDs, id) {
-				gear.ImportGearIDs = append(gear.ImportGearIDs, id)
+	gear := &model.ActivityData{}
+	add := func(ids *[]string, more []string) {
+		for _, id := range more {
+			if !slices.Contains(*ids, id) {
+				*ids = append(*ids, id)
 			}
 		}
-		gear.ImportGearUnavailable = gear.ImportGearUnavailable || leg.ImportGearUnavailable
 	}
+	add(&gear.ImportGearIDs, meta.ImportGearIDs)
+	add(&gear.ImportGearCandidates, meta.ImportGearCandidates)
+	unavailable := meta.ImportGearUnavailable
+	for _, leg := range sessions {
+		add(&gear.ImportGearIDs, leg.ImportGearIDs)
+		add(&gear.ImportGearCandidates, leg.ImportGearCandidates)
+		unavailable = unavailable || leg.ImportGearUnavailable
+	}
+	gear.ImportGearUnavailable = unavailable && len(gear.ImportGearIDs) == 0
 	return gear
 }
 
@@ -219,10 +225,12 @@ func (s *Service) ProcessMultisport(
 	if parent.SportType != "multisport" {
 		// Re-uploading a legacy merged recording must not change its shape
 		// or apply an individual leg over the stored activity.
-		if !resuming && meta.ConflictStrategy == StrategySkip {
-			return result, nil
-		}
 		gear := recordingGear(meta, sessions)
+		if !resuming && meta.ConflictStrategy == StrategySkip {
+			err := s.offerRecordedGear(ctx, userID, parent.ID, gear)
+			result.Gear = gear.ImportGearOutcome
+			return result, err
+		}
 		if !resuming && meta.ConflictStrategy != StrategyReplaceAll && parent.FileHash != nil && *parent.FileHash == fileHash {
 			unlock, err := s.acquirePostProcessLocks(ctx, parent.ID)
 			if err != nil {
@@ -233,7 +241,7 @@ func (s *Service) ProcessMultisport(
 			if err != nil {
 				return nil, err
 			}
-			result.Status = activity.Status
+			result.Status, result.Gear = activity.Status, gear.ImportGearOutcome
 			return result, nil
 		}
 		merged, err := fitimport.ParseMultiSessionFITForReprocess(fileBytes, filename)
@@ -245,12 +253,14 @@ func (s *Service) ProcessMultisport(
 		}
 		merged[0].FileHash = fileHash
 		merged[0].ImportGearIDs = gear.ImportGearIDs
+		merged[0].ImportGearCandidates = gear.ImportGearCandidates
 		merged[0].ImportGearUnavailable = gear.ImportGearUnavailable
 		if !resuming && meta.ConflictStrategy != StrategyReplaceAll {
 			activity, err := s.enrichRecordingPart(ctx, userID, parent.ID, nil, merged[0], meta)
 			if err != nil {
 				return nil, fmt.Errorf("enrich merged recording: %w", err)
 			}
+			result.Gear = merged[0].ImportGearOutcome
 			if activity.Status != "skipped" {
 				result.Status = activity.Status
 			}
@@ -274,7 +284,7 @@ func (s *Service) ProcessMultisport(
 				return nil, err
 			}
 		}
-		result.Status = act.Status
+		result.Status, result.Gear = act.Status, merged[0].ImportGearOutcome
 		return result, nil
 	}
 	if parent.FileHash == nil || *parent.FileHash == "" {
@@ -368,18 +378,6 @@ func (s *Service) ProcessMultisport(
 			return nil, err
 		}
 	}
-	if !result.ParentCreated {
-		// Gear on the recording as a whole already covers the legs.
-		covered, _, err := s.DB.RecordingGearAssigned(ctx, userID, parent.ID)
-		if err != nil {
-			return nil, err
-		}
-		if covered {
-			for _, leg := range sessions {
-				leg.ImportGearIDs, leg.ImportGearUnavailable = nil, false
-			}
-		}
-	}
 	childCtx := database.WithDeferredParentMetrics(ctx, parent.ID)
 	childMeta := ImportMetadata{
 		ParentID:              parent.ID,
@@ -430,6 +428,7 @@ func (s *Service) ProcessMultisport(
 			}
 		}
 		result.Children = append(result.Children, child)
+		result.Gear.Add(data.ImportGearOutcome)
 		if !result.ParentCreated && child.Status != "skipped" {
 			result.Status = "enriched"
 			if child.Status == "replaced" {
@@ -450,30 +449,35 @@ func (s *Service) ProcessMultisport(
 	for _, child := range result.Children {
 		processParent = processParent || child.ShouldPostProcess()
 	}
+	gear := &model.ActivityData{ImportGearIDs: meta.ImportGearIDs, ImportGearCandidates: meta.ImportGearCandidates}
 	if !mayChange && !processParent && result.Status == "skipped" {
-		return result, nil
+		err := s.offerRecordedGear(ctx, userID, parent.ID, gear)
+		result.Gear.Add(gear.ImportGearOutcome)
+		return result, err
 	}
 	unlockParent, err := s.acquirePostProcessLocks(ctx, parent.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer unlockParent()
-	gearIDs := meta.ImportGearIDs
-	if !result.ParentCreated && len(gearIDs) != 0 {
+	// An import that is being completed gets the gear it would have got at once.
+	withLegs := result.ParentCreated || resuming
+	gearIDs := gear.ImportGearIDs
+	if !withLegs && result.Status != "replaced" && len(gearIDs) != 0 {
 		// As with a single activity, only a replacement adds to a gear list.
-		// Gear on a leg is not repeated on the recording as a whole. An import
-		// that is being completed gets the gear it would have got at once.
-		recording, legs, err := s.DB.RecordingGearAssigned(ctx, userID, parent.ID)
+		assigned, err := s.DB.HasActivityGear(ctx, userID, parent.ID)
 		if err != nil {
 			return nil, err
 		}
-		if !resuming && (legs || (recording && result.Status != "replaced")) {
+		if assigned {
 			gearIDs = nil
 		}
 	}
-	if err := s.DB.BeginRuleGearImport(ctx, userID, parent.ID, gearIDs...); err != nil {
+	outcome, err := s.DB.BeginRuleGearImport(ctx, userID, parent.ID, database.RecordedGear{Items: gearIDs, WithLegs: withLegs})
+	if err != nil {
 		return nil, err
 	}
+	result.Gear.Add(outcome)
 	gearFinished := false
 	defer func() {
 		if !gearFinished {
@@ -524,6 +528,10 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("finish multisport import: %w", err)
 		}
 	}
+	if err := s.offerOpenGear(ctx, userID, parent.ID, gear, withLegs); err != nil {
+		return nil, err
+	}
+	result.Gear.Add(gear.ImportGearOutcome)
 	if err := s.DB.FinishRuleGearImport(ctx, userID, parent.ID, result.ParentCreated); err != nil {
 		return nil, err
 	}

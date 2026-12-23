@@ -173,6 +173,23 @@ func addSecondaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gear
 	return id, added, err
 }
 
+// findGearAssignmentTx returns the assignment of the item, primary first, or
+// only one with onlyRole if that is set. It fails with pgx.ErrNoRows.
+func findGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, onlyRole string) (id string, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT id::text FROM activity_gear_assignments
+		WHERE user_id=$1 AND activity_id=$2 AND gear_id=$3 AND ($4='' OR role_key=$4)
+		ORDER BY (role_key='primary') DESC, created_at, id LIMIT 1`, userID, activityID, gearID, onlyRole).Scan(&id)
+	return id, err
+}
+
+func insertGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, role, source string) (id string, err error) {
+	err = tx.QueryRow(ctx, `
+		INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source, quantity)
+		VALUES ($1, $2, $3, $4, $5, 1) RETURNING id::text`, userID, activityID, gearID, role, source).Scan(&id)
+	return id, err
+}
+
 func confirmGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, id string) error {
 	_, err := tx.Exec(ctx, `UPDATE activity_gear_assignments SET source='user', updated_at=now()
 		WHERE user_id=$1 AND activity_id=$2 AND id=$3`, userID, activityID, id)

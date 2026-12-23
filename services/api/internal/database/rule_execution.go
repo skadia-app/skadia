@@ -232,16 +232,19 @@ func (db *DB) RenewRuleGearHandoff(ctx context.Context, userID, activityID, hash
 
 // BeginRuleGearImport transfers protection to the caller's postprocess lock.
 // If a late caller lost its handoff, registerGear collects current gear again.
-// Empty gear IDs are ignored.
-func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID string, importedGearIDs ...string) error {
-	importedGearIDs = slices.DeleteFunc(slices.Clone(importedGearIDs), func(id string) bool { return id == "" })
-	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		if err := registerGear(ctx, tx, userID, activityID, importedGearIDs); err != nil {
+// The recorded gear is settled in the same transaction. Empty gear IDs are
+// ignored, and candidates are left to OfferOpenGear.
+func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID string, gear RecordedGear) (outcome model.GearOutcome, err error) {
+	gear.Items = slices.DeleteFunc(slices.Clone(gear.Items), func(id string) bool { return id == "" })
+	gear.Candidates = nil
+	err = db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if err := registerGear(ctx, tx, userID, activityID, gear.Items); err != nil {
 			return err
 		}
-		_, err := linkImportedGearTx(ctx, tx, userID, activityID, importedGearIDs)
+		outcome, err = settleRecordedGearTx(ctx, tx, userID, activityID, gear, linkRecordedGear)
 		return err
 	})
+	return outcome, err
 }
 
 func registerGear(ctx context.Context, tx pgx.Tx, userID, activityID string, extra []string) error {

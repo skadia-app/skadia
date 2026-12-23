@@ -1369,7 +1369,7 @@ func TestGearImportWaitsForFinalUsageAndClaimsOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer release()
-		if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+		if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{}); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
@@ -1415,7 +1415,7 @@ func TestGearImportChangesBothTotalsAndProtectsManualAssignment(t *testing.T) {
 			}
 		}
 	}
-	if err := db.BeginRuleGearImport(ctx, owner, id, b); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{Items: []string{b}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.FinishRuleGearImport(ctx, owner, id, false); err != nil {
@@ -1425,7 +1425,7 @@ func TestGearImportChangesBothTotalsAndProtectsManualAssignment(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE activity_gear_assignments SET source='import' WHERE user_id=$1 AND activity_id=$2`, owner, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.BeginRuleGearImport(ctx, owner, id, b); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{Items: []string{b}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.RefreshDirectGearUsage(ctx, owner, []string{a, b}); err != nil {
@@ -1463,7 +1463,7 @@ func TestGearConcurrentCompletionWithDirectAssignment(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer release()
-		if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+		if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{}); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, id)
@@ -1573,7 +1573,7 @@ func TestGearImportLostWorkerReleasesUsageWithoutDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if err := db.BeginRuleGearImport(ctx, owner, id, ""); err != nil {
+	if _, err := db.BeginRuleGearImport(ctx, owner, id, RecordedGear{}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(pending bool, distance float64, deliveries int) {

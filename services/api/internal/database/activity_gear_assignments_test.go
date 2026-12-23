@@ -1124,7 +1124,7 @@ func TestImportedGearJoinsProtectedPrimary(t *testing.T) {
 			}
 			run := func(gearIDs ...string) {
 				t.Helper()
-				if err := db.BeginRuleGearImport(ctx, user, id, gearIDs...); err != nil {
+				if _, err := db.BeginRuleGearImport(ctx, user, id, RecordedGear{Items: gearIDs}); err != nil {
 					t.Fatal(err)
 				}
 				if err := db.FinishRuleGearImport(ctx, user, id, false); err != nil {
@@ -1174,7 +1174,7 @@ func TestImportedAdditionalGearKeepsPrimaryAndCountsOnce(t *testing.T) {
 		t.Helper()
 		// The primary and a repeated item must not add further rows.
 		for range 2 {
-			if err := db.BeginRuleGearImport(ctx, user, id, bike, second, shoes, bike, shoes, foreign); err != nil {
+			if _, err := db.BeginRuleGearImport(ctx, user, id, RecordedGear{Items: []string{bike, second, shoes, bike, shoes, foreign}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.FinishRuleGearImport(ctx, user, id, false); err != nil {
@@ -1215,11 +1215,11 @@ func TestBackfillActivityGearIgnoresDeletedPrimary(t *testing.T) {
 	if _, err := db.DeleteGear(ctx, user, ids[0]); err != nil {
 		t.Fatal(err)
 	}
-	if linked, err := db.BackfillActivityGear(ctx, user, id, ids[:1]); err != nil || linked {
-		t.Fatalf("only deleted gear: linked=%v err=%v", linked, err)
+	if gear, err := db.BackfillActivityGear(ctx, user, id, ids[:1]); err != nil || gear.Linked {
+		t.Fatalf("only deleted gear: linked=%v err=%v", gear.Linked, err)
 	}
-	if linked, err := db.BackfillActivityGear(ctx, user, id, ids); err != nil || !linked {
-		t.Fatalf("linked=%v err=%v", linked, err)
+	if gear, err := db.BackfillActivityGear(ctx, user, id, ids); err != nil || !gear.Linked {
+		t.Fatalf("linked=%v err=%v", gear.Linked, err)
 	}
 	assertGearRoles(t, db, user, id, map[string]string{ids[1]: "primary", ids[2]: secondaryActivityGearRole("helmet")})
 	assertGearActivities(t, db, map[string]int{ids[1]: 1, ids[2]: 1})
@@ -1234,8 +1234,8 @@ func TestAddGearAfterBackfillKeepsOneAssignment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if linked, err := db.BackfillActivityGear(ctx, user, id, []string{item.ID}); err != nil || !linked {
-		t.Fatalf("linked=%v err=%v", linked, err)
+	if gear, err := db.BackfillActivityGear(ctx, user, id, []string{item.ID}); err != nil || !gear.Linked {
+		t.Fatalf("linked=%v err=%v", gear.Linked, err)
 	}
 	if _, err := db.AddActivityGearAssignment(ctx, user, id, item.ID, ""); err != nil {
 		t.Fatal(err)
@@ -1259,28 +1259,39 @@ func TestBackfillActivityGearCountsMultisportOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic shoes", Type: "shoes"})
+	other, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Other synthetic bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shoes, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic shoes", Type: "shoes"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	backfill := func(id, gearID string, want bool) {
 		t.Helper()
-		if linked, err := db.BackfillActivityGear(ctx, user, id, []string{gearID}); err != nil || linked != want {
-			t.Fatalf("linked=%v err=%v, want %v", linked, err, want)
+		if gear, err := db.BackfillActivityGear(ctx, user, id, []string{gearID}); err != nil || gear.Linked != want {
+			t.Fatalf("linked=%v err=%v, want %v", gear.Linked, err, want)
 		}
 	}
 	backfill(parent, item.ID, false)
 	assertGearRoles(t, db, user, parent, nil)
 
-	// Gear on the whole recording already covers the legs.
+	// A bike on the whole recording already covers the legs.
 	if _, err := db.AddActivityGearAssignment(ctx, user, parent, other.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	backfill(leg, item.ID, false)
-	assertGearRoles(t, db, user, leg, nil)
+	for _, id := range []string{item.ID, other.ID} {
+		backfill(leg, id, false)
+		assertGearRoles(t, db, user, leg, nil)
+	}
 	if _, err := db.Pool.Exec(ctx, `DELETE FROM activity_gear_assignments WHERE activity_id=$1`, parent); err != nil {
 		t.Fatal(err)
 	}
+	// Unlike gear does not keep a leg from getting its own.
+	if _, err := db.AddActivityGearAssignment(ctx, user, parent, shoes.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	backfill(leg, shoes.ID, false)
 	backfill(leg, item.ID, true)
 	assertGearRoles(t, db, user, leg, map[string]string{item.ID: "primary"})
 }
