@@ -11863,7 +11863,6 @@
         "gear_not_copied": "The gear was not copied. Assign it to the activity yourself.",
         "gear_unavailable": "The gear was not copied: it was in storage or retired when the activity started, or its history is unclear. Check it in the workshop.",
         "tags_incomplete": "Not all tags were copied. Check the tags of the activity.",
-        "tags_outdated": "The tags may not be shown or filtered correctly everywhere. Check the tags of the activity.",
         "values_not_updated": "Some values still come from the main source because they could not be recalculated.",
         "details_incomplete": "Some details from the other sources are missing.",
         "elevation_approximate": "The elevation could not be recalculated and may be inaccurate.",

@@ -10,7 +10,6 @@ const WARNING_CODES = new Set([
   'gear_not_copied',
   'gear_unavailable',
   'tags_incomplete',
-  'tags_outdated',
   'values_not_updated',
   'details_incomplete',
   'elevation_approximate',

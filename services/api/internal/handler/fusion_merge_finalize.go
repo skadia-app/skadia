@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -77,7 +79,7 @@ func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalize
 // applyFusionTxExtras returns warnings in response order and the totals
 // to store once the time window and memberships are final. Any error
 // requires rolling back the transaction, including all related rows.
-func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, p fusionFinalizeParams) ([]fusionWarning, *database.FileTotals, error) {
+func (h *Handler) applyFusionTxExtras(ctx context.Context, tx pgx.Tx, p fusionFinalizeParams) ([]fusionWarning, *database.FileTotals, error) {
 	warnings, err := h.applyFusionSelections(ctx, tx, p)
 	if err != nil {
 		return nil, nil, err
@@ -116,77 +118,59 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 
 // Carry rejected lifts to the same timestamps on the unified timeline so
 // enrichment can suppress them. Segment efforts are rebuilt for the new
-// recording. Isolate the insert with a savepoint so a failed copy can
-// still be followed by the required audit entry.
-func copyFusionLiftRejections(ctx context.Context, tx database.Querier, p fusionFinalizeParams) (*fusionWarning, error) {
-	warning := &fusionWarning{
-		Code:    "lifts_may_return",
-		Message: "soft-rejected lift candidates could not be copied — previously rejected lifts may reappear after merge",
-	}
-
+// recording.
+func copyFusionLiftRejections(ctx context.Context, tx pgx.Tx, p fusionFinalizeParams) (*fusionWarning, error) {
 	// Two sources can have the same start time but different end times.
 	// Count eligible rows to detect conflicts that drop a rejection.
-	var sourceCount int64
-	if err := tx.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM activity_lift_candidates alc
-		JOIN activities a ON a.id = alc.activity_id
-		WHERE alc.activity_id = ANY($1)
-		  AND alc.rejected_by_user = true
-		  AND a.user_id = $2
-	`, p.allSourceIDs, p.userID).Scan(&sourceCount); err != nil {
-		slog.Warn("fusion-merge: could not count source soft-rejected lift candidates",
-			"action", "fusion_merge_lift_soft_reject_count_nonfatal",
-			"merged_id", p.merged.ID, "error", err)
-		// Non-fatal — proceed without the count check.
-		sourceCount = -1
-	}
-
-	if _, err := tx.Exec(ctx, "SAVEPOINT lift_reject_copy"); err != nil {
-		slog.Warn("fusion-merge: SAVEPOINT lift_reject_copy failed, skipping soft-rejected candidate copy",
-			"action", "fusion_merge_lift_soft_reject_savepoint_failed",
-			"merged_id", p.merged.ID, "error", err)
-		return warning, nil
-	}
-	tag, insertErr := tx.Exec(ctx, `
-		INSERT INTO activity_lift_candidates
-			(activity_id, started_at, ended_at, duration_s, ascent_m, descent_m,
-			 distance_m, confidence, confirmed, source, rejected_by_user, segment_effort_id)
-		SELECT
-			$1,
-			alc.started_at,
-			alc.ended_at,
-			alc.duration_s,
-			alc.ascent_m,
-			alc.descent_m,
-			alc.distance_m,
-			alc.confidence,
-			false,
-			alc.source,
-			true,
-			NULL
-		FROM activity_lift_candidates alc
-		JOIN activities a ON a.id = alc.activity_id
-		WHERE alc.activity_id = ANY($2)
-		  AND alc.rejected_by_user = true
-		  AND a.user_id = $3
-		ON CONFLICT (activity_id, started_at) DO NOTHING
-	`, p.merged.ID, p.allSourceIDs, p.userID)
-	if insertErr != nil {
-		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT lift_reject_copy"); err != nil {
-			return nil, fmt.Errorf("ROLLBACK TO SAVEPOINT lift_reject_copy after copy failure: %w (original: %v)", err, insertErr)
+	var sourceCount, inserted int64
+	ok, err := optionalFusionStep(ctx, tx, "fusion_merge_lift_soft_reject_copy_nonfatal", func(sp pgx.Tx) error {
+		if err := sp.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM activity_lift_candidates alc
+			JOIN activities a ON a.id = alc.activity_id
+			WHERE alc.activity_id = ANY($1)
+			  AND alc.rejected_by_user = true
+			  AND a.user_id = $2
+		`, p.allSourceIDs, p.userID).Scan(&sourceCount); err != nil {
+			return fmt.Errorf("count rejected lifts: %w", err)
 		}
-		slog.Warn("fusion-merge: copy source soft-rejected lift candidates failed, rolled back to savepoint",
-			"action", "fusion_merge_lift_soft_reject_copy_nonfatal",
-			"merged_id", p.merged.ID, "error", insertErr)
-		return warning, nil
+		tag, err := sp.Exec(ctx, `
+			INSERT INTO activity_lift_candidates
+				(activity_id, started_at, ended_at, duration_s, ascent_m, descent_m,
+				 distance_m, confidence, confirmed, source, rejected_by_user, segment_effort_id)
+			SELECT
+				$1,
+				alc.started_at,
+				alc.ended_at,
+				alc.duration_s,
+				alc.ascent_m,
+				alc.descent_m,
+				alc.distance_m,
+				alc.confidence,
+				false,
+				alc.source,
+				true,
+				NULL
+			FROM activity_lift_candidates alc
+			JOIN activities a ON a.id = alc.activity_id
+			WHERE alc.activity_id = ANY($2)
+			  AND alc.rejected_by_user = true
+			  AND a.user_id = $3
+			ON CONFLICT (activity_id, started_at) DO NOTHING
+		`, p.merged.ID, p.allSourceIDs, p.userID)
+		inserted = tag.RowsAffected()
+		return err
+	}, "merged_id", p.merged.ID)
+	if err != nil {
+		return nil, fmt.Errorf("copy rejected lifts: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT lift_reject_copy"); err != nil {
-		slog.Warn("fusion-merge: RELEASE SAVEPOINT lift_reject_copy failed",
-			"action", "fusion_merge_lift_soft_reject_release_nonfatal",
-			"merged_id", p.merged.ID, "error", err)
+	if !ok {
+		return &fusionWarning{
+			Code:    "lifts_may_return",
+			Message: "soft-rejected lift candidates could not be copied — previously rejected lifts may reappear after merge",
+		}, nil
 	}
-	if inserted := tag.RowsAffected(); sourceCount >= 0 && inserted < sourceCount {
+	if inserted < sourceCount {
 		slog.Warn("fusion-merge: soft-rejected lift candidate copy: ON CONFLICT dropped rows",
 			"action", "fusion_merge_lift_soft_reject_copy_conflict_drop",
 			"merged_id", p.merged.ID,

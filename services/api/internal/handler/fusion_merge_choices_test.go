@@ -312,34 +312,6 @@ func TestFusionMergeGearChoices(t *testing.T) {
 			})
 		}
 	})
-
-	t.Run("copy_failure_savepoint_keeps_tx_usable", func(t *testing.T) {
-		ctx := t.Context()
-		meta := insertMinimalActivity(t, h.DB, user)
-
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback(ctx) //nolint:errcheck
-
-		merged, err := createMergedActivity(ctx, tx, &model.Activity{ID: meta})
-		if err != nil {
-			t.Fatal(err)
-		}
-		// A nonexistent gear UUID triggers a real PostgreSQL error inside
-		// SetPrimaryGearForActivityTx. The savepoint must roll back cleanly so
-		// subsequent SQL in the same transaction does not hit SQLSTATE 25P02.
-		nonexistentGear := uuid.New().String()
-		warning := h.copyGearIfPresent(ctx, tx, merged.ID, meta, &nonexistentGear)
-		if warning == nil || warning.Code != "gear_not_copied" {
-			t.Fatalf("expected gear warning on real DB failure, got %v", warning)
-		}
-		var one int
-		if err := tx.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil || one != 1 {
-			t.Fatalf("transaction aborted after copyGearIfPresent error: one=%d err=%v", one, err)
-		}
-	})
 }
 
 func TestFusionMerge_GearSourceHTTP(t *testing.T) {

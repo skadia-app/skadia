@@ -469,7 +469,8 @@ func TestActivitiesImporterPreservesManualAndOtherPlatformSportAndDeduplicatesCo
 	if _, err := db.ResolveSportConflict(ctx, stravaAutoID, userID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.ResolveImportQueueByActivity(ctx, userID, stravaAutoID); err != nil {
+	if _, err := db.Pool.Exec(ctx, `UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
+		WHERE user_id = $1 AND metadata->>'activity_id' = $2`, userID, stravaAutoID); err != nil {
 		t.Fatal(err)
 	}
 	runImport(importer.StrategyEnrichMissing)

@@ -22,18 +22,31 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// mockTx wraps a real pgx.Tx.  When shouldFail returns true for a given SQL
-// statement Exec returns injectedErr instead of forwarding to the real Tx.
-// Once triggered the mock stays "tripped" and forwards all subsequent Exec calls
-// normally — the caller can reset if needed.
-//
-// All methods except Exec are promoted from the embedded pgx.Tx interface so the
-// struct automatically satisfies pgx.Tx.
+// mockTx wraps a real pgx.Tx. The first statement for which shouldFail returns
+// true fails with injectedErr instead of reaching the database. Without an
+// injectedErr a failing statement runs in its place, so the transaction or
+// savepoint is really aborted and refuses every further statement. The mock
+// then stays "tripped" and forwards all later statements, unless repeat is
+// set. Savepoints opened with Begin are covered as well.
 type mockTx struct {
 	pgx.Tx                            // embed real tx — delegates all non-overridden methods
-	shouldFail  func(sql string) bool // returns true when this Exec should fail
+	shouldFail  func(sql string) bool // returns true when this statement should fail
 	tripped     atomic.Bool           // true after the first failure has been injected
 	injectedErr error                 // error to inject when shouldFail fires
+	repeat      bool                  // fail every matching statement
+}
+
+// inject returns the error of a statement on tx that has to fail, else nil.
+func (m *mockTx) inject(ctx context.Context, tx pgx.Tx, sql string) error {
+	if (m.tripped.Load() && !m.repeat) || m.shouldFail == nil || !m.shouldFail(sql) {
+		return nil
+	}
+	m.tripped.Store(true)
+	if m.injectedErr != nil {
+		return m.injectedErr
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 / 0`)
+	return err
 }
 
 // A pool query cannot distinguish a rollback from an open transaction.
@@ -48,24 +61,60 @@ func (m *mockTx) requireClosed(t *testing.T) {
 	}
 }
 
-// Exec overrides pgx.Tx.Exec to inject errors on matching SQL.
-func (m *mockTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
-	if !m.tripped.Load() && m.shouldFail != nil && m.shouldFail(sql) {
-		m.tripped.Store(true)
-		return pgconn.CommandTag{}, m.injectedErr
-	}
-	return m.Tx.Exec(ctx, sql, arguments...)
+func (m *mockTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return mockSavepoint{m.Tx, m}.Exec(ctx, sql, args...)
 }
 
-// Query overrides pgx.Tx.Query to support failure injection for write statements
-// that return rows, such as UPDATE ... RETURNING.
 func (m *mockTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if !m.tripped.Load() && m.shouldFail != nil && m.shouldFail(sql) {
-		m.tripped.Store(true)
-		return nil, m.injectedErr
-	}
-	return m.Tx.Query(ctx, sql, args...)
+	return mockSavepoint{m.Tx, m}.Query(ctx, sql, args...)
 }
+
+func (m *mockTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return mockSavepoint{m.Tx, m}.QueryRow(ctx, sql, args...)
+}
+
+func (m *mockTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	return mockSavepoint{m.Tx, m}.Begin(ctx)
+}
+
+// mockSavepoint is a transaction level whose statements fail as mock decides.
+type mockSavepoint struct {
+	pgx.Tx
+	mock *mockTx
+}
+
+func (s mockSavepoint) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := s.mock.inject(ctx, s.Tx, sql); err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return s.Tx.Exec(ctx, sql, args...)
+}
+
+func (s mockSavepoint) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := s.mock.inject(ctx, s.Tx, sql); err != nil {
+		return nil, err
+	}
+	return s.Tx.Query(ctx, sql, args...)
+}
+
+func (s mockSavepoint) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if err := s.mock.inject(ctx, s.Tx, sql); err != nil {
+		return mockErrRow{err}
+	}
+	return s.Tx.QueryRow(ctx, sql, args...)
+}
+
+func (s mockSavepoint) Begin(ctx context.Context) (pgx.Tx, error) {
+	sp, err := s.Tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return mockSavepoint{sp, s.mock}, nil
+}
+
+type mockErrRow struct{ err error }
+
+func (r mockErrRow) Scan(...any) error { return r.err }
 
 // sqlContains is a helper predicate for mockTx.shouldFail: returns true when the
 // SQL statement contains any of the given substrings (case-insensitive).

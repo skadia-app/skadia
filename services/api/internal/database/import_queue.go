@@ -297,12 +297,7 @@ func (db *DB) resolveImportQueueItem(ctx context.Context, id, userID, activityID
 	return tx.Commit(ctx)
 }
 
-// ResolveImportQueueByActivity resolves all pending sport_conflict items for the given activity.
-// Gracefully does nothing if no matching item exists.
-func (db *DB) ResolveImportQueueByActivity(ctx context.Context, userID, activityID string) error {
-	return resolveImportQueueByActivity(ctx, db.Pool, userID, activityID)
-}
-
+// resolveImportQueueByActivity resolves the pending sport questions of the activity.
 // Call with the activity already locked when changing its sport in a transaction.
 func resolveImportQueueByActivity(ctx context.Context, q Querier, userID, activityID string) error {
 	_, err := q.Exec(ctx, `

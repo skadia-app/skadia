@@ -51,8 +51,7 @@ func InsertFusionMemberships(ctx context.Context, tx pgx.Tx, memberships []Fusio
 }
 
 // DeleteFusionMembershipsForMerged removes all memberships for a merged activity.
-// Called from RevertFusion BEFORE DeleteActivity to keep Dual-Write state consistent
-// (CASCADE would eventually clean them, but we need consistency during the revert).
+// Reverting a fusion calls it in the transaction that deletes the merged activity.
 func DeleteFusionMembershipsForMerged(ctx context.Context, tx pgx.Tx, mergedID string) error {
 	_, err := tx.Exec(ctx,
 		`DELETE FROM activity_fusion_memberships WHERE merged_id = $1`, mergedID)

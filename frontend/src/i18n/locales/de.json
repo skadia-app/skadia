@@ -11863,7 +11863,6 @@
         "gear_not_copied": "Die Ausrüstung wurde nicht übernommen. Ordne sie der Aktivität selbst zu.",
         "gear_unavailable": "Die Ausrüstung wurde nicht übernommen: Sie war beim Start der Aktivität eingelagert oder ausgemustert, oder ihr Verlauf ist ungeklärt. Prüfe ihn in der Werkstatt.",
         "tags_incomplete": "Nicht alle Tags wurden übernommen. Prüfe die Tags der Aktivität.",
-        "tags_outdated": "Die Tags werden vielleicht nicht überall richtig angezeigt oder gefiltert. Prüfe die Tags der Aktivität.",
         "values_not_updated": "Einige Werte stammen noch aus der Hauptquelle, weil sie sich nicht neu berechnen ließen.",
         "details_incomplete": "Einige Angaben aus den weiteren Quellen fehlen.",
         "elevation_approximate": "Die Höhenmeter ließen sich nicht neu berechnen und können ungenau sein.",

@@ -360,7 +360,7 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 			}
 			var deleteGuard string
 			if choice == "delete_keep_sources_failure" || choice == "revert_delete_failure" {
-				// An FK blocks result deletion without rolling back earlier transactions.
+				// An FK blocks the deletion of the result.
 				schema := pgx.Identifier{"fusion_delete_" + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()
 				if _, err := pool.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
 					t.Fatal(err)
@@ -415,40 +415,37 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 				if rr.Code != http.StatusInternalServerError {
 					t.Fatalf("revert delete must fail: %d %s", rr.Code, rr.Body.String())
 				}
-				// One refresh for the merge and one for the restored sources.
-				for deadline := time.Now().Add(20 * time.Second); len(invalidator.CallsCopy()) < 2; time.Sleep(20 * time.Millisecond) {
-					if time.Now().After(deadline) {
-						t.Fatalf("analytics refreshes = %d, want 2", len(invalidator.CallsCopy()))
-					}
-				}
-				// Restoring the sources already committed; both the surviving
-				// result and visible metadata source currently use its bike.
-				assertUsage(gearA, 2, 50000)
-				assertUsage(gearB, 1, 18000)
-				assertUsage(accessory, 2, 24000)
+				// Nothing changed: the result still counts instead of its sources.
+				assertUsage(gearA, 1, 25000)
+				assertUsage(gearB, 0, 0)
+				assertUsage(accessory, 1, 12000)
 				if sourceAssignments() != originalAssignments {
-					t.Error("partial revert changed original assignments")
+					t.Error("failed revert changed original assignments")
 				}
 				var linked bool
 				if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activity_gear_assignments
                     WHERE user_id = $1 AND activity_id = $2 AND gear_id = $3 AND role_key = 'primary')`, user, response.ID, gearA).Scan(&linked); err != nil || !linked {
 					t.Fatalf("surviving result primary: %t, %v", linked, err)
 				}
-				var visibleSources, memberships int
+				var hiddenSources, memberships int
 				if err := pool.QueryRow(ctx, `SELECT
-					(SELECT count(*) FROM activities WHERE user_id = $1 AND id IN ($2, $3) AND parent_id IS NULL AND NOT is_group_secondary),
-					(SELECT count(*) FROM activity_fusion_memberships WHERE user_id = $1 AND merged_id = $4)`,
-					user, meta, other, response.ID).Scan(&visibleSources, &memberships); err != nil || visibleSources != 2 || memberships != 0 {
-					t.Fatalf("partial revert: visible sources = %d, memberships = %d, err = %v", visibleSources, memberships, err)
+					(SELECT count(*) FROM activities WHERE user_id = $1 AND id IN ($2, $3) AND parent_id = $4),
+					(SELECT count(DISTINCT source_id) FROM activity_fusion_memberships WHERE user_id = $1 AND merged_id = $4)`,
+					user, meta, other, response.ID).Scan(&hiddenSources, &memberships); err != nil || hiddenSources != 2 || memberships != 2 {
+					t.Fatalf("failed revert: hidden sources = %d, memberships = %d, err = %v", hiddenSources, memberships, err)
 				}
-				// With the memberships gone, ordinary deletion still needs
-				// to capture the surviving result's directly assigned gear.
+				// The same request succeeds once the obstacle is gone.
 				if _, err := pool.Exec(ctx, `DELETE FROM `+deleteGuard+` WHERE activity_id = $1`, response.ID); err != nil {
 					t.Fatal(err)
 				}
 				rr = httptest.NewRecorder()
-				router.ServeHTTP(rr, httptest.NewRequestWithContext(fusionGearUsageContext(ctx, user, false),
-					http.MethodDelete, "/api/v1/activities/"+response.ID, nil))
+				router.ServeHTTP(rr, httptest.NewRequestWithContext(fusionGearUsageContext(ctx, user, false), method, path, nil))
+				// One refresh for the merge and one for the completed revert.
+				for deadline := time.Now().Add(20 * time.Second); len(invalidator.CallsCopy()) < 2; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("analytics refreshes = %d, want 2", len(invalidator.CallsCopy()))
+					}
+				}
 			}
 			if rr.Code != http.StatusNoContent {
 				t.Fatalf("revert/delete: %d %s", rr.Code, rr.Body.String())

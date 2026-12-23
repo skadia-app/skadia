@@ -23,15 +23,15 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
 	ctx := r.Context()
-
-	if !h.checkFusionResult(w, r, userID, id) {
+	id, ok := h.checkFusionResult(w, r, userID, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 
 	// Wait for ongoing work before mutating any state. Acquire the activity
-	// lock before the user fusion lock and the stream lock, in that order.
+	// lock before the user fusion lock and the stream lock, in that order. As in
+	// DeleteActivity, canceled cleanup work does not restart if the revert fails.
 	shutdown.Cancel("post-commit-fusion-cleanup:" + id)
 	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, id)
 	if lockErr != nil {
@@ -41,32 +41,36 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlockPostProcess()
 
-	sourceIDs, ok := h.restoreFusionSources(w, r, userID, id)
+	// From here on a client that leaves must not interrupt the revert. The wait
+	// for the lock above consumes none of this budget.
+	revertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer cancel()
+	reverted, ok := h.revertFusionRows(revertCtx, w, r, userID, id)
 	if !ok {
 		return
 	}
-	// The sources count again even if deleting the result fails.
-	defer h.scheduleFusionAnalyticsRefresh(userID, "revert:"+id)
-	if err := h.deleteFusionResult(ctx, userID, id, sourceIDs); err != nil {
-		slog.Error("revert-fusion: delete result failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete fusion result", r.URL.Path)
-		return
+	h.DB.FinishActivityDeletion(revertCtx, reverted.deletion)
+	if h.cleanupBulkActivityFiles(revertCtx, userID, reverted.fileIDs) {
+		// The rows are gone, so there is nothing left to repeat.
+		slog.Warn("revert-fusion: file cleanup after commit incomplete", "id", id)
 	}
 	unlockPostProcess()
 
 	h.invalidateRevertedFusion(ctx, userID, id)
-	h.scheduleFusionSourceEfforts(id, sourceIDs)
+	h.scheduleFusionSourceEfforts(id, reverted.sourceIDs)
+	h.scheduleFusionAnalyticsRefresh(userID, "revert:"+id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // Reject non-fusions before taking a lock. A concurrent revert can leave
 // no memberships here (400) or remove them before the locked check (409).
-func (h *Handler) checkFusionResult(w http.ResponseWriter, r *http.Request, userID, id string) bool {
+// Returns the stored ID, as the request may use another UUID spelling.
+func (h *Handler) checkFusionResult(w http.ResponseWriter, r *http.Request, userID, id string) (string, bool) {
 	ctx := r.Context()
 	activity, err := h.DB.GetActivity(ctx, id)
 	if err != nil || activity == nil || activity.UserID != userID {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return false
+		return "", false
 	}
 
 	var preCheckCount int
@@ -77,67 +81,93 @@ func (h *Handler) checkFusionResult(w http.ResponseWriter, r *http.Request, user
 	).Scan(&preCheckCount); err != nil {
 		slog.Error("revert-fusion: pre-check get memberships failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "get memberships failed", r.URL.Path)
-		return false
+		return "", false
 	}
 	if preCheckCount == 0 {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity is not a fusion result", r.URL.Path)
-		return false
+		return "", false
 	}
-	return true
+	return activity.ID, true
 }
 
-// Commit source visibility, photo ownership and membership removal together.
-// Keep deletion outside this transaction but under the same activity lock.
-func (h *Handler) restoreFusionSources(w http.ResponseWriter, r *http.Request, userID, id string) ([]string, bool) {
-	ctx := r.Context()
-	flipTx, err := h.beginTx(ctx)
+type revertedFusion struct {
+	sourceIDs []string
+	deletion  database.ActivityDeletion
+	fileIDs   []string // files of the deleted result
+}
+
+// Restore the sources and delete the result in one transaction, so a failure
+// leaves the merge as it was and the revert can be repeated. Files are only
+// listed here; they are removed after the commit.
+func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, id string) (reverted revertedFusion, ok bool) {
+	tx, err := h.beginTx(ctx)
 	if err != nil {
 		slog.Error("revert-fusion: begin tx failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to begin revert tx", r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
-	defer flipTx.Rollback(ctx)
+	defer tx.Rollback(ctx)
 
-	revertLockAcquired, err := tryFusionLockTx(ctx, flipTx, userID)
+	revertLockAcquired, err := tryFusionLockTx(ctx, tx, userID)
 	if err != nil {
 		slog.Error("revert-fusion: advisory lock query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock failed", r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
 	if !revertLockAcquired {
 		slog.Warn("revert-fusion: advisory lock contention — another fusion operation in progress for this user", "user_id", userID)
 		httputil.WriteError(w, http.StatusConflict, "Conflict", "another fusion operation is already in progress for this user", r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
 
 	// A competing revert may have completed while we waited.
-	memberships, err := h.DB.GetFusionMembershipsForMergedTx(ctx, flipTx, id)
+	memberships, err := h.DB.GetFusionMembershipsForMergedTx(ctx, tx, id)
 	if err != nil {
 		slog.Error("revert-fusion: get memberships failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "get memberships failed", r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
 	if len(memberships) == 0 {
 		httputil.WriteError(w, http.StatusConflict, "Conflict", "activity already reverted by concurrent request", r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
 
-	sourceIDs, err := fusionSourceIDsTx(ctx, flipTx, userID, id, memberships)
+	reverted.sourceIDs, err = fusionSourceIDsTx(ctx, tx, userID, id, memberships)
 	if err != nil {
 		slog.Error("revert-fusion: query parent_id children failed", "merged_id", id, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "query V1 sources failed", r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
-	if err := restoreFusionLinksTx(ctx, flipTx, userID, id, sourceIDs); err != nil {
+	if err := database.LockRevertedFusionTx(ctx, tx, userID, id, reverted.sourceIDs); err != nil {
+		if errors.Is(err, database.ErrActivityNotFound) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "activity already reverted by concurrent request", r.URL.Path)
+			return reverted, false
+		}
+		slog.Error("revert-fusion: lock activities failed", "merged_id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock failed", r.URL.Path)
+		return reverted, false
+	}
+	if err := restoreFusionLinksTx(ctx, tx, userID, id, reverted.sourceIDs); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
-	if err := flipTx.Commit(ctx); err != nil {
-		slog.Error("revert-fusion: commit flip tx failed", "error", err)
+	// The photos of the sources have moved back, so their files are not listed.
+	if reverted.fileIDs, err = h.collectBulkActivityFiles(ctx, tx, userID, []string{id}); err != nil {
+		slog.Error("revert-fusion: collect files failed", "merged_id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)
+		return reverted, false
+	}
+	if reverted.deletion, err = database.DeleteRevertedFusionTx(ctx, tx, userID, id, reverted.sourceIDs); err != nil {
+		slog.Error("revert-fusion: delete result failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete fusion result", r.URL.Path)
+		return reverted, false
+	}
+	if err := tx.Commit(ctx); err != nil {
+		slog.Error("revert-fusion: commit failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "commit failed", r.URL.Path)
-		return nil, false
+		return reverted, false
 	}
-	return sourceIDs, true
+	return reverted, true
 }
 
 // Legacy sources use parent_id. A recording in group mode can have only
@@ -149,7 +179,10 @@ func fusionSourceIDsTx(ctx context.Context, tx pgx.Tx, userID, id string, member
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	childIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
 
 	seen := make(map[string]struct{})
 	var sourceIDs []string
@@ -159,11 +192,8 @@ func fusionSourceIDsTx(ctx context.Context, tx pgx.Tx, userID, id string, member
 			sourceIDs = append(sourceIDs, sourceID)
 		}
 	}
-	for rows.Next() {
-		var sourceID string
-		if err := rows.Scan(&sourceID); err == nil {
-			add(sourceID)
-		}
+	for _, childID := range childIDs {
+		add(childID)
 	}
 	for _, m := range memberships {
 		add(m.SourceID)
@@ -218,35 +248,6 @@ func restoreFusionLinksTx(ctx context.Context, tx pgx.Tx, userID, id string, sou
 		return errors.New("delete memberships failed")
 	}
 	return nil
-}
-
-// Start a fresh deletion budget after commit so that client cancellation
-// cannot interrupt deletion and the lock wait consumes none of the budget.
-func (h *Handler) deleteFusionResult(ctx context.Context, userID, id string, sourceIDs []string) error {
-	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
-	defer deleteCancel()
-
-	h.cleanupActivityFiles(deleteCtx, userID, id)
-
-	// Stream deletion can fail independently of activity deletion.
-	if err := h.DB.DeleteStreamsLocked(deleteCtx, id); err != nil {
-		slog.Warn("revert-fusion: delete streams failed (continuing with activity delete)", "error", err)
-	}
-
-	err := h.DB.DeleteRevertedFusionResult(deleteCtx, userID, id, sourceIDs)
-	if err != nil {
-		// Restoring source visibility already committed, even if deleting the
-		// result failed. Recount that current state without hiding the error.
-		gearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		if _, refreshErr := h.DB.RefreshGearUsageForActivityVisibilityChange(gearCtx, append([]string{id}, sourceIDs...), userID); refreshErr != nil {
-			slog.Warn("revert-fusion: refresh restored gear usage failed", "error", refreshErr)
-		}
-		cancel()
-	}
-	if errors.Is(err, database.ErrActivityNotFound) {
-		return nil
-	}
-	return err
 }
 
 func (h *Handler) invalidateRevertedFusion(ctx context.Context, userID, id string) {

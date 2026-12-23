@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -76,23 +75,14 @@ func combinedChildTracks(ctx context.Context, tx pgx.Tx, children []combinedTrac
 }
 
 func readCombinedTrackGeometry(ctx context.Context, tx pgx.Tx, activityID string) (json.RawMessage, error) {
-	// Individual track read errors are optional only if the savepoint
-	// restores the transaction. Failed transaction control is not optional.
-	trackTx, err := tx.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin track savepoint: %w", err)
-	}
+	// A track that cannot be read is left out.
 	var geometry json.RawMessage
-	readErr := trackTx.QueryRow(ctx, `SELECT ST_AsGeoJSON(track_full)
+	readErr, err := RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
+		return sp.QueryRow(ctx, `SELECT ST_AsGeoJSON(track_full)
         FROM public.activity_tracks WHERE activity_id = $1`, activityID).Scan(&geometry)
-	if readErr != nil && !errors.Is(readErr, pgx.ErrNoRows) {
-		if err := trackTx.Rollback(ctx); err != nil {
-			return nil, fmt.Errorf("restore track savepoint: %w", errors.Join(readErr, err))
-		}
-		return nil, nil
-	}
-	if err := trackTx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("release track savepoint: %w", err)
+	})
+	if err != nil || readErr != nil {
+		return nil, err
 	}
 	return geometry, nil
 }

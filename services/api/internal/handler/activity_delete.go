@@ -71,7 +71,7 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlock()
 
-	fileIDs, err := h.collectBulkActivityFiles(lockCtx, userID, deletedIDs)
+	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, deletedIDs)
 	if err != nil {
 		slog.Error("delete activity: collect files failed", "id", id, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)

@@ -210,12 +210,13 @@ func (trace *combinedTrackReadFault) TraceQueryStart(ctx context.Context, conn *
 		pg := conn.PgConn()
 		_, trace.serverErr = pg.Exec(ctx, "SELECT 1 / 0").ReadAll()
 		trace.txStatus = pg.TxStatus()
+		trace.called = true
 	}
 	control := trace.controlSQL != "" && strings.HasPrefix(data.SQL, trace.controlSQL)
 	if control {
 		trace.controlCalled = true
 	}
-	if optionalTrack || childList || control {
+	if childList || control {
 		trace.called = true
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
