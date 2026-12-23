@@ -7704,6 +7704,13 @@
         "stays_one": "{{count}} part stays mounted.",
         "stays_other": "{{count}} parts stay mounted."
       },
+      "opening": {
+        "title": "Opening balances",
+        "help": "Enter the total usage up to the selected time. Leave a field blank to keep its existing reading.",
+        "estimated": "Estimated: {{metric}}",
+        "existing": "Previous balance {{value}} · {{date}}",
+        "recorded": "Recorded opening balances are changed in the history."
+      },
       "zone": {
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."
       }

@@ -7704,6 +7704,13 @@
         "stays_one": "{{count}} Teil bleibt montiert.",
         "stays_other": "{{count}} Teile bleiben montiert."
       },
+      "opening": {
+        "title": "Anfangsstände",
+        "help": "Erfasse die gesamte Nutzung bis zum gewählten Zeitpunkt. Leere Felder lassen den Anfangsstand unverändert.",
+        "estimated": "Geschätzt: {{metric}}",
+        "existing": "Bisher {{value}} · Stand {{date}}",
+        "recorded": "Erfasste Anfangsstände änderst du in der Historie."
+      },
       "zone": {
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
       }

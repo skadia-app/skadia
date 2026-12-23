@@ -7704,6 +7704,13 @@
         "stays_one": "{{count}} pieza sigue montada.",
         "stays_other": "{{count}} piezas siguen montadas."
       },
+      "opening": {
+        "title": "Valores iniciales",
+        "help": "Introduce el uso acumulado hasta el momento seleccionado. Deja un campo en blanco para mantener su valor.",
+        "estimated": "Valor estimado: {{metric}}",
+        "existing": "Valor anterior {{value}} · {{date}}",
+        "recorded": "Los valores iniciales registrados se modifican en el historial."
+      },
       "zone": {
         "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."
       }

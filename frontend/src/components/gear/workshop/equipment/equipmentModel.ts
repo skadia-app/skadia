@@ -4,13 +4,14 @@ import { withoutEmptyValues } from '@/lib/emptyValue'
 import type { EffectiveGearSchema } from '@/lib/gearSchema'
 import { gearTypeAppliesToTarget, gearTypeAttributes } from '@/lib/gearSchemaHelpers'
 import { isGearCategoryScope } from '@/lib/gearSchemaTypes'
+import { type CounterMetric, isWholeMetric } from '@/lib/gearUsageMetrics'
 import { isPastInstant } from '../changeTimeValue'
 import { withRecorded, withSerial } from '../editor/catalog'
 import { identityCodeKeys, identityCodeProblem } from '../identityCodes'
 import { cleanLinks, linksProblem } from '../identityLinks'
 import { isWorkshopDay } from '../dates'
 import { confirmed } from '../rows'
-import { EquipmentError, type EquipmentChange, type EquipmentTime } from './equipmentTypes'
+import { EquipmentError, type EquipmentChange, type EquipmentOpeningValue, type EquipmentTime } from './equipmentTypes'
 
 interface EquipmentEvidence {
   gear?: Gear
@@ -242,4 +243,42 @@ export function equipmentStatusChanges(
 export function equipmentZoneChanges(zone: string, time: EquipmentTime): EquipmentChange[] {
   // The account zone is independent of activity timestamps.
   return [change('zone', { kind: 'account' }, { at: time.at }, { zone })]
+}
+
+function entryBalances(values: readonly EquipmentOpeningValue[]) {
+  return Object.fromEntries(values.map(entry => [entry.metric, entry.value]))
+}
+
+/** Whether the usage up to a point in time is already recorded in the journal; it is corrected in the history. */
+export function hasRecordedOpening(row: WorkshopRow | undefined, metric: CounterMetric) {
+  return row?.lifetime[metric]?.opening?.source === 'manual'
+}
+
+export function equipmentOpeningChanges(
+  evidence: EquipmentEvidence,
+  values: readonly EquipmentOpeningValue[],
+  time: EquipmentTime,
+): EquipmentChange[] {
+  if (!values.length) return []
+  return equipmentOpeningsFor({ kind: 'gear', id: existingId(evidence) }, values, time)
+}
+
+function equipmentOpeningsFor(target: WorkshopRef, values: readonly EquipmentOpeningValue[], time: EquipmentTime) {
+  if (
+    new Set(values.map(value => value.metric)).size !== values.length ||
+    values.some(
+      entry =>
+        !Number.isFinite(entry.value) ||
+        entry.value < 0 ||
+        (isWholeMetric(entry.metric) && !Number.isSafeInteger(entry.value)),
+    )
+  ) {
+    throw new EquipmentError('openingValues')
+  }
+  const changes: EquipmentChange[] = []
+  for (const estimated of [false, true]) {
+    const group = values.filter(entry => !!entry.estimated === estimated)
+    if (group.length) changes.push(change('opening', target, time, { balances: entryBalances(group), estimated }))
+  }
+  return changes
 }

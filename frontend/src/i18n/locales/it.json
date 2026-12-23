@@ -7704,6 +7704,13 @@
         "stays_one": "{{count}} componente resta montato.",
         "stays_other": "{{count}} componenti restano montati."
       },
+      "opening": {
+        "title": "Valori iniziali",
+        "help": "Inserisci l’utilizzo totale fino al momento selezionato. Lascia vuoto un campo per conservarne il valore.",
+        "estimated": "Valore stimato: {{metric}}",
+        "existing": "Valore precedente {{value}} · {{date}}",
+        "recorded": "I valori iniziali registrati si modificano nella cronologia."
+      },
       "zone": {
         "effect": "I momenti registrati restano gli stessi, ma il loro giorno di calendario può spostarsi. I piani di manutenzione esistenti mantengono il loro fuso orario."
       }

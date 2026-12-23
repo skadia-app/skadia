@@ -7704,6 +7704,13 @@
         "stays_one": "{{count}} pièce reste montée.",
         "stays_other": "{{count}} pièces restent montées."
       },
+      "opening": {
+        "title": "Valeurs initiales",
+        "help": "Saisis l’utilisation cumulée jusqu’à la date sélectionnée. Laisse un champ vide pour conserver sa valeur.",
+        "estimated": "Estimation : {{metric}}",
+        "existing": "Valeur initiale précédente {{value}} · {{date}}",
+        "recorded": "Les valeurs initiales enregistrées se modifient dans l’historique."
+      },
       "zone": {
         "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."
       }
