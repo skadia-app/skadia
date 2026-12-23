@@ -8358,7 +8358,8 @@
         "replacementFollower": "Cette opération ultérieure concerne la pièce de remplacement ou le liquide. L’aperçu te permet de traiter les dépendances restantes.",
         "remains": "« {{name}} » reste dans ton stock. Seul le montage est annulé.",
         "remainAll": "Les {{count}} pièces restent dans ton stock. Seul le montage est annulé.",
-        "seriesCancelled": "Ce relevé appartient à « {{name}} ». Conserve la série pour le corriger ou annule aussi le relevé."
+        "seriesCancelled": "Ce relevé appartient à « {{name}} ». Conserve la série pour le corriger ou annule aussi le relevé.",
+        "shareAboveOpening": "Depuis le {{date}}, {{value}} en font partie, soit plus que cette valeur initiale. Corrige ou annule aussi l’entrée « {{entry}} »."
       },
       "route": {
         "previousSelection": "La dernière sélection valide reste affichée.",

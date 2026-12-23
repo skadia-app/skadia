@@ -8358,7 +8358,8 @@
         "replacementFollower": "Questa operazione successiva riguarda il ricambio o il liquido. Decidi nell’anteprima come gestire le dipendenze rimanenti.",
         "remains": "«{{name}}» resta nel tuo inventario. Viene annullato solo il montaggio.",
         "remainAll": "Tutti i {{count}} componenti restano nel tuo inventario. Viene annullato solo il montaggio.",
-        "seriesCancelled": "Questa misurazione appartiene a «{{name}}». Mantieni la serie per correggerla oppure annulla anche la misurazione."
+        "seriesCancelled": "Questa misurazione appartiene a «{{name}}». Mantieni la serie per correggerla oppure annulla anche la misurazione.",
+        "shareAboveOpening": "Dal {{date}} ne risultano {{value}}, più di questo valore iniziale. Correggi o annulla anche la voce “{{entry}}”."
       },
       "route": {
         "previousSelection": "L’ultima selezione valida resta visibile.",

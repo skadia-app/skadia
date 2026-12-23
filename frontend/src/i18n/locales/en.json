@@ -8358,7 +8358,8 @@
         "replacementFollower": "This later operation affects the replacement or fill. Decide in the preview how to handle it if it remains dependent.",
         "remains": "“{{name}}” stays in your inventory. Only the mounting is undone.",
         "remainAll": "All {{count}} parts stay in your inventory. Only the mounting is undone.",
-        "seriesCancelled": "This reading belongs to “{{name}}”. Keep the series to correct it, or cancel the reading as well."
+        "seriesCancelled": "This reading belongs to “{{name}}”. Keep the series to correct it, or cancel the reading as well.",
+        "shareAboveOpening": "{{value}} of it are recorded since {{date}}, more than this opening balance. Correct or cancel the entry “{{entry}}” as well."
       },
       "route": {
         "previousSelection": "Showing the last valid selection.",

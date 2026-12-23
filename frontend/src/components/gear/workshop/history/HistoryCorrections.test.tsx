@@ -210,4 +210,78 @@ describe('Corrections in the history', () => {
       },
     ])
   })
+
+  it('keeps an opening balance above the share recorded for a mounting', async () => {
+    const part = { target: chainTarget, at: '2025-04-01T00:00:00Z' }
+    const opening = careOperation('opened', { ...part, kind: 'opening', data: { balances: { distance_m: 1_000_000 } } })
+    const share = careOperation('part-of-it', {
+      ...part,
+      kind: 'share',
+      order: 2,
+      data: { since: '2025-03-01T00:00:00Z', balances: { distance_m: 800_000 } },
+    })
+    show({ ...seed, records: { operations: [opening, share] } })
+    fireEvent.click((await entry('opened')).getByRole('button', { name: 'Korrigieren' }))
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    const distances = () => dialog().getAllByRole('textbox', { name: 'Distanz (km)' })
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    fireEvent.change(distances()[0], { target: { value: '800' } })
+    expect(button).toBeEnabled()
+    fireEvent.change(distances()[0], { target: { value: '500' } })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription(
+      /^Seit .*2025.* sind davon 800\skm vermerkt, mehr als dieser Anfangsstand\..*„Bisherige Nutzung“/,
+    )
+    const together = dialog().getByRole('combobox', { name: 'Entscheidung zu diesem Vorgang' })
+    fireEvent.change(together, { target: { value: 'correct' } })
+    fireEvent.change(distances()[1], { target: { value: '400' } })
+    expect(button).toBeEnabled()
+    fireEvent.change(together, { target: { value: 'cancel' } })
+    expect(button).toBeEnabled()
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      { kind: 'opening', supersedes: 'opened', data: { balances: { distance_m: 500_000 } } },
+      { kind: 'cancel', supersedes: 'part-of-it' },
+    ])
+  })
+
+  it('lowers an opening balance to the largest of the shares that its field shows alike', async () => {
+    const part = { target: chainTarget, at: '2025-04-01T00:00:00Z' }
+    const opening = careOperation('opened', { ...part, kind: 'opening', data: { balances: { distance_m: 1_000_000 } } })
+    const shares = [749_999.8, 750_000].map((distance_m, i) =>
+      careOperation(`share-${i}`, {
+        ...part,
+        kind: 'share',
+        order: 2 + i,
+        data: { since: `2025-0${2 + i}-01T00:00:00Z`, balances: { distance_m } },
+      }),
+    )
+    show({ ...seed, records: { operations: [opening, ...shares] } })
+    fireEvent.click((await entry('opened')).getByRole('button', { name: 'Korrigieren' }))
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    fireEvent.change(dialog().getAllByRole('textbox', { name: 'Distanz (km)' })[0], { target: { value: '750' } })
+    expect(button).toBeEnabled()
+    review()
+    expect(start.mock.lastCall?.[0]).toMatchObject([
+      { kind: 'opening', supersedes: 'opened', data: { balances: { distance_m: 750_000 } } },
+    ])
+  })
+
+  it('keeps a corrected share within its opening balance', async () => {
+    const part = { target: chainTarget, at: '2025-04-01T00:00:00Z' }
+    const opening = careOperation('opened', { ...part, kind: 'opening', data: { balances: { distance_m: 1_000_000 } } })
+    const share = careOperation('part-of-it', {
+      ...part,
+      kind: 'share',
+      order: 2,
+      data: { since: '2025-03-01T00:00:00Z', balances: { distance_m: 800_000 } },
+    })
+    show({ ...seed, records: { operations: [opening, share] } })
+    fireEvent.click((await entry('part-of-it')).getByRole('button', { name: 'Korrigieren' }))
+    const button = dialog().getByRole('button', { name: 'Änderungen prüfen' })
+    await vi.waitFor(() => expect(button).toBeEnabled())
+    fireEvent.change(dialog().getByRole('textbox', { name: 'Distanz (km)' }), { target: { value: '1001' } })
+    expect(button).toHaveAccessibleDescription('Der Anteil muss zwischen null und dem Anfangsstand liegen.')
+  })
 })

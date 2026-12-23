@@ -8358,7 +8358,8 @@
         "replacementFollower": "Dieser spätere Vorgang betrifft das Ersatzteil oder die Füllung. Über verbleibende Abhängigkeiten entscheidest du in der Vorschau.",
         "remains": "„{{name}}“ bleibt in deinem Bestand. Zurückgenommen wird nur die Montage.",
         "remainAll": "Alle {{count}} Teile bleiben in deinem Bestand. Zurückgenommen wird nur die Montage.",
-        "seriesCancelled": "Dieser Messwert gehört zu „{{name}}“. Behalte die Messreihe, um ihn zu korrigieren, oder storniere ihn ebenfalls."
+        "seriesCancelled": "Dieser Messwert gehört zu „{{name}}“. Behalte die Messreihe, um ihn zu korrigieren, oder storniere ihn ebenfalls.",
+        "shareAboveOpening": "Seit {{date}} sind davon {{value}} vermerkt, mehr als dieser Anfangsstand. Korrigiere oder storniere auch den Eintrag „{{entry}}“."
       },
       "route": {
         "previousSelection": "Die letzte gültige Auswahl bleibt sichtbar.",

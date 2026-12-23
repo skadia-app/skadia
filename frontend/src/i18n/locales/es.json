@@ -8358,7 +8358,8 @@
         "replacementFollower": "Esta operación posterior afecta al repuesto o al líquido. Decide en la vista previa cómo tratar las dependencias pendientes.",
         "remains": "«{{name}}» permanece en tu inventario. Solo se anula el montaje.",
         "remainAll": "Las {{count}} piezas permanecen en tu inventario. Solo se anula el montaje.",
-        "seriesCancelled": "Esta medición pertenece a «{{name}}». Conserva la serie para corregirla o anula también la medición."
+        "seriesCancelled": "Esta medición pertenece a «{{name}}». Conserva la serie para corregirla o anula también la medición.",
+        "shareAboveOpening": "Desde el {{date}} constan {{value}} de ese uso, más que este valor inicial. Corrige o anula también la entrada «{{entry}}»."
       },
       "route": {
         "previousSelection": "Se sigue mostrando la última selección válida.",

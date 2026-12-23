@@ -25,6 +25,7 @@ import { UnitField } from '../equipment/EquipmentOpeningFields'
 import { validBalance } from '../openingShare'
 import type { AnchorDrift } from '../activityAnchors'
 import { servicePayload } from './historyModel'
+import { targetKey } from '../rows'
 import { statusLabel } from '../partPresentation'
 
 export interface CorrectionDraft {
@@ -161,6 +162,7 @@ export function CorrectionFields({
   context,
   drift,
   setSizes,
+  entries,
   ...props
 }: FactProps & {
   operation: WorkshopOperation
@@ -169,6 +171,7 @@ export function CorrectionFields({
   context: ChangeTimeContext
   drift?: AnchorDrift
   setSizes: SetSizes
+  entries: readonly WorkshopOperation[]
 }) {
   const { t } = useTranslation()
   const moved = drift && (props.activityLabel?.(drift.activityId) || t('workshop.history.activity.untitled'))
@@ -222,7 +225,7 @@ export function CorrectionFields({
           />
         </label>
       )}
-      <BalanceCorrections operation={operation} draft={draft} update={update} />
+      <BalanceCorrections operation={operation} entries={entries} draft={draft} update={update} />
       {draft.data.actions?.map((action, index) => (
         <ActionCorrection
           key={`${action.partId}:${action.kind}:${index}`}
@@ -289,10 +292,12 @@ export function CorrectionFields({
 /** The usage an opening balance, or the share of one, states. */
 function BalanceCorrections({
   operation,
+  entries,
   draft,
   update,
 }: {
   operation: WorkshopOperation
+  entries: readonly WorkshopOperation[]
   draft: CorrectionDraft
   update: (value: CorrectionDraft) => void
 }) {
@@ -301,12 +306,23 @@ function BalanceCorrections({
   const recorded = operation.data?.balances
   const metrics = counterMetrics.filter(metric => recorded?.[metric] !== undefined)
   if (!recorded || !metrics.length) return null
+  const counterparts = entries.filter(
+    entry =>
+      (entry.kind === 'opening' || entry.kind === 'share') &&
+      targetKey(entry.target) === targetKey(operation.target) &&
+      compareChangeInstants(entry.at, operation.at) === 0,
+  )
   return (
     <>
       <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
         {metrics.map(metric => {
           const original = recorded[metric]
           const input = metricInput(metric, units)
+          // Values that the field shows alike: the opening balance takes the largest share, so that all of them fit.
+          const alike = counterparts
+            .map(entry => entry.data?.balances?.[metric])
+            .filter(value => value !== undefined)
+            .sort((a, b) => (operation.kind === 'opening' ? b - a : a - b))
           return (
             <UnitField
               key={metric}
@@ -322,7 +338,7 @@ function BalanceCorrections({
                     ...draft.data,
                     balances: {
                       ...draft.data.balances,
-                      [metric]: text.trim() ? input.value(text, original) : Number.NaN,
+                      [metric]: text.trim() ? input.value(text, original, ...alike) : Number.NaN,
                     },
                   },
                 })

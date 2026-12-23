@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CostPosting, WorkshopOperation } from '@/api/workshop'
 import { useGearSchema } from '@/lib/gearSchema'
+import { formatMetricInput } from '@/lib/gearUsageMetrics'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { AnchorDrift } from '../activityAnchors'
 import { compareChangeInstants, type ChangeTimeContext } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
@@ -26,10 +28,12 @@ import {
   replacementFollower,
   servicePayload,
 } from './historyModel'
+import { shareAboveOpening } from './shareAboveOpening'
 import type { HistoryChange, HistoryEdit, WorkshopHistoryProps } from './types'
 import { withoutTasks } from '../maintenance/careDependents'
 import { deletableEvent } from '../maintenance/commands'
 import { useDependentCare } from '../maintenance/useDependentCare'
+import { operationKindLabel } from '../partPresentation'
 import { WorkshopDialog } from '../WorkshopDialog'
 
 type RelatedEdit = { mode: 'correct'; draft: CorrectionDraft } | { mode: 'cancel' }
@@ -67,6 +71,7 @@ interface Props
 export function CorrectionDialog({ editor, operations, drifts, onClose, ...props }: Props) {
   const { t, i18n } = useTranslation()
   const schema = useGearSchema()
+  const units = useUnitFormatters()
   const { operation, mode } = editor
   const driftOf = (item: WorkshopOperation) => drifts.find(drift => drift.operationId === item.id)
   const drift = driftOf(operation)
@@ -174,6 +179,23 @@ export function CorrectionDialog({ editor, operations, drifts, onClose, ...props
       const wrong = resolve(item.operation, current.draft).problem
       if (wrong) return t(wrong)
     }
+    const misfit = shareAboveOpening(
+      props.orderOperations ?? operations,
+      item => {
+        if (item.id === operation.id) return mode === 'cancel' ? undefined : draft.data
+        const edit = selected[item.id]
+        return edit ? (edit.mode === 'cancel' ? undefined : edit.draft.data) : item.data
+      },
+      changed,
+    )
+    if (misfit)
+      return misfit.share.id === operation.id
+        ? t('workshop.care.problems.share')
+        : t('workshop.history.correction.shareAboveOpening', {
+            entry: t(operationKindLabel('share')),
+            value: formatMetricInput(misfit.metric, misfit.value, units.options),
+            date: formatChangeInstant(misfit.since ?? '', i18n.language, props.zone),
+          })
     if (resolutionNeeded) return t('workshop.care.problems.bookings')
   }
 
@@ -267,6 +289,7 @@ export function CorrectionDialog({ editor, operations, drifts, onClose, ...props
               context={context}
               drift={drift}
               setSizes={setSizes}
+              entries={props.orderOperations ?? operations}
               {...props}
             />
           )}
@@ -355,6 +378,7 @@ export function CorrectionDialog({ editor, operations, drifts, onClose, ...props
                           context={context}
                           drift={itemDrift}
                           setSizes={setSizes}
+                          entries={props.orderOperations ?? operations}
                           {...props}
                         />
                       )}
