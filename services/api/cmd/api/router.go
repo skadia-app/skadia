@@ -270,7 +270,7 @@ func mountAPIRoutes(
 
 				// Backfill / batch operations
 				r.Post("/backfill-heatmap", h.BackfillHeatmap)
-				r.Post("/backfill-heatmap-points", h.BackfillHeatmapPoints)
+				r.Post("/backfill-heatmap-points", h.BackfillHeatmap)
 				r.Post("/backfill-weather", h.BackfillWeather)
 				r.Post("/backfill-enrichment", h.BackfillEnrichment)
 				r.Post("/backfill-sunrise-sunset", h.BackfillSunriseSunset)

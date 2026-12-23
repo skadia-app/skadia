@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
-import { getHeatmapSettings, updateHeatmapSettings } from '@/api/settings'
+import { getHeatmapSettings, type HeatmapSettings, updateHeatmapSettings } from '@/api/settings'
 import { useMapLayersMerged } from '@/hooks/useMapLayers'
 import { type BaseMapChoice, baseMapChoices } from '@/lib/baseMapChoices'
 import { mapLayerPickerText } from '@/lib/i18nDisplay'
@@ -18,10 +18,6 @@ export function HeatmapSettingsSection() {
   const queryClient = useQueryClient()
   const unitFormatters = useUnitFormatters()
   const [localRadius, setLocalRadius] = useState<number | null>(null)
-  const [localInterval, setLocalInterval] = useState<number | null>(null)
-  const [localThreshold, setLocalThreshold] = useState<number | null>(null)
-  const [localFilterMap, setLocalFilterMap] = useState<boolean | null>(null)
-  const [localFilterActivity, setLocalFilterActivity] = useState<boolean | null>(null)
   const [defaultBaseStyle, setDefaultBaseStyle] = useState<string>(loadDefaultBaseStyle)
 
   // Dynamic base styles from server — replaces the old parallel hardcoded list.
@@ -51,7 +47,7 @@ export function HeatmapSettingsSection() {
   const listLoaded = layersLoaded && (userLayersLoaded || !isOwnBaseMapKey(defaultBaseStyle, raw))
   const replacement = listLoaded && !defaultIsAvailable ? resolveBaseMapLayer(baseLayers, defaultBaseStyle) : null
 
-  const { data: heatmapSettings } = useQuery({
+  const heatmapSettings = useQuery({
     queryKey: ['heatmap-settings'],
     queryFn: getHeatmapSettings,
   })
@@ -75,28 +71,6 @@ export function HeatmapSettingsSection() {
   const currentRadius = localRadius ?? enrichSettings?.terra_incognita_radius_m ?? 1000
   const radiusDirty = localRadius !== null && localRadius !== (enrichSettings?.terra_incognita_radius_m ?? 1000)
   const fmtDistance = unitFormatters.formatDistanceCompact
-
-  const updateHeatmapMut = useMutation({
-    mutationFn: updateHeatmapSettings,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['heatmap-settings'] })
-      setLocalInterval(null)
-      setLocalThreshold(null)
-      setLocalFilterMap(null)
-      setLocalFilterActivity(null)
-    },
-  })
-
-  const currentInterval = localInterval ?? heatmapSettings?.sampling_interval_m ?? 20
-  const currentThreshold = localThreshold ?? heatmapSettings?.teleport_threshold_m ?? 2000
-  const currentFilterMap = localFilterMap ?? heatmapSettings?.teleport_filter_map ?? true
-  const currentFilterActivity = localFilterActivity ?? heatmapSettings?.teleport_filter_activity ?? true
-
-  const isDirty =
-    (localInterval !== null && localInterval !== heatmapSettings?.sampling_interval_m) ||
-    (localThreshold !== null && localThreshold !== heatmapSettings?.teleport_threshold_m) ||
-    (localFilterMap !== null && localFilterMap !== heatmapSettings?.teleport_filter_map) ||
-    (localFilterActivity !== null && localFilterActivity !== heatmapSettings?.teleport_filter_activity)
 
   return (
     <SettingsSection title={t('settingsPage.map.title')} description={t('settingsPage.map.description')}>
@@ -182,33 +156,92 @@ export function HeatmapSettingsSection() {
             </button>
           )}
         </div>
+      </div>
 
-        <div className="mt-4">
-          <div className="flex items-center justify-between mb-2">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              {t('settingsPage.map.samplingInterval')}
-            </label>
-            <span className="text-sm text-neutral-500 tabular-nums">{fmtDistance(currentInterval)}</span>
-          </div>
-          <input
-            type="range"
-            min={10}
-            max={100}
-            step={5}
-            value={currentInterval}
-            onChange={e => setLocalInterval(Number(e.target.value))}
-            className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
-          />
-          <div className="flex justify-between text-xs text-neutral-400 mt-1">
-            <span>
-              {fmtDistance(10)} ({t('settingsPage.map.intervalMinHint')})
-            </span>
-            <span>
-              {fmtDistance(100)} ({t('settingsPage.map.intervalMaxHint')})
-            </span>
-          </div>
-          <p className="text-xs text-neutral-400 mt-2">{t('settingsPage.map.intervalDescription')}</p>
+      {heatmapSettings.data ? (
+        <TrackDisplaySettings stored={heatmapSettings.data} />
+      ) : heatmapSettings.isError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rose-500">
+          {t('settingsPage.analysis.loadFailed')}
+          <button
+            type="button"
+            onClick={() => void heatmapSettings.refetch()}
+            className="underline underline-offset-2 cursor-pointer"
+          >
+            {t('common.retry')}
+          </button>
         </div>
+      ) : (
+        <p role="status" className="text-sm text-neutral-500 dark:text-neutral-400">
+          {t('common.loading')}
+        </p>
+      )}
+    </SettingsSection>
+  )
+}
+
+/**
+ * The settings are saved together, so they can only be changed once the stored
+ * ones are known.
+ */
+function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const { formatDistanceCompact: fmtDistance } = useUnitFormatters()
+  const [localInterval, setLocalInterval] = useState<number | null>(null)
+  const [localThreshold, setLocalThreshold] = useState<number | null>(null)
+  const [localFilterMap, setLocalFilterMap] = useState<boolean | null>(null)
+  const [localFilterActivity, setLocalFilterActivity] = useState<boolean | null>(null)
+
+  const updateHeatmapMut = useMutation({
+    mutationFn: updateHeatmapSettings,
+    onSuccess: saved => {
+      queryClient.setQueryData(['heatmap-settings'], saved)
+      setLocalInterval(null)
+      setLocalThreshold(null)
+      setLocalFilterMap(null)
+      setLocalFilterActivity(null)
+    },
+  })
+
+  const currentInterval = localInterval ?? stored.sampling_interval_m
+  const currentThreshold = localThreshold ?? stored.teleport_threshold_m
+  const currentFilterMap = localFilterMap ?? stored.teleport_filter_map
+  const currentFilterActivity = localFilterActivity ?? stored.teleport_filter_activity
+
+  const isDirty =
+    (localInterval !== null && localInterval !== stored.sampling_interval_m) ||
+    (localThreshold !== null && localThreshold !== stored.teleport_threshold_m) ||
+    (localFilterMap !== null && localFilterMap !== stored.teleport_filter_map) ||
+    (localFilterActivity !== null && localFilterActivity !== stored.teleport_filter_activity)
+
+  return (
+    <>
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            {t('settingsPage.map.samplingInterval')}
+          </label>
+          <span className="text-sm text-neutral-500 tabular-nums">{fmtDistance(currentInterval)}</span>
+        </div>
+        <input
+          type="range"
+          min={10}
+          max={100}
+          step={5}
+          value={currentInterval}
+          onChange={e => setLocalInterval(Number(e.target.value))}
+          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
+        />
+        <div className="flex justify-between text-xs text-neutral-400 mt-1">
+          <span>
+            {fmtDistance(10)} ({t('settingsPage.map.intervalMinHint')})
+          </span>
+          <span>
+            {fmtDistance(100)} ({t('settingsPage.map.intervalMaxHint')})
+          </span>
+        </div>
+        <p className="text-xs text-neutral-400 mt-2">{t('settingsPage.map.intervalDescription')}</p>
       </div>
 
       {/* ── Teleportation gaps ── */}
@@ -301,6 +334,6 @@ export function HeatmapSettingsSection() {
           {updateHeatmapMut.error instanceof Error ? updateHeatmapMut.error.message : t('settingsPage.unknownError')}
         </p>
       )}
-    </SettingsSection>
+    </>
   )
 }

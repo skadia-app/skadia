@@ -153,17 +153,23 @@ func (db *DB) BackfillHeatmapAll(ctx context.Context, userID string, intervalM i
 
 // GetHeatmapSettings returns all heatmap-related settings for a user.
 func (db *DB) GetHeatmapSettings(ctx context.Context, userID string) (*model.HeatmapSettings, error) {
-	var s model.HeatmapSettings
-	err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(heatmap_sample_interval_m, 20),
-		       COALESCE(teleport_threshold_m, 2000),
-		       COALESCE(teleport_filter_map, true),
-		       COALESCE(teleport_filter_activity, true)
-		FROM users WHERE id = $1`, userID,
+	return loadHeatmapSettings(ctx, db.Pool, userID)
+}
+
+// loadHeatmapSettings returns the defaults for an unknown user only. Any other
+// error is returned: rows built with the wrong settings would stay.
+func loadHeatmapSettings(ctx context.Context, q rowQuerier, userID string) (*model.HeatmapSettings, error) {
+	s := model.HeatmapSettings{SamplingIntervalM: 20, TeleportThresholdM: 2000, TeleportFilterMap: true, TeleportFilterActivity: true}
+	err := q.QueryRow(ctx, `
+		SELECT COALESCE(heatmap_sample_interval_m, $2),
+		       COALESCE(teleport_threshold_m, $3),
+		       COALESCE(teleport_filter_map, $4),
+		       COALESCE(teleport_filter_activity, $5)
+		FROM users WHERE id = $1`,
+		userID, s.SamplingIntervalM, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
 	).Scan(&s.SamplingIntervalM, &s.TeleportThresholdM, &s.TeleportFilterMap, &s.TeleportFilterActivity)
-	if err != nil {
-		// Defaults falls User nicht gefunden
-		return &model.HeatmapSettings{SamplingIntervalM: 20, TeleportThresholdM: 2000, TeleportFilterMap: true, TeleportFilterActivity: true}, nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("load heatmap settings: %w", err)
 	}
 	return &s, nil
 }
@@ -180,26 +186,6 @@ func (db *DB) UpdateHeatmapSettings(ctx context.Context, userID string, s *model
 		userID, s.SamplingIntervalM, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
 	)
 	return err
-}
-
-// GetUserHeatmapInterval returns the user's heatmap sampling interval in meters.
-func (db *DB) GetUserHeatmapInterval(ctx context.Context, userID string) (int, error) {
-	s, err := db.GetHeatmapSettings(ctx, userID)
-	if err != nil {
-		return 20, nil
-	}
-	return s.SamplingIntervalM, nil
-}
-
-// UpdateUserHeatmapInterval is a compatibility wrapper (updates only the sampling interval).
-func (db *DB) UpdateUserHeatmapInterval(ctx context.Context, userID string, intervalM int) error {
-	s, err := db.GetHeatmapSettings(ctx, userID)
-	if err != nil {
-		s = &model.HeatmapSettings{SamplingIntervalM: intervalM, TeleportThresholdM: 2000, TeleportFilterMap: true, TeleportFilterActivity: true}
-	} else {
-		s.SamplingIntervalM = intervalM
-	}
-	return db.UpdateHeatmapSettings(ctx, userID, s)
 }
 
 // RebuildActivityHeatmapAtomic serializes per-activity heatmap rebuilds inside
@@ -274,12 +260,9 @@ func (db *DB) RebuildActivityHeatmapAtomic(ctx context.Context, userID, activity
 	}
 
 	if hasGPS && !isVirtual && !excludeFromHeatmap && !isGroupSecondary {
-		intervalM := 20
-		if err := tx.QueryRow(ctx,
-			`SELECT COALESCE(heatmap_sample_interval_m, 20) FROM users WHERE id = $1`,
-			ownerID,
-		).Scan(&intervalM); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("rebuild activity heatmap: load user interval: %w", err)
+		settings, err := loadHeatmapSettings(ctx, tx, ownerID)
+		if err != nil {
+			return fmt.Errorf("rebuild activity heatmap: %w", err)
 		}
 
 		if _, err := tx.Exec(ctx, `
@@ -310,7 +293,7 @@ func (db *DB) RebuildActivityHeatmapAtomic(ctx context.Context, userID, activity
 			       (ST_DumpPoints(ST_Segmentize(geom::geography, $6)::geometry)).geom
 			FROM _heatmap_activity_rebuild
 			WHERE geom IS NOT NULL`,
-			ownerID, activityID, sportType, startedAt, subType, intervalM,
+			ownerID, activityID, sportType, startedAt, subType, settings.SamplingIntervalM,
 		); err != nil {
 			return fmt.Errorf("rebuild activity heatmap: insert points: %w", err)
 		}

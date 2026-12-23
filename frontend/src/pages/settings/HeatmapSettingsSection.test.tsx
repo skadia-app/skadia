@@ -2,13 +2,23 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchMapLayers, fetchUserMapLayers, type MapLayer, type UserMapLayer } from '@/api/mapLayers'
+import { getHeatmapSettings, updateHeatmapSettings } from '@/api/settings'
 import { i18n } from '@/i18n/i18n'
 import { loadDefaultBaseStyle, saveDefaultBaseStyle } from '@/lib/mapDefaults'
 
 const capabilities = vi.hoisted(() => ({ value: {} as Record<string, boolean> }))
+const stored = vi.hoisted(() => ({
+  sampling_interval_m: 75,
+  teleport_threshold_m: 5000,
+  teleport_filter_map: false,
+  teleport_filter_activity: true,
+}))
 
 vi.mock('@/api/mapLayers', () => ({ fetchMapLayers: vi.fn(), fetchUserMapLayers: vi.fn() }))
-vi.mock('@/api/settings', () => ({ getHeatmapSettings: vi.fn(async () => ({})), updateHeatmapSettings: vi.fn() }))
+vi.mock('@/api/settings', () => ({
+  getHeatmapSettings: vi.fn(async () => stored),
+  updateHeatmapSettings: vi.fn(async settings => settings),
+}))
 vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({ data: capabilities.value, isLoading: false }),
 }))
@@ -185,5 +195,42 @@ describe('default base map setting', () => {
       [i18n.t('mapLayers.categories.other'), ['instance', 'user-base-5']],
       [i18n.t('mapLayers.categories.aerial'), ['photo', 'limited']],
     ])
+  })
+})
+
+describe('heatmap and track settings', () => {
+  const mapTracks = () =>
+    screen.queryByRole<HTMLInputElement>('checkbox', { name: i18n.t('settingsPage.map.mapTracks') })
+
+  beforeEach(() => {
+    vi.mocked(fetchMapLayers).mockReset().mockResolvedValue({ layers: [], system_visibility: {} })
+    vi.mocked(fetchUserMapLayers).mockReset().mockResolvedValue([])
+  })
+
+  it('offers no values to save until the stored ones are known', async () => {
+    vi.mocked(getHeatmapSettings).mockRejectedValueOnce(new Error('unavailable'))
+    renderSection()
+    expect(mapTracks()).toBeNull()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain(i18n.t('settingsPage.analysis.loadFailed'))
+    expect(mapTracks()).toBeNull()
+    expect(screen.queryByText(i18n.t('settingsPage.map.samplingInterval'))).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    await waitFor(() => expect(mapTracks()?.checked).toBe(false))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('75 m')).not.toBeNull()
+  })
+
+  it('saves a change together with the other stored values', async () => {
+    renderSection()
+    await waitFor(() => expect(mapTracks()).not.toBeNull())
+    fireEvent.click(mapTracks()!)
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('settingsPage.save') }))
+    await waitFor(() => expect(updateHeatmapSettings).toHaveBeenCalled())
+    expect(vi.mocked(updateHeatmapSettings).mock.calls[0][0]).toEqual({ ...stored, teleport_filter_map: true })
+    // The next change starts from what was saved, without loading it again.
+    await waitFor(() => expect(screen.queryByRole('button', { name: i18n.t('settingsPage.save') })).toBeNull())
+    expect(mapTracks()?.checked).toBe(true)
   })
 })

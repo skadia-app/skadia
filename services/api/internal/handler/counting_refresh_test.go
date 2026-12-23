@@ -317,6 +317,29 @@ func TestCountingRefresh_FailingStep(t *testing.T) {
 	}
 }
 
+// If the activities cannot be read, the training load curve stays as it is and
+// the change waits for the next attempt.
+func TestCountingRefresh_UnreadableActivitiesKeepCurve(t *testing.T) {
+	e := newCountingEnv(t)
+	excluded := e.activity(2, 40, 100)
+	e.activity(1, 60, 90)
+	e.settle()
+	working := e.h.PMC
+	e.h.PMC = &pmc.Service{DB: &database.DB{Pool: testdb.OpenFailing(t, "MIN(started_at)")}}
+	e.exec(`UPDATE activities SET exclude_from_stats = true WHERE id = $1`, excluded)
+	e.db.StartCountingRefresh(t.Context(), e.user)
+	drainCountingRefresh(t, e.h, e.user)
+	if e.load() != 100 || e.pending() != 1 || e.runningJobs() != 1 {
+		t.Fatalf("load %v, %d changes, %d jobs; want the old curve and another attempt", e.load(), e.pending(), e.runningJobs())
+	}
+	e.h.PMC = working
+	e.exec(`UPDATE background_jobs SET lease_until = NOW() - interval '1 second' WHERE user_id = $1 AND status = 'running'`, e.user)
+	drainCountingRefresh(t, e.h, e.user)
+	if e.load() != 60 || e.pending() != 0 {
+		t.Fatalf("load %v, %d changes after the next attempt", e.load(), e.pending())
+	}
+}
+
 // An activity whose heatmap rows keep ending the process is left out, and the
 // rest of the batch is refreshed.
 func TestCountingRefresh_SkipsCrashingActivity(t *testing.T) {

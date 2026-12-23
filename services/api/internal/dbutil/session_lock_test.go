@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -56,21 +55,6 @@ func TestTrySessionLock(t *testing.T) {
 	again.Unlock()
 }
 
-// failedLockQuery lets the attempt to take a lock end with an error, while
-// the context of the caller stays alive.
-type failedLockQuery struct{}
-
-func (failedLockQuery) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if !strings.Contains(data.SQL, "pg_try_advisory_lock") {
-		return ctx
-	}
-	stopped, cancel := context.WithCancel(ctx)
-	cancel()
-	return stopped
-}
-
-func (failedLockQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
 // After a lock query that failed, nobody knows whether the session holds the
 // lock. Its connection must not serve the next caller.
 func TestTrySessionLockClosesTheSessionAfterAFailedQuery(t *testing.T) {
@@ -79,7 +63,7 @@ func TestTrySessionLockClosesTheSessionAfterAFailedQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.MaxConns = 1
-	cfg.ConnConfig.Tracer = failedLockQuery{}
+	cfg.ConnConfig.Tracer = testdb.FailQueries("pg_try_advisory_lock")
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
