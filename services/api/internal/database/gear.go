@@ -117,6 +117,14 @@ func marshalGearPredicates(applicable, legacy *[]gearpkg.GearDefaultPredicate) (
 }
 
 func (db *DB) CreateGear(ctx context.Context, userID string, create *model.GearCreate) (*model.Gear, error) {
+	return translateWorkshop(ctx, db, userID, func() (*model.Gear, error) {
+		return db.createLegacyGear(ctx, userID, create)
+	}, func() (*model.Gear, error) {
+		return db.createGearDerived(ctx, userID, create)
+	})
+}
+
+func (db *DB) createLegacyGear(ctx context.Context, userID string, create *model.GearCreate) (*model.Gear, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create gear: begin tx: %w", err)

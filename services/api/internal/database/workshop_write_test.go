@@ -3,13 +3,16 @@ package database
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -216,5 +219,47 @@ func TestWorkshopConcurrentConfirmations(t *testing.T) {
 	}
 	if saved != 1 || f.operations(t) != 2 {
 		t.Fatalf("saved %d changes, %d operations: %v", saved, f.operations(t), errs)
+	}
+}
+
+// Overlapping writers always hold the equipment when an import asks for it.
+// The import waits for its turn and then reads what they left.
+func TestWorkshopImportWaitsForEquipmentWriters(t *testing.T) {
+	ctx := t.Context()
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	f.run(t, WorkshopTakeoverOptions{})
+	stop := make(chan struct{})
+	var writers sync.WaitGroup
+	for range 3 {
+		writers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+					_, err := tx.Exec(ctx, `UPDATE gear SET total_distance_m=total_distance_m+1 WHERE id=$1`, f.gear)
+					if err == nil {
+						_, err = tx.Exec(ctx, `SELECT pg_sleep(0.02)`)
+					}
+					return err
+				}); err != nil {
+					t.Errorf("activity processing: %v", err)
+					return
+				}
+			}
+		})
+	}
+	for i := range 3 {
+		if _, err := db.CreateGear(WithWorkshopSource(ctx, WorkshopSourceImport), f.owner, &model.GearCreate{Name: fmt.Sprintf("Bike %d", i), Type: "bike"}); err != nil {
+			t.Errorf("import equipment %d: %v", i, err)
+		}
+	}
+	close(stop)
+	writers.Wait()
+	if n := f.operations(t); n != 4 {
+		t.Errorf("%d operations, want the takeover and 3 imported items", n)
 	}
 }

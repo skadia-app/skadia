@@ -46,6 +46,9 @@ func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
 			return

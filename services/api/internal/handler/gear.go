@@ -178,6 +178,9 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeWorkshopConflict(w, r, err) {
+			return
+		}
 		if errors.Is(err, database.ErrParentComponentNotFound) {
 			writeErrorIdempotent(w, r, h, userID, "POST /gear", http.StatusBadRequest, "Bad Request", "parent component not found")
 			return

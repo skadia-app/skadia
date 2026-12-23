@@ -1,5 +1,21 @@
 package database
 
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
+)
+
 // Older endpoints, imports and the assistant keep working after an account
 // has switched to the workshop. A request with exactly one meaning becomes a
 // journal change planned and committed with the same validation as the
@@ -36,6 +52,17 @@ func (e *WorkshopConflictError) Error() string {
 
 func (e *WorkshopConflictError) Is(target error) bool { return target == ErrWorkshopPreviewRequired }
 
+func workshopConflict(reason string) error { return &WorkshopConflictError{Reason: reason} }
+
+// WorkshopConflictReason returns the reason of a conflict, "history" for a
+// guarded write the database refused without one.
+func WorkshopConflictReason(err error) (string, []WorkshopIssue) {
+	if c, ok := errors.AsType[*WorkshopConflictError](err); ok {
+		return c.Reason, c.Issues
+	}
+	return WorkshopConflictHistory, nil
+}
+
 func workshopCompatConflict(preview WorkshopPreview) error {
 	blocking := preview.blocking()
 	if len(blocking) == 0 {
@@ -44,4 +71,223 @@ func workshopCompatConflict(preview WorkshopPreview) error {
 		return nil
 	}
 	return &WorkshopConflictError{Reason: WorkshopConflictReview, Issues: blocking}
+}
+
+type workshopSourceKey struct{}
+
+// Journal sources of derived changes. A user's own request is "manual".
+const (
+	WorkshopSourceImport    = "import"
+	WorkshopSourceAssistant = "assistant"
+)
+
+// WithWorkshopSource records who caused the changes derived in ctx.
+func WithWorkshopSource(ctx context.Context, source string) context.Context {
+	return context.WithValue(ctx, workshopSourceKey{}, source)
+}
+
+func workshopSource(ctx context.Context) string {
+	if s, ok := ctx.Value(workshopSourceKey{}).(string); ok && s != "" {
+		return s
+	}
+	return "manual"
+}
+
+type workshopRequestKey struct{}
+
+type workshopRequestName struct {
+	cause   string
+	commits int
+}
+
+// WithWorkshopRequest names the cause of the changes derived in ctx, such as
+// a confirmed assistant action. A caller that runs again for the same cause,
+// because what follows the journal entry failed, gets the recorded result
+// instead of a second entry. Each run needs a context of its own: its commits
+// are counted.
+func WithWorkshopRequest(ctx context.Context, cause string) context.Context {
+	return context.WithValue(ctx, workshopRequestKey{}, &workshopRequestName{cause: cause})
+}
+
+func workshopRequestID(ctx context.Context, userID string) string {
+	name, ok := ctx.Value(workshopRequestKey{}).(*workshopRequestName)
+	if !ok {
+		return uuid.NewString()
+	}
+	// The changes of one cause are committed in a fixed order.
+	name.commits++
+	return uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil, "workshop:%s:%s:%d", userID, name.cause, name.commits)).String()
+}
+
+// WorkshopTakenOver reports whether the account's equipment is kept in the
+// workshop journal. Callers holding a transaction must ask before they take
+// any workshop lock: a derived change commits in its own transaction.
+func (db *DB) WorkshopTakenOver(ctx context.Context, userID string) (bool, error) {
+	return workshopActive(ctx, db.Pool, userID)
+}
+
+// translateWorkshop runs a legacy write unless the account has switched or
+// switches while it runs; then it commits the derived journal change.
+func translateWorkshop[T any](ctx context.Context, db *DB, userID string, legacy func() (T, error), derived func() (T, error)) (T, error) {
+	on, err := db.WorkshopTakenOver(ctx, userID)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	if !on {
+		v, err := legacy()
+		if !errors.Is(err, ErrWorkshopPreviewRequired) {
+			return v, err
+		}
+		// The guard refuses legacy writes only once the takeover committed.
+		if on, err2 := db.WorkshopTakenOver(ctx, userID); err2 != nil || !on {
+			return v, err
+		}
+	}
+	return derived()
+}
+
+func (db *DB) commitWorkshopCompat(ctx context.Context, userID string, changes []WorkshopChange) (WorkshopResult, error) {
+	return db.commitWorkshopCompatWith(ctx, userID, changes, workshopCommit{})
+}
+
+// commitWorkshopCompatWith commits derived changes together with the steps of
+// c that belong to the same write.
+func (db *DB) commitWorkshopCompatWith(ctx context.Context, userID string, changes []WorkshopChange, c workshopCommit) (WorkshopResult, error) {
+	c.source = workshopSource(ctx)
+	return db.commitWorkshop(ctx, userID, WorkshopRequest{RequestID: workshopRequestID(ctx, userID), Changes: changes}, c)
+}
+
+func workshopIdentityChange(kind string, target WorkshopRef, at time.Time, order int64, identity workshop.IdentityInput) (WorkshopChange, error) {
+	body := map[string]any{"identity": identity}
+	if kind == "create" {
+		// Older requests never received catalog suggestions; their fields
+		// are the complete selection.
+		body["skipAttributeDefaults"] = true
+	}
+	data, err := json.Marshal(body)
+	return WorkshopChange{Kind: kind, Target: target, At: at, Order: order, Data: data}, err
+}
+
+func workshopMoveChange(part WorkshopRef, at time.Time, order int64, moves ...workshop.Move) (WorkshopChange, error) {
+	data, err := json.Marshal(map[string]any{"moves": moves})
+	return WorkshopChange{Kind: "move", Target: part, At: at, Order: order, Data: data}, err
+}
+
+func trimmedValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s)
+}
+
+func gearCreateIdentity(create *model.GearCreate) workshop.IdentityInput {
+	identity := workshop.IdentityInput{Name: create.Name, TypeKey: create.Type, Scope: create.Scope,
+		SubType: trimmedValue(create.SubType), Brand: trimmedValue(create.Brand), Model: trimmedValue(create.Model),
+		PurchasedAt: trimmedValue(create.PurchasedAt), Notes: trimmedValue(create.Notes),
+		Attributes: create.Attributes, Modifiers: create.Modifiers}
+	switch {
+	case create.ApplicableSportPredicates != nil:
+		identity.ApplicableSportPredicates = *create.ApplicableSportPredicates
+	case create.DefaultSportPredicates != nil:
+		identity.ApplicableSportPredicates = *create.DefaultSportPredicates
+	}
+	return identity
+}
+
+func componentCreateIdentity(c model.GearComponentInput) (workshop.IdentityInput, error) {
+	if c.PurchasePrice != nil {
+		return workshop.IdentityInput{}, workshopConflict(WorkshopConflictCost)
+	}
+	if c.IsRetired != nil && *c.IsRetired {
+		return workshop.IdentityInput{}, workshopConflict(WorkshopConflictHistory)
+	}
+	// The catalog accepts or rejects a type that does not resolve.
+	typeKey := gearpkg.Schema.ComponentTypeResolver().ResolveOrKeep(c.Type)
+	if c.TypeKey != nil && strings.TrimSpace(*c.TypeKey) != "" {
+		typeKey = strings.TrimSpace(*c.TypeKey)
+	}
+	return workshop.IdentityInput{Name: c.Name, TypeKey: typeKey, Brand: trimmedValue(c.Brand), Model: trimmedValue(c.Model),
+		PurchasedAt: trimmedValue(c.PurchaseDate), Notes: trimmedValue(c.Notes), SerialNumber: trimmedValue(c.SerialNumber),
+		WeightG: c.WeightG, Attributes: c.Attributes, PresetGearTypeKey: trimmedValue(c.PresetGearTypeKey)}, nil
+}
+
+// createGearDerived registers the gear and its initial parts, mounted on it
+// from now on, in one journal request.
+func (db *DB) createGearDerived(ctx context.Context, userID string, create *model.GearCreate) (*model.Gear, error) {
+	changes, err := gearCreateChanges(create, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	result, err := db.commitWorkshopCompat(ctx, userID, changes)
+	if err != nil {
+		return nil, err
+	}
+	return db.ownedGear(ctx, userID, result.References[changes[0].Target.LocalRef].ID)
+}
+
+// gearCreateChanges registers the gear first and then its parts.
+func gearCreateChanges(create *model.GearCreate, at time.Time) ([]WorkshopChange, error) {
+	gearRef := WorkshopRef{Kind: workshop.GearTarget, LocalRef: "gear"}
+	created := gearRef
+	created.createID = create.ID
+	change, err := workshopIdentityChange("create", created, at, 0, gearCreateIdentity(create))
+	if err != nil {
+		return nil, err
+	}
+	changes := []WorkshopChange{change}
+	var moves []workshop.Move
+	for i, c := range create.Components {
+		if c.ParentComponentID != nil && *c.ParentComponentID != "" {
+			return nil, workshopConflict(WorkshopConflictMount)
+		}
+		identity, err := componentCreateIdentity(c)
+		if err != nil {
+			return nil, err
+		}
+		part := WorkshopRef{Kind: workshop.PartTarget, LocalRef: fmt.Sprintf("part%d", i)}
+		change, err := workshopIdentityChange("create", part, at, int64(len(changes)), identity)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, change)
+		moves = append(moves, workshop.Move{PartID: part.LocalRef, GearID: gearRef.LocalRef, Slot: trimmedValue(c.SlotKey)})
+	}
+	for _, m := range moves {
+		change, err := workshopMoveChange(WorkshopRef{Kind: workshop.PartTarget, LocalRef: m.PartID}, at, int64(len(changes)), m)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, change)
+	}
+	return changes, nil
+}
+
+func (db *DB) ownedGear(ctx context.Context, userID, id string) (*model.Gear, error) {
+	g, err := scanGear(db.Pool.QueryRow(ctx, `SELECT `+gearSelectCols+` FROM gear WHERE user_id=$1 AND id=$2`, userID, id))
+	if err != nil {
+		return nil, fmt.Errorf("read gear: %w", err)
+	}
+	if g == nil {
+		return nil, ErrGearNotFound
+	}
+	return gearWithComponents(ctx, db.Pool, g)
+}
+
+// createComponentDerived registers the part and mounts it on the gear from
+// now on, as the older endpoint did.
+func (db *DB) createComponentDerived(ctx context.Context, userID, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
+	result, err := db.commitWorkshopDraft(ctx, userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+		return d.createPart("part", componentInput(create), gearID, d.at)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return db.ownedComponent(ctx, userID, result.References["part"].ID)
+}
+
+func componentInput(create *model.GearComponentCreate) model.GearComponentInput {
+	return model.GearComponentInput{Name: create.Name, Type: create.Type, ParentComponentID: create.ParentComponentID,
+		Brand: create.Brand, Model: create.Model, PurchasePrice: create.PurchasePrice, PurchaseDate: create.PurchaseDate,
+		WeightG: create.WeightG, SerialNumber: create.SerialNumber, Notes: create.Notes, PresetGearTypeKey: create.PresetGearTypeKey}
 }

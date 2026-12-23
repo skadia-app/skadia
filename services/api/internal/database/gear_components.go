@@ -12,12 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // componentSelectCols are the columns returned by component queries.
 // Includes the 000355 columns: type_key, slot_key, preset_gear_type_key,
 // attributes, plus descent / moving-time / activities totals.
-const componentSelectCols = `id, gear_id, parent_component_id, name, type, type_key, slot_key,
+const componentSelectCols = `id, part_number, COALESCE(gear_id::text, ''), parent_component_id, name, type, type_key, slot_key,
 	preset_gear_type_key,
 	brand, model,
 	total_distance_m, total_elevation_gain_m, total_elevation_loss_m,
@@ -52,7 +53,7 @@ func scanComponentRow(c *model.GearComponent, row pgx.Row) error {
 	var purchased pgtype.Date
 	var installed, removed pgtype.Timestamptz
 	err := row.Scan(
-		&c.ID, &c.GearID, &c.ParentComponentID, &c.Name, &c.Type,
+		&c.ID, &c.PartNumber, &c.GearID, &c.ParentComponentID, &c.Name, &c.Type,
 		&c.TypeKey, &c.SlotKey, &c.PresetGearTypeKey, &c.Brand, &c.Model,
 		&c.TotalDistanceM, &c.TotalElevationGainM, &c.TotalElevationLossM,
 		&c.TotalTimeS, &c.TotalMovingTimeS, &c.TotalActivities,
@@ -114,7 +115,19 @@ func (db *DB) CreateComponent(ctx context.Context, gearID string, create *model.
 	if err := ValidatePurchaseDate(create.PurchaseDate); err != nil {
 		return nil, err
 	}
-	return CreateComponentTx(ctx, db.Pool, gearID, create)
+	var owner string
+	err := db.Pool.QueryRow(ctx, `SELECT user_id::text FROM gear WHERE id=$1 AND `+workshop.NotConvertedSQL, gearID).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGearNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create component: %w", err)
+	}
+	return translateWorkshop(ctx, db, owner, func() (*model.GearComponent, error) {
+		return CreateComponentTx(ctx, db.Pool, gearID, create)
+	}, func() (*model.GearComponent, error) {
+		return db.createComponentDerived(ctx, owner, gearID, create)
+	})
 }
 
 // requireParentComponent checks that a component's parent belongs to the owner
@@ -151,20 +164,20 @@ func componentWriteError(err error) error {
 	return err
 }
 
-// CreateComponentTx adds a component to gearID. Callers verify that the gear
-// belongs to the user.
+// CreateComponentTx adds a component to gearID on an account without a workshop
+// journal. Callers verify that the gear belongs to the user.
 func CreateComponentTx(ctx context.Context, q Querier, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
 	if err := requireParentComponent(ctx, q, gearID, "", create.ParentComponentID); err != nil {
 		return nil, err
 	}
 	c, err := scanComponent(q.QueryRow(ctx,
 		`INSERT INTO gear_components (gear_id, parent_component_id, name, type, brand, model,
-		  purchase_price, purchase_date, weight_g, serial_number, notes, preset_gear_type_key)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''))
+		  purchase_price, purchase_date, weight_g, serial_number, notes, preset_gear_type_key, id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), COALESCE(NULLIF($13, '')::uuid, gen_random_uuid()))
 		 RETURNING `+componentSelectCols,
 		gearID, create.ParentComponentID, create.Name, create.Type, create.Brand, create.Model,
 		create.PurchasePrice, create.PurchaseDate, create.WeightG, create.SerialNumber, create.Notes,
-		create.PresetGearTypeKey,
+		create.PresetGearTypeKey, create.ID,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create component: %w", componentWriteError(err))

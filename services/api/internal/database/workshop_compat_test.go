@@ -3,8 +3,18 @@ package database
 import (
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
+
+func switchedCompatFixture(t *testing.T, db *DB) takeoverFixture {
+	t.Helper()
+	f := newTakeoverFixture(t, db)
+	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
+		t.Fatalf("takeover: %+v", r)
+	}
+	return f
+}
 
 func (f takeoverFixture) sources(t *testing.T) map[string]int {
 	t.Helper()
@@ -22,6 +32,57 @@ func (f takeoverFixture) sources(t *testing.T) map[string]int {
 		out[k]++
 	}
 	return out
+}
+
+func TestWorkshopCompatCreatesGearWithParts(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	ctx := WithWorkshopSource(t.Context(), WorkshopSourceImport)
+	slot := "drivetrain.chain"
+	g, err := db.CreateGear(ctx, f.owner, &model.GearCreate{Name: "Gravel", Type: "bike",
+		Components: []model.GearComponentInput{{Name: "Chain", Type: "bike.chain", SlotKey: &slot}}})
+	if err != nil {
+		t.Fatalf("create on a switched account: %v", err)
+	}
+	if g.Name != "Gravel" || len(g.Components) != 1 || g.Components[0].GearID != g.ID {
+		t.Fatalf("created gear: %+v", g)
+	}
+	got := f.sources(t)
+	if got["create/import"] != 2 || got["move/import"] != 1 {
+		t.Fatalf("journal: %v", got)
+	}
+	// The workshop view lists the new gear like any other.
+	view, err := db.WorkshopView(t.Context(), f.owner, WorkshopQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range view.Items {
+		found = found || row.Target.ID == g.ID
+	}
+	if !found {
+		t.Fatalf("new gear missing from the workshop")
+	}
+}
+
+func TestWorkshopCompatCreatesMountedComponent(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := switchedCompatFixture(t, db)
+	c, err := db.CreateComponent(t.Context(), f.gear, &model.GearComponentCreate{Name: "Tyre", Type: "bike.tire"})
+	if err != nil {
+		t.Fatalf("component on a switched account: %v", err)
+	}
+	if c.GearID != f.gear || c.Status != "active" {
+		t.Fatalf("component not mounted: %+v", c)
+	}
+	if got := f.sources(t); got["create/manual"] != 1 || got["move/manual"] != 1 {
+		t.Fatalf("journal: %v", got)
+	}
+	price := 30.0
+	_, err = db.CreateComponent(t.Context(), f.gear, &model.GearComponentCreate{Name: "Saddle", Type: "bike.saddle", PurchasePrice: &price})
+	if reason, _ := WorkshopConflictReason(err); !IsWorkshopPreviewRequired(err) || reason != WorkshopConflictCost {
+		t.Fatalf("a price without currency needs the workshop: %v", err)
+	}
 }
 
 // Parts recorded under an older short key or a localized name enter the
@@ -62,4 +123,19 @@ func TestWorkshopTakeoverResolvesPartTypes(t *testing.T) {
 		t.Fatalf("takeover: %+v", r)
 	}
 	check("after")
+}
+
+// An account that has not switched keeps the older records untouched.
+func TestWorkshopCompatLeavesLegacyAccounts(t *testing.T) {
+	db := mapLayerTestDB(t)
+	f := newTakeoverFixture(t, db)
+	if _, err := db.CreateGear(t.Context(), f.owner, &model.GearCreate{Name: "Gravel", Type: "bike"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateComponent(t.Context(), f.gear, &model.GearComponentCreate{Name: "Tyre", Type: "bike.tire"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.operations(t); n != 0 {
+		t.Fatalf("legacy account got %d journal entries", n)
+	}
 }
