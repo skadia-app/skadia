@@ -6570,6 +6570,7 @@
       "newTask": "Als eigene Aufgabe anlegen",
       "none": "Keine Übernahme",
       "omitted": "Diese Felder passen nicht zum Ziel oder die Aufgaben haben keine gültige Wiederholung. {{names}}",
+      "performed": "Erledigte Aufgaben",
       "prior": "Vorgänger · {{name}}",
       "replace": "Regel für {{name}} ersetzen und den neu berechneten Stand prüfen.",
       "resolve": "Wert auswählen…",
@@ -6580,13 +6581,17 @@
       "templateTasks": "Wartungsregeln der Vorlage übernehmen",
       "typeTasks": "Wartungsregeln des Teiletyps übernehmen",
       "use": "„{{name}}“ übernehmen aus",
+      "workHelp": "Nur die ausgewählten Intervalle beginnen mit dieser Arbeit neu.",
       "errors": {
         "defaults": "Klär die abweichenden Werte und bestätige das Ersetzen von Regeln."
       },
       "chooseSource": "Quelle auswählen…",
       "lastDone": "„{{name}}“ zuletzt erledigt am (optional)",
       "newPart": "Neues Teil",
-      "defaultsNew": "Vorgaben für das neue Teil"
+      "defaultsNew": "Vorgaben für das neue Teil",
+      "continues": "Läuft unverändert weiter.",
+      "restarts": "Beginnt mit dieser Arbeit neu.",
+      "completes": "Ist mit dieser Arbeit erledigt."
     },
     "shell": {
       "mounts": "Geänderte Montagezeiträume",

@@ -135,4 +135,32 @@ describe('Application and replacement flow', () => {
     fireEvent.click(copy)
     expect(lastDone().value).toBe('2026-02-01')
   })
+  it('marks a selected task complete as part of a refill without creating another service entry', () => {
+    const review = vi.fn(),
+      parent = item('wheel', 'bike.wheel'),
+      source = item('sealant', 'bike.tubeless_sealant')
+    source.at.parentId = parent.target.id
+    job(source)
+    const condition = { metric: 'elapsed_days', limit: 7, minimum: 5, maximum: 5, value: 5, remaining: 2 }
+    source.care!.tasks = [
+      {
+        id: 'checkJob',
+        state: 'current',
+        primary: 0,
+        conditions: [{ ...condition, state: 'current', complete: true }],
+      },
+    ] as never
+    show(<Editor intent="work" source={source} inventory={[parent, source]} onReview={review} />)
+    select('Volume', '25')
+    // Where the interval stands and what becomes of it shows before anything is saved.
+    expect(screen.getByText('2 days remaining')).toBeTruthy()
+    expect(screen.getByText('Keeps running unchanged.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Inspect hardware' }))
+    expect(screen.getByText('Restarts with this work.')).toBeTruthy()
+    submit()
+    expect(review).toHaveBeenCalledOnce()
+    expect(review.mock.calls[0][0]).toMatchObject([
+      { kind: 'work', data: { actions: [{ kind: 'refill', taskIds: ['checkJob'] }] } },
+    ])
+  })
 })

@@ -6570,6 +6570,7 @@
       "newTask": "Create a separate task",
       "none": "Do not copy",
       "omitted": "Skipped because these fields are incompatible or the tasks do not recur under a valid rule. {{names}}",
+      "performed": "Tasks completed",
       "prior": "Previous part · {{name}}",
       "replace": "Replace the rule for {{name}} and review the recalculated status.",
       "resolve": "Choose a value…",
@@ -6580,13 +6581,17 @@
       "templateTasks": "Use maintenance rules from the template",
       "typeTasks": "Use maintenance rules from the part type",
       "use": "Take “{{name}}” from",
+      "workHelp": "Restart only the selected intervals for this work.",
       "errors": {
         "defaults": "Resolve the conflicting values and confirm any rule replacements."
       },
       "chooseSource": "Choose a source…",
       "lastDone": "“{{name}}” last done on (optional)",
       "newPart": "New part",
-      "defaultsNew": "Defaults for the new part"
+      "defaultsNew": "Defaults for the new part",
+      "continues": "Keeps running unchanged.",
+      "restarts": "Restarts with this work.",
+      "completes": "Is completed with this work."
     },
     "shell": {
       "mounts": "Changed installation periods",

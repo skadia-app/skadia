@@ -6570,6 +6570,7 @@
       "newTask": "Crea attività separata",
       "none": "Non copiare",
       "omitted": "Questi campi non sono compatibili o le attività non hanno una ricorrenza valida. {{names}}",
+      "performed": "Attività completate",
       "prior": "Componente precedente · {{name}}",
       "replace": "Sostituisci la regola per {{name}} e verifica lo stato ricalcolato.",
       "resolve": "Scegli un valore…",
@@ -6580,13 +6581,17 @@
       "templateTasks": "Usa le regole di manutenzione del modello",
       "typeTasks": "Usa le regole di manutenzione del tipo di componente",
       "use": "Riprendi «{{name}}» da",
+      "workHelp": "Solo gli intervalli selezionati ripartono con questo intervento.",
       "errors": {
         "defaults": "Risolvi i conflitti di valori e conferma le sostituzioni di regole."
       },
       "chooseSource": "Scegli una fonte…",
       "lastDone": "«{{name}}» eseguito l’ultima volta il (facoltativo)",
       "newPart": "Nuovo componente",
-      "defaultsNew": "Valori predefiniti per il nuovo componente"
+      "defaultsNew": "Valori predefiniti per il nuovo componente",
+      "continues": "Prosegue invariato.",
+      "restarts": "Riparte con questo intervento.",
+      "completes": "Si conclude con questo intervento."
     },
     "shell": {
       "mounts": "Periodi di montaggio modificati",

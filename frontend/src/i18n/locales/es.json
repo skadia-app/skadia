@@ -6570,6 +6570,7 @@
       "newTask": "Crear una tarea aparte",
       "none": "No copiar",
       "omitted": "Estos campos no son compatibles o las tareas no tienen una repetición válida. {{names}}",
+      "performed": "Tareas realizadas",
       "prior": "Pieza anterior · {{name}}",
       "replace": "Sustituir la regla de {{name}} y revisar el estado recalculado.",
       "resolve": "Elegir un valor…",
@@ -6580,13 +6581,17 @@
       "templateTasks": "Usar las reglas de mantenimiento de la plantilla",
       "typeTasks": "Usar las reglas de mantenimiento del tipo de pieza",
       "use": "Tomar «{{name}}» de",
+      "workHelp": "Solo los intervalos seleccionados se reinician con este trabajo.",
       "errors": {
         "defaults": "Resuelve los valores en conflicto y confirma los cambios de reglas."
       },
       "chooseSource": "Elegir un origen…",
       "lastDone": "«{{name}}» realizado por última vez el (opcional)",
       "newPart": "Pieza nueva",
-      "defaultsNew": "Valores predeterminados para la pieza nueva"
+      "defaultsNew": "Valores predeterminados para la pieza nueva",
+      "continues": "Continúa sin cambios.",
+      "restarts": "Se reinicia con este trabajo.",
+      "completes": "Queda terminada con este trabajo."
     },
     "shell": {
       "mounts": "Periodos de montaje modificados",

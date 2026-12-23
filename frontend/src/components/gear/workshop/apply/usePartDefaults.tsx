@@ -9,9 +9,14 @@ import type {
   WorkshopIdentityInput,
   WorkshopOperation,
   WorkshopRow,
+  ServiceTask,
 } from '@/api/workshop'
+import { compareChangeInstants } from '../changeTimeValue'
 import type { PartEditorContext } from '../PartEditor'
 import { metadata, parentKey, replacementSlot, takesOverIntervals } from '../editor/catalog'
+import { Choice } from '../editor/fields'
+import { mutedClass } from '../controls'
+import { TaskConditions } from '../maintenance/CareLists'
 import { useLabels } from '../catalog/controls'
 import { transfer, transferUnasked, type TransferResult } from './transfer'
 import { Transfers } from './Transfers'
@@ -33,6 +38,7 @@ type Editor = PartEditorContext & {
 interface Extras {
   key: string
   decisions?: Decisions
+  taskIds?: string[]
 }
 
 function amend(changes: WorkshopChange[], result: TransferResult): WorkshopChange[] | null {
@@ -69,6 +75,28 @@ function amend(changes: WorkshopChange[], result: TransferResult): WorkshopChang
   return [...amended, ...result.changes]
 }
 
+function eligible(row: WorkshopRow | undefined, at: string) {
+  return (
+    row?.care?.definitions?.filter(
+      t =>
+        !t.invalidDefinition &&
+        compareChangeInstants(t.start, at) <= 0 &&
+        (!t.oneOff || row.care?.tasks?.find(v => v.id === t.id)?.state !== 'completed'),
+    ) ?? []
+  )
+}
+function attachTasks(changes: WorkshopChange[], tasks: ServiceTask[], selection: string[], partId: string) {
+  const ids = tasks.filter(t => selection.includes(t.id)).map(t => t.id)
+  if (!ids.length) return changes
+  return changes.map(change => {
+    if (change.kind !== 'work' || !Array.isArray(change.data.actions)) return change
+    const actions = change.data.actions.map((action: WorkshopAssemblyAction) =>
+      action.partId === partId ? { ...action, taskIds: ids } : action,
+    )
+    return { ...change, data: { ...change.data, actions } }
+  })
+}
+
 // Keep these decisions in the owner of the editor. Returning from a preview
 // must show the exact same choices, while selecting another part starts fresh.
 export function usePartDefaults({ equipment, inventory, zone, operations }: DefaultsOptions) {
@@ -103,11 +131,12 @@ export function usePartDefaults({ equipment, inventory, zone, operations }: Defa
       template?.key,
     ])
     const state = key === extras.key ? extras : { key }
+    const tasks = eligible(source, at)
     const decisions = { ...state.decisions, sourceFields: context.copiedFields?.slice() }
     if (!typeKey || (intent !== 'create' && intent !== 'swap') || (!isNew && target.id === source?.target.id))
-      return { state, decisions }
+      return { state, tasks, decisions }
     const original = existing ? metadata(existing) : (originalIdentity ?? identity)
-    if (!original) return { state, decisions }
+    if (!original) return { state, tasks, decisions }
     const incoming = { ...(identity ?? original), attributes: { ...original.attributes } }
     const result = transfer(
       {
@@ -127,10 +156,52 @@ export function usePartDefaults({ equipment, inventory, zone, operations }: Defa
       },
       decisions,
     )
-    return { state, decisions, result }
+    return { state, tasks, decisions, result }
   }
   function renderExtras(context: Editor) {
-    const { state, result, decisions } = prepare(context)
+    const { state, tasks, result, decisions } = prepare(context)
+    if (context.intent === 'work' && tasks.length)
+      return (
+        <fieldset className="min-w-0">
+          <legend className="font-medium">{t('workshop.apply.performed')}</legend>
+          <p className={mutedClass}>{t('workshop.apply.workHelp')}</p>
+          <ul className="space-y-3">
+            {tasks.map(task => {
+              const restarts = state.taskIds?.includes(task.id) ?? false
+              const status = context.source?.care?.tasks?.find(item => item.id === task.id)
+              return (
+                <li key={task.id}>
+                  <Choice
+                    checked={restarts}
+                    onChange={checked =>
+                      setExtras({
+                        ...state,
+                        taskIds: checked
+                          ? [...(state.taskIds ?? []), task.id]
+                          : state.taskIds?.filter(id => id !== task.id),
+                      })
+                    }
+                  >
+                    {task.name}
+                  </Choice>
+                  <div className="ms-6 space-y-1">
+                    {status && <TaskConditions status={status} />}
+                    <p className={mutedClass}>
+                      {t(
+                        !restarts
+                          ? 'workshop.apply.continues'
+                          : task.oneOff
+                            ? 'workshop.apply.completes'
+                            : 'workshop.apply.restarts',
+                      )}
+                    </p>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </fieldset>
+      )
     if (!result) return null
     if (result.input.existing && !result.input.existing.identity)
       return <p role="alert">{t('workshop.editor.errors.history')}</p>
@@ -174,7 +245,9 @@ export function usePartDefaults({ equipment, inventory, zone, operations }: Defa
   }
   function applyDefaults(planned: WorkshopChange[], context: Editor) {
     const changes = [...planned, ...fillIntervals(planned, context)]
-    const { result } = prepare(context)
+    const { state, tasks, result } = prepare(context)
+    if (context.intent === 'work' && context.source && state.taskIds)
+      return attachTasks(changes, tasks, state.taskIds, context.source.target.id)
     if (!result) return changes
     if (result.input.existing && !result.input.existing.identity) return null
     if (result.blocked) {

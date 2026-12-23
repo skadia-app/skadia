@@ -6570,6 +6570,7 @@
       "newTask": "Créer une tâche distincte",
       "none": "Ne pas copier",
       "omitted": "Ces champs sont incompatibles ou ces tâches n’ont pas de récurrence valide. {{names}}",
+      "performed": "Tâches effectuées",
       "prior": "Pièce précédente · {{name}}",
       "replace": "Remplacer la règle de {{name}} et vérifier le nouvel état.",
       "resolve": "Choisir une valeur…",
@@ -6580,13 +6581,17 @@
       "templateTasks": "Utiliser les règles d’entretien du modèle",
       "typeTasks": "Utiliser les règles d’entretien du type de pièce",
       "use": "Reprendre « {{name}} » depuis",
+      "workHelp": "Seuls les intervalles sélectionnés redémarrent avec cette intervention.",
       "errors": {
         "defaults": "Résous les conflits de valeurs et confirme les remplacements de règles."
       },
       "chooseSource": "Choisir une source…",
       "lastDone": "« {{name}} » effectué la dernière fois le (facultatif)",
       "newPart": "Nouvelle pièce",
-      "defaultsNew": "Valeurs par défaut pour la nouvelle pièce"
+      "defaultsNew": "Valeurs par défaut pour la nouvelle pièce",
+      "continues": "Continue sans changement.",
+      "restarts": "Redémarre avec cette intervention.",
+      "completes": "Est terminée avec cette intervention."
     },
     "shell": {
       "mounts": "Périodes de montage modifiées",
