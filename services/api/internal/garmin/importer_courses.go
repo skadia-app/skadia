@@ -358,6 +358,9 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 		}
 		tracker.Completed(ctx, "")
 		result.Imported++
+		if sportType == "unknown" {
+			importutil.AddReview(&result.Review, importutil.ReviewRouteSport, course.CourseName)
+		}
 	}
 	for fileIdx, f := range files {
 		if err := ctx.Err(); err != nil {

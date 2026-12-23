@@ -67,6 +67,8 @@ type ImportResult struct {
 	Errors []string
 	// Failures counts the errors by reason.
 	Failures []ReviewNote
+	// Review names what the account has to check.
+	Review []ReviewNote
 	// Kinds splits the counts if the module imports several kinds of items.
 	Kinds []KindResult
 }
@@ -81,6 +83,7 @@ type KindResult struct {
 	Failed  int    `json:"failed"`
 	// Failures splits Failed by reason.
 	Failures []ReviewNote `json:"failures,omitempty"`
+	Review   []ReviewNote `json:"review,omitempty"`
 }
 
 // Fail records an error with its diagnostic and, by one of the Failed reasons,
@@ -107,6 +110,22 @@ func (r *ImportResult) AddKind(k KindResult) {
 	r.Kinds = append(r.Kinds, k)
 }
 
+// Reasons why an account has to check imported items.
+const (
+	ReviewGearMatch     = "gear_match"          // several records or a converted one match the gear
+	ReviewGearType      = "gear_type"           // the gear type is unknown, the gear was created as "other"
+	ReviewPurchaseDate  = "purchase_date"       // the purchase date is unreadable and was left out
+	ReviewPartGear      = "part_gear"           // the part names gear that is unknown or not unique
+	ReviewPartType      = "part_type"           // the part type is unknown
+	ReviewPartPlace     = "part_place"          // the export does not say when the part was mounted
+	ReviewActivityGear  = "activity_gear"       // the gear of the activity is unknown or not unique
+	ReviewNewActivity   = "new_activity_gear"   // the gear of a new activity is proposed
+	ReviewKnownActivity = "known_activity_gear" // the gear of an activity that was already there is proposed
+	ReviewInactiveGear  = "inactive_gear"       // the gear was stored or retired at the time of the activity
+	ReviewSimilar       = "similar"             // a new item resembles one that no item of the export stands for
+	ReviewRouteSport    = "route_sport"         // the sport of the route is unknown
+)
+
 // Reasons why items were not imported.
 const (
 	FailedFileUnreadable = "file_unreadable"       // a file of the export cannot be read
@@ -120,19 +139,24 @@ const (
 // maxReviewNames limits the names a note lists; Count holds the full number.
 const maxReviewNames = 20
 
-// ReviewNote names the items that share a reason.
+// ReviewNote names the items to check for one reason.
 type ReviewNote struct {
 	Reason string   `json:"reason"`
 	Count  int      `json:"count"`
 	Names  []string `json:"names"`
 }
 
+// AddReview adds an item to the note of its reason. A name several items
+// share is listed once.
+func AddReview(notes *[]ReviewNote, reason, name string) {
+	addNote(notes, reason, name, 1)
+}
+
 // mailAddress matches an e-mail address inside the name of an exported file,
 // where the export separates it from the rest by an underscore.
 var mailAddress = regexp.MustCompile(`[^\s/@]+@[^\s/@_]+\.[^\s/@_.]{2,}_?`)
 
-// addNote adds items to the note of their reason. A name several items share is
-// listed once. It leaves out e-mail addresses. Some exports put that of the account in
+// addNote leaves out e-mail addresses. Some exports put that of the account in
 // front of every file name, and results are shown in screenshots and reports.
 func addNote(notes *[]ReviewNote, reason, name string, count int) {
 	name = mailAddress.ReplaceAllString(name, "")
@@ -211,7 +235,7 @@ func (r *RunReport) add(module string, result *ImportResult, err error) {
 	kinds := result.Kinds
 	if len(kinds) == 0 {
 		kinds = []KindResult{{Kind: module, Created: result.Imported, Updated: result.Updated, Skipped: result.Skipped,
-			Open: result.Open, Failed: len(result.Errors), Failures: result.Failures}}
+			Open: result.Open, Failed: len(result.Errors), Failures: result.Failures, Review: result.Review}}
 	}
 	for _, e := range result.Errors {
 		r.Errors = append(r.Errors, importdiag.ModuleError(module, e))

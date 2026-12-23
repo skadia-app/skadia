@@ -99,12 +99,13 @@ func TestExportImportJobReportsOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
+	note := importutil.ReviewNote{Reason: importutil.ReviewPartPlace, Count: 2, Names: []string{"Chain"}}
 	for source, cb := range map[string]importJobCallbacks{"garmin": h.garminJobCallbacks(), "strava": h.stravaJobCallbacks()} {
 		for _, tc := range []struct {
 			status string
 			report importutil.RunReport
 		}{
-			{"completed", importutil.RunReport{Kinds: []importutil.KindResult{{Kind: "gear", Failed: 1}, {Kind: "parts", Created: 2}}, Errors: []string{"gear/gear row 1: database error"}}},
+			{"completed", importutil.RunReport{Kinds: []importutil.KindResult{{Kind: "gear", Failed: 1}, {Kind: "parts", Created: 2, Review: []importutil.ReviewNote{note}}}, Errors: []string{"gear/gear row 1: database error"}}},
 			{"failed", importutil.RunReport{Kinds: []importutil.KindResult{{Kind: "gear", Failed: 1}}, Errors: []string{"gear/gear row 1: database error"}}},
 			{"completed", importutil.RunReport{Kinds: []importutil.KindResult{{Kind: "gear"}}}},
 		} {

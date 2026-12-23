@@ -3,7 +3,7 @@ import { scanGarminExport, scanStravaExport, type ImportOptions, type ScanResult
 
 export type ExportImportSource = 'garmin' | 'strava'
 
-/** Items of an import that share a reason; `names` lists some of them. */
+/** Items of an import that share a reason, to check or failed; `names` lists some of them. */
 export interface ImportReviewNote {
   reason: string
   count: number
@@ -19,6 +19,7 @@ export interface ImportKindResult {
   open: number
   failed: number
   failures?: ImportReviewNote[]
+  review?: ImportReviewNote[]
 }
 
 export interface ExportImportJob {

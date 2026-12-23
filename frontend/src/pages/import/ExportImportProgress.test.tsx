@@ -41,7 +41,7 @@ beforeEach(async () => {
 })
 
 describe('ExportImportProgress', () => {
-  it('lists what became of every kind of item', () => {
+  it('lists what became of every kind of item and what is left to check', () => {
     show({
       module_results: [
         {
@@ -50,6 +50,10 @@ describe('ExportImportProgress', () => {
           skipped: 2,
           open: 0,
           failed: 0,
+          review: [
+            { reason: 'gear_type', count: 1, names: ['Smash: Racket'] },
+            { reason: 'purchase_date', count: 1, names: ['Smash: soon'] },
+          ],
         },
         {
           kind: 'parts',
@@ -57,6 +61,7 @@ describe('ExportImportProgress', () => {
           skipped: 0,
           open: 1,
           failed: 0,
+          review: [{ reason: 'part_type', count: 2, names: ['Gravel: Alpha'] }],
         },
         {
           kind: 'courses',
@@ -64,12 +69,21 @@ describe('ExportImportProgress', () => {
           skipped: 0,
           open: 0,
           failed: 0,
+          review: [{ reason: 'route_sport', count: 1, names: ['Round trip'] }],
         },
       ],
     })
     expect(cells('Gear')).toEqual(['1', '2', '0', '0'])
     expect(cells('Parts')).toEqual(['3', '0', '1', '0'])
     expect(cells('Planned routes')).toEqual(['1', '0', '0', '0'])
+    expect(screen.getByRole('link', { name: /1 item of gear has an unknown type/ })).toHaveAttribute('href', '/gear')
+    expect(screen.getByRole('link', { name: /purchase date of 1 item of gear could not be read/ })).toBeInTheDocument()
+    expect(screen.getByText('Gravel: Alpha …')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /2 parts have an unknown part type/ })).toHaveAttribute(
+      'href',
+      '/gear?tab=review',
+    )
+    expect(screen.getByRole('link', { name: /1 route has no sport yet/ })).toHaveAttribute('href', '/routes')
     // No activity was imported, so none is announced.
     expect(screen.queryByText(/now visible in the activity list/)).not.toBeInTheDocument()
   })

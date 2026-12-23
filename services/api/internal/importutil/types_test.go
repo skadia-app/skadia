@@ -31,9 +31,10 @@ func TestNotesLeaveOutMailAddresses(t *testing.T) {
 	var result ImportResult
 	for _, name := range []string{"athlete@example.com_9920001_ride1.tcx", "DI-Connect-Uploaded-Files/first.last+run@example.com_7.fit", "athlete@example.com", "Bike @home", "Tour@2020"} {
 		result.Fail(FailedFileUnreadable, name, "activity 1 (tcx): invalid format")
+		AddReview(&result.Review, ReviewRouteSport, name)
 	}
 	want := []string{"9920001_ride1.tcx", "DI-Connect-Uploaded-Files/7.fit", "Bike @home", "Tour@2020"}
-	if got := result.Failures[0]; got.Count != 5 || !reflect.DeepEqual(got.Names, want) {
-		t.Fatalf("names %q", got.Names)
+	if got := result.Failures[0]; got.Count != 5 || !reflect.DeepEqual(got.Names, want) || !reflect.DeepEqual(result.Review[0].Names, want) {
+		t.Fatalf("names %q, review %q", got.Names, result.Review[0].Names)
 	}
 }

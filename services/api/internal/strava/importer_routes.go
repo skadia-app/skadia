@@ -174,6 +174,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 		}
 		tracker.Completed(ctx, "")
 		result.Imported++
+		if sportType == "unknown" {
+			importutil.AddReview(&result.Review, importutil.ReviewRouteSport, name)
+		}
 	}
 
 	return result, nil

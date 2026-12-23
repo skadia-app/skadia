@@ -4,6 +4,22 @@ import { importCategoryLabel } from './importLabels'
 
 const COUNTS = ['created', 'updated', 'skipped', 'open', 'failed'] as const
 
+/** Where the account settles what an import left open. */
+const REVIEW_LINKS: Record<string, string> = {
+  gear_match: '/gear',
+  gear_type: '/gear',
+  purchase_date: '/gear',
+  part_gear: '/gear',
+  part_type: '/gear?tab=review',
+  part_place: '/gear',
+  activity_gear: '/gear?tab=review',
+  known_activity_gear: '/gear?tab=review',
+  new_activity_gear: '/gear?tab=review',
+  inactive_gear: '/gear',
+  similar: '/gear',
+  route_sport: '/routes',
+}
+
 /** Reasons why items were not imported that have a text. */
 const FAILURES = new Set([
   'file_unreadable',
@@ -31,12 +47,13 @@ function NoteText({ text, note }: { text: string; note: ImportReviewNote }) {
   )
 }
 
-/** What became of the items of an export, and why some were not imported. */
+/** What became of the items of an export, and what the account has to check. */
 export function ImportResults({ results }: { results: ImportKindResult[] }) {
   const { t, i18n } = useTranslation()
   const numbers = new Intl.NumberFormat(i18n.language)
   // Few kinds of items are corrected by an import, so their column appears only then.
   const counts = COUNTS.filter(count => count !== 'updated' || results.some(row => row.updated))
+  const notes = results.flatMap(row => row.review ?? []).filter(note => note.reason in REVIEW_LINKS)
   const failures = results.flatMap(row => knownFailures(row).map(note => ({ kind: row.kind, note })))
   return (
     <div className="space-y-4">
@@ -97,6 +114,30 @@ export function ImportResults({ results }: { results: ImportKindResult[] }) {
                 />
               </li>
             ))}
+          </ul>
+        </section>
+      )}
+      {notes.length > 0 && (
+        <section aria-label={t('importsPage.results.review')}>
+          <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+            {t('importsPage.results.review')}
+          </h3>
+          <ul className="mt-1 divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
+            {notes.map(note => {
+              const text = t(`importsPage.results.reasons.${note.reason}`, { count: note.count })
+              return (
+                <li key={note.reason} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
+                  <NoteText text={text} note={note} />
+                  <a
+                    href={REVIEW_LINKS[note.reason]}
+                    aria-label={`${t('importsPage.results.check')}: ${text}`}
+                    className="font-medium text-accent-DEFAULT hover:underline"
+                  >
+                    {t('importsPage.results.check')}
+                  </a>
+                </li>
+              )
+            })}
           </ul>
         </section>
       )}
