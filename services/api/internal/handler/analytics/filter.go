@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -69,14 +70,18 @@ func parseDateOnly(r *http.Request) (from, to time.Time) {
 
 // accountDates is parseDateOnly for values stored per calendar day: without a
 // valid "to" the range ends on the account's current day, which can differ from the
-// server's.
-func (h *Handler) accountDates(r *http.Request, userID string) (from, to time.Time, err error) {
+// server's. If that day cannot be read, it answers the request and ok is false.
+func (h *Handler) accountDates(w http.ResponseWriter, r *http.Request, userID string) (from, to time.Time, ok bool) {
 	from, to = parseDateOnly(r)
 	if _, err := time.Parse(time.DateOnly, r.URL.Query().Get("to")); err == nil {
-		return from, to, nil
+		return from, to, true
 	}
 	now, err := h.DB.AccountNow(r.Context(), userID)
-	return from, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), err
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return from, to, false
+	}
+	return from, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), true
 }
 
 func ParseFilters(r *http.Request) AnalyticsFilter {
