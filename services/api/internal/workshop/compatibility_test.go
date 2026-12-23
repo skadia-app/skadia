@@ -1,10 +1,48 @@
 package workshop
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
+
+func replayChanges(r catalog.Registry, changes []AssemblyChange) (AssemblyHistory, error) {
+	return replayAssemblies(r, r, changes, map[Target]AssemblyDefinition{}, nil)
+}
+
+func TestAssemblyCompatibilityAtEveryBoundary(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	r.AddComponentType("custom.drive", catalog.Type{ParentKey: "bike.chain"})
+	bike := r.Templates["bike"]
+	parent := AssemblyDefinition{Target: Target{GearTarget, "bike"}, TypeKey: "bike.road", Template: &bike, Numbers: map[string]float64{"bike.speeds": 12}, Options: map[string]string{"bike.drivetrain_type": "chain_derailleur"}}
+	part := AssemblyDefinition{Target: Target{PartTarget, "chain"}, TypeKey: "custom.drive"}
+	if got := CheckCompatibility(r, parent, part, "chain"); len(got) != 1 || got[0].Blocking || got[0].Code != "unknownSpeed" {
+		t.Fatalf("unknown speeds = %+v", got)
+	}
+	part.Numbers = map[string]float64{"bike.speeds": 12}
+	if got := CheckCompatibility(r, parent, part, "chain"); len(got) != 0 {
+		t.Fatal(got)
+	}
+	before := part
+	before.Numbers = map[string]float64{"bike.speeds": 11}
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	start := AssemblyChange{ID: "start", At: at, Moves: []Move{{PartID: "chain", GearID: "bike", Slot: "chain"}}, Definitions: []AssemblyDefinition{parent, part}}
+	change := AssemblyChange{ID: "intermediate", At: at, Order: 1, Definitions: []AssemblyDefinition{before}}
+	restore := AssemblyChange{ID: "end", At: at, Order: 2, Definitions: []AssemblyDefinition{part}}
+	h, err := replayChanges(r, []AssemblyChange{start, restore, change})
+	if err != nil || !h.Blocked() || len(h.Issues) != 1 || h.Issues[0].ChangeID != "intermediate" || h.Issues[0].Code != "incompatibleSpeed" {
+		t.Fatalf("issues %+v, %v", h.Issues, err)
+	}
+	// A prescribed position cannot be evaded by omitting the slot.
+	start.Moves[0].Slot = ""
+	h, err = replayChanges(r, []AssemblyChange{start})
+	if err != nil || !h.Blocked() {
+		t.Fatalf("missing position %+v, %v", h.Issues, err)
+	}
+}
 
 // Gear without a layout of its own is checked against the layout of its type.
 func TestCatalogLayoutChecksGearWithoutOne(t *testing.T) {
@@ -79,6 +117,77 @@ func TestAssemblyConditionalSlotAndBinding(t *testing.T) {
 	shoe := AssemblyDefinition{Target: Target{GearTarget, "shoe"}, TypeKey: "shoes"}
 	if got := CheckCompatibility(r, shoe, part, ""); len(got) == 0 || !got[0].Blocking {
 		t.Fatalf("wrong scope %+v", got)
+	}
+}
+
+func TestAssemblyProjectionUsesAppliedVersionAndPreservesUsage(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	root, wheel := r.Templates["bike"], r.Templates["bike.wheel"]
+	delete(r.Templates, "bike")
+	delete(r.Templates, "bike.wheel")
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	start := AssemblyChange{ID: "start", At: at, Moves: []Move{{PartID: "tire", GearID: "bike", Slot: "tire_front"}}, Definitions: []AssemblyDefinition{
+		{Target: Target{GearTarget, "bike"}, TypeKey: "bike", Template: &root},
+		{Target: Target{PartTarget, "tire"}, TypeKey: "bike.front_tire"},
+		{Target: Target{PartTarget, "wheel"}, TypeKey: "bike.wheel", Template: &wheel},
+	}}
+	nest := AssemblyChange{ID: "nest", At: at.Add(time.Hour), Moves: []Move{{PartID: "tire", ParentID: "wheel", Slot: "tire"}, {PartID: "wheel", GearID: "bike", Slot: "wheel_front"}}}
+	move := AssemblyChange{ID: "move", At: at.Add(2 * time.Hour), Moves: []Move{{PartID: "wheel", GearID: "bike", Slot: "wheel_rear"}}}
+	h, err := replayChanges(r, []AssemblyChange{start, nest, move})
+	if err != nil || h.Blocked() {
+		t.Fatalf("%v %+v", err, h.Issues)
+	}
+	spans := slices.DeleteFunc(slices.Clone(h.Timeline.Effective), func(s Span) bool { return s.PartID != "tire" })
+	if len(spans) != 2 || spans[0].Position != "tire_front" || spans[1].Position != "tire_rear" || !spans[0].End.Equal(move.At) || !spans[0].Start.Equal(at) {
+		t.Fatalf("tire = %+v", spans)
+	}
+	if nest.Moves[0].Positions != nil || nest.Moves[0].Exclusive {
+		t.Fatal("mutated caller's move")
+	}
+}
+
+func TestAssemblyRechecksProjectedSlotWhenRootChanges(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	root, wheel := r.Templates["bike"], r.Templates["bike.wheel"]
+	bike := AssemblyDefinition{Target: Target{GearTarget, "bike"}, TypeKey: "bike", Template: &root, Options: map[string]string{"bike.drivetrain_type": "chain_derailleur"}}
+	start := AssemblyChange{ID: "start", At: time.Unix(1, 0), Moves: []Move{
+		{PartID: "cassette", ParentID: "wheel", Slot: "cassette"},
+		{PartID: "wheel", GearID: "bike", Slot: "wheel_rear"},
+	}, Definitions: []AssemblyDefinition{
+		bike,
+		{Target: Target{PartTarget, "wheel"}, TypeKey: "bike.wheel", Template: &wheel},
+		{Target: Target{PartTarget, "cassette"}, TypeKey: "bike.cassette"},
+	}}
+	bike.Options = map[string]string{"bike.drivetrain_type": "belt_drive"}
+	change := AssemblyChange{ID: "drive", At: time.Unix(2, 0), Definitions: []AssemblyDefinition{bike}}
+	h, err := replayChanges(r, []AssemblyChange{change, start})
+	if err != nil || !slices.ContainsFunc(h.Issues, func(i AssemblyIssue) bool {
+		return i.ChangeID == "drive" && i.Slot == "drivetrain" && i.Code == "excludedSlot" && i.Blocking
+	}) {
+		t.Fatalf("projected condition %+v %v", h.Issues, err)
+	}
+}
+
+func TestAssemblyStoredParentAllowsMultipleButRejectsAlternative(t *testing.T) {
+	r := gear.Schema.WorkshopCatalog()
+	wheel := r.Templates["bike.wheel"]
+	start := AssemblyChange{ID: "start", At: time.Unix(1, 0), Moves: []Move{
+		{PartID: "first", ParentID: "wheel", Slot: "individual_spoke"},
+		{PartID: "second", ParentID: "wheel", Slot: "individual_spoke"},
+	}, Definitions: []AssemblyDefinition{
+		{Target: Target{PartTarget, "wheel"}, TypeKey: "bike.wheel", Template: &wheel},
+		{Target: Target{PartTarget, "first"}, TypeKey: "bike.individual_spoke"},
+		{Target: Target{PartTarget, "second"}, TypeKey: "bike.individual_spoke"},
+		{Target: Target{PartTarget, "set"}, TypeKey: "bike.spoke"},
+	}}
+	h, err := replayChanges(r, []AssemblyChange{start})
+	if err != nil || h.Blocked() || len(h.Timeline.Direct) != 2 {
+		t.Fatalf("multiple %+v %v", h, err)
+	}
+	add := AssemblyChange{ID: "add", At: time.Unix(2, 0), Moves: []Move{{PartID: "set", ParentID: "wheel", Slot: "spoke"}}}
+	h, err = replayChanges(r, []AssemblyChange{start, add})
+	if err != nil || !h.Blocked() || h.Issues[0].Code != "exclusiveAlternative" {
+		t.Fatalf("alternative %+v %v", h.Issues, err)
 	}
 }
 

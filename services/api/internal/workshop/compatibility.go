@@ -115,6 +115,14 @@ func (d AssemblyDefinition) slot(key string) (catalog.WorkshopSlot, bool) {
 	return d.Template.Slot(key)
 }
 
+// projects returns the position on the gear that a slot inside an assembly
+// takes while the assembly sits at the given slot of this layout. It is empty
+// for a slot the layout does not name.
+func (d AssemblyDefinition) projects(assembly, slot string) string {
+	s, _ := d.slot(assembly)
+	return s.Projects[slot]
+}
+
 // holdsOne reports whether a slot takes a single part at a time. Only a layout
 // can declare one as multiple; any other named position holds one part, as the
 // takeover baseline already assumes.
@@ -316,6 +324,18 @@ func parentIssue(r catalog.Registry, parent, part AssemblyDefinition) string {
 		return ""
 	}
 	return "invalidParent"
+}
+
+// outerGearIssue names why a part cannot sit on a gear inside an assembly, or
+// returns an empty code.
+func outerGearIssue(r catalog.Registry, gear, part AssemblyDefinition) string {
+	switch {
+	case gear.holdsNoParts() || part.PresetGearTypeKey != "" && !gear.matches(r, part.PresetGearTypeKey):
+		return "incompatiblePreset"
+	case !part.allowsScope(gear.Scope):
+		return "incompatibleScope"
+	}
+	return ""
 }
 
 // holdsNoParts reports gear that is itself a single item.
