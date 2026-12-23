@@ -1,9 +1,19 @@
 import { ArrowLeftRight, Ban, CircleDot, Coins, Ruler, Wrench } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopAssemblyAction, WorkshopOperation, WorkshopTarget } from '@/api/workshop'
+import type {
+  WorkshopAssemblyAction,
+  WorkshopIdentity,
+  WorkshopOperation,
+  WorkshopRow,
+  WorkshopTarget,
+} from '@/api/workshop'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
 import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useUser } from '@/providers/UserProvider'
 import type { ReactNode } from 'react'
+import { identityChanges } from '../identityChanges'
 import { legacyPointLabel } from '../review/legacyPoints'
 import type { RotationMutation } from '../rotation/types'
 import { unitLabel } from '@/lib/technicalUnits'
@@ -31,7 +41,20 @@ export type FactProps = Pick<
   | 'activityLabel'
   | 'receipts'
   | 'measurementSeries'
->
+> & {
+  /** By edit: the master data it replaced. */
+  priorIdentities?: Readonly<Record<string, WorkshopIdentity>>
+}
+
+/** "→" with the word it stands for. */
+export function Arrow({ label }: { label: string }) {
+  return (
+    <span>
+      <span aria-hidden="true">→</span>
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
 
 export function historyTargetName(
   target: WorkshopTarget,
@@ -196,6 +219,9 @@ export function HistoryOperationFacts({
           <ActivityLink id={anchor.activityId} {...props} />
         </p>
       )}
+      {operation.kind === 'edit' && data?.identity && (
+        <IdentityFact target={target} before={props.priorIdentities?.[operation.id]} after={data.identity} />
+      )}
       {operation.kind === 'rotation' && <RotationFact operation={operation} {...props} />}
       {moves}
       {!moved && !moves && !!data?.moves?.length && (
@@ -308,6 +334,39 @@ export function ServiceFacts({
         </p>
       )}
     </>
+  )
+}
+
+/** What an edit changed in the master data; nothing without the state before it. */
+function IdentityFact({
+  target,
+  before,
+  after,
+}: {
+  target: WorkshopTarget
+  before?: WorkshopIdentity
+  after: WorkshopIdentity
+}) {
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const { units } = useUser()
+  if (!before) return null
+  const row = { target, name: after.name, typeKey: after.typeKey, identity: after } as WorkshopRow
+  const fields = identityChanges(schema, row, before, after, t, supportedLanguageFrom(i18n.language), units)
+  if (!fields.length) return <p className={mutedClass}>{t('workshop.history.event.unchangedValues')}</p>
+  return (
+    <dl className="space-y-0.5">
+      {fields.map(field => (
+        <div key={field.key} className="flex flex-wrap items-baseline gap-x-2">
+          <dt className={mutedClass}>{field.label}</dt>
+          <dd className="flex flex-wrap items-baseline gap-x-2 whitespace-pre-wrap">
+            <span>{field.before ?? '—'}</span>
+            <Arrow label={t('workshop.history.event.movedTo')} />
+            <span>{field.after ?? '—'}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 

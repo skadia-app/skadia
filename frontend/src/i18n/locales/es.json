@@ -7422,6 +7422,8 @@
         "readingValue": "Medición · {{value}}",
         "stockCost": "Registrado en almacén",
         "mergedCosts": "Se han fusionado los apuntes duplicados",
+        "movedTo": "a",
+        "unchangedValues": "No cambió ningún dato mostrado.",
         "rotation": {
           "create": "Grupo creado",
           "set": "Grupo modificado",

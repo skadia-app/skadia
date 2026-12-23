@@ -7422,6 +7422,8 @@
         "readingValue": "Mesure · {{value}}",
         "stockCost": "Comptabilisé en stock",
         "mergedCosts": "Les écritures en double ont été fusionnées",
+        "movedTo": "vers",
+        "unchangedValues": "Aucune information affichée n’a changé.",
         "rotation": {
           "create": "Groupe créé",
           "set": "Groupe modifié",

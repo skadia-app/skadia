@@ -7422,6 +7422,8 @@
         "readingValue": "Reading · {{value}}",
         "stockCost": "Booked to stock",
         "mergedCosts": "Duplicate bookings were merged",
+        "movedTo": "to",
+        "unchangedValues": "No displayed detail changed.",
         "rotation": {
           "create": "Group created",
           "set": "Group changed",

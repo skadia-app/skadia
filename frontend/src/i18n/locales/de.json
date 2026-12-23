@@ -7422,6 +7422,8 @@
         "readingValue": "Messwert · {{value}}",
         "stockCost": "Ans Lager gebucht",
         "mergedCosts": "Doppelte Buchungen wurden zusammengeführt",
+        "movedTo": "nach",
+        "unchangedValues": "Keine angezeigte Angabe geändert.",
         "rotation": {
           "create": "Gruppe angelegt",
           "set": "Gruppe geändert",
