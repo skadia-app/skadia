@@ -135,14 +135,28 @@ export function withPendingLegs(s: RoutePlannerState, keys: string[], lineStale 
   return { ...s, pendingLegs, failedLegs: without(s.failedLegs, new Set(keys)), calculationError: null }
 }
 
+// The elevations belong to a line, so all states with that line wait for the same answer.
+const elevationTokens = new WeakMap<RouteSegment, symbol>()
+
+function elevationToken(segment: RouteSegment): symbol {
+  const token = elevationTokens.get(segment) ?? Symbol()
+  elevationTokens.set(segment, token)
+  return token
+}
+
 /** Lets the elevations of the current lines be loaded, in the same change of the state that brings the lines. */
 export function withPendingElevations(s: RoutePlannerState, keys: string[]): RoutePlannerState {
   const wanted = new Set(keys)
-  const legs = legKeys(s.waypoints).filter(key => wanted.has(key))
-  if (legs.length === 0) return s
+  const lines = s.segments.filter(segment => wanted.has(segmentKey(segment)))
+  if (lines.length === 0) return s
   const pendingLegs = { ...s.pendingLegs }
-  for (const key of legs) {
-    pendingLegs[key] = { token: Symbol(), work: 'elevation', lineStale: false, elevationsDue: true }
+  for (const line of lines) {
+    pendingLegs[segmentKey(line)] = {
+      token: elevationToken(line),
+      work: 'elevation',
+      lineStale: false,
+      elevationsDue: true,
+    }
   }
   return { ...s, pendingLegs }
 }
@@ -163,6 +177,7 @@ export function withReplacedSegments(
   replacements: RouteSegment[],
 ): RoutePlannerState {
   const replaced = new Map(requested.map((segment, i) => [segment, replacements[i]]))
+  if (!s.segments.some(segment => replaced.has(segment))) return s
   return { ...s, segments: s.segments.map(segment => replaced.get(segment) ?? segment) }
 }
 
@@ -254,6 +269,21 @@ export function withRoutingEngine(s: RoutePlannerState, routingEngine: RoutePlan
     : withRecalculation(next, true)
 }
 
+/**
+ * The pending legs with new tokens, since the settings have changed. States
+ * that waited for the same answer still do: they get the same `renewed` token.
+ */
+export function withRenewedTokens(s: RoutePlannerState, renewed: Map<symbol, symbol>): RoutePlannerState {
+  const pendingLegs = Object.fromEntries(
+    Object.entries(s.pendingLegs).map(([key, leg]) => {
+      const token = renewed.get(leg.token) ?? Symbol()
+      renewed.set(leg.token, token)
+      return [key, { ...leg, token }]
+    }),
+  )
+  return { ...s, pendingLegs }
+}
+
 const isPending = (s: RoutePlannerState, key: string, token: symbol) => s.pendingLegs[key]?.token === token
 
 /** The state with the calculated line of a leg, unless the leg no longer waits for this answer. */
@@ -271,6 +301,8 @@ export function withRoutedLeg(
   if (stats) statsCache[key] = stats
   const routed: RoutePlannerState = {
     ...next,
+    // In a saved state, the leg had failed and was tried again. The server does not have its line.
+    savedRevision: null,
     statsCache,
     // Saved routes carry only aggregate enrichment. Keep it until the segment
     // cache covers the whole route, otherwise an edit hides the untouched legs.

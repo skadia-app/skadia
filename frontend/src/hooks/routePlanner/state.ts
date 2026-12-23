@@ -1,5 +1,6 @@
-import { useState, useCallback, useRef } from 'react'
+import { useCallback } from 'react'
 import type { PlannedRoute, RouteWaypoint, RouteSegment } from '@/api/routes'
+import { useEditHistory } from '@/hooks/useEditHistory'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { DEFAULT_ROUTING_PROFILE, readStoredProfile } from './profileNames'
 import type { SavedProfile } from './legElevations'
@@ -9,6 +10,21 @@ import type { RouteStats } from './stats'
 
 /** Identifies a segment by its from/to waypoint IDs. */
 export type SegmentKey = { from: string; to: string }
+
+/** What the user can undo. */
+export type PlannerStep =
+  | 'addWaypoint'
+  | 'insertWaypoint'
+  | 'moveWaypoint'
+  | 'removeWaypoint'
+  | 'reorderWaypoints'
+  | 'drawLeg'
+  | 'routeLeg'
+  | 'shapeLeg'
+  | 'changeProfile'
+  | 'changeEngine'
+  | 'clear'
+  | 'applySuggestion'
 
 export interface RoutePlannerState {
   waypoints: RouteWaypoint[]
@@ -29,7 +45,7 @@ export interface RoutePlannerState {
   calculationError: RouteCalculationError | null
   routingEngine: RoutingEngine
   brouterProfile: string
-  // Each load or clear starts a new edit, even for the same object or an unsaved draft.
+  // Each load, clear or suggestion starts a new edit, even for the same object or an unsaved draft.
   editSession: symbol
   loadedRoute: PlannedRoute | null
   routeStats: RouteStats | null
@@ -41,6 +57,8 @@ export interface RoutePlannerState {
   pendingFill: symbol | null
   lazyFillPendingSave: boolean
   dirtyEngines: Record<RoutingEngine, boolean>
+  /** The revision of the history that was loaded or saved last, null without a saved one in this edit. */
+  savedRevision: number | null
 }
 
 export const INITIAL_STATE: RoutePlannerState = {
@@ -67,25 +85,67 @@ export const INITIAL_STATE: RoutePlannerState = {
   pendingFill: null,
   lazyFillPendingSave: false,
   dirtyEngines: { badrouter: false, brouter: false },
+  savedRevision: null,
 }
 
-// Actions can run back to back before React renders. Apply each transition
-// synchronously so the next action sees it even when React batches the renders.
-export function usePlannerState() {
-  const [state, setState] = useState<RoutePlannerState>(() => ({
-    ...INITIAL_STATE,
-    profileConfig: { profile: readStoredProfile() },
-  }))
-  const latest = useRef(state)
-  const getState = useCallback(() => latest.current, [])
-  const updateState = useCallback((update: (s: RoutePlannerState) => RoutePlannerState) => {
-    const next = update(latest.current)
-    if (next === latest.current) return
-    latest.current = next
-    setState(next)
-  }, [])
+const HISTORY_LIMIT = 20
 
-  return { state, getState, updateState }
+/**
+ * The planner on its undo history. An action of the user is a `commit`, see
+ * `PlannerStep`. Everything else changes states without a step. It must tell
+ * which ones it means, because by the time an answer arrives, the state it was
+ * requested for may be one to undo or redo.
+ */
+export function usePlannerState() {
+  const history = useEditHistory<RoutePlannerState, PlannerStep>(
+    revision => ({ ...INITIAL_STATE, profileConfig: { profile: readStoredProfile() }, savedRevision: revision }),
+    HISTORY_LIMIT,
+  )
+  const {
+    value,
+    getValue: getState,
+    getRevision,
+    commit: commitValue,
+    begin,
+    change,
+    patch,
+    reset: startOver,
+  } = history
+
+  /** Adds a step, or none when `update` returns the state it was given. */
+  const commit = useCallback(
+    (step: PlannerStep, update: (s: RoutePlannerState) => RoutePlannerState) => commitValue(update(getState()), step),
+    [commitValue, getState],
+  )
+
+  /** Begins a step that lasts until `finish` or `cancel`, with a first change. */
+  const open = useCallback(
+    (step: PlannerStep, first: RoutePlannerState) => {
+      begin(step)
+      change(first)
+    },
+    [begin, change],
+  )
+
+  /** Changes the state that is shown, and none to undo or redo. */
+  const patchCurrent = useCallback(
+    (update: (s: RoutePlannerState) => RoutePlannerState) => {
+      const current = getRevision()
+      patch((s, revision) => (revision === current ? update(s) : s))
+    },
+    [getRevision, patch],
+  )
+
+  /** Starts a new history. The new state counts as saved. */
+  const reset = useCallback(
+    (update: (s: RoutePlannerState) => RoutePlannerState) => {
+      const next = update(getState())
+      startOver(revision => ({ ...next, savedRevision: revision }))
+    },
+    [getState, startOver],
+  )
+
+  return { ...history, state: value, getState, commit, open, patchCurrent, reset }
 }
 
 /** A new route with the settings of the current one. Everything that starts another route builds on it. */
@@ -122,4 +182,4 @@ export function sportOf(route: PlannedRoute) {
   } satisfies Partial<RoutePlannerState>
 }
 
-export type PlannerActions = Pick<ReturnType<typeof usePlannerState>, 'getState' | 'updateState'>
+export type Planner = ReturnType<typeof usePlannerState>

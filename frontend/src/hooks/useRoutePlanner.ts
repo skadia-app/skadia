@@ -3,6 +3,7 @@ import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
 import { routeElevationProfile } from './routePlanner/legElevations'
 import { calculationErrorOf, isIncomplete, isRouting, withDismissedFailures } from './routePlanner/legWork'
+import { writeStoredProfile } from './routePlanner/profileNames'
 import { emptyRoute, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
@@ -21,14 +22,14 @@ export {
   type RoutingFailure,
   type RoutingFailureStatus,
 } from './routePlanner/routingErrors'
-export type { SegmentKey } from './routePlanner/state'
+export type { PlannerStep, SegmentKey } from './routePlanner/state'
 export { deserializeRouteStats, mergeSegmentStatsForState, type RouteStats } from './routePlanner/stats'
 
 type Scale = 'sac' | 'mtb' | 'vf'
 
 export function useRoutePlanner() {
   const planner = usePlannerState()
-  const { state, updateState } = planner
+  const { state, revision, getState, commit, patchCurrent, reset } = planner
   const capabilities = useCapabilities()
 
   const [scalePin, setScalePin] = useState<Scale | null>(null)
@@ -57,11 +58,22 @@ export function useRoutePlanner() {
     [segments, places, savedProfile],
   )
 
-  const clear = useCallback(() => updateState(emptyRoute), [updateState])
+  const clear = useCallback(() => commit('clear', emptyRoute), [commit])
+  const close = useCallback(() => reset(emptyRoute), [reset])
+  const clearError = useCallback(() => patchCurrent(withDismissedFailures), [patchCurrent])
 
-  const clearError = useCallback(() => {
-    updateState(withDismissedFailures)
-  }, [updateState])
+  // The profile last used in this browser follows, since choosing a profile has changed it too.
+  const travel = useCallback(
+    (step: () => boolean) => {
+      const { profile } = getState().profileConfig
+      step()
+      const reached = getState().profileConfig.profile
+      if (reached !== profile) writeStoredProfile(reached)
+    },
+    [getState],
+  )
+  const undo = useCallback(() => travel(planner.undo), [travel, planner.undo])
+  const redo = useCallback(() => travel(planner.redo), [travel, planner.redo])
 
   const isCalculating = isRouting(state)
 
@@ -82,14 +94,23 @@ export function useRoutePlanner() {
     brouterProfile: state.brouterProfile,
     totals: segmentTotals(state.segments),
     canSave: state.waypoints.length >= 2 && !isIncomplete(state) && !saving.isSaving,
-    isDirty: state.waypoints.length > 0,
+    hasUnsavedChanges: state.waypoints.length > 0 && revision !== state.savedRevision,
     ...waypoints,
     ...offroad,
     setRoutingEngine: routing.setRoutingEngine,
     setBrouterProfile: routing.setBrouterProfile,
     ...loading,
     clear,
+    close,
     clearError,
+    revision,
+    undo,
+    redo,
+    cancelStep: planner.cancel,
+    canUndo: planner.canUndo,
+    canRedo: planner.canRedo,
+    undoStep: planner.undoLabel,
+    redoStep: planner.redoLabel,
     retryFailedLegs,
     capabilities: capabilities.data ?? null,
     elevationProfile,

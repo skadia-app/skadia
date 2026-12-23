@@ -88,6 +88,26 @@ describe('useEditHistory', () => {
     expect(result.current.revision).toBeGreaterThan(revision)
   })
 
+  it('tells whether a step is still open', () => {
+    const { result } = render()
+    const { isStepOpen, begin, change, finish, cancel } = result.current
+    expect(isStepOpen()).toBe(false)
+
+    act(() => {
+      begin('drag')
+      change('moved')
+      expect(isStepOpen()).toBe(true)
+      finish()
+    })
+    expect(isStepOpen()).toBe(false)
+
+    act(() => {
+      begin('drag')
+      cancel()
+    })
+    expect(isStepOpen()).toBe(false)
+  })
+
   it('keeps its functions across renders', () => {
     const { result } = render()
     const { commit, undo, patch, getValue } = result.current

@@ -119,7 +119,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     setRouteSuggestions(null)
     setSuggestionPartialSearch(false)
     awaitsRoute.current = false
-    planner.clear()
+    planner.close()
   }, [planner])
 
   const plannerCombinedCoords = useMemo<[number, number][]>(() => {
@@ -223,23 +223,10 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       moveWaypoint: planner.moveWaypoint,
       removeWaypoint: planner.removeWaypoint,
       insertWaypoint: (afterId: string, latlng: [number, number]): string | null => {
-        // Find the waypoint after which we insert
-        const idx = planner.waypoints.findIndex(w => w.id === afterId)
-        if (idx >= 0 && idx < planner.waypoints.length - 1) {
-          const newWp: import('@/api/routes').RouteWaypoint = {
-            id: crypto.randomUUID(),
-            latlng,
-            type: 'via',
-          }
-          // Insert waypoint into the list and remove only the affected segment.
-          // Do NOT start calculation here — the point enters drag mode immediately.
-          // moveWaypoint (on mouseup) will calculate the 2 flanking segments.
-          planner.insertViaWaypoint(afterId, newWp)
-          return newWp.id
-        } else {
-          void planner.addWaypoint(latlng)
-          return null
-        }
+        // The point enters drag mode immediately; moveWaypoint (on mouseup) completes the step.
+        const id = planner.insertViaWaypoint(afterId, latlng)
+        if (id === null) void planner.addWaypoint(latlng)
+        return id
       },
       setWaypointType: (_id: string, _type: import('@/api/routes').RouteWaypoint['type']) => {
         // type assignment is managed automatically by useRoutePlanner

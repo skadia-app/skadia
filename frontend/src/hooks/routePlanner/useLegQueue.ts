@@ -8,7 +8,7 @@ import { buildSegmentFromFeature } from './geometry'
 import { loadElevations } from './legElevations'
 import { legKey, withFailedLeg, withLoadedElevations, withRetriedLegs, withRoutedLeg, type PendingLeg } from './legWork'
 import { routingFailureOf, type RoutingFailure } from './routingErrors'
-import type { RoutePlannerState, usePlannerState } from './state'
+import type { Planner, RoutePlannerState } from './state'
 import { extractRouteStatsFromFeature, segmentKey } from './stats'
 
 const MAX_REQUESTS = 2
@@ -44,10 +44,11 @@ function waitingLegs({ waypoints, pendingLegs }: RoutePlannerState, running: Req
 /**
  * Works through the pending legs of the current state in travel order: first
  * their lines, then the elevations of lines that came without. Requests for
- * legs that no longer wait for them are cancelled.
+ * legs that no longer wait for them are cancelled. An answer counts for every
+ * state of the history that waits for it.
  */
 export function useLegQueue(
-  { state, getState, updateState }: ReturnType<typeof usePlannerState>,
+  { state, revision, getState, isStepOpen, patch, patchCurrent }: Planner,
   capabilities: ReturnType<typeof useCapabilities>,
 ) {
   const { addToast } = useToast()
@@ -61,11 +62,13 @@ export function useLegQueue(
     const running = requests.current
     const s = getState()
     cancelOutdated(running, s)
+    // A waypoint that is still being placed.
+    if (isStepOpen()) return
     const routers = queryClient.getQueryData<Capabilities>(CAPABILITIES_QUERY_KEY)
     const missing = s.routingEngine === 'badrouter' && featureMissing(routers, 'badrouter')
 
     const calculate = async (from: RouteWaypoint, to: RouteWaypoint, token: symbol, signal: AbortSignal) => {
-      const fail = (failure: RoutingFailure) => updateState(now => withFailedLeg(now, legKey(from, to), token, failure))
+      const fail = (failure: RoutingFailure) => patch(now => withFailedLeg(now, legKey(from, to), token, failure))
       try {
         const answer = await requestLeg(s, from, to, signal)
         const failure = routingFailureOf(answer)
@@ -74,7 +77,7 @@ export function useLegQueue(
         } else {
           const feature = answer.features[0]
           const segment = buildSegmentFromFeature(from, to, feature)
-          updateState(now => withRoutedLeg(now, token, segment, extractRouteStatsFromFeature(feature)))
+          patch(now => withRoutedLeg(now, token, segment, extractRouteStatsFromFeature(feature)))
         }
       } catch (err) {
         // A cancelled request says nothing about the leg.
@@ -86,7 +89,9 @@ export function useLegQueue(
     const elevate = async (key: string, token: symbol, signal: AbortSignal) => {
       const requested = s.segments.filter(segment => segmentKey(segment) === key)
       const loaded = await Promise.all(requested.map(segment => loadElevations(segment, addToast, signal)))
-      updateState(now => withLoadedElevations(now, key, token, requested, loaded))
+      // Nothing was loaded for a cancelled request, and a state to undo or redo may still wait for it.
+      if (signal.aborted) return
+      patch(now => withLoadedElevations(now, key, token, requested, loaded))
     }
 
     const start = async ({ token }: PendingLeg, work: (signal: AbortSignal) => Promise<void>) => {
@@ -100,16 +105,16 @@ export function useLegQueue(
 
     for (const { from, to, key, leg } of waitingLegs(s, running)) {
       if (leg.work === 'route' && missing) {
-        updateState(now => withFailedLeg(now, key, leg.token, { status: 'unavailable', pointIndices: [] }))
+        patch(now => withFailedLeg(now, key, leg.token, { status: 'unavailable', pointIndices: [] }))
       } else if (running.size < MAX_REQUESTS && (leg.work === 'elevation' || routersKnown)) {
         void start(leg, signal =>
           leg.work === 'elevation' ? elevate(key, leg.token, signal) : calculate(from, to, leg.token, signal),
         )
       }
     }
-  }, [getState, updateState, routersKnown, queryClient, addToast])
+  }, [getState, isStepOpen, patch, routersKnown, queryClient, addToast])
 
-  useEffect(run, [run, state.pendingLegs])
+  useEffect(run, [run, state.pendingLegs, revision])
 
   useEffect(() => {
     const running = requests.current
@@ -124,8 +129,8 @@ export function useLegQueue(
     const { failedLegs, editSession } = getState()
     // The server may have the router by now.
     if (Object.values(failedLegs).some(failure => failure.status === 'unavailable')) await refetch()
-    updateState(s => (s.editSession === editSession ? withRetriedLegs(s) : s))
-  }, [getState, updateState, refetch])
+    patchCurrent(s => (s.editSession === editSession ? withRetriedLegs(s) : s))
+  }, [getState, patchCurrent, refetch])
 
   return { retryFailedLegs }
 }

@@ -10,7 +10,7 @@ import { useIsMounted } from '../useIsMounted'
 import { combinedCoordinates, segmentsInWaypointOrder, segmentTotals } from './geometry'
 import { routeElevationProfile } from './legElevations'
 import { hasPendingLegs, legKeysWithoutLine, withReplacedSegments } from './legWork'
-import { savedRouteState, type RoutePlannerState, type usePlannerState } from './state'
+import { savedRouteState, type Planner, type RoutePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
 /** Messages about the latest attempt to save. The next one, and planning another route, remove them. */
@@ -46,11 +46,12 @@ function routePayload(state: RoutePlannerState): Partial<PlannedRoute> | null {
 
 interface SaveRequest {
   state: RoutePlannerState
+  revision: number
   overrides: Partial<PlannedRoute>
 }
 
 export function useRouteSaving(
-  { state, getState, updateState }: ReturnType<typeof usePlannerState>,
+  { state, getState, getRevision, patch }: Planner,
   loadRoute: (route: PlannedRoute) => void,
 ) {
   const { t } = useTranslation()
@@ -109,18 +110,22 @@ export function useRouteSaving(
       const routeId = savedIdOf(requested)
       return routeId !== null ? updateRoute(routeId, payload) : createRoute(payload)
     },
-    onSuccess: (saved, { state, overrides }) => {
+    onSuccess: (saved, { state, revision: savedRevision }) => {
       void queryClient.invalidateQueries({ queryKey: ['routes'] })
       const routeId = savedIdOf(state)
-      updateState(s => {
+      // From now on, all states of this edit are states of the saved route.
+      patch((s, revision) => {
         if (s.editSession !== state.editSession) return s
-        const savedSegments = overrides.segments ?? state.segments
+        // The sport can be chosen while saving, and the server may complete it.
+        const next = { ...s, ...savedRouteState(saved), savedRevision }
+        if (revision !== savedRevision) return next
+        // Without a step of the user, only a leg that was tried again gets another line.
+        const hasNewLine = s.segments !== state.segments
         return {
-          ...s,
-          // The sport can be chosen while saving, and the server may complete it.
-          ...savedRouteState(saved),
+          ...next,
+          savedRevision: hasNewLine ? null : savedRevision,
           routeSchemaVersion: saved.route_schema_version ?? 1,
-          lazyFillPendingSave: s.lazyFillPendingSave && s.segments !== savedSegments,
+          lazyFillPendingSave: s.lazyFillPendingSave && hasNewLine,
         }
       })
       if (routeId !== null) {
@@ -165,12 +170,12 @@ export function useRouteSaving(
   })
 
   const saveRoute = useCallback(
-    (overrides: Partial<PlannedRoute> = {}) => mutate({ state: getState(), overrides }),
-    [getState, mutate],
+    (overrides: Partial<PlannedRoute> = {}) => mutate({ state: getState(), revision: getRevision(), overrides }),
+    [getState, getRevision, mutate],
   )
   const saveRouteAsync = useCallback(
-    (overrides: Partial<PlannedRoute>) => mutateAsync({ state: getState(), overrides }),
-    [getState, mutateAsync],
+    (overrides: Partial<PlannedRoute>) => mutateAsync({ state: getState(), revision: getRevision(), overrides }),
+    [getState, getRevision, mutateAsync],
   )
 
   const forceMigrateAndSave = useCallback(async (): Promise<PlannedRoute | null> => {
@@ -194,7 +199,11 @@ export function useRouteSaving(
     }
 
     // Edits made in the meantime win: only segments that still exist get their elevations.
-    updateState(s => ({ ...withReplacedSegments(s, segments, migratedSegments), pendingFill: null }))
+    const { pendingFill } = start
+    patch(s => {
+      const next = withReplacedSegments(s, segments, migratedSegments)
+      return pendingFill && s.pendingFill === pendingFill ? { ...next, pendingFill: null } : next
+    })
 
     while (hasPendingLegs(getState())) {
       await new Promise<void>(resolve => waiting.current.push(resolve))
@@ -210,7 +219,7 @@ export function useRouteSaving(
     }
     // A failure has been reported by then.
     return saveRouteAsync({ route_schema_version: 1 }).catch(() => null)
-  }, [getState, updateState, saveRouteAsync, reportError, clearGroup, t])
+  }, [getState, patch, saveRouteAsync, reportError, clearGroup, t])
 
   return { saveRoute, saveRouteAsync, isSaving: isPending, forceMigrateAndSave }
 }

@@ -9,9 +9,9 @@ import { useToast } from '@/lib/toast'
 import { withRecalculation, withRoutingEngine } from './legWork'
 import { writeStoredProfile } from './profileNames'
 import type { RoutingEngine } from './routingErrors'
-import type { PlannerActions } from './state'
+import type { Planner } from './state'
 
-export function useRouting({ getState, updateState }: PlannerActions, capabilities: Capabilities | undefined) {
+export function useRouting({ getState, commit }: Planner, capabilities: Capabilities | undefined) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
@@ -21,7 +21,7 @@ export function useRouting({ getState, updateState }: PlannerActions, capabiliti
     (config: ProfileConfig) => {
       const current = getState().profileConfig
       if (sameProfile(config, current, loadedProfileDefaults(queryClient, current.profile))) return
-      updateState(s =>
+      commit('changeProfile', s =>
         withRecalculation({
           ...s,
           profileConfig: config,
@@ -30,7 +30,7 @@ export function useRouting({ getState, updateState }: PlannerActions, capabiliti
       )
       writeStoredProfile(config.profile)
     },
-    [getState, updateState, queryClient],
+    [getState, commit, queryClient],
   )
 
   const setRoutingEngine = useCallback(
@@ -45,19 +45,20 @@ export function useRouting({ getState, updateState }: PlannerActions, capabiliti
         })
         return
       }
-      updateState(s => withRoutingEngine(s, engine))
+      commit('changeEngine', s => withRoutingEngine(s, engine))
     },
-    [capabilities, addToast, t, updateState],
+    [capabilities, addToast, t, commit],
   )
 
   const setBrouterProfile = useCallback(
     (profile: string) => {
-      updateState(s => {
+      commit('changeProfile', s => {
+        if (s.brouterProfile === profile) return s
         const next = { ...s, brouterProfile: profile, dirtyEngines: { ...s.dirtyEngines, brouter: true } }
         return s.routingEngine === 'brouter' && s.waypoints.length >= 2 ? withRecalculation(next, true) : next
       })
     },
-    [updateState],
+    [commit],
   )
 
   return { setProfileAndRecalculate, setRoutingEngine, setBrouterProfile }
