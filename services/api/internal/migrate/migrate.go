@@ -296,7 +296,8 @@ func applyMigration(ctx context.Context, db migrationDB, m embeddedMigration, st
 	if topic == "activity_detail_stream.up.sql" || topic == "enrichment_status_errors.up.sql" ||
 		topic == "activity_title_settings.up.sql" || topic == "activity_measurement_reads.up.sql" ||
 		topic == "activity_zone_profile.up.sql" || topic == "best_effort_request_rules.up.sql" ||
-		topic == "activity_lift_reads.up.sql" || topic == "workout_request_reads.up.sql" {
+		topic == "activity_lift_reads.up.sql" || topic == "workout_request_reads.up.sql" ||
+		topic == "notification_request_reads.up.sql" {
 		var applied bool
 		if err := retryAfterDeadlock(ctx, deadlockRetryDelay, func() (err error) {
 			if applied, err = applyMigrationAtomically(ctx, db, m.version, statement); err != nil {
