@@ -1102,7 +1102,7 @@ var Schema = GearSchema{
 		}},
 	},
 	UnitGroups: []UnitGroup{
-		{Key: "length", LabelDE: "Länge", Labels: localizedLabels("Länge", map[string]string{"de": "Länge", "en": "Length", "es": "Longitud", "fr": "Longueur", "it": "Lunghezza"}), AllowedUnits: []string{"mm", "in"}, CanonicalUnit: "mm"},
+		{Key: "length", LabelDE: "Länge", Labels: localizedLabels("Länge", map[string]string{"de": "Länge", "en": "Length", "es": "Longitud", "fr": "Longueur", "it": "Lunghezza"}), AllowedUnits: []string{"mm", "cm", "in"}, CanonicalUnit: "mm"},
 		{Key: "length_angle", LabelDE: "Länge & Winkel", Labels: localizedLabels("Länge & Winkel", map[string]string{"de": "Länge & Winkel", "en": "Length & angle", "es": "Longitud y ángulo", "fr": "Longueur et angle", "it": "Lunghezza e angolo"}), AllowedUnits: []string{"mm", "deg"}},
 		{Key: "weight", LabelDE: "Gewicht", Labels: localizedLabels("Gewicht", map[string]string{"de": "Gewicht", "en": "Weight", "es": "Peso", "fr": "Poids", "it": "Peso"}), AllowedUnits: []string{"kg"}, CanonicalUnit: "kg"},
 		{Key: "volume", LabelDE: "Volumen", Labels: localizedLabels("Volumen", map[string]string{"de": "Volumen", "en": "Volume", "es": "Volumen", "fr": "Volume", "it": "Volume"}), AllowedUnits: []string{"l", "ml"}, CanonicalUnit: "ml"},
@@ -1447,7 +1447,7 @@ var Schema = GearSchema{
 			Key: "dive.working_pressure_bar", LabelDE: "Betriebsdruck", ValueType: "unit_number",
 			Labels:       localizedLabels("Betriebsdruck", map[string]string{"de": "Betriebsdruck", "en": "Working pressure", "es": "Presión de trabajo", "fr": "Pression de service", "it": "Pressione di esercizio"}),
 			UnitGroup:    "pressure",
-			AllowedUnits: []string{"bar"},
+			AllowedUnits: []string{"bar", "psi"},
 		},
 		{
 			Key: "helmet.subcategory", LabelDE: "Helmkategorie", ValueType: "search_enum",
@@ -1659,7 +1659,7 @@ var Schema = GearSchema{
 			Key: "bike.dropper_air_pressure_psi", LabelDE: "Luftdruck", ValueType: "unit_number",
 			Labels:       localizedLabels("Luftdruck", map[string]string{"de": "Luftdruck", "en": "Air pressure", "es": "Presión de aire", "fr": "Pression d’air", "it": "Pressione aria"}),
 			UnitGroup:    "pressure",
-			AllowedUnits: []string{"psi"},
+			AllowedUnits: []string{"psi", "bar"},
 		},
 		{
 			Key: "bike.dropper_travel_mm", LabelDE: "Hub", ValueType: "unit_number",
@@ -1950,13 +1950,13 @@ var Schema = GearSchema{
 					Key: "luftdruck", LabelDE: "Luftdruck", ValueType: "unit_number",
 					Labels:       localizedLabels("Luftdruck", map[string]string{"de": "Luftdruck", "en": "Air pressure", "es": "Presión de aire", "fr": "Pression d’air", "it": "Pressione aria"}),
 					UnitGroup:    "pressure",
-					AllowedUnits: []string{"psi"},
+					AllowedUnits: []string{"psi", "bar"},
 				},
 				{
 					Key: "luftdruck_max", LabelDE: "Luftdruck max.", ValueType: "unit_number",
 					Labels:       localizedLabels("Luftdruck max.", map[string]string{"de": "Luftdruck max.", "en": "Max. air pressure", "es": "Presión de aire máx.", "fr": "Pression d’air max.", "it": "Pressione aria max."}),
 					UnitGroup:    "pressure",
-					AllowedUnits: []string{"psi"},
+					AllowedUnits: []string{"psi", "bar"},
 				},
 			},
 		},
@@ -1969,7 +1969,7 @@ var Schema = GearSchema{
 					Key: "federhaerte", LabelDE: "Federhärte", ValueType: "unit_number",
 					Labels:       localizedLabels("Federhärte", map[string]string{"de": "Federhärte", "en": "Spring rate", "es": "Dureza del muelle", "fr": "Raideur du ressort", "it": "Durezza molla"}),
 					UnitGroup:    "spring_rate",
-					AllowedUnits: []string{"lb_per_in"},
+					AllowedUnits: []string{"lb_per_in", "n_per_mm"},
 				},
 				{
 					Key: "material", LabelDE: "Material", ValueType: "search_enum",
@@ -2051,7 +2051,7 @@ var Schema = GearSchema{
 					Key: "druck", LabelDE: "Luftdruck", ValueType: "unit_number",
 					Labels:       localizedLabels("Luftdruck", map[string]string{"de": "Luftdruck", "en": "Air pressure", "es": "Presión de aire", "fr": "Pression d’air", "it": "Pressione aria"}),
 					UnitGroup:    "pressure",
-					AllowedUnits: []string{"psi"},
+					AllowedUnits: []string{"psi", "bar"},
 				},
 				{
 					Key: "volume_spacers", LabelDE: "Volumenspacer", ValueType: "unit_number",
@@ -2074,7 +2074,7 @@ var Schema = GearSchema{
 					Key: "federhaerte", LabelDE: "Federhärte", ValueType: "unit_number",
 					Labels:       localizedLabels("Federhärte", map[string]string{"de": "Federhärte", "en": "Spring rate", "es": "Dureza del muelle", "fr": "Raideur du ressort", "it": "Durezza molla"}),
 					UnitGroup:    "spring_rate",
-					AllowedUnits: []string{"lb_per_in"},
+					AllowedUnits: []string{"lb_per_in", "n_per_mm"},
 				},
 				{
 					Key: "vorspannung", LabelDE: "Vorspannung", ValueType: "unit_number",

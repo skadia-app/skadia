@@ -161,10 +161,18 @@ export function gearTypeAttributes(schema: GearSchema, typeKey: string): Attribu
       const attr = attrByKey.get(key)
       if (!attr) continue
       seen.add(key)
-      out.push(attr)
+      out.push(withEffectiveUnits(schema, attr))
     }
   }
   return out
+}
+
+function withEffectiveUnits(schema: GearSchema, attr: Attribute): Attribute {
+  const allowedUnits = attr.allowedUnits?.length
+    ? attr.allowedUnits
+    : schema.unitGroups?.find(group => group.key === attr.unitGroup)?.allowedUnits
+  const subfields = attr.subfields?.map(field => withEffectiveUnits(schema, field))
+  return allowedUnits === attr.allowedUnits && !subfields ? attr : { ...attr, allowedUnits, subfields }
 }
 
 // ── Option set resolution (supports future extends chain) ─────────────────────

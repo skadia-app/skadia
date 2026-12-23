@@ -1002,7 +1002,7 @@ unit_groups:
   - key: length
     label_de: Länge
     labels: {de: Länge, en: Length, fr: Longueur, it: Lunghezza, es: Longitud}
-    allowed_units: [mm, in]
+    allowed_units: [mm, cm, in]
     canonical_unit: mm
   - key: length_angle
     label_de: Länge & Winkel
@@ -1399,7 +1399,7 @@ attributes:
     labels: {de: "Betriebsdruck", en: "Working pressure", fr: "Pression de service", it: "Pressione di esercizio", es: "Presión de trabajo"}
     value_type: unit_number
     unit_group: pressure
-    allowed_units: [bar]
+    allowed_units: [bar, psi]
   # ---- Helmet ----
   - key: helmet.subcategory
     label_de: Helmkategorie
@@ -1618,7 +1618,7 @@ attributes:
     labels: {de: Luftdruck, en: Air pressure, fr: Pression d’air, it: Pressione aria, es: Presión de aire}
     value_type: unit_number
     unit_group: pressure
-    allowed_units: [psi]
+    allowed_units: [psi, bar]
   - key: bike.dropper_travel_mm
     label_de: Hub
     labels: {de: Hub, en: Travel, fr: Course, it: Corsa, es: Recorrido}
@@ -1912,13 +1912,13 @@ attributes:
         labels: {de: "Luftdruck", en: "Air pressure", fr: "Pression d’air", it: "Pressione aria", es: "Presión de aire"}
         value_type: unit_number
         unit_group: pressure
-        allowed_units: [psi]
+        allowed_units: [psi, bar]
       - key: luftdruck_max
         label_de: Luftdruck max.
         labels: {de: "Luftdruck max.", en: "Max. air pressure", fr: "Pression d’air max.", it: "Pressione aria max.", es: "Presión de aire máx."}
         value_type: unit_number
         unit_group: pressure
-        allowed_units: [psi]
+        allowed_units: [psi, bar]
   - key: bike.fork.federung.stahlfeder
     label_de: Stahlfeder
     labels: {de: "Stahlfeder", en: "Coil spring", fr: "Ressort hélicoïdal", it: "Molla elicoidale", es: "Muelle helicoidal"}
@@ -1932,7 +1932,7 @@ attributes:
         labels: {de: "Federhärte", en: "Spring rate", fr: "Raideur du ressort", it: "Durezza molla", es: "Dureza del muelle"}
         value_type: unit_number
         unit_group: spring_rate
-        allowed_units: [lb_per_in]
+        allowed_units: [lb_per_in, n_per_mm]
       - key: material
         label_de: Material
         labels: {de: "Material", en: "Material", fr: "Matériau", it: "Materiale", es: "Material"}
@@ -2015,7 +2015,7 @@ attributes:
         labels: {de: "Luftdruck", en: "Air pressure", fr: "Pression d’air", it: "Pressione aria", es: "Presión de aire"}
         value_type: unit_number
         unit_group: pressure
-        allowed_units: [psi]
+        allowed_units: [psi, bar]
       - key: volume_spacers
         label_de: Volumenspacer
         labels: {de: Volumenspacer, en: Volume spacers, fr: Réducteurs de volume, it: Riduttori di volume, es: Reductores de volumen}
@@ -2039,7 +2039,7 @@ attributes:
         labels: {de: "Federhärte", en: "Spring rate", fr: "Raideur du ressort", it: "Durezza molla", es: "Dureza del muelle"}
         value_type: unit_number
         unit_group: spring_rate
-        allowed_units: [lb_per_in]
+        allowed_units: [lb_per_in, n_per_mm]
       - key: vorspannung
         label_de: Vorspannung
         labels: {de: "Vorspannung", en: "Preload", fr: "Précharge", it: "Precarico", es: "Precarga"}

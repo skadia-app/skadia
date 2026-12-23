@@ -8746,6 +8746,7 @@ export const gearSchema: GearSchema = {
       },
       "allowedUnits": [
         "mm",
+        "cm",
         "in"
       ],
       "canonicalUnit": "mm"
@@ -9788,7 +9789,8 @@ export const gearSchema: GearSchema = {
       "valueType": "unit_number",
       "unitGroup": "pressure",
       "allowedUnits": [
-        "bar"
+        "bar",
+        "psi"
       ]
     },
     {
@@ -10348,7 +10350,8 @@ export const gearSchema: GearSchema = {
       "valueType": "unit_number",
       "unitGroup": "pressure",
       "allowedUnits": [
-        "psi"
+        "psi",
+        "bar"
       ]
     },
     {
@@ -11116,7 +11119,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "pressure",
           "allowedUnits": [
-            "psi"
+            "psi",
+            "bar"
           ]
         },
         {
@@ -11132,7 +11136,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "pressure",
           "allowedUnits": [
-            "psi"
+            "psi",
+            "bar"
           ]
         }
       ],
@@ -11166,7 +11171,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "spring_rate",
           "allowedUnits": [
-            "lb_per_in"
+            "lb_per_in",
+            "n_per_mm"
           ]
         },
         {
@@ -11383,7 +11389,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "pressure",
           "allowedUnits": [
-            "psi"
+            "psi",
+            "bar"
           ]
         },
         {
@@ -11445,7 +11452,8 @@ export const gearSchema: GearSchema = {
           "valueType": "unit_number",
           "unitGroup": "spring_rate",
           "allowedUnits": [
-            "lb_per_in"
+            "lb_per_in",
+            "n_per_mm"
           ]
         },
         {

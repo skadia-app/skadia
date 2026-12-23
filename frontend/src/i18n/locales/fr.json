@@ -10161,7 +10161,12 @@
   },
   "unitNumberInput": {
     "unit": "Unité",
-    "unitLabel": "Unité : {{unit}}"
+    "unitLabel": "Unité : {{unit}}",
+    "units": {
+      "clicks": "clics",
+      "turns": "tours",
+      "pieces": "pièces"
+    }
   },
   "activityTables": {
     "splits": {
