@@ -43,6 +43,12 @@ const LAYER_CALCULATING_GLOW = 'route-planner-calculating-glow'
 
 // Pixel radius for "close enough to waypoint" snap on click
 const CLICK_SNAP_PX = 20
+// Below this distance a press is a click for the map, and moves nothing.
+export const DRAG_START_PX = 5
+
+/** The plain left button. With Ctrl, it opens the context menu on some systems. */
+const isPrimaryButton = ({ originalEvent }: maplibregl.MapMouseEvent) =>
+  originalEvent.button === 0 && !originalEvent.ctrlKey
 
 // ── Minimal planner interface required by this hook ─────────────────────────
 // Mirrors what useRoutePlanner will expose (Task 27).
@@ -98,12 +104,13 @@ function buildRouteGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<
 }
 
 // ── Build GeoJSON for control points ────────────────────────────────────────
-function buildControlPointGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
+// The first and the last one belong to the waypoints that lie there.
+export function buildControlPointGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const features: GeoJSON.Feature<GeoJSON.Point>[] = []
   for (const seg of segments) {
     if (!isDrawn(seg)) continue
     const cps = seg.control_points ?? []
-    for (let i = 0; i < cps.length; i++) {
+    for (let i = 1; i < cps.length - 1; i++) {
       features.push({
         type: 'Feature',
         properties: {
@@ -254,7 +261,7 @@ export function useRouteEditor(
   const draggingCpRef = useRef<{ key: SegmentKey; cpIndex: number } | null>(null)
   // Track the latest dragged control point position (visual only during drag; committed on mouseup).
   const draggedCpPositionRef = useRef<[number, number] | null>(null)
-  // Track last mouse-down position to distinguish click from drag.
+  // Where the button was pressed. A dragged position is only tracked once the mouse has left this place.
   const mouseDownPtRef = useRef<maplibregl.Point | null>(null)
   // Track segment context menu popup.
   const segmentPopupRef = useRef<maplibregl.Popup | null>(null)
@@ -768,19 +775,20 @@ export function useRouteEditor(
     map.on('mouseenter', LAYER_CP_CIRCLE, onCpEnter)
     map.on('mouseleave', LAYER_CP_CIRCLE, onCpLeave)
 
+    // A waypoint or control point takes precedence over the line below it.
+    const isOnPoint = ({ point }: maplibregl.MapMouseEvent) =>
+      nearestWaypoint(map, point, plannerRef.current.waypoints) !== null ||
+      (map.getLayer(LAYER_CP_CIRCLE) !== undefined &&
+        map.queryRenderedFeatures(point, { layers: [LAYER_CP_CIRCLE] }).length > 0)
+
+    const isDragging = () => draggingRef.current !== null || draggingCpRef.current !== null
+
     // ── Mousedown on route line → insert waypoint + start drag ──────────────
     // Instead of click-to-insert, we do mousedown → insert → drag → mouseup.
     // The new waypoint is inserted immediately and enters drag mode so the user
     // can position it interactively. Routing only starts on mouseup.
     const onRouteMouseDown = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      // Don't handle if a waypoint or control point was clicked
-      const { waypoints } = plannerRef.current
-      const nearest = nearestWaypoint(map, e.point, waypoints)
-      if (nearest) return // too close to existing waypoint
-
-      // Check if click is on a control point
-      const cpFeatures = map.queryRenderedFeatures(e.point, { layers: [LAYER_CP_CIRCLE] })
-      if (cpFeatures.length > 0) return
+      if (!isPrimaryButton(e) || isOnPoint(e)) return
 
       const { segments } = plannerRef.current
       const latlng: [number, number] = [e.lngLat.lat, e.lngLat.lng]
@@ -818,9 +826,7 @@ export function useRouteEditor(
 
     // Also listen for clicks on offroad line (for inserting control points)
     const onOffroadClick = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      // Check if click is on a control point — if so, skip
-      const cpFeatures = map.queryRenderedFeatures(e.point, { layers: [LAYER_CP_CIRCLE] })
-      if (cpFeatures.length > 0) return
+      if (!isPrimaryButton(e) || isOnPoint(e)) return
 
       const features = e.features ?? []
       if (features.length === 0) return
@@ -844,7 +850,8 @@ export function useRouteEditor(
 
     // ── Click on map background → add waypoint ────────────────────────────
     const onMapClick = (e: maplibregl.MapMouseEvent) => {
-      // Ignore if click was on route line, waypoint, or control point
+      if (!isPrimaryButton(e) || isOnPoint(e)) return
+      // Ignore if click was on the route line
       const routeFeatures = map.queryRenderedFeatures(e.point, {
         layers: map.getLayer(LAYER_ROUTED + '-hit') ? [LAYER_ROUTED + '-hit'] : [],
       })
@@ -855,15 +862,6 @@ export function useRouteEditor(
       })
       if (offroadFeatures.length > 0) return
 
-      const cpFeatures = map.queryRenderedFeatures(e.point, {
-        layers: map.getLayer(LAYER_CP_CIRCLE) ? [LAYER_CP_CIRCLE] : [],
-      })
-      if (cpFeatures.length > 0) return
-
-      const { waypoints } = plannerRef.current
-      const nearest = nearestWaypoint(map, e.point, waypoints)
-      if (nearest) return
-
       const latlng: [number, number] = [e.lngLat.lat, e.lngLat.lng]
       plannerRef.current.addWaypoint(latlng)
     }
@@ -872,6 +870,8 @@ export function useRouteEditor(
     // ── Right-click on control point → delete ─────────────────────────────
     const onCpContextMenu = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
       e.preventDefault()
+      // A waypoint takes precedence over a control point below it, as in a drag. One close by does not.
+      if (isDragging() || map.queryRenderedFeatures(e.point, { layers: [LAYER_WP_CIRCLE] }).length > 0) return
       const features = e.features ?? map.queryRenderedFeatures(e.point, { layers: [LAYER_CP_CIRCLE] })
       if (features.length === 0) return
       const props = features[0].properties
@@ -887,13 +887,7 @@ export function useRouteEditor(
 
     // ── Right-click on route line → segment context menu (toggle offroad) ─
     const onSegmentContextMenu = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      // Don't show if right-click was on a waypoint or control point
-      const { waypoints } = plannerRef.current
-      const nearest = nearestWaypoint(map, e.point, waypoints)
-      if (nearest) return
-
-      const cpFeatures = map.queryRenderedFeatures(e.point, { layers: [LAYER_CP_CIRCLE] })
-      if (cpFeatures.length > 0) return
+      if (isDragging() || isOnPoint(e)) return
 
       const features = e.features ?? []
       if (features.length === 0) return
@@ -940,7 +934,7 @@ export function useRouteEditor(
     const onContextMenu = (e: maplibregl.MapMouseEvent) => {
       const { waypoints: wps } = plannerRef.current
       const nearestWp = nearestWaypoint(map, e.point, wps)
-      if (!nearestWp) return
+      if (!nearestWp || isDragging()) return
 
       e.preventDefault()
       optionsRef.current.onContextMenu?.({
@@ -953,6 +947,7 @@ export function useRouteEditor(
 
     // ── Drag waypoint markers ──────────────────────────────────────────────
     const onWpMouseDown = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+      if (!isPrimaryButton(e)) return
       // Use the feature id from MapLibre's event directly instead of the pixel-based
       // nearestWaypoint search. MapLibre already fires this event only when the mouse is
       // on the waypoint layer, so queryRenderedFeatures gives us the exact clicked feature.
@@ -974,6 +969,8 @@ export function useRouteEditor(
 
     // ── Drag control points ────────────────────────────────────────────────
     const onCpMouseDown = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+      // The same press may already drag a waypoint that lies on the control point.
+      if (!isPrimaryButton(e) || isDragging()) return
       const features = e.features ?? map.queryRenderedFeatures(e.point, { layers: [LAYER_CP_CIRCLE] })
       if (features.length === 0) return
       const props = features[0].properties
@@ -991,6 +988,8 @@ export function useRouteEditor(
 
     const onMouseMove = (e: maplibregl.MapMouseEvent) => {
       const latlng: [number, number] = [e.lngLat.lat, e.lngLat.lng]
+      const isMoving = draggedWpPositionRef.current !== null || draggedCpPositionRef.current !== null
+      if (!isMoving && mouseDownPtRef.current && e.point.dist(mouseDownPtRef.current) < DRAG_START_PX) return
 
       // F1: During waypoint drag, only update visual position via GeoJSON source.
       // The planner state (and routing API) is only updated on mouseup.
@@ -1027,14 +1026,12 @@ export function useRouteEditor(
       }
     }
 
-    const onMouseUp = (e?: maplibregl.MapMouseEvent) => {
+    const finishDrag = () => {
       // F1: Commit waypoint position to planner state on mouseup (triggers routing API once).
       if (draggingRef.current) {
         const wpId = draggingRef.current
-        // Use the last tracked drag position; fall back to mouseup lngLat if no mousemove occurred.
-        const finalPos: [number, number] = draggedWpPositionRef.current ??
-          (e ? [e.lngLat.lat, e.lngLat.lng] : null) ??
-          plannerRef.current.waypoints.find(w => w.id === wpId)?.latlng ?? [0, 0]
+        // Null when the waypoint was only clicked. One that was just inserted has a position from the start.
+        const finalPos = draggedWpPositionRef.current
         draggingRef.current = null
         draggedWpPositionRef.current = null
         mouseDownPtRef.current = null
@@ -1042,24 +1039,20 @@ export function useRouteEditor(
         map.dragPan.enable()
         // Animation will continue via isCalculating while _calculateSegment is in-flight
         setIsDraggingWp(false)
-        plannerRef.current.moveWaypoint(wpId, finalPos)
+        if (finalPos) plannerRef.current.moveWaypoint(wpId, finalPos)
         return
       }
 
       // F3: Commit control point position to planner state on mouseup (triggers spline rebuild once).
       if (draggingCpRef.current) {
         const { key, cpIndex } = draggingCpRef.current
-        // Use the last tracked drag position; fall back to mouseup lngLat if no mousemove occurred.
-        const finalPos: [number, number] = draggedCpPositionRef.current ??
-          (e ? [e.lngLat.lat, e.lngLat.lng] : null) ??
-          plannerRef.current.segments.find(s => s.from_waypoint === key.from && s.to_waypoint === key.to)
-            ?.control_points?.[cpIndex] ?? [0, 0]
+        const finalPos = draggedCpPositionRef.current
         draggingCpRef.current = null
         draggedCpPositionRef.current = null
         mouseDownPtRef.current = null
         map.getCanvas().style.cursor = 'crosshair'
         map.dragPan.enable()
-        plannerRef.current.updateControlPoint?.(key, cpIndex, finalPos)
+        if (finalPos) plannerRef.current.updateControlPoint?.(key, cpIndex, finalPos)
         return
       }
     }
@@ -1067,19 +1060,15 @@ export function useRouteEditor(
     map.on('mousedown', LAYER_WP_CIRCLE, onWpMouseDown)
     map.on('mousedown', LAYER_CP_CIRCLE, onCpMouseDown)
     map.on('mousemove', onMouseMove)
-    map.on('mouseup', onMouseUp)
-
     // Touch support — touchend = finish drag
-    const onTouchEnd = () => onMouseUp()
-    map.on('touchend', onTouchEnd)
+    map.on('touchend', finishDrag)
 
-    // Window mouseup fallback — if user releases mouse outside canvas, re-enable dragPan
-    const onWindowMouseUp = () => {
-      if (draggingRef.current || draggingCpRef.current) {
-        onMouseUp()
-      }
+    // On the window, so a release outside the map ends the drag too. Other
+    // buttons may be pressed and released during a drag.
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) finishDrag()
     }
-    window.addEventListener('mouseup', onWindowMouseUp)
+    window.addEventListener('mouseup', onMouseUp)
 
     return () => {
       map.off('mouseenter', LAYER_ROUTED + '-hit', onRouteEnter)
@@ -1098,9 +1087,8 @@ export function useRouteEditor(
       map.off('mousedown', LAYER_WP_CIRCLE, onWpMouseDown)
       map.off('mousedown', LAYER_CP_CIRCLE, onCpMouseDown)
       map.off('mousemove', onMouseMove)
-      map.off('mouseup', onMouseUp)
-      map.off('touchend', onTouchEnd)
-      window.removeEventListener('mouseup', onWindowMouseUp)
+      map.off('touchend', finishDrag)
+      window.removeEventListener('mouseup', onMouseUp)
       segmentPopupRef.current?.remove()
       segmentPopupRef.current = null
       removeLayers(map)
