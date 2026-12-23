@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { FileText } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import {
   fetchImportQueue,
@@ -9,6 +10,7 @@ import {
   patchQueueItem,
   deleteQueueItem,
   resolvePdfQueueItem,
+  downloadQueueFile,
   type ImportQueueItem,
 } from '@/api/importQueue'
 import { fetchGear } from '@/api/gear'
@@ -35,6 +37,7 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
+import DocumentPreviewPanel from '@/components/DocumentPreviewPanel'
 import { SportChoiceCard } from '@/components/SportChoiceCard'
 import SportConflictModal from '@/components/SportConflictModal'
 
@@ -362,6 +365,7 @@ type PdfType = (typeof PDF_TYPES)[number]
 function PdfUntypedItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
   const [pdfType, setPdfType] = useState<PdfType>('other')
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [gearId, setGearId] = useState('')
 
   const { data: gearList = [], isLoading: isLoadingGear } = useQuery({
@@ -386,7 +390,20 @@ function PdfUntypedItem({ item, onRefresh }: ItemProps) {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
+          {item.file_size && <p className="text-xs text-neutral-400">{fmtBytes(item.file_size)}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={() => setPreviewOpen(true)}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-300 dark:hover:bg-neutral-800"
+        >
+          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('importQueue.actions.viewPdf')}
+        </button>
+      </div>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('importQueue.messages.pdfUntyped')}</p>
       <div className="flex gap-2 flex-wrap">
         {PDF_TYPES.map(type => (
@@ -434,6 +451,16 @@ function PdfUntypedItem({ item, onRefresh }: ItemProps) {
         </button>
       </div>
       <QueueActionError error={categorizeMutation.error ?? dismissMutation.error} />
+      {previewOpen && (
+        <DocumentPreviewPanel
+          documentId={item.id}
+          contentType="application/pdf"
+          filename={item.filename}
+          details={item.file_size ? fmtBytes(item.file_size) : undefined}
+          load={() => downloadQueueFile(item.id)}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
     </div>
   )
 }

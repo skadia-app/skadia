@@ -43,6 +43,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Mark two similar items as not the same, so that they are no longer suggested as duplicates.
 - Routes without a sport can be given one together, from the import result or the route list.
 - Sport type conflicts and possible duplicates in the import queue show the activity they are about: title, date, place, key figures such as distance, duration, pace, heart rate or power, and the shape of the track. A conflict also names the sport stored now, and the dialog shows the same summary. The activity opens in a new tab, and the date of the import is labelled as such. `GET /api/v1/import-queue` contains the summary in the new field `activity_summary`.
+- You can look at a PDF in the import queue before you choose its type and the gear it belongs to.
 
 ### Changed
 
@@ -286,6 +287,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The import queue names GPX and TCX files as the source of a sport instead of “Unknown source”.
 - The preview of a track on the map leaves out the distance and the duration if the activity has none, instead of showing them empty.
 - Import errors in the import queue no longer offer to try again. The button did nothing, because the original file is not stored there. The entry now says to import the file again.
+- The preview of a document of a gear item fits the width of a phone.
 
 ### Security
 

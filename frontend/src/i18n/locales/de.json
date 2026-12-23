@@ -277,7 +277,8 @@
       "resolve": "Auflösen",
       "resolving": "Wird aufgelöst...",
       "openActivity": "Zur Aktivität →",
-      "openActivityInNewTab": "Aktivität in neuem Tab öffnen"
+      "openActivityInNewTab": "Aktivität in neuem Tab öffnen",
+      "viewPdf": "PDF ansehen"
     },
     "errors": {
       "assignFailed": "Fehler beim Zuordnen",
@@ -9246,7 +9247,8 @@
       },
       "deleteKeepsBookings": "Werkstatt-Buchungen mit diesem Beleg behalten ihren Betrag und zeigen „Beleg gelöscht“. Teile und Ausrüstung bleiben erhalten.",
       "bookUnderCosts": "Beträge unter „Kosten“ buchen",
-      "amountUnderCosts": "Den Betrag buchst du danach unter „Kosten“."
+      "amountUnderCosts": "Den Betrag buchst du danach unter „Kosten“.",
+      "loadFailed": "Das Dokument konnte nicht geladen werden."
     },
     "images": {
       "addPhoto": "+ Foto hinzufügen",

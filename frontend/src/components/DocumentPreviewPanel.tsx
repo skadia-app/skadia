@@ -278,10 +278,11 @@ export default function DocumentPreviewPanel({
 
   const isPdf = contentType === 'application/pdf'
   const isImage = contentType.startsWith('image/')
-  const pdfWidth = Math.round(Math.max(360, panelWidth - 48) * zoom)
+  // The sheet is never wider than the window, so a page fits on a phone.
+  const pdfWidth = Math.round((Math.min(panelWidth, window.innerWidth) - 48) * zoom)
   const previewFailureNotice = (
     <div role="alert" className="flex items-center justify-center h-64 text-center text-sm text-neutral-500">
-      {t('gearPages.documents.previewLoadFailed')}
+      {t(onDelete ? 'gearPages.documents.previewLoadFailed' : 'gearPages.documents.loadFailed')}
     </div>
   )
   const previewSpinner = (
@@ -317,7 +318,9 @@ export default function DocumentPreviewPanel({
             <p className="text-xs text-neutral-500 mt-0.5">{details}</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label={t('common.close')}
             className="w-8 h-8 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center justify-center text-neutral-400 hover:text-neutral-600 cursor-pointer transition-colors flex-shrink-0"
           >
             <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">

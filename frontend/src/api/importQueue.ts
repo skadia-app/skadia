@@ -1,5 +1,5 @@
 import type { ActivityPreview } from './activitySummary'
-import { apiClient, apiUpload } from './client'
+import { apiClient, apiDownload, apiUpload } from './client'
 import { isImportReason } from '@/lib/importDiagnostics'
 
 // ---------------------------------------------------------------------------
@@ -97,6 +97,11 @@ export async function resolvePdfQueueItem(id: string, payload: ResolvePdfQueueIt
     method: 'POST',
     body: payload,
   })
+}
+
+/** The queued original file. */
+export async function downloadQueueFile(id: string): Promise<Blob> {
+  return (await apiDownload(`/import-queue/${id}/preview`)).blob
 }
 
 export async function deleteQueueItem(id: string): Promise<void> {

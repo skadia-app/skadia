@@ -277,7 +277,8 @@
       "resolve": "Resolver",
       "resolving": "Resolviendo...",
       "openActivity": "Abrir actividad →",
-      "openActivityInNewTab": "Abrir la actividad en una pestaña nueva"
+      "openActivityInNewTab": "Abrir la actividad en una pestaña nueva",
+      "viewPdf": "Ver PDF"
     },
     "errors": {
       "assignFailed": "Error al asignar",
@@ -9246,7 +9247,8 @@
       },
       "deleteKeepsBookings": "Los apuntes del taller con este justificante conservan su importe y muestran «Justificante eliminado». Las piezas y el equipamiento se mantienen.",
       "bookUnderCosts": "Registrar importes en «Costes»",
-      "amountUnderCosts": "El importe lo registras después en «Costes»."
+      "amountUnderCosts": "El importe lo registras después en «Costes».",
+      "loadFailed": "No se pudo cargar el documento."
     },
     "images": {
       "addPhoto": "+ Añadir foto",

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   fetchImportQueue: vi.fn(),
   patchQueueItem: vi.fn(),
   deleteQueueItem: vi.fn(),
+  downloadQueueFile: vi.fn(),
 }))
 
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
@@ -22,9 +23,20 @@ vi.mock('@/api/importQueue', () => ({
   patchQueueItem: mocks.patchQueueItem,
   deleteQueueItem: mocks.deleteQueueItem,
   resolvePdfQueueItem: vi.fn(),
+  downloadQueueFile: mocks.downloadQueueFile,
 }))
 
 vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
+
+vi.mock('react-pdf', () => ({
+  pdfjs: { version: '0.0.1-test', GlobalWorkerOptions: { workerSrc: '' } },
+  Document: ({ file, children }: { file: Blob; children: ReactNode }) => (
+    <div data-testid="pdf-document" data-size={file.size}>
+      {children}
+    </div>
+  ),
+  Page: () => <div>page</div>,
+}))
 
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
 
@@ -64,5 +76,29 @@ describe('ImportQueueTab triage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(mocks.deleteQueueItem).toHaveBeenCalledWith('broken'))
     expect(mocks.patchQueueItem).not.toHaveBeenCalled()
+  })
+
+  it('shows a queued PDF before it is filed, without offering to delete it there', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:pdf', revokeObjectURL: () => {} }))
+    mocks.downloadQueueFile.mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))
+    renderQueue([queueItem('receipt', 'pdf_untyped', { filename: 'receipt.pdf', file_size: 2048 })])
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View PDF' }))
+
+    expect(await screen.findByTestId('pdf-document')).toHaveAttribute('data-size', '8')
+    expect(mocks.downloadQueueFile).toHaveBeenCalledWith('receipt')
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByTestId('pdf-document')).not.toBeInTheDocument()
+  })
+
+  it('says when a queued PDF cannot be loaded', async () => {
+    mocks.downloadQueueFile.mockRejectedValue(new Error('gone'))
+    renderQueue([queueItem('receipt', 'pdf_untyped')])
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View PDF' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The document could not be loaded.')
   })
 })

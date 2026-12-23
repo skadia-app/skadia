@@ -277,7 +277,8 @@
       "resolve": "Resolve",
       "resolving": "Resolving...",
       "openActivity": "Open activity →",
-      "openActivityInNewTab": "Open activity in a new tab"
+      "openActivityInNewTab": "Open activity in a new tab",
+      "viewPdf": "View PDF"
     },
     "errors": {
       "assignFailed": "Error assigning",
@@ -9246,7 +9247,8 @@
       },
       "deleteKeepsBookings": "Workshop bookings with this receipt keep their amount and show “Receipt deleted”. Parts and equipment stay.",
       "bookUnderCosts": "Book amounts under “Costs”",
-      "amountUnderCosts": "You book the amount afterwards under “Costs”."
+      "amountUnderCosts": "You book the amount afterwards under “Costs”.",
+      "loadFailed": "The document could not be loaded."
     },
     "images": {
       "addPhoto": "+ Add photo",

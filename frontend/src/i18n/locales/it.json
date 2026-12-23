@@ -277,7 +277,8 @@
       "resolve": "Risolvi",
       "resolving": "Risoluzione...",
       "openActivity": "Apri attività →",
-      "openActivityInNewTab": "Apri l'attività in una nuova scheda"
+      "openActivityInNewTab": "Apri l'attività in una nuova scheda",
+      "viewPdf": "Visualizza PDF"
     },
     "errors": {
       "assignFailed": "Errore durante l'assegnazione",
@@ -9246,7 +9247,8 @@
       },
       "deleteKeepsBookings": "Le registrazioni del Workshop con questo giustificativo mantengono il loro importo e mostrano «Giustificativo eliminato». Componenti e attrezzatura restano.",
       "bookUnderCosts": "Registra gli importi in “Costi”",
-      "amountUnderCosts": "Registri poi l’importo in “Costi”."
+      "amountUnderCosts": "Registri poi l’importo in “Costi”.",
+      "loadFailed": "Impossibile caricare il documento."
     },
     "images": {
       "addPhoto": "+ Aggiungi foto",

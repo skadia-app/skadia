@@ -277,7 +277,8 @@
       "resolve": "Résoudre",
       "resolving": "Résolution...",
       "openActivity": "Ouvrir l'activité →",
-      "openActivityInNewTab": "Ouvrir l'activité dans un nouvel onglet"
+      "openActivityInNewTab": "Ouvrir l'activité dans un nouvel onglet",
+      "viewPdf": "Voir le PDF"
     },
     "errors": {
       "assignFailed": "Erreur lors de l'affectation",
@@ -9246,7 +9247,8 @@
       },
       "deleteKeepsBookings": "Les écritures de l’atelier liées à ce justificatif gardent leur montant et affichent « Justificatif supprimé ». Les pièces et l’équipement sont conservés.",
       "bookUnderCosts": "Saisir les montants sous « Coûts »",
-      "amountUnderCosts": "Tu saisis ensuite le montant sous « Coûts »."
+      "amountUnderCosts": "Tu saisis ensuite le montant sous « Coûts ».",
+      "loadFailed": "Le document n’a pas pu être chargé."
     },
     "images": {
       "addPhoto": "+ Ajouter une photo",
