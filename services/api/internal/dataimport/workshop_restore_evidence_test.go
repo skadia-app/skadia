@@ -1,6 +1,7 @@
 package dataimport
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -353,5 +354,52 @@ func TestWorkshopRestoreAlignsRowsWithHistory(t *testing.T) {
 	w.scan(t, &mounted, `SELECT status='active' AND gear_id=(SELECT id FROM gear WHERE user_id=$1 AND name='Tour') FROM gear_components WHERE user_id=$1`, owner)
 	if !mounted {
 		t.Fatal("the chain does not follow the history")
+	}
+}
+
+// deletingShadowFS also deletes the record of a deleted file.
+type deletingShadowFS struct{ *contentDBMockShadowFS }
+
+func (m *deletingShadowFS) Delete(ctx context.Context, userID, fileID string) error {
+	_, err := m.pool.Exec(ctx, `DELETE FROM user_files WHERE user_id=$1 AND id=$2`, userID, fileID)
+	return err
+}
+
+// Files of documents that stay out, or whose document the account still
+// has, never remain without a record. A document that lost its file gets it
+// back.
+func TestWorkshopRestoreDocumentFiles(t *testing.T) {
+	w := newUsedWorkshop(t, testDB(t), time.Time{})
+	owner := createTestUser(t, w.pool)
+	w.restore(t, w.archive(t, nil, nil), owner)
+	w.clear(t, owner)
+
+	created := commitWorkshopChanges(t, w.pool, w.owner, database.WorkshopChange{Kind: "create", At: time.Now().UTC().Truncate(time.Microsecond),
+		Target: database.WorkshopRef{Kind: "gear", LocalRef: "g"}, Data: json.RawMessage(`{"identity":{"typeKey":"bike","scope":"bike","name":"Cargo"}}`)})
+	w.exec(t, `INSERT INTO gear_documents(user_id,gear_id,doc_type,title,original_filename,content_type,file_size_bytes) VALUES($1,$2,'invoice','Cargo','cargo.pdf','application/pdf',10)`, w.owner, created.References["g"].ID)
+
+	pdf := []byte("%PDF-1.4\n%%EOF\n")
+	files := map[string]string{"Invoice": "11111111-0000-4000-8000-000000000001", "Cargo": "11111111-0000-4000-8000-000000000002"}
+	extra := map[string][]byte{}
+	var records []map[string]any
+	for title, id := range files {
+		records = append(records, map[string]any{"id": id, "file_type": "document", "content_type": "application/pdf", "file_name": title + ".pdf", "size_bytes": len(pdf), "status": "active"})
+		extra["files/document/"+title+".pdf"] = pdf
+	}
+	extra["data/user_files.json"] = mustMarshalJSON(t, records)
+	archive := w.archive(t, map[string]func(map[string]any){"gear_documents": func(row map[string]any) {
+		row["file_id"] = files[row["title"].(string)]
+	}}, extra)
+
+	engine := newEngine(w.pool)
+	engine.ShadowFS = &deletingShadowFS{&contentDBMockShadowFS{newDBMockShadowFS(w.pool)}}
+	result, err := engine.RunImport(t.Context(), ImportInput{Source: openZipSource(t, archive), TargetUserID: owner})
+	if err != nil || result.EntitiesFailed != 0 || result.WorkshopNotice != database.WorkshopRestoreHistoryDiffers {
+		t.Fatalf("restore %+v: %v", result, err)
+	}
+	var stored []string
+	w.scan(t, &stored, `SELECT coalesce(array_agg(f.file_name||' '||coalesce(d.title,'unused')),'{}') FROM user_files f LEFT JOIN gear_documents d ON d.file_id=f.id WHERE f.user_id=$1`, owner)
+	if !slices.Equal(stored, []string{"Invoice.pdf Invoice"}) || result.FilesImported != 1 {
+		t.Fatalf("files %v, %d counted", stored, result.FilesImported)
 	}
 }

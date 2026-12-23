@@ -341,6 +341,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if err := e.finishWorkshopRestore(ctx, input.TargetUserID, workshopPlan, journalErr, result); err != nil {
 		return result, fmt.Errorf("restore workshop: %w", err)
 	}
+	if err := e.dropUnusedDocumentFiles(ctx, archive, idMap, input.TargetUserID, result); err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("unused document files not removed: %v", err))
+	}
 	if err := refreshImportedTargetObjectState(ctx, e.DB, input.TargetUserID); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (target object state): %w", err)
 	}

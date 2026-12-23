@@ -268,6 +268,11 @@ func (e *Engine) importTable(
 				if result.workshop != nil {
 					result.workshop.know(spec.Name, oldID)
 				}
+				if spec.Name == "gear_documents" {
+					if err := relinkDocumentFile(ctx, tx, idMap, userID, restored, rawRow); err != nil {
+						return err
+					}
+				}
 				if componentIDs != nil {
 					componentIDs[normalizeIDKey(oldID)] = restored
 				}
