@@ -243,7 +243,7 @@ func ParseGeodataOfflineMoveBudgetGB(v string) (int64, error) {
 }
 
 // WorkshopAutoTakeoverKey lets the background job switch accounts to the
-// dated workshop history (default "false"). "false" stops further switches;
+// dated workshop history (default "true"). "false" stops further switches;
 // accounts already switched stay switched.
 const WorkshopAutoTakeoverKey = "workshop.auto_takeover"
 
@@ -661,8 +661,10 @@ var AllKeys = []KeyDef{
 		Validate: boolString(GeodataRequestsEnabledKey),
 	},
 	{
-		Key: WorkshopAutoTakeoverKey, EnvVar: "WORKSHOP_AUTO_TAKEOVER", Default: "false", Group: "workshop",
-		Validate: boolString(WorkshopAutoTakeoverKey),
+		Key: WorkshopAutoTakeoverKey, EnvVar: "WORKSHOP_AUTO_TAKEOVER", Default: "true", Group: "workshop",
+		// A switch is permanent, so none happens while the stored value is unknown.
+		UnavailableDefault: "false",
+		Validate:           boolString(WorkshopAutoTakeoverKey),
 	},
 }
 
