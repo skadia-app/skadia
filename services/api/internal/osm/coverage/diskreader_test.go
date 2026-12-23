@@ -2,7 +2,9 @@ package coverage
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/paulmach/orb"
@@ -107,6 +109,47 @@ func TestDiskCoverageReaderSampleWay(t *testing.T) {
 	}
 }
 
+// A layer without a file is empty. A file that cannot be read must not pass
+// for an empty one.
+func TestDiskCoverageReaderPreloadReportsUnreadableFile(t *testing.T) {
+	dir := setupTestCoverageDir(t)
+	tile := graphpkg.TileIDFromCoord(47.5, 8.5)
+	path, err := tileRelPath(LayerNoise, tile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(dir, path)
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preload := func() error {
+		reader, err := NewDiskCoverageReader(dir, 256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		return reader.PreloadTile(context.Background(), tile)
+	}
+
+	newer := slices.Clone(contents)
+	newer[4] = 99 // format version
+	for name, broken := range map[string][]byte{"cut": contents[:len(contents)-1], "empty": {}, "newer format": newer} {
+		if err := os.WriteFile(path, broken, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := preload(); err == nil {
+			t.Errorf("%s file: no error", name)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := preload(); err != nil {
+		t.Errorf("missing file: %v", err)
+	}
+}
+
 func TestDiskCoverageReaderHasTile(t *testing.T) {
 	dir := setupTestCoverageDir(t)
 	reader, err := NewDiskCoverageReader(dir, 256)
@@ -146,8 +189,5 @@ func TestMappedGridExportedAccessors(t *testing.T) {
 	}
 	if mg.ResM() != 50 {
 		t.Errorf("expected ResM=50, got %f", mg.ResM())
-	}
-	if len(mg.Data()) != mg.Rows()*mg.Cols() {
-		t.Error("data length mismatch")
 	}
 }

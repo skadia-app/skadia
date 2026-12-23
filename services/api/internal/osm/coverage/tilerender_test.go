@@ -26,7 +26,7 @@ func TestRenderSingleLayerTile(t *testing.T) {
 			Rows:   uint32(forest.Rows),
 			Cols:   uint32(forest.Cols),
 		},
-		data:    append([]byte{}, forest.Data...),
+		cells:   &gridCells{rows: forest.Rows, cols: forest.Cols, raw: forest.Data},
 		rows:    forest.Rows,
 		cols:    forest.Cols,
 		resM:    forest.ResM,

@@ -41,12 +41,11 @@ func BuildTile(ctx context.Context, pool *pgxpool.Pool, tileID uint32,
 	tilePath := TileFilePath(outputDir, tileID)
 	bbox := TileBBoxExpanded(tileID, BorderBuffer)
 
-	// Preload coverage grids for this tile (if reader provided).
+	// Without readable coverage grids the ways would get no weights for
+	// forest, water, noise and traffic, and the tile would count as current.
 	if coverageReader != nil {
 		if err := coverageReader.PreloadTile(ctx, tileID); err != nil {
-			slog.Warn("coverage preload failed, using SQL fallback",
-				"tile", tileID, "error", err)
-			coverageReader = nil
+			return nil, fmt.Errorf("coverage for tile %d: %w", tileID, err)
 		}
 	}
 
