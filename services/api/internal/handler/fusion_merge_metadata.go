@@ -402,7 +402,7 @@ func applyFusionMetadataOverrides(
 	richestSourceID string,
 	fieldMap map[string]string,
 	allActivities map[string]*model.Activity,
-) ([]string, error) {
+) ([]fusionWarning, error) {
 	// recording_device_id and original_filename are also cleared: the merged
 	// activity wasn't recorded by a single device, so frontends that derive a
 	// device label from these fields would otherwise mis-label it as the
@@ -420,7 +420,7 @@ func applyFusionMetadataOverrides(
 		return nil, fmt.Errorf("null external IDs: %w", err)
 	}
 
-	var warnings []string
+	var warnings []fusionWarning
 
 	// Step 2: FieldMap-correlated aggregates.
 	// For each FieldMap entry where the designated source differs from the richest
@@ -445,7 +445,10 @@ func applyFusionMetadataOverrides(
 		if _, err := q.Exec(ctx, query, mergedID, sourceID); err != nil {
 			slog.Warn("fusion metadata: fieldmap aggregate override failed",
 				"field", field, "source", sourceID, "error", err)
-			warnings = append(warnings, fmt.Sprintf("aggregate override for field %q failed — values may be from the metadata source", field))
+			warnings = append(warnings, fusionWarning{
+				Code: "values_not_updated", Params: map[string]any{"field": field},
+				Message: fmt.Sprintf("aggregate override for field %q failed — values may be from the metadata source", field),
+			})
 		}
 	}
 
@@ -479,7 +482,10 @@ func applyFusionMetadataOverrides(
 			if _, err := q.Exec(ctx, coalQuery, mergedID, src.id); err != nil {
 				slog.Warn("fusion metadata: COALESCE session fields failed",
 					"source", src.id, "error", err)
-				warnings = append(warnings, fmt.Sprintf("session fields COALESCE from source %s failed — some session data may be missing", src.id))
+				warnings = append(warnings, fusionWarning{
+					Code: "details_incomplete", Params: map[string]any{"activity_id": src.id},
+					Message: fmt.Sprintf("session fields COALESCE from source %s failed — some session data may be missing", src.id),
+				})
 			}
 		}
 	}

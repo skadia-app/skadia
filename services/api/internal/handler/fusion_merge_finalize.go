@@ -77,7 +77,7 @@ func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalize
 // applyFusionTxExtras returns warnings in response order and the totals
 // to store once the time window and memberships are final. Any error
 // requires rolling back the transaction, including all related rows.
-func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, p fusionFinalizeParams) ([]string, *database.FileTotals, error) {
+func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, p fusionFinalizeParams) ([]fusionWarning, *database.FileTotals, error) {
 	warnings, err := h.applyFusionSelections(ctx, tx, p)
 	if err != nil {
 		return nil, nil, err
@@ -86,8 +86,8 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if warning != "" {
-		warnings = append(warnings, warning)
+	if warning != nil {
+		warnings = append(warnings, *warning)
 	}
 
 	if err := copyRelatedTablesUnion(ctx, tx, p.merged.ID, p.allSourceIDs, p.metadataSourceID, p.userID); err != nil {
@@ -98,8 +98,8 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if warning != "" {
-		warnings = append(warnings, warning)
+	if warning != nil {
+		warnings = append(warnings, *warning)
 	}
 
 	// The audit entry is also the source of the post-commit sidecar.
@@ -118,8 +118,11 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 // enrichment can suppress them. Segment efforts are rebuilt for the new
 // recording. Isolate the insert with a savepoint so a failed copy can
 // still be followed by the required audit entry.
-func copyFusionLiftRejections(ctx context.Context, tx database.Querier, p fusionFinalizeParams) (string, error) {
-	const warning = "soft-rejected lift candidates could not be copied — previously rejected lifts may reappear after merge"
+func copyFusionLiftRejections(ctx context.Context, tx database.Querier, p fusionFinalizeParams) (*fusionWarning, error) {
+	warning := &fusionWarning{
+		Code:    "lifts_may_return",
+		Message: "soft-rejected lift candidates could not be copied — previously rejected lifts may reappear after merge",
+	}
 
 	// Two sources can have the same start time but different end times.
 	// Count eligible rows to detect conflicts that drop a rejection.
@@ -171,7 +174,7 @@ func copyFusionLiftRejections(ctx context.Context, tx database.Querier, p fusion
 	`, p.merged.ID, p.allSourceIDs, p.userID)
 	if insertErr != nil {
 		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT lift_reject_copy"); err != nil {
-			return "", fmt.Errorf("ROLLBACK TO SAVEPOINT lift_reject_copy after copy failure: %w (original: %v)", err, insertErr)
+			return nil, fmt.Errorf("ROLLBACK TO SAVEPOINT lift_reject_copy after copy failure: %w (original: %v)", err, insertErr)
 		}
 		slog.Warn("fusion-merge: copy source soft-rejected lift candidates failed, rolled back to savepoint",
 			"action", "fusion_merge_lift_soft_reject_copy_nonfatal",
@@ -191,5 +194,5 @@ func copyFusionLiftRejections(ctx context.Context, tx database.Querier, p fusion
 			"inserted", inserted,
 			"dropped", sourceCount-inserted)
 	}
-	return "", nil
+	return nil, nil
 }
