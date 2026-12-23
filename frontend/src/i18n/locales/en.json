@@ -6573,6 +6573,7 @@
       }
     },
     "editor": {
+      "review": "Review changes",
       "decimalReading": "Read as {{value}}"
     },
     "identity": {

@@ -6573,6 +6573,7 @@
       }
     },
     "editor": {
+      "review": "Vérifier les modifications",
       "decimalReading": "Lu comme {{value}}"
     },
     "identity": {
