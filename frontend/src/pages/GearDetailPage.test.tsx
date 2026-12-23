@@ -213,10 +213,13 @@ describe('GearDetailPage tabs', () => {
   it('uploads photos and refreshes the correct gallery for gear and components', async () => {
     const user = userEvent.setup()
     const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' })
-    renderPage()
+    const { client } = renderPage()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
 
     await user.upload(await screen.findByLabelText('+ Foto hinzufügen'), file)
     await waitFor(() => expect(fetchGearDocuments).toHaveBeenCalledTimes(2))
+    // The page header and the lists show the photo the workshop rows name.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: expect.arrayContaining(['workshop']) })
     expect(uploadGearDocument).toHaveBeenCalledWith('g1', file)
     expect(uploadComponentDocument).not.toHaveBeenCalled()
 
@@ -657,6 +660,25 @@ describe('ChainRotation edit form', () => {
     await waitFor(() => {
       expect(screen.getByText(/Wechsel alle 5\.000 m/)).toBeInTheDocument()
     })
+  })
+
+  it('shows a rotation without an interval as such and never saves one that nobody entered', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getChainRotation).mockResolvedValue({
+      ...MOCK_ROTATION,
+      swap_interval_metric_key: undefined,
+      swap_interval_value: undefined,
+    })
+    vi.mocked(updateChainRotation).mockResolvedValue(undefined as any)
+
+    renderPage('/gear/g1?tab=wear')
+
+    expect(await screen.findByText('Kein Wechselintervall festgelegt')).toBeInTheDocument()
+    expect(screen.queryByText(/500/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Rotationsintervall bearbeiten' }))
+    expect(screen.getByRole('spinbutton')).toHaveValue(null)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(updateChainRotation).toHaveBeenCalledWith('rot1', { name: 'Kettenrotation' })
   })
 
   it('TestChainRotationCreateUsesVisibleDisplayUnits', async () => {
