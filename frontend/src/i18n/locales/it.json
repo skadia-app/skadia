@@ -8185,11 +8185,34 @@
       "maintenanceCount_other": "{{count}} manutenzioni da fare",
       "maintenanceCount_one": "{{count}} manutenzione da fare",
       "title": "Componenti",
+      "search": "Componente, modello o numero",
+      "filterMount": "Stato di montaggio",
+      "filterPosition": "Posizione",
+      "allPositions": "Tutte le posizioni",
+      "positionInLayout": "{{position}} ({{layout}})",
+      "filterMaintenance": "Stato della manutenzione",
+      "mount": {
+        "all": "Tutti i componenti",
+        "current": "Montati attualmente",
+        "period": "Montati nel periodo",
+        "former": "Montati in precedenza",
+        "asOf": "Montati alla data di riferimento"
+      },
+      "maintenanceFilter": {
+        "all": "Tutti gli stati di manutenzione",
+        "due": "In scadenza",
+        "warning": "In scadenza a breve",
+        "measurement": "Avviso di misurazione",
+        "unknown": "Stato incerto",
+        "none": "Senza manutenzione regolare"
+      },
       "matches_one": "{{count}} componente",
       "matches_other": "{{count}} componenti",
       "loading": "Caricamento dei componenti…",
       "loadMore": "Carica altro",
+      "noMatches": "Nessun componente corrisponde a questi filtri.",
       "empty": "Nessun componente da mostrare.",
+      "clearFilters": "Azzera filtri",
       "otherGroup": "Altri componenti",
       "unnamedPart": "Componente",
       "toggleChildren": "Sottocomponenti di {{name}}",
@@ -8319,6 +8342,8 @@
         "barMeaning": "Le barre mostrano per quanto tempo un componente è rimasto montato. Tempo in movimento e distanza provengono dalle tue attività.",
         "legendOpen": "Inizio o fine aperti"
       },
+      "filterGroup": "Tipo di componente",
+      "allGroups": "Tutti i tipi di componente",
       "recordFor": "Registra manutenzione per {{name}}",
       "recordReadingFor": "Registra una misura per {{name}}",
       "editFor": "Modifica {{name}}",
@@ -8357,6 +8382,9 @@
         "lastRefillVolume": "Ultimo rabbocco · {{volume}} · {{date}}"
       },
       "since": "Dal {{date}}",
+      "searchPlaceholder": "Cerca componenti",
+      "filters": "Filtri",
+      "filtersActive": "Filtri · {{count}}",
       "age": {
         "label": "Età: {{age}}",
         "years_one": "{{count}} anno",
@@ -8385,6 +8413,12 @@
       "places": {
         "stored": "Usati e in magazzino",
         "archive": "Archivio"
+      },
+      "condition": {
+        "label": "Stato all’acquisto",
+        "all": "Nuovi e usati",
+        "new": "Acquistati nuovi",
+        "used": "Acquistati usati"
       },
       "positions": {
         "front": "{{part}} anteriore",

@@ -8185,11 +8185,34 @@
       "maintenanceCount_other": "{{count}} entretiens à faire",
       "maintenanceCount_one": "{{count}} entretien à faire",
       "title": "Pièces",
+      "search": "Pièce, modèle ou numéro",
+      "filterMount": "État du montage",
+      "filterPosition": "Position",
+      "allPositions": "Toutes les positions",
+      "positionInLayout": "{{position}} ({{layout}})",
+      "filterMaintenance": "État de l’entretien",
+      "mount": {
+        "all": "Toutes les pièces",
+        "current": "Montées actuellement",
+        "period": "Montées sur la période",
+        "former": "Montées auparavant",
+        "asOf": "Montées à la date de référence"
+      },
+      "maintenanceFilter": {
+        "all": "Tous les états d’entretien",
+        "due": "À faire",
+        "warning": "Bientôt à faire",
+        "measurement": "Alerte de mesure",
+        "unknown": "État incertain",
+        "none": "Sans entretien régulier"
+      },
       "matches_one": "{{count}} pièce",
       "matches_other": "{{count}} pièces",
       "loading": "Chargement des pièces…",
       "loadMore": "Afficher la suite",
+      "noMatches": "Aucune pièce ne correspond à ces filtres.",
       "empty": "Aucune pièce à afficher.",
+      "clearFilters": "Effacer les filtres",
       "otherGroup": "Autres pièces",
       "unnamedPart": "Pièce",
       "toggleChildren": "Sous-pièces de {{name}}",
@@ -8319,6 +8342,8 @@
         "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
         "legendOpen": "Début ou fin ouverts"
       },
+      "filterGroup": "Type de pièce",
+      "allGroups": "Tous les types de pièces",
       "recordFor": "Enregistrer un entretien pour {{name}}",
       "recordReadingFor": "Enregistrer une mesure pour {{name}}",
       "editFor": "Modifier {{name}}",
@@ -8357,6 +8382,9 @@
         "lastRefillVolume": "Dernière recharge · {{volume}} · {{date}}"
       },
       "since": "Depuis le {{date}}",
+      "searchPlaceholder": "Rechercher des pièces",
+      "filters": "Filtres",
+      "filtersActive": "Filtres · {{count}}",
       "age": {
         "label": "Âge : {{age}}",
         "years_one": "{{count}} an",
@@ -8385,6 +8413,12 @@
       "places": {
         "stored": "Utilisées et stockées",
         "archive": "Archives"
+      },
+      "condition": {
+        "label": "État à l’achat",
+        "all": "Neuves et d’occasion",
+        "new": "Achetées neuves",
+        "used": "Achetées d’occasion"
       },
       "positions": {
         "front": "{{part}} avant",

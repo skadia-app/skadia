@@ -8185,11 +8185,34 @@
       "maintenanceCount_other": "{{count}} open maintenance tasks",
       "maintenanceCount_one": "{{count}} open maintenance task",
       "title": "Parts",
+      "search": "Part, model or number",
+      "filterMount": "Mounting status",
+      "filterPosition": "Position",
+      "allPositions": "All positions",
+      "positionInLayout": "{{position}} ({{layout}})",
+      "filterMaintenance": "Maintenance status",
+      "mount": {
+        "all": "All parts",
+        "current": "Currently mounted",
+        "period": "Mounted in period",
+        "former": "Previously mounted",
+        "asOf": "Mounted on snapshot date"
+      },
+      "maintenanceFilter": {
+        "all": "All maintenance statuses",
+        "due": "Due",
+        "warning": "Due soon",
+        "measurement": "Measurement warning",
+        "unknown": "Unknown status",
+        "none": "Without regular maintenance"
+      },
       "matches_one": "{{count}} part",
       "matches_other": "{{count}} parts",
       "loading": "Loading parts…",
       "loadMore": "Load more",
+      "noMatches": "No parts match these filters.",
       "empty": "No parts to show.",
+      "clearFilters": "Clear filters",
       "otherGroup": "Other parts",
       "unnamedPart": "Part",
       "toggleChildren": "Subparts of {{name}}",
@@ -8319,6 +8342,8 @@
         "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
         "legendOpen": "Start or end open"
       },
+      "filterGroup": "Part type",
+      "allGroups": "All part types",
       "recordFor": "Log maintenance for {{name}}",
       "recordReadingFor": "Record a reading for {{name}}",
       "editFor": "Edit {{name}}",
@@ -8357,6 +8382,9 @@
         "lastRefillVolume": "Last refilled · {{volume}} · {{date}}"
       },
       "since": "Since {{date}}",
+      "searchPlaceholder": "Search parts",
+      "filters": "Filters",
+      "filtersActive": "Filters · {{count}}",
       "age": {
         "label": "Age: {{age}}",
         "years_one": "{{count}} year",
@@ -8385,6 +8413,12 @@
       "places": {
         "stored": "Used and stored",
         "archive": "Archive"
+      },
+      "condition": {
+        "label": "Condition when bought",
+        "all": "New and used",
+        "new": "Bought new",
+        "used": "Bought used"
       },
       "positions": {
         "front": "{{part}}, front",

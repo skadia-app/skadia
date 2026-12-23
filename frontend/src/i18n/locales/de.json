@@ -8185,11 +8185,34 @@
       "maintenanceCount_other": "{{count}} offene Wartungen",
       "maintenanceCount_one": "{{count}} offene Wartung",
       "title": "Teile",
+      "search": "Teil, Modell oder Nummer",
+      "filterMount": "Montagezustand",
+      "filterPosition": "Position",
+      "allPositions": "Alle Positionen",
+      "positionInLayout": "{{position}} ({{layout}})",
+      "filterMaintenance": "Wartungsstand",
+      "mount": {
+        "all": "Alle Teile",
+        "current": "Aktuell montiert",
+        "period": "Im Zeitraum montiert",
+        "former": "Früher montiert",
+        "asOf": "Am Stichtag montiert"
+      },
+      "maintenanceFilter": {
+        "all": "Alle Wartungsstände",
+        "due": "Fällig",
+        "warning": "Bald fällig",
+        "measurement": "Messwarnung",
+        "unknown": "Stand unklar",
+        "none": "Ohne regelmäßige Wartung"
+      },
       "matches_one": "{{count}} Teil",
       "matches_other": "{{count}} Teile",
       "loading": "Teile werden geladen …",
       "loadMore": "Mehr laden",
+      "noMatches": "Keine Teile passen zu diesen Filtern.",
       "empty": "Keine Teile vorhanden.",
+      "clearFilters": "Filter aufheben",
       "otherGroup": "Weitere Teile",
       "unnamedPart": "Teil",
       "toggleChildren": "Unterteile von {{name}}",
@@ -8319,6 +8342,8 @@
         "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
         "legendOpen": "Beginn oder Ende offen"
       },
+      "filterGroup": "Teiletyp",
+      "allGroups": "Alle Teiletypen",
       "recordFor": "Wartung für {{name}} erfassen",
       "recordReadingFor": "Messwert für {{name}} erfassen",
       "editFor": "{{name}} bearbeiten",
@@ -8357,6 +8382,9 @@
         "lastRefillVolume": "Zuletzt nachgefüllt · {{volume}} · {{date}}"
       },
       "since": "Seit {{date}}",
+      "searchPlaceholder": "Teile suchen",
+      "filters": "Filter",
+      "filtersActive": "Filter · {{count}}",
       "age": {
         "label": "Alter: {{age}}",
         "years_one": "{{count}} Jahr",
@@ -8385,6 +8413,12 @@
       "places": {
         "stored": "Benutzt und eingelagert",
         "archive": "Archiv"
+      },
+      "condition": {
+        "label": "Kaufzustand",
+        "all": "Neu und gebraucht",
+        "new": "Neu gekauft",
+        "used": "Gebraucht gekauft"
       },
       "positions": {
         "front": "{{part}} vorne",

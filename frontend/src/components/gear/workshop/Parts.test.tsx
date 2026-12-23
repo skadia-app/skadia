@@ -1,6 +1,7 @@
 import { useCareSummary } from './careSummary'
 import { PartMaintenance } from './PartMaintenance'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { WorkshopQuery, WorkshopRow, WorkshopView } from '@/api/workshop'
@@ -98,6 +99,67 @@ afterEach(() => {
   hooks.pages.mockReset()
   hooks.workshop.mockReset()
   hooks.schema.current = { gearTypes: [] }
+})
+
+it('filters by current maintenance without dropping other intervals or the part’s current equipment', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  const warning = vi.fn()
+  function Page() {
+    const [selected, setSelected] = useState<string | null>(null)
+    return (
+      <Parts
+        query={{ gear: 'original-gear', mount: 'period' }}
+        view={view()}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        selectedPartId={selected}
+        onSelect={setSelected}
+        equipmentNames={new Map([['second-gear', 'Second bicycle']])}
+        maintenance={
+          new Map([
+            [
+              'transferred',
+              {
+                tasks: [
+                  { id: 'check', label: 'Inspect tread', state: 'overdue', onOpen: warning },
+                  { id: 'replace', label: 'Replace tire', state: 'upcoming' },
+                ],
+              },
+            ],
+            ['tire', { tasks: [{ id: 'warn', label: 'Check pressure', state: 'warning' }] }],
+          ])
+        }
+        renderDetail={(id, close) => (
+          <>
+            <p>{id}</p>
+            <button type="button" onClick={close}>
+              Close part
+            </button>
+          </>
+        )}
+      />
+    )
+  }
+  render(
+    <MemoryRouter>
+      <Page />
+    </MemoryRouter>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /^filters?$/i }))
+  fireEvent.change(screen.getByRole('combobox', { name: /maintenance status|wartungsstand/i }), {
+    target: { value: 'due' },
+  })
+  expect(screen.queryByRole('button', { name: 'Front tire' })).toBeNull()
+  expect(screen.getByText(/second bicycle/i)).toBeTruthy()
+  expect(screen.getByText('Replace tire')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect tread' }))
+  expect(warning).toHaveBeenCalledOnce()
+  const trigger = screen.getByRole('button', { name: 'Transferred tire' })
+  trigger.focus()
+  fireEvent.click(trigger)
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('transferred')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Close part' }))
+  expect(document.activeElement).toBe(trigger)
 })
 
 it('keeps intervals reachable in the timeline list and requests evidence for the entire section on demand', () => {
@@ -233,3 +295,38 @@ it('shows the ways to the first parts only while the equipment has none', () => 
   render(<Page />, { wrapper: MemoryRouter })
   expect(screen.queryByRole('button', { name: 'First parts' })).toBeNull()
 })
+
+it('names a position of an assembly that shares its name with one of the equipment by its layout', async () => {
+  const { gearSchema } = await import('@/lib/generatedGearSchema')
+  hooks.schema.current = gearSchema
+  const bike = {
+    ...wheel,
+    target: { kind: 'gear', id: 'original-gear' },
+    name: 'Touring bike',
+    typeKey: 'bike',
+    definition: { template: gearSchema.templates?.find(entry => entry.key === 'bike') },
+  } as unknown as WorkshopRow
+  const page = view({ gear: bike, positions: ['cassette', 'drivetrain'] })
+  hooks.pages.mockReturnValue(success(page))
+  render(
+    <MemoryRouter>
+      <PartsWithSelection query={{ gear: 'original-gear' }} view={page} onSelect={vi.fn()} />
+    </MemoryRouter>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /^filters?$/i }))
+  const options = [...(screen.getByRole('combobox', { name: /position/i }) as HTMLSelectElement).options]
+  const labels = options.slice(1).map(option => option.textContent)
+  expect(new Set(labels).size).toBe(labels.length)
+  // Only the cassette of the wheel is named with its layout; the equipment's own stays plain.
+  expect(labels.filter(label => /\(.+\)$/.test(label ?? ''))).toHaveLength(1)
+})
+
+function PartsWithSelection(props: Omit<Parameters<typeof Parts>[0], 'selection'>) {
+  return (
+    <Parts
+      renderDetail={partId => <p>{`Detail ${partId}`}</p>}
+      {...props}
+      selection={useWorkshopSelection('UTC', new Date(now))}
+    />
+  )
+}
