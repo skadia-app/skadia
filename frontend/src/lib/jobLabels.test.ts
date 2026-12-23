@@ -61,6 +61,7 @@ describe('jobLabels', () => {
     expect(getJobTypeLabel('stream_recompute')).toBe('Verlaufsdaten neu berechnen')
     expect(getJobTypeLabel('value_transition')).toBe('Wert umstellen')
     expect(getJobTypeLabel('value_bulk')).toBe('Werte gesammelt bearbeiten')
+    expect(getJobTypeLabel('segment_effort_zones')).toBe('Segmentzeiten mit privaten Zonen abgleichen')
 
     await i18n.changeLanguage('en')
 

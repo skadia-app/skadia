@@ -144,7 +144,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       s.name AS segment_name,
 		       u.display_name,
 		       g.name AS gear_name,
-		       ` + effortCountsPubliclySQL("se", "act") + ` AS shown,
+		       ` + effortCountsPubliclySQL("se", "act") + ` AND ` + effortNotHeldSQL("se") + ` AS shown,
 		       ` + canonicalEffortRankSQL("act", "") + ` AS canonical_rank
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id

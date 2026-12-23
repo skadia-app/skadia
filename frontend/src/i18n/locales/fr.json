@@ -1537,7 +1537,8 @@
       "valueCheck": "Vérification des valeurs",
       "streamRecompute": "Recalcul des données de parcours",
       "valueTransition": "Changement de valeur",
-      "valueBulk": "Modification groupée des valeurs"
+      "valueBulk": "Modification groupée des valeurs",
+      "segmentEffortZones": "Vérifier les temps de segment dans les zones privées"
     },
     "status": {
       "running": "En cours",

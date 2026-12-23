@@ -54,7 +54,9 @@ func LockZonesForEffortsTx(ctx context.Context, tx pgx.Tx, riderID string) error
 // only way to write them. A new, larger, moved or enabled zone takes
 // precedence over earlier decisions: every visible segment that lies in the
 // added area becomes private, and the owner is notified. The result names
-// these segments. If any of this fails, the zones do not change either.
+// these segments. All efforts of the user are queued for a check against the
+// new zones, and nobody else sees them until then if the zones grew. If any of
+// this fails, the zones do not change either.
 func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change func(pgx.Tx) error) ([]model.SegmentRef, error) {
 	if err := lockPrivacyZonesTx(ctx, tx, userID, true); err != nil {
 		return nil, err
@@ -78,14 +80,21 @@ func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change 
 			changed = append(changed, shape)
 		}
 	}
-	if len(changed) == 0 {
+	if len(changed) == 0 && len(before) == len(after) {
 		return nil, nil
+	}
+	added, err := addedZoneAreaTx(ctx, tx, changed, slices.Collect(maps.Values(before)))
+	if err != nil {
+		return nil, err
+	}
+	if err := enqueueEffortZoneChecksTx(ctx, tx, userID, added != nil); err != nil || added == nil {
+		return nil, err
 	}
 	// Private segments too: one of them may be about to become public.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM segments WHERE created_by = $1 ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
 		return nil, fmt.Errorf("lock segments of the zone owner: %w", err)
 	}
-	hidden, err := visibleSegmentsInAddedAreaTx(ctx, tx, userID, changed, slices.Collect(maps.Values(before)))
+	hidden, err := visibleSegmentsInAreaTx(ctx, tx, userID, added)
 	if err != nil || len(hidden) == 0 {
 		return nil, err
 	}
@@ -104,7 +113,8 @@ func ChangePrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, change 
 	return hidden, nil
 }
 
-// changePrivacyZones is ChangePrivacyZonesTx in a transaction of its own.
+// changePrivacyZones is ChangePrivacyZonesTx in a transaction of its own and
+// starts the check of the efforts.
 func (db *DB) changePrivacyZones(ctx context.Context, userID string, change func(pgx.Tx) error) ([]model.SegmentRef, error) {
 	var hidden []model.SegmentRef
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
@@ -115,6 +125,7 @@ func (db *DB) changePrivacyZones(ctx context.Context, userID string, change func
 	if err != nil {
 		return nil, err
 	}
+	db.startEffortZoneJob(ctx, userID)
 	return hidden, nil
 }
 
@@ -140,26 +151,41 @@ func activePrivacyZoneShapesTx(ctx context.Context, tx pgx.Tx, userID string) (m
 	return shapes, nil
 }
 
-// visibleSegmentsInAddedAreaTx finds the segments others can see that lie in
-// the changed zones, but outside of all zones there were before.
-func visibleSegmentsInAddedAreaTx(ctx context.Context, tx pgx.Tx, userID string, changed, before [][]byte) ([]model.SegmentRef, error) {
-	rows, err := tx.Query(ctx, `
-		WITH area AS MATERIALIZED (
+// addedZoneAreaTx returns the part of the changed zones outside of all zones
+// there were before, or nil if there is none.
+func addedZoneAreaTx(ctx context.Context, tx pgx.Tx, changed, before [][]byte) ([]byte, error) {
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	var added []byte
+	if err := tx.QueryRow(ctx, `
+		SELECT CASE WHEN NOT ST_IsEmpty(area) THEN ST_AsEWKB(area) END
+		FROM (
 			SELECT ST_CollectionExtract(ST_Difference(
-				(SELECT ST_Union(ST_GeomFromEWKB(zone)) FROM unnest($2::bytea[]) zone),
-				COALESCE((SELECT ST_Union(ST_GeomFromEWKB(zone)) FROM unnest($3::bytea[]) zone), ST_GeomFromText('POLYGON EMPTY', 4326))
-			), 3) AS added
-		)
+				(SELECT ST_Union(ST_GeomFromEWKB(zone)) FROM unnest($1::bytea[]) zone),
+				COALESCE((SELECT ST_Union(ST_GeomFromEWKB(zone)) FROM unnest($2::bytea[]) zone), ST_GeomFromText('POLYGON EMPTY', 4326))
+			), 3) AS area
+		) added`, changed, before).Scan(&added); err != nil {
+		return nil, fmt.Errorf("find the added zone area: %w", err)
+	}
+	return added, nil
+}
+
+// visibleSegmentsInAreaTx finds the segments of the user that others can see
+// and that touch the area.
+func visibleSegmentsInAreaTx(ctx context.Context, tx pgx.Tx, userID string, area []byte) ([]model.SegmentRef, error) {
+	rows, err := tx.Query(ctx, `
+		WITH area AS MATERIALIZED (SELECT ST_GeomFromEWKB($2) AS geom)
 		SELECT s.id::text, s.name
 		FROM area
 		JOIN segments s ON s.created_by = $1
 		WHERE COALESCE(s.visibility, 'public') <> 'private'
 		  AND NOT `+importedLiftSQL("s")+`
-		  AND skadia_segment_touches(s.id, area.added)
+		  AND skadia_segment_touches(s.id, area.geom)
 		ORDER BY s.name, s.id
-	`, userID, changed, before)
+	`, userID, area)
 	if err != nil {
-		return nil, fmt.Errorf("find segments in the added zone area: %w", err)
+		return nil, fmt.Errorf("find segments in the zone area: %w", err)
 	}
 	segments, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.SegmentRef, error) {
 		var segment model.SegmentRef
@@ -167,7 +193,7 @@ func visibleSegmentsInAddedAreaTx(ctx context.Context, tx pgx.Tx, userID string,
 		return segment, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("find segments in the added zone area: %w", err)
+		return nil, fmt.Errorf("find segments in the zone area: %w", err)
 	}
 	return segments, nil
 }

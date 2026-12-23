@@ -1321,9 +1321,9 @@ func observedEffortSQL(alias, userID string, args *[]any) string {
 			WHERE se.id = %[1]s.source_effort_id
 			  AND se.started_at = %[1]s.source_effort_started_at
 			  AND se.superseded_at IS NULL
-			  AND (se.user_id = $%[2]d::uuid OR %[3]s)
+			  AND (se.user_id = $%[2]d::uuid OR %[3]s AND %[4]s)
 		)
-	)`, alias, len(*args), effortOutsideZonesSQL("se"))
+	)`, alias, len(*args), effortOutsideZonesSQL("se"), effortNotHeldSQL("se"))
 }
 
 func (db *DB) userOwnsActivity(ctx context.Context, userID, activityID string) (bool, error) {

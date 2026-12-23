@@ -140,6 +140,24 @@ export const ACTIVITY_LIST_QUERY_KEYS: readonly string[] = [
   'workout',
 ]
 
+/** Ranks and times on segments. */
+const SEGMENT_RANK_QUERY_KEYS: readonly string[] = [
+  'segment-performances',
+  'segment-prs',
+  'segment-prs-global-top',
+  'segment-leaderboard',
+]
+
+/** Everything that shows ranks, times or counts of segments. */
+export const SEGMENT_RESULT_QUERY_KEYS: readonly string[] = [
+  ...SEGMENT_RANK_QUERY_KEYS,
+  'activity-segments',
+  'segment',
+  'segments',
+  'segments-overlay-list',
+  'map-segments',
+]
+
 /**
  * Cross-activity aggregates computed from the effective totals of many
  * activities. Prefix matching reaches only keys that start with the same root,
@@ -165,10 +183,7 @@ export const CROSS_ACTIVITY_QUERY_KEYS: readonly string[] = [
   'streaks',
   'personal-records',
   'pr-history',
-  'segment-performances',
-  'segment-prs',
-  'segment-prs-global-top',
-  'segment-leaderboard',
+  ...SEGMENT_RANK_QUERY_KEYS,
 ]
 
 /**

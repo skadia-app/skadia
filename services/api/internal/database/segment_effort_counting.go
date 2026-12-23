@@ -36,6 +36,13 @@ func effortCountsPubliclySQL(effort, activity string) string {
 	return `(` + activity + `.visibility = 'public' AND ` + effortOutsideZonesSQL(effort) + `)`
 }
 
+// effortNotHeldSQL holds unless the efforts of the rider wait for a check
+// against a new zone. The stored ranks ignore this: they would all have to
+// change twice for every new zone.
+func effortNotHeldSQL(effort string) string {
+	return effort + `.user_id <> ALL (ARRAY(SELECT DISTINCT user_id FROM segment_effort_zone_checks WHERE hold))`
+}
+
 // ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
 // segment: ridden_count counts all of them, private_ridden_count those that
 // segments.effort_count leaves out. Only the user themselves may see it.

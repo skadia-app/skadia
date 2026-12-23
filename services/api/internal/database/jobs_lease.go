@@ -367,8 +367,9 @@ func (db *DB) RetryLeaseJobLater(ctx context.Context, jobID, workerID string, re
 
 // IsTransientDBError reports whether err is a database failure that may
 // pass on its own: a connection or network failure, a timeout or query
-// cancellation on the server side, a serialization failure or deadlock,
-// insufficient resources, or a server shutting down. Errors in the data or
+// cancellation on the server side, a lock not granted in time, a
+// serialization failure or deadlock, insufficient resources, or a server
+// shutting down. Errors in the data or
 // the statement (and every other SQLSTATE class) are not transient.
 func IsTransientDBError(err error) bool {
 	if err == nil || errors.Is(err, pgx.ErrNoRows) {
@@ -383,7 +384,7 @@ func IsTransientDBError(err error) bool {
 			"58": // system error
 			return true
 		}
-		return false
+		return pgErr.Code == "55P03" // lock_not_available
 	}
 	if errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err) || pgconn.SafeToRetry(err) {
 		return true

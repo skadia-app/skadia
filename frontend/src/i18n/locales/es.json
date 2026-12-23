@@ -1537,6 +1537,7 @@
       "streamRecompute": "Recálculo de los datos del recorrido",
       "valueTransition": "Cambio de valor",
       "valueBulk": "Modificación masiva de valores",
+      "segmentEffortZones": "Comprobar los tiempos de segmento en las zonas privadas",
       "geodataSegmentFormat": "Reemplazar segmentos de enrutamiento ilegibles"
     },
     "status": {

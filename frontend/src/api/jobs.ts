@@ -75,6 +75,7 @@ export interface ActiveJob {
     | 'best_efforts_recalc'
     | 'segment_matching'
     | 'counting_refresh'
+    | 'segment_effort_zones'
     // Value plausibility
     | 'value_check'
     | 'stream_recompute'
