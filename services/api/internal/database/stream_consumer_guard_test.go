@@ -175,6 +175,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/route_from_activity.go:RouteFromActivity:GetActivityGPSStream":                  {consumerRaw, "route geometry from the recording"},
 	"internal/handler/route_from_activity.go:RouteFromActivityWaypoints:GetActivityGPSStream":         {consumerRaw, "route geometry from the recording"},
 	"internal/handler/segment_matching.go:collectSegmentEfforts:GetEffectiveGPSStream":                {consumerEffective, "segment efforts use the effective GPS speed"},
+	"internal/handler/segments_lap_preview.go:previewLapCourse:GetEffectiveGPSStream":                 {consumerEffective, "lap preview reads the same stream as segment matching"},
 	"internal/handler/streams.go:GetStreams:GetOwnedActivityStreams":                                  {consumerSelected, "API streams default to effective; values=stored returns ordered raw source rows"},
 	"internal/database/activity_measurement_reads.go:measurementStoredSQL:sql":                        {consumerRaw, "complete authorized source rows and unwindowed effective fallback"},
 	"internal/database/activity_measurement_reads.go:measurementEffectiveLoad:sql":                    {consumerEffective, "same effective window and row order on the authorized stream view"},

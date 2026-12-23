@@ -32,6 +32,7 @@ func newLapTestServer(t *testing.T) *lapTestServer {
 	h := newTestHandler(t, pool)
 	r := chi.NewRouter()
 	r.Post("/api/v1/segments", h.CreateSegment)
+	r.Post("/api/v1/segments/lap-preview", h.PreviewLapCourse)
 	r.Put("/api/v1/segments/{id}", h.UpdateSegment)
 	r.Patch("/api/v1/segments/{id}/versions/{version_id}/geometry", h.UpdateSegmentVersionGeometry)
 	r.Post("/api/v1/segments/{id}/versions/revisions/{revision_id}/rollback", h.RollbackSegmentVersionRevision)
