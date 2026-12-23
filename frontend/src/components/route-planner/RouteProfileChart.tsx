@@ -171,6 +171,12 @@ function formatGrade(grade: number): string {
   return `${sign}${grade.toFixed(1)} %`
 }
 
+/** The grade in the tooltip. A gap has none. */
+function gradeMarkup({ elevation, grade }: ProfilePoint): string {
+  if (elevation === null) return '<strong style="color:#f9fafb">—</strong>'
+  return `<strong style="color:${gradeColor(grade)}">${formatGrade(grade)}</strong>`
+}
+
 interface DistRangeWaySurface {
   startDistM: number
   endDistM: number
@@ -219,7 +225,9 @@ export function normalizeRouteProfileInput(
     }
     if (distM === null) continue
 
-    const elevation = finiteElevation(record.ele_m) ?? finiteElevation(record.elevation)
+    // A null is a gap and stays. Only without a usable value does the older field count.
+    let elevation = finiteElevation(record.ele_m)
+    if (elevation === undefined) elevation = finiteElevation(record.elevation)
     if (elevation === undefined) continue
 
     out.push({ dist_m: distM, ele_m: elevation })
@@ -392,7 +400,7 @@ function RouteProfileChart({
               <div style="font-size:11px;line-height:1.7">
                 <div style="margin-bottom:2px"><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.distance')}:</span> <strong style="color:#f9fafb">${formatDistanceCompact(pt.distanceKm * 1000)}</strong></div>
                 <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.elevation')}:</span> <strong style="color:#f9fafb">${pt.elevation !== null ? formatElevation(pt.elevation) : '—'}</strong></div>
-                <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.grade')}:</span> <strong style="color:${gradeColor(pt.grade)}">${formatGrade(pt.grade)}</strong></div>
+                <div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.grade')}:</span> ${gradeMarkup(pt)}</div>
                 ${wayLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.wayType')}:</span> <strong style="color:#f9fafb">${escapeHtml(wayLabel)}</strong></div>` : ''}
                 ${surfaceLabel ? `<div><span style="color:#9ca3af">${t('routePlanner.profileChart.tooltip.surface')}:</span> <strong style="color:#f9fafb">${escapeHtml(surfaceLabel)}</strong></div>` : ''}
                 ${!ws && pt.isOffroad ? `<div><span style="color:#a78bfa">${t('routePlanner.profileChart.offroad')}</span></div>` : ''}
