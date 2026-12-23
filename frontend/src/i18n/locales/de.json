@@ -2520,7 +2520,8 @@
       "tryAgain": "Versuche es später noch einmal.",
       "tagsFailed": "Tags wurden nicht gespeichert",
       "tagsFailedMessage": "Die Route ist gespeichert, aber ohne die Tags. Speichere noch einmal, um sie zu ergänzen.",
-      "savedWithoutTags": "Die Route ist gespeichert, aber ohne die Tags."
+      "savedWithoutTags": "Die Route ist gespeichert, aber ohne die Tags.",
+      "notSaved": "„{{name}}“ wurde nicht gespeichert"
     },
     "routeCard": {
       "difficulty": {

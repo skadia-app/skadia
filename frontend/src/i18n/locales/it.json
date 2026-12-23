@@ -2520,7 +2520,8 @@
       "tryAgain": "Riprova più tardi.",
       "tagsFailed": "I tag non sono stati salvati",
       "tagsFailedMessage": "Il percorso è salvato, ma senza i tag. Salva di nuovo per aggiungerli.",
-      "savedWithoutTags": "Il percorso è salvato, ma senza i tag."
+      "savedWithoutTags": "Il percorso è salvato, ma senza i tag.",
+      "notSaved": "«{{name}}» non è stato salvato"
     },
     "routeCard": {
       "difficulty": {

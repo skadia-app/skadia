@@ -2520,7 +2520,8 @@
       "tryAgain": "Inténtalo de nuevo más tarde.",
       "tagsFailed": "Los tags no se guardaron",
       "tagsFailedMessage": "La ruta está guardada, pero sin los tags. Guarda de nuevo para añadirlos.",
-      "savedWithoutTags": "La ruta está guardada, pero sin los tags."
+      "savedWithoutTags": "La ruta está guardada, pero sin los tags.",
+      "notSaved": "«{{name}}» no se guardó"
     },
     "routeCard": {
       "difficulty": {

@@ -199,26 +199,35 @@ export async function renderPlanner({ draft, saved }: { draft?: PlannedRoute; sa
 
   const state = saved ? { editRouteId: saved[0].id } : { plannerRouteDraft: draft }
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = render(
+  const tree = (onMap: boolean) => (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <UserProvider>
           <ModalProvider>
             <MemoryRouter initialEntries={[{ pathname: '/map', state }]}>
-              <Page
-                onRender={page => {
-                  current = page
-                }}
-              />
+              {onMap && (
+                <Page
+                  onRender={page => {
+                    current = page
+                  }}
+                />
+              )}
             </MemoryRouter>
           </ModalProvider>
         </UserProvider>
         <ToastContainer />
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+  const view = render(tree(true))
   if (draft || saved) await screen.findAllByTitle('Wegpunkt entfernen')
-  return { server, view, planner: () => current.sidebar.planner, page: () => current }
+  return {
+    server,
+    planner: () => current.sidebar.planner,
+    page: () => current,
+    /** Shows another page of the app. */
+    leaveMap: () => act(async () => view.rerender(tree(false))),
+  }
 }
 
 let client: QueryClient

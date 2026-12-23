@@ -5,6 +5,7 @@ import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlan
 import { getRoute, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
+import { ROUTE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
 import { segmentCoordinates } from '@/hooks/routePlanner/routeAxis'
 import {
   bboxForProfileDistRange,
@@ -130,6 +131,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
       title: t('map.oldElevationProfileTitle'),
       message: t('map.oldElevationProfileMessage'),
       duration: 0,
+      group: ROUTE_TOASTS,
       action: {
         label: t('map.remigrate'),
         onClick: () => {

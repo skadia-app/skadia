@@ -48,7 +48,11 @@ describe('Saving in the route planner', () => {
     await act(async () => void fireEvent.click(saveButton()))
     await waitFor(() => expect(server.sent('PATCH')).toHaveLength(1))
     const [update] = server.sent('PATCH')
-    expect(update).toMatchObject({ path: '/routes/route1', body: { sub_type: 'mountain', is_electric: true } })
+    expect(update).toMatchObject({
+      path: '/routes/route1',
+      ifMatch: '"1"',
+      body: { sub_type: 'mountain', is_electric: true },
+    })
     expect(update.body).not.toHaveProperty('name')
     expect(server.sent('POST', '/routes')).toHaveLength(1)
   })
@@ -154,5 +158,48 @@ describe('Saving in the route planner', () => {
     await act(async () => void (await planner().forceMigrateAndSave()))
     expect(await screen.findByText('Versuche es später noch einmal.')).toBeInTheDocument()
     expect(server.sent('PATCH')).toHaveLength(0)
+  })
+
+  describe('of a route that was changed elsewhere', () => {
+    const CONFLICT = 'Route wurde anderswo geändert'
+    async function saveOutdated() {
+      const planned = await renderPlanner({ saved: [makePlannedRoute({ id: 'known', name: 'Seerunde' })] })
+      const { routes } = planned.server
+      routes.set('known', { ...routes.get('known')!, name: 'Bergrunde', version: 2 })
+      await untilSavable()
+      return planned
+    }
+
+    it('offers the other version until another route is planned', async () => {
+      const { planner } = await saveOutdated()
+      await act(async () => void fireEvent.click(saveButton()))
+      expect(await screen.findByText(CONFLICT)).toBeInTheDocument()
+
+      await act(async () => planner().clear())
+      expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument()
+    })
+
+    it('saves the other version after loading it', async () => {
+      const { server } = await saveOutdated()
+      await act(async () => void fireEvent.click(saveButton()))
+      await act(async () => void fireEvent.click(await screen.findByRole('button', { name: 'Neu laden' })))
+      expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument()
+
+      await untilSavable()
+      await act(async () => void fireEvent.click(saveButton()))
+      await waitFor(() => expect(server.routes.get('known')?.version).toBe(3))
+    })
+
+    it.each(['cleared', 'left'])('names the route after the planner was %s, without offering to reload', async way => {
+      const { server, planner, leaveMap } = await saveOutdated()
+      const release = server.holdOnce('PATCH', '/routes/known')
+      await act(async () => void fireEvent.click(saveButton()))
+      if (way === 'cleared') await act(async () => planner().clear())
+      else await leaveMap()
+      await release()
+      expect(await screen.findByText('„Seerunde“ wurde nicht gespeichert')).toBeInTheDocument()
+      expect(screen.getByText(CONFLICT)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Neu laden' })).not.toBeInTheDocument()
+    })
   })
 })

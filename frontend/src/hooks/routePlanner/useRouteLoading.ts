@@ -28,6 +28,7 @@ import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { brouterProfileForRoute, profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
 import { NO_SAVED_ROUTE, savedRouteState, sportOf, type PlannerActions, type RoutePlannerState } from './state'
+import { ROUTE_TOASTS } from './useRouteSaving'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 
 function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
@@ -160,6 +161,7 @@ export function useRouteLoading(
               title: t('routePlanner.hook.elevationMigrationFailed'),
               message: t('routePlanner.hook.elevationMigrationIncomplete'),
               duration: 0,
+              group: ROUTE_TOASTS,
             })
           },
         )

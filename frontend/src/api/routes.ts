@@ -1,4 +1,4 @@
-import { apiClient, apiUpload, apiDownload } from './client'
+import { apiClient, apiDownload, apiUpload, storeETagForPath } from './client'
 import type { Tag } from './tags'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
@@ -405,7 +405,10 @@ export async function getRoute(id: string): Promise<PlannedRoute> {
 }
 
 export async function createRoute(route: Partial<PlannedRoute>): Promise<PlannedRoute> {
-  return apiClient('/routes', { method: 'POST', body: route })
+  const created = await apiClient<PlannedRoute>('/routes', { method: 'POST', body: route })
+  // The ETag of the answer was stored for the list. Updates of the new route need it.
+  if (created.version != null) storeETagForPath(`/routes/${created.id}`, `"${created.version}"`)
+  return created
 }
 
 export async function updateRoute(id: string, route: Partial<PlannedRoute>): Promise<PlannedRoute> {

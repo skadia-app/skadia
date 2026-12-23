@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { refusalDetail, storeETagForPath } from '@/api/client'
@@ -6,14 +6,17 @@ import { createRoute, updateRoute, type PlannedRoute } from '@/api/routes'
 import { OPEN_SPORT_TYPE } from '@/lib/sportTaxonomy'
 import { useToast } from '@/lib/toast'
 import { migrateRoute } from '../migrateRoute'
+import { useIsMounted } from '../useIsMounted'
 import { combinedCoordinates, segmentsInWaypointOrder, segmentTotals } from './geometry'
 import { routeElevationProfile } from './legElevations'
 import { withReplacedSegments } from './legWork'
-import { savedRouteState, type PlannerActions, type RoutePlannerState } from './state'
+import { savedRouteState, type RoutePlannerState, type usePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
-/** Messages about the latest attempt to save. The next one replaces them. */
+/** Messages about the latest attempt to save. The next one, and planning another route, remove them. */
 export const SAVE_TOASTS = 'route-planner-save'
+/** Messages about the planned route itself. Planning another one removes them. */
+export const ROUTE_TOASTS = 'route-planner-route'
 
 class MissingLineError extends Error {}
 
@@ -46,10 +49,23 @@ interface SaveRequest {
   overrides: Partial<PlannedRoute>
 }
 
-export function useRouteSaving({ getState, updateState }: PlannerActions, loadRoute: (route: PlannedRoute) => void) {
+export function useRouteSaving(
+  { state: { editSession }, getState, updateState }: ReturnType<typeof usePlannerState>,
+  loadRoute: (route: PlannedRoute) => void,
+) {
   const { t } = useTranslation()
   const { addToast, clearGroup } = useToast()
   const queryClient = useQueryClient()
+
+  useEffect(
+    () => () => {
+      clearGroup(SAVE_TOASTS)
+      clearGroup(ROUTE_TOASTS)
+    },
+    [editSession, clearGroup],
+  )
+
+  const mounted = useIsMounted()
 
   const { mutate, mutateAsync, isPending, error } = useMutation({
     mutationFn: async ({ state: latest, overrides }: SaveRequest) => {
@@ -78,19 +94,31 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
         addToast({ type: 'success', title: t('routePlanner.save.updated'), message: saved.name || undefined })
       }
     },
-    onError: (err, { state }) => {
-      const apiErr = err as { status?: number; json?: PlannedRoute; serverETag?: string } | null
-      if (apiErr?.status !== 412 || !apiErr.json) {
-        const isMissingLine = err instanceof MissingLineError
+    onError: (err, { state, overrides }) => {
+      const isPlanned = mounted.current && getState().editSession === state.editSession
+      const report = (title: string, message: string) => {
+        const name = overrides.name ?? state.loadedRoute?.name
         addToast({
           type: 'error',
-          title: isMissingLine ? t('routePlanner.hook.routeCannotBeSaved') : t('routePlanner.save.saveFailed'),
-          message: isMissingLine
-            ? t('routePlanner.hook.routeMissingGeometry')
-            : (refusalDetail(err) ?? t('routePlanner.save.tryAgain')),
+          // The page no longer shows which route this is about.
+          title: isPlanned || !name ? title : t('routePlanner.save.notSaved', { name }),
+          message,
           duration: 0,
           group: SAVE_TOASTS,
         })
+      }
+      if (err instanceof MissingLineError) {
+        report(t('routePlanner.hook.routeCannotBeSaved'), t('routePlanner.hook.routeMissingGeometry'))
+        return
+      }
+      const apiErr = err as { status?: number; json?: PlannedRoute; serverETag?: string } | null
+      if (apiErr?.status !== 412 || !apiErr.json) {
+        report(t('routePlanner.save.saveFailed'), refusalDetail(err) ?? t('routePlanner.save.tryAgain'))
+        return
+      }
+      // Reloading would replace the route that is planned by now.
+      if (!isPlanned) {
+        report(t('routePlanner.save.saveFailed'), t('routePlanner.hook.routeChangedElsewhere'))
         return
       }
       // Only accept the conflict ETag when the user explicitly reloads.

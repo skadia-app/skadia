@@ -2520,7 +2520,8 @@
       "tryAgain": "Try again later.",
       "tagsFailed": "Tags were not saved",
       "tagsFailedMessage": "The route is saved, but without the tags. Save again to add them.",
-      "savedWithoutTags": "The route is saved, but without the tags."
+      "savedWithoutTags": "The route is saved, but without the tags.",
+      "notSaved": "“{{name}}” was not saved"
     },
     "routeCard": {
       "difficulty": {

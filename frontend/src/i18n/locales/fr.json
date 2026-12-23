@@ -2520,7 +2520,8 @@
       "tryAgain": "Réessaie plus tard.",
       "tagsFailed": "Les tags n’ont pas été enregistrés",
       "tagsFailedMessage": "L’itinéraire est enregistré, mais sans les tags. Enregistre à nouveau pour les ajouter.",
-      "savedWithoutTags": "L’itinéraire est enregistré, mais sans les tags."
+      "savedWithoutTags": "L’itinéraire est enregistré, mais sans les tags.",
+      "notSaved": "« {{name}} » n’a pas été enregistré"
     },
     "routeCard": {
       "difficulty": {
