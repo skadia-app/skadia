@@ -1417,6 +1417,7 @@
       "invalid_api_key_id": "Invalid API key ID.",
       "api_key_not_found": "API key not found.",
       "session_auth_required": "This endpoint requires an interactive session login and cannot be accessed with an API key.",
+      "invalid_currency": "Unsupported currency.",
       "invalid_timezone": "Unsupported time zone."
     }
   },

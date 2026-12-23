@@ -1417,6 +1417,7 @@
       "invalid_api_key_id": "Ungültige API-Schlüssel-ID.",
       "api_key_not_found": "API-Schlüssel nicht gefunden.",
       "session_auth_required": "Dieser Endpunkt erfordert einen interaktiven Login und kann nicht mit einem API-Schlüssel aufgerufen werden.",
+      "invalid_currency": "Nicht unterstützte Währung.",
       "invalid_timezone": "Nicht unterstützte Zeitzone."
     }
   },

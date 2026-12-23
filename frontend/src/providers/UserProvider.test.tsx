@@ -49,12 +49,13 @@ function renderProvider(child = <PreferenceConsumer />) {
 }
 
 function PreferenceConsumer() {
-  const { locale, units, timezone, setLocale, setUnits, setTimezone } = useUser()
+  const { user, locale, units, timezone, setLocale, setUnits, setCurrency, setTimezone } = useUser()
   return (
     <div>
       <p data-testid="locale">{locale}</p>
       <p data-testid="units">{units}</p>
       <p data-testid="timezone">{timezone}</p>
+      <p data-testid="currency">{user?.currency}</p>
       <button
         onClick={() => {
           void setLocale('en')
@@ -75,6 +76,13 @@ function PreferenceConsumer() {
         }}
       >
         Berlin
+      </button>
+      <button
+        onClick={() => {
+          void setCurrency('CHF')
+        }}
+      >
+        Francs
       </button>
     </div>
   )
@@ -158,6 +166,21 @@ describe('UserProvider preferences', () => {
     await waitFor(() => {
       expect(authMock.updateMe.mock.calls[0]?.[0]).toEqual({ units: 'imperial' })
       expect(screen.getByTestId('units').textContent).toBe('imperial')
+    })
+  })
+
+  it('updates the cached currency preference', async () => {
+    authMock.updateMe.mockResolvedValue({ ...baseUser, currency: 'CHF' })
+
+    const { queryClient } = renderProvider()
+    queryClient.setQueryData(['gear', 'g1'], { currency: 'EUR' })
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Francs' }))
+
+    await waitFor(() => {
+      expect(authMock.updateMe.mock.calls[0]?.[0]).toEqual({ currency: 'CHF' })
+      expect(screen.getByTestId('currency').textContent).toBe('CHF')
+      expect(queryClient.getQueryState(['gear', 'g1'])?.isInvalidated).toBe(true)
     })
   })
 

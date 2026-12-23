@@ -1417,6 +1417,7 @@
       "invalid_api_key_id": "ID de clave API no válido.",
       "api_key_not_found": "Clave API no encontrada.",
       "session_auth_required": "Este endpoint requiere un inicio de sesión interactivo y no puede usarse con una clave API.",
+      "invalid_currency": "Moneda no admitida.",
       "invalid_timezone": "Zona horaria no admitida."
     }
   },

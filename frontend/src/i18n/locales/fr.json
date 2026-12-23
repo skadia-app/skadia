@@ -1417,6 +1417,7 @@
       "invalid_api_key_id": "Identifiant de clé API invalide.",
       "api_key_not_found": "Clé API introuvable.",
       "session_auth_required": "Ce point de terminaison requiert une connexion de session interactive et ne peut pas être utilisé avec une clé API.",
+      "invalid_currency": "Devise non prise en charge.",
       "invalid_timezone": "Fuseau horaire non pris en charge."
     }
   },

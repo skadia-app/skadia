@@ -1417,6 +1417,7 @@
       "invalid_api_key_id": "ID chiave API non valido.",
       "api_key_not_found": "Chiave API non trovata.",
       "session_auth_required": "Questo endpoint richiede un login di sessione interattivo e non può essere chiamato con una chiave API.",
+      "invalid_currency": "Valuta non supportata.",
       "invalid_timezone": "Fuso orario non supportato."
     }
   },
