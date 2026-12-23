@@ -287,6 +287,20 @@
     }
   },
   "mapLayers": {
+    "category": {
+      "label": "Category",
+      "hint": "The map selection and the settings group the maps by it."
+    },
+    "categories": {
+      "topographic": "Topography",
+      "aerial": "Aerial images",
+      "relief": "Relief",
+      "nature": "Nature",
+      "hazards": "Hazards",
+      "weather": "Weather",
+      "routes": "Routes",
+      "other": "Other"
+    },
     "zoom": {
       "min": "Min. zoom",
       "max": "Max. zoom"
@@ -401,12 +415,22 @@
       "helpTiles": "Tile server: {z}, {x} and {y} stand for zoom, column and row, {-y} for a row counted from the bottom, {quadkey} for a tile key. Skadia translates addresses from other map programs when you paste them, as far as possible.",
       "helpWms": "Map service (WMS): enter the name of the layer after LAYERS, for example:",
       "helpTime": "Overlays of a map service with times, for example a rain radar: with TIME={time} in the address you can choose the time on the main map."
+    },
+    "order": {
+      "up": "Move {{name}} up",
+      "down": "Move {{name}} down",
+      "groupUp": "Move the category {{name}} up",
+      "groupDown": "Move the category {{name}} down"
+    },
+    "roles": {
+      "base": "Base maps",
+      "overlay": "Overlays"
     }
   },
   "mapLayerTemplates": {
     "label": "From a template (optional)",
     "choose": "Choose a template…",
-    "group": "{{region}}: {{topic}}",
+    "group": "{{region}}: {{category}}",
     "hint": "A template fills in the fields for an official map. You can change everything afterwards.",
     "noneHere": "There are no templates for official maps for the section the main map showed last.",
     "license": "License:",
@@ -414,13 +438,6 @@
     "checked": "checked on {{date}}",
     "regions": {
       "bavaria": "Bavaria"
-    },
-    "topics": {
-      "base": "Base maps",
-      "relief": "Relief",
-      "routes": "Routes",
-      "nature": "Protected areas",
-      "hazards": "Natural hazards"
     },
     "httpsOnly": "This service only delivers maps to pages with HTTPS. You opened Skadia without HTTPS, so this map stays empty.",
     "notes": {
@@ -554,8 +571,6 @@
     "addButton": "Add layer",
     "editButton": "Edit",
     "deleteButton": "Delete",
-    "upButton": "Move up",
-    "downButton": "Move down",
     "systemBadge": "System",
     "disabledBadge": "Disabled",
     "httpsBadge": "Needs an https address",
@@ -7136,8 +7151,6 @@
       "limitDisplay": "{{used}} / {{max}} used",
       "addButton": "Add layer",
       "editButton": "Edit",
-      "moveUp": "Move up",
-      "moveDown": "Move down",
       "limitReachedHint": "Limit reached - delete existing layers to make room.",
       "toggleActive": "{{name}} - active",
       "loading": "Loading layers...",

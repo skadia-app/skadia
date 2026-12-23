@@ -287,6 +287,20 @@
     }
   },
   "mapLayers": {
+    "category": {
+      "label": "Categoría",
+      "hint": "La selección de mapas y los ajustes agrupan los mapas por categoría."
+    },
+    "categories": {
+      "topographic": "Topografía",
+      "aerial": "Imágenes aéreas",
+      "relief": "Relieve",
+      "nature": "Naturaleza",
+      "hazards": "Peligros",
+      "weather": "Meteorología",
+      "routes": "Rutas",
+      "other": "Otros"
+    },
     "zoom": {
       "min": "Zoom mín.",
       "max": "Zoom máx."
@@ -401,12 +415,22 @@
       "helpTiles": "Servidor de teselas: {z}, {x} e {y} representan el zoom, la columna y la fila; {-y}, una fila contada desde abajo; {quadkey}, una clave de tesela. Al pegar direcciones de otros programas de mapas, Skadia las traduce en la medida de lo posible.",
       "helpWms": "Servicio de mapas (WMS): indica el nombre de la capa después de LAYERS, por ejemplo:",
       "helpTime": "Superposiciones de un servicio de mapas con fechas, por ejemplo un radar de lluvia: con TIME={time} en la dirección puedes elegir la fecha en el mapa principal."
+    },
+    "order": {
+      "up": "Subir {{name}}",
+      "down": "Bajar {{name}}",
+      "groupUp": "Subir la categoría {{name}}",
+      "groupDown": "Bajar la categoría {{name}}"
+    },
+    "roles": {
+      "base": "Mapas base",
+      "overlay": "Capas superpuestas"
     }
   },
   "mapLayerTemplates": {
     "label": "A partir de una plantilla (opcional)",
     "choose": "Elegir una plantilla…",
-    "group": "{{region}}: {{topic}}",
+    "group": "{{region}}: {{category}}",
     "hint": "Una plantilla rellena los campos de un mapa oficial. Después puedes cambiarlo todo.",
     "noneHere": "No hay plantillas de mapas oficiales para la zona que el mapa principal mostró por última vez.",
     "license": "Licencia:",
@@ -414,13 +438,6 @@
     "checked": "comprobado el {{date}}",
     "regions": {
       "bavaria": "Baviera"
-    },
-    "topics": {
-      "base": "Mapas base",
-      "relief": "Relieve",
-      "routes": "Rutas",
-      "nature": "Espacios protegidos",
-      "hazards": "Peligros naturales"
     },
     "httpsOnly": "Este servicio solo entrega mapas a páginas con HTTPS. Has abierto Skadia sin HTTPS, por eso este mapa queda vacío.",
     "notes": {
@@ -554,8 +571,6 @@
     "addButton": "Añadir capa",
     "editButton": "Editar",
     "deleteButton": "Eliminar",
-    "upButton": "Subir",
-    "downButton": "Bajar",
     "systemBadge": "Sistema",
     "disabledBadge": "Desactivado",
     "httpsBadge": "Necesita una dirección https",
@@ -7136,8 +7151,6 @@
       "limitDisplay": "{{used}} / {{max}} usados",
       "addButton": "Añadir capa",
       "editButton": "Editar",
-      "moveUp": "Subir",
-      "moveDown": "Bajar",
       "limitReachedHint": "Límite alcanzado - elimina capas existentes para liberar espacio.",
       "toggleActive": "{{name}} - activa",
       "loading": "Cargando capas...",

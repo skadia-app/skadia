@@ -287,6 +287,20 @@
     }
   },
   "mapLayers": {
+    "category": {
+      "label": "Catégorie",
+      "hint": "Le choix des cartes et les paramètres regroupent les cartes par catégorie."
+    },
+    "categories": {
+      "topographic": "Topographie",
+      "aerial": "Photos aériennes",
+      "relief": "Relief",
+      "nature": "Nature",
+      "hazards": "Dangers",
+      "weather": "Météo",
+      "routes": "Itinéraires",
+      "other": "Autres"
+    },
     "zoom": {
       "min": "Zoom min.",
       "max": "Zoom max."
@@ -401,12 +415,22 @@
       "helpTiles": "Serveur de tuiles : {z}, {x} et {y} représentent le zoom, la colonne et la ligne, {-y} une ligne comptée depuis le bas, {quadkey} une clé de tuile. Skadia traduit autant que possible les adresses d'autres logiciels de cartographie lorsque tu les colles.",
       "helpWms": "Service cartographique (WMS) : indique le nom de la couche après LAYERS, par exemple :",
       "helpTime": "Superpositions d'un service cartographique avec des dates, par exemple un radar de pluie : avec TIME={time} dans l'adresse, tu peux choisir la date sur la carte principale."
+    },
+    "order": {
+      "up": "Monter {{name}}",
+      "down": "Descendre {{name}}",
+      "groupUp": "Monter la catégorie {{name}}",
+      "groupDown": "Descendre la catégorie {{name}}"
+    },
+    "roles": {
+      "base": "Cartes de base",
+      "overlay": "Overlays"
     }
   },
   "mapLayerTemplates": {
     "label": "À partir d'un modèle (facultatif)",
     "choose": "Choisir un modèle…",
-    "group": "{{region}} : {{topic}}",
+    "group": "{{region}} : {{category}}",
     "hint": "Un modèle remplit les champs pour une carte officielle. Tu peux ensuite tout modifier.",
     "noneHere": "Il n’y a pas de modèle de carte officielle pour la zone affichée en dernier sur la carte principale.",
     "license": "Licence :",
@@ -414,13 +438,6 @@
     "checked": "vérifié le {{date}}",
     "regions": {
       "bavaria": "Bavière"
-    },
-    "topics": {
-      "base": "Cartes de base",
-      "relief": "Relief",
-      "routes": "Itinéraires",
-      "nature": "Zones protégées",
-      "hazards": "Dangers naturels"
     },
     "httpsOnly": "Ce service ne fournit des cartes qu'aux pages en HTTPS. Tu as ouvert Skadia sans HTTPS, cette carte reste donc vide.",
     "notes": {
@@ -554,8 +571,6 @@
     "addButton": "Ajouter un layer",
     "editButton": "Modifier",
     "deleteButton": "Supprimer",
-    "upButton": "Monter",
-    "downButton": "Descendre",
     "systemBadge": "Système",
     "disabledBadge": "Désactivé",
     "httpsBadge": "Adresse https requise",
@@ -7136,8 +7151,6 @@
       "limitDisplay": "{{used}} / {{max}} utilisés",
       "addButton": "Ajouter une couche",
       "editButton": "Modifier",
-      "moveUp": "Monter",
-      "moveDown": "Descendre",
       "limitReachedHint": "Limite atteinte. Supprime des couches existantes pour libérer de la place.",
       "toggleActive": "{{name}} - actif",
       "loading": "Chargement des couches...",

@@ -11,6 +11,8 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
+import MapCategoryField from '@/components/MapCategoryField'
+import MapLayerList from '@/components/MapLayerList'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
 import VectorOverlayHint from '@/components/VectorOverlayHint'
@@ -34,6 +36,7 @@ import {
   testableProxiedTiles,
   zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
+import { lastPosition } from '@/lib/mapLayerPositions'
 import { changedTileTemplateError } from '@/lib/tileTemplate'
 import { userLayerToMapLayer } from '@/lib/userMapLayer'
 
@@ -48,8 +51,6 @@ function useCustomLayerLabels() {
     addButton: t('components.userCustomLayers.addButton'),
     editButton: t('components.userCustomLayers.editButton'),
     deleteButton: t('common.delete'),
-    upButton: t('components.userCustomLayers.moveUp'),
-    downButton: t('components.userCustomLayers.moveDown'),
     modalAddTitle: t('components.userCustomLayers.modal.addTitle'),
     modalEditTitle: t('components.userCustomLayers.modal.editTitle'),
     modalSave: t('common.save'),
@@ -177,10 +178,12 @@ interface LayerModalProps {
   layer: UserMapLayer | null
   usedCount: number
   maxCount: number
+  /** Where a new layer is listed. */
+  position: number
   onClose: () => void
 }
 
-function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
+function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModalProps) {
   const LABELS = useCustomLayerLabels()
   const { addToast } = useToast()
   const qc = useQueryClient()
@@ -276,7 +279,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
     } else {
       // New layers default to enabled so they appear on the map immediately.
       mutations.create.mutate(
-        { ...body, enabled: true },
+        { ...body, enabled: true, sort_order: position },
         {
           onSuccess: () => {
             addToast({ type: 'success', title: LABELS.toastCreated })
@@ -325,6 +328,8 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
             className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
           />
         </div>
+
+        <MapCategoryField id="user-layer-modal-category" form={form} onChange={patch} />
 
         {/* Role — radio group */}
         <fieldset className="space-y-1">
@@ -525,7 +530,6 @@ export function UserCustomLayersSection() {
   const [editingLayer, setEditingLayer] = useState<UserMapLayer | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<UserMapLayer | null>(null)
 
-  const sorted = [...userLayers].sort((a, b) => a.sort_order - b.sort_order)
   const atLimit = usedCount >= maxCount
 
   function handleDelete(layer: UserMapLayer) {
@@ -559,18 +563,6 @@ export function UserCustomLayersSection() {
         },
       },
     )
-  }
-
-  function moveLayer(idx: number, direction: -1 | 1) {
-    const next = [...sorted]
-    const swapIdx = idx + direction
-    if (swapIdx < 0 || swapIdx >= next.length) return
-    const aOrder = next[idx].sort_order
-    const bOrder = next[swapIdx].sort_order
-    mutations.sort.mutate([
-      { id: next[idx].id, sort_order: bOrder },
-      { id: next[swapIdx].id, sort_order: aOrder },
-    ])
   }
 
   if (isLoading) {
@@ -610,35 +602,18 @@ export function UserCustomLayersSection() {
       {atLimit && <p className="text-xs text-amber-600 dark:text-amber-400">{LABELS.limitReachedHint}</p>}
 
       {/* Layer list */}
-      {sorted.length > 0 && (
-        <ul className="space-y-2">
-          {sorted.map((layer, idx) => (
-            <li
-              key={layer.id}
-              className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-2"
-            >
-              {/* Sort buttons */}
-              <div className="flex flex-col gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={idx === 0 || mutations.sort.isPending}
-                  onClick={() => moveLayer(idx, -1)}
-                  aria-label={LABELS.upButton}
-                  className="p-0.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  ▲
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === sorted.length - 1 || mutations.sort.isPending}
-                  onClick={() => moveLayer(idx, 1)}
-                  aria-label={LABELS.downButton}
-                  className="p-0.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  ▼
-                </button>
-              </div>
-
+      {userLayers.length > 0 && (
+        <MapLayerList
+          layers={userLayers}
+          isSorting={mutations.sort.isPending}
+          onSort={positions =>
+            mutations.sort.mutate(positions, {
+              onError: err => addToast({ type: 'error', title: LABELS.toastError, message: err.message, duration: 0 }),
+            })
+          }
+        >
+          {layer => (
+            <>
               {/* Active toggle */}
               <div className="flex items-center shrink-0">
                 <input
@@ -652,9 +627,11 @@ export function UserCustomLayersSection() {
               </div>
 
               {/* Info */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{layer.name}</p>
+              <div className="flex-1 basis-40 min-w-0">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <p className="max-w-full text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                    {layer.name}
+                  </p>
                   <span className="shrink-0 text-[10px] uppercase font-medium px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300">
                     {layer.role === 'base' ? LABELS.badgeBase : LABELS.badgeOverlay}
                   </span>
@@ -677,7 +654,7 @@ export function UserCustomLayersSection() {
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="ml-auto flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -696,9 +673,9 @@ export function UserCustomLayersSection() {
                   {LABELS.deleteButton}
                 </button>
               </div>
-            </li>
-          ))}
-        </ul>
+            </>
+          )}
+        </MapLayerList>
       )}
 
       {/* Add / Edit modal */}
@@ -707,6 +684,7 @@ export function UserCustomLayersSection() {
           layer={editingLayer}
           usedCount={usedCount}
           maxCount={maxCount}
+          position={lastPosition(userLayers)}
           onClose={() => setShowModal(false)}
         />
       )}

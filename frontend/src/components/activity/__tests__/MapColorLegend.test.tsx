@@ -41,6 +41,14 @@ describe('MapColorLegend unit preferences', () => {
     expect(screen.getByText('68 °F')).toBeInTheDocument()
   })
 
+  it('takes the place the map gives it instead of its own', () => {
+    const { container } = render(
+      <MapColorLegend scale={linearScale('altitude', 'm', 100, 200)} position="bottom-3 left-3" />,
+    )
+    expect(container.firstChild).toHaveClass('absolute', 'bottom-3', 'left-3')
+    expect(container.firstChild).not.toHaveClass('right-14')
+  })
+
   it('formats speed zones with imperial display units while keeping HR and power units fixed', () => {
     render(
       <>

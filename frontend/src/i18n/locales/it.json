@@ -287,6 +287,20 @@
     }
   },
   "mapLayers": {
+    "category": {
+      "label": "Categoria",
+      "hint": "La scelta delle mappe e le impostazioni raggruppano le mappe per categoria."
+    },
+    "categories": {
+      "topographic": "Topografia",
+      "aerial": "Foto aeree",
+      "relief": "Rilievo",
+      "nature": "Natura",
+      "hazards": "Pericoli",
+      "weather": "Meteo",
+      "routes": "Percorsi",
+      "other": "Altro"
+    },
     "zoom": {
       "min": "Zoom min.",
       "max": "Zoom max."
@@ -401,12 +415,22 @@
       "helpTiles": "Server di riquadri: {z}, {x} e {y} indicano zoom, colonna e riga, {-y} una riga contata dal basso, {quadkey} una chiave del riquadro. Quando incolli un indirizzo da un altro programma di mappe, Skadia lo traduce per quanto possibile.",
       "helpWms": "Servizio cartografico (WMS): inserisci il nome del layer dopo LAYERS, per esempio:",
       "helpTime": "Overlay di un servizio cartografico con date, per esempio un radar della pioggia: con TIME={time} nell'indirizzo puoi scegliere la data sulla mappa principale."
+    },
+    "order": {
+      "up": "Sposta {{name}} su",
+      "down": "Sposta {{name}} giù",
+      "groupUp": "Sposta la categoria {{name}} su",
+      "groupDown": "Sposta la categoria {{name}} giù"
+    },
+    "roles": {
+      "base": "Mappe base",
+      "overlay": "Overlay"
     }
   },
   "mapLayerTemplates": {
     "label": "Da un modello (facoltativo)",
     "choose": "Scegli un modello…",
-    "group": "{{region}}: {{topic}}",
+    "group": "{{region}}: {{category}}",
     "hint": "Un modello compila i campi per una mappa ufficiale. Dopo puoi modificare tutto.",
     "noneHere": "Non ci sono modelli di mappe ufficiali per la zona mostrata per ultima sulla mappa principale.",
     "license": "Licenza:",
@@ -414,13 +438,6 @@
     "checked": "verificato il {{date}}",
     "regions": {
       "bavaria": "Baviera"
-    },
-    "topics": {
-      "base": "Mappe base",
-      "relief": "Rilievo",
-      "routes": "Percorsi",
-      "nature": "Aree protette",
-      "hazards": "Pericoli naturali"
     },
     "httpsOnly": "Questo servizio fornisce mappe solo a pagine con HTTPS. Hai aperto Skadia senza HTTPS, quindi questa mappa resta vuota.",
     "notes": {
@@ -554,8 +571,6 @@
     "addButton": "Aggiungi layer",
     "editButton": "Modifica",
     "deleteButton": "Elimina",
-    "upButton": "Sposta su",
-    "downButton": "Sposta giù",
     "systemBadge": "Sistema",
     "disabledBadge": "Disattivato",
     "httpsBadge": "Serve un indirizzo https",
@@ -7136,8 +7151,6 @@
       "limitDisplay": "{{used}} / {{max}} usati",
       "addButton": "Aggiungi layer",
       "editButton": "Modifica",
-      "moveUp": "Sposta su",
-      "moveDown": "Sposta giù",
       "limitReachedHint": "Limite raggiunto - elimina layer esistenti per liberare spazio.",
       "toggleActive": "{{name}} - attivo",
       "loading": "Caricamento layer...",

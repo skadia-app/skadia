@@ -360,7 +360,8 @@ export default function MapServiceField({ id, form, onChange }: MapServiceFieldP
                     service={service}
                     host={serviceAddress(address)?.host ?? null}
                     chosen={chosen}
-                    onFill={fill}
+                    // A service does not say what its maps show.
+                    onFill={filled => fill({ ...filled, category: form.category })}
                   />
                 </>
               )}

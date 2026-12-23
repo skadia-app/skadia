@@ -7,7 +7,7 @@
 // was checked; it does not certify current availability or browser access for
 // every template.
 import type { TFunction } from 'i18next'
-import type { UserMapLayer } from '@/api/mapLayers'
+import type { MapLayerCategory, UserMapLayer } from '@/api/mapLayers'
 import { escapeHtml, htmlLink } from '@/lib/html'
 import { type AreaField, areaFields, type MapArea } from '@/lib/mapLayerArea'
 import { layerToForm, type MapLayerForm } from '@/lib/mapLayerForm'
@@ -32,7 +32,7 @@ export interface MapLayerTemplate {
   /** Also the key of its translated name. */
   id: string
   region: 'bavaria'
-  topic: 'base' | 'relief' | 'routes' | 'nature' | 'hazards'
+  category: MapLayerCategory
   layer: TemplateLayer
   license: { name: string; url: string }
   /** The service refuses requests of pages opened without HTTPS. */
@@ -75,6 +75,7 @@ const surveyProduct = (name: string) => `https://geodaten.bayern.de/opengeodata/
 
 function surveyBaseMap(
   id: string,
+  category: MapLayerCategory,
   tiles: string,
   product: string,
   sources: string,
@@ -83,7 +84,7 @@ function surveyBaseMap(
   return {
     id,
     region: 'bavaria',
-    topic: 'base',
+    category,
     layer: {
       role: 'base',
       url_template: `https://wmtsod1.bayernwolke.de/wmts/${tiles}/smerc/{z}/{x}/{y}`,
@@ -103,7 +104,7 @@ function surveyBaseMap(
 
 function surveyOverlay(
   id: string,
-  topic: MapLayerTemplate['topic'],
+  category: MapLayerCategory,
   service: string,
   layers: string[],
   product: string,
@@ -112,7 +113,7 @@ function surveyOverlay(
   return {
     id,
     region: 'bavaria',
-    topic,
+    category,
     layer: {
       // The services draw nothing or only parts at smaller scales.
       ...wmsOverlay(`https://geoservices.bayern.de/od/wms/${service}`, layers, { min_zoom: 7, ...options }),
@@ -127,7 +128,7 @@ function surveyOverlay(
 
 function environmentOverlay(
   id: string,
-  topic: MapLayerTemplate['topic'],
+  category: MapLayerCategory,
   service: string,
   layers: string[],
   entry: string,
@@ -137,7 +138,7 @@ function environmentOverlay(
   return {
     id,
     region: 'bavaria',
-    topic,
+    category,
     layer: {
       // Drawn at every scale; from this zoom on the areas are large enough to be seen.
       ...wmsOverlay(`https://www.lfu.bayern.de/gdi/wms/${service}`, layers, { min_zoom: 5, ...options }),
@@ -185,13 +186,28 @@ const ROUTES = 'atkis/v1/freizeitwege'
 export const MAP_LAYER_TEMPLATES: readonly MapLayerTemplate[] = [
   surveyBaseMap(
     'bavariaAerial',
+    'aerial',
     'by_dop',
     'dop20rgb',
     'Europäische Union, enthält Copernicus Sentinel-2 Daten 2018, verarbeitet durch das Bundesamt für Kartographie und Geodäsie (BKG)',
     false,
   ),
-  surveyBaseMap('bavariaTopographic', 'by_amtl_karte', 'dtk25', 'GeoBasis-DE / BKG 2021/2023 – Daten verändert', true),
-  surveyBaseMap('bavariaWebMap', 'by_webkarte', 'webkarte', 'GeoBasis-DE / BKG 2023 – Daten verändert', true),
+  surveyBaseMap(
+    'bavariaTopographic',
+    'topographic',
+    'by_amtl_karte',
+    'dtk25',
+    'GeoBasis-DE / BKG 2021/2023 – Daten verändert',
+    true,
+  ),
+  surveyBaseMap(
+    'bavariaWebMap',
+    'topographic',
+    'by_webkarte',
+    'webkarte',
+    'GeoBasis-DE / BKG 2023 – Daten verändert',
+    true,
+  ),
   surveyOverlay('bavariaReliefHillshade', 'relief', RELIEF, ['by_relief_schraeglicht'], 'gelaenderelief', {
     default_opacity: 50,
   }),
@@ -241,15 +257,15 @@ export function findMapLayerTemplate(
   return MAP_LAYER_TEMPLATES.find(template => template.layer.url_template === form.url_template)
 }
 
-/** Topics whose maps can be taken for more than they are. */
-const LIMITED_TOPICS: readonly MapLayerTemplate['topic'][] = ['nature', 'hazards']
+/** Categories whose maps can be taken for more than they are. */
+const LIMITED: readonly MapLayerCategory[] = ['nature', 'hazards']
 
 /** Key of the text that says what the map of a template cannot tell: in full for the form, short for the map. */
 export function mapLayerTemplateNote(
-  { topic }: Pick<MapLayerTemplate, 'topic'>,
+  { category }: Pick<MapLayerTemplate, 'category'>,
   length: 'full' | 'short',
 ): string | null {
-  return LIMITED_TOPICS.includes(topic) ? `mapLayerTemplates.notes.${topic}.${length}` : null
+  return LIMITED.includes(category) ? `mapLayerTemplates.notes.${category}.${length}` : null
 }
 
 /**
@@ -265,6 +281,7 @@ export function mapLayerTemplateForm(template: MapLayerTemplate, t: TFunction): 
     ...template.layer,
     attribution: note ? `${attribution}. ${escapeHtml(t(note))}` : attribution,
     source_kind: 'raster_tiles',
+    category: template.category,
     name: t(`mapLayerTemplates.names.${template.id}`),
   })
 }

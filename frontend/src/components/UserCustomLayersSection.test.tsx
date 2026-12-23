@@ -110,6 +110,82 @@ describe('UserCustomLayersSection', () => {
     expect(screen.getByText('Layer B')).toBeInTheDocument()
   })
 
+  it('changes the order of layers that share a position', async () => {
+    const layers = [3, 1, 2].map(id => ({ ...makeLayer(id, `Layer ${id}`), sort_order: 0 }))
+    mockFetchUserMapLayers.mockResolvedValue(layers)
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    const first = await screen.findByRole('button', { name: 'Layer 1 nach oben' })
+    const last = screen.getByRole('button', { name: 'Layer 3 nach unten' })
+    for (const button of [first, last]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(button)
+    }
+    expect(mockBulkSortUserMapLayers).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Layer 1 nach unten' }))
+    await waitFor(() => expect(mockBulkSortUserMapLayers).toHaveBeenCalledOnce())
+    expect(mockBulkSortUserMapLayers.mock.calls[0][0]).toEqual([
+      { id: 1, sort_order: 1 },
+      { id: 3, sort_order: 2 },
+    ])
+  })
+
+  it('says when an order could not be saved', async () => {
+    mockBulkSortUserMapLayers.mockRejectedValue(new Error('no connection'))
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer A nach unten' }))
+    expect(await screen.findByText('no connection')).toBeInTheDocument()
+  })
+
+  describe('with several categories', () => {
+    beforeEach(() => {
+      const categories = ['nature', 'weather', 'nature'] as const
+      mockFetchUserMapLayers.mockResolvedValue(
+        categories.map((category, i) => ({ ...makeLayer(i + 1, `Layer ${i + 1}`), category })),
+      )
+    })
+    const move = async (name: string) => {
+      render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+      fireEvent.click(await screen.findByRole('button', { name }))
+      await waitFor(() => expect(mockBulkSortUserMapLayers).toHaveBeenCalledOnce())
+      return mockBulkSortUserMapLayers.mock.calls[0][0]
+    }
+
+    it('lists the layers of a category together', async () => {
+      render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+      const nature = within(await screen.findByRole('list', { name: 'Natur' }))
+      expect(nature.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        expect.stringContaining('Layer 1'),
+        expect.stringContaining('Layer 3'),
+      ])
+      // Nothing to change places with.
+      expect(within(screen.getByRole('list', { name: 'Wetter' })).queryByRole('button', { name: /nach/ })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Kategorie Natur nach oben' })).toHaveAttribute('aria-disabled', 'true')
+    })
+
+    it('moves a layer within its category', async () => {
+      expect(await move('Layer 3 nach oben')).toEqual([
+        { id: 3, sort_order: 1 },
+        { id: 1, sort_order: 3 },
+      ])
+    })
+
+    it('moves a category with its layers', async () => {
+      expect(await move('Kategorie Wetter nach oben')).toEqual([
+        { id: 2, sort_order: 1 },
+        { id: 1, sort_order: 2 },
+      ])
+    })
+  })
+
+  it('changes only the category of a layer', async () => {
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])
+    expect(screen.getByLabelText('Kategorie')).toHaveDisplayValue('Sonstiges')
+    fireEvent.change(screen.getByLabelText('Kategorie'), { target: { value: 'hazards' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchUserMapLayer).toHaveBeenCalledExactlyOnceWith(1, { category: 'hazards' }))
+  })
+
   it('displays used / max count (49/50 OK — button enabled)', async () => {
     // 49 layers
     mockFetchUserMapLayers.mockResolvedValue(Array.from({ length: 49 }, (_, i) => makeLayer(i + 1, `L${i + 1}`)))
@@ -173,7 +249,10 @@ describe('UserCustomLayersSection', () => {
     await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledOnce())
     expect(mockCreateUserMapLayer.mock.calls[0][0]).toEqual({
       ...findMapLayerTemplate({ source_kind: 'raster_tiles', url_template: BAVARIA_AERIAL })?.layer,
+      category: 'aerial',
       time_mode: 'none',
+      // After both existing ones.
+      sort_order: 3,
       proxy_through_backend: false,
       auth_header: null,
       name: 'Luftbild Bayern',
