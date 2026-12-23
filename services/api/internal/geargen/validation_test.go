@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/geargen"
 )
 
@@ -704,5 +705,29 @@ func TestValidateRejectsCrossScopeShowWhen(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "top_level_typ") {
 		t.Errorf("error should mention cross-scope show_when.field, got: %v", err)
+	}
+}
+
+func TestWorkshopCatalogRejectsInvalidDefinitions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(*catalog.Registry)
+		problem string
+	}{
+		{"cycle", func(r *catalog.Registry) { r.ComponentTypes["bike.tire"] = catalog.Type{ParentKey: "bike.front_tire"} }, "cyclic parent"},
+		{"unknown parent", func(r *catalog.Registry) { r.ComponentTypes["bike.chain"] = catalog.Type{ParentKey: "missing"} }, "parent"},
+		{"duplicate key", func(r *catalog.Registry) { r.AddComponentType("bike.chain", catalog.Type{}) }, "duplicate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := geargen.Load(filepath.Join(repoRoot(t), "config", "gear-schema.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := s.WorkshopCatalog()
+			tc.change(&r)
+			if err := r.Validate(); err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Fatalf("expected %q, got %v", tc.problem, err)
+			}
+		})
 	}
 }

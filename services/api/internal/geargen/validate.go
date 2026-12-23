@@ -5,16 +5,12 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/applicablemodifiers"
+	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-// MaxSubfieldDepth is the maximum allowed nesting depth for Attribute.Subfields.
-// A root attribute counts as depth 0; its immediate subfields are depth 1, and so on.
-// Schemas with subfields nested beyond this limit are rejected by Load.
-const MaxSubfieldDepth = 5
-
 // checkSubfieldDepth returns an error if any attribute tree in attrs has
-// subfield nesting deeper than MaxSubfieldDepth.
+// subfield nesting deeper than catalog.MaxSubfieldDepth. Load rejects such schemas.
 func checkSubfieldDepth(attrs []Attribute) error {
 	for _, a := range attrs {
 		if err := checkAttributeDepth(a, 0); err != nil {
@@ -25,8 +21,8 @@ func checkSubfieldDepth(attrs []Attribute) error {
 }
 
 func checkAttributeDepth(a Attribute, depth int) error {
-	if depth > MaxSubfieldDepth {
-		return fmt.Errorf("attribute %q exceeds maximum subfield nesting depth of %d", a.Key, MaxSubfieldDepth)
+	if depth > catalog.MaxSubfieldDepth {
+		return fmt.Errorf("attribute %q exceeds maximum subfield nesting depth of %d", a.Key, catalog.MaxSubfieldDepth)
 	}
 	for _, sub := range a.Subfields {
 		if err := checkAttributeDepth(sub, depth+1); err != nil {
@@ -178,6 +174,9 @@ func Validate(schema *Schema, taxonomyDir, modifiersPath string) error {
 		}
 	}
 
+	if err := schema.WorkshopCatalog().Validate(); err != nil {
+		errs = append(errs, err.Error())
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("gear schema cross-reference errors:\n  %s", strings.Join(errs, "\n  "))
 	}
@@ -317,49 +316,16 @@ func validateConditionRefs(schema *Schema) []string {
 		componentTypeByKey[ct.Key] = ct
 	}
 
-	// gearAttrScope[gt] = union of gt's attribute_keys and all parent gear_types'
-	// attribute_keys (parent_key chain). Mirrors the runtime view that a child
-	// gear instance carries every attribute its parent type declares.
-	gearAttrScope := make(map[string]map[string]struct{}, len(schema.GearTypes))
+	// Every gear and component type carries the fields of its ancestors, as a
+	// gear or component instance does at runtime.
+	registry := schema.WorkshopCatalog()
+	gearAttrScope := make(map[string]map[string]bool, len(schema.GearTypes))
 	for _, gt := range schema.GearTypes {
-		scope := map[string]struct{}{}
-		cur := gt.Key
-		for range 32 {
-			node, ok := gearTypeByKey[cur]
-			if !ok {
-				break
-			}
-			for _, k := range node.AttributeKeys {
-				scope[k] = struct{}{}
-			}
-			if node.ParentKey == "" {
-				break
-			}
-			cur = node.ParentKey
-		}
-		gearAttrScope[gt.Key] = scope
+		gearAttrScope[gt.Key] = catalog.AttributeKeys(registry.GearTypes, gt.Key)
 	}
-
-	// componentAttrScope[ct] = union of ct's attribute_keys and ancestors' via
-	// component_type parent_key.
-	componentAttrScope := make(map[string]map[string]struct{}, len(schema.ComponentTypes))
+	componentAttrScope := make(map[string]map[string]bool, len(schema.ComponentTypes))
 	for _, ct := range schema.ComponentTypes {
-		scope := map[string]struct{}{}
-		cur := ct.Key
-		for range 32 {
-			node, ok := componentTypeByKey[cur]
-			if !ok {
-				break
-			}
-			for _, k := range node.AttributeKeys {
-				scope[k] = struct{}{}
-			}
-			if node.ParentKey == "" {
-				break
-			}
-			cur = node.ParentKey
-		}
-		componentAttrScope[ct.Key] = scope
+		componentAttrScope[ct.Key] = catalog.AttributeKeys(registry.ComponentTypes, ct.Key)
 	}
 
 	// component_type -> gear_types that mount it via a slot (directly or via
@@ -451,7 +417,7 @@ func validateConditionRefs(schema *Schema) []string {
 				owner:                "gear_type " + gt.Key,
 				attrKey:              attr.Key,
 				bareScope:            gearAttrScope[gt.Key],
-				gearScopes:           []map[string]struct{}{gearAttrScope[gt.Key]},
+				gearScopes:           []map[string]bool{gearAttrScope[gt.Key]},
 				componentScopes:      collectScopes(componentAttrScope, gearTypeToComponents[gt.Key]),
 				bareScopeDescription: "gear_type " + gt.Key,
 			}
@@ -493,9 +459,9 @@ func validateConditionRefs(schema *Schema) []string {
 type refCtx struct {
 	owner                string
 	attrKey              string
-	bareScope            map[string]struct{}   // attributes reachable via bare ref
-	gearScopes           []map[string]struct{} // attribute sets of every gear_type the owner could resolve `gear.<attr>` against
-	componentScopes      []map[string]struct{} // attribute sets of every component_type the owner could resolve `component.<attr>` against
+	bareScope            map[string]bool   // attributes reachable via bare ref
+	gearScopes           []map[string]bool // attribute sets of every gear_type the owner could resolve `gear.<attr>` against
+	componentScopes      []map[string]bool // attribute sets of every component_type the owner could resolve `component.<attr>` against
 	bareScopeDescription string
 }
 
@@ -540,7 +506,7 @@ func checkConditionRef(field, attrKey, ref string, ctx refCtx) string {
 			ctx.owner, attrKey, field, ref, key)
 	default:
 		// Bare ref: must resolve in the owner's own attribute scope.
-		if _, ok := ctx.bareScope[ref]; ok {
+		if ctx.bareScope[ref] {
 			return ""
 		}
 		return fmt.Sprintf(
@@ -549,17 +515,17 @@ func checkConditionRef(field, attrKey, ref string, ctx refCtx) string {
 	}
 }
 
-func scopeContainsAny(scopes []map[string]struct{}, key string) bool {
+func scopeContainsAny(scopes []map[string]bool, key string) bool {
 	for _, s := range scopes {
-		if _, ok := s[key]; ok {
+		if s[key] {
 			return true
 		}
 	}
 	return false
 }
 
-func collectScopes(byKey map[string]map[string]struct{}, keys map[string]struct{}) []map[string]struct{} {
-	out := make([]map[string]struct{}, 0, len(keys))
+func collectScopes(byKey map[string]map[string]bool, keys map[string]struct{}) []map[string]bool {
+	out := make([]map[string]bool, 0, len(keys))
 	for k := range keys {
 		if scope, ok := byKey[k]; ok {
 			out = append(out, scope)

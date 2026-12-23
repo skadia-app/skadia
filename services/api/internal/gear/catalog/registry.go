@@ -1,0 +1,99 @@
+package catalog
+
+import (
+	"fmt"
+)
+
+// Registry indexes only the schema fields needed for workshop resolution.
+// Treat the source definitions and the returned values as immutable.
+type Registry struct {
+	GearTypes      map[string]Type
+	ComponentTypes map[string]Type
+	Attributes     map[string]Attribute
+	OptionSets     map[string][]string
+	Units          map[string][]string
+	duplicate      string
+}
+
+type Type struct {
+	ParentKey, Scope, Role string
+	AttributeKeys          []string
+}
+
+type Attribute struct {
+	ValueType, OptionSetKey, UnitGroup string
+}
+
+func NewRegistry() Registry {
+	r := Registry{
+		GearTypes:      map[string]Type{},
+		ComponentTypes: map[string]Type{},
+		Attributes:     map[string]Attribute{},
+		OptionSets:     map[string][]string{},
+		Units:          map[string][]string{},
+	}
+	return r
+}
+
+func add[V any](r *Registry, items map[string]V, key string, v V) {
+	if _, exists := items[key]; exists || key == "" {
+		r.duplicate = fmt.Sprintf("duplicate or empty key %q", key)
+	}
+	items[key] = v
+}
+
+func (r *Registry) AddGearType(key string, t Type)          { add(r, r.GearTypes, key, t) }
+func (r *Registry) AddComponentType(key string, t Type)     { add(r, r.ComponentTypes, key, t) }
+func (r *Registry) AddAttribute(key string, a Attribute)    { add(r, r.Attributes, key, a) }
+func (r *Registry) AddUnits(key string, units []string)     { add(r, r.Units, key, units) }
+func (r *Registry) AddOptions(key string, options []string) { add(r, r.OptionSets, key, options) }
+
+// IsA reports whether a type is the other one or a specialization of it.
+func IsA(types map[string]Type, key, ancestor string) bool {
+	matched := false
+	for range len(types) {
+		t, ok := types[key]
+		if !ok {
+			return false
+		}
+		matched = matched || key == ancestor
+		if t.ParentKey == "" {
+			return matched
+		}
+		key = t.ParentKey
+	}
+	return false
+}
+
+// Lineage lists a known type and its ancestors, the most specific first. It is
+// empty for an unknown type.
+func Lineage(types map[string]Type, key string) []string {
+	var path []string
+	for range len(types) {
+		t, ok := types[key]
+		if !ok {
+			break
+		}
+		path = append(path, key)
+		if key = t.ParentKey; key == "" {
+			break
+		}
+	}
+	return path
+}
+
+// AttributeKeys returns the fields a type and its ancestors list.
+func AttributeKeys(types map[string]Type, key string) map[string]bool {
+	keys := map[string]bool{}
+	for range len(types) {
+		t, ok := types[key]
+		if !ok {
+			break
+		}
+		for _, field := range t.AttributeKeys {
+			keys[field] = true
+		}
+		key = t.ParentKey
+	}
+	return keys
+}

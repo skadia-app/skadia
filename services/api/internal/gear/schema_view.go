@@ -12,7 +12,7 @@ func (s GearSchema) GearTypeAppliesToTarget(sourceTypeKey, targetTypeKey string)
 		return false
 	}
 	cur := targetTypeKey
-	for range 32 { // depth guard against cycles
+	for range len(s.GearTypes) {
 		if cur == sourceTypeKey {
 			return true
 		}
@@ -54,8 +54,8 @@ func (s GearSchema) ComponentTypeAppliesToGear(componentTypeKey, gearTypeKey str
 	}
 	ancestors := s.componentTypeAncestors(componentTypeKey)
 	cur := gearTypeKey
-	for range 32 { // depth guard
-		if gt, ok := s.gearTypeByKey(cur); ok {
+	for range len(s.GearTypes) {
+		if gt, ok := s.GearTypeByKey(cur); ok {
 			for _, slot := range gt.Slots {
 				if _, hit := ancestors[slot.ComponentType]; hit {
 					return true
@@ -82,8 +82,8 @@ func (s GearSchema) gearTypeParent(key string) (parent string, ok bool) {
 	return "", false
 }
 
-// gearTypeByKey returns the GearType for the given key.
-func (s GearSchema) gearTypeByKey(key string) (GearType, bool) {
+// GearTypeByKey returns the GearType for the given key.
+func (s GearSchema) GearTypeByKey(key string) (GearType, bool) {
 	for i := range s.GearTypes {
 		if s.GearTypes[i].Key == key {
 			return s.GearTypes[i], true
@@ -97,7 +97,7 @@ func (s GearSchema) gearTypeByKey(key string) (GearType, bool) {
 func (s GearSchema) componentTypeAncestors(componentTypeKey string) map[string]struct{} {
 	result := make(map[string]struct{})
 	cur := componentTypeKey
-	for range 32 { // depth guard
+	for range len(s.ComponentTypes) {
 		result[cur] = struct{}{}
 		parent := ""
 		for j := range s.ComponentTypes {
