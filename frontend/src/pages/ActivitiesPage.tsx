@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import type { Activity } from '@/api/types'
 import { apiFetch } from '@/lib/auth'
+import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import RecomputeModal from '@/components/RecomputeModal'
 import DeleteConfirmModal from '@/components/DeleteConfirmModal'
@@ -96,7 +97,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
           onGroup={ids => setGroupModalIds(ids)}
           onUngroup={async id => {
             await apiFetch(`/api/v1/activities/${id}/group`, { method: 'DELETE' })
-            queryClient.invalidateQueries({ queryKey: ['activities'] })
+            invalidateAfterCountingChange(queryClient)
           }}
         />
       )}
@@ -113,10 +114,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
             setDeleteIds(null)
             setDeleteTitle(null)
           }}
-          onDeleted={() => {
-            clearSelection()
-            queryClient.invalidateQueries({ queryKey: ['activities'] })
-          }}
+          onDeleted={clearSelection}
           hasChildren={
             deleteIds.length === 1 &&
             (() => {
@@ -133,7 +131,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
           onClose={() => setGroupModalIds(null)}
           onGrouped={parentId => {
             clearSelection()
-            queryClient.invalidateQueries({ queryKey: ['activities'] })
+            invalidateAfterCountingChange(queryClient)
             navigate(`/activities/${parentId}`)
           }}
         />

@@ -17,6 +17,7 @@ function renderDeletion(response: object, ids = ['activity-a', 'activity-b']) {
   vi.stubGlobal('fetch', fetch)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   client.setQueryData(['activity', ids[0]], { id: ids[0] })
+  client.setQueryData(['lifetime-stats', 'x'], {})
   const onDeleted = vi.fn()
   function Harness() {
     const [open, setOpen] = useState(true)
@@ -51,11 +52,12 @@ describe('DeleteConfirmModal', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 
-  it('does not warn when bulk file cleanup completed', async () => {
-    const { onDeleted } = renderDeletion({ deleted: 2 })
+  it('does not warn when bulk file cleanup completed and reads the statistics again', async () => {
+    const { client, onDeleted } = renderDeletion({ deleted: 2 })
     await userEvent.click(screen.getByRole('button', { name: '2 Aktivitäten löschen' }))
     await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(client.getQueryState(['lifetime-stats', 'x'])?.isInvalidated).toBe(true)
   })
 
   it('keeps single deletion successful without a bulk response', async () => {

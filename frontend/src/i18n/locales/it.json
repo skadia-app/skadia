@@ -1517,6 +1517,7 @@
       "bestEffortsRecalc": "Calcola migliori prestazioni",
       "recomputeAllTss": "Ricalcola TSS",
       "fusionQueueCompute": "Calcola candidati di fusione",
+      "countingRefresh": "Aggiorna le statistiche",
       "shadowfsReconcile": "Controllo coerenza archiviazione file",
       "shadowfsRename": "Rinomina archiviazione file",
       "compressionToggle": "Attiva/disattiva compressione dati",

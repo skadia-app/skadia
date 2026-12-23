@@ -56,6 +56,7 @@ describe('jobLabels', () => {
   })
 
   it('labels the value plausibility job types', async () => {
+    expect(getJobTypeLabel('counting_refresh')).toBe('Statistiken aktualisieren')
     expect(getJobTypeLabel('value_check')).toBe('Wertprüfung')
     expect(getJobTypeLabel('stream_recompute')).toBe('Verlaufsdaten neu berechnen')
     expect(getJobTypeLabel('value_transition')).toBe('Wert umstellen')

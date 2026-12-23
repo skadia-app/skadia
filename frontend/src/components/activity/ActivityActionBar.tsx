@@ -24,6 +24,7 @@ import { triggerBlobDownload } from '@/lib/utils'
 import { useToast } from '@/lib/toast'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useActiveJobs } from '@/lib/useActiveJobs'
+import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { availableReprocessScopeKeys } from '@/lib/reprocessScopes'
@@ -184,7 +185,7 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
   const ungroupMutation = useMutation({
     mutationFn: () => ungroupActivity(activity.id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['activities'] })
+      invalidateAfterCountingChange(queryClient)
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       navigate('/activities')
     },

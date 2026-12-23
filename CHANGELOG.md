@@ -232,7 +232,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Restoring a data export no longer drops the activity links of Garmin gear whose type or name has changed since the export.
 - After a recording group is dissolved, the original recordings behind a merged activity no longer count again. Gear totals of groups dissolved before this version are corrected with the next change to the gear or its activities.
 - The chat assistant counts a merged or grouped activity once in statistics, period comparisons, records, segments, visited places and searches.
-- When training load refreshes overlap, a new refresh waits for the one already running. After merging activities or undoing a merge, Skadia makes one more attempt if that wait times out.
+- When training load refreshes overlap, a new refresh waits for the one already running. After a change of which activities count, Skadia tries again every minute until the other one is finished.
 - Merging duplicate gear reports an error when it fails and requests a list refresh. Accepted UUID spellings are normalized, and concurrent assignment changes return `409 Conflict` so the merge can be retried.
 - Adding or swapping a component, or saving it in the gear form, rejects an invalid parent. A replacement keeps its selected gear-type preset.
 - Deleting a parent component clears its children’s parent links. Deleting its gear removes components on that item; linked children on other gear remain.
@@ -341,6 +341,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A migration that the database server aborts to resolve a deadlock now runs again. Before, the upgrade stopped right away and left the database marked as dirty. If the deadlock keeps returning, the upgrade stops as before.
 - The documents of an item load again if one of them was saved with an amount that is not a number, which the API accepted in earlier versions. The amount is removed, the document stays. Restoring an older data export does the same and says so.
 - Impossible values that earlier versions stored, such as an infinite distance from a faulty file or a service date without a calendar day, no longer keep the totals of an item from being updated. The value counts as unknown, the activity or part still counts, and a service is dated to the day it was entered.
+- Statistics follow when you change which activities count. After you exclude an activity from statistics or include it again, delete it, merge recordings or choose another primary recording for a group, the training load follows, and gear usage, segment ranks and the heatmap where they depend on it. The same applies to rules, imports and a new time zone. Before, the training load kept days of deleted and excluded activities until the next import, and segment ranks kept a gap after a deletion. Open pages show the new values without reloading.
+- The summit layer of the map no longer shows old colors for up to a day after an activity was excluded from statistics, deleted or grouped.
 
 ### Security
 

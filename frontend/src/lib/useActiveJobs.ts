@@ -5,6 +5,7 @@ import { GEODATA_AREAS_KEY, GEODATA_AVAILABLE_AREAS_KEY, GEODATA_CATALOG_KEY, GE
 import { fetchActiveJobs } from '@/api/jobs'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
+import { countingRefreshInvalidation } from '@/lib/countingInvalidation'
 import { getJobNotificationTitle, isRuleApplyJob, selectDisplayJobs } from '@/lib/jobLabels'
 import {
   ACTIVITY_LIST_QUERY_KEYS,
@@ -94,6 +95,10 @@ export function invalidateQueriesForCompletedJob(
   jobs: readonly ActiveJob[] = [],
 ) {
   if (invalidateForFinishedValueJob(queryClient, job, jobs)) return
+  if (job.job_type === 'counting_refresh') {
+    countingRefreshInvalidation.request(queryClient)
+    return
+  }
   if (isGeodataAreaJob(job)) {
     invalidateGeodataAreaQueries(queryClient)
     return
@@ -243,12 +248,24 @@ export function invalidateQueriesForCompletedJob(
  * group or sport change re-checks the totals of a few activities in seconds.
  */
 const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
+  'counting_refresh',
   'fusion_queue_compute',
   'stream_recompute',
   'activity_recompute',
   'activity_recompute_all',
   'recompute_multisport',
 ])
+
+/** Jobs that save step by step: a failed one may have changed activities or results before. */
+const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set(['counting_refresh', 'stream_recompute'])
+
+/**
+ * Follow-up work of the server is no news for the user when it is done. A
+ * counting refresh is not when it fails either: the server starts the next one.
+ */
+function endsSilently(job: ActiveJob): boolean {
+  return job.job_type === 'counting_refresh' || (job.job_type === 'fusion_queue_compute' && job.status === 'completed')
+}
 
 /** Own completion effects once in the signed-in app shell, not in each jobs reader. */
 export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
@@ -277,13 +294,12 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
       const wasRunning = prevJob?.status === 'running'
       const newlyCompletedSilentRefresh =
         initialized && !prevJob && SILENT_REFRESH_JOB_TYPES.has(job.job_type) && job.status === 'completed'
-      const recomputeFailed =
-        initialized && (wasRunning || !prevJob) && job.job_type === 'stream_recompute' && job.status === 'failed'
+      const partlyFailed =
+        initialized && (wasRunning || !prevJob) && PARTIAL_RESULT_JOB_TYPES.has(job.job_type) && job.status === 'failed'
 
       if (wasRunning && (job.status === 'completed' || job.status === 'failed')) {
-        const suppressDesktopNotification = job.job_type === 'fusion_queue_compute' && job.status === 'completed'
         if (
-          !suppressDesktopNotification &&
+          !endsSilently(job) &&
           document.hidden &&
           'Notification' in window &&
           Notification.permission === 'granted'
@@ -304,7 +320,7 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
       if (
         (wasRunning && (job.status === 'completed' || job.status === 'cancelled')) ||
         newlyCompletedSilentRefresh ||
-        recomputeFailed ||
+        partlyFailed ||
         bulkRunEnded
       ) {
         invalidateQueriesForCompletedJob(queryClient, job, current)
