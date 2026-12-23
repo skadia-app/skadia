@@ -120,6 +120,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   // Downstream effects that add custom layers depend on this so they re-run
   // after every setStyle() wipes the custom layer slate clean.
   const [styleVersion, setStyleVersion] = useState(0)
+  const styleCountRef = useRef(0)
 
   // ── Camera-restore ref (A4) ────────────────────────────────────────────────
   // Populated just before setStyle(); the style.load handler reads + clears it.
@@ -159,8 +160,14 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
         pendingCameraRestoreRef.current = null
       }
       map.resize()
-      setStyleVersion(v => v + 1)
+      styleCountRef.current += 1
+      setStyleVersion(styleCountRef.current)
     })
+
+    // The map takes no sources or layers while it builds a style anew, and laps can
+    // arrive just then. It keeps the old style, and says nothing here, while it
+    // fetches another one, if that fails, and if it only applies the differences.
+    map.on('styledataloading', () => setStyleVersion(0))
 
     map.on('load', () => {
       map.getCanvas().style.cursor = 'crosshair'
@@ -207,7 +214,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   // setStyle() wipes all custom sources + layers. styleVersion bumps whenever
   // style.load fires (initial load + every setStyle()), causing this effect to
   // re-add every custom layer that should be present.
-  // styleVersion === 0 means the initial load has not yet fired — skip to avoid
+  // styleVersion === 0 means that a style is still loading — skip to avoid
   // the race where map.isStyleLoaded() returns false.
   useEffect(() => {
     if (styleVersion === 0) return

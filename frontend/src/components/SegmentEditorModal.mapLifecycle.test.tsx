@@ -43,6 +43,9 @@ class TestMap {
   private sources = new Map<string, { data: GeoJSON.GeoJSON | undefined; setData(data: GeoJSON.GeoJSON): void }>()
   private layers = new Map<string, LayerSpecification>()
 
+  /** Like the library, which rejects sources and layers until the style is there. */
+  private styleLoading = false
+
   constructor({ style }: { style: StyleSpecification }) {
     this.loadStyle(style)
     maps.push(this)
@@ -65,6 +68,7 @@ class TestMap {
     this.now += 1000
     const originalEvent = { button: 0, detail: 1, timeStamp: this.now, ...original }
     const point = project([lng, lat])
+    if (event === 'style.load') this.styleLoading = false
     const mapEvent = { lngLat: unproject(point), point, originalEvent, preventDefault: vi.fn() }
     for (const handler of [...(this.listeners.get(event) ?? [])]) handler(mapEvent)
     return mapEvent
@@ -97,11 +101,20 @@ class TestMap {
   private loadStyle(style: StyleSpecification) {
     for (const [id, source] of Object.entries(style.sources)) this.addSource(id, source)
     for (const layer of style.layers) this.addLayer(layer)
+    this.styleLoading = true
   }
+  /**
+   * How the library takes the next style: it builds it anew, applies the differences at once,
+   * finds no difference, or fails to fetch it. The last two send no event.
+   */
+  nextStyle: 'rebuild' | 'differences' | 'no difference' | 'failure' = 'rebuild'
   setStyle = vi.fn((style: StyleSpecification) => {
+    if (this.nextStyle === 'failure' || this.nextStyle === 'no difference') return
+    this.styleLoading = false
     this.sources.clear()
     this.layers.clear()
     this.loadStyle(style)
+    this.emit(this.nextStyle === 'differences' ? 'style.load' : 'styledataloading')
   })
   remove = () => this.listeners.clear()
   removeLayer = (id: string) => this.layers.delete(id)
@@ -112,6 +125,7 @@ class TestMap {
     this.sources.delete(id)
   }
   addLayer(layer: LayerSpecification, before?: string) {
+    if (this.styleLoading) throw new Error('Style is not done loading.')
     if (this.layers.has(layer.id)) throw new Error(`Layer "${layer.id}" already exists.`)
     const entries = [...this.layers]
     const index = entries.findIndex(([id]) => id === before)
@@ -122,6 +136,7 @@ class TestMap {
 
   addSource(id: string, source: SourceSpecification | { data: GeoJSON.GeoJSON }) {
     const data = 'data' in source && typeof source.data !== 'string' ? source.data : undefined
+    if (this.styleLoading) throw new Error('Style is not done loading.')
     if (this.sources.has(id)) throw new Error(`Source "${id}" already exists.`)
     this.sources.set(id, {
       data,
@@ -207,11 +222,17 @@ function openWithDeferredStyle(
   act(() => map.emit('load'))
   return {
     map,
-    changeStyle(nextStyle: StyleSpecification = mapStyle) {
+    replaceStyle() {
+      baseMap.style = { ...mapStyle, name: 'replacement' }
+      rerender(editor())
+      expect(map.setStyle).toHaveBeenCalledTimes(1)
+    },
+    changeStyle(nextStyle: StyleSpecification = mapStyle, whileLoading?: () => void) {
       baseMap.style = { ...nextStyle, name: 'replacement' }
       rerender(editor())
       expect(map.getSource('activity-track')).toBeUndefined()
       expect(map.getSource('drawn-line')).toBeUndefined()
+      whileLoading?.()
       act(() => void map.emit('style.load'))
     },
   }
@@ -717,6 +738,20 @@ describe('Creating a lap course', () => {
       'editor:lap-finish',
       'editor:lap-finish-label',
     ])
+  })
+
+  it('waits with a new finish until a changed map style is there', () => {
+    const { map, changeStyle } = openLaps()
+    changeStyle(style, () => act(() => void map.emit('click')))
+    expect(finishes(map)).toHaveLength(1)
+  })
+
+  it.each(['differences', 'no difference', 'failure'] as const)('draws after a style change: %s', outcome => {
+    const { map, replaceStyle } = openLaps()
+    map.nextStyle = outcome
+    replaceStyle()
+    act(() => void map.emit('click'))
+    expect(finishes(map)).toHaveLength(1)
   })
 
   it('moves the finish to the start of the line that will be saved', async () => {
