@@ -127,7 +127,7 @@ func TestReprocessSidecarStreamScopesKeepChildRows(t *testing.T) {
 }
 
 func TestReprocessSidecarSelectiveRuleSources(t *testing.T) {
-	original := []byte(`{"file_format":"manual","sport_type":"cycling","started_at":"2021-06-13T07:00:00Z","description":"from original"}`)
+	original := []byte(`{"file_format":"manual","sport_type":"cycling","started_at":"2021-06-13T07:00:00Z","title":"from original"}`)
 	for _, tc := range []struct {
 		name               string
 		initial, remaining []string
@@ -137,24 +137,24 @@ func TestReprocessSidecarSelectiveRuleSources(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSportFlowFixture(t)
-			id := f.sidecarActivity(t, "manual", original, "description = 'stored'")
+			id := f.sidecarActivity(t, "manual", original, "title = 'stored'")
 			if err := f.h.DB.SetRuleSourcesUnavailable(t.Context(), f.userID, id, true, tc.initial...); err != nil {
 				t.Fatal(err)
 			}
 
-			check := func(wantDescription string, wantPending []string) {
+			check := func(wantTitle string, wantPending []string) {
 				t.Helper()
-				var description string
+				var title string
 				var pending []string
 				err := f.pool.QueryRow(t.Context(), `
-					SELECT description, rule_unavailable_sources
-					  FROM activities WHERE id = $1`, id).Scan(&description, &pending)
+					SELECT title, rule_unavailable_sources
+					  FROM activities WHERE id = $1`, id).Scan(&title, &pending)
 				if err != nil {
 					t.Fatal(err)
 				}
 				slices.Sort(pending)
-				if description != wantDescription || !slices.Equal(pending, wantPending) {
-					t.Fatalf("description = %q, pending = %v, want %q and %v", description, pending, wantDescription, wantPending)
+				if title != wantTitle || !slices.Equal(pending, wantPending) {
+					t.Fatalf("title = %q, pending = %v, want %q and %v", title, pending, wantTitle, wantPending)
 				}
 			}
 
@@ -164,6 +164,24 @@ func TestReprocessSidecarSelectiveRuleSources(t *testing.T) {
 			f.reprocess(t, id, "sensors", "details")
 			check("from original", tc.remaining)
 		})
+	}
+}
+
+// A description that was changed or cleared stays. Only an activity that never
+// had one gets the text of the original.
+func TestReprocessSidecarKeepsDescription(t *testing.T) {
+	original := []byte(`{"file_format":"manual","sport_type":"cycling","started_at":"2021-06-13T07:00:00Z","description":"from original"}`)
+	for stored, want := range map[string]string{"'changed'": "changed", "''": "", "NULL": "from original"} {
+		f := newSportFlowFixture(t)
+		id := f.sidecarActivity(t, "manual", original, "description = "+stored)
+		f.reprocess(t, id, "sensors", "details")
+		var got string
+		if err := f.pool.QueryRow(t.Context(), `SELECT COALESCE(description, 'missing') FROM activities WHERE id = $1`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("stored %s: description = %q, want %q", stored, got, want)
+		}
 	}
 }
 

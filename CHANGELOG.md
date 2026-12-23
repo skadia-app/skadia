@@ -201,6 +201,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The second part of a split activity is recognised as a GPS activity and appears in the heatmap, unless it is virtual or excluded. Parts split earlier do not change.
 - When you choose the sport of a group of recordings or mark it as virtual, also while merging them, the heatmap, records and library files of its recordings follow.
 - Publishing a route as a course answers with `400` instead of a server error if no course accepts its sport.
+- Processing a manually entered activity again keeps a description you changed or removed. Descriptions removed before this update cannot be told apart from missing ones, so they come back once.
 
 ### Security
 
