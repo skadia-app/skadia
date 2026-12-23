@@ -62,14 +62,13 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   const enrichment = useSegmentEnrichment({ mode, track, drawnCoords, segType: meta.segType, patchMeta })
 
-  const { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication, resetPublicationConsent } =
-    useSegmentPublication({
-      mode,
-      meta,
-      sourceActivityId,
-      onSuccess,
-      geometry: { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls },
-    })
+  const { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication } = useSegmentPublication({
+    mode,
+    meta,
+    sourceActivityId,
+    onSuccess,
+    geometry: { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls },
+  })
 
   const editorMap = useSegmentEditorMap({ mode, trackPoints: editedTrackPoints })
   const { mapContainerRef, mapRef, selectedKey, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
@@ -85,9 +84,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const handleFullReset = useCallback(() => {
     handleTrackReset()
     clearCheckpoints()
-    resetPublicationConsent()
     resetMetadata()
-  }, [handleTrackReset, clearCheckpoints, resetPublicationConsent, resetMetadata])
+  }, [handleTrackReset, clearCheckpoints, resetMetadata])
 
   const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
 
@@ -215,9 +213,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       {privacyConfirmOpen && (
         <SegmentEditorConfirmationDialog
           id={privacyConfirmDialogId}
-          title={t('segmentEditor.privacy.title')}
-          message={t('segmentEditor.privacy.message')}
-          confirmLabel={t('segmentDetail.actions.publish')}
+          title={t('segmentDetail.modals.privacyTitle')}
+          message={t('segmentDetail.modals.privacyMessage')}
+          confirmLabel={t('segmentDetail.modals.showAnyway')}
           onCancel={cancelPublication}
           onConfirm={confirmPublication}
         />

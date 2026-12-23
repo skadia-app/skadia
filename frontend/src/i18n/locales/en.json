@@ -6163,9 +6163,9 @@
       "exportFailedMessage": "The export could not be created."
     },
     "modals": {
-      "privacyTitle": "Confirm Privacy Zone?",
-      "privacyMessage": "The source activity intersects an active Privacy Zone. Publish the segment only if the current segment or course geometry may still be publicly visible.",
-      "publishAnyway": "Publish anyway",
+      "privacyTitle": "In a private zone",
+      "privacyMessage": "The segment lies in one of your private zones. Everyone who may see it sees its whole course, including the part in the zone.",
+      "showAnyway": "Show it anyway",
       "publishTitle": "Publish segment?",
       "publishAdminMessage": "Admin action: you are publishing a segment owned by another user. All users can see it afterwards, and all activities will be matched retroactively. The creator will not be notified.",
       "publishMessage": "All users can see the segment afterwards. A Recompute job will be started.",
@@ -6220,9 +6220,7 @@
     "modals": {
       "reverseTitle": "Reverse direction?",
       "reverseWithEfforts": "The direction will be stored as a new segment version. Existing efforts stay assigned to their original version. This action cannot be undone.",
-      "reverseMessage": "Store the segment direction as a new version?",
-      "sharePrivacyMessage": "The source activity intersects an active Privacy Zone. Share the segment only if everyone with access may still see the current segment or course geometry.",
-      "shareAnyway": "Share anyway"
+      "reverseMessage": "Store the segment direction as a new version?"
     },
     "errors": {
       "forbidden": "No permission: you are not the owner of this segment.",
@@ -11116,10 +11114,6 @@
       "title": "Discard changes?",
       "message": "You have unsaved changes. If you close now, they will be lost.",
       "confirm": "Discard changes"
-    },
-    "privacy": {
-      "title": "Publish exact geometry?",
-      "message": "This course is created from an activity. Publishing keeps the selected course geometry untrimmed and unchanged."
     },
     "mapPreviewUnavailable": "Map preview unavailable",
     "map": {

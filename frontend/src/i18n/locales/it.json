@@ -6163,9 +6163,9 @@
       "exportFailedMessage": "Non è stato possibile creare l'export."
     },
     "modals": {
-      "privacyTitle": "Confermare la Privacy Zone?",
-      "privacyMessage": "L'attività sorgente attraversa una Privacy Zone attiva. Pubblica il segmento solo se la geometria attuale del segmento o del percorso può comunque essere visibile pubblicamente.",
-      "publishAnyway": "Pubblica comunque",
+      "privacyTitle": "In una zona privata",
+      "privacyMessage": "Il segmento si trova in una delle tue zone private. Chi può vederlo vede tutto il percorso, anche nella zona.",
+      "showAnyway": "Mostra comunque",
       "publishTitle": "Pubblicare il segmento?",
       "publishAdminMessage": "Azione admin: stai pubblicando un segmento di un altro utente. Dopo la pubblicazione tutti gli utenti potranno vederlo e tutte le attività saranno matchate retroattivamente. Il creatore non verrà notificato.",
       "publishMessage": "Dopo la pubblicazione tutti gli utenti potranno vedere il segmento. Verrà avviato un job Recompute.",
@@ -6220,9 +6220,7 @@
     "modals": {
       "reverseTitle": "Invertire la direzione?",
       "reverseWithEfforts": "La direzione verrà salvata come nuova versione del segmento. Gli effort esistenti restano assegnati alla loro versione originale. Questa azione non può essere annullata.",
-      "reverseMessage": "Salvare la direzione del segmento come nuova versione?",
-      "sharePrivacyMessage": "L'attività sorgente attraversa una Privacy Zone attiva. Condividi il segmento solo se chi ha accesso può comunque vedere la geometria attuale del segmento o del percorso.",
-      "shareAnyway": "Condividi comunque"
+      "reverseMessage": "Salvare la direzione del segmento come nuova versione?"
     },
     "errors": {
       "forbidden": "Nessuna autorizzazione: non sei il proprietario di questo segmento.",
@@ -11116,10 +11114,6 @@
       "title": "Scartare le modifiche?",
       "message": "Ci sono modifiche non salvate. Se chiudi ora, andranno perse.",
       "confirm": "Scarta modifiche"
-    },
-    "privacy": {
-      "title": "Pubblicare la geometria esatta?",
-      "message": "Questo percorso nasce da un’attività. La pubblicazione mantiene la geometria scelta senza tagli o modifiche."
     },
     "mapPreviewUnavailable": "Anteprima mappa non disponibile",
     "map": {

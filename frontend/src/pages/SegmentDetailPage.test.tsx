@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -135,20 +135,18 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
   })
 
-  it('confirms a privacy-zone publish conflict and retries with source_activity_publish_confirmed', async () => {
+  it('confirms a privacy-zone publish conflict and retries with privacy_zone_confirmed', async () => {
     mocks.publishSegment
       .mockRejectedValueOnce(
         new ApiError(
           409,
           JSON.stringify({
             title: 'Privacy Confirmation Required',
-            detail:
-              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+            detail: 'the segment lies in one of your active privacy zones; confirm to show it to others',
           }),
           {
             title: 'Privacy Confirmation Required',
-            detail:
-              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+            detail: 'the segment lies in one of your active privacy zones; confirm to show it to others',
           },
         ),
       )
@@ -165,18 +163,28 @@ describe('SegmentDetailPage publish privacy gate', () => {
     })
     const confirmationModal = await waitFor(() => {
       const latest = mocks.openModal.mock.calls.at(-1)?.[0]
-      expect(latest.title).toBe('Privacy-Zone bestätigen?')
+      expect(latest.title).toBe('In einer privaten Zone')
       return latest
     })
-    expect(confirmationModal.message).toContain('aktive Privacy-Zone')
+    expect(confirmationModal.message).toContain('privaten Zonen')
 
-    confirmationModal.buttons
-      .find((button: { label: string }) => button.label === 'Trotzdem veröffentlichen')
-      ?.onClick()
+    confirmationModal.buttons.find((button: { label: string }) => button.label === 'Trotzdem freigeben')?.onClick()
 
     await waitFor(() => {
-      expect(mocks.publishSegment).toHaveBeenLastCalledWith('seg-1', { sourceActivityPublishConfirmed: true })
+      expect(mocks.publishSegment).toHaveBeenLastCalledWith('seg-1', { privacyZoneConfirmed: true })
     })
+  })
+
+  it('offers admins to publish lifts from map data only', async () => {
+    mocks.getMe.mockResolvedValue({ user_id: 'admin-1', is_admin: true })
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Veröffentlichen' })).not.toBeInTheDocument()
+    cleanup()
+
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ segment_type: 'lift', osm_lift_id: 1 }))
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Veröffentlichen' })).toBeInTheDocument()
   })
 
   it('publishes a shared segment and shows why the server refuses', async () => {

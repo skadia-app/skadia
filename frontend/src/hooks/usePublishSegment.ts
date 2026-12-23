@@ -2,10 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
 import { refusalDetail } from '@/api/client'
-import { publishSegment, type Segment } from '@/api/segments'
+import { isImportedLift, publishSegment, type Segment } from '@/api/segments'
 import { useModal } from '@/lib/modal'
-import { isPublishPrivacyConfirmationError } from '@/lib/segmentPrivacyConfirmation'
 import { useToast } from '@/lib/toast'
+import { useZoneConfirmation } from './useZoneConfirmation'
 
 interface PublishRequest {
   segmentId: string
@@ -21,11 +21,12 @@ export function usePublishSegment() {
   const { t } = useTranslation()
   const { openModal } = useModal()
   const { addToast } = useToast()
+  const askAboutZone = useZoneConfirmation()
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
 
   const publishMut = useMutation({
     mutationFn: ({ segmentId, confirmed }: PublishRequest) =>
-      confirmed ? publishSegment(segmentId, { sourceActivityPublishConfirmed: true }) : publishSegment(segmentId),
+      confirmed ? publishSegment(segmentId, { privacyZoneConfirmed: true }) : publishSegment(segmentId),
     onSuccess: (_data, { segmentId }) => {
       addToast({
         type: 'success',
@@ -36,21 +37,7 @@ export function usePublishSegment() {
       qc.invalidateQueries({ queryKey: ['segments'] })
     },
     onError: (error, { segmentId }) => {
-      if (isPublishPrivacyConfirmationError(error)) {
-        openModal({
-          title: t('segmentDetail.modals.privacyTitle'),
-          message: t('segmentDetail.modals.privacyMessage'),
-          buttons: [
-            { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-            {
-              label: t('segmentDetail.modals.publishAnyway'),
-              variant: 'destructive',
-              onClick: () => publishMut.mutate({ segmentId, confirmed: true }),
-            },
-          ],
-        })
-        return
-      }
+      if (askAboutZone(error, () => publishMut.mutate({ segmentId, confirmed: true }))) return
       addToast({
         type: 'error',
         title: t('segmentDetail.toasts.publishFailed'),
@@ -78,5 +65,11 @@ export function usePublishSegment() {
     })
   }
 
-  return { askToPublish, isPublishing: publishMut.isPending }
+  /** Admins manage lifts from map data; every other segment is published by its owner. */
+  function canPublish(segment: Pick<Segment, 'created_by' | 'segment_type' | 'osm_lift_id'>) {
+    if (!me) return false
+    return segment.created_by === me.user_id || (!!me.is_admin && isImportedLift(segment))
+  }
+
+  return { askToPublish, canPublish, isPublishing: publishMut.isPending }
 }

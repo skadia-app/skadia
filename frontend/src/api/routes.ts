@@ -105,6 +105,8 @@ export interface PublishRouteCourseRequest {
   target_course_segment_version_id?: string | null
   compatibility_evidence?: Record<string, unknown>
   operation_id: string
+  /** answers the 409 that showing a segment in a privacy zone returns; holds for this request only */
+  privacy_zone_confirmed?: boolean
 }
 
 export interface PublishRouteCourseResponse {

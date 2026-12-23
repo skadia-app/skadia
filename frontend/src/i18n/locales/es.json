@@ -6163,9 +6163,9 @@
       "exportFailedMessage": "No se pudo crear el archivo de exportación."
     },
     "modals": {
-      "privacyTitle": "¿Confirmar la zona de privacidad?",
-      "privacyMessage": "La actividad de origen cruza una zona de privacidad activa. Publica el segmento solo si quieres que la geometría actual del segmento o del recorrido siga siendo visible para todo el mundo.",
-      "publishAnyway": "Publicar de todos modos",
+      "privacyTitle": "En una zona privada",
+      "privacyMessage": "El segmento está en una de tus zonas privadas. Quien pueda verlo verá todo el recorrido, también dentro de la zona.",
+      "showAnyway": "Mostrar de todos modos",
       "publishTitle": "¿Publicar segmento?",
       "publishAdminMessage": "Como administrador, vas a publicar un segmento de otro usuario. Todos los usuarios podrán verlo y se buscarán coincidencias en todas las actividades anteriores. El creador no recibirá ninguna notificación.",
       "publishMessage": "Todos los usuarios podrán ver el segmento. Se iniciará un job de recálculo.",
@@ -6220,9 +6220,7 @@
     "modals": {
       "reverseTitle": "¿Invertir dirección?",
       "reverseWithEfforts": "El cambio de sentido se guardará como una nueva versión del segmento. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer.",
-      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?",
-      "sharePrivacyMessage": "La actividad de origen cruza una zona de privacidad activa. Comparte el segmento solo si quienes tienen acceso pueden ver igualmente la geometría actual del segmento o del recorrido.",
-      "shareAnyway": "Compartir de todos modos"
+      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?"
     },
     "errors": {
       "forbidden": "Sin permiso: no eres el propietario de este segmento.",
@@ -11116,10 +11114,6 @@
       "title": "¿Descartar cambios?",
       "message": "Tienes cambios sin guardar. Si cierras ahora, se perderán.",
       "confirm": "Descartar cambios"
-    },
-    "privacy": {
-      "title": "¿Publicar geometría exacta?",
-      "message": "Este recorrido se crea desde una actividad. Al publicarlo, la geometría elegida no se recorta ni se modifica."
     },
     "mapPreviewUnavailable": "Vista previa del mapa no disponible",
     "map": {

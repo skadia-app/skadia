@@ -17,6 +17,7 @@ import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { usePublishSegment } from '@/hooks/usePublishSegment'
+import { useZoneConfirmation } from '@/hooks/useZoneConfirmation'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 
 // Shared Components
@@ -59,6 +60,11 @@ function isSegType(value: unknown): value is SegType {
 
 function isClimbType(value: unknown): value is ClimbType {
   return typeof value === 'string' && CLIMB_TYPES.includes(value as ClimbType)
+}
+
+/** An admin may only withdraw the segment of someone else. */
+function withdrawOptions(current: SegmentVisibility): SegmentVisibility[] {
+  return current === 'private' ? ['private'] : ['private', current]
 }
 
 export default function SegmentEditModal({ segment: initialSegment, onClose }: Props) {
@@ -138,7 +144,8 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
 
   const { openModal } = useModal()
   const { addToast } = useToast()
-  const { askToPublish } = usePublishSegment()
+  const { askToPublish, canPublish } = usePublishSegment()
+  const askAboutZone = useZoneConfirmation()
   const { data: capabilities } = useCapabilities()
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
@@ -205,19 +212,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
       finish(publish)
     },
     onError: (error, { payload, publish }) => {
-      if (!isPublishPrivacyConfirmationError(error)) return
-      openModal({
-        title: t('segmentDetail.modals.privacyTitle'),
-        message: t('segmentEdit.modals.sharePrivacyMessage'),
-        buttons: [
-          { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-          {
-            label: t('segmentEdit.modals.shareAnyway'),
-            variant: 'destructive',
-            onClick: () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }),
-          },
-        ],
-      })
+      askAboutZone(error, () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }))
     },
   })
 
@@ -421,6 +416,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         <VisibilityAccessField
           visibility={visibility}
           accessScopeId={accessScopeId}
+          options={canPublish(initialSegment) ? undefined : withdrawOptions(initialSegment.visibility)}
           onChange={next => {
             setVisibility(next.visibility as SegmentVisibility)
             setAccessScopeId(next.access_scope_id ?? null)

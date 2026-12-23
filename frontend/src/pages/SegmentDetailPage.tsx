@@ -69,7 +69,7 @@ export default function SegmentDetailPage() {
     staleTime: 60_000,
   })
 
-  const { askToPublish, isPublishing } = usePublishSegment()
+  const { askToPublish, canPublish, isPublishing } = usePublishSegment()
 
   const deleteMut = useMutation({
     mutationFn: () => deleteSegment(id!),
@@ -196,18 +196,15 @@ export default function SegmentDetailPage() {
           >
             <MapIcon size={14} /> {t('segmentDetail.actions.openMap')}
           </button>
-          {/* Publish: for the creator or an admin while the segment is not public */}
-          {segmentPublishAvailable &&
-            segment.visibility !== 'public' &&
-            (segment.created_by === me?.user_id || me?.is_admin) && (
-              <button
-                onClick={() => askToPublish(segment)}
-                disabled={isPublishing}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors disabled:opacity-50"
-              >
-                {t('segmentDetail.actions.publish')}
-              </button>
-            )}
+          {segmentPublishAvailable && segment.visibility !== 'public' && canPublish(segment) && (
+            <button
+              onClick={() => askToPublish(segment)}
+              disabled={isPublishing}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors disabled:opacity-50"
+            >
+              {t('segmentDetail.actions.publish')}
+            </button>
+          )}
 
           {/* Delete: visible for creator or admin, not for OSM lift segments */}
           {!isImportedLift(segment) && canManageSegment && (

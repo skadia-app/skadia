@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { Point, type LayerSpecification, type SourceSpecification, type StyleSpecification } from 'maplibre-gl'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
 import { ToastProvider } from '@/lib/toast'
 import SegmentEditorModal, { type SegmentEditorModalProps } from './SegmentEditorModal'
 
@@ -606,7 +607,9 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(screen.getByRole('option', { name: 'Privat', selected: true })).toBeInTheDocument()
   })
 
-  it('submits activity-derived checkpoints publicly only after confirmation', async () => {
+  it('asks before saving a course in a privacy zone and repeats the request confirmed', async () => {
+    const question = new ApiError(409, '', { title: 'Privacy Confirmation Required' })
+    createCheckpointCourse.mockRejectedValueOnce(question).mockRejectedValueOnce(question)
     const onSuccess = vi.fn()
     const { map } = openWithDeferredStyle('checkpoint', { sourceActivityId: 'activity-test', onSuccess })
     act(() => {
@@ -623,20 +626,24 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     // Escape closes the question and nothing else.
+    expect(await screen.findByRole('dialog', { name: 'In einer privaten Zone' })).toBeInTheDocument()
     pressEscape()
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    const confirmation = screen.getByRole('dialog', { name: 'Exakte Geometrie veröffentlichen?' })
-    expect(createCheckpointCourse).not.toHaveBeenCalled()
-    fireEvent.click(within(confirmation).getByRole('button', { name: 'Veröffentlichen' }))
+    const confirmation = await screen.findByRole('dialog', { name: 'In einer privaten Zone' })
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(createCheckpointCourse).toHaveBeenLastCalledWith(
+      expect.objectContaining({ visibility: 'public', privacy_zone_confirmed: undefined }),
+    )
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Trotzdem freigeben' }))
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 'course-test' })))
-    expect(createCheckpointCourse).toHaveBeenCalledWith(
+    expect(createCheckpointCourse).toHaveBeenLastCalledWith(
       expect.objectContaining({
         name: 'Test course',
         visibility: 'public',
         source_activity_id: 'activity-test',
-        source_activity_publish_confirmed: true,
+        privacy_zone_confirmed: true,
         controls: [
           expect.objectContaining({ sequence_index: 0, role: 'start' }),
           expect.objectContaining({ sequence_index: 1, role: 'finish' }),

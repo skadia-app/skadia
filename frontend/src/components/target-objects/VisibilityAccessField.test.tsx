@@ -50,6 +50,18 @@ describe('VisibilityAccessField', () => {
     expect(within(principalKind).queryByRole('option', { name: 'Rolle' })).not.toBeInTheDocument()
   })
 
+  it('offers only the given choices', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VisibilityAccessField visibility="public" options={['private', 'public']} onChange={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual([
+      'private',
+      'public',
+    ])
+  })
+
   it('creates user grants with principal_user_id', async () => {
     const { onChange } = renderField()
     mocks.createObjectAccessScope.mockResolvedValue({

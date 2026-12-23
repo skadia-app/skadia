@@ -6163,9 +6163,9 @@
       "exportFailedMessage": "L'export n'a pas pu être créé."
     },
     "modals": {
-      "privacyTitle": "Confirmer la zone privée ?",
-      "privacyMessage": "L’activité source traverse une zone privée active. Publie ce segment uniquement si le tracé actuel du segment ou du parcours peut être rendu public malgré cette zone.",
-      "publishAnyway": "Publier quand même",
+      "privacyTitle": "Dans une zone privée",
+      "privacyMessage": "Le segment se trouve dans une de tes zones privées. Les personnes qui peuvent le voir voient tout son tracé, y compris dans la zone.",
+      "showAnyway": "Montrer quand même",
       "publishTitle": "Publier le segment ?",
       "publishAdminMessage": "Action admin : tu publies un segment appartenant à un autre utilisateur. Tous les utilisateurs pourront ensuite le voir et toutes les activités seront matchées rétroactivement. Le créateur ne sera pas notifié.",
       "publishMessage": "Tous les utilisateurs pourront ensuite voir le segment. Un job Recompute sera lancé.",
@@ -6220,9 +6220,7 @@
     "modals": {
       "reverseTitle": "Inverser le sens ?",
       "reverseWithEfforts": "Le sens sera enregistré comme nouvelle version du segment. Les efforts existants restent liés à leur version d'origine. Cette action est irréversible.",
-      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?",
-      "sharePrivacyMessage": "L’activité source traverse une zone privée active. Partage ce segment uniquement si toutes les personnes ayant accès peuvent voir le tracé actuel du segment ou du parcours malgré cette zone.",
-      "shareAnyway": "Partager quand même"
+      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?"
     },
     "errors": {
       "forbidden": "Aucune autorisation : tu n'es pas le propriétaire de ce segment.",
@@ -11116,10 +11114,6 @@
       "title": "Ignorer les modifications ?",
       "message": "Tu as des modifications non enregistrées. Si tu fermes maintenant, elles seront perdues.",
       "confirm": "Ignorer les modifications"
-    },
-    "privacy": {
-      "title": "Publier la géométrie exacte ?",
-      "message": "Ce parcours est créé depuis une activité. La publication conserve la géométrie choisie sans la raccourcir ni la modifier."
     },
     "mapPreviewUnavailable": "Aperçu de carte indisponible",
     "map": {
