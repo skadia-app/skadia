@@ -403,7 +403,7 @@ async def test_process_document_persists_extracted_data_and_product_count(monkey
         return {
             "products": [
                 {"name": "Brake Pads", "type": "component", "currency": "EUR"},
-                {"name": "Frame", "type": "frame", "brand": "Acme"},
+                {"name": "Frame", "type": "frame", "brand": "Acme", "currency": "Fr."},
             ],
             "vendor": "Bike Shop",
         }
@@ -435,6 +435,9 @@ async def test_process_document_persists_extracted_data_and_product_count(monkey
     assert "user_id" in update_calls[0][0]
     assert "file_id" in update_calls[0][0]
     assert update_calls[0][4:] == ("user-1", "file-3")
+    # Without a readable currency the account's one applies, never a fixed one.
+    suggestions = [args for args in executed if "INSERT INTO gear " in args[0]]
+    assert [args[8] for args in suggestions] == ["EUR", None]
 
 
 @pytest.mark.asyncio
