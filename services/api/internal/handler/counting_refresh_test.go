@@ -535,3 +535,32 @@ func TestCountingRefresh_RemovesOrphans(t *testing.T) {
 		t.Fatalf("%d changes of a missing account", n)
 	}
 }
+
+// An account that is removed for good leaves no gap in the ranks of others.
+func TestCountingRefresh_PurgedAccount(t *testing.T) {
+	e := newCountingEnv(t)
+	first, second := e.activity(2, 40, 100), e.activity(1, 60, 110)
+	gone := insertTestUser(t, e.db.Pool)
+	record := insertTestActivityAt(t, e.db.Pool, gone, time.Now().UTC().AddDate(0, 0, -3))
+	effort := insertTestEffortForActivity(t, e.db.Pool, e.segment, lookupLatestTestSegmentVersion(t, e.db.Pool, e.segment), record, gone, false)
+	e.exec(`UPDATE activities SET visibility = 'public' WHERE id = $1`, record)
+	e.exec(`UPDATE segment_efforts SET elapsed_time_s = 50, sport_type = 'running' WHERE id = $1`, effort)
+	e.settle()
+	e.wantRanks(map[string]int{record: 1, first: 2, second: 3})
+
+	e.exec(`UPDATE users SET deleted_at = now() - interval '31 days' WHERE id = $1`, gone)
+	if err := e.db.DeleteUserData(t.Context(), gone, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM counting_changes WHERE user_id = $1`, gone); n != 0 || e.pending() != 1 {
+		t.Fatalf("%d changes of the removed account, %d of the other; want 0 and 1", n, e.pending())
+	}
+	if _, err := e.db.EnsureCountingRefreshJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	drainCountingRefresh(t, e.h, e.user)
+	e.wantRanks(map[string]int{first: 1, second: 2})
+	if e.load() != 100 || !e.heat(first) {
+		t.Fatalf("own results changed: load %v, heat %v", e.load(), e.heat(first))
+	}
+}

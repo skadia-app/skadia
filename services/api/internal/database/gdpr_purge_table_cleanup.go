@@ -123,8 +123,20 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 		}
 	}
 	if len(actIDs) > 0 {
-		retryDelete("segment_efforts(by_activity)",
-			`DELETE FROM segment_efforts WHERE activity_id = ANY($1)`, actIDs)
+		// On segments of others, the remaining times move up. Record that for
+		// one user of each segment: their counting refresh updates its ranks.
+		retryDelete("segment_efforts(by_activity)", `
+			WITH gone AS (
+				DELETE FROM segment_efforts WHERE activity_id = ANY($1) RETURNING segment_id
+			), others AS (
+				SELECT DISTINCT ON (se.segment_id) se.segment_id, se.user_id, se.activity_id
+				FROM segment_efforts se JOIN users u ON u.id = se.user_id
+				WHERE se.segment_id IN (SELECT segment_id FROM gone) AND se.user_id <> $2 AND se.superseded_at IS NULL
+				ORDER BY se.segment_id, se.user_id
+			)
+			INSERT INTO counting_changes (user_id, activity_id, segment_ids)
+			SELECT user_id, (array_agg(activity_id))[1], array_agg(segment_id) FROM others GROUP BY user_id`,
+			actIDs, userID)
 	}
 
 	for _, table := range HealthHypertables {
