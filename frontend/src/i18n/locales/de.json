@@ -11155,6 +11155,16 @@
       "title": "TSS-Heatmap {{year}}",
       "description": "Tägliche Trainingsbelastung (TSS). Nur Aktivitäten mit berechnetem TSS, zum Beispiel Radfahren mit Leistungsmesser oder HR-Zonen."
     },
+    "maintenance": {
+      "toggle": "Wartung",
+      "forecast": "Voraussichtlich {{when}}, bei gleichbleibender Nutzung",
+      "forecastShort": "ca. {{when}}",
+      "legend": {
+        "deadline": "Feste Frist",
+        "forecast": "Prognose bei gleichbleibender Nutzung",
+        "due": "Fällig, steht auf heute"
+      }
+    },
     "hrvWeeklyShort": "Ø 7 T"
   },
   "manualActivity": {

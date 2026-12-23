@@ -35,8 +35,12 @@ import { useTheme } from '@/lib/theme'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import DateRangePopover from '@/components/DateRangePopover'
+import Toggle from '@/components/Toggle'
 import { localeForLanguage } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useCalendarMaintenance } from '@/components/calendar/useCalendarMaintenance'
+import { entriesByDay, type CalendarMaintenanceEntry } from '@/components/calendar/maintenanceEntries'
+import { MaintenanceDay, MaintenanceLegend, useMaintenanceText } from '@/components/calendar/CalendarMaintenance'
 
 echarts.use([HeatmapChart, CalendarComponent, TooltipComponent, VisualMapComponent, CanvasRenderer])
 
@@ -45,6 +49,7 @@ type ViewTab = 'weeks' | 'year'
 type YearViewMode = 'calendar' | 'heatmap'
 
 const MAX_CARDS_PER_CELL = 3
+const NO_MAINTENANCE: CalendarMaintenanceEntry[] = []
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -137,6 +142,13 @@ export default function CalendarPage() {
 
   const fromStr = dateKey(gridStart)
   const toStr = dateKey(gridEnd)
+
+  // ── Workshop maintenance (accounts with an active workshop only) ──────────
+  const maintenance = useCalendarMaintenance()
+  const maintenanceByDate = useMemo(
+    () => entriesByDay(maintenance.entries, fromStr, toStr),
+    [maintenance.entries, fromStr, toStr],
+  )
 
   // ── Fetch Activities ──────────────────────────────────────────────────────
   const { data: activitiesData } = useQuery({
@@ -348,6 +360,19 @@ export default function CalendarPage() {
             {t('calendar.healthData')}
           </label>
 
+          {/* Workshop maintenance toggle — only for accounts with an active workshop */}
+          {maintenance.active && (
+            <label className="flex items-center gap-1.5 cursor-pointer select-none text-xs text-neutral-600 dark:text-neutral-300">
+              <Toggle
+                size="sm"
+                checked={maintenance.shown}
+                onChange={maintenance.toggle}
+                aria-label={t('calendar.maintenance.toggle')}
+              />
+              <span aria-hidden="true">{t('calendar.maintenance.toggle')}</span>
+            </label>
+          )}
+
           {/* Tab Toggle */}
           <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
             <button
@@ -485,12 +510,15 @@ export default function CalendarPage() {
         </div>
       </div>
 
+      {tab === 'weeks' && maintenanceByDate.size > 0 && <MaintenanceLegend />}
+
       {tab === 'weeks' ? (
         <WeekGridView
           weeks={weeks}
           dayLabels={dayLabels}
           weekSummaries={weekSummaries}
           activitiesByDate={activitiesByDate}
+          maintenanceByDate={maintenanceByDate}
           navigate={navigate}
           showHealthData={showHealthData}
           healthDailyByDate={healthDailyByDate}
@@ -534,6 +562,7 @@ interface WeekGridProps {
     tsb?: number
   }>
   activitiesByDate: Map<string, Activity[]>
+  maintenanceByDate: Map<string, CalendarMaintenanceEntry[]>
   navigate: (path: string) => void
   showHealthData: boolean
   healthDailyByDate: Map<string, HealthDailySummary>
@@ -549,6 +578,7 @@ function WeekGridView({
   dayLabels,
   weekSummaries,
   activitiesByDate,
+  maintenanceByDate,
   navigate,
   showHealthData,
   healthDailyByDate,
@@ -559,6 +589,7 @@ function WeekGridView({
   dateLocale,
 }: WeekGridProps) {
   const { formatDistance } = useUnitFormatters()
+  const maintenanceText = useMaintenanceText(locale)
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
@@ -647,6 +678,8 @@ function WeekGridView({
                       key={dateKey(day)}
                       day={day}
                       activities={activitiesByDate.get(dateKey(day)) ?? []}
+                      maintenance={maintenanceByDate.get(dateKey(day)) ?? NO_MAINTENANCE}
+                      maintenanceText={maintenanceText}
                       navigate={navigate}
                       isFirstInMonth={isFirstInMonth}
                       showHealthData={showHealthData}
@@ -672,6 +705,8 @@ function WeekGridView({
 interface DayCellProps {
   day: Date
   activities: Activity[]
+  maintenance: CalendarMaintenanceEntry[]
+  maintenanceText: ReturnType<typeof useMaintenanceText>
   navigate: (path: string) => void
   isFirstInMonth?: boolean
   showHealthData: boolean
@@ -685,6 +720,8 @@ interface DayCellProps {
 function DayCell({
   day,
   activities,
+  maintenance,
+  maintenanceText,
   navigate,
   isFirstInMonth,
   showHealthData,
@@ -697,6 +734,7 @@ function DayCell({
   const today = isToday(day)
   const shown = activities.slice(0, MAX_CARDS_PER_CELL)
   const extra = activities.length - MAX_CARDS_PER_CELL
+  const maintenanceList = maintenance.length > 0 && <MaintenanceDay entries={maintenance} text={maintenanceText} />
 
   const hrv = healthHRV ? readHrvEntry(healthHRV) : null
 
@@ -779,6 +817,7 @@ function DayCell({
 
           {/* Activities column */}
           <div className="flex-1 min-w-0 space-y-0.5">
+            {maintenanceList}
             {shown.map(a => (
               <ActivityCard key={a.id} activity={a} onClick={() => navigate(`/activities/${a.id}`)} />
             ))}
@@ -792,6 +831,7 @@ function DayCell({
       ) : (
         /* Standard layout without health data */
         <div className="space-y-0.5">
+          {maintenanceList}
           {shown.map(a => (
             <ActivityCard key={a.id} activity={a} onClick={() => navigate(`/activities/${a.id}`)} />
           ))}

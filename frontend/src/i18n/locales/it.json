@@ -11155,6 +11155,16 @@
       "title": "Heatmap TSS {{year}}",
       "description": "Carico di allenamento giornaliero (TSS). Solo attività con TSS calcolato, per esempio ciclismo con misuratore di Power o zone HR."
     },
+    "maintenance": {
+      "toggle": "Manutenzione",
+      "forecast": "Prevista {{when}} se il tuo utilizzo resta invariato",
+      "forecastShort": "circa {{when}}",
+      "legend": {
+        "deadline": "Scadenza fissa",
+        "forecast": "Previsione se il tuo utilizzo resta invariato",
+        "due": "In scadenza, mostrata oggi"
+      }
+    },
     "hrvWeeklyShort": "media 7 g"
   },
   "manualActivity": {

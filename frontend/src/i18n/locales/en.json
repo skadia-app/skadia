@@ -11155,6 +11155,16 @@
       "title": "TSS heatmap {{year}}",
       "description": "Daily training load (TSS). Only activities with calculated TSS, for example cycling with a power meter or HR zones."
     },
+    "maintenance": {
+      "toggle": "Maintenance",
+      "forecast": "Expected {{when}} if usage stays the same",
+      "forecastShort": "approx. {{when}}",
+      "legend": {
+        "deadline": "Fixed deadline",
+        "forecast": "Forecast if usage stays the same",
+        "due": "Due, shown on today"
+      }
+    },
     "hrvWeeklyShort": "7d avg"
   },
   "manualActivity": {
