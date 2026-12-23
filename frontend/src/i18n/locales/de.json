@@ -8207,6 +8207,7 @@
       }
     },
     "history": {
+      "title": "Historie",
       "actions": {
         "retroactive": "Nachtrag erfassen",
         "snapshot": "Ausstattung zu diesem Zeitpunkt zeigen",
@@ -8239,6 +8240,8 @@
         "readingValue": "Messwert · {{value}}",
         "stockCost": "Ans Lager gebucht",
         "mergedCosts": "Doppelte Buchungen wurden zusammengeführt",
+        "empty": "Keine Vorgänge in dieser Auswahl.",
+        "showMore": "{{count}} weitere anzeigen",
         "movedTo": "nach",
         "unchangedValues": "Keine angezeigte Angabe geändert.",
         "rotation": {

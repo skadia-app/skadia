@@ -1,0 +1,184 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WorkshopIdentity, WorkshopOperation } from '@/api/workshop'
+import type { WorkshopHistoryProps } from './types'
+import { WorkshopHistory } from './WorkshopHistory'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import type { ReactNode } from 'react'
+
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+  useCurrentUserId: () => 'owner',
+}))
+
+vi.mock('@/lib/gearSchema', async importOriginal => {
+  const { gearSchema } = await import('@/lib/generatedGearSchema')
+  return { ...(await importOriginal<typeof import('@/lib/gearSchema')>()), useGearSchema: () => gearSchema }
+})
+
+const target = { kind: 'part', id: 'fill' }
+const parent = { kind: 'part', id: 'wheel' }
+const gear = { kind: 'gear', id: 'bicycle' }
+const rows = [
+  { target, name: 'Füllung', number: 12 },
+  { target: parent, name: 'Laufrad' },
+  { target: gear, name: 'Fahrrad' },
+]
+const instant = '2025-05-01T04:30:59.123456789Z'
+const later = '2025-05-02T10:00:00Z'
+
+function operation(patch: Partial<WorkshopOperation> = {}): WorkshopOperation {
+  return {
+    id: 'operation',
+    kind: 'work',
+    sequence: 10,
+    order: 1,
+    requestId: 'original-batch',
+    version: 1,
+    source: 'manual',
+    target,
+    at: instant,
+    data: {
+      actions: [{ kind: 'refill', partId: target.id, parentId: parent.id, volume: 35, unit: 'ml' }],
+    },
+    ...patch,
+  }
+}
+
+/** The app's router; the text says which page it shows. */
+function AppRouter({ children }: { children: ReactNode }) {
+  return (
+    <MemoryRouter>
+      {children}
+      <Page />
+    </MemoryRouter>
+  )
+}
+function Page() {
+  return <output data-testid="page">{useLocation().pathname}</output>
+}
+
+function show(props: Partial<WorkshopHistoryProps>) {
+  const onReview = vi.fn<WorkshopHistoryProps['onReview']>()
+  const rendered = render(
+    <WorkshopHistory rows={rows} zone="Europe/Berlin" view={{ now: later }} onReview={onReview} {...props} />,
+    { wrapper: AppRouter },
+  )
+  return { ...rendered, onReview }
+}
+
+beforeEach(() => {})
+
+describe('Workshop history', () => {
+  it('lists each operation with an icon for its kind and the time in a column of its own', () => {
+    const reading = operation({
+      id: 'reading',
+      requestId: 'reading-batch',
+      kind: 'service',
+      sequence: 12,
+      data: { service: { point: { seriesId: 'series', value: 0.31 } } },
+    })
+    show({ operations: [operation(), reading], section: 'operations' })
+    const item = (id: string) => document.querySelector<HTMLElement>(`[data-operation="${id}"]`) as HTMLElement
+    const work = item('operation')
+    const measure = item('reading')
+    expect(work.querySelector('svg.lucide-wrench')).not.toBeNull()
+    expect(measure.querySelector('svg.lucide-ruler')).not.toBeNull()
+    const time = work.querySelector('time')
+    expect(time).toHaveAttribute('datetime', instant)
+    expect(time?.parentElement).toBe(work)
+    expect(work.querySelectorAll('time')).toHaveLength(1)
+  })
+
+  it('says that a part, equipment or activity is unknown instead of showing a piece of its id', () => {
+    const anchor = { activityId: '0b1f7c52-aaaa', boundary: 'end' as const }
+    const at = (kind: string, id: string) => ({ target: { kind, id }, requestId: id, id: `at-${id}` })
+    show({
+      operations: [
+        operation({ ...at('part', '1c2d3e4f-aaaa'), data: { anchor } }),
+        operation({ ...at('gear', '5a6b7c8d-aaaa'), data: {} }),
+      ],
+      section: 'operations',
+    })
+    expect(screen.getByText('Unbekanntes Teil')).toBeVisible()
+    expect(screen.getByText('Unbekannte Ausrüstung')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Aktivität' })).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/0b1f7c52|1c2d3e4f|5a6b7c8d/)
+  })
+
+  it('shows a reading with the name and unit of its series', () => {
+    const reading = operation({
+      kind: 'service',
+      data: { service: { point: { seriesId: 'tread', value: 3.5 } } },
+    })
+    const measurementSeries = {
+      tread: { key: 'tread', name: 'Profiltiefe', unit: 'mm', direction: 'decreasing' },
+    } as const
+    show({ operations: [reading], section: 'operations', measurementSeries })
+    expect(screen.getByText('Profiltiefe · 3,5 mm')).toBeVisible()
+  })
+
+  it('names the values an edit changed', () => {
+    const identity = (name: string, weightG: number) =>
+      ({ name, weightG, typeKey: 'bike.chain', condition: 'new' }) as unknown as WorkshopIdentity
+    const edit = operation({ kind: 'edit', data: { identity: identity('Neu', 250) } })
+    const same = operation({ id: 'same', requestId: 'same', kind: 'edit', data: { identity: identity('Neu', 250) } })
+    show({
+      operations: [edit, same],
+      section: 'operations',
+      view: { now: later, priorIdentities: { operation: identity('Alt', 250), same: identity('Neu', 250) } },
+    })
+    const facts = document.querySelector('[data-operation="operation"]')
+    expect(
+      within(facts as HTMLElement)
+        .getByText('Name')
+        .closest('div'),
+    ).toHaveTextContent('NameAlt→nachNeu')
+    expect(facts).not.toHaveTextContent('Gewicht')
+    expect(document.querySelector('[data-operation="same"]')).toHaveTextContent('Keine angezeigte Angabe geändert.')
+  })
+
+  it('names each part and place of a move once without its former place', () => {
+    show({
+      operations: [operation({ kind: 'move', data: { moves: [{ partId: target.id, gearId: gear.id }] } })],
+      section: 'operations',
+    })
+    expect(screen.getAllByText('Füllung #12')).toHaveLength(1)
+    expect(screen.getAllByText('Fahrrad')).toHaveLength(1)
+  })
+
+  it('says what happened to a rotation group', () => {
+    const rotation = (kind: string, group: object) =>
+      operation({
+        id: kind,
+        requestId: kind,
+        kind: 'rotation',
+        target: gear,
+        data: { rotation: { kind, group } } as unknown as WorkshopOperation['data'],
+      })
+    show({
+      operations: [
+        rotation('set', { id: 'g', name: 'Sommerketten', memberIds: [target.id] }),
+        rotation('dissolve', { id: 'g' }),
+      ],
+      section: 'operations',
+    })
+    expect(screen.getByText('Gruppe geändert · Sommerketten')).toBeVisible()
+    expect(screen.getByText('Ketten im Wechsel').parentElement).toHaveTextContent('Füllung')
+    expect(screen.getByText('Gruppe aufgelöst')).toBeVisible()
+  })
+
+  it('shows a transfer as one operation with references to both parts and its destination', () => {
+    const transfer = operation({
+      kind: 'move',
+      data: { moves: [{ partId: target.id }, { partId: parent.id, gearId: gear.id, slot: 'front' }] },
+    })
+    const onTargetSelect = vi.fn()
+    show({ operations: [transfer], onTargetSelect, positionLabel: () => 'Vorne' })
+    expect(screen.getAllByText('Montagewechsel')).toHaveLength(1)
+    expect(screen.getByText('Ausgebaut')).toBeTruthy()
+    expect(screen.getByText('Vorne')).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Fahrrad' })[0])
+    expect(onTargetSelect).toHaveBeenCalledWith(gear)
+  })
+})

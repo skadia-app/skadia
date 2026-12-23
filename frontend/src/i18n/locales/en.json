@@ -8207,6 +8207,7 @@
       }
     },
     "history": {
+      "title": "History",
       "actions": {
         "retroactive": "Add a past operation",
         "snapshot": "Show equipment at this time",
@@ -8239,6 +8240,8 @@
         "readingValue": "Reading · {{value}}",
         "stockCost": "Booked to stock",
         "mergedCosts": "Duplicate bookings were merged",
+        "empty": "No operations in this selection.",
+        "showMore": "Show {{count}} more",
         "movedTo": "to",
         "unchangedValues": "No displayed detail changed.",
         "rotation": {

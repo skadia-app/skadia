@@ -8207,6 +8207,7 @@
       }
     },
     "history": {
+      "title": "Historial",
       "actions": {
         "retroactive": "Registrar una operación pasada",
         "snapshot": "Mostrar el equipamiento en ese momento",
@@ -8239,6 +8240,8 @@
         "readingValue": "Medición · {{value}}",
         "stockCost": "Registrado en almacén",
         "mergedCosts": "Se han fusionado los apuntes duplicados",
+        "empty": "No hay operaciones en esta selección.",
+        "showMore": "Mostrar {{count}} más",
         "movedTo": "a",
         "unchangedValues": "No cambió ningún dato mostrado.",
         "rotation": {

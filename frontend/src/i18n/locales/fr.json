@@ -8207,6 +8207,7 @@
       }
     },
     "history": {
+      "title": "Historique",
       "actions": {
         "retroactive": "Consigner une opération passée",
         "snapshot": "Afficher l’équipement à cette date",
@@ -8239,6 +8240,8 @@
         "readingValue": "Mesure · {{value}}",
         "stockCost": "Comptabilisé en stock",
         "mergedCosts": "Les écritures en double ont été fusionnées",
+        "empty": "Aucune opération dans cette sélection.",
+        "showMore": "Afficher {{count}} de plus",
         "movedTo": "vers",
         "unchangedValues": "Aucune information affichée n’a changé.",
         "rotation": {
