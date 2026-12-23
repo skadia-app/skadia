@@ -1,4 +1,4 @@
-import type { WorkshopOperation } from '@/api/workshop'
+import type { WorkshopExchange, WorkshopMetric, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
 import { chronological } from './historyModel'
 
 /** Entries recorded together for one instant: a change with its new part, cost and work. */
@@ -7,9 +7,13 @@ export interface HistoryEvent {
   at: string
   /** The entry that names the event comes first. */
   operations: WorkshopOperation[]
+  exchanges: WorkshopExchange[]
+  /** The entries whose moves the exchanges describe. */
+  moved: ReadonlySet<string>
 }
 
 export interface HistoryRelations {
+  exchanges?: Record<string, WorkshopExchange[]>
   batches?: Record<string, string>
 }
 
@@ -36,10 +40,52 @@ export function historyEvents(operations: readonly WorkshopOperation[], relation
     .sort(([, a], [, b]) => chronological(latest(b), latest(a)))
     .map(([key, entries]) => {
       const sorted = [...entries].sort((a, b) => rank(a) - rank(b) || chronological(a, b))
-      return { key, at: sorted[0].at, operations: sorted }
+      return {
+        key,
+        at: sorted[0].at,
+        operations: sorted,
+        exchanges: sorted.flatMap(operation => relations.exchanges?.[operation.id] ?? []),
+        moved: new Set(sorted.flatMap(({ id }) => (relations.exchanges?.[id]?.length ? [id] : []))),
+      }
     })
 }
 
 function latest(operations: readonly WorkshopOperation[]) {
   return operations.reduce((last, operation) => (chronological(last, operation) < 0 ? operation : last))
+}
+
+/** The entries that add to the old and new part: neither the bare move nor the creation of a moved part does. */
+export function eventFacts({ operations, exchanges, moved }: HistoryEvent) {
+  const parts = new Set(exchanges.flatMap(item => [item.removedPartId, item.mountedPartId]))
+  return operations.filter(({ id, kind, target, data }) =>
+    moved.has(id)
+      ? data?.reason || data?.anchor || data?.actions?.length
+      : !((kind === 'create' || kind === 'edit') && parts.has(target.id)),
+  )
+}
+
+/** A change at one place; `to` is where the same part went when it only changed its place. */
+export type PlaceChange = WorkshopExchange & { to?: WorkshopExchange }
+
+/** Joins a part that left one place and came to another in the same change into one line from there to here. */
+export function joinTransfers(exchanges: readonly WorkshopExchange[]): PlaceChange[] {
+  const arrival = (item: WorkshopExchange) =>
+    item.removedPartId && !item.mountedPartId
+      ? exchanges.find(other => !other.removedPartId && other.mountedPartId === item.removedPartId)
+      : undefined
+  const joined = new Set(exchanges.map(arrival))
+  return exchanges.filter(item => !joined.has(item)).map(item => ({ ...item, to: arrival(item) }))
+}
+
+export function exchangeTitle(exchanges: readonly WorkshopExchange[]) {
+  if (exchanges.some(item => item.removedPartId && item.mountedPartId)) return 'workshop.history.event.swap'
+  if (exchanges.every(item => item.mountedPartId)) return 'workshop.history.event.mounting'
+  if (exchanges.every(item => item.removedPartId)) return 'workshop.history.event.removal'
+  return 'workshop.changes.kinds.move'
+}
+
+/** The first metric with a value, so equipment without distances shows its time or uses. */
+export function leadingMetric(totals?: WorkshopTotals): WorkshopMetric | undefined {
+  const metrics = (['distance_m', 'moving_time_s', 'activity_count'] as const).filter(metric => totals?.[metric])
+  return metrics.find(metric => (totals?.[metric]?.value ?? 0) > 0) ?? metrics[0]
 }

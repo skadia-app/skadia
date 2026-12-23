@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WorkshopIdentity, WorkshopOperation } from '@/api/workshop'
+import type { WorkshopIdentity, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
 import type { WorkshopHistoryProps } from './types'
 import { WorkshopHistory } from './WorkshopHistory'
 import { MemoryRouter, useLocation } from 'react-router-dom'
@@ -142,6 +142,25 @@ describe('Workshop history', () => {
     expect(document.querySelector('[data-operation="same"]')).toHaveTextContent('Keine angezeigte Angabe geändert.')
   })
 
+  it('shows a part moved between two places as one line from there to here', () => {
+    const move = operation({
+      kind: 'move',
+      data: { moves: [{ partId: target.id, gearId: 'other', slot: 'front' }] },
+    })
+    const exchanges = {
+      operation: [
+        { gearId: gear.id, slot: 'rear', removedPartId: target.id },
+        { gearId: 'other', slot: 'front', mountedPartId: target.id },
+      ],
+    }
+    const view = { now: later, exchanges }
+    const names = { rows: [...rows, { target: { kind: 'gear', id: 'other' }, name: 'Zweitrad' }] }
+    show({ ...names, operations: [move], section: 'operations', view })
+    const line = () => screen.getByText('nach').closest('li')
+    expect(line()).toHaveTextContent('Füllung #12Fahrradrear→nachZweitradfront')
+    expect(document.body).not.toHaveTextContent('Ausgebaut')
+  })
+
   it('names each part and place of a move once without its former place', () => {
     show({
       operations: [operation({ kind: 'move', data: { moves: [{ partId: target.id, gearId: gear.id }] } })],
@@ -246,6 +265,76 @@ describe('Workshop history', () => {
     expect(screen.getByText('Vorne')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: 'Fahrrad' })[0])
     expect(onTargetSelect).toHaveBeenCalledWith(gear)
+  })
+
+  it('shows a replacement as one event with both parts, its readings and activities, and the entries in its details', () => {
+    const chain = { kind: 'part', id: 'new-chain' }
+    const batch = { requestId: 'swap', at: later }
+    const swap = operation({
+      ...batch,
+      id: 'swap',
+      kind: 'move',
+      order: 2,
+      supersedes: 'first-version',
+      target: chain,
+      data: { moves: [{ partId: target.id }, { partId: chain.id, gearId: gear.id, slot: 'chain' }] },
+    })
+    const created = operation({ ...batch, id: 'created', kind: 'create', target: chain, data: {}, final: true })
+    const paid = operation({
+      ...batch,
+      id: 'paid',
+      kind: 'cost',
+      order: 3,
+      target: chain,
+      data: { cost: { posting: { kind: 'purchase', state: 'booked', amount: '30', currency: 'EUR' } } },
+    })
+    // The same instant alone does not make it the same change.
+    const other = operation({ id: 'other', requestId: 'other', at: later, order: 4, kind: 'status', data: {} })
+    const reading = (value: number) => ({ distance_m: { value, minimum: value, certainty: 'exact' } }) as WorkshopTotals
+    show({
+      section: 'operations',
+      operations: [created, swap, paid, other],
+      rows: [...rows, { target: chain, name: 'Neue Kette' }],
+      positionLabel: () => 'Kette vorn',
+      activityLabel: id => ({ 'ride-1': 'Morgenrunde', 'ride-2': 'Abendrunde' })[id],
+      view: {
+        now: later,
+        exchanges: {
+          swap: [
+            {
+              gearId: gear.id,
+              slot: 'chain',
+              removedPartId: target.id,
+              mountedPartId: chain.id,
+              removedSince: instant,
+              removedTotals: reading(1_200_000),
+              gearTotals: reading(5_400_000),
+              before: { activityId: 'ride-1', startedAt: instant },
+              after: { activityId: 'ride-2', startedAt: later },
+            },
+          ],
+        },
+      },
+    })
+    expect(document.querySelectorAll('[data-event]')).toHaveLength(2)
+    const event = document.querySelector('[data-operation="swap"]')?.closest('[data-event]') as HTMLElement
+    expect(within(event).getByText('Wechsel')).toBeTruthy()
+    const text = event.textContent ?? ''
+    expect(text).toMatch(/Füllung #12→ersetzt durchNeue Kette/)
+    expect(text).toMatch(/seit 01\.05\.2025 · 1\.200/)
+    expect(text).toMatch(/Gesamtstand Fahrrad · 5\.400/)
+    expect(text).toMatch(/Letzte Aktivität davorMorgenrunde/)
+    expect(text).toMatch(/Erste Aktivität danachAbendrunde/)
+    expect(text).toContain('30,00')
+    const details = event.querySelector('details') as HTMLElement
+    expect(within(details).getByText('Korrigiert')).toBeTruthy()
+    expect(within(details).getAllByText(/^\d\. Eintrag zu dieser Uhrzeit$/)).toHaveLength(3)
+    expect(within(details).getAllByRole('button', { name: 'Stornieren' })).toHaveLength(2)
+    details.remove()
+    expect(event.textContent).not.toMatch(/zu dieser Uhrzeit|Korrigiert|Stornieren|Anlage/)
+    // The activity opens inside the app, without loading the page again.
+    fireEvent.click(within(event).getByRole('link', { name: 'Morgenrunde' }))
+    expect(screen.getByTestId('page').textContent).toBe('/activities/ride-1')
   })
 
   it('keeps a corrected entry in the event it was recorded with and opens the event for a linked entry', () => {

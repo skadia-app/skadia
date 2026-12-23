@@ -25,7 +25,8 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
   const operationList = useRef<HTMLUListElement>(null)
   const focusedNode = useRef<HTMLElement | null>(null)
-  const events = historyEvents(operations, { batches: view.batches })
+  const relations = { exchanges: view.exchanges, batches: view.batches }
+  const events = historyEvents(operations, relations)
 
   function changeEditor(next: HistoryEdit | null) {
     setEditor(next)

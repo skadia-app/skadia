@@ -3,12 +3,13 @@ import { useTranslation } from 'react-i18next'
 import type { WorkshopOperation } from '@/api/workshop'
 import { formatChangeInstant } from '../dates'
 import { linkClass, mutedClass } from '../controls'
+import { ExchangeList } from './ExchangeList'
 import { HistoryOperationFacts, OperationIcon, OperationTitle, OperationTarget, type FactProps } from './HistoryFacts'
-import type { HistoryEvent } from './historyEvents'
+import { eventFacts, exchangeTitle, joinTransfers, type HistoryEvent } from './historyEvents'
 import { historyEditability } from './historyModel'
 import type { HistoryEdit } from './types'
 
-// Some requests record many entries; the rest opens on request.
+// A change of a whole build lists many parts; the rest opens on request.
 const shownEntries = 4
 
 type EventProps = FactProps & {
@@ -21,6 +22,7 @@ type EventProps = FactProps & {
 export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProps) {
   const { t, i18n } = useTranslation()
   const { operations, at } = event
+  const exchanges = joinTransfers(event.exchanges)
   const lead = operations[0]
   const single = operations.length === 1
   const focused = !single && operations.some(operation => operation.id === focusId)
@@ -32,7 +34,8 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
     setFollowed(focusId)
     if (focused) setOpen(true)
   }
-  const hidden = all ? 0 : Math.max(0, operations.length - shownEntries)
+  const facts = eventFacts(event)
+  const hidden = all ? 0 : Math.max(0, exchanges.length - shownEntries) + Math.max(0, facts.length - shownEntries)
   const limit = all ? undefined : shownEntries
 
   return (
@@ -47,8 +50,22 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
         {formatChangeInstant(at, i18n.language, props.zone, { dayAtMidnight: true })}
       </time>
       <div className="col-start-2 min-w-0 space-y-2 text-sm sm:row-start-1">
-        {operations.slice(0, limit).map(operation => (
-          <HistoryOperationFacts key={operation.id} operation={operation} brief {...props} />
+        {exchanges.length > 0 && (
+          <div className="space-y-2">
+            <p className="font-semibold">
+              {lead.kind === 'move' ? t(exchangeTitle(event.exchanges)) : <OperationTitle operation={lead} />}
+            </p>
+            <ExchangeList exchanges={exchanges.slice(0, limit)} {...props} />
+          </div>
+        )}
+        {facts.slice(0, limit).map(operation => (
+          <HistoryOperationFacts
+            key={operation.id}
+            operation={operation}
+            brief
+            moved={event.moved.has(operation.id)}
+            {...props}
+          />
         ))}
         {hidden > 0 && (
           <button type="button" className={linkClass} onClick={() => setAll(true)}>
