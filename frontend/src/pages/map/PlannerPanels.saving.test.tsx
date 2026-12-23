@@ -87,6 +87,21 @@ describe('Saving in the route planner', () => {
     expect(screen.queryByText(/Speichere noch einmal/)).not.toBeInTheDocument()
   })
 
+  it('stores the profile of the router that calculated the route', async () => {
+    const route = makePlannedRoute({ id: 'known', routing_engine: 'brouter', profile: 'fastbike', is_commute: true })
+    const { server } = await renderPlanner({ saved: [route] })
+    await untilSavable()
+    await act(async () => void fireEvent.click(saveButton()))
+    await waitFor(() => expect(server.sent('PATCH')).toHaveLength(1))
+    expect(server.sent('PATCH')[0].body).toMatchObject({
+      routing_engine: 'brouter',
+      profile: 'fastbike',
+      is_commute: true,
+      is_indoor: false,
+      is_virtual: false,
+    })
+  })
+
   it.each(['new', 'existing'])('reports when saving a %s route fails', async kind => {
     const route = makePlannedRoute({ id: 'known', name: 'Seerunde' })
     const { server } = await renderPlanner(kind === 'new' ? { draft: route } : { saved: [route] })

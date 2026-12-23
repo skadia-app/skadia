@@ -161,6 +161,18 @@ describe('useRoutePlanner routing profile', () => {
     expect(result.current.segments[0].distance_m).toBe(5000)
   })
 
+  it.each([
+    ['fastbike', 'fastbike'],
+    ['my-own-profile', 'my-own-profile'],
+    // Earlier versions stored the profile of the built-in router.
+    ['hiking', 'hiking-mountain'],
+    ['road', 'fastbike'],
+  ])('opens a BRouter route stored with the profile %s with %s', async (stored, expected) => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    act(() => result.current.loadRoute(makeTestRoute({ routing_engine: 'brouter', profile: stored })))
+    expect(result.current.brouterProfile).toBe(expected)
+  })
+
   it('plans and saves with BRouter when the built-in router is unavailable', async () => {
     const routesMod = await import('@/api/routes')
     const { getCapabilities, getProfileDefaults: fetchProfileDefaults } = routesMod
@@ -234,6 +246,7 @@ describe('useRoutePlanner routing profile', () => {
         expect.objectContaining({
           name: 'BRouter Route',
           routing_engine: 'brouter',
+          profile: 'hiking-mountain',
         }),
       )
 

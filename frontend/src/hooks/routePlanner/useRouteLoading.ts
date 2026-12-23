@@ -25,7 +25,7 @@ import { savedProfileOf } from './legElevations'
 import { openLegs, withMissingElevations, withReplacedSegments } from './legWork'
 import { hasElevations } from './routeAxis'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
-import { profileNameForRoute } from './profileNames'
+import { brouterProfileForRoute, profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
 import { NO_SAVED_ROUTE, savedRouteState, sportOf, type PlannerActions, type RoutePlannerState } from './state'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
@@ -39,6 +39,7 @@ function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: b
     waypoints: route.waypoints,
     segments: route.segments,
     profileConfig: { profile: profileNameForRoute(route) },
+    brouterProfile: brouterProfileForRoute(route) ?? state.brouterProfile,
     pendingLegs: {},
     failedLegs: {},
     calculationError: null,

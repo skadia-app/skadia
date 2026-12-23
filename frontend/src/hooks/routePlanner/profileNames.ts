@@ -25,6 +25,20 @@ export function profileNameForRoute(route: Pick<PlannedRoute, 'profile' | 'sport
   return 'trekking'
 }
 
+/** Built-in profiles that BRouter offers under another name. The others have the same name in both routers. */
+const BROUTER_NAMES: Partial<Record<string, string>> = { hiking: 'hiking-mountain', road: 'fastbike' }
+
+/**
+ * BRouter profile of a route stored with BRouter. Earlier versions stored the
+ * profile chosen for the built-in router instead, which cannot be told apart
+ * if both routers have one of that name.
+ */
+export function brouterProfileForRoute(route: Pick<PlannedRoute, 'profile' | 'routing_engine'>): string | null {
+  const stored = route.profile?.trim()
+  if (route.routing_engine !== 'brouter' || !stored) return null
+  return BROUTER_NAMES[stored] ?? stored
+}
+
 /** The profile last used in this browser. */
 export function readStoredProfile(): ProfileKey {
   try {

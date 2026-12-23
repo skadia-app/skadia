@@ -56,7 +56,7 @@ export interface PlannedRoute {
   is_virtual?: boolean
   is_commute?: boolean
   difficulty?: string | null
-  profile: string // BRouter profile
+  profile: string // Profile of the router in routing_engine
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]
   total_distance_m?: number

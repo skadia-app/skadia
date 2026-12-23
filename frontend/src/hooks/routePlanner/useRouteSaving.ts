@@ -24,7 +24,7 @@ function routePayload(state: RoutePlannerState): Partial<PlannedRoute> | null {
     waypoints: state.waypoints,
     segments: state.segments,
     geometry_geojson: JSON.stringify({ type: 'LineString', coordinates }),
-    profile: state.profileConfig.profile,
+    profile: state.routingEngine === 'brouter' ? state.brouterProfile : state.profileConfig.profile,
     sport_type: state.sportType,
     sub_type: state.subType,
     is_electric: state.isElectric,
