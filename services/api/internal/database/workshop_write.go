@@ -599,6 +599,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		return preview, p, ErrWorkshopStale
 	}
 	var err error
+	recorded := s.catalog
 	refs := workshopReferences{}
 	history := slices.Clone(s.history)
 	var sequence int64
@@ -660,7 +661,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 			}
 		}
 		switch op.Kind {
-		case "move", "service", "rotation":
+		case "move", "catalog", "service", "rotation":
 			e, err := workshop.DecodeEffects(op)
 			if err != nil || e.LimitsElapsedTime() {
 				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
@@ -669,6 +670,12 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 				if len(m.Positions) > 0 {
 					return preview, p, invalidWorkshop(WorkshopInvalidData, nil)
 				}
+			}
+			if op.Kind != "catalog" {
+				break
+			}
+			if s.catalog, err = resolveGearCatalog(s.base, e.Catalog); err != nil {
+				return preview, p, invalidWorkshop(WorkshopInvalidData, err)
 			}
 		}
 		preview.Operations = append(preview.Operations, op)
@@ -685,6 +692,14 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	s.addAssemblyIssues(&preview, p)
 	applyEffectiveOrder(preview.Operations, p)
 	preview.Issues = append(preview.Issues, s.catalogIssues(p, preview.Operations)...)
+	next, err := resolveGearCatalog(s.base, p.Catalog)
+	if err != nil {
+		return preview, p, invalidWorkshop(WorkshopInvalidData, err)
+	}
+	for _, use := range p.FieldsInUse(recorded, next) {
+		preview.Issues = append(preview.Issues, WorkshopIssue{Key: workshop.CodeFieldInUse + ":" + use.Field, Code: workshop.CodeFieldInUse,
+			Target: use.Target, Severity: WorkshopBlocking, Scope: WorkshopIssueChange, Parameters: map[string]any{"field": use.Field}})
+	}
 	notMounted, err := unmountedRemovals(p, preview.Operations)
 	if err != nil {
 		return preview, p, err
