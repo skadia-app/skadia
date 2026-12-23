@@ -7031,6 +7031,8 @@
         "editNamed": "{{name}}: Buchung bearbeiten",
         "moreNamed": "{{name}}: weitere Aktionen",
         "create": "Buchung erfassen",
+        "bookReceipt": "Als Ausgabe buchen",
+        "evidence": "Als Nachweis verknüpfen",
         "reviewPosting": "Buchung prüfen",
         "changeSplit": "Aufteilung ändern",
         "merge": "Dubletten zusammenführen",

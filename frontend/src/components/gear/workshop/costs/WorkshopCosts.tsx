@@ -15,7 +15,7 @@ import { useCurrentUserId } from '@/providers/UserProvider'
 import { compareChangeInstants } from '../changeTimeValue'
 import { CostNames } from './costNames'
 import { inputClass, linkClass, mutedClass, primaryClass } from '../controls'
-import { exactDuplicate, MergeDuplicate, ReversePosting } from './CostDecisions'
+import { AttachEvidence, exactDuplicate, MergeDuplicate, ReversePosting } from './CostDecisions'
 import {
   breakdownOf,
   categoryTotal,
@@ -37,7 +37,8 @@ import { Loading } from '../readState'
 import { useTimeRecords } from '../useTimeRecords'
 
 type Editor =
-  | { kind: 'posting'; posting?: CostPosting }
+  | { kind: 'posting'; posting?: CostPosting; receiptId?: string }
+  | { kind: 'evidence'; receiptId: string }
   | { kind: 'reverse'; posting: CostPosting }
   | { kind: 'duplicate'; posting: CostPosting }
 
@@ -58,7 +59,7 @@ export function WorkshopCosts(props: WorkshopCostsProps) {
 }
 
 function CostsPanel(props: WorkshopCostsProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [filter, setFilter] = useState<CostKind | 'all'>('all')
   const [editor, setEditor] = useState<Editor | null>(null)
   const { costs, rows, documents, query, zone, onTargetSelect, allCosts } = props
@@ -67,6 +68,15 @@ function CostsPanel(props: WorkshopCostsProps) {
   const listed = [...postings, ...undated]
   const ledger = allCosts ?? costs
   const related = (costs?.relatedPurchases ?? []).filter(posting => !listed.some(item => item.id === posting.id))
+  const relevantIds = new Set([...listed, ...related].flatMap(item => item.receiptIds ?? []))
+  for (const issue of costs?.issues ?? []) if (issue.receiptId) relevantIds.add(issue.receiptId)
+  for (const document of documents ?? []) {
+    if ((!query.gear && !query.part) || document.gear_id === query.gear || document.component_id === query.part) {
+      if (document.doc_type === 'receipt' || document.doc_type === 'invoice') relevantIds.add(document.id)
+    }
+  }
+  if (!query.gear && !query.part) for (const receipt of costs?.receipts ?? []) relevantIds.add(receipt.id)
+  const receipts = [...relevantIds].sort()
   const visible = postings.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const visibleUndated = undated.filter(item => filter === 'all' || item.kind === filter).sort(byBookingDate)
   const listProps = { rows, documents, zone, onTargetSelect, receipts: ledger?.receipts }
@@ -170,6 +180,50 @@ function CostsPanel(props: WorkshopCostsProps) {
           <p className={mutedClass}>{t('workshop.costs.postings.relatedHelp')}</p>
           {related.some(withoutCurrency) && <p className={mutedClass}>{t('workshop.costs.postings.legacyAmount')}</p>}
           <PostingTable postings={[...related].sort(byBookingDate)} related {...tableProps} />
+        </section>
+      )}
+      {!!costs && !!receipts.length && (
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">{t('workshop.costs.receipts.title')}</h4>
+          <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
+            {receipts.map(id => {
+              const receipt = ledger?.receipts?.find(item => item.id === id)
+              const attached = ledger?.postings?.filter(posting => posting.receiptIds?.includes(id)) ?? []
+              const charged = attached.some(posting => posting.state === 'booked')
+              return (
+                <li key={id} className="flex flex-wrap items-start justify-between gap-3 py-2">
+                  <div className="min-w-0 space-y-1">
+                    <ReceiptLinks ids={[id]} documents={documents} receipts={ledger?.receipts} />
+                    {receipt?.amount && (
+                      <p className={mutedClass}>{formatCostAmount(receipt.amount, receipt.currency, i18n.language)}</p>
+                    )}
+                    {receipt?.ambiguous && <p className={mutedClass}>{t('workshop.costs.issues.ambiguousReceipt')}</p>}
+                    {receipt?.split && <p className={mutedClass}>{t('workshop.costs.receipts.split')}</p>}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {ledger && !receipt?.split && !receipt?.deleted && (
+                      <button
+                        type="button"
+                        className={linkClass}
+                        onClick={() => setEditor({ kind: 'evidence', receiptId: id })}
+                      >
+                        {t('workshop.costs.actions.evidence')}
+                      </button>
+                    )}
+                    {!charged && !receipt?.deleted && (
+                      <button
+                        type="button"
+                        className={linkClass}
+                        onClick={() => setEditor({ kind: 'posting', receiptId: id })}
+                      >
+                        {t('workshop.costs.actions.bookReceipt')}
+                      </button>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
         </section>
       )}
       {editor &&
@@ -372,7 +426,12 @@ function CostDialog({ editor, props, onClose }: { editor: Editor; props: Worksho
 
   return (
     <WorkshopDialog title={t(`workshop.costs.editor.${editor.kind}`)} onClose={onClose}>
-      {editor.kind === 'posting' && <PostingEditor {...props} {...records} {...actions} posting={editor.posting} />}
+      {editor.kind === 'posting' && (
+        <PostingEditor {...props} {...records} {...actions} posting={editor.posting} receiptId={editor.receiptId} />
+      )}
+      {editor.kind === 'evidence' && ledger && (
+        <AttachEvidence {...props} {...actions} ledger={ledger} receiptId={editor.receiptId} />
+      )}
       {editor.kind === 'reverse' && (
         <ReversePosting {...props} {...actions} posting={editor.posting} receipts={ledger?.receipts} />
       )}

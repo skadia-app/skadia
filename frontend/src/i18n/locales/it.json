@@ -7031,6 +7031,8 @@
         "editNamed": "{{name}}: modifica registrazione",
         "moreNamed": "{{name}}: altre azioni",
         "create": "Aggiungi registrazione",
+        "bookReceipt": "Registra come spesa",
+        "evidence": "Collega come giustificativo",
         "reviewPosting": "Controlla la registrazione",
         "changeSplit": "Modifica la ripartizione",
         "merge": "Unisci i duplicati",

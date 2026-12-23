@@ -7031,6 +7031,8 @@
         "editNamed": "{{name}} : modifier l’écriture",
         "moreNamed": "{{name}} : autres actions",
         "create": "Enregistrer une écriture",
+        "bookReceipt": "Comptabiliser comme dépense",
+        "evidence": "Lier comme justificatif",
         "reviewPosting": "Vérifier l’écriture",
         "changeSplit": "Modifier la répartition",
         "merge": "Fusionner les doublons",

@@ -7031,6 +7031,8 @@
         "editNamed": "{{name}}: editar apunte",
         "moreNamed": "{{name}}: más acciones",
         "create": "Registrar apunte",
+        "bookReceipt": "Registrar como gasto",
+        "evidence": "Vincular como justificante",
         "reviewPosting": "Revisar apunte",
         "changeSplit": "Cambiar la división",
         "merge": "Fusionar duplicados",

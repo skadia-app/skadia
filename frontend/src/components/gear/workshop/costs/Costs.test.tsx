@@ -511,6 +511,42 @@ describe('Workshop cost allocations and reports', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
 
+  it('keeps the amount of a booking whose receipt was deleted and names the receipt as deleted', () => {
+    const booked: CostPosting = {
+      id: 'p-deleted',
+      kind: 'service',
+      state: 'booked',
+      target,
+      payerGearId: 'bike',
+      at,
+      amount: '60',
+      currency: 'EUR',
+      receiptIds: ['invoice-60'],
+    }
+    const costs = { ...base, postings: [booked], receipts: [{ ...receipt, deleted: true }] }
+    show(<WorkshopCosts costs={costs} rows={rows} zone="Europe/Berlin" query={{}} onReview={review} />)
+    expect(screen.getAllByText('60,00 €').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Beleg gelöscht').length).toBeGreaterThan(0)
+    // Nothing to download, book or attach for a receipt that no longer exists.
+    expect(screen.queryByRole('button', { name: /Beleg invoice-/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Als Nachweis verknüpfen' })).toBeNull()
+    cleanup()
+    // The same receipt while its file exists, named by the title the server sends.
+    show(
+      <WorkshopCosts
+        costs={{ ...costs, receipts: [{ ...receipt, title: 'Fork service invoice' }] }}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{}}
+        onReview={review}
+      />,
+    )
+    expect(screen.queryByText('Beleg gelöscht')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Als Nachweis verknüpfen' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Fork service invoice' }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: /Beleg invoice-/ })).toBeNull()
+  })
+
   it('names the receipts of a preview by the titles the preview sends', () => {
     const linked: CostPosting = {
       id: 'p-linked',
