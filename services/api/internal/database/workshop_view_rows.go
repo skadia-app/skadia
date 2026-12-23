@@ -96,6 +96,7 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		Now: now, View: q.View, Mount: q.Mount, Section: q.Section,
 		Items: []WorkshopRow{}, Positions: []string{}, TypeGroups: []string{}, Intervals: []WorkshopInterval{},
 		Operations: []workshop.Operation{}, Evidence: []WorkshopEvidence{},
+		Conflicts: []workshop.AssignmentConflict{}, LegacyConflicts: []workshop.LegacyConflict{},
 	}
 	if err = v.dates(q); err != nil {
 		return empty, err
@@ -155,6 +156,7 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 	if err := x.readings(); err != nil {
 		return empty, err
 	}
+	x.conflicts()
 	if x.more {
 		v.NextCursor, err = s.cursor(q, offset+q.Limit)
 		if err != nil {

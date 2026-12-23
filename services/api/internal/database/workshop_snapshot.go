@@ -32,6 +32,7 @@ type WorkshopItem struct {
 }
 
 type workshopSnapshot struct {
+	proposals   []WorkshopProposal
 	base        gear.GearSchema
 	catalog     gear.AccountCatalog
 	owner       string
@@ -54,6 +55,15 @@ func (s *workshopSnapshot) resolve(kind, id string) (string, error) {
 		return "", ErrWorkshopTarget
 	}
 	return id, nil
+}
+
+func loadWorkshopSnapshot(ctx context.Context, q Querier, userID string) (*workshopSnapshot, error) {
+	s, err := loadWorkshopEvidence(ctx, q, userID)
+	if err != nil {
+		return nil, err
+	}
+	s.proposals, err = loadAssignmentProposals(ctx, q, userID, s.projection)
+	return s, err
 }
 
 // Read-only maintenance consumers need the confirmed history and usage,

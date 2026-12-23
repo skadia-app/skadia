@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
@@ -34,6 +36,7 @@ type WorkshopQuery struct {
 type WorkshopView struct {
 	Audit          []workshop.Operation `json:"audit"`
 	RedirectedFrom string               `json:"redirectedFrom,omitempty"`
+	Proposals      []WorkshopProposal   `json:"proposals"`
 	Revision       string               `json:"revision"`
 	Zone           string               `json:"zone"`
 	Activated      bool                 `json:"activated"`
@@ -67,18 +70,27 @@ type WorkshopView struct {
 	// MeasurementSeries describes the series that readings among Operations
 	// and Audit belong to, by series ID.
 	MeasurementSeries map[string]workshop.SeriesDefinition `json:"measurementSeries,omitempty"`
-	IntervalTotals    WorkshopTotals                       `json:"intervalTotals,omitempty"`
-	Evidence          []WorkshopEvidence                   `json:"evidence"`
-	Counts            WorkshopCounts                       `json:"counts"`
-	NextCursor        string                               `json:"nextCursor,omitempty"`
+	// ActivityTitles labels the activities that Operations and Audit anchor
+	// to or review, the first activities Evidence names and those around
+	// Exchanges, by ID; untitled activities are left out.
+	ActivityTitles  map[string]string             `json:"activityTitles,omitempty"`
+	IntervalTotals  WorkshopTotals                `json:"intervalTotals,omitempty"`
+	Evidence        []WorkshopEvidence            `json:"evidence"`
+	Conflicts       []workshop.AssignmentConflict `json:"conflicts"`
+	LegacyConflicts []workshop.LegacyConflict     `json:"legacyConflicts"`
+	Counts          WorkshopCounts                `json:"counts"`
+	NextCursor      string                        `json:"nextCursor,omitempty"`
 }
 
 type WorkshopCounts struct {
-	Audit      int `json:"audit"`
-	Items      int `json:"items"`
-	Intervals  int `json:"intervals"`
-	Operations int `json:"operations"`
-	Evidence   int `json:"evidence"`
+	Audit           int `json:"audit"`
+	Proposals       int `json:"proposals"`
+	Items           int `json:"items"`
+	Intervals       int `json:"intervals"`
+	Operations      int `json:"operations"`
+	Evidence        int `json:"evidence"`
+	Conflicts       int `json:"conflicts"`
+	LegacyConflicts int `json:"legacyConflicts"`
 	// Reviews counts, among Items, the entries that wait for a decision: an
 	// unconfirmed proposal, or equipment whose type is no equipment type.
 	Reviews int `json:"reviews"`
@@ -164,6 +176,7 @@ type WorkshopEvidence struct {
 	GearID           string                               `json:"gearId"`
 	Position         string                               `json:"position,omitempty"`
 	ActivityID       string                               `json:"activityId"`
+	ActivityTitle    string                               `json:"activityTitle,omitempty"`
 	FirstActivityID  string                               `json:"firstActivityId,omitempty"`
 	SessionID        string                               `json:"sessionId"`
 	EndedAt          time.Time                            `json:"endedAt,omitzero"`
@@ -180,7 +193,7 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 		return WorkshopView{}, err
 	}
 	defer tx.Rollback(ctx)
-	s, err := loadWorkshopEvidence(ctx, tx, userID)
+	s, err := loadWorkshopSnapshot(ctx, tx, userID)
 	if err != nil {
 		return WorkshopView{}, err
 	}
@@ -190,6 +203,26 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 	v, err := s.view(q, time.Now().UTC())
 	if err != nil {
 		return WorkshopView{}, err
+	}
+	ids := make([]string, len(v.Evidence))
+	for i, e := range v.Evidence {
+		ids[i] = e.ActivityID
+	}
+	referenced := workshopReferencedActivities(v)
+	titles, err := loadWorkshopActivityTitles(ctx, tx, userID, slices.Concat(ids, referenced))
+	if err != nil {
+		return WorkshopView{}, err
+	}
+	for i, e := range v.Evidence {
+		v.Evidence[i].ActivityTitle = titles[e.ActivityID]
+	}
+	for _, id := range referenced {
+		if title := titles[id]; title != "" {
+			if v.ActivityTitles == nil {
+				v.ActivityTitles = map[string]string{}
+			}
+			v.ActivityTitles[id] = title
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return WorkshopView{}, err
@@ -201,6 +234,77 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 // by their cancellation.
 func (v WorkshopView) entries() []workshop.Operation {
 	return slices.Concat(v.Operations, v.Audit, slices.Collect(maps.Values(v.Cancelled)))
+}
+
+// workshopReferencedActivities lists the activities a view names besides
+// its evidence rows: the anchors and review decisions of its operations, the
+// first activity of a counted evidence row and those around an exchange.
+func workshopReferencedActivities(v WorkshopView) []string {
+	var ids []string
+	for _, op := range v.entries() {
+		var data struct {
+			Anchor *workshop.ActivityAnchor `json:"anchor"`
+			Review *workshop.ReviewDecision `json:"review"`
+		}
+		if len(op.Data) == 0 || json.Unmarshal(op.Data, &data) != nil {
+			continue
+		}
+		if data.Anchor != nil {
+			ids = append(ids, data.Anchor.ActivityID)
+		}
+		if data.Review != nil {
+			ids = append(ids, data.Review.ActivityID)
+		}
+	}
+	for _, e := range v.Evidence {
+		if e.FirstActivityID != "" {
+			ids = append(ids, e.FirstActivityID)
+		}
+	}
+	for _, list := range v.Exchanges {
+		for _, e := range list {
+			for _, ref := range []*WorkshopActivityRef{e.Before, e.After} {
+				if ref != nil {
+					ids = append(ids, ref.ActivityID)
+				}
+			}
+		}
+	}
+	return ids
+}
+
+// loadWorkshopActivityTitles reads the display titles of the owner's
+// activities on one page of evidence or impact. Titles only label rows;
+// they are not part of any preview digest.
+func loadWorkshopActivityTitles(ctx context.Context, q Querier, userID string, ids []string) (map[string]string, error) {
+	titles := map[string]string{}
+	var valid []string
+	for _, id := range ids {
+		if _, err := uuid.Parse(id); err == nil {
+			valid = append(valid, id)
+		}
+	}
+	slices.Sort(valid)
+	valid = slices.Compact(valid)
+	if len(valid) == 0 {
+		return titles, nil
+	}
+	rows, err := q.Query(ctx, `SELECT a.id::text,coalesce(`+ActivityDisplayTitleSQL("a")+`,'')
+ FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, valid)
+	if err != nil {
+		return nil, fmt.Errorf("read workshop activity titles: %w", err)
+	}
+	for rows.Next() {
+		var id, title string
+		if err := rows.Scan(&id, &title); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if title != "" {
+			titles[id] = title
+		}
+	}
+	return titles, rows.Err()
 }
 
 // One query per view picks the earliest photo of every gear and part. A
@@ -257,7 +361,7 @@ func (q *WorkshopQuery) normalize() error {
 		}
 	}
 	if !slices.Contains([]string{"inventory", "equipment", "part", "compare", "history"}, q.View) ||
-		!slices.Contains([]string{"items", "intervals", "operations", "audit", "evidence"}, q.Section) ||
+		!slices.Contains([]string{"items", "intervals", "operations", "audit", "evidence", "conflicts", "legacyConflicts", "proposals"}, q.Section) ||
 		!slices.Contains([]string{"all", "current", "period", "former", "asOf", "presumed"}, q.Mount) ||
 		q.Mount == "presumed" && q.View != "equipment" ||
 		!slices.Contains([]string{"", workshop.GearTarget, workshop.PartTarget}, q.Kind) ||

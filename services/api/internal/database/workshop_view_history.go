@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"time"
@@ -90,6 +91,107 @@ func (x *workshopSelection) evidence() error {
 		}
 	}
 	return nil
+}
+
+func (x *workshopSelection) conflicts() {
+	q, v := x.q, x.v
+	v.Proposals = []WorkshopProposal{}
+	for _, r := range x.proposals {
+		if q.Part != "" || q.Gear != "" && q.Gear != r.GearID || q.Activity != "" && q.Activity != r.ActivityID {
+			continue
+		}
+		if x.include("proposals", &v.Counts.Proposals) {
+			v.Proposals = append(v.Proposals, r)
+		}
+	}
+	for _, c := range x.usage.conflicts {
+		if !x.matchGear(c.GearID) || !v.Range.Contains(c.StartedAt) {
+			continue
+		}
+		if q.Part != "" {
+			loc := x.location(workshopPart(q.Part), c.StartedAt)
+			if c.GearID != loc.GearID || q.Position != "" && q.Position != loc.Position {
+				continue
+			}
+		}
+		if x.include("conflicts", &v.Counts.Conflicts) {
+			v.Conflicts = append(v.Conflicts, c)
+		}
+	}
+	if x.projection.Legacy == nil {
+		return
+	}
+	review := x.projection.NewLegacyReview(x.usage.index, x.usage.conflicts)
+	for _, c := range slices.Concat(x.projection.Legacy.Conflicts, x.projection.Services.Conflicts) {
+		if !x.legacyOpen(review, c) {
+			continue
+		}
+		if q.Part != "" && c.Target != workshopPart(q.Part) {
+			continue
+		}
+		if q.Gear != "" && c.Target != workshopGear(q.Gear) && !x.selected[c.Target] {
+			continue
+		}
+		if x.include("legacyConflicts", &v.Counts.LegacyConflicts) {
+			v.LegacyConflicts = append(v.LegacyConflicts, review.Described(c))
+		}
+	}
+	for _, c := range x.unplacedPositions() {
+		if q.Part != "" && c.Target != workshopPart(q.Part) || q.Gear != "" && c.Target != workshopGear(q.Gear) {
+			continue
+		}
+		if x.include("legacyConflicts", &v.Counts.LegacyConflicts) {
+			v.LegacyConflicts = append(v.LegacyConflicts, c.Described())
+		}
+	}
+}
+
+// legacyOpen reports whether a review point still needs the user. A deleted
+// receipt has nothing left to sort, and an unconfirmed item ends with its
+// confirmation or removal. The history answers the others.
+func (x *workshopSelection) legacyOpen(review *workshop.LegacyReview, c workshop.LegacyConflict) bool {
+	switch c.Code {
+	case "unconfirmed_item":
+		return x.byTarget[c.Target].Review == workshop.ReviewPending
+	}
+	return review.Open(c)
+}
+
+// unplacedPositions lists gear, or an assembly in storage, whose layout has
+// a place for mounted parts that hold none yet. The takeover placed every
+// part its evidence decided; the rest wait for the user, in a single review
+// point per gear that ends once each part has its position. A part whose
+// type the layout has no position for is not listed: no position could
+// resolve it.
+func (x *workshopSelection) unplacedPositions() []workshop.LegacyConflict {
+	var out []workshop.LegacyConflict
+	seen := map[workshop.Target]bool{}
+	for _, span := range x.projection.Timeline.Direct {
+		parent := directParent(span)
+		if !span.End.IsZero() || span.Slot != "" || !workshop.OffersPosition(x.registry, x.projection.Definitions[parent], x.projection.Definitions[workshopPart(span.PartID)]) {
+			continue
+		}
+		// A part inside an assembly is listed with the gear it sits on.
+		target := parent
+		for _, s := range x.effective[span.PartID] {
+			if span.ParentID != "" && s.End.IsZero() && s.GearID != "" {
+				target = workshopGear(s.GearID)
+			}
+		}
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		kind := "gear"
+		if target.Kind == workshop.PartTarget {
+			kind = "gear_components"
+		}
+		out = append(out, workshop.LegacyConflict{Target: target, Record: workshop.LegacyReference{Kind: kind, ID: target.ID}, Code: workshop.LegacyPositionsUnresolved, Source: "workshop"})
+	}
+	slices.SortFunc(out, func(a, b workshop.LegacyConflict) int {
+		return cmp.Or(cmp.Compare(a.Target.Kind, b.Target.Kind), cmp.Compare(a.Target.ID, b.Target.ID))
+	})
+	return out
 }
 
 func (x *workshopSelection) operations() {
