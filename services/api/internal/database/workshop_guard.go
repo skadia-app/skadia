@@ -22,6 +22,15 @@ func workshopActiveSQL(owner string) string {
 	return `EXISTS(SELECT FROM workshop_accounts active WHERE active.user_id=` + owner + ` AND active.taken_over_at IS NOT NULL)`
 }
 
+// workshopActive reports whether owner keeps its equipment in the workshop,
+// in the snapshot of q.
+func workshopActive(ctx context.Context, q dbQueryer, owner string) (active bool, err error) {
+	if err = q.QueryRow(ctx, `SELECT `+workshopActiveSQL("$1"), owner).Scan(&active); err != nil {
+		err = fmt.Errorf("read workshop state: %w", err)
+	}
+	return active, err
+}
+
 // workshopLockKeySQL is the advisory lock key of the account $1. The lock
 // also covers an account that has no workshop row yet.
 const workshopLockKeySQL = `hashtextextended('workshop:' || $1::uuid::text,0)`
@@ -33,6 +42,12 @@ func lockWorkshop(ctx context.Context, tx pgx.Tx, owner string) error {
 		return fmt.Errorf("lock workshop: %w", err)
 	}
 	return nil
+}
+
+// tryLockWorkshop takes the exclusive lock without waiting.
+func tryLockWorkshop(ctx context.Context, tx pgx.Tx, owner string) (locked bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(`+workshopLockKeySQL+`)`, owner).Scan(&locked)
+	return locked, err
 }
 
 // shareWorkshop waits for the shared side of the lock: tx runs next to other

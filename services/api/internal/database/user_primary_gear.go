@@ -26,6 +26,9 @@ func SetUserPrimaryGearTx(ctx context.Context, db interface {
 	}
 	var impacted []string
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if err := CheckWorkshopAssignmentsTx(ctx, tx, userID, gearID, activityIDs, "primary"); err != nil {
+			return err
+		}
 		// Take the activity locks in a separate statement. Under READ COMMITTED
 		// the subsequent write sees assignments committed while we waited.
 		count, pending, err := lockActivitiesForGearChange(ctx, tx, userID, activityIDs)
@@ -35,8 +38,10 @@ func SetUserPrimaryGearTx(ctx context.Context, db interface {
 		if count != len(activityIDs) {
 			return ErrNotFound
 		}
-		impacted, err = setLockedUserPrimaryGear(ctx, tx, userID, gearID, activityIDs, pending)
-		return err
+		if impacted, err = setLockedUserPrimaryGear(ctx, tx, userID, gearID, activityIDs, pending); err != nil {
+			return err
+		}
+		return settleChosenGearTx(ctx, tx, userID, gearID, activityIDs)
 	})
 	if err != nil {
 		return nil, err
@@ -64,7 +69,7 @@ func setLockedUserPrimaryGear(ctx context.Context, q pgx.Tx, userID, gearID stri
 	if !slices.ContainsFunc(owned, func(id string) bool { return strings.EqualFold(id, gearID) }) {
 		return nil, ErrNotFound
 	}
-	if err := forgetGearRemovalsTx(ctx, q, userID, gearID, activityIDs); err != nil {
+	if err := forgetGearRemovalsTx(ctx, q, userID, activityIDs, slices.Repeat([]string{gearID}, len(activityIDs))); err != nil {
 		return nil, err
 	}
 	merged, err := mergeDuplicateTargetsTx(ctx, q, userID, gearID, activityIDs)

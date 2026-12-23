@@ -138,7 +138,7 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 		if err != nil {
 			return false, err
 		}
-		if err := forgetGearRemovalsTx(ctx, tx, userID, gearID, []string{activityID}); err != nil {
+		if err := forgetGearRemovalsTx(ctx, tx, userID, []string{activityID}, []string{gearID}); err != nil {
 			return false, err
 		}
 		result, err = getActivityGearAssignment(ctx, tx, userID, activityID, assignmentID)
