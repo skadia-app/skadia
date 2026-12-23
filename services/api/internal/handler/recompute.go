@@ -336,6 +336,33 @@ func writeRecomputeStartError(w http.ResponseWriter, r *http.Request, userID str
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start recompute", r.URL.Path)
 }
 
+// startLoadRecompute starts the job that recomputes the training load of all
+// the user's activities and then the curve. created is false when such a job is
+// already running.
+func (h *Handler) startLoadRecompute(ctx context.Context, userID string) (jobID string, created bool, err error) {
+	entityName := "TSS-Neuberechnung"
+	jobID, created, err = h.registerJobGuarded(ctx, userID, "recompute_all_tss", nil, &entityName, 0)
+	if err != nil || !created {
+		return "", false, err
+	}
+	shutdown.Go(jobID, func(ctx context.Context) {
+		err := h.PMC.RecomputeAllTSS(ctx, userID)
+		// Single activities may have failed; the others have their new load.
+		if h.AnalyticsInvalidator != nil {
+			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
+				slog.Warn("recompute training load: analytics invalidate failed", "user_id", userID, "error", err)
+			}
+		}
+		errText := ""
+		if err != nil {
+			errText = err.Error()
+			slog.Error("recompute training load failed", "user_id", userID, "job_id", jobID, "error", err)
+		}
+		_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, err != nil, errText)
+	})
+	return jobID, true, nil
+}
+
 // RecomputeAllTSS starts an async background job that recomputes TSS for all
 // activities of the authenticated user, then recalculates the PMC.
 // Returns 202 Accepted with {"status":"started","job_id":"..."} immediately, or
@@ -353,9 +380,7 @@ func (h *Handler) RecomputeAllTSS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entityName := "TSS-Neuberechnung"
-	jobID, created, err := h.registerJobGuarded(r.Context(), userID,
-		"recompute_all_tss", nil, &entityName, 0)
+	jobID, created, err := h.startLoadRecompute(r.Context(), userID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
 		return
@@ -364,22 +389,6 @@ func (h *Handler) RecomputeAllTSS(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
 		return
 	}
-
-	pmcSvc := h.PMC
-	shutdown.Go(jobID, func(ctx context.Context) {
-		if err := pmcSvc.RecomputeAllTSS(ctx, userID); err != nil {
-			slog.Error("RecomputeAllTSS failed", "user", userID, "job_id", jobID, "err", err)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
-		} else {
-			if h.AnalyticsInvalidator != nil {
-				if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-					slog.Warn("RecomputeAllTSS: analytics invalidate failed", "user_id", userID, "err", err)
-				}
-			}
-			slog.Info("RecomputeAllTSS completed", "user", userID, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
-		}
-	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"status": "started",

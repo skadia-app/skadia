@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -248,21 +246,8 @@ func (h *Handler) UpdateTrainingZones(w http.ResponseWriter, r *http.Request) {
 
 	// Trigger background TSS recompute so historical PMC values reflect the new thresholds.
 	if h.PMC != nil {
-		entityName := "TSS-Neuberechnung"
-		jobID, created, err := h.registerJobGuarded(r.Context(), userID,
-			"recompute_all_tss", nil, &entityName, 0)
-		if err != nil {
+		if _, _, err := h.startLoadRecompute(r.Context(), userID); err != nil {
 			slog.Error("failed to create TSS recompute job", "err", err, "user_id", userID)
-		} else if created {
-			pmcSvc := h.PMC
-			shutdown.Go(jobID, func(ctx context.Context) {
-				err := pmcSvc.RecomputeAllTSS(ctx, userID)
-				if err != nil {
-					_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
-				} else {
-					_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
-				}
-			})
 		}
 	}
 

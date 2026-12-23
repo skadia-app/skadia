@@ -87,7 +87,7 @@ func TestRecomputeAllTSS_SameSecondRowsDeterministic(t *testing.T) {
 
 // Power of a part of an activity gives way to heart rate, but without another
 // measure it still sets the load.
-func TestComputeActivityTSS_PartialPower(t *testing.T) {
+func TestComputeStoredTSS_PartialPower(t *testing.T) {
 	const secs = 3600
 	e := newEffRunEnv(t)
 	for name, c := range map[string]struct {
@@ -115,7 +115,7 @@ func TestComputeActivityTSS_PartialPower(t *testing.T) {
 		if err := e.db.InsertStreams(e.ctx, id, points); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.svc.ComputeActivityTSS(e.ctx, e.user, id, 2, 0, secs, nil, nil, nil, start); err != nil {
+		if err := e.svc.ComputeStoredTSS(e.ctx, e.user, id); err != nil {
 			t.Fatal(err)
 		}
 		var method string

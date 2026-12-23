@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -1105,5 +1106,24 @@ func checkSingleGearUsage(t *testing.T, e *ivEnv, id, gear string) {
 		FROM activities a JOIN gear g ON g.user_id=a.user_id WHERE a.id=$1 AND g.id=$2`, id, gear).Scan(&ok)
 	if err != nil || !ok {
 		t.Errorf("expected exactly one activity's usage: %v", err)
+	}
+}
+
+// An import does not run again when only the training load failed, so the
+// activity is queued.
+func TestImportQueuesFailedTrainingLoad(t *testing.T) {
+	e := newIVEnv(t)
+	ref := ivReference(t, ivStart)
+	e.svc.PMC = &pmc.Service{DB: &database.DB{Pool: testdb.OpenFailing(t, "FROM training_zones")}}
+	id, _ := e.importNew(e.hikeData(ivStart, ref, ref.GPS, "load-"+uuid.NewString()), StrategySkip)
+	var queued, unavailable bool
+	if err := e.db.Pool.QueryRow(e.ctx, `
+		SELECT EXISTS (SELECT 1 FROM activity_derived_recompute_queue q WHERE q.activity_id = a.id AND q.recompute_derived),
+		       'load' = ANY(a.rule_unavailable_sources)
+		FROM activities a WHERE a.id = $1`, id).Scan(&queued, &unavailable); err != nil {
+		t.Fatal(err)
+	}
+	if !queued || !unavailable {
+		t.Errorf("queued = %v, load unavailable = %v; want both", queued, unavailable)
 	}
 }

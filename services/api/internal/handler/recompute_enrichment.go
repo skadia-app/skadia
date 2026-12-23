@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -43,6 +44,16 @@ func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model
 			return err
 		}
 	}
+	err := r.enrichFromTotals(ctx, finalData)
+	if err != nil && r.scope.allScope && r.h.PMC != nil {
+		// The load is marked as unavailable until it is calculated again.
+		return errors.Join(err, r.h.PMC.QueueLoad(ctx, r.userID, r.activityID))
+	}
+	return err
+}
+
+// enrichFromTotals runs the stages that follow the rechecked totals.
+func (r *activityRecompute) enrichFromTotals(ctx context.Context, finalData *model.ActivityData) error {
 	var gr routing.GraphReader
 	if r.h.GraphManager != nil {
 		gr = r.h.GraphManager.Reader()
@@ -68,12 +79,19 @@ func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model
 		}
 	}
 	if r.scope.allScope {
-		if err := enrichment.RefreshImportWeather(ctx, r.h.DB, r.userID, r.activityID, finalData, r.h.Stage1Deps); err != nil {
-			slog.Warn("reprocess weather failed", "activity_id", r.activityID, "error", err)
-		} else if err := r.markSourcesReady(ctx, "weather"); err != nil {
-			return err
-		}
-		if _, err := r.h.recomputeActivityTSS(ctx, r.userID, r.activityID); err != nil {
+		return r.refreshWeatherAndLoad(ctx, finalData)
+	}
+	return nil
+}
+
+func (r *activityRecompute) refreshWeatherAndLoad(ctx context.Context, finalData *model.ActivityData) error {
+	if err := enrichment.RefreshImportWeather(ctx, r.h.DB, r.userID, r.activityID, finalData, r.h.Stage1Deps); err != nil {
+		slog.Warn("reprocess weather failed", "activity_id", r.activityID, "error", err)
+	} else if err := r.markSourcesReady(ctx, "weather"); err != nil {
+		return err
+	}
+	if r.h.PMC != nil {
+		if err := r.h.PMC.ComputeOrQueueTSS(ctx, r.userID, r.activityID); err != nil {
 			slog.Warn("reprocess training load failed", "activity_id", r.activityID, "error", err)
 		}
 	}

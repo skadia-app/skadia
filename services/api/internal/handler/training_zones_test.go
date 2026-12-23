@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 func TestGetTrainingZonesAll(t *testing.T) {
@@ -135,5 +138,46 @@ func TestUpdateTrainingZones_SubSport(t *testing.T) {
 		if err := pool.QueryRow(t.Context(), `SELECT sub_sport FROM training_zones WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1`, user).Scan(&stored); err != nil || stored != tc.stored {
 			t.Errorf("sub-sport %d: stored as %d, error %v, want %d", tc.subSport, stored, err, tc.stored)
 		}
+	}
+}
+
+// New training zones change the load of every activity. Open pages must learn
+// about the new curve once it is stored, also when single activities failed.
+func TestUpdateTrainingZonesPublishesNewCurve(t *testing.T) {
+	for name, c := range map[string]struct{ failing, status string }{
+		"all calculated": {"no such statement", "completed"},
+		"one failed":     {"avg_power_w, avg_heart_rate, distance_m, started_at", "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := &database.DB{Pool: testdb.Open(t)}
+			t.Cleanup(shutdown.Reset)
+			user := insertTestUser(t, db.Pool)
+			if _, err := db.Pool.Exec(t.Context(), `
+				INSERT INTO activities (user_id, sport_type, started_at) VALUES ($1, 'cycling', now() - interval '2 days')`, user); err != nil {
+				t.Fatal(err)
+			}
+			invalidator := &event.FakeInvalidator{}
+			load := &pmc.Service{DB: &database.DB{Pool: testdb.OpenFailing(t, c.failing)}}
+			h := &Handler{DB: db, PMC: load, AnalyticsInvalidator: invalidator}
+
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/training-zones", strings.NewReader(`{
+				"sport": 2, "sub_sport": 0, "zone_type": "power", "functional_threshold_power": 300,
+				"zone_names": ["easy", "hard"], "zone_highs": [200, 400]}`))
+			rec := httptest.NewRecorder()
+			h.UpdateTrainingZones(rec, req.WithContext(withUserAndAdmin(req.Context(), user, false)))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("code = %d, body = %s; want 200", rec.Code, rec.Body)
+			}
+			var status string
+			for deadline := time.Now().Add(30 * time.Second); status != c.status && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				if err := db.Pool.QueryRow(t.Context(), `
+					SELECT status FROM background_jobs WHERE user_id = $1 AND job_type = 'recompute_all_tss'`, user).Scan(&status); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := invalidator.CallsCopy(); status != c.status || !slices.Equal(got, []string{user}) {
+				t.Errorf("job %s, published for %v; want it %s and one call for the user", status, got, c.status)
+			}
+		})
 	}
 }

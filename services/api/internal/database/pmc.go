@@ -43,10 +43,22 @@ func (db *DB) ActivityDay(ctx context.Context, userID, activityID string, starte
 	return day, nil
 }
 
+// HasTrainingLoad reports whether the user's activity has a training load.
+func (db *DB) HasTrainingLoad(ctx context.Context, userID, activityID string) (bool, error) {
+	var has bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM activities a
+		                WHERE a.id = $1 AND a.user_id = $2 AND `+storedTrainingLoadFilter+`)`,
+		activityID, userID).Scan(&has); err != nil {
+		return false, fmt.Errorf("check training load: %w", err)
+	}
+	return has, nil
+}
+
 // UpdateActivityTSS saves computed TSS metrics for a single activity.
 // Parameters correspond to pmc.TSSResult fields; kept as primitives to avoid
 // a circular import between the database and pmc packages.
-func (db *DB) UpdateActivityTSS(ctx context.Context, activityID string,
+func (db *DB) UpdateActivityTSS(ctx context.Context, userID, activityID string,
 	computedTSS, computedNPW, computedNGPMps, computedIF, trimp *float64,
 	tssMethod string,
 ) error {
@@ -54,9 +66,9 @@ func (db *DB) UpdateActivityTSS(ctx context.Context, activityID string,
 		UPDATE activities SET
 			computed_tss = $2, computed_np_w = $3, computed_ngp_mps = $4,
 			tss_method = $5, computed_if = $6, trimp = $7
-		WHERE id = $1
+		WHERE id = $1 AND user_id = $8
 	`, activityID, computedTSS, computedNPW, computedNGPMps,
-		tssMethod, computedIF, trimp)
+		tssMethod, computedIF, trimp, userID)
 	return err
 }
 

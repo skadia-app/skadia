@@ -365,3 +365,51 @@ func TestDerivedRecompute_UsersWithPending(t *testing.T) {
 		t.Fatalf("other job type: %v, %v; want the user listed", users, err)
 	}
 }
+
+// Every attempt would fail while the activity is being imported, so the row
+// waits instead of using its attempts, but not forever.
+func TestDerivedRecompute_WaitsForImport(t *testing.T) {
+	const importing = `UPDATE activities SET import_pending_hash = 'pending' WHERE id = $1`
+	for name, c := range map[string]struct {
+		change string
+		parent bool
+		ready  bool
+	}{
+		"no import":                 {change: `SELECT $1::uuid`, ready: true},
+		"import running":            {change: importing},
+		"another part is imported":  {change: importing, parent: true, ready: true},
+		"import stopped":            {change: `WITH i AS (` + importing + `) UPDATE activity_derived_recompute_queue SET requested_at = now() - interval '2 hours' WHERE activity_id = $1`, ready: true},
+		"re-check during an import": {change: `WITH i AS (` + importing + `) UPDATE activity_derived_recompute_queue SET recheck_totals = true WHERE activity_id = $1`, ready: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newVTEnv(t)
+			id, parent := e.activity(vtAct{noStream: true}), e.activity(vtAct{noStream: true})
+			if _, err := e.pool.Exec(e.ctx, `UPDATE activities SET parent_id = $2 WHERE id = $1`, id, parent); err != nil {
+				t.Fatal(err)
+			}
+			drqEnqueue(e, id, true)
+			target := id
+			if c.parent {
+				target = parent
+			}
+			if _, err := e.pool.Exec(e.ctx, c.change, target); err != nil {
+				t.Fatal(err)
+			}
+			items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := e.db.CountDerivedRecompute(e.ctx, e.user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			users, err := e.db.UsersWithPendingDerivedRecompute(e.ctx, JobTypeStreamRecompute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if listed := slices.Contains(users, e.user); (len(items) == 1) != c.ready || (n == 1) != c.ready || listed != c.ready {
+				t.Errorf("claimed %d, counted %d, user listed %v; want ready = %v for all", len(items), n, listed, c.ready)
+			}
+		})
+	}
+}

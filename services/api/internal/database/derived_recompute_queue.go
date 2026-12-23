@@ -31,6 +31,15 @@ type DerivedRecomputeItem struct {
 	RecomputeDerived bool
 }
 
+// derivedRecomputeReadySQL selects the queue rows q that can run. A recompute
+// waits while its activity is being imported: every attempt would fail, and the
+// import may take longer than all of them. After an hour the import has most
+// likely stopped; the attempts then end the wait and log the reason. The import
+// of another part of a multisport activity does not matter, and a re-check of
+// the totals never waits.
+const derivedRecomputeReadySQL = `(q.recheck_totals OR q.requested_at < now() - interval '1 hour' OR NOT EXISTS (
+	SELECT 1 FROM activities a WHERE a.id = q.activity_id AND a.import_pending_hash IS NOT NULL))`
+
 // enqueueDerivedRecomputeTx marks the activity for the stream-only
 // recompute in tx. A re-enqueue bumps requested_at (a running worker then
 // keeps the row), resets the attempts, keeps a pending re-check and
@@ -54,6 +63,15 @@ func (db *DB) QueueDerivedRecompute(ctx context.Context, userID string, ids []st
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		_, err := enqueueDerivedRecomputeOfTx(ctx, tx, true,
 			`SELECT id FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2`, ids, userID)
+		return err
+	})
+}
+
+// QueueAllDerivedRecompute is QueueDerivedRecompute for all activities of the
+// user.
+func (db *DB) QueueAllDerivedRecompute(ctx context.Context, userID string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		_, err := enqueueDerivedRecomputeOfTx(ctx, tx, true, `SELECT id FROM activities WHERE user_id = $1`, userID)
 		return err
 	})
 }
@@ -86,8 +104,9 @@ func enqueueDerivedRecomputeOfTx(ctx context.Context, tx pgx.Tx, bulk bool, sel 
 // ClaimDerivedRecompute returns up to limit queued activities of the user,
 // non-bulk requests first, then the oldest, leaving out the activities in
 // skip (a run passes the rows that already failed in it, so a failing row
-// is retried by the next run instead of at once). Rows locked by a
-// concurrent claim are skipped. The claim holds no lease of its own: the
+// is retried by the next run instead of at once) and those that wait
+// for an import (derivedRecomputeReadySQL). Rows locked by a concurrent claim
+// are skipped. The claim holds no lease of its own: the
 // rows of a user are drained only by that user's single running
 // stream_recompute lease job, which owns them while it holds its lease.
 func (db *DB) ClaimDerivedRecompute(ctx context.Context, userID string, limit int, skip []string) ([]DerivedRecomputeItem, error) {
@@ -103,8 +122,9 @@ func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit 
 	}
 	rows, err := q.Query(ctx, `
 		SELECT activity_id::text, requested_at, bulk, attempts, recheck_totals, recompute_derived
-		FROM activity_derived_recompute_queue
+		FROM activity_derived_recompute_queue q
 		WHERE user_id = $1
+		  AND `+derivedRecomputeReadySQL+`
 		  AND NOT (activity_id = ANY($3::uuid[]))
 		ORDER BY bulk, requested_at, activity_id
 		LIMIT $2
@@ -196,21 +216,21 @@ func (db *DB) DropDerivedRecompute(ctx context.Context, userID, activityID, errT
 }
 
 // CountDerivedRecompute returns the number of queued activities of the
-// user.
+// user that can run (derivedRecomputeReadySQL).
 func (db *DB) CountDerivedRecompute(ctx context.Context, userID string) (int64, error) {
 	var n int64
 	if err := db.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM activity_derived_recompute_queue WHERE user_id = $1`, userID).Scan(&n); err != nil {
+		`SELECT count(*) FROM activity_derived_recompute_queue q WHERE user_id = $1 AND `+derivedRecomputeReadySQL, userID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count derived recompute: %w", err)
 	}
 	return n, nil
 }
 
 // UsersWithPendingDerivedRecompute returns the users with queued
-// activities and no running job of jobType (the sweep that restores a job
+// activities that can run and no running job of jobType (the sweep that restores a job
 // lost by a crash or a complete-vs-enqueue race).
 func (db *DB) UsersWithPendingDerivedRecompute(ctx context.Context, jobType string) ([]string, error) {
-	users, err := db.usersWithoutRunningJob(ctx, "activity_derived_recompute_queue", "true", jobType)
+	users, err := db.usersWithoutRunningJob(ctx, "activity_derived_recompute_queue", derivedRecomputeReadySQL, jobType)
 	if err != nil {
 		return nil, fmt.Errorf("users with pending derived recompute: %w", err)
 	}

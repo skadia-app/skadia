@@ -280,44 +280,6 @@ func (h *Handler) recomputeReimportedPower(ctx context.Context, c database.Devel
 	}
 }
 
-// recomputeActivityTSS recomputes the stored TSS of the user's activity from
-// its stored session values (the inputs the importer uses) and its
-// effective streams, and returns the activity's start. It does nothing
-// without a PMC service.
-func (h *Handler) recomputeActivityTSS(ctx context.Context, userID, activityID string) (time.Time, error) {
-	if h.PMC == nil {
-		return time.Time{}, nil
-	}
-	var (
-		sportID, subSportID        *int16
-		movingTimeS                *int
-		avgPower, avgHR, distanceM *float64
-		startedAt                  time.Time
-	)
-	if err := h.DB.Pool.QueryRow(ctx, `
-		SELECT fit_sport_id, fit_sub_sport_id, moving_time_s, avg_power_w, avg_heart_rate, distance_m, started_at
-		FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID).Scan(
-		&sportID, &subSportID, &movingTimeS, &avgPower, &avgHR, &distanceM, &startedAt); err != nil {
-		return time.Time{}, fmt.Errorf("load TSS inputs: %w", err)
-	}
-	var sport, sub int16
-	if sportID != nil {
-		sport = *sportID
-	}
-	if subSportID != nil {
-		sub = *subSportID
-	}
-	moving := 0
-	if movingTimeS != nil {
-		moving = *movingTimeS
-	}
-	if err := h.PMC.ComputeActivityTSS(ctx, userID, activityID, sport, sub, moving,
-		avgPower, avgHR, distanceM, startedAt); err != nil {
-		return startedAt, fmt.Errorf("compute TSS: %w", err)
-	}
-	return startedAt, nil
-}
-
 // classifyOriginalFileError maps an error from loadOriginalActivityFile.
 func classifyOriginalFileError(err error) *reimportError {
 	var noSuchKey *s3types.NoSuchKey
