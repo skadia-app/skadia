@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useWorkshop, type LifetimeRow } from '@/api/workshop'
+import { useWorkshop, type LifetimeAverage, type LifetimeRow } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { componentTypeMap, typeAncestry } from '@/lib/gearSchemaHelpers'
@@ -46,7 +46,7 @@ function compareEntries(names: Names, language: string) {
 }
 
 /**
- * Parts of the same basic type side by side. Front and rear tires are both
+ * Parts of the same basic type side by side with the average of the finished lives. Front and rear tires are both
  * tires and compare with each other; the filter narrows them down.
  */
 export function PartComparison({ rows, zone, query, onTargetSelect }: WorkshopComparisonsProps) {
@@ -80,6 +80,7 @@ export function PartComparison({ rows, zone, query, onTargetSelect }: WorkshopCo
   const groups = shown.map(id => ({
     id,
     entries: entries.filter(row => lineage(row.typeId).includes(id)),
+    average: report?.averages?.find(average => average.typeId === id),
   }))
   const names: Names = (kind, id) => {
     const row = rows.find(row => row.target.kind === kind && row.target.id === id)
@@ -123,14 +124,16 @@ export function PartComparison({ rows, zone, query, onTargetSelect }: WorkshopCo
       )}
       <ComparisonState query={comparison} />
       {report && !shown.length && <p className={mutedClass}>{t('workshop.costs.comparison.noLifetimes')}</p>}
+      {groups.some(group => !group.average) && <p className={mutedClass}>{t('workshop.costs.comparison.noAverage')}</p>}
       {!!shown.length && (
         <div className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-          {groups.map(({ id, entries }) => (
+          {groups.map(({ id, entries, average }) => (
             <TypeGroup
               key={id}
               label={typeLabel(id)}
               open={shown.length === 1}
               entries={entries.sort(order)}
+              average={average}
               names={names}
               rows={rows}
               zone={zone}
@@ -159,17 +162,25 @@ function TypeGroup({
   label,
   open,
   entries,
+  average,
   ...props
-}: PartsProps & { label: string; open: boolean; entries: LifetimeRow[] }) {
+}: PartsProps & { label: string; open: boolean; entries: LifetimeRow[]; average?: LifetimeAverage }) {
   const { t } = useTranslation()
+  const units = useUnitFormatters()
   return (
     <details className="group" open={open}>
       <summary className={summaryClass}>
         <ChevronRight className={`${chevronClass} group-open:rotate-90 rtl:group-open:rotate-90`} aria-hidden="true" />
         <span className="font-medium">{label}</span>
         <span className={mutedClass}>{t('workshop.costs.comparison.generations', { count: entries.length })}</span>
+        {average && (
+          <span className={`${mutedClass} ms-auto`}>
+            {t('workshop.costs.comparison.averageMounted', { duration: formatMounted(average.mountedSeconds, units) })}
+          </span>
+        )}
       </summary>
       <div className="pb-3 sm:ps-6">
+        {average && <AverageFacts average={average} names={props.names} />}
         {/* Every value carries its own label for screen readers and phones. */}
         <div className={`hidden pt-2 text-xs text-neutral-600 dark:text-neutral-400 ${columns}`} aria-hidden="true">
           <span>{t('workshop.changes.targets.part')}</span>
@@ -186,6 +197,60 @@ function TypeGroup({
         </ul>
       </div>
     </details>
+  )
+}
+
+/** Mean of the finished lives with the parts behind it; values fewer parts know say so. */
+function AverageFacts({ average, names }: { average: LifetimeAverage; names: Names }) {
+  const { t, i18n } = useTranslation()
+  const units = useUnitFormatters()
+  const ratioOf = useUsageRatio()
+  const order = useCurrencyOrder()
+  const distance = average.usage.distance_m
+  const { count } = average
+  return (
+    <section className="space-y-2 rounded-lg bg-neutral-50 p-3 text-sm dark:bg-neutral-900">
+      <h4 className="font-medium">{t('workshop.costs.comparison.average', { count })}</h4>
+      <p className={`${mutedClass} [overflow-wrap:anywhere]`}>
+        {t('workshop.costs.comparison.averageParts', {
+          names: new Intl.ListFormat(i18n.language).format(average.partIds.map(id => names('part', id))),
+        })}
+      </p>
+      <dl className="flex flex-wrap gap-x-6 gap-y-2">
+        <Fact label={t('workshop.costs.comparison.mountedTime')}>{formatMounted(average.mountedSeconds, units)}</Fact>
+        {readingMetrics.map(metric => {
+          const known = average.usageCount[metric] ?? 0
+          return (
+            <Fact key={metric} label={t(`workshop.care.metrics.${metric}`)}>
+              {formatUsageMetric(metric, average.usage[metric], units)}
+              {known < count && (
+                <span className="block text-xs text-neutral-600 dark:text-neutral-400">
+                  {t('workshop.costs.comparison.averageBasis', { known, count })}
+                </span>
+              )}
+            </Fact>
+          )
+        })}
+        {[...(average.costs ?? [])]
+          .sort((a, b) => order(a.currency, b.currency))
+          .map(cost => {
+            // Only averages over the same lifetimes give the type's cost per km.
+            const perKm =
+              distance && average.usageCount.distance_m === count
+                ? (Number(cost.amount) / (distance / 1000)).toFixed(12)
+                : null
+            const ratio = ratioOf('perKm', perKm, cost.currency)
+            return (
+              <div key={cost.currency} className="contents">
+                <Fact label={t('workshop.costs.title')}>
+                  {formatCostAmount(cost.amount, cost.currency, i18n.language)}
+                </Fact>
+                <Fact label={ratio.label}>{ratio.text}</Fact>
+              </div>
+            )
+          })}
+      </dl>
+    </section>
   )
 }
 

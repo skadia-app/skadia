@@ -1201,17 +1201,26 @@ describe('Workshop cost allocations and reports', () => {
       costs: { totals: [], postings: [], relatedPurchases: [], issues: [] },
       ...more,
     })
-    const answer = (lives: object[], names = {}) =>
-      api.mockResolvedValue({ costs: { ...base, names, lifetimes: { rows: lives, averages: [] } } })
+    const answer = (lives: object[], averages: object[] = [], names = {}) =>
+      api.mockResolvedValue({ costs: { ...base, names, lifetimes: { rows: lives, averages } } })
     const chains = [
       life('chain', 'bike.chain', { mountedSeconds: 32_807_352, complete: false }),
       life('worn', 'bike.chain', { status: 'retired', completed: true, end: at }),
     ]
+    const average = {
+      typeId: 'bike.chain',
+      count: 1,
+      partIds: ['worn'],
+      mountedSeconds: 86_400 * 100,
+      usage: { distance_m: 2_000_000 },
+      usageCount: { distance_m: 1 },
+      costs: [{ currency: 'EUR', amount: '30' }],
+    }
     const open = (query: object = { gear: 'bike' }, subjects: readonly CostRow[] = rows) =>
       show(<WorkshopComparisons rows={subjects} zone="Europe/Berlin" query={query} />)
 
     it('opens without a period, groups the parts by type and filters them', async () => {
-      answer([...chains, life('tyre', 'bike.tire')])
+      answer([...chains, life('tyre', 'bike.tire')], [average])
       open()
       expect(await screen.findByRole('heading', { name: 'Teile vergleichen' })).toBeTruthy()
       const path = String(api.mock.calls.at(-1)?.[0])
@@ -1220,9 +1229,13 @@ describe('Workshop cost allocations and reports', () => {
       expect(path).not.toContain('from=')
       const select = screen.getByLabelText('Teileart') as HTMLSelectElement
       expect([...select.options].map(option => option.textContent)).toEqual(['Alle Teilearten', 'Kette', 'Reifen'])
+      expect(screen.getByText(/Ø Montagedauer 100\sTg\./)).toBeTruthy()
       expect(screen.getByText(/^380\sTg\.$/)).toBeTruthy()
       fireEvent.change(select, { target: { value: 'bike.tire' } })
+      expect(screen.queryByText(/Ø Montagedauer/)).toBeNull()
       expect(screen.getAllByText(/^5\sStd\.$/)).toHaveLength(1)
+      // Types without a finished life share one note.
+      expect(screen.getAllByText(/^In einen Durchschnitt zählen nur/)).toHaveLength(1)
     })
 
     it('compares front and rear tires as tires, in use first and then the latest', async () => {
@@ -1235,6 +1248,10 @@ describe('Workshop cost allocations and reports', () => {
           life('mounted', 'bike.front_tire'),
           life('stored', 'bike.tire', { status: 'stored' }),
           life('chain', 'bike.chain'),
+        ],
+        [
+          { ...average, typeId: 'bike.front_tire', partIds: ['oldFront'] },
+          { ...average, typeId: 'bike.tire', count: 2, partIds: ['oldFront', 'newRear'] },
         ],
         { oldFront: 'Alt vorn', newRear: 'Neu hinten', mounted: 'Montiert vorn', stored: 'Im Lager' },
       )
@@ -1258,18 +1275,28 @@ describe('Workshop cost allocations and reports', () => {
           .filter(Boolean)
       fireEvent.change(select, { target: { value: 'bike.tire' } })
       expect(order()).toEqual(['Montiert vorn', 'Im Lager', 'Neu hinten', 'Alt vorn'])
+      expect(screen.getByText('Durchschnitt aus 2 abgeschlossenen Teilen')).toBeTruthy()
       fireEvent.change(select, { target: { value: 'bike.front_tire' } })
       expect(order()).toEqual(['Montiert vorn', 'Alt vorn'])
+      expect(screen.getByText('Durchschnitt aus 1 abgeschlossenen Teil')).toBeTruthy()
     })
 
-    it('marks unfinished and incomplete lives', async () => {
-      answer(chains, { worn: 'Kette alt' })
+    it('marks unfinished and incomplete lives and names the parts behind the average', async () => {
+      answer(chains, [{ ...average, count: 2, partIds: ['worn', 'older'] }], {
+        worn: 'Kette alt',
+        older: 'Kette davor',
+      })
       open()
       const running = (await screen.findByText('Noch nicht abgeschlossen')).closest('li') as HTMLElement
       expect(within(running).getByText('Historie unvollständig')).toBeTruthy()
       const ended = screen.getByText('Ausgemustert').closest('li') as HTMLElement
       expect(within(ended).queryByText('Noch nicht abgeschlossen')).toBeNull()
       expect(within(ended).getAllByText(/Kette alt/).length).toBeGreaterThan(0)
+      expect(screen.getByText('Durchschnitt aus 2 abgeschlossenen Teilen')).toBeTruthy()
+      expect(screen.getByText('Eingerechnet: Kette alt und Kette davor')).toBeTruthy()
+      // One of the two knows its distance, so the average cannot relate to it.
+      expect(screen.getAllByText('1 von 2 Teilen').length).toBeGreaterThan(0)
+      expect(screen.getByText('Pro 100 km').nextElementSibling?.textContent).toBe('—')
     })
 
     it('names the positions of a part instead of showing their keys', async () => {

@@ -7213,14 +7213,20 @@
         "positions": "Einbauorte",
         "unspecifiedPosition": "Position nicht angegeben",
         "since": "Seit {{date}}",
+        "average_one": "Durchschnitt aus {{count}} abgeschlossenen Teil",
+        "average_other": "Durchschnitt aus {{count}} abgeschlossenen Teilen",
         "difference": "Differenz (1 − 2)",
         "generations_one": "{{count}} Teil",
         "generations_other": "{{count}} Teile",
+        "noAverage": "In einen Durchschnitt zählen nur ausgemusterte oder verbrauchte Teile mit vollständiger Historie.",
         "parts": "Teile vergleichen",
         "allGear": "Gesamte Ausrüstung",
         "position": "Position",
         "status": "Status",
-        "details": "Alle Werte und Einbauorte"
+        "details": "Alle Werte und Einbauorte",
+        "averageParts": "Eingerechnet: {{names}}",
+        "averageBasis": "{{known}} von {{count}} Teilen",
+        "averageMounted": "Ø Montagedauer {{duration}}"
       },
       "impact": {
         "title": "Folgen für die Kosten"

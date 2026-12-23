@@ -7213,14 +7213,20 @@
         "positions": "Emplacements de montage",
         "unspecifiedPosition": "Emplacement non précisé",
         "since": "Depuis le {{date}}",
+        "average_one": "Moyenne sur {{count}} pièce en fin de vie",
+        "average_other": "Moyenne sur {{count}} pièces en fin de vie",
         "difference": "Différence (1 − 2)",
         "generations_one": "{{count}} pièce",
         "generations_other": "{{count}} pièces",
+        "noAverage": "Seules les pièces retirées ou consommées dont l’historique est complet comptent dans une moyenne.",
         "parts": "Comparer les pièces",
         "allGear": "Tout l’équipement",
         "position": "Emplacement",
         "status": "État",
-        "details": "Toutes les valeurs et tous les emplacements"
+        "details": "Toutes les valeurs et tous les emplacements",
+        "averageParts": "Pris en compte : {{names}}",
+        "averageBasis": "{{known}} pièces sur {{count}}",
+        "averageMounted": "Durée de montage Ø {{duration}}"
       },
       "impact": {
         "title": "Effets sur les coûts"

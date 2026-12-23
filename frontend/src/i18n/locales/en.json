@@ -7213,14 +7213,20 @@
         "positions": "Places mounted",
         "unspecifiedPosition": "Position unspecified",
         "since": "Since {{date}}",
+        "average_one": "Average of {{count}} finished part",
+        "average_other": "Average of {{count}} finished parts",
         "difference": "Difference (1 − 2)",
         "generations_one": "{{count}} part",
         "generations_other": "{{count}} parts",
+        "noAverage": "Only retired or used-up parts with a complete history count towards an average.",
         "parts": "Compare parts",
         "allGear": "All equipment",
         "position": "Position",
         "status": "Status",
-        "details": "All values and places"
+        "details": "All values and places",
+        "averageParts": "Included: {{names}}",
+        "averageBasis": "{{known}} of {{count}} parts",
+        "averageMounted": "Ø time mounted {{duration}}"
       },
       "impact": {
         "title": "Effects on costs"

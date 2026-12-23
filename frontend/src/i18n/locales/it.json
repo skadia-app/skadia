@@ -7213,14 +7213,20 @@
         "positions": "Posizioni di montaggio",
         "unspecifiedPosition": "Posizione non specificata",
         "since": "Dal {{date}}",
+        "average_one": "Media di {{count}} componente a fine vita",
+        "average_other": "Media di {{count}} componenti a fine vita",
         "difference": "Differenza (1 − 2)",
         "generations_one": "{{count}} componente",
         "generations_other": "{{count}} componenti",
+        "noAverage": "In una media contano solo i componenti dismessi o consumati con cronologia completa.",
         "parts": "Confronta i componenti",
         "allGear": "Tutta l’attrezzatura",
         "position": "Posizione",
         "status": "Stato",
-        "details": "Tutti i valori e le posizioni"
+        "details": "Tutti i valori e le posizioni",
+        "averageParts": "Inclusi: {{names}}",
+        "averageBasis": "{{known}} componenti su {{count}}",
+        "averageMounted": "Durata del montaggio Ø {{duration}}"
       },
       "impact": {
         "title": "Effetti sui costi"

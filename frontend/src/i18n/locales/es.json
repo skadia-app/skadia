@@ -7213,14 +7213,20 @@
         "positions": "Posiciones de montaje",
         "unspecifiedPosition": "Posición sin especificar",
         "since": "Desde el {{date}}",
+        "average_one": "Media de {{count}} pieza al final de su vida útil",
+        "average_other": "Media de {{count}} piezas al final de su vida útil",
         "difference": "Diferencia (1 − 2)",
         "generations_one": "{{count}} pieza",
         "generations_other": "{{count}} piezas",
+        "noAverage": "En una media solo cuentan las piezas retiradas o consumidas con historial completo.",
         "parts": "Comparar piezas",
         "allGear": "Todo el equipamiento",
         "position": "Posición",
         "status": "Estado",
-        "details": "Todos los valores y posiciones"
+        "details": "Todos los valores y posiciones",
+        "averageParts": "Incluidas: {{names}}",
+        "averageBasis": "{{known}} de {{count}} piezas",
+        "averageMounted": "Tiempo montado Ø {{duration}}"
       },
       "impact": {
         "title": "Efectos sobre los costes"
