@@ -2701,6 +2701,8 @@
       "failure": {
         "unavailableTitle": "Servicio de enrutamiento no disponible",
         "unavailableDescription": "Inténtalo más tarde.",
+        "routerMissingTitle": "{{router}} no está disponible",
+        "routerMissingDescription": "Inténtalo más tarde o elige otro router.",
         "timeoutTitle": "El cálculo ha tardado demasiado",
         "timeoutDescription": "Acerca más los waypoints o inténtalo de nuevo.",
         "errorTitle": "No se pudo calcular la ruta",
@@ -2718,7 +2720,6 @@
       "profileDefaultsLoadFailed": "No se pudieron cargar los valores predeterminados del perfil",
       "notAvailable": "no disponible",
       "badRouterUnavailable": "BadRouter no disponible",
-      "recalculateUnavailable": "Esta ruta no se puede recalcular con este perfil ({{reason}}).",
       "elevationMigrationFailed": "Error en la migración del perfil de elevación",
       "elevationMigrationIncomplete": "El perfil de elevación queda incompleto - recarga la página.",
       "invalidSuggestionGeometry": "La geometría de la sugerencia falta o no es válida",

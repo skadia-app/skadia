@@ -77,7 +77,6 @@ export function PlannerSidebar({
             onProfileChange={cfg => void planner.profile.setAndRecalculate(cfg)}
             onRemoveWaypoint={planner.removeWaypoint}
             onReorderWaypoints={planner.reorderWaypoints}
-            onRecalculateAll={() => void planner.profile.recalculate()}
             onMakeSegmentOffroad={planner.makeSegmentOffroad}
             onToggleHeatmap={enabled => setViewMode(enabled ? 'heatmap' : 'off')}
             onClearRoute={planner.clear}
@@ -95,9 +94,11 @@ export function PlannerSidebar({
             onClose={handlePlannerClose}
             calculationError={planner.calculationError}
             onClearError={planner.clearError}
+            onRetryFailedLegs={() => void planner.retryFailedLegs()}
             editingRouteId={planner.editingRouteId}
             editingRouteVersion={planner.editingRouteVersion}
             isSaving={planner.profile.isSaving}
+            canSave={planner.canSave}
             lazyFillPendingSave={planner.lazyFillPendingSave}
           />
         </div>

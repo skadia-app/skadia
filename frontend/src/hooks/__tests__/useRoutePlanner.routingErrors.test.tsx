@@ -207,22 +207,22 @@ describe('useRoutePlanner routing failures', () => {
       })
       const profile = result.current.profile
       await act(async () => {
-        await profile.recalculate()
+        profile.setAndRecalculate({ profile: 'mtb' })
       })
       return { result, waypoints }
     }
 
     it('names the places of every failed segment of one calculation', async () => {
       const { result, waypoints } = await recalculateWithTwoGaps()
-      const [, b, c, d] = waypoints
+      const [a, b, c] = waypoints
 
       const error = result.current.calculationError
       expect(error).toMatchObject({
         kind: 'routing',
         status: 'no_data',
-        // The latest failed segment names the error, the points are all of them.
-        fromWaypointId: c.id,
-        toWaypointId: d.id,
+        // The first failed segment names the error, the points are all of them.
+        fromWaypointId: a.id,
+        toWaypointId: b.id,
         noDataWaypointIds: [b.id, c.id],
         noDataPoints: [
           [47.1, 11.1],
@@ -278,6 +278,7 @@ describe('useRoutePlanner routing failures', () => {
           [47.1, 11.1],
         ],
         expect.any(String),
+        expect.any(AbortSignal),
       )
       const wps = result.current.waypoints
       expect(result.current.segments).toHaveLength(0)

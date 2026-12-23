@@ -131,7 +131,7 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     ])
   })
 
-  it('routeStats wird null nach recalculateAll (Quelle 4 — reset)', async () => {
+  it('routeStats wird null, sobald neue Einstellungen berechnet werden', async () => {
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
       expect(result.current.capabilities).not.toBeNull()
@@ -143,9 +143,8 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     })
     expect(result.current.routeStats).not.toBeNull()
 
-    // recalculateAll ohne Waypoints → Segments werden gecleart, routeStats = null
-    await act(async () => {
-      await result.current.profile.recalculate()
+    act(() => {
+      result.current.profile.setAndRecalculate({ profile: 'mtb' })
     })
     expect(result.current.routeStats).toBeNull()
   })

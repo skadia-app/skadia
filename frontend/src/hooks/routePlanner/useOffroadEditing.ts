@@ -2,14 +2,8 @@ import { useCallback } from 'react'
 import type { RouteSegment, RouteWaypoint } from '@/api/routes'
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
 import { useToast } from '@/lib/toast'
-import {
-  densifyLineString,
-  legEnds,
-  rebuildOffroadGeometry,
-  segmentsInWaypointOrder,
-  withSampledElevations,
-} from './geometry'
-import { errorWithoutSegments, isSegment } from './routingErrors'
+import { densifyLineString, legEnds, rebuildOffroadGeometry, withSampledElevations } from './geometry'
+import { legKey, withLeg, withPendingLegs } from './legWork'
 import type { PlannerActions, SegmentKey } from './state'
 
 const OFFROAD_DENSIFY_STEP_M = 25
@@ -62,7 +56,6 @@ type ControlPoint = RouteWaypoint['latlng']
 
 export function useOffroadEditing(
   { getState, updateState }: PlannerActions,
-  calculateSegment: (from: RouteWaypoint, to: RouteWaypoint) => Promise<void>,
   scheduleFill: (segment: RouteSegment) => void,
 ) {
   // Also usable after a failed calculation, when the segment has no geometry yet.
@@ -71,15 +64,9 @@ export function useOffroadEditing(
       const s = getState()
       const ends = legEnds(s.waypoints, key.from, key.to)
       if (!ends) return
-      const isTarget = matches(key)
-      const offroad = drawnSegment(s.segments.find(isTarget), ends)
-      updateState(prev => ({
-        ...prev,
-        segments: segmentsInWaypointOrder([...prev.segments.filter(seg => !isTarget(seg)), offroad], prev.waypoints),
-        // It holds the elevations of the replaced line.
-        effectiveProfile: null,
-        calculationError: errorWithoutSegments(prev.calculationError, isSegment(key.from, key.to)),
-      }))
+      const offroad = drawnSegment(s.segments.find(matches(key)), ends)
+      // The profile of the route holds the elevations of the replaced line.
+      updateState(prev => ({ ...withLeg(prev, offroad), effectiveProfile: null }))
       scheduleFill(offroad)
     },
     [getState, updateState, scheduleFill],
@@ -93,10 +80,11 @@ export function useOffroadEditing(
       if (!segment || !ends) return
       if (segment.mode === 'routed') return makeSegmentOffroad(key)
       const routed: RouteSegment = { ...segment, mode: 'routed', control_points: [] }
-      updateState(prev => ({ ...prev, segments: prev.segments.map(x => (x === segment ? routed : x)) }))
-      void calculateSegment(...ends)
+      updateState(prev =>
+        withPendingLegs({ ...prev, segments: prev.segments.map(x => (x === segment ? routed : x)) }, [legKey(...ends)]),
+      )
     },
-    [getState, updateState, calculateSegment, makeSegmentOffroad],
+    [getState, updateState, makeSegmentOffroad],
   )
 
   const editControlPoints = useCallback(

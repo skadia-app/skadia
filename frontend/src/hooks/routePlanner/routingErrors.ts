@@ -6,9 +6,10 @@ import type { RouteWaypoint } from '@/api/routes'
  * FeatureCollection: `no_route` (no way between the points), `no_data` (a
  * point lies where the server has no routing data), `brouter_unavailable`
  * (routing service not reachable), `timeout`, `error`. Unknown values and
- * answers without a usable line count as `error`.
+ * answers without a usable line count as `error`. `unavailable` comes from the
+ * planner itself: the server has no such router, so it was not asked.
  */
-export type RoutingFailureStatus = 'no_route' | 'no_data' | 'brouter_unavailable' | 'timeout' | 'error'
+export type RoutingFailureStatus = 'no_route' | 'no_data' | 'brouter_unavailable' | 'timeout' | 'error' | 'unavailable'
 
 const ROUTING_FAILURE_STATUSES: readonly RoutingFailureStatus[] = [
   'no_route',
@@ -72,18 +73,23 @@ export interface FailedRouteSegment {
   noDataPoints: [number, number][]
 }
 
+/** A failed calculation of a leg, with the router that was asked. */
+export type LegFailure = RoutingFailure & {
+  engine: RoutingEngine
+  /** The notice was closed. The leg still has no line for the current settings. */
+  dismissed?: boolean
+}
+
 /**
  * Why the last route calculation failed, as shown in the planner panel.
  * - `routing`: a routing request failed. `engine` is the router that was
  *   asked. `source` is `segment` for a segment between two waypoints,
  *   `saved_route` when a loaded route's line could not be recomputed (the
  *   saved line stays; always with the built-in router). `segments` lists
- *   every failed segment of the calculation (several when one calculation
- *   found no data in several places); `fromWaypointId` / `toWaypointId` name
- *   the latest one. For `no_data`, `noDataWaypointIds` names the affected
- *   waypoints and `noDataPoints` holds every affected request point as
- *   [lat, lng], over all `segments`.
- * - `unavailable`: the router is not available (already announced by a toast).
+ *   every segment that failed for the same reason; `fromWaypointId` /
+ *   `toWaypointId` name the first one. For `no_data`, `noDataWaypointIds`
+ *   names the affected waypoints and `noDataPoints` holds every affected
+ *   request point as [lat, lng], over all `segments`.
  * - `message`: any other failure, with a translated message.
  */
 export type RouteCalculationError =
@@ -98,19 +104,17 @@ export type RouteCalculationError =
       noDataPoints: [number, number][]
       segments: FailedRouteSegment[]
     }
-  | { kind: 'unavailable' }
   | { kind: 'message'; message: string }
 
 type RoutingCalculationError = Extract<RouteCalculationError, { kind: 'routing' }>
 
-/** The routing error of `segments` (at least one); the latest one names the error's own segment. */
+/** The routing error of `segments` (at least one). */
 function routingErrorOf(
   status: RoutingFailureStatus,
   engine: RoutingEngine,
   source: 'segment' | 'saved_route',
   segments: FailedRouteSegment[],
 ): RoutingCalculationError {
-  const latest = segments[segments.length - 1]
   const seen = new Set<string>()
   const noDataPoints = segments
     .flatMap(seg => seg.noDataPoints)
@@ -125,8 +129,8 @@ function routingErrorOf(
     status,
     engine,
     source,
-    fromWaypointId: latest.fromWaypointId,
-    toWaypointId: latest.toWaypointId,
+    fromWaypointId: segments[0].fromWaypointId,
+    toWaypointId: segments[0].toWaypointId,
     noDataWaypointIds: [...new Set(segments.flatMap(seg => seg.noDataWaypointIds))],
     noDataPoints,
     segments,
@@ -137,67 +141,40 @@ function routingErrorOf(
  * Request endpoints correspond to waypoints. Interior points sampled
  * from a saved line have coordinates only.
  */
-export function routingCalculationError(
-  failure: RoutingFailure,
-  engine: RoutingEngine,
-  source: 'segment' | 'saved_route',
+function failedSegment(
+  { pointIndices }: RoutingFailure,
   from: RouteWaypoint,
   to: RouteWaypoint,
   points: [number, number][],
-): RoutingCalculationError {
-  const indices = failure.pointIndices.filter(i => i < points.length)
+): FailedRouteSegment {
+  const indices = pointIndices.filter(i => i < points.length)
   const ids = indices.flatMap(i => (i === 0 ? [from.id] : i === points.length - 1 ? [to.id] : []))
-  return routingErrorOf(failure.status, engine, source, [
-    {
-      fromWaypointId: from.id,
-      toWaypointId: to.id,
-      noDataWaypointIds: [...new Set(ids)],
-      noDataPoints: indices.map(i => points[i]),
-    },
-  ])
-}
-
-/** Keep every missing-data location from one calculation, replacing retries of the same leg. */
-export function withFailedSegment(
-  previous: RouteCalculationError | null,
-  next: RoutingCalculationError,
-): RoutingCalculationError {
-  if (
-    previous?.kind !== 'routing' ||
-    previous.source !== 'segment' ||
-    next.source !== 'segment' ||
-    previous.status !== 'no_data' ||
-    next.status !== 'no_data' ||
-    previous.engine !== next.engine
-  ) {
-    return next
+  return {
+    fromWaypointId: from.id,
+    toWaypointId: to.id,
+    noDataWaypointIds: [...new Set(ids)],
+    noDataPoints: indices.map(i => points[i]),
   }
-  const latest = next.segments[next.segments.length - 1]
-  const earlier = previous.segments.filter(
-    seg => !(seg.fromWaypointId === latest.fromWaypointId && seg.toWaypointId === latest.toWaypointId),
-  )
-  return routingErrorOf(next.status, next.engine, next.source, [...earlier, ...next.segments])
 }
 
-/**
- * The error without the failed segments that match `drop` (a segment that
- * was computed again, or no longer exists): null when none is left, the
- * error itself when none matches or it is no routing error.
- */
-export function errorWithoutSegments(
-  err: RouteCalculationError | null,
-  drop: (seg: FailedRouteSegment) => boolean,
+/** The error of a saved line that was requested through `points` and could not be recomputed. */
+export function savedLineError(
+  failure: RoutingFailure,
+  from: RouteWaypoint,
+  to: RouteWaypoint,
+  points: [number, number][],
+): RouteCalculationError {
+  return routingErrorOf(failure.status, 'badrouter', 'saved_route', [failedSegment(failure, from, to, points)])
+}
+
+/** The error of failed legs in travel order: the reason of the first one, with all legs it applies to. */
+export function legFailureError(
+  failed: { from: RouteWaypoint; to: RouteWaypoint; failure: LegFailure }[],
 ): RouteCalculationError | null {
-  if (err?.kind !== 'routing') return err
-  const kept = err.segments.filter(seg => !drop(seg))
-  if (kept.length === err.segments.length) return err
-  return kept.length === 0 ? null : routingErrorOf(err.status, err.engine, err.source, kept)
+  if (failed.length === 0) return null
+  const { status, engine } = failed[0].failure
+  const segments = failed
+    .filter(({ failure }) => failure.status === status)
+    .map(({ from, to, failure }) => failedSegment(failure, from, to, [from.latlng, to.latlng]))
+  return routingErrorOf(status, engine, 'segment', segments)
 }
-
-/** Matches the failed segment between `fromId` and `toId`. */
-export const isSegment = (fromId: string, toId: string) => (seg: FailedRouteSegment) =>
-  seg.fromWaypointId === fromId && seg.toWaypointId === toId
-
-/** Matches the failed segments that involve waypoint `wpId`. */
-export const involvesWaypoint = (wpId: string) => (seg: FailedRouteSegment) =>
-  seg.fromWaypointId === wpId || seg.toWaypointId === wpId
