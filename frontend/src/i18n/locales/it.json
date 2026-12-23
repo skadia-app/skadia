@@ -7019,6 +7019,7 @@
       "freePositions": "Posizioni libere mantenute nel modello: {{positions}}"
     },
     "costs": {
+      "title": "Costi",
       "actions": {
         "changeSplit": "Modifica la ripartizione"
       },
@@ -7105,6 +7106,7 @@
       },
       "decisions": {
         "loading": "Caricamento delle registrazioni collegate…",
+        "loadFailed": "Non è stato possibile caricare le registrazioni.",
         "keep": "Mantieni la registrazione",
         "reverse": "Storna la registrazione"
       },

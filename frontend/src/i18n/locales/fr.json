@@ -7019,6 +7019,7 @@
       "freePositions": "Positions libres conservées dans le modèle : {{positions}}"
     },
     "costs": {
+      "title": "Coûts",
       "actions": {
         "changeSplit": "Modifier la répartition"
       },
@@ -7105,6 +7106,7 @@
       },
       "decisions": {
         "loading": "Chargement des écritures liées…",
+        "loadFailed": "Les écritures n’ont pas pu être chargées.",
         "keep": "Conserver l’écriture",
         "reverse": "Contrepasser l’écriture"
       },

@@ -7019,6 +7019,7 @@
       "freePositions": "Freie Positionen, die die Vorlage behält: {{positions}}"
     },
     "costs": {
+      "title": "Kosten",
       "actions": {
         "changeSplit": "Aufteilung ändern"
       },
@@ -7105,6 +7106,7 @@
       },
       "decisions": {
         "loading": "Verknüpfte Buchungen werden geladen…",
+        "loadFailed": "Die Buchungen konnten nicht geladen werden.",
         "keep": "Buchung behalten",
         "reverse": "Buchung stornieren"
       },

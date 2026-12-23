@@ -7019,6 +7019,7 @@
       "freePositions": "Posiciones libres que conserva la plantilla: {{positions}}"
     },
     "costs": {
+      "title": "Costes",
       "actions": {
         "changeSplit": "Cambiar la división"
       },
@@ -7105,6 +7106,7 @@
       },
       "decisions": {
         "loading": "Cargando los apuntes vinculados…",
+        "loadFailed": "No se pudieron cargar los apuntes.",
         "keep": "Conservar apunte",
         "reverse": "Anular apunte"
       },

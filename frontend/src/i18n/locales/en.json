@@ -7019,6 +7019,7 @@
       "freePositions": "Free positions the template keeps: {{positions}}"
     },
     "costs": {
+      "title": "Costs",
       "actions": {
         "changeSplit": "Change the split"
       },
@@ -7105,6 +7106,7 @@
       },
       "decisions": {
         "loading": "Loading linked bookings…",
+        "loadFailed": "The bookings could not be loaded.",
         "keep": "Keep booking",
         "reverse": "Reverse booking"
       },
