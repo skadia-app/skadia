@@ -72,6 +72,8 @@ export function buildSegmentFromFeature(
   }
 }
 
+export const isDrawn = (segment: RouteSegment) => segment.mode === 'offroad'
+
 /**
  * Rebuild geometry for an offroad segment from its control points. Lengths and
  * approaches of an earlier routed line are dropped. The elevation samples are

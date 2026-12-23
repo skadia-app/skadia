@@ -1,5 +1,5 @@
 import type { RouteSegment, RouteWaypoint } from '@/api/routes'
-import { assignWaypointTypes, segmentsInWaypointOrder } from './geometry'
+import { assignWaypointTypes, isDrawn, segmentsInWaypointOrder } from './geometry'
 import { hasElevations } from './routeAxis'
 import { legFailureError, type LegFailure, type RouteCalculationError } from './routingErrors'
 import type { RoutePlannerState } from './state'
@@ -31,7 +31,7 @@ function without<T>(record: Record<string, T>, keys: ReadonlySet<string>): Recor
 
 /** The way details of the whole route, or null unless they are known for every routed segment. */
 function completeStats(segments: RouteSegment[], cache: RoutePlannerState['statsCache']): RouteStats | null {
-  const complete = segments.every(segment => segment.mode === 'offroad' || cache[segmentKey(segment)])
+  const complete = segments.every(segment => isDrawn(segment) || cache[segmentKey(segment)])
   return complete ? mergeSegmentStatsForState(segments, cache) : null
 }
 

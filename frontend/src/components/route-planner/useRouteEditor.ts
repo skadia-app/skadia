@@ -15,6 +15,7 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import { useTranslation } from 'react-i18next'
 import type { RouteWaypoint, RouteSegment } from '@/api/routes'
+import { isDrawn } from '@/hooks/routePlanner/geometry'
 import type { SegmentKey } from '@/hooks/useRoutePlanner'
 import { nearestPointOnPolyline } from '@/lib/catmull-rom'
 import { surfaceGroupKey } from '@/lib/surfaceConstants'
@@ -99,7 +100,7 @@ function buildRouteGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<
 function buildControlPointGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const features: GeoJSON.Feature<GeoJSON.Point>[] = []
   for (const seg of segments) {
-    if (seg.mode !== 'offroad') continue
+    if (!isDrawn(seg)) continue
     const cps = seg.control_points ?? []
     for (let i = 0; i < cps.length; i++) {
       features.push({
@@ -792,7 +793,7 @@ export function useRouteEditor(
 
       if (bestSegIdx >= 0) {
         const seg = segments[bestSegIdx]
-        if (seg.mode === 'offroad') {
+        if (isDrawn(seg)) {
           // F5: Let onOffroadClick handle offroad segment clicks to prevent double insertControlPoint
           return
         }
@@ -829,7 +830,7 @@ export function useRouteEditor(
       const segTo = props['segment_to'] as string
       const { segments } = plannerRef.current
       const seg = segments.find(s => s.from_waypoint === segFrom && s.to_waypoint === segTo)
-      if (!seg || seg.mode !== 'offroad') return
+      if (!seg || !isDrawn(seg)) return
 
       const latlng: [number, number] = [e.lngLat.lat, e.lngLat.lng]
       const cps = seg.control_points ?? []
