@@ -1,6 +1,8 @@
 package workshop
 
 import (
+	"maps"
+	"slices"
 	"testing"
 	"time"
 )
@@ -130,5 +132,108 @@ func TestCostPeriodOfASkippedDayIsEmpty(t *testing.T) {
 		if next := got[1]; next.CalendarDays != 1 || next.Usage[Uses].Value != 1 || len(next.Costs.Totals) != 1 {
 			t.Errorf("%s: next day %+v", name, next)
 		}
+	}
+}
+
+func TestLifetimeComparisonExcludesStoredReactivatedUnusedAndIncomplete(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 10)
+	closed := LifetimePart{PartID: "old", TypeID: "chain", Status: LifetimeRetired, End: end, HistoryComplete: true, RemovalReason: "wear"}
+	consumed := LifetimePart{PartID: "used", TypeID: "chain", Status: LifetimeConsumed, End: end, HistoryComplete: true}
+	incomplete := LifetimePart{PartID: "old-gap", TypeID: "chain", Status: LifetimeRetired, End: end}
+	reactivated := LifetimePart{PartID: "reactivated", TypeID: "chain", Status: LifetimeActive, HistoryComplete: true}
+	stored := LifetimePart{PartID: "stored", TypeID: "chain", Status: LifetimeStored, HistoryComplete: true}
+	unused := LifetimePart{PartID: "unused", TypeID: "chain", Status: LifetimeRetired, End: end, HistoryComplete: true}
+	timeline := Timeline{Effective: []Span{
+		{PartID: closed.PartID, GearID: "gear-a", Position: "front", Start: start, End: end},
+		{PartID: consumed.PartID, GearID: "gear-b", Position: "rear", Start: start.AddDate(0, 0, 5), End: end},
+		{PartID: incomplete.PartID, GearID: "gear-a", Position: "rear", Start: start, End: end},
+		{PartID: reactivated.PartID, GearID: "gear-b", Position: "front", Start: end},
+	}}
+	ledger, err := BuildLedger(LedgerInput{Postings: []CostPosting{
+		{ID: "a", Kind: CostPurchase, State: CostBooked, Target: Target{Kind: PartTarget, ID: closed.PartID}, PayerGearID: "gear-a", At: start, Amount: "20", Currency: "EUR"},
+		{ID: "b", Kind: CostPurchase, State: CostBooked, Target: Target{Kind: PartTarget, ID: consumed.PartID}, Storage: true, At: start, Amount: "40", Currency: "EUR"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ledger.CompareLifetimes([]LifetimePart{reactivated, incomplete, closed, consumed, stored, unused}, end.AddDate(0, 0, 1), timeline, UsageIndex{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Parts that were never mounted have no life to compare.
+	if slices.ContainsFunc(got.Rows, func(r LifetimeRow) bool { return r.PartID == stored.PartID || r.PartID == unused.PartID }) {
+		t.Fatalf("compared unused stock: %+v", got.Rows)
+	}
+	if len(got.Rows) != 4 || len(got.Averages) != 1 || got.Averages[0].Count != 2 || got.Averages[0].MountedSeconds != 648000 {
+		t.Fatalf("unexpected lifetime average: %+v", got.Averages)
+	}
+	if ids := got.Averages[0].PartIDs; !slices.Equal(ids, []string{closed.PartID, consumed.PartID}) {
+		t.Fatalf("average names %v", ids)
+	}
+	if prices := got.Averages[0].Costs; len(prices) != 1 || prices[0].Amount != "30" {
+		t.Fatalf("unexpected average costs: %+v", prices)
+	}
+	for _, row := range got.Rows {
+		if row.PartID == closed.PartID && (!row.Complete || !row.Completed || row.RemovalReason != "wear" || len(row.Positions) != 1 || row.Positions[0].Position != "front") {
+			t.Fatalf("retired row lost evidence: %+v", row)
+		}
+	}
+}
+
+func TestLifetimeAverageOfATypeIncludesDerivedTypes(t *testing.T) {
+	var parts []LifetimePart
+	var spans []Span
+	for i, typeID := range []string{"front", "rear", "tire"} {
+		path := []string{typeID, "tire"}
+		if typeID == "tire" {
+			path = path[1:]
+		}
+		id := typeID + "-part"
+		parts = append(parts, LifetimePart{PartID: id, TypeID: typeID, TypePath: path, Status: LifetimeRetired, End: counterAt(1 + i), HistoryComplete: true})
+		spans = append(spans, Span{PartID: id, GearID: "bike", Start: counterAt(0), End: counterAt(1 + i)})
+	}
+	got, err := Ledger{}.CompareLifetimes(parts, counterAt(9), Timeline{Effective: spans}, UsageIndex{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, average := range got.Averages {
+		counts[average.TypeID] = average.Count
+	}
+	if want := map[string]int{"front": 1, "rear": 1, "tire": 3}; !maps.Equal(counts, want) {
+		t.Fatalf("averages %v, want %v", counts, want)
+	}
+}
+
+func TestLifetimeComparisonKeepsMetricsApart(t *testing.T) {
+	moving := int64(3600)
+	timed := counterRow(1, "a", 30000)
+	timed.MovingTimeS = &moving
+	spans := []Span{
+		{"timed", "a", "front", counterAt(0), counterAt(5)},
+		{"untimed", "b", "front", counterAt(0), counterAt(5)},
+	}
+	x := counterIndex(t, []Assignment{timed, counterRow(2, "b", 10000)}, spans...)
+	var parts []LifetimePart
+	for _, s := range spans {
+		parts = append(parts, LifetimePart{PartID: s.PartID, TypeID: "chain", Status: LifetimeRetired, End: s.End, HistoryComplete: true})
+	}
+	got, err := Ledger{}.CompareLifetimes(parts, counterAt(9), Timeline{Effective: spans}, x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Averages) != 1 || got.Averages[0].Count != 2 {
+		t.Fatalf("a missing reading devalued the whole history: %+v", got)
+	}
+	avg := got.Averages[0]
+	if avg.Usage[DistanceM] != 20000 || avg.UsageCount[DistanceM] != 2 || avg.Usage[MovingTimeS] != 3600 || avg.UsageCount[MovingTimeS] != 1 {
+		t.Errorf("average=%+v", avg)
+	}
+	untimed := got.Rows[1]
+	if !untimed.Complete || untimed.Usage[DistanceM].Certainty != CertaintyExact ||
+		untimed.Usage[MovingTimeS].Certainty != CertaintyMinimum || untimed.Usage[MovingTimeS].MissingReadings != 1 || untimed.Usage[MovingTimeS].HistoryGap {
+		t.Errorf("row=%+v", untimed)
 	}
 }

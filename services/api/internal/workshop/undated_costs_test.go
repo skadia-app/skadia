@@ -42,3 +42,29 @@ func TestCostPeriodListsUndatedChargesApart(t *testing.T) {
 		t.Fatalf("unbounded %+v", all)
 	}
 }
+
+// The costs of a lifetime run to the comparison date and include the
+// undated purchase of the part, which an average then counts.
+func TestLifetimeCostsIncludeUndatedPurchase(t *testing.T) {
+	part := Target{PartTarget, "chain"}
+	asOf := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	l, err := BuildLedger(LedgerInput{Postings: []CostPosting{
+		{ID: "buy", Kind: CostPurchase, State: CostBooked, Target: part, Storage: true, Amount: "50", Currency: "EUR"},
+		{ID: "later", Kind: CostService, State: CostBooked, Target: part, Storage: true, At: asOf.Add(time.Hour), Amount: "9", Currency: "EUR"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounted := Timeline{Effective: []Span{{PartID: "chain", GearID: "bike", Start: asOf.AddDate(0, -2, 0), End: asOf.Add(-time.Hour)}}}
+	cmp, err := l.CompareLifetimes([]LifetimePart{{PartID: "chain", TypeID: "bike.chain", Status: LifetimeRetired, End: asOf.Add(-time.Hour), HistoryComplete: true}}, asOf, mounted, NewUsageIndex(nil, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	costs := cmp.Rows[0].Costs
+	if len(costs.Totals) != 1 || costs.Totals[0].Amount != "50" || !costs.Totals[0].Complete || len(costs.Postings) != 1 {
+		t.Fatalf("lifetime costs %+v", costs)
+	}
+	if len(cmp.Averages) != 1 || len(cmp.Averages[0].Costs) != 1 || cmp.Averages[0].Costs[0].Amount != "50" {
+		t.Fatalf("averages %+v", cmp.Averages)
+	}
+}
