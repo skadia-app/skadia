@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -38,8 +39,9 @@ type WorkshopRequest struct {
 }
 
 type WorkshopRef struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id,omitempty"`
+	Kind     string `json:"kind"`
+	ID       string `json:"id,omitempty"`
+	LocalRef string `json:"localRef,omitempty"`
 }
 
 type WorkshopChange struct {
@@ -114,15 +116,16 @@ type WorkshopMountUse struct {
 }
 
 type WorkshopPreview struct {
-	CostImpact    []workshop.CostImpact    `json:"costImpact,omitempty"`
-	MountImpact   WorkshopMountImpact      `json:"mountImpact"`
-	ServiceImpact []workshop.ServiceImpact `json:"serviceImpact,omitempty"`
-	Revision      string                   `json:"revision"`
-	Digest        string                   `json:"digest"`
-	Operations    []workshop.Operation     `json:"operations"`
-	Legacy        *workshop.LegacyReport   `json:"legacy,omitempty"`
-	Impact        []WorkshopImpact         `json:"impact"`
-	Issues        []WorkshopIssue          `json:"issues"`
+	CostImpact    []workshop.CostImpact      `json:"costImpact,omitempty"`
+	MountImpact   WorkshopMountImpact        `json:"mountImpact"`
+	ServiceImpact []workshop.ServiceImpact   `json:"serviceImpact,omitempty"`
+	References    map[string]workshop.Target `json:"references,omitempty"`
+	Revision      string                     `json:"revision"`
+	Digest        string                     `json:"digest"`
+	Operations    []workshop.Operation       `json:"operations"`
+	Legacy        *workshop.LegacyReport     `json:"legacy,omitempty"`
+	Impact        []WorkshopImpact           `json:"impact"`
+	Issues        []WorkshopIssue            `json:"issues"`
 	// Names names everything the preview mentions by ID, whatever part of
 	// the account the page shows: equipment and parts, including those the
 	// request creates, and recorded tasks and measurement series.
@@ -147,9 +150,10 @@ func (preview WorkshopPreview) blocking() []WorkshopIssue {
 }
 
 type WorkshopResult struct {
-	RequestID    string   `json:"requestId"`
-	Revision     string   `json:"revision"`
-	OperationIDs []string `json:"operationIds"`
+	References   map[string]workshop.Target `json:"references,omitempty"`
+	RequestID    string                     `json:"requestId"`
+	Revision     string                     `json:"revision"`
+	OperationIDs []string                   `json:"operationIds"`
 }
 
 func workshopDigest(parts ...any) (string, error) {
@@ -360,7 +364,13 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if err = ownWorkshopProjection(ctx, tx, userID); err != nil {
 		return empty, err
 	}
-	out := WorkshopResult{RequestID: r.RequestID}
+	if err = insertWorkshopIdentities(ctx, tx, userID, s.registrations); err != nil {
+		return empty, err
+	}
+	if err = s.projectEdits(ctx, tx, p); err != nil {
+		return empty, err
+	}
+	out := WorkshopResult{RequestID: r.RequestID, References: preview.References}
 	for _, op := range preview.Operations {
 		out.OperationIDs = append(out.OperationIDs, op.ID)
 	}
@@ -470,19 +480,27 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		return preview, p, ErrWorkshopStale
 	}
 	var err error
+	refs := workshopReferences{}
 	history := slices.Clone(s.history)
 	var sequence int64
 	if len(history) > 0 {
 		sequence = history[len(history)-1].Sequence
 	}
 	for i, change := range r.Changes {
+		if change.Target.LocalRef != "" && change.Target.ID != "" {
+			return preview, p, invalidWorkshop(WorkshopInvalidRequest, nil)
+		}
 		if change.At.IsZero() || change.At.After(time.Now()) || (i > 0 && change.Order <= r.Changes[i-1].Order) {
 			return preview, p, invalidWorkshop(WorkshopInvalidTime, nil)
 		}
 		sequence++
+		target := cmp.Or(change.Target.ID, change.Target.LocalRef)
+		if change.Kind != "create" && change.Target.LocalRef != "" && refs[target].Kind != change.Target.Kind {
+			return preview, p, ErrWorkshopTarget
+		}
 		var err error
 		op := workshop.Operation{ID: uuid.NewSHA1(uuid.MustParse(r.RequestID), []byte(s.owner+":"+strconv.Itoa(i))).String(),
-			RequestID: r.RequestID, Sequence: sequence, At: change.At.UTC(), Target: workshop.Target{Kind: change.Target.Kind, ID: change.Target.ID},
+			RequestID: r.RequestID, Sequence: sequence, At: change.At.UTC(), Target: workshop.Target{Kind: change.Target.Kind, ID: target},
 			Kind: change.Kind, Version: 1, Data: change.Data, Source: "manual", Supersedes: change.Supersedes, BeforeID: change.BeforeID}
 		if op.Kind == "takeover" {
 			if err := s.planTakeover(ctx, tx, &preview, &op); err != nil {
@@ -491,6 +509,11 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 		} else {
 			if s.takeover == nil && preview.Legacy == nil {
 				return preview, p, invalidWorkshop(WorkshopInvalidInactive, nil)
+			}
+			if op.Kind == "create" || op.Kind == "approve" || op.Kind == "edit" {
+				if err := s.register(ctx, tx, refs, change.Target, &op); err != nil {
+					return preview, p, err
+				}
 			}
 			if op.Target.Kind == "account" && op.Target.ID == "" {
 				op.Target.ID = s.owner
@@ -508,7 +531,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 					}
 					return id, nil
 				}
-				return s.resolve(kind, id)
+				return refs.resolve(s, kind, id)
 			})
 			if err != nil {
 				if errors.Is(err, ErrWorkshopTarget) {
@@ -543,6 +566,9 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	applyEffectiveOrder(preview.Operations, p)
 	if _, err := s.evaluateImpact(&preview, p, old); err != nil {
 		return preview, p, err
+	}
+	if len(refs) > 0 {
+		preview.References = refs
 	}
 	for i := range preview.Issues {
 		if preview.Issues[i].Scope == "" {

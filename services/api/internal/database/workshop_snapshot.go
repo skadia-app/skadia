@@ -32,19 +32,20 @@ type WorkshopItem struct {
 }
 
 type workshopSnapshot struct {
-	proposals   []WorkshopProposal
-	base        gear.GearSchema
-	catalog     gear.AccountCatalog
-	owner       string
-	revision    string
-	zone        string
-	takeover    *time.Time
-	items       []WorkshopItem
-	byTarget    map[workshop.Target]WorkshopItem
-	photos      map[workshop.Target]string
-	assignments []workshop.Assignment
-	history     []workshop.Operation
-	projection  workshop.Projection
+	registrations []workshop.Identity
+	proposals     []WorkshopProposal
+	base          gear.GearSchema
+	catalog       gear.AccountCatalog
+	owner         string
+	revision      string
+	zone          string
+	takeover      *time.Time
+	items         []WorkshopItem
+	byTarget      map[workshop.Target]WorkshopItem
+	photos        map[workshop.Target]string
+	assignments   []workshop.Assignment
+	history       []workshop.Operation
+	projection    workshop.Projection
 }
 
 func (s *workshopSnapshot) resolve(kind, id string) (string, error) {
