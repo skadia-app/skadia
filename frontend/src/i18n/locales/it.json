@@ -6630,6 +6630,22 @@
       "continues": "Prosegue invariato.",
       "restarts": "Riparte con questo intervento.",
       "completes": "Si conclude con questo intervento.",
+      "summary": {
+        "title": "Risultato",
+        "nothing": "Così non viene creato nessun componente. Scegli nelle posizioni che cosa aggiungere.",
+        "new_one": "{{count}} componente nuovo",
+        "new_other": "{{count}} componenti nuovi",
+        "replaced": "Sostituito: {{names}}",
+        "swap": "{{position}}: {{after}} al posto di {{before}}",
+        "removed": "Verrà smontato: {{names}}",
+        "fromStock": "Dal magazzino: {{names}}",
+        "undecided": "Ancora da scegliere: {{names}}",
+        "open": "Resta libero: {{names}}",
+        "replacedCount_one": "{{count}} sostituito",
+        "replacedCount_other": "{{count}} sostituiti",
+        "kept_one": "{{count}} invariato",
+        "kept_other": "{{count}} invariati"
+      },
       "details": "Dettagli del componente",
       "children": "Sottocomponenti",
       "childrenNone": "Nessuno selezionato"

@@ -6630,6 +6630,22 @@
       "continues": "Läuft unverändert weiter.",
       "restarts": "Beginnt mit dieser Arbeit neu.",
       "completes": "Ist mit dieser Arbeit erledigt.",
+      "summary": {
+        "title": "Ergebnis",
+        "nothing": "So wird kein Teil angelegt. Wähle bei den Positionen, was dazukommen soll.",
+        "new_one": "{{count}} Teil neu",
+        "new_other": "{{count}} Teile neu",
+        "replaced": "Ersetzt: {{names}}",
+        "swap": "{{position}}: {{after}} statt {{before}}",
+        "removed": "Wird ausgebaut: {{names}}",
+        "fromStock": "Aus dem Bestand: {{names}}",
+        "undecided": "Noch zu wählen: {{names}}",
+        "open": "Bleibt frei: {{names}}",
+        "replacedCount_one": "{{count}} ersetzt",
+        "replacedCount_other": "{{count}} ersetzt",
+        "kept_one": "{{count}} unverändert",
+        "kept_other": "{{count}} unverändert"
+      },
       "details": "Angaben zum Teil",
       "children": "Unterteile",
       "childrenNone": "Keine ausgewählt"

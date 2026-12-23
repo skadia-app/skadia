@@ -6630,6 +6630,22 @@
       "continues": "Keeps running unchanged.",
       "restarts": "Restarts with this work.",
       "completes": "Is completed with this work.",
+      "summary": {
+        "title": "Result",
+        "nothing": "No part will be created like this. Choose at the positions what to add.",
+        "new_one": "{{count}} new part",
+        "new_other": "{{count}} new parts",
+        "replaced": "Replaced: {{names}}",
+        "swap": "{{position}}: {{after}} instead of {{before}}",
+        "removed": "Will be removed: {{names}}",
+        "fromStock": "From stock: {{names}}",
+        "undecided": "Still to choose: {{names}}",
+        "open": "Stays empty: {{names}}",
+        "replacedCount_one": "{{count}} replaced",
+        "replacedCount_other": "{{count}} replaced",
+        "kept_one": "{{count}} unchanged",
+        "kept_other": "{{count}} unchanged"
+      },
       "details": "Part details",
       "children": "Parts inside",
       "childrenNone": "None selected"

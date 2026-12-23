@@ -6630,6 +6630,22 @@
       "continues": "Continúa sin cambios.",
       "restarts": "Se reinicia con este trabajo.",
       "completes": "Queda terminada con este trabajo.",
+      "summary": {
+        "title": "Resultado",
+        "nothing": "Así no se crea ninguna pieza. Elige en las posiciones qué añadir.",
+        "new_one": "{{count}} pieza nueva",
+        "new_other": "{{count}} piezas nuevas",
+        "replaced": "Sustituido: {{names}}",
+        "swap": "{{position}}: {{after}} en lugar de {{before}}",
+        "removed": "Se desmontará: {{names}}",
+        "fromStock": "Del inventario: {{names}}",
+        "undecided": "Por elegir: {{names}}",
+        "open": "Queda libre: {{names}}",
+        "replacedCount_one": "{{count}} sustituida",
+        "replacedCount_other": "{{count}} sustituidas",
+        "kept_one": "{{count}} sin cambios",
+        "kept_other": "{{count}} sin cambios"
+      },
       "details": "Datos de la pieza",
       "children": "Piezas interiores",
       "childrenNone": "Ninguna seleccionada"

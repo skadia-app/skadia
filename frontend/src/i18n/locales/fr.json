@@ -6630,6 +6630,22 @@
       "continues": "Continue sans changement.",
       "restarts": "Redémarre avec cette intervention.",
       "completes": "Est terminée avec cette intervention.",
+      "summary": {
+        "title": "Résultat",
+        "nothing": "Aucune pièce ne sera créée ainsi. Choisis aux positions ce qu’il faut ajouter.",
+        "new_one": "{{count}} nouvelle pièce",
+        "new_other": "{{count}} nouvelles pièces",
+        "replaced": "Remplacé : {{names}}",
+        "swap": "{{position}} : {{after}} au lieu de {{before}}",
+        "removed": "Sera démonté : {{names}}",
+        "fromStock": "Depuis le stock : {{names}}",
+        "undecided": "Encore à choisir : {{names}}",
+        "open": "Reste libre : {{names}}",
+        "replacedCount_one": "{{count}} remplacée",
+        "replacedCount_other": "{{count}} remplacées",
+        "kept_one": "{{count}} inchangée",
+        "kept_other": "{{count}} inchangées"
+      },
       "details": "Détails de la pièce",
       "children": "Sous-pièces",
       "childrenNone": "Aucune sélectionnée"

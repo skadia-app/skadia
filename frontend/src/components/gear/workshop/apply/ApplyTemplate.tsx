@@ -24,6 +24,7 @@ import { applies, planApplication, type Node } from './plan'
 import { deepEqual } from '@/lib/deepEqual'
 import { hasTransfers, Transfers } from './Transfers'
 import { type Picks, type PickSlot, switchMode } from './types'
+import { Summary } from './Summary'
 import { positionFacts } from '../catalog/facts'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { targetKey } from '../rows'
@@ -414,6 +415,7 @@ function Form({
           {t('workshop.apply.changed')}
         </Choice>
       )}
+      {slots.length > 0 && <Summary nodes={plan.nodes} />}
       <Details node={owner} schema={schema} update={patch => setPicks({ ...picks, '': { ...picks[''], ...patch } })} />
       {slots.length > 0 && (
         <div className="space-y-2">

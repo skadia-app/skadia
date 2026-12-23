@@ -118,6 +118,24 @@ describe('Application and replacement flow', () => {
     expect((screen.getByRole('combobox', { name: /Frame$/ }) as HTMLSelectElement).value).toBe('new')
     expect((screen.getByRole('combobox', { name: /Shock$/ }) as HTMLSelectElement).value).toBe('skip')
   })
+  it('says that no part is created while no position is chosen', () => {
+    const template = gearSchema.templates!.find(v => v.key === 'bike')!
+    const bike = { ...item('bike', 'bike'), target: { kind: 'gear', id: 'bike' } }
+    bike.at = { state: 'active', active: true, free: false, reminders: true }
+    show(
+      <ApplyTemplate
+        {...setup}
+        equipment={[bike]}
+        inventory={[]}
+        target={bike}
+        template={template}
+        onReview={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/^No part will be created like this/)).toBeTruthy()
+    fireEvent.change(screen.getByRole('combobox', { name: /Frame$/ }), { target: { value: 'new' } })
+    expect(screen.queryByText(/^No part will be created like this/)).toBeNull()
+  })
   it('shows positions a part without a position may fill as taken, not empty', () => {
     const template = gearSchema.templates!.find(v => v.key === 'bike')!
     const bike = { ...item('bike', 'bike'), target: { kind: 'gear', id: 'bike' } }
