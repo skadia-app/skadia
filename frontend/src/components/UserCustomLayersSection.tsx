@@ -115,7 +115,7 @@ function LayerModal({ layer, position, onClose }: LayerModalProps) {
   }
 
   function handleError(err: unknown) {
-    const { text, closesForm } = layerSaveError(err, form, layer, t)
+    const { text, closesForm } = layerSaveError(err, layer, t)
     addToast({ type: 'error', title: text, duration: 0 })
     // The mutation reloads the list; the form still shows the old layer.
     if (closesForm) onClose()
@@ -323,7 +323,7 @@ export function UserCustomLayersSection() {
       { id: layer.id, body: { enabled } },
       {
         onError: (err: unknown) => {
-          addToast({ type: 'error', title: layerSaveError(err, layerToForm(layer), layer, t).text, duration: 0 })
+          addToast({ type: 'error', title: layerSaveError(err, layer, t).text, duration: 0 })
         },
       },
     )

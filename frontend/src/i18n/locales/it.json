@@ -379,7 +379,6 @@
       "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1.",
       "proxy_target_not_allowed": "Skadia non può caricare da questo server. Un amministratore deve aggiungerlo alla variabile d'ambiente MAP_PROXY_ALLOWED_ENDPOINTS e riavviare Skadia",
       "proxy_target_blocked": "Skadia non carica mai dal proprio computer, dai propri container o da indirizzi tecnici come 169.254.169.254. Usa l'indirizzo del server nella rete domestica",
-      "private_address_blocked": "Gli indirizzi privati non sono consentiti",
       "auth_header_not_allowed": "Skadia non può usare questo header. Inserisci il nome indicato dal fornitore per la chiave, per esempio Authorization",
       "auth_ambiguous": "La chiave può stare in un solo posto: svuota il campo dell'header o togli {secret} dall'indirizzo",
       "invalid_secret": "La chiave può avere al massimo 1024 caratteri, senza lettere accentate, interruzioni di riga né spazi all'inizio o alla fine",
@@ -427,6 +426,7 @@
       "invalid_time_placeholder": "{time} può comparire una sola volta, come parametro TIME={time} di un servizio cartografico con {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Solo gli overlay che il browser carica direttamente possono offrire la scelta della data con {time}. Scegli «Overlay» e disattiva «Carica tramite Skadia», oppure togli TIME={time} dall'indirizzo",
       "https_required": "L'indirizzo deve iniziare con https://",
+      "private_address_blocked": "Gli indirizzi privati non sono consentiti",
       "proxy_required": "Il browser non può caricare questo indirizzo. Attiva «Carica tramite Skadia» o usa un indirizzo pubblico con https://",
       "secret_requires_proxy": "Solo Skadia può inserire la chiave {secret}. Attiva «Carica tramite Skadia» o togli {secret} dall'indirizzo",
       "invalid_url": "L'indirizzo non è valido"

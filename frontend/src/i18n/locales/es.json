@@ -379,7 +379,6 @@
       "invalid_zoom_range": "Los niveles de zoom deben ser números enteros de 0 a 24 y el mínimo no puede superar al máximo. Las direcciones quadkey empiezan en el nivel de zoom 1, por lo que el zoom máximo debe ser al menos 1.",
       "proxy_target_not_allowed": "Skadia no puede cargar datos de este servidor. Un administrador debe añadirlo a la variable de entorno MAP_PROXY_ALLOWED_ENDPOINTS y reiniciar Skadia",
       "proxy_target_blocked": "Skadia nunca carga datos de su propio equipo, de sus propios contenedores ni de direcciones técnicas como 169.254.169.254. Usa la dirección del servidor en la red doméstica",
-      "private_address_blocked": "Las direcciones privadas no están permitidas",
       "auth_header_not_allowed": "Skadia no puede usar esta cabecera. Introduce el nombre que indica el proveedor para la clave, por ejemplo Authorization",
       "auth_ambiguous": "La clave solo puede estar en un lugar: vacía el campo de la cabecera o quita {secret} de la dirección",
       "invalid_secret": "La clave puede tener como máximo 1024 caracteres, sin letras acentuadas, saltos de línea ni espacios al principio o al final",
@@ -427,6 +426,7 @@
       "invalid_time_placeholder": "{time} solo puede aparecer una vez, como parámetro TIME={time} de un servicio de mapas con {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Solo las superposiciones que carga el propio navegador pueden ofrecer una selección de fechas con {time}. Elige «Superposición» y desactiva «Cargar a través de Skadia», o quita TIME={time} de la dirección",
       "https_required": "La dirección debe empezar por https://",
+      "private_address_blocked": "Las direcciones privadas no están permitidas",
       "proxy_required": "El navegador no puede cargar esta dirección. Activa «Cargar a través de Skadia» o usa una dirección pública con https://",
       "secret_requires_proxy": "Solo Skadia puede insertar la clave {secret}. Activa «Cargar a través de Skadia» o quita {secret} de la dirección",
       "invalid_url": "La dirección no es válida"

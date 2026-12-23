@@ -142,7 +142,6 @@ const SAVE_ERROR_CODES = [
   'proxy_target_not_allowed',
   'proxy_target_blocked',
   'host_resolution_failed',
-  'private_address_blocked',
   'auth_header_not_allowed',
   'auth_ambiguous',
   'invalid_secret',
@@ -202,11 +201,8 @@ export function secretProblem(
 }
 
 /** Explains the code with which the API refused the values of a form, null for codes without a text. */
-export function layerSaveErrorText(code: string, form: MapLayerForm, t: TFunction): string | null {
-  // The browser never loads from the home network, but the Skadia server may.
-  const throughServer =
-    code === 'private_address_blocked' && form.source_kind === 'raster_tiles' && !form.proxy_through_backend
-  const addressError = addressErrorCode(throughServer ? 'proxy_required' : code)
+export function layerSaveErrorText(code: string, t: TFunction): string | null {
+  const addressError = addressErrorCode(code)
   if (addressError) return t(`mapLayers.addressErrors.${addressError}`)
   if (code === 'invalid_bounds') return t('mapLayers.area.invalid')
   const known = SAVE_ERROR_CODES.find(candidate => candidate === code)
@@ -219,7 +215,6 @@ export function layerSaveErrorText(code: string, form: MapLayerForm, t: TFunctio
  */
 export function layerSaveError(
   err: unknown,
-  form: MapLayerForm,
   stored: MapLayer | UserMapLayer | null,
   t: TFunction,
 ): { text: string; closesForm: boolean } {
@@ -230,7 +225,7 @@ export function layerSaveError(
   if (stored && (status === 412 || status === 428)) return { text: t('mapLayers.changedMeanwhile'), closesForm: true }
   if (code === 'limit_reached') return { text: t('components.userCustomLayers.limitReachedHint'), closesForm: true }
   if (status === 429) return { text: t('mapLayers.saveErrors.rate_limited'), closesForm: false }
-  return { text: layerSaveErrorText(code, form, t) ?? t('mapLayers.saveErrors.unknown'), closesForm: false }
+  return { text: layerSaveErrorText(code, t) ?? t('mapLayers.saveErrors.unknown'), closesForm: false }
 }
 
 /** The area entered in a form. Only raster tiles have one. */

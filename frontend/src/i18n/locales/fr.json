@@ -379,7 +379,6 @@
       "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1.",
       "proxy_target_not_allowed": "Skadia n'est pas autorisé à charger depuis ce serveur. Un administrateur doit l'ajouter à la variable d'environnement MAP_PROXY_ALLOWED_ENDPOINTS et redémarrer Skadia",
       "proxy_target_blocked": "Skadia ne charge jamais depuis son propre ordinateur, ses propres conteneurs ou des adresses techniques comme 169.254.169.254. Utilise l'adresse du serveur sur le réseau domestique",
-      "private_address_blocked": "Les adresses privées ne sont pas autorisées",
       "auth_header_not_allowed": "Skadia ne peut pas utiliser cet en-tête. Saisis le nom indiqué par le fournisseur pour la clé, par exemple Authorization",
       "auth_ambiguous": "La clé ne peut se trouver qu'à un seul endroit : vide le champ de l'en-tête ou retire {secret} de l'adresse",
       "invalid_secret": "La clé peut contenir au plus 1024 caractères, sans lettres accentuées, sans retours à la ligne et sans espaces au début ou à la fin",
@@ -427,6 +426,7 @@
       "invalid_time_placeholder": "{time} ne peut figurer qu'une seule fois, comme paramètre TIME={time} d'un service cartographique avec {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Seules les superpositions que le navigateur charge lui-même peuvent proposer un choix de dates avec {time}. Choisis « Superposition » et désactive « Charger via Skadia », ou retire TIME={time} de l'adresse",
       "https_required": "L'adresse doit commencer par https://",
+      "private_address_blocked": "Les adresses privées ne sont pas autorisées",
       "proxy_required": "Le navigateur ne peut pas charger cette adresse. Active « Charger via Skadia » ou utilise une adresse publique en https://",
       "secret_requires_proxy": "Seul Skadia peut insérer la clé {secret}. Active « Charger via Skadia » ou retire {secret} de l'adresse",
       "invalid_url": "L'adresse n'est pas valide"

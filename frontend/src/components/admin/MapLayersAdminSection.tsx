@@ -179,7 +179,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose }: LayerM
       onClose()
     },
     onError: (err: unknown) => {
-      const { text, closesForm } = layerSaveError(err, form, layer, t)
+      const { text, closesForm } = layerSaveError(err, layer, t)
       addToast({ type: 'error', title: text, duration: 0 })
       if (!closesForm) return
       void invalidateMapLayers(qc)

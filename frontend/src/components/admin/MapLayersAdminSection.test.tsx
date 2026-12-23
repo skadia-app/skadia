@@ -968,7 +968,7 @@ describe('MapLayersAdminSection', () => {
     })
 
     it('is suggested for a name in the home network', async () => {
-      mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'private_address_blocked' }))
+      mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'proxy_required' }))
       await edit(USER_LAYER)
       fireEvent.change(screen.getByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
       fireEvent.click(save())

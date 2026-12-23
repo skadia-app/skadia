@@ -81,9 +81,24 @@ describe('tileTemplateError', () => {
     it('accepts http only when the Skadia server loads them', () => {
       expect(tileTemplateError(plain, false)).toBe('proxy_required')
       expect(tileTemplateError(plain, true)).toBeNull()
+      expect(tileTemplateError(plain.replace('maps.example.org', '192.168.1.50'), false)).toBe('proxy_required')
       expect(tileTemplateError('http://user@maps.example.org/{z}/{x}/{y}.png', true)).toBe('credentials_in_url')
       expect(tileTemplateError('http://ma ps.example.org/{z}/{x}/{y}.png', true)).toBe('invalid_url')
       expect(tileTemplateError('ftp://maps.example.org/{z}/{x}/{y}.png', true)).toBe('invalid_url')
+    })
+
+    it.each([
+      'localhost',
+      'LOCALHOST.:8080',
+      'maps.localhost',
+      '127.0.0.1',
+      '127.1',
+      '0x7f000001',
+      '0.0.0.0:8080',
+      '[::1]:80',
+      '[::]',
+    ])('does not suggest the Skadia server for %s', host => {
+      expect(tileTemplateError(plain.replace('maps.example.org', host), false)).toBe('private_address_blocked')
     })
 
     it('checks the stored address again when the choice changes', () => {

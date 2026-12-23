@@ -392,9 +392,9 @@ describe('UserCustomLayersSection', () => {
     })
   })
 
-  it('422 private_address_blocked suggests to load through Skadia', async () => {
+  it('422 proxy_required suggests to load through Skadia', async () => {
     mockFetchUserMapLayers.mockResolvedValue([])
-    mockCreateUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'private_address_blocked' }))
+    mockCreateUserMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'proxy_required' }))
 
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     await waitFor(() => screen.getByRole('button', { name: /Layer hinzufügen/ }))

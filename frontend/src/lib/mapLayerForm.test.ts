@@ -248,11 +248,7 @@ describe('mapLayerForm', () => {
     async (language, resource) => {
       const translator = createInstance()
       await translator.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: resource } } })
-      const message = layerSaveErrorText(
-        'host_resolution_failed',
-        emptyLayerForm('base'),
-        translator.t.bind(translator),
-      )
+      const message = layerSaveErrorText('host_resolution_failed', translator.t.bind(translator))
       expect(message).toBe(resource.mapLayers.saveErrors.host_resolution_failed)
       expect(message).not.toBe('mapLayers.saveErrors.host_resolution_failed')
       expect(message?.length).toBeGreaterThan(20)

@@ -379,7 +379,6 @@
       "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein.",
       "proxy_target_not_allowed": "Skadia darf von diesem Server nicht laden. Ein Administrator muss ihn in die Umgebungsvariable MAP_PROXY_ALLOWED_ENDPOINTS eintragen und Skadia neu starten",
       "proxy_target_blocked": "Skadia lädt nie vom eigenen Rechner, aus den eigenen Containern oder von technischen Adressen wie 169.254.169.254. Verwende die Adresse des Servers im Heimnetz",
-      "private_address_blocked": "Private Adressen sind nicht erlaubt",
       "auth_header_not_allowed": "Diesen Header kann Skadia nicht verwenden. Trage den Namen ein, den der Anbieter für den Schlüssel nennt, zum Beispiel Authorization",
       "auth_ambiguous": "Der Schlüssel kann nur an einer Stelle stehen: Leere das Feld für den Header oder nimm {secret} aus der Adresse",
       "invalid_secret": "Der Schlüssel darf höchstens 1024 Zeichen haben und keine Umlaute, keine Zeilenumbrüche und am Anfang und Ende keine Leerzeichen enthalten",
@@ -427,6 +426,7 @@
       "invalid_time_placeholder": "{time} darf nur einmal vorkommen, als Parameter TIME={time} eines Kartendienstes mit {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Eine Zeitauswahl mit {time} gibt es nur für Overlays, die der Browser selbst lädt. Wähle „Overlay“ und schalte „Über Skadia laden“ aus, oder nimm TIME={time} aus der Adresse",
       "https_required": "Die Adresse muss mit https:// beginnen",
+      "private_address_blocked": "Private Adressen sind nicht erlaubt",
       "proxy_required": "Der Browser kann diese Adresse nicht laden. Schalte „Über Skadia laden“ ein oder verwende eine öffentliche Adresse mit https://",
       "secret_requires_proxy": "Den Schlüssel {secret} kann nur Skadia einsetzen. Schalte „Über Skadia laden“ ein oder nimm {secret} aus der Adresse",
       "invalid_url": "Die Adresse ist ungültig"

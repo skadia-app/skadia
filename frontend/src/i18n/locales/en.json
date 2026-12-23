@@ -379,7 +379,6 @@
       "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1.",
       "proxy_target_not_allowed": "Skadia may not load from this server. An administrator has to add it to the environment variable MAP_PROXY_ALLOWED_ENDPOINTS and restart Skadia",
       "proxy_target_blocked": "Skadia never loads from its own computer, its own containers or technical addresses such as 169.254.169.254. Use the address of the server in the home network",
-      "private_address_blocked": "Private addresses are not allowed",
       "auth_header_not_allowed": "Skadia cannot use this header. Enter the name the provider gives for the key, for example Authorization",
       "auth_ambiguous": "The key can only be in one place: clear the field for the header or remove {secret} from the address",
       "invalid_secret": "The key can have at most 1024 characters, no accented letters or line breaks, and no spaces at the start or end",
@@ -427,6 +426,7 @@
       "invalid_time_placeholder": "{time} may occur only once, as the parameter TIME={time} of a map service with {bbox-epsg-3857}",
       "time_requires_direct_overlay": "Only overlays that the browser loads itself can have a choice of times with {time}. Choose \"Overlay\" and turn off \"Load through Skadia\", or remove TIME={time} from the address",
       "https_required": "The address must start with https://",
+      "private_address_blocked": "Private addresses are not allowed",
       "proxy_required": "The browser cannot load this address. Turn on \"Load through Skadia\" or use a public address with https://",
       "secret_requires_proxy": "Only Skadia can fill in the key {secret}. Turn on \"Load through Skadia\" or remove {secret} from the address",
       "invalid_url": "The address is invalid"
