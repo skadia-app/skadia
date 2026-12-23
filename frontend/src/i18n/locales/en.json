@@ -6817,7 +6817,13 @@
       "from": "From",
       "through": "Through",
       "apply": "Apply",
+      "equipmentDate": "Equipment on a date",
+      "equipmentOn": "Equipment on {{date}}",
+      "snapshotDay": "Snapshot date",
+      "currentEquipment": "Current equipment",
+      "activityStart": "Equipment at activity start",
       "invalidRange": "Enter a valid start and end date in chronological order.",
+      "invalidSnapshot": "Choose today or an earlier date.",
       "presets": {
         "all": "All time",
         "last30": "Last 30 days",
@@ -6827,6 +6833,7 @@
       },
       "noActivities": "No activities in this period. Current maintenance status stays visible.",
       "resetShort": "Reset",
+      "activityStartNamed": "Equipment at “{{title}}” · {{date}}",
       "scope": {
         "equipment": "Changes usage, costs, history and log. Due maintenance always refers to today.",
         "list": "Changes the usage in the list. Due maintenance always refers to today.",

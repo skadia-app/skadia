@@ -6817,7 +6817,13 @@
       "from": "Desde",
       "through": "Hasta",
       "apply": "Aplicar",
+      "equipmentDate": "Configuración en una fecha",
+      "equipmentOn": "Configuración del {{date}}",
+      "snapshotDay": "Fecha de referencia",
+      "currentEquipment": "Configuración actual",
+      "activityStart": "Configuración al inicio de la actividad",
       "invalidRange": "Introduce una fecha de inicio y otra de fin válidas en orden cronológico.",
+      "invalidSnapshot": "Elige el día de hoy o uno anterior.",
       "presets": {
         "all": "Todo el tiempo",
         "last30": "Últimos 30 días",
@@ -6827,6 +6833,7 @@
       },
       "noActivities": "No hay actividades en el período. El estado actual del mantenimiento sigue visible.",
       "resetShort": "Restablecer",
+      "activityStartNamed": "Configuración en «{{title}}» · {{date}}",
       "scope": {
         "equipment": "Cambia el uso, los costes, el historial y el registro. El mantenimiento pendiente siempre se refiere a hoy.",
         "list": "Cambia el uso en la lista. El mantenimiento pendiente siempre se refiere a hoy.",

@@ -6817,7 +6817,13 @@
       "from": "Von",
       "through": "Bis",
       "apply": "Anwenden",
+      "equipmentDate": "Ausstattung an einem Stichtag",
+      "equipmentOn": "Ausstattung am {{date}}",
+      "snapshotDay": "Stichtag",
+      "currentEquipment": "Aktuelle Ausstattung",
+      "activityStart": "Ausstattung beim Aktivitätsstart",
       "invalidRange": "Gib ein gültiges Anfangs- und Enddatum in dieser Reihenfolge ein.",
+      "invalidSnapshot": "Wähle heute oder einen früheren Tag.",
       "presets": {
         "all": "Gesamt",
         "last30": "Letzte 30 Tage",
@@ -6827,6 +6833,7 @@
       },
       "noActivities": "Keine Aktivitäten im Zeitraum. Die aktuellen Wartungsstände bleiben sichtbar.",
       "resetShort": "Zurücksetzen",
+      "activityStartNamed": "Ausstattung bei „{{title}}“ · {{date}}",
       "scope": {
         "equipment": "Ändert Nutzung, Kosten, Historie und Protokoll. Fällige Wartung gilt immer für heute.",
         "list": "Ändert die Nutzung in der Liste. Fällige Wartung gilt immer für heute.",

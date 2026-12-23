@@ -1,9 +1,9 @@
 import { useId, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { CalendarDays, RotateCcw } from 'lucide-react'
+import { CalendarDays, History, RotateCcw } from 'lucide-react'
 import { type WorkshopPreset, type WorkshopSelection, validWorkshopDates, workshopPresets } from './selection'
-import { formatLocalDay, partDate } from './dates'
+import { isWorkshopDay, workshopDay, formatLocalDay, partDate } from './dates'
 import { linkButtonClass, inputClass, primaryClass, secondaryClass } from './controls'
 import { WorkshopDialog } from './WorkshopDialog'
 
@@ -88,22 +88,115 @@ export function UsagePeriod({
           {t('workshop.range.invalidRange')}
         </p>
       )}
-      {editing && createPortal(<WorkshopDateDialog state={state} onClose={() => setEditing(false)} />, document.body)}
+      {editing &&
+        createPortal(
+          <WorkshopDateDialog kind="custom" state={state} zone={zone} onClose={() => setEditing(false)} />,
+          document.body,
+        )}
     </div>
   )
 }
 
-function WorkshopDateDialog({ state, onClose }: { state: WorkshopSelection; onClose: () => void }) {
+/** The page shows a past day, or the address asks for a day that cannot be shown. */
+export function showsReferenceDate(state: WorkshopSelection) {
+  return state.historical || !state.asOfValid
+}
+
+/**
+ * The day whose equipment the page shows. It is chosen in the history; every other page names it while it applies and
+ * leads back to today.
+ */
+export function ReferenceDate({
+  state,
+  zone = 'UTC',
+  snapshotAt,
+  activityTitle,
+}: {
+  state: WorkshopSelection
+  zone?: string
+  snapshotAt?: string
+  /** Title of the activity whose start the equipment is shown at. */
+  activityTitle?: string
+}) {
+  const { t, i18n } = useTranslation()
+  const { selection, asOfValid } = state
+  const [editing, setEditing] = useState(false)
+  const date = selection.asOf && asOfValid && displayDate(selection.asOf, i18n.language, zone)
+  const snapshot = selection.activity ? snapshotAt : asOfValid ? selection.asOf : undefined
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <button type="button" className={linkButtonClass} onClick={() => setEditing(true)}>
+        <History className="size-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 text-start wrap-anywhere">
+          {selection.activity
+            ? activityTitle && snapshotAt && Number.isFinite(new Date(snapshotAt).getTime())
+              ? t('workshop.range.activityStartNamed', {
+                  title: activityTitle,
+                  date: partDate(snapshotAt, zone, i18n.language),
+                })
+              : t('workshop.range.activityStart')
+            : date
+              ? t('workshop.range.equipmentOn', { date })
+              : t('workshop.range.equipmentDate')}
+        </span>
+      </button>
+      {(selection.activity || selection.asOf) && (
+        <button type="button" className={linkButtonClass} onClick={() => state.setAsOf()}>
+          <RotateCcw className="size-3.5" aria-hidden="true" />
+          {t('workshop.range.currentEquipment')}
+        </button>
+      )}
+      {!asOfValid && (
+        <p role="alert" className="basis-full text-sm text-rose-700 dark:text-rose-300">
+          {t('workshop.range.invalidSnapshot')}
+        </p>
+      )}
+      {editing &&
+        createPortal(
+          <WorkshopDateDialog
+            kind="snapshot"
+            state={state}
+            zone={zone}
+            snapshot={snapshot}
+            onClose={() => setEditing(false)}
+          />,
+          document.body,
+        )}
+    </div>
+  )
+}
+
+function WorkshopDateDialog({
+  kind,
+  state,
+  zone,
+  snapshot,
+  onClose,
+}: {
+  kind: 'custom' | 'snapshot'
+  state: WorkshopSelection
+  zone: string
+  snapshot?: string
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const errorId = useId()
   const [from, setFrom] = useState(state.selection.from ?? '')
   const [through, setThrough] = useState(state.selection.through ?? '')
+  const [asOf, setAsOf] = useState(() => {
+    if (!snapshot) return state.today
+    if (isWorkshopDay(snapshot)) return snapshot
+    const instant = new Date(snapshot)
+    return Number.isFinite(instant.getTime()) ? workshopDay(zone, instant) : state.today
+  })
   const [submitted, setSubmitted] = useState(false)
-  const valid = validWorkshopDates(from, through)
+  const custom = kind === 'custom'
+  const valid = custom ? validWorkshopDates(from, through) : isWorkshopDay(asOf) && asOf <= state.today
   const invalid = submitted && !valid
 
   return (
-    <WorkshopDialog title={t('workshop.range.editDates')} onClose={onClose}>
+    <WorkshopDialog title={t(custom ? 'workshop.range.editDates' : 'workshop.range.equipmentDate')} onClose={onClose}>
       <form
         className="space-y-4"
         noValidate
@@ -111,39 +204,56 @@ function WorkshopDateDialog({ state, onClose }: { state: WorkshopSelection; onCl
           event.preventDefault()
           setSubmitted(true)
           if (!valid) return
-          state.setRange('custom', from, through)
+          if (custom) state.setRange('custom', from, through)
+          else state.setAsOf(asOf)
           onClose()
         }}
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {custom ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm font-medium">
+              {t('workshop.range.from')}
+              <input
+                className={inputClass}
+                type="date"
+                value={from}
+                required
+                aria-invalid={invalid}
+                aria-describedby={invalid ? errorId : undefined}
+                onChange={event => setFrom(event.target.value)}
+              />
+            </label>
+            <label className="grid gap-1 text-sm font-medium">
+              {t('workshop.range.through')}
+              <input
+                className={inputClass}
+                type="date"
+                value={through}
+                required
+                aria-invalid={invalid}
+                aria-describedby={invalid ? errorId : undefined}
+                onChange={event => setThrough(event.target.value)}
+              />
+            </label>
+          </div>
+        ) : (
           <label className="grid gap-1 text-sm font-medium">
-            {t('workshop.range.from')}
+            {t('workshop.range.snapshotDay')}
             <input
               className={inputClass}
               type="date"
-              value={from}
+              value={asOf}
+              max={state.today}
               required
               aria-invalid={invalid}
               aria-describedby={invalid ? errorId : undefined}
-              onChange={event => setFrom(event.target.value)}
+              onChange={event => setAsOf(event.target.value)}
             />
           </label>
-          <label className="grid gap-1 text-sm font-medium">
-            {t('workshop.range.through')}
-            <input
-              className={inputClass}
-              type="date"
-              value={through}
-              required
-              aria-invalid={invalid}
-              aria-describedby={invalid ? errorId : undefined}
-              onChange={event => setThrough(event.target.value)}
-            />
-          </label>
-        </div>
+        )}
         {invalid && (
           <p id={errorId} role="alert" className="text-sm text-rose-700 dark:text-rose-300">
-            {t('workshop.range.invalidRange')}
+            {t(custom ? 'workshop.range.invalidRange' : 'workshop.range.invalidSnapshot')}
           </p>
         )}
         <div className="flex flex-wrap justify-end gap-2">

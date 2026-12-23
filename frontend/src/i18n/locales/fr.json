@@ -6817,7 +6817,13 @@
       "from": "Du",
       "through": "Au",
       "apply": "Appliquer",
+      "equipmentDate": "Configuration à une date",
+      "equipmentOn": "Configuration du {{date}}",
+      "snapshotDay": "Date de référence",
+      "currentEquipment": "Configuration actuelle",
+      "activityStart": "Configuration au début de l’activité",
       "invalidRange": "Saisis une date de début et une date de fin valides dans l’ordre chronologique.",
+      "invalidSnapshot": "Choisis aujourd’hui ou une date antérieure.",
       "presets": {
         "all": "Depuis le début",
         "last30": "30 derniers jours",
@@ -6827,6 +6833,7 @@
       },
       "noActivities": "Aucune activité sur la période. L’état actuel de l’entretien reste visible.",
       "resetShort": "Réinitialiser",
+      "activityStartNamed": "Configuration lors de « {{title}} » · {{date}}",
       "scope": {
         "equipment": "Modifie l’utilisation, les coûts, l’historique et le journal. L’entretien à faire se rapporte toujours à aujourd’hui.",
         "list": "Modifie l’utilisation dans la liste. L’entretien à faire se rapporte toujours à aujourd’hui.",

@@ -6817,7 +6817,13 @@
       "from": "Dal",
       "through": "Al",
       "apply": "Applica",
+      "equipmentDate": "Configurazione a una data",
+      "equipmentOn": "Configurazione del {{date}}",
+      "snapshotDay": "Data di riferimento",
+      "currentEquipment": "Configurazione attuale",
+      "activityStart": "Configurazione all’inizio dell’attività",
       "invalidRange": "Inserisci una data di inizio e una di fine valide in ordine cronologico.",
+      "invalidSnapshot": "Scegli oggi o una data precedente.",
       "presets": {
         "all": "Tutto il periodo",
         "last30": "Ultimi 30 giorni",
@@ -6827,6 +6833,7 @@
       },
       "noActivities": "Nessuna attività nel periodo. Lo stato attuale della manutenzione resta visibile.",
       "resetShort": "Reimposta",
+      "activityStartNamed": "Configurazione durante «{{title}}» · {{date}}",
       "scope": {
         "equipment": "Cambia utilizzo, costi, cronologia e registro. La manutenzione in scadenza si riferisce sempre a oggi.",
         "list": "Cambia l’utilizzo nell’elenco. La manutenzione in scadenza si riferisce sempre a oggi.",
