@@ -370,3 +370,79 @@ func TestElevationPoint_NullJSONRoundTrip(t *testing.T) {
 		t.Fatalf("value round-trip broken: %v", out[0].EleM)
 	}
 }
+
+// legBetween builds a leg along the equator with an approach of 111 m or none at each end.
+func legBetween(fromLon, toLon float64, withFrom, withTo bool) *RouteResult {
+	const approachDeg = 0.001
+	at := func(lon float64) LatLonEle { return LatLonEle{Lon: lon} }
+	distM := haversineSum([]LatLonEle{at(fromLon), at(toLon)})
+	leg := &RouteResult{
+		Coordinates: []LatLonEle{at(fromLon), at((fromLon + toLon) / 2), at(toLon)},
+		DistanceM:   distM,
+		Segments:    []RouteSegment{{FromIdx: 0, ToIdx: 2, FromDistM: 0, ToDistM: distM}},
+	}
+	leg.EdgeCoordStart, leg.EdgeTags1, leg.EdgeTags2 = []int{0}, []uint64{1}, []uint64{1}
+	lengthM := distM
+	if withFrom {
+		leg.ApproachFrom = []LatLonEle{at(fromLon - approachDeg), at(fromLon)}
+		lengthM += haversineSum(leg.ApproachFrom)
+	}
+	if withTo {
+		leg.ApproachTo = []LatLonEle{at(toLon), at(toLon + approachDeg)}
+		lengthM += haversineSum(leg.ApproachTo)
+	}
+	leg.ElevationProfile = &[]ElevationPoint{{DistM: 0, EleM: new(100.0)}, {DistM: lengthM, EleM: new(110.0)}}
+	leg.TotalDistanceM = lengthM
+	return leg
+}
+
+func TestMergeLegs_ApproachesAtTheEndsStayApproaches(t *testing.T) {
+	first, last := legBetween(0, 0.01, true, false), legBetween(0.01, 0.02, false, true)
+	merged := mergeLegs([]*RouteResult{first, last})
+
+	if len(merged.ApproachFrom) != 2 || len(merged.ApproachTo) != 2 {
+		t.Fatalf("approaches: %d and %d points, want 2 and 2", len(merged.ApproachFrom), len(merged.ApproachTo))
+	}
+	if len(merged.Coordinates) != 5 {
+		t.Fatalf("line has %d points, want 5", len(merged.Coordinates))
+	}
+	assertInDelta(t, first.TotalDistanceM+last.TotalDistanceM, merged.TotalDistanceM, 0.1, "total")
+	assertInDelta(t, first.DistanceM+last.DistanceM, merged.DistanceM, 0.1, "distance")
+	profile := *merged.ElevationProfile
+	assertInDelta(t, first.TotalDistanceM, profile[1].DistM, 0.1, "end of the first leg in the profile")
+	// Distances of ways count from the start of the line.
+	assertInDelta(t, first.DistanceM, merged.Segments[1].FromDistM, 0.1, "start of the second way")
+}
+
+func TestMergeLegs_ApproachesBetweenLegsBecomePartOfTheLine(t *testing.T) {
+	first, last := legBetween(0, 0.01, false, true), legBetween(0.012, 0.022, true, false)
+	merged := mergeLegs([]*RouteResult{first, last})
+
+	if merged.ApproachFrom != nil || merged.ApproachTo != nil {
+		t.Fatal("approach between legs moved to an end of the route")
+	}
+	if len(merged.Coordinates) != 7 {
+		t.Fatalf("line has %d points, want 7", len(merged.Coordinates))
+	}
+	assertInDelta(t, haversineSum(merged.Coordinates), merged.TotalDistanceM, 0.1, "total")
+	second := merged.Segments[1]
+	assertInDelta(t, 0.012, merged.Coordinates[second.FromIdx].Lon, 1e-9, "first point of the second way")
+	assertInDelta(t, 0.022, merged.Coordinates[second.ToIdx].Lon, 1e-9, "last point of the second way")
+	assertInDelta(t, haversineSum(merged.Coordinates[:second.FromIdx+1]), second.FromDistM, 0.1, "start of the second way")
+	if merged.EdgeCoordStart[1] != second.FromIdx {
+		t.Errorf("second edge starts at %d, want %d", merged.EdgeCoordStart[1], second.FromIdx)
+	}
+}
+
+func TestMergeLegs_LastLegWithoutElevationsCountsForTheTotal(t *testing.T) {
+	first, last := legBetween(0, 0.01, true, false), legBetween(0.01, 0.02, false, true)
+	last.ElevationProfile = nil
+
+	merged := MergeLegs([]*RouteResult{first, last})
+
+	assertInDelta(t, first.TotalDistanceM+last.TotalDistanceM, merged.TotalDistanceM, 0.01, "total")
+	profile := *merged.ElevationProfile
+	if end := profile[len(profile)-1]; end.EleM != nil || end.DistM != merged.TotalDistanceM {
+		t.Errorf("profile ends with %+v, want a point without elevation at %.0f m", end, merged.TotalDistanceM)
+	}
+}

@@ -1,14 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  computeInternalRoute,
-  type Capabilities,
-  type PlannedRoute,
-  type RouteSegment,
-  type RouteSubSegment,
-  type RouteSuggestion,
-  type RouteWaypoint,
-} from '@/api/routes'
+import { computeInternalRoute, type Capabilities, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
 import { featureMissing } from '@/lib/deploymentCapabilities'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { useToast } from '@/lib/toast'
@@ -16,7 +8,6 @@ import { migrateRoute, migrateRouteCached, needsMigration } from '../migrateRout
 import {
   appendCoordinates,
   buildSegmentFromFeature,
-  extractElevationProfile,
   segmentsInWaypointOrder,
   withControlPointsAtEnds,
 } from './geometry'
@@ -29,6 +20,7 @@ import { brouterProfileForRoute, profileNameForRoute } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
 import { emptyRoute, savedRouteState, sportOf, type Planner, type RoutePlannerState } from './state'
 import { ROUTE_TOASTS } from './useRouteSaving'
+import { suggestedLeg } from './suggestion'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 
 function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
@@ -167,9 +159,8 @@ export function useRouteLoading(
   const loadSuggestion = useCallback(
     (s: RouteSuggestion) => {
       resetScalePin()
-      const firstFeature = s.geojson?.features?.[0]
-      const coords = firstFeature?.geometry?.coordinates as number[][] | undefined
-      if (!coords || coords.length < 2) {
+      const suggested = suggestedLeg(s)
+      if (!suggested) {
         patchCurrent(st => ({
           ...st,
           calculationError: { kind: 'message', message: t('routePlanner.hook.invalidSuggestionGeometry') },
@@ -177,36 +168,11 @@ export function useRouteLoading(
         return
       }
 
-      const startWp: RouteWaypoint = {
-        id: crypto.randomUUID(),
-        latlng: [coords[0][1], coords[0][0]],
-        type: 'start',
-      }
-      const endWp: RouteWaypoint = {
-        id: crypto.randomUUID(),
-        latlng: [coords[coords.length - 1][1], coords[coords.length - 1][0]],
-        type: 'end',
-      }
-      const properties = firstFeature?.properties ?? {}
-      const segment: RouteSegment = {
-        from_waypoint: startWp.id,
-        to_waypoint: endWp.id,
-        mode: 'routed',
-        geometry: { type: 'LineString', coordinates: coords },
-        control_points: [],
-        smooth: false,
-        distance_m: s.distance_m,
-        elevation_gain: s.ascent_m,
-        elevation_loss: s.descent_m,
-        sub_segments: Array.isArray(properties.segments) ? (properties.segments as RouteSubSegment[]) : undefined,
-        // The suggestion is one leg, so its profile is that of the leg.
-        elevation_profile:
-          extractElevationProfile(properties.elevation_profile) ?? extractElevationProfile(s.elevation_profile),
-      }
-      const stats = statsFromSuggestion(s, coords)
+      const { waypoints, segment } = suggested
+      const stats = statsFromSuggestion(s, segment.geometry!.coordinates)
       const load = (st: RoutePlannerState): RoutePlannerState => ({
         ...emptyRoute(st),
-        waypoints: [startWp, endWp],
+        waypoints,
         segments: [segment],
         statsCache: { [segmentKey(segment)]: stats },
         routeStats: stats,

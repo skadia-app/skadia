@@ -143,7 +143,9 @@ func BuildRouteResultFromEdges(
 		DistanceM: float64(targetState.dist),
 		AscentM:   float64(targetState.ascent),
 		DescentM:  float64(targetState.descent),
-		Cost:      float64(targetState.cost),
+
+		WholeWaysAscentM: float64(targetState.ascent),
+		Cost:             float64(targetState.cost),
 
 		DistSum:     targetState.dist,
 		QualitySum:  targetState.qualitySum,
@@ -203,6 +205,8 @@ func BuildRouteResultFromEdges(
 	if len(profile) > 0 {
 		profileCopy := profile
 		result.ElevationProfile = &profileCopy
+		// The search only knows the elevations at the nodes.
+		result.AscentM, result.DescentM = climbOf(profile)
 	}
 
 	// Build Segments so mergeLegs in result.go can include leg1 outdoor tags in

@@ -3,6 +3,7 @@ package routing
 import (
 	"encoding/json"
 	"maps"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 )
@@ -23,16 +24,21 @@ func PtrEle(v float64) *float64 { return new(v) }
 
 // RouteResult holds the complete routing result.
 type RouteResult struct {
-	Coordinates    []LatLonEle    `json:"-"`
-	DistanceM      float64        `json:"distance_m"`       // network + VE-tail (sub-edge between projection and seed node). Click-to-projection straight-line approach is in TotalDistanceM - DistanceM.
-	TotalDistanceM float64        `json:"total_distance_m"` // approach-inclusive (= ElevationProfile[last].DistM after addApproach)
-	AscentM        float64        `json:"ascent_m"`
-	DescentM       float64        `json:"descent_m"`
-	Cost           float64        `json:"cost"`
-	Segments       []RouteSegment `json:"segments"`
-	PassStats      PassStats      `json:"stats"`
-	ApproachFrom   []LatLonEle    `json:"-"` // Straight line: click point → edge projection (start)
-	ApproachTo     []LatLonEle    `json:"-"` // Straight line: edge projection → click point (end)
+	Coordinates    []LatLonEle `json:"-"`
+	DistanceM      float64     `json:"distance_m"`       // network + VE-tail (sub-edge between projection and seed node). Click-to-projection straight-line approach is in TotalDistanceM - DistanceM.
+	TotalDistanceM float64     `json:"total_distance_m"` // approach-inclusive (= ElevationProfile[last].DistM after addApproach)
+	AscentM        float64     `json:"ascent_m"`
+	DescentM       float64     `json:"descent_m"`
+	// WholeWaysAscentM is the value for the selection of suggested loops. It
+	// leaves out the partial ways at both ends. On a path of the reachability
+	// search it only counts the elevations at the nodes, as the search does.
+	// Within a single way it equals AscentM.
+	WholeWaysAscentM float64        `json:"-"`
+	Cost             float64        `json:"cost"`
+	Segments         []RouteSegment `json:"segments"`
+	PassStats        PassStats      `json:"stats"`
+	ApproachFrom     []LatLonEle    `json:"-"` // Straight line: click point → edge projection (start)
+	ApproachTo       []LatLonEle    `json:"-"` // Straight line: edge projection → click point (end)
 
 	// Accumulators for Quality-Gate AvgFlat computation.
 	// Populated during retrack (findRouteUnified) or reconstruction (Pareto).
@@ -233,7 +239,23 @@ func MergeLegs(legs []*RouteResult) *RouteResult {
 	return mergeLegs(legs)
 }
 
-// mergeLegs concatenates multiple RouteResults (via-point legs) into one.
+// lineWithInnerApproaches returns the line of a leg together with the approaches
+// that lie between it and its neighbours, and how many points come before it.
+func lineWithInnerApproaches(leg *RouteResult, isFirst, isLast bool) ([]LatLonEle, int) {
+	line, before := leg.Coordinates, 0
+	if !isFirst && len(leg.ApproachFrom) > 0 {
+		before = len(leg.ApproachFrom) - 1
+		line = slices.Concat(leg.ApproachFrom[:before], line)
+	}
+	if !isLast && len(leg.ApproachTo) > 0 {
+		line = slices.Concat(line, leg.ApproachTo[1:])
+	}
+	return line, before
+}
+
+// mergeLegs concatenates multiple RouteResults (via-point legs) into one. The
+// approaches at both ends of the route stay approaches. Those between two legs
+// become part of the line: they count for TotalDistanceM, not for DistanceM.
 func mergeLegs(legs []*RouteResult) *RouteResult {
 	if len(legs) == 0 {
 		return &RouteResult{}
@@ -242,22 +264,33 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 		return legs[0]
 	}
 
-	result := &RouteResult{}
+	first, last := legs[0], legs[len(legs)-1]
+	result := &RouteResult{
+		ApproachFrom:        first.ApproachFrom,
+		ApproachFromProfile: first.ApproachFromProfile,
+		ApproachTo:          last.ApproachTo,
+		ApproachToProfile:   last.ApproachToProfile,
+	}
+	firstApproachM := haversineSum(first.ApproachFrom)
 	var mergedProfile []ElevationPoint
 	var mergedDistM float64
 
 	for i, leg := range legs {
 		coordsBefore := len(result.Coordinates)
+		isLastLeg := i == len(legs)-1
+		approachFromM := haversineSum(leg.ApproachFrom)
 
+		line, coordsBeforeLine := lineWithInnerApproaches(leg, i == 0, isLastLeg)
 		if i == 0 {
-			result.Coordinates = append(result.Coordinates, leg.Coordinates...)
-		} else if len(leg.Coordinates) > 0 {
+			result.Coordinates = append(result.Coordinates, line...)
+		} else if len(line) > 0 {
 			// Skip first coordinate (duplicate of previous leg's last)
-			result.Coordinates = append(result.Coordinates, leg.Coordinates[1:]...)
+			result.Coordinates = append(result.Coordinates, line[1:]...)
 		}
 		result.DistanceM += leg.DistanceM
 		result.AscentM += leg.AscentM
 		result.DescentM += leg.DescentM
+		result.WholeWaysAscentM += leg.WholeWaysAscentM
 		result.Cost += leg.Cost
 		result.DistSum += leg.DistSum
 		result.QualitySum += leg.QualitySum
@@ -282,14 +315,16 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 
 		segOffset := 0
 		if i > 0 {
-			segOffset = coordsBefore - 1
+			segOffset = coordsBefore - 1 + coordsBeforeLine
 		}
+		// Way distances start with the line, the profile with the first approach.
+		lineStartM := mergedDistM + approachFromM - firstApproachM
 		for _, seg := range leg.Segments {
 			adjusted := seg
 			adjusted.FromIdx += segOffset
 			adjusted.ToIdx += segOffset
-			adjusted.FromDistM += mergedDistM
-			adjusted.ToDistM += mergedDistM
+			adjusted.FromDistM += lineStartM
+			adjusted.ToDistM += lineStartM
 			result.Segments = append(result.Segments, adjusted)
 		}
 
@@ -332,24 +367,26 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 		// LastEdgeCoordEnd == 0 (e.g. no dst-VE on that leg), producing incorrect
 		// range-highlight truncation for the merged route.
 		// Only the final leg determines where the dst-VE tail begins (if any).
-		isLastLeg := i == len(legs)-1
 		if isLastLeg && leg.LastEdgeCoordEnd > 0 {
 			result.LastEdgeCoordEnd = leg.LastEdgeCoordEnd + segOffset
 		}
 
 		// Advance distance accumulator at the END of leg processing so that the
 		// current leg's profile/segment shifts use the pre-leg cumulative offset.
-		mergedDistM += leg.DistanceM
+		mergedDistM += approachFromM + leg.DistanceM + haversineSum(leg.ApproachTo)
 	}
 
 	if len(mergedProfile) > 0 {
+		if last.ElevationProfile == nil || len(*last.ElevationProfile) == 0 {
+			mergedProfile = append(mergedProfile, ElevationPoint{DistM: mergedDistM})
+		}
 		result.ElevationProfile = &mergedProfile
 		// TotalDistanceM for a merged multi-leg route: derive from the combined
 		// profile's last point (approach-inclusive, mirrors the single-leg contract
-		// set by addApproach). Falls back to network-only DistanceM when no profile.
+		// set by addApproach). Falls back to the summed leg lengths when no profile.
 		result.TotalDistanceM = mergedProfile[len(mergedProfile)-1].DistM
 	} else {
-		result.TotalDistanceM = result.DistanceM
+		result.TotalDistanceM = mergedDistM
 	}
 	return result
 }

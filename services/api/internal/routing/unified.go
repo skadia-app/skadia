@@ -400,6 +400,15 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		})
 	}
 
+	// The best way leads over a node of the source edge, for example between
+	// neighbouring edges. Nothing within the budget was better.
+	if dstVE != nil && bestDstCost < math.MaxFloat32 {
+		return &routeResult{
+			state: state, totalCost: bestDstCost,
+			expansions: expansions, durationMs: time.Since(start).Milliseconds(),
+			bestDstNode: bestDstNode,
+		}, nil
+	}
 	return nil, ErrNoRoute
 }
 
@@ -487,7 +496,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// chain[i+1].edgeHandle = edge from chain[i] to chain[i+1]
 
 	nEdges := len(chain) - 1
-	if nEdges <= 0 {
+	if nEdges <= 0 && srcVE == nil && dstVE == nil {
 		// single-point route
 		lat, lon, ele := reader.NodeCoord(chain[0].nodeID)
 		return &RouteResult{
@@ -502,7 +511,6 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 
 	// Build coordinates with edge geometry expansion
 	var coords []LatLonEle
-	var totalAscent, totalDescent float64
 
 	// Accumulators for RouteResult quality metrics.
 	var distSum, qualitySum, ascentSum, descentSum float32
@@ -540,17 +548,6 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 				Lon: float64(lons[j]) / 1e7,
 				Ele: carriedEle,
 			})
-		}
-
-		// Full elevation profile for ascent/descent computation
-		elevs, _ := reader.EdgeElevProfile(edgeHandle)
-		for j := 1; j < len(elevs); j++ {
-			diff := float64(elevs[j]-elevs[j-1]) / 10.0 // dm -> m
-			if diff > 0 {
-				totalAscent += diff
-			} else {
-				totalDescent -= diff
-			}
 		}
 
 		// Tags1 for segment metadata — stored in nodeState during A*, O(1) lookup.
@@ -592,6 +589,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// Build the full-resolution elevation profile from edge handles.
 	// edgeStartDistM[i]/edgeEndDistM[i] feed buildSegmentsUnified for FromDistM/ToDistM.
 	profile, edgeStartDistM, edgeEndDistM := buildElevationProfile(reader, edgeHandles)
+	totalAscent, totalDescent := climbOf(profile)
 
 	// Build RouteSegments: group contiguous edges with same Tags1
 	segments := buildSegmentsUnified(nEdges, edgeCoordStart,
@@ -666,6 +664,9 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 
 	combined := concatProfilesWithJunctionDedup(srcTailProfile, profile, dstTailProfile)
 
+	srcAscent, srcDescent := climbOf(srcTailProfile)
+	dstAscent, dstDescent := climbOf(dstTailProfile)
+
 	// Nil versus empty: routes whose edges have no DEM data
 	// produce an empty profile slice. Store nil so JSON output is `null` and
 	// mergeLegs/frontend code can distinguish "not computed" from "computed+empty".
@@ -690,8 +691,9 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	return &RouteResult{
 		Coordinates:      coords,
 		DistanceM:        totalDist,
-		AscentM:          totalAscent,
-		DescentM:         totalDescent,
+		AscentM:          totalAscent + srcAscent + dstAscent,
+		DescentM:         totalDescent + srcDescent + dstDescent,
+		WholeWaysAscentM: totalAscent,
 		Cost:             float64(state.nodes[bestDstNode].BestCost),
 		Segments:         segments,
 		DistSum:          distSum,

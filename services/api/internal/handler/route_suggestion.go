@@ -146,6 +146,8 @@ type RouteSuggestion struct {
 	VariantID       string `json:"variant_id"`
 	VariantLabelKey string `json:"variant_label_key"`
 
+	// DistanceM is the length on ways. DistanceTargetAchieved also counts the
+	// approach, see total_distance_m in GeoJSON.
 	DistanceM float64 `json:"distance_m"`
 	AscentM   float64 `json:"ascent_m"`
 	DescentM  float64 `json:"descent_m"`
@@ -612,7 +614,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 			ViaPoint:               [2]float64{c.ViaLon, c.ViaLat},
 			VariantID:              lr.VariantID,
 			VariantLabelKey:        lr.VariantLabelKey,
-			DistanceM:              c.DistanceM,
+			DistanceM:              c.WaysDistanceM,
 			AscentM:                c.AscentM,
 			DescentM:               c.DescentM,
 			AvgFlat:                float64(c.AvgFlat),
@@ -716,9 +718,11 @@ func (h *Handler) buildRouteCandidate(
 		Leg1:                 res.Leg1,
 		Leg2:                 res.Leg2,
 		Merged:               merged,
-		DistanceM:            merged.DistanceM,
+		DistanceM:            merged.TotalDistanceM,
 		AscentM:              merged.AscentM,
 		DescentM:             merged.DescentM,
+		WaysDistanceM:        merged.DistanceM,
+		WholeWaysAscentM:     merged.WholeWaysAscentM,
 		AvgFlat:              merged.AvgFlat(),
 		MergedForestPct:      mergedForest,
 		MergedRiverProximity: mergedRiver,
@@ -837,8 +841,8 @@ func deriveCandidateMetrics(built []RouteCandidate) []routing.CandidateMetrics {
 	metrics := make([]routing.CandidateMetrics, len(built))
 	for i, c := range built {
 		m := routing.CandidateMetrics{
-			DistanceM: c.DistanceM,
-			AscentM:   c.AscentM,
+			DistanceM: c.WaysDistanceM,
+			AscentM:   c.WholeWaysAscentM,
 			AvgFlat:   c.AvgFlat,
 			NodeID:    c.NodeID,
 		}

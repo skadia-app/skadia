@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import { SUGGESTION_COLORS } from '@/components/route-planner/RouteComparisonPanel'
 import type { RouteSuggestion } from '@/api/routes'
+import { suggestedLine } from '@/hooks/routePlanner/suggestion'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
 import type { MapRef } from './mapRef'
 
@@ -60,7 +61,7 @@ export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSugge
 
       map.addSource(sourceId, {
         type: 'geojson',
-        data: s.geojson,
+        data: { type: 'Feature', properties: {}, geometry: suggestedLine(s) },
       })
 
       map.addLayer({
@@ -91,24 +92,13 @@ export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSugge
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleReady || !routeSuggestions) return
-    if (routeSuggestions.length > 0 && routeSuggestions[0]?.geojson?.features?.[0]?.geometry?.coordinates?.length) {
-      const allCoords: [number, number][] = []
-      routeSuggestions.forEach(s => {
-        const coords = s.geojson?.features?.[0]?.geometry?.coordinates
-        if (coords) {
-          for (const c of coords) {
-            allCoords.push([c[0], c[1]])
-          }
-        }
-      })
-      if (allCoords.length > 0) {
-        const bounds = new maplibregl.LngLatBounds(allCoords[0], allCoords[0])
-        allCoords.forEach(c => bounds.extend(c))
-        const sw = bounds.getSouthWest()
-        const ne = bounds.getNorthEast()
-        map.fitBounds(bounds, { padding: 80, maxZoom: pickMaxZoomForBounds(sw.lat, sw.lng, ne.lat, ne.lng) })
-      }
-    }
+    const coords = routeSuggestions.flatMap(s => suggestedLine(s).coordinates) as [number, number][]
+    if (coords.length === 0) return
+    const bounds = new maplibregl.LngLatBounds(coords[0], coords[0])
+    coords.forEach(c => bounds.extend(c))
+    const sw = bounds.getSouthWest()
+    const ne = bounds.getNorthEast()
+    map.fitBounds(bounds, { padding: 80, maxZoom: pickMaxZoomForBounds(sw.lat, sw.lng, ne.lat, ne.lng) })
   }, [mapRef, routeSuggestions, styleReady])
 
   // Update suggestion layer paint properties on hover without rebuilding layers

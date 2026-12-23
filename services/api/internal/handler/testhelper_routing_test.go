@@ -60,7 +60,7 @@ type testRoutingSetup struct {
 // For coverage-enabled tests use newTestRoutingHandlerWithCoverage.
 func newTestRoutingHandler(t *testing.T) *testRoutingSetup {
 	t.Helper()
-	return newTestRoutingHandlerOpts(t, false, false)
+	return newTestRoutingHandlerOpts(t, false, false, false)
 }
 
 // newTestRoutingHandlerWithCoverage is like newTestRoutingHandler but sets
@@ -74,7 +74,7 @@ func newTestRoutingHandler(t *testing.T) *testRoutingSetup {
 // to set the coverageAvailable flag.
 func newTestRoutingHandlerWithCoverage(t *testing.T) *testRoutingSetup {
 	t.Helper()
-	return newTestRoutingHandlerOpts(t, true, false)
+	return newTestRoutingHandlerOpts(t, true, false, false)
 }
 
 // newTestRoutingHandlerWithOutdoor is like newTestRoutingHandler but injects
@@ -83,11 +83,18 @@ func newTestRoutingHandlerWithCoverage(t *testing.T) *testRoutingSetup {
 // exercised in integration tests.
 func newTestRoutingHandlerWithOutdoor(t *testing.T) *testRoutingSetup {
 	t.Helper()
-	return newTestRoutingHandlerOpts(t, false, true)
+	return newTestRoutingHandlerOpts(t, false, true, false)
+}
+
+// newTestRoutingHandlerWithSlopes is like newTestRoutingHandler but lets the
+// ways climb and descend evenly by up to 100 m between their nodes.
+func newTestRoutingHandlerWithSlopes(t *testing.T) *testRoutingSetup {
+	t.Helper()
+	return newTestRoutingHandlerOpts(t, false, false, true)
 }
 
 // newTestRoutingHandlerOpts is the shared implementation.
-func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags bool) *testRoutingSetup {
+func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags, withSlopes bool) *testRoutingSetup {
 	t.Helper()
 
 	tileDir := t.TempDir()
@@ -330,6 +337,25 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags bool)
 		EdgeElevOff:     edgeElevOff,
 		EdgeElevProf:    []int32{},
 		EdgeElevSegDist: []uint16{},
+	}
+
+	if withSlopes {
+		for i := range g.NodeEle {
+			g.NodeEle[i] = 5000 + int32(i*7%5)*250
+		}
+		// Four equal parts per way: the format holds up to 655 m for each.
+		const parts = 4
+		for node := range uint32(nNodes) {
+			for edge := offsets[node]; edge < offsets[node+1]; edge++ {
+				from, to := g.NodeEle[node], g.NodeEle[targets[edge]]
+				g.EdgeElevProf = append(g.EdgeElevProf, from)
+				for i := range int32(parts) {
+					g.EdgeElevProf = append(g.EdgeElevProf, from+(to-from)*(i+1)/parts)
+					g.EdgeElevSegDist = append(g.EdgeElevSegDist, uint16(edgeDist[edge]/parts))
+				}
+				edgeElevOff[edge+1] = uint32(len(g.EdgeElevProf))
+			}
+		}
 	}
 
 	// All nodes lie in the 48–49°N / 12–13°E tile.
