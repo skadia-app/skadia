@@ -1,0 +1,235 @@
+import { useCareSummary } from './careSummary'
+import { PartMaintenance } from './PartMaintenance'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { WorkshopQuery, WorkshopRow, WorkshopView } from '@/api/workshop'
+import { useWorkshopSelection } from './selection'
+import { Parts } from './Parts'
+import { PartDetail } from './PartDetail'
+import { Timeline } from './Timeline'
+
+const hooks = vi.hoisted(() => ({
+  pages: vi.fn(),
+  workshop: vi.fn(),
+  schema: { current: { gearTypes: [] } as object },
+}))
+vi.mock('@/api/workshop', () => ({ useWorkshopPages: hooks.pages, useWorkshop: hooks.workshop }))
+vi.mock('@/providers/UserProvider', () => ({
+  useCurrentUserId: () => 'synthetic-owner',
+  useUser: () => ({ locale: 'en', units: 'metric' }),
+}))
+vi.mock('@/lib/gearSchema', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/gearSchema')>()),
+  useGearSchema: () => hooks.schema.current,
+}))
+
+const start = '2026-03-01T00:00:00Z'
+const later = '2026-03-02T00:00:00Z'
+const now = '2026-03-31T12:00:00Z'
+
+function part(id: string, name: string, gearId: string, parentId?: string): WorkshopRow {
+  const location = {
+    state: 'mounted',
+    gearId,
+    parentId,
+    since: start,
+    free: false,
+    active: true,
+    reminders: true,
+  } as const
+  return {
+    target: { kind: 'part', id },
+    name,
+    typeKey: parentId ? 'bike.tire' : 'bike.wheel',
+    review: 'none',
+    today: location,
+    at: location,
+    totals: {},
+    lifetime: {},
+    group: { partId: id, gearId: 'original-gear', start },
+  }
+}
+
+const wheel = part('wheel', 'Touring wheel', 'original-gear')
+const tire = part('tire', 'Front tire', 'original-gear', 'wheel')
+const transferred = part('transferred', 'Transferred tire', 'second-gear')
+
+function view(overrides: Partial<WorkshopView> = {}): WorkshopView {
+  return {
+    revision: '2',
+    view: 'equipment',
+    activated: true,
+    now,
+    zone: 'UTC',
+    asOf: now,
+    range: {},
+    mount: 'current',
+    section: 'items',
+    items: [wheel, tire, transferred],
+    positions: ['front'],
+    operations: [],
+    intervals: [],
+    evidence: [],
+    proposals: [],
+    conflicts: [],
+    legacyConflicts: [],
+    counts: {
+      events: 0,
+      points: 0,
+      notices: 0,
+      items: 3,
+      intervals: 0,
+      operations: 0,
+      evidence: 0,
+      proposals: 0,
+      conflicts: 0,
+      legacyConflicts: 0,
+      audit: 0,
+    },
+    ...overrides,
+  }
+}
+
+const success = (page: WorkshopView) => ({ data: { pages: [page] }, isSuccess: true, isPending: false })
+
+afterEach(() => {
+  localStorage.clear()
+  hooks.pages.mockReset()
+  hooks.workshop.mockReset()
+  hooks.schema.current = { gearTypes: [] }
+})
+
+it('keeps intervals reachable in the timeline list and requests evidence for the entire section on demand', () => {
+  const first = view({
+    intervals: [
+      {
+        partId: 'tire',
+        gearId: 'original-gear',
+        position: 'front',
+        start,
+        end: later,
+        visible: { start, end: later },
+        continuesBefore: true,
+        continuesAfter: false,
+        atAsOf: false,
+        totals: {},
+      },
+    ],
+  })
+  hooks.pages.mockImplementation((query: WorkshopQuery) => success(query.section === 'intervals' ? first : view()))
+  render(
+    <MemoryRouter>
+      <Timeline query={{ gear: 'original-gear', from: '2026-03-01', through: '2026-03-31' }} view={first} />
+    </MemoryRouter>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: /^(list|liste)$/i }))
+  fireEvent.click(screen.getByRole('button', { name: /front tire/i }))
+  expect(hooks.pages).toHaveBeenCalledWith(
+    expect.objectContaining({ section: 'evidence', interval: start, from: '2026-03-01', through: '2026-03-31' }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: /entire interval|ganzen abschnitt/i }))
+  expect(hooks.pages).toHaveBeenLastCalledWith(
+    expect.objectContaining({ section: 'evidence', interval: start, from: undefined, through: undefined }),
+  )
+})
+
+it('lets current mounting totals open that exact section of activity evidence', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  hooks.workshop.mockReturnValue({ data: view({ part: { ...tire, sinceMount: {} } }) })
+  function Page() {
+    return (
+      <PartDetail
+        partId="tire"
+        query={{ gear: 'original-gear' }}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+      />
+    )
+  }
+  render(
+    <MemoryRouter>
+      <Page />
+    </MemoryRouter>,
+  )
+  fireEvent.mouseDown(screen.getByRole('tab', { name: /usage|nutzung/i }), { button: 0, ctrlKey: false })
+  fireEvent.click(screen.getByRole('button', { name: /since mounting|seit montage/i }))
+  fireEvent.click(screen.getByRole('button', { name: /show activities|aktivitäten anzeigen/i }))
+  expect(hooks.pages).toHaveBeenLastCalledWith(
+    expect.objectContaining({ part: 'tire', gear: 'original-gear', interval: start, section: 'evidence' }),
+  )
+})
+
+it('opens each current tire task at its actual equipment from a previous installation', () => {
+  const open = vi.fn()
+  const target = transferred.target
+  const definitions = ['Check pressure', 'Replace tire'].map((name, index) => ({
+    id: String(index),
+    target,
+    name,
+    start,
+    zone: 'UTC',
+  }))
+  const row: WorkshopRow = {
+    ...transferred,
+    care: {
+      definitions,
+      series: [],
+      measurements: [],
+      forecasts: [],
+      tasks: definitions.map(({ id }) => ({
+        id,
+        target,
+        state: 'overdue',
+        oneOff: false,
+        since: start,
+        primary: 0,
+        conditions: [
+          {
+            state: 'overdue',
+            metric: 'distance_m',
+            limit: 500000,
+            minimum: 510000,
+            value: 510000,
+            remaining: -10000,
+            certainty: 'exact',
+            historyGap: false,
+            missingReadings: 0,
+            source: 'activities',
+            complete: true,
+          },
+        ],
+      })),
+    },
+  }
+  function Summary() {
+    const care = useCareSummary()
+    return <PartMaintenance value={care.parts([row], [], open).get(target.id)} />
+  }
+  render(<Summary />)
+  for (const { name, id } of definitions) {
+    fireEvent.click(screen.getByRole('button', { name }))
+    expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ id, gearId: 'second-gear', target }))
+  }
+  expect(screen.getAllByRole('progressbar')).toHaveLength(2)
+})
+
+it('shows the ways to the first parts only while the equipment has none', () => {
+  function Page() {
+    return (
+      <Parts
+        query={{ gear: 'bike' }}
+        selection={useWorkshopSelection('UTC', new Date(now))}
+        onSelect={vi.fn()}
+        firstParts={<button type="button">First parts</button>}
+        renderDetail={id => <p>Detail {id}</p>}
+      />
+    )
+  }
+  hooks.pages.mockReturnValue(success(view({ items: [] })))
+  const empty = render(<Page />, { wrapper: MemoryRouter })
+  expect(screen.getByRole('button', { name: 'First parts' })).toBeInTheDocument()
+  empty.unmount()
+  hooks.pages.mockReturnValue(success(view()))
+  render(<Page />, { wrapper: MemoryRouter })
+  expect(screen.queryByRole('button', { name: 'First parts' })).toBeNull()
+})
