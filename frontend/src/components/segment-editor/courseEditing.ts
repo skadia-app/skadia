@@ -10,7 +10,8 @@ import {
   createCheckpointControlAtCoordinate,
   normalizeCheckpointControlOrder,
 } from './checkpointGeometry'
-import { EDIT_CASING_COLOR, EDIT_COLOR, EDIT_COLOR_ALTERNATE, EDIT_LABEL_COLOR } from './editorColors'
+import { EDIT_COLOR, EDIT_COLOR_ALTERNATE } from './editorColors'
+import { editPointLayers } from './editorLayers'
 import { detectLapCrossings } from './TrackMode'
 import type { TrackPoint } from './TrackModeBottomBar'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
@@ -233,32 +234,9 @@ export function useSegmentCourseMap(
       })
     }
     if (!map.getLayer(circleID)) {
-      map.addLayer({
-        id: circleID,
-        type: 'circle',
-        source: sourceID,
-        filter: ['==', ['get', 'kind'], 'control'],
-        paint: {
-          'circle-radius': 13,
-          'circle-color': EDIT_CASING_COLOR,
-          'circle-stroke-width': 2,
-          'circle-stroke-color': EDIT_COLOR,
-        },
-      })
-    }
-    if (!map.getLayer(labelID)) {
-      map.addLayer({
-        id: labelID,
-        type: 'symbol',
-        source: sourceID,
-        filter: ['==', ['get', 'kind'], 'control'],
-        layout: {
-          'text-field': ['get', 'label'],
-          'text-font': ['Noto Sans Regular'],
-          'text-size': 11,
-        },
-        paint: { 'text-color': EDIT_LABEL_COLOR },
-      })
+      for (const layer of editPointLayers(circleID, labelID, sourceID)) {
+        map.addLayer({ ...layer, filter: ['==', ['get', 'kind'], 'control'] })
+      }
     }
   }, [mapRef, mode, checkpointControls, styleVersion, t])
 }

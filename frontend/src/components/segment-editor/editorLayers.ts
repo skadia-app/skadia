@@ -1,5 +1,5 @@
-import type { LineLayerSpecification } from 'maplibre-gl'
-import { EDIT_CASING_COLOR, EDIT_COLOR } from './editorColors'
+import type { CircleLayerSpecification, LineLayerSpecification, SymbolLayerSpecification } from 'maplibre-gl'
+import { EDIT_CASING_COLOR, EDIT_COLOR, EDIT_LABEL_COLOR } from './editorColors'
 
 /**
  * The line being edited or selected, from bottom to top: a white border, so that
@@ -14,5 +14,33 @@ export function editLineLayers(id: string, source: string): LineLayerSpecificati
   return [
     { ...line, id: `${id}-casing`, paint: { 'line-color': EDIT_CASING_COLOR, 'line-width': 8, 'line-opacity': 0.95 } },
     { ...line, id, paint: { 'line-color': EDIT_COLOR, 'line-width': 4 } },
+  ]
+}
+
+/** Placed points with their `label` in a circle. */
+export function editPointLayers(
+  id: string,
+  labelId: string,
+  source: string,
+): [CircleLayerSpecification, SymbolLayerSpecification] {
+  return [
+    {
+      id,
+      type: 'circle',
+      source,
+      paint: {
+        'circle-radius': 13,
+        'circle-color': EDIT_CASING_COLOR,
+        'circle-stroke-width': 2,
+        'circle-stroke-color': EDIT_COLOR,
+      },
+    },
+    {
+      id: labelId,
+      type: 'symbol',
+      source,
+      layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
+      paint: { 'text-color': EDIT_LABEL_COLOR },
+    },
   ]
 }

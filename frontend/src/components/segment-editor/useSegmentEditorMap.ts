@@ -12,6 +12,9 @@ import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import type { TrackPoint } from './TrackModeBottomBar'
 import { DRAWN_LINE_CASING_LAYER } from './useSegmentDrawingMap'
 
+/** Shows the direction of the activity, and of what is selected from it. */
+export const ACTIVITY_TRACK_ARROWS_LAYER = 'activity-track-arrows'
+
 /** The lowest layer of each mode. */
 const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line', 'lap-segment-1']
 
@@ -25,14 +28,14 @@ interface SegmentEditorMapOptions {
 // Adds direction-chevron symbols on the activity-track source.
 // Called after the track source is added on initial style load and style restores.
 function addArrowLayer(m: maplibregl.Map) {
-  if (m.getLayer('activity-track-arrows')) return
+  if (m.getLayer(ACTIVITY_TRACK_ARROWS_LAYER)) return
   const arrowSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M8 0 L16 8 L8 16 L8 10 L0 10 L0 6 L8 6 Z" fill="#fff" stroke="#333" stroke-width="1"/></svg>`
   const img = new Image(16, 16)
   img.onload = () => {
     if (!m.hasImage('arrow')) m.addImage('arrow', img)
-    if (m.getLayer('activity-track-arrows')) return
+    if (m.getLayer(ACTIVITY_TRACK_ARROWS_LAYER)) return
     m.addLayer({
-      id: 'activity-track-arrows',
+      id: ACTIVITY_TRACK_ARROWS_LAYER,
       type: 'symbol',
       source: 'activity-track',
       layout: {

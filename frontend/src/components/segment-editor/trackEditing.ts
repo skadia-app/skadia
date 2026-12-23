@@ -6,7 +6,7 @@ import { EDIT_COLOR } from './editorColors'
 import { editLineLayers } from './editorLayers'
 import { clickedTrackPoint } from './trackClicks'
 import type { TrackPoint } from './TrackModeBottomBar'
-import type { useSegmentEditorMap } from './useSegmentEditorMap'
+import { ACTIVITY_TRACK_ARROWS_LAYER, type useSegmentEditorMap } from './useSegmentEditorMap'
 
 type TrackRange = [number, number]
 type TrackMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'hasStyle' | 'styleVersion'>
@@ -105,7 +105,7 @@ export function useSegmentTrackMap(
     } else {
       map.addSource('segment-preview', { type: 'geojson', data: geom })
       // The arrows of the track also show the direction of the selected section.
-      const arrows = map.getLayer('activity-track-arrows') ? 'activity-track-arrows' : undefined
+      const arrows = map.getLayer(ACTIVITY_TRACK_ARROWS_LAYER) ? ACTIVITY_TRACK_ARROWS_LAYER : undefined
       for (const layer of editLineLayers('segment-preview-line', 'segment-preview')) map.addLayer(layer, arrows)
     }
   }, [mapRef, mode, range, editedTrackPoints, hasUserSelection, styleVersion])
