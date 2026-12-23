@@ -8302,6 +8302,16 @@
         "countedAt": "Der Einsatz zählt bei der ersten passenden Aufzeichnung.",
         "untitled": "Aktivität"
       },
+      "audit": {
+        "empty": "Keine Korrekturen oder Stornos in dieser Auswahl.",
+        "entry": "Eintrag {{number}}",
+        "cancelled": "Storno erfasst",
+        "recordedVersion": "Gespeicherter Stand",
+        "relatesTo": "Bezieht sich auf",
+        "viewOriginal": "Früheren Stand öffnen",
+        "order": "Zuletzt erfasste Einträge stehen oben. Das Datum am Eintrag sagt, wann die Änderung gilt.",
+        "tookBack": "Zurückgenommen"
+      },
       "correction": {
         "editTitle": "Vorgang korrigieren",
         "cancelTitle": "Vorgang stornieren",

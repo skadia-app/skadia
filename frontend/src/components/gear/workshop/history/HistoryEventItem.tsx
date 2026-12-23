@@ -17,10 +17,12 @@ type EventProps = FactProps &
     event: HistoryEvent
     focusId?: string
     onEdit: (edit: HistoryEdit) => void
+    /** Opens an earlier version in the correction trail; absent without one. */
+    onPrevious?: (id: string) => void
   }
 
 /** One change with what it did. Its versions, order and corrections sit in the details. */
-export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProps) {
+export function HistoryEventItem({ event, focusId, onEdit, onPrevious, ...props }: EventProps) {
   const { t, i18n } = useTranslation()
   const { operations, at } = event
   const exchanges = joinTransfers(event.exchanges)
@@ -122,7 +124,7 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
                   )}
                   {operation.supersedes && <span>{t('workshop.history.event.corrected')}</span>}
                 </p>
-                <OperationActions operation={operation} onEdit={onEdit} {...props} />
+                <OperationActions operation={operation} onEdit={onEdit} onPrevious={onPrevious} {...props} />
               </li>
             ))}
           </ul>
@@ -135,12 +137,14 @@ export function HistoryEventItem({ event, focusId, onEdit, ...props }: EventProp
 function OperationActions({
   operation,
   onEdit,
+  onPrevious,
   onServiceCosts,
-}: Pick<EventProps, 'onEdit' | 'onServiceCosts'> & {
+}: Pick<EventProps, 'onEdit' | 'onPrevious' | 'onServiceCosts'> & {
   operation: WorkshopOperation
 }) {
   const { t } = useTranslation()
   const editability = historyEditability(operation)
+  const { supersedes } = operation
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {editability === 'editable' && (
@@ -156,6 +160,11 @@ function OperationActions({
       {editability !== 'recorded' && (
         <button type="button" className={linkClass} onClick={() => onEdit({ operation, mode: 'cancel' })}>
           {t('workshop.history.actions.cancelOperation')}
+        </button>
+      )}
+      {supersedes && onPrevious && (
+        <button type="button" className={linkClass} onClick={() => onPrevious(supersedes)}>
+          {t('workshop.history.audit.viewOriginal')}
         </button>
       )}
     </div>

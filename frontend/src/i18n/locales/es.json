@@ -8302,6 +8302,16 @@
         "countedAt": "El uso se cuenta con el primer registro válido.",
         "untitled": "Actividad"
       },
+      "audit": {
+        "empty": "No hay correcciones ni anulaciones en esta selección.",
+        "entry": "Entrada {{number}}",
+        "cancelled": "Anulación registrada",
+        "recordedVersion": "Versión guardada",
+        "relatesTo": "Hace referencia a",
+        "viewOriginal": "Abrir la versión anterior",
+        "order": "Las últimas entradas registradas aparecen arriba. La fecha de una entrada indica cuándo se aplica el cambio.",
+        "tookBack": "Anulado"
+      },
       "correction": {
         "editTitle": "Corregir operación",
         "cancelTitle": "Anular operación",

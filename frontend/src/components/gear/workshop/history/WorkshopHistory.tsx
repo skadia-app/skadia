@@ -2,18 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import { Wrench } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import type { WorkshopInterval, ServiceEvent } from '@/api/workshop'
+import type { WorkshopInterval, WorkshopOperation, ServiceEvent } from '@/api/workshop'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import { compareChangeInstants } from '../changeTimeValue'
 import { formatChangeInstant } from '../dates'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import { fieldClass, inputClass, linkClass, mutedClass, secondaryClass } from '../controls'
 import { CorrectionDialog } from './CorrectionDialog'
-import { TargetLink } from './HistoryFacts'
+import { ExchangeList } from './ExchangeList'
+import { HistoryOperationFacts, OperationTitle, TargetLink, type FactProps } from './HistoryFacts'
 import { HistoryEventItem } from './HistoryEventItem'
 import {
   historyEvents,
   historyFilters,
+  joinTransfers,
   loadedSince,
   matchesFilter,
   type HistoryEvent,
@@ -25,7 +27,7 @@ import { legacyActionLabel, legacyPointHelp, legacyPointLabel } from '../review/
 import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import type { HistoryIntervalContext, HistorySection, WorkshopHistoryProps, HistoryEdit } from './types'
 
-const tabs: HistorySection[] = ['intervals', 'operations', 'evidence']
+const tabs: HistorySection[] = ['intervals', 'operations', 'evidence', 'audit']
 // Review points settled on a page of their own; the others are settled in the review.
 const elsewhere = new Set(['booking', 'positions', 'service'])
 
@@ -52,6 +54,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
     onLoadMore,
   } = props
   const operations = props.operations ?? view.operations ?? []
+  const audit = props.audit ?? view.audit ?? []
   const intervals = props.intervals ?? view.intervals ?? []
   const evidence = props.evidence ?? view.evidence ?? []
   const legacyConflicts = props.legacyConflicts ?? view.legacyConflicts ?? []
@@ -62,7 +65,9 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
   const [selection, setSelection] = useState<HistoryIntervalContext>()
+  const [previousId, setPreviousId] = useState<string>()
   const detail = useRef<HTMLDivElement>(null)
+  const auditList = useRef<HTMLUListElement>(null)
   const operationList = useRef<HTMLUListElement>(null)
   const focusedNode = useRef<HTMLElement | null>(null)
   const intervalTrigger = useRef<HTMLElement | null>(null)
@@ -77,6 +82,9 @@ function HistoryPanel(props: WorkshopHistoryProps) {
         (item.data.moves?.some(move => move.partId === selected.partId) ||
           (item.kind === 'status' && item.target.kind === 'part' && item.target.id === selected.partId)),
     )?.data?.reason
+  const auditIds = new Set(audit.map(item => item.id))
+  const knownOps = new Map([...operations, ...audit].map(item => [item.id, item]))
+  const showAudit = props.audit !== undefined || view.audit !== undefined || !!hasMore?.audit
   const relations = { exchanges: view.exchanges, batches: view.batches }
   const events = historyEvents(operations, relations).filter(event =>
     event.operations.some(operation => matchesFilter(operation, filter)),
@@ -137,14 +145,20 @@ function HistoryPanel(props: WorkshopHistoryProps) {
     props.onEditingChange?.(next)
   }
 
+  function showPrevious(id: string) {
+    setPreviousId(id)
+    if (props.onAuditFocus) props.onAuditFocus(id)
+    else setSection('audit')
+  }
+
   useEffect(() => {
     if (props.focusId) setFilter('all')
   }, [props.focusId])
 
   useEffect(() => {
-    const id = props.focusId
-    const list = operationList.current
-    if (!id || !list || activeSection !== 'operations') return
+    const id = activeSection === 'audit' ? (props.focusId ?? previousId) : props.focusId
+    const list = activeSection === 'audit' ? auditList.current : operationList.current
+    if (!id || !list || (activeSection !== 'audit' && activeSection !== 'operations')) return
     const target = Array.from(list.querySelectorAll<HTMLElement>('[data-operation]')).find(
       node => node.dataset.operation === id,
     )
@@ -153,7 +167,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
       target.focus({ preventScroll: true })
       target.scrollIntoView?.({ block: 'nearest' })
     }
-  }, [activeSection, props.focusId, operations])
+  }, [activeSection, previousId, props.focusId, audit, operations])
 
   const intervalList = (shown: readonly WorkshopInterval[]) => (
     <IntervalList
@@ -164,7 +178,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
       onSelect={selectInterval}
     />
   )
-  const lists: Partial<Record<HistorySection, () => React.ReactNode>> = {
+  const lists = {
     intervals: () => (
       <>
         {/* The timeline switches between its chart and this list; without one the list stands alone. */}
@@ -214,6 +228,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
                 event={entry.event}
                 priorIdentities={view.priorIdentities}
                 onEdit={changeEditor}
+                onPrevious={showAudit ? showPrevious : undefined}
               />
             ),
           )}
@@ -225,6 +240,35 @@ function HistoryPanel(props: WorkshopHistoryProps) {
       ),
     evidence: () =>
       renderEvidence?.() ?? <EvidenceList {...props} evidence={evidence} loadingMore={props.loadingMore?.evidence} />,
+    audit: () =>
+      audit.length ? (
+        <>
+          <p className={mutedClass}>{t('workshop.history.audit.order')}</p>
+          <ul
+            ref={auditList}
+            className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800"
+          >
+            {[...audit]
+              .sort((a, b) => b.sequence - a.sequence)
+              .map(item => {
+                const previous =
+                  view.cancelled?.[item.id] ?? (item.supersedes ? knownOps.get(item.supersedes) : undefined)
+                return (
+                  <AuditEntry
+                    key={item.id}
+                    {...props}
+                    operation={item}
+                    previous={previous}
+                    priorIdentities={view.priorIdentities}
+                    onPrevious={previous && auditIds.has(previous.id) ? () => showPrevious(previous.id) : undefined}
+                  />
+                )
+              })}
+          </ul>
+        </>
+      ) : (
+        <p className={mutedClass}>{t('workshop.history.audit.empty')}</p>
+      ),
   }
 
   return (
@@ -247,17 +291,19 @@ function HistoryPanel(props: WorkshopHistoryProps) {
         className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800"
         aria-label={t('workshop.history.title')}
       >
-        {tabs.map(section => (
-          <button
-            key={section}
-            type="button"
-            aria-current={activeSection === section ? 'page' : undefined}
-            className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT ${activeSection === section ? 'bg-white text-accent-DEFAULT shadow-sm dark:bg-neutral-950' : 'text-neutral-700 hover:bg-white/60 dark:text-neutral-300 dark:hover:bg-neutral-700/60'}`}
-            onClick={() => setSection(section)}
-          >
-            {t(`workshop.history.tabs.${section}`)}
-          </button>
-        ))}
+        {tabs
+          .filter(section => section !== 'audit' || showAudit)
+          .map(section => (
+            <button
+              key={section}
+              type="button"
+              aria-current={activeSection === section ? 'page' : undefined}
+              className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT ${activeSection === section ? 'bg-white text-accent-DEFAULT shadow-sm dark:bg-neutral-950' : 'text-neutral-700 hover:bg-white/60 dark:text-neutral-300 dark:hover:bg-neutral-700/60'}`}
+              onClick={() => setSection(section)}
+            >
+              {t(`workshop.history.tabs.${section}`)}
+            </button>
+          ))}
       </nav>
       {activeSection === 'operations' && (
         <label className={`${fieldClass} max-w-xs`}>
@@ -275,7 +321,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
           </select>
         </label>
       )}
-      {lists[activeSection]?.()}
+      {lists[activeSection]()}
       {hasMore?.[activeSection] && onLoadMore && (
         <button
           type="button"
@@ -328,6 +374,61 @@ function HistoryPanel(props: WorkshopHistoryProps) {
           document.body,
         )}
     </section>
+  )
+}
+
+/** One recorded version in the correction trail: what it did, or for a cancellation what it took back. */
+function AuditEntry({
+  operation,
+  previous,
+  onPrevious,
+  ...props
+}: WorkshopHistoryProps &
+  Pick<FactProps, 'priorIdentities'> & {
+    operation: WorkshopOperation
+    previous?: WorkshopOperation
+    onPrevious?: () => void
+  }) {
+  const { t } = useTranslation()
+  const cancelled = operation.kind === 'cancel'
+  const exchanges = props.view.exchanges?.[operation.id]
+  return (
+    <li
+      tabIndex={-1}
+      data-operation={operation.id}
+      className="space-y-2 rounded py-3 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"
+    >
+      <p className={mutedClass}>
+        {t('workshop.history.audit.entry', { number: operation.sequence })} ·{' '}
+        {t(cancelled ? 'workshop.history.audit.cancelled' : 'workshop.history.audit.recordedVersion')}
+      </p>
+      <HistoryOperationFacts
+        operation={operation}
+        {...props}
+        moves={!!exchanges?.length && <ExchangeList exchanges={joinTransfers(exchanges)} {...props} />}
+      />
+      {cancelled && previous && (
+        <div className="space-y-1 border-s-2 border-neutral-200 ps-3 dark:border-neutral-700">
+          <p className={mutedClass}>{t('workshop.history.audit.tookBack')}</p>
+          <HistoryOperationFacts operation={previous} brief {...props} />
+        </div>
+      )}
+      {previous && (!cancelled || onPrevious) && (
+        <p className={mutedClass}>
+          {!cancelled && (
+            <>
+              {t('workshop.history.audit.relatesTo')} · <OperationTitle operation={previous} />
+            </>
+          )}
+          {!cancelled && onPrevious && ' · '}
+          {onPrevious && (
+            <button type="button" className={linkClass} onClick={onPrevious}>
+              {t('workshop.history.audit.viewOriginal')}
+            </button>
+          )}
+        </p>
+      )}
+    </li>
   )
 }
 

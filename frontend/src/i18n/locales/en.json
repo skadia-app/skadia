@@ -8302,6 +8302,16 @@
         "countedAt": "The use is counted with its first eligible recording.",
         "untitled": "Activity"
       },
+      "audit": {
+        "empty": "No recorded corrections or cancellations in this selection.",
+        "entry": "Entry {{number}}",
+        "cancelled": "Cancellation recorded",
+        "recordedVersion": "Saved version",
+        "relatesTo": "Refers to",
+        "viewOriginal": "Open earlier version",
+        "order": "The entries recorded last come first. The date of an entry says when the change applies.",
+        "tookBack": "Taken back"
+      },
       "correction": {
         "editTitle": "Correct operation",
         "cancelTitle": "Cancel operation",

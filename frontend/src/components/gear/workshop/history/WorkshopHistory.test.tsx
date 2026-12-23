@@ -162,10 +162,14 @@ describe('Workshop history', () => {
     }
     const view = { now: later, exchanges }
     const names = { rows: [...rows, { target: { kind: 'gear', id: 'other' }, name: 'Zweitrad' }] }
-    show({ ...names, operations: [move], section: 'operations', view })
+    const { unmount } = show({ ...names, operations: [move], section: 'operations', view })
     const line = () => screen.getByText('nach').closest('li')
     expect(line()).toHaveTextContent('Füllung #12Fahrradrear→nachZweitradfront')
     expect(document.body).not.toHaveTextContent('Ausgebaut')
+    unmount()
+    // The correction trail shows the same change the same way.
+    show({ ...names, audit: [move], section: 'audit', view })
+    expect(line()).toHaveTextContent('Fahrradrear→nachZweitradfront')
   })
 
   it('names each part and place of a move once without its former place', () => {
@@ -175,6 +179,13 @@ describe('Workshop history', () => {
     })
     expect(screen.getAllByText('Füllung #12')).toHaveLength(1)
     expect(screen.getAllByText('Fahrrad')).toHaveLength(1)
+  })
+
+  it('says what a cancellation took back, also when that entry is on a later page', () => {
+    const cancel = operation({ id: 'cancel', kind: 'cancel', sequence: 20, supersedes: 'operation', data: {} })
+    show({ audit: [cancel], section: 'audit', view: { now: later, cancelled: { cancel: operation() } } })
+    expect(screen.getByText('Zurückgenommen').parentElement).toHaveTextContent('35 ml')
+    expect(screen.getByText(/Zuletzt erfasste Einträge stehen oben/)).toBeVisible()
   })
 
   it('says what happened to a rotation group', () => {
@@ -256,6 +267,20 @@ describe('Workshop history', () => {
   it('offers neither a correction nor a cancellation for an entry the server calls permanent', () => {
     show({ operations: [operation({ kind: 'merge', data: {}, final: true })] })
     expect(document.querySelector('[data-operation]')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('shows superseded and cancellation records as audit entries without mutation controls', () => {
+    const old = operation()
+    const active = operation({ id: 'updated', sequence: 20, supersedes: old.id })
+    const cancelled = operation({ id: 'cancel', kind: 'cancel', sequence: 21, supersedes: old.id, data: {} })
+    const onSectionChange = vi.fn()
+    show({ operations: [active], audit: [old, cancelled], onSectionChange })
+    fireEvent.click(button('Früheren Stand öffnen'))
+    expect(onSectionChange).toHaveBeenCalledWith('audit')
+    expect(screen.getByText(/Storno erfasst/)).toBeTruthy()
+    expect(screen.queryByText('Korrigiert')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
   })

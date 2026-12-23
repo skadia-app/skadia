@@ -8302,6 +8302,16 @@
         "countedAt": "L’utilizzo è conteggiato con la prima registrazione valida.",
         "untitled": "Attività"
       },
+      "audit": {
+        "empty": "Nessuna correzione o annullamento in questa selezione.",
+        "entry": "Voce {{number}}",
+        "cancelled": "Annullamento registrato",
+        "recordedVersion": "Versione salvata",
+        "relatesTo": "Si riferisce a",
+        "viewOriginal": "Apri la versione precedente",
+        "order": "Le voci registrate per ultime sono in alto. La data di una voce indica quando vale la modifica.",
+        "tookBack": "Annullato"
+      },
       "correction": {
         "editTitle": "Correggi l’operazione",
         "cancelTitle": "Annulla l’operazione",
