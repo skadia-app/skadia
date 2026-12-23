@@ -6783,6 +6783,7 @@
       "automaticOrder": "Usa per primo il componente idoneo in magazzino da più tempo.",
       "dissolve": "Sciogli gruppo",
       "dissolveEffect": "Montaggi, manutenzioni e misurazioni vengono conservati.",
+      "enrollIncoming": "Aggiungi {{name}} a {{group}}",
       "remaining": "Prossima sostituzione tra {{value}}",
       "due": "Sostituzione da fare",
       "overdue": "Sostituzione in ritardo di {{value}}",
@@ -6796,6 +6797,8 @@
       "currentStint": "Montaggio attuale",
       "addedMembers": "Aggiunte alla rotazione",
       "removedMembers": "Rimosse dalla rotazione",
+      "enrollPauses": "{{name}} non fa parte di {{group}}. Senza aggiungerlo, la rotazione si mette in pausa dopo questo cambio.",
+      "enrollHint": "{{name}} non fa ancora parte di {{group}}.",
       "join": {
         "mountedOn": "Montata su {{name}}",
         "presumedOn": "Probabilmente su {{name}}",

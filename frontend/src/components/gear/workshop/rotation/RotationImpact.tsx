@@ -1,12 +1,13 @@
 import { useTranslation } from 'react-i18next'
-import type { WorkshopOperation, RotationInterval, RotationView } from '@/api/workshop'
+import type { WorkshopChange, WorkshopOperation, RotationInterval, RotationView } from '@/api/workshop'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { partPositionLabel } from '../partPresentation'
-import { limitStatus } from './rotationModel'
+import { enrolMember, limitStatus, rotationEligiblePart } from './rotationModel'
 import type { RotationImpactProps, RotationMutation } from './types'
+import { primaryClass } from '../controls'
 import { legacyPointLabel } from '../review/legacyPoints'
 
 type RotationEffect = Exclude<RotationMutation, { kind: 'dismiss' }>
@@ -18,7 +19,14 @@ function rotationEffect(operation: WorkshopOperation): RotationEffect | undefine
   return undefined
 }
 
-export function RotationImpact({ operations, rotations = [], inventory = [], names: sent }: RotationImpactProps) {
+export function RotationImpact({
+  operations,
+  rotations = [],
+  inventory = [],
+  references,
+  names: sent,
+  onEnroll,
+}: RotationImpactProps) {
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
   const schema = useGearSchema()
@@ -33,6 +41,7 @@ export function RotationImpact({ operations, rotations = [], inventory = [], nam
       const effect = rotationEffect(operation)
       return effect ? [{ id: operation.id, effect }] : []
     }) ?? []
+  const enrollment = onEnroll ? enrollmentMoves(operations ?? [], rotations, inventory, schema, references) : []
 
   function intervalLabel(value: RotationInterval | undefined) {
     return value
@@ -51,7 +60,7 @@ export function RotationImpact({ operations, rotations = [], inventory = [], nam
       const mutation = operation.kind === 'rotation' ? (operation.data?.rotation as RotationMutation) : undefined
       return mutation?.kind === 'dismiss' ? [{ id: operation.id, code: mutation.point.code }] : []
     }) ?? []
-  if (!lines.length && !dismissed.length) return null
+  if (!lines.length && !enrollment.length && !dismissed.length) return null
 
   return (
     <section
@@ -139,6 +148,95 @@ export function RotationImpact({ operations, rotations = [], inventory = [], nam
           </dl>
         )
       })}
+      {enrollment.map(({ group, partId, label, change }) => {
+        const name = label ?? partName(partId)
+        // Mounting an outsider at an active rotation's position pauses it until the new part joins.
+        const pauses = !!group.activePartId && !group.paused
+        return (
+          <div
+            key={`${group.id}/${partId}`}
+            className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            <p>
+              {t(pauses ? 'workshop.rotation.enrollPauses' : 'workshop.rotation.enrollHint', {
+                name,
+                group: groupLabel(group),
+              })}
+            </p>
+            <button type="button" className={primaryClass} onClick={() => onEnroll?.(change)}>
+              {t('workshop.rotation.enrollIncoming', { name, group: groupLabel(group) })}
+            </button>
+          </div>
+        )
+      })}
     </section>
   )
+}
+
+function enrollmentMoves(
+  operations: readonly WorkshopOperation[],
+  rotations: readonly RotationView[],
+  inventory: NonNullable<RotationImpactProps['inventory']>,
+  schema: ReturnType<typeof useGearSchema>,
+  references: RotationImpactProps['references'],
+) {
+  const byPosition = new Map(rotations.map(group => [JSON.stringify([group.gearId, group.position]), group]))
+  const parts = new Map(inventory.map(row => [row.target.id, row]))
+  const localRefs = new Map(Object.entries(references ?? {}).map(([ref, target]) => [target.id, ref]))
+  const created = new Map(
+    operations.flatMap(operation => {
+      const identity = operation.data?.identity
+      if (operation.kind !== 'create' || operation.target.kind !== 'part' || !identity) return []
+      return [
+        [
+          operation.target.id,
+          { target: operation.target, name: identity.name, typeKey: identity.typeKey, identity },
+        ] as const,
+      ]
+    }),
+  )
+  const changing = new Set(
+    operations
+      .map(rotationEffect)
+      .filter(effect => effect !== undefined)
+      .map(effect => effect.group.id),
+  )
+  const suggestions = new Map<
+    string,
+    { group: RotationView; partId: string; label?: string; change: WorkshopChange<object> }
+  >()
+  // Preview may contain several movements at a position. Only the last incoming
+  // part that still occupies it at the end of the preview can be enrolled.
+  const mounted = new Map<string, string>()
+  const partPosition = new Map<string, string>()
+  for (const op of operations) {
+    for (const move of op.data?.moves ?? []) {
+      const previous = partPosition.get(move.partId)
+      if (previous && mounted.get(previous) === move.partId) mounted.delete(previous)
+      if (!move.gearId || !move.slot) continue
+      const key = JSON.stringify([move.gearId, move.slot])
+      partPosition.set(move.partId, key)
+      mounted.set(key, move.partId)
+    }
+  }
+  for (const [position, partId] of mounted) {
+    const group = byPosition.get(position)
+    const part = parts.get(partId) ?? created.get(partId)
+    const memberRef = localRefs.get(partId) ?? partId
+    if (
+      !group?.partType ||
+      !part ||
+      changing.has(group.id) ||
+      group.memberIds.includes(partId) ||
+      !rotationEligiblePart(part, group.partType, schema)
+    )
+      continue
+    suggestions.set(group.id, {
+      group,
+      partId,
+      label: part.name,
+      change: enrolMember(group, memberRef),
+    })
+  }
+  return [...suggestions.values()]
 }

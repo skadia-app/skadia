@@ -6783,6 +6783,7 @@
       "automaticOrder": "Use the longest-stored eligible member first.",
       "dissolve": "Dissolve group",
       "dissolveEffect": "The existing mounts, maintenance and measurements are retained.",
+      "enrollIncoming": "Add {{name}} to {{group}}",
       "remaining": "Next change in {{value}}",
       "due": "Change due",
       "overdue": "Change overdue by {{value}}",
@@ -6796,6 +6797,8 @@
       "currentStint": "Current installation",
       "addedMembers": "Added to the rotation",
       "removedMembers": "Removed from the rotation",
+      "enrollPauses": "{{name}} is not part of {{group}}. Unless you add it, the rotation pauses after this swap.",
+      "enrollHint": "{{name}} is not part of {{group}} yet.",
       "join": {
         "mountedOn": "Mounted on {{name}}",
         "presumedOn": "Presumably on {{name}}",

@@ -6783,6 +6783,7 @@
       "automaticOrder": "Utiliser en premier la pièce admissible stockée depuis le plus longtemps.",
       "dissolve": "Dissoudre le groupe",
       "dissolveEffect": "Les montages, les entretiens et les mesures sont conservés.",
+      "enrollIncoming": "Ajouter {{name}} à {{group}}",
       "remaining": "Prochain remplacement dans {{value}}",
       "due": "Remplacement à faire",
       "overdue": "Remplacement en retard de {{value}}",
@@ -6796,6 +6797,8 @@
       "currentStint": "Montage en cours",
       "addedMembers": "Ajoutées à la rotation",
       "removedMembers": "Retirées de la rotation",
+      "enrollPauses": "{{name}} ne fait pas partie de {{group}}. Sans l’ajouter, la rotation se met en pause après ce changement.",
+      "enrollHint": "{{name}} ne fait pas encore partie de {{group}}.",
       "join": {
         "mountedOn": "Montée sur {{name}}",
         "presumedOn": "Probablement sur {{name}}",

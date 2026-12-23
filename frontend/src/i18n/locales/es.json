@@ -6783,6 +6783,7 @@
       "automaticOrder": "Usar primero la pieza apta que lleve más tiempo almacenada.",
       "dissolve": "Disolver grupo",
       "dissolveEffect": "Se conservan los montajes, los mantenimientos y las mediciones.",
+      "enrollIncoming": "Añadir {{name}} a {{group}}",
       "remaining": "Próximo cambio en {{value}}",
       "due": "Cambio pendiente",
       "overdue": "Cambio vencido por {{value}}",
@@ -6796,6 +6797,8 @@
       "currentStint": "Montaje actual",
       "addedMembers": "Añadidas a la rotación",
       "removedMembers": "Retiradas de la rotación",
+      "enrollPauses": "{{name}} no forma parte de {{group}}. Si no lo añades, la rotación se pausa tras este cambio.",
+      "enrollHint": "{{name}} todavía no forma parte de {{group}}.",
       "join": {
         "mountedOn": "Montada en {{name}}",
         "presumedOn": "Probablemente en {{name}}",

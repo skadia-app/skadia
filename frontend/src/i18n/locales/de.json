@@ -6783,6 +6783,7 @@
       "automaticOrder": "Das geeignete Teil mit der längsten Lagerzeit zuerst verwenden.",
       "dissolve": "Gruppe auflösen",
       "dissolveEffect": "Montagen, Wartungen und Messungen bleiben erhalten.",
+      "enrollIncoming": "{{name}} in {{group}} aufnehmen",
       "remaining": "Nächster Wechsel in {{value}}",
       "due": "Wechsel fällig",
       "overdue": "Wechsel {{value}} überfällig",
@@ -6796,6 +6797,8 @@
       "currentStint": "Laufender Einsatz",
       "addedMembers": "Neu im Wechsel",
       "removedMembers": "Nicht mehr im Wechsel",
+      "enrollPauses": "{{name}} gehört nicht zu {{group}}. Ohne Aufnahme pausiert die Rotation nach diesem Wechsel.",
+      "enrollHint": "{{name}} gehört noch nicht zu {{group}}.",
       "join": {
         "mountedOn": "Montiert an {{name}}",
         "presumedOn": "Vermutlich an {{name}}",
