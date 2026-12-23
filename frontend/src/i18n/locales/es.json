@@ -6661,6 +6661,9 @@
     },
     "review": {
       "title": "Revisar asignaciones",
+      "loading": "Cargando elementos para revisar…",
+      "empty": "No hay elementos para revisar.",
+      "retry": "Volver a cargar los elementos",
       "select": "Seleccionar…",
       "openDetails": "Abrir detalles",
       "openPartsList": "Abrir la lista de piezas",
@@ -6704,6 +6707,10 @@
       "gear": "Equipamiento",
       "position": "Posición",
       "noSlots": "Aquí no hay ninguna posición adecuada para este tipo de pieza.",
+      "takeover": {
+        "completed": "Historial del taller activo desde el {{date}} ({{zone}})",
+        "changeZone": "Cambiar la zona horaria"
+      },
       "time": {
         "start": "Inicio",
         "end": "Fin",

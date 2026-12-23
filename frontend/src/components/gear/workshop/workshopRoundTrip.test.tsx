@@ -42,6 +42,8 @@ import {
 import { i18n } from '@/i18n/i18n'
 import { authSession, resetAuthSession } from '@/lib/authSession'
 import { gearSchema } from '@/lib/generatedGearSchema'
+import { ReviewCenter } from './review/ReviewCenter'
+import { reviewChange } from './review/reviewModel'
 import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/workshopFakeServer'
 import { usePartDefaults } from './apply/usePartDefaults'
 import { ApplyTemplate } from './apply/ApplyTemplate'
@@ -620,6 +622,45 @@ describe('personal catalog round trips', () => {
       expect(await screen.findAllByText('Antrieb')).toHaveLength(1)
       editor.unmount()
     }
+  })
+})
+
+describe('review round trips', () => {
+  const center = ({ view, start }: EditorContext) => (
+    <ReviewCenter view={view} inventory={view.items} onReview={start} />
+  )
+  it('rejects changes before the takeover and accepts them once it was confirmed', async () => {
+    connect({ a: { rows: [bike], activated: false, zone: 'UTC' } })
+    const both = (context: EditorContext) => (
+      <>
+        {center(context)}
+        {partEditor()(context)}
+        <button
+          type="button"
+          onClick={() => context.start([reviewChange('takeover', { kind: 'account' }, { zone: 'Europe/Berlin' })])}
+        >
+          Switch to the workshop history
+        </button>
+      </>
+    )
+    const editor = mount(<Page editor={both} />)
+    await screen.findByRole('list', { name: 'Persisted' })
+    type('Rim tape')
+    set('Name', 'Road')
+    review()
+    expect(await screen.findByRole('alert')).toHaveTextContent('not kept in the workshop yet')
+    expect(server.operations()).toEqual([])
+    back()
+    // The install switches accounts to the workshop history; the fake server takes the same request.
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to the workshop history' }))
+    await apply()
+    await waitFor(() => expect(screen.getByLabelText('Activated')).toHaveTextContent('true'))
+    editor.unmount()
+    const reloaded = await reload()
+    expect(screen.getByLabelText('Activated')).toHaveTextContent('true')
+    expect(persisted()).toEqual(['Tourenrad|active|-'])
+    expect(operations()).toEqual(['takeover||Europe/Berlin'])
+    reloaded.unmount()
   })
 })
 

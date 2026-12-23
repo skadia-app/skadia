@@ -6661,6 +6661,9 @@
     },
     "review": {
       "title": "Vérifier les affectations",
+      "loading": "Chargement des éléments à vérifier…",
+      "empty": "Aucun élément à vérifier.",
+      "retry": "Recharger les éléments à vérifier",
       "select": "Choisir…",
       "openDetails": "Ouvrir les détails",
       "openPartsList": "Ouvrir la liste des pièces",
@@ -6704,6 +6707,10 @@
       "gear": "Équipement",
       "position": "Position",
       "noSlots": "Il n’y a pas ici de position adaptée à ce type de pièce.",
+      "takeover": {
+        "completed": "Historique de l’atelier actif depuis le {{date}} ({{zone}})",
+        "changeZone": "Modifier le fuseau horaire"
+      },
       "time": {
         "start": "Début",
         "end": "Fin",

@@ -6661,6 +6661,9 @@
     },
     "review": {
       "title": "Zuordnungen prüfen",
+      "loading": "Prüffälle werden geladen …",
+      "empty": "Keine offenen Prüffälle.",
+      "retry": "Prüffälle neu laden",
       "select": "Auswählen …",
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",
@@ -6704,6 +6707,10 @@
       "gear": "Ausrüstung",
       "position": "Position",
       "noSlots": "Hier gibt es keine passende Position für diese Teileart.",
+      "takeover": {
+        "completed": "Werkstatthistorie aktiv seit {{date}} ({{zone}})",
+        "changeZone": "Zeitzone ändern"
+      },
       "time": {
         "start": "Beginn",
         "end": "Ende",

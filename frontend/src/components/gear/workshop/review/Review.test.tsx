@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
-import type { WorkshopPreview } from '@/api/workshop'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { WorkshopPreview, WorkshopView, WorkshopRow } from '@/api/workshop'
+import { ReviewCenter } from './ReviewCenter'
 import { ReviewImpact } from './ReviewImpact'
 import type { ReviewChange } from './reviewTypes'
 
+const hooks = vi.hoisted(() => ({ pages: vi.fn() }))
+vi.mock('@/api/workshop', () => ({ useWorkshopPages: hooks.pages }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 vi.mock('@/lib/gearSchema', async importOriginal => {
   const { gearSchema } = await import('@/lib/generatedGearSchema')
@@ -13,6 +16,56 @@ vi.mock('@/lib/gearSchema', async importOriginal => {
 const at = '2026-03-29T10:00:00Z'
 const gear = { kind: 'gear', id: 'legacy-chain' }
 const part = { kind: 'part', id: 'real-chain' }
+const state = { state: 'stored', active: false, free: true, reminders: false } as const
+const fixture = {
+  name: 'Test chain',
+  typeKey: 'bike.chain',
+  review: 'none',
+  today: state,
+  at: state,
+  totals: {},
+  lifetime: {},
+}
+const source = { ...fixture, target: gear, classification: 'componentOnly' } as const satisfies WorkshopRow
+const existing = { ...fixture, target: part, number: 42 } satisfies WorkshopRow
+
+function view(overrides: Partial<WorkshopView> = {}): WorkshopView {
+  return {
+    revision: '2',
+    view: 'inventory',
+    activated: true,
+    now: at,
+    zone: 'Europe/Berlin',
+    asOf: at,
+    range: {},
+    mount: 'all',
+    section: 'items',
+    items: [],
+    positions: [],
+    operations: [],
+    intervals: [],
+    evidence: [],
+    proposals: [],
+    conflicts: [],
+    legacyConflicts: [],
+    counts: {
+      audit: 0,
+      events: 0,
+      notices: 0,
+      points: 0,
+      items: 0,
+      intervals: 0,
+      operations: 0,
+      evidence: 0,
+      proposals: 0,
+      conflicts: 0,
+      legacyConflicts: 0,
+    },
+    ...overrides,
+  }
+}
+
+const success = (page: WorkshopView) => ({ data: { pages: [page] }, isSuccess: true, isPending: false })
 const changes: ReviewChange[] = [
   {
     kind: 'conversion',
@@ -34,6 +87,18 @@ function issue(code: string, parameters: Record<string, unknown> = {}) {
 function preview(issues: WorkshopPreview['issues']): WorkshopPreview {
   return { revision: '2', digest: 'preview', impact: [], issues, operations: [] }
 }
+
+beforeEach(() => {
+  hooks.pages.mockReset()
+})
+
+it('offers no manual switch to the workshop history', () => {
+  // Accounts move to the workshop history automatically after the install.
+  hooks.pages.mockReturnValue(success(view({ activated: false })))
+  render(<ReviewCenter onReview={vi.fn()} />)
+  expect(screen.queryAllByRole('textbox')).toEqual([])
+  expect(screen.queryByRole('button')).toBeNull()
+})
 
 it('amends the existing batch with the selected duplicate-event decision', () => {
   const onAmend = vi.fn()
@@ -174,4 +239,31 @@ it('compares contradictory opening balances and sends only the chosen source', (
       data: { conversion: expect.objectContaining({ openingChoices: { distance_m: 'target' } }) },
     }),
   ])
+})
+
+it('reads only the head of the inventory when the page passes the complete inventory', () => {
+  const fetchNextPage = vi.fn()
+  hooks.pages.mockReturnValue({ ...success(view({ items: [source] })), hasNextPage: true, fetchNextPage })
+  const { unmount } = render(<ReviewCenter onReview={vi.fn()} inventory={[source, existing]} />)
+  expect(hooks.pages).toHaveBeenCalledWith({ view: 'inventory', section: 'items', limit: 1 })
+  expect(fetchNextPage).not.toHaveBeenCalled()
+  unmount()
+  // Without it, the center pages through the inventory itself.
+  render(<ReviewCenter onReview={vi.fn()} />)
+  expect(hooks.pages).toHaveBeenCalledWith({ view: 'inventory', section: 'items', limit: 200 })
+  expect(fetchNextPage).toHaveBeenCalled()
+})
+
+it('says that nothing is open when the page passes the inventory and more pages exist', () => {
+  hooks.pages.mockReturnValue({ ...success(view()), hasNextPage: true, fetchNextPage: vi.fn() })
+  render(<ReviewCenter onReview={vi.fn()} inventory={[existing]} />)
+  expect(screen.getByText('Keine offenen Prüffälle.')).toBeInTheDocument()
+})
+
+it('does not say that nothing is open while the page lists further cases', () => {
+  hooks.pages.mockReturnValue(success(view()))
+  const { rerender } = render(<ReviewCenter onReview={vi.fn()} />)
+  expect(screen.getByText('Keine offenen Prüffälle.')).toBeInTheDocument()
+  rerender(<ReviewCenter onReview={vi.fn()} moreCases />)
+  expect(screen.queryByText('Keine offenen Prüffälle.')).toBeNull()
 })
