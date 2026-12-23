@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { WorkshopPreview, WorkshopView, WorkshopRow } from '@/api/workshop'
+import type { WorkshopLegacyConflict, WorkshopPreview, WorkshopView, WorkshopRow } from '@/api/workshop'
+import { legacyPointHelp } from './legacyPoints'
 import { ReviewCenter } from './ReviewCenter'
 import { ReviewImpact } from './ReviewImpact'
 import type { ReviewChange } from './reviewTypes'
+import { i18n } from '@/i18n/i18n'
 
 const hooks = vi.hoisted(() => ({ pages: vi.fn(), dismiss: vi.fn() }))
 vi.mock('@/api/workshop', () => ({
@@ -322,6 +324,154 @@ it('explains changed usage, fills and positions of the takeover and leaves out r
   expect(within(record).getByText('1 Füllung übernommen, 1 davon im Teil, Erstfüllung unbekannt.')).toBeInTheDocument()
   expect(within(record).getByText('4 Positionen zugeordnet.')).toBeInTheDocument()
   expect(within(record).getByText('3 Fälle aus deinen bisherigen Daten', { exact: false })).toBeInTheDocument()
+})
+
+it('groups history review cases by cause and opens bookings for amounts', () => {
+  const amount = (id: string) => ({
+    target: part,
+    record: { kind: 'gear_components', id },
+    code: 'cost_currency',
+    subject: 'cost',
+    action: 'booking',
+    source: 'gear_components',
+  })
+  const page = view({
+    items: [existing],
+    legacyConflicts: [
+      amount('a'),
+      amount('b'),
+      { ...amount('c'), code: 'future_code', subject: 'other', action: 'open' },
+    ],
+    counts: { ...view().counts, legacyConflicts: 3 },
+  })
+  hooks.pages.mockReturnValue(success(page))
+  const history = vi.fn()
+  render(<ReviewCenter onReview={vi.fn()} onHistory={history} />)
+  const list = screen.getByText('Betrag ohne Währung').closest('li') as HTMLElement
+  expect(list).toHaveTextContent('2 Einträge')
+  expect(list).toHaveTextContent('Lege die Währung in der Buchung fest.')
+  const bookings = within(list).getAllByRole('button', { name: 'Buchungen öffnen' })
+  expect(bookings).toHaveLength(2)
+  fireEvent.click(bookings[0])
+  expect(history).toHaveBeenCalledWith('part', part.id)
+  expect(screen.getByText('Historischer Nachweis muss geprüft werden')).toBeInTheDocument()
+})
+
+it.each([
+  'activity_status_conflict',
+  'invalid_location',
+  'invalid_swap',
+  'missing_counterpart',
+  'missing_removal',
+  'mount_conflict',
+  'overlap',
+  'parent_conflict',
+  'parent_cycle',
+  'slot_conflict',
+  'swap_conflict',
+  'unfit_place',
+])('names and explains the review point %s', code => {
+  expect(i18n.exists(`workshop.review.legacy.${code}`)).toBe(true)
+  expect(legacyPointHelp(code, i18n.t)).toBeTruthy()
+})
+
+it('opens the bookings of the equipment a part is mounted on and names that equipment', () => {
+  const mounted = { state: 'mounted', gearId: 'trail', active: true, free: false, reminders: true } as const
+  const bike = { ...fixture, name: 'Trail bike', target: { kind: 'gear', id: 'trail' } } satisfies WorkshopRow
+  const tyre = { ...fixture, name: 'Rear tyre', target: part, today: mounted, at: mounted } satisfies WorkshopRow
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        items: [bike, tyre],
+        legacyConflicts: [
+          {
+            target: part,
+            record: { kind: 'gear_components', id: 'tyre-purchase' },
+            code: 'cost_date',
+            subject: 'cost',
+            action: 'booking',
+            source: 'x',
+          },
+        ],
+        counts: { ...view().counts, legacyConflicts: 1 },
+      }),
+    ),
+  )
+  const history = vi.fn()
+  const bookings = vi.fn()
+  render(<ReviewCenter onReview={vi.fn()} onHistory={history} onBookings={bookings} />)
+  const row = screen.getByText('Rear tyre · Trail bike').closest('li') as HTMLElement
+  fireEvent.click(within(row).getByRole('button', { name: 'Buchungen öffnen' }))
+  expect(bookings).toHaveBeenCalledWith('trail', 'legacy:gear_components:tyre-purchase')
+  expect(history).not.toHaveBeenCalled()
+})
+
+it('asks to assign the positions of mounted parts in the parts list of the gear', () => {
+  const bike = { ...fixture, name: 'Trail bike', target: { kind: 'gear', id: 'trail' } } satisfies WorkshopRow
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        items: [bike],
+        legacyConflicts: [
+          {
+            target: bike.target,
+            record: { kind: 'gear', id: 'trail' },
+            code: 'positions_unresolved',
+            subject: 'mount',
+            action: 'positions',
+            source: 'workshop',
+          },
+        ],
+        counts: { ...view().counts, legacyConflicts: 1 },
+      }),
+    ),
+  )
+  const openGear = vi.fn()
+  const { unmount } = render(<ReviewCenter onReview={vi.fn()} onGear={openGear} />)
+  const group = screen.getByText('Positionen zuordnen').closest('li') as HTMLElement
+  expect(group).toHaveTextContent('Einige montierte Teile haben noch keine Position.')
+  fireEvent.click(within(group).getByRole('button', { name: 'Teileliste öffnen' }))
+  expect(openGear).toHaveBeenCalledWith('trail')
+  unmount()
+  // A page that can filter the parts list opens it on the parts still without a position.
+  const unplaced = vi.fn()
+  render(<ReviewCenter onReview={vi.fn()} onGear={openGear} onUnplaced={unplaced} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Teileliste öffnen' }))
+  expect(unplaced).toHaveBeenCalledWith('trail')
+  expect(openGear).toHaveBeenCalledOnce()
+})
+
+it('offers the step the server names for a point next to its details', () => {
+  const point = (id: string, rest: Pick<WorkshopLegacyConflict, 'code' | 'subject' | 'action'>) => ({
+    target: part,
+    record: { kind: 'gear_service_intervals', id },
+    source: 'gear_service_intervals',
+    ...rest,
+  })
+  hooks.pages.mockReturnValue(
+    success(
+      view({
+        items: [existing],
+        legacyConflicts: [
+          point('wax', { code: 'invalid_service_interval', subject: 'service', action: 'service' }),
+          point('state', { code: 'status_conflict', subject: 'status', action: 'status' }),
+          point('order', { code: 'rotation_order_unresolved', subject: 'rotation', action: 'open' }),
+        ],
+        counts: { ...view().counts, legacyConflicts: 3 },
+      }),
+    ),
+  )
+  const openTask = vi.fn()
+  const openPart = vi.fn()
+  render(<ReviewCenter onReview={vi.fn()} onTask={openTask} onPart={openPart} />)
+  const entry = (cause: string) => within(screen.getByText(cause).closest('li') as HTMLElement)
+  fireEvent.click(entry('Wartungsintervall ungültig').getByRole('button', { name: 'Wartungsplan öffnen' }))
+  expect(openTask).toHaveBeenCalledWith(undefined, 'legacy:wax')
+  // Looking at the part is a step of its own and records nothing.
+  fireEvent.click(entry('Widersprüchliche Statusangaben').getByRole('button', { name: 'Details öffnen' }))
+  expect(openPart).toHaveBeenCalledWith(part.id)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(entry('Reihenfolge der Rotation unklar').getAllByRole('button')).toHaveLength(1)
 })
 
 it('shows no takeover record for a switch started by hand', () => {

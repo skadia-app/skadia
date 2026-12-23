@@ -6668,9 +6668,13 @@
       "openDetails": "Abrir detalles",
       "openPartsList": "Abrir la lista de piezas",
       "openTasks": "Abrir el plan de mantenimiento",
+      "openHistory": "Abrir historial",
       "openActivity": "Abrir actividad",
       "openRules": "Abrir regla",
       "documentNumber": "Documento {{number}}",
+      "historyConflicts": "Elementos del historial para revisar",
+      "legacyCount_one": "{{count}} entrada",
+      "legacyCount_other": "{{count}} entradas",
       "legacyHelp": {
         "balance_conflict": "El total guardado no coincide con el uso de tus actividades. Indica qué valor se aplica y desde cuándo.",
         "invalid_total": "El total guardado no era válido, por ejemplo negativo, y no se ha incorporado. Hasta que registres un valor inicial, solo cuenta el uso de tus actividades.",
@@ -6704,6 +6708,8 @@
         "positions_unresolved": "Algunas piezas montadas aún no tienen posición. Asígnala en la lista de piezas."
       },
       "openBookings": "Abrir apuntes",
+      "anchorChanged": "La hora de la actividad ya no coincide con la operación registrada.",
+      "anchorLost": "La actividad de la que depende esta operación falta o ya no tiene hora.",
       "gear": "Equipamiento",
       "position": "Posición",
       "noSlots": "Aquí no hay ninguna posición adecuada para este tipo de pieza.",

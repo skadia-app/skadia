@@ -6668,9 +6668,13 @@
       "openDetails": "Details öffnen",
       "openPartsList": "Teileliste öffnen",
       "openTasks": "Wartungsplan öffnen",
+      "openHistory": "Historie öffnen",
       "openActivity": "Aktivität öffnen",
       "openRules": "Regel öffnen",
       "documentNumber": "Beleg {{number}}",
+      "historyConflicts": "Historische Prüffälle",
+      "legacyCount_one": "{{count}} Eintrag",
+      "legacyCount_other": "{{count}} Einträge",
       "legacyHelp": {
         "balance_conflict": "Der gespeicherte Gesamtwert passt nicht zur Nutzung aus deinen Aktivitäten. Lege fest, ab wann welcher Stand gilt.",
         "invalid_total": "Der gespeicherte Gesamtwert war ungültig, zum Beispiel negativ, und wurde nicht übernommen. Bis du einen Anfangsstand erfasst, zählt nur die Nutzung aus deinen Aktivitäten.",
@@ -6704,6 +6708,8 @@
         "positions_unresolved": "Einige montierte Teile haben noch keine Position. Ordne sie in der Teileliste zu."
       },
       "openBookings": "Buchungen öffnen",
+      "anchorChanged": "Die Aktivitätszeit weicht vom erfassten Werkstattvorgang ab.",
+      "anchorLost": "Die Aktivität, an der dieser Werkstattvorgang hängt, fehlt oder hat keine Zeit mehr.",
       "gear": "Ausrüstung",
       "position": "Position",
       "noSlots": "Hier gibt es keine passende Position für diese Teileart.",

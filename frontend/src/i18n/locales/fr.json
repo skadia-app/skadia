@@ -6668,9 +6668,13 @@
       "openDetails": "Ouvrir les détails",
       "openPartsList": "Ouvrir la liste des pièces",
       "openTasks": "Ouvrir le plan d’entretien",
+      "openHistory": "Ouvrir l’historique",
       "openActivity": "Ouvrir l’activité",
       "openRules": "Ouvrir la règle",
       "documentNumber": "Document {{number}}",
+      "historyConflicts": "Éléments d’historique à vérifier",
+      "legacyCount_one": "{{count}} entrée",
+      "legacyCount_other": "{{count}} entrées",
       "legacyHelp": {
         "balance_conflict": "Le total enregistré ne correspond pas à l’utilisation issue de tes activités. Indique quelle valeur s’applique à partir de quand.",
         "invalid_total": "Le total enregistré n’était pas valide, par exemple négatif, et n’a pas été repris. Tant que tu n’as pas saisi de valeur initiale, seule l’utilisation issue de tes activités compte.",
@@ -6704,6 +6708,8 @@
         "positions_unresolved": "Certaines pièces montées n’ont pas encore de position. Attribue-les dans la liste des pièces."
       },
       "openBookings": "Ouvrir les écritures",
+      "anchorChanged": "L’heure de l’activité diffère de celle de l’opération enregistrée.",
+      "anchorLost": "L’activité dont dépend cette opération est introuvable ou n’a plus d’heure.",
       "gear": "Équipement",
       "position": "Position",
       "noSlots": "Il n’y a pas ici de position adaptée à ce type de pièce.",

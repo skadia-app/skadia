@@ -6668,9 +6668,13 @@
       "openDetails": "Apri dettagli",
       "openPartsList": "Apri l’elenco dei componenti",
       "openTasks": "Apri il piano di manutenzione",
+      "openHistory": "Apri cronologia",
       "openActivity": "Apri attività",
       "openRules": "Apri regola",
       "documentNumber": "Documento {{number}}",
+      "historyConflicts": "Voci storiche da verificare",
+      "legacyCount_one": "{{count}} voce",
+      "legacyCount_other": "{{count}} voci",
       "legacyHelp": {
         "balance_conflict": "Il totale salvato non corrisponde all’utilizzo delle tue attività. Indica quale valore vale e da quando.",
         "invalid_total": "Il totale salvato non era valido, ad esempio negativo, e non è stato ripreso. Finché non registri un valore iniziale, conta solo l’utilizzo delle tue attività.",
@@ -6704,6 +6708,8 @@
         "positions_unresolved": "Alcuni componenti montati non hanno ancora una posizione. Assegnala nell’elenco dei componenti."
       },
       "openBookings": "Apri le registrazioni",
+      "anchorChanged": "L’ora dell’attività non coincide più con quella dell’operazione registrata.",
+      "anchorLost": "L’attività da cui dipende questa operazione manca o non ha più un orario.",
       "gear": "Attrezzatura",
       "position": "Posizione",
       "noSlots": "Qui non c’è una posizione adatta a questo tipo di componente.",

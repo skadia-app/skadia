@@ -1,16 +1,27 @@
 import { useTranslation } from 'react-i18next'
-import { useWorkshopPages } from '@/api/workshop'
+import {
+  useWorkshopPages,
+  type WorkshopIssue,
+  type WorkshopLegacyConflict,
+  type WorkshopTarget,
+  type WorkshopRow,
+} from '@/api/workshop'
 import { WORKSHOP_PAGE_LIMIT } from '@/api/workshopGuard'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { linkClass } from '../controls'
+import { anchorDrifts } from '../activityAnchors'
+import { linkClass, secondaryClass } from '../controls'
 import { partDate } from '../dates'
+import { usageMetricLabels } from '@/lib/gearUsageMetrics'
+import { legacyActionLabel, legacyGroups, legacyPointLink } from './legacyPoints'
 import { RestoreNotices } from './RestoreNotices'
 import { TakeoverReport } from './TakeoverReport'
-import type { ReviewCenterProps } from './reviewTypes'
-import { LoadFailed, Loading } from '../readState'
+import type { ReviewCenterProps, ReviewLinks } from './reviewTypes'
+import { LoadFailed, Loading, LoadMore } from '../readState'
 import { useAllPages } from '../useRecords'
 
-export function ReviewCenter({ view, inventory, moreCases, onChangeZone }: ReviewCenterProps) {
+const emptyInventory: readonly WorkshopRow[] = []
+
+export function ReviewCenter({ view, inventory, onReview, moreCases, onChangeZone, ...links }: ReviewCenterProps) {
   const { t } = useTranslation()
   const units = useUnitFormatters()
   // A page that already loads the complete inventory passes it in; the center
@@ -22,11 +33,47 @@ export function ReviewCenter({ view, inventory, moreCases, onChangeZone }: Revie
       : { view: 'inventory', section: 'items', limit: 1 },
   )
   const live = items.data?.pages[0] ?? view
+  const hasLegacy = !!live?.counts.legacyConflicts
+  const legacy = useWorkshopPages({ view: 'inventory', section: 'legacyConflicts' }, hasLegacy)
   const workshopZone = live?.zone ?? 'UTC'
   const active = live?.activated === true
+  const rows = new Map(
+    [
+      ...(view?.items ?? []),
+      ...(items.data?.pages.flatMap(page => page.items) ?? []),
+      ...(inventory ?? emptyInventory),
+    ].map((row: WorkshopRow) => [row.target.id, row]),
+  )
+  const legacyList = hasLegacy ? (legacy.data?.pages.flatMap(page => page.legacyConflicts) ?? []) : []
+  const anchors = live?.anchorIssues ?? []
   const restores = live?.restoreNotices ?? view?.restoreNotices ?? []
+  // The center is shown only for accounts kept in the workshop; actions wait until its view has loaded.
+  const guarded = !active
   const date = (value: string) => partDate(value, workshopZone, units.options.locale, true)
+  const name = (id: string, kind: string) =>
+    rows.get(id)?.name ?? t(kind === 'part' ? 'workshop.parts.unnamedPart' : 'workshop.review.gear')
+  /** The equipment a target belongs to: itself, or the equipment the part is mounted on. */
+  const gearOf = (target: WorkshopLegacyConflict['target']) => {
+    if (target.kind === 'gear') return target.id
+    if (target.kind !== 'part') return undefined
+    const row = rows.get(target.id)
+    return row?.today.gearId ?? row?.at.gearId ?? row?.today.presumedGearId
+  }
+  /** Names a target with the equipment it belongs to, e.g. "Rear tyre · Trail bike". */
+  const placeLabel = (target: WorkshopLegacyConflict['target']) => {
+    if (target.kind !== 'gear' && target.kind !== 'part') return undefined
+    const gearId = target.kind === 'part' ? gearOf(target) : undefined
+    return [name(target.id, target.kind), gearId && name(gearId, 'gear')].filter(Boolean).join(' · ')
+  }
+
   useAllPages(items, paging)
+
+  /** The step that settles a point, here or on the page that holds it; undefined where only the item itself helps. */
+  function settle(issue: WorkshopLegacyConflict) {
+    const { target, action } = issue
+    const open = legacyPointLink(issue, gearOf(target), links)
+    return open ?? (action === 'positions' ? () => openTarget(target, links) : undefined)
+  }
 
   return (
     <section className="min-w-0 space-y-5" aria-label={t('workshop.review.title')}>
@@ -50,13 +97,130 @@ export function ReviewCenter({ view, inventory, moreCases, onChangeZone }: Revie
         />
       )}
       <RestoreNotices notices={restores} date={date} />
-      {items.isFetching && <Loading text={t('workshop.review.loading')} />}
+      {(items.isFetching || (hasLegacy && legacy.isPending)) && <Loading text={t('workshop.review.loading')} />}
       {items.isError && <LoadFailed retryText={t('workshop.review.retry')} onRetry={items.refetch} />}
-      {active && items.isSuccess && (!paging || !items.hasNextPage) && !restores.length && !moreCases && (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('workshop.review.empty')}</p>
+      {(legacyList.length > 0 || anchors.length > 0 || legacy.isError) && (
+        <ReviewList title={t('workshop.review.historyConflicts')}>
+          {legacyGroups(legacyList, t).map(({ label, help, points }) => (
+            <li key={label} className="space-y-1 py-2">
+              <div>
+                <p className="font-medium">
+                  {label}
+                  <span className="font-normal text-neutral-500 dark:text-neutral-400">
+                    {` · ${t('workshop.review.legacyCount', { count: points.length })}`}
+                  </span>
+                </p>
+                {help && <p className="text-xs text-neutral-600 dark:text-neutral-400">{help}</p>}
+              </div>
+              <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                {points.map((issue, index) => (
+                  <li
+                    key={`${issue.target.id}:${issue.record.id}:${issue.metric ?? ''}:${index}`}
+                    className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                  >
+                    <p className="min-w-0 wrap-anywhere text-sm">
+                      {placeLabel(issue.target) ?? name(issue.target.id, issue.target.kind)}
+                      {issue.metric && usageMetricLabels[issue.metric] && (
+                        <span className="text-neutral-500 dark:text-neutral-400">{` · ${t(usageMetricLabels[issue.metric])}`}</span>
+                      )}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <SettlePoint settle={settle(issue)} label={legacyActionLabel(issue, t)} disabled={guarded} />
+                      {issue.action !== 'positions' && (
+                        <button
+                          type="button"
+                          className={secondaryClass}
+                          onClick={() => openTarget(issue.target, links)}
+                        >
+                          {t('workshop.review.openDetails')}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+          {anchors.map(issue => (
+            <AnchorRow key={issue.key} issue={issue} links={links} label={placeLabel(issue.target)} />
+          ))}
+          <LoadReview state={legacy} />
+        </ReviewList>
       )}
+      {active &&
+        items.isSuccess &&
+        (!hasLegacy || legacy.isSuccess) &&
+        (!paging || !items.hasNextPage) &&
+        !legacyList.length &&
+        !anchors.length &&
+        !restores.length &&
+        !moreCases && <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('workshop.review.empty')}</p>}
     </section>
   )
+}
+
+function SettlePoint({ settle, label, disabled }: { settle?: () => void; label: string; disabled: boolean }) {
+  return (
+    settle && (
+      <button type="button" className={secondaryClass} disabled={disabled} onClick={settle}>
+        {label}
+      </button>
+    )
+  )
+}
+
+function LoadReview({ state }: { state: ReturnType<typeof useWorkshopPages> }) {
+  if (!state.isError && !state.hasNextPage) return null
+  return (
+    <li className="py-2">
+      <LoadMore query={state} />
+    </li>
+  )
+}
+
+function ReviewList({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">{children}</ul>
+    </section>
+  )
+}
+
+function AnchorRow({ issue, links, label }: { issue: WorkshopIssue; links: ReviewLinks; label?: string }) {
+  const { t } = useTranslation()
+  const activity = typeof issue.parameters?.activityId === 'string' ? issue.parameters.activityId : undefined
+  const operation = typeof issue.parameters?.operationId === 'string' ? issue.parameters.operationId : undefined
+  const lost = anchorDrifts([issue]).some(drift => !drift.current)
+  return (
+    <li className="flex flex-wrap justify-between gap-2 py-2">
+      <div className="min-w-0">
+        {label && <p className="wrap-anywhere text-sm font-medium">{label}</p>}
+        <p>{t(lost ? 'workshop.review.anchorLost' : 'workshop.review.anchorChanged')}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {activity && !lost && links.onActivity && (
+          <button className={secondaryClass} type="button" onClick={() => links.onActivity?.(activity)}>
+            {t('workshop.review.openActivity')}
+          </button>
+        )}
+        {operation && links.onHistory && (issue.target.kind === 'gear' || issue.target.kind === 'part') && (
+          <button
+            className={secondaryClass}
+            type="button"
+            onClick={() => links.onHistory?.(issue.target.kind as 'gear' | 'part', issue.target.id, operation)}
+          >
+            {t('workshop.review.openHistory')}
+          </button>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function openTarget(target: WorkshopTarget, links: ReviewLinks) {
+  if (target.kind === 'gear') links.onGear?.(target.id)
+  else if (target.kind === 'part') links.onPart?.(target.id)
 }
 
 /** The totals an automatic takeover compared, read-only. */

@@ -6668,9 +6668,13 @@
       "openDetails": "Open details",
       "openPartsList": "Open parts list",
       "openTasks": "Open maintenance plan",
+      "openHistory": "Open history",
       "openActivity": "Open activity",
       "openRules": "Open rule",
       "documentNumber": "Document {{number}}",
+      "historyConflicts": "Historical review items",
+      "legacyCount_one": "{{count}} entry",
+      "legacyCount_other": "{{count}} entries",
       "legacyHelp": {
         "balance_conflict": "The stored total does not match the usage from your activities. Set which value applies from when.",
         "invalid_total": "The stored total was invalid, for example negative, and was not taken over. Until you record an opening balance, only the usage from your activities counts.",
@@ -6704,6 +6708,8 @@
         "positions_unresolved": "Some mounted parts have no position yet. Assign them in the parts list."
       },
       "openBookings": "Open bookings",
+      "anchorChanged": "The activity time no longer matches the recorded workshop operation.",
+      "anchorLost": "The activity this workshop operation is tied to is missing or has no time.",
       "gear": "Equipment",
       "position": "Position",
       "noSlots": "There is no matching position for this part type here.",
