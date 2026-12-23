@@ -994,6 +994,93 @@ option_sets:
     options:
       - {key: axle, label_de: Achse, labels: {de: "Achse", en: "Axle", fr: "Axe", it: "Asse", es: "Eje"}}
       - {key: frame, label_de: Rahmen, labels: {de: "Rahmen", en: "Frame", fr: "Cadre", it: "Telaio", es: "Cuadro"}}
+  - key: shoes.width
+    options:
+      - {key: narrow, label_de: Schmal, labels: {de: Schmal, en: Narrow, fr: Étroite, it: Stretta, es: Estrecho}}
+      - {key: regular, label_de: Normal, labels: {de: Normal, en: Regular, fr: Normale, it: Normale, es: Normal}}
+      - {key: wide, label_de: Weit, labels: {de: Weit, en: Wide, fr: Large, it: Larga, es: Ancho}}
+      - {key: extra_wide, label_de: Extra weit, labels: {de: Extra weit, en: Extra wide, fr: Très large, it: Extra larga, es: Extra ancho}}
+  - key: ski.type
+    options:
+      - {key: piste, label_de: Piste, labels: {de: Piste, en: Piste, fr: Piste, it: Pista, es: Pista}}
+      - {key: all_mountain, label_de: Allmountain, labels: {de: Allmountain, en: All-mountain, fr: All-mountain, it: All-mountain, es: All-mountain}}
+      - {key: freeride, label_de: Freeride, labels: {de: Freeride, en: Freeride, fr: Freeride, it: Freeride, es: Freeride}}
+      - {key: freestyle, label_de: Freestyle, labels: {de: Freestyle, en: Freestyle, fr: Freestyle, it: Freestyle, es: Freestyle}}
+      - {key: touring, label_de: Tour, labels: {de: Tour, en: Touring, fr: Randonnée, it: Scialpinismo, es: Travesía}}
+      - {key: race, label_de: Rennen, labels: {de: Rennen, en: Race, fr: Compétition, it: Gara, es: Competición}}
+      - {key: classic, label_de: Langlauf klassisch, labels: {de: Langlauf klassisch, en: Cross-country classic, fr: Ski de fond classique, it: Fondo classico, es: Fondo clásico}}
+      - {key: skating, label_de: Langlauf Skating, labels: {de: Langlauf Skating, en: Cross-country skating, fr: Ski de fond skating, it: Fondo skating, es: Fondo skating}}
+      - {key: backcountry, label_de: Backcountry-Langlauf, labels: {de: Backcountry-Langlauf, en: Backcountry Nordic, fr: Ski de randonnée nordique, it: Sci escursionismo, es: Esquí nórdico de travesía}}
+  - key: snowboard.type
+    options:
+      - {key: all_mountain, label_de: Allmountain, labels: {de: Allmountain, en: All-mountain, fr: All-mountain, it: All-mountain, es: All-mountain}}
+      - {key: freestyle, label_de: Freestyle, labels: {de: Freestyle, en: Freestyle, fr: Freestyle, it: Freestyle, es: Freestyle}}
+      - {key: freeride, label_de: Freeride, labels: {de: Freeride, en: Freeride, fr: Freeride, it: Freeride, es: Freeride}}
+      - {key: splitboard, label_de: Splitboard, labels: {de: Splitboard, en: Splitboard, fr: Splitboard, it: Splitboard, es: Splitboard}}
+      - {key: carving, label_de: Carving, labels: {de: Carving, en: Carving, fr: Carving, it: Carving, es: Carving}}
+  - key: ice_skates.type
+    options:
+      - {key: hockey, label_de: Eishockey, labels: {de: Eishockey, en: Ice hockey, fr: Hockey sur glace, it: Hockey su ghiaccio, es: Hockey sobre hielo}}
+      - {key: figure, label_de: Eiskunstlauf, labels: {de: Eiskunstlauf, en: Figure skating, fr: Patinage artistique, it: Pattinaggio artistico, es: Patinaje artístico}}
+      - {key: speed, label_de: Eisschnelllauf, labels: {de: Eisschnelllauf, en: Speed skating, fr: Patinage de vitesse, it: Pattinaggio di velocità, es: Patinaje de velocidad}}
+      - {key: nordic, label_de: Tour, labels: {de: Tour, en: Touring, fr: Randonnée, it: Escursionismo, es: Travesía}}
+  - key: paddle.type
+    options:
+      - {key: double, label_de: Doppelpaddel, labels: {de: Doppelpaddel, en: Double-bladed, fr: Pagaie double, it: Pagaia doppia, es: Pala doble}}
+      - {key: single, label_de: Stechpaddel, labels: {de: Stechpaddel, en: Single-bladed, fr: Pagaie simple, it: Pagaia singola, es: Pala simple}}
+      - {key: sup, label_de: SUP-Paddel, labels: {de: SUP-Paddel, en: SUP paddle, fr: Pagaie de SUP, it: Pagaia da SUP, es: Remo de SUP}}
+      - {key: oar, label_de: Ruder (Rudersport), labels: {de: Ruder (Rudersport), en: Oar, fr: Aviron, it: Remo, es: Remo}}
+  - key: watercraft.construction
+    options:
+      - {key: hard, label_de: Fest, labels: {de: Fest, en: Rigid, fr: Rigide, it: Rigido, es: Rígido}}
+      - {key: inflatable, label_de: Aufblasbar, labels: {de: Aufblasbar, en: Inflatable, fr: Gonflable, it: Gonfiabile, es: Hinchable}}
+      - {key: foldable, label_de: Faltbar, labels: {de: Faltbar, en: Folding, fr: Pliable, it: Pieghevole, es: Plegable}}
+  - key: fishing_gear.type
+    options:
+      - {key: rod, label_de: Rute, labels: {de: Rute, en: Rod, fr: Canne, it: Canna, es: Caña}}
+      - {key: reel, label_de: Rolle, labels: {de: Rolle, en: Reel, fr: Moulinet, it: Mulinello, es: Carrete}}
+      - {key: combo, label_de: Rute mit Rolle, labels: {de: Rute mit Rolle, en: Rod and reel, fr: Canne avec moulinet, it: Canna con mulinello, es: Caña con carrete}}
+  - key: regulator.connection
+    options:
+      - {key: din, label_de: DIN, labels: {de: DIN, en: DIN, fr: DIN, it: DIN, es: DIN}}
+      - {key: yoke, label_de: Bügel (INT), labels: {de: Bügel (INT), en: Yoke (INT), fr: Étrier (INT), it: Staffa (INT), es: Estribo (INT)}}
+  - key: buoyancy_compensator.type
+    options:
+      - {key: jacket, label_de: Jacket, labels: {de: Jacket, en: Jacket, fr: Gilet enveloppant, it: Jacket, es: Chaleco}}
+      - {key: wing, label_de: Wing, labels: {de: Wing, en: Wing, fr: Wing, it: Ala, es: Ala}}
+  - key: wetsuit.cut
+    options:
+      - {key: full, label_de: Lang, labels: {de: Lang, en: Full, fr: Intégrale, it: Intera, es: Completo}}
+      - {key: shorty, label_de: Kurz (Shorty), labels: {de: Kurz (Shorty), en: Shorty, fr: Shorty, it: Shorty, es: Corto (shorty)}}
+      - {key: two_piece, label_de: Zweiteilig, labels: {de: Zweiteilig, en: Two-piece, fr: Deux pièces, it: Due pezzi, es: Dos piezas}}
+  - key: drysuit.construction
+    options:
+      - {key: trilaminate, label_de: Trilaminat, labels: {de: Trilaminat, en: Trilaminate, fr: Trilaminé, it: Trilaminato, es: Trilaminado}}
+      - {key: neoprene, label_de: Neopren, labels: {de: Neopren, en: Neoprene, fr: Néoprène, it: Neoprene, es: Neopreno}}
+  - key: fins.type
+    options:
+      - {key: open_heel, label_de: Geräteflosse (offene Ferse), labels: {de: Geräteflosse (offene Ferse), en: Open heel, fr: Talon ouvert, it: Tallone aperto, es: Talón abierto}}
+      - {key: full_foot, label_de: Schwimmflosse (geschlossen), labels: {de: Schwimmflosse (geschlossen), en: Full foot, fr: Chaussante, it: A scarpetta, es: Calzante}}
+  - key: climb.rope_type
+    options:
+      - {key: single, label_de: Einfachseil, labels: {de: Einfachseil, en: Single rope, fr: Corde à simple, it: Corda singola, es: Cuerda simple}}
+      - {key: half, label_de: Halbseil, labels: {de: Halbseil, en: Half rope, fr: Corde à double, it: Mezza corda, es: Cuerda doble}}
+      - {key: twin, label_de: Zwillingsseil, labels: {de: Zwillingsseil, en: Twin rope, fr: Corde jumelée, it: Corda gemella, es: Cuerda gemela}}
+      - {key: static, label_de: Statikseil, labels: {de: Statikseil, en: Static rope, fr: Corde statique, it: Corda statica, es: Cuerda estática}}
+  - key: climb.crampon_binding
+    options:
+      - {key: strap, label_de: Riemen, labels: {de: Riemen, en: Strap-on, fr: Lanières, it: A cinghie, es: De correas}}
+      - {key: hybrid, label_de: "Körbchen vorne, Hebel hinten", labels: {de: "Körbchen vorne, Hebel hinten", en: Hybrid, fr: Semi-automatique, it: Semiautomatica, es: Semiautomática}}
+      - {key: step_in, label_de: Steigeisenfest (Automatik), labels: {de: Steigeisenfest (Automatik), en: Step-in, fr: Automatique, it: Automatica, es: Automática}}
+  - key: climb.ice_axe_type
+    options:
+      - {key: classic, label_de: Tour, labels: {de: Tour, en: Touring, fr: Randonnée, it: Classica, es: Clásico}}
+      - {key: technical, label_de: Eisgerät, labels: {de: Eisgerät, en: Technical, fr: Technique, it: Tecnica, es: Técnico}}
+  - key: climb.belay_type
+    options:
+      - {key: tube, label_de: Tuber, labels: {de: Tuber, en: Tube, fr: Tube, it: Secchiello, es: Tubo}}
+      - {key: assisted, label_de: Mit Bremsunterstützung, labels: {de: Mit Bremsunterstützung, en: Assisted braking, fr: À freinage assisté, it: A frenata assistita, es: De frenado asistido}}
+      - {key: figure_eight, label_de: Abseilachter, labels: {de: Abseilachter, en: Figure eight, fr: Huit, it: Otto, es: Ocho}}
 
 # Registry of unit groups. Each attribute with `unit_group: <key>` must list
 # `allowed_units` as a subset of the registry entry's `allowed_units`.
@@ -2093,6 +2180,132 @@ attributes:
     label_de: Ausgleichsbehälter
     labels: {de: Ausgleichsbehälter, en: Piggyback reservoir, fr: Réservoir séparé, it: Serbatoio separato, es: Depósito separado}
     value_type: boolean
+  - key: size
+    label_de: Größe
+    labels: {de: Größe, en: Size, fr: Taille, it: Taglia, es: Talla}
+    value_type: string
+  - key: length_cm
+    label_de: Länge
+    labels: {de: Länge, en: Length, fr: Longueur, it: Lunghezza, es: Longitud}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [cm, in]
+  - key: width_cm
+    label_de: Breite
+    labels: {de: Breite, en: Width, fr: Largeur, it: Larghezza, es: Ancho}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [cm, in]
+  - key: waist_width_mm
+    label_de: Mittelbreite
+    labels: {de: Mittelbreite, en: Waist width, fr: Largeur au patin, it: Larghezza al centro, es: Ancho del patín}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [mm]
+  - key: shoes.size
+    label_de: Schuhgröße
+    labels: {de: Schuhgröße, en: Shoe size, fr: Pointure, it: Numero di scarpa, es: Talla de calzado}
+    value_type: string
+  - key: ski_boots.flex
+    label_de: Flex
+    labels: {de: Flex, en: Flex, fr: Flex, it: Flex, es: Flex}
+    value_type: number
+  - key: watercraft.volume_l
+    label_de: Volumen
+    labels: {de: Volumen, en: Volume, fr: Volume, it: Volume, es: Volumen}
+    value_type: unit_number
+    unit_group: volume
+    allowed_units: [l]
+  - key: wetsuit.thickness
+    label_de: Dicke (mm)
+    labels: {de: Dicke (mm), en: Thickness (mm), fr: Épaisseur (mm), it: Spessore (mm), es: Grosor (mm)}
+    value_type: string
+  - key: climb.rope_diameter
+    label_de: Durchmesser
+    labels: {de: Durchmesser, en: Diameter, fr: Diamètre, it: Diametro, es: Diámetro}
+    value_type: unit_number
+    unit_group: length
+    allowed_units: [mm]
+  - key: shoes.width
+    label_de: Weite
+    labels: {de: Weite, en: Width, fr: Largeur, it: Larghezza, es: Ancho}
+    value_type: search_enum
+    option_set_key: shoes.width
+  - key: ski.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: ski.type
+  - key: snowboard.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: snowboard.type
+  - key: ice_skates.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: ice_skates.type
+  - key: paddle.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: paddle.type
+  - key: fishing_gear.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: fishing_gear.type
+  - key: buoyancy_compensator.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: buoyancy_compensator.type
+  - key: fins.type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: fins.type
+  - key: climb.rope_type
+    label_de: Seiltyp
+    labels: {de: Seiltyp, en: Rope type, fr: Type de corde, it: Tipo di corda, es: Tipo de cuerda}
+    value_type: search_enum
+    option_set_key: climb.rope_type
+  - key: climb.ice_axe_type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: climb.ice_axe_type
+  - key: climb.belay_type
+    label_de: Bauart
+    labels: {de: Bauart, en: Type, fr: Type, it: Tipo, es: Tipo}
+    value_type: search_enum
+    option_set_key: climb.belay_type
+  - key: watercraft.construction
+    label_de: Bauweise
+    labels: {de: Bauweise, en: Construction, fr: Construction, it: Costruzione, es: Construcción}
+    value_type: search_enum
+    option_set_key: watercraft.construction
+  - key: drysuit.construction
+    label_de: Material
+    labels: {de: Material, en: Material, fr: Matière, it: Materiale, es: Material}
+    value_type: search_enum
+    option_set_key: drysuit.construction
+  - key: regulator.connection
+    label_de: Anschluss
+    labels: {de: Anschluss, en: Connection, fr: Raccord, it: Attacco, es: Conexión}
+    value_type: search_enum
+    option_set_key: regulator.connection
+  - key: wetsuit.cut
+    label_de: Schnitt
+    labels: {de: Schnitt, en: Cut, fr: Coupe, it: Taglio, es: Corte}
+    value_type: search_enum
+    option_set_key: wetsuit.cut
+  - key: climb.crampon_binding
+    label_de: Bindung
+    labels: {de: Bindung, en: Binding, fr: Fixation, it: Attacco, es: Fijación}
+    value_type: search_enum
+    option_set_key: climb.crampon_binding
 
 component_types:
   # ---- Bike: structural frame parts ----
@@ -3106,6 +3319,7 @@ gear_types:
     attribute_keys:
       - helmet.subcategory
       - helmet.safety_standard
+      - size
 
   # ---- Goggles (sport-orthogonal, single type) ----
   - key: goggles
@@ -3122,6 +3336,7 @@ gear_types:
     labels: {de: Schuhe, en: Shoes, fr: Chaussures, it: Scarpe, es: Zapatillas}
     scope: shoes
     default_assignment_role_key: worn
+    attribute_keys: [shoes.size, shoes.width]
 
   - key: shoes.cycling
     label_de: Radschuhe
@@ -3364,48 +3579,56 @@ gear_types:
     labels: {de: "Ski", en: "Skis", fr: "Skis", it: "Sci", es: "Esquís"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [ski.type, length_cm, waist_width_mm]
 
   - key: ski_poles
     label_de: Skistöcke
     labels: {de: "Skistöcke", en: "Ski poles", fr: "Bâtons de ski", it: "Bastoncini da sci", es: "Bastones de esquí"}
     scope: winter
     default_assignment_role_key: carried
+    attribute_keys: [length_cm]
 
   - key: ski_boots
     label_de: Skischuhe
     labels: {de: "Skischuhe", en: "Ski boots", fr: "Chaussures de ski", it: "Scarponi da sci", es: "Botas de esquí"}
     scope: winter
     default_assignment_role_key: worn
+    attribute_keys: [shoes.size, ski_boots.flex]
 
   - key: snowboard
     label_de: Snowboard
     labels: {de: "Snowboard", en: "Snowboard", fr: "Snowboard", it: "Snowboard", es: "Snowboard"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [snowboard.type, length_cm, waist_width_mm]
 
   - key: snowboard_boots
     label_de: Snowboard-Boots
     labels: {de: "Snowboard-Boots", en: "Snowboard boots", fr: "Boots de snowboard", it: "Scarponi da snowboard", es: "Botas de snowboard"}
     scope: winter
     default_assignment_role_key: worn
+    attribute_keys: [shoes.size]
 
   - key: snowshoes
     label_de: Schneeschuhe
     labels: {de: "Schneeschuhe", en: "Snowshoes", fr: "Raquettes à neige", it: "Ciaspole", es: "Raquetas de nieve"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [length_cm]
 
   - key: ice_skates
     label_de: Schlittschuhe
     labels: {de: "Schlittschuhe", en: "Ice skates", fr: "Patins à glace", it: "Pattini da ghiaccio", es: "Patines de hielo"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [shoes.size, ice_skates.type]
 
   - key: sled
     label_de: Schlitten
     labels: {de: "Schlitten", en: "Sled", fr: "Luge", it: "Slitta", es: "Trineo"}
     scope: winter
     default_assignment_role_key: primary
+    attribute_keys: [length_cm]
 
   # ---- Water ----
   - key: paddle
@@ -3413,12 +3636,14 @@ gear_types:
     labels: {de: "Paddel", en: "Paddle", fr: "Pagaie", it: "Pagaia", es: "Pala"}
     scope: water
     default_assignment_role_key: primary
+    attribute_keys: [paddle.type, length_cm]
 
   - key: watercraft
     label_de: Wassersportgerät
     labels: {de: "Wassersportgerät", en: "Watercraft", fr: "Embarcation", it: "Imbarcazione", es: "Embarcación"}
     scope: water
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.construction, length_cm, width_cm]
 
   - key: watercraft.sup_board
     label_de: SUP-Board
@@ -3426,6 +3651,7 @@ gear_types:
     scope: water
     parent_key: watercraft
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.volume_l]
 
   - key: watercraft.surfboard
     label_de: Surfboard
@@ -3433,6 +3659,7 @@ gear_types:
     scope: water
     parent_key: watercraft
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.volume_l]
 
   - key: watercraft.wakeboard
     label_de: Wakeboard
@@ -3454,6 +3681,7 @@ gear_types:
     scope: water
     parent_key: watercraft
     default_assignment_role_key: primary
+    attribute_keys: [watercraft.volume_l]
 
   - key: watercraft.kayak
     label_de: Kajak
@@ -3502,12 +3730,14 @@ gear_types:
     labels: {de: "Wasserski", en: "Water skis", fr: "Skis nautiques", it: "Sci nautici", es: "Esquís acuáticos"}
     scope: water
     default_assignment_role_key: primary
+    attribute_keys: [length_cm]
 
   - key: fishing_gear
     label_de: Angelausrüstung
     labels: {de: "Angelausrüstung", en: "Fishing gear", fr: "Matériel de pêche", it: "Attrezzatura da pesca", es: "Equipo de pesca"}
     scope: water
     default_assignment_role_key: carried
+    attribute_keys: [fishing_gear.type, length_cm]
 
   # ---- Diving ----
   - key: dive_computer
@@ -3528,6 +3758,7 @@ gear_types:
     labels: {de: "Atemregler", en: "Regulator", fr: "Détendeur", it: "Erogatore", es: "Regulador"}
     scope: diving
     default_assignment_role_key: additional
+    attribute_keys: [regulator.connection]
 
   - key: dive_mask
     label_de: Tauchmaske
@@ -3546,18 +3777,21 @@ gear_types:
     labels: {de: "Tarierweste", en: "Buoyancy compensator", fr: "Gilet stabilisateur", it: "GAV", es: "Chaleco compensador"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [buoyancy_compensator.type, size]
 
   - key: wetsuit
     label_de: Neoprenanzug
     labels: {de: "Neoprenanzug", en: "Wetsuit", fr: "Combinaison néoprène", it: "Muta in neoprene", es: "Traje de neopreno"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [wetsuit.cut, wetsuit.thickness, size]
 
   - key: drysuit
     label_de: Trockentauchanzug
     labels: {de: "Trockentauchanzug", en: "Drysuit", fr: "Combinaison étanche", it: "Muta stagna", es: "Traje seco"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [drysuit.construction, size]
 
   - key: dive_weights
     label_de: Blei
@@ -3570,6 +3804,7 @@ gear_types:
     labels: {de: "Flossen", en: "Fins", fr: "Palmes", it: "Pinne", es: "Aletas"}
     scope: diving
     default_assignment_role_key: worn
+    attribute_keys: [fins.type, shoes.size]
 
   # ---- Climb ----
   - key: climb.harness
@@ -3589,6 +3824,8 @@ gear_types:
     default_assignment_role_key: additional
     attribute_keys:
       - climb.rope_length_m
+      - climb.rope_type
+      - climb.rope_diameter
     modifier_keys:
       - is_indoor
 
@@ -3597,12 +3834,14 @@ gear_types:
     labels: {de: "Steigeisen", en: "Crampons", fr: "Crampons", it: "Ramponi", es: "Crampones"}
     scope: climb
     default_assignment_role_key: worn
+    attribute_keys: [climb.crampon_binding]
 
   - key: climb.ice_axe
     label_de: Eispickel
     labels: {de: "Eispickel", en: "Ice axe", fr: "Piolet", it: "Piccozza", es: "Piolet"}
     scope: climb
     default_assignment_role_key: carried
+    attribute_keys: [climb.ice_axe_type, length_cm]
 
   - key: climb.belay_device
     label_de: Sicherungsgerät
@@ -3611,6 +3850,7 @@ gear_types:
     default_assignment_role_key: additional
     modifier_keys:
       - is_indoor
+    attribute_keys: [climb.belay_type]
 
   - key: climb.quickdraw
     label_de: Expressschlinge
@@ -3619,6 +3859,7 @@ gear_types:
     default_assignment_role_key: additional
     modifier_keys:
       - is_indoor
+    attribute_keys: [length_cm]
 
   - key: climb.chalkbag
     label_de: Chalkbag
@@ -3633,6 +3874,7 @@ gear_types:
     labels: {de: "Crashpad", en: "Crashpad", fr: "Crashpad", it: "Crashpad", es: "Crashpad"}
     scope: climb
     default_assignment_role_key: additional
+    attribute_keys: [length_cm, width_cm]
 
   # ---- Apparel ----
   # Legacy stub key retained for backward-compatibility with gear items created before Phase 9.
@@ -3641,6 +3883,7 @@ gear_types:
     labels: {de: "Bekleidung", en: "Apparel", fr: "Vêtements", it: "Abbigliamento", es: "Ropa"}
     scope: apparel
     default_assignment_role_key: worn
+    attribute_keys: [size]
 
   - key: apparel.pants
     label_de: Hose
@@ -3649,6 +3892,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.jersey
     label_de: Trikot/Shirt
@@ -3657,6 +3901,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.gloves
     label_de: Handschuhe
@@ -3665,6 +3910,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.socks
     label_de: Socken
@@ -3673,6 +3919,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.jacket
     label_de: Jacke
@@ -3681,6 +3928,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   - key: apparel.shorts
     label_de: Shorts
@@ -3689,6 +3937,7 @@ gear_types:
     default_assignment_role_key: worn
     attribute_keys:
       - apparel.subcategory
+      - size
 
   # ---- Other ----
   - key: other

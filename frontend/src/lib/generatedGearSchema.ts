@@ -8731,6 +8731,691 @@ export const gearSchema: GearSchema = {
           }
         }
       ]
+    },
+    {
+      "key": "shoes.width",
+      "options": [
+        {
+          "key": "narrow",
+          "labelDe": "Schmal",
+          "labels": {
+            "de": "Schmal",
+            "en": "Narrow",
+            "es": "Estrecho",
+            "fr": "Étroite",
+            "it": "Stretta"
+          }
+        },
+        {
+          "key": "regular",
+          "labelDe": "Normal",
+          "labels": {
+            "de": "Normal",
+            "en": "Regular",
+            "es": "Normal",
+            "fr": "Normale",
+            "it": "Normale"
+          }
+        },
+        {
+          "key": "wide",
+          "labelDe": "Weit",
+          "labels": {
+            "de": "Weit",
+            "en": "Wide",
+            "es": "Ancho",
+            "fr": "Large",
+            "it": "Larga"
+          }
+        },
+        {
+          "key": "extra_wide",
+          "labelDe": "Extra weit",
+          "labels": {
+            "de": "Extra weit",
+            "en": "Extra wide",
+            "es": "Extra ancho",
+            "fr": "Très large",
+            "it": "Extra larga"
+          }
+        }
+      ]
+    },
+    {
+      "key": "ski.type",
+      "options": [
+        {
+          "key": "piste",
+          "labelDe": "Piste",
+          "labels": {
+            "de": "Piste",
+            "en": "Piste",
+            "es": "Pista",
+            "fr": "Piste",
+            "it": "Pista"
+          }
+        },
+        {
+          "key": "all_mountain",
+          "labelDe": "Allmountain",
+          "labels": {
+            "de": "Allmountain",
+            "en": "All-mountain",
+            "es": "All-mountain",
+            "fr": "All-mountain",
+            "it": "All-mountain"
+          }
+        },
+        {
+          "key": "freeride",
+          "labelDe": "Freeride",
+          "labels": {
+            "de": "Freeride",
+            "en": "Freeride",
+            "es": "Freeride",
+            "fr": "Freeride",
+            "it": "Freeride"
+          }
+        },
+        {
+          "key": "freestyle",
+          "labelDe": "Freestyle",
+          "labels": {
+            "de": "Freestyle",
+            "en": "Freestyle",
+            "es": "Freestyle",
+            "fr": "Freestyle",
+            "it": "Freestyle"
+          }
+        },
+        {
+          "key": "touring",
+          "labelDe": "Tour",
+          "labels": {
+            "de": "Tour",
+            "en": "Touring",
+            "es": "Travesía",
+            "fr": "Randonnée",
+            "it": "Scialpinismo"
+          }
+        },
+        {
+          "key": "race",
+          "labelDe": "Rennen",
+          "labels": {
+            "de": "Rennen",
+            "en": "Race",
+            "es": "Competición",
+            "fr": "Compétition",
+            "it": "Gara"
+          }
+        },
+        {
+          "key": "classic",
+          "labelDe": "Langlauf klassisch",
+          "labels": {
+            "de": "Langlauf klassisch",
+            "en": "Cross-country classic",
+            "es": "Fondo clásico",
+            "fr": "Ski de fond classique",
+            "it": "Fondo classico"
+          }
+        },
+        {
+          "key": "skating",
+          "labelDe": "Langlauf Skating",
+          "labels": {
+            "de": "Langlauf Skating",
+            "en": "Cross-country skating",
+            "es": "Fondo skating",
+            "fr": "Ski de fond skating",
+            "it": "Fondo skating"
+          }
+        },
+        {
+          "key": "backcountry",
+          "labelDe": "Backcountry-Langlauf",
+          "labels": {
+            "de": "Backcountry-Langlauf",
+            "en": "Backcountry Nordic",
+            "es": "Esquí nórdico de travesía",
+            "fr": "Ski de randonnée nordique",
+            "it": "Sci escursionismo"
+          }
+        }
+      ]
+    },
+    {
+      "key": "snowboard.type",
+      "options": [
+        {
+          "key": "all_mountain",
+          "labelDe": "Allmountain",
+          "labels": {
+            "de": "Allmountain",
+            "en": "All-mountain",
+            "es": "All-mountain",
+            "fr": "All-mountain",
+            "it": "All-mountain"
+          }
+        },
+        {
+          "key": "freestyle",
+          "labelDe": "Freestyle",
+          "labels": {
+            "de": "Freestyle",
+            "en": "Freestyle",
+            "es": "Freestyle",
+            "fr": "Freestyle",
+            "it": "Freestyle"
+          }
+        },
+        {
+          "key": "freeride",
+          "labelDe": "Freeride",
+          "labels": {
+            "de": "Freeride",
+            "en": "Freeride",
+            "es": "Freeride",
+            "fr": "Freeride",
+            "it": "Freeride"
+          }
+        },
+        {
+          "key": "splitboard",
+          "labelDe": "Splitboard",
+          "labels": {
+            "de": "Splitboard",
+            "en": "Splitboard",
+            "es": "Splitboard",
+            "fr": "Splitboard",
+            "it": "Splitboard"
+          }
+        },
+        {
+          "key": "carving",
+          "labelDe": "Carving",
+          "labels": {
+            "de": "Carving",
+            "en": "Carving",
+            "es": "Carving",
+            "fr": "Carving",
+            "it": "Carving"
+          }
+        }
+      ]
+    },
+    {
+      "key": "ice_skates.type",
+      "options": [
+        {
+          "key": "hockey",
+          "labelDe": "Eishockey",
+          "labels": {
+            "de": "Eishockey",
+            "en": "Ice hockey",
+            "es": "Hockey sobre hielo",
+            "fr": "Hockey sur glace",
+            "it": "Hockey su ghiaccio"
+          }
+        },
+        {
+          "key": "figure",
+          "labelDe": "Eiskunstlauf",
+          "labels": {
+            "de": "Eiskunstlauf",
+            "en": "Figure skating",
+            "es": "Patinaje artístico",
+            "fr": "Patinage artistique",
+            "it": "Pattinaggio artistico"
+          }
+        },
+        {
+          "key": "speed",
+          "labelDe": "Eisschnelllauf",
+          "labels": {
+            "de": "Eisschnelllauf",
+            "en": "Speed skating",
+            "es": "Patinaje de velocidad",
+            "fr": "Patinage de vitesse",
+            "it": "Pattinaggio di velocità"
+          }
+        },
+        {
+          "key": "nordic",
+          "labelDe": "Tour",
+          "labels": {
+            "de": "Tour",
+            "en": "Touring",
+            "es": "Travesía",
+            "fr": "Randonnée",
+            "it": "Escursionismo"
+          }
+        }
+      ]
+    },
+    {
+      "key": "paddle.type",
+      "options": [
+        {
+          "key": "double",
+          "labelDe": "Doppelpaddel",
+          "labels": {
+            "de": "Doppelpaddel",
+            "en": "Double-bladed",
+            "es": "Pala doble",
+            "fr": "Pagaie double",
+            "it": "Pagaia doppia"
+          }
+        },
+        {
+          "key": "single",
+          "labelDe": "Stechpaddel",
+          "labels": {
+            "de": "Stechpaddel",
+            "en": "Single-bladed",
+            "es": "Pala simple",
+            "fr": "Pagaie simple",
+            "it": "Pagaia singola"
+          }
+        },
+        {
+          "key": "sup",
+          "labelDe": "SUP-Paddel",
+          "labels": {
+            "de": "SUP-Paddel",
+            "en": "SUP paddle",
+            "es": "Remo de SUP",
+            "fr": "Pagaie de SUP",
+            "it": "Pagaia da SUP"
+          }
+        },
+        {
+          "key": "oar",
+          "labelDe": "Ruder (Rudersport)",
+          "labels": {
+            "de": "Ruder (Rudersport)",
+            "en": "Oar",
+            "es": "Remo",
+            "fr": "Aviron",
+            "it": "Remo"
+          }
+        }
+      ]
+    },
+    {
+      "key": "watercraft.construction",
+      "options": [
+        {
+          "key": "hard",
+          "labelDe": "Fest",
+          "labels": {
+            "de": "Fest",
+            "en": "Rigid",
+            "es": "Rígido",
+            "fr": "Rigide",
+            "it": "Rigido"
+          }
+        },
+        {
+          "key": "inflatable",
+          "labelDe": "Aufblasbar",
+          "labels": {
+            "de": "Aufblasbar",
+            "en": "Inflatable",
+            "es": "Hinchable",
+            "fr": "Gonflable",
+            "it": "Gonfiabile"
+          }
+        },
+        {
+          "key": "foldable",
+          "labelDe": "Faltbar",
+          "labels": {
+            "de": "Faltbar",
+            "en": "Folding",
+            "es": "Plegable",
+            "fr": "Pliable",
+            "it": "Pieghevole"
+          }
+        }
+      ]
+    },
+    {
+      "key": "fishing_gear.type",
+      "options": [
+        {
+          "key": "rod",
+          "labelDe": "Rute",
+          "labels": {
+            "de": "Rute",
+            "en": "Rod",
+            "es": "Caña",
+            "fr": "Canne",
+            "it": "Canna"
+          }
+        },
+        {
+          "key": "reel",
+          "labelDe": "Rolle",
+          "labels": {
+            "de": "Rolle",
+            "en": "Reel",
+            "es": "Carrete",
+            "fr": "Moulinet",
+            "it": "Mulinello"
+          }
+        },
+        {
+          "key": "combo",
+          "labelDe": "Rute mit Rolle",
+          "labels": {
+            "de": "Rute mit Rolle",
+            "en": "Rod and reel",
+            "es": "Caña con carrete",
+            "fr": "Canne avec moulinet",
+            "it": "Canna con mulinello"
+          }
+        }
+      ]
+    },
+    {
+      "key": "regulator.connection",
+      "options": [
+        {
+          "key": "din",
+          "labelDe": "DIN",
+          "labels": {
+            "de": "DIN",
+            "en": "DIN",
+            "es": "DIN",
+            "fr": "DIN",
+            "it": "DIN"
+          }
+        },
+        {
+          "key": "yoke",
+          "labelDe": "Bügel (INT)",
+          "labels": {
+            "de": "Bügel (INT)",
+            "en": "Yoke (INT)",
+            "es": "Estribo (INT)",
+            "fr": "Étrier (INT)",
+            "it": "Staffa (INT)"
+          }
+        }
+      ]
+    },
+    {
+      "key": "buoyancy_compensator.type",
+      "options": [
+        {
+          "key": "jacket",
+          "labelDe": "Jacket",
+          "labels": {
+            "de": "Jacket",
+            "en": "Jacket",
+            "es": "Chaleco",
+            "fr": "Gilet enveloppant",
+            "it": "Jacket"
+          }
+        },
+        {
+          "key": "wing",
+          "labelDe": "Wing",
+          "labels": {
+            "de": "Wing",
+            "en": "Wing",
+            "es": "Ala",
+            "fr": "Wing",
+            "it": "Ala"
+          }
+        }
+      ]
+    },
+    {
+      "key": "wetsuit.cut",
+      "options": [
+        {
+          "key": "full",
+          "labelDe": "Lang",
+          "labels": {
+            "de": "Lang",
+            "en": "Full",
+            "es": "Completo",
+            "fr": "Intégrale",
+            "it": "Intera"
+          }
+        },
+        {
+          "key": "shorty",
+          "labelDe": "Kurz (Shorty)",
+          "labels": {
+            "de": "Kurz (Shorty)",
+            "en": "Shorty",
+            "es": "Corto (shorty)",
+            "fr": "Shorty",
+            "it": "Shorty"
+          }
+        },
+        {
+          "key": "two_piece",
+          "labelDe": "Zweiteilig",
+          "labels": {
+            "de": "Zweiteilig",
+            "en": "Two-piece",
+            "es": "Dos piezas",
+            "fr": "Deux pièces",
+            "it": "Due pezzi"
+          }
+        }
+      ]
+    },
+    {
+      "key": "drysuit.construction",
+      "options": [
+        {
+          "key": "trilaminate",
+          "labelDe": "Trilaminat",
+          "labels": {
+            "de": "Trilaminat",
+            "en": "Trilaminate",
+            "es": "Trilaminado",
+            "fr": "Trilaminé",
+            "it": "Trilaminato"
+          }
+        },
+        {
+          "key": "neoprene",
+          "labelDe": "Neopren",
+          "labels": {
+            "de": "Neopren",
+            "en": "Neoprene",
+            "es": "Neopreno",
+            "fr": "Néoprène",
+            "it": "Neoprene"
+          }
+        }
+      ]
+    },
+    {
+      "key": "fins.type",
+      "options": [
+        {
+          "key": "open_heel",
+          "labelDe": "Geräteflosse (offene Ferse)",
+          "labels": {
+            "de": "Geräteflosse (offene Ferse)",
+            "en": "Open heel",
+            "es": "Talón abierto",
+            "fr": "Talon ouvert",
+            "it": "Tallone aperto"
+          }
+        },
+        {
+          "key": "full_foot",
+          "labelDe": "Schwimmflosse (geschlossen)",
+          "labels": {
+            "de": "Schwimmflosse (geschlossen)",
+            "en": "Full foot",
+            "es": "Calzante",
+            "fr": "Chaussante",
+            "it": "A scarpetta"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.rope_type",
+      "options": [
+        {
+          "key": "single",
+          "labelDe": "Einfachseil",
+          "labels": {
+            "de": "Einfachseil",
+            "en": "Single rope",
+            "es": "Cuerda simple",
+            "fr": "Corde à simple",
+            "it": "Corda singola"
+          }
+        },
+        {
+          "key": "half",
+          "labelDe": "Halbseil",
+          "labels": {
+            "de": "Halbseil",
+            "en": "Half rope",
+            "es": "Cuerda doble",
+            "fr": "Corde à double",
+            "it": "Mezza corda"
+          }
+        },
+        {
+          "key": "twin",
+          "labelDe": "Zwillingsseil",
+          "labels": {
+            "de": "Zwillingsseil",
+            "en": "Twin rope",
+            "es": "Cuerda gemela",
+            "fr": "Corde jumelée",
+            "it": "Corda gemella"
+          }
+        },
+        {
+          "key": "static",
+          "labelDe": "Statikseil",
+          "labels": {
+            "de": "Statikseil",
+            "en": "Static rope",
+            "es": "Cuerda estática",
+            "fr": "Corde statique",
+            "it": "Corda statica"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.crampon_binding",
+      "options": [
+        {
+          "key": "strap",
+          "labelDe": "Riemen",
+          "labels": {
+            "de": "Riemen",
+            "en": "Strap-on",
+            "es": "De correas",
+            "fr": "Lanières",
+            "it": "A cinghie"
+          }
+        },
+        {
+          "key": "hybrid",
+          "labelDe": "Körbchen vorne, Hebel hinten",
+          "labels": {
+            "de": "Körbchen vorne, Hebel hinten",
+            "en": "Hybrid",
+            "es": "Semiautomática",
+            "fr": "Semi-automatique",
+            "it": "Semiautomatica"
+          }
+        },
+        {
+          "key": "step_in",
+          "labelDe": "Steigeisenfest (Automatik)",
+          "labels": {
+            "de": "Steigeisenfest (Automatik)",
+            "en": "Step-in",
+            "es": "Automática",
+            "fr": "Automatique",
+            "it": "Automatica"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.ice_axe_type",
+      "options": [
+        {
+          "key": "classic",
+          "labelDe": "Tour",
+          "labels": {
+            "de": "Tour",
+            "en": "Touring",
+            "es": "Clásico",
+            "fr": "Randonnée",
+            "it": "Classica"
+          }
+        },
+        {
+          "key": "technical",
+          "labelDe": "Eisgerät",
+          "labels": {
+            "de": "Eisgerät",
+            "en": "Technical",
+            "es": "Técnico",
+            "fr": "Technique",
+            "it": "Tecnica"
+          }
+        }
+      ]
+    },
+    {
+      "key": "climb.belay_type",
+      "options": [
+        {
+          "key": "tube",
+          "labelDe": "Tuber",
+          "labels": {
+            "de": "Tuber",
+            "en": "Tube",
+            "es": "Tubo",
+            "fr": "Tube",
+            "it": "Secchiello"
+          }
+        },
+        {
+          "key": "assisted",
+          "labelDe": "Mit Bremsunterstützung",
+          "labels": {
+            "de": "Mit Bremsunterstützung",
+            "en": "Assisted braking",
+            "es": "De frenado asistido",
+            "fr": "À freinage assisté",
+            "it": "A frenata assistita"
+          }
+        },
+        {
+          "key": "figure_eight",
+          "labelDe": "Abseilachter",
+          "labels": {
+            "de": "Abseilachter",
+            "en": "Figure eight",
+            "es": "Ocho",
+            "fr": "Huit",
+            "it": "Otto"
+          }
+        }
+      ]
     }
   ],
   "unitGroups": [
@@ -11605,6 +12290,344 @@ export const gearSchema: GearSchema = {
         "it": "Serbatoio separato"
       },
       "valueType": "boolean"
+    },
+    {
+      "key": "size",
+      "labelDe": "Größe",
+      "labels": {
+        "de": "Größe",
+        "en": "Size",
+        "es": "Talla",
+        "fr": "Taille",
+        "it": "Taglia"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "length_cm",
+      "labelDe": "Länge",
+      "labels": {
+        "de": "Länge",
+        "en": "Length",
+        "es": "Longitud",
+        "fr": "Longueur",
+        "it": "Lunghezza"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "cm",
+        "in"
+      ]
+    },
+    {
+      "key": "width_cm",
+      "labelDe": "Breite",
+      "labels": {
+        "de": "Breite",
+        "en": "Width",
+        "es": "Ancho",
+        "fr": "Largeur",
+        "it": "Larghezza"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "cm",
+        "in"
+      ]
+    },
+    {
+      "key": "waist_width_mm",
+      "labelDe": "Mittelbreite",
+      "labels": {
+        "de": "Mittelbreite",
+        "en": "Waist width",
+        "es": "Ancho del patín",
+        "fr": "Largeur au patin",
+        "it": "Larghezza al centro"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "mm"
+      ]
+    },
+    {
+      "key": "shoes.size",
+      "labelDe": "Schuhgröße",
+      "labels": {
+        "de": "Schuhgröße",
+        "en": "Shoe size",
+        "es": "Talla de calzado",
+        "fr": "Pointure",
+        "it": "Numero di scarpa"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "ski_boots.flex",
+      "labelDe": "Flex",
+      "labels": {
+        "de": "Flex",
+        "en": "Flex",
+        "es": "Flex",
+        "fr": "Flex",
+        "it": "Flex"
+      },
+      "valueType": "number"
+    },
+    {
+      "key": "watercraft.volume_l",
+      "labelDe": "Volumen",
+      "labels": {
+        "de": "Volumen",
+        "en": "Volume",
+        "es": "Volumen",
+        "fr": "Volume",
+        "it": "Volume"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "volume",
+      "allowedUnits": [
+        "l"
+      ]
+    },
+    {
+      "key": "wetsuit.thickness",
+      "labelDe": "Dicke (mm)",
+      "labels": {
+        "de": "Dicke (mm)",
+        "en": "Thickness (mm)",
+        "es": "Grosor (mm)",
+        "fr": "Épaisseur (mm)",
+        "it": "Spessore (mm)"
+      },
+      "valueType": "string"
+    },
+    {
+      "key": "climb.rope_diameter",
+      "labelDe": "Durchmesser",
+      "labels": {
+        "de": "Durchmesser",
+        "en": "Diameter",
+        "es": "Diámetro",
+        "fr": "Diamètre",
+        "it": "Diametro"
+      },
+      "valueType": "unit_number",
+      "unitGroup": "length",
+      "allowedUnits": [
+        "mm"
+      ]
+    },
+    {
+      "key": "shoes.width",
+      "labelDe": "Weite",
+      "labels": {
+        "de": "Weite",
+        "en": "Width",
+        "es": "Ancho",
+        "fr": "Largeur",
+        "it": "Larghezza"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "shoes.width"
+    },
+    {
+      "key": "ski.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "ski.type"
+    },
+    {
+      "key": "snowboard.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "snowboard.type"
+    },
+    {
+      "key": "ice_skates.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "ice_skates.type"
+    },
+    {
+      "key": "paddle.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "paddle.type"
+    },
+    {
+      "key": "fishing_gear.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "fishing_gear.type"
+    },
+    {
+      "key": "buoyancy_compensator.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "buoyancy_compensator.type"
+    },
+    {
+      "key": "fins.type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "fins.type"
+    },
+    {
+      "key": "climb.rope_type",
+      "labelDe": "Seiltyp",
+      "labels": {
+        "de": "Seiltyp",
+        "en": "Rope type",
+        "es": "Tipo de cuerda",
+        "fr": "Type de corde",
+        "it": "Tipo di corda"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.rope_type"
+    },
+    {
+      "key": "climb.ice_axe_type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.ice_axe_type"
+    },
+    {
+      "key": "climb.belay_type",
+      "labelDe": "Bauart",
+      "labels": {
+        "de": "Bauart",
+        "en": "Type",
+        "es": "Tipo",
+        "fr": "Type",
+        "it": "Tipo"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.belay_type"
+    },
+    {
+      "key": "watercraft.construction",
+      "labelDe": "Bauweise",
+      "labels": {
+        "de": "Bauweise",
+        "en": "Construction",
+        "es": "Construcción",
+        "fr": "Construction",
+        "it": "Costruzione"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "watercraft.construction"
+    },
+    {
+      "key": "drysuit.construction",
+      "labelDe": "Material",
+      "labels": {
+        "de": "Material",
+        "en": "Material",
+        "es": "Material",
+        "fr": "Matière",
+        "it": "Materiale"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "drysuit.construction"
+    },
+    {
+      "key": "regulator.connection",
+      "labelDe": "Anschluss",
+      "labels": {
+        "de": "Anschluss",
+        "en": "Connection",
+        "es": "Conexión",
+        "fr": "Raccord",
+        "it": "Attacco"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "regulator.connection"
+    },
+    {
+      "key": "wetsuit.cut",
+      "labelDe": "Schnitt",
+      "labels": {
+        "de": "Schnitt",
+        "en": "Cut",
+        "es": "Corte",
+        "fr": "Coupe",
+        "it": "Taglio"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "wetsuit.cut"
+    },
+    {
+      "key": "climb.crampon_binding",
+      "labelDe": "Bindung",
+      "labels": {
+        "de": "Bindung",
+        "en": "Binding",
+        "es": "Fijación",
+        "fr": "Fixation",
+        "it": "Attacco"
+      },
+      "valueType": "search_enum",
+      "optionSetKey": "climb.crampon_binding"
     }
   ],
   "gearTypes": [
@@ -13835,7 +14858,8 @@ export const gearSchema: GearSchema = {
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
         "helmet.subcategory",
-        "helmet.safety_standard"
+        "helmet.safety_standard",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -13868,7 +14892,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "shoes",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size",
+        "shoes.width"
+      ],
       "modifierKeys": []
     },
     {
@@ -14447,7 +15474,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "ski.type",
+        "length_cm",
+        "waist_width_mm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14462,7 +15493,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "carried",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14477,7 +15510,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size",
+        "ski_boots.flex"
+      ],
       "modifierKeys": []
     },
     {
@@ -14492,7 +15528,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "snowboard.type",
+        "length_cm",
+        "waist_width_mm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14507,7 +15547,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14522,7 +15564,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14537,7 +15581,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "shoes.size",
+        "ice_skates.type"
+      ],
       "modifierKeys": []
     },
     {
@@ -14552,7 +15599,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "winter",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14567,7 +15616,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "paddle.type",
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14582,7 +15634,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.construction",
+        "length_cm",
+        "width_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14598,7 +15654,9 @@ export const gearSchema: GearSchema = {
       "scope": "water",
       "parentKey": "watercraft",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.volume_l"
+      ],
       "modifierKeys": []
     },
     {
@@ -14614,7 +15672,9 @@ export const gearSchema: GearSchema = {
       "scope": "water",
       "parentKey": "watercraft",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.volume_l"
+      ],
       "modifierKeys": []
     },
     {
@@ -14662,7 +15722,9 @@ export const gearSchema: GearSchema = {
       "scope": "water",
       "parentKey": "watercraft",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "watercraft.volume_l"
+      ],
       "modifierKeys": []
     },
     {
@@ -14773,7 +15835,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "primary",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14788,7 +15852,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "water",
       "defaultAssignmentRoleKey": "carried",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "fishing_gear.type",
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -14839,7 +15906,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "regulator.connection"
+      ],
       "modifierKeys": []
     },
     {
@@ -14884,7 +15953,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "buoyancy_compensator.type",
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14899,7 +15971,11 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "wetsuit.cut",
+        "wetsuit.thickness",
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14914,7 +15990,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "drysuit.construction",
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14944,7 +16023,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "diving",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "fins.type",
+        "shoes.size"
+      ],
       "modifierKeys": []
     },
     {
@@ -14979,7 +16061,9 @@ export const gearSchema: GearSchema = {
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
       "attributeKeys": [
-        "climb.rope_length_m"
+        "climb.rope_length_m",
+        "climb.rope_type",
+        "climb.rope_diameter"
       ],
       "modifierKeys": [
         "is_indoor"
@@ -14997,7 +16081,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "climb.crampon_binding"
+      ],
       "modifierKeys": []
     },
     {
@@ -15012,7 +16098,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "carried",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "climb.ice_axe_type",
+        "length_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -15027,7 +16116,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "climb.belay_type"
+      ],
       "modifierKeys": [
         "is_indoor"
       ]
@@ -15044,7 +16135,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm"
+      ],
       "modifierKeys": [
         "is_indoor"
       ]
@@ -15078,7 +16171,10 @@ export const gearSchema: GearSchema = {
       },
       "scope": "climb",
       "defaultAssignmentRoleKey": "additional",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "length_cm",
+        "width_cm"
+      ],
       "modifierKeys": []
     },
     {
@@ -15093,7 +16189,9 @@ export const gearSchema: GearSchema = {
       },
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
-      "attributeKeys": [],
+      "attributeKeys": [
+        "size"
+      ],
       "modifierKeys": []
     },
     {
@@ -15109,7 +16207,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15126,7 +16225,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15143,7 +16243,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15160,7 +16261,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15177,7 +16279,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },
@@ -15194,7 +16297,8 @@ export const gearSchema: GearSchema = {
       "scope": "apparel",
       "defaultAssignmentRoleKey": "worn",
       "attributeKeys": [
-        "apparel.subcategory"
+        "apparel.subcategory",
+        "size"
       ],
       "modifierKeys": []
     },

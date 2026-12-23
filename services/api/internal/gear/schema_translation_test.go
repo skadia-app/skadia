@@ -16,6 +16,7 @@ const internationalTerms = `
 	Euro·(BMX) Fatbike Fat·Bike Flat·Mount Fullface/DH Gas Handbike Hardtail Heliox High·Direct·Mount Horstlink
 	Kiteboard Lefty Lock-On Lockout Longtail Long·John Lowrider Low·Direct·Mount Micro·Spline Mid·(BMX)
 	Motocross/Enduro Nitrox Presta/Sclaverand Raft S-Pedelec Schrader Shim-Stack Single·Crown Slip-On Snowboard
+	Carving Flex Freeride Freestyle Splitboard Telemark
 	Spacer Spanish·(BMX) Spinning SUP-Board Tandem Trekking Trial Trigger Trimix Trunnion TT/Aero Tubeless
 	Tubeless-Presta Tubeless·Ready Twin-Tube Wakeboard XDR·Driver XD·Driver ZS·(Zero·Stack)`
 

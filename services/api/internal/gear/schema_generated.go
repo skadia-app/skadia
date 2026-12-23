@@ -1100,6 +1100,93 @@ var Schema = GearSchema{
 			{Key: "axle", LabelDE: "Achse", Labels: localizedLabels("Achse", map[string]string{"de": "Achse", "en": "Axle", "es": "Eje", "fr": "Axe", "it": "Asse"})},
 			{Key: "frame", LabelDE: "Rahmen", Labels: localizedLabels("Rahmen", map[string]string{"de": "Rahmen", "en": "Frame", "es": "Cuadro", "fr": "Cadre", "it": "Telaio"})},
 		}},
+		{Key: "shoes.width", Options: []OptionValue{
+			{Key: "narrow", LabelDE: "Schmal", Labels: localizedLabels("Schmal", map[string]string{"de": "Schmal", "en": "Narrow", "es": "Estrecho", "fr": "Étroite", "it": "Stretta"})},
+			{Key: "regular", LabelDE: "Normal", Labels: localizedLabels("Normal", map[string]string{"de": "Normal", "en": "Regular", "es": "Normal", "fr": "Normale", "it": "Normale"})},
+			{Key: "wide", LabelDE: "Weit", Labels: localizedLabels("Weit", map[string]string{"de": "Weit", "en": "Wide", "es": "Ancho", "fr": "Large", "it": "Larga"})},
+			{Key: "extra_wide", LabelDE: "Extra weit", Labels: localizedLabels("Extra weit", map[string]string{"de": "Extra weit", "en": "Extra wide", "es": "Extra ancho", "fr": "Très large", "it": "Extra larga"})},
+		}},
+		{Key: "ski.type", Options: []OptionValue{
+			{Key: "piste", LabelDE: "Piste", Labels: localizedLabels("Piste", map[string]string{"de": "Piste", "en": "Piste", "es": "Pista", "fr": "Piste", "it": "Pista"})},
+			{Key: "all_mountain", LabelDE: "Allmountain", Labels: localizedLabels("Allmountain", map[string]string{"de": "Allmountain", "en": "All-mountain", "es": "All-mountain", "fr": "All-mountain", "it": "All-mountain"})},
+			{Key: "freeride", LabelDE: "Freeride", Labels: localizedLabels("Freeride", map[string]string{"de": "Freeride", "en": "Freeride", "es": "Freeride", "fr": "Freeride", "it": "Freeride"})},
+			{Key: "freestyle", LabelDE: "Freestyle", Labels: localizedLabels("Freestyle", map[string]string{"de": "Freestyle", "en": "Freestyle", "es": "Freestyle", "fr": "Freestyle", "it": "Freestyle"})},
+			{Key: "touring", LabelDE: "Tour", Labels: localizedLabels("Tour", map[string]string{"de": "Tour", "en": "Touring", "es": "Travesía", "fr": "Randonnée", "it": "Scialpinismo"})},
+			{Key: "race", LabelDE: "Rennen", Labels: localizedLabels("Rennen", map[string]string{"de": "Rennen", "en": "Race", "es": "Competición", "fr": "Compétition", "it": "Gara"})},
+			{Key: "classic", LabelDE: "Langlauf klassisch", Labels: localizedLabels("Langlauf klassisch", map[string]string{"de": "Langlauf klassisch", "en": "Cross-country classic", "es": "Fondo clásico", "fr": "Ski de fond classique", "it": "Fondo classico"})},
+			{Key: "skating", LabelDE: "Langlauf Skating", Labels: localizedLabels("Langlauf Skating", map[string]string{"de": "Langlauf Skating", "en": "Cross-country skating", "es": "Fondo skating", "fr": "Ski de fond skating", "it": "Fondo skating"})},
+			{Key: "backcountry", LabelDE: "Backcountry-Langlauf", Labels: localizedLabels("Backcountry-Langlauf", map[string]string{"de": "Backcountry-Langlauf", "en": "Backcountry Nordic", "es": "Esquí nórdico de travesía", "fr": "Ski de randonnée nordique", "it": "Sci escursionismo"})},
+		}},
+		{Key: "snowboard.type", Options: []OptionValue{
+			{Key: "all_mountain", LabelDE: "Allmountain", Labels: localizedLabels("Allmountain", map[string]string{"de": "Allmountain", "en": "All-mountain", "es": "All-mountain", "fr": "All-mountain", "it": "All-mountain"})},
+			{Key: "freestyle", LabelDE: "Freestyle", Labels: localizedLabels("Freestyle", map[string]string{"de": "Freestyle", "en": "Freestyle", "es": "Freestyle", "fr": "Freestyle", "it": "Freestyle"})},
+			{Key: "freeride", LabelDE: "Freeride", Labels: localizedLabels("Freeride", map[string]string{"de": "Freeride", "en": "Freeride", "es": "Freeride", "fr": "Freeride", "it": "Freeride"})},
+			{Key: "splitboard", LabelDE: "Splitboard", Labels: localizedLabels("Splitboard", map[string]string{"de": "Splitboard", "en": "Splitboard", "es": "Splitboard", "fr": "Splitboard", "it": "Splitboard"})},
+			{Key: "carving", LabelDE: "Carving", Labels: localizedLabels("Carving", map[string]string{"de": "Carving", "en": "Carving", "es": "Carving", "fr": "Carving", "it": "Carving"})},
+		}},
+		{Key: "ice_skates.type", Options: []OptionValue{
+			{Key: "hockey", LabelDE: "Eishockey", Labels: localizedLabels("Eishockey", map[string]string{"de": "Eishockey", "en": "Ice hockey", "es": "Hockey sobre hielo", "fr": "Hockey sur glace", "it": "Hockey su ghiaccio"})},
+			{Key: "figure", LabelDE: "Eiskunstlauf", Labels: localizedLabels("Eiskunstlauf", map[string]string{"de": "Eiskunstlauf", "en": "Figure skating", "es": "Patinaje artístico", "fr": "Patinage artistique", "it": "Pattinaggio artistico"})},
+			{Key: "speed", LabelDE: "Eisschnelllauf", Labels: localizedLabels("Eisschnelllauf", map[string]string{"de": "Eisschnelllauf", "en": "Speed skating", "es": "Patinaje de velocidad", "fr": "Patinage de vitesse", "it": "Pattinaggio di velocità"})},
+			{Key: "nordic", LabelDE: "Tour", Labels: localizedLabels("Tour", map[string]string{"de": "Tour", "en": "Touring", "es": "Travesía", "fr": "Randonnée", "it": "Escursionismo"})},
+		}},
+		{Key: "paddle.type", Options: []OptionValue{
+			{Key: "double", LabelDE: "Doppelpaddel", Labels: localizedLabels("Doppelpaddel", map[string]string{"de": "Doppelpaddel", "en": "Double-bladed", "es": "Pala doble", "fr": "Pagaie double", "it": "Pagaia doppia"})},
+			{Key: "single", LabelDE: "Stechpaddel", Labels: localizedLabels("Stechpaddel", map[string]string{"de": "Stechpaddel", "en": "Single-bladed", "es": "Pala simple", "fr": "Pagaie simple", "it": "Pagaia singola"})},
+			{Key: "sup", LabelDE: "SUP-Paddel", Labels: localizedLabels("SUP-Paddel", map[string]string{"de": "SUP-Paddel", "en": "SUP paddle", "es": "Remo de SUP", "fr": "Pagaie de SUP", "it": "Pagaia da SUP"})},
+			{Key: "oar", LabelDE: "Ruder (Rudersport)", Labels: localizedLabels("Ruder (Rudersport)", map[string]string{"de": "Ruder (Rudersport)", "en": "Oar", "es": "Remo", "fr": "Aviron", "it": "Remo"})},
+		}},
+		{Key: "watercraft.construction", Options: []OptionValue{
+			{Key: "hard", LabelDE: "Fest", Labels: localizedLabels("Fest", map[string]string{"de": "Fest", "en": "Rigid", "es": "Rígido", "fr": "Rigide", "it": "Rigido"})},
+			{Key: "inflatable", LabelDE: "Aufblasbar", Labels: localizedLabels("Aufblasbar", map[string]string{"de": "Aufblasbar", "en": "Inflatable", "es": "Hinchable", "fr": "Gonflable", "it": "Gonfiabile"})},
+			{Key: "foldable", LabelDE: "Faltbar", Labels: localizedLabels("Faltbar", map[string]string{"de": "Faltbar", "en": "Folding", "es": "Plegable", "fr": "Pliable", "it": "Pieghevole"})},
+		}},
+		{Key: "fishing_gear.type", Options: []OptionValue{
+			{Key: "rod", LabelDE: "Rute", Labels: localizedLabels("Rute", map[string]string{"de": "Rute", "en": "Rod", "es": "Caña", "fr": "Canne", "it": "Canna"})},
+			{Key: "reel", LabelDE: "Rolle", Labels: localizedLabels("Rolle", map[string]string{"de": "Rolle", "en": "Reel", "es": "Carrete", "fr": "Moulinet", "it": "Mulinello"})},
+			{Key: "combo", LabelDE: "Rute mit Rolle", Labels: localizedLabels("Rute mit Rolle", map[string]string{"de": "Rute mit Rolle", "en": "Rod and reel", "es": "Caña con carrete", "fr": "Canne avec moulinet", "it": "Canna con mulinello"})},
+		}},
+		{Key: "regulator.connection", Options: []OptionValue{
+			{Key: "din", LabelDE: "DIN", Labels: localizedLabels("DIN", map[string]string{"de": "DIN", "en": "DIN", "es": "DIN", "fr": "DIN", "it": "DIN"})},
+			{Key: "yoke", LabelDE: "Bügel (INT)", Labels: localizedLabels("Bügel (INT)", map[string]string{"de": "Bügel (INT)", "en": "Yoke (INT)", "es": "Estribo (INT)", "fr": "Étrier (INT)", "it": "Staffa (INT)"})},
+		}},
+		{Key: "buoyancy_compensator.type", Options: []OptionValue{
+			{Key: "jacket", LabelDE: "Jacket", Labels: localizedLabels("Jacket", map[string]string{"de": "Jacket", "en": "Jacket", "es": "Chaleco", "fr": "Gilet enveloppant", "it": "Jacket"})},
+			{Key: "wing", LabelDE: "Wing", Labels: localizedLabels("Wing", map[string]string{"de": "Wing", "en": "Wing", "es": "Ala", "fr": "Wing", "it": "Ala"})},
+		}},
+		{Key: "wetsuit.cut", Options: []OptionValue{
+			{Key: "full", LabelDE: "Lang", Labels: localizedLabels("Lang", map[string]string{"de": "Lang", "en": "Full", "es": "Completo", "fr": "Intégrale", "it": "Intera"})},
+			{Key: "shorty", LabelDE: "Kurz (Shorty)", Labels: localizedLabels("Kurz (Shorty)", map[string]string{"de": "Kurz (Shorty)", "en": "Shorty", "es": "Corto (shorty)", "fr": "Shorty", "it": "Shorty"})},
+			{Key: "two_piece", LabelDE: "Zweiteilig", Labels: localizedLabels("Zweiteilig", map[string]string{"de": "Zweiteilig", "en": "Two-piece", "es": "Dos piezas", "fr": "Deux pièces", "it": "Due pezzi"})},
+		}},
+		{Key: "drysuit.construction", Options: []OptionValue{
+			{Key: "trilaminate", LabelDE: "Trilaminat", Labels: localizedLabels("Trilaminat", map[string]string{"de": "Trilaminat", "en": "Trilaminate", "es": "Trilaminado", "fr": "Trilaminé", "it": "Trilaminato"})},
+			{Key: "neoprene", LabelDE: "Neopren", Labels: localizedLabels("Neopren", map[string]string{"de": "Neopren", "en": "Neoprene", "es": "Neopreno", "fr": "Néoprène", "it": "Neoprene"})},
+		}},
+		{Key: "fins.type", Options: []OptionValue{
+			{Key: "open_heel", LabelDE: "Geräteflosse (offene Ferse)", Labels: localizedLabels("Geräteflosse (offene Ferse)", map[string]string{"de": "Geräteflosse (offene Ferse)", "en": "Open heel", "es": "Talón abierto", "fr": "Talon ouvert", "it": "Tallone aperto"})},
+			{Key: "full_foot", LabelDE: "Schwimmflosse (geschlossen)", Labels: localizedLabels("Schwimmflosse (geschlossen)", map[string]string{"de": "Schwimmflosse (geschlossen)", "en": "Full foot", "es": "Calzante", "fr": "Chaussante", "it": "A scarpetta"})},
+		}},
+		{Key: "climb.rope_type", Options: []OptionValue{
+			{Key: "single", LabelDE: "Einfachseil", Labels: localizedLabels("Einfachseil", map[string]string{"de": "Einfachseil", "en": "Single rope", "es": "Cuerda simple", "fr": "Corde à simple", "it": "Corda singola"})},
+			{Key: "half", LabelDE: "Halbseil", Labels: localizedLabels("Halbseil", map[string]string{"de": "Halbseil", "en": "Half rope", "es": "Cuerda doble", "fr": "Corde à double", "it": "Mezza corda"})},
+			{Key: "twin", LabelDE: "Zwillingsseil", Labels: localizedLabels("Zwillingsseil", map[string]string{"de": "Zwillingsseil", "en": "Twin rope", "es": "Cuerda gemela", "fr": "Corde jumelée", "it": "Corda gemella"})},
+			{Key: "static", LabelDE: "Statikseil", Labels: localizedLabels("Statikseil", map[string]string{"de": "Statikseil", "en": "Static rope", "es": "Cuerda estática", "fr": "Corde statique", "it": "Corda statica"})},
+		}},
+		{Key: "climb.crampon_binding", Options: []OptionValue{
+			{Key: "strap", LabelDE: "Riemen", Labels: localizedLabels("Riemen", map[string]string{"de": "Riemen", "en": "Strap-on", "es": "De correas", "fr": "Lanières", "it": "A cinghie"})},
+			{Key: "hybrid", LabelDE: "Körbchen vorne, Hebel hinten", Labels: localizedLabels("Körbchen vorne, Hebel hinten", map[string]string{"de": "Körbchen vorne, Hebel hinten", "en": "Hybrid", "es": "Semiautomática", "fr": "Semi-automatique", "it": "Semiautomatica"})},
+			{Key: "step_in", LabelDE: "Steigeisenfest (Automatik)", Labels: localizedLabels("Steigeisenfest (Automatik)", map[string]string{"de": "Steigeisenfest (Automatik)", "en": "Step-in", "es": "Automática", "fr": "Automatique", "it": "Automatica"})},
+		}},
+		{Key: "climb.ice_axe_type", Options: []OptionValue{
+			{Key: "classic", LabelDE: "Tour", Labels: localizedLabels("Tour", map[string]string{"de": "Tour", "en": "Touring", "es": "Clásico", "fr": "Randonnée", "it": "Classica"})},
+			{Key: "technical", LabelDE: "Eisgerät", Labels: localizedLabels("Eisgerät", map[string]string{"de": "Eisgerät", "en": "Technical", "es": "Técnico", "fr": "Technique", "it": "Tecnica"})},
+		}},
+		{Key: "climb.belay_type", Options: []OptionValue{
+			{Key: "tube", LabelDE: "Tuber", Labels: localizedLabels("Tuber", map[string]string{"de": "Tuber", "en": "Tube", "es": "Tubo", "fr": "Tube", "it": "Secchiello"})},
+			{Key: "assisted", LabelDE: "Mit Bremsunterstützung", Labels: localizedLabels("Mit Bremsunterstützung", map[string]string{"de": "Mit Bremsunterstützung", "en": "Assisted braking", "es": "De frenado asistido", "fr": "À freinage assisté", "it": "A frenata assistita"})},
+			{Key: "figure_eight", LabelDE: "Abseilachter", Labels: localizedLabels("Abseilachter", map[string]string{"de": "Abseilachter", "en": "Figure eight", "es": "Ocho", "fr": "Huit", "it": "Otto"})},
+		}},
 	},
 	UnitGroups: []UnitGroup{
 		{Key: "length", LabelDE: "Länge", Labels: localizedLabels("Länge", map[string]string{"de": "Länge", "en": "Length", "es": "Longitud", "fr": "Longueur", "it": "Lunghezza"}), AllowedUnits: []string{"mm", "cm", "in"}, CanonicalUnit: "mm"},
@@ -2132,6 +2219,132 @@ var Schema = GearSchema{
 			Key: "bike.shock.daempfung.piggyback", LabelDE: "Ausgleichsbehälter", ValueType: "boolean",
 			Labels: localizedLabels("Ausgleichsbehälter", map[string]string{"de": "Ausgleichsbehälter", "en": "Piggyback reservoir", "es": "Depósito separado", "fr": "Réservoir séparé", "it": "Serbatoio separato"}),
 		},
+		{
+			Key: "size", LabelDE: "Größe", ValueType: "string",
+			Labels: localizedLabels("Größe", map[string]string{"de": "Größe", "en": "Size", "es": "Talla", "fr": "Taille", "it": "Taglia"}),
+		},
+		{
+			Key: "length_cm", LabelDE: "Länge", ValueType: "unit_number",
+			Labels:       localizedLabels("Länge", map[string]string{"de": "Länge", "en": "Length", "es": "Longitud", "fr": "Longueur", "it": "Lunghezza"}),
+			UnitGroup:    "length",
+			AllowedUnits: []string{"cm", "in"},
+		},
+		{
+			Key: "width_cm", LabelDE: "Breite", ValueType: "unit_number",
+			Labels:       localizedLabels("Breite", map[string]string{"de": "Breite", "en": "Width", "es": "Ancho", "fr": "Largeur", "it": "Larghezza"}),
+			UnitGroup:    "length",
+			AllowedUnits: []string{"cm", "in"},
+		},
+		{
+			Key: "waist_width_mm", LabelDE: "Mittelbreite", ValueType: "unit_number",
+			Labels:       localizedLabels("Mittelbreite", map[string]string{"de": "Mittelbreite", "en": "Waist width", "es": "Ancho del patín", "fr": "Largeur au patin", "it": "Larghezza al centro"}),
+			UnitGroup:    "length",
+			AllowedUnits: []string{"mm"},
+		},
+		{
+			Key: "shoes.size", LabelDE: "Schuhgröße", ValueType: "string",
+			Labels: localizedLabels("Schuhgröße", map[string]string{"de": "Schuhgröße", "en": "Shoe size", "es": "Talla de calzado", "fr": "Pointure", "it": "Numero di scarpa"}),
+		},
+		{
+			Key: "ski_boots.flex", LabelDE: "Flex", ValueType: "number",
+			Labels: localizedLabels("Flex", map[string]string{"de": "Flex", "en": "Flex", "es": "Flex", "fr": "Flex", "it": "Flex"}),
+		},
+		{
+			Key: "watercraft.volume_l", LabelDE: "Volumen", ValueType: "unit_number",
+			Labels:       localizedLabels("Volumen", map[string]string{"de": "Volumen", "en": "Volume", "es": "Volumen", "fr": "Volume", "it": "Volume"}),
+			UnitGroup:    "volume",
+			AllowedUnits: []string{"l"},
+		},
+		{
+			Key: "wetsuit.thickness", LabelDE: "Dicke (mm)", ValueType: "string",
+			Labels: localizedLabels("Dicke (mm)", map[string]string{"de": "Dicke (mm)", "en": "Thickness (mm)", "es": "Grosor (mm)", "fr": "Épaisseur (mm)", "it": "Spessore (mm)"}),
+		},
+		{
+			Key: "climb.rope_diameter", LabelDE: "Durchmesser", ValueType: "unit_number",
+			Labels:       localizedLabels("Durchmesser", map[string]string{"de": "Durchmesser", "en": "Diameter", "es": "Diámetro", "fr": "Diamètre", "it": "Diametro"}),
+			UnitGroup:    "length",
+			AllowedUnits: []string{"mm"},
+		},
+		{
+			Key: "shoes.width", LabelDE: "Weite", ValueType: "search_enum",
+			Labels:       localizedLabels("Weite", map[string]string{"de": "Weite", "en": "Width", "es": "Ancho", "fr": "Largeur", "it": "Larghezza"}),
+			OptionSetKey: "shoes.width",
+		},
+		{
+			Key: "ski.type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "ski.type",
+		},
+		{
+			Key: "snowboard.type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "snowboard.type",
+		},
+		{
+			Key: "ice_skates.type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "ice_skates.type",
+		},
+		{
+			Key: "paddle.type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "paddle.type",
+		},
+		{
+			Key: "fishing_gear.type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "fishing_gear.type",
+		},
+		{
+			Key: "buoyancy_compensator.type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "buoyancy_compensator.type",
+		},
+		{
+			Key: "fins.type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "fins.type",
+		},
+		{
+			Key: "climb.rope_type", LabelDE: "Seiltyp", ValueType: "search_enum",
+			Labels:       localizedLabels("Seiltyp", map[string]string{"de": "Seiltyp", "en": "Rope type", "es": "Tipo de cuerda", "fr": "Type de corde", "it": "Tipo di corda"}),
+			OptionSetKey: "climb.rope_type",
+		},
+		{
+			Key: "climb.ice_axe_type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "climb.ice_axe_type",
+		},
+		{
+			Key: "climb.belay_type", LabelDE: "Bauart", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauart", map[string]string{"de": "Bauart", "en": "Type", "es": "Tipo", "fr": "Type", "it": "Tipo"}),
+			OptionSetKey: "climb.belay_type",
+		},
+		{
+			Key: "watercraft.construction", LabelDE: "Bauweise", ValueType: "search_enum",
+			Labels:       localizedLabels("Bauweise", map[string]string{"de": "Bauweise", "en": "Construction", "es": "Construcción", "fr": "Construction", "it": "Costruzione"}),
+			OptionSetKey: "watercraft.construction",
+		},
+		{
+			Key: "drysuit.construction", LabelDE: "Material", ValueType: "search_enum",
+			Labels:       localizedLabels("Material", map[string]string{"de": "Material", "en": "Material", "es": "Material", "fr": "Matière", "it": "Materiale"}),
+			OptionSetKey: "drysuit.construction",
+		},
+		{
+			Key: "regulator.connection", LabelDE: "Anschluss", ValueType: "search_enum",
+			Labels:       localizedLabels("Anschluss", map[string]string{"de": "Anschluss", "en": "Connection", "es": "Conexión", "fr": "Raccord", "it": "Attacco"}),
+			OptionSetKey: "regulator.connection",
+		},
+		{
+			Key: "wetsuit.cut", LabelDE: "Schnitt", ValueType: "search_enum",
+			Labels:       localizedLabels("Schnitt", map[string]string{"de": "Schnitt", "en": "Cut", "es": "Corte", "fr": "Coupe", "it": "Taglio"}),
+			OptionSetKey: "wetsuit.cut",
+		},
+		{
+			Key: "climb.crampon_binding", LabelDE: "Bindung", ValueType: "search_enum",
+			Labels:       localizedLabels("Bindung", map[string]string{"de": "Bindung", "en": "Binding", "es": "Fijación", "fr": "Fixation", "it": "Attacco"}),
+			OptionSetKey: "climb.crampon_binding",
+		},
 	},
 	GearTypes: []GearType{
 		{
@@ -2875,7 +3088,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Helm", map[string]string{"de": "Helm", "en": "Helmet", "es": "Casco", "fr": "Casque", "it": "Casco"}),
 			Scope:                    "other",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{"helmet.subcategory", "helmet.safety_standard"},
+			AttributeKeys:            []string{"helmet.subcategory", "helmet.safety_standard", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -2893,7 +3106,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Schuhe", map[string]string{"de": "Schuhe", "en": "Shoes", "es": "Zapatillas", "fr": "Chaussures", "it": "Scarpe"}),
 			Scope:                    "shoes",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"shoes.size", "shoes.width"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3230,7 +3443,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Ski", map[string]string{"de": "Ski", "en": "Skis", "es": "Esquís", "fr": "Skis", "it": "Sci"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"ski.type", "length_cm", "waist_width_mm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3239,7 +3452,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Skistöcke", map[string]string{"de": "Skistöcke", "en": "Ski poles", "es": "Bastones de esquí", "fr": "Bâtons de ski", "it": "Bastoncini da sci"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "carried",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"length_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3248,7 +3461,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Skischuhe", map[string]string{"de": "Skischuhe", "en": "Ski boots", "es": "Botas de esquí", "fr": "Chaussures de ski", "it": "Scarponi da sci"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"shoes.size", "ski_boots.flex"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3257,7 +3470,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Snowboard", map[string]string{"de": "Snowboard", "en": "Snowboard", "es": "Snowboard", "fr": "Snowboard", "it": "Snowboard"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"snowboard.type", "length_cm", "waist_width_mm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3266,7 +3479,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Snowboard-Boots", map[string]string{"de": "Snowboard-Boots", "en": "Snowboard boots", "es": "Botas de snowboard", "fr": "Boots de snowboard", "it": "Scarponi da snowboard"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"shoes.size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3275,7 +3488,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Schneeschuhe", map[string]string{"de": "Schneeschuhe", "en": "Snowshoes", "es": "Raquetas de nieve", "fr": "Raquettes à neige", "it": "Ciaspole"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"length_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3284,7 +3497,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Schlittschuhe", map[string]string{"de": "Schlittschuhe", "en": "Ice skates", "es": "Patines de hielo", "fr": "Patins à glace", "it": "Pattini da ghiaccio"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"shoes.size", "ice_skates.type"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3293,7 +3506,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Schlitten", map[string]string{"de": "Schlitten", "en": "Sled", "es": "Trineo", "fr": "Luge", "it": "Slitta"}),
 			Scope:                    "winter",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"length_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3302,7 +3515,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Paddel", map[string]string{"de": "Paddel", "en": "Paddle", "es": "Pala", "fr": "Pagaie", "it": "Pagaia"}),
 			Scope:                    "water",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"paddle.type", "length_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3311,7 +3524,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Wassersportgerät", map[string]string{"de": "Wassersportgerät", "en": "Watercraft", "es": "Embarcación", "fr": "Embarcation", "it": "Imbarcazione"}),
 			Scope:                    "water",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"watercraft.construction", "length_cm", "width_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3321,7 +3534,7 @@ var Schema = GearSchema{
 			Scope:                    "water",
 			ParentKey:                "watercraft",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"watercraft.volume_l"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3331,7 +3544,7 @@ var Schema = GearSchema{
 			Scope:                    "water",
 			ParentKey:                "watercraft",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"watercraft.volume_l"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3361,7 +3574,7 @@ var Schema = GearSchema{
 			Scope:                    "water",
 			ParentKey:                "watercraft",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"watercraft.volume_l"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3430,7 +3643,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Wasserski", map[string]string{"de": "Wasserski", "en": "Water skis", "es": "Esquís acuáticos", "fr": "Skis nautiques", "it": "Sci nautici"}),
 			Scope:                    "water",
 			DefaultAssignmentRoleKey: "primary",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"length_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3439,7 +3652,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Angelausrüstung", map[string]string{"de": "Angelausrüstung", "en": "Fishing gear", "es": "Equipo de pesca", "fr": "Matériel de pêche", "it": "Attrezzatura da pesca"}),
 			Scope:                    "water",
 			DefaultAssignmentRoleKey: "carried",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"fishing_gear.type", "length_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3466,7 +3679,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Atemregler", map[string]string{"de": "Atemregler", "en": "Regulator", "es": "Regulador", "fr": "Détendeur", "it": "Erogatore"}),
 			Scope:                    "diving",
 			DefaultAssignmentRoleKey: "additional",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"regulator.connection"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3493,7 +3706,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Tarierweste", map[string]string{"de": "Tarierweste", "en": "Buoyancy compensator", "es": "Chaleco compensador", "fr": "Gilet stabilisateur", "it": "GAV"}),
 			Scope:                    "diving",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"buoyancy_compensator.type", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3502,7 +3715,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Neoprenanzug", map[string]string{"de": "Neoprenanzug", "en": "Wetsuit", "es": "Traje de neopreno", "fr": "Combinaison néoprène", "it": "Muta in neoprene"}),
 			Scope:                    "diving",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"wetsuit.cut", "wetsuit.thickness", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3511,7 +3724,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Trockentauchanzug", map[string]string{"de": "Trockentauchanzug", "en": "Drysuit", "es": "Traje seco", "fr": "Combinaison étanche", "it": "Muta stagna"}),
 			Scope:                    "diving",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"drysuit.construction", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3529,7 +3742,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Flossen", map[string]string{"de": "Flossen", "en": "Fins", "es": "Aletas", "fr": "Palmes", "it": "Pinne"}),
 			Scope:                    "diving",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"fins.type", "shoes.size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3547,7 +3760,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Kletterseil", map[string]string{"de": "Kletterseil", "en": "Climbing rope", "es": "Cuerda de escalada", "fr": "Corde d’escalade", "it": "Corda da arrampicata"}),
 			Scope:                    "climb",
 			DefaultAssignmentRoleKey: "additional",
-			AttributeKeys:            []string{"climb.rope_length_m"},
+			AttributeKeys:            []string{"climb.rope_length_m", "climb.rope_type", "climb.rope_diameter"},
 			ModifierKeys:             []string{"is_indoor"},
 		},
 		{
@@ -3556,7 +3769,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Steigeisen", map[string]string{"de": "Steigeisen", "en": "Crampons", "es": "Crampones", "fr": "Crampons", "it": "Ramponi"}),
 			Scope:                    "climb",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"climb.crampon_binding"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3565,7 +3778,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Eispickel", map[string]string{"de": "Eispickel", "en": "Ice axe", "es": "Piolet", "fr": "Piolet", "it": "Piccozza"}),
 			Scope:                    "climb",
 			DefaultAssignmentRoleKey: "carried",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"climb.ice_axe_type", "length_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3574,7 +3787,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Sicherungsgerät", map[string]string{"de": "Sicherungsgerät", "en": "Belay device", "es": "Dispositivo de aseguramiento", "fr": "Assureur", "it": "Assicuratore"}),
 			Scope:                    "climb",
 			DefaultAssignmentRoleKey: "additional",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"climb.belay_type"},
 			ModifierKeys:             []string{"is_indoor"},
 		},
 		{
@@ -3583,7 +3796,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Expressschlinge", map[string]string{"de": "Expressschlinge", "en": "Quickdraw", "es": "Cinta exprés", "fr": "Dégaine", "it": "Rinvio"}),
 			Scope:                    "climb",
 			DefaultAssignmentRoleKey: "additional",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"length_cm"},
 			ModifierKeys:             []string{"is_indoor"},
 		},
 		{
@@ -3601,7 +3814,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Crashpad", map[string]string{"de": "Crashpad", "en": "Crashpad", "es": "Crashpad", "fr": "Crashpad", "it": "Crashpad"}),
 			Scope:                    "climb",
 			DefaultAssignmentRoleKey: "additional",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"length_cm", "width_cm"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3610,7 +3823,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Bekleidung", map[string]string{"de": "Bekleidung", "en": "Apparel", "es": "Ropa", "fr": "Vêtements", "it": "Abbigliamento"}),
 			Scope:                    "apparel",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{},
+			AttributeKeys:            []string{"size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3619,7 +3832,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Hose", map[string]string{"de": "Hose", "en": "Pants", "es": "Pantalón", "fr": "Pantalon", "it": "Pantaloni"}),
 			Scope:                    "apparel",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{"apparel.subcategory"},
+			AttributeKeys:            []string{"apparel.subcategory", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3628,7 +3841,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Trikot/Shirt", map[string]string{"de": "Trikot/Shirt", "en": "Jersey/shirt", "es": "Maillot/camiseta", "fr": "Maillot/shirt", "it": "Maglia/shirt"}),
 			Scope:                    "apparel",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{"apparel.subcategory"},
+			AttributeKeys:            []string{"apparel.subcategory", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3637,7 +3850,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Handschuhe", map[string]string{"de": "Handschuhe", "en": "Gloves", "es": "Guantes", "fr": "Gants", "it": "Guanti"}),
 			Scope:                    "apparel",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{"apparel.subcategory"},
+			AttributeKeys:            []string{"apparel.subcategory", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3646,7 +3859,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Socken", map[string]string{"de": "Socken", "en": "Socks", "es": "Calcetines", "fr": "Chaussettes", "it": "Calze"}),
 			Scope:                    "apparel",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{"apparel.subcategory"},
+			AttributeKeys:            []string{"apparel.subcategory", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3655,7 +3868,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Jacke", map[string]string{"de": "Jacke", "en": "Jacket", "es": "Chaqueta", "fr": "Veste", "it": "Giacca"}),
 			Scope:                    "apparel",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{"apparel.subcategory"},
+			AttributeKeys:            []string{"apparel.subcategory", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
@@ -3664,7 +3877,7 @@ var Schema = GearSchema{
 			Labels:                   localizedLabels("Shorts", map[string]string{"de": "Shorts", "en": "Shorts", "es": "Pantalones cortos", "fr": "Short", "it": "Pantaloncini"}),
 			Scope:                    "apparel",
 			DefaultAssignmentRoleKey: "worn",
-			AttributeKeys:            []string{"apparel.subcategory"},
+			AttributeKeys:            []string{"apparel.subcategory", "size"},
 			ModifierKeys:             []string{},
 		},
 		{
