@@ -143,6 +143,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Lists of types name the type above also when both have the same name, as with gravel bikes.
 - When the status changes of an item prevent merging it, the preview names each of them and says what to do. Before, it asked for the same status even if both items had it.
 - Documents and photos of equipment and parts can be up to 30 MB, as the server already allowed. All upload forms say when a file is too large; before, the document dialog ignored files over 10 MB without a message.
 - Creating or changing a service interval through the API answers `500` when the database fails. Before, it answered `400` as if the request were wrong.

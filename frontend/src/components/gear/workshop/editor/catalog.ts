@@ -37,9 +37,8 @@ export function parentPath(
   key: string,
   language: SupportedLanguage,
 ) {
-  return typePathNames(typeAncestry(typesByKey(types), key).reverse(), language)
-    .slice(0, -1)
-    .join(' / ')
+  // A type may have the name of the one above it, so the type itself stays out of the names to merge.
+  return typePathNames(typeAncestry(typesByKey(types), key).slice(1).reverse(), language).join(' / ')
 }
 
 export { partDefaults }
