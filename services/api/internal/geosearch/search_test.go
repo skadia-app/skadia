@@ -596,3 +596,55 @@ func TestCollapseStreetSegments(t *testing.T) {
 		t.Fatalf("empty input = %#v", got)
 	}
 }
+
+// Connecting segments join and complete streets but are no result of their
+// own.
+func TestCollapseStreetSegmentsConnecting(t *testing.T) {
+	seg := func(id int64, lng, lengthM float64, connecting bool, near ...int64) streetSegment {
+		return streetSegment{
+			result: Result{Name: "Example Street", Type: "street", Lng: lng}, osmID: id, lengthM: lengthM,
+			box: bbox{lng, 47, lng + 0.001, 47}, near: near, connecting: connecting,
+		}
+	}
+	got := collapseStreetSegments([]streetSegment{
+		seg(1, 10.00, 100, false),
+		seg(2, 10.02, 100, false),
+		seg(3, 10.01, 300, true, 1, 2),
+		seg(4, 10.04, 900, true),
+	})
+	if len(got) != 1 {
+		t.Fatalf("got %d streets, want the two parts as one and no street of its own: %+v", len(got), got)
+	}
+	if got[0].Lng != 10.01 || got[0].osmID != 1 {
+		t.Fatalf("street = %+v, want the position of its longest segment", got[0])
+	}
+}
+
+func TestStreetGaps(t *testing.T) {
+	seg := func(id int64, name string, lng float64) streetSegment {
+		return streetSegment{result: Result{Name: name, Type: "street"}, osmID: id, box: bbox{lng, 47, lng + 0.001, 47}}
+	}
+	names := map[string]bool{"Example Street": true}
+	if got := streetGaps([]streetSegment{
+		seg(1, "Example Street", 10), seg(2, "Other Street", 10.02), seg(3, "Other Street", 10.04), seg(4, "Example Street", 10.2),
+	}, names); len(got) != 0 {
+		t.Fatalf("gaps = %+v, want none for distant parts and complete names", got)
+	}
+
+	got := streetGaps([]streetSegment{seg(1, "Example Street", 10), seg(2, "Example Street", 10.03), seg(3, "Example Street", 10.05)}, names)
+	if len(got) != 1 {
+		t.Fatalf("gaps = %+v, want one joined area", got)
+	}
+	if b := got[0].box; b.minLng >= 10 || b.maxLng <= 10.051 || b.minLat >= 47 || b.maxLat <= 47 {
+		t.Fatalf("gap = %+v, want the parts with a margin", b)
+	}
+
+	var many []streetSegment
+	for i := range 3 * maxStreetGaps {
+		lng := 10 + float64(i)*0.5
+		many = append(many, seg(int64(2*i), "Example Street", lng), seg(int64(2*i+1), "Example Street", lng+0.02))
+	}
+	if got := streetGaps(many, names); len(got) != maxStreetGaps {
+		t.Fatalf("got %d gaps, want at most %d", len(got), maxStreetGaps)
+	}
+}

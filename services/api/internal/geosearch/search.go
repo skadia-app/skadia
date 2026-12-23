@@ -372,7 +372,8 @@ func NewLocalDBSearcher(db Queryer) *LocalDBSearcher {
 // common name): every query gets what is left of searchBudget as statement
 // timeout, and a query that runs out is dropped with its results while the
 // others are kept. Exact and prefix queries use the name indexes and always
-// run, with at least minIndexQueryBudget. Similarity queries leave
+// run, with at least minIndexQueryBudget. Similarity queries and the query
+// that connects the parts of a street (connectStreets) leave
 // areaBudgetReserve for the areas of the results and only start with at
 // least minSimilarQueryBudget; the place similarity query is cheap on its
 // index and gets at most maxPlaceSimilarQueryBudget, so the search stays
@@ -445,23 +446,23 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 		places:  opts.Type == "all" || opts.Type == "place",
 	}
 
-	results, streetCapped, err := l.nameQueries(ctx, in)
+	streets, places, err := l.nameQueries(ctx, in)
 	if err != nil {
 		return out, err
 	}
 	// localityResolved: the queries ranked by distance from the locality,
 	// not from the reference point.
 	localityResolved := false
-	if len(results) == 0 {
+	if len(streets.segments) == 0 && len(places) == 0 {
 		if parsed := parseQuery(opts.Query); parsed != (parsedQuery{name: opts.Query}) {
 			out.AddressDetected = parsed.addressDetected()
 			in.text = parsed.name
 			var localityPlaces []Result
 			if parsed.locality != "" {
-				places, area, ok := l.resolveLocality(ctx, parsed.locality, opts.Near)
+				found, area, ok := l.resolveLocality(ctx, parsed.locality, opts.Near)
 				if ok {
-					localityPlaces, in.area, localityResolved = places, area, true
-					in.near = &Point{Lat: places[0].Lat, Lng: places[0].Lng}
+					localityPlaces, in.area, localityResolved = found, area, true
+					in.near = &Point{Lat: found[0].Lat, Lng: found[0].Lng}
 				} else {
 					out.LocalityUnresolved = true
 				}
@@ -469,9 +470,9 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 			switch in.text {
 			case "":
 				// Only a locality (and postcode): the locality is the result.
-				results = localityPlaces
+				places = localityPlaces
 			default:
-				results, streetCapped, err = l.nameQueries(ctx, in)
+				streets, places, err = l.nameQueries(ctx, in)
 				if err != nil {
 					return out, err
 				}
@@ -490,21 +491,24 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 			if err != nil {
 				return out, err
 			}
-			results = append(results, found...)
+			places = append(places, found...)
 		}
 		// Similar street names are the most expensive query (seconds for
 		// common names), so they only run when nothing matched exactly, by
-		// prefix or as a whole word, and no street name filled its segment
-		// budget (such a name has more streets than were read).
-		if in.streets && runes >= minStreetSimilarRunes && !streetCapped && !hasStrongMatch(results) {
-			found, _, err := l.queryStreets(ctx, buildStreetSearchQuery(in), true)
-			if err != nil {
+		// prefix or as a whole word. A street found by its name is such a
+		// match.
+		if in.streets && runes >= minStreetSimilarRunes && len(streets.segments) == 0 && !hasStrongMatch(places) {
+			if streets, err = l.queryStreets(ctx, buildStreetSearchQuery(in), true); err != nil {
 				return out, err
 			}
-			results = append(results, found...)
 		}
 	}
 
+	// After all other queries, so that it never takes their time.
+	if err := l.connectStreets(ctx, in, &streets); err != nil {
+		return out, err
+	}
+	results := append(collapseStreetSegments(streets.segments), places...)
 	out.HasStrongMatch = hasStrongMatch(results)
 	// Each query returns up to Limit rows; merge them into one ranking so an
 	// exact place is not listed behind street matches and the response
@@ -544,29 +548,22 @@ func hasStrongMatch(results []Result) bool {
 	return false
 }
 
-// nameQueries runs the exact and prefix queries. streetCapped reports that a
-// street name filled its segment budget (streetSegmentsPerName), so it may
-// have more streets than it returned.
-func (l *localSearch) nameQueries(ctx context.Context, in queryInput) (results []Result, streetCapped bool, err error) {
+// nameQueries runs the exact and prefix queries.
+func (l *localSearch) nameQueries(ctx context.Context, in queryInput) (streets foundStreets, places []Result, err error) {
 	if in.text == "" {
-		return nil, false, nil
+		return streets, nil, nil
 	}
 	if in.streets {
-		found, capped, err := l.queryStreets(ctx, buildStreetNameQuery(in), false)
-		if err != nil {
-			return nil, false, err
+		if streets, err = l.queryStreets(ctx, buildStreetNameQuery(in), false); err != nil {
+			return streets, nil, err
 		}
-		results = append(results, found...)
-		streetCapped = capped
 	}
 	if in.places {
-		found, err := l.queryPlaces(ctx, buildPlaceNameQuery(in), false)
-		if err != nil {
-			return nil, false, err
+		if places, err = l.queryPlaces(ctx, buildPlaceNameQuery(in), false); err != nil {
+			return streets, nil, err
 		}
-		results = append(results, found...)
 	}
-	return results, streetCapped, nil
+	return streets, places, nil
 }
 
 // maxLocalityPlaces is how many settlements of a locality name restrict the
@@ -665,13 +662,14 @@ func haversineM(a, b Point) float64 {
 
 // query runs one search query in a read-only transaction whose statement
 // timeout is the rest of the search budget, and calls scan for each row.
-// ran is false when the query was skipped (a similarity query without
-// enough budget) or ran out of time; its rows must then be dropped. The
-// transaction is always rolled back, which also ends the statement timeout
-// when Begin opened a savepoint.
-func (l *localSearch) query(ctx context.Context, q builtQuery, similar bool, scan func(pgx.Rows) error) (ran bool, err error) {
+// optional marks a query whose results the search can do without (similar
+// names, connectStreets). ran is false when such a query was skipped for
+// lack of budget or when a query ran out of time; its rows must then be
+// dropped. The transaction is always rolled back, which also ends the
+// statement timeout when Begin opened a savepoint.
+func (l *localSearch) query(ctx context.Context, q builtQuery, optional bool, scan func(pgx.Rows) error) (ran bool, err error) {
 	rem := l.remaining()
-	if similar {
+	if optional {
 		rem -= areaBudgetReserve
 		if q.maxTimeout > 0 {
 			rem = min(rem, q.maxTimeout)
@@ -750,6 +748,10 @@ type streetSegment struct {
 	// near lists the returned segments of the same name and a lower osm_id
 	// within streetSegmentGapM.
 	near []int64
+	// connecting marks a segment read by the follow-up query
+	// (connectStreets). It only joins and completes streets that were found
+	// before and is no result of its own.
+	connecting bool
 }
 
 // bbox is a bounding box in degrees.
@@ -761,23 +763,57 @@ func (b bbox) union(o bbox) bbox {
 	return bbox{min(b.minLng, o.minLng), min(b.minLat, o.minLat), max(b.maxLng, o.maxLng), max(b.maxLat, o.maxLat)}
 }
 
+func (b bbox) overlaps(o bbox) bool {
+	return b.minLng <= o.maxLng && o.minLng <= b.maxLng && b.minLat <= o.maxLat && o.minLat <= b.maxLat
+}
+
+// expand grows the box by m metres on every side.
+func (b bbox) expand(m float64) bbox {
+	dy := m / mPerDeg
+	dx := dy / math.Cos((b.minLat+b.maxLat)/2*math.Pi/180)
+	return bbox{b.minLng - dx, b.minLat - dy, b.maxLng + dx, b.maxLat + dy}
+}
+
+// mPerDeg is the length of one degree of latitude in metres.
+const mPerDeg = 111320.0
+
 // diagonalM is the box diagonal in metres, on a sphere; precise enough for
 // the few kilometres of maxStreetExtentM.
 func (b bbox) diagonalM() float64 {
-	const mPerDeg = 111320.0
 	dy := (b.maxLat - b.minLat) * mPerDeg
 	dx := (b.maxLng - b.minLng) * mPerDeg * math.Cos((b.minLat+b.maxLat)/2*math.Pi/180)
 	return math.Hypot(dx, dy)
 }
 
-// queryStreets runs a street query (streetSegmentsQuery) and merges the
-// segments of each street. capped reports whether a name returned
-// streetSegmentsPerName segments, the most the query reads for one name.
-func (l *localSearch) queryStreets(ctx context.Context, q builtQuery, similar bool) (results []Result, capped bool, err error) {
-	perName := q.perName
-	var segments []streetSegment
-	perNameCount := map[string]int{}
-	ran, err := l.query(ctx, q, similar, func(rows pgx.Rows) error {
+// foundStreets are the segments a street query returned. The streets they
+// form are the result of collapseStreetSegments.
+type foundStreets struct {
+	segments []streetSegment
+	// capped holds the names that returned streetSegmentsPerName segments,
+	// the most the query reads for one name.
+	capped map[string]bool
+}
+
+// queryStreets runs a street query (streetSegmentsQuery).
+func (l *localSearch) queryStreets(ctx context.Context, q builtQuery, similar bool) (foundStreets, error) {
+	segments, ran, err := l.readSegments(ctx, q, similar)
+	if err != nil || !ran {
+		return foundStreets{}, err
+	}
+	found := foundStreets{segments: segments, capped: map[string]bool{}}
+	perName := map[string]int{}
+	for _, seg := range segments {
+		perName[seg.result.Name]++
+		if perName[seg.result.Name] >= q.perName {
+			found.capped[seg.result.Name] = true
+		}
+	}
+	return found, nil
+}
+
+// readSegments runs a query of streetSegmentsSQL.
+func (l *localSearch) readSegments(ctx context.Context, q builtQuery, optional bool) (segments []streetSegment, ran bool, err error) {
+	ran, err = l.query(ctx, q, optional, func(rows pgx.Rows) error {
 		seg := streetSegment{result: Result{Type: "street", Source: SourceLocal}}
 		r := &seg.result
 		b := &seg.box
@@ -786,16 +822,93 @@ func (l *localSearch) queryStreets(ctx context.Context, q builtQuery, similar bo
 			return err
 		}
 		segments = append(segments, seg)
-		perNameCount[r.Name]++
-		if perNameCount[r.Name] >= perName {
-			capped = true
-		}
 		return nil
 	})
-	if err != nil || !ran {
-		return nil, false, err
+	return segments, ran, err
+}
+
+// connectStreets reads the segments that may connect streets of one name and
+// adds them to found. Of a name that filled its segment budget not all
+// segments were read, so one street can fall into several parts. Where two
+// parts lie so close that they could be one street (within
+// maxStreetExtentM), one follow-up query reads the segments of the name
+// around them. It is bounded in area, rows and time; without budget the
+// streets stay as they are.
+func (l *localSearch) connectStreets(ctx context.Context, in queryInput, found *foundStreets) error {
+	gaps := streetGaps(found.segments, found.capped)
+	if len(gaps) == 0 {
+		return nil
 	}
-	return collapseStreetSegments(segments), capped, nil
+	read, ran, err := l.readSegments(ctx, buildStreetGapQuery(in, found.segments, gaps), true)
+	if err != nil || !ran {
+		return err
+	}
+	index := make(map[int64]int, len(found.segments))
+	for i, seg := range found.segments {
+		index[seg.osmID] = i
+	}
+	for _, seg := range read {
+		if i, ok := index[seg.osmID]; ok {
+			found.segments[i].near = seg.near
+			continue
+		}
+		seg.connecting = true
+		found.segments = append(found.segments, seg)
+	}
+	return nil
+}
+
+// streetGap is an area that may hold unread segments of the street name.
+type streetGap struct {
+	name string
+	box  bbox
+}
+
+// addStreetGap adds gap to gaps: joined with an overlapping area of the name
+// up to maxStreetGapExtentM, otherwise as its own area up to maxStreetGaps.
+func addStreetGap(gaps []streetGap, gap streetGap) []streetGap {
+	for i, g := range gaps {
+		if g.name != gap.name || !g.box.overlaps(gap.box) {
+			continue
+		}
+		if joined := g.box.union(gap.box); joined.diagonalM() <= maxStreetGapExtentM {
+			gaps[i].box = joined
+			return gaps
+		}
+	}
+	if len(gaps) < maxStreetGaps {
+		gaps = append(gaps, gap)
+	}
+	return gaps
+}
+
+// streetGaps returns the areas around the streets of one of names that could
+// be parts of one street, in the order of the results and at most
+// maxStreetGaps.
+func streetGaps(segments []streetSegment, names map[string]bool) []streetGap {
+	if len(names) == 0 {
+		return nil
+	}
+	groups := groupStreetSegments(segments)
+	var roots []int
+	for i, seg := range segments {
+		if groups.root[i] == i && names[seg.result.Name] {
+			roots = append(roots, i)
+		}
+	}
+	var gaps []streetGap
+	for i, a := range roots {
+		for _, b := range roots[i+1:] {
+			name := segments[a].result.Name
+			if name != segments[b].result.Name {
+				continue
+			}
+			if box := groups.box[a].union(groups.box[b]); box.diagonalM() <= maxStreetExtentM {
+				gaps = addStreetGap(gaps, streetGap{name: name, box: box.expand(streetSegmentGapM / 2)})
+			}
+		}
+	}
+	return gaps
 }
 
 // collapseStreetSegments merges the segments of one street into one result.
@@ -810,6 +923,50 @@ func (l *localSearch) queryStreets(ctx context.Context, q builtQuery, similar bo
 // longest segment, and the distance of its nearest segment to the reference
 // point; the pin can therefore lie farther away than the listed distance.
 func collapseStreetSegments(segments []streetSegment) []Result {
+	groups := groupStreetSegments(segments)
+	slot := make(map[int]int, len(segments))
+	var results []Result
+	var longest []float64
+	for i, seg := range segments {
+		root := groups.root[i]
+		// Connecting segments follow all others, so the first segment of a
+		// street is one only if the street was not found before.
+		if segments[root].connecting {
+			continue
+		}
+		k, ok := slot[root]
+		if !ok {
+			slot[root] = len(results)
+			r := seg.result
+			r.osmID = seg.osmID
+			results = append(results, r)
+			longest = append(longest, seg.lengthM)
+			continue
+		}
+		r := &results[k]
+		r.osmID = min(r.osmID, seg.osmID)
+		if seg.lengthM > longest[k] {
+			longest[k] = seg.lengthM
+			r.Subtype, r.Lat, r.Lng = seg.result.Subtype, seg.result.Lat, seg.result.Lng
+		}
+		if d := seg.result.DistanceM; d != nil && (r.DistanceM == nil || *d < *r.DistanceM) {
+			r.DistanceM = d
+		}
+	}
+	return results
+}
+
+// streetGroups assigns segments to streets.
+type streetGroups struct {
+	// root is the index of the first segment of the street of each segment.
+	root []int
+	// box is the bounding box of a street, at the index of its first segment.
+	box []bbox
+}
+
+// groupStreetSegments joins the segments of each street by the rules of
+// collapseStreetSegments.
+func groupStreetSegments(segments []streetSegment) streetGroups {
 	index := make(map[int64]int, len(segments))
 	for i, seg := range segments {
 		index[seg.osmID] = i
@@ -852,31 +1009,10 @@ func collapseStreetSegments(segments []streetSegment) []Result {
 		}
 	}
 
-	slot := make(map[int]int, len(segments))
-	var results []Result
-	var longest []float64
-	for i, seg := range segments {
-		root := find(i)
-		k, ok := slot[root]
-		if !ok {
-			slot[root] = len(results)
-			r := seg.result
-			r.osmID = seg.osmID
-			results = append(results, r)
-			longest = append(longest, seg.lengthM)
-			continue
-		}
-		r := &results[k]
-		r.osmID = min(r.osmID, seg.osmID)
-		if seg.lengthM > longest[k] {
-			longest[k] = seg.lengthM
-			r.Subtype, r.Lat, r.Lng = seg.result.Subtype, seg.result.Lat, seg.result.Lng
-		}
-		if d := seg.result.DistanceM; d != nil && (r.DistanceM == nil || *d < *r.DistanceM) {
-			r.DistanceM = d
-		}
+	for i := range parent {
+		parent[i] = find(i)
 	}
-	return results
+	return streetGroups{root: parent, box: box}
 }
 
 func (l *localSearch) queryPlaces(ctx context.Context, q builtQuery, similar bool) ([]Result, error) {
@@ -955,7 +1091,8 @@ const maxStreetExtentM = 5000
 // rare one. The merged streets are fewer than the segments: a name with
 // many segments in one town (a long street, or a common name in a city) can
 // return fewer separate streets than exist elsewhere, and segments of one
-// street that are not all read can come back as two streets. With a
+// street that are not all read can come back as two streets (connectStreets
+// joins parts that lie close to each other). With a
 // reference point the budget goes to the nearest segments, which usually
 // belong to the one or two nearest streets of that name; the farther streets
 // of the name are then missing, which suits a search around a point. Reading
@@ -964,6 +1101,19 @@ const maxStreetExtentM = 5000
 func streetSegmentsPerName(limit int) int {
 	return min(max(4*limit, 20), 40)
 }
+
+// Bounds of the follow-up query that connects the parts of a street
+// (connectStreets).
+const (
+	// maxStreetGaps is the number of areas it reads, over all names.
+	maxStreetGaps = 8
+	// maxStreetGapExtentM bounds the diagonal of one area.
+	maxStreetGapExtentM = 2 * maxStreetExtentM
+	// maxConnectingSegments is the number of segments it reads per area.
+	maxConnectingSegments = 100
+	// maxStreetGapQueryBudget bounds its statement timeout.
+	maxStreetGapQueryBudget = 600 * time.Millisecond
+)
 
 // nearRingsDeg are the distances (degrees, planar) of the rings in which a
 // street name reads its nearest segments (streetSegmentsQuery): the nearest
@@ -1126,8 +1276,73 @@ func streetSegmentsQuery(in queryInput, a *queryArgs, area, names string) builtQ
 		parts = append(parts, ring(`NOT `+inner))
 		lateral = `SELECT * FROM (` + strings.Join(parts, "\n UNION ALL ") + `) rings LIMIT ` + segments
 	}
+	return builtQuery{sql: streetSegmentsSQL(names, lateral, pt), args: a.args, perName: perName}
+}
+
+// buildStreetGapQuery returns the segments already read for the names of
+// gaps together with up to maxConnectingSegments further segments of each
+// gap, so every segment lists all its neighbours.
+func buildStreetGapQuery(in queryInput, segments []streetSegment, gaps []streetGap) builtQuery {
+	a := &queryArgs{}
+	area := a.areaCond(in)
+	pt := a.point(in)
+
+	wanted := map[string]bool{}
+	for _, g := range gaps {
+		wanted[g.name] = true
+	}
+	var names []string
+	var kinds []int32
+	var sims []float64
+	var ids []int64
+	for _, seg := range segments {
+		name := seg.result.Name
+		if _, ok := wanted[name]; !ok {
+			continue
+		}
+		ids = append(ids, seg.osmID)
+		if wanted[name] {
+			wanted[name] = false
+			names = append(names, name)
+			kinds = append(kinds, int32(seg.result.match))
+			sims = append(sims, seg.result.Similarity)
+		}
+	}
+	known := a.add(ids) + `::bigint[]`
+	// One branch per gap with its values as parameters: only then does the
+	// planner combine the name index with the spatial index. Joined to a list
+	// of areas it reads every segment of the name.
+	branches := make([]string, len(gaps))
+	for i, g := range gaps {
+		name := a.add(g.name) + `::text`
+		branches[i] = `(SELECT osm_id, highway, geom, length_m
+	             FROM osm_ways
+	             WHERE ` + name + ` = n.name
+	               AND name IS NOT NULL AND lower(name) COLLATE "C" = lower(` + name + `) AND name = ` + name + `
+	               AND geom && ST_MakeEnvelope(` + a.add(g.box.minLng) + `::float8, ` + a.add(g.box.minLat) + `::float8, ` +
+			a.add(g.box.maxLng) + `::float8, ` + a.add(g.box.maxLat) + `::float8, 4326)
+	               AND osm_id <> ALL(` + known + `)` + area + `
+	             ORDER BY osm_id
+	             LIMIT ` + strconv.Itoa(maxConnectingSegments) + `)`
+	}
+	lateral := `SELECT osm_id, highway, geom, length_m
+	            FROM osm_ways
+	            WHERE osm_id = ANY(` + known + `) AND name = n.name
+	            UNION ALL
+	            (SELECT DISTINCT ON (osm_id) osm_id, highway, geom, length_m
+	             FROM (` + strings.Join(branches, "\n UNION ALL ") + `) gaps
+	             ORDER BY osm_id)`
+	namesSQL := `SELECT lower(name) COLLATE "C" AS lname, name, match_kind, sim
+	             FROM unnest(` + a.add(names) + `::text[], ` + a.add(kinds) + `::int[], ` + a.add(sims) + `::float8[]) AS t(name, match_kind, sim)`
+	return builtQuery{sql: streetSegmentsSQL(namesSQL, lateral, pt), args: a.args, maxTimeout: maxStreetGapQueryBudget}
+}
+
+// streetSegmentsSQL is the statement of the street queries: the segments
+// that lateral (columns osm_id, highway, geom, length_m) returns for each
+// name n of names, with their distance to pt and their neighbours.
+func streetSegmentsSQL(names, lateral, pt string) string {
 	gap := strconv.Itoa(streetSegmentGapM)
-	return builtQuery{sql: `
+	return `
 				WITH names AS (` + names + `
 				),
 				segs AS MATERIALIZED (
@@ -1144,7 +1359,7 @@ func streetSegmentsQuery(in queryInput, a *queryArgs, area, names string) builtQ
 				    ) w
 				),
 				neighbours AS (
-				    SELECT s.osm_id, array_agg(o.osm_id) AS ids
+				    SELECT s.osm_id, array_agg(o.osm_id ORDER BY o.osm_id) AS ids
 				    FROM segs s
 				    JOIN segs o ON o.lname = s.lname AND o.name = s.name AND o.osm_id < s.osm_id
 				    WHERE o.geom && s.box
@@ -1159,7 +1374,7 @@ func streetSegmentsQuery(in queryInput, a *queryArgs, area, names string) builtQ
 				       COALESCE(n.ids, '{}') AS near
 				FROM segs s
 				LEFT JOIN neighbours n ON n.osm_id = s.osm_id
-				ORDER BY s.match_kind, s.sim DESC, s.name, s.dist_m, s.osm_id`, args: a.args, perName: perName}
+				ORDER BY s.match_kind, s.sim DESC, s.name, s.dist_m, s.osm_id`
 }
 
 // placeRowsSQL selects the place rows of cond with the ranking columns
