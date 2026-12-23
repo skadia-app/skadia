@@ -99,7 +99,7 @@ export function fmtTimeFromDate(date: Date, timezone?: string | null, locale: st
 export function fmtActivityDate(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
   const opts: Intl.DateTimeFormatOptions = {
     weekday: 'long',
-    day: '2-digit',
+    day: 'numeric',
     month: 'long',
     year: 'numeric',
   }
@@ -115,7 +115,7 @@ export function fmtActivityDate(iso: string, timezone?: string | null, locale: s
 export function fmtActivityDateShort(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
   const opts: Intl.DateTimeFormatOptions = {
     weekday: 'short',
-    day: '2-digit',
+    day: 'numeric',
     month: 'short',
     year: 'numeric',
   }
