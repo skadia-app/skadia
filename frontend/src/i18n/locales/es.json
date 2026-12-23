@@ -2520,6 +2520,7 @@
       "saving": "Guardando...",
       "updated": "Ruta actualizada",
       "saveFailed": "Error al guardar",
+      "tryAgain": "Inténtalo de nuevo más tarde.",
       "errors": {
         "missingGeometry": "La ruta no tiene geometría. Primero coloca waypoints y calcula una ruta."
       }

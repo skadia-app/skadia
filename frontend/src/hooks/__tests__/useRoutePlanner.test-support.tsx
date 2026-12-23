@@ -87,7 +87,7 @@ vi.mock('@/lib/toast', async () => {
   const actual = await vi.importActual<typeof import('@/lib/toast')>('@/lib/toast')
   return {
     ...actual,
-    useToast: vi.fn().mockReturnValue({ addToast: addToastMock }),
+    useToast: vi.fn().mockReturnValue({ addToast: addToastMock, clearGroup: vi.fn() }),
   }
 })
 

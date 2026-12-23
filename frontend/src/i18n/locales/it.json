@@ -2520,6 +2520,7 @@
       "saving": "Salvataggio...",
       "updated": "Percorso aggiornato",
       "saveFailed": "Salvataggio non riuscito",
+      "tryAgain": "Riprova più tardi.",
       "errors": {
         "missingGeometry": "Il percorso non ha geometria. Imposta prima i waypoint e calcola un percorso."
       }

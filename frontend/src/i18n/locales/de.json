@@ -2520,6 +2520,7 @@
       "saving": "Speichert...",
       "updated": "Route aktualisiert",
       "saveFailed": "Fehler beim Speichern",
+      "tryAgain": "Versuche es später noch einmal.",
       "errors": {
         "missingGeometry": "Die Route hat keine Geometrie. Bitte zuerst Wegpunkte setzen und eine Strecke berechnen lassen."
       }
