@@ -6752,6 +6752,7 @@
       },
       "metrics": "Indicateurs",
       "quantity": "Champ de quantité ou de volume",
+      "removalHelp": "Les exemplaires existants conservent leurs données.",
       "rotation": "Mesure d’usure pour la rotation",
       "scope": "Catégorie",
       "scopes": "Catégories",
@@ -6771,6 +6772,16 @@
       "unknownField": "Entrée qui n’existe plus",
       "discardConfirm": "Abandonner",
       "discardCancel": "Continuer la modification",
+      "comparison": {
+        "title": "Comparaison avec le catalogue enregistré",
+        "none": "Aucune différence avec le catalogue enregistré.",
+        "new": "nouveau",
+        "changed": "modifié",
+        "removed": "sera retiré",
+        "detail": "Élément",
+        "value": "Valeur",
+        "other": "D’autres réglages de cette entrée changent."
+      },
       "fact": {
         "task": "Règle d’entretien",
         "measurement": "Mesure",
@@ -6781,6 +6792,24 @@
         "without": "sans {{positions}}",
         "when": "seulement avec {{field}} : {{values}}",
         "whenOptional": "avec {{field}} : {{values}}, possible avec {{optional}}"
+      },
+      "usage": {
+        "label": "Utilisé dans",
+        "none": "rien pour l’instant",
+        "parts_one": "{{count}} pièce",
+        "parts_other": "{{count}} pièces",
+        "equipment_one": "{{count}} équipement",
+        "equipment_other": "{{count}} équipements",
+        "templates_one": "modèle {{names}}",
+        "templates_other": "modèles {{names}}",
+        "types_one": "type {{names}}",
+        "types_other": "types {{names}}"
+      },
+      "effect": {
+        "templates": "Un modèle définit les positions d’un équipement ou d’un ensemble. Les modifications s’appliquent quand tu l’utilises à partir de maintenant. L’équipement existant garde sa structure jusqu’à ce que tu modifies ses informations.",
+        "componentTypes": "Les champs et valeurs par défaut s’appliquent aux nouvelles pièces. Les suggestions d’entretien, mesures, icône et termes de recherche valent aussi pour les pièces existantes. Les informations saisies et les tâches créées restent.",
+        "gearTypes": "Les valeurs par défaut s’appliquent au nouvel équipement. Tu peux aussi remplir les nouveaux champs pour l’équipement existant. Les informations saisies restent.",
+        "attributes": "Plusieurs types peuvent utiliser le même champ. Les modifications s’appliquent partout où tu le remplis à partir de maintenant. Les valeurs déjà saisies gardent leur nom et leur unité."
       }
     },
     "costs": {

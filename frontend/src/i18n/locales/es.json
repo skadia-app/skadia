@@ -6752,6 +6752,7 @@
       },
       "metrics": "Métricas",
       "quantity": "Campo de cantidad o volumen",
+      "removalHelp": "Los ejemplares existentes conservan sus datos.",
       "rotation": "Medida de desgaste para la rotación",
       "scope": "Categoría",
       "scopes": "Categorías",
@@ -6771,6 +6772,16 @@
       "unknownField": "Entrada que ya no existe",
       "discardConfirm": "Descartar",
       "discardCancel": "Seguir editando",
+      "comparison": {
+        "title": "Comparación con el catálogo guardado",
+        "none": "No hay diferencias con el catálogo guardado.",
+        "new": "nuevo",
+        "changed": "modificado",
+        "removed": "se eliminará",
+        "detail": "Dato",
+        "value": "Valor",
+        "other": "Cambian otros ajustes de esta entrada."
+      },
       "fact": {
         "task": "Regla de mantenimiento",
         "measurement": "Medición",
@@ -6781,6 +6792,24 @@
         "without": "sin {{positions}}",
         "when": "solo con {{field}}: {{values}}",
         "whenOptional": "con {{field}}: {{values}}, posible con {{optional}}"
+      },
+      "usage": {
+        "label": "Se usa en",
+        "none": "nada todavía",
+        "parts_one": "{{count}} pieza",
+        "parts_other": "{{count}} piezas",
+        "equipment_one": "{{count}} equipamiento",
+        "equipment_other": "{{count}} equipamientos",
+        "templates_one": "plantilla {{names}}",
+        "templates_other": "plantillas {{names}}",
+        "types_one": "tipo {{names}}",
+        "types_other": "tipos {{names}}"
+      },
+      "effect": {
+        "templates": "Una plantilla fija las posiciones de un equipamiento o un conjunto. Los cambios se aplican cuando la uses a partir de ahora. El equipamiento existente conserva su estructura hasta que edites sus datos.",
+        "componentTypes": "Los campos y valores predeterminados se aplican a piezas nuevas. Las sugerencias de mantenimiento, mediciones, icono y términos de búsqueda valen también para las existentes. Los datos registrados y las tareas creadas se conservan.",
+        "gearTypes": "Los valores predeterminados se aplican al equipamiento nuevo. También puedes rellenar los campos nuevos en el existente. Los datos registrados se conservan.",
+        "attributes": "Varios tipos pueden usar el mismo campo. Los cambios se aplican donde lo rellenes a partir de ahora. Los valores ya registrados conservan su nombre y unidad."
       }
     },
     "costs": {

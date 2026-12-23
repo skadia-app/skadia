@@ -6752,6 +6752,7 @@
       },
       "metrics": "Metriche",
       "quantity": "Campo per quantità o volume",
+      "removalHelp": "Gli elementi esistenti conservano i dati registrati.",
       "rotation": "Misura di usura per la rotazione",
       "scope": "Categoria",
       "scopes": "Categorie",
@@ -6771,6 +6772,16 @@
       "unknownField": "Voce non più esistente",
       "discardConfirm": "Scarta",
       "discardCancel": "Continua a modificare",
+      "comparison": {
+        "title": "Confronto con il catalogo salvato",
+        "none": "Nessuna differenza rispetto al catalogo salvato.",
+        "new": "nuovo",
+        "changed": "modificato",
+        "removed": "verrà rimosso",
+        "detail": "Voce",
+        "value": "Valore",
+        "other": "Cambiano altre impostazioni di questa voce."
+      },
       "fact": {
         "task": "Regola di manutenzione",
         "measurement": "Misurazione",
@@ -6781,6 +6792,24 @@
         "without": "senza {{positions}}",
         "when": "solo con {{field}}: {{values}}",
         "whenOptional": "con {{field}}: {{values}}, possibile con {{optional}}"
+      },
+      "usage": {
+        "label": "Usato in",
+        "none": "ancora nulla",
+        "parts_one": "{{count}} componente",
+        "parts_other": "{{count}} componenti",
+        "equipment_one": "{{count}} attrezzatura",
+        "equipment_other": "{{count}} attrezzature",
+        "templates_one": "modello {{names}}",
+        "templates_other": "modelli {{names}}",
+        "types_one": "tipo {{names}}",
+        "types_other": "tipi {{names}}"
+      },
+      "effect": {
+        "templates": "Un modello stabilisce le posizioni di un’attrezzatura o di un gruppo. Le modifiche valgono quando lo usi da ora in poi. L’attrezzatura esistente mantiene la sua struttura finché non ne modifichi i dati.",
+        "componentTypes": "Campi e valori predefiniti valgono per i nuovi componenti. Suggerimenti di manutenzione, misurazioni, simbolo e termini di ricerca valgono anche per quelli esistenti. I dati registrati e le attività create restano.",
+        "gearTypes": "I valori predefiniti valgono per la nuova attrezzatura. Puoi compilare i nuovi campi anche per quella esistente. I dati registrati restano.",
+        "attributes": "Più tipi possono usare lo stesso campo. Le modifiche valgono ovunque lo compili da ora in poi. I valori già registrati mantengono nome e unità."
       }
     },
     "costs": {

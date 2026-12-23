@@ -6752,6 +6752,7 @@
       },
       "metrics": "Metrics",
       "quantity": "Quantity or volume field",
+      "removalHelp": "Existing items keep their recorded details.",
       "rotation": "Wear measure for rotation",
       "scope": "Category",
       "scopes": "Categories",
@@ -6771,6 +6772,16 @@
       "unknownField": "Entry that no longer exists",
       "discardConfirm": "Discard",
       "discardCancel": "Keep editing",
+      "comparison": {
+        "title": "Comparison with the saved catalog",
+        "none": "There are no differences from the saved catalog.",
+        "new": "new",
+        "changed": "changed",
+        "removed": "will be removed",
+        "detail": "Detail",
+        "value": "Value",
+        "other": "Other settings of this entry change."
+      },
       "fact": {
         "task": "Maintenance rule",
         "measurement": "Measurement",
@@ -6781,6 +6792,24 @@
         "without": "without {{positions}}",
         "when": "only with {{field}}: {{values}}",
         "whenOptional": "with {{field}}: {{values}}, possible with {{optional}}"
+      },
+      "usage": {
+        "label": "Used in",
+        "none": "nothing yet",
+        "parts_one": "{{count}} part",
+        "parts_other": "{{count}} parts",
+        "equipment_one": "{{count}} piece of equipment",
+        "equipment_other": "{{count}} pieces of equipment",
+        "templates_one": "template {{names}}",
+        "templates_other": "templates {{names}}",
+        "types_one": "type {{names}}",
+        "types_other": "types {{names}}"
+      },
+      "effect": {
+        "templates": "A template sets the positions of equipment or an assembly. Changes apply when you use it from now on. Existing equipment keeps its setup until you edit its details.",
+        "componentTypes": "Fields and default values apply to new parts. Maintenance suggestions, measurements, icon and search terms also apply to existing ones. Recorded details and maintenance tasks you created stay.",
+        "gearTypes": "Default values apply to new equipment. You can also fill in new fields for existing equipment. Recorded details stay.",
+        "attributes": "Several types can use the same field. Changes apply wherever you fill it in from now on. Values already recorded keep their name and unit."
       }
     },
     "costs": {

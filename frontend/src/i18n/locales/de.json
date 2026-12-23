@@ -6752,6 +6752,7 @@
       },
       "metrics": "Kennzahlen",
       "quantity": "Feld für Stückzahl oder Volumen",
+      "removalHelp": "Bestehende Exemplare behalten ihre bisherigen Angaben.",
       "rotation": "Verschleißmessung für Rotation",
       "scope": "Bereich",
       "scopes": "Bereiche",
@@ -6771,6 +6772,16 @@
       "unknownField": "Nicht mehr vorhandener Eintrag",
       "discardConfirm": "Verwerfen",
       "discardCancel": "Weiter bearbeiten",
+      "comparison": {
+        "title": "Vergleich mit dem gespeicherten Katalog",
+        "none": "Es gibt keine Unterschiede zum gespeicherten Katalog.",
+        "new": "neu",
+        "changed": "geändert",
+        "removed": "wird entfernt",
+        "detail": "Angabe",
+        "value": "Wert",
+        "other": "Weitere Einstellungen dieses Eintrags ändern sich."
+      },
       "fact": {
         "task": "Wartungsregel",
         "measurement": "Messvorgabe",
@@ -6781,6 +6792,24 @@
         "without": "ohne {{positions}}",
         "when": "nur bei {{field}}: {{values}}",
         "whenOptional": "bei {{field}}: {{values}}, möglich bei {{optional}}"
+      },
+      "usage": {
+        "label": "Verwendet in",
+        "none": "bisher nirgends",
+        "parts_one": "{{count}} Teil",
+        "parts_other": "{{count}} Teilen",
+        "equipment_one": "{{count}} Ausrüstung",
+        "equipment_other": "{{count}} Ausrüstungen",
+        "templates_one": "Vorlage {{names}}",
+        "templates_other": "Vorlagen {{names}}",
+        "types_one": "Typ {{names}}",
+        "types_other": "Typen {{names}}"
+      },
+      "effect": {
+        "templates": "Eine Vorlage gibt die Positionen einer Ausrüstung oder Baugruppe vor. Änderungen gelten, wenn du sie ab jetzt anwendest. Schon angelegte Ausrüstung behält ihren Aufbau, bis du ihre Angaben bearbeitest.",
+        "componentTypes": "Felder und Vorgabewerte gelten für neue Teile. Wartungsvorschläge, Messvorgaben, Symbol und Suchbegriffe gelten auch für vorhandene. Erfasste Angaben und angelegte Wartungsaufgaben bleiben.",
+        "gearTypes": "Vorgabewerte gelten für neue Ausrüstung. Neue Felder kannst du auch bei vorhandener ausfüllen. Erfasste Angaben bleiben.",
+        "attributes": "Mehrere Typen können dasselbe Feld nutzen. Änderungen gelten überall, wo du es ab jetzt ausfüllst. Schon erfasste Werte behalten ihren Namen und ihre Einheit."
       }
     },
     "costs": {
