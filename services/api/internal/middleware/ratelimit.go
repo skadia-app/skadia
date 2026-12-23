@@ -27,6 +27,16 @@ var rateLimitCapacityWarned atomic.Bool
 type RateLimiter struct {
 	limiters sync.Map // map[string]*limiterEntry
 	size     atomic.Int64
+	// clock returns the current time; nil means time.Now. Tests set it so that
+	// no tokens are refilled while they use up a burst.
+	clock func() time.Time
+}
+
+func (rl *RateLimiter) now() time.Time {
+	if rl.clock != nil {
+		return rl.clock()
+	}
+	return time.Now()
 }
 
 type limiterEntry struct {
@@ -46,11 +56,12 @@ func NewRateLimiter(ctx context.Context) *RateLimiter {
 
 // Allow checks if a request from the given key is allowed.
 func (rl *RateLimiter) Allow(key string, rps float64, burst int) bool {
+	now := rl.now()
 	// Fast path: key already exists.
 	if entry, ok := rl.limiters.Load(key); ok {
 		e := entry.(*limiterEntry)
-		e.lastSeen.Store(time.Now().UnixNano())
-		return e.limiter.Allow()
+		e.lastSeen.Store(now.UnixNano())
+		return e.limiter.AllowN(now, 1)
 	}
 
 	// Cap map size to prevent memory exhaustion under attack.
@@ -65,14 +76,14 @@ func (rl *RateLimiter) Allow(key string, rps float64, burst int) bool {
 	newEntry := &limiterEntry{
 		limiter: rate.NewLimiter(rate.Limit(rps), burst),
 	}
-	newEntry.lastSeen.Store(time.Now().UnixNano())
+	newEntry.lastSeen.Store(now.UnixNano())
 	actual, loaded := rl.limiters.LoadOrStore(key, newEntry)
 	e := actual.(*limiterEntry)
-	e.lastSeen.Store(time.Now().UnixNano())
+	e.lastSeen.Store(now.UnixNano())
 	if !loaded {
 		rl.size.Add(1)
 	}
-	return e.limiter.Allow()
+	return e.limiter.AllowN(now, 1)
 }
 
 // IsLimited checks whether key currently has fewer than 1.0 tokens available
@@ -86,7 +97,7 @@ func (rl *RateLimiter) IsLimited(key string) bool {
 		return false
 	}
 	e := entry.(*limiterEntry)
-	return e.limiter.Tokens() < 1.0
+	return e.limiter.TokensAt(rl.now()) < 1.0
 }
 
 // Invalidate removes the rate limiter entry for key, forcing the next request
@@ -105,20 +116,26 @@ func (rl *RateLimiter) Invalidate(key string) {
 	}
 }
 
+// removeIdle drops the entries that nobody used for longer than maxAge.
+func (rl *RateLimiter) removeIdle(maxAge time.Duration) {
+	now := rl.now()
+	rl.limiters.Range(func(key, value any) bool {
+		e := value.(*limiterEntry)
+		if now.Sub(time.Unix(0, e.lastSeen.Load())) > maxAge {
+			rl.limiters.Delete(key)
+			rl.size.Add(-1)
+		}
+		return true
+	})
+}
+
 func (rl *RateLimiter) cleanup(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			rl.limiters.Range(func(key, value any) bool {
-				e := value.(*limiterEntry)
-				if time.Since(time.Unix(0, e.lastSeen.Load())) > interval {
-					rl.limiters.Delete(key)
-					rl.size.Add(-1)
-				}
-				return true
-			})
+			rl.removeIdle(interval)
 			rateLimitCapacityWarned.Store(false)
 		case <-ctx.Done():
 			return

@@ -7,7 +7,7 @@ import (
 )
 
 func TestRateLimiter_Allow(t *testing.T) {
-	rl := &RateLimiter{} // no cleanup goroutine in tests
+	rl := NewStoppedRateLimiter()
 
 	// Burst of 3: first three calls must succeed
 	for i := range 3 {
@@ -28,7 +28,7 @@ func TestRateLimiter_Allow(t *testing.T) {
 }
 
 func TestRateLimiter_DifferentKeysIndependent(t *testing.T) {
-	rl := &RateLimiter{}
+	rl := NewStoppedRateLimiter()
 
 	// Exhaust key "a"
 	for range 2 {
@@ -44,30 +44,24 @@ func TestRateLimiter_DifferentKeysIndependent(t *testing.T) {
 	}
 }
 
-func TestRateLimiter_CleanupRemovesStaleEntries(t *testing.T) {
-	rl := &RateLimiter{}
+func TestRateLimiter_RemovesOnlyIdleEntries(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	rl := &RateLimiter{clock: func() time.Time { return now }}
+	rl.Allow("idle", 1, 5)
+	now = now.Add(time.Minute)
+	rl.Allow("recent", 1, 5)
+	now = now.Add(15 * time.Minute)
 
-	// Seed an entry
-	rl.Allow("stale", 1, 5)
+	rl.removeIdle(15 * time.Minute)
 
-	// Manually age the entry beyond the cleanup interval
-	if entry, ok := rl.limiters.Load("stale"); ok {
-		e := entry.(*limiterEntry)
-		e.lastSeen.Store(time.Now().Add(-20 * time.Minute).UnixNano())
+	if _, ok := rl.limiters.Load("idle"); ok {
+		t.Error("entry unused for 16 minutes was kept")
 	}
-
-	// Run cleanup with 15-minute interval — the stale entry should be removed
-	rl.limiters.Range(func(key, value any) bool {
-		e := value.(*limiterEntry)
-		if time.Since(time.Unix(0, e.lastSeen.Load())) > 15*time.Minute {
-			rl.limiters.Delete(key)
-			rl.size.Add(-1)
-		}
-		return true
-	})
-
-	if _, ok := rl.limiters.Load("stale"); ok {
-		t.Fatal("expected stale entry to be removed after cleanup")
+	if _, ok := rl.limiters.Load("recent"); !ok {
+		t.Error("entry unused for exactly 15 minutes was removed")
+	}
+	if got := rl.size.Load(); got != 1 {
+		t.Errorf("size = %d, want 1", got)
 	}
 }
 
@@ -138,5 +132,24 @@ func TestNormalizeIPForRateLimit(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("normalizeIPForRateLimit(%q) = %q, want %q", tt.input, got, tt.want)
 		}
+	}
+}
+
+// Tokens come back with the clock of the limiter.
+func TestRateLimiter_RefillFollowsClock(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	rl := &RateLimiter{clock: func() time.Time { return now }}
+	for i := range 2 {
+		if !rl.Allow("k", 5, 2) {
+			t.Fatalf("request %d of the burst refused", i+1)
+		}
+	}
+	now = now.Add(199 * time.Millisecond)
+	if rl.Allow("k", 5, 2) || !rl.IsLimited("k") {
+		t.Fatal("request allowed before a token was refilled")
+	}
+	now = now.Add(time.Millisecond)
+	if rl.IsLimited("k") || !rl.Allow("k", 5, 2) {
+		t.Fatal("request refused after a token was refilled")
 	}
 }
