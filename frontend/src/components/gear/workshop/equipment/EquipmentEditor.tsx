@@ -1,13 +1,14 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Gear } from '@/api/types'
+import type { Gear, GearStatus } from '@/api/types'
 import type { WorkshopLink } from '@/api/workshop'
 import GearForm from '@/components/GearForm'
 import GearGeometryTab from '@/components/gear/GearGeometryTab'
 import GearSportsTab from '@/components/gear/GearSportsTab'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { FormActions, secondaryClass, inputClass, mutedClass } from '../controls'
+import { partStatusLabels } from '../partPresentation'
+import { FormActions, secondaryClass, fieldClass, inputClass, mutedClass } from '../controls'
 import { EquipmentOpeningFields, openingValues, type OpeningDraft } from './EquipmentOpeningFields'
 import {
   effectiveEquipment,
@@ -16,6 +17,7 @@ import {
   equipmentGeometryItem,
   equipmentOpeningChanges,
   equipmentSportsChanges,
+  equipmentStatusChanges,
   geometryBindings,
   supportsEquipmentIdentity,
 } from './equipmentModel'
@@ -24,6 +26,8 @@ import { IdentityCodeFields, LinksEditor } from '../IdentityExtras'
 import { identityCodeKeys, identityCodesFor } from '../identityCodes'
 import { WorkshopDialog } from '../WorkshopDialog'
 import { withRecorded } from '../editor/catalog'
+
+const states = ['active', 'stored', 'retired'] as const
 
 /** Shows an error above the form when it appears, wherever the form is scrolled to. */
 const reveal = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: 'nearest' })
@@ -41,10 +45,12 @@ function EquipmentEditorDialog({
   intent,
   gear,
   row,
+  status,
   at,
   anchor,
   beforeId,
   zone,
+  mounted,
   renderTime,
   onReview,
   onClose,
@@ -52,12 +58,15 @@ function EquipmentEditorDialog({
 }: EquipmentEditorProps) {
   const { t } = useTranslation()
   const units = useUnitFormatters().options.units
+  const mountedChoice = useId()
   const schema = useGearSchema()
   const evidence = { gear, row }
   const item = effectiveEquipment(evidence)
   const time = { at: at ?? '', anchor, beforeId }
   const [error, setError] = useState<EquipmentError>()
   const [openings, setOpenings] = useState<OpeningDraft>({})
+  const [nextStatus, setNextStatus] = useState<GearStatus>(status ?? item?.status ?? 'active')
+  const [store, setStore] = useState(false)
   const [geometry, setGeometry] = useState<Record<string, unknown>>({})
   // Codes and links are kept here: the shared gear form knows neither.
   const [codes, setCodes] = useState<Record<string, unknown>>(() =>
@@ -66,6 +75,7 @@ function EquipmentEditorDialog({
     ),
   )
   const [links, setLinks] = useState<WorkshopLink[]>(() => row?.identity?.links ?? row?.links ?? [])
+  const leftOn = nextStatus === 'retired' ? (mounted?.parts ?? []) : []
   const values = openingValues(openings, units)
   const identityEditor = intent === 'edit' || intent === 'sports' || intent === 'geometry'
   const requiresClassification = identityEditor && !supportsEquipmentIdentity(evidence)
@@ -202,6 +212,56 @@ function EquipmentEditorDialog({
             ) : (
               <p>{t('workshop.equipment.noGeometry')}</p>
             ))}
+          {intent === 'status' && item && (
+            <form
+              className="space-y-4"
+              onSubmit={event =>
+                submitForm(event, () =>
+                  onReview(equipmentStatusChanges(evidence, nextStatus, time, store ? leftOn : [])),
+                )
+              }
+            >
+              <label className={fieldClass}>
+                {t('workshop.equipment.status.label')}
+                <select
+                  className={inputClass}
+                  value={nextStatus}
+                  onChange={event => setNextStatus(event.target.value as GearStatus)}
+                >
+                  {states.map(state => (
+                    <option key={state} value={state}>
+                      {t(partStatusLabels[state])}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {leftOn.length > 0 && (
+                <fieldset className="space-y-1.5 text-sm">
+                  <legend className="mb-1 font-medium">
+                    {t('workshop.equipment.status.mounted', { count: leftOn.length })}
+                  </legend>
+                  {[false, true].map(choice => (
+                    <label key={String(choice)} className="flex cursor-pointer items-start gap-2">
+                      <input
+                        type="radio"
+                        name={mountedChoice}
+                        className="mt-0.5 accent-accent-DEFAULT"
+                        checked={store === choice}
+                        onChange={() => setStore(choice)}
+                      />
+                      <span>
+                        {t(`workshop.equipment.status.${choice ? 'store' : 'keep'}`)}
+                        {choice && (
+                          <span className={`block ${mutedClass}`}>{t('workshop.equipment.status.storeHelp')}</span>
+                        )}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {actions(nextStatus === 'retired' && mounted?.pending ? t('workshop.editor.errors.loading') : undefined)}
+            </form>
+          )}
           {intent === 'opening' && (
             <form
               className="space-y-4"

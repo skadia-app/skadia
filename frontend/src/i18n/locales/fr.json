@@ -8527,6 +8527,12 @@
       "rawType": "Type précédent : {{type}}. Sélectionne un type disponible pour enregistrer les modifications.",
       "noGeometry": "Ce type ne possède aucun champ de géométrie.",
       "status": {
+        "label": "Statut à partir de la date sélectionnée",
+        "mounted_one": "{{count}} pièce est encore montée",
+        "mounted_other": "{{count}} pièces sont encore montées",
+        "keep": "Laisser monté",
+        "store": "Tout mettre en stock",
+        "storeHelp": "Les ensembles comme les roues restent assemblés.",
         "stays_one": "{{count}} pièce reste montée.",
         "stays_other": "{{count}} pièces restent montées."
       },

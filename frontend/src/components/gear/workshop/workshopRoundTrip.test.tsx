@@ -632,6 +632,31 @@ describe('equipment round trips', () => {
     expect(persisted()).toEqual(['Reiserad|active|-'])
     expect(operations()[0]).toContain('"legacy.field":"retained"')
   })
+
+  it('retires equipment and shows the state after a reload', async () => {
+    connect({ a: { rows: [stored] } })
+    const editor = mount(
+      <Page
+        editor={({ start }) => (
+          <EquipmentEditor
+            intent="status"
+            status="retired"
+            at={at}
+            row={stored}
+            onClose={vi.fn()}
+            onReview={changes => start(changes, () => {})}
+          />
+        )}
+      />,
+    )
+    await screen.findByRole('list', { name: 'Persisted' })
+    fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual(['Tourenrad|retired|-'])
+  })
 })
 
 describe('personal catalog round trips', () => {

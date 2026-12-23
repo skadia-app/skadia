@@ -8527,6 +8527,12 @@
       "rawType": "Previous type: {{type}}. Select an available type to save the changes.",
       "noGeometry": "There are no geometry fields for this type.",
       "status": {
+        "label": "Status from the selected time",
+        "mounted_one": "{{count}} part is still mounted",
+        "mounted_other": "{{count}} parts are still mounted",
+        "keep": "Leave mounted",
+        "store": "Put all into storage",
+        "storeHelp": "Assemblies such as wheels stay together.",
         "stays_one": "{{count}} part stays mounted.",
         "stays_other": "{{count}} parts stay mounted."
       },

@@ -8527,6 +8527,12 @@
       "rawType": "Bisheriger Typ: {{type}}. Wähle einen verfügbaren Typ, um die Änderungen zu speichern.",
       "noGeometry": "Für diesen Typ sind keine Geometriefelder hinterlegt.",
       "status": {
+        "label": "Status ab dem gewählten Zeitpunkt",
+        "mounted_one": "{{count}} Teil ist noch montiert",
+        "mounted_other": "{{count}} Teile sind noch montiert",
+        "keep": "Montiert lassen",
+        "store": "Alle einlagern",
+        "storeHelp": "Baugruppen wie Laufräder bleiben zusammen.",
         "stays_one": "{{count}} Teil bleibt montiert.",
         "stays_other": "{{count}} Teile bleiben montiert."
       },

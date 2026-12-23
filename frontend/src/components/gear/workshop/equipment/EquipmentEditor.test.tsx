@@ -197,6 +197,32 @@ it('preserves canonical geometry keys and can explicitly clear the sports list',
   ])
 })
 
+it('says how many parts stay on retired equipment and stores them on request', () => {
+  const onReview = vi.fn()
+  const place = { ...where, state: 'mounted' as const, gearId: target.id }
+  const part = (id: string, parentId?: string): WorkshopRow => ({
+    ...row,
+    target: { kind: 'part', id },
+    at: { ...place, parentId },
+  })
+  const mounted = { parts: [part('wheel'), part('tire', 'wheel'), part('saddle')], pending: false }
+  const props = { row, at, mounted, onReview, onClose: vi.fn() }
+  show(<EquipmentEditor intent="status" {...props} status="retired" />)
+  expect(screen.getByRole('group', { name: '3 Teile sind noch montiert' })).toBeInTheDocument()
+  const review = () => fireEvent.click(screen.getByRole('button', { name: 'Änderungen prüfen' }))
+  review()
+  expect(onReview.mock.lastCall?.[0]).toMatchObject([{ kind: 'status', data: { state: 'retired' } }])
+  fireEvent.click(screen.getByRole('radio', { name: /Alle einlagern/ }))
+  review()
+  // The tire stays on its wheel.
+  expect(onReview.mock.lastCall?.[0]).toMatchObject([
+    { kind: 'move', data: { moves: [{ partId: 'wheel' }, { partId: 'saddle' }] } },
+    { kind: 'status', data: { state: 'retired' } },
+  ])
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'stored' } })
+  expect(screen.queryByRole('radio')).toBeNull()
+})
+
 it('records the model year and links of equipment with its identity', () => {
   const onReview = vi.fn()
   const linked = {

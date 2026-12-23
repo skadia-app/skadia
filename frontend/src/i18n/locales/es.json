@@ -8527,6 +8527,12 @@
       "rawType": "Tipo anterior: {{type}}. Selecciona un tipo disponible para guardar los cambios.",
       "noGeometry": "Este tipo no tiene campos de geometría.",
       "status": {
+        "label": "Estado desde el momento seleccionado",
+        "mounted_one": "{{count}} pieza sigue montada",
+        "mounted_other": "{{count}} piezas siguen montadas",
+        "keep": "Dejar montado",
+        "store": "Guardar todo en el almacén",
+        "storeHelp": "Los conjuntos, como las ruedas, permanecen unidos.",
         "stays_one": "{{count}} pieza sigue montada.",
         "stays_other": "{{count}} piezas siguen montadas."
       },
