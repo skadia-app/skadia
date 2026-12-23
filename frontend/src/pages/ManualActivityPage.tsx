@@ -6,6 +6,7 @@ import { createManualActivity } from '@/api/manualActivity'
 import { fetchGear } from '@/api/gear'
 import { gearAssignmentBlock, type GearAssignmentBlock } from '@/api/workshopGuard'
 import GearAssignmentBlocked from '@/components/activity/GearAssignmentBlocked'
+import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
 import { fetchTags } from '@/api/tags'
 import { CATEGORIES, SPORT_DEFS, manualActivitySportOptions } from '@/lib/sportTaxonomy'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
@@ -92,6 +93,7 @@ export default function ManualActivityPage() {
     queryKey: ['gear', 'active'],
     queryFn: () => fetchGear('active'),
   })
+  const nameDetails = useDuplicateNameDetails(gearList, gearList)
 
   const { data: tagList = [] } = useQuery<Tag[]>({
     queryKey: ['tags'],
@@ -511,7 +513,7 @@ export default function ManualActivityPage() {
                 <option value="">{t('manualActivity.none')}</option>
                 {gearList.map(gear => (
                   <option key={gear.id} value={gear.id}>
-                    {gear.name}
+                    {[gear.name, nameDetails.get(gear.id)].filter(Boolean).join(' · ')}
                   </option>
                 ))}
               </select>

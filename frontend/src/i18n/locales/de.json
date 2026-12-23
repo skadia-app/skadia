@@ -6587,6 +6587,11 @@
       },
       "decimalReading": "Gelesen als {{value}}"
     },
+    "names": {
+      "purchased": "gekauft {{date}}",
+      "created": "angelegt {{date}}",
+      "ordinal": "Nr. {{index}}"
+    },
     "identity": {
       "gtin": "EAN/GTIN",
       "partNumber": "Herstellerteilenummer",

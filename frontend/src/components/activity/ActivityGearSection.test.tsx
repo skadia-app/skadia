@@ -71,6 +71,31 @@ describe('ActivityGearSection', () => {
     )
   })
 
+  it('tells equipment of the same name apart, assigned or on offer', async () => {
+    const pair = (id: string, purchased_at: string) => ({
+      id,
+      name: 'Laufschuh Zwilling',
+      type: 'shoes.running',
+      is_retired: false,
+      purchased_at,
+    })
+    fetchGear.mockResolvedValue([pair('one', '2026-03-01'), pair('two', '2026-05-01')])
+    const assignment = {
+      id: 'assignment-1',
+      gear_id: 'one',
+      gear_name: 'Laufschuh Zwilling',
+      gear_type: 'shoes.running',
+      role_key: 'primary',
+      role_label: '',
+    }
+    render(<ActivityGearSection activityId="activity-1" assignments={[assignment]} />, {
+      wrapper: wrapper(new QueryClient({ defaultOptions: { queries: { retry: false } } })),
+    })
+    expect(await screen.findByRole('link', { name: /Laufschuh Zwilling · gekauft/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    expect(await screen.findByRole('option', { name: /Laufschuh Zwilling · gekauft/ })).toBeInTheDocument()
+  })
+
   it('surfaces failed assignment mutations instead of silently resetting the selector', async () => {
     addActivityGearAssignment.mockRejectedValue(new ApiError(404, 'not found'))
     const { user } = renderSection()

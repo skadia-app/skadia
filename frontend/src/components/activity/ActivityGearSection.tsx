@@ -18,6 +18,7 @@ import {
   gearTypeLabel as schemaGearTypeLabel,
 } from '@/lib/gearSchemaHelpers'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
+import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
 import { invalidateGearReads } from '@/lib/queryKeys'
 
 interface ActivityGearSectionProps {
@@ -79,6 +80,10 @@ export default function ActivityGearSection({
         { key: 'other', label: t('activityGear.otherGear'), gear: groupedGear.other },
       ].filter(group => group.gear.length > 0)
     : []
+
+  // Two pieces of equipment with one name stay apart by model, date or order.
+  const nameDetails = useDuplicateNameDetails(gearList ?? [], gearList ?? [])
+  const fullName = (id: string, name: string) => [name, nameDetails.get(id)].filter(Boolean).join(' · ')
 
   const refreshActivity = async () => {
     const updated = await fetchActivity(activityId)
@@ -153,7 +158,7 @@ export default function ActivityGearSection({
 
   const gearOption = (gear: (typeof availableGear)[number]) => (
     <option key={gear.id} value={gear.id}>
-      {gear.name} ({gearTypeLabel(gear.type, language)})
+      {fullName(gear.id, gear.name)} ({gearTypeLabel(gear.type, language)})
     </option>
   )
 
@@ -178,49 +183,52 @@ export default function ActivityGearSection({
             <div className="py-1 text-sm text-neutral-500 dark:text-neutral-400">{t('activityGear.none')}</div>
           )}
 
-          {assignments.map(assignment => (
-            <div
-              key={assignment.id}
-              className="min-w-0 rounded-md px-0.5 py-1 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800"
-            >
-              <Link
-                to={`/gear/${assignment.gear_id}?${new URLSearchParams({ activity: activityId })}`}
-                title={assignment.gear_name}
-                className="block wrap-anywhere font-medium text-neutral-800 hover:text-accent-DEFAULT dark:text-neutral-100 dark:hover:text-accent-DEFAULT"
+          {assignments.map(assignment => {
+            const name = fullName(assignment.gear_id, assignment.gear_name)
+            return (
+              <div
+                key={assignment.id}
+                className="min-w-0 rounded-md px-0.5 py-1 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800"
               >
-                {assignment.gear_name}
-              </Link>
-              <div className="flex items-center justify-between gap-1">
-                <span className="wrap-anywhere text-xs text-neutral-500 dark:text-neutral-400">
-                  {assignmentRoleLabel(getActiveSchema(), assignment.role_key, language) ||
-                    assignment.role_label ||
-                    gearTypeLabel(assignment.gear_type, language)}
-                </span>
-                {assignment.gear_id !== primaryGearId &&
-                  gearTypeDefaultsToPrimary(getActiveSchema(), assignment.gear_type) && (
-                    <button
-                      type="button"
-                      onClick={() => primaryMut.mutate(assignment.gear_id)}
-                      disabled={busy}
-                      className="ml-auto shrink-0 cursor-pointer text-xs text-accent-DEFAULT hover:underline disabled:opacity-50"
-                      aria-label={t('activityGear.makePrimaryFor', { name: assignment.gear_name })}
-                    >
-                      {t('activityGear.makePrimary')}
-                    </button>
-                  )}
-                <button
-                  type="button"
-                  onClick={() => removeMut.mutate(assignment.id)}
-                  disabled={busy}
-                  className="size-6 shrink-0 cursor-pointer rounded text-neutral-500 hover:text-red-600 disabled:opacity-40 dark:text-neutral-400 dark:hover:text-red-400"
-                  title={t('activityGear.remove', { name: assignment.gear_name })}
-                  aria-label={t('activityGear.remove', { name: assignment.gear_name })}
+                <Link
+                  to={`/gear/${assignment.gear_id}?${new URLSearchParams({ activity: activityId })}`}
+                  title={name}
+                  className="block wrap-anywhere font-medium text-neutral-800 hover:text-accent-DEFAULT dark:text-neutral-100 dark:hover:text-accent-DEFAULT"
                 >
-                  &times;
-                </button>
+                  {name}
+                </Link>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="wrap-anywhere text-xs text-neutral-500 dark:text-neutral-400">
+                    {assignmentRoleLabel(getActiveSchema(), assignment.role_key, language) ||
+                      assignment.role_label ||
+                      gearTypeLabel(assignment.gear_type, language)}
+                  </span>
+                  {assignment.gear_id !== primaryGearId &&
+                    gearTypeDefaultsToPrimary(getActiveSchema(), assignment.gear_type) && (
+                      <button
+                        type="button"
+                        onClick={() => primaryMut.mutate(assignment.gear_id)}
+                        disabled={busy}
+                        className="ml-auto shrink-0 cursor-pointer text-xs text-accent-DEFAULT hover:underline disabled:opacity-50"
+                        aria-label={t('activityGear.makePrimaryFor', { name })}
+                      >
+                        {t('activityGear.makePrimary')}
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => removeMut.mutate(assignment.id)}
+                    disabled={busy}
+                    className="size-6 shrink-0 cursor-pointer rounded text-neutral-500 hover:text-red-600 disabled:opacity-40 dark:text-neutral-400 dark:hover:text-red-400"
+                    title={t('activityGear.remove', { name })}
+                    aria-label={t('activityGear.remove', { name })}
+                  >
+                    &times;
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
 
           {adding && (
             <select
