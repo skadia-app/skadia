@@ -33,17 +33,17 @@ func (tx *liftCleanupTestTx) Exec(_ context.Context, sql string, args ...any) (p
 func TestCleanupLiftDetectionTxOrderAndErrors(t *testing.T) {
 	failure := errors.New("synthetic failure")
 	for _, bothOff := range []bool{false, true} {
-		labels := []string{"delete candidates", "null-out rejected audit segment_effort_id", "delete lift segment_efforts"}
+		labels := []string{"lock privacy zones", "lock segment effort replacement", "delete candidates", "null-out rejected audit segment_effort_id", "delete lift segment_efforts"}
 		prefix := "enrichStreamLifts: "
 		if bothOff {
 			prefix += "both-off "
-			labels[1] = "null-out rejected segment_effort_id"
+			labels[3] = "null-out rejected segment_effort_id"
 		}
-		for failAt := 0; failAt <= 3; failAt++ {
+		for failAt := 0; failAt <= 5; failAt++ {
 			t.Run(fmt.Sprintf("bothOff=%t/failAt=%d", bothOff, failAt), func(t *testing.T) {
 				tx := &liftCleanupTestTx{failAt: failAt, failure: failure}
 				err := cleanupLiftDetectionTx(t.Context(), tx, "owner", "activity", bothOff)
-				wantCalls := 3
+				wantCalls := 5
 				if failAt == 0 {
 					if err != nil {
 						t.Fatal(err)
@@ -59,9 +59,13 @@ func TestCleanupLiftDetectionTxOrderAndErrors(t *testing.T) {
 					t.Fatalf("calls=%d want %d", len(tx.calls), wantCalls)
 				}
 				statements := []string{"DELETE FROM activity_lift_candidates", "UPDATE activity_lift_candidates", "DELETE FROM segment_efforts"}
-				for i, sql := range tx.calls {
-					if !strings.Contains(sql, statements[i]) || !strings.Contains(sql, "a.user_id = $2") || !reflect.DeepEqual(tx.args[i], []any{"activity", "owner"}) {
-						t.Fatalf("statement %d or owner arguments changed: %s %v", i, sql, tx.args[i])
+				// The zones come first: a zone change must not wait for the efforts.
+				if !strings.Contains(tx.calls[0], "skadia_lock_privacy_zones") || !reflect.DeepEqual(tx.args[0], []any{"owner", false}) {
+					t.Fatalf("first statement: %s %v", tx.calls[0], tx.args[0])
+				}
+				for i, sql := range tx.calls[min(2, len(tx.calls)):] {
+					if !strings.Contains(sql, statements[i]) || !strings.Contains(sql, "a.user_id = $2") || !reflect.DeepEqual(tx.args[i+2], []any{"activity", "owner"}) {
+						t.Fatalf("statement %d or owner arguments changed: %s %v", i, sql, tx.args[i+2])
 					}
 				}
 			})

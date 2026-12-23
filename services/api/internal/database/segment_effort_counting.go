@@ -24,15 +24,27 @@ func canonicalEffortRankSQL(activity, partition string) string {
 	)`
 }
 
+// effortOutsideZonesSQL holds for an effort that no privacy zone keeps from
+// others. Each recording counts by its own points.
+func effortOutsideZonesSQL(effort string) string {
+	return `NOT ` + effort + `.in_privacy_zone`
+}
+
+// effortCountsPubliclySQL decides which efforts the stored ranks and the
+// counts for everyone include.
+func effortCountsPubliclySQL(effort, activity string) string {
+	return `(` + activity + `.visibility = 'public' AND ` + effortOutsideZonesSQL(effort) + `)`
+}
+
 // ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
 // segment: ridden_count counts all of them, private_ridden_count those that
 // segments.effort_count leaves out. Only the user themselves may see it.
 func ownEffortCountsSQL(segmentID, userID string) string {
 	return `LATERAL (
 		SELECT COUNT(*) FILTER (WHERE rn = 1)::int AS ridden_count,
-		       COUNT(*) FILTER (WHERE rn = 1 AND visibility != 'public')::int AS private_ridden_count
+		       COUNT(*) FILTER (WHERE rn = 1 AND NOT counts_publicly)::int AS private_ridden_count
 		FROM (
-			SELECT a.visibility,
+			SELECT ` + effortCountsPubliclySQL("se", "a") + ` AS counts_publicly,
 			       ` + canonicalEffortRankSQL("a", "") + ` AS rn
 			FROM segment_efforts se
 			JOIN activities a ON se.activity_id = a.id

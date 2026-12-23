@@ -756,6 +756,7 @@ func (db *DB) ListTargetActivityObservations(ctx context.Context, params model.L
 	where := `o.overlay_subject_kind = $1 AND o.subject_id = $2 AND o.target_version_id IS NOT DISTINCT FROM $3 AND o.superseded_at IS NULL`
 	where += overlayVisibilitySQL("o", "user_id", params.UserID, params.VisibleAccessScopeIDs, params.Admin, &args)
 	where += liveActivityAuthorizationSQL("o", params.UserID, params.Admin, &args)
+	where += observedEffortSQL("o", params.UserID, &args)
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, overlay_subject_kind, subject_id, target_version_id, activity_id, user_id,
 		       observation_type, source_type, source_id, source_occurrence_key,
@@ -1298,6 +1299,31 @@ func liveActivityAuthorizationSQL(alias, userID string, admin bool, args *[]any)
 			  AND (a.visibility = 'public' OR a.user_id = %[2]s)
 		)
 	)`, alias, userRef)
+}
+
+// observedEffortSQL shows the observation of an effort only while the effort
+// exists, and to nobody but the rider if a privacy zone keeps it from others.
+// That includes admins: they could otherwise tell which efforts lie in a zone.
+// An account import stores observations without their efforts; only the rider
+// sees them.
+func observedEffortSQL(alias, userID string, args *[]any) string {
+	var userArg any
+	if strings.TrimSpace(userID) != "" {
+		userArg = strings.TrimSpace(userID)
+	}
+	*args = append(*args, userArg)
+	return fmt.Sprintf(` AND (
+		%[1]s.source_type <> 'segment_effort'
+		OR %[1]s.source_effort_id IS NULL AND %[1]s.user_id = $%[2]d::uuid
+		OR EXISTS (
+			SELECT 1
+			FROM segment_efforts se
+			WHERE se.id = %[1]s.source_effort_id
+			  AND se.started_at = %[1]s.source_effort_started_at
+			  AND se.superseded_at IS NULL
+			  AND (se.user_id = $%[2]d::uuid OR %[3]s)
+		)
+	)`, alias, len(*args), effortOutsideZonesSQL("se"))
 }
 
 func (db *DB) userOwnsActivity(ctx context.Context, userID, activityID string) (bool, error) {

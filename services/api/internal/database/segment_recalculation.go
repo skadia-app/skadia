@@ -801,7 +801,7 @@ func SupersedeSegmentEffortsForActivitySegmentsWithCheckpointTx(ctx context.Cont
 	if len(segmentIDs) == 0 {
 		return SegmentEffortSupersedeResult{}, nil
 	}
-	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID); err != nil {
+	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
 		return SegmentEffortSupersedeResult{}, err
 	}
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -26,11 +25,7 @@ import (
 // the result of the first.
 
 func lockPrivacyZonesTx(ctx context.Context, tx pgx.Tx, userID string, exclusive bool) error {
-	lock := "pg_advisory_xact_lock_shared"
-	if exclusive {
-		lock = "pg_advisory_xact_lock"
-	}
-	if _, err := tx.Exec(ctx, `SELECT `+lock+`($1)`, dbutil.AdvisoryLockKey("privacy_zones:"+userID)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT skadia_lock_privacy_zones($1, $2)`, userID, exclusive); err != nil {
 		return fmt.Errorf("lock privacy zones: %w", err)
 	}
 	return nil
@@ -45,6 +40,14 @@ func lockZonesForNewSegmentTx(ctx context.Context, tx pgx.Tx, ownerID, visibilit
 		return nil
 	}
 	return lockPrivacyZonesTx(ctx, tx, ownerID, false)
+}
+
+// LockZonesForEffortsTx keeps the zones of a rider as they are while a
+// transaction replaces efforts. Every insert shares the lock anyway; it has to
+// come before the first lock on an effort, or a zone change in between could
+// block both.
+func LockZonesForEffortsTx(ctx context.Context, tx pgx.Tx, riderID string) error {
+	return lockPrivacyZonesTx(ctx, tx, riderID, false)
 }
 
 // ChangePrivacyZonesTx runs change, which writes zones of the user. It is the

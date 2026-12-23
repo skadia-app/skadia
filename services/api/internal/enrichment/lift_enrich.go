@@ -494,6 +494,9 @@ func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID s
 		prefix += "both-off "
 		rejectedLabel = "rejected"
 	}
+	if err := database.LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+		return fmt.Errorf("%s%w", prefix, err)
+	}
 	// Idempotent delete — guard user_id so only the activity's owner is
 	// affected. Rows with rejected_by_user=true are intentionally preserved:
 	// they are user-authored audit traces that must survive re-enrichment

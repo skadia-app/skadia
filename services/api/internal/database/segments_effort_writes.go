@@ -151,7 +151,10 @@ func segmentEffortEligibilityPolicyVersion(e *model.SegmentEffort) int {
 // activity's segment efforts. segment_efforts has UUID primary keys, so without
 // this lock concurrent matcher runs for the same activity can interleave and
 // recreate logical duplicates.
-func LockSegmentEffortReplacementTx(ctx context.Context, tx pgx.Tx, activityID string) error {
+func LockSegmentEffortReplacementTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
+	if err := LockZonesForEffortsTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('segment_efforts:' || $1, 0))`, activityID); err != nil {
 		return fmt.Errorf("lock segment effort replacement: %w", err)
 	}

@@ -144,7 +144,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       s.name AS segment_name,
 		       u.display_name,
 		       g.name AS gear_name,
-		       act.visibility,
+		       ` + effortCountsPubliclySQL("se", "act") + ` AS shown,
 		       ` + canonicalEffortRankSQL("act", "") + ` AS canonical_rank
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
@@ -204,7 +204,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 			           ORDER BY elapsed_time_s ASC
 			       ) = 1) AS is_segment_record
 			FROM matching
-			WHERE canonical_rank = 1 AND visibility = 'public'
+			WHERE canonical_rank = 1 AND shown
 		),
 		personal_ranked AS (
 			SELECT id, started_at,
@@ -239,7 +239,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 	if q.OnlyUserID != "" {
 		query += " AND user_id = " + args.bind(q.OnlyUserID)
 	} else {
-		query += " AND visibility = 'public'"
+		query += " AND shown"
 	}
 	return query + " ORDER BY elapsed_time_s ASC LIMIT 100", args
 }
@@ -332,10 +332,10 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 		return fmt.Errorf("lock segment for ranks: %w", err)
 	}
 	// Two CTEs:
-	// global_ranked: ranks efforts from non-private activities only (for public leaderboard).
+	// global_ranked: ranks only efforts that count publicly (for public leaderboard).
 	// personal_ranked: ranks ALL of a user's efforts, including private activities.
-	//   Intentional: a user should see their own personal best even if the activity is private.
-	//   The global rank (rank_overall) will be NULL for private-activity efforts — that's correct.
+	//   Intentional: a user should see their own personal best even if others do not see the effort.
+	//   The global rank (rank_overall) will be NULL for such efforts — that's correct.
 	//
 	// TimescaleDB note: both CTEs include started_at so the UPDATE WHERE clause can use the
 	// composite PK (id, started_at) — required for efficient chunk pruning on the hypertable.
@@ -349,7 +349,7 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 				       se.leaderboard_equivalence_group_id,
 				       COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id) AS current_leaderboard_equivalence_group_id,
 				       se.leaderboard_sport_type, se.leaderboard_direction, se.elapsed_time_s,
-				       a.visibility,
+				       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
 				       `+canonicalEffortRankSQL("a", "COALESCE(current_gv.group_id, se.leaderboard_equivalence_group_id)")+` AS canonical_rank
 				FROM segment_efforts se
 				JOIN activities a ON a.id = se.activity_id
@@ -374,7 +374,7 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 			           ORDER BY c.elapsed_time_s ASC
 			       ) = 1) AS is_record
 			FROM canonical c
-			WHERE c.canonical_rank = 1 AND c.visibility = 'public'
+			WHERE c.canonical_rank = 1 AND c.counts_publicly
 		),
 		personal_ranked AS (
 			SELECT id, started_at,
@@ -413,7 +413,7 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	_, err = tx.Exec(ctx, `
 		WITH canonical AS (
 			SELECT se.user_id,
-			       a.visibility,
+			       `+effortCountsPubliclySQL("se", "a")+` AS counts_publicly,
 			       `+canonicalEffortRankSQL("a", "")+` AS canonical_rank
 			FROM segment_efforts se
 			JOIN activities a ON a.id = se.activity_id
@@ -424,10 +424,10 @@ func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 		)
 		UPDATE segments SET
 			effort_count = (
-				SELECT COUNT(*) FROM canonical WHERE canonical_rank = 1 AND visibility = 'public'
+				SELECT COUNT(*) FROM canonical WHERE canonical_rank = 1 AND counts_publicly
 			),
 			athlete_count = (
-				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE canonical_rank = 1 AND visibility = 'public'
+				SELECT COUNT(DISTINCT user_id) FROM canonical WHERE canonical_rank = 1 AND counts_publicly
 			)
 		WHERE id = $1`, segmentID)
 	if err != nil {
