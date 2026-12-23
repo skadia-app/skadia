@@ -392,6 +392,23 @@ describe('GearForm — slot integration', () => {
     expect(onSave.mock.calls[0][0]).not.toHaveProperty('components')
   })
 
+  it('omits the legacy editor and its payload when workshop components take over', () => {
+    const onSave = vi.fn()
+    render(
+      <GearForm
+        gear={gearFixture({ type: 'bike.road' })}
+        onSave={onSave}
+        onCancel={() => {}}
+        showComponents={() => false}
+      />,
+    )
+
+    expect(screen.queryByTestId('add-component-button')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('components')
+  })
+
   it('inserts a new component and keeps the existing component IDs and parent links', () => {
     const gear = gearFixture({ type: 'bike.road' })
     const parent: GearComponent = {

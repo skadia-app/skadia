@@ -1,11 +1,11 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useImperativeHandle, type ReactNode, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Gear, GearDefaultModifiers, GearDefaultSportPredicate, GearComponent } from '@/api/types'
 import { selectableSportTupleOptions, sportDetailLabel } from '@/lib/sportTaxonomy'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { GearApplicableModifierKeys } from '@/lib/generatedGearApplicableModifiers'
 import { getActiveSchema, useGearSchemaQuery } from '@/lib/gearSchema'
-import type { Attribute, GearSchema, RecommendedAttribute } from '@/lib/gearSchema'
+import type { Attribute, EffectiveGearSchema, GearSchema, RecommendedAttribute } from '@/lib/gearSchema'
 import {
   gearSchemaLabel,
   gearTypeNamed,
@@ -53,6 +53,39 @@ interface GearFormProps {
   onSave: (data: Partial<Gear>) => void
   onCancel: () => void
   isSaving?: boolean
+  /** Names the submit button when it leads to a review instead of saving. */
+  submitLabel?: string
+  /** Whether the parts list shows for the chosen type; it does by default. */
+  showComponents?: (type: string) => boolean
+  /** Fields right after type and name for the chosen type, owned by the caller. */
+  renderStart?: (type: string) => ReactNode
+  /** Further fields after the notes for the chosen type, owned by the caller. */
+  renderExtras?: (type: string) => ReactNode
+  /** The catalog for the chosen type; that of the account by default. */
+  catalogFor?: (schema: EffectiveGearSchema, type: string) => EffectiveGearSchema
+  /** Entries of another instance of this form to continue with. */
+  draft?: GearFormDraft
+  /** Holds the current entries, to continue with them in another instance. */
+  draftRef?: Ref<GearFormDraft>
+}
+
+/** Everything entered in the form, saved or not. */
+export interface GearFormDraft {
+  name: string
+  type: string
+  customTypeLabel: string
+  subType: string
+  brand: string
+  model: string
+  purchasedAt: string
+  defaultPredicateRows: GearPredicateRow[]
+  attributeEdits: Record<string, unknown>
+  modifiers: GearModifierValues
+  notes: string
+  /** Grams. */
+  weightG?: number
+  componentEdits: GearComponent[] | null
+  chosenCategory: GearCategoryScope | ''
 }
 
 // ── Sport-predicate types (Plan-1-Konsum: GearApplicableModifierKeys) ─────────
@@ -77,7 +110,20 @@ interface GearPredicateOption {
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export default function GearForm({ gear, categoryScope, onSave, onCancel, isSaving }: GearFormProps) {
+export default function GearForm({
+  gear,
+  categoryScope,
+  onSave,
+  onCancel,
+  isSaving,
+  submitLabel,
+  showComponents,
+  renderStart,
+  renderExtras,
+  catalogFor = (schema: EffectiveGearSchema) => schema,
+  draft,
+  draftRef,
+}: GearFormProps) {
   const { t, i18n } = useTranslation()
   const { units } = useUser()
   const language = supportedLanguageFrom(i18n.language)
@@ -98,27 +144,45 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       }))
   }, [language, t])
 
-  const [name, setName] = useState(gear?.name ?? '')
-  const [type, setType] = useState(gear?.type ?? '')
-  const schema = catalog?.schema ?? getActiveSchema()
-  const [customTypeLabel, setCustomTypeLabel] = useState('')
-  const [subType, setSubType] = useState(gear?.sub_type ?? '')
-  const [brand, setBrand] = useState(gear?.brand ?? '')
-  const [model, setModel] = useState(gear?.model ?? '')
-  const [purchasedAt, setPurchasedAt] = useState(gear?.purchased_at?.split('T')[0] ?? '')
-  const [defaultPredicateRows, setDefaultPredicateRows] = useState<GearPredicateRow[]>(() =>
-    predicateRowsFromGear(gear),
+  const [name, setName] = useState(draft?.name ?? gear?.name ?? '')
+  const [type, setType] = useState(draft?.type ?? gear?.type ?? '')
+  const schema = catalogFor(catalog?.schema ?? getActiveSchema(), type)
+  const [customTypeLabel, setCustomTypeLabel] = useState(draft?.customTypeLabel ?? '')
+  const [subType, setSubType] = useState(draft?.subType ?? gear?.sub_type ?? '')
+  const [brand, setBrand] = useState(draft?.brand ?? gear?.brand ?? '')
+  const [model, setModel] = useState(draft?.model ?? gear?.model ?? '')
+  const [purchasedAt, setPurchasedAt] = useState(draft?.purchasedAt ?? gear?.purchased_at?.split('T')[0] ?? '')
+  const [defaultPredicateRows, setDefaultPredicateRows] = useState<GearPredicateRow[]>(
+    () => draft?.defaultPredicateRows ?? predicateRowsFromGear(gear),
   )
-  const [attributeEdits, setAttributeEdits] = useState<Record<string, unknown>>({})
-  const [modifiers, setModifiers] = useState<GearModifierValues>(() => modifierValuesFromGear(gear))
-  const [notes, setNotes] = useState(gear?.notes ?? '')
-  const [weightG, setWeightG] = useState(gear?.weight_g ?? undefined)
-  const [componentEdits, setComponentEdits] = useState<GearComponent[] | null>(null)
+  const [attributeEdits, setAttributeEdits] = useState<Record<string, unknown>>(draft?.attributeEdits ?? {})
+  const [modifiers, setModifiers] = useState<GearModifierValues>(() => draft?.modifiers ?? modifierValuesFromGear(gear))
+  const [notes, setNotes] = useState(draft?.notes ?? gear?.notes ?? '')
+  const [weightG, setWeightG] = useState(draft ? draft.weightG : (gear?.weight_g ?? undefined))
+  const [componentEdits, setComponentEdits] = useState<GearComponent[] | null>(draft?.componentEdits ?? null)
   const components = componentEdits ?? gear?.components ?? []
 
   // Derive scope: prefer explicit prop, then derive from type, then fallback to 'other'.
   const sameType = gear?.type === type
-  const [chosenCategory, setChosenCategory] = useState<GearCategoryScope | ''>(gear ? '' : (categoryScope ?? ''))
+  const [chosenCategory, setChosenCategory] = useState<GearCategoryScope | ''>(
+    draft?.chosenCategory ?? (gear ? '' : (categoryScope ?? '')),
+  )
+  useImperativeHandle(draftRef, () => ({
+    name,
+    type,
+    customTypeLabel,
+    subType,
+    brand,
+    model,
+    purchasedAt,
+    defaultPredicateRows,
+    attributeEdits,
+    modifiers,
+    notes,
+    weightG,
+    componentEdits,
+    chosenCategory,
+  }))
   const scope = (gear ? categoryScope : chosenCategory) || gearTypeScope(schema, type, sameType ? gear?.scope : null)
   // Counts up to restart the type search once a category change drops the chosen type.
   const [typeSearch, setTypeSearch] = useState(0)
@@ -168,7 +232,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
         )
       : []
   const selectedAttributes = attributeFields(type, attributes)
-  const hasSlots = (selectedSchemaType?.slots?.length ?? 0) > 0
+  const hasSlots = (showComponents?.(type) ?? true) && (selectedSchemaType?.slots?.length ?? 0) > 0
 
   const sportOptions = useMemo(
     () => optionsIncludingCurrentRows(baseSportOptions, defaultPredicateRows, language),
@@ -403,6 +467,8 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
       {!gear && nameField}
 
+      {renderStart?.(type)}
+
       {scope === 'bike' && <GearModifierToggles values={modifiers} onChange={setModifier} />}
 
       {/* Brand & Model */}
@@ -556,11 +622,13 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
         />
       </div>
 
+      {renderExtras?.(type)}
+
       {/* Actions */}
       <FormActions
         problem={problem}
         busy={isSaving && t('gearPages.actions.saving')}
-        label={t('gearPages.actions.save')}
+        label={submitLabel ?? t('gearPages.actions.save')}
         onClose={onCancel}
       />
     </form>
