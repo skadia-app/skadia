@@ -10,9 +10,15 @@ function isTextField(target: EventTarget | null): boolean {
 interface EscapeSteps {
   /** Closes another dialog of the editor, if one is open. */
   cancelDialog?: (() => void) | null
+  /** Ends what is going on in the editor. Tells whether there was anything. */
+  stepBack?: () => boolean
 }
 
-export function useSegmentDismissal(isDirty: boolean, onClose: () => void, { cancelDialog }: EscapeSteps = {}) {
+export function useSegmentDismissal(
+  isDirty: boolean,
+  onClose: () => void,
+  { cancelDialog, stepBack }: EscapeSteps = {},
+) {
   // ── Discard-confirmation dialog ──────────────────────────────────────────
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false)
 
@@ -31,11 +37,11 @@ export function useSegmentDismissal(isDirty: boolean, onClose: () => void, { can
       if (e.key !== 'Escape' || e.defaultPrevented) return
       if (discardDialogOpen) setDiscardDialogOpen(false)
       else if (cancelDialog) cancelDialog()
-      else if (!isTextField(e.target)) handleClose()
+      else if (!isTextField(e.target) && !stepBack?.()) handleClose()
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [handleClose, discardDialogOpen, cancelDialog])
+  }, [handleClose, discardDialogOpen, cancelDialog, stepBack])
 
   useWarnBeforeUnload(isDirty)
 

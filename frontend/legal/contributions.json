@@ -63,7 +63,6 @@
   "node_modules/make-cancellable-promise",
   "node_modules/make-event-props",
   "node_modules/maplibre-gl",
-  "node_modules/maplibre-gl-draw",
   "node_modules/markdown-table",
   "node_modules/mdast-util-find-and-replace",
   "node_modules/mdast-util-from-markdown",

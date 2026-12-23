@@ -8502,12 +8502,35 @@
     "draw": {
       "points_one": "{{count}} punto",
       "points_other": "{{count}} puntos",
-      "undoTitle": "Deshacer último punto",
-      "undo": "Deshacer",
-      "clearConfirm": "¿Eliminar todos los puntos?",
       "clearTitle": "Eliminar todos los puntos",
-      "doubleClickHint": "Doble clic para cerrar la línea",
-      "resetTitle": "Restablecer al estado guardado"
+      "undo": "Deshacer",
+      "redo": "Rehacer",
+      "undoStep": "Deshacer: {{step}}",
+      "redoStep": "Rehacer: {{step}}",
+      "finish": "Listo",
+      "selectedPoint": "Punto seleccionado",
+      "round": "Redondo",
+      "corner": "Esquina",
+      "roundTitle": "Punto redondo: la línea pasa por él con suavidad",
+      "cornerTitle": "Punto de esquina: la línea gira aquí en seco",
+      "deletePoint": "Eliminar punto",
+      "hints": {
+        "empty": "Haz clic en el mapa para colocar el primer punto.",
+        "drawing": "Haz clic para añadir más puntos. Intro, un doble clic o «Listo» termina el dibujo.",
+        "editing": "Arrastra los puntos o muévelos con las teclas de flecha. Un clic en la línea inserta un punto.",
+        "full": "No es posible añadir más de {{max}} puntos."
+      },
+      "steps": {
+        "add": "punto colocado",
+        "insert": "punto insertado",
+        "move": "punto movido",
+        "delete": "punto eliminado",
+        "round": "punto redondeado",
+        "corner": "esquina definida",
+        "reverse": "dirección invertida",
+        "clear": "todos los puntos eliminados"
+      },
+      "continue": "Seguir dibujando"
     },
     "track": {
       "brushHint": "· Arrastrar brush = selección · Mover brush = posición · Scroll = zoom",
@@ -8528,8 +8551,7 @@
     },
     "common": {
       "reverseDirection": "Invertir dirección",
-      "reverse": "Invertir",
-      "reset": "Restablecer"
+      "reverse": "Invertir"
     },
     "climbTypes": {
       "standard": "Llano/Mixto",

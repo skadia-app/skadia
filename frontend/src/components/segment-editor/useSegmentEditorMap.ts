@@ -1,33 +1,22 @@
-import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
-// @ts-ignore — maplibre-gl-draw has no bundled TS types for default import
-import MapboxDraw from 'maplibre-gl-draw'
 import { apiClient } from '@/api/client'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
 import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
+import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import type { TrackPoint } from './TrackModeBottomBar'
+import { DRAWN_LINE_CASING_LAYER } from './useSegmentDrawingMap'
 
-export interface SegmentDrawControl {
-  getAll(): GeoJSON.FeatureCollection
-  set(features: GeoJSON.FeatureCollection): unknown
-  deleteAll(): unknown
-}
-
-// The plugin bundles a different MapLibre type. Narrow that interoperability
-// cast to the hooks which attach or remove the control.
-function asMapControl(draw: SegmentDrawControl): maplibregl.IControl {
-  return draw as unknown as maplibregl.IControl
-}
+/** The lowest layer of each mode. */
+const OVERLAY_LAYERS = ['activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line', 'lap-segment-1']
 
 interface SegmentEditorMapOptions {
   mode: SegmentEditorModalProps['mode']
   trackPoints: TrackPoint[]
-  drawRef: RefObject<SegmentDrawControl | null>
-  setDrawnCoords: Dispatch<SetStateAction<[number, number][]>>
 }
 
 // ── Arrow+Track layer helper (A2) ─────────────────────────────────────────────
@@ -79,7 +68,7 @@ function addActivityTrackLayer(map: maplibregl.Map, trackPoints: TrackPoint[]) {
   addArrowLayer(map)
 }
 
-export function useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords }: SegmentEditorMapOptions) {
+export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptions) {
   // ── User-ID (for heatmap tile auth) ──────────────────────────────────────
   const { data: meData } = useQuery({
     queryKey: ['me'],
@@ -141,6 +130,7 @@ export function useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords
       center: initialCenter,
       zoom: 12,
       transformRequest: mapRequestTransform,
+      clickTolerance: DRAG_TOLERANCE_PX,
     })
     mapRef.current = map
 
@@ -175,75 +165,9 @@ export function useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords
           { padding: 40 },
         )
       }
-
-      // Draw-mode: attach MapboxDraw
-      if (mode === 'draw') {
-        const draw: SegmentDrawControl = new MapboxDraw({
-          displayControlsDefault: false,
-          controls: { line_string: false, trash: false },
-          defaultMode: 'draw_line_string',
-          // Custom styles: thick grey line matching the activity-track-line (A1).
-          // inactive = finalized line (simple_select), active = line being drawn.
-          styles: [
-            {
-              id: 'gl-draw-line-inactive',
-              type: 'line',
-              filter: ['all', ['==', 'active', 'false'], ['==', '$type', 'LineString'], ['!=', 'mode', 'static']],
-              layout: { 'line-cap': 'round', 'line-join': 'round' },
-              paint: { 'line-color': '#6b7280', 'line-width': 4, 'line-opacity': 0.9 },
-            },
-            {
-              id: 'gl-draw-line-active',
-              type: 'line',
-              filter: ['all', ['==', 'active', 'true'], ['==', '$type', 'LineString']],
-              layout: { 'line-cap': 'round', 'line-join': 'round' },
-              paint: { 'line-color': '#6b7280', 'line-width': 3, 'line-dasharray': [2, 2], 'line-opacity': 0.9 },
-            },
-            {
-              id: 'gl-draw-point-active',
-              type: 'circle',
-              filter: ['all', ['==', '$type', 'Point'], ['==', 'meta', 'vertex']],
-              paint: {
-                'circle-radius': 5,
-                'circle-color': '#ffffff',
-                'circle-stroke-width': 2,
-                'circle-stroke-color': '#6b7280',
-              },
-            },
-          ],
-        })
-        map.addControl(asMapControl(draw))
-        drawRef.current = draw
-
-        const refreshCoords = () => {
-          const all = draw.getAll()
-          const feat = all.features.find((f: GeoJSON.Feature) => f.geometry.type === 'LineString')
-          if (feat && feat.geometry.type === 'LineString') {
-            setDrawnCoords(feat.geometry.coordinates as Array<[number, number]>)
-          } else {
-            setDrawnCoords([])
-          }
-        }
-        const drawEvents: Array<keyof maplibregl.MapEventType> = [
-          'draw.create' as keyof maplibregl.MapEventType,
-          'draw.update' as keyof maplibregl.MapEventType,
-          'draw.delete' as keyof maplibregl.MapEventType,
-        ]
-        for (const evt of drawEvents) {
-          map.on(evt, refreshCoords)
-        }
-      }
     })
 
     return () => {
-      if (drawRef.current) {
-        try {
-          map.removeControl(asMapControl(drawRef.current))
-        } catch {
-          /* ignore */
-        }
-        drawRef.current = null
-      }
       map.remove()
       mapRef.current = null
     }
@@ -282,27 +206,6 @@ export function useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords
         addActivityTrackLayer(map, current)
       }
     }
-
-    // Draw-mode: setStyle() wipes mapbox-gl-draw sources/layers without
-    // re-firing map 'load', so re-attach the control and restore features.
-    if (mode === 'draw' && drawRef.current && !map.getSource('mapbox-gl-draw-cold')) {
-      const draw = drawRef.current
-      const existingFeatures = draw.getAll()
-      try {
-        map.removeControl(asMapControl(draw))
-      } catch {
-        /* ignore */
-      }
-      map.addControl(asMapControl(draw))
-      if (existingFeatures.features.length > 0) {
-        draw.set(existingFeatures)
-      }
-    }
-
-    // Re-add heatmap layers if active
-    if (heatmapOn && currentUserId) {
-      addHeatmapLayers(map, buildHeatmapTileUrl(currentUserId), loadHeatmapColor())
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleVersion]) // only styleVersion — other state is read via refs / stable closures
 
@@ -311,7 +214,9 @@ export function useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords
     const map = mapRef.current
     if (!map || styleVersion === 0) return
     if (heatmapOn && currentUserId) {
-      addHeatmapLayers(map, buildHeatmapTileUrl(currentUserId), loadHeatmapColor())
+      // Below what is being edited. Layers that are not there yet are added on top later.
+      const lowestOverlay = OVERLAY_LAYERS.find(id => map.getLayer(id))
+      addHeatmapLayers(map, buildHeatmapTileUrl(currentUserId), loadHeatmapColor(), lowestOverlay)
     } else {
       removeHeatmapLayers(map)
     }

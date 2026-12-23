@@ -1,34 +1,36 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { LayerSpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl'
+import { Point, type LayerSpecification, type SourceSpecification, type StyleSpecification } from 'maplibre-gl'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/lib/toast'
 import SegmentEditorModal, { type SegmentEditorModalProps } from './SegmentEditorModal'
 
-type MapEvent = { lngLat: { lng: number; lat: number } }
+interface MapEvent {
+  lngLat: { lng: number; lat: number; toArray: () => [number, number] }
+  point: Point
+  originalEvent: Partial<MouseEvent>
+  preventDefault: () => void
+}
 type Listener = (event: MapEvent) => void
+
+/** The test map shows 10 pixels per thousandth of a degree, with 12° E 47° N in its corner. */
+const PX_PER_DEGREE = 10_000
+const project = ([lng, lat]: [number, number]) => new Point((lng - 12) * PX_PER_DEGREE, (47 - lat) * PX_PER_DEGREE)
+const unproject = (at: Point | [number, number]) => {
+  const { x, y } = Point.convert(at)
+  const [lng, lat] = [12 + x / PX_PER_DEGREE, 47 - y / PX_PER_DEGREE]
+  return { lng, lat, toArray: (): [number, number] => [lng, lat] }
+}
 
 const baseMap = vi.hoisted(() => ({ style: null as StyleSpecification | null }))
 const style: StyleSpecification = { version: 8, sources: {}, layers: [] }
 const createCheckpointCourse = vi.hoisted(() => vi.fn(async () => ({ id: 'course-test', name: 'Test course' })))
+const createSegment = vi.hoisted(() => vi.fn(async (_: unknown) => ({ id: 'segment-test', name: 'Test line' })))
 
 const maps: TestMap[] = []
 
-class TestDraw {
-  features: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
-  render: (features: GeoJSON.FeatureCollection) => void = () => {}
-  getAll = () => this.features
-  set = (features: GeoJSON.FeatureCollection) => {
-    this.features = features
-    this.render(features)
-  }
-  deleteAll = () => this.set({ type: 'FeatureCollection', features: [] })
-}
-
 class TestMap {
-  controls = new Set<TestDraw>()
-  draw: TestDraw | undefined
   private canvas = document.createElement('canvas')
   private listeners = new Map<string, Set<Listener>>()
   private sources = new Map<string, { data: GeoJSON.GeoJSON | undefined; setData(data: GeoJSON.GeoJSON): void }>()
@@ -49,14 +51,21 @@ class TestMap {
     this.listeners.get(event)?.delete(handler)
   }
 
-  emit(event: string, lng = 12, lat = 47) {
-    for (const handler of this.listeners.get(event) ?? []) handler({ lngLat: { lng, lat } })
+  emit(event: string, lng = 12, lat = 47, originalEvent: Partial<MouseEvent> = { button: 0, detail: 1, timeStamp: 0 }) {
+    const point = project([lng, lat])
+    const mapEvent = { lngLat: unproject(point), point, originalEvent, preventDefault: vi.fn() }
+    for (const handler of [...(this.listeners.get(event) ?? [])]) handler(mapEvent)
+    return mapEvent
   }
+
+  project = project
+  unproject = unproject
 
   getSource = (id: string) => this.sources.get(id)
   getLayer = (id: string) => this.layers.get(id)
   getStyle = () => ({ layers: [...this.layers.values()] })
   getCanvas = () => this.canvas
+  getCanvasContainer = () => this.canvas
   resize = () => {}
   fitBounds = () => {}
   getCenter = () => ({ lng: 12, lat: 47 })
@@ -71,21 +80,6 @@ class TestMap {
     this.layers.clear()
     this.loadStyle(style)
   })
-  addControl(draw: TestDraw) {
-    this.draw = draw
-    this.controls.add(draw)
-    // Reattaching the drawing control creates a new, empty feature store.
-    draw.set({ type: 'FeatureCollection', features: [] })
-    this.addSource('mapbox-gl-draw-cold', { data: draw.getAll() })
-    draw.render = features => this.getSource('mapbox-gl-draw-cold')?.setData(features)
-  }
-  removeControl(draw: TestDraw) {
-    this.controls.delete(draw)
-    draw.render = () => {}
-    this.draw = undefined
-    draw.deleteAll()
-    this.sources.delete('mapbox-gl-draw-cold')
-  }
   remove = () => this.listeners.clear()
   removeLayer = (id: string) => this.layers.delete(id)
   removeSource = (id: string) => {
@@ -115,12 +109,8 @@ class TestMap {
   }
 }
 
-vi.mock('maplibre-gl-draw', () => ({
-  default: function () {
-    return new TestDraw()
-  },
-}))
 vi.mock('@/lib/maplibre', () => ({
+  Point,
   Map: function (options: { style: StyleSpecification }) {
     return new TestMap(options)
   },
@@ -136,6 +126,7 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
 vi.mock('@/api/segments', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/segments')>()),
   createCheckpointCourse,
+  createSegment,
 }))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
@@ -187,11 +178,55 @@ function openWithDeferredStyle(
       baseMap.style = { ...nextStyle, name: 'replacement' }
       rerender(editor())
       expect(map.getSource('activity-track')).toBeUndefined()
-      expect(map.getSource('mapbox-gl-draw-cold')).toBeUndefined()
+      expect(map.getSource('drawn-line')).toBeUndefined()
       act(() => map.emit('style.load'))
     },
   }
 }
+
+function mapData(map: TestMap, source: string) {
+  return map.getSource(source)?.data
+}
+
+function coordinates(data: GeoJSON.GeoJSON | undefined) {
+  return data?.type === 'Feature' && data.geometry.type === 'LineString' ? data.geometry.coordinates : []
+}
+
+/** The placed points in the order of the line, free of rounding from the conversion to pixels. */
+function pointPositions(map: TestMap) {
+  const data = mapData(map, 'drawn-points')
+  if (data?.type !== 'FeatureCollection') return []
+  return data.features.map(({ geometry }) =>
+    geometry.type === 'Point' ? geometry.coordinates.map(value => Number(value.toFixed(6))) : [],
+  )
+}
+
+function drawPoints(map: TestMap, ...positions: [number, number][]) {
+  for (const [lng, lat] of positions) act(() => void map.emit('click', lng, lat))
+}
+
+function startDrag(map: TestMap, from: [number, number], to: [number, number]) {
+  const { x, y } = project(to)
+  act(() => void map.emit('mousedown', ...from))
+  fireEvent.mouseMove(window, { clientX: x, clientY: y, buttons: 1 })
+}
+
+/** Like a browser, which sends a click after the button is released. */
+function dragPoint(map: TestMap, from: [number, number], to: [number, number]) {
+  startDrag(map, from, to)
+  fireEvent.mouseUp(window)
+  act(() => void map.emit('click', ...to))
+}
+
+const isDrawing = () => screen.queryByRole('button', { name: 'Fertig' }) !== null
+/** The coordinates of the last saved segment. */
+const savedLine = (): [number, number][] => {
+  const { geojson_track } = createSegment.mock.lastCall![0] as { geojson_track: string }
+  return JSON.parse(geojson_track).coordinates
+}
+
+const discardDialog = () => screen.queryByRole('dialog', { name: 'Änderungen verwerfen?' })
+const pressEscape = () => fireEvent.keyDown(window, { key: 'Escape' })
 
 describe('SegmentEditorModal with a deferred basemap', () => {
   beforeEach(() => {
@@ -286,52 +321,31 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     })
   })
 
-  it('keeps drawn points editable after replacing the style', () => {
+  it('keeps the drawn line, its points and the undo history after replacing the style', () => {
     const { map, changeStyle } = openWithDeferredStyle('draw')
-    expect(map.controls.size).toBe(1)
-    const draw = [...map.controls][0]
-    act(() => {
-      draw.set({
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [12, 47],
-                [12.01, 47],
-              ],
-            },
-          },
-        ],
-      })
-      map.emit('draw.create')
-    })
-    expect(screen.getByText('2 Punkte')).toBeVisible()
+    drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
+    const line = mapData(map, 'drawn-line')
+    const shownPoints = mapData(map, 'drawn-points')
+    expect(coordinates(line).length).toBeGreaterThan(3)
+    vi.spyOn(map, 'getCenter').mockReturnValue({ lng: 11, lat: 48 })
+    vi.spyOn(map, 'getZoom').mockReturnValue(10)
 
     changeStyle()
 
-    expect(map.controls.size).toBe(1)
-    expect(map.getSource('mapbox-gl-draw-cold')?.data).toMatchObject({
-      features: [
-        {
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [12, 47],
-              [12.01, 47],
-            ],
-          },
-        },
-      ],
-    })
-    act(() => {
-      draw.set({ type: 'FeatureCollection', features: [] })
-      map.emit('draw.delete')
-    })
-    expect(screen.getByText('0 Punkte')).toBeVisible()
+    expect(maps).toHaveLength(1)
+    expect(map.setStyle).toHaveBeenCalledWith({ ...style, name: 'replacement' })
+    expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 11, lat: 48 }, zoom: 10 })
+    expect(mapData(map, 'drawn-line')).toEqual(line)
+    expect(mapData(map, 'drawn-points')).toEqual(shownPoints)
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+
+    // The listeners belong to the map, not to its style: one click, one point.
+    act(() => map.emit('click', 12, 46.99))
+    expect(screen.getByText(/^4 Punkte/)).toBeVisible()
+    dragPoint(map, [12, 47], [12.002, 47.001])
+    expect(pointPositions(map)[0]).toEqual([12.002, 47.001])
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: /^Rückgängig/ }))
+    expect(pointPositions(map)).toEqual([[12, 47]])
   })
 
   it.each([{ trackPoints: [] }, { trackPoints: [points[0]] }])(
@@ -519,42 +533,6 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(map.getSource('lap-seg-1')).toBeDefined()
   })
 
-  it('restores camera and drawn features on the same map after switching styles', () => {
-    const { map, changeStyle } = openWithDeferredStyle('draw')
-    const draw = map.draw
-    expect(draw).toBeDefined()
-    const features: GeoJSON.FeatureCollection = {
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [11, 48],
-              [11.01, 48],
-            ],
-          },
-          properties: {},
-        },
-      ],
-    }
-    draw?.set(features)
-    act(() => map.emit('draw.create'))
-
-    vi.spyOn(map, 'getCenter').mockReturnValue({ lng: 11, lat: 48 })
-    vi.spyOn(map, 'getZoom').mockReturnValue(10)
-
-    changeStyle()
-
-    expect(maps).toHaveLength(1)
-    expect(map.setStyle).toHaveBeenCalledWith({ ...style, name: 'replacement' })
-    expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 11, lat: 48 }, zoom: 10 })
-    expect(map.draw).toBe(draw)
-    expect(map.draw?.getAll()).toEqual(features)
-    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
-  })
-
   it.each(['track', 'draw', 'lap', 'checkpoint'] as const)('starts a new %s segment as private', mode => {
     openWithDeferredStyle(mode)
     expect(screen.getByRole('option', { name: 'Privat', selected: true })).toBeInTheDocument()
@@ -574,6 +552,11 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(visibility).toBeDefined()
     if (!visibility) throw new Error('Expected the visibility control')
     fireEvent.change(visibility, { target: { value: 'public' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    // Escape closes the question and nothing else.
+    pressEscape()
+    expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     const confirmation = screen.getByRole('dialog', { name: 'Exakte Geometrie veröffentlichen?' })
@@ -609,5 +592,382 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: 'Änderungen verwerfen' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Drawing a segment', () => {
+  beforeEach(() => {
+    maps.length = 0
+    createSegment.mockClear()
+    baseMap.style = null
+  })
+
+  const save = () => screen.getByRole('button', { name: 'Speichern' })
+  const button = (name: string | RegExp) => screen.getByRole('button', { name })
+
+  it('adds one point per click while drawing, also on a point and on the line itself', () => {
+    const { map } = openWithDeferredStyle('draw')
+    expect(screen.getByText(/^0 Punkte · 0/)).toBeVisible()
+    drawPoints(map, [12, 47], [12.01, 47], [12.005, 47], [12, 47])
+
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.01, 47],
+      [12.005, 47],
+      [12, 47],
+    ])
+    expect(screen.getByText(/^4 Punkte/)).toBeVisible()
+  })
+
+  it('ends drawing with a double click that places only one point', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    act(() => void map.emit('click', 12.01, 47, { button: 0, detail: 2, timeStamp: 0 }))
+    let event: MapEvent | undefined
+    act(() => {
+      event = map.emit('dblclick', 12.01, 47)
+    })
+
+    expect(event?.preventDefault).toHaveBeenCalled()
+    expect(screen.getByText(/^2 Punkte/)).toBeVisible()
+    expect(isDrawing()).toBe(false)
+    // Now the map can be clicked without adding to the line.
+    act(() => void map.emit('click', 12.02, 46.98))
+    expect(screen.getByText(/^2 Punkte/)).toBeVisible()
+    // On empty ground a double click zooms again.
+    act(() => {
+      event = map.emit('dblclick', 12.02, 46.98)
+    })
+    expect(event?.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('inserts a point where the finished line is clicked and continues at its end', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.click(button('Fertig'))
+
+    act(() => void map.emit('mousemove', 12.004, 47.0002))
+    expect(mapData(map, 'drawn-next')).toMatchObject({ geometry: { type: 'Point' } })
+    act(() => void map.emit('click', 12.004, 47.0002))
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.004, 47],
+      [12.01, 47],
+    ])
+
+    fireEvent.click(button('Weiterzeichnen'))
+    act(() => void map.emit('click', 12.02, 47))
+    expect(pointPositions(map).at(-1)).toEqual([12.02, 47])
+  })
+
+  it('makes the selected point a corner, deletes it, and takes both back', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
+    const smooth = coordinates(mapData(map, 'drawn-line'))
+    fireEvent.click(button('Fertig'))
+    act(() => void map.emit('click', 12.01, 47))
+
+    fireEvent.click(button('Ecke'))
+    expect(button('Ecke')).toHaveAttribute('aria-pressed', 'true')
+    const sharp = coordinates(mapData(map, 'drawn-line'))
+    expect(sharp).not.toEqual(smooth)
+    expect(sharp.every(([lng, lat]) => Math.abs(lng - 12.01) < 1e-9 || Math.abs(lat - 47) < 1e-9)).toBe(true)
+
+    fireEvent.click(button('Punkt löschen'))
+    expect(pointPositions(map)).toHaveLength(2)
+    fireEvent.click(button('Rückgängig: Punkt gelöscht'))
+    fireEvent.click(button('Rückgängig: Ecke gesetzt'))
+    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(smooth)
+    fireEvent.click(button('Wiederholen: Ecke gesetzt'))
+    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(sharp)
+  })
+
+  it('treats a press that hardly moves as a click', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    startDrag(map, [12, 47], [12.0004, 47])
+    fireEvent.mouseUp(window)
+    act(() => void map.emit('click', 12, 47))
+    expect(pointPositions(map)).toHaveLength(3)
+  })
+
+  it('drags the point placed later when two lie on top of each other, also after reversing', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47], [12, 47])
+    fireEvent.click(button('Umkehren'))
+    dragPoint(map, [12, 47], [12, 46.99])
+    // The last placed point is the first one of the reversed line.
+    expect(pointPositions(map)).toEqual([
+      [12, 46.99],
+      [12.01, 47],
+      [12, 47],
+    ])
+  })
+
+  it('does one thing per Escape: drag, drawing, selection, then the question', () => {
+    const onClose = vi.fn()
+    const { map } = openWithDeferredStyle('draw', { onClose })
+    drawPoints(map, [12, 47], [12.01, 47])
+
+    startDrag(map, [12.01, 47], [12.02, 46.98])
+    expect(pointPositions(map)[1]).toEqual([12.02, 46.98])
+    pressEscape()
+    expect(pointPositions(map)[1]).toEqual([12.01, 47])
+    expect(isDrawing()).toBe(true)
+    expect(button(/^Rückgängig/)).toHaveAccessibleName('Rückgängig: Punkt gesetzt')
+    // The button is still down; neither its movement nor its release count.
+    fireEvent.mouseMove(window, { clientX: 300, clientY: 300, buttons: 1 })
+    fireEvent.mouseUp(window)
+    act(() => void map.emit('click', 12.02, 46.98))
+    expect(pointPositions(map)).toHaveLength(2)
+
+    pressEscape()
+    expect(isDrawing()).toBe(false)
+    expect(button('Punkt löschen')).toBeEnabled()
+    pressEscape()
+    expect(button('Punkt löschen')).toBeDisabled()
+    expect(discardDialog()).toBeNull()
+    pressEscape()
+    expect(discardDialog()).toBeVisible()
+    pressEscape()
+    expect(discardDialog()).toBeNull()
+    expect(pointPositions(map)).toHaveLength(2)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('leaves Escape, Enter and undo to a text field', () => {
+    const onClose = vi.fn()
+    const { map } = openWithDeferredStyle('draw', { onClose })
+    drawPoints(map, [12, 47], [12.01, 47])
+    const name = screen.getByPlaceholderText('Segmentname')
+    name.focus()
+    for (const init of [{ key: 'Escape' }, { key: 'Enter' }, { key: 'z', ctrlKey: true }, { key: 'ArrowLeft' }]) {
+      fireEvent.keyDown(name, init)
+    }
+    expect(isDrawing()).toBe(true)
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.01, 47],
+    ])
+    expect(discardDialog()).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('ends drawing with Enter, moves the selected point with arrow keys and undoes with the keyboard', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    expect(isDrawing()).toBe(false)
+
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.body, { key: 'ArrowRight', shiftKey: true })
+    expect(pointPositions(map)[1]).toEqual([12.011, 46.9995])
+
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+    expect(pointPositions(map)[1]).toEqual([12.01, 47])
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(pointPositions(map)[1]).toEqual([12.011, 46.9995])
+  })
+
+  it('asks before closing when all points were deleted or only the name changed', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47])
+    fireEvent.click(button('Alle Punkte löschen'))
+    expect(screen.getByText(/^0 Punkte/)).toBeVisible()
+    pressEscape()
+    expect(discardDialog()).toBeVisible()
+    fireEvent.click(within(discardDialog()!).getByRole('button', { name: 'Abbrechen' }))
+
+    // Back at the empty line nothing is left to lose.
+    fireEvent.click(button(/^Rückgängig/))
+    fireEvent.click(button(/^Rückgängig/))
+    fireEvent.change(screen.getByPlaceholderText('Segmentname'), { target: { value: 'Test line' } })
+    pressEscape()
+    expect(discardDialog()).toBeVisible()
+  })
+
+  it('closes without a question once every step is undone', () => {
+    const onClose = vi.fn()
+    const { map } = openWithDeferredStyle('draw', { onClose })
+    drawPoints(map, [12, 47])
+    fireEvent.click(button(/^Rückgängig/))
+    pressEscape()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses the 501st point and says so', () => {
+    const { map } = openWithDeferredStyle('draw')
+    act(() => {
+      for (let i = 0; i < 500; i++) map.emit('click', 12 + i / 1000, 47)
+    })
+    expect(screen.getByText('Mehr als 500 Punkte sind nicht möglich.')).toBeVisible()
+    act(() => void map.emit('click', 13, 48))
+    expect(screen.getByText(/^500 Punkte/)).toBeVisible()
+  })
+
+  it('saves the smooth line', async () => {
+    const onSuccess = vi.fn()
+    const { map } = openWithDeferredStyle('draw', { onSuccess })
+    drawPoints(map, [12, 47])
+    expect(save()).toBeDisabled()
+    drawPoints(map, [12.01, 47], [12.01, 46.99])
+    fireEvent.change(screen.getByPlaceholderText('Segmentname'), { target: { value: 'Test line' } })
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(savedLine()).toEqual(coordinates(mapData(map, 'drawn-line')))
+    expect(savedLine().length).toBeGreaterThan(100)
+  })
+
+  it('draws again when undo empties the finished line', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.click(button('Fertig'))
+    fireEvent.click(button(/^Rückgängig/))
+    fireEvent.click(button(/^Rückgängig/))
+    expect(isDrawing()).toBe(true)
+    drawPoints(map, [12.02, 47], [12.03, 47])
+    expect(pointPositions(map)).toHaveLength(2)
+  })
+
+  it('undoes a reversal and an inserted point', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.click(button('Fertig'))
+    act(() => void map.emit('click', 12.004, 47))
+    fireEvent.click(button('Umkehren'))
+    expect(pointPositions(map)[0]).toEqual([12.01, 47])
+    fireEvent.click(button('Rückgängig: Richtung umgekehrt'))
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.004, 47],
+      [12.01, 47],
+    ])
+    fireEvent.click(button('Rückgängig: Punkt eingefügt'))
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.01, 47],
+    ])
+  })
+
+  it('takes only the drag back when undo is pressed during it', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    startDrag(map, [12.01, 47], [12.02, 46.98])
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+    fireEvent.mouseMove(window, { clientX: 300, clientY: 300, buttons: 1 })
+    fireEvent.mouseUp(window)
+    expect(pointPositions(map)).toEqual([
+      [12, 47],
+      [12.01, 47],
+    ])
+  })
+
+  it('keeps the arrow keys away from a point that is being dragged', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    startDrag(map, [12.01, 47], [12.02, 46.98])
+    // The map must not get the key either, or it would move below the point.
+    expect(fireEvent.keyDown(document.body, { key: 'ArrowDown' })).toBe(false)
+    expect(pointPositions(map)[1]).toEqual([12.02, 46.98])
+    fireEvent.mouseUp(window)
+    expect(pointPositions(map)[1]).toEqual([12.02, 46.98])
+  })
+
+  it('finds, drags and previews points after the map has passed the 180th meridian', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [179.95, 47], [-179.9, 47])
+    act(() => void map.emit('mousemove', -179.85, 47))
+    expect(coordinates(mapData(map, 'drawn-next'))).toEqual([
+      [expect.closeTo(-179.9, 6), 47],
+      [expect.closeTo(-179.85, 6), 47],
+    ])
+
+    dragPoint(map, [-179.9, 47], [-179.9, 46.9])
+    expect(pointPositions(map)).toEqual([
+      [179.95, 47],
+      [180.1, 46.9],
+    ])
+    dragPoint(map, [179.95, 47], [179.95, 46.9])
+    fireEvent.click(button('Fertig'))
+    act(() => void map.emit('click', -179.98, 46.9))
+    expect(pointPositions(map).map(([lng]) => lng)).toEqual([179.95, 180.02, 180.1])
+  })
+
+  it('marks start and finish of the line, but not a single point as its finish', () => {
+    const { map } = openWithDeferredStyle('draw')
+    const ends = () => {
+      const data = mapData(map, 'drawn-points')
+      return data?.type === 'FeatureCollection' ? data.features.map(f => [f.properties?.end, f.properties?.finish]) : []
+    }
+    drawPoints(map, [12, 47])
+    expect(ends()).toEqual([['S', false]])
+    drawPoints(map, [12.01, 47], [12.02, 47])
+    expect(ends()).toEqual([
+      ['S', false],
+      ['', false],
+      ['Z', true],
+    ])
+  })
+
+  it('continues to edit a finished line when its deletion is undone', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.click(button('Fertig'))
+    fireEvent.click(button('Alle Punkte löschen'))
+    expect(isDrawing()).toBe(true)
+    fireEvent.click(button(/^Rückgängig/))
+    expect(isDrawing()).toBe(false)
+  })
+
+  it('does not start drawing again with the second click on Done', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.click(button('Fertig'), { detail: 1 })
+    fireEvent.click(button('Weiterzeichnen'), { detail: 2 })
+    expect(isDrawing()).toBe(false)
+  })
+
+  it('leaves the arrow keys to the form beside the map', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Trail' }), { key: 'ArrowDown' })
+    expect(pointPositions(map)[1]).toEqual([12.01, 47])
+    fireEvent.keyDown(button('Fertig'), { key: 'ArrowDown' })
+    expect(pointPositions(map)[1]).toEqual([12.01, 46.9999])
+  })
+
+  it('previews the next point only while there is room for one', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47])
+    act(() => void map.emit('mousemove', 12.01, 47))
+    expect(coordinates(mapData(map, 'drawn-next'))).toHaveLength(2)
+    act(() => {
+      for (let i = 1; i < 500; i++) map.emit('click', 12 + i / 1000, 47)
+    })
+    act(() => void map.emit('mousemove', 13, 47))
+    expect(mapData(map, 'drawn-next')).toMatchObject({ features: [] })
+  })
+
+  it('keeps the focus inside while some buttons are disabled', () => {
+    openWithDeferredStyle('draw')
+    const first = screen.getByRole('button', { name: 'Schließen' }).parentElement?.querySelector('button')
+    first?.focus()
+    fireEvent.keyDown(first!, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).not.toBe(first)
+    expect(document.activeElement).toBeEnabled()
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
+  })
+
+  it('shows the heatmap below the line, whichever comes first', () => {
+    const { map, changeStyle } = openWithDeferredStyle('draw')
+    const order = () => map.getStyle().layers.map(layer => layer.id.replace(/-.*/, ''))
+    const heatmapFirst = [...Array(5).fill('heatmap'), ...Array(7).fill('drawn')]
+    fireEvent.click(button('Heatmap'))
+    expect(order()).toEqual(heatmapFirst)
+    drawPoints(map, [12, 47], [12.01, 47])
+    changeStyle()
+    expect(order()).toEqual(heatmapFirst)
   })
 })

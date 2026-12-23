@@ -8502,12 +8502,35 @@
     "draw": {
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
-      "undoTitle": "Undo last point",
-      "undo": "Undo",
-      "clearConfirm": "Delete all points?",
       "clearTitle": "Delete all points",
-      "doubleClickHint": "Double-click closes the line",
-      "resetTitle": "Reset to saved state"
+      "undo": "Undo",
+      "redo": "Redo",
+      "undoStep": "Undo: {{step}}",
+      "redoStep": "Redo: {{step}}",
+      "finish": "Done",
+      "selectedPoint": "Selected point",
+      "round": "Round",
+      "corner": "Corner",
+      "roundTitle": "Round point: the line runs through it smoothly",
+      "cornerTitle": "Corner point: the line bends sharply here",
+      "deletePoint": "Delete point",
+      "hints": {
+        "empty": "Click the map to place the first point.",
+        "drawing": "Click to add more points. Enter, a double-click or “Done” ends drawing.",
+        "editing": "Drag points or move them with the arrow keys. A click on the line inserts a point.",
+        "full": "More than {{max}} points are not possible."
+      },
+      "steps": {
+        "add": "point placed",
+        "insert": "point inserted",
+        "move": "point moved",
+        "delete": "point deleted",
+        "round": "point rounded",
+        "corner": "corner set",
+        "reverse": "direction reversed",
+        "clear": "all points deleted"
+      },
+      "continue": "Continue drawing"
     },
     "track": {
       "brushHint": "· Drag brush = selection · Move brush = position · Scroll = zoom",
@@ -8528,8 +8551,7 @@
     },
     "common": {
       "reverseDirection": "Reverse direction",
-      "reverse": "Reverse",
-      "reset": "Reset"
+      "reverse": "Reverse"
     },
     "climbTypes": {
       "standard": "Flat/Mixed",
