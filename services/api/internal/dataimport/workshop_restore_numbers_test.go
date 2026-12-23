@@ -149,8 +149,8 @@ func TestWorkshopRestoreInterruptedPhaseRestart(t *testing.T) {
 }
 
 // An archive from before the workshop has no workshop tables and no part
-// owners or numbers. Its parts are numbered on restore, and the account can
-// be taken over afterwards.
+// owners or numbers. Its parts are numbered on restore, the account can be
+// taken over afterwards and repeating the restore changes nothing.
 func TestWorkshopRestoreArchiveWithoutWorkshop(t *testing.T) {
 	pool := testDB(t)
 	ctx := t.Context()
@@ -215,4 +215,6 @@ func TestWorkshopRestoreArchiveWithoutWorkshop(t *testing.T) {
 	if _, err := db.CommitWorkshop(ctx, owner, r); err != nil {
 		t.Fatal(err)
 	}
+	restore()
+	assertInventory(1)
 }

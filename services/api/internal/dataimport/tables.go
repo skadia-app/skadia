@@ -18,6 +18,9 @@ const (
 
 // tableSpec describes one importable table.
 type tableSpec struct {
+	// adoptAccount lets workshop_accounts take the archive's time zone and
+	// allocator over the row of an account without workshop records.
+	adoptAccount    bool
 	Name            string
 	Phase           int
 	FKFields        []string
@@ -28,7 +31,7 @@ type tableSpec struct {
 	UniqueKeys      [][]string // Per-user unique keys tried before NaturalKey (cmMergeID); a key with a NULL value is skipped.
 	UserCol         string     // "" = default "user_id", "none" = no user col, other = explicit name.
 	Skip            bool       // true = don't import (best_efforts, import_log, users).
-	Deferred        []string   // FK columns set NULL and updated in Phase 5b.
+	Deferred        []string   // FK columns set NULL until their targets have been imported.
 	IgnoreConflicts bool       // true = append ON CONFLICT DO NOTHING (composite-PK / idempotent tables).
 }
 

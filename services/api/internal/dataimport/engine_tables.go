@@ -97,6 +97,13 @@ func (e *Engine) runSingleTXPhase(
 		if spec.Skip {
 			continue
 		}
+		if plan := result.workshop; plan != nil && plan.omitsTable(spec.Name) {
+			result.EntitiesSkipped += plan.skipped[spec.Name]
+			continue
+		}
+		if plan := result.workshop; plan != nil && plan.adoptAccount && spec.Name == "workshop_accounts" {
+			spec.adoptAccount = true
+		}
 		if input.OnProgress != nil {
 			input.OnProgress(ProgressEvent{
 				Phase:            phase,

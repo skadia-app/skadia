@@ -148,6 +148,11 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if err != nil {
 		return nil, fmt.Errorf("workshop origins: %w", err)
 	}
+	workshopPlan, err := e.prepareWorkshopTarget(ctx, input, archive)
+	if err != nil {
+		return nil, fmt.Errorf("RunImport: workshop: %w", err)
+	}
+	result.workshop = workshopPlan
 
 	// ── 6. IDMap + schema introspection ──────────────────────────────────────
 	idMap := NewIDMap(manifest.UserID, input.TargetUserID)
@@ -326,8 +331,14 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 		return result, fmt.Errorf("RunImport phase 9 (JSONB remap): %w", err)
 	}
 	// The journal restores in its own transaction, as a whole or not at
-	// all.
-	if err := e.restoreWorkshopJournal(ctx, input, archive, idMap, result); err != nil {
+	// all. A journal the restore cannot complete leaves the restored
+	// equipment to switch like an archive from before the workshop history,
+	// and the workshop review says why.
+	journalErr := e.restoreWorkshopJournal(ctx, input, archive, idMap, result)
+	if journalErr != nil && (ctx.Err() != nil || database.IsTransientDBError(journalErr)) {
+		return result, fmt.Errorf("restore workshop: %w", journalErr)
+	}
+	if err := e.finishWorkshopRestore(ctx, input.TargetUserID, workshopPlan, journalErr, result); err != nil {
 		return result, fmt.Errorf("restore workshop: %w", err)
 	}
 	if err := refreshImportedTargetObjectState(ctx, e.DB, input.TargetUserID); err != nil {

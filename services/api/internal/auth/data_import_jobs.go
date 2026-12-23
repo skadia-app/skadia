@@ -171,6 +171,9 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 		"entities_skipped":  result.EntitiesSkipped,
 		"entities_failed":   result.EntitiesFailed,
 		"warnings":          result.Warnings,
+		// A restore that left the archive's workshop records out; the
+		// workshop review explains why.
+		"workshop_notice": result.WorkshopNotice,
 	})
 	if _, err := h.DB.Pool.Exec(ctx,
 		`UPDATE background_jobs

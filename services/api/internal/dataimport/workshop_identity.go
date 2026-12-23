@@ -16,6 +16,8 @@ type workshopOrigins struct {
 	existing map[string]bool
 	seen     map[string]bool
 	table    string
+	// garmin holds the account's gear by Garmin ID.
+	garmin map[string]string
 }
 
 func loadWorkshopOrigins(ctx context.Context, tx pgx.Tx, table, userID string) (*workshopOrigins, error) {
@@ -32,18 +34,26 @@ func loadWorkshopOrigins(ctx context.Context, tx pgx.Tx, table, userID string) (
 	default:
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, "SELECT id::text FROM "+pgx.Identifier{table}.Sanitize()+" WHERE "+owner, userID)
+	garminID := "NULL"
+	if table == "gear" {
+		garminID = "garmin_gear_id"
+	}
+	rows, err := tx.Query(ctx, "SELECT id::text, "+garminID+"::text FROM "+pgx.Identifier{table}.Sanitize()+" WHERE "+owner, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	o := &workshopOrigins{table: table, existing: map[string]bool{}, seen: map[string]bool{}}
+	o := &workshopOrigins{table: table, existing: map[string]bool{}, seen: map[string]bool{}, garmin: map[string]string{}}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var garminID *string
+		if err := rows.Scan(&id, &garminID); err != nil {
 			return nil, err
 		}
 		o.existing[id] = true
+		if garminID != nil && *garminID != "" {
+			o.garmin[*garminID] = id
+		}
 	}
 	return o, rows.Err()
 }
@@ -63,4 +73,19 @@ func (o *workshopOrigins) resolve(ids *IDMap, old string) (string, bool, error) 
 	parts := []string{"workshop", normalizeIDKey(ids.targetUserID), ids.sourceUserID, o.table, key}
 	restored := uuid.NewSHA1(uuid.NameSpaceOID, []byte(strings.Join(parts, "\x00"))).String()
 	return restored, o.existing[restored], nil
+}
+
+// resolveHeld is resolve for an account that keeps its equipment. It also finds
+// gear the account got on its own, for example by an import after the switch: a
+// Garmin ID names the same item in every account. The restore of an account
+// without own equipment merges such an item instead.
+func (o *workshopOrigins) resolveHeld(ids *IDMap, old string, garminID *string) (string, bool, error) {
+	restored, exists, err := o.resolve(ids, old)
+	if err != nil || exists || garminID == nil {
+		return restored, exists, err
+	}
+	if held, ok := o.garmin[*garminID]; ok {
+		return held, true, nil
+	}
+	return restored, false, nil
 }

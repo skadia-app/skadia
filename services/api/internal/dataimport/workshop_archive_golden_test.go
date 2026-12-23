@@ -49,8 +49,11 @@ func TestWorkshopRestoreArchiveV1Fixture(t *testing.T) {
 	pool := testDB(t)
 	ctx := t.Context()
 	owner := createTestUser(t, pool)
-	if _, err := newEngine(pool).RunImport(ctx, ImportInput{Source: NewDirSource(dir), TargetUserID: owner}); err != nil {
-		t.Fatalf("restore: %v", err)
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: NewDirSource(dir), TargetUserID: owner})
+	if err != nil || result.WorkshopNotice != "" {
+		var details string
+		_ = pool.QueryRow(ctx, `SELECT coalesce(string_agg(details::text,' '),'') FROM workshop_restore_notices WHERE user_id=$1`, owner).Scan(&details)
+		t.Fatalf("restore: %v %q %s", err, result.WorkshopNotice, details)
 	}
 	var restoredJSON []byte
 	if err := pool.QueryRow(ctx, `SELECT coalesce(jsonb_agg(to_jsonb(o) ORDER BY sequence),'[]')::text FROM workshop_operations o WHERE user_id=$1`, owner).Scan(&restoredJSON); err != nil {

@@ -46,6 +46,17 @@ func LockWorkshopRestoreTx(ctx context.Context, tx pgx.Tx, userID string) error 
 	return nil
 }
 
+// AlignWorkshopTx makes the equipment, parts and evidence of userID follow
+// its history after a restore added rows next to it. An account that has not
+// switched has no history to follow. The caller holds LockWorkshopRestoreTx.
+func AlignWorkshopTx(ctx context.Context, tx pgx.Tx, userID string) (WorkshopAlignment, error) {
+	var out WorkshopAlignment
+	if active, err := workshopActive(ctx, tx, userID); err != nil || !active {
+		return out, err
+	}
+	return alignWorkshop(ctx, tx, userID, false)
+}
+
 // alignWorkshop also publishes the history when it is new to the account.
 func alignWorkshop(ctx context.Context, tx pgx.Tx, userID string, restored bool) (out WorkshopAlignment, err error) {
 	if err = ownWorkshopProjection(ctx, tx, userID); err != nil {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // TestGearRebuildTablesRegisteredInAllTables verifies that all three new gear
@@ -411,5 +412,61 @@ func TestWorkshopRestoreStoredAssembly(t *testing.T) {
  AND a.zone='Europe/Berlin' AND a.last_part_number=98 AND a.revision=1 AND a.taken_over_at IS NULL`, userID).Scan(&count)
 	if err != nil || count != 1 {
 		t.Fatalf("stored assembly count %d: %v", count, err)
+	}
+}
+
+func TestWorkshopRestoreRespectsExistingHistory(t *testing.T) {
+	pool := testDB(t)
+	owner, source, gear, activity := createTestUser(t, pool), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	restore := func(withAssignment bool) error {
+		opts := zipBuildOpts{sourceUserID: source, schemaMigration: currentSchemaMigration(t, pool), gear: []map[string]any{{"id": gear, "user_id": source, "name": "Tour", "type": "bike", "scope": "bike"}}}
+		if withAssignment {
+			opts.activities = []map[string]any{{"id": activity, "user_id": source, "sport_type": "cycling", "started_at": at.Add(-time.Hour)}}
+			opts.extraFiles = map[string][]byte{"data/activity_gear_assignments.json": mustMarshalJSON(t, []map[string]any{{"id": uuid.NewString(), "user_id": source, "activity_id": activity, "gear_id": gear, "source": "user", "role_key": "primary"}})}
+		}
+		_, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, buildExportZip(t, opts)), TargetUserID: owner})
+		return err
+	}
+	if err := restore(false); err != nil {
+		t.Fatal(err)
+	}
+	db := database.DB{Pool: pool}
+	view, err := db.WorkshopView(ctx, owner, database.WorkshopQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := database.WorkshopRequest{RequestID: uuid.NewString(), Revision: view.Revision, Changes: []database.WorkshopChange{{Kind: "takeover", At: at, Target: database.WorkshopRef{Kind: "account"}, Data: json.RawMessage(`{"zone":"UTC"}`)}}}
+	preview, err := db.PreviewWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	result, err := db.CommitWorkshop(ctx, owner, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Record the gear as stored before the takeover. An unknown state alone
+	// would not contradict the restored assignment.
+	var restored string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM gear WHERE user_id=$1`, owner).Scan(&restored); err != nil {
+		t.Fatal(err)
+	}
+	r = database.WorkshopRequest{RequestID: uuid.NewString(), Revision: result.Revision, Changes: []database.WorkshopChange{{Kind: "status", At: at.Add(-2 * time.Hour), Target: database.WorkshopRef{Kind: "gear", ID: restored}, Data: json.RawMessage(`{"state":"stored"}`)}}}
+	if preview, err = db.PreviewWorkshop(ctx, owner, r); err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	if _, err = db.CommitWorkshop(ctx, owner, r); err != nil {
+		t.Fatal(err)
+	}
+	// The archived use stays and shows up as a contradiction to review.
+	if err = restore(true); err != nil {
+		t.Fatal(err)
+	}
+	assertRowCount(t, pool, "activity_gear_assignments", owner, 1)
+	if view, err = db.WorkshopView(ctx, owner, database.WorkshopQuery{Section: "conflicts"}); err != nil || len(view.Conflicts) != 1 {
+		t.Fatalf("contradictions %d: %v", len(view.Conflicts), err)
 	}
 }

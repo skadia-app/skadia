@@ -61,6 +61,9 @@ func (e *Engine) importTable(
 		return nil
 	}
 	defer rc.Close()
+	// An archived assignment is evidence of a use, also when the history has
+	// the gear stored or retired by then. The workshop review shows such a
+	// contradiction; the restore never drops it.
 	if spec.Name == "activity_gear_assignments" {
 		result.gear.present = true
 	}
@@ -251,7 +254,11 @@ func (e *Engine) importTable(
 
 		rowIDMap := idMap.Clone()
 		if origins != nil {
-			restored, exists, err := origins.resolve(idMap, oldID)
+			var garminID *string
+			if id, ok := stringVal(rawRow["garmin_gear_id"]); ok && spec.Name == "gear" && result.workshop != nil && result.workshop.keep {
+				garminID = &id
+			}
+			restored, exists, err := origins.resolveHeld(idMap, oldID, garminID)
 			if err != nil {
 				return err
 			}
@@ -266,6 +273,11 @@ func (e *Engine) importTable(
 				continue
 			}
 			rowIDMap.Set(oldID, restored)
+		}
+		if plan := result.workshop; plan != nil && plan.omitsRow(spec.Name, rawRow) {
+			plan.leaveOut(spec.Name, result)
+			rowIndex++
+			continue
 		}
 		if origins != nil {
 			if componentIDs != nil && rawRow["part_number"] != nil && result.gear != nil && result.gear.hasNumbers {
@@ -641,6 +653,14 @@ func (e *Engine) doInsert(
 			ignoreConflicts = true
 			query += fmt.Sprintf(" ON CONFLICT (%s) DO NOTHING", strings.Join(conflictTargets, ", "))
 		}
+	} else if spec.adoptAccount {
+		// An account without workshop records (fresh, or reset from an
+		// empty switch) takes the archive's time zone; its allocator never
+		// moves back, so no part number is used twice.
+		query += ` ON CONFLICT (user_id) DO UPDATE SET zone = EXCLUDED.zone,
+			last_part_number = greatest(workshop_accounts.last_part_number, EXCLUDED.last_part_number)
+			WHERE workshop_accounts.taken_over_at IS NULL
+			  AND NOT EXISTS (SELECT FROM workshop_operations o WHERE o.user_id = workshop_accounts.user_id)`
 	} else if spec.Name == "user_map_layers" {
 		// Its allocator retries only occupied sequence IDs left by old restores.
 		// Other uniqueness/constraint errors must still fail the row.

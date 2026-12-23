@@ -92,6 +92,16 @@ func (a *workshopArchive) has(table string) bool {
 	return slices.Contains(a.files, "data/"+table+".json")
 }
 
+func (a *workshopArchive) equipment(table string) ([]archivedEquipment, error) {
+	switch table {
+	case "gear":
+		return a.gear, nil
+	case "gear_components":
+		return a.parts, nil
+	}
+	return readTable[archivedEquipment](a, table)
+}
+
 // readTable decodes a table of the archive, nil when it has none. Ordinary
 // exports can mark a table incomplete; its rows are read all the same.
 func readTable[T any](a *workshopArchive, table string) ([]T, error) {
@@ -139,8 +149,12 @@ func readCompleteTable[T any](a *workshopArchive, table string) ([]T, error) {
 
 // restoreWorkshopJournal restores the archive's journal, if it has one, into
 // an account without a history. Then the equipment and the restored evidence
-// follow that history.
+// follow the history of the account, whether it came from the archive or was
+// kept.
 func (e *Engine) restoreWorkshopJournal(ctx context.Context, input ImportInput, archive *workshopArchive, ids *IDMap, result *ImportResult) error {
+	if result.workshop != nil && result.workshop.keep {
+		return e.followKeptHistory(ctx, input.TargetUserID, archive, result)
+	}
 	requests, err := readCompleteTable[database.WorkshopReceipt](archive, "workshop_requests")
 	if err != nil {
 		return err
@@ -170,6 +184,36 @@ func (e *Engine) restoreWorkshopJournal(ctx context.Context, input ImportInput, 
 		result.warnAligned(aligned)
 		return nil
 	})
+}
+
+// followKeptHistory makes the restored activities and documents follow the
+// history the account kept.
+func (e *Engine) followKeptHistory(ctx context.Context, userID string, archive *workshopArchive, result *ImportResult) error {
+	journal, err := archive.rowCounts([]string{"workshop_requests", "workshop_operations", "workshop_takeover_checks"})
+	if err != nil {
+		return err
+	}
+	for _, n := range journal {
+		result.EntitiesSkipped += n
+	}
+	err = e.withWorkshopRestoreTx(ctx, userID, func(tx pgx.Tx) error {
+		aligned, err := database.AlignWorkshopTx(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		result.warnAligned(aligned)
+		return nil
+	})
+	if errors.Is(err, database.ErrWorkshopInvalid) {
+		// The account's own history does not fit its equipment. That is
+		// older than this restore, which has nothing left to add.
+		result.Warnings = append(result.Warnings, fmt.Sprintf("equipment does not follow the workshop history: %v", err))
+		return nil
+	}
+	return err
 }
 
 func (e *Engine) withWorkshopRestoreTx(ctx context.Context, userID string, fn func(pgx.Tx) error) error {
