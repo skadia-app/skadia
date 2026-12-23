@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -206,9 +207,16 @@ func (h *Handler) DeleteMapLayer(w http.ResponseWriter, r *http.Request) {
 }
 
 // BulkSortMapLayers — admin only. Body: [{id, sort_order}, ...].
-// Retries up to 3× on serialization failure (Postgres SQLSTATE 40001) because
-// BulkSortMapLayers runs under SERIALIZABLE isolation.
 func (h *Handler) BulkSortMapLayers(w http.ResponseWriter, r *http.Request) {
+	bulkSortLayers(w, r, "one or more layer IDs not found", h.DB.BulkSortMapLayers)
+}
+
+// ─── helpers ─────────────────────────────────────────────────────────────────
+
+// bulkSortLayers answers a request to reorder layers of the instance or of a
+// user. sort runs in a SERIALIZABLE transaction, so it is tried up to 3 times
+// when it fails because of a concurrent one (SQLSTATE 40001).
+func bulkSortLayers(w http.ResponseWriter, r *http.Request, notFoundMsg string, sort func(context.Context, []database.SortItem) error) {
 	items, ok := httputil.DecodeJSON[[]database.SortItem](w, r)
 	if !ok {
 		return
@@ -223,34 +231,30 @@ func (h *Handler) BulkSortMapLayers(w http.ResponseWriter, r *http.Request) {
 		// Honor client cancellation: if the context is already done, stop
 		// retrying so we don't return serialization_retry_exhausted on a
 		// request the caller has abandoned.
-		if ctxErr := r.Context().Err(); ctxErr != nil {
+		if r.Context().Err() != nil {
 			return
 		}
-		err := h.DB.BulkSortMapLayers(r.Context(), items)
+		err := sort(r.Context(), items)
 		if err == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if errors.Is(err, database.ErrBulkSortItemNotFound) {
-			httputil.WriteJSON(w, http.StatusUnprocessableEntity,
-				mapLayerErrBody("item_not_found", "one or more layer IDs not found"))
+			httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody("item_not_found", notFoundMsg))
 			return
 		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "40001" {
-			lastErr = err
-			// Jittered backoff: 0–19 ms between retries to spread concurrent conflicts.
-			time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
-			continue
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "40001" {
+			httputil.HandleDBErr(w, r, err, "map layer not found")
+			return
 		}
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-		return
+		lastErr = err
+		// Jittered backoff: 0–19 ms between retries to spread concurrent conflicts.
+		time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
 	}
+	slog.Warn("sorting map layers failed after retries", "error", lastErr, "path", r.URL.Path)
 	httputil.WriteJSON(w, http.StatusConflict,
-		mapLayerErrBody("serialization_retry_exhausted", lastErr.Error()))
+		mapLayerErrBody("serialization_retry_exhausted", "the layers are being changed by other requests; try again"))
 }
-
-// ─── helpers ─────────────────────────────────────────────────────────────────
 
 // newLayerAddress returns the check for a new or changed address of a layer.
 func (h *Handler) newLayerAddress(ctx context.Context, scope model.MapLayerScope) model.NewLayerAddress {
