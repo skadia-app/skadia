@@ -57,26 +57,6 @@ export function useRoutePlanner() {
     [segments, places, savedProfile],
   )
 
-  const setSportType = useCallback(
-    (sportType: string, subType?: string | null) => {
-      updateState(s => ({ ...s, sportType, subType: subType ?? null }))
-    },
-    [updateState],
-  )
-
-  const setRouteModifiers = useCallback(
-    (modifiers: { isElectric?: boolean; isIndoor?: boolean; isVirtual?: boolean; isCommute?: boolean }) => {
-      updateState(s => ({
-        ...s,
-        isElectric: modifiers.isElectric ?? s.isElectric,
-        isIndoor: modifiers.isIndoor ?? s.isIndoor,
-        isVirtual: modifiers.isVirtual ?? s.isVirtual,
-        isCommute: modifiers.isCommute ?? s.isCommute,
-      }))
-    },
-    [updateState],
-  )
-
   const clear = useCallback(() => {
     updateState(s => ({
       ...INITIAL_STATE,
@@ -120,8 +100,6 @@ export function useRoutePlanner() {
     isDirty: state.waypoints.length > 0,
     ...waypoints,
     ...offroad,
-    setSportType,
-    setRouteModifiers,
     setRoutingEngine: routing.setRoutingEngine,
     setBrouterProfile: routing.setBrouterProfile,
     ...loading,

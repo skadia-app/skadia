@@ -15,7 +15,20 @@ function renderForm() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <RouteMetadataForm currentProfile="hiking-mountain" onChange={vi.fn()} />
+      <RouteMetadataForm
+        values={{
+          name: '',
+          description: '',
+          sport_type: 'hiking',
+          sub_type: '',
+          is_electric: false,
+          difficulty: '',
+          tag_ids: [],
+          profile_override: 'hiking-mountain',
+        }}
+        currentProfile="hiking-mountain"
+        onChange={vi.fn()}
+      />
     </QueryClientProvider>,
   )
 }

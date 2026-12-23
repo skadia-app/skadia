@@ -2502,7 +2502,6 @@
       "noTagsFound": "Nessun tag trovato",
       "name": "Nome",
       "namePlaceholder": "ad es. Traversata alpina tappa 1",
-      "newRouteHint": "Nuovo percorso - salvato separatamente",
       "description": "Descrizione",
       "descriptionPlaceholder": "Markdown è supportato...",
       "sport": "Sport",
@@ -2510,8 +2509,6 @@
       "difficultyPlaceholder": "ad es. T3, difficile",
       "eDrive": "Assistenza elettrica",
       "tags": "Tag",
-      "autoTag": "Auto-tag",
-      "autoTagDescription": "Assegna tag automaticamente in base al percorso",
       "routingProfile": "Profilo di routing",
       "profileOverrideHint": "Diverso dal profilo attuale del planner ({{profile}})"
     },
@@ -2521,10 +2518,7 @@
       "cancel": "Annulla",
       "save": "Salva",
       "saving": "Salvataggio...",
-      "saveAsNew": "Salva come nuovo percorso",
-      "savingAsNew": "Salvataggio come nuovo percorso...",
       "updated": "Percorso aggiornato",
-      "savedAsNew": "Salvato come nuovo percorso",
       "saveFailed": "Salvataggio non riuscito",
       "errors": {
         "missingGeometry": "Il percorso non ha geometria. Imposta prima i waypoint e calcola un percorso."

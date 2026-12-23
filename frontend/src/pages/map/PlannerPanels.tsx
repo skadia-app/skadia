@@ -198,13 +198,10 @@ export function PlannerDialogs({
           waypoints={planner.waypoints}
           segments={planner.segments}
           currentProfile={planner.profile.name}
-          currentSportType={planner.sportType}
-          currentSubType={planner.subType}
-          currentIsElectric={planner.isElectric}
-          currentIsIndoor={planner.isIndoor}
-          currentIsVirtual={planner.isVirtual}
-          currentIsCommute={planner.isCommute}
-          editingRouteId={planner.editingRouteId}
+          sportType={planner.sportType}
+          subType={planner.subType}
+          isElectric={planner.isElectric}
+          modifiers={{ is_indoor: planner.isIndoor, is_virtual: planner.isVirtual, is_commute: planner.isCommute }}
           onClose={() => setShowSaveDialog(false)}
           onSaved={saved => {
             planner.loadRoute(saved)

@@ -10,17 +10,14 @@ describe('RouteSaveDialog save payload', () => {
       sport_type: 'cycling',
       sub_type: 'mountain',
       is_electric: true,
-      is_indoor: false,
-      is_virtual: false,
-      is_commute: true,
       difficulty: '',
       tag_ids: [],
-      auto_tag: true,
       profile_override: 'mtb',
     }
 
     const payload = buildRouteSavePayload({
       metadata,
+      modifiers: { is_indoor: false, is_virtual: false, is_commute: true },
       waypoints: [],
       segments: [
         {
@@ -44,7 +41,6 @@ describe('RouteSaveDialog save payload', () => {
     })
 
     expect(payload).toMatchObject({
-      auto_tag: true,
       sport_type: 'cycling',
       sub_type: 'mountain',
       is_electric: true,

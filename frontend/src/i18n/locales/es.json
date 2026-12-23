@@ -2502,7 +2502,6 @@
       "noTagsFound": "No se encontraron tags",
       "name": "Nombre",
       "namePlaceholder": "p. ej. Travesía alpina etapa 1",
-      "newRouteHint": "Nueva ruta - se guarda por separado",
       "description": "Descripción",
       "descriptionPlaceholder": "Markdown compatible...",
       "sport": "Deporte",
@@ -2510,8 +2509,6 @@
       "difficultyPlaceholder": "p. ej. T3, difícil",
       "eDrive": "Asistencia eléctrica",
       "tags": "Tags",
-      "autoTag": "Auto-tag",
-      "autoTagDescription": "Asignar tags automáticamente según la ruta",
       "routingProfile": "Perfil de routing",
       "profileOverrideHint": "Distinto del perfil actual del planificador ({{profile}})"
     },
@@ -2521,10 +2518,7 @@
       "cancel": "Cancelar",
       "save": "Guardar",
       "saving": "Guardando...",
-      "saveAsNew": "Guardar como nueva ruta",
-      "savingAsNew": "Guardando como nueva ruta...",
       "updated": "Ruta actualizada",
-      "savedAsNew": "Guardada como nueva ruta",
       "saveFailed": "Error al guardar",
       "errors": {
         "missingGeometry": "La ruta no tiene geometría. Primero coloca waypoints y calcula una ruta."

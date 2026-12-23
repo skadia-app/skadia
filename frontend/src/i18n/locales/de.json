@@ -2502,7 +2502,6 @@
       "noTagsFound": "Keine Tags gefunden",
       "name": "Name",
       "namePlaceholder": "z.B. Alpenüberquerung Etappe 1",
-      "newRouteHint": "Neue Route - wird separat gespeichert",
       "description": "Beschreibung",
       "descriptionPlaceholder": "Markdown wird unterstützt...",
       "sport": "Sportart",
@@ -2510,8 +2509,6 @@
       "difficultyPlaceholder": "z.B. T3, schwer",
       "eDrive": "E-Antrieb",
       "tags": "Tags",
-      "autoTag": "Auto-Tag",
-      "autoTagDescription": "Tags automatisch anhand der Route vergeben",
       "routingProfile": "Routing-Profil",
       "profileOverrideHint": "Abweichend vom aktuellen Planer-Profil ({{profile}})"
     },
@@ -2521,10 +2518,7 @@
       "cancel": "Abbrechen",
       "save": "Speichern",
       "saving": "Speichert...",
-      "saveAsNew": "Als neue Route speichern",
-      "savingAsNew": "Als neue Route...",
       "updated": "Route aktualisiert",
-      "savedAsNew": "Als neue Route gespeichert",
       "saveFailed": "Fehler beim Speichern",
       "errors": {
         "missingGeometry": "Die Route hat keine Geometrie. Bitte zuerst Wegpunkte setzen und eine Strecke berechnen lassen."

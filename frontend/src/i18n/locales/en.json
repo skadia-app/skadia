@@ -2502,7 +2502,6 @@
       "noTagsFound": "No tags found",
       "name": "Name",
       "namePlaceholder": "e.g. Alpine crossing stage 1",
-      "newRouteHint": "New route - saved separately",
       "description": "Description",
       "descriptionPlaceholder": "Markdown is supported...",
       "sport": "Sport",
@@ -2510,8 +2509,6 @@
       "difficultyPlaceholder": "e.g. T3, hard",
       "eDrive": "E-drive",
       "tags": "Tags",
-      "autoTag": "Auto-tag",
-      "autoTagDescription": "Assign tags automatically based on the route",
       "routingProfile": "Routing profile",
       "profileOverrideHint": "Different from the current planner profile ({{profile}})"
     },
@@ -2521,10 +2518,7 @@
       "cancel": "Cancel",
       "save": "Save",
       "saving": "Saving...",
-      "saveAsNew": "Save as new route",
-      "savingAsNew": "Saving as new route...",
       "updated": "Route updated",
-      "savedAsNew": "Saved as new route",
       "saveFailed": "Save failed",
       "errors": {
         "missingGeometry": "The route has no geometry. Set waypoints and calculate a route first."
