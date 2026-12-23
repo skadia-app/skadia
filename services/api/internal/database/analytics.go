@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // YearProgressionRow holds a single month/year data point for year-on-year comparison.
@@ -235,142 +237,57 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 	return result, nil
 }
 
-// personalRecordQuery fetches the activity_id, value, and started_at for a single PR metric.
-type prRow struct {
-	activityID string
-	value      float64
-	date       time.Time
-}
-
-func (db *DB) fetchMaxPR(ctx context.Context, userID, col string, extraWhere string) (prRow, error) {
-	query := `
-		SELECT id, ` + col + ` AS value, started_at
-		FROM activities a
-		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + `
-		  AND ` + col + ` IS NOT NULL
-		  AND ` + col + ` > 0` + extraWhere + `
-		ORDER BY value DESC
-		LIMIT 1`
-	var r prRow
-	err := db.Pool.QueryRow(ctx, query, userID).Scan(&r.activityID, &r.value, &r.date)
-	return r, err
-}
-
-func (db *DB) fetchMaxPRInWindow(ctx context.Context, userID, col string, extraWhere string, from, to time.Time) (float64, error) {
-	query := `
-		SELECT COALESCE(MAX(` + col + `), 0)
-		FROM activities a
-		WHERE a.user_id = $1
-		  AND ` + visibleActivityFilter + `
-		  AND ` + col + ` IS NOT NULL
-		  AND ` + col + ` > 0
-		  AND started_at >= $2
-		  AND started_at < $3` + extraWhere
-	var v float64
-	err := db.Pool.QueryRow(ctx, query, userID, from, to).Scan(&v)
-	return v, err
-}
-
-func trendStr(current, previous float64, higherIsBetter bool) string {
-	if previous == 0 && current > 0 {
-		return "up"
-	}
-	if previous == 0 {
-		return "same"
-	}
-	if higherIsBetter {
-		if current > previous {
-			return "up"
-		} else if current < previous {
-			return "down"
-		}
-		return "same"
-	}
-	// Lower is better (e.g. fastest pace = lower avg_speed threshold... but we store
-	// max_distance and min avg_speed for fastest pace separately).
-	if current < previous {
-		return "up"
-	} else if current > previous {
-		return "down"
-	}
-	return "same"
-}
-
-// GetPersonalRecords returns personal records for the user across all activities.
-// Trend is computed by comparing the last 90 days against the prior 90-day window.
+// GetPersonalRecords returns the best activity of the user for each metric, of
+// the activities that count in records. The earlier one wins a tie. The trend
+// compares the best of the last 90 days with that of the 90 days before.
 func (db *DB) GetPersonalRecords(ctx context.Context, userID string) ([]PersonalRecord, error) {
 	now := time.Now()
-	window1Start := now.AddDate(0, 0, -90)
-	window2Start := now.AddDate(0, 0, -180)
-	window2End := window1Start
-
-	var records []PersonalRecord
-
-	// 1. Max distance
-	if r, err := db.fetchMaxPR(ctx, userID, "distance_m", ""); err == nil && r.activityID != "" {
-		cur, _ := db.fetchMaxPRInWindow(ctx, userID, "distance_m", "", window1Start, now)
-		prev, _ := db.fetchMaxPRInWindow(ctx, userID, "distance_m", "", window2Start, window2End)
-		records = append(records, PersonalRecord{
-			Type:       "max_distance",
-			Value:      r.value,
-			Unit:       "m",
-			ActivityID: r.activityID,
-			Date:       r.date.Format("2006-01-02"),
-			Trend:      trendStr(cur, prev, true),
-		})
+	recent, before := now.AddDate(0, 0, -90), now.AddDate(0, 0, -180)
+	rows, err := db.Pool.Query(ctx, `
+		SELECT DISTINCT ON (m.position) m.type, m.value, m.unit, a.id::text, a.started_at,
+		       COALESCE(MAX(m.value) FILTER (WHERE a.started_at >= $2 AND a.started_at < $3) OVER metric, 0),
+		       COALESCE(MAX(m.value) FILTER (WHERE a.started_at >= $4 AND a.started_at < $2) OVER metric, 0)
+		FROM activities a
+		CROSS JOIN LATERAL (VALUES
+		    (1, 'max_distance', 'm', a.distance_m::float8),
+		    (2, 'max_elevation', 'm', a.elevation_gain_m::float8),
+		    (3, 'fastest_pace', 'm/s', CASE WHEN a.distance_m >= 10000 THEN a.avg_speed_ms::float8 END),
+		    (4, 'max_avg_power', 'W', a.avg_power_w::float8)
+		) AS m(position, type, unit, value)
+		WHERE a.user_id = $1
+		  AND `+countedActivitiesOfUserSQL(CountingRecords, "$1")+`
+		  AND m.value > 0
+		WINDOW metric AS (PARTITION BY m.position)
+		ORDER BY m.position, m.value DESC, a.started_at, a.id`,
+		userID, recent, now, before)
+	if err != nil {
+		return nil, fmt.Errorf("get personal records: %w", err)
 	}
-
-	// 2. Max elevation gain
-	if r, err := db.fetchMaxPR(ctx, userID, "elevation_gain_m", ""); err == nil && r.activityID != "" {
-		cur, _ := db.fetchMaxPRInWindow(ctx, userID, "elevation_gain_m", "", window1Start, now)
-		prev, _ := db.fetchMaxPRInWindow(ctx, userID, "elevation_gain_m", "", window2Start, window2End)
-		records = append(records, PersonalRecord{
-			Type:       "max_elevation",
-			Value:      r.value,
-			Unit:       "m",
-			ActivityID: r.activityID,
-			Date:       r.date.Format("2006-01-02"),
-			Trend:      trendStr(cur, prev, true),
-		})
-	}
-
-	// 3. Fastest pace (min avg_speed_ms for activities >= 10km)
-	// Higher avg_speed_ms means faster pace — we want max speed.
-	{
-		extraWhere := " AND distance_m >= 10000"
-		if r, err := db.fetchMaxPR(ctx, userID, "avg_speed_ms", extraWhere); err == nil && r.activityID != "" {
-			cur, _ := db.fetchMaxPRInWindow(ctx, userID, "avg_speed_ms", extraWhere, window1Start, now)
-			prev, _ := db.fetchMaxPRInWindow(ctx, userID, "avg_speed_ms", extraWhere, window2Start, window2End)
-			records = append(records, PersonalRecord{
-				Type:       "fastest_pace",
-				Value:      r.value,
-				Unit:       "m/s",
-				ActivityID: r.activityID,
-				Date:       r.date.Format("2006-01-02"),
-				Trend:      trendStr(cur, prev, true),
-			})
+	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r PersonalRecord, err error) {
+		var date time.Time
+		var current, previous float64
+		if err := row.Scan(&r.Type, &r.Value, &r.Unit, &r.ActivityID, &date, &current, &previous); err != nil {
+			return r, err
 		}
-	}
-
-	// 4. Max average power
-	if r, err := db.fetchMaxPR(ctx, userID, "avg_power_w", ""); err == nil && r.activityID != "" {
-		cur, _ := db.fetchMaxPRInWindow(ctx, userID, "avg_power_w", "", window1Start, now)
-		prev, _ := db.fetchMaxPRInWindow(ctx, userID, "avg_power_w", "", window2Start, window2End)
-		records = append(records, PersonalRecord{
-			Type:       "max_avg_power",
-			Value:      r.value,
-			Unit:       "W",
-			ActivityID: r.activityID,
-			Date:       r.date.Format("2006-01-02"),
-			Trend:      trendStr(cur, prev, true),
-		})
-	}
-
-	if records == nil {
-		records = []PersonalRecord{}
+		r.Date = date.Format(time.DateOnly)
+		r.Trend = trendStr(current, previous)
+		return r, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get personal records: %w", err)
 	}
 	return records, nil
+}
+
+func trendStr(current, previous float64) string {
+	switch {
+	case current > previous:
+		return "up"
+	case current < previous && previous > 0:
+		return "down"
+	default:
+		return "same"
+	}
 }
 
 // YearProgressionRollingRow holds a single date/value pair for the rolling-window endpoint.

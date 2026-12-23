@@ -210,7 +210,7 @@ func ActivityTools() []*Tool {
 		},
 		{
 			Name:        "query_records",
-			Description: "Find top activities by distance, duration, elevation, speed, power, or heart rate with reusable sport/date/gear/tag filters.",
+			Description: "Find top activities by distance, duration, elevation, speed, power, or heart rate with reusable sport/date/gear/tag filters. Leaves out activities excluded from statistics.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"record_type":{"type":"string","enum":["longest_distance","longest_duration","most_elevation","highest_avg_speed","highest_avg_power","highest_hr"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20},"min_distance_km":{"type":"number","minimum":0},"max_distance_km":{"type":"number","minimum":0},"title_search":{"type":"string"},"gear_id":{"type":"string","format":"uuid"},"tag_name":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"country_codes":{"type":"array","items":{"type":"string","pattern":"^[A-Za-z]{2}$"}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -499,7 +499,7 @@ func buildQueryRecordsSQL(userID string, args queryRecordsArgs, now time.Time) (
 		defaultDays := 365
 		days = &defaultDays
 	}
-	plan, err := buildActivitySelectionPlan(userID, activitySelectionCriteria{
+	plan, err := buildActivityCountingPlan(userID, database.CountingRecords, activitySelectionCriteria{
 		SportQuery:    args.SportQuery,
 		SportType:     args.SportType,
 		SubType:       args.SubType,

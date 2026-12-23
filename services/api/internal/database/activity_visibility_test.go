@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -223,21 +224,21 @@ func TestAnalyticsCountHiddenRecordingsOnce(t *testing.T) {
 }
 
 // An activity left out of the statistics counts nowhere, and neither do the
-// legs of an excluded multisport activity. The counted activity is the longest:
-// records do not follow the exclusion yet.
+// legs of an excluded multisport activity. An excluded activity is the longest,
+// so that it would hold the records.
 func TestAnalyticsLeaveOutExcludedActivities(t *testing.T) {
 	exclude := `UPDATE activities SET exclude_from_stats = true WHERE id = $1`
 
 	t.Run("activity", func(t *testing.T) {
 		f := newVisibilityFixture(t)
-		counted, excluded := f.activity(t, 20000), f.activity(t, 19000)
+		counted, excluded := f.activity(t, 20000), f.activity(t, 21000)
 		f.exec(t, exclude, excluded)
 		f.assertCounted(t, counted, 20000)
 	})
 
 	t.Run("multisport activity with its legs", func(t *testing.T) {
 		f := newVisibilityFixture(t)
-		counted, parent, leg := f.activity(t, 20000), f.activity(t, 19000), f.activity(t, 9000)
+		counted, parent, leg := f.activity(t, 20000), f.activity(t, 21000), f.activity(t, 9000)
 		f.exec(t, `UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, leg)
 		f.exec(t, exclude, parent)
 		f.assertCounted(t, counted, 20000)
@@ -258,6 +259,29 @@ func TestAnalyticsLeaveOutExcludedActivities(t *testing.T) {
 		volume, err := f.db.GetTrainingVolume(t.Context(), f.userID, "day", "tss", "", nil)
 		if err != nil || len(volume) != 1 || volume[0].Value != 50 {
 			t.Errorf("training volume = %+v, err = %v; want a load of 50", volume, err)
+		}
+	})
+
+	t.Run("maximum heart rate and power curve", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		counted, excluded, secondary := f.activity(t, 10000), f.activity(t, 9000), f.activity(t, 8000)
+		f.exec(t, `UPDATE activities SET max_heart_rate = CASE WHEN id = $1 THEN 170 ELSE 200 END WHERE user_id = $2`, counted, f.userID)
+		f.exec(t, `INSERT INTO activity_streams (activity_id, time, power_w)
+			SELECT id, started_at, CASE WHEN id = $1 THEN 200 ELSE 900 END FROM activities WHERE user_id = $2`, counted, f.userID)
+		f.exec(t, exclude, excluded)
+		f.exec(t, `UPDATE activities SET is_group_secondary = true WHERE id = $1`, secondary)
+		maxHR, err := f.db.GetMaxHRPercentile(t.Context(), f.userID)
+		if err != nil || maxHR != 170 {
+			t.Errorf("maximum heart rate = %d, err = %v; want 170", maxHR, err)
+		}
+		var power []int16
+		err = f.db.ForEachPowerStream(t.Context(), f.userID, f.day.Add(-time.Hour), f.day.Add(time.Hour), "", func(stream []model.StreamPointLight) {
+			for _, point := range stream {
+				power = append(power, *point.PowerW)
+			}
+		})
+		if err != nil || !slices.Equal(power, []int16{200}) {
+			t.Errorf("power = %v, err = %v; want only that of the counted activity", power, err)
 		}
 	})
 
@@ -295,6 +319,40 @@ func TestAnalyticsLeaveOutExcludedActivities(t *testing.T) {
 			t.Errorf("activities of the workout = %+v, err = %v; want the counted one", activities, err)
 		}
 	})
+}
+
+func TestPersonalRecords(t *testing.T) {
+	f := newVisibilityFixture(t)
+	now := time.Now()
+	at := func(daysAgo int, distance, speed float64) string {
+		f.day = now.AddDate(0, 0, -daysAgo)
+		id := f.activity(t, distance)
+		f.exec(t, `UPDATE activities SET avg_speed_ms = $2, avg_power_w = NULL WHERE id = $1`, id, speed)
+		return id
+	}
+	longest := at(400, 90000, 6)
+	at(300, 90000, 5)
+	at(120, 50000, 8)
+	fastest := at(10, 40000, 9)
+	at(5, 9000, 12) // too short for the pace
+
+	got, err := f.db.GetPersonalRecords(t.Context(), f.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PersonalRecord{
+		{Type: "max_distance", Value: 90000, Unit: "m", ActivityID: longest, Date: now.AddDate(0, 0, -400).Format(time.DateOnly), Trend: "down"},
+		{Type: "fastest_pace", Value: 9, Unit: "m/s", ActivityID: fastest, Date: now.AddDate(0, 0, -10).Format(time.DateOnly), Trend: "up"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("records = %+v\nwant %+v", got, want)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := f.db.GetPersonalRecords(ctx, f.userID); err == nil {
+		t.Errorf("records = %+v without an error although they could not be read", got)
+	}
 }
 
 // The sport filters also serve the activity list, which shows excluded

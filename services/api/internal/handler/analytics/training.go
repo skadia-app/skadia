@@ -566,7 +566,8 @@ func (h *Handler) GetPersonalRecords(w http.ResponseWriter, r *http.Request) {
 
 	records, err := h.DB.GetPersonalRecords(ctx, userID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
+		slog.Error("load personal records", "user_id", userID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to load personal records", r.URL.Path)
 		return
 	}
 
