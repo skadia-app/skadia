@@ -4483,6 +4483,8 @@
         "similar_other": "{{count}} nuove voci somigliano a voci esistenti. Se due sono lo stesso esemplare, uniscile.",
         "route_sport_one": "{{count}} percorso non ha ancora uno sport.",
         "route_sport_other": "{{count}} percorsi non hanno ancora uno sport.",
+        "profile_ftp_one": "La FTP nel tuo profilo non è stata modificata. Controlla se il valore è giusto per il ciclismo.",
+        "profile_ftp_other": "La FTP nel tuo profilo non è stata modificata. Controlla se il valore è giusto per il ciclismo.",
         "gear_type_one": "{{count}} attrezzatura ha un tipo sconosciuto ed è stata creata come «Altro». Scegli quello giusto.",
         "gear_type_other": "{{count}} attrezzature hanno un tipo sconosciuto e sono state create come «Altro». Scegli quello giusto.",
         "purchase_date_one": "La data di acquisto di {{count}} attrezzatura non era leggibile. Aggiungila se ti serve.",
@@ -12662,6 +12664,22 @@
           "saveLabel": "Salva zone Speed",
           "successTitle": "Zone Speed salvate",
           "errorTitle": "Errore nel salvataggio delle zone Speed"
+        }
+      },
+      "addPower": "+ Aggiungi le tue zone Power",
+      "ftp": {
+        "label": "FTP usata per il carico di allenamento:",
+        "zones": {
+          "power": "dalle zone Power",
+          "hr": "dalle zone Heart Rate",
+          "speed": "dalle zone Speed",
+          "thresholds": "dalle soglie di un file del dispositivo",
+          "profile": "dai dati importati per questo sport"
+        },
+        "origin": {
+          "zones": "dalle zone di allenamento",
+          "profile": "dal tuo profilo",
+          "default": "stima, nessuna FTP ancora inserita"
         }
       }
     }

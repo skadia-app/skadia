@@ -51,9 +51,9 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 			g := colVal(row, idx)
 			switch {
 			case strings.EqualFold(g, "Männlich") || strings.EqualFold(g, "Mannlich") || strings.EqualFold(g, "Male"):
-				imp.Gender = "male"
+				imp.Gender = "M"
 			case strings.EqualFold(g, "Weiblich") || strings.EqualFold(g, "Female"):
-				imp.Gender = "female"
+				imp.Gender = "F"
 			}
 		}
 

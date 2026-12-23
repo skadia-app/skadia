@@ -401,11 +401,38 @@ describe('LINE_OPACITY_EXPRESSION', () => {
 import { matchSportZones } from '../mapColorUtils'
 import type { SportZones } from '@/api/trainingZones'
 
+const detail = (source_type: string, high: number) => ({ source_type, zone_names: ['Z1'], zone_highs: [high] })
+const group = (sport: number, sub_sport: number, zones: SportZones['zones']): SportZones => ({
+  sport,
+  sub_sport,
+  sport_type: 'any',
+  sub_type: 'generic',
+  sport_label: 'Any',
+  zones,
+})
+
 describe('matchSportZones', () => {
   const zones: SportZones[] = [
-    { sport: 1, sport_label: 'Laufen', zones: { hr: null, power: null, speed: null } },
-    { sport: 2, sport_label: 'Radfahren', zones: { hr: null, power: null, speed: null } },
+    group(1, 0, { hr: null, power: null, speed: null }),
+    group(2, 0, { hr: detail('garmin_fit', 160), power: detail('manual_override', 250) }),
+    group(2, 7, { hr: detail('garmin_fit', 170), power: detail('garmin_fit', 260), speed: detail('garmin_fit', 9) }),
+    group(4, 9, { hr: detail('garmin_fit', 150) }),
   ]
+
+  it.each([
+    ['the sport as a whole', { fit_sport_id: 2, fit_sub_sport_id: 0 }, { hr: 160, power: 250 }],
+    ['a sub-sport without zones', { fit_sport_id: 2, fit_sub_sport_id: 8 }, { hr: 160, power: 250 }],
+    ['a sub-sport with zones', { fit_sport_id: 2, fit_sub_sport_id: 7 }, { hr: 170, power: 250, speed: 9 }],
+    ['a sport with zones of one sub-sport', { fit_sport_id: 4, fit_sub_sport_id: 9 }, { hr: 150 }],
+  ])('uses the zones of %s', (_name, activity, want) => {
+    const match = matchSportZones(activity, zones)
+    const highs = Object.entries(match?.zones ?? {}).map(([type, zone]) => [type, zone?.zone_highs[0]])
+    expect(Object.fromEntries(highs)).toEqual(want)
+  })
+
+  it('does not use the zones of another sub-sport', () => {
+    expect(matchSportZones({ fit_sport_id: 4, fit_sub_sport_id: 1 }, zones)).toBeNull()
+  })
 
   it('matches by fit_sport_id', () => {
     expect(matchSportZones({ fit_sport_id: 2 }, zones)?.sport).toBe(2)
@@ -516,6 +543,9 @@ describe('resolveScale — zones speed (m/s → km/h)', () => {
   it('resolveScale zones mode for speed converts m/s zone_highs to km/h', () => {
     const zones: SportZones = {
       sport: 2,
+      sub_sport: 0,
+      sport_type: 'cycling',
+      sub_type: 'generic',
       sport_label: 'Cycling',
       zones: {
         hr: null,

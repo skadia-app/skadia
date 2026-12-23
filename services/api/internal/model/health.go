@@ -314,6 +314,25 @@ type MonitoringSample struct {
 	WristTemperatureC *float64  `json:"wrist_temperature_c,omitempty"`
 }
 
+// ZoneSourceManual is the source of training zones the user entered.
+const ZoneSourceManual = "manual_override"
+
+// FITSportRunning is the FIT sport ID of running. Training zones are stored by
+// FIT sport.
+const FITSportRunning int16 = 1
+
+// Types of training zones.
+const (
+	ZoneTypeHR    = "hr"
+	ZoneTypePower = "power"
+	ZoneTypeSpeed = "speed"
+	// ZoneTypeThresholds holds the thresholds of a device file without zones.
+	ZoneTypeThresholds = "thresholds"
+	// ZoneTypeProfile holds thresholds of a sport without zones that come from
+	// the profile of an account export or from an activity file.
+	ZoneTypeProfile = "profile"
+)
+
 // TrainingZone represents a zone configuration for a sport.
 type TrainingZone struct {
 	ID                       string    `json:"id"`

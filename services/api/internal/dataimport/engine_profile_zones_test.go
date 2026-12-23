@@ -29,6 +29,33 @@ func TestRestoreZoneProfileValue(t *testing.T) {
 	}
 }
 
+func TestProfileAllowListColumnsExist(t *testing.T) {
+	var missing []string
+	if err := testDB(t).QueryRow(t.Context(), `
+		SELECT COALESCE(array_agg(col), '{}') FROM unnest($1::text[]) col
+		WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = col)`,
+		profileAllowList).Scan(&missing); err != nil || len(missing) > 0 {
+		t.Errorf("columns %q do not exist in users, error %v", missing, err)
+	}
+}
+
+// The training load depends on these values.
+func TestRestoreProfileThresholds(t *testing.T) {
+	pool := testDB(t)
+	user := createTestUser(t, pool)
+	source := openZipSource(t, buildExportZip(t, zipBuildOpts{profile: map[string]any{"ftp_w": 245, "lthr_bpm": 167, "resting_hr_bpm": 51}}))
+	if _, err := newEngine(pool).RunImport(t.Context(), ImportInput{Source: source, TargetUserID: user}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := (&database.DB{Pool: pool}).GetUserProfile(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.FtpW == nil || *p.FtpW != 245 || p.LthrBpm == nil || *p.LthrBpm != 167 || p.RestingHrBpm == nil || *p.RestingHrBpm != 51 {
+		t.Errorf("profile %+v, want the thresholds of the archive", p)
+	}
+}
+
 func TestRestoreZoneProfileNullMissingAndHighWaterMark(t *testing.T) {
 	pool := testDB(t)
 	db := &database.DB{Pool: pool}

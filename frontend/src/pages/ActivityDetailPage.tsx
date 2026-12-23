@@ -984,6 +984,7 @@ export default function ActivityDetailPage() {
               sportType={activity.sport_type}
               subType={activity.sub_type}
               fitSportId={activity.fit_sport_id}
+              fitSubSportId={activity.fit_sub_sport_id}
               hasGps={activity.has_gps}
               hasHighRateTrack={Boolean(activity.has_high_rate_track)}
               zoomRange={zoomRange}
@@ -1030,6 +1031,7 @@ export default function ActivityDetailPage() {
           sportType={activity.sport_type}
           subType={activity.sub_type}
           fitSportId={activity.fit_sport_id}
+          fitSubSportId={activity.fit_sub_sport_id}
           hasGps={activity.has_gps}
           hasHighRateTrack={Boolean(activity.has_high_rate_track)}
           onClose={() => setMapFullscreen(false)}

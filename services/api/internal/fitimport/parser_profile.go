@@ -9,6 +9,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func applyUserProfileAndZones(data *model.ActivityData, userProfile *mesgdef.UserProfile, zonesTarget *mesgdef.ZonesTarget) {
@@ -42,17 +43,29 @@ func applyUserProfileAndZones(data *model.ActivityData, userProfile *mesgdef.Use
 			}
 		}
 		if zonesTarget != nil {
-			if zonesTarget.ThresholdHeartRate != basetype.Uint8Invalid {
-				imp.LTHR = int(zonesTarget.ThresholdHeartRate)
-			}
-			if zonesTarget.FunctionalThresholdPower != basetype.Uint16Invalid {
-				imp.FTP = int(zonesTarget.FunctionalThresholdPower)
-			}
-			if zonesTarget.MaxHeartRate != basetype.Uint8Invalid {
-				imp.MaxHR = int(zonesTarget.MaxHeartRate)
-			}
+			applyZonesTarget(imp, zonesTarget, data.SportType)
 		}
 		data.UserProfileImport = imp
+	}
+}
+
+// applyZonesTarget takes over the thresholds of an activity of the given sport.
+func applyZonesTarget(imp *model.UserProfileImport, zonesTarget *mesgdef.ZonesTarget, sportType string) {
+	if zonesTarget.ThresholdHeartRate != basetype.Uint8Invalid {
+		imp.LTHR = int(zonesTarget.ThresholdHeartRate)
+	}
+	if zonesTarget.FunctionalThresholdPower != basetype.Uint16Invalid {
+		// The value belongs to the sport of the activity. The profile holds
+		// the one for cycling; running power is higher.
+		switch {
+		case sportType == "running":
+			imp.RunningFTP = int(zonesTarget.FunctionalThresholdPower)
+		case sport.IsCycling(sportType):
+			imp.FTP = int(zonesTarget.FunctionalThresholdPower)
+		}
+	}
+	if zonesTarget.MaxHeartRate != basetype.Uint8Invalid {
+		imp.MaxHR = int(zonesTarget.MaxHeartRate)
 	}
 }
 

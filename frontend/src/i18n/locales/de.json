@@ -4483,6 +4483,8 @@
         "similar_other": "{{count}} neue Einträge ähneln vorhandenen. Wenn zwei dasselbe Exemplar sind, führe sie zusammen.",
         "route_sport_one": "{{count}} Route hat noch keine Sportart.",
         "route_sport_other": "{{count}} Routen haben noch keine Sportart.",
+        "profile_ftp_one": "Die FTP in deinem Profil wurde nicht geändert. Prüfe, ob der Wert für Radfahren stimmt.",
+        "profile_ftp_other": "Die FTP in deinem Profil wurde nicht geändert. Prüfe, ob der Wert für Radfahren stimmt.",
         "gear_type_one": "{{count}} Ausrüstung hat eine unbekannte Art und wurde als „Sonstiges“ angelegt. Wähle die passende aus.",
         "gear_type_other": "{{count}} Ausrüstungen haben eine unbekannte Art und wurden als „Sonstiges“ angelegt. Wähle die passende aus.",
         "purchase_date_one": "Bei {{count}} Ausrüstung war das Kaufdatum nicht lesbar. Trage es bei Bedarf nach.",
@@ -12662,6 +12664,22 @@
           "saveLabel": "Speed-Zonen speichern",
           "successTitle": "Speed-Zonen gespeichert",
           "errorTitle": "Fehler beim Speichern der Speed-Zonen"
+        }
+      },
+      "addPower": "+ Eigene Power-Zonen anlegen",
+      "ftp": {
+        "label": "FTP für die Trainingsbelastung:",
+        "zones": {
+          "power": "aus den Power-Zonen",
+          "hr": "aus den Heart Rate-Zonen",
+          "speed": "aus den Speed-Zonen",
+          "thresholds": "aus den Schwellenwerten einer Gerätedatei",
+          "profile": "aus importierten Daten für diese Sportart"
+        },
+        "origin": {
+          "zones": "aus den Trainingszonen",
+          "profile": "aus deinem Profil",
+          "default": "Schätzwert, es ist noch keine FTP eingetragen"
         }
       }
     }

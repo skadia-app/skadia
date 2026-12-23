@@ -603,12 +603,9 @@ func healthTables() []tableSpec {
 
 // profileAllowList is the set of profile columns that may be imported.
 var profileAllowList = []string{
-	"map_viewport",
-	"timezone", "display_name", "bio", "measurement_units", "currency",
-	"date_format", "week_start", "default_sport_type",
-	"height_cm", "weight_kg", "birth_year", "gender",
-	"max_hr", "resting_hr", "ftp", "run_ftp",
-	"birth_date", "max_hr_bpm", "max_hr_detected_bpm",
+	"map_viewport", "timezone", "display_name", "currency",
+	"height_cm", "weight_kg", "gender", "birth_date",
+	"max_hr_bpm", "max_hr_detected_bpm", "resting_hr_bpm", "lthr_bpm", "ftp_w",
 }
 
 // jsonbRemapFields lists the JSONB *column names* (top-level row columns) that

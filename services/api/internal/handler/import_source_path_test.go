@@ -358,8 +358,8 @@ func TestImportUploadDirBoundToUser(t *testing.T) {
 			if err := pool.QueryRow(context.Background(), `SELECT gender FROM users WHERE id = $1`, userB).Scan(&genderB); err != nil {
 				t.Fatalf("query userB gender: %v", err)
 			}
-			if genderA == nil || *genderA != "female" {
-				t.Fatalf("userA gender = %v, want female", genderA)
+			if genderA == nil || *genderA != "F" {
+				t.Fatalf("userA gender = %v, want F", genderA)
 			}
 			if genderB != nil {
 				t.Fatalf("userB gender = %v, want nil", *genderB)
@@ -442,8 +442,8 @@ func TestImportUploadDirBoundToUser(t *testing.T) {
 			if err := pool.QueryRow(context.Background(), `SELECT gender FROM users WHERE id = $1`, userA).Scan(&genderA); err != nil {
 				t.Fatalf("query userA gender after direct upload: %v", err)
 			}
-			if genderA == nil || *genderA != "female" {
-				t.Fatalf("userA gender after direct upload = %v, want female", genderA)
+			if genderA == nil || *genderA != "F" {
+				t.Fatalf("userA gender after direct upload = %v, want F", genderA)
 			}
 		})
 	}

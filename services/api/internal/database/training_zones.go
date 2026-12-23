@@ -1,15 +1,28 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// upsertZonesConflictClause is the shared ON CONFLICT SET clause used by
-// both the priority-checked and manual-override upsert paths.
-const upsertZonesConflictClause = `
+// UpsertTrainingZones saves the zones of one sport, sub-sport and zone type.
+// They replace the stored ones as a whole, unless those come from a source
+// that ranks higher in source_type_priority(): an import never changes zones
+// the user entered. It only updates the thresholds stored with them that belong
+// to other types of zones, and the maximum heart rate: a device writes them, the
+// editor does not.
+func (db *DB) UpsertTrainingZones(ctx context.Context, zone *model.TrainingZone) error {
+	tag, err := db.Pool.Exec(ctx, `
+		INSERT INTO training_zones (
+			user_id, sport, sub_sport, zone_type,
+			max_heart_rate, threshold_heart_rate, functional_threshold_power,
+			hr_calc_type, pwr_calc_type,
+			zone_names, zone_highs, source_type, threshold_speed_mps
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT (user_id, sport, sub_sport, zone_type) DO UPDATE SET
 			max_heart_rate             = EXCLUDED.max_heart_rate,
 			threshold_heart_rate       = EXCLUDED.threshold_heart_rate,
 			functional_threshold_power = EXCLUDED.functional_threshold_power,
@@ -18,80 +31,65 @@ const upsertZonesConflictClause = `
 			zone_names                 = EXCLUDED.zone_names,
 			zone_highs                 = EXCLUDED.zone_highs,
 			threshold_speed_mps        = EXCLUDED.threshold_speed_mps,
-			updated_at                 = NOW()`
-
-// upsertTrainingZonesWithPriority inserts or updates a training zone row,
-// letting source_type_priority() decide which source_type wins on conflict.
-// The INSERT uses zone.SourceType as-is ($12) alongside the other zone fields ($13).
-func (db *DB) upsertTrainingZonesWithPriority(ctx context.Context, zone *model.TrainingZone) error {
-	sql := `
-		INSERT INTO training_zones (
-			user_id, sport, sub_sport, zone_type,
-			max_heart_rate, threshold_heart_rate, functional_threshold_power,
-			hr_calc_type, pwr_calc_type,
-			zone_names, zone_highs, source_type, threshold_speed_mps
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		ON CONFLICT (user_id, sport, sub_sport, zone_type) DO UPDATE SET
-			` + upsertZonesConflictClause + `,
-			source_type = CASE
-				WHEN source_type_priority(EXCLUDED.source_type) >= source_type_priority(training_zones.source_type)
-				THEN EXCLUDED.source_type
-				ELSE training_zones.source_type
-			END`
-	_, err := db.Pool.Exec(ctx, sql,
+			source_type                = EXCLUDED.source_type,
+			updated_at                 = NOW()
+		WHERE source_type_priority(EXCLUDED.source_type) >= source_type_priority(training_zones.source_type)`,
 		zone.UserID, zone.Sport, zone.SubSport, zone.ZoneType,
 		zone.MaxHeartRate, zone.ThresholdHeartRate, zone.FunctionalThresholdPower,
 		zone.HrCalcType, zone.PwrCalcType,
 		zone.ZoneNames, zone.ZoneHighs, zone.SourceType, zone.ThresholdSpeedMps)
-	return err
-}
-
-// upsertTrainingZonesForceOverride inserts or updates a training zone row,
-// unconditionally setting source_type = 'manual_override' on both INSERT and
-// conflict UPDATE — bypassing source_type_priority() entirely.
-func (db *DB) upsertTrainingZonesForceOverride(ctx context.Context, zone *model.TrainingZone) error {
-	sql := `
-		INSERT INTO training_zones (
-			user_id, sport, sub_sport, zone_type,
-			max_heart_rate, threshold_heart_rate, functional_threshold_power,
-			hr_calc_type, pwr_calc_type,
-			zone_names, zone_highs, source_type, threshold_speed_mps
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'manual_override', $12)
-		ON CONFLICT (user_id, sport, sub_sport, zone_type) DO UPDATE SET
-			` + upsertZonesConflictClause + `,
-			source_type = 'manual_override'`
-	_, err := db.Pool.Exec(ctx, sql,
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	_, err = db.Pool.Exec(ctx, `
+		UPDATE training_zones SET
+			max_heart_rate             = COALESCE($5, max_heart_rate),
+			threshold_heart_rate       = CASE zone_type WHEN 'hr' THEN threshold_heart_rate ELSE COALESCE($6, threshold_heart_rate) END,
+			functional_threshold_power = CASE zone_type WHEN 'power' THEN functional_threshold_power ELSE COALESCE($7, functional_threshold_power) END
+		WHERE user_id = $1 AND sport = $2 AND sub_sport = $3 AND zone_type = $4 AND source_type = $8`,
 		zone.UserID, zone.Sport, zone.SubSport, zone.ZoneType,
-		zone.MaxHeartRate, zone.ThresholdHeartRate, zone.FunctionalThresholdPower,
-		zone.HrCalcType, zone.PwrCalcType,
-		zone.ZoneNames, zone.ZoneHighs, zone.ThresholdSpeedMps)
+		zone.MaxHeartRate, zone.ThresholdHeartRate, zone.FunctionalThresholdPower, model.ZoneSourceManual)
 	return err
 }
 
-// UpsertTrainingZones upserts a training zone for a given sport/sub_sport/zone_type.
-// Zone values use EXCLUDED (NOT COALESCE) — latest import wins since zones are user-defined settings.
-// source_type_priority() decides which source_type wins on conflict.
-func (db *DB) UpsertTrainingZones(ctx context.Context, zone *model.TrainingZone) error {
-	return db.upsertTrainingZonesWithPriority(ctx, zone)
-}
-
-// UpsertTrainingZonesManual upserts a training zone with source_type = 'manual_override'.
-// Unlike UpsertTrainingZones, this bypasses source_type_priority() so that a manual
-// user edit always wins over any auto-detected value (priority 60, the highest).
+// UpsertTrainingZonesManual saves zones the user entered. Their source ranks
+// highest, so they replace whatever is stored. Thresholds a device stored with
+// these zones stay unless the user entered them: the training load can depend
+// on them.
 func (db *DB) UpsertTrainingZonesManual(ctx context.Context, zone *model.TrainingZone) error {
-	return db.upsertTrainingZonesForceOverride(ctx, zone)
+	stored, err := db.GetTrainingZones(ctx, zone.UserID, &zone.Sport, &zone.SubSport)
+	if err != nil {
+		return err
+	}
+	manual := *zone
+	manual.SourceType = model.ZoneSourceManual
+	for _, z := range stored {
+		if z.ZoneType != zone.ZoneType {
+			continue
+		}
+		manual.MaxHeartRate = cmp.Or(zone.MaxHeartRate, z.MaxHeartRate)
+		manual.ThresholdHeartRate = cmp.Or(zone.ThresholdHeartRate, z.ThresholdHeartRate)
+		manual.FunctionalThresholdPower = cmp.Or(zone.FunctionalThresholdPower, z.FunctionalThresholdPower)
+		if zone.ZoneType != model.ZoneTypeSpeed { // the user can clear it there
+			manual.ThresholdSpeedMps = cmp.Or(zone.ThresholdSpeedMps, z.ThresholdSpeedMps)
+		}
+	}
+	return db.UpsertTrainingZones(ctx, &manual)
 }
 
-// GetTrainingZones returns all training zones for a user, optionally filtered by sport
-// and sub_sport.  Pass nil for sport to return zones for all sports.
+// GetTrainingZones returns the training zones of a user, optionally of one
+// sport and sub-sport. Older rows of device files without a sub-sport hold 255,
+// the FIT value for "not set"; they count for the sport as a whole.
 func (db *DB) GetTrainingZones(ctx context.Context, userID string, sport, subSport *int16) ([]model.TrainingZone, error) {
 	query := `
-		SELECT id, user_id, sport, sub_sport, zone_type,
+		SELECT DISTINCT ON (sport, sub.id, zone_type)
+		       z.id, user_id, sport, sub.id, zone_type,
 		       max_heart_rate, threshold_heart_rate, functional_threshold_power,
 		       threshold_speed_mps,
 		       hr_calc_type, pwr_calc_type,
 		       zone_names, zone_highs, source_type, created_at, updated_at
-		FROM training_zones
+		FROM training_zones z
+		CROSS JOIN LATERAL (SELECT CASE sub_sport WHEN 255 THEN 0 ELSE sub_sport END::smallint AS id) sub
 		WHERE user_id = $1`
 	args := []any{userID}
 
@@ -99,11 +97,11 @@ func (db *DB) GetTrainingZones(ctx context.Context, userID string, sport, subSpo
 		query += ` AND sport = $2`
 		args = append(args, *sport)
 		if subSport != nil {
-			query += ` AND sub_sport = $3`
+			query += ` AND sub.id = $3`
 			args = append(args, *subSport)
 		}
 	}
-	query += ` ORDER BY sport, sub_sport, zone_type`
+	query += ` ORDER BY sport, sub.id, zone_type, source_type_priority(source_type) DESC, updated_at DESC`
 
 	rows, err := db.Pool.Query(ctx, query, args...)
 	if err != nil {

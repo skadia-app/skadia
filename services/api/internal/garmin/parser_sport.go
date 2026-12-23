@@ -50,7 +50,7 @@ func decodeSport(raw []byte) (parsedSportData, error) {
 
 	var (
 		sport    = typedef.SportInvalid
-		subSport = typedef.SubSportInvalid
+		subSport = typedef.SubSportGeneric // also of files without a sub-sport
 
 		zonesTarget *mesgdef.ZonesTarget
 
@@ -198,24 +198,24 @@ func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 
 	if len(parsed.HREntries) > 0 {
 		names, highs := sortEntries(parsed.HREntries)
-		upsert("hr", names, highs)
+		upsert(model.ZoneTypeHR, names, highs)
 	}
 
 	if len(parsed.PowerEntries) > 0 {
 		names, highs := sortEntries(parsed.PowerEntries)
-		upsert("power", names, highs)
+		upsert(model.ZoneTypePower, names, highs)
 	}
 
 	if len(parsed.SpeedEntries) > 0 {
 		names, highs := sortEntries(parsed.SpeedEntries)
-		upsert("speed", names, highs)
+		upsert(model.ZoneTypeSpeed, names, highs)
 	}
 
 	// If no zone messages were found but ZonesTarget has threshold values, store
 	// them as a standalone "thresholds" record so they are not silently discarded.
 	if len(parsed.HREntries) == 0 && len(parsed.PowerEntries) == 0 && len(parsed.SpeedEntries) == 0 &&
 		(parsed.MaxHeartRate != nil || parsed.ThresholdHeartRate != nil || parsed.FunctionalThresholdPower != nil) {
-		upsert("thresholds", nil, nil)
+		upsert(model.ZoneTypeThresholds, nil, nil)
 	}
 
 	return writes.result()
