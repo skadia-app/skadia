@@ -19,7 +19,10 @@ import {
   type HistoryEvent,
   type HistoryFilter,
 } from './historyEvents'
-import type { WorkshopHistoryProps, HistoryEdit } from './types'
+import { IntervalList } from './IntervalHistory'
+import type { HistorySection, WorkshopHistoryProps, HistoryEdit } from './types'
+
+const tabs: HistorySection[] = ['intervals', 'operations']
 
 export function WorkshopHistory(props: WorkshopHistoryProps) {
   const account = useCurrentUserId()
@@ -34,6 +37,9 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   const { t } = useTranslation()
   const { view, historicalTarget, onRetroactive, hasMore, onLoadMore } = props
   const operations = props.operations ?? view.operations ?? []
+  const intervals = props.intervals ?? view.intervals ?? []
+  const [tab, changeTab] = useState<HistorySection>(props.section ?? (intervals.length ? 'intervals' : 'operations'))
+  const activeSection = props.section ?? tab
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [editor, setEditor] = useState<HistoryEdit | null>(null)
   const operationList = useRef<HTMLUListElement>(null)
@@ -61,6 +67,11 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   // A stable sort keeps the events' own order at equal instants.
   entries.sort((a, b) => compareChangeInstants(b.at, a.at))
 
+  function setSection(section: HistorySection) {
+    changeTab(section)
+    props.onSectionChange?.(section)
+  }
+
   function changeEditor(next: HistoryEdit | null) {
     setEditor(next)
     props.onEditingChange?.(next)
@@ -73,7 +84,7 @@ function HistoryPanel(props: WorkshopHistoryProps) {
   useEffect(() => {
     const id = props.focusId
     const list = operationList.current
-    if (!id || !list) return
+    if (!id || !list || activeSection !== 'operations') return
     const target = Array.from(list.querySelectorAll<HTMLElement>('[data-operation]')).find(
       node => node.dataset.operation === id,
     )
@@ -82,39 +93,17 @@ function HistoryPanel(props: WorkshopHistoryProps) {
       target.focus({ preventScroll: true })
       target.scrollIntoView?.({ block: 'nearest' })
     }
-  }, [props.focusId, operations])
+  }, [activeSection, props.focusId, operations])
 
-  return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <h3 className="text-lg font-semibold">{t('workshop.history.title')}</h3>
-        {onRetroactive && (view.asOf || view.now) && (
-          <button
-            type="button"
-            className={secondaryClass}
-            onClick={() => {
-              onRetroactive({ target: historicalTarget, at: view.asOf === view.now ? undefined : view.asOf })
-            }}
-          >
-            {t('workshop.history.actions.retroactive')}
-          </button>
-        )}
-      </div>
-      <label className={`${fieldClass} max-w-xs`}>
-        {t('workshop.history.event.filter')}
-        <select
-          className={inputClass}
-          value={filter}
-          onChange={event => setFilter(event.target.value as HistoryFilter)}
-        >
-          {historyFilters.map(item => (
-            <option value={item} key={item}>
-              {t(`workshop.history.filters.${item}`)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {entries.length ? (
+  const lists: Partial<Record<HistorySection, () => React.ReactNode>> = {
+    intervals: () =>
+      intervals.length > 0 ? (
+        <IntervalList {...props} takenOverAt={view.takenOverAt} intervals={intervals} />
+      ) : (
+        <p className={mutedClass}>{t('workshop.history.interval.empty')}</p>
+      ),
+    operations: () =>
+      entries.length ? (
         <ul
           ref={operationList}
           className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800"
@@ -137,15 +126,66 @@ function HistoryPanel(props: WorkshopHistoryProps) {
         <p className={mutedClass}>
           {t(hasMore?.operations ? 'workshop.history.event.noLoadedMatches' : 'workshop.history.event.empty')}
         </p>
+      ),
+  }
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h3 className="text-lg font-semibold">{t('workshop.history.title')}</h3>
+        {onRetroactive && (view.asOf || view.now) && (
+          <button
+            type="button"
+            className={secondaryClass}
+            onClick={() => {
+              onRetroactive({ target: historicalTarget, at: view.asOf === view.now ? undefined : view.asOf })
+            }}
+          >
+            {t('workshop.history.actions.retroactive')}
+          </button>
+        )}
+      </div>
+      <nav
+        className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800"
+        aria-label={t('workshop.history.title')}
+      >
+        {tabs.map(section => (
+          <button
+            key={section}
+            type="button"
+            aria-current={activeSection === section ? 'page' : undefined}
+            className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT ${activeSection === section ? 'bg-white text-accent-DEFAULT shadow-sm dark:bg-neutral-950' : 'text-neutral-700 hover:bg-white/60 dark:text-neutral-300 dark:hover:bg-neutral-700/60'}`}
+            onClick={() => setSection(section)}
+          >
+            {t(`workshop.history.tabs.${section}`)}
+          </button>
+        ))}
+      </nav>
+      {activeSection === 'operations' && (
+        <label className={`${fieldClass} max-w-xs`}>
+          {t('workshop.history.event.filter')}
+          <select
+            className={inputClass}
+            value={filter}
+            onChange={event => setFilter(event.target.value as HistoryFilter)}
+          >
+            {historyFilters.map(item => (
+              <option value={item} key={item}>
+                {t(`workshop.history.filters.${item}`)}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
-      {hasMore?.operations && onLoadMore && (
+      {lists[activeSection]?.()}
+      {hasMore?.[activeSection] && onLoadMore && (
         <button
           type="button"
           className={secondaryClass}
-          disabled={props.loadingMore?.operations}
-          onClick={() => onLoadMore('operations')}
+          disabled={props.loadingMore?.[activeSection]}
+          onClick={() => onLoadMore(activeSection)}
         >
-          {t(props.loadingMore?.operations ? 'workshop.parts.loading' : 'workshop.history.actions.more')}
+          {t(props.loadingMore?.[activeSection] ? 'workshop.parts.loading' : 'workshop.history.actions.more')}
         </button>
       )}
       {editor &&

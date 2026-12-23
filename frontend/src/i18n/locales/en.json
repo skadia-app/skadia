@@ -8208,6 +8208,12 @@
     },
     "history": {
       "title": "History",
+      "tabs": {
+        "intervals": "Mounting history",
+        "operations": "Operations",
+        "evidence": "Activities",
+        "audit": "Correction trail"
+      },
       "actions": {
         "retroactive": "Add a past operation",
         "snapshot": "Show equipment at this time",
@@ -8269,6 +8275,9 @@
           "set": "Group changed",
           "dissolve": "Group dissolved"
         }
+      },
+      "interval": {
+        "empty": "No mounting periods in this selection."
       },
       "activity": {
         "before": "Before the activity",

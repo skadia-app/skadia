@@ -8208,6 +8208,12 @@
     },
     "history": {
       "title": "Historie",
+      "tabs": {
+        "intervals": "Montageverlauf",
+        "operations": "Vorgänge",
+        "evidence": "Aktivitäten",
+        "audit": "Korrekturverlauf"
+      },
       "actions": {
         "retroactive": "Nachtrag erfassen",
         "snapshot": "Ausstattung zu diesem Zeitpunkt zeigen",
@@ -8269,6 +8275,9 @@
           "set": "Gruppe geändert",
           "dissolve": "Gruppe aufgelöst"
         }
+      },
+      "interval": {
+        "empty": "Keine Montageabschnitte in dieser Auswahl."
       },
       "activity": {
         "before": "Vor der Aktivität",

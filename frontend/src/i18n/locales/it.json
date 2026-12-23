@@ -8208,6 +8208,12 @@
     },
     "history": {
       "title": "Cronologia",
+      "tabs": {
+        "intervals": "Cronologia dei montaggi",
+        "operations": "Operazioni",
+        "evidence": "Attività",
+        "audit": "Cronologia delle correzioni"
+      },
       "actions": {
         "retroactive": "Registra un’operazione passata",
         "snapshot": "Mostra l’attrezzatura in quel momento",
@@ -8269,6 +8275,9 @@
           "set": "Gruppo modificato",
           "dissolve": "Gruppo sciolto"
         }
+      },
+      "interval": {
+        "empty": "Nessun periodo di montaggio in questa selezione."
       },
       "activity": {
         "before": "Prima dell’attività",

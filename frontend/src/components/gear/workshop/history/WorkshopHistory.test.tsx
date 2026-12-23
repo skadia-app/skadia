@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WorkshopIdentity, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
+import type { WorkshopIdentity, WorkshopInterval, WorkshopOperation, WorkshopTotals } from '@/api/workshop'
 import type { WorkshopHistoryProps } from './types'
 import { WorkshopHistory } from './WorkshopHistory'
 import { MemoryRouter, useLocation } from 'react-router-dom'
@@ -251,6 +251,40 @@ describe('Workshop history', () => {
     expect(document.querySelector('[data-operation]')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Korrigieren' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
+  })
+
+  it('lists mountings in a stable order with real bounds and marks the snapshot only when one is chosen', () => {
+    const mounting = (partId: string, position: string, start: string): WorkshopInterval => ({
+      partId,
+      gearId: gear.id,
+      start,
+      position,
+      totals: {},
+      visible: { start: '2025-05-01T22:00:00Z', end: '2025-06-01T22:00:00Z' },
+      continuesBefore: true,
+      continuesAfter: true,
+      atAsOf: true,
+    })
+    const intervals = [mounting(target.id, 'rear', instant), mounting(parent.id, 'front', '2025-04-01T08:00:00Z')]
+    const labels: Record<string, string> = { front: 'Vorderrad', rear: 'Hinterrad' }
+    const { rerender } = show({ intervals, positionLabel: key => labels[key] })
+    const items = screen.getAllByRole('listitem')
+    expect(items[0].textContent).toContain('Hinterrad')
+    expect(items[1].textContent).toContain('Vorderrad')
+    expect(items[0].textContent).not.toMatch(/Juni/)
+    expect(items[0].textContent).toMatch(/2025 bis heute/)
+    expect(screen.queryByText(/Am Stichtag/)).toBeNull()
+    rerender(
+      <WorkshopHistory
+        rows={rows}
+        zone="Europe/Berlin"
+        view={{ now: later }}
+        onReview={vi.fn()}
+        intervals={intervals}
+        snapshot="2025-05-10T10:00:00Z"
+      />,
+    )
+    expect(screen.getAllByText('Am Stichtag montiert')).toHaveLength(2)
   })
 
   it('shows a transfer as one operation with references to both parts and its destination', () => {

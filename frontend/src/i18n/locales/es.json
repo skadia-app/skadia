@@ -8208,6 +8208,12 @@
     },
     "history": {
       "title": "Historial",
+      "tabs": {
+        "intervals": "Historial de montaje",
+        "operations": "Operaciones",
+        "evidence": "Actividades",
+        "audit": "Historial de correcciones"
+      },
       "actions": {
         "retroactive": "Registrar una operación pasada",
         "snapshot": "Mostrar el equipamiento en ese momento",
@@ -8269,6 +8275,9 @@
           "set": "Grupo modificado",
           "dissolve": "Grupo disuelto"
         }
+      },
+      "interval": {
+        "empty": "No hay periodos de montaje en esta selección."
       },
       "activity": {
         "before": "Antes de la actividad",
