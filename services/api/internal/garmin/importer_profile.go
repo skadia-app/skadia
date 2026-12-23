@@ -50,7 +50,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 	var profile garminUserProfile
 	if err := params.Source.ReadJSON("DI_CONNECT/DI-Connect-User/user_profile.json", &profile); err != nil {
 		profile = garminUserProfile{}
-		result.Errors = append(result.Errors, "profile file 1 (json): "+importutil.SafeErrorReason(err))
+		result.Fail(importutil.FailedFileUnreadable, "DI_CONNECT/DI-Connect-User/user_profile.json", "profile file 1 (json): "+importutil.SafeErrorReason(err))
 		slog.Warn("garmin profile: cannot read user_profile.json", "module", "profile", "format", "json", "reason", importutil.LogReason(err))
 	}
 
@@ -60,7 +60,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 	if len(bioFiles) > 0 {
 		if err := params.Source.ReadJSON(bioFiles[0], &bioProfiles); err != nil {
 			bioProfiles = nil
-			result.Errors = append(result.Errors, "profile file 2 (json): "+importutil.SafeErrorReason(err))
+			result.Fail(importutil.FailedFileUnreadable, bioFiles[0], "profile file 2 (json): "+importutil.SafeErrorReason(err))
 			slog.Warn("garmin profile: cannot read bioMetricProfileData", "module", "profile", "format", "json", "reason", importutil.LogReason(err))
 		}
 	}
@@ -98,7 +98,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 
 	if profile.BirthDate != "" {
 		if _, err := time.Parse("2006-01-02", profile.BirthDate); err != nil {
-			result.Errors = append(result.Errors, "profile file 1 (json): invalid timestamp format")
+			result.Fail(importutil.FailedEntryInvalid, "", "profile file 1 (json): invalid timestamp format")
 			profile.BirthDate = ""
 		}
 	}

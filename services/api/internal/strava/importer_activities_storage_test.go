@@ -1,7 +1,9 @@
 package strava
 
 import (
+	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,14 +50,61 @@ func TestBuildStravaCSVSourceFileUsesCanonicalActivityTags(t *testing.T) {
 	}
 }
 
-func TestStravaActivityGearNameReadsLocalizedAndEnglishColumns(t *testing.T) {
-	germanHeader := map[string]int{"Ausrüstung": 1}
-	if got := stravaActivityGearName([]string{"Morning Ride", "Prototyp Trail 2020"}, germanHeader); got != "Prototyp Trail 2020" {
-		t.Fatalf("German gear name = %q, want Prototyp Trail 2020", got)
+func TestStravaActivityGearNamesReadsEveryGearColumn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header, row, want []string
+	}{
+		"german with number":  {[]string{"Aktivitäts-ID", "Aktivitätsausrüstung", "Ausrüstung"}, []string{"123", "Test bike", "4711.0"}, []string{"Test bike", "4711.0"}},
+		"english with number": {[]string{"Activity ID", "Activity Gear", "Gear"}, []string{"123", "Test bike", "4711.0"}, []string{"Test bike", "4711.0"}},
+		"only later column":   {[]string{"Aktivitäts-ID", "Aktivitätsausrüstung", "Ausrüstung"}, []string{"123", "", "Test bike"}, []string{"Test bike"}},
+		"empty":               {[]string{"Aktivitäts-ID", "Aktivitätsausrüstung", "Ausrüstung"}, []string{"123", " ", ""}, nil},
+		"no gear column":      {[]string{"Aktivitäts-ID", "Name der Aktivität"}, []string{"123", "Ride"}, nil},
+	} {
+		if got := stravaActivityGearNames(tc.row, CSVHeader(tc.header)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: names = %q, want %q", name, got, tc.want)
+		}
 	}
-	englishHeader := map[string]int{"Activity Gear": 0}
-	if got := stravaActivityGearName([]string{"Alpha RUN-Komfort 2011"}, englishHeader); got != "Alpha RUN-Komfort 2011" {
-		t.Fatalf("English gear name = %q, want Alpha RUN-Komfort 2011", got)
+}
+
+func TestResolveStravaActivityGear(t *testing.T) {
+	failed := errors.New("lookup failed")
+	lookup := func(name string) (namedGear, error) {
+		switch name {
+		case "Test bike", "Same bike":
+			return namedGear{ids: []string{"bike"}}, nil
+		case "Other bike":
+			return namedGear{ids: []string{"other"}}, nil
+		case "Two bikes":
+			return namedGear{ids: []string{"bike", "second"}}, nil
+		case "Converted":
+			return namedGear{ids: []string{"bike"}, open: true}, nil
+		case "broken":
+			return namedGear{}, failed
+		}
+		return namedGear{}, nil
+	}
+	for _, tc := range []struct {
+		names []string
+		want  string
+		open  []string
+		err   error
+	}{
+		{nil, "", nil, nil},
+		{[]string{"4711.0"}, "", nil, nil},
+		{[]string{"4711.0", "Test bike"}, "bike", nil, nil},
+		{[]string{"Test bike", "4711.0"}, "bike", nil, nil},
+		{[]string{"Test bike", "Same bike"}, "bike", nil, nil},
+		{[]string{"Two bikes"}, "", []string{"bike", "second"}, nil},
+		{[]string{"Two bikes", "Test bike"}, "bike", nil, nil},
+		{[]string{"Test bike", "Other bike"}, "", []string{"bike", "other"}, nil},
+		{[]string{"Converted"}, "", []string{"bike"}, nil},
+		{[]string{"Converted", "Test bike"}, "bike", nil, nil},
+		{[]string{"broken"}, "", nil, failed},
+	} {
+		got, open, err := resolveStravaActivityGear(tc.names, lookup)
+		if got != tc.want || !slices.Equal(open, tc.open) || !errors.Is(err, tc.err) {
+			t.Errorf("%q = %q, %q, %v, want %q, %q, %v", tc.names, got, open, err, tc.want, tc.open, tc.err)
+		}
 	}
 }
 

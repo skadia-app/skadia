@@ -291,7 +291,7 @@ func readRawRecords(src ExportSource, fileIdx int, file, category string, result
 	if err := src.ReadJSON(file, &rows); err != nil {
 		reason := importutil.SafeErrorReason(err)
 		slog.Warn("garmin health: cannot read file", "module", "health", "category", category, "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
-		result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d (json): %s", category, fileIdx+1, reason))
+		result.Fail(importutil.FailedFileUnreadable, file, fmt.Sprintf("health %s file %d (json): %s", category, fileIdx+1, reason))
 		return nil, errors.New(reason)
 	}
 	return rows, nil
@@ -321,7 +321,7 @@ func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category 
 				pos := healthPosition{fileIdx + 1, i + 1, path.Base(f)}
 				var record T
 				if err := json.Unmarshal(raw, &record); err != nil {
-					pos.fail(result, category, err)
+					pos.unreadable(result, category, err)
 					continue
 				}
 				if !yield(pos, record) {
@@ -332,20 +332,27 @@ func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category 
 	}
 }
 
-func (pos healthPosition) fail(result *ImportResult, category string, err error) {
-	pos.add(result, category, "", importutil.SafeErrorReason(err), importutil.LogReason(err))
+// fail records an entry that was not saved. name is its date for the account.
+func (pos healthPosition) fail(result *ImportResult, category, name string, err error) {
+	pos.add(result, importutil.FailedEntryNotSaved, category, "", name, importutil.SafeErrorReason(err), importutil.LogReason(err))
 }
 
-func (pos healthPosition) report(result *ImportResult, category, field, reason string) {
-	pos.add(result, category, field, reason, reason)
+// unreadable records an entry whose format is not the expected one.
+func (pos healthPosition) unreadable(result *ImportResult, category string, err error) {
+	pos.add(result, importutil.FailedEntryInvalid, category, "", "", importutil.SafeErrorReason(err), importutil.LogReason(err))
 }
 
-func (pos healthPosition) add(result *ImportResult, category, field, reason, logReason string) {
+// report records an entry with an unreadable field.
+func (pos healthPosition) report(result *ImportResult, category, field, name, reason string) {
+	pos.add(result, importutil.FailedEntryInvalid, category, field, name, reason, reason)
+}
+
+func (pos healthPosition) add(result *ImportResult, failure, category, field, name, reason, logReason string) {
 	slog.Warn("garmin health: record failed", "module", "health", "category", category, "file_index", pos.file, "record", pos.record, "field", field, "reason", logReason)
 	if field != "" {
 		field = " (" + field + ")"
 	}
-	result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d record %d%s: %s", category, pos.file, pos.record, field, reason))
+	result.Fail(failure, name, fmt.Sprintf("health %s file %d record %d%s: %s", category, pos.file, pos.record, field, reason))
 }
 
 // exportState returns the latest data day in all health files of the export. A
@@ -561,12 +568,12 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, stat
 			var rec garminUDSRecord
 			if err := json.Unmarshal(raw, &rec); err != nil {
 				failure = err
-				pos.fail(result, "uds", err)
+				pos.unreadable(result, "uds", err)
 				continue
 			}
 			if rec.CalendarDate == "" {
 				failure = errors.New("invalid format")
-				pos.fail(result, "uds", failure)
+				pos.report(result, "uds", "", "", failure.Error())
 				continue
 			}
 			summary := rec.summary(params.UserID, state)
@@ -576,7 +583,7 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, stat
 
 			if err := params.DB.UpsertHealthDailySummary(ctx, summary); err != nil {
 				failure = err
-				pos.fail(result, "uds", err)
+				pos.fail(result, "uds", rec.CalendarDate, err)
 				continue
 			}
 			fileImported++
@@ -612,12 +619,12 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, st
 
 		startUTC, err := parseGarminTime(rec.SleepStartTimestampGMT)
 		if err != nil {
-			pos.report(result, "sleep", "sleep_start", "invalid timestamp format")
+			pos.report(result, "sleep", "sleep_start", rec.CalendarDate, "invalid timestamp format")
 			continue
 		}
 		endUTC, err := parseGarminTime(rec.SleepEndTimestampGMT)
 		if err != nil {
-			pos.report(result, "sleep", "sleep_end", "invalid timestamp format")
+			pos.report(result, "sleep", "sleep_end", rec.CalendarDate, "invalid timestamp format")
 			continue
 		}
 
@@ -654,7 +661,7 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, st
 			break
 		}
 		if err := params.DB.UpsertHealthSleep(ctx, n.sleep); err != nil {
-			n.pos.fail(result, "sleep", err)
+			n.pos.fail(result, "sleep", n.sleep.CalendarDate, err)
 			continue
 		}
 		total++
@@ -673,7 +680,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, stat
 
 		measuredAt, err := parseGarminTime(rec.StartTimestampGMT)
 		if err != nil {
-			pos.report(result, "hrv", "start_time", "invalid timestamp format")
+			pos.report(result, "hrv", "start_time", rec.StartTimestampGMT, "invalid timestamp format")
 			continue
 		}
 
@@ -729,7 +736,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, stat
 				SourceType:      "garmin",
 			}
 			if err := params.DB.UpsertHealthHRVSnapshot(ctx, snap); err != nil {
-				pos.fail(result, "hrv", err)
+				pos.fail(result, "hrv", rec.StartTimestampGMT, err)
 			} else {
 				total++
 			}
@@ -746,7 +753,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, stat
 				SourceType:    "garmin",
 			}
 			if err := params.DB.UpsertHealthStressSnapshot(ctx, ss); err != nil {
-				pos.fail(result, "stress", err)
+				pos.fail(result, "stress", rec.StartTimestampGMT, err)
 			}
 		}
 
@@ -761,7 +768,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, stat
 				SourceType:    "garmin",
 			}
 			if err := params.DB.UpsertHealthSpO2Snapshot(ctx, sp); err != nil {
-				pos.fail(result, "spo2", err)
+				pos.fail(result, "spo2", rec.StartTimestampGMT, err)
 			}
 		}
 	}
@@ -783,7 +790,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, s
 
 		measurement, err := rec.Weight.measurement(loc)
 		if err != nil {
-			pos.report(result, "weight", "measured_at", "invalid timestamp format")
+			pos.report(result, "weight", "measured_at", exportTimeText(rec.Weight.TimestampGMT), "invalid timestamp format")
 			continue
 		}
 		entry := &model.HealthWeightEntry{
@@ -803,7 +810,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, s
 		}
 
 		if err := params.DB.UpsertHealthWeightEntry(ctx, entry); err != nil {
-			pos.fail(result, "weight", err)
+			pos.fail(result, "weight", measurement.instant.In(loc).Format(time.DateOnly), err)
 			continue
 		}
 		total++
@@ -821,7 +828,7 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 		}
 		measurement, err := pressureMeasurement(rec.MetaData.MeasurementTimestampGMT, rec.MetaData.CalendarDate, loc)
 		if err != nil {
-			pos.report(result, "blood_pressure", "measured_at", "invalid timestamp format")
+			pos.report(result, "blood_pressure", "measured_at", exportTimeText(rec.MetaData.MeasurementTimestampGMT), "invalid timestamp format")
 			continue
 		}
 		measuredAt := measurement.instant
@@ -837,7 +844,7 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 		}
 
 		if err := params.DB.UpsertHealthBloodPressure(ctx, bp); err != nil {
-			pos.fail(result, "blood_pressure", err)
+			pos.fail(result, "blood_pressure", measuredAt.In(loc).Format(time.DateOnly), err)
 			continue
 		}
 		total++
@@ -878,7 +885,7 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 		}
 
 		if err := params.DB.UpsertHealthReadinessScore(ctx, r); err != nil {
-			pos.fail(result, "readiness", err)
+			pos.fail(result, "readiness", calDate, err)
 			continue
 		}
 		days[calDate] = true
@@ -909,7 +916,7 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 		}
 
 		if err := params.DB.UpsertHealthTrainingLoad(ctx, load); err != nil {
-			pos.fail(result, "training_load", err)
+			pos.fail(result, "training_load", calDate, err)
 			continue
 		}
 		days[calDate] = true
@@ -939,7 +946,7 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 			SourceType:   "garmin",
 		}
 		if err := params.DB.UpsertHealthFitnessAge(ctx, fa); err != nil {
-			pos.fail(result, "fitness_age", err)
+			pos.fail(result, "fitness_age", calDate, err)
 			continue
 		}
 		total++

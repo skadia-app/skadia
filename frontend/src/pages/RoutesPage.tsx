@@ -10,6 +10,7 @@ import {
   type ListRoutesResponse,
   type PlannedRoute,
 } from '@/api/routes'
+import { OpenSportRoutes } from '@/components/routes/OpenSportRoutes'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -604,6 +605,8 @@ export default function RoutesPage() {
           {t('routesPage.actions.new')}
         </button>
       </div>
+
+      <OpenSportRoutes />
 
       {/* Filter / Sort bar */}
       <div className="flex flex-wrap items-center gap-3 mb-6">

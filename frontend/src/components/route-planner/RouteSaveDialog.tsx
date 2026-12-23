@@ -7,6 +7,7 @@ import { useToast } from '@/lib/toast'
 import RouteMetadataForm from './RouteMetadataForm'
 import type { RouteMetadataValues } from './RouteMetadataForm'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { OPEN_SPORT_TYPE } from '@/lib/sportTaxonomy'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -235,7 +236,7 @@ export default function RouteSaveDialog({
           <button
             type="button"
             onClick={() => handleSave('save_as_new')}
-            disabled={isPending || !isValid}
+            disabled={isPending || !isValid || metadata.sport_type === OPEN_SPORT_TYPE}
             className="px-4 py-2 rounded-lg text-sm font-medium text-accent-600 dark:text-accent-400 border border-accent-400 dark:border-accent-600 hover:bg-accent-100 dark:hover:bg-accent-DEFAULT/15 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {isPending && saveMode === 'save_as_new' ? (

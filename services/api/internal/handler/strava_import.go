@@ -16,7 +16,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -39,12 +38,10 @@ func (h *Handler) buildStravaRegistry() *strava.ImportRegistry {
 // stravaJobCallbacks returns the importJobCallbacks wired to the Strava DB methods.
 func (h *Handler) stravaJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
-		label:     "strava",
-		createJob: h.DB.CreateStravaImportJob,
-		failJob:   h.DB.FailStravaImportJob,
-		completeJob: func(ctx context.Context, jobID string, errs []string) error {
-			return h.DB.CompleteStravaImportJob(ctx, jobID, database.ImportJobOutcome{Errors: errs})
-		},
+		label:                "strava",
+		createJob:            h.DB.CreateStravaImportJob,
+		failJob:              h.DB.FailStravaImportJob,
+		completeJob:          h.DB.CompleteStravaImportJob,
 		updateCurrentModule:  h.DB.UpdateStravaImportCurrentModule,
 		updateModuleProgress: h.DB.UpdateStravaImportModuleProgress,
 	}
@@ -131,11 +128,8 @@ func (h *Handler) StartStravaImport(w http.ResponseWriter, r *http.Request) {
 				params.Options = *req.Options
 			}
 
-			allErrors, err := registry.RunModules(ctx, req.Modules, params)
-			if !cb.finish(ctx, jobID, allErrors, err) {
-				return
-			}
-			slog.Info("strava import completed", "job_id", jobID, "errors", len(allErrors))
+			report, err := registry.RunModules(ctx, req.Modules, params)
+			cb.finish(ctx, jobID, report, err)
 		},
 	)
 }
@@ -181,11 +175,8 @@ func (h *Handler) UploadStravaZIP(w http.ResponseWriter, r *http.Request) {
 				OnModuleComplete: onModuleComplete,
 			}
 
-			allErrors, err := registry.RunModules(ctx, moduleNames, params)
-			if !cb.finish(ctx, jobID, allErrors, err) {
-				return
-			}
-			slog.Info("strava import (zip) completed", "job_id", jobID, "errors", len(allErrors))
+			report, err := registry.RunModules(ctx, moduleNames, params)
+			cb.finish(ctx, jobID, report, err)
 		},
 	)
 }

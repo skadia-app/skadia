@@ -512,9 +512,9 @@ func TestGarminOversizedGearReported(t *testing.T) {
 	src := controlledJSONSource{NewDirSource(dir), func() error { return errors.New("file too large") }}
 	registry := NewRegistry()
 	registry.Register(&GearImporter{})
-	errs, err := registry.RunModules(t.Context(), nil, ImportParams{Source: src})
-	if err != nil || !slices.Equal(errs, []string{"gear/gear file 1 (json): file too large"}) {
-		t.Fatalf("diagnostics: %v %v", errs, err)
+	report, err := registry.RunModules(t.Context(), nil, ImportParams{Source: src})
+	if err != nil || !slices.Equal(report.Errors, []string{"gear/gear file 1 (json): file too large"}) {
+		t.Fatalf("diagnostics: %v %v", report.Errors, err)
 	}
 	// A sparse file exercises the real directory limit without materializing
 	// hundreds of MiB of fixture data.
@@ -522,9 +522,9 @@ func TestGarminOversizedGearReported(t *testing.T) {
 	if err := os.Truncate(path, maxReadJSONBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	errs, err = registry.RunModules(t.Context(), nil, ImportParams{Source: NewDirSource(dir)})
-	if err != nil || !slices.Equal(errs, []string{"gear/gear file 1 (json): file too large"}) {
-		t.Fatalf("oversized directory input: %v %v", errs, err)
+	report, err = registry.RunModules(t.Context(), nil, ImportParams{Source: NewDirSource(dir)})
+	if err != nil || !slices.Equal(report.Errors, []string{"gear/gear file 1 (json): file too large"}) {
+		t.Fatalf("oversized directory input: %v %v", report.Errors, err)
 	}
 }
 
@@ -566,9 +566,9 @@ func TestGarminUnreadableFITReportedForMonitoringOnly(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	reg := NewRegistry()
 	reg.Register(&MonitoringFITImporter{})
-	msgs, err := reg.RunModules(t.Context(), []string{"monitoring"}, ImportParams{DB: db, UserID: insertGarminProgressTestUser(t, db), Source: NewDirSource(dir)})
-	if err != nil || !slices.Equal(msgs, []string{"monitoring/monitoring file 1 row 1 (fit): invalid format"}) {
-		t.Fatalf("unreadable entry: %v %v", msgs, err)
+	report, err := reg.RunModules(t.Context(), []string{"monitoring"}, ImportParams{DB: db, UserID: insertGarminProgressTestUser(t, db), Source: NewDirSource(dir)})
+	if err != nil || !slices.Equal(report.Errors, []string{"monitoring/monitoring file 1 row 1 (fit): invalid format"}) {
+		t.Fatalf("unreadable entry: %v %v", report.Errors, err)
 	}
 }
 

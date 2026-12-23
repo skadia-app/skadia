@@ -88,7 +88,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	if err != nil {
 		reason := importutil.SafeErrorReason(err)
 		slog.Warn("strava activities: cannot read activities.csv", "reason", importutil.LogReason(err))
-		result.Errors = append(result.Errors, "activity file 1 (csv): "+reason)
+		result.Fail(importutil.FailedFileUnreadable, "activities.csv", "activity file 1 (csv): "+reason)
 		return result, nil
 	}
 	if len(rows) < 2 {
@@ -106,6 +106,20 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	total := len(rows) - 1
 
 	slog.Info("strava activities: found rows", "count", total)
+
+	gearByName, err := stravaGearLookup(ctx, params)
+	if err != nil {
+		return result, err
+	}
+	gearNumbers := stravaGearNumbers(rows[1:], hdr)
+	account, err := importutil.LoadGear(ctx, params.DB, params.UserID)
+	if err != nil {
+		return result, err
+	}
+	canAsk, err := params.DB.WorkshopTakenOver(ctx, params.UserID)
+	if err != nil {
+		return result, err
+	}
 
 	for i, row := range rows[1:] {
 		if err := ctx.Err(); err != nil {
@@ -146,10 +160,33 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		// --- Get file path ---
 		filename := hdrVal(row, hdr, "Dateiname")
-		gearName := stravaActivityGearName(row, hdr)
+		activityName := hdrVal(row, hdr, "Name der Aktivität")
+		labelOf := func(activityID string) func() string {
+			if activityName != "" {
+				return func() string { return activityName }
+			}
+			return importutil.ActivityDay(ctx, params.DB, params.UserID, activityID, startedAt)
+		}
+		label := labelOf("")()
+
+		gearNames := stravaActivityGearNames(row, hdr)
+		if len(gearNames) == 1 {
+			gearNames = append(gearNames, gearNumbers[gearNames[0]]...)
+		}
+		recordedGear, gearCandidates, err := resolveStravaActivityGear(gearNames, gearByName)
+		if err != nil {
+			slog.Warn("strava activities: gear lookup failed", "module", "activities", "row", i+1, "reason", importutil.LogReason(err))
+			result.Fail(importutil.FailedEntryNotSaved, label, fmt.Sprintf("activity gear row %d: %s", i+1, importutil.SafeErrorReason(err)))
+			tracker.Error(ctx, err)
+			continue
+		}
+		// Open gear is proposed if the account can be asked about it.
+		gearOpen := len(gearNames) > 0 && recordedGear == "" && (!canAsk || len(gearCandidates) == 0)
+		if gearOpen && len(gearCandidates) == 0 {
+			slog.Debug("strava activities: gear not found for activity assignment", "module", "activities", "row", i+1)
+		}
 
 		// --- Build ActivityData ---
-		activityName := hdrVal(row, hdr, "Name der Aktivität")
 		description := hdrVal(row, hdr, "Aktivitätsbeschreibung")
 		sportStr := hdrVal(row, hdr, "Aktivitätsart")
 		sportFields, err := normalizeStravaSportFields(sportStr, i+1)
@@ -291,7 +328,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			reason := importutil.SafeErrorReason(cause)
 			slog.Warn("strava activities: using CSV metadata only",
 				"module", "activities", "row", i+1, "format", fileFormat, "reason", reason)
-			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, fileFormat, reason))
+			result.Fail(importutil.FailedFileUnreadable, filename, fmt.Sprintf("activity row %d (%s): %s", i+1, fileFormat, reason))
 			trackWarning = errors.New(reason)
 		}
 		if filename != "" {
@@ -310,7 +347,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, storedName)
 				if errors.Is(msParseErr, fitimport.ErrInvalidMultisport) {
 					tracker.Error(ctx, msParseErr)
-					result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, importutil.SafeErrorReason(msParseErr)))
+					result.Fail(importutil.FailedFileUnreadable, filename, fmt.Sprintf("activity row %d (fit): %s", i+1, importutil.SafeErrorReason(msParseErr)))
 					continue
 				}
 				if msParseErr == nil && len(sessions) == 1 {
@@ -337,6 +374,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						}
 					}
 					// Stored only once the import is known to need the file.
+					failure := importutil.FailedEntryNotSaved
 					if params.ShadowFS != nil {
 						importMeta.StoreOriginal = func(ctx context.Context) (string, error) {
 							rec, err := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
@@ -348,8 +386,26 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 								FileHash:    msHash,
 								Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
 							}, bytes.NewReader(fileBytes))
-							return rec.ID, err
+							if err != nil {
+								failure = importutil.FailedFileNotStored
+								return "", err
+							}
+							return rec.ID, nil
 						}
+					}
+					named := gearCandidates
+					if recordedGear != "" {
+						named = []string{recordedGear}
+					}
+					if len(named) > 0 {
+						// Gear that fits no leg belongs to the recording as a whole.
+						rest, open := importer.AssignRecordedGear(sessions, account.Select(named), recordedGear != "", canAsk)
+						if recordedGear != "" {
+							importMeta.ImportGearIDs = rest
+						} else {
+							importMeta.ImportGearCandidates = rest
+						}
+						gearOpen = open || (recordedGear == "" && len(rest) > 0 && !canAsk)
 					}
 					msResult, msErr := params.ImportService.ProcessMultisport(
 						ctx, params.UserID, sessions, fileBytes, msHash,
@@ -358,7 +414,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					if msErr != nil {
 						reason := importutil.SafeErrorReason(msErr)
 						slog.Warn("strava activities: ProcessMultisport failed", "module", "activities", "row", i+1, "format", "fit", "reason", importutil.LogReason(msErr))
-						result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
+						result.Fail(failure, label, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
 						tracker.Error(ctx, errors.New(reason))
 					} else if msResult.Status == "skipped" {
 						result.Skipped++
@@ -370,6 +426,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 							result.Skipped++ // counts as "not newly created" for import stats
 						}
 						tracker.Completed(ctx, msResult.ParentID)
+					}
+					if msErr == nil {
+						importutil.AddGearReview(&result.Review, labelOf(msResult.ParentID), msResult.Status, gearOpen, msResult.Gear)
 					}
 					continue
 				}
@@ -442,35 +501,34 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// --- ImportService pipeline ---
-		if gearName != "" {
-			gearID, err := resolveStravaActivityGear(ctx, params, gearName, i+1)
-			if err != nil {
-				result.Errors = append(result.Errors, fmt.Sprintf("activity gear row %d: %s", i+1, importutil.SafeErrorReason(err)))
-				tracker.Error(ctx, err)
-				continue
-			}
-			if gearID != "" {
-				data.ImportGearIDs = []string{gearID}
-			}
+		if recordedGear != "" {
+			data.ImportGearIDs = []string{recordedGear}
 		}
+		importer.ProposeRecordedGear(data, gearCandidates...)
 		data.OriginalName = storedName
 		actResult, err := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, importMeta)
 		if err != nil {
 			slog.Warn("strava activities: ProcessActivity failed", "row", i+1, "reason", importutil.LogReason(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
+			result.Fail(importutil.FailedEntryNotSaved, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			tracker.Error(ctx, err)
 			continue
 		}
 
+		reviewGear := func() {
+			importutil.AddGearReview(&result.Review, labelOf(actResult.ActivityID), actResult.Status, gearOpen, data.ImportGearOutcome)
+		}
 		if actResult.Status == "skipped" {
 			result.Skipped++
 			tracker.Skipped(ctx, "duplicate", &actResult.ActivityID)
+			reviewGear()
 			continue
 		}
 		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
-			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); postErr != nil {
+			postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin())
+			reviewGear()
+			if postErr != nil {
 				tracker.Error(ctx, postErr)
-				result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(postErr)))
+				result.Fail(importutil.FailedProcessing, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(postErr)))
 				continue
 			}
 			result.Skipped++ // counts as "not newly created" for import stats
@@ -478,6 +536,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 		if !actResult.ResumeStorage && (actResult.Status == "enriched" || actResult.Status == "replaced") {
+			reviewGear()
 			result.Skipped++ // counts as "not newly created" for import stats
 			tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)
 			continue
@@ -502,7 +561,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				}, bytes.NewReader(fileBytes))
 				if putErr != nil {
 					tracker.Error(ctx, putErr)
-					result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
+					result.Fail(importutil.FailedFileNotStored, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
 					continue
 				} else {
 					fileID = rec.ID
@@ -512,7 +571,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			rec, putErr := putStravaCSVSourceFile(ctx, params.ShadowFS, csvSourceFile)
 			if putErr != nil {
 				tracker.Error(ctx, putErr)
-				result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
+				result.Fail(importutil.FailedFileNotStored, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(putErr)))
 				continue
 			} else {
 				fileID = rec.ID
@@ -520,9 +579,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// New activity inserted: run PostProcess (streams, track, heatmap, Stage 1, NATS…)
-		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); err != nil {
+		err = params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin())
+		reviewGear()
+		if err != nil {
 			tracker.Error(ctx, err)
-			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
+			result.Fail(importutil.FailedProcessing, label, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			continue
 		}
 		tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)
@@ -571,26 +632,77 @@ func isStravaCommute(row []string, cols []int, tags []string) bool {
 	})
 }
 
-func stravaActivityGearName(row []string, hdr map[string]int) string {
-	for _, col := range []string{"Ausrüstung", "Aktivitätsausrüstung", "Activity Gear", "Gear"} {
-		if value := hdrVal(row, hdr, col); value != "" {
-			return value
+// stravaActivityGearNames returns the distinct values of all gear columns.
+// An export can hold two of them, one with the name and one with a number
+// that no gear is called, so the first filled column is not enough.
+func stravaActivityGearNames(row []string, hdr map[string]int) []string {
+	var names []string
+	for _, col := range []string{"Aktivitätsausrüstung", "Activity Gear", "Ausrüstung", "Gear"} {
+		if value := hdrVal(row, hdr, col); value != "" && !slices.Contains(names, value) {
+			names = append(names, value)
 		}
 	}
-	return ""
+	return names
 }
 
-func resolveStravaActivityGear(ctx context.Context, params ImportParams, gearName string, row int) (string, error) {
-	exists, gearID, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, gearName)
-	if err != nil {
-		slog.Warn("strava activities: gear lookup failed", "module", "activities", "row", row, "reason", importutil.LogReason(err))
-		return "", err
+// stravaGearNumbers returns the names each gear number stands for. Some rows
+// hold only the number, others the number together with the name.
+func stravaGearNumbers(rows [][]string, hdr map[string]int) map[string][]string {
+	numbers := map[string][]string{}
+	for _, row := range rows {
+		values := stravaActivityGearNames(row, hdr)
+		if len(values) != 2 {
+			continue
+		}
+		for i, number := range values {
+			name := values[1-i]
+			if isGearNumber(number) && !isGearNumber(name) && !slices.Contains(numbers[number], name) {
+				numbers[number] = append(numbers[number], name)
+			}
+		}
 	}
-	if !exists {
-		slog.Debug("strava activities: gear not found for activity assignment", "module", "activities", "row", row)
-		return "", nil
+	return numbers
+}
+
+func isGearNumber(value string) bool {
+	return strings.Trim(value, "0123456789.") == ""
+}
+
+// resolveStravaActivityGear returns the one gear the names refer to. Names
+// without gear do not count. If the names leave several gears open or refer to
+// different ones, it returns these as candidates instead. named looks up all
+// gear a name can stand for.
+func resolveStravaActivityGear(names []string, named func(name string) (namedGear, error)) (gearID string, candidates []string, err error) {
+	var all, common []string
+	certain := false
+	for _, name := range names {
+		gear, err := named(name)
+		if err != nil {
+			return "", nil, err
+		}
+		ids := gear.ids
+		if len(ids) == 0 {
+			continue
+		}
+		certain = certain || !gear.open
+		if all == nil {
+			common = ids
+		} else {
+			common = slices.DeleteFunc(slices.Clone(common), func(id string) bool { return !slices.Contains(ids, id) })
+		}
+		for _, id := range ids {
+			if !slices.Contains(all, id) {
+				all = append(all, id)
+			}
+		}
 	}
-	return gearID, nil
+	if len(common) == 0 {
+		return "", all, nil
+	}
+	if len(common) == 1 && certain {
+		return common[0], nil, nil
+	}
+	return "", common, nil
 }
 
 func csvRowToMap(row []string, hdr map[string]int) map[string]string {

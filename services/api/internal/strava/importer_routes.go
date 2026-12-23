@@ -103,7 +103,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 		gpxBytes, err := p.Source.ReadFile(gpxPath)
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
-			result.Errors = append(result.Errors, fmt.Sprintf("route row %d (gpx): %s", idx+1, reason))
+			result.Fail(importutil.FailedFileUnreadable, gpxPath, fmt.Sprintf("route row %d (gpx): %s", idx+1, reason))
 			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
@@ -114,7 +114,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 			if reason == "" {
 				reason = "invalid format"
 			}
-			result.Errors = append(result.Errors, fmt.Sprintf("route row %d (gpx): %s", idx+1, reason))
+			result.Fail(importutil.FailedFileUnreadable, gpxPath, fmt.Sprintf("route row %d (gpx): %s", idx+1, reason))
 			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
@@ -135,7 +135,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 		)
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
-			result.Errors = append(result.Errors, fmt.Sprintf("route row %d: %s", idx+1, reason))
+			result.Fail(importutil.FailedEntryNotSaved, name, fmt.Sprintf("route row %d: %s", idx+1, reason))
 			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
@@ -168,12 +168,15 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 		})
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
-			result.Errors = append(result.Errors, fmt.Sprintf("route row %d: %s", idx+1, reason))
+			result.Fail(importutil.FailedEntryNotSaved, name, fmt.Sprintf("route row %d: %s", idx+1, reason))
 			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
 		tracker.Completed(ctx, "")
 		result.Imported++
+		if sportType == "unknown" {
+			importutil.AddReview(&result.Review, importutil.ReviewRouteSport, name)
+		}
 	}
 
 	return result, nil
