@@ -149,3 +149,174 @@ func settleChosenGearTx(ctx context.Context, tx pgx.Tx, userID, gearID string, a
 	}
 	return nil
 }
+
+// GearBlock is the reason why gear cannot be assigned to an activity
+// automatically; it is empty if nothing speaks against it.
+type GearBlock string
+
+const (
+	GearMissing    GearBlock = "missing_target"
+	GearRetired    GearBlock = "gear_retired"
+	GearStored     GearBlock = "gear_stored"
+	GearUnresolved GearBlock = "gear_unresolved" // unknown status, or a proposal the account has not decided
+)
+
+// Message explains the block in the rule's warnings.
+func (b GearBlock) Message() string {
+	switch b {
+	case GearMissing:
+		return "gear no longer exists or belongs to another user"
+	case GearRetired:
+		return "gear is retired for this activity date"
+	case GearStored:
+		return (&WorkshopAssignmentConflict{State: workshop.StatusStored}).Error()
+	case GearUnresolved:
+		return "gear status or a proposed assignment needs a decision in the workshop"
+	default:
+		return string(b)
+	}
+}
+
+type automaticGearCandidate struct {
+	id, activityID string
+	started        time.Time
+	legacyValid    bool
+	review         bool
+	protected      bool
+}
+
+// automaticCandidatesSQL reads each pair of the activities $2 and gear $3.
+// review is the condition for an undecided proposal.
+func automaticCandidatesSQL(review string) string {
+	return `SELECT g.id, a.id, a.started_at, coalesce(NOT g.is_retired OR a.started_at::date <= g.retired_at, false),
+        ` + review + `,
+        EXISTS(SELECT FROM activity_gear_assignments aga
+               WHERE aga.user_id=a.user_id AND aga.activity_id=a.id AND ((aga.role_key='primary' AND ($4 OR aga.gear_id=g.id))
+                      OR (aga.source=ANY($5::text[]) AND (aga.role_key='primary' OR aga.gear_id=g.id))))
+ FROM activities a JOIN gear g ON a.user_id=g.user_id AND g.id=ANY($3::uuid[]) AND g.` + workshop.NotConvertedSQL + `
+ WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`
+}
+
+func scanAutomaticCandidate(row pgx.CollectableRow) (c automaticGearCandidate, err error) {
+	err = row.Scan(&c.id, &c.activityID, &c.started, &c.legacyValid, &c.review, &c.protected)
+	return c, err
+}
+
+func readAutomaticCandidate(ctx context.Context, tx pgx.Tx, userID, activityID, gearID string, onlyIfUnset bool) (automaticGearCandidate, error) {
+	rows, err := tx.Query(ctx, automaticCandidatesSQL(`EXISTS(SELECT FROM workshop_assignment_reviews r
+               WHERE r.user_id=a.user_id AND r.activity_id=a.id AND r.gear_id=g.id)`)+` FOR UPDATE OF a`, userID, []string{activityID}, []string{gearID}, onlyIfUnset, protectedPrimaryGearSources)
+	if err != nil {
+		return automaticGearCandidate{}, err
+	}
+	return pgx.CollectOneRow(rows, scanAutomaticCandidate)
+}
+
+// block judges the candidate by the lifecycle, or by its own record on an
+// account without one.
+func (c automaticGearCandidate) block(l *workshop.Lifecycle) GearBlock {
+	if l == nil {
+		if !c.legacyValid {
+			return GearRetired
+		}
+		return ""
+	}
+	if c.review {
+		return GearUnresolved
+	}
+	switch l.AssignmentState(c.id, c.started) {
+	case workshop.StatusActive:
+		return ""
+	case workshop.StatusStored:
+		return GearStored
+	case workshop.StatusRetired:
+		return GearRetired
+	default:
+		return GearUnresolved
+	}
+}
+
+// GearProposal names gear proposed for an activity.
+type GearProposal struct{ ActivityID, GearID string }
+
+// OpenGearProposals returns the proposals the account has not decided. The
+// role of rule previews cannot read them, so a preview loads them beforehand.
+func (db *DB) OpenGearProposals(ctx context.Context, userID string) (map[GearProposal]bool, error) {
+	open := map[GearProposal]bool{}
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT activity_id,gear_id FROM workshop_assignment_reviews WHERE user_id=$1`, userID)
+		if err != nil {
+			return err
+		}
+		var p GearProposal
+		_, err = pgx.ForEachRow(rows, []any{&p.ActivityID, &p.GearID}, func() error {
+			open[p] = true
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read gear proposals: %w", err)
+	}
+	return open, nil
+}
+
+// RuleGearBlocks tells a preview by activity and gear what an execution of
+// PrepareRuleGearAssignment would decide. Pairs that do not exist for the
+// account are missing. It neither waits for writers nor records a proposal.
+func RuleGearBlocks(ctx context.Context, tx pgx.Tx, userID string, activityIDs, gearIDs []string, open map[GearProposal]bool) (map[string]map[string]GearBlock, error) {
+	if len(activityIDs) == 0 || len(gearIDs) == 0 {
+		return nil, nil
+	}
+	l, err := readLifecycle(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, automaticCandidatesSQL("false"), userID, activityIDs, gearIDs, false, protectedPrimaryGearSources)
+	if err != nil {
+		return nil, fmt.Errorf("read rule gear: %w", err)
+	}
+	candidates, err := pgx.CollectRows(rows, scanAutomaticCandidate)
+	if err != nil {
+		return nil, fmt.Errorf("read rule gear: %w", err)
+	}
+	blocks := make(map[string]map[string]GearBlock, len(activityIDs))
+	for _, c := range candidates {
+		if blocks[c.activityID] == nil {
+			blocks[c.activityID] = make(map[string]GearBlock, len(gearIDs))
+		}
+		c.review = open[GearProposal{c.activityID, c.id}]
+		blocks[c.activityID][c.id] = c.block(l)
+	}
+	return blocks, nil
+}
+
+// assess is block for a write from source, which also records a proposal for
+// gear of unknown status. A later status correction alone cannot approve a
+// previous proposal.
+func (c automaticGearCandidate) assess(ctx context.Context, tx pgx.Tx, l *workshop.Lifecycle, userID, source string) (GearBlock, error) {
+	block := c.block(l)
+	if block == GearUnresolved && !c.review && !c.protected {
+		if _, err := tx.Exec(ctx, `INSERT INTO workshop_assignment_reviews(user_id,activity_id,gear_id,started_at,source)
+ VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, userID, c.activityID, c.id, c.started, source); err != nil {
+			return "", err
+		}
+	}
+	return block, nil
+}
+
+// automaticAssignmentAllowed judges against the lifecycle l, which the
+// caller read under the workshop lock.
+func automaticAssignmentAllowed(ctx context.Context, tx pgx.Tx, l *workshop.Lifecycle, userID, activityID, gearID, source string, onlyIfUnset bool) (bool, error) {
+	if l == nil {
+		return legacyAssignmentAvailable(ctx, tx, userID, gearID)
+	}
+	c, err := readAutomaticCandidate(ctx, tx, userID, activityID, gearID, onlyIfUnset)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || c.protected {
+		return false, err
+	}
+	block, err := c.assess(ctx, tx, l, userID, source)
+	return block == "" && err == nil, err
+}
