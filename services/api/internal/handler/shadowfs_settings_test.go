@@ -839,6 +839,7 @@ func TestRenameRunEndsItsJobWithItsOutcome(t *testing.T) {
 
 // A stop ends the job as failed when it keeps a file from being renamed,
 // the last one included; a stop after the last file leaves the run completed.
+// In every case the run gives its lock back.
 func TestRenameRunStoppedAtAFile(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
@@ -925,6 +926,16 @@ func TestRenameRunStoppedAtAFile(t *testing.T) {
 			if renamed != tt.wantRenamed || renaming != 0 {
 				t.Errorf("%d file(s) renamed, %d left marked as renaming; want %d and 0", renamed, renaming, tt.wantRenamed)
 			}
+			// Asked from another pool: the connections of the run are still open.
+			other := &database.DB{Pool: fusionTestPool(t)}
+			unlock, free, err := other.TryAcquireSessionAdvisoryLock(context.Background(), renameRunLockKey(userID, "document"), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !free {
+				t.Fatal("the stopped run left its lock on a pooled connection")
+			}
+			unlock()
 		})
 	}
 }

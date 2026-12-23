@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"log/slog"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -595,12 +595,17 @@ func (h *Handler) finishRenameJob(ctx context.Context, jobID string, runErr erro
 	if failed {
 		errText = legacyJobErrorText(ctx, runErr)
 	}
-	if err := completeJob(h.DB, completeJobPause, jobID, failed, errText, database.CompleteJobOptions{
+	if err := h.endJob(jobID, failed, errText, database.CompleteJobOptions{
 		SuppressSuccessNotification: true,
 		SuppressFailureNotification: true,
 	}); err != nil {
 		slog.Error("rename-execute: the job could not be ended and stays on running", "job_id", jobID, "error", err)
 	}
+}
+
+// renameRunLockKey is the key of the session lock a rename run holds.
+func renameRunLockKey(userID, fileType string) int64 {
+	return dbutil.AdvisoryLockKey(userID + ":" + fileType)
 }
 
 // executeFileRenameBackground performs the actual file rename work in a background goroutine.
@@ -613,22 +618,19 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 	runErr := errRenameUnfinished
 	defer func() { h.finishRenameJob(ctx, jobID, runErr) }()
 
-	// Pinned connection for advisory lock — must not be returned to pool mid-lock.
-	conn, err := h.DB.Pool.Acquire(ctx)
+	// One rename run per user and file type at a time. The release does not
+	// depend on ctx: a stopped run must not leave the lock on a connection
+	// that goes back to the pool. The lock has a connection of its own and
+	// the statements of the run use the pool; should the lock connection
+	// break, the job row still keeps a second run of the user away.
+	// With a database that does not answer, the clean-up below (flags, lock,
+	// job row) can outlast the time a shutdown waits for the run.
+	unlock, err := h.DB.AcquireSessionAdvisoryLock(ctx, renameRunLockKey(userID, fileType), "library rename")
 	if err != nil {
-		slog.Error("rename-execute: acquire conn", "error", err, "user_id", userID)
-		return
-	}
-	defer conn.Release()
-
-	h64 := fnv.New64a()
-	h64.Write([]byte(userID + ":" + fileType)) //nolint:errcheck
-	lockKey := int64(h64.Sum64())
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockKey); err != nil {
 		slog.Error("rename-execute: advisory lock", "error", err, "user_id", userID)
 		return
 	}
-	defer conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, lockKey) //nolint:errcheck
+	defer unlock()
 
 	// Use pre-resolved snapshots (captured at job-start in foreground).
 	// Admin changes to schema or library_dir_name after job start do not affect this run.
@@ -638,7 +640,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 	typeDirPrefix := filepath.Join(userDir, shadowfs.DirForType(fileType))
 
 	// Query all active files not currently being renamed.
-	fileRows, queryErr := conn.Query(ctx,
+	fileRows, queryErr := h.DB.Pool.Query(ctx,
 		`SELECT id, storage_path, file_name, has_sidecar
 		 FROM user_files
 		 WHERE user_id = $1 AND file_type = $2 AND storage_backend = 'local' AND status = 'active' AND NOT is_renaming`,
@@ -676,7 +678,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 		for i, f := range files {
 			ids[i] = f.id
 		}
-		if _, err := conn.Exec(ctx,
+		if _, err := h.DB.Pool.Exec(ctx,
 			`UPDATE user_files SET is_renaming = true WHERE id = ANY($1::uuid[])`,
 			ids,
 		); err != nil {
@@ -765,7 +767,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 
 		if newRelPath == f.storagePath {
 			// No change needed for this file.
-			if _, err := conn.Exec(ctx,
+			if _, err := h.DB.Pool.Exec(ctx,
 				`UPDATE user_files SET is_renaming = false WHERE id = $1`, f.id,
 			); err != nil {
 				slog.Warn("rename-execute: clear is_renaming (unchanged)", "id", f.id, "error", err)
@@ -812,7 +814,7 @@ func (h *Handler) executeFileRenameBackground(ctx context.Context, userID, fileT
 			continue
 		}
 
-		if _, err := conn.Exec(ctx,
+		if _, err := h.DB.Pool.Exec(ctx,
 			`UPDATE user_files SET storage_path = $1, is_renaming = false, updated_at = NOW()
 			 WHERE id = $2`,
 			newRelPath, f.id,

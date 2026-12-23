@@ -2,7 +2,7 @@ package handler
 
 import (
 	"context"
-	"time"
+	"log/slog"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -11,7 +11,7 @@ type jobReporterDB interface {
 	UpdateBackgroundJobPhase(ctx context.Context, jobID, phase string) error
 	UpdateBackgroundJobTotal(ctx context.Context, jobID string, total int64) error
 	UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error
-	CompleteBackgroundJob(ctx context.Context, jobID string, failed bool, errorText string) error
+	jobCompleter
 }
 
 // jobReporter implements osmregions.ProgressReporter by delegating to background_jobs.
@@ -59,9 +59,7 @@ func (r *jobReporter) Fail(errMsg string) {
 	if code := r.stopCode(); code != "" {
 		errMsg = code
 	}
-	dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = r.reporterOps().CompleteBackgroundJob(dbCtx, r.jobID, true, errMsg)
+	r.end(true, errMsg)
 }
 
 func (r *jobReporter) Complete() {
@@ -71,15 +69,25 @@ func (r *jobReporter) Complete() {
 // CompleteWithError marks the job completed while optionally preserving a
 // non-fatal warning/partial-failure message in background_jobs.error.
 func (r *jobReporter) CompleteWithError(errMsg string) {
-	dbCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = r.reporterOps().CompleteBackgroundJob(dbCtx, r.jobID, false, errMsg)
+	r.end(false, errMsg)
+}
+
+// end ends the row of the job, see completeJob.
+func (r *jobReporter) end(failed bool, errMsg string) {
+	if err := completeJob(r.reporterOps(), completeJobPause, r.jobID, failed, errMsg, database.CompleteJobOptions{}); err != nil {
+		slog.Error("job reporter: the job could not be ended", "job_id", r.jobID, "error", err)
+	}
 }
 
 // failStoppedJob ends the row of a job whose context has ended with the stop
 // code, unless the job's own code already ended it (the completion only
 // matches a running row).
 func failStoppedJob(ctx context.Context, r *jobReporter) {
+	// The job already reported its failure; after the stop that report
+	// carried the code.
+	if r.failed {
+		return
+	}
 	if code := legacyJobStopCode(ctx); code != "" {
 		r.Fail(code)
 	}

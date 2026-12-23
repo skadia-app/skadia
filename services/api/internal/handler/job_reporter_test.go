@@ -2,9 +2,11 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -17,6 +19,9 @@ type fakeJobReporterDB struct {
 	failed      bool
 	errorText   string
 	completeCnt int
+
+	// failCompletions is the number of completions that fail before one succeeds.
+	failCompletions int
 }
 
 func (f *fakeJobReporterDB) UpdateBackgroundJobPhase(_ context.Context, _ string, phase string) error {
@@ -40,14 +45,30 @@ func (f *fakeJobReporterDB) UpdateBackgroundJobProgress(_ context.Context, _ str
 	return nil
 }
 
-func (f *fakeJobReporterDB) CompleteBackgroundJob(_ context.Context, _ string, failed bool, errorText string) error {
+func (f *fakeJobReporterDB) CompleteBackgroundJobWithOptions(_ context.Context, _ string, failed bool, errorText string, _ database.CompleteJobOptions) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failCompletions > 0 {
+		f.failCompletions--
+		return errors.New("connection lost")
+	}
 	f.completed = true
 	f.failed = failed
 	f.errorText = errorText
 	f.completeCnt++
 	return nil
+}
+
+// A final update that fails is tried again.
+func TestJobReporterRetriesAFailedCompletion(t *testing.T) {
+	fake := &fakeJobReporterDB{failCompletions: 1}
+	r := &jobReporter{ops: fake, jobID: "job-1"}
+
+	r.Complete()
+
+	if !fake.completed || fake.failed || fake.completeCnt != 1 {
+		t.Fatalf("completed=%v failed=%v count=%d, want the job completed once", fake.completed, fake.failed, fake.completeCnt)
+	}
 }
 
 func TestJobReporterFail_PersistsErrorMessage(t *testing.T) {
@@ -101,6 +122,27 @@ func TestJobReporterFail_StoppedJobEndsWithStopCode(t *testing.T) {
 	r.Fail("Spatial Enrichment fehlgeschlagen: boom")
 	if fake.errorText != "Spatial Enrichment fehlgeschlagen: boom" {
 		t.Fatalf("running job errorText = %q, want the pipeline message", fake.errorText)
+	}
+}
+
+// failStoppedJob ends the row of a stopped job with the stop code, and does
+// nothing when the job already reported its failure.
+func TestFailStoppedJobEndsTheRowOnce(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(tasks.ErrCauseShutdown)
+
+	fake := &fakeJobReporterDB{}
+	failStoppedJob(ctx, &jobReporter{ops: fake, jobID: "job-silent", stop: ctx})
+	if fake.completeCnt != 1 || !fake.failed || fake.errorText != tasks.CodeShutdown {
+		t.Fatalf("completions=%d failed=%v errorText=%q, want one failure with the stop code", fake.completeCnt, fake.failed, fake.errorText)
+	}
+
+	fake = &fakeJobReporterDB{}
+	r := &jobReporter{ops: fake, jobID: "job-reported", stop: ctx}
+	r.Fail("context canceled")
+	failStoppedJob(ctx, r)
+	if fake.completeCnt != 1 || fake.errorText != tasks.CodeShutdown {
+		t.Fatalf("completions=%d errorText=%q, want one failure with the stop code", fake.completeCnt, fake.errorText)
 	}
 }
 

@@ -176,7 +176,7 @@ func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 const (
 	defaultFusionQueueDebounce = 15 * time.Second
 	fusionQueueRescheduleSlack = 100 * time.Millisecond
-	fusionJobCompleteTimeout   = 5 * time.Second
+	fusionNotifyTimeout        = 5 * time.Second
 	fusionFailureNotifyWindow  = 30 * time.Minute
 	maxFusionCatchupPasses     = 2
 	maxFusionReplaceRetries    = 3
@@ -371,16 +371,14 @@ func isTransientFusionTier2Error(err error) bool {
 }
 
 func (h *Handler) completeFusionJob(jobID string, failed bool, errorText string, opts database.CompleteJobOptions) {
-	completeCtx, cancel := context.WithTimeout(context.Background(), fusionJobCompleteTimeout)
-	defer cancel()
-	if err := h.DB.CompleteBackgroundJobWithOptions(completeCtx, jobID, failed, errorText, opts); err != nil {
+	if err := h.endJob(jobID, failed, errorText, opts); err != nil {
 		slog.Warn("fusion queue compute: complete job failed", "job_id", jobID, "failed", failed, "error", err)
 	}
 }
 
 func (h *Handler) completeFusionJobFailed(userID, jobID, errorText string) {
 	suppressNotif := false
-	checkCtx, cancel := context.WithTimeout(context.Background(), fusionJobCompleteTimeout)
+	checkCtx, cancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
 	recent, err := h.DB.HasRecentJobFailureNotification(checkCtx, userID, "fusion_queue_compute", fusionFailureNotifyWindow)
 	cancel()
 	if err == nil && recent {
@@ -632,7 +630,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 		if totalNewCandidates == 1 {
 			fallbackTitle = "1 possible fusion candidate found"
 		}
-		notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionJobCompleteTimeout)
+		notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionNotifyTimeout)
 		if err := h.DB.CreateNotificationKeyed(
 			notifCtx,
 			userID,

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -81,7 +82,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			slog.Error("dem import job panicked", "panic", rec, "job_id", jobID)
-			h.completeDEMImportJob(ctx, jobID, true)
+			h.completeDEMImportJob(jobID, true)
 		}
 	}()
 
@@ -96,7 +97,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	}
 	if _, err := h.DB.Pool.Exec(ctx, `ANALYZE dem.raster_tiles`); err != nil {
 		slog.Error("dem import: ANALYZE failed", "error", err, "job_id", jobID)
-		h.completeDEMImportJob(ctx, jobID, true)
+		h.completeDEMImportJob(jobID, true)
 		return
 	}
 	h.updateDEMImportProgress(ctx, jobID, 1)
@@ -127,11 +128,11 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	h.updateDEMImportProgress(ctx, jobID, 3)
 
 	slog.Info("dem import: post-import maintenance complete", "job_id", jobID, "source", source)
-	h.completeDEMImportJob(ctx, jobID, false)
+	h.completeDEMImportJob(jobID, false)
 }
 
-func (h *Handler) completeDEMImportJob(ctx context.Context, jobID string, failed bool) {
-	if err := h.DB.CompleteBackgroundJob(ctx, jobID, failed, ""); err != nil {
+func (h *Handler) completeDEMImportJob(jobID string, failed bool) {
+	if err := h.endJob(jobID, failed, "", database.CompleteJobOptions{}); err != nil {
 		slog.Error("dem import: failed to complete job", "error", err, "job_id", jobID)
 	}
 }

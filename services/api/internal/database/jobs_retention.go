@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // backgroundJobTerminalStatuses lists background_jobs statuses after which a
@@ -184,6 +186,33 @@ func (db *DB) TryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name
 		conn.Release()
 		return nil, false, nil
 	}
+	return sessionAdvisoryUnlock(conn, key, name), true, nil
+}
+
+// AcquireSessionAdvisoryLock is TryAcquireSessionAdvisoryLock for a caller
+// that waits for the lock: it returns when the lock is held or ctx ends.
+// The caller must call unlock. For a waiter that gives up, pgx cancels the
+// statement and closes the session, which drops a lock the server granted
+// in the meantime.
+func (db *DB) AcquireSessionAdvisoryLock(ctx context.Context, key int64, name string) (unlock func(), err error) {
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire connection for %s lock: %w", name, err)
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+		// The session may still be waiting for the lock or hold it: it is
+		// closed so that the lock cannot stay on a reused connection.
+		destroyPooledConn(conn)
+		return nil, fmt.Errorf("pg_advisory_lock %s: %w", name, err)
+	}
+	return sessionAdvisoryUnlock(conn, key, name), nil
+}
+
+// sessionAdvisoryUnlock returns the release of a session-level advisory lock
+// held on conn. It does not depend on the context of the caller, runs once,
+// and returns the connection to the pool, or closes the backend session when
+// the unlock fails so that the lock cannot leak into a reused connection.
+func sessionAdvisoryUnlock(conn *pgxpool.Conn, key int64, name string) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -197,5 +226,5 @@ func (db *DB) TryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name
 			}
 			conn.Release()
 		})
-	}, true, nil
+	}
 }
