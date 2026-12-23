@@ -6937,6 +6937,7 @@
       "mounting": {
         "add": "Añadir montaje pasado",
         "addTitle": "Añadir montaje pasado: {{name}}",
+        "correct": "Corregir este montaje",
         "correctTitle": "Corregir montaje: {{name}}",
         "explain": "Indica dónde estaba la pieza y desde cuándo.",
         "presumed": "Probablemente en {{gear}}: así consta en los datos anteriores. El período no está documentado.",
@@ -6955,6 +6956,7 @@
         "changeType": "Cambiar tipo de pieza"
       },
       "start": {
+        "action": "Definir el inicio para varias piezas",
         "title": "Definir inicio: {{name}}",
         "explain": "Indica desde cuándo se usaba el equipamiento con las piezas elegidas. Los registros posteriores se conservan.",
         "earliest": "Primer uso registrado: {{date}}",
@@ -8750,6 +8752,9 @@
       }
     },
     "detail": {
+      "retroactive": {
+        "choose": "¿Qué quieres registrar en este momento?"
+      },
       "tabs": {
         "data": "Datos básicos"
       },

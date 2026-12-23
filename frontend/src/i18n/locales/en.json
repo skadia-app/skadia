@@ -6937,6 +6937,7 @@
       "mounting": {
         "add": "Add past mounting",
         "addTitle": "Add past mounting: {{name}}",
+        "correct": "Correct this mounting",
         "correctTitle": "Correct mounting: {{name}}",
         "explain": "Enter where the part was and from when.",
         "presumed": "Presumably on {{gear}}: that is what the earlier records say. The period is not documented.",
@@ -6955,6 +6956,7 @@
         "changeType": "Change part type"
       },
       "start": {
+        "action": "Set the start for several parts",
         "title": "Set start: {{name}}",
         "explain": "Set from when the equipment was in use with the selected parts. Later entries are kept.",
         "earliest": "Earliest recorded use: {{date}}",
@@ -8750,6 +8752,9 @@
       }
     },
     "detail": {
+      "retroactive": {
+        "choose": "What would you like to record at this time?"
+      },
       "tabs": {
         "data": "Master data"
       },

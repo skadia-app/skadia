@@ -6937,6 +6937,7 @@
       "mounting": {
         "add": "Montage nachtragen",
         "addTitle": "Montage nachtragen: {{name}}",
+        "correct": "Diese Montage korrigieren",
         "correctTitle": "Montage korrigieren: {{name}}",
         "explain": "Gib an, wo das Teil war und ab wann.",
         "presumed": "Vermutlich an {{gear}}: So steht es in den bisherigen Daten. Der Zeitraum ist nicht belegt.",
@@ -6955,6 +6956,7 @@
         "changeType": "Teileart ändern"
       },
       "start": {
+        "action": "Beginn für mehrere Teile festlegen",
         "title": "Beginn festlegen: {{name}}",
         "explain": "Lege fest, ab wann die Ausrüstung mit den gewählten Teilen in Gebrauch war. Spätere Einträge bleiben erhalten.",
         "earliest": "Früheste erfasste Nutzung: {{date}}",
@@ -8750,6 +8752,9 @@
       }
     },
     "detail": {
+      "retroactive": {
+        "choose": "Was möchtest du zu diesem Zeitpunkt nachtragen?"
+      },
       "tabs": {
         "data": "Stammdaten"
       },

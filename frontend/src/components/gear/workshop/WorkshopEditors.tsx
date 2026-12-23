@@ -2,7 +2,13 @@ import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { Gear, GearStatus } from '@/api/types'
-import { type WorkshopResult, type WorkshopRow, type WorkshopTarget, type WorkshopView } from '@/api/workshop'
+import {
+  type WorkshopDirectSpan,
+  type WorkshopResult,
+  type WorkshopRow,
+  type WorkshopTarget,
+  type WorkshopView,
+} from '@/api/workshop'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import { useGearSchema } from '@/lib/gearSchema'
 import { useOptionalToast } from '@/lib/toast'
@@ -11,26 +17,33 @@ import { startCapture } from './catalog/drafts'
 import type { Template } from './catalog/model'
 import { useCatalogAddition } from './catalog/useCatalogAddition'
 import { ChangeTime, type ChangeTimeValue } from './ChangeTime'
-import { resolveChangeTime } from './changeTimeValue'
+import { resolveChangeTime, type ChangeTimeContext } from './changeTimeValue'
+import { changeLocalFields } from './dates'
 import { EquipmentEditor } from './equipment/EquipmentEditor'
 import type { EquipmentEditorProps, EquipmentFollowUp, EquipmentIntent } from './equipment/equipmentTypes'
+import type { RetroactiveContext } from './history/types'
 import { EditorDialog } from './maintenance/Maintenance'
+import { mutedClass, secondaryClass } from './controls'
 import { CareCost } from './maintenance/CareCost'
 import type { CareCostContext, CareEditor, MaintenanceProps } from './maintenance/types'
 import { AttachPart } from './editor/AttachPart'
 import { parentKey } from './editor/catalog'
 import { PartEditorHost } from './editor/PartEditorHost'
 import { WorkshopDialog } from './WorkshopDialog'
-import { isPartIntent, type PartEditorContext, type PartEditorIntent } from './editor/plan'
+import { isPartIntent, retroactiveIntents, type PartEditorContext, type PartEditorIntent } from './editor/plan'
 import { type WorkshopPartChange, type WorkshopPartIntent } from './partPresentation'
 import { usePartActionLabel } from './usePartActionLabel'
 import { useRecords } from './useRecords'
 import { InventoryAt, inventoryQuery, type DatedInventory } from './InventoryAt'
 import { oldestRevision, type DraftBase } from './rebase'
 import { lookup, mountedOn, targetKey, uniqueRows } from './rows'
+import { MountingEditor, useMountingTitle } from './review/MountingEditor'
+import { StartEditor } from './review/StartEditor'
 import { useConfirmation } from './WorkshopConfirmation'
 import type { useWorkshopLinks } from './workshopLinks'
 import { LoadFailed, ReadState } from './readState'
+
+type Original = NonNullable<ChangeTimeContext['original']>
 
 type Editor =
   | {
@@ -38,6 +51,7 @@ type Editor =
       intent: PartEditorIntent
       row?: WorkshopRow
       time: ChangeTimeValue
+      original?: Original
       initialTypeKey?: string
       initialSlot?: string
       initialParent?: string
@@ -53,6 +67,7 @@ type Editor =
       intent: EquipmentIntent
       status?: GearStatus
       time: ChangeTimeValue
+      original?: Original
     }
   | { kind: 'care'; editor: CareEditor; row?: WorkshopRow }
   | {
@@ -62,6 +77,18 @@ type Editor =
       /** Equipment that was just created and gets its parts from the template. */
       created?: WorkshopTarget
     }
+  | {
+      kind: 'retroactive'
+      target?: WorkshopTarget
+      time: ChangeTimeValue
+      /** The time it opened with; a mounting starts only at one the user chose. */
+      preset: ChangeTimeValue
+      /** The instant of the entry or view it was opened from. */
+      original?: Original
+      recorded?: WorkshopDirectSpan
+    }
+  | { kind: 'mounting'; row: WorkshopRow; gearId?: string; recorded?: WorkshopDirectSpan; at?: string }
+  | { kind: 'start'; row: WorkshopRow }
 
 export interface WorkshopEditorsInput {
   /** The view whose revision and zone the confirmation starts from. */
@@ -74,7 +101,7 @@ export interface WorkshopEditorsInput {
   rows: readonly WorkshopRow[]
   links: ReturnType<typeof useWorkshopLinks>
   categoryScope?: GearCategoryScope
-  /** The instant a historical selection shows. */
+  /** The instant a historical selection shows; past entries start there. */
   asOf?: string
   /** Load the complete account inventory, e.g. while a rotation needs spare parts. */
   inventoryNeeded?: boolean
@@ -94,6 +121,8 @@ function builtFrom(base: EditorBase, { past, rows }: DatedInventory, now?: strin
   return { ...base, revision: oldestRevision(base.revision, past.revision), rows, asOf: past.at }
 }
 
+const retroactiveEquipmentIntents: EquipmentIntent[] = ['status', 'edit']
+
 /**
  * One editor host per page: it owns which editor is open, the change time of
  * part and equipment editors and the confirmation of every workshop change.
@@ -112,6 +141,7 @@ export function useWorkshopEditors({
   const { t } = useTranslation()
   const schema = useGearSchema()
   const actionLabel = usePartActionLabel()
+  const mountingTitle = useMountingTitle()
   const toast = useOptionalToast()
   const [editor, setEditor] = useState<Editor>()
   // Editors need the frozen definitions (templates, slots, fields) of every
@@ -161,7 +191,7 @@ export function useWorkshopEditors({
     setBase(undefined)
   }
   const close = () => show()
-  const now = (): ChangeTimeValue => ({ mode: 'now' })
+  const now = (original?: Original): ChangeTimeValue => ({ mode: original ? 'original' : 'now' })
 
   const open: WorkshopPartChange = (intent, row, taskId, options) => {
     if (intent === 'service' || intent === 'interval') {
@@ -171,6 +201,9 @@ export function useWorkshopEditors({
         editor: intent === 'service' ? { kind: 'event', target, taskId } : { kind: 'task', target },
         row,
       })
+    } else if (intent === 'backdate') {
+      const at = options?.at ?? asOf ?? view.asOf
+      onRetroactive({ target: row?.target, at: at === view.now ? undefined : at })
     } else if (intent === 'detach') {
       // A part on a stored assembly leaves it for storage on its own.
       show({ kind: 'part', intent: 'store', row, time: now(), title: 'detach' })
@@ -206,6 +239,16 @@ export function useWorkshopEditors({
   /** Opens a maintenance or measurement editor, e.g. to edit one interval of a part. */
   function openCare(editor: CareEditor) {
     show({ kind: 'care', editor })
+  }
+
+  /** Records or corrects where a part was; `gearId` is the equipment the records name for it. */
+  function openMounting(row: WorkshopRow, gearId?: string) {
+    show({ kind: 'mounting', row, gearId })
+  }
+
+  /** Opens the common start of the page's equipment and its parts. */
+  function openStart() {
+    if (gearRow) show({ kind: 'start', row: gearRow })
   }
 
   function openTemplate(template: Template) {
@@ -246,9 +289,26 @@ export function useWorkshopEditors({
     links.edit({ component: next?.id && next.id !== old ? next.id : null })
   }
 
-  function time(value: ChangeTimeValue, update: (value: ChangeTimeValue) => void) {
-    const resolved = resolveChangeTime(value, { zone })
+  function onRetroactive({ target, at, anchor, interval }: RetroactiveContext) {
+    const today = changeLocalFields(zone, new Date(view.now))
+    const preset: ChangeTimeValue = at
+      ? { mode: 'original' }
+      : { mode: 'date', date: today.date, time: today.time.slice(0, 5) }
+    show({
+      kind: 'retroactive',
+      target,
+      time: preset,
+      preset,
+      original: at ? { at, anchor } : undefined,
+      recorded: interval?.recorded,
+    })
+  }
+
+  function time(value: ChangeTimeValue, original: Original | undefined, update: (value: ChangeTimeValue) => void) {
+    const context = { zone, original }
+    const resolved = resolveChangeTime(value, context)
     return {
+      context,
       resolved,
       /** What stands for "now" while the editor is open; the changes count from the moment they are sent. */
       now: value.mode === 'now' && resolved.ok ? resolved.at : undefined,
@@ -256,7 +316,7 @@ export function useWorkshopEditors({
       recordsAt: value.mode === 'now' ? undefined : resolved.ok ? resolved.at : '',
       render: (inventory?: DatedInventory) => (
         <>
-          <ChangeTime zone={zone} value={value} onChange={update} loading={inventory?.pending} />
+          <ChangeTime {...context} value={value} onChange={update} loading={inventory?.pending} />
           {inventory?.failed && <LoadFailed className="mt-2" onRetry={inventory.retry} />}
         </>
       ),
@@ -265,7 +325,11 @@ export function useWorkshopEditors({
 
   function updateTime(value: ChangeTimeValue) {
     setEditor(current =>
-      current && (current.kind === 'part' || current.kind === 'equipment' || current.kind === 'template')
+      current &&
+      (current.kind === 'part' ||
+        current.kind === 'equipment' ||
+        current.kind === 'template' ||
+        current.kind === 'retroactive')
         ? { ...current, time: value }
         : current,
     )
@@ -292,7 +356,7 @@ export function useWorkshopEditors({
   if (editor?.kind === 'care') {
     dialog = <EditorDialog editor={editor.editor} props={careProps} onClose={close} />
   } else if (editor?.kind === 'part') {
-    const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
+    const { resolved, now, recordsAt, render } = time(editor.time, editor.original, updateTime)
     const row = editor.row && (lookup(base?.inventory ?? inventoryRows, editor.row.target) ?? editor.row)
     dialog = (
       <WorkshopDialog
@@ -331,6 +395,7 @@ export function useWorkshopEditors({
                     intent: 'swap',
                     row: occupant,
                     time: editor.time,
+                    original: editor.original,
                     initialReplacement: replacement?.target.id,
                   })
                 }
@@ -378,7 +443,7 @@ export function useWorkshopEditors({
       </WorkshopDialog>
     )
   } else if (editor?.kind === 'template') {
-    const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
+    const { resolved, now, recordsAt, render } = time(editor.time, undefined, updateTime)
     const { created } = editor
     const target = created ? lookup(base?.rows ?? [], created) : base?.gearRow
     // Without the template the new equipment still opens.
@@ -411,7 +476,7 @@ export function useWorkshopEditors({
       </WorkshopDialog>
     )
   } else if (editor?.kind === 'equipment') {
-    const { resolved, now, recordsAt, render } = time(editor.time, updateTime)
+    const { resolved, now, recordsAt, render } = time(editor.time, editor.original, updateTime)
     // Only retiring asks for the parts, those mounted at the time of the change.
     const status = editor.intent === 'status'
     const equipmentEditor = (mounted?: EquipmentEditorProps['mounted'], dated?: DatedInventory) =>
@@ -460,6 +525,126 @@ export function useWorkshopEditors({
       ) : (
         equipmentEditor()
       )
+  } else if (editor?.kind === 'mounting' || editor?.kind === 'start') {
+    const row = lookup(inventoryRows, editor.row.target) ?? editor.row
+    // These editors bring their own dialog, so an incomplete inventory shows in a plain one.
+    dialog =
+      inventory.failed || inventory.pending || !inventory.view ? (
+        <WorkshopDialog
+          title={
+            editor.kind === 'start'
+              ? t('workshop.review.start.title', { name: row.name })
+              : mountingTitle(row, editor.recorded)
+          }
+          onClose={close}
+        >
+          <EditorInventory inventory={inventory} />
+        </WorkshopDialog>
+      ) : editor.kind === 'start' ? (
+        <StartEditor gear={row} zone={zone} inventory={inventoryRows} onClose={close} onReview={start} />
+      ) : (
+        <MountingEditor
+          row={row}
+          gearId={editor.gearId}
+          recorded={editor.recorded}
+          initialAt={editor.at}
+          zone={zone}
+          inventory={inventoryRows}
+          onClose={close}
+          onReview={start}
+        />
+      )
+  } else if (editor?.kind === 'retroactive') {
+    const { resolved, render } = time(editor.time, editor.original, updateTime)
+    // The chosen instant goes on to the editor that records the entry.
+    const original = resolved.ok ? { at: resolved.at, anchor: resolved.anchor } : undefined
+    const chosen = !!original?.anchor || editor.time !== editor.preset
+    const targetRow = editor.target && lookup(all, editor.target)
+    const equipment = !editor.target || editor.target.kind === 'gear'
+    const careTarget = editor.target ?? gearRow?.target
+    const careRow = careTarget && lookup(all, careTarget)
+    dialog = (
+      <WorkshopDialog title={t('workshop.history.actions.retroactive')} onClose={close}>
+        {targetRow && <p className={mutedClass}>{targetRow.name}</p>}
+        {render()}
+        <p className="text-sm">{t('workshop.detail.retroactive.choose')}</p>
+        <div className="flex flex-wrap gap-2">
+          {equipment && careRow?.target.kind === 'gear' && (
+            <button type="button" className={secondaryClass} onClick={() => show({ kind: 'start', row: careRow })}>
+              {t('workshop.review.start.action')}
+            </button>
+          )}
+          {!equipment && targetRow && (
+            <>
+              {editor.recorded && (
+                <button
+                  type="button"
+                  className={secondaryClass}
+                  onClick={() => show({ kind: 'mounting', row: targetRow, recorded: editor.recorded })}
+                >
+                  {t('workshop.review.mounting.correct')}
+                </button>
+              )}
+              <button
+                type="button"
+                className={secondaryClass}
+                disabled={!original}
+                onClick={() =>
+                  show({
+                    kind: 'mounting',
+                    row: targetRow,
+                    gearId: targetRow.today.presumedGearId ?? gearRow?.target.id,
+                    at: chosen ? original?.at : undefined,
+                  })
+                }
+              >
+                {t('workshop.review.mounting.add')}
+              </button>
+            </>
+          )}
+          {equipment
+            ? retroactiveEquipmentIntents.map(intent => (
+                <button
+                  key={intent}
+                  type="button"
+                  className={secondaryClass}
+                  disabled={!original}
+                  onClick={() => show({ kind: 'equipment', intent, time: now(original), original })}
+                >
+                  {t(intent === 'status' ? 'gearPages.statusActions.change' : 'gearPages.actions.edit')}
+                </button>
+              ))
+            : targetRow &&
+              retroactiveIntents(schema, targetRow).map(intent => (
+                <button
+                  key={intent}
+                  type="button"
+                  className={secondaryClass}
+                  disabled={!original}
+                  onClick={() => show({ kind: 'part', intent, row: targetRow, time: now(original), original })}
+                >
+                  {actionLabel(intent, targetRow)}
+                </button>
+              ))}
+          <button
+            type="button"
+            className={secondaryClass}
+            disabled={!careRow || !original}
+            onClick={() =>
+              show({ kind: 'care', editor: { kind: 'event', target: careRow?.target, presetTime: original } })
+            }
+          >
+            {t('workshop.care.actions.addWork')}
+          </button>
+        </div>
+        {!equipment && !targetRow && <EditorInventory inventory={inventory} />}
+        <div className="flex justify-end">
+          <button type="button" className={secondaryClass} onClick={close}>
+            {t('common.cancel')}
+          </button>
+        </div>
+      </WorkshopDialog>
+    )
   }
 
   return {
@@ -467,7 +652,10 @@ export function useWorkshopEditors({
     openEquipment,
     openNewPart,
     openCare,
+    openMounting,
+    openStart,
     openTemplate,
+    onRetroactive,
     start,
     inventory: inventoryRows,
     inventoryPending: inventory.pending,

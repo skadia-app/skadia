@@ -131,11 +131,34 @@ function Host(props: Partial<WorkshopEditorsInput>) {
       <button type="button" onClick={() => editors.open('interval', chain)}>
         interval
       </button>
+      <button type="button" onClick={() => editors.open('backdate', chain)}>
+        backdate
+      </button>
       <button type="button" onClick={() => editors.openEquipment('create')}>
         create
       </button>
+      <button type="button" onClick={() => editors.open('backdate', spare)}>
+        backdate spare
+      </button>
       <button type="button" onClick={() => editors.openEquipment('status', 'stored')}>
         status
+      </button>
+      <button type="button" onClick={() => editors.onRetroactive({ target: bike.target, at: '2026-01-05T08:30:00Z' })}>
+        retroactive gear
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          editors.onRetroactive({
+            target: chain.target,
+            at: '2026-01-05T00:00:00Z',
+            interval: {
+              recorded: { partId: 'chain', gearId: 'bike', slot: 'chain', start: '2026-01-05T00:00:00Z' },
+            } as never,
+          })
+        }
+      >
+        retroactive mounting
       </button>
       <button type="button" onClick={() => editors.openTemplate({ key: 'trail-kit' } as never)}>
         template
@@ -386,6 +409,114 @@ describe('useWorkshopEditors', () => {
     expect(screen.getByRole('heading', { name: 'Fit Tube' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'reading' }))
     expect(careDialog.mock.lastCall?.[0].editor).toEqual({ kind: 'point', target: chain.target, seriesId: 's1' })
+  })
+
+  it('starts a past entry at the shown instant and keeps that time in the chosen editor', () => {
+    show({ asOf: '2026-02-01T23:59:59Z' })
+    fireEvent.click(screen.getByRole('button', { name: 'backdate' }))
+    expect(screen.getByRole('heading', { name: 'Add a past operation' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Effective time' })).toHaveValue('original')
+    expect(screen.getByText(/Feb 1, 2026/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Put in storage' }))
+    expect(partEditor.mock.lastCall?.[0]).toMatchObject({ intent: 'store', at: '2026-02-01T23:59:59Z' })
+  })
+
+  it('takes a past entry at any time the user enters', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'backdate' }))
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '' } })
+    expect(screen.getByRole('button', { name: 'Put in storage' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Log maintenance' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-01-20' } })
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '09:15' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Put in storage' }))
+    expect(partEditor.mock.lastCall?.[0]).toMatchObject({ intent: 'store', at: '2026-01-20T09:15:00.000Z' })
+  })
+
+  it('lets the user move a past entry away from the entry it was opened from', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'retroactive gear' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Effective time' }), { target: { value: 'date' } })
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2025-12-24' } })
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '12:00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change status' }))
+    expect(equipmentEditor.mock.lastCall?.[0]).toMatchObject({ intent: 'status', at: '2025-12-24T12:00:00.000Z' })
+  })
+
+  it('gives the editor of a past change what was mounted then', () => {
+    const earlier = { ...chain, at: { ...where, gearId: 'other' } }
+    records.mockImplementation((query, enabled: boolean) => ({
+      view: enabled ? { revision: 'r1', items: query.asOf ? [bike, earlier] : [bike, chain, spare] } : undefined,
+      pending: false,
+      failed: false,
+      retry: vi.fn(),
+    }))
+    show({ asOf: '2026-01-05T10:00:00Z' })
+    fireEvent.click(screen.getByRole('button', { name: 'backdate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Put in storage' }))
+    expect(partEditor.mock.lastCall?.[0]).toMatchObject({
+      at: '2026-01-05T10:00:00Z',
+      pastAt: '2026-01-05T10:00:00Z',
+      row: { at: { gearId: 'other' } },
+      waiting: false,
+    })
+    expect(partEditor.mock.lastCall?.[0].inventory).toHaveLength(1)
+  })
+
+  it('records or corrects a mounting from a past entry on a part, with the part in the title', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'backdate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add past mounting' }))
+    expect(screen.getByRole('dialog', { name: 'Add past mounting: Chain #3' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'retroactive mounting' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Correct this mounting' }))
+    const dialog = screen.getByRole('dialog', { name: 'Correct mounting: Chain #3' })
+    expect(dialog).toHaveTextContent('Recorded: Trail bike, Jan 5, 2026 – Today')
+  })
+
+  it('offers the common start for a past entry on the equipment', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'retroactive gear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set the start for several parts' }))
+    expect(screen.getByRole('dialog', { name: 'Set start: Trail bike' })).toBeInTheDocument()
+  })
+
+  it('offers equipment changes for a past entry on the equipment', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'retroactive gear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change status' }))
+    expect(equipmentEditor.mock.lastCall?.[0]).toMatchObject({ intent: 'status', at: '2026-01-05T08:30:00Z' })
+  })
+
+  it('offers logging maintenance in the past on a part, preset to the shown instant', () => {
+    show({ asOf: '2026-02-01T23:59:59Z' })
+    fireEvent.click(screen.getByRole('button', { name: 'backdate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Log maintenance' }))
+    expect(careDialog.mock.lastCall?.[0].editor).toEqual({
+      kind: 'event',
+      target: chain.target,
+      presetTime: { at: '2026-02-01T23:59:59Z' },
+    })
+    expect(screen.queryByRole('heading', { name: 'Add a past operation' })).not.toBeInTheDocument()
+  })
+
+  it('offers logging maintenance in the past on the equipment, keeping an anchor', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'retroactive gear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Log maintenance' }))
+    expect(careDialog.mock.lastCall?.[0].editor).toEqual({
+      kind: 'event',
+      target: bike.target,
+      presetTime: { at: '2026-01-05T08:30:00Z' },
+    })
+  })
+
+  it('offers past maintenance for a spare part the page does not list', () => {
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'backdate spare' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Log maintenance' }))
+    expect(careDialog.mock.lastCall?.[0].props.rows).toContainEqual(spare)
   })
 
   it('opens the equipment editor with the requested status', () => {
