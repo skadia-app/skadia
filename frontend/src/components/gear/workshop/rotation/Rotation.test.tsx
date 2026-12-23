@@ -394,6 +394,25 @@ it('offers to enroll an eligible non-member installed by the proposed move', () 
   )
 })
 
+it('previews dissolution as an isolated group change and preselects the reserve part type and position', () => {
+  const { onReview, onNewPart } = setup({ rotations: [{ ...group, legacy: true, createdAt: initial }] })
+  fireEvent.click(screen.getByRole('button', { name: /add a part to stock|lagerteil anlegen/i }))
+  expect(onNewPart).toHaveBeenCalledWith('bike.chain', {
+    gearId: gear.target.id,
+    position: usedSlot,
+    rotationId: group.id,
+  })
+  const menu = screen.getByRole('button', { name: /actions for training chains|aktionen für training chains/i })
+  fireEvent.pointerDown(menu, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+  fireEvent.click(screen.getByRole('menuitem', { name: /dissolve group|gruppe auflösen/i }))
+  expect(onReview).toHaveBeenCalledWith([
+    expect.objectContaining({
+      kind: 'rotation',
+      data: { rotation: { kind: 'dissolve', group: { id: group.id, legacy: true } } },
+    }),
+  ])
+})
+
 it('shows a paused group’s actual occupant and keeps historical rendering free of write actions', () => {
   const { onReview } = setup({
     readOnly: true,

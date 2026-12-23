@@ -14,6 +14,7 @@ import { RotationRow } from './RotationRow'
 import { SwapDialog } from './SwapDialog'
 import {
   driveSpeeds,
+  enrolMember,
   holderText,
   limitStatus,
   missesSpeeds,
@@ -120,6 +121,7 @@ function RotationSection({
   focusId,
   readOnly,
   onReview,
+  onNewPart,
   onMeasure,
   onPart,
 }: RotationProps & {
@@ -135,6 +137,7 @@ function RotationSection({
     /** The group as the form shows it; it can change elsewhere while the form is open. */
     group: RotationView
     interval?: boolean
+    member?: string
   }>()
   const [sort, setSort] = useState<RotationMetric>()
   const [pendingMember, setPendingMember] = useState<string>()
@@ -161,6 +164,7 @@ function RotationSection({
   const replace = !!group.occupantPartId
   const metric = group.interval?.metric ?? 'distance_m'
   const limitLabel = group.interval && formatUsageMetric(metric, group.interval.limit, units)
+  const partType = group.partType ?? positions.find(position => position.key === group.position)?.componentType
   const name = (id: string, number?: number) => {
     const part = parts.get(id)
     return nameOf({ name: part?.name ?? t('workshop.parts.unnamedPart'), number: part?.number ?? number })
@@ -200,6 +204,16 @@ function RotationSection({
   function choose(row: RotationMemberView) {
     if (!readOnly && row.candidate.selectable) setPendingMember(row.partId)
   }
+  function enrollOccupant() {
+    if (!group.occupantPartId || !group.canEnrollOccupant || readOnly) return
+    // Its number of speeds is asked for in the group editor.
+    if (missesSpeeds(schema, parts.get(group.occupantPartId), slot)) {
+      setSettings({ group, member: group.occupantPartId })
+      return
+    }
+    onReview([enrolMember(group, group.occupantPartId)])
+  }
+
   return (
     <section
       ref={section}
@@ -296,6 +310,11 @@ function RotationSection({
             })}
           </button>
         )}
+        {!next && !readOnly && group.canEnrollOccupant && (
+          <button type="button" className={secondaryClass} onClick={enrollOccupant}>
+            {t('workshop.rotation.enrollOccupant')}
+          </button>
+        )}
       </div>
       {reserves.length > 1 && (
         <label className="flex flex-wrap items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400">
@@ -340,6 +359,16 @@ function RotationSection({
           />
         ))}
       </ul>
+      {partType && onNewPart && !readOnly && (
+        <button
+          type="button"
+          className={secondaryClass}
+          onClick={() => onNewPart(partType, { gearId: group.gearId, position: group.position, rotationId: group.id })}
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          {t('workshop.rotation.createPart')}
+        </button>
+      )}
       {settings &&
         !readOnly &&
         createPortal(
@@ -351,6 +380,7 @@ function RotationSection({
             inventory={inventory}
             loading={loading}
             intervalOnly={settings.interval}
+            initialMember={settings.member}
             onClose={() => setSettings(undefined)}
             onSave={(value, speeds) =>
               onReview(

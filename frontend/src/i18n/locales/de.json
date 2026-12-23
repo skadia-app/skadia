@@ -7172,6 +7172,8 @@
       "wearWarning": "Längungsgrenze erreicht",
       "confirmWear": "Für dieses Teil liegt ein Verschleißhinweis vor.",
       "confirmFit": "Die Passung an dieser Position ist ungeklärt.",
+      "createPart": "Lagerteil anlegen",
+      "enrollOccupant": "Montiertes Teil aufnehmen",
       "enrollIncoming": "{{name}} in {{group}} aufnehmen",
       "unenrolledOccupant": "{{name}} ist montiert und gehört nicht zu dieser Gruppe.",
       "reserveSort": "Reserve nach Gesamtnutzung sortieren",

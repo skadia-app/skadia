@@ -7172,6 +7172,8 @@
       "wearWarning": "Limite d’allongement atteinte",
       "confirmWear": "Cette pièce présente une alerte d’usure.",
       "confirmFit": "La compatibilité à cette position reste à vérifier.",
+      "createPart": "Ajouter une pièce au stock",
+      "enrollOccupant": "Ajouter la pièce montée au groupe",
       "enrollIncoming": "Ajouter {{name}} à {{group}}",
       "unenrolledOccupant": "{{name}} est montée en dehors de ce groupe.",
       "reserveSort": "Trier les pièces de réserve par utilisation totale",

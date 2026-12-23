@@ -7172,6 +7172,8 @@
       "wearWarning": "Elongation limit reached",
       "confirmWear": "This part has an open wear warning.",
       "confirmFit": "Compatibility at this position is unresolved.",
+      "createPart": "Add a part to stock",
+      "enrollOccupant": "Add mounted part to group",
       "enrollIncoming": "Add {{name}} to {{group}}",
       "unenrolledOccupant": "{{name}} is mounted outside this group.",
       "reserveSort": "Sort reserves by lifetime usage",

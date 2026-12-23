@@ -7172,6 +7172,8 @@
       "wearWarning": "Limite di allungamento raggiunto",
       "confirmWear": "Questo componente ha un avviso di usura aperto.",
       "confirmFit": "La compatibilità in questa posizione è da verificare.",
+      "createPart": "Aggiungi componente al magazzino",
+      "enrollOccupant": "Aggiungi il componente montato al gruppo",
       "enrollIncoming": "Aggiungi {{name}} a {{group}}",
       "unenrolledOccupant": "{{name}} è montato fuori da questo gruppo.",
       "reserveSort": "Ordina le riserve per utilizzo totale",

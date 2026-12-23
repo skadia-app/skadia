@@ -7172,6 +7172,8 @@
       "wearWarning": "Límite de alargamiento alcanzado",
       "confirmWear": "Esta pieza tiene un aviso de desgaste pendiente.",
       "confirmFit": "La compatibilidad en esta posición está por determinar.",
+      "createPart": "Añadir una pieza al almacén",
+      "enrollOccupant": "Añadir al grupo la pieza montada",
       "enrollIncoming": "Añadir {{name}} a {{group}}",
       "unenrolledOccupant": "{{name}} está montada fuera de este grupo.",
       "reserveSort": "Ordenar las reservas por uso total",
