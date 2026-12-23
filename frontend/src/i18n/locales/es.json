@@ -8810,6 +8810,16 @@
       "openNotice": "Ver",
       "noWork": "Todavía no hay trabajos registrados."
     },
+    "stock": {
+      "purchases": {
+        "summary": "Compras para almacén · {{total}}",
+        "help": "Todas las compras para el almacén en el periodo elegido, sin asignar a ningún equipamiento, incluso después del montaje.",
+        "loading": "Cargando compras para almacén…",
+        "failed": "No se pudieron cargar las compras para almacén.",
+        "unassigned": "Sin pieza",
+        "undated": "Sin fecha"
+      }
+    },
     "names": {
       "purchased": "comprado el {{date}}",
       "created": "añadido el {{date}}",

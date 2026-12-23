@@ -8810,6 +8810,16 @@
       "openNotice": "Ansehen",
       "noWork": "Noch keine Arbeiten erfasst."
     },
+    "stock": {
+      "purchases": {
+        "summary": "Lagerkäufe · {{total}}",
+        "help": "Alle Käufe für das Lager im gewählten Zeitraum, ohne Zuordnung zu einer Ausrüstung – auch nach der Montage.",
+        "loading": "Lagerkäufe werden geladen…",
+        "failed": "Die Lagerkäufe konnten nicht geladen werden.",
+        "unassigned": "Ohne Teil",
+        "undated": "Ohne Datum"
+      }
+    },
     "names": {
       "purchased": "gekauft {{date}}",
       "created": "angelegt {{date}}",

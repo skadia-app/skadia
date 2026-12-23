@@ -8810,6 +8810,16 @@
       "openNotice": "Voir",
       "noWork": "Aucun travail enregistré pour l’instant."
     },
+    "stock": {
+      "purchases": {
+        "summary": "Achats pour le stock · {{total}}",
+        "help": "Tous les achats pour le stock sur la période choisie, sans attribution à un équipement – même après le montage.",
+        "loading": "Chargement des achats pour le stock…",
+        "failed": "Impossible de charger les achats pour le stock.",
+        "unassigned": "Sans pièce",
+        "undated": "Sans date"
+      }
+    },
     "names": {
       "purchased": "acheté le {{date}}",
       "created": "ajouté le {{date}}",

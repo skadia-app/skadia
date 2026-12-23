@@ -8810,6 +8810,16 @@
       "openNotice": "View",
       "noWork": "No work recorded yet."
     },
+    "stock": {
+      "purchases": {
+        "summary": "Stock purchases · {{total}}",
+        "help": "All purchases for the stock in the selected period, not assigned to any equipment – even after mounting.",
+        "loading": "Loading stock purchases…",
+        "failed": "The stock purchases could not be loaded.",
+        "unassigned": "No part",
+        "undated": "No date"
+      }
+    },
     "names": {
       "purchased": "bought {{date}}",
       "created": "added {{date}}",

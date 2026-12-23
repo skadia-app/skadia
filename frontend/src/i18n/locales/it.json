@@ -8810,6 +8810,16 @@
       "openNotice": "Apri",
       "noWork": "Nessun intervento registrato finora."
     },
+    "stock": {
+      "purchases": {
+        "summary": "Acquisti per il magazzino · {{total}}",
+        "help": "Tutti gli acquisti per il magazzino nel periodo scelto, senza assegnazione a un’attrezzatura – anche dopo il montaggio.",
+        "loading": "Caricamento degli acquisti per il magazzino…",
+        "failed": "Impossibile caricare gli acquisti per il magazzino.",
+        "unassigned": "Senza componente",
+        "undated": "Senza data"
+      }
+    },
     "names": {
       "purchased": "acquistato il {{date}}",
       "created": "aggiunto il {{date}}",
