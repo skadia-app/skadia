@@ -89,6 +89,18 @@ func TestChangedMountings(t *testing.T) {
 		"moved earlier":                  {late, func(b *workbench, entry string) { b.move(entry, 12, chain("k2")) }, "[k1 5-20 until 12]"},
 		"moved to where it began":        {late, func(b *workbench, entry string) { b.move(entry, 5, chain("k2")) }, "[k1 5-20 until 5]"},
 		"cancelled":                      {late, func(b *workbench, entry string) { b.cancel(entry) }, "[k1 5-20 until ]"},
+		"moved before a repeated mounting": {func(b *workbench) string {
+			b.move("", 5, chain("k1"))
+			b.move("", 12, chain("k1"))
+			b.move("", 20, chain("k2"))
+			return b.history[len(b.history)-1].ID
+		}, func(b *workbench, entry string) { b.move(entry, 5, chain("k2")) }, "[k1 5-20 until 5 resumes 12]"},
+		"moved between a mounting and its repetition": {func(b *workbench) string {
+			b.move("", 5, chain("k1"))
+			b.move("", 12, chain("k1"))
+			b.move("", 20, chain("k2"))
+			return b.history[len(b.history)-1].ID
+		}, func(b *workbench, entry string) { b.move(entry, 10, chain("k2")) }, "[k1 5-20 until 10 resumes 12]"},
 		"cancelled between two mountings": {func(b *workbench) string {
 			b.move("", 10, chain("k2"))
 			entry := b.history[len(b.history)-1].ID
@@ -122,7 +134,11 @@ func TestChangedMountings(t *testing.T) {
 		}
 		got := []string{}
 		for _, e := range effects {
-			got = append(got, fmt.Sprintf("%s %s-%s until %s", e.PartID, on(e.Start), on(e.End), on(e.Until)))
+			text := fmt.Sprintf("%s %s-%s until %s", e.PartID, on(e.Start), on(e.End), on(e.Until))
+			if !e.Resumes.IsZero() {
+				text += " resumes " + on(e.Resumes)
+			}
+			got = append(got, text)
 		}
 		if fmt.Sprint(got) != tc.want {
 			t.Errorf("%s: %v, want %s", name, got, tc.want)

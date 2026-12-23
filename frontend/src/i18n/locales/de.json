@@ -8044,6 +8044,8 @@
         "changedUntil": "Diese Montage gilt dann bis {{at}}.",
         "changedOpen": "Diese Montage läuft dann ohne Ende weiter.",
         "changedNone": "Diese Montage entfällt dann.",
+        "changedFrom": "Diese Montage gilt dann erst ab {{at}}.",
+        "changedGap": "Diese Montage gilt dann bis {{until}} und wieder ab {{at}}.",
         "speedMismatch": "{{speeds}}-fach, gefahren wird {{drive}}-fach",
         "checkAgain": "Erneut prüfen",
         "newPart": "{{name}} (neu)",

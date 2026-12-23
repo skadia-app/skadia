@@ -19,7 +19,7 @@ export function collidingMounting(
   language: string,
   t: TFunction,
 ) {
-  const { partId, start, end, gearId, parentId, until } = parameters ?? {}
+  const { partId, start, end, gearId, parentId, until, resumes } = parameters ?? {}
   if (typeof start !== 'string') return undefined
   const instant = (at: string) => formatChangeInstant(at, language, zone, { dayAtMidnight: true })
   return {
@@ -34,6 +34,8 @@ export function collidingMounting(
     until: typeof until === 'string' ? instant(until) : undefined,
     /** It ends where it begins. */
     none: until === start,
+    /** It goes on from here, because a later entry states it again. */
+    resumes: typeof resumes === 'string' ? instant(resumes) : undefined,
     start: instant(start),
     period: `${instant(start)} – ${typeof end === 'string' ? instant(end) : t('workshop.header.today')}`,
   }

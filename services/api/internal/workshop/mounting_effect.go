@@ -23,6 +23,7 @@ const (
 // MountingEffect says how a mounting that new entries add meets the recorded
 // mounting [Start, End) of Other. Until is the end the replay gives the new
 // mounting, or with MountingChanges the recorded one, zero while it is open.
+// Resumes is when the recorded one goes on after Until, zero if it does not.
 type MountingEffect struct {
 	Code             string
 	OperationID      string
@@ -30,7 +31,7 @@ type MountingEffect struct {
 	Other            string
 	GearID, ParentID string
 	Start, End       time.Time
-	Until            time.Time
+	Until, Resumes   time.Time
 }
 
 // MountingEffects compares the mountings before and after the entries added.
@@ -163,15 +164,20 @@ func ChangedMountings(before, after Projection, added []Operation) ([]MountingEf
 		}
 		for _, s := range old[part] {
 			until := s.start // Nothing remains unless it is found.
+			var resumes time.Time
 			for _, n := range next[part] {
 				// A mounting that now lasts longer can cover the start of a later one.
 				if n.place == s.place && !n.start.After(s.start) && (n.end.IsZero() || n.end.After(s.start)) {
 					until = n.end
 				}
+				// Another entry can mount the part there again within the same mounting.
+				if n.place == s.place && resumes.IsZero() && n.start.After(s.start) && (s.end.IsZero() || n.start.Before(s.end)) {
+					resumes = n.start
+				}
 			}
 			if !until.Equal(s.end) {
 				out = append(out, MountingEffect{Code: MountingChanges, OperationID: cause, PartID: part, Other: part,
-					GearID: s.place.gear, ParentID: s.place.parent, Start: s.start, End: s.end, Until: until})
+					GearID: s.place.gear, ParentID: s.place.parent, Start: s.start, End: s.end, Until: until, Resumes: resumes})
 			}
 		}
 	}

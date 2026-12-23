@@ -8044,6 +8044,8 @@
         "changedUntil": "This mounting then lasts until {{at}}.",
         "changedOpen": "This mounting then continues without an end.",
         "changedNone": "This mounting then no longer applies.",
+        "changedFrom": "This mounting then only applies from {{at}}.",
+        "changedGap": "This mounting then lasts until {{until}} and applies again from {{at}}.",
         "speedMismatch": "{{speeds}}-speed, the drivetrain runs {{drive}}-speed",
         "checkAgain": "Check again",
         "newPart": "{{name}} (new)",
