@@ -6914,7 +6914,10 @@
       "overrides": "Corrections d’attribution",
       "timeline": {
         "title": "Chronologie des montages",
+        "chart": "Chronologie",
+        "list": "Liste",
         "empty": "Aucun intervalle de montage confirmé sur la période.",
+        "dateAxis": "Dates",
         "span": "Du {{from}} au {{through}}",
         "ongoing": "aujourd’hui",
         "atSnapshot": "Montée à la date de référence",
@@ -6923,7 +6926,12 @@
         "snapshotAtStart": "Voir l’état au montage",
         "selectedRange": "Afficher la période choisie",
         "wholeSpan": "Afficher l’intégralité de l’intervalle",
-        "earlier": "{{date}} ou avant"
+        "legendMounted": "Monté",
+        "legendRemoved": "Démonté",
+        "legendSnapshot": "Date de référence",
+        "earlier": "{{date}} ou avant",
+        "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
+        "legendOpen": "Début ou fin ouverts"
       },
       "age": {
         "label": "Âge : {{age}}",

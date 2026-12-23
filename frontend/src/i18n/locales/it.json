@@ -6914,7 +6914,10 @@
       "overrides": "Correzioni di assegnazione",
       "timeline": {
         "title": "Cronologia dei montaggi",
+        "chart": "Cronologia",
+        "list": "Elenco",
         "empty": "Nessun intervallo di montaggio confermato nel periodo.",
+        "dateAxis": "Date",
         "span": "Dal {{from}} al {{through}}",
         "ongoing": "oggi",
         "atSnapshot": "Montato alla data di riferimento",
@@ -6923,7 +6926,12 @@
         "snapshotAtStart": "Mostra lo stato al montaggio",
         "selectedRange": "Mostra il periodo selezionato",
         "wholeSpan": "Mostra l’intero intervallo",
-        "earlier": "{{date}} o prima"
+        "legendMounted": "Montato",
+        "legendRemoved": "Smontato",
+        "legendSnapshot": "Data di riferimento",
+        "earlier": "{{date}} o prima",
+        "barMeaning": "Le barre mostrano per quanto tempo un componente è rimasto montato. Tempo in movimento e distanza provengono dalle tue attività.",
+        "legendOpen": "Inizio o fine aperti"
       },
       "age": {
         "label": "Età: {{age}}",

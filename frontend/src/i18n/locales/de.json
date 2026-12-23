@@ -6914,7 +6914,10 @@
       "overrides": "Korrekturen der Zuordnung",
       "timeline": {
         "title": "Montagezeitleiste",
+        "chart": "Zeitleiste",
+        "list": "Liste",
         "empty": "Keine belegten Montageabschnitte im Zeitraum.",
+        "dateAxis": "Datum",
         "span": "{{from}} bis {{through}}",
         "ongoing": "heute",
         "atSnapshot": "Am Stichtag montiert",
@@ -6923,7 +6926,12 @@
         "snapshotAtStart": "Stand bei Montage ansehen",
         "selectedRange": "Gewählten Zeitraum zeigen",
         "wholeSpan": "Ganzen Abschnitt zeigen",
-        "earlier": "{{date}} oder früher"
+        "legendMounted": "Montiert",
+        "legendRemoved": "Ausgebaut",
+        "legendSnapshot": "Stichtag",
+        "earlier": "{{date}} oder früher",
+        "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
+        "legendOpen": "Beginn oder Ende offen"
       },
       "age": {
         "label": "Alter: {{age}}",

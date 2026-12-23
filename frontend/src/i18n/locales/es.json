@@ -6914,7 +6914,10 @@
       "overrides": "Correcciones de asignación",
       "timeline": {
         "title": "Cronología de montaje",
+        "chart": "Cronología",
+        "list": "Lista",
         "empty": "No hay intervalos de montaje confirmados en el período.",
+        "dateAxis": "Fechas",
         "span": "Del {{from}} al {{through}}",
         "ongoing": "hoy",
         "atSnapshot": "Montada en la fecha de referencia",
@@ -6923,7 +6926,12 @@
         "snapshotAtStart": "Ver el estado en el momento del montaje",
         "selectedRange": "Mostrar el período seleccionado",
         "wholeSpan": "Mostrar el intervalo completo",
-        "earlier": "{{date}} o antes"
+        "legendMounted": "Montado",
+        "legendRemoved": "Desmontado",
+        "legendSnapshot": "Fecha de referencia",
+        "earlier": "{{date}} o antes",
+        "barMeaning": "Las barras muestran cuánto tiempo estuvo montada una pieza. El tiempo en movimiento y la distancia proceden de tus actividades.",
+        "legendOpen": "Inicio o fin abiertos"
       },
       "age": {
         "label": "Antigüedad: {{age}}",

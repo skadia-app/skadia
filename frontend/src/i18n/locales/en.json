@@ -6914,7 +6914,10 @@
       "overrides": "Assignment corrections",
       "timeline": {
         "title": "Mounting timeline",
+        "chart": "Timeline",
+        "list": "List",
         "empty": "No confirmed mounting intervals in this period.",
+        "dateAxis": "Dates",
         "span": "{{from}} to {{through}}",
         "ongoing": "ongoing",
         "atSnapshot": "Mounted at snapshot",
@@ -6923,7 +6926,12 @@
         "snapshotAtStart": "View at mounting time",
         "selectedRange": "Show selected period",
         "wholeSpan": "Show entire interval",
-        "earlier": "{{date}} or earlier"
+        "legendMounted": "Mounted",
+        "legendRemoved": "Removed",
+        "legendSnapshot": "Snapshot date",
+        "earlier": "{{date}} or earlier",
+        "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
+        "legendOpen": "Start or end open"
       },
       "age": {
         "label": "Age: {{age}}",
