@@ -8189,6 +8189,7 @@
       "filterMount": "État du montage",
       "filterPosition": "Position",
       "allPositions": "Toutes les positions",
+      "withoutPosition": "Sans position",
       "positionInLayout": "{{position}} ({{layout}})",
       "filterMaintenance": "État de l’entretien",
       "mount": {

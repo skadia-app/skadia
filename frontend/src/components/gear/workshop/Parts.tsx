@@ -50,9 +50,16 @@ export interface PartsProps {
     select: (partId: string) => void,
   ) => ReactNode
   renderImage?: (part: WorkshopRow) => ReactNode
+  /** Opens the list of an equipment on its parts without a position, e.g. from the review. */
+  unplaced?: boolean
+  /** Reports turning the filter for parts without a position on or off, e.g. to keep it in the address. */
+  onUnplacedChange?: (unplaced: boolean) => void
   /** Ways to get the first parts, shown where there are none yet. */
   firstParts?: ReactNode
 }
+
+/** The position filter's choice for parts without a position; a position key never starts with a space. */
+const unplacedChoice = ' unplaced'
 
 const maintenanceFilters: PartMaintenanceFilter[] = ['all', 'due', 'warning', 'measurement', 'unknown', 'none']
 const mountFilters: WorkshopMount[] = ['current', 'period', 'former', 'asOf']
@@ -92,6 +99,8 @@ function ScopedParts({
   equipmentNames,
   renderDetail,
   renderImage,
+  unplaced: initialUnplaced = false,
+  onUnplacedChange,
   firstParts,
   storageKey,
 }: PartsProps & { storageKey: string }) {
@@ -101,11 +110,17 @@ function ScopedParts({
   const [prefs, setPrefs] = useState(() => readPartPreferences(storageKey))
   const [search, setSearch] = useState(query.search ?? '')
   const [position, setPosition] = useState(query.position ?? '')
+  const [unplaced, setUnplacedState] = useState(!!query.gear && initialUnplaced)
+  function setUnplaced(value: boolean) {
+    setUnplacedState(value)
+    if (value !== unplaced) onUnplacedChange?.(value)
+  }
   const [filter, setFilter] = useState<PartMaintenanceFilter>('all')
   const [typeGroup, setTypeGroup] = useState('')
   const [usage, setUsage] = useState<PartUsage | ''>('')
   const [condition, setCondition] = useState<PurchaseCondition | ''>('')
-  const [panelOpen, setPanelOpen] = useState(false)
+  // Equipment opened on its parts without a position shows the filter that is set.
+  const [panelOpen, setPanelOpen] = useState(!!query.gear && initialUnplaced)
   const filtersId = useId()
   const deferredSearch = useDeferredValue(search.trim())
   const wide = useMediaQuery(wideScreen)
@@ -143,8 +158,15 @@ function ScopedParts({
   const uniqueRows = new Map([...searched, ...aliases].map(row => [row.target.id, row]))
   const gearRow = currentView?.gear ?? view?.gear
   const template = gearRow && gearTemplate(schema, gearRow.typeKey)
-  const rows = includePartRows([...uniqueRows.values()], maintenance, filter).filter(
-    row => (!usage || partUsage(types, row.typeKey) === usage) && (!condition || row.condition === condition),
+  // Parts the takeover could not place: their holder's layout has a position for them, they have none.
+  const loaded = [...uniqueRows.values()]
+  const needsPosition = (row: WorkshopRow) => !!(effectiveMount === 'asOf' ? row.at : row.today).needsPosition
+  const offerUnplaced = !!query.gear && (unplaced || loaded.some(needsPosition))
+  const rows = includePartRows(loaded, maintenance, filter).filter(
+    row =>
+      (!unplaced || needsPosition(row)) &&
+      (!usage || partUsage(types, row.typeKey) === usage) &&
+      (!condition || row.condition === condition),
   )
   const metrics = preferredPartMetrics(template?.metrics)
   const positions = first?.positions ?? view?.positions ?? []
@@ -159,11 +181,11 @@ function ScopedParts({
     groupOptions.map(option => option.group),
     { t, language, fallback: t('workshop.parts.otherGroup') },
   )
-  const hasFilters = !!(search || position || filter !== 'all' || typeGroup || usage || condition)
-  const completeList = filter !== 'all' || !!usage || !!condition || matchingTypes.size > 0
+  const hasFilters = !!(search || position || unplaced || filter !== 'all' || typeGroup || usage || condition)
+  const completeList = filter !== 'all' || !!usage || !!condition || unplaced || matchingTypes.size > 0
   const fullyPaged = !page.hasNextPage && (!matchingTypes.size || (aliasPages.isSuccess && !aliasPages.hasNextPage))
   const count =
-    filter !== 'all' || usage || condition || matchingTypes.size
+    filter !== 'all' || usage || condition || unplaced || matchingTypes.size
       ? fullyPaged
         ? rows.length
         : undefined
@@ -196,6 +218,7 @@ function ScopedParts({
   function clearFilters() {
     setSearch('')
     setPosition('')
+    setUnplaced(false)
     setFilter('all')
     setTypeGroup('')
     setUsage('')
@@ -271,12 +294,16 @@ function ScopedParts({
         ...groupOptions.map(({ key, label, group }) => ({ value: key, label, group: groupName(group) })),
       ],
     },
-    !!positions.length && {
+    (!!positions.length || offerUnplaced) && {
       label: t('workshop.parts.filterPosition'),
-      value: position,
-      onChange: setPosition,
+      value: unplaced ? unplacedChoice : position,
+      onChange: choice => {
+        setUnplaced(choice === unplacedChoice)
+        setPosition(choice === unplacedChoice ? '' : choice)
+      },
       options: [
         { value: '', label: t('workshop.parts.allPositions') },
+        ...(offerUnplaced ? [{ value: unplacedChoice, label: t('workshop.parts.withoutPosition') }] : []),
         ...positions.map(item => ({ value: item, label: positionName(item) })),
       ],
     },
@@ -315,7 +342,7 @@ function ScopedParts({
           </div>
         ),
     )
-  const activeFilters = [typeGroup, usage, condition, position, filter !== 'all'].filter(Boolean).length
+  const activeFilters = [typeGroup, usage, condition, position, unplaced, filter !== 'all'].filter(Boolean).length
   const canAdd = !!onChange && !selection.historical
   const addButton = canAdd && (
     <button type="button" className={`${primaryClass} shrink-0 whitespace-nowrap`} onClick={() => onChange('create')}>

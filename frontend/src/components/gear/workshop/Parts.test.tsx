@@ -321,6 +321,35 @@ it('names a position of an assembly that shares its name with one of the equipme
   expect(labels.filter(label => /\(.+\)$/.test(label ?? ''))).toHaveLength(1)
 })
 
+it('lists the parts that still need a position and reports the filter', () => {
+  const loose = { ...wheel, today: { ...wheel.today, needsPosition: true } } as WorkshopRow
+  const placed = { ...wheel, target: { kind: 'part', id: 'placed' }, name: 'Placed wheel' } as WorkshopRow
+  placed.today = { ...wheel.today, slot: 'wheel_front', position: 'wheel_front' }
+  const page = view({ items: [loose, placed, tire, transferred] })
+  hooks.pages.mockReturnValue(success(page))
+  const onUnplacedChange = vi.fn()
+  render(
+    <MemoryRouter>
+      <PartsWithSelection
+        query={{ gear: 'original-gear' }}
+        view={page}
+        onSelect={vi.fn()}
+        unplaced
+        onUnplacedChange={onUnplacedChange}
+      />
+    </MemoryRouter>,
+  )
+  const filter = screen.getByRole('combobox', { name: /position/i }) as HTMLSelectElement
+  expect(filter.selectedOptions[0].textContent).toMatch(/^(without position|ohne position)$/i)
+  expect(screen.getByRole('button', { name: /Touring wheel/ })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Placed wheel/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Front tire/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Transferred tire/ })).toBeNull()
+  fireEvent.change(filter, { target: { value: '' } })
+  expect(onUnplacedChange).toHaveBeenLastCalledWith(false)
+  expect(screen.getByRole('button', { name: /Placed wheel/ })).toBeTruthy()
+})
+
 function PartsWithSelection(props: Omit<Parameters<typeof Parts>[0], 'selection'>) {
   return (
     <Parts
