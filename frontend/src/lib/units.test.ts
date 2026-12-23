@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   distanceFromDisplayValue,
+  costPerDistance,
   distanceInputUnit,
   distanceToDisplayValue,
   elevationFromDisplayValue,
@@ -89,6 +90,12 @@ describe('localized unit formatting', () => {
     expect(distanceToDisplayValue(1609.344, 'imperial')).toBe(1)
     expect(distanceFromDisplayValue(1, 'imperial')).toBe(1609.344)
     expect(distanceInputUnit('imperial')).toBe('mi')
+  })
+
+  it('refers a cost per kilometre to 100 km or 100 mi', () => {
+    expect(costPerDistance(0.25, 'metric')).toEqual({ cost: 25, distance: '100 km' })
+    expect(costPerDistance(0.25, 'imperial').cost).toBeCloseTo(40.2336)
+    expect(costPerDistance(undefined, 'imperial')).toEqual({ cost: undefined, distance: '100 mi' })
   })
 
   it('converts elevation input values without changing stored meters', () => {

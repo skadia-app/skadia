@@ -94,6 +94,15 @@ export function distanceInputUnit(units: UnitSystem): 'km' | 'mi' {
   return units === 'imperial' ? 'mi' : 'km'
 }
 
+/** A cost per kilometre as cost per 100 km, or per 100 mi; `distance` names that reference. */
+export function costPerDistance(perKm: number | undefined, units: UnitSystem) {
+  const metres = units === 'imperial' ? 100 * METERS_PER_MILE : 100_000
+  return {
+    cost: perKm === undefined ? undefined : (perKm * metres) / 1000,
+    distance: `100 ${distanceInputUnit(units)}`,
+  }
+}
+
 export function speedToDisplayValue(metersPerSecond: number, units: UnitSystem): number {
   if (units === 'imperial') {
     return (metersPerSecond * 3600) / METERS_PER_MILE
