@@ -26,6 +26,9 @@ var thirdPartyTextSources = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+(?:public\
 // third-party tables its code reaches with the reviewed reason why the
 // result still carries no third-party text from them.
 var noneToolSourceReviews = map[string]map[string]string{
+	"gear_service_events": {
+		"gear_documents": "not read: currentWorkshop, which loads the history, fills the type WorkshopView, and the walk also follows the function of that name with its photo IDs and receipt titles; the result has only the user's own entries and the item's name and type",
+	},
 	"get_activity_detail": {
 		"activity_geo_tags": "only COUNT(*) as geo_tag_count, no names",
 		"activity_photos":   "only COUNT(*) as photo_count, no content",

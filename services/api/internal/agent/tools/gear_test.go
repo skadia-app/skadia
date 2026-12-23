@@ -202,6 +202,30 @@ func TestGearServiceEventsDoesNotReturnEventType(t *testing.T) {
 	}
 }
 
+// A part kept in stock has no gear; its records stay reachable by its ID.
+func TestGearServiceEventsOfStoredPart(t *testing.T) {
+	fx := newGearToolFixture(t)
+	componentID := fx.insertComponent(t, "Chain", "chain")
+	if _, err := fx.pool.Exec(context.Background(), `INSERT INTO gear_service_events (component_id, performed_at, description) VALUES ($1, now(), 'Cleaned')`, componentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.pool.Exec(context.Background(), `UPDATE gear_components SET gear_id=NULL WHERE id=$1`, componentID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := executeGearServiceEvents(context.Background(), &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{"component_id":"`+componentID+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if events := got.(map[string]any)["events"].([]map[string]any); len(events) != 1 {
+		t.Fatalf("stored part events = %d, want 1", len(events))
+	}
+	other := fx.insertUser(t)
+	got, err = executeGearServiceEvents(context.Background(), &Deps{DB: fx.db}, other, json.RawMessage(`{"component_id":"`+componentID+`"}`))
+	if err != nil || len(got.(map[string]any)["events"].([]map[string]any)) != 0 {
+		t.Fatalf("another account sees the part's events: %v %v", got, err)
+	}
+}
+
 func TestGearListTypePrefixTreatsWildcardsLiterally(t *testing.T) {
 	fx := newGearToolFixture(t)
 	fx.insertGear(t, "Literal Percent", "bike%literal", "bike", false)

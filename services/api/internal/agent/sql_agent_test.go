@@ -407,6 +407,31 @@ func TestSQLAgentCorrectsInvalidMaintenanceQuery(t *testing.T) {
 	}
 }
 
+// The tables end where the workshop journal of an account begins.
+func TestSQLAgentRefusesSourcesTheJournalKeeps(t *testing.T) {
+	db := openSQLAgentTestDB(t)
+	owner := uuid.NewString()
+	for _, sql := range []string{
+		`INSERT INTO users(id,username,email) VALUES($1::uuid,'sql-'||$1::uuid,$1::uuid||'@example.test')`,
+		`INSERT INTO workshop_accounts(user_id,taken_over_at) VALUES($1,now()) ON CONFLICT(user_id) DO UPDATE SET taken_over_at=now()`,
+	} {
+		if _, err := db.Pool.Exec(t.Context(), sql, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, owner) })
+	for query, want := range map[string]string{
+		"SELECT count(*) FROM gear_components":                                                     "",
+		"SELECT count(*) FROM gear_components c JOIN gear_service_events e ON e.component_id=c.id": "sql_source",
+		"SELECT count(*) FROM gear_service_intervals":                                              "sql_source",
+	} {
+		_, _, err := NewSQLAgent(db).ExecuteSQL(t.Context(), query, owner, 10)
+		if code, _, _ := SQLDiagnostic(err); code != want || want == "" && err != nil {
+			t.Errorf("%s: %q %v, want %q", query, code, err, want)
+		}
+	}
+}
+
 func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLAgentTestDB(t)
