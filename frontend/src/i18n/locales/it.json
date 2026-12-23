@@ -7794,6 +7794,13 @@
       "general": "Componenti e accessori",
       "inSport": "{{sport}} · {{group}}"
     },
+    "partUsage": {
+      "label": "Usura e consumo",
+      "all": "Usura e consumo: tutti",
+      "any": "Tutti i componenti",
+      "wear": "Componenti soggetti a usura",
+      "consumable": "Materiali di consumo"
+    },
     "problems": {
       "busy": "È in corso il salvataggio di un’altra modifica alla tua attrezzatura. I dati inseriti restano: riprova tra un momento.",
       "importing": "È in corso un’importazione che può modificare anche la tua attrezzatura. I dati inseriti restano: riprova quando sarà terminata.",

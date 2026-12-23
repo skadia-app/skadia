@@ -33,6 +33,7 @@ async function show(rows: { equipment?: WorkshopRow[]; inventory?: WorkshopRow[]
   return { apply }
 }
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const set = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
 describe('Personal catalog', () => {
   it('passes saved templates to application', async () => {
     const { apply } = await show()
@@ -51,7 +52,7 @@ describe('Part type overview', () => {
     expect(headings).toContain('Bikes · Brakes')
     expect(screen.getAllByText('Fields and maintenance defaults').length).toBeGreaterThan(0)
   })
-  it('finds part types by synonym, former side and group', async () => {
+  it('finds part types by synonym, former side and group, and filters wear parts and consumables', async () => {
     await show()
     fireEvent.click(screen.getByRole('button', { name: 'Part types' }))
     const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
@@ -62,6 +63,12 @@ describe('Part type overview', () => {
     expect(found()).toEqual([expect.stringMatching(/^Tire/)])
     search('Brakes')
     expect(found()).toContainEqual(expect.stringMatching(/^Brake hose/))
+    search('')
+    set('Wear and consumables', 'consumable')
+    expect(found()).toEqual([expect.stringMatching(/^Tubeless sealant/)])
+    set('Wear and consumables', 'wear')
+    expect(found()).toContainEqual(expect.stringMatching(/^Chain/))
+    expect(found()).not.toContainEqual(expect.stringMatching(/^Fork/))
   })
 })
 

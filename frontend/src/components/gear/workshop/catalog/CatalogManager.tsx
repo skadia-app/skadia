@@ -11,7 +11,7 @@ import { fieldFormat } from '../editor/options'
 import { fieldValueText } from '../partFields'
 import { useLabels } from './controls'
 import { kinds, overridesOf, title, type Kind, type Named, type Icon, type Template } from './model'
-import { partGroup, partGroupLabel, severalSports } from '../partGroups'
+import { type PartUsage, partGroup, partGroupLabel, partUsage, partUsages, severalSports } from '../partGroups'
 import { partSearchTypes } from '../partTree'
 import { partTypeGroups } from './typeGroups'
 import { TypeFacts } from './TypeFacts'
@@ -79,6 +79,7 @@ function Catalog({ PartIcon, revision, onApply, pending, equipment = [], invento
   const [verified, setVerified] = useState('')
   const [kind, setKind] = useState<Kind>('templates')
   const [search, setSearch] = useState('')
+  const [usage, setUsage] = useState<PartUsage | ''>('')
   useEffect(() => {
     let active = true
     void refetch().then(result => {
@@ -119,7 +120,9 @@ function Catalog({ PartIcon, revision, onApply, pending, equipment = [], invento
           type => type.hidden && !isRemovedType(type) && type.parentKey === row.key && synonyms.has(type.key),
         ) ||
         partGroupLabel(partGroup(icons, row.key), names).toLocaleLowerCase(language).includes(term)))
-  const list = available.filter(matches)
+  const list = available.filter(
+    row => matches(row) && (kind !== 'componentTypes' || !usage || partUsage(icons, row.key) === usage),
+  )
   return (
     <section className="min-w-0 space-y-4 text-sm wrap-anywhere">
       <h2 className="text-xl font-semibold">{t('workshop.catalog.title')}</h2>
@@ -166,6 +169,23 @@ function Catalog({ PartIcon, revision, onApply, pending, equipment = [], invento
                 onChange={e => setSearch(e.target.value)}
               />
             </div>
+            {kind === 'componentTypes' && (
+              <div className="min-w-0">
+                <select
+                  className={inputClass}
+                  aria-label={t('workshop.partUsage.label')}
+                  value={usage}
+                  onChange={event => setUsage(event.target.value as PartUsage | '')}
+                >
+                  <option value="">{t('workshop.partUsage.all')}</option>
+                  {partUsages.map(value => (
+                    <option key={value} value={value}>
+                      {t(`workshop.partUsage.${value}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
           {!list.length && <p>{t('gearPages.form.noMatches')}</p>}
           {[true, false].map(personal => {

@@ -7794,6 +7794,13 @@
       "general": "Pièces et accessoires",
       "inSport": "{{sport}} · {{group}}"
     },
+    "partUsage": {
+      "label": "Usure et consommables",
+      "all": "Usure et consommables : tous",
+      "any": "Toutes les pièces",
+      "wear": "Pièces d’usure",
+      "consumable": "Consommables"
+    },
     "problems": {
       "busy": "Une autre modification de ton équipement est en cours d’enregistrement. Tes saisies sont conservées – réessaie dans un instant.",
       "importing": "Un import est en cours et peut aussi modifier ton équipement. Tes saisies sont conservées – réessaie quand il sera terminé.",

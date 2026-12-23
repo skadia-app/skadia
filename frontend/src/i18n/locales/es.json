@@ -7794,6 +7794,13 @@
       "general": "Piezas y accesorios",
       "inSport": "{{sport}} · {{group}}"
     },
+    "partUsage": {
+      "label": "Desgaste y consumo",
+      "all": "Desgaste y consumo: todos",
+      "any": "Todas las piezas",
+      "wear": "Piezas de desgaste",
+      "consumable": "Consumibles"
+    },
     "problems": {
       "busy": "Ahora mismo se está guardando otro cambio de tu equipamiento. Lo que has escrito se conserva: inténtalo de nuevo en un momento.",
       "importing": "Hay una importación en curso que también puede cambiar tu equipamiento. Lo que has escrito se conserva: inténtalo de nuevo cuando termine.",

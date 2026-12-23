@@ -7794,6 +7794,13 @@
       "general": "Teile und Zubehör",
       "inSport": "{{sport}} · {{group}}"
     },
+    "partUsage": {
+      "label": "Verschleiß und Verbrauch",
+      "all": "Verschleiß und Verbrauch: alle",
+      "any": "Alle Teile",
+      "wear": "Verschleißteile",
+      "consumable": "Verbrauchsmaterial"
+    },
     "problems": {
       "busy": "Gerade wird eine andere Änderung an deiner Ausrüstung gespeichert. Deine Eingaben bleiben erhalten – versuche es in einem Moment noch einmal.",
       "importing": "Gerade läuft ein Import, der auch deine Ausrüstung ändern kann. Deine Eingaben bleiben erhalten – versuche es noch einmal, wenn er fertig ist.",

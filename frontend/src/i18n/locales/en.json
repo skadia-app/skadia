@@ -7794,6 +7794,13 @@
       "general": "Parts and accessories",
       "inSport": "{{sport}} · {{group}}"
     },
+    "partUsage": {
+      "label": "Wear and consumables",
+      "all": "Wear and consumables: all",
+      "any": "All parts",
+      "wear": "Wear parts",
+      "consumable": "Consumables"
+    },
     "problems": {
       "busy": "Another change to your equipment is being saved right now. Your entries are kept – try again in a moment.",
       "importing": "An import is running that can also change your equipment. Your entries are kept – try again once it has finished.",
