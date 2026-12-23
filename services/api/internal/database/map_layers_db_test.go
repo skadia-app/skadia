@@ -69,6 +69,7 @@ func newRasterLayer(key, name string) *model.MapLayer {
 		SourceKind:     "raster_tiles",
 		TileSize:       256,
 		TimeMode:       "none",
+		Category:       "weather",
 		URLTemplate:    &tpl,
 		DefaultOpacity: 100,
 		Enabled:        true,
@@ -365,6 +366,7 @@ func TestInsertUserMapLayer_RoundTrip(t *testing.T) {
 		SourceKind:     "raster_tiles",
 		TileSize:       256,
 		TimeMode:       "none",
+		Category:       "weather",
 		URLTemplate:    &tpl,
 		DefaultOpacity: 80,
 		Enabled:        true,
@@ -402,6 +404,7 @@ func TestInsertUserMapLayer_LimitReached(t *testing.T) {
 		SourceKind:  "raster_tiles",
 		TileSize:    256,
 		TimeMode:    "none",
+		Category:    "other",
 		URLTemplate: &tpl1,
 	}
 	if err := db.InsertUserMapLayer(ctx, m1, 1); err != nil {
@@ -417,6 +420,7 @@ func TestInsertUserMapLayer_LimitReached(t *testing.T) {
 		SourceKind:  "raster_tiles",
 		TileSize:    256,
 		TimeMode:    "none",
+		Category:    "other",
 		URLTemplate: &tpl2,
 	}
 	if err := db.InsertUserMapLayer(ctx, m2, 1); !errors.Is(err, ErrLimitReached) {
@@ -437,6 +441,7 @@ func TestInsertUserMapLayer_DuplicateName(t *testing.T) {
 		SourceKind:  "raster_tiles",
 		TileSize:    256,
 		TimeMode:    "none",
+		Category:    "other",
 		URLTemplate: &tplA,
 	}
 	if err := db.InsertUserMapLayer(ctx, m, 100); err != nil {
@@ -451,6 +456,7 @@ func TestInsertUserMapLayer_DuplicateName(t *testing.T) {
 		SourceKind:  "raster_tiles",
 		TileSize:    256,
 		TimeMode:    "none",
+		Category:    "other",
 		URLTemplate: &tplB,
 	}
 	if err := db.InsertUserMapLayer(ctx, m2, 100); !errors.Is(err, ErrDuplicateName) {
@@ -481,6 +487,7 @@ func TestDeleteUser_CascadesUserMapLayers(t *testing.T) {
 		SourceKind:  "raster_tiles",
 		TileSize:    256,
 		TimeMode:    "none",
+		Category:    "other",
 		URLTemplate: &tplDel,
 	}
 	if err := db.InsertUserMapLayer(ctx, m, 100); err != nil {

@@ -12,7 +12,8 @@ import { apiClient } from '@/api/client'
 import ColorPicker from '@/components/ColorPicker'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
-import { MapLayerLabel } from '@/components/MapLayerLabel'
+import { MapLayerButtons } from '@/components/MapLayerGroups'
+import { MapCloseButton, MapToolbar } from '@/components/MapToolbar'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import {
   addHeatmapLayers,
@@ -32,6 +33,8 @@ interface MultiTrackMapProps {
   showHeatmap?: boolean
   height?: string
   className?: string
+  /** Set in full screen: shows a button that closes the map. */
+  onClose?: () => void
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -41,6 +44,7 @@ export default function MultiTrackMap({
   showHeatmap: showHeatmapProp = true,
   height = '100%',
   className,
+  onClose,
 }: MultiTrackMapProps) {
   const { t } = useTranslation()
   const { visibleSources } = useSources()
@@ -233,23 +237,8 @@ export default function MultiTrackMap({
 
       {/* Style switcher + heatmap */}
       {showStyleSwitcher && (
-        <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 flex-wrap pointer-events-auto">
-          <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
-            {base.map(l => (
-              <button
-                key={l.key}
-                onClick={() => setBaseStyle(l.key)}
-                className={[
-                  'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                  selectedKey === l.key
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
-                ].join(' ')}
-              >
-                <MapLayerLabel layer={l} />
-              </button>
-            ))}
-          </div>
+        <MapToolbar buttons={onClose ? 1 : 0}>
+          <MapLayerButtons layers={base} selectedKey={selectedKey} onSelect={setBaseStyle} />
           {showHeatmapProp && (
             <div className="flex items-center gap-1 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md px-2 py-1">
               <button
@@ -270,8 +259,9 @@ export default function MultiTrackMap({
               {showHeatmapState && <ColorPicker value={heatmapColor} onChange={handleHeatmapColorChange} />}
             </div>
           )}
-        </div>
+        </MapToolbar>
       )}
+      {onClose && <MapCloseButton title={t('workshopOperations.recordingGroup.closeEsc')} onClose={onClose} />}
 
       {/* Legend */}
       {hasData && (

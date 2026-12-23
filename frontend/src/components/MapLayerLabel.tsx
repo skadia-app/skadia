@@ -14,9 +14,11 @@ export function MapLayerLabel({ layer }: { layer: MapLayer }) {
   if (!isOwnMapLayer(layer)) return <>{name}</>
   const description = mapLayerPickerText(layer, t)
   return (
-    <span className="relative inline-flex items-center gap-1" title={description}>
+    <span className="relative inline-flex max-w-full items-center gap-1" title={description}>
       <User className="w-3 h-3 flex-shrink-0 opacity-70" aria-hidden="true" />
-      <span aria-hidden="true">{name}</span>
+      <span aria-hidden="true" className="min-w-0 overflow-hidden text-ellipsis">
+        {name}
+      </span>
       <span className="sr-only">{description}</span>
     </span>
   )

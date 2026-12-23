@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import type { MapLayer } from '@/api/mapLayers'
+import { MapLayerRow } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { cn } from '@/lib/utils'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
@@ -31,22 +32,24 @@ export function SegmentEditorToolbar({
       <div className="flex-1" />
 
       {/* B1 — Map-Style toggles: genuine segmented control */}
-      <div className="flex items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
-        {supportedBase.map(l => (
-          <button
-            key={l.key}
-            type="button"
-            onClick={() => onSelectStyle(l.key)}
-            className={cn(
-              'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-              mapStyle === l.key
-                ? 'bg-white dark:bg-neutral-700 shadow-sm text-neutral-900 dark:text-neutral-100'
-                : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100',
-            )}
-          >
-            <MapLayerLabel layer={l} />
-          </button>
-        ))}
+      <div className="flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
+        <MapLayerRow layers={supportedBase}>
+          {l => (
+            <button
+              key={l.key}
+              type="button"
+              onClick={() => onSelectStyle(l.key)}
+              className={cn(
+                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                mapStyle === l.key
+                  ? 'bg-white dark:bg-neutral-700 shadow-sm text-neutral-900 dark:text-neutral-100'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100',
+              )}
+            >
+              <MapLayerLabel layer={l} />
+            </button>
+          )}
+        </MapLayerRow>
       </div>
 
       {/* B3 — Heatmap toggle: visually separated from basemap group */}

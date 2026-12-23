@@ -437,17 +437,12 @@ export default function RecordingGroupPage() {
             <div className="fixed inset-0 z-50 flex flex-col bg-black">
               {/* Map fills top */}
               <div className="relative flex-1 min-h-0">
-                <MultiTrackMap height="100%" className="!rounded-none !border-0" showHeatmap={false} />
-                {/* Close button floating over map */}
-                <button
-                  onClick={closeFullscreen}
-                  title={t('workshopOperations.recordingGroup.closeEsc')}
-                  className="absolute top-3 right-14 z-10 flex items-center justify-center w-9 h-9 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm text-neutral-700 dark:text-neutral-200 shadow-md hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
-                    <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-                  </svg>
-                </button>
+                <MultiTrackMap
+                  height="100%"
+                  className="!rounded-none !border-0"
+                  showHeatmap={false}
+                  onClose={closeFullscreen}
+                />
               </div>
               {/* Chart strip at bottom */}
               <div className="flex-none bg-white/90 dark:bg-neutral-900/90 backdrop-blur-sm border-t border-neutral-200/50 dark:border-neutral-700/50">

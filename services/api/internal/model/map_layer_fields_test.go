@@ -20,7 +20,7 @@ const testTemplate = "https://tiles.example.org/{z}/{x}/{y}.png"
 func rasterFields() MapLayerFields {
 	return MapLayerFields{
 		Role: "overlay", Name: "Contours", SourceKind: "raster_tiles", URLTemplate: new(testTemplate),
-		Attribution: new("Example"), MinZoom: new(int16(4)), MaxZoom: new(int16(12)), TileSize: 256, TimeMode: "none",
+		Attribution: new("Example"), MinZoom: new(int16(4)), MaxZoom: new(int16(12)), TileSize: 256, TimeMode: "none", Category: "relief",
 		DefaultOpacity: 80, Enabled: true,
 	}
 }
@@ -123,7 +123,7 @@ func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
 		"url_template": "invalid_url", "style_url": "invalid_style_url", "attribution": "invalid_attribution",
 		"min_zoom": "invalid_zoom_range", "max_zoom": "invalid_zoom_range", "default_opacity": "invalid_opacity",
 		"enabled": "invalid_enabled", "sort_order": "invalid_sort_order", "labels_peaks": "invalid_labels_peaks",
-		"tile_size": "invalid_tile_size", "proxy_through_backend": "invalid_proxy", "auth_header": "auth_header_not_allowed", "time_mode": "invalid_time_mode",
+		"tile_size": "invalid_tile_size", "proxy_through_backend": "invalid_proxy", "auth_header": "auth_header_not_allowed", "time_mode": "invalid_time_mode", "category": "invalid_category",
 		"bounds_west": "invalid_bounds", "bounds_south": "invalid_bounds", "bounds_east": "invalid_bounds", "bounds_north": "invalid_bounds",
 	}
 	if len(codes) != len(mapLayerFields) {
@@ -244,6 +244,8 @@ func TestMapLayerFieldsCheckRules(t *testing.T) {
 		"unknown kind of time":                {func(f *MapLayerFields) { f.TimeMode = "range" }, OwnMapLayer, "invalid_time_mode"},
 		"base map with a time":                {func(f *MapLayerFields) { setTime(f); f.Role = "base" }, OwnMapLayer, "time_requires_direct_overlay"},
 		"time through the server":             {func(f *MapLayerFields) { setTime(f); f.ProxyThroughBackend = true }, InstanceMapLayer, "time_requires_direct_overlay"},
+		"category":                            {func(f *MapLayerFields) { f.Category = "weather" }, OwnMapLayer, ""},
+		"unknown category":                    {func(f *MapLayerFields) { f.Category = "Weather" }, InstanceMapLayer, "invalid_category"},
 		"sort order":                          {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
 	} {
 		layer := rasterFields()
@@ -726,5 +728,25 @@ func TestMapLayerPatch_Time(t *testing.T) {
 		if got := fieldErrorCode(patch.Apply(&layer)); got != tc.code {
 			t.Errorf("%s: code %q, want %q", name, got, tc.code)
 		}
+	}
+}
+
+// A layer that names no category belongs to the others, and each kind of layer
+// keeps the one it has.
+func TestMapLayerFields_Category(t *testing.T) {
+	values := map[string]any{"name": "Contours", "role": "overlay", "source_kind": "raster_tiles", "url_template": testTemplate}
+	for _, scope := range []MapLayerScope{InstanceMapLayer, OwnMapLayer} {
+		if f, err := NewMapLayerFields(scope, values, &addressRecorder{}); err != nil || f.Category != "other" {
+			t.Errorf("new %s layer: category %q (%v)", scope, f.Category, err)
+		}
+	}
+	stored := rasterFields()
+	patch, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{"source_kind": "vector_style", "style_url": "https://tiles.example.org/style.json"},
+		func() (MapLayerFields, error) { return stored, nil }, &addressRecorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := patch.Apply(&stored); err != nil || stored.Category != "relief" {
+		t.Errorf("another kind of source: category %q (%v)", stored.Category, err)
 	}
 }

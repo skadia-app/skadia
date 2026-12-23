@@ -12,6 +12,7 @@ import { useCapabilities } from './useCapabilities'
 import { useUserMapLayers } from './useUserMapLayers'
 import { featureAvailable, validateCapabilityKey } from '@/lib/deploymentCapabilities'
 import { userLayerToMapLayer } from '@/lib/userMapLayer'
+import { inOrder } from '@/lib/mapLayerPositions'
 
 // Module-level set so capability-warning fires once per session per missing key.
 const warnedCaps = new Set<string>()
@@ -124,10 +125,7 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
   const userLayersLoading = isLoading && failureCount === 0
 
   return useMemo(() => {
-    const own = userLayers
-      .filter(ul => ul.enabled)
-      .map(userLayerToMapLayer)
-      .sort((a, b) => a.sort_order - b.sort_order)
+    const own = inOrder(userLayers.filter(ul => ul.enabled).map(userLayerToMapLayer))
     return {
       ...systemResult,
       base: [...systemResult.base, ...own.filter(l => l.role === 'base')],
