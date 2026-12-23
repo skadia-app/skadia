@@ -7250,6 +7250,11 @@
       "impact": {
         "title": "Effetti sulla manutenzione"
       },
+      "opening": {
+        "title": "Conferma l’utilizzo incluso nel valore iniziale",
+        "help": "Inserisci solo l’utilizzo dall’inizio scelto già incluso nel valore iniziale. Lascia vuoto un campo per conservarne lo stato registrato.",
+        "metricUnit": "{{metric}} in {{unit}}"
+      },
       "reported": {
         "dueSoon": "In scadenza a breve secondo i dati precedenti",
         "due": "In scadenza secondo i dati precedenti",

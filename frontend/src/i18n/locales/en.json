@@ -7250,6 +7250,11 @@
       "impact": {
         "title": "Effects on maintenance"
       },
+      "opening": {
+        "title": "Confirm usage included in an opening balance",
+        "help": "Enter only the usage included in the opening balance since the chosen start. Leave a field empty to keep its recorded state.",
+        "metricUnit": "{{metric}} in {{unit}}"
+      },
       "reported": {
         "dueSoon": "Due soon by earlier records",
         "due": "Due by earlier records",

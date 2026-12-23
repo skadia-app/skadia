@@ -7250,6 +7250,11 @@
       "impact": {
         "title": "Effets sur l’entretien"
       },
+      "opening": {
+        "title": "Confirmer l’utilisation comprise dans le relevé initial",
+        "help": "Saisis uniquement l’utilisation depuis le début choisi déjà comprise dans le relevé initial. Laisse un champ vide pour conserver sa valeur enregistrée.",
+        "metricUnit": "{{metric}} en {{unit}}"
+      },
       "reported": {
         "dueSoon": "Bientôt à échéance selon l’ancien état",
         "due": "À échéance selon l’ancien état",

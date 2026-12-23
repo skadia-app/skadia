@@ -7250,6 +7250,11 @@
       "impact": {
         "title": "Folgen für die Wartung"
       },
+      "opening": {
+        "title": "Anteil am Anfangsstand bestätigen",
+        "help": "Trag nur die Nutzung seit dem gewählten Beginn ein, die bereits im Anfangsstand enthalten ist. Lasse ein Feld leer, um den gespeicherten Stand beizubehalten.",
+        "metricUnit": "{{metric}} in {{unit}}"
+      },
       "reported": {
         "dueSoon": "Nach altem Stand bald fällig",
         "due": "Nach altem Stand fällig",
