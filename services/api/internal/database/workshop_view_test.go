@@ -153,6 +153,34 @@ func TestWorkshopViewClipping(t *testing.T) {
 	}
 }
 
+func TestWorkshopViewNestedPositions(t *testing.T) {
+	s := workshopViewFixture(t, []workshop.Change{
+		{At: workshopViewDay(1, 1), Moves: []workshop.Move{
+			{PartID: "wheel", GearID: "a", Slot: "front"},
+			{PartID: "p", ParentID: "wheel", Slot: "rim", Positions: map[string]string{"front": "front-tire", "back": "rear-tire"}},
+		}},
+		{At: workshopViewDay(2, 1), Moves: []workshop.Move{{PartID: "wheel", GearID: "a", Slot: "back"}}},
+		{At: workshopViewDay(3, 1), Moves: []workshop.Move{{PartID: "wheel"}}},
+		{At: workshopViewDay(4, 1), Moves: []workshop.Move{{PartID: "wheel", GearID: "b", Slot: "back"}}},
+	}, []workshop.Assignment{workshopViewUse("a", "1", workshopViewDay(1, 2), 12000, 100), workshopViewUse("a", "2", workshopViewDay(2, 2), 8000, 200), workshopViewUse("b", "3", workshopViewDay(4, 2), 10000, 300)})
+	q := WorkshopQuery{Gear: "a", Search: "#12", Mount: "former", Position: "front-tire", AsOf: "2025-03-10"}
+	v := workshopViewRead(t, s, q)
+	if len(v.Items) != 1 || v.Items[0].Today.GearID != "b" || v.Items[0].At.ParentID != "wheel" || v.Items[0].At.Free || v.Items[0].At.GearID != "" ||
+		v.Items[0].Totals[workshop.DistanceM].Value != 12000 || v.Items[0].SinceDirect[workshop.DistanceM].Value != 30000 ||
+		v.Items[0].SinceMount[workshop.DistanceM].Value != 10000 || v.Gear.Totals[workshop.DistanceM].Value != 20000 {
+		t.Fatalf("position and storage: %+v", v)
+	}
+	q.Position = ""
+	v = workshopViewRead(t, s, q)
+	if v.Items[0].Group.Position != "rear-tire" || v.Items[0].Totals[workshop.DistanceM].Value != 20000 || v.Counts.Intervals != 2 {
+		t.Fatal(v.Items)
+	}
+	v = workshopViewRead(t, s, WorkshopQuery{Gear: "a", Part: "p", Section: "operations"})
+	if len(v.Operations) != 3 || v.Operations[2].Target.ID != "wheel" {
+		t.Fatalf("indirect changes: %+v", v.Operations)
+	}
+}
+
 func TestWorkshopViewSessionComparison(t *testing.T) {
 	a := workshopViewUse("a", "leg1", workshopViewDay(3, 29), 12000, 100)
 	b := workshopViewUse("a", "leg2", workshopViewDay(3, 30), 8000, 200)
@@ -397,6 +425,158 @@ func TestWorkshopRowPhotoOmittedWhenAbsent(t *testing.T) {
 	}
 }
 
+func TestWorkshopViewOperationsNewestFirst(t *testing.T) {
+	s := workshopViewFixture(t, []workshop.Change{
+		{At: workshopViewDay(1, 1), Moves: []workshop.Move{{PartID: "p", GearID: "a"}}},
+		{At: workshopViewDay(2, 1), Moves: []workshop.Move{{PartID: "p"}}},
+		{At: workshopViewDay(3, 1), Moves: []workshop.Move{{PartID: "p", GearID: "b"}}},
+		{At: workshopViewDay(4, 1), Moves: []workshop.Move{{PartID: "p", GearID: "a"}}},
+	}, nil)
+	ids := func(v WorkshopView) []string {
+		var out []string
+		for _, op := range v.Operations {
+			out = append(out, op.ID)
+		}
+		return out
+	}
+	q := WorkshopQuery{View: "history", Section: "operations"}
+	if v := workshopViewRead(t, s, q); !slices.Equal(ids(v), []string{"0", "1", "2", "3"}) {
+		t.Fatalf("ascending: %v", ids(v))
+	}
+	q.Order, q.Limit = "desc", 3
+	v := workshopViewRead(t, s, q)
+	if !slices.Equal(ids(v), []string{"3", "2", "1"}) || v.Counts.Operations != 4 || v.NextCursor == "" {
+		t.Fatalf("newest first: %v %+v", ids(v), v.Counts)
+	}
+	q.Cursor = v.NextCursor
+	v = workshopViewRead(t, s, q)
+	if !slices.Equal(ids(v), []string{"0"}) || v.Counts.Operations != 4 || v.NextCursor != "" {
+		t.Fatalf("second page: %v", ids(v))
+	}
+	// A cursor is bound to its order.
+	q.Order = "asc"
+	if _, err := s.view(q, workshopViewDay(12, 31)); !errors.Is(err, ErrWorkshopStale) {
+		t.Fatalf("cursor reused for another order: %v", err)
+	}
+	// Filtering by gear happens before paging in both directions.
+	v = workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations", Gear: "b", Order: "desc", Limit: 1})
+	if !slices.Equal(ids(v), []string{"3"}) || v.Counts.Operations != 2 || v.NextCursor == "" {
+		t.Fatalf("one gear: %v %+v", ids(v), v.Counts)
+	}
+	for _, bad := range []WorkshopQuery{
+		{View: "history", Section: "operations", Order: "newest"},
+		{Order: "desc"},
+		{Section: "events", Order: "desc"},
+	} {
+		if _, err := s.view(bad, workshopViewDay(12, 31)); !errors.Is(err, ErrWorkshopInvalid) {
+			t.Fatalf("query %+v: %v", bad, err)
+		}
+	}
+}
+
+// Each operation names the parts that left and came at a place, with the
+// readings and activities around it. Two changes at one instant stay apart.
+func TestWorkshopViewExchanges(t *testing.T) {
+	swap := workshopViewDay(3, 1)
+	s := workshopViewFixture(t, []workshop.Change{
+		{At: workshopViewDay(1, 1), Moves: []workshop.Move{{PartID: "wheel", GearID: "a", Slot: "front"}, {PartID: "p", ParentID: "wheel", Slot: "rim", Positions: map[string]string{"front": "front-tire"}}}},
+		{At: swap, Moves: []workshop.Move{{PartID: "p"}, {PartID: "r", ParentID: "wheel", Slot: "rim", Positions: map[string]string{"front": "front-tire"}}}},
+		{At: swap, Moves: []workshop.Move{{PartID: "wheel"}}},
+	}, []workshop.Assignment{
+		workshopViewUse("a", "1", workshopViewDay(1, 2), 30000, 600), workshopViewUse("a", "2", workshopViewDay(2, 2), 40000, 900),
+		workshopViewUse("a", "3", workshopViewDay(3, 2), 5000, 10),
+	})
+	v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations"})
+	if len(v.Exchanges["0"]) != 2 || len(v.Exchanges["1"]) != 1 || len(v.Exchanges["2"]) != 1 {
+		t.Fatalf("exchanges: %+v", v.Exchanges)
+	}
+	e := v.Exchanges["1"][0]
+	if e.RemovedPartID != "p" || e.MountedPartID != "r" || e.GearID != "a" || e.ParentID != "wheel" || e.Slot != "rim" ||
+		!e.RemovedSince.Equal(workshopViewDay(1, 1)) || e.RemovedTotals[workshop.DistanceM].Value != 70000 ||
+		e.GearTotals[workshop.DistanceM].Value != 70000 || e.Before.ActivityID != "2" || e.After.ActivityID != "3" || e.Position != "front-tire" {
+		t.Fatalf("replacement: %+v", e)
+	}
+	if e = v.Exchanges["2"][0]; e.RemovedPartID != "wheel" || e.MountedPartID != "" || e.Position != "front" || e.GearID != "a" {
+		t.Fatalf("removal: %+v", e)
+	}
+	if v = workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "intervals"}); v.Exchanges != nil {
+		t.Fatalf("other sections: %+v", v.Exchanges)
+	}
+}
+
+// Without positions a pair is formed only where it is unambiguous.
+func TestWorkshopViewExchangesWithoutPosition(t *testing.T) {
+	for _, test := range []struct {
+		first, second []workshop.Move
+		want          int
+	}{
+		{[]workshop.Move{{PartID: "p", GearID: "a"}}, []workshop.Move{{PartID: "p"}, {PartID: "r", GearID: "a", Slot: "front"}}, 1},
+		{[]workshop.Move{{PartID: "p", GearID: "a"}, {PartID: "wheel", GearID: "a"}}, []workshop.Move{{PartID: "p"}, {PartID: "wheel"}, {PartID: "r", GearID: "a"}}, 3},
+		{[]workshop.Move{{PartID: "p", GearID: "a", Slot: "front"}}, []workshop.Move{{PartID: "p", GearID: "a", Slot: "rear"}}, 2},
+	} {
+		s := workshopViewFixture(t, []workshop.Change{{At: workshopViewDay(1, 1), Moves: test.first}, {At: workshopViewDay(2, 1), Moves: test.second}}, nil)
+		got := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations"}).Exchanges["1"]
+		if len(got) != test.want || test.want == 1 && (got[0].MountedPartID != "r" || got[0].Slot != "front") {
+			t.Fatalf("%+v: %+v", test.second, got)
+		}
+	}
+}
+
+// A correction is a request of its own but stays with the entries its first
+// version was recorded with.
+func TestWorkshopViewBatchOfCorrection(t *testing.T) {
+	s := workshopViewFixture(t, []workshop.Change{{At: workshopViewDay(1, 1), Moves: []workshop.Move{{PartID: "p", GearID: "a"}}}}, nil)
+	fix := s.history[0]
+	fix.ID, fix.RequestID, fix.Supersedes, fix.Sequence = "fix", "later", fix.ID, 2
+	s.history = append(s.history, fix)
+	var err error
+	if s.projection, err = workshop.Replay(s.history); err != nil {
+		t.Fatal(err)
+	}
+	v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations"})
+	if len(v.Batches) != 1 || v.Batches["fix"] != "request" {
+		t.Fatalf("batches: %+v", v.Batches)
+	}
+}
+
+// A reading stores only the ID of its series. The history names the series
+// under its latest definition, also for a cancelled reading.
+func TestWorkshopViewMeasurementSeries(t *testing.T) {
+	s := workshopViewFixture(t, nil, nil)
+	record := func(id, kind, supersedes string, day int, service *workshop.ServiceChange) {
+		data, err := json.Marshal(workshop.Effects{Service: service})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.history = append(s.history, workshop.Operation{ID: id, RequestID: id, Version: 1, Sequence: int64(len(s.history) + 1),
+			Kind: kind, Source: "manual", At: workshopViewDay(1, day), Target: workshopPart("p"), Data: data, Supersedes: supersedes})
+	}
+	series := workshop.SeriesDefinition{Name: "Tread", Key: "tread", Unit: "mm", Direction: workshop.Decreasing}
+	renamed := series
+	renamed.Name = "Tread depth"
+	reading := &workshop.ServiceChange{Point: &workshop.ReadingValue{SeriesID: "series", Value: new(3.5)}}
+	record("series", "service", "", 1, &workshop.ServiceChange{Series: &series})
+	record("reading", "service", "", 2, reading)
+	record("renamed", "service", "series", 1, &workshop.ServiceChange{Series: &renamed})
+	check := func(section string) {
+		t.Helper()
+		var err error
+		if s.projection, err = workshop.Replay(s.history); err != nil {
+			t.Fatal(err)
+		}
+		v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: section})
+		if len(v.MeasurementSeries) != 1 || v.MeasurementSeries["series"] != renamed {
+			t.Fatalf("%s: %+v", section, v.MeasurementSeries)
+		}
+	}
+	check("operations")
+	record("undone", "cancel", "reading", 2, nil)
+	check("audit")
+	if v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "operations"}); v.MeasurementSeries != nil {
+		t.Fatalf("without readings: %+v", v.MeasurementSeries)
+	}
+}
+
 // The part group filter applies before the page boundary, like the other
 // item filters, and the view lists the groups available for the remaining
 // filters, so a selected group never hides the others from the choice.
@@ -534,6 +714,65 @@ func TestWorkshopViewConditionAndReviews(t *testing.T) {
 	}
 	if v := workshopViewRead(t, s, WorkshopQuery{Limit: 1}); v.Counts.Reviews != 2 || len(v.Items) != 1 {
 		t.Fatalf("reviews: %+v", v.Counts)
+	}
+}
+
+// The history says what an edit changed and what a cancellation took back,
+// also for versions that are no longer in force.
+func TestWorkshopViewNamesReplacedEntries(t *testing.T) {
+	s := workshopViewFixture(t, []workshop.Change{{At: workshopViewDay(1, 2), Moves: []workshop.Move{{PartID: "p", GearID: "a", Slot: "front"}}}}, nil)
+	add := func(id, kind string, day int, supersedes, data string) {
+		s.history = append(s.history, workshop.Operation{ID: id, RequestID: id, Version: 1, Sequence: int64(len(s.history) + 1), Kind: kind, Source: "manual",
+			At: workshopViewDay(1, day), Target: workshopPart("p"), Supersedes: supersedes, Data: json.RawMessage(data)})
+	}
+	identity := func(name string) string {
+		return `{"identity":{"typeKey":"bike.tire","name":"` + name + `","condition":"new","definition":{"target":{"kind":"part","id":"p"},"typeKey":"bike.tire"}}}`
+	}
+	add("create", "create", 1, "", identity("Bought"))
+	add("first", "edit", 3, "", identity("Typo"))
+	add("fixed", "edit", 3, "first", identity("First"))
+	add("second", "edit", 5, "", identity("Second"))
+	add("third", "edit", 7, "", identity("Third"))
+	add("cancel", "cancel", 8, "third", `{}`)
+	var err error
+	if s.projection, err = workshop.Replay(s.history); err != nil {
+		t.Fatal(err)
+	}
+	want := func(section string, names map[string]string) {
+		t.Helper()
+		v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: section})
+		got := map[string]string{}
+		for id, before := range v.PriorIdentities {
+			got[id] = before.Name
+		}
+		if !maps.Equal(got, names) {
+			t.Fatalf("%s: before %v, want %v", section, got, names)
+		}
+		if section == "audit" && (len(v.Cancelled) != 1 || v.Cancelled["cancel"].ID != "third") {
+			t.Fatalf("cancelled: %+v", v.Cancelled)
+		}
+	}
+	want("operations", map[string]string{"fixed": "Bought", "second": "First"})
+	want("audit", map[string]string{"first": "Bought", "fixed": "Bought", "third": "Second"})
+}
+
+// The correction trail names the exchange of the version in force only.
+func TestWorkshopViewAuditExchanges(t *testing.T) {
+	s := workshopViewFixture(t, []workshop.Change{
+		{At: workshopViewDay(1, 1), Moves: []workshop.Move{{PartID: "p", GearID: "a", Slot: "front"}}},
+		{At: workshopViewDay(2, 1), Moves: []workshop.Move{{PartID: "p", GearID: "b", Slot: "front"}}},
+	}, nil)
+	old := s.history[1]
+	fixed := old
+	fixed.ID, fixed.RequestID, fixed.Sequence, fixed.Supersedes = "fixed", "fixed", 3, old.ID
+	s.history = append(s.history, fixed)
+	var err error
+	if s.projection, err = workshop.Replay(s.history); err != nil {
+		t.Fatal(err)
+	}
+	v := workshopViewRead(t, s, WorkshopQuery{View: "history", Section: "audit"})
+	if len(v.Audit) != 2 || len(v.Exchanges) != 1 || len(v.Exchanges["fixed"]) != 2 {
+		t.Fatalf("exchanges %+v", v.Exchanges)
 	}
 }
 

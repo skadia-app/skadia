@@ -95,7 +95,7 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		Revision: s.revision, Zone: s.zone, Activated: s.takeover != nil, TakenOverAt: s.takeover,
 		Now: now, View: q.View, Mount: q.Mount, Section: q.Section,
 		Items: []WorkshopRow{}, Positions: []string{}, TypeGroups: []string{}, Intervals: []WorkshopInterval{},
-		Evidence: []WorkshopEvidence{},
+		Operations: []workshop.Operation{}, Evidence: []WorkshopEvidence{},
 	}
 	if err = v.dates(q); err != nil {
 		return empty, err
@@ -142,6 +142,17 @@ func (s *workshopSnapshot) view(q WorkshopQuery, now time.Time) (WorkshopView, e
 		return empty, err
 	}
 	if err = x.evidence(); err != nil {
+		return empty, err
+	}
+	x.operations()
+	if err := x.audit(); err != nil {
+		return empty, err
+	}
+	if err := x.exchanges(); err != nil {
+		return empty, err
+	}
+	x.changes()
+	if err := x.readings(); err != nil {
 		return empty, err
 	}
 	if x.more {

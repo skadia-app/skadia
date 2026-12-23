@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,7 +20,7 @@ import (
 // TypeGroup restricts it to parts of one part group, the root of their part
 // type (see workshopSelection.typeGroup). Status "available" selects free
 // parts: new or stored, and not kept inside another part.
-// Order "desc" lists activities newest first, before paging.
+// Order "desc" lists operations newest first, before paging.
 type WorkshopQuery struct {
 	Detail, Kind, Order, TypeGroup                             string
 	View, Gear, Part, From, Through, AsOf, Activity            string
@@ -31,35 +32,53 @@ type WorkshopQuery struct {
 // WorkshopView keeps selected totals and counts independent of the page.
 // Section names the one collection requested by the caller.
 type WorkshopView struct {
-	RedirectedFrom string             `json:"redirectedFrom,omitempty"`
-	Revision       string             `json:"revision"`
-	Zone           string             `json:"zone"`
-	Activated      bool               `json:"activated"`
-	TakenOverAt    *time.Time         `json:"takenOverAt,omitempty"`
-	Now            time.Time          `json:"now"`
-	AsOf           time.Time          `json:"asOf"`
-	Range          workshop.Window    `json:"range"`
-	SecondRange    *workshop.Window   `json:"secondRange,omitempty"`
-	View           string             `json:"view"`
-	Section        string             `json:"section"`
-	Mount          string             `json:"mount"`
-	Gear           *WorkshopRow       `json:"gear,omitempty"`
-	Part           *WorkshopRow       `json:"part,omitempty"`
-	Items          []WorkshopRow      `json:"items"`
-	Positions      []string           `json:"positions"`
-	TypeGroups     []string           `json:"typeGroups"`
-	StatusCounts   map[string]int     `json:"statusCounts"`
-	Intervals      []WorkshopInterval `json:"intervals"`
-	IntervalTotals WorkshopTotals     `json:"intervalTotals,omitempty"`
-	Evidence       []WorkshopEvidence `json:"evidence"`
-	Counts         WorkshopCounts     `json:"counts"`
-	NextCursor     string             `json:"nextCursor,omitempty"`
+	Audit          []workshop.Operation `json:"audit"`
+	RedirectedFrom string               `json:"redirectedFrom,omitempty"`
+	Revision       string               `json:"revision"`
+	Zone           string               `json:"zone"`
+	Activated      bool                 `json:"activated"`
+	TakenOverAt    *time.Time           `json:"takenOverAt,omitempty"`
+	Now            time.Time            `json:"now"`
+	AsOf           time.Time            `json:"asOf"`
+	Range          workshop.Window      `json:"range"`
+	SecondRange    *workshop.Window     `json:"secondRange,omitempty"`
+	View           string               `json:"view"`
+	Section        string               `json:"section"`
+	Mount          string               `json:"mount"`
+	Gear           *WorkshopRow         `json:"gear,omitempty"`
+	Part           *WorkshopRow         `json:"part,omitempty"`
+	Items          []WorkshopRow        `json:"items"`
+	Positions      []string             `json:"positions"`
+	TypeGroups     []string             `json:"typeGroups"`
+	StatusCounts   map[string]int       `json:"statusCounts"`
+	Intervals      []WorkshopInterval   `json:"intervals"`
+	Operations     []workshop.Operation `json:"operations"`
+	// Exchanges tells by operation ID which part left and which came where.
+	Exchanges map[string][]WorkshopExchange `json:"exchanges,omitempty"`
+	// Batches names, for a corrected operation, the request that recorded
+	// its first version.
+	Batches map[string]string `json:"batches,omitempty"`
+	// PriorIdentities holds, by the ID of an edit among Operations and
+	// Audit, the master data it replaced.
+	PriorIdentities map[string]*workshop.Identity `json:"priorIdentities,omitempty"`
+	// Cancelled holds, by the ID of a cancellation in Audit, the entry it
+	// took back.
+	Cancelled map[string]workshop.Operation `json:"cancelled,omitempty"`
+	// MeasurementSeries describes the series that readings among Operations
+	// and Audit belong to, by series ID.
+	MeasurementSeries map[string]workshop.SeriesDefinition `json:"measurementSeries,omitempty"`
+	IntervalTotals    WorkshopTotals                       `json:"intervalTotals,omitempty"`
+	Evidence          []WorkshopEvidence                   `json:"evidence"`
+	Counts            WorkshopCounts                       `json:"counts"`
+	NextCursor        string                               `json:"nextCursor,omitempty"`
 }
 
 type WorkshopCounts struct {
-	Items     int `json:"items"`
-	Intervals int `json:"intervals"`
-	Evidence  int `json:"evidence"`
+	Audit      int `json:"audit"`
+	Items      int `json:"items"`
+	Intervals  int `json:"intervals"`
+	Operations int `json:"operations"`
+	Evidence   int `json:"evidence"`
 	// Reviews counts, among Items, the entries that wait for a decision: an
 	// unconfirmed proposal, or equipment whose type is no equipment type.
 	Reviews int `json:"reviews"`
@@ -178,6 +197,12 @@ func (db *DB) WorkshopView(ctx context.Context, userID string, q WorkshopQuery) 
 	return v, nil
 }
 
+// entries lists the journal entries a view shows, including those only named
+// by their cancellation.
+func (v WorkshopView) entries() []workshop.Operation {
+	return slices.Concat(v.Operations, v.Audit, slices.Collect(maps.Values(v.Cancelled)))
+}
+
 // One query per view picks the earliest photo of every gear and part. A
 // document attached to a part belongs to that part, even if it also names
 // gear. The id is served by the existing gear document download.
@@ -232,11 +257,11 @@ func (q *WorkshopQuery) normalize() error {
 		}
 	}
 	if !slices.Contains([]string{"inventory", "equipment", "part", "compare", "history"}, q.View) ||
-		!slices.Contains([]string{"items", "intervals", "evidence"}, q.Section) ||
+		!slices.Contains([]string{"items", "intervals", "operations", "audit", "evidence"}, q.Section) ||
 		!slices.Contains([]string{"all", "current", "period", "former", "asOf", "presumed"}, q.Mount) ||
 		q.Mount == "presumed" && q.View != "equipment" ||
 		!slices.Contains([]string{"", workshop.GearTarget, workshop.PartTarget}, q.Kind) ||
-		!slices.Contains([]string{"", "asc", "desc"}, q.Order) || q.Order != "" && q.Section != "evidence" ||
+		!slices.Contains([]string{"", "asc", "desc"}, q.Order) || q.Order != "" && q.Section != "operations" && q.Section != "evidence" ||
 		q.Status != "" && (q.Status == "all" || !slices.Contains(workshopStatuses, q.Status)) ||
 		(q.Detail != "" && q.Detail != "true") ||
 		q.Limit < 1 || q.Limit > 200 || q.Activity != "" && q.AsOf != "" ||
