@@ -6876,7 +6876,20 @@
       "gtin": "EAN/GTIN",
       "partNumber": "Codice articolo del produttore",
       "modelYear": "Anno del modello",
+      "problems": {
+        "gtin": "EAN/GTIN non valido: 8, 12, 13 o 14 cifre con la cifra di controllo corretta.",
+        "partNumber": "Il codice articolo può avere al massimo {{length}} caratteri.",
+        "modelYear": "Inserisci un anno del modello tra {{min}} e {{max}}."
+      },
       "links": {
+        "title": "Link",
+        "url": "Indirizzo",
+        "label": "Etichetta (facoltativa)",
+        "add": "Aggiungi link",
+        "remove": "Rimuovi link",
+        "limit": "Al massimo {{count}} link.",
+        "invalid": "Inserisci un indirizzo completo che inizi con http:// o https://.",
+        "missing": "Inserisci un indirizzo o rimuovi il link.",
         "newTab": "(si apre in una nuova scheda)"
       }
     },

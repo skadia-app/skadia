@@ -6876,7 +6876,20 @@
       "gtin": "EAN/GTIN",
       "partNumber": "Manufacturer part number",
       "modelYear": "Model year",
+      "problems": {
+        "gtin": "Not a valid EAN/GTIN: 8, 12, 13 or 14 digits with a matching check digit.",
+        "partNumber": "The part number can be at most {{length}} characters long.",
+        "modelYear": "Enter a model year between {{min}} and {{max}}."
+      },
       "links": {
+        "title": "Links",
+        "url": "Address",
+        "label": "Label (optional)",
+        "add": "Add link",
+        "remove": "Remove link",
+        "limit": "At most {{count}} links.",
+        "invalid": "Enter a complete address starting with http:// or https://.",
+        "missing": "Enter an address or remove the link.",
         "newTab": "(opens in a new tab)"
       }
     },

@@ -6876,7 +6876,20 @@
       "gtin": "EAN/GTIN",
       "partNumber": "Herstellerteilenummer",
       "modelYear": "Modelljahr",
+      "problems": {
+        "gtin": "Keine gültige EAN/GTIN: 8, 12, 13 oder 14 Ziffern mit passender Prüfziffer.",
+        "partNumber": "Die Teilenummer darf höchstens {{length}} Zeichen lang sein.",
+        "modelYear": "Gib ein Modelljahr zwischen {{min}} und {{max}} ein."
+      },
       "links": {
+        "title": "Links",
+        "url": "Adresse",
+        "label": "Bezeichnung (optional)",
+        "add": "Link hinzufügen",
+        "remove": "Link entfernen",
+        "limit": "Höchstens {{count}} Links.",
+        "invalid": "Gib eine vollständige Adresse mit http:// oder https:// ein.",
+        "missing": "Gib eine Adresse ein oder entferne den Link.",
         "newTab": "(öffnet in neuem Tab)"
       }
     },
