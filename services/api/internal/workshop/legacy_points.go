@@ -102,3 +102,15 @@ func LegacyPointOf(code string) LegacyPoint {
 	}
 	return LegacyPoint{Subject: LegacyOtherPoint, Action: LegacyActionOpen}
 }
+
+// Described returns the point with its subject and with the action that
+// settles it. A place is stated for a part, so a point about the gear of a
+// swap opens that gear.
+func (c LegacyConflict) Described() LegacyConflict {
+	point := LegacyPointOf(c.Code)
+	c.Subject, c.Action = point.Subject, point.Action
+	if c.Action == LegacyActionMount && c.Target.Kind != PartTarget {
+		c.Action = LegacyActionOpen
+	}
+	return c
+}

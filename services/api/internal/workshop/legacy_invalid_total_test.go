@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -104,6 +105,44 @@ func TestLegacyOverflowingTotalsStayUnbalanced(t *testing.T) {
 	b.Values = map[Metric]*float64{DistanceM: new(1e308)}
 	_, err := ReconcileLegacy(legacyAt(10), LegacyEvidence{Items: []LegacyItem{a, b}}, nil)
 	assertUnbalanced(t, err, LegacyBalanceLoss)
+}
+
+// The review point of an invalid total ends with an opening balance of its
+// metric on the entry; cancelling that opening opens it again.
+func TestLegacyTotalOpenEndsWithACounterReading(t *testing.T) {
+	chain := legacyItem("chain", "bike", "")
+	chain.Values = map[Metric]*float64{DistanceM: new(-1500.0)}
+	report, _ := legacyReport(t, LegacyEvidence{Items: []LegacyItem{legacyItem("bike", "", ""), chain}})
+	data, err := json.Marshal(Effects{Legacy: &report.Takeover, Zone: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	takeover := Operation{Kind: "takeover", ID: "initial", RequestID: "r1", Sequence: 1, Source: "legacy", At: report.At, Version: 1, Target: Target{"account", "owner"}, Data: data}
+	p, err := Replay([]Operation{takeover})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(p.Legacy.Conflicts, func(c LegacyConflict) bool { return c.Code == LegacyInvalidTotal })
+	if i < 0 {
+		t.Fatalf("review point not stored: %+v", p.Legacy.Conflicts)
+	}
+	point := p.Legacy.Conflicts[i]
+	if !p.NewLegacyReview(UsageIndex{}, nil).Open(point) {
+		t.Fatal("closed before any reading")
+	}
+
+	time := Operation{Kind: "opening", ID: "time", RequestID: "r2", Sequence: 2, Source: "manual", At: report.At, Version: 1, Target: chain.Target, Data: json.RawMessage(`{"balances":{"moving_time_s":3600}}`)}
+	if p, err = Replay([]Operation{takeover, time}); err != nil || !p.NewLegacyReview(UsageIndex{}, nil).Open(point) {
+		t.Fatalf("a reading of another metric closed the point: %v", err)
+	}
+	reading := Operation{Kind: "opening", ID: "reading", RequestID: "r3", Sequence: 3, Source: "manual", At: legacyAt(12), Version: 1, Target: chain.Target, Data: json.RawMessage(`{"balances":{"distance_m":420000}}`)}
+	if p, err = Replay([]Operation{takeover, time, reading}); err != nil || p.NewLegacyReview(UsageIndex{}, nil).Open(point) {
+		t.Fatalf("still open after the reading: %v", err)
+	}
+	cancel := Operation{Kind: "cancel", ID: "undo", RequestID: "r4", Sequence: 4, Source: "manual", At: legacyAt(12), Version: 1, Target: chain.Target, Data: json.RawMessage(`{}`), Supersedes: reading.ID}
+	if p, err = Replay([]Operation{takeover, time, reading, cancel}); err != nil || !p.NewLegacyReview(UsageIndex{}, nil).Open(point) {
+		t.Fatalf("closed after the reading was cancelled: %v", err)
+	}
 }
 
 // The totals of rotating chains counted every ride of their bike, so the
