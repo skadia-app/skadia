@@ -48,7 +48,7 @@ func (h *Handler) GetFusionCandidates(w http.ResponseWriter, r *http.Request) {
 
 	settings, err := h.DB.GetImportSettings(r.Context(), userID)
 	timeWindowMin := model.DefaultFusionTimeWindowMin
-	if err == nil && settings != nil && settings.FusionTimeWindowMin > 0 {
+	if err == nil {
 		timeWindowMin = settings.FusionTimeWindowMin
 	}
 

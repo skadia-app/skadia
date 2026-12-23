@@ -304,6 +304,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A sport type conflict in the import queue whose activity no longer exists can be discarded.
 - Photos you uploaded without a capture time or without exactly one matching activity can be assigned in the import queue. Before, this ended with an error.
 - After you answer a sport type conflict, the activity, the activity lists and the import queue show the result at once.
+- The time window of the search for fusion candidates stays between 1 and 120 minutes. `PUT /api/v1/settings/import` stores 30 minutes instead of a value outside of this range, and a value outside of it that was stored before counts as 30 minutes.
 
 ### Security
 

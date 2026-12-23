@@ -35,14 +35,7 @@ func (h *Handler) UpdateImportSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Validate + sanitize
-	valid := map[string]bool{"enrich_missing": true, "replace_all": true, "skip": true}
-	if !valid[s.ConflictStrategy] {
-		s.ConflictStrategy = "enrich_missing"
-	}
-	if s.GPSDuplicateThreshold < 60 || s.GPSDuplicateThreshold > 95 {
-		s.GPSDuplicateThreshold = 75
-	}
+	s.Normalize()
 	if err := h.DB.UpdateImportSettings(r.Context(), userID, &s); err != nil {
 		slog.Error("update import settings", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed", r.URL.Path)

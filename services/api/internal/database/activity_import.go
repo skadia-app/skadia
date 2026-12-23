@@ -182,11 +182,8 @@ func (db *DB) LinkActivityOriginalFile(ctx context.Context, id, fileID, format, 
 func (db *DB) GetImportSettings(ctx context.Context, userID string) (*model.ImportSettings, error) {
 	s, err := importSettingsOn(ctx, db.Pool, userID)
 	if err != nil {
-		return &model.ImportSettings{
-			ConflictStrategy:      "enrich_missing",
-			GPSDuplicateThreshold: model.DefaultGPSDuplicateThreshold,
-			FusionTimeWindowMin:   model.DefaultFusionTimeWindowMin,
-		}, nil
+		s = &model.ImportSettings{}
+		s.Normalize()
 	}
 	return s, nil
 }
@@ -202,6 +199,7 @@ func importSettingsOn(ctx context.Context, q Querier, userID string) (*model.Imp
 	if err != nil {
 		return nil, fmt.Errorf("load import settings: %w", err)
 	}
+	s.Normalize()
 	return &s, nil
 }
 
