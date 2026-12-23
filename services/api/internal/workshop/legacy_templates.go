@@ -1,6 +1,7 @@
 package workshop
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -13,6 +14,46 @@ import (
 type LegacyTemplate struct {
 	Target Target `json:"target"`
 	Key    string `json:"key"`
+}
+
+// Assemble completes a reconciled report with what the catalog says about its
+// entries: their layouts, the positions these decide, and the rotations. The
+// inferred layouts are added to definitions.
+func (r *LegacyReport) Assemble(registry catalog.Registry, definitions map[Target]AssemblyDefinition) error {
+	r.Templates = InferLegacyTemplates(registry, definitions, r.Evidence.Items, r.Evidence.Rotations)
+	r.PlaceRotations(registry, definitions)
+	if err := r.PlaceLegacyChildren(registry, definitions); err != nil {
+		return err
+	}
+	if err := r.openSharedPositions(registry, definitions); err != nil {
+		return err
+	}
+	groups, conflicts, err := ImportLegacyRotations(*r, registry, definitions)
+	if err != nil {
+		return err
+	}
+	r.Rotations = groups
+	r.Conflicts = append(r.Conflicts, conflicts...)
+	return r.reviewUnfitPlaces(registry, definitions)
+}
+
+// reviewUnfitPlaces puts every part under review whose recorded place the
+// replay would refuse. The older records never compared the types of a part
+// and its gear, and the type of either may have changed since.
+func (r *LegacyReport) reviewUnfitPlaces(registry catalog.Registry, definitions map[Target]AssemblyDefinition) error {
+	replay := newAssemblyReplay(catalog.Registry{}, registry, maps.Clone(definitions))
+	for _, c := range r.Baseline {
+		c.Moves = slices.Clone(c.Moves)
+		if err := replay.resolveMounts(&c, nil, true); err != nil {
+			return err
+		}
+	}
+	for _, issue := range replay.history.Issues {
+		if issue.Blocking {
+			r.conflict(Target{PartTarget, issue.PartID}, LegacyReference{legacyComponent, issue.PartID}, LegacyUnfitPlace)
+		}
+	}
+	return nil
 }
 
 // unfitParts names the parts reviewUnfitPlaces reported.
@@ -267,6 +308,77 @@ func (r *LegacyReport) PlaceLegacyChildren(registry catalog.Registry, definition
 		}
 	}
 	return nil
+}
+
+// openSharedPositions leaves the position of a part open for review when an
+// assembly brings another part to the same one, such as a tyre recorded on
+// the bike and another in its front wheel. The older records never compared
+// the two. The part stays on the gear all the same.
+func (r *LegacyReport) openSharedPositions(registry catalog.Registry, definitions map[Target]AssemblyDefinition) error {
+	if len(r.Templates) == 0 {
+		return nil // Without a layout an assembly brings no part to a position.
+	}
+	reported := map[string]bool{}
+	for {
+		at, moves, err := r.sharedPosition(registry, definitions)
+		if err != nil || moves == nil {
+			return err
+		}
+		m := moves[0]
+		if m.GearID == "" {
+			m = moves[1]
+		}
+		open := true
+		for i, v := range slices.Backward(r.Baseline) {
+			j := slices.IndexFunc(v.Moves, func(b Move) bool { return b.PartID == m.PartID })
+			if j < 0 {
+				continue
+			}
+			if i > at {
+				open = false
+				continue
+			}
+			v.Moves[j].Slot, v.Moves[j].Exclusive = "", false
+			break
+		}
+		if open {
+			r.Positions.Open++
+			if r.placed[m.PartID] {
+				r.Positions.Placed--
+			}
+		}
+		if !reported[m.PartID] {
+			reported[m.PartID] = true
+			r.conflict(Target{PartTarget, m.PartID}, LegacyReference{legacyComponent, m.PartID}, "slot_conflict")
+		}
+	}
+}
+
+// sharedPosition replays the baseline like the commit and returns the first
+// change that brings two parts to one position, with their mounts. The replay
+// lets one of them leave where the change does not name it. Here that is a
+// position both were recorded at, which only the user can settle.
+func (r *LegacyReport) sharedPosition(registry catalog.Registry, definitions map[Target]AssemblyDefinition) (int, []Move, error) {
+	replay := newAssemblyReplay(catalog.Registry{}, registry, maps.Clone(definitions))
+	graph := mountGraph{parts: map[string]*mount{}, slots: map[mountSlot]*mount{}}
+	var timeline Timeline
+	for i, c := range r.Baseline {
+		c.Moves = slices.Clone(c.Moves)
+		if err := replay.resolveMounts(&c, nil, true); err != nil {
+			return 0, nil, err
+		}
+		err := graph.apply(c, &timeline)
+		if displaced := replay.history.displaced; err == nil && len(displaced) > 0 {
+			err = displaced[0].conflict
+		}
+		if conflict, ok := errors.AsType[*slotConflictError](err); ok {
+			return i, conflict.moves[:], nil
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	return 0, nil, nil
 }
 
 // LegacyPositions counts the parts mounted at takeover in an inferred
