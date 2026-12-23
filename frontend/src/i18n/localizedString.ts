@@ -9,7 +9,7 @@ export function supportedLanguageFrom(value: string | undefined): SupportedLangu
   return isSupportedLanguage(base) ? base : FALLBACK_LANGUAGE
 }
 
-export function activeLanguage(): SupportedLanguage {
+function activeLanguage(): SupportedLanguage {
   return supportedLanguageFrom(i18n.language)
 }
 

@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { invalidateGearReads } from './queryKeys'
 
 export interface FusionInvalidationScope {
   recordingGroupId?: string | null
@@ -17,6 +18,8 @@ export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidation
   qc.invalidateQueries({ queryKey: ['recording-groups'] })
   qc.invalidateQueries({ queryKey: ['recording-groups-badge'] })
   qc.invalidateQueries({ queryKey: ['fusion-queue'] })
+  // Merged recordings count once, so the usage of their equipment changes.
+  invalidateGearReads(qc)
 
   if (scope.recordingGroupId) {
     qc.invalidateQueries({ queryKey: ['recording-group', scope.recordingGroupId] })

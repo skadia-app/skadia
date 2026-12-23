@@ -173,15 +173,16 @@ export function browserTimeZone(): string {
   }
 }
 
-/** IANA zones offered by the browser, with UTC guaranteed to be present. */
-export function supportedTimeZones(): string[] {
+/** IANA zones offered by the browser, with UTC and the one in use guaranteed to be present. */
+export function supportedTimeZones(current?: string): string[] {
   let zones: string[] = []
   try {
     zones = Intl.supportedValuesOf('timeZone')
   } catch {
     zones = []
   }
-  return zones.includes('UTC') ? zones : ['UTC', ...zones]
+  if (!zones.includes('UTC')) zones = ['UTC', ...zones]
+  return !current || zones.includes(current) ? zones : [current, ...zones]
 }
 
 interface ZonedParts {

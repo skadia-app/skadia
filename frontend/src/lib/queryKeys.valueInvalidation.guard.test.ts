@@ -122,6 +122,7 @@ const ACCOUNT_WIDE = [
   'gear-detail',
   'lifetime-stats',
   'maintenance-alerts',
+  'workshop',
   'personal-records',
   'pmc',
   'pr-history',
@@ -202,6 +203,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'gear-list',
     'gear-documents',
     'gear-duplicate-candidates',
+    'gear-distinct-pairs',
     'gear-for-transfer',
     'pending-review-gear',
     'bike-setups',
@@ -214,6 +216,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'service-events',
     'service-intervals',
   ],
+  'the merge preview, read anew by every dialog and confirmed by its digest': ['gear-merge-preview'],
   'gear catalog definitions and defaults': ['gear-schema'],
   'devices, which show the activity count and not the totals': [
     'device',

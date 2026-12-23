@@ -49,7 +49,7 @@ describe('GearComponentsTab', () => {
 
   it('renders empty state when no components', () => {
     render(<GearComponentsTab components={[]} />)
-    expect(screen.getByText(/Keine Komponenten/i)).toBeInTheDocument()
+    expect(screen.getByText(/Keine Teile/i)).toBeInTheDocument()
   })
 
   it('renders compact rounded distance and duration summaries', () => {

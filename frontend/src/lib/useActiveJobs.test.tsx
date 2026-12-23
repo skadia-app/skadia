@@ -152,7 +152,8 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['summit-tile-version'] })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['gear'] })
+    for (const key of ['gear', 'gear-list', 'gear-detail', 'gear-costs', 'maintenance-alerts', 'workshop'])
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
   })
 
   it('invalidates multisport child lookups and all track summaries after multisport recompute', async () => {
@@ -430,6 +431,16 @@ describe('useActiveJobs job transitions', () => {
       profile.mockRestore()
     }
   })
+
+  it.each(['garmin_import', 'strava_import', 'data_import', 'activity_derived_refresh'])(
+    'reads the workshop again after %s',
+    async job_type => {
+      const job = makeJob({ job_type, status: 'running' })
+      const { invalidateSpy, push } = await setupHook([job])
+      await push([{ ...job, status: 'completed' }])
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['workshop'] })
+    },
+  )
 
   it('does not repeat completion effects when a route reader remounts', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

@@ -78,7 +78,7 @@ describe('WeightChart unit preferences', () => {
     renderWithProviders()
 
     expect(await screen.findByText('154.3 lb')).toBeInTheDocument()
-    expect(screen.getByText('-2.2 lb (30 days)')).toBeInTheDocument()
+    expect(screen.getByText('\u22122.2 lb (30 days)')).toBeInTheDocument()
     expect(screen.queryByText(/kg/)).not.toBeInTheDocument()
     expect(screen.queryByText(/30T/)).not.toBeInTheDocument()
   })

@@ -6,6 +6,7 @@ import { i18n, setLanguagePreference } from '@/i18n/i18n'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
 import { useAuthSessionRevision } from '@/lib/authSession'
+import { invalidateGearReads } from '@/lib/queryKeys'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface UserContextType {
@@ -15,6 +16,8 @@ interface UserContextType {
   timezone: string
   setLocale: (locale: SupportedLanguage) => Promise<void>
   setUnits: (units: UnitSystem) => Promise<void>
+  /** Currency offered for new amounts; an empty code removes it. */
+  setCurrency: (code: string) => Promise<void>
   setTimezone: (timezone: string) => Promise<void>
   isAdmin: boolean
   isVerified: boolean
@@ -81,6 +84,11 @@ function SessionUserProvider({ children }: { children: React.ReactNode }) {
         setUnits: async nextUnits => {
           await preferenceMutation.mutateAsync({ units: nextUnits })
         },
+        setCurrency: async code => {
+          await preferenceMutation.mutateAsync({ currency: code })
+          // Equipment without recorded amounts takes over the currency.
+          invalidateGearReads(queryClient)
+        },
         setTimezone: async nextTimezone => {
           await preferenceMutation.mutateAsync({ timezone: nextTimezone })
           // Any answer that depends on calendar days may be stale. The moved
@@ -131,4 +139,9 @@ export const ANONYMOUS_USER_ID = 'anon'
 export function useCurrentUserId(): string {
   const ctx = useContext(UserContext)
   return ctx?.user?.user_id ?? ANONYMOUS_USER_ID
+}
+
+/** Currency the account sets for new amounts, or undefined when the user chooses each time. */
+export function useAccountCurrency(): string | undefined {
+  return useContext(UserContext)?.user?.currency ?? undefined
 }

@@ -18,7 +18,8 @@ export default function ComponentHistoryPanel({ componentId }: { componentId: st
     staleTime: 60_000,
   })
 
-  const gearName = (gearId: string) => gearList?.find(g => g.id === gearId)?.name ?? gearId.slice(0, 8)
+  const gearName = (gearId: string) =>
+    gearList ? (gearList.find(g => g.id === gearId)?.name ?? t('workshop.costs.fields.unknownGear')) : '…'
 
   if (isLoading) return <div className="text-xs text-neutral-400 mt-2">{t('gearPages.components.loadingHistory')}</div>
 

@@ -1,8 +1,10 @@
 import { useTranslation } from 'react-i18next'
 import type { Attribute } from '@/lib/generatedGearSchema'
 import SearchableEnumInput from '@/components/gear/inputs/SearchableEnumInput'
+import DecimalInput from '@/components/gear/inputs/DecimalInput'
 import UnitNumberInput from '@/components/gear/inputs/UnitNumberInput'
 import MultiEnumInput from '@/components/gear/inputs/MultiEnumInput'
+import { inputClass } from '@/components/gear/workshop/controls'
 import ConditionalField from '@/components/gear/inputs/ConditionalField'
 import type { OptionValue } from '@/lib/generatedGearSchema'
 import { isAttributeVisible, type EvalContext } from '@/lib/gearConditionEval'
@@ -64,9 +66,7 @@ export default function RecursiveSubfieldRenderer({
           <ConditionalField key={sf.key} attribute={sf} siblingValues={values}>
             {sf.subfields && sf.subfields.length > 0 ? (
               <fieldset className="border border-neutral-200 dark:border-neutral-700 rounded p-3 space-y-2">
-                <legend className="text-xs font-medium text-neutral-600 dark:text-neutral-400 px-1">
-                  {gearSchemaLabel(sf, language)}
-                </legend>
+                <legend className="px-1 text-sm font-medium">{gearSchemaLabel(sf, language)}</legend>
                 <RecursiveSubfieldRenderer
                   subfields={sf.subfields}
                   values={
@@ -89,7 +89,7 @@ export default function RecursiveSubfieldRenderer({
               </fieldset>
             ) : (
               <div className="flex flex-col gap-1">
-                <label htmlFor={inputId} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                <label htmlFor={inputId} className="text-sm font-medium">
                   {gearSchemaLabel(sf, language)}
                   {sf.required && (
                     <span className="ml-1 text-rose-500" aria-hidden="true">
@@ -114,9 +114,6 @@ function renderLeafInput(
   onChange: (key: string, value: unknown) => void,
   resolveOptions: (optionSetKey: string | undefined) => OptionValue[],
 ) {
-  const baseClass =
-    'rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT'
-
   switch (sf.valueType) {
     case 'enum': {
       const opts = resolveOptions(sf.optionSetKey)
@@ -127,6 +124,7 @@ function renderLeafInput(
           options={opts}
           onChange={v => onChange(sf.key, v)}
           allowFreeText
+          compact
         />
       )
     }
@@ -139,6 +137,7 @@ function renderLeafInput(
           options={opts}
           onChange={v => onChange(sf.key, v)}
           allowFreeText
+          compact
         />
       )
     }
@@ -151,6 +150,7 @@ function renderLeafInput(
           options={opts}
           onChange={v => onChange(sf.key, v)}
           allowFreeText
+          compact
         />
       )
     }
@@ -165,7 +165,10 @@ function renderLeafInput(
       const unitVal =
         currentValue !== null && typeof currentValue === 'object' && 'value' in (currentValue as object)
           ? (currentValue as { value: number | null; unit: string })
-          : null
+          : typeof currentValue === 'number'
+            ? // Older entries hold only the number, in the first unit of the field.
+              { value: currentValue, unit: sf.allowedUnits?.[0] ?? '' }
+            : null
       return (
         <UnitNumberInput
           id={inputId}
@@ -177,15 +180,11 @@ function renderLeafInput(
     }
     case 'number':
       return (
-        <input
+        <DecimalInput
           id={inputId}
-          type="number"
-          value={currentValue === null || currentValue === undefined ? '' : String(currentValue)}
-          onChange={e => {
-            const raw = e.target.value
-            onChange(sf.key, raw === '' ? undefined : parseFloat(raw))
-          }}
-          className={baseClass}
+          value={typeof currentValue === 'number' ? currentValue : null}
+          onChange={number => onChange(sf.key, number ?? undefined)}
+          className={inputClass}
         />
       )
     case 'boolean':
@@ -210,7 +209,7 @@ function renderLeafInput(
           type="date"
           value={typeof currentValue === 'string' ? currentValue : ''}
           onChange={e => onChange(sf.key, e.target.value || undefined)}
-          className={baseClass}
+          className={inputClass}
         />
       )
     default:
@@ -221,7 +220,7 @@ function renderLeafInput(
           type="text"
           value={currentValue === null || currentValue === undefined ? '' : String(currentValue)}
           onChange={e => onChange(sf.key, e.target.value || undefined)}
-          className={baseClass}
+          className={inputClass}
         />
       )
   }

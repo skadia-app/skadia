@@ -1,54 +1,60 @@
-import { useState, useEffect } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState, useEffect, useRef } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import {
-  fetchGearDocuments,
-  uploadGearDocument,
-  deleteGearDocument,
-  downloadGearDocumentBlob,
-  uploadComponentDocument,
-  listComponentDocuments,
-} from '@/api/gear'
+import { X } from 'lucide-react'
+import { uploadGearDocument, deleteGearDocument, downloadGearDocumentBlob, uploadComponentDocument } from '@/api/gear'
+import { gearCard, gearCardHeader, gearCardTitle } from './gearCard'
 import type { GearDocument } from '@/api/types'
 import { useModal } from '@/lib/modal'
 import { Spinner } from '@/components/ui/Spinner'
+import { useComponentDocuments, useDocumentRefresh, useGearDocuments } from '../useDocuments'
+
+/** Shown on hover; without a mouse and while focused it stays visible. */
+function DeletePhotoButton({
+  image,
+  className,
+  onClick,
+}: {
+  image: GearDocument
+  className: string
+  onClick: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <button
+      type="button"
+      aria-label={t('gearPages.images.delete', { name: image.title ?? image.original_filename })}
+      onClick={onClick}
+      className={`absolute ${className} flex cursor-pointer items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT pointer-coarse:opacity-100`}
+    >
+      <X className="size-3.5" aria-hidden="true" />
+    </button>
+  )
+}
 
 function useGearImages(owner: 'gear' | 'component', id: string) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const { openModal } = useModal()
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
-  const { queryKey, queryFn, upload } =
-    owner === 'gear'
-      ? {
-          queryKey: ['gear-documents', id],
-          queryFn: () => fetchGearDocuments(id),
-          upload: (file: File) => uploadGearDocument(id, file),
-        }
-      : {
-          queryKey: ['component-documents', id],
-          queryFn: () => listComponentDocuments(id),
-          upload: (file: File) => uploadComponentDocument(id, file),
-        }
-  const { data: documents = [] } = useQuery({ queryKey, queryFn, enabled: !!id })
+  const gearDocuments = useGearDocuments(id, { enabled: owner === 'gear' })
+  const componentDocuments = useComponentDocuments(id, { enabled: owner === 'component' })
+  const { data: documents = [] } = owner === 'gear' ? gearDocuments : componentDocuments
+  const refresh = useDocumentRefresh()
   const images = documents.filter(doc => doc.content_type.startsWith('image/'))
   const uploadMutation = useMutation({
-    mutationFn: upload,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey })
-    },
+    mutationFn: (file: File) => (owner === 'gear' ? uploadGearDocument(id, file) : uploadComponentDocument(id, file)),
+    onSuccess: refresh,
   })
   const deleteMutation = useMutation({
     mutationFn: (docId: string) => deleteGearDocument(docId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    onSuccess: refresh,
   })
 
   function handleFiles(files: FileList | null) {
     if (files?.length) uploadMutation.mutate(files[0])
   }
 
-  function handleDelete(docId: string, e: React.MouseEvent) {
-    e.stopPropagation()
+  function handleDelete(docId: string) {
     openModal({
       title: t('gearPages.images.deleteTitle'),
       message: t('gearPages.images.deleteMessage'),
@@ -70,7 +76,7 @@ function useGearImages(owner: 'gear' | 'component', id: string) {
   return {
     images,
     uploading: uploadMutation.isPending,
-    uploadError: uploadMutation.error,
+    errors: <PhotoErrors upload={uploadMutation.error} deletion={deleteMutation.isError} />,
     handleFiles,
     handleDelete,
     setLightboxIdx,
@@ -78,10 +84,52 @@ function useGearImages(owner: 'gear' | 'component', id: string) {
   }
 }
 
-export function ComponentImagesSection({ componentId }: { componentId: string }) {
+function PhotoErrors({ upload, deletion }: { upload: Error | null; deletion: boolean }) {
+  const { t } = useTranslation()
+  if (!upload && !deletion) return null
+  return (
+    <div role="alert" className="mt-2 text-sm text-rose-700 dark:text-rose-300">
+      {upload && <p>{t('gearPages.images.uploadFailed', { message: upload.message })}</p>}
+      {deletion && <p>{t('gearPages.images.deleteFailed')}</p>}
+    </div>
+  )
+}
+
+/** A photo in a list; it opens in full size. */
+function PhotoButton({
+  image,
+  imageClassName,
+  onClick,
+}: {
+  image: GearDocument
+  imageClassName: string
+  onClick: () => void
+}) {
+  const { t } = useTranslation()
+  const name = image.title ?? image.original_filename
+  return (
+    <button
+      type="button"
+      aria-label={t('gearPages.images.open', { name })}
+      onClick={onClick}
+      className="block size-full cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-DEFAULT"
+    >
+      <AuthenticatedGearImage docId={image.id} className={imageClassName} alt="" />
+    </button>
+  )
+}
+
+export function ComponentImagesSection({
+  componentId,
+  addClassName = 'text-xs text-neutral-400 hover:text-accent-DEFAULT cursor-pointer transition-colors',
+}: {
+  componentId: string
+  /** The look of the upload control while the part has no photo. */
+  addClassName?: string
+}) {
   const { t } = useTranslation()
 
-  const { images, uploading, handleFiles, handleDelete, setLightboxIdx, lightbox } = useGearImages(
+  const { images, uploading, errors, handleFiles, handleDelete, setLightboxIdx, lightbox } = useGearImages(
     'component',
     componentId,
   )
@@ -89,17 +137,20 @@ export function ComponentImagesSection({ componentId }: { componentId: string })
     <input
       type="file"
       accept="image/*"
-      className="hidden"
+      className="sr-only"
       onChange={e => handleFiles(e.target.files)}
       disabled={uploading}
     />
   )
   if (images.length === 0 && !uploading) {
     return (
-      <label className="text-xs text-neutral-400 hover:text-accent-DEFAULT cursor-pointer transition-colors">
-        {t('gearPages.images.addPhotoShort')}
-        {fileInput}
-      </label>
+      <>
+        <label className={`${addClassName} has-focus-visible:outline-2 has-focus-visible:outline-accent-DEFAULT`}>
+          {t('gearPages.images.addPhotoShort')}
+          {fileInput}
+        </label>
+        {errors}
+      </>
     )
   }
 
@@ -109,15 +160,14 @@ export function ComponentImagesSection({ componentId }: { componentId: string })
         {images.map((doc, idx) => (
           <div
             key={doc.id}
-            className="relative group w-16 h-16 rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 cursor-pointer"
-            onClick={() => setLightboxIdx(idx)}
+            className="relative group w-16 h-16 rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700"
           >
-            <AuthenticatedGearImage
-              docId={doc.id}
-              className="w-full h-full object-cover transition-transform group-hover:scale-105"
-              alt={doc.title ?? doc.original_filename}
+            <PhotoButton
+              image={doc}
+              imageClassName="w-full h-full object-cover transition-transform group-hover:scale-105"
+              onClick={() => setLightboxIdx(idx)}
             />
-            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/30">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/30">
               <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path
                   strokeLinecap="round"
@@ -127,19 +177,15 @@ export function ComponentImagesSection({ componentId }: { componentId: string })
                 <path strokeLinecap="round" strokeLinejoin="round" d="M11 8v6M8 11h6" />
               </svg>
             </div>
-            <button
-              onClick={e => handleDelete(doc.id, e)}
-              className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-            >
-              ×
-            </button>
+            <DeletePhotoButton image={doc} className="top-0.5 right-0.5 w-5 h-5" onClick={() => handleDelete(doc.id)} />
           </div>
         ))}
-        <label className="w-16 h-16 rounded-lg border-2 border-dashed border-neutral-200 dark:border-neutral-700 flex items-center justify-center cursor-pointer hover:border-accent-400 transition-colors text-neutral-400 hover:text-accent-DEFAULT">
+        <label className="w-16 h-16 rounded-lg border-2 border-dashed border-neutral-200 dark:border-neutral-700 flex items-center justify-center cursor-pointer hover:border-accent-400 transition-colors text-neutral-400 hover:text-accent-DEFAULT has-focus-visible:outline-2 has-focus-visible:outline-accent-DEFAULT">
           {uploading ? <Spinner /> : <span className="text-lg">+</span>}
           {fileInput}
         </label>
       </div>
+      {errors}
 
       {lightbox}
     </div>
@@ -148,7 +194,7 @@ export function ComponentImagesSection({ componentId }: { componentId: string })
 
 export function GearImagesSection({ gearId }: { gearId: string }) {
   const { t } = useTranslation()
-  const { images, uploading, uploadError, handleFiles, handleDelete, setLightboxIdx, lightbox } = useGearImages(
+  const { images, uploading, errors, handleFiles, handleDelete, setLightboxIdx, lightbox } = useGearImages(
     'gear',
     gearId,
   )
@@ -161,15 +207,15 @@ export function GearImagesSection({ gearId }: { gearId: string }) {
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('gearPages.images.title')}</h2>
-        <label className="px-3 py-1.5 rounded-lg text-sm font-medium text-accent-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors cursor-pointer">
+    <section className={gearCard}>
+      <div className={gearCardHeader}>
+        <h2 className={gearCardTitle}>{t('gearPages.images.title')}</h2>
+        <label className="-me-2 rounded-lg px-2 py-1 text-sm font-medium text-accent-DEFAULT hover:bg-accent-DEFAULT/10 has-focus-visible:outline-2 has-focus-visible:outline-accent-DEFAULT transition-colors cursor-pointer">
           {t('gearPages.images.addPhoto')}
           <input
             type="file"
             accept="image/*"
-            className="hidden"
+            className="sr-only"
             onChange={e => handleFiles(e.target.files)}
             disabled={uploading}
           />
@@ -184,10 +230,8 @@ export function GearImagesSection({ gearId }: { gearId: string }) {
         }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
-        className={`rounded-xl border-2 border-dashed transition-colors p-3 ${
-          dragOver
-            ? 'border-accent-400 bg-orange-50 dark:bg-orange-900/10'
-            : 'border-neutral-200 dark:border-neutral-800'
+        className={`@container m-4 rounded-lg border border-dashed p-3 transition-colors ${
+          dragOver ? 'border-accent-400 bg-accent-DEFAULT/10' : 'border-neutral-300 dark:border-neutral-700'
         }`}
       >
         {uploading && (
@@ -198,24 +242,15 @@ export function GearImagesSection({ gearId }: { gearId: string }) {
         )}
 
         {images.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-3 @xl:grid-cols-3 @4xl:grid-cols-4">
             {images.map((doc, idx) => (
-              <div
-                key={doc.id}
-                className="relative group aspect-square rounded-lg overflow-hidden cursor-pointer"
-                onClick={() => setLightboxIdx(idx)}
-              >
-                <AuthenticatedGearImage
-                  docId={doc.id}
-                  className="w-full h-full object-cover"
-                  alt={doc.title ?? doc.original_filename}
+              <div key={doc.id} className="relative group aspect-square rounded-lg overflow-hidden">
+                <PhotoButton
+                  image={doc}
+                  imageClassName="w-full h-full object-cover"
+                  onClick={() => setLightboxIdx(idx)}
                 />
-                <button
-                  onClick={e => handleDelete(doc.id, e)}
-                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                >
-                  X
-                </button>
+                <DeletePhotoButton image={doc} className="top-1 right-1 w-6 h-6" onClick={() => handleDelete(doc.id)} />
               </div>
             ))}
           </div>
@@ -224,16 +259,10 @@ export function GearImagesSection({ gearId }: { gearId: string }) {
         ) : null}
       </div>
 
-      {uploadError != null && (
-        <p className="text-sm text-rose-500 mt-2">
-          {t('gearPages.images.uploadFailed', {
-            message: uploadError instanceof Error ? uploadError.message : t('gearPages.common.unknown'),
-          })}
-        </p>
-      )}
+      <div className="px-4 pb-4 empty:hidden">{errors}</div>
 
       {lightbox}
-    </div>
+    </section>
   )
 }
 
@@ -248,21 +277,50 @@ function ImageLightbox({
   onClose: () => void
   onChange: (idx: number) => void
 }) {
+  const { t } = useTranslation()
   const doc = images[currentIndex]
+  const dialog = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-      if (e.key === 'ArrowLeft' && currentIndex > 0) onChange(currentIndex - 1)
-      if (e.key === 'ArrowRight' && currentIndex < images.length - 1) onChange(currentIndex + 1)
+    const opener = document.activeElement
+    dialog.current?.querySelector('button')?.focus()
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus()
     }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [currentIndex, images.length, onClose, onChange])
+  }, [])
+  // The button for the next photo goes away at the last one; the keys keep working then.
+  useEffect(() => {
+    if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus()
+  }, [currentIndex])
+
+  function handleKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    // The photo can be open above another dialog, which must not close with it.
+    e.stopPropagation()
+    if (e.key === 'Escape') onClose()
+    if (e.key === 'ArrowLeft' && currentIndex > 0) onChange(currentIndex - 1)
+    if (e.key === 'ArrowRight' && currentIndex < images.length - 1) onChange(currentIndex + 1)
+    if (e.key !== 'Tab') return
+    e.preventDefault()
+    const buttons = [...e.currentTarget.querySelectorAll('button')]
+    const current = buttons.findIndex(button => button === document.activeElement)
+    const next = current < 0 ? (e.shiftKey ? -1 : 0) : (current + (e.shiftKey ? -1 : 1)) % buttons.length
+    buttons.at(next)?.focus()
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80" onClick={onClose}>
+    <div
+      ref={dialog}
+      role="dialog"
+      aria-modal="true"
+      aria-label={doc.title ?? doc.original_filename}
+      tabIndex={-1}
+      onKeyDown={handleKey}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 focus:outline-none"
+      onClick={onClose}
+    >
       <button
+        type="button"
+        aria-label={t('common.close')}
         onClick={onClose}
         className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 text-white text-xl flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer z-10"
       >
@@ -271,6 +329,8 @@ function ImageLightbox({
 
       {currentIndex > 0 && (
         <button
+          type="button"
+          aria-label={t('photoGallery.previousPhoto')}
           onClick={e => {
             e.stopPropagation()
             onChange(currentIndex - 1)
@@ -283,6 +343,8 @@ function ImageLightbox({
 
       {currentIndex < images.length - 1 && (
         <button
+          type="button"
+          aria-label={t('photoGallery.nextPhoto')}
           onClick={e => {
             e.stopPropagation()
             onChange(currentIndex + 1)

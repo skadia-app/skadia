@@ -8,7 +8,7 @@ import PreferencesSection from './account/PreferencesSection'
 import ProfileSection from './account/ProfileSection'
 import SessionsSection from './account/SessionsSection'
 
-export { formatDataImportProgressMessage } from './account/backupImport'
+export { formatDataImportFailure, formatDataImportProgressMessage, parseImportResult } from './account/backupImport'
 
 // The multipart archive owns its backup-format part names.
 function isValidMultipartPartName(name: string): boolean {

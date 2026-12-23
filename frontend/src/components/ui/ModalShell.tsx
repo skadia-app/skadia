@@ -21,6 +21,8 @@ interface ModalShellProps {
   ariaLabelledBy?: string
   /** Accessible name when no visible heading names the dialog. */
   ariaLabel?: string
+  /** Id of the element that explains the dialog, e.g. the question of a confirmation. */
+  ariaDescribedBy?: string
 }
 
 export function ModalShell({
@@ -30,11 +32,36 @@ export function ModalShell({
   className,
   ariaLabelledBy,
   ariaLabel,
+  ariaDescribedBy,
 }: ModalShellProps) {
   const { t } = useTranslation()
   const panelRef = useRef<HTMLDivElement>(null)
   // Save the element that had focus before the modal opened
   const returnFocusRef = useRef<Element | null>(null)
+
+  // The page behind the modal takes no focus. A menu that opened the modal gives it back to its button only once the
+  // modal is there; Esc would then not reach the modal, and typing would act on the page.
+  // Declared first, so it has ended when closing returns the focus.
+  const ownFocus = useRef<Event>(null)
+  useEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    let last: Element | null = null
+    // An open menu that keeps the focus itself takes it back at once; it lets go when it closes.
+    let reclaiming = false
+    const onFocusIn = (e: FocusEvent) => {
+      if (reclaiming || !(e.target instanceof Element)) return
+      if (panel.contains(e.target)) last = e.target
+      // React reports the focus of content the modal shows elsewhere in the page as its own; other dialogs keep theirs.
+      else if (ownFocus.current !== e && !e.target.closest('[role=dialog],[role=alertdialog]')) {
+        reclaiming = true
+        ;(last instanceof HTMLElement && last.isConnected ? last : panel).focus()
+        reclaiming = false
+      }
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [])
 
   useEffect(() => {
     // Capture the trigger element before we move focus away
@@ -148,6 +175,10 @@ export function ModalShell({
       aria-modal="true"
       aria-labelledby={ariaLabelledBy}
       aria-label={ariaLabelledBy ? undefined : (ariaLabel ?? t('common.dialog'))}
+      aria-describedby={ariaDescribedBy}
+      onFocus={e => {
+        ownFocus.current = e.nativeEvent
+      }}
     >
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
       <div
@@ -155,7 +186,8 @@ export function ModalShell({
         tabIndex={-1}
         onKeyDown={handleKeyDown}
         className={cn(
-          'relative z-10 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xl p-6 outline-none',
+          // A dialog portalled to the page body inherits no text colour from the layout.
+          'relative z-10 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 shadow-xl p-6 outline-none',
           maxWidth,
           className,
         )}

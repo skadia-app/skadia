@@ -464,6 +464,46 @@ describe('RulePreview', () => {
     expect(screen.getByText(/Custom lift → Tag Lift/)).toBeInTheDocument()
   })
 
+  it.each([
+    ['gear_assigned', /Gear is already assigned/],
+    ['gear_stored', /Gear was in storage at that time/],
+    ['gear_retired', /Gear was retired at that time/],
+    ['gear_unresolved', /Assignment unclear: decide in the workshop/],
+  ] as const)('explains why the rule skips gear: %s', async (reason, text) => {
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      suppressed_tag_removals_total: 0,
+      suppressed_tag_removal_activities_total: 0,
+      comparison: {
+        added_count: 0,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 1,
+        truncated: false,
+        items: [
+          {
+            activity_id: 'act-1',
+            rule_id: 'rule-1',
+            kind: 'skipped',
+            before: { status: 'no_match', branch_index: null, effects: [], reasons: [] },
+            after: {
+              status: 'matched',
+              branch_index: 0,
+              reasons: [],
+              effects: [{ type: 'action', action: 'set_gear', target: 'gear', executable: false, reason }],
+            },
+          },
+        ],
+      },
+    })
+
+    renderPreview('all')
+
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
   it('localizes system tags inside single-rule preview RuleSummary via fetched tags', async () => {
     vi.mocked(dryRunSingleRule).mockResolvedValueOnce({
       matches: [{ activity_id: 'act-1', activity_title: 'Morning Run' }],

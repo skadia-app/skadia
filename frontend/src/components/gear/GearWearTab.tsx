@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next'
 
 import { listServiceEvents, listServiceIntervals } from '@/api/gear'
 import type { Gear, GearComponent, GearServiceEvent, GearServiceInterval } from '@/api/types'
+import { formatMoney } from '@/lib/currency'
 import { formatDuration } from '@/lib/utils'
-import { formatUsageMetricValue } from '@/lib/gearUsageMetrics'
+import { formatUsageMetric } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import type { UnitFormatOptions } from '@/lib/units'
+import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
 
 interface GearWearTabProps {
   item: Gear
@@ -37,8 +37,8 @@ export default function GearWearTab({ item }: GearWearTabProps) {
     .flatMap((component, index) => {
       const intervals = (intervalQueries[index]?.data ?? []) as GearServiceInterval[]
       return intervals.map(interval => {
-        const currentValue = intervalCurrentValue(component, interval)
-        const ratio = interval.interval_value > 0 ? currentValue / interval.interval_value : 0
+        const currentValue = interval.current_value ?? null
+        const ratio = interval.interval_value > 0 ? (currentValue ?? 0) / interval.interval_value : 0
         return { component, interval, currentValue, ratio }
       })
     })
@@ -85,9 +85,15 @@ export default function GearWearTab({ item }: GearWearTabProps) {
         itemId={item.id}
         rows={intervalRows}
         isLoading={intervalsLoading}
-        unitOptions={unitFormatters.options}
+        unitFormatters={unitFormatters}
       />
-      <RecentServiceEvents itemId={item.id} rows={recentEvents} isLoading={eventsLoading} locale={i18n.language} />
+      <RecentServiceEvents
+        itemId={item.id}
+        rows={recentEvents}
+        isLoading={eventsLoading}
+        locale={i18n.language}
+        currency={item.currency}
+      />
     </div>
   )
 }
@@ -96,17 +102,17 @@ function ServiceIntervalOverview({
   itemId,
   rows,
   isLoading,
-  unitOptions,
+  unitFormatters,
 }: {
   itemId: string
   rows: Array<{
     component: GearComponent
     interval: GearServiceInterval
-    currentValue: number
+    currentValue: number | null
     ratio: number
   }>
   isLoading: boolean
-  unitOptions: UnitFormatOptions
+  unitFormatters: UnitFormatters
 }) {
   const { t } = useTranslation()
   return (
@@ -142,14 +148,16 @@ function ServiceIntervalOverview({
                       {row.component.name} - {displayServiceIntervalName(row.interval.name, t)}
                     </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {formatUsageMetricValue(row.interval.metric_key, row.currentValue, unitOptions)} /{' '}
-                      {formatUsageMetricValue(row.interval.metric_key, row.interval.interval_value, unitOptions)}
+                      {row.currentValue == null
+                        ? '—'
+                        : formatUsageMetric(row.interval.metric_key, row.currentValue, unitFormatters)}{' '}
+                      / {formatUsageMetric(row.interval.metric_key, row.interval.interval_value, unitFormatters)}
                     </div>
                   </div>
                   <span
                     className={`rounded px-2 py-0.5 text-xs font-medium ${row.ratio >= 1 ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'}`}
                   >
-                    {percent}%
+                    {row.currentValue == null ? '—' : `${percent}%`}
                   </span>
                 </div>
                 <div className="mt-2 h-1.5 rounded bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
@@ -172,11 +180,13 @@ function RecentServiceEvents({
   rows,
   isLoading,
   locale,
+  currency,
 }: {
   itemId: string
   rows: Array<{ component: GearComponent; event: GearServiceEvent }>
   isLoading: boolean
   locale: string
+  currency?: string
 }) {
   const { t } = useTranslation()
   return (
@@ -206,7 +216,7 @@ function RecentServiceEvents({
                 <div className="font-medium text-neutral-800 dark:text-neutral-100">{component.name}</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">
                   {event.description || t('gearPages.wear.serviceRecorded')}
-                  {event.cost != null && ` - ${event.cost.toFixed(2)} EUR`}
+                  {event.cost != null && ` - ${formatMoney(event.cost, currency, locale)}`}
                 </div>
               </div>
               <span className="text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
@@ -218,37 +228,6 @@ function RecentServiceEvents({
       )}
     </section>
   )
-}
-
-function intervalCurrentValue(component: GearComponent, interval: GearServiceInterval): number {
-  const metric = interval.metric_key || interval.interval_type
-  const lastValue =
-    interval.last_service_metric_value ?? (metric === 'distance_m' ? (interval.last_service_distance_m ?? 0) : 0)
-  switch (metric) {
-    case 'distance_m':
-      return Math.max(0, component.total_distance_m - lastValue)
-    case 'moving_time_s':
-      return Math.max(0, component.total_moving_time_s - lastValue)
-    case 'elapsed_time_s':
-      return Math.max(0, component.total_time_s - lastValue)
-    case 'activity_count':
-      return Math.max(0, component.total_activities - lastValue)
-    case 'elapsed_days':
-      return elapsedDaysSince(interval.last_service_at ?? component.installed_at)
-    case 'elevation_gain_m':
-      return Math.max(0, component.total_elevation_gain_m - lastValue)
-    case 'elevation_loss_m':
-      return Math.max(0, component.total_elevation_loss_m - lastValue)
-    default:
-      return 0
-  }
-}
-
-function elapsedDaysSince(value?: string | null): number {
-  if (!value) return 0
-  const timestamp = Date.parse(value)
-  if (!Number.isFinite(timestamp)) return 0
-  return Math.max(0, (Date.now() - timestamp) / 86_400_000)
 }
 
 function formatDateShort(dateStr: string, locale: string): string {

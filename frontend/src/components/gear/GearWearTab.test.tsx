@@ -102,6 +102,7 @@ describe('GearWearTab', () => {
             interval_type: 'distance_m',
             metric_key: 'distance_m',
             interval_value: 500_000,
+            current_value: 450_000,
             is_recurring: true,
           },
         ]
@@ -114,6 +115,7 @@ describe('GearWearTab', () => {
           interval_type: 'moving_time_s',
           metric_key: 'moving_time_s',
           interval_value: 10_000,
+          current_value: 2_000,
           is_recurring: true,
         },
       ]

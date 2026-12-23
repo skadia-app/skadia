@@ -3,6 +3,7 @@ import type { OptionValue } from '@/lib/generatedGearSchema'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { gearSchemaLabel } from '@/lib/gearSchemaHelpers'
 import { useTranslation } from 'react-i18next'
+import { inputClass } from '../workshop/controls'
 
 type DisplayOptionValue = OptionValue & { displayLabel?: string }
 
@@ -125,7 +126,7 @@ export default function MultiEnumInput({
             setQuery(e.target.value)
             setOpen(true)
           }}
-          className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50"
+          className={inputClass}
         />
         {open && (
           <div

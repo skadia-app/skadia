@@ -129,8 +129,14 @@ describe('ActivityContextCard', () => {
     expect(headings).toEqual(['Gerät', 'Aufzeichnung', 'Wetter', 'Tags', 'Ausrüstung', 'Plattformen', 'Bestleistungen'])
 
     expect(within(screen.getByLabelText('Tags')).getByText('Rundtour')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Prototyp Trail 2020/ })).toHaveAttribute('href', '/gear/gear-bike')
-    expect(screen.getByRole('link', { name: /Trailhelm/ })).toHaveAttribute('href', '/gear/gear-helmet')
+    expect(screen.getByRole('link', { name: /Prototyp Trail 2020/ })).toHaveAttribute(
+      'href',
+      '/gear/gear-bike?activity=activity-1',
+    )
+    expect(screen.getByRole('link', { name: /Trailhelm/ })).toHaveAttribute(
+      'href',
+      '/gear/gear-helmet?activity=activity-1',
+    )
     expect(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Prototyp Trail 2020 entfernen' })).toBeVisible()
     expect(screen.queryByText('Sichtbarkeit')).not.toBeInTheDocument()

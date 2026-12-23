@@ -1,5 +1,9 @@
 {
   "common": {
+    "currency": {
+      "choose": "Search for a currency",
+      "unknown": "“{{value}}” is not a known currency. Choose one from the list."
+    },
     "settings": "Settings",
     "logout": "Log out",
     "language": "Language",
@@ -999,9 +1003,12 @@
     },
     "preferences": {
       "title": "Display",
-      "description": "Language, units, and time zone for your account.",
+      "description": "Language, units, currency, and time zone for your account.",
       "languageLabel": "Language",
       "unitsLabel": "Units",
+      "currencyLabel": "Currency",
+      "currencyNone": "No default, choose every time",
+      "currencyHelp": "Preselected for new amounts. Saved amounts and receipts keep their currency.",
       "timezoneLabel": "Time zone",
       "timezoneHint": "This time zone sets the day for the training load of activities without a recorded time zone, for imported sleep and for Readiness. New schedules of your own use it too. If you change it, the load is updated in the background.",
       "useBrowserTimezone": "Use browser time zone ({{timezone}})",
@@ -1295,6 +1302,8 @@
       "hasAccount": "Already have an account?",
       "successTitle": "Registration successful!",
       "successDescription": "We sent you a verification email. Click the link in the email to activate your account.",
+      "mailMissing": "You cannot register on this server at the moment because email delivery is not set up. Please contact the administrator.",
+      "loadFailed": "Registration could not be loaded.",
       "bootstrapTitle": "First-time setup",
       "bootstrapDescription": "You are creating the first account for this Skadia installation. This account automatically receives administrator rights.",
       "bootstrapSuccessTitle": "Administrator account created!",
@@ -1392,6 +1401,8 @@
       "display_name_too_long": "Display name may be at most 100 characters long.",
       "invalid_confirmation": "Confirmation is invalid. Please check the entry and try again.",
       "too_many_requests": "Too many requests. Please wait a moment.",
+      "too_many_requests_retry": "Too many attempts. Please try again in {{minutes}} min.",
+      "configuration_unavailable": "The server settings are currently unavailable. Please try again in a moment.",
       "internal_error": "An internal error occurred.",
       "invalid_request": "Invalid request.",
       "invalid_locale": "The selected language is not supported.",
@@ -1413,6 +1424,7 @@
       "invalid_api_key_id": "Invalid API key ID.",
       "api_key_not_found": "API key not found.",
       "session_auth_required": "This endpoint requires an interactive session login and cannot be accessed with an API key.",
+      "invalid_currency": "Unsupported currency.",
       "invalid_timezone": "Unsupported time zone."
     }
   },
@@ -1664,6 +1676,10 @@
         "titleFailed": "Requested area not set up: {{label}}",
         "bodyFailed": "An error occurred while setting up \"{{label}}\". Contact the admins if needed."
       }
+    },
+    "workshopTakeoverFailed": {
+      "title": "Workshop history could not be set up",
+      "body": "At least one account keeps using its previous equipment data. The server log names the cause under “workshop_takeover”. A new attempt starts automatically after a server update."
     }
   },
   "admin": {
@@ -3699,7 +3715,7 @@
       "unknownTag": "tag not found"
     },
     "warnings": {
-      "gear_reference_invalid": "A piece of gear in this rule was skipped because it is no longer available. Check the action.",
+      "gear_reference_invalid": "A piece of gear in this rule was skipped because it is unavailable, in storage or retired, or its assignment is unclear. Check the action and the gear's history.",
       "task_not_found": "The scheduled task of this rule no longer exists or does not belong to your account. Choose another one.",
       "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
       "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
@@ -3762,7 +3778,11 @@
       "legacy_time_of_day": "Replace the old time of day with a light phase.",
       "invalid_operand": "Check the comparison value.",
       "invalid_operator": "Choose a supported operator.",
-      "invalid_params": "Check the action settings."
+      "invalid_params": "Check the action settings.",
+      "gear_assigned": "Gear is already assigned",
+      "gear_stored": "Gear was in storage at that time",
+      "gear_retired": "Gear was retired at that time",
+      "gear_unresolved": "Assignment unclear: decide in the workshop"
     }
   },
   "tagsPage": {
@@ -3977,7 +3997,14 @@
       "conflict": "{{name}} has conflicting entries for {{field}}{{values}}. Assignments are unchanged.",
       "updateFailed": "Gear assignment could not be updated.",
       "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
-      "retry": "Please try again."
+      "retry": "Please try again.",
+      "notFound": "This gear or assignment no longer exists. Reload the page."
+    },
+    "blocked": {
+      "stored": "“{{name}}” was in storage when this activity started. Choose other gear or correct its history.",
+      "retired": "“{{name}}” was retired when this activity started. Choose other gear or correct its history.",
+      "other": "“{{name}}” was not in use when this activity started. Choose other gear or correct its history.",
+      "open": "Open “{{name}}”"
     }
   },
   "activityQuickEdit": {
@@ -6533,6 +6560,201 @@
       }
     }
   },
+  "workshop": {
+    "review": {
+      "unproven": {
+        "place": "Mounting unclear"
+      }
+    },
+    "catalog": {
+      "otherTypes": "Other part types"
+    },
+    "costs": {
+      "fields": {
+        "unknownGear": "Unknown equipment"
+      }
+    },
+    "rotation": {
+      "noLimit": "No change interval set"
+    },
+    "care": {
+      "stateHeading": "{{state}} · {{count}}",
+      "filters": {
+        "all": "All",
+        "open": "Open",
+        "due": "Due now",
+        "dueSoon": "Due soon",
+        "measurement": "Measurement notices",
+        "unclear": "To clarify"
+      },
+      "states": {
+        "wearLimit": "Wear limit reached"
+      },
+      "metrics": {
+        "distance_m": "Distance",
+        "moving_time_s": "Moving time",
+        "elapsed_time_s": "Elapsed time",
+        "elevation_gain_m": "Elevation gain",
+        "elevation_loss_m": "Elevation loss",
+        "use_days": "Days of use",
+        "elapsed_days": "Calendar days"
+      },
+      "status": {
+        "progress": "{{value}} of {{limit}}",
+        "minimumProgress": "At least {{value}} of {{limit}}",
+        "remaining": "{{value}} remaining",
+        "maximumRemaining": "At most {{value}} remaining",
+        "minimumOverBy": "At least {{value}} over the limit",
+        "overBy": "{{value}} over the limit",
+        "otherConditions_one": "{{count}} more condition",
+        "otherConditions_other": "{{count}} more conditions",
+        "deadline": "Calendar deadline · {{date}}",
+        "calendarSince": "Calendar days count from {{date}}",
+        "noForecast": "Forecast unavailable",
+        "forecastBasis": "{{days}} eligible days and {{uses}} uses in 90 completed days as of {{asOf}}.",
+        "forecastMissing": "Still needed for a forecast: {{days}} days and {{uses}} uses.",
+        "inactiveForecast": "The forecast pauses while the target is out of active use.",
+        "rate": "Average {{value}} per day",
+        "unknownStart": "Confirm the task start to establish the counter.",
+        "invalidDefinition": "Review the imported interval.",
+        "measurementValue": "{{value}} {{unit}}",
+        "maximum": "Warning at {{value}} {{unit}} or above",
+        "minimum": "Warning at {{value}} {{unit}} or below",
+        "noLimit": "No wear limit.",
+        "readings_one": "{{count}} reading",
+        "readings_other": "{{count}} readings",
+        "workEntry": "Service entry",
+        "trend": "Trend of the recorded readings",
+        "unusedForecast": "No forecast – not used in the last 90 days",
+        "forecastRange": "around {{range}}, if usage stays the same",
+        "insufficientForecast": "Not enough uses yet for an estimate",
+        "estimateProgress": "About {{value}} of {{limit}}"
+      },
+      "counts": {
+        "due_one": "{{count}} due now",
+        "due_other": "{{count}} due now",
+        "dueSoon_one": "{{count}} due soon",
+        "dueSoon_other": "{{count}} due soon",
+        "unclear_one": "{{count}} to clarify",
+        "unclear_other": "{{count}} to clarify",
+        "stored": "{{count}} in stock"
+      },
+      "rule": {
+        "single": "After {{limits}}",
+        "first": "After {{limits}}, whichever comes first",
+        "reminder": "Reminder {{leads}} earlier",
+        "silent": "No reminder beforehand"
+      },
+      "after": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}} of moving time",
+        "elevation_gain_m": "{{value}} of climbing",
+        "elevation_loss_m": "{{value}} of descent",
+        "activity_count_one": "{{value}} use",
+        "activity_count_other": "{{value}} uses",
+        "elapsed_days_one": "{{value}} day",
+        "elapsed_days_other": "{{value}} days"
+      },
+      "before": {
+        "distance_m": "{{value}}",
+        "moving_time_s": "{{value}}",
+        "elevation_gain_m": "{{value}} of climbing",
+        "elevation_loss_m": "{{value}} of descent",
+        "activity_count_one": "{{value}} use",
+        "activity_count_other": "{{value}} uses",
+        "elapsed_days_one": "{{value}} day",
+        "elapsed_days_other": "{{value}} days"
+      }
+    },
+    "editor": {
+      "review": "Review changes",
+      "errors": {
+        "above": "Settle the notes further up in the form first."
+      },
+      "decimalReading": "Read as {{value}}"
+    },
+    "changes": {
+      "preview": {
+        "loading": "Calculating the effects…"
+      },
+      "targets": {
+        "account": "Workshop",
+        "gear": "Equipment",
+        "part": "Part",
+        "other": "Item"
+      },
+      "kinds": {
+        "takeover": "Inventory takeover",
+        "zone": "Time zone change",
+        "create": "Added",
+        "approve": "Approval",
+        "edit": "Edit",
+        "catalog": "Catalog change",
+        "move": "Mounting change",
+        "status": "Status change",
+        "opening": "Opening balance",
+        "share": "Previous usage",
+        "cancel": "Cancellation",
+        "work": "Workshop work",
+        "assignmentReview": "Assignment review",
+        "conversion": "Inventory conversion",
+        "other": "Operation",
+        "service": "Maintenance",
+        "rotation": "Chain rotation",
+        "cost": "Booking",
+        "merge": "Merge",
+        "measurementPoint": "Reading",
+        "measurementSeries": "Measurement series",
+        "receipt": "Receipt",
+        "maintenanceTask": "Maintenance plan",
+        "serviceRemoved": "Delete earlier maintenance entry"
+      }
+    },
+    "parts": {
+      "status": {
+        "new": "Never mounted",
+        "mounted": "Mounted",
+        "consumed": "Consumed"
+      },
+      "positions": {
+        "front": "{{part}}, front",
+        "rear": "{{part}}, rear",
+        "unknown": "Unknown position"
+      },
+      "unknownType": "Unknown part type"
+    },
+    "home": {
+      "inStock": "In storage"
+    },
+    "names": {
+      "purchased": "bought {{date}}",
+      "created": "added {{date}}",
+      "ordinal": "No. {{index}}"
+    },
+    "identity": {
+      "gtin": "EAN/GTIN",
+      "partNumber": "Manufacturer part number",
+      "modelYear": "Model year",
+      "links": {
+        "newTab": "(opens in a new tab)"
+      }
+    },
+    "partGroups": {
+      "chassis": "Chassis",
+      "wheels": "Wheels",
+      "drive": "Drivetrain",
+      "brakes": "Brakes",
+      "cockpit": "Cockpit and cables",
+      "seat": "Seat",
+      "electric": "Electrics and lights",
+      "equipment": "Equipment",
+      "general": "Parts and accessories",
+      "inSport": "{{sport}} · {{group}}"
+    },
+    "problems": {
+      "busy": "Another change to your equipment is being saved right now. Your entries are kept – try again in a moment."
+    }
+  },
   "gearPages": {
     "actions": {
       "add": "Add",
@@ -6581,6 +6803,7 @@
       "time": "Time"
     },
     "costs": {
+      "mixedCurrencies": "The costs are in several currencies, so there is no common total.",
       "perHour": "Cost per hour",
       "perDistanceUnit": "Cost per {{unit}}",
       "title": "Costs",
@@ -6630,6 +6853,8 @@
       "sensor": "Sensor"
     },
     "form": {
+      "category": "Category",
+      "chooseCategory": "Choose a category",
       "addDefault": "Add default sport",
       "allSportSubtypes": "All {{label}} variants",
       "brand": "Brand",
@@ -6645,11 +6870,13 @@
       "name": "Name",
       "nameRequired": "Name *",
       "nameRequiredError": "Name is required.",
+      "typeRequiredError": "Choose a type.",
       "no": "No",
       "noMatches": "No matches",
       "notes": "Notes",
       "purchaseDate": "Purchase date",
       "purchasePriceEur": "Purchase price (EUR)",
+      "purchasePrice": "Purchase price",
       "recommendedOption": "{{label}} (recommended)",
       "removeDefaultAria": "Remove default sport {{index}}",
       "searchType": "Search type...",
@@ -6657,7 +6884,7 @@
       "subType": "Subtype",
       "type": "Type",
       "typeSuggestions": "Type suggestions",
-      "useCustomType": "Use \"{{value}}\"",
+      "useCustomType": "Use “{{value}}”",
       "weight": "Weight",
       "weightG": "Weight (g)",
       "yes": "Yes",
@@ -6692,7 +6919,8 @@
           "apparel": "e.g. 180",
           "other": "Weight in grams"
         }
-      }
+      },
+      "customTypeHint": "“{{value}}” is not in the list and is saved as your own name under “Other”."
     },
     "documents": {
       "add": "+ Add document",
@@ -6708,6 +6936,7 @@
       "empty": "No documents yet.",
       "fileHint": "PDF, JPG, PNG - max. 10 MB",
       "previewUnavailable": "Preview unavailable",
+      "previewLoadFailed": "The preview could not be loaded. You can still delete the document below.",
       "print": "Print",
       "printFailed": "Printing failed",
       "printPreparing": "Preparing print ({{done}}/{{total}})",
@@ -6751,17 +6980,23 @@
       "placeholders": {
         "title": "e.g. receipt",
         "amount": "0.00"
-      }
+      },
+      "deleteKeepsBookings": "Workshop bookings with this receipt keep their amount and show “Receipt deleted”. Parts and equipment stay.",
+      "bookUnderCosts": "Book amounts under “Costs”",
+      "amountUnderCosts": "You book the amount afterwards under “Costs”."
     },
     "images": {
       "addPhoto": "+ Add photo",
       "addPhotoShort": "+ Photo",
+      "delete": "Delete photo “{{name}}”",
       "deleteMessage": "The photo will be permanently deleted.",
       "deleteTitle": "Delete photo?",
-      "empty": "No images yet. Drop photos here or use the button.",
-      "title": "Images",
+      "empty": "No photos yet. Drop photos here or use “Add photo”.",
+      "title": "Photos",
       "uploadFailed": "Upload failed: {{message}}",
-      "uploading": "Uploading..."
+      "uploading": "Uploading...",
+      "open": "Enlarge photo “{{name}}”",
+      "deleteFailed": "The photo could not be deleted. Try again."
     },
     "errors": {
       "createFailed": "Error while creating: {{message}}",
@@ -6772,27 +7007,113 @@
       "found": "{{count}} possible duplicates found.",
       "ignore": "Ignore",
       "keepName": "Keep {{name}}",
+      "confirm": "Merge",
+      "conflict": {
+        "type": "The two items have different types. Make the types match before merging them.",
+        "scope": "The two items belong to different categories and cannot be merged.",
+        "purchase": "Both items have different purchase details. Remove the purchase price from one of them before merging.",
+        "external_id": "Both items are linked to an entry of a connected service. They cannot be merged automatically.",
+        "attributes": "A feature has different values on the two items. Make the features match before merging them.",
+        "modifiers": "The default filters of the two items contradict each other. Make them match before merging.",
+        "sport_predicates": "The two items have different default sports. Make them match before merging.",
+        "activities": "At least one activity has contradicting details for the two, for example a different distance. Make them match there before merging.",
+        "component_slot": "Both items have an active part in the same position. Remove one of them before merging.",
+        "chain_rotation": "Both items have a chain rotation. Dissolve one of them before merging.",
+        "busy": "The gear is being changed elsewhere right now, for example by an import. Try again in a moment.",
+        "rules": "Merging would change the meaning of these rules. Edit them first:",
+        "generic": "The items could not be merged.",
+        "changed": "Something has changed in the meantime. Check the consequences again."
+      },
       "noneFound": "No duplicates found.",
-      "searching": "Searching for duplicates..."
+      "openRules": "Open rules",
+      "revokedDelivery_one": "{{count}} rule needs fresh delivery approval because it changed:",
+      "revokedDelivery_other": "{{count}} rules need fresh delivery approval because they changed:",
+      "searching": "Searching for duplicates...",
+      "title": "Merge “{{source}}” into “{{primary}}”",
+      "comparison": "Comparison",
+      "goes": "goes into the other",
+      "stays": "stays",
+      "after": "Afterwards",
+      "lastUse": "Last used",
+      "neverUsed": "Never",
+      "sharedActivities_one": "{{count}} activity is recorded with both and counts once afterwards.",
+      "sharedActivities_other": "{{count}} activities are recorded with both and each count once afterwards.",
+      "recounted": "The totals are recalculated from the activities. Usage without an activity is dropped.",
+      "takesOver": "“{{name}}” takes over:",
+      "alias": "“{{source}}” stays in the history as a retired entry. Old links and imports then lead to “{{primary}}”. This cannot be undone.",
+      "removed": "“{{source}}” is deleted. Details missing from “{{primary}}” are filled in from “{{source}}” first. This cannot be undone.",
+      "blocked": "The two cannot be merged yet:",
+      "settleFirst": "Resolve the points named above first.",
+      "revokesDelivery_one": "You need to approve {{count}} rule again afterwards because its delivery changes:",
+      "revokesDelivery_other": "You need to approve {{count}} rules again afterwards because their delivery changes:",
+      "done": "“{{source}}” was merged into “{{primary}}”.",
+      "open": "Open “{{name}}”",
+      "which": "Which entry should stay?",
+      "compare": "Show consequences",
+      "keepBoth": "Keep both",
+      "keepFailed": "This could not be saved. Try again.",
+      "kept_one": "{{count}} pair stays separate",
+      "kept_other": "{{count}} pairs stay separate",
+      "pair": "{{a}} and {{b}}",
+      "suggestAgain": "Suggest again",
+      "searchFailed": "The search for duplicates failed.",
+      "found_one": "{{count}} possible duplicate found.",
+      "found_other": "{{count}} possible duplicates found.",
+      "manual": "Choose two entries yourself",
+      "manualHint": "Choose two entries of the same type. You see all consequences before merging.",
+      "manualHintParts": "Parts are not suggested automatically because you often have several alike. Choose two entries of the same type. You see all consequences before merging.",
+      "kind": "What do you want to compare?",
+      "source": "Duplicate entry",
+      "primary": "This entry stays",
+      "choose": "Please choose",
+      "noPartner": "There is no second entry of this type.",
+      "chooseBoth": "Choose both entries.",
+      "moved": {
+        "activities_one": "{{count}} activity",
+        "activities_other": "{{count}} activities",
+        "documents_one": "{{count}} document",
+        "documents_other": "{{count}} documents",
+        "parts_one": "{{count}} part mounted now or earlier",
+        "parts_other": "{{count}} parts mounted now or earlier",
+        "maintenance_one": "{{count}} maintenance entry",
+        "maintenance_other": "{{count}} maintenance entries",
+        "measurements_one": "{{count}} measurement",
+        "measurements_other": "{{count}} measurements",
+        "tasks_one": "{{count}} maintenance task",
+        "tasks_other": "{{count}} maintenance tasks",
+        "costs_one": "{{count}} booking",
+        "costs_other": "{{count}} bookings",
+        "setups_one": "{{count}} setup",
+        "setups_other": "{{count}} setups",
+        "rotations_one": "{{count}} chain rotation",
+        "rotations_other": "{{count}} chain rotations",
+        "rules_one": "{{count}} rule",
+        "rules_other": "{{count}} rules"
+      },
+      "kinds": {
+        "gear": "Gear",
+        "part": "Parts"
+      }
     },
     "components": {
       "choosePreset": "Choose preset...",
       "chooseTarget": "Choose target gear...",
       "customType": "Custom type",
-      "empty": "No components yet.",
-      "hierarchy": "Component hierarchy",
+      "empty": "No parts yet.",
+      "hierarchy": "Part hierarchy",
       "history": "History",
       "loadingHistory": "Loading history...",
       "noCompatibleTarget": "No compatible target found.",
       "noTransferHistory": "No transfer history.",
       "preset": "Preset",
       "serialNumber": "Serial number",
-      "title": "Components",
+      "title": "Parts",
       "transfer": "Transfer",
-      "transferComponent": "Transfer component",
+      "transferComponent": "Transfer part",
       "transferFailed": "Transfer failed.",
       "transferHistory": "Transfer history",
-      "typeRequired": "Type *"
+      "typeRequired": "Type *",
+      "invalidTotal": "{{value}} · invalid total"
     },
     "componentCategories": {
       "accessories": "Accessories",
@@ -6840,11 +7161,11 @@
       "delete": "Delete rotation",
       "editInterval": "Edit rotation interval",
       "empty": "No chain rotation configured.",
-      "fallbackComponents": "(all active components)",
+      "fallbackComponents": "(all active parts)",
       "installed": "installed",
       "label": "Label",
       "nextChain": "Next chain",
-      "noComponents": "No matching components found.",
+      "noComponents": "No matching parts found.",
       "selectChains": "Select chains",
       "sorting": "Sorting",
       "swapEvery": "Swap every {{value}}",
@@ -6854,7 +7175,7 @@
     },
     "wear": {
       "activeIntervals": "Active service intervals",
-      "intervalDescription": "Components with the highest interval ratio appear first.",
+      "intervalDescription": "Parts with the highest interval ratio appear first.",
       "loadingIntervals": "Loading intervals...",
       "loadingServiceEvents": "Loading service events...",
       "noIntervals": "No active service intervals.",
@@ -6866,8 +7187,8 @@
     "setups": {
       "activeDeleteDisabled": "Active setups cannot be deleted.",
       "brakes": "Brakes",
-      "captureComponents": "Capture current components",
-      "captureComponentsHelp": "Stores a snapshot of the components mounted in this setup.",
+      "captureComponents": "Record the mounted parts",
+      "captureComponentsHelp": "Saves a list of the parts mounted right now with the setup.",
       "cassette": "Cassette",
       "chainLengthLinks": "Chain length (links)",
       "chainring": "Chainring",
@@ -6905,7 +7226,7 @@
       "saddleModel": "Saddle model",
       "setActive": "Mark as active",
       "snapshotComponents": "{{count}} component snapshot",
-      "snapshotNote": "This snapshot shows the components mounted when the setup was saved.",
+      "snapshotNote": "This list only records what was mounted when the setup was saved. It does not change the bike.",
       "stemLengthMm": "Stem length (mm)",
       "tires": "Tires",
       "title": "Setups",
@@ -6914,13 +7235,23 @@
         "intendedUse": "e.g. bike park, tour, race",
         "name": "e.g. park setup",
         "notes": "Setup notes",
-        "padType": "e.g. metallic"
+        "padType": "e.g. metallic",
+        "tireModel": "e.g. aggressive knobby",
+        "saddleModel": "e.g. 145 mm saddle"
       },
       "sagPercent": "Sag (%)",
       "flipchip": {
         "high": "High",
         "low": "Low"
-      }
+      },
+      "springType": "Spring type",
+      "springAir": "Air spring",
+      "springCoil": "Coil spring",
+      "springRate": "Spring rate",
+      "preloadTurns": "Preload (turns)",
+      "snapshotComponents_one": "Mounted when saved · {{count}} part",
+      "snapshotComponents_other": "Mounted when saved · {{count}} parts",
+      "activateHelp": "“Activate” makes this the bike’s current setup. The mounted parts stay as they are."
     },
     "subtypes": {
       "mountain": "MTB",
@@ -8124,7 +8455,8 @@
       "entryCount_other": "{{count}} entries",
       "due": "Maintenance due",
       "dueSoon": "Due soon",
-      "overdueBy": "Overdue by {{amount}}"
+      "overdueBy": "Overdue by {{amount}}",
+      "clarify": "Clarify status"
     },
     "gear": {
       "title": "Gear",
@@ -9060,7 +9392,7 @@
         "profileTitle": "Physiological profile",
         "profileDescription": "Manage body data, FTP, LTHR, and heart-rate values",
         "gearTitle": "Gear",
-        "gearDescription": "Manage bikes, shoes, accessories, and components",
+        "gearDescription": "Manage bikes, shoes, accessories, and parts",
         "tagsTitle": "Tags",
         "tagsDescription": "Create and manage tags for activities",
         "rulesTitle": "Automation rules",
@@ -9089,8 +9421,8 @@
     "reprocess": {
       "title": "Reprocess",
       "description": "Reprocess activities: depending on scope, original files are parsed again or derived data is updated from the existing Enrichment basis. {{preservation}}",
-      "preservationCopy": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged only when \"Tags\" is not selected; with \"Tags\", automation and system tags are evaluated again.",
-      "preservationWithoutTags": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged as long as \"Tags\" is not selected.",
+      "preservationCopy": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged only when “Tags” is not selected; with “Tags”, automation and system tags are evaluated again.",
+      "preservationWithoutTags": "Manual titles, descriptions, and visibility are preserved. Tags remain unchanged as long as “Tags” is not selected.",
       "modeAll": "All / filters",
       "modeSelection": "Selection",
       "searchPlaceholder": "Search title or sport...",
@@ -9285,6 +9617,32 @@
         "completedMessage": "The activity was fused successfully.",
         "failedTitle": "Fusion failed",
         "primarySetMessage": "The fused activity is now primary for the group."
+      },
+      "warnings": {
+        "title_missing": "The chosen source has no title. The default title stays.",
+        "title_not_copied": "The chosen title was not applied. Change it in the activity.",
+        "gear_missing": "The chosen source has no gear. The gear of the main source stays.",
+        "gear_not_copied": "The gear was not copied. Assign it to the activity yourself.",
+        "gear_unavailable": "The gear was not copied: it was in storage or retired when the activity started, or its history is unclear. Check it in the workshop.",
+        "tags_incomplete": "Not all tags were copied. Check the tags of the activity.",
+        "tags_outdated": "The tags may not be shown or filtered correctly everywhere. Check the tags of the activity.",
+        "values_not_updated": "Some values still come from the main source because they could not be recalculated.",
+        "details_incomplete": "Some details from the other sources are missing.",
+        "elevation_approximate": "The elevation could not be recalculated and may be inaccurate.",
+        "lifts_may_return": "Lifts you rejected may be suggested again.",
+        "file_details_incomplete": "Some details from the original files are missing in the FIT file of the fused activity.",
+        "file_details_missing": "The FIT file of the fused activity only contains the measurements. Other details from the original files are missing.",
+        "file_not_attached": "The FIT file of the fused activity could not be saved. The measurements are complete.",
+        "other": "Some details were not applied as chosen. Check the activity."
+      },
+      "failures": {
+        "fusion_busy": "One of the activities is being changed, or another fusion is already running. Try again in a moment.",
+        "fusion_sources_changed": "The group of an activity has just changed. Check your selection and try again.",
+        "fusion_source_missing": "One of the activities or its group no longer exists. Choose the sources again.",
+        "fusion_already_merged": "At least one of these activities already belongs to a fusion. Remove it from the selection.",
+        "fusion_source_is_leg": "One selection is only a leg of a multisport activity. Choose the whole activity instead.",
+        "split_in_progress": "One of the activities is being split. Fuse them once that is done.",
+        "other": "The activities could not be fused."
       }
     },
     "recordingGroup": {
@@ -9878,12 +10236,12 @@
   },
   "gearZones": {
     "componentDetail": {
-      "componentType": "Component type",
-      "noAttributes": "No attributes are defined for this component type.",
+      "componentType": "Part type",
+      "noAttributes": "No fields are defined for this part type.",
       "selectType": "Choose type...",
       "presetGearType": "Gear type preset",
       "presetGearTypeNone": "No preset",
-      "presetGearTypeHelp": "You can only transfer this component to gear of the selected type.",
+      "presetGearTypeHelp": "You can only transfer this part to gear of the selected type.",
       "unsavedChangesConfirm": "Discard changes? Unsaved input will be lost.",
       "customFieldsHeader": "Custom fields",
       "customFieldsHint": "Custom fields are stored separately from the schema.",
@@ -9893,19 +10251,19 @@
       "customFieldSave": "Add",
       "customFieldCancel": "Cancel",
       "deleteCustomField": "Delete {{field}}",
-      "defaultComponentTitle": "Component",
+      "defaultComponentTitle": "Part",
       "close": "Close",
       "save": "Save",
       "cancel": "Cancel"
     },
     "componentSlotList": {
-      "addComponent": "+ Add component",
+      "addComponent": "+ Add part",
       "optional": "(optional)",
       "noComponent": "—",
       "componentArrow": "▸"
     },
     "componentsTab": {
-      "empty": "No components yet."
+      "empty": "No parts yet."
     },
     "sportsTab": {
       "title": "Default sports",
@@ -9927,12 +10285,12 @@
       "searchPlaceholder": "Search...",
       "noOptions": "No more options",
       "removeChip": "Remove {{label}}",
-      "customValueLabel": "Use \"{{value}}\""
+      "customValueLabel": "Use “{{value}}”"
     },
     "searchableEnumInput": {
       "searchPlaceholder": "Search...",
       "noResults": "No results",
-      "customValueLabel": "Use \"{{value}}\""
+      "customValueLabel": "Use “{{value}}”"
     },
     "zoneEditor": {
       "source": {
@@ -10241,7 +10599,12 @@
       "clicks": "clicks",
       "turns": "turns",
       "pieces": "pieces"
-    }
+    },
+    "reenter": "This value can’t be converted. Enter it again in {{unit}}.",
+    "invalid": "Enter a number.",
+    "invalidWhole": "Enter a whole number without separators.",
+    "atLeast": "Enter {{value}} or more.",
+    "atMost": "Enter {{value}} or less."
   },
   "activityTables": {
     "splits": {

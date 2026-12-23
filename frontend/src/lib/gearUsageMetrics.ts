@@ -1,183 +1,190 @@
-import { localeForLanguage } from '@/i18n/languages'
-import { activeLanguage, localizeString, type LocalizedString } from '@/i18n/localizedString'
+import { usageMetrics } from '@/lib/generatedGearSchema'
 import {
-  formatDistance as formatUnitDistance,
-  formatElevation as formatUnitElevation,
+  distanceFromDisplayValue,
+  distanceInputUnit,
+  distanceToDisplayValue,
+  elevationFromDisplayValue,
+  elevationInputUnit,
+  elevationToDisplayValue,
+  formatDisplayNumber,
+  formatDistance,
+  formatElevation,
   type UnitFormatOptions,
+  type UnitSystem,
 } from '@/lib/units'
 
-export type UsageMetricKey =
-  | 'distance_m'
-  | 'moving_time_s'
-  | 'elapsed_time_s'
-  | 'activity_count'
-  | 'elapsed_days'
-  | 'elevation_gain_m'
-  | 'elevation_loss_m'
-  | 'net_ascent_m'
-  | 'net_descent_m'
-  | 'lift_ascent_m'
-  | 'lift_descent_m'
+type Definition = (typeof usageMetrics)[number]
+type Purpose = Definition['purposes'][number]
+type MetricFor<P extends Purpose, D = Definition> = D extends { key: infer Key; purposes: readonly (infer Q)[] }
+  ? P extends Q
+    ? Key
+    : never
+  : never
 
-export type ServiceMetricKey =
-  | 'distance_m'
-  | 'moving_time_s'
-  | 'elapsed_time_s'
-  | 'activity_count'
-  | 'elapsed_days'
-  | 'elevation_gain_m'
-  | 'elevation_loss_m'
+export type UsageMetric = Definition['key']
+/** Adds up over activities and can carry an opening balance. */
+export type CounterMetric = MetricFor<'counter'>
+export type IntervalMetric = MetricFor<'interval'>
+export type RotationMetric = MetricFor<'rotation'>
+/** What a total reports: the counters, and the days of use derived from the dates of the activities. */
+export type ReadingMetric = MetricFor<'counter' | 'derived'>
 
-export const PRODUCTIVE_SERVICE_METRICS: ServiceMetricKey[] = [
-  'distance_m',
-  'moving_time_s',
-  'elapsed_time_s',
-  'activity_count',
-  'elapsed_days',
-  'elevation_gain_m',
-  'elevation_loss_m',
-]
-
-const USAGE_METRIC_LABEL_MAP: Record<UsageMetricKey, LocalizedString> = {
-  distance_m: {
-    de: 'Distanz',
-    en: 'Distance',
-    fr: 'Distance',
-    it: 'Distanza',
-    es: 'Distancia',
-  },
-  moving_time_s: {
-    de: 'Bewegungszeit',
-    en: 'Moving time',
-    fr: 'Temps en mouvement',
-    it: 'Tempo in movimento',
-    es: 'Tiempo en movimiento',
-  },
-  elapsed_time_s: {
-    de: 'Gesamtzeit',
-    en: 'Elapsed time',
-    fr: 'Temps total',
-    it: 'Tempo totale',
-    es: 'Tiempo total',
-  },
-  activity_count: {
-    de: 'Aktivitäten',
-    en: 'Activities',
-    fr: 'Activités',
-    it: 'Attività',
-    es: 'Actividades',
-  },
-  elapsed_days: {
-    de: 'Tage seit Service',
-    en: 'Days since service',
-    fr: 'Jours depuis service',
-    it: 'Giorni dal service',
-    es: 'Días desde servicio',
-  },
-  elevation_gain_m: {
-    de: 'Anstieg',
-    en: 'Ascent',
-    fr: 'Dénivelé positif',
-    it: 'Dislivello positivo',
-    es: 'Ascenso',
-  },
-  elevation_loss_m: {
-    de: 'Tiefenmeter',
-    en: 'Descent',
-    fr: 'Dénivelé négatif',
-    it: 'Dislivello negativo',
-    es: 'Descenso',
-  },
-  net_ascent_m: {
-    de: 'Netto-Anstieg',
-    en: 'Net ascent',
-    fr: 'Montée nette',
-    it: 'Salita netta',
-    es: 'Ascenso neto',
-  },
-  net_descent_m: {
-    de: 'Netto-Abstieg',
-    en: 'Net descent',
-    fr: 'Descente nette',
-    it: 'Discesa netta',
-    es: 'Descenso neto',
-  },
-  lift_ascent_m: {
-    de: 'Lift-Anstieg',
-    en: 'Lift ascent',
-    fr: 'Montée en remontée',
-    it: 'Salita con impianto',
-    es: 'Ascenso en remonte',
-  },
-  lift_descent_m: {
-    de: 'Lift-Abstieg',
-    en: 'Lift descent',
-    fr: 'Descente en remontée',
-    it: 'Discesa con impianto',
-    es: 'Descenso en remonte',
-  },
+/** The metrics of the purposes in the order every list shows them. */
+function metricsFor<P extends Purpose>(...accepted: P[]): readonly MetricFor<P>[] {
+  return usageMetrics
+    .filter(({ purposes }) => purposes.some(purpose => (accepted as readonly Purpose[]).includes(purpose)))
+    .map(({ key }) => key as MetricFor<P>)
 }
 
-const USAGE_METRIC_KEYS = Object.keys(USAGE_METRIC_LABEL_MAP) as UsageMetricKey[]
+export const counterMetrics = metricsFor('counter')
+export const readingMetrics = metricsFor('counter', 'derived')
+export const intervalMetrics = metricsFor('interval')
+export const rotationMetrics = metricsFor('rotation')
+/** Balances worth entering: elapsed time stays readable, but limits and rates run on moving time. */
+export const balanceMetrics = counterMetrics.filter(metric => (intervalMetrics as readonly string[]).includes(metric))
 
-const DAY_UNIT_LABEL: LocalizedString = {
-  de: 'T',
-  en: 'd',
-  fr: 'j',
-  it: 'g',
-  es: 'd',
+/** Limits recorded on elapsed time count moving time, as in the API. */
+export function limitMetric<M extends string>(metric: M | 'elapsed_time_s'): Exclude<M, 'elapsed_time_s'> {
+  return (metric === 'elapsed_time_s' ? 'moving_time_s' : metric) as Exclude<M, 'elapsed_time_s'>
 }
 
-export function usageMetricLabel(metric: UsageMetricKey): string {
-  return localizeString(USAGE_METRIC_LABEL_MAP[metric])
+const kinds = new Map<string, Definition['kind']>(usageMetrics.map(({ key, kind }) => [key, kind]))
+
+/** Translation keys. Maintenance limits count "uses" instead of activities. */
+export const usageMetricLabels = {
+  distance_m: 'workshop.care.metrics.distance_m',
+  moving_time_s: 'workshop.care.metrics.moving_time_s',
+  elapsed_time_s: 'workshop.care.metrics.elapsed_time_s',
+  elevation_gain_m: 'workshop.care.metrics.elevation_gain_m',
+  elevation_loss_m: 'workshop.care.metrics.elevation_loss_m',
+  activity_count: 'gearPages.metrics.activities',
+  use_days: 'workshop.care.metrics.use_days',
+  elapsed_days: 'workshop.care.metrics.elapsed_days',
+} satisfies Record<UsageMetric, string>
+
+/** The columns in which equipment, parts and rotation members store their totals. */
+const totalColumns = {
+  distance_m: 'total_distance_m',
+  moving_time_s: 'total_moving_time_s',
+  elapsed_time_s: 'total_time_s',
+  elevation_gain_m: 'total_elevation_gain_m',
+  elevation_loss_m: 'total_elevation_loss_m',
+  activity_count: 'total_activities',
+} as const satisfies Record<CounterMetric, string>
+
+type StoredTotals = Partial<Record<(typeof totalColumns)[CounterMetric], number | null>>
+
+export function storedTotal(row: StoredTotals, metric: string): number {
+  return (Object.hasOwn(totalColumns, metric) && row[totalColumns[metric as CounterMetric]]) || 0
 }
 
-export const USAGE_METRIC_LABELS = Object.defineProperties(
-  {} as Record<UsageMetricKey, string>,
-  Object.fromEntries(
-    USAGE_METRIC_KEYS.map(metric => [
-      metric,
-      {
-        enumerable: true,
-        get: () => usageMetricLabel(metric),
-      },
-    ]),
-  ),
-)
-
-function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(localeForLanguage(activeLanguage()), options).format(value)
+export function isWholeMetric(metric: string): boolean {
+  const kind = kinds.get(metric)
+  return kind === 'count' || kind === 'days'
 }
 
-export function formatUsageMetricValue(
+export interface MetricInput {
+  /** Unit of the field in the account's units; a count has none. */
+  unit?: string
+  toDisplay: (value: number) => number
+  fromDisplay: (value: number) => number
+  /** Field text of a stored value, without digits that only come from the conversion. */
+  text: (value: number) => string
+  /** Stored value of the field. The text of a value that is already recorded stands for exactly that value. */
+  value: (text: string, ...recorded: (number | undefined)[]) => number
+}
+
+const same = (value: number) => value
+
+export function metricInput(metric: string, units: UnitSystem): MetricInput {
+  let convert: Pick<MetricInput, 'unit' | 'toDisplay' | 'fromDisplay'>
+  switch (kinds.get(metric)) {
+    case 'distance':
+      convert = {
+        unit: distanceInputUnit(units),
+        toDisplay: value => distanceToDisplayValue(value, units),
+        fromDisplay: value => distanceFromDisplayValue(value, units),
+      }
+      break
+    case 'elevation':
+      convert = {
+        unit: elevationInputUnit(units),
+        toDisplay: value => elevationToDisplayValue(value, units),
+        fromDisplay: value => elevationFromDisplayValue(value, units),
+      }
+      break
+    case 'duration':
+      convert = { unit: 'h', toDisplay: value => value / 3600, fromDisplay: value => value * 3600 }
+      break
+    default:
+      convert = { toDisplay: same, fromDisplay: same }
+  }
+  const text = (value: number) => {
+    const display = convert.toDisplay(value)
+    // Three decimals are a metre or a few seconds; a smaller value keeps its leading digits.
+    return String(Math.abs(display) < 0.1 ? Number(display.toPrecision(3)) : Number(display.toFixed(3)))
+  }
+  return {
+    ...convert,
+    text,
+    value: (input, ...recorded) =>
+      recorded.find(value => value !== undefined && input === text(value)) ?? convert.fromDisplay(Number(input)),
+  }
+}
+
+/** A stored value with all the digits that its field shows, for a text that asks to enter it. */
+export function formatMetricInput(metric: string, value: number, { units, locale }: UnitFormatOptions): string {
+  const { text, unit } = metricInput(metric, units)
+  const amount = formatDisplayNumber(
+    new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }),
+    Number(text(value)),
+  )
+  return unit ? `${amount}\u00a0${unit}` : amount
+}
+
+type TimeUnit = 'second' | 'minute' | 'hour' | 'day'
+
+function formatTime(value: number, unit: TimeUnit, locale: string, decimals = 0) {
+  return formatDisplayNumber(
+    new Intl.NumberFormat(locale, {
+      style: 'unit',
+      unit,
+      unitDisplay: 'short',
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: 1,
+    }),
+    value,
+  )
+}
+
+const tenth = (value: number) => Math.round(value * 10) / 10
+
+function formatUsageDuration(seconds: number, locale: string, fixedHours: boolean) {
+  if (fixedHours) return formatTime(seconds / 3600, 'hour', locale, 1)
+  // Round first, so a value that reaches the next unit is shown in that unit (59.96 s -> 1 min, not 60 sec).
+  if (seconds && tenth(Math.abs(seconds)) < 60) return formatTime(tenth(seconds), 'second', locale)
+  if (tenth(Math.abs(seconds) / 60) < 60) return formatTime(tenth(seconds / 60), 'minute', locale)
+  return formatTime(tenth(seconds / 3600), 'hour', locale)
+}
+
+export function formatUsageMetric(
   metric: string,
   value: number | null | undefined,
-  unitOptions?: UnitFormatOptions,
+  { options }: { options: UnitFormatOptions },
+  /** Keeps durations in hours with one fixed decimal, so values in one column line up. */
+  { fixedHours = false }: { fixedHours?: boolean } = {},
 ): string {
-  if (value == null || Number.isNaN(value)) return '—'
-  switch (metric) {
-    case 'distance_m':
-      if (unitOptions?.units === 'imperial') return formatUnitDistance(value, unitOptions)
-      return `${formatNumber(value / 1000, {
-        minimumFractionDigits: value >= 100000 ? 0 : 1,
-        maximumFractionDigits: value >= 100000 ? 0 : 1,
-      })} km`
-    case 'moving_time_s':
-    case 'elapsed_time_s':
-      return `${formatNumber(Math.round(value / 3600))} h`
-    case 'activity_count':
-      return formatNumber(Math.round(value))
-    case 'elapsed_days':
-      return `${formatNumber(Math.round(value))} ${localizeString(DAY_UNIT_LABEL)}`
-    case 'elevation_gain_m':
-    case 'elevation_loss_m':
-    case 'net_ascent_m':
-    case 'net_descent_m':
-    case 'lift_ascent_m':
-    case 'lift_descent_m':
-      if (unitOptions?.units === 'imperial') return formatUnitElevation(value, unitOptions)
-      return `${formatNumber(Math.round(value))} m`
+  if (value == null || !Number.isFinite(value)) return '—'
+  switch (kinds.get(metric)) {
+    case 'distance':
+      return formatDistance(value, options)
+    case 'elevation':
+      return formatElevation(value, options)
+    case 'duration':
+      return formatUsageDuration(value, options.locale, fixedHours)
+    case 'days':
+      return formatTime(Math.round(value), 'day', options.locale)
     default:
-      return formatNumber(value)
+      return formatDisplayNumber(new Intl.NumberFormat(options.locale), value)
   }
 }

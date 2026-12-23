@@ -3,6 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { createComponent, updateComponent, deleteComponent } from '@/api/gear'
 import type { GearComponent, GearStatus } from '@/api/types'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
+import { useGearSchema } from '@/lib/gearSchema'
+import { componentTypeLabel } from '@/lib/gearSchemaHelpers'
+import { weightText } from '@/lib/technicalUnits'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import ComponentForm, { type ComponentFormData } from './ComponentForm'
 import { ComponentImagesSection } from './GearImages'
@@ -13,16 +17,23 @@ import TransferDialog from './TransferDialog'
 export default function ComponentsList({
   gearId,
   gearType,
+  currency,
   components,
   focusComponentId,
 }: {
   gearId: string
   gearType: string
+  currency?: string
   components: GearComponent[]
   focusComponentId?: string | null
 }) {
-  const { t } = useTranslation()
-  const { formatDistanceCompact, formatElevationGain, formatElevationLoss } = useUnitFormatters()
+  const { t, i18n } = useTranslation()
+  const schema = useGearSchema()
+  const language = supportedLanguageFrom(i18n.language)
+  // Component types from the catalog carry a key; free-text types are shown as entered.
+  const typeLabel = (comp: GearComponent) =>
+    componentTypeLabel(schema, comp.type_key || comp.type, language) ?? comp.type
+  const { options, formatDistanceCompact, formatElevationGain, formatElevationLoss } = useUnitFormatters()
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -86,6 +97,7 @@ export default function ComponentsList({
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 mb-4">
           <ComponentForm
             gearType={gearType}
+            currency={currency}
             onSave={data => addMutation.mutate(data)}
             onCancel={() => setAdding(false)}
             isSaving={addMutation.isPending}
@@ -105,6 +117,7 @@ export default function ComponentsList({
                 <ComponentForm
                   component={comp}
                   gearType={gearType}
+                  currency={currency}
                   onSave={data => editMutation.mutate({ id: comp.id, data })}
                   onCancel={() => setEditingId(null)}
                   isSaving={editMutation.isPending}
@@ -133,18 +146,26 @@ export default function ComponentsList({
                       </div>
                       <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 ml-5 flex flex-wrap gap-x-2 gap-y-0.5">
                         {[
-                          comp.type,
+                          typeLabel(comp),
                           [comp.brand, comp.model].filter(Boolean).join(' '),
-                          formatDistanceCompact(comp.total_distance_m),
+                          comp.total_distance_m < 0 ? '' : formatDistanceCompact(comp.total_distance_m),
                           formatComponentDuration(comp.total_time_s),
                           comp.total_elevation_gain_m > 0 ? formatElevationGain(comp.total_elevation_gain_m) : '',
                           comp.total_elevation_loss_m > 0 ? formatElevationLoss(comp.total_elevation_loss_m) : '',
-                          comp.weight_g != null ? `${comp.weight_g} g` : '',
+                          comp.weight_g != null ? weightText(comp.weight_g, options.units, i18n.language) : '',
                         ]
                           .filter(Boolean)
                           .map((part, index) => (
                             <span key={`${part}-${index}`}>{part}</span>
                           ))}
+                        {/* A negative stored total is not taken over into the history: name it on the row. */}
+                        {comp.total_distance_m < 0 && (
+                          <span className="font-medium text-amber-800 dark:text-amber-200">
+                            {t('gearPages.components.invalidTotal', {
+                              value: formatDistanceCompact(comp.total_distance_m),
+                            })}
+                          </span>
+                        )}
                       </div>
                     </button>
                     <div className="flex items-center gap-2 flex-shrink-0">
@@ -204,7 +225,9 @@ export default function ComponentsList({
 
                   {historyId === comp.id && <ComponentHistoryPanel componentId={comp.id} />}
 
-                  {serviceId === comp.id && <ServiceEventsPanel componentId={comp.id} status={comp.status} />}
+                  {serviceId === comp.id && (
+                    <ServiceEventsPanel componentId={comp.id} status={comp.status} currency={currency} />
+                  )}
                 </div>
               )}
             </div>

@@ -467,10 +467,7 @@ function TaskSettingsForm({ settings, affectedFor, fallbackZone, onSaved }: Sett
   // (another admin saved) replaces the draft only while it has no edits.
   const [base, setBase] = useState<TaskSettings>(settings)
   const [saving, setSaving] = useState(false)
-  const zones = useMemo(() => {
-    const all = supportedTimeZones()
-    return all.includes(draft['tasks.timezone']) ? all : [draft['tasks.timezone'], ...all]
-  }, [draft['tasks.timezone']])
+  const zones = useMemo(() => supportedTimeZones(draft['tasks.timezone']), [draft['tasks.timezone']])
 
   if (!sameSettings(settings, base)) {
     setBase(settings)

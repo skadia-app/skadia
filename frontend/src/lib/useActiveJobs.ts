@@ -13,6 +13,7 @@ import {
 } from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 import { authSession } from './authSession'
+import { invalidateGearReads } from '@/lib/queryKeys'
 
 export type { ActiveJob }
 
@@ -111,14 +112,10 @@ export function invalidateQueriesForCompletedJob(
       'tags',
       'tag-delete-impact',
       'tag-merge-preview',
-      'gear',
-      'gear-list',
-      'gear-detail',
-      'gear-costs',
-      'maintenance-alerts',
     ]) {
       queryClient.invalidateQueries({ queryKey: [key] })
     }
+    invalidateGearReads(queryClient)
     return
   }
 
@@ -183,11 +180,11 @@ export function invalidateQueriesForCompletedJob(
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     if (job.job_type === 'enrichment_backfill') {
       queryClient.invalidateQueries({ queryKey: ['activity'] })
-      queryClient.invalidateQueries({ queryKey: ['gear'] })
+      invalidateGearReads(queryClient)
     }
     if (job.job_type === 'activity_derived_refresh') {
       // Gear assignments are among the derived data this refresh rewrites.
-      queryClient.invalidateQueries({ queryKey: ['gear'] })
+      invalidateGearReads(queryClient)
     }
     if (job.entity_id) {
       invalidateActivityRecomputeQueries(queryClient, job.entity_id)
@@ -210,6 +207,7 @@ export function invalidateQueriesForCompletedJob(
 
   if (job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import') {
     queryClient.invalidateQueries({ queryKey: ['activities'] })
+    invalidateGearReads(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     return
@@ -231,7 +229,7 @@ export function invalidateQueriesForCompletedJob(
   if (job.job_type === 'data_import') {
     queryClient.invalidateQueries({ queryKey: ['activities'] })
     queryClient.invalidateQueries({ queryKey: ['tags'] })
-    queryClient.invalidateQueries({ queryKey: ['gear'] })
+    invalidateGearReads(queryClient)
     queryClient.invalidateQueries({ queryKey: ['segments'] })
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
