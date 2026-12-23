@@ -89,6 +89,7 @@ var activityStores = map[string]struct {
 	"best_efforts":                         {derivedByQueue, "best efforts (recomputeBestEffortsAndRunningForm)"},
 	"enrichment_errors":                    {notDerived, "enrichment error log"},
 	"fusion_candidates":                    {derivedFromGeometry, "time overlap and field richness of two recordings"},
+	"fusion_pair_checks":                   {derivedFromGeometry, "pairs compared for fusion_candidates, keyed by a fingerprint of their inputs"},
 	"heatmap_lines":                        {derivedFromGeometry, "heatmap of the route geometry"},
 	"heatmap_points":                       {derivedFromGeometry, "heatmap of the route geometry"},
 	"import_log":                           {notDerived, "import bookkeeping"},
