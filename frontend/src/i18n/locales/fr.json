@@ -6561,6 +6561,100 @@
     }
   },
   "workshop": {
+    "apply": {
+      "template": "Modèle",
+      "changed": "Le modèle a changé. Utiliser la version affichée.",
+      "confirmChanged": "Confirme plus haut que la version affichée du modèle s’applique.",
+      "clear": "Désélectionner toutes les sous-pièces",
+      "consume": "Éliminer l’ancien remplissage {{name}}",
+      "createAssembly": "Créer un ensemble",
+      "createGear": "Créer un équipement",
+      "current": "Valeur actuelle de {{name}}",
+      "defaults": "Valeurs par défaut pour {{name}}",
+      "excluded": "Exclu par ces réglages",
+      "existing": "Utiliser une pièce existante",
+      "incompatible": "Garde la règle actuelle ou ignore cette modification pour préserver l’historique.",
+      "keep": "Conserver",
+      "match": "Quelle tâche correspond à {{name}} ?",
+      "measurements": "Utiliser les définitions de mesure",
+      "new": "Créer",
+      "newTask": "Créer une tâche distincte",
+      "none": "Ne pas copier",
+      "omitted": "Ces champs sont incompatibles ou ces tâches n’ont pas de récurrence valide. {{names}}",
+      "optional": "Facultatif",
+      "part": "Choisir une pièce",
+      "performed": "Tâches effectuées",
+      "positionsHelp": "Pour un nouvel équipement, les emplacements fixes sont présélectionnés comme nouvelles pièces. Ignore ce qui n’est pas monté. Les pièces déjà montées restent en place sauf modification de ta part.",
+      "prior": "Pièce précédente · {{name}}",
+      "replace": "Remplacer la règle de {{name}} et vérifier le nouvel état.",
+      "resolve": "Choisir une valeur…",
+      "since": "Poursuivre le suivi depuis le {{time}}",
+      "skip": "Ignorer",
+      "start": "Début au montage · {{time}}",
+      "store": "Ranger {{name}} avec ses pièces montées",
+      "takeField": "Copier {{name}} depuis la pièce précédente",
+      "target": "Appliquer à",
+      "templateFields": "Utiliser les données techniques du modèle",
+      "templateTasks": "Utiliser les règles d’entretien du modèle",
+      "typeTasks": "Utiliser les règles d’entretien du type de pièce",
+      "unchanged": "Aucune modification sélectionnée.",
+      "use": "Reprendre « {{name}} » depuis",
+      "workHelp": "Seuls les intervalles sélectionnés redémarrent avec cette intervention.",
+      "errors": {
+        "time": "Choisis une heure de montage valide.",
+        "target": "Choisis une destination compatible.",
+        "name": "Nomme chaque nouvel élément.",
+        "orphan": "Choisis l’ensemble ou désélectionne ses pièces.",
+        "occupied": "Ces pièces ont besoin du même emplacement. Gardes-en une.",
+        "part": "Choisis une pièce disponible pour chaque position.",
+        "excluded": "Une pièce sélectionnée est incompatible avec les données du modèle.",
+        "cycle": "Supprime la référence circulaire du modèle.",
+        "defaults": "Résous les conflits de valeurs et confirme les remplacements de règles.",
+        "history": "Recharge les détails des éléments sélectionnés.",
+        "volume": "Saisis le nouveau volume de remplissage.",
+        "fill": "Confirme que tout est remonté.",
+        "store": "Confirme le sort de la pièce précédente.",
+        "missing": "Le modèle n’est plus disponible. Choisis-en un autre.",
+        "speed": "Les nombres de vitesses diffèrent.",
+        "multiple": "Plusieurs pièces occupent cette position. Remplace-les séparément dans l’atelier.",
+        "open": "Referme l’ensemble ou élimine le remplissage avant de laisser une position obligatoire vide."
+      },
+      "takeAll_one": "Reprendre l’emplacement libre",
+      "takeAll_other": "Reprendre les {{count}} emplacements libres",
+      "chooseSource": "Choisir une source…",
+      "unplaced_one": "Pièce montée sans position, peut-être ici : {{names}}",
+      "unplaced_other": "Pièces montées sans position, peut-être ici : {{names}}",
+      "nested": "Pièce montée via un ensemble : {{names}}",
+      "inAssembly": "{{part}} ({{assembly}})",
+      "lastDone": "« {{name}} » effectué la dernière fois le (facultatif)",
+      "newPart": "Nouvelle pièce",
+      "defaultsNew": "Valeurs par défaut pour la nouvelle pièce",
+      "continues": "Continue sans changement.",
+      "restarts": "Redémarre avec cette intervention.",
+      "completes": "Est terminée avec cette intervention.",
+      "rival": "« {{name}} » a besoin du même emplacement.",
+      "goTo": "Aller à {{name}}",
+      "leaveOut": "Omettre {{name}}",
+      "summary": {
+        "title": "Résultat",
+        "nothing": "Aucune pièce ne sera créée ainsi. Choisis aux positions ce qu’il faut ajouter.",
+        "new_one": "{{count}} nouvelle pièce",
+        "new_other": "{{count}} nouvelles pièces",
+        "replaced": "Remplacé : {{names}}",
+        "swap": "{{position}} : {{after}} au lieu de {{before}}",
+        "removed": "Sera démonté : {{names}}",
+        "fromStock": "Depuis le stock : {{names}}",
+        "undecided": "Encore à choisir : {{names}}",
+        "open": "Reste libre : {{names}}",
+        "replacedCount_one": "{{count}} remplacée",
+        "replacedCount_other": "{{count}} remplacées",
+        "kept_one": "{{count}} inchangée",
+        "kept_other": "{{count}} inchangées"
+      },
+      "details": "Détails de la pièce",
+      "children": "Sous-pièces",
+      "childrenNone": "Aucune sélectionnée"
+    },
     "shell": {
       "mounts": "Périodes de montage modifiées",
       "cancelLater": "Tu pourras annuler la modification plus tard dans l’historique."
@@ -6925,6 +7019,7 @@
       "freePositions": "Positions libres conservées dans le modèle : {{positions}}"
     },
     "costs": {
+      "title": "Coûts",
       "actions": {
         "changeSplit": "Modifier la répartition"
       },
@@ -7001,6 +7096,8 @@
         "loadFailed": "Les documents disponibles n’ont pas pu être chargés.",
         "downloading": "Téléchargement…",
         "downloadFailed": "Le justificatif n’a pas pu être téléchargé.",
+        "evidenceOnly": "Ce lien justifie une écriture existante sans ajouter de dépense.",
+        "requiresSplit": "Utilise une répartition pour rapprocher les montants comptabilisés sur ce justificatif.",
         "split": "Justificatif réparti",
         "deleted": "Justificatif supprimé",
         "unnamed": "Justificatif sans nom"
@@ -7010,9 +7107,17 @@
         "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé."
       },
       "decisions": {
+        "title": "Décider du sort de chaque écriture",
         "loading": "Chargement des écritures liées…",
+        "loadFailed": "Les écritures n’ont pas pu être chargées.",
+        "choose": "Conserver ou contrepasser ?",
         "keep": "Conserver l’écriture",
-        "reverse": "Contrepasser l’écriture"
+        "reverse": "Contrepasser l’écriture",
+        "receiptsPreserved": "Les justificatifs restent disponibles quel que soit ton choix.",
+        "reverseHelp": "La contrepassation retire le montant des totaux et conserve les justificatifs.",
+        "duplicate": "Écriture correspondante",
+        "duplicateHelp": "Confirme que les deux écritures décrivent la même dépense. L’écriture conservée garde les justificatifs des deux.",
+        "assemblyCost": "Cette écriture se rapporte à une intervention créée par l’opération sur l’ensemble."
       },
       "impact": {
         "title": "Effets sur les coûts"
@@ -7024,7 +7129,10 @@
         "receipt": "Choisis le justificatif.",
         "receiptUsed": "Ce justificatif appartient déjà à une autre écriture. Répartis-le ou choisis-en un autre.",
         "splitRest": "Il reste {{amount}} à répartir sur ce justificatif. Le montant ne peut pas être plus élevé et doit être dans la même devise.",
-        "splitUnpriced": "Un justificatif réparti ne convient qu’à une écriture avec montant. Indique le montant ou désélectionne le justificatif."
+        "splitUnpriced": "Un justificatif réparti ne convient qu’à une écriture avec montant. Indique le montant ou désélectionne le justificatif.",
+        "receiptCurrency": "Le montant du justificatif n’a pas de devise.",
+        "posting": "Choisis l’écriture.",
+        "linked": "Le justificatif appartient déjà à cette écriture."
       }
     },
     "rotation": {
@@ -7193,6 +7301,9 @@
         "activity_count_other": "{{value}} utilisations",
         "elapsed_days_one": "{{value}} jour",
         "elapsed_days_other": "{{value}} jours"
+      },
+      "problems": {
+        "costs": "Complète les informations sur les coûts."
       }
     },
     "editor": {
@@ -7246,6 +7357,34 @@
       "used": "D’occasion",
       "volume": "Volume",
       "errors": {
+        "time": "Choisis une heure valide.",
+        "source": "Sélectionne la pièce d’origine.",
+        "type": "Choisis un type de pièce.",
+        "name": "Saisis un nom.",
+        "parent": "Choisis un emplacement compatible.",
+        "slot": "Choisis une position adaptée au montage.",
+        "occupied": "Cette position est occupée. Remplace la pièce qui y est montée ou choisis une autre position.",
+        "unavailable": "Cette action est indisponible pour cette pièce à l’heure choisie.",
+        "volume": "Saisis un volume positif.",
+        "fillChoice": "Indique quoi faire du liquide.",
+        "count": "Saisis un entier positif inférieur à la taille du jeu.",
+        "replaceSet": "Choisis « Remplacer le jeu complet » pour tout changer.",
+        "unknownSize": "Confirme le remplacement partiel du jeu.",
+        "setup": "Confirme la modification du montage.",
+        "closure": "Confirme que tout est remonté.",
+        "share": "Vérifie la part depuis le montage et la valeur initiale.",
+        "field": "Complète le champ personnalisé ou supprime-le.",
+        "history": "Recharge la fiche avant de la modifier.",
+        "codes": "Vérifie l’EAN/GTIN et la référence.",
+        "links": "Vérifie les liens : uniquement des adresses http ou https complètes.",
+        "excluded": "Cette configuration n’a pas de place pour la pièce. Modifie d’abord l’équipement ou l’ensemble.",
+        "misfit": "La nouvelle pièce ne convient pas à la position de {{name}}. Choisis une pièce adaptée.",
+        "replacement": "La pièce de rechange n’est pas disponible au moment choisi ou ne convient pas ici. Choisis-en une autre.",
+        "exchange": "{{name}} ne convient pas à la position de {{other}}. Choisis une autre destination.",
+        "departure": "Choisis la position où monter {{name}}.",
+        "departureOccupied": "{{other}} y est déjà monté. Choisis une autre position pour {{name}}.",
+        "loading": "Les données pour le moment choisi ne sont pas encore chargées.",
+        "unchanged": "Modifie d’abord une information.",
         "above": "Règle d’abord les points indiqués plus haut dans le formulaire."
       },
       "refresh": "Annuler les modifications et charger les données à cette date",
@@ -7552,6 +7691,11 @@
         "install": "Monter : {{type}}",
         "pour": "Remplir avec : {{type}}"
       },
+      "noDocuments": "Aucun document",
+      "downloadDocument": "Télécharger {{name}}",
+      "downloadFailed": "Le document n’a pas pu être téléchargé.",
+      "attachDocument": "Ajouter un document",
+      "uploadFailed": "Le document n’a pas pu être envoyé.",
       "noEvidence": "Aucune activité correspondante",
       "evidenceCount_one": "{{count}} activité trouvée",
       "evidenceCount_other": "{{count}} activités trouvées",
@@ -7566,6 +7710,9 @@
       "coveredByOpening": "Inclus dans la valeur initiale",
       "countedAtFirstActivity": "Ouvrir le premier tronçon comptabilisé",
       "overrides": "Corrections d’attribution",
+      "fill": {
+        "initialUnknown": "Inconnu"
+      },
       "timeline": {
         "title": "Chronologie des montages",
         "chart": "Chronologie",
@@ -7594,6 +7741,14 @@
         "earlier": "{{date}} ou avant",
         "barMeaning": "Les barres indiquent la durée de montage d’une pièce. Le temps de déplacement et la distance viennent de tes activités.",
         "legendOpen": "Début ou fin ouverts"
+      },
+      "attach": {
+        "help": "Choisis une pièce en stock à fixer sur {{name}}. Tu définis la position et la date à l’étape suivante.",
+        "part": "Pièce en stock",
+        "none": "Aucune pièce adaptée en stock.",
+        "choose": "Choisis une pièce du stock.",
+        "next": "Suivant",
+        "fromStock": "Monter une pièce du stock"
       },
       "age": {
         "label": "Âge : {{age}}",
@@ -7627,7 +7782,9 @@
         "rear": "{{part}} arrière",
         "unknown": "Position inconnue"
       },
-      "unknownType": "Type de pièce inconnu"
+      "unknownType": "Type de pièce inconnu",
+      "deleteDocument": "Supprimer {{name}}",
+      "deleteDocumentFailed": "Le document n’a pas pu être supprimé."
     },
     "header": {
       "today": "Aujourd’hui",
@@ -7688,6 +7845,13 @@
       "status": {
         "stays_one": "{{count}} pièce reste montée.",
         "stays_other": "{{count}} pièces restent montées."
+      },
+      "opening": {
+        "title": "Valeurs initiales",
+        "help": "Saisis l’utilisation cumulée jusqu’à la date sélectionnée. Laisse un champ vide pour conserver sa valeur.",
+        "estimated": "Estimation : {{metric}}",
+        "existing": "Valeur initiale précédente {{value}} · {{date}}",
+        "recorded": "Les valeurs initiales enregistrées se modifient dans l’historique."
       },
       "zone": {
         "effect": "Les moments enregistrés restent les mêmes, mais leur jour de calendrier peut se décaler. Les plans d’entretien existants gardent leur fuseau horaire."

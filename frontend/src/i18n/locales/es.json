@@ -6561,6 +6561,100 @@
     }
   },
   "workshop": {
+    "apply": {
+      "template": "Plantilla",
+      "changed": "La plantilla ha cambiado. Usar la versión mostrada.",
+      "confirmChanged": "Confirma arriba que se usa la versión mostrada de la plantilla.",
+      "clear": "Deseleccionar todas las subpiezas",
+      "consume": "Desechar el relleno anterior de {{name}}",
+      "createAssembly": "Crear conjunto",
+      "createGear": "Crear equipamiento",
+      "current": "Valor actual de {{name}}",
+      "defaults": "Valores predeterminados para {{name}}",
+      "excluded": "Excluido por estos ajustes",
+      "existing": "Usar pieza existente",
+      "incompatible": "Mantén la regla actual u omite este cambio para conservar el historial.",
+      "keep": "Mantener",
+      "match": "¿Qué tarea corresponde a {{name}}?",
+      "measurements": "Usar definiciones de medición",
+      "new": "Crear",
+      "newTask": "Crear una tarea aparte",
+      "none": "No copiar",
+      "omitted": "Estos campos no son compatibles o las tareas no tienen una repetición válida. {{names}}",
+      "optional": "Opcional",
+      "part": "Elegir una pieza",
+      "performed": "Tareas realizadas",
+      "positionsHelp": "En un equipamiento nuevo, las posiciones fijas aparecen preseleccionadas como piezas nuevas. Omite lo que no esté montado. Las piezas ya montadas se mantienen salvo que las cambies.",
+      "prior": "Pieza anterior · {{name}}",
+      "replace": "Sustituir la regla de {{name}} y revisar el estado recalculado.",
+      "resolve": "Elegir un valor…",
+      "since": "Continuar contando desde {{time}}",
+      "skip": "Omitir",
+      "start": "Inicio en el montaje · {{time}}",
+      "store": "Guardar {{name}} con sus piezas montadas",
+      "takeField": "Copiar {{name}} de la pieza anterior",
+      "target": "Aplicar a",
+      "templateFields": "Usar los datos técnicos de la plantilla",
+      "templateTasks": "Usar las reglas de mantenimiento de la plantilla",
+      "typeTasks": "Usar las reglas de mantenimiento del tipo de pieza",
+      "unchanged": "No hay cambios seleccionados.",
+      "use": "Tomar «{{name}}» de",
+      "workHelp": "Solo los intervalos seleccionados se reinician con este trabajo.",
+      "errors": {
+        "time": "Elige una hora de montaje válida.",
+        "target": "Elige un destino compatible.",
+        "name": "Pon un nombre a cada elemento nuevo.",
+        "orphan": "Elige el conjunto o deselecciona sus piezas.",
+        "occupied": "Estas piezas necesitan el mismo lugar. Conserva una.",
+        "part": "Elige una pieza disponible para cada posición.",
+        "excluded": "Una pieza seleccionada es incompatible con los datos de la plantilla.",
+        "cycle": "Elimina la referencia circular de la plantilla.",
+        "defaults": "Resuelve los valores en conflicto y confirma los cambios de reglas.",
+        "history": "Vuelve a cargar los detalles de los elementos seleccionados.",
+        "volume": "Introduce el nuevo volumen de llenado.",
+        "fill": "Confirma que todo vuelve a estar montado.",
+        "store": "Confirma qué hacer con la pieza anterior.",
+        "missing": "La plantilla ya no está disponible. Elige otra.",
+        "speed": "El número de velocidades no coincide.",
+        "multiple": "Varias piezas comparten esta posición. Sustitúyelas por separado en el taller.",
+        "open": "Cierra el conjunto o desecha el relleno antes de dejar vacía una posición obligatoria."
+      },
+      "takeAll_one": "Tomar la posición libre",
+      "takeAll_other": "Tomar las {{count}} posiciones libres",
+      "chooseSource": "Elegir un origen…",
+      "unplaced_one": "Pieza montada sin posición, quizá aquí: {{names}}",
+      "unplaced_other": "Piezas montadas sin posición, quizá aquí: {{names}}",
+      "nested": "Pieza montada mediante un conjunto: {{names}}",
+      "inAssembly": "{{part}} ({{assembly}})",
+      "lastDone": "«{{name}}» realizado por última vez el (opcional)",
+      "newPart": "Pieza nueva",
+      "defaultsNew": "Valores predeterminados para la pieza nueva",
+      "continues": "Continúa sin cambios.",
+      "restarts": "Se reinicia con este trabajo.",
+      "completes": "Queda terminada con este trabajo.",
+      "rival": "«{{name}}» necesita el mismo lugar.",
+      "goTo": "Ir a {{name}}",
+      "leaveOut": "Omitir {{name}}",
+      "summary": {
+        "title": "Resultado",
+        "nothing": "Así no se crea ninguna pieza. Elige en las posiciones qué añadir.",
+        "new_one": "{{count}} pieza nueva",
+        "new_other": "{{count}} piezas nuevas",
+        "replaced": "Sustituido: {{names}}",
+        "swap": "{{position}}: {{after}} en lugar de {{before}}",
+        "removed": "Se desmontará: {{names}}",
+        "fromStock": "Del inventario: {{names}}",
+        "undecided": "Por elegir: {{names}}",
+        "open": "Queda libre: {{names}}",
+        "replacedCount_one": "{{count}} sustituida",
+        "replacedCount_other": "{{count}} sustituidas",
+        "kept_one": "{{count}} sin cambios",
+        "kept_other": "{{count}} sin cambios"
+      },
+      "details": "Datos de la pieza",
+      "children": "Piezas interiores",
+      "childrenNone": "Ninguna seleccionada"
+    },
     "shell": {
       "mounts": "Periodos de montaje modificados",
       "cancelLater": "Puedes anular el cambio más tarde en el historial."
@@ -6925,6 +7019,7 @@
       "freePositions": "Posiciones libres que conserva la plantilla: {{positions}}"
     },
     "costs": {
+      "title": "Costes",
       "actions": {
         "changeSplit": "Cambiar la división"
       },
@@ -7001,6 +7096,8 @@
         "loadFailed": "No se han podido cargar los documentos disponibles.",
         "downloading": "Descargando…",
         "downloadFailed": "No se ha podido descargar el justificante.",
+        "evidenceOnly": "Este vínculo justifica un apunte existente sin añadir un gasto.",
+        "requiresSplit": "Divide el justificante para cuadrar los distintos importes registrados.",
         "split": "Justificante dividido",
         "deleted": "Justificante eliminado",
         "unnamed": "Justificante sin nombre"
@@ -7010,9 +7107,17 @@
         "restFailed": "No se pudo comprobar si el justificante está registrado por completo."
       },
       "decisions": {
+        "title": "Decidir qué hacer con cada apunte",
         "loading": "Cargando los apuntes vinculados…",
+        "loadFailed": "No se pudieron cargar los apuntes.",
+        "choose": "¿Conservar o anular?",
         "keep": "Conservar apunte",
-        "reverse": "Anular apunte"
+        "reverse": "Anular apunte",
+        "receiptsPreserved": "Los justificantes se conservan con cualquier elección.",
+        "reverseHelp": "La anulación retira el importe de los totales y conserva los justificantes.",
+        "duplicate": "Apunte coincidente",
+        "duplicateHelp": "Confirma que ambos apuntes corresponden al mismo gasto. El apunte conservado mantiene los justificantes de los dos.",
+        "assemblyCost": "Este apunte se refiere a un trabajo generado por la operación del conjunto."
       },
       "impact": {
         "title": "Efectos sobre los costes"
@@ -7024,7 +7129,10 @@
         "receipt": "Elige el justificante.",
         "receiptUsed": "Este justificante ya pertenece a otro apunte. Divídelo o elige otro.",
         "splitRest": "Del justificante dividido quedan {{amount}}. El importe no puede ser mayor y debe estar en la misma moneda.",
-        "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante."
+        "splitUnpriced": "Un justificante dividido solo sirve para un apunte con importe. Indica el importe o quita la selección del justificante.",
+        "receiptCurrency": "El importe del justificante no tiene moneda.",
+        "posting": "Elige el apunte.",
+        "linked": "El justificante ya pertenece a este apunte."
       }
     },
     "rotation": {
@@ -7193,6 +7301,9 @@
         "activity_count_other": "{{value}} usos",
         "elapsed_days_one": "{{value}} día",
         "elapsed_days_other": "{{value}} días"
+      },
+      "problems": {
+        "costs": "Completa los datos de los costes."
       }
     },
     "editor": {
@@ -7246,6 +7357,34 @@
       "used": "Usada",
       "volume": "Volumen",
       "errors": {
+        "time": "Elige una hora válida.",
+        "source": "Elige la pieza original.",
+        "type": "Elige un tipo de pieza.",
+        "name": "Escribe un nombre.",
+        "parent": "Elige un lugar de montaje compatible.",
+        "slot": "Elige una posición adecuada para el montaje.",
+        "occupied": "Posición ocupada. Cambia la pieza montada allí o elige otra posición.",
+        "unavailable": "Esta acción no está disponible para la pieza en ese momento.",
+        "volume": "Indica un volumen positivo.",
+        "fillChoice": "Elige qué hacer con el líquido.",
+        "count": "Indica un entero positivo menor que el tamaño del juego.",
+        "replaceSet": "Elige « Cambiar el juego completo » para cambiarlos todos.",
+        "unknownSize": "Confirma la sustitución parcial del juego.",
+        "setup": "Confirma el cambio de montaje.",
+        "closure": "Confirma que todo vuelve a estar montado.",
+        "share": "Comprueba la parte desde el montaje y el valor inicial.",
+        "field": "Completa o elimina el campo personalizado.",
+        "history": "Vuelve a cargar los datos antes de editar.",
+        "codes": "Revisa el EAN/GTIN y la referencia.",
+        "links": "Revisa los enlaces: solo direcciones http o https completas.",
+        "excluded": "Esta configuración no tiene sitio para la pieza. Cambia primero el equipamiento o el conjunto.",
+        "misfit": "La pieza nueva no encaja en la posición de {{name}}. Elige una que encaje.",
+        "replacement": "El repuesto no está disponible en el momento elegido o no encaja aquí. Elige otro.",
+        "exchange": "{{name}} no encaja en la posición de {{other}}. Elige otro destino.",
+        "departure": "Elige la posición en la que montar {{name}}.",
+        "departureOccupied": "{{other}} ya ocupa esa posición. Elige otra para {{name}}.",
+        "loading": "Los datos del momento elegido aún no se han cargado.",
+        "unchanged": "Cambia primero algún dato.",
         "above": "Resuelve primero los avisos de más arriba en el formulario."
       },
       "refresh": "Descartar cambios y cargar los datos de este momento",
@@ -7552,6 +7691,11 @@
         "install": "Montar: {{type}}",
         "pour": "Llenar con: {{type}}"
       },
+      "noDocuments": "No hay documentos",
+      "downloadDocument": "Descargar {{name}}",
+      "downloadFailed": "No se pudo descargar el documento.",
+      "attachDocument": "Añadir documento",
+      "uploadFailed": "No se pudo subir el documento.",
       "noEvidence": "No hay actividades coincidentes",
       "evidenceCount_one": "{{count}} actividad encontrada",
       "evidenceCount_other": "{{count}} actividades encontradas",
@@ -7566,6 +7710,9 @@
       "coveredByOpening": "Incluido en el valor inicial",
       "countedAtFirstActivity": "Abrir el primer tramo contabilizado",
       "overrides": "Correcciones de asignación",
+      "fill": {
+        "initialUnknown": "Desconocido"
+      },
       "timeline": {
         "title": "Cronología de montaje",
         "chart": "Cronología",
@@ -7594,6 +7741,14 @@
         "earlier": "{{date}} o antes",
         "barMeaning": "Las barras muestran cuánto tiempo estuvo montada una pieza. El tiempo en movimiento y la distancia proceden de tus actividades.",
         "legendOpen": "Inicio o fin abiertos"
+      },
+      "attach": {
+        "help": "Elige una pieza almacenada para montarla en {{name}}. La posición y el momento los defines en el siguiente paso.",
+        "part": "Pieza almacenada",
+        "none": "No hay ninguna pieza adecuada en el almacén.",
+        "choose": "Elige una pieza del almacén.",
+        "next": "Siguiente",
+        "fromStock": "Montar una pieza del almacén"
       },
       "age": {
         "label": "Antigüedad: {{age}}",
@@ -7627,7 +7782,9 @@
         "rear": "{{part}}, detrás",
         "unknown": "Posición desconocida"
       },
-      "unknownType": "Tipo de pieza desconocido"
+      "unknownType": "Tipo de pieza desconocido",
+      "deleteDocument": "Eliminar {{name}}",
+      "deleteDocumentFailed": "No se pudo eliminar el documento."
     },
     "header": {
       "today": "Hoy",
@@ -7688,6 +7845,13 @@
       "status": {
         "stays_one": "{{count}} pieza sigue montada.",
         "stays_other": "{{count}} piezas siguen montadas."
+      },
+      "opening": {
+        "title": "Valores iniciales",
+        "help": "Introduce el uso acumulado hasta el momento seleccionado. Deja un campo en blanco para mantener su valor.",
+        "estimated": "Valor estimado: {{metric}}",
+        "existing": "Valor anterior {{value}} · {{date}}",
+        "recorded": "Los valores iniciales registrados se modifican en el historial."
       },
       "zone": {
         "effect": "Los momentos registrados no cambian, pero su día del calendario puede desplazarse. Los planes de mantenimiento existentes conservan su zona horaria."

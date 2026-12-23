@@ -1,0 +1,108 @@
+import { useTranslation } from 'react-i18next'
+import type { WorkshopRow } from '@/api/workshop'
+import type { EffectiveGearSchema } from '@/lib/gearSchema'
+import type { WorkshopSlot } from '@/lib/generatedGearSchema'
+import { secondaryClass } from '../controls'
+import { nameOf } from '../rows'
+import { SelectField, useSlotTitle } from './fields'
+import { canReplace } from './placement'
+import { allowsIntent } from './plan'
+import type { Position } from './positions'
+
+/** A position in a list. One that is taken names the part there and cannot be chosen. */
+export function PositionOption({ value, label, occupant }: { value: string; label: string; occupant?: WorkshopRow }) {
+  const { t } = useTranslation()
+  return (
+    <option value={value} disabled={!!occupant}>
+      {occupant
+        ? t('workshop.editor.occupiedBy', {
+            position: label,
+            // A new part that takes the position may still be without a name.
+            name: nameOf(occupant) || t('workshop.editor.replacement'),
+          })
+        : label}
+    </option>
+  )
+}
+
+/** Chooses one of the positions a part fits on its holder. */
+export function PositionSelect({
+  schema,
+  holder,
+  positions,
+  value,
+  onChange,
+}: {
+  schema: EffectiveGearSchema
+  holder?: WorkshopRow
+  positions: readonly Position[]
+  value: string
+  onChange: (slot: string) => void
+}) {
+  const { t } = useTranslation()
+  const title = useSlotTitle(schema)
+  return (
+    <SelectField label={t('workshop.editor.slot')} value={value} onChange={onChange}>
+      <option disabled value="">
+        {t('workshop.editor.choose')}
+      </option>
+      {positions.map(({ slot, occupant }) => (
+        <PositionOption key={slot.key} value={slot.key} label={title(slot, holder)} occupant={occupant} />
+      ))}
+    </SelectField>
+  )
+}
+
+/** Opens the swap of another part, with the part that takes its place if there is one. */
+export type SwapOther = (occupant: WorkshopRow, replacement?: WorkshopRow) => void
+
+/**
+ * Names the parts that hold every position in question, and the ways on: put this part in the place of one of them, or
+ * replace that one instead.
+ */
+export function OccupiedPositions({
+  schema,
+  holder,
+  positions,
+  part,
+  rows,
+  onSwap,
+}: {
+  schema: EffectiveGearSchema
+  holder?: WorkshopRow
+  positions: readonly Position[]
+  /** The recorded part that is without a place. */
+  part?: WorkshopRow
+  rows: readonly WorkshopRow[]
+  onSwap?: SwapOther
+}) {
+  const { t } = useTranslation()
+  const title = useSlotTitle(schema)
+  const label = (slot: WorkshopSlot) => (slot.componentType ? title(slot, holder) : slot.key)
+  return (
+    <div role="alert" tabIndex={-1} data-error="occupied" className="space-y-2 text-sm">
+      <p className="text-rose-700 dark:text-rose-300">{t('workshop.editor.errors.occupied')}</p>
+      <ul className="space-y-2">
+        {positions.map(({ slot, occupant }) =>
+          occupant ? (
+            <li key={slot.key} className="space-y-1">
+              <p>{t('workshop.editor.occupiedBy', { position: label(slot), name: nameOf(occupant) })}</p>
+              {onSwap && allowsIntent(schema, occupant, 'swap') && (
+                <div className="flex flex-wrap gap-2">
+                  {part && canReplace(schema, rows, occupant, part) && (
+                    <button type="button" className={secondaryClass} onClick={() => onSwap(occupant, part)}>
+                      {t('workshop.editor.replaceBy', { old: nameOf(occupant), name: nameOf(part) })}
+                    </button>
+                  )}
+                  <button type="button" className={secondaryClass} onClick={() => onSwap(occupant)}>
+                    {t('workshop.editor.replaceOther', { name: nameOf(occupant) })}
+                  </button>
+                </div>
+              )}
+            </li>
+          ) : null,
+        )}
+      </ul>
+    </div>
+  )
+}

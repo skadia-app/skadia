@@ -6561,6 +6561,100 @@
     }
   },
   "workshop": {
+    "apply": {
+      "template": "Template",
+      "changed": "The template changed. Use the version shown here.",
+      "confirmChanged": "Confirm above that the version of the template shown here applies.",
+      "clear": "Deselect all child parts",
+      "consume": "Discard the old fill in {{name}}",
+      "createAssembly": "Create assembly",
+      "createGear": "Create equipment",
+      "current": "Current value on {{name}}",
+      "defaults": "Defaults for {{name}}",
+      "excluded": "Excluded by these settings",
+      "existing": "Use existing part",
+      "incompatible": "Keep the existing rule or skip this change to preserve the recorded history.",
+      "keep": "Keep",
+      "match": "Which task corresponds to {{name}}?",
+      "measurements": "Use measurement definitions",
+      "new": "Create new",
+      "newTask": "Create a separate task",
+      "none": "Do not copy",
+      "omitted": "Skipped because these fields are incompatible or the tasks do not recur under a valid rule. {{names}}",
+      "optional": "Optional",
+      "part": "Choose a part",
+      "performed": "Tasks completed",
+      "positionsHelp": "For new equipment, the fixed positions start as new parts. Leave out what is not fitted. Parts already installed stay in place unless you change them.",
+      "prior": "Previous part · {{name}}",
+      "replace": "Replace the rule for {{name}} and review the recalculated status.",
+      "resolve": "Choose a value…",
+      "since": "Continue counting from {{time}}",
+      "skip": "Skip",
+      "start": "Start at installation · {{time}}",
+      "store": "Store {{name}} with its attached parts",
+      "takeField": "Copy {{name}} from the previous part",
+      "target": "Apply to",
+      "templateFields": "Use technical details from the template",
+      "templateTasks": "Use maintenance rules from the template",
+      "typeTasks": "Use maintenance rules from the part type",
+      "unchanged": "No changes selected.",
+      "use": "Take “{{name}}” from",
+      "workHelp": "Restart only the selected intervals for this work.",
+      "errors": {
+        "time": "Choose a valid installation time.",
+        "target": "Choose a compatible target.",
+        "name": "Name each new item.",
+        "orphan": "Select the assembly or deselect its child parts.",
+        "occupied": "These parts need the same place. Keep one of them.",
+        "part": "Choose an available part for each position.",
+        "excluded": "A selected part conflicts with the template inputs.",
+        "cycle": "Remove the circular template link.",
+        "defaults": "Resolve the conflicting values and confirm any rule replacements.",
+        "history": "Reload the details of the selected items.",
+        "volume": "Enter the new fill volume.",
+        "fill": "Confirm that everything is put back together.",
+        "store": "Confirm what happens to the previous part.",
+        "missing": "The template is no longer available. Choose another.",
+        "speed": "The number of speeds does not match.",
+        "multiple": "Several parts share this position. Replace them individually in the workshop.",
+        "open": "Close the assembly or discard the fill before leaving a required position empty."
+      },
+      "takeAll_one": "Take the open position",
+      "takeAll_other": "Take all {{count}} open positions",
+      "chooseSource": "Choose a source…",
+      "unplaced_one": "Mounted without a position, possibly here: {{names}}",
+      "unplaced_other": "Mounted without a position, possibly here: {{names}}",
+      "nested": "Mounted through an assembly: {{names}}",
+      "inAssembly": "{{part}} ({{assembly}})",
+      "lastDone": "“{{name}}” last done on (optional)",
+      "newPart": "New part",
+      "defaultsNew": "Defaults for the new part",
+      "continues": "Keeps running unchanged.",
+      "restarts": "Restarts with this work.",
+      "completes": "Is completed with this work.",
+      "rival": "“{{name}}” needs the same place.",
+      "goTo": "Go to {{name}}",
+      "leaveOut": "Leave out {{name}}",
+      "summary": {
+        "title": "Result",
+        "nothing": "No part will be created like this. Choose at the positions what to add.",
+        "new_one": "{{count}} new part",
+        "new_other": "{{count}} new parts",
+        "replaced": "Replaced: {{names}}",
+        "swap": "{{position}}: {{after}} instead of {{before}}",
+        "removed": "Will be removed: {{names}}",
+        "fromStock": "From stock: {{names}}",
+        "undecided": "Still to choose: {{names}}",
+        "open": "Stays empty: {{names}}",
+        "replacedCount_one": "{{count}} replaced",
+        "replacedCount_other": "{{count}} replaced",
+        "kept_one": "{{count}} unchanged",
+        "kept_other": "{{count}} unchanged"
+      },
+      "details": "Part details",
+      "children": "Parts inside",
+      "childrenNone": "None selected"
+    },
     "shell": {
       "mounts": "Changed installation periods",
       "cancelLater": "You can cancel the change later in the history."
@@ -6925,6 +7019,7 @@
       "freePositions": "Free positions the template keeps: {{positions}}"
     },
     "costs": {
+      "title": "Costs",
       "actions": {
         "changeSplit": "Change the split"
       },
@@ -7001,6 +7096,8 @@
         "loadFailed": "Could not load available documents.",
         "downloading": "Downloading…",
         "downloadFailed": "Could not download the receipt.",
+        "evidenceOnly": "This link provides evidence for an existing booking without adding an expense.",
+        "requiresSplit": "Use a split to reconcile multiple booked amounts on this receipt.",
         "split": "Allocated receipt",
         "deleted": "Receipt deleted",
         "unnamed": "Receipt without a name"
@@ -7010,9 +7107,17 @@
         "restFailed": "Could not check whether the receipt is fully booked."
       },
       "decisions": {
+        "title": "Decide what happens to each booking",
         "loading": "Loading linked bookings…",
+        "loadFailed": "The bookings could not be loaded.",
+        "choose": "Keep or reverse?",
         "keep": "Keep booking",
-        "reverse": "Reverse booking"
+        "reverse": "Reverse booking",
+        "receiptsPreserved": "The receipts stay available for all choices.",
+        "reverseHelp": "Reversing removes the amount from totals and preserves the receipts.",
+        "duplicate": "Matching booking",
+        "duplicateHelp": "Confirm that both bookings describe the same expense. The retained booking keeps the evidence from both.",
+        "assemblyCost": "This booking refers to work created by the assembly operation."
       },
       "impact": {
         "title": "Effects on costs"
@@ -7024,7 +7129,10 @@
         "receipt": "Choose the receipt.",
         "receiptUsed": "This receipt already belongs to another booking. Split it or choose a different receipt.",
         "splitRest": "The split receipt has {{amount}} left. The amount cannot be higher and needs the same currency.",
-        "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt."
+        "splitUnpriced": "A split receipt only fits a booking with an amount. Enter the amount or deselect the receipt.",
+        "receiptCurrency": "The amount on the receipt has no currency.",
+        "posting": "Choose the booking.",
+        "linked": "The receipt already belongs to this booking."
       }
     },
     "rotation": {
@@ -7193,6 +7301,9 @@
         "activity_count_other": "{{value}} uses",
         "elapsed_days_one": "{{value}} day",
         "elapsed_days_other": "{{value}} days"
+      },
+      "problems": {
+        "costs": "Complete the cost details."
       }
     },
     "editor": {
@@ -7246,6 +7357,34 @@
       "used": "Used",
       "volume": "Volume",
       "errors": {
+        "time": "Choose a valid time.",
+        "source": "Select the original part.",
+        "type": "Choose a part type.",
+        "name": "Enter a name.",
+        "parent": "Choose a compatible mounting location.",
+        "slot": "Choose a position that fits the setup.",
+        "occupied": "This position is occupied. Swap the part mounted there or choose another position.",
+        "unavailable": "This part is unavailable for this action at the chosen time.",
+        "volume": "Enter a positive volume.",
+        "fillChoice": "Choose what happens to the fill.",
+        "count": "Enter a positive whole number smaller than the set size.",
+        "replaceSet": "Use “Swap entire set” for a complete swap.",
+        "unknownSize": "Confirm that you replaced only part of the set.",
+        "setup": "Confirm the change to the assembly configuration.",
+        "closure": "Confirm that everything is put back together.",
+        "share": "Check the portion since installation against the opening value.",
+        "field": "Complete the custom field or remove it.",
+        "history": "Reload the part details before editing.",
+        "codes": "Check the EAN/GTIN and part number.",
+        "links": "Check the links: only complete http or https addresses.",
+        "excluded": "This setup has no place for the part. Change the configuration of the equipment or assembly first.",
+        "misfit": "The new part does not fit the position of {{name}}. Choose a part that does.",
+        "replacement": "The replacement part is not available at the chosen time or does not fit here. Choose another one.",
+        "exchange": "{{name}} does not fit where {{other}} is mounted. Choose where else it goes.",
+        "departure": "Choose the position where {{name}} gets mounted.",
+        "departureOccupied": "{{other}} is already mounted there. Choose another position for {{name}}.",
+        "loading": "The details for the chosen time have not loaded yet.",
+        "unchanged": "Change something first.",
         "above": "Settle the notes further up in the form first."
       },
       "refresh": "Discard edits and load details for this time",
@@ -7552,6 +7691,11 @@
         "install": "Fit {{type}}",
         "pour": "Fill with {{type}}"
       },
+      "noDocuments": "No documents",
+      "downloadDocument": "Download {{name}}",
+      "downloadFailed": "The document could not be downloaded.",
+      "attachDocument": "Add document",
+      "uploadFailed": "The document could not be uploaded.",
       "noEvidence": "No matching activities",
       "evidenceCount_one": "{{count}} activity found",
       "evidenceCount_other": "{{count}} activities found",
@@ -7566,6 +7710,9 @@
       "coveredByOpening": "Covered by opening balance",
       "countedAtFirstActivity": "Open first counted leg",
       "overrides": "Assignment corrections",
+      "fill": {
+        "initialUnknown": "Unknown"
+      },
       "timeline": {
         "title": "Mounting timeline",
         "chart": "Timeline",
@@ -7594,6 +7741,14 @@
         "earlier": "{{date}} or earlier",
         "barMeaning": "Bars show how long a part was mounted. Moving time and distance come from your activities.",
         "legendOpen": "Start or end open"
+      },
+      "attach": {
+        "help": "Choose a stored part to attach to {{name}}. You set the position and time in the next step.",
+        "part": "Stored part",
+        "none": "No matching part in storage.",
+        "choose": "Choose a part from stock.",
+        "next": "Next",
+        "fromStock": "Fit a part from storage"
       },
       "age": {
         "label": "Age: {{age}}",
@@ -7627,7 +7782,9 @@
         "rear": "{{part}}, rear",
         "unknown": "Unknown position"
       },
-      "unknownType": "Unknown part type"
+      "unknownType": "Unknown part type",
+      "deleteDocument": "Delete {{name}}",
+      "deleteDocumentFailed": "Could not delete the document."
     },
     "header": {
       "today": "Today",
@@ -7688,6 +7845,13 @@
       "status": {
         "stays_one": "{{count}} part stays mounted.",
         "stays_other": "{{count}} parts stay mounted."
+      },
+      "opening": {
+        "title": "Opening balances",
+        "help": "Enter the total usage up to the selected time. Leave a field blank to keep its existing reading.",
+        "estimated": "Estimated: {{metric}}",
+        "existing": "Previous balance {{value}} · {{date}}",
+        "recorded": "Recorded opening balances are changed in the history."
       },
       "zone": {
         "effect": "Recorded times stay the same, but the calendar day they fall on can shift. Existing maintenance plans keep their previous time zone."

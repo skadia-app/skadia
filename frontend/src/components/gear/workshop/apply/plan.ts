@@ -1,0 +1,483 @@
+import type {
+  WorkshopAssemblyAction,
+  WorkshopChange,
+  WorkshopIdentityInput,
+  WorkshopMove,
+  WorkshopRef,
+  WorkshopRow,
+} from '@/api/workshop'
+import { parseDecimal } from '@/lib/decimalInput'
+import { deepEqual } from '@/lib/deepEqual'
+import { withoutEmptyValues } from '@/lib/emptyValue'
+import { schemaAttributeDefaults, holdsParts } from '@/lib/gearSchemaHelpers'
+import { defaultsForType } from '../catalog/defaults'
+import { position, type Slot, type Template } from '../catalog/model'
+import {
+  awaitsSetting,
+  defaultsFor,
+  isType,
+  metadata,
+  parentKey,
+  path,
+  slotAvailability,
+  takesOverIntervals,
+} from '../editor/catalog'
+import { workProblem } from '../editor/workRules'
+import { usable, targetKey } from '../rows'
+import { transfer, type TransferResult } from './transfer'
+import { type Application, type Picks, type PickSlot } from './types'
+
+type ErrorCode =
+  | 'time'
+  | 'target'
+  | 'name'
+  | 'orphan'
+  | 'occupied'
+  | 'part'
+  | 'excluded'
+  | 'cycle'
+  | 'defaults'
+  | 'history'
+  | 'volume'
+  | 'fill'
+  | 'store'
+  | 'missing'
+  | 'speed'
+  | 'multiple'
+  | 'open'
+/** Something that keeps the template from being applied, with the positions it is about. */
+interface PlanProblem {
+  code: ErrorCode
+  nodes: string[]
+}
+export interface Node {
+  id: string
+  /** The position; inside an assembly the side it takes on the equipment, e.g. the front tire. */
+  title: string
+  /** The title with the assembly holding the position, which tells it from the same place on the equipment. */
+  label: string
+  depth: number
+  slot?: Slot
+  template?: Template
+  pick: PickSlot
+  mode: NonNullable<PickSlot['mode']>
+  available: 'offered' | 'optional' | 'excluded'
+  /** A setting the position depends on is still open, so nothing says yet that a part belongs here. */
+  awaitsSetting: boolean
+  occupant?: WorkshopRow
+  /**
+   * Parts mounted on the same owner without a position whose type fits this empty position: one of them may
+   * already be here, so the position is not shown as empty. It stays open until the part is placed.
+   */
+  unplaced: WorkshopRow[]
+  /** Parts mounted on equipment through one of its assemblies at this position, e.g. a tyre on its wheel. */
+  nested: WorkshopRow[]
+  existing?: WorkshopRow
+  candidates: WorkshopRow[]
+  identity?: WorkshopIdentityInput
+  target?: WorkshopRef
+  transfer?: TransferResult
+  fill: boolean
+  /** The position of the equipment that this one inside an assembly takes, e.g. the front tire of the front wheel. */
+  covers?: string
+  /** The position inside a chosen assembly that stands for this one, so that a place is offered only once. */
+  within?: Node
+  /** Whether this position inside an assembly stands for the direct one it covers. */
+  standsIn?: boolean
+  needsClosure?: boolean
+  parent?: Node
+}
+/**
+ * Whether an empty position of a newly created owner starts as a new part: every unconditional or matching position
+ * of the template itself, except alternatives, fillings and positions whose sub-template is unavailable.
+ */
+function required(slot: Slot, depth: number, available: string, fill: boolean, definition?: Template) {
+  return depth === 1 && available === 'offered' && !slot.alternative && !fill && !(slot.template && !definition)
+}
+export function applies(schema: Application['schema'], template: Template, row: WorkshopRow) {
+  if (!usable(row)) return false
+  if (row.target.kind === 'part') return !!template.componentType && isType(schema, row, template.componentType)
+  const gear = schema.gearTypes.find(g => g.key === row.typeKey)
+  return (
+    !!template.gearType &&
+    !!gear &&
+    path(schema.gearTypes, row.typeKey).includes(template.gearType) &&
+    holdsParts(gear.defaultAssignmentRoleKey) &&
+    gear.scope === schema.gearTypes.find(g => g.key === template.gearType)?.scope
+  )
+}
+/**
+ * Whether a position of the template itself stays empty. Inside a chosen assembly this is the position that takes its
+ * place. One that an assembly already fills, like a tyre on its
+ * wheel, is not empty, and one that a part without a position may already fill waits until that part is placed.
+ */
+export function staysEmpty(node: Node) {
+  return (
+    (node.depth === 1 ? !node.within : !!node.standsIn) &&
+    node.mode === 'skip' &&
+    node.available !== 'excluded' &&
+    !node.occupant &&
+    !node.unplaced.length &&
+    !node.nested.length
+  )
+}
+const childId = (parent: string, key: string) => (parent ? parent + '/' : '') + key
+function targetId(ref: WorkshopRef) {
+  return ref.localRef ?? ref.id ?? ''
+}
+export function planApplication(input: Application, picks: Picks) {
+  const { schema, target: root, inventory, template, at, language } = input
+  const nodes: Node[] = []
+  const problems: PlanProblem[] = []
+  const fail = (code: ErrorCode, ...ids: string[]) => {
+    if (!problems.some(p => p.code === code && deepEqual(p.nodes, ids))) problems.push({ code, nodes: ids })
+  }
+  const changes: WorkshopChange[] = [],
+    after: WorkshopChange[] = [],
+    services: WorkshopChange[] = []
+  const moves: WorkshopMove[] = [],
+    actions: WorkshopAssemblyAction[] = []
+  const used = new Set<string>()
+  const taken = new Set(Object.values(picks).flatMap(p => (p.mode === 'existing' && p.id ? [p.id] : [])))
+  const claims = new Map<string, string>()
+  const byParent = new Map<string, WorkshopRow[]>()
+  for (const row of inventory) {
+    const owner = parentKey(row)
+    const children = byParent.get(owner) ?? []
+    children.push(row)
+    byParent.set(owner, children)
+  }
+  const parts = new Map(inventory.filter(row => row.target.kind === 'part').map(row => [row.target.id, row]))
+  // Parts mounted on equipment through an assembly hold the position their assembly projects onto it, if any.
+  function nestedOn(owner: WorkshopRow) {
+    return owner.target.kind === 'gear'
+      ? inventory.filter(r => r.at.gearId === owner.target.id && !!r.at.parentId && !taken.has(r.target.id))
+      : []
+  }
+  const forbidden = new Set<string>()
+  for (let parent = root; parent?.target.kind === 'part' && !forbidden.has(parent.target.id); ) {
+    forbidden.add(parent.target.id)
+    parent = inventory.find(p => p.target.id === parent?.at.parentId)
+  }
+  if (!Number.isFinite(Date.parse(at))) fail('time')
+  if (root && !applies(schema, template, root)) fail('target')
+  function claim(key: string, id: string) {
+    const rival = claims.get(key)
+    if (rival != null && rival !== id) fail('occupied', rival, id)
+    else claims.set(key, id)
+  }
+  function visit(
+    id: string,
+    depth: number,
+    definition?: Template,
+    parent?: Node,
+    slot?: Slot,
+    oldParent?: WorkshopRow,
+  ) {
+    const pick = picks[id] ?? {}
+    const owner = parent?.existing
+    const mounted = owner ? (byParent.get(targetKey(owner.target)) ?? []) : []
+    const prior = oldParent ? (byParent.get(targetKey(oldParent.target)) ?? []) : []
+    const occupants = slot ? mounted.filter(r => r.at.slot === slot.key && !taken.has(r.target.id)) : []
+    const projection = slot && parent?.slot?.projects?.[slot.key]
+    const direct = projection && parent?.parent?.existing
+    const projected = direct ? (byParent.get(targetKey(direct.target)) ?? []).filter(r => r.at.slot === projection) : []
+    const occupant = occupants[0]
+    const below = slot && !occupant && owner ? nestedOn(owner) : []
+    const nested = below.filter(r => r.at.position === slot?.key && !!parts.get(r.at.parentId ?? '')?.at.slot)
+    const fits = (r: WorkshopRow) => !!slot && isType(schema, r, slot.componentType)
+    // Without a position of its own, or inside an assembly without one, a part may be the one meant here.
+    const unplaced =
+      slot && !occupant && !nested.length
+        ? [
+            ...mounted.filter(r => !r.at.slot && !taken.has(r.target.id) && fits(r)),
+            ...below.filter(r => !parts.get(r.at.parentId ?? '')?.at.slot && fits(r)),
+          ]
+        : []
+    const settings = parent?.identity?.attributes ?? {}
+    const available = slot ? slotAvailability(slot, settings) : 'offered'
+    const defaults = slot ? defaultsForType(schema, slot.componentType) : undefined
+    const fill = defaults?.behavior === 'fill'
+    const starts = !root || input.fresh
+    // The same place directly on the equipment, e.g. the front tire next to the one of the front wheel.
+    const outer = projection ? parent?.parent?.template?.slots?.find(s => s.key === projection) : undefined
+    const covers = outer && childId(parent?.parent?.id ?? '', outer.key)
+    // Inside the assembly it starts as the direct position would, unless somebody decided about that one.
+    const inherits =
+      !!slot &&
+      !!outer &&
+      !!covers &&
+      !picks[covers]?.mode &&
+      !unplaced.length &&
+      available !== 'excluded' &&
+      required(
+        { ...slot, alternative: slot.alternative ?? outer.alternative },
+        depth - 1,
+        slotAvailability(outer, parent?.parent?.identity?.attributes ?? {}),
+        fill,
+        definition,
+      )
+    const cover = nodes.find(node => node.covers === id && node.available !== 'excluded')
+    const mode = slot
+      ? (pick.mode ??
+        (occupant
+          ? 'keep'
+          : starts && !cover && (inherits || required(slot, depth, available, fill, definition))
+            ? 'new'
+            : 'skip'))
+      : root
+        ? 'keep'
+        : 'new'
+    const candidates =
+      slot && !fill
+        ? inventory.filter(row => {
+            if (forbidden.has(row.target.id) || row === occupant || !usable(row)) return false
+            if (mounted.includes(row) && row.at.slot === slot.key) return false
+            if (!row.at.free && !mounted.includes(row) && !prior.includes(row) && !projected.includes(row)) return false
+            if (!fits(row) || defaultsFor(schema, row).behavior === 'fill') return false
+            return !definition || applies(schema, definition, row)
+          })
+        : []
+    const existing = !slot
+      ? root
+      : mode === 'keep'
+        ? occupant
+        : mode === 'existing'
+          ? candidates.find(r => r.target.id === pick.id)
+          : undefined
+    const place = outer ?? slot
+    const title = place ? position(place, schema, language) : (root?.name ?? '')
+    const node: Node = {
+      id,
+      title,
+      label: parent?.slot ? `${title} (${parent.title})` : title,
+      depth,
+      slot,
+      parent,
+      template: definition,
+      mode,
+      pick,
+      available,
+      awaitsSetting: !!slot && awaitsSetting(slot, settings),
+      occupant,
+      unplaced,
+      nested,
+      candidates,
+      existing,
+      fill,
+      covers,
+      // Parts that only the direct position can account for keep it, and so does a choice made there.
+      within:
+        mode === 'skip' &&
+        !occupant &&
+        !unplaced.length &&
+        !Object.keys(picks).some(key => key.startsWith(id + '/') && picks[key].mode !== 'skip')
+          ? cover
+          : undefined,
+    }
+    if (node.within) node.within.standsIn = true
+    nodes.push(node)
+    if (mode === 'skip' || mode === 'store') {
+      if (Object.entries(picks).some(([key, p]) => key.startsWith(id + '/') && p.mode !== 'skip')) fail('orphan', id)
+      if (mode === 'store' && occupant) {
+        if (occupants.length > 1) fail('multiple', id)
+        moves.push({ partId: occupant.target.id })
+        if (fill)
+          actions.push({ kind: 'discardFill', partId: occupant.target.id, parentId: occupant.at.parentId ?? '' })
+      }
+      return
+    }
+    if (available === 'excluded') fail('excluded', id)
+    if (mode !== 'new' && !existing) {
+      fail('part', id)
+      return
+    }
+    if (slot?.template && !definition) fail('missing', id)
+    if (existing && !existing.identity) fail('history', id)
+    const typeKey =
+      existing?.typeKey ?? slot?.componentType ?? input.rootType ?? template.componentType ?? template.gearType ?? ''
+    const gear = !slot && !!template.gearType
+    const target: WorkshopRef = existing?.target ?? {
+      kind: gear ? 'gear' : 'part',
+      localRef: slot ? 'templatePart' + nodes.length : 'templateRoot',
+    }
+    node.target = target
+    const partId = targetId(target)
+    const parentId = parent?.target && targetId(parent.target)
+    const uid = target.kind + '/' + partId
+    if (used.has(uid)) fail('part', id)
+    used.add(uid)
+    const current = existing ? metadata(existing) : undefined
+    const base = existing
+      ? (current?.attributes ?? existing.attributes ?? {})
+      : schemaAttributeDefaults(
+          gear ? schema.gearTypes : (schema.componentTypes ?? []),
+          typeKey,
+          gear ? schema.gearAttributeDefaults : schema.componentAttributeDefaults,
+        )
+    const applyDefinition =
+      !slot ||
+      mode !== 'keep' ||
+      Object.keys(picks).some(k => k.startsWith(id + '/') && picks[k].mode !== 'skip') ||
+      !!pick.attributes
+    const initial: WorkshopIdentityInput = {
+      ...current,
+      typeKey,
+      condition: current?.condition ?? 'new',
+      templateKey: applyDefinition ? (definition?.key ?? current?.templateKey) : current?.templateKey,
+      name: (existing?.name ?? pick.name ?? title).trim(),
+      attributes: { ...base, ...pick.attributes },
+    }
+    if (!initial.name) fail('name', id)
+    const source = occupant ?? prior.find(p => p.at.slot === slot?.key)
+    const result = transfer(
+      {
+        ...input,
+        target,
+        identity: initial,
+        existing,
+        slot,
+        template: definition,
+        slotTemplate: parent?.template,
+        source: source !== existing ? source : undefined,
+        copyIntervals: source !== existing && takesOverIntervals(schema, source, typeKey, existing),
+      },
+      pick.decisions,
+    )
+    node.transfer = result
+    const identity = { ...initial, attributes: result.attributes }
+    node.identity = identity
+    if (result.blocked) fail('defaults', id)
+    services.push(...result.changes)
+    const children = existing ? (byParent.get(targetKey(existing.target)) ?? []) : []
+    if (!existing) {
+      changes.push({ kind: 'create', target, at, data: { identity, skipAttributeDefaults: true } })
+    } else if (
+      identity.templateKey !== current?.templateKey ||
+      !deepEqual(withoutEmptyValues(base), identity.attributes) ||
+      (applyDefinition && definition && !deepEqual(existing.identity?.definition.template, definition))
+    ) {
+      const edit = { kind: 'edit', target, at, data: { identity } }
+      // With a previously unconfigured assembly the physical edges can be
+      // assigned names before turning on its slot constraints.
+      const conditional = new Set(definition?.slots?.flatMap(s => s.when?.map(c => c.ref) ?? []))
+      const changed = [...conditional].filter(k => !deepEqual(current?.attributes?.[k], identity.attributes[k]))
+      if (
+        children.length &&
+        definition &&
+        !current?.templateKey &&
+        !definition.slots?.some(s => s.requiresClosed?.length)
+      )
+        after.push(edit)
+      else if (children.length && current?.templateKey && current.templateKey === definition?.key && changed.length) {
+        // Make changing conditions optional for the single atomic set of moves.
+        // This keeps the outgoing and incoming alternatives valid at their own boundaries.
+        const attributes = { ...current.attributes }
+        for (const key of changed) delete attributes[key]
+        changes.push({ ...edit, data: { identity: { ...current, attributes } } })
+        after.push(edit)
+      } else changes.push(edit)
+    }
+    if (parent && parentId && slot) {
+      if (slot.alternative) claim(parentId + '/alternative/' + slot.alternative, id)
+      if (!slot.multiple) {
+        claim(parentId + '/slot/' + slot.key, id)
+        const project = parent.slot?.projects?.[slot.key]
+        if (project && parent.parent?.target) claim(targetId(parent.parent.target) + '/slot/' + project, id)
+      }
+      const expected = slot.speedAttribute && parent.identity?.attributes?.[slot.speedAttribute]
+      const speed = defaultsForType(schema, typeKey).speedAttribute
+      const actual = speed && identity.attributes[speed]
+      if (expected && actual && expected !== actual) fail('speed', id)
+      if (mode !== 'keep') {
+        if (occupants.length > 1) fail('multiple', id)
+        if (occupant) {
+          if (!pick.store) fail('store', id)
+          moves.push({ partId: occupant.target.id })
+          if (fill) actions.push({ kind: 'renewFill', partId: occupant.target.id, parentId, replacementPartId: partId })
+        }
+        moves.push({
+          partId,
+          ...(parent.target?.kind === 'gear' ? { gearId: parentId } : { parentId }),
+          slot: slot.key,
+        })
+        if (fill) {
+          const work: WorkshopAssemblyAction = {
+            kind: 'initialFill',
+            partId,
+            parentId,
+            confirmedClosed: !!pick.closed,
+            volume: parseDecimal(pick.volume),
+            unit: pick.unit ?? 'ml',
+          }
+          // Whether the closed assembly has to be confirmed shows once every move is known.
+          if (workProblem(work)) fail('volume', id)
+          actions.push(work)
+        }
+      }
+    }
+    if (!definition) return
+    for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
+      if (ancestor.template?.key === definition.key) {
+        fail('cycle', id)
+        return
+      }
+    }
+    const held = new Set((existing ? (byParent.get(targetKey(existing.target)) ?? []) : []).map(row => row.at.slot))
+    // Assemblies come first: whether a direct position is needed depends on them. The order of the template stays.
+    const slots = definition.slots ?? []
+    const begin = nodes.length
+    const visited = new Map<Slot, Node[]>()
+    for (const child of [...slots].sort((a, b) => Number(!!b.projects) - Number(!!a.projects))) {
+      // E.g. no cassette on a front wheel, unless one is already there.
+      if (slot?.omits?.includes(child.key) && !held.has(child.key)) continue
+      const nested = child.template ? schema.templates?.find(t => t.key === child.template) : undefined
+      const first = nodes.length
+      visit(childId(id, child.key), depth + 1, nested, node, child, source !== existing ? source : undefined)
+      visited.set(child, nodes.slice(first))
+    }
+    nodes.splice(begin, nodes.length - begin, ...slots.flatMap(child => visited.get(child) ?? []))
+  }
+  visit('', 0, template)
+  const moved = new Set<string>()
+  for (const m of moves) {
+    if (moved.has(m.partId))
+      fail('part', ...nodes.filter(n => n.target && targetId(n.target) === m.partId).map(n => n.id))
+    moved.add(m.partId)
+  }
+  for (const n of nodes) {
+    const existing = n.existing
+    if (!n.fill || !n.slot || !n.parent?.target || !n.target) continue
+    const parentId = targetId(n.parent.target)
+    const before = byParent.get(targetKey({ kind: 'part', id: parentId })) ?? []
+    let changed = false
+    for (const required of n.slot.requiresClosed ?? []) {
+      const prev = before.filter(p => p.at.slot === required)
+      const unmounted = prev.some(p => moved.has(p.target.id))
+      changed ||= unmounted
+      if (prev.some(p => !moved.has(p.target.id)) || moves.some(m => m.parentId === parentId && m.slot === required))
+        continue
+      if (unmounted) fail('open', n.id)
+      else if (n.mode === 'new') n.needsClosure = true
+    }
+    if (existing && n.mode === 'keep' && changed) {
+      n.needsClosure = true
+      actions.push({ kind: 'keepFill', partId: existing.target.id, parentId, confirmedClosed: !!n.pick.closed })
+    }
+    if (n.needsClosure && !n.pick.closed) fail('fill', n.id)
+  }
+  if (moves.length) {
+    const target = nodes.find(n => n.target && targetId(n.target) === moves[0].partId)?.target ?? {
+      kind: 'part',
+      id: moves[0].partId,
+    }
+    changes.push({ kind: 'move', target, at, data: { moves, actions } })
+  }
+  const ordered = [...changes, ...after, ...services]
+  return {
+    nodes,
+    problems,
+    errors: [...new Set(problems.map(problem => problem.code))],
+    changes: problems.length ? [] : ordered,
+  }
+}

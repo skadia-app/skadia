@@ -6561,6 +6561,100 @@
     }
   },
   "workshop": {
+    "apply": {
+      "template": "Modello",
+      "changed": "Il modello è cambiato. Usa la versione visualizzata.",
+      "confirmChanged": "Conferma in alto che vale la versione del modello visualizzata.",
+      "clear": "Deseleziona tutti i sottocomponenti",
+      "consume": "Elimina il riempimento precedente {{name}}",
+      "createAssembly": "Crea gruppo",
+      "createGear": "Crea attrezzatura",
+      "current": "Valore attuale di {{name}}",
+      "defaults": "Valori predefiniti per {{name}}",
+      "excluded": "Escluso da queste impostazioni",
+      "existing": "Usa componente esistente",
+      "incompatible": "Mantieni la regola attuale o ignora questa modifica per conservare la cronologia.",
+      "keep": "Mantieni",
+      "match": "Quale attività corrisponde a {{name}}?",
+      "measurements": "Usa le definizioni delle misure",
+      "new": "Crea nuovo",
+      "newTask": "Crea attività separata",
+      "none": "Non copiare",
+      "omitted": "Questi campi non sono compatibili o le attività non hanno una ricorrenza valida. {{names}}",
+      "optional": "Facoltativo",
+      "part": "Scegli un componente",
+      "performed": "Attività completate",
+      "positionsHelp": "Per una nuova attrezzatura le posizioni fisse sono preselezionate come nuovi componenti. Salta ciò che non è montato. I componenti già montati restano al loro posto salvo modifiche.",
+      "prior": "Componente precedente · {{name}}",
+      "replace": "Sostituisci la regola per {{name}} e verifica lo stato ricalcolato.",
+      "resolve": "Scegli un valore…",
+      "since": "Continua il conteggio da {{time}}",
+      "skip": "Salta",
+      "start": "Inizio al montaggio · {{time}}",
+      "store": "Riponi {{name}} con i sottocomponenti montati",
+      "takeField": "Copia {{name}} dal componente precedente",
+      "target": "Applica a",
+      "templateFields": "Usa i dati tecnici del modello",
+      "templateTasks": "Usa le regole di manutenzione del modello",
+      "typeTasks": "Usa le regole di manutenzione del tipo di componente",
+      "unchanged": "Nessuna modifica selezionata.",
+      "use": "Riprendi «{{name}}» da",
+      "workHelp": "Solo gli intervalli selezionati ripartono con questo intervento.",
+      "errors": {
+        "time": "Scegli un orario di montaggio valido.",
+        "target": "Scegli una destinazione compatibile.",
+        "name": "Assegna un nome a ogni nuovo elemento.",
+        "orphan": "Scegli il gruppo o deseleziona i suoi sottocomponenti.",
+        "occupied": "Questi componenti richiedono lo stesso posto. Tienine uno.",
+        "part": "Scegli un componente disponibile per ogni posizione.",
+        "excluded": "Un componente selezionato non è compatibile con i dati del modello.",
+        "cycle": "Elimina il riferimento circolare del modello.",
+        "defaults": "Risolvi i conflitti di valori e conferma le sostituzioni di regole.",
+        "history": "Ricarica i dettagli degli elementi selezionati.",
+        "volume": "Inserisci il nuovo volume di riempimento.",
+        "fill": "Conferma che tutto è rimontato.",
+        "store": "Conferma la destinazione del componente precedente.",
+        "missing": "Il modello non è più disponibile. Scegline un altro.",
+        "speed": "Il numero di velocità non corrisponde.",
+        "multiple": "Più componenti occupano la stessa posizione. Sostituiscili singolarmente in officina.",
+        "open": "Chiudi il gruppo o elimina il riempimento prima di lasciare vuota una posizione obbligatoria."
+      },
+      "takeAll_one": "Prendi la posizione libera",
+      "takeAll_other": "Prendi tutte le {{count}} posizioni libere",
+      "chooseSource": "Scegli una fonte…",
+      "unplaced_one": "Componente montato senza posizione, forse qui: {{names}}",
+      "unplaced_other": "Componenti montati senza posizione, forse qui: {{names}}",
+      "nested": "Componente montato tramite un gruppo: {{names}}",
+      "inAssembly": "{{part}} ({{assembly}})",
+      "lastDone": "«{{name}}» eseguito l’ultima volta il (facoltativo)",
+      "newPart": "Nuovo componente",
+      "defaultsNew": "Valori predefiniti per il nuovo componente",
+      "continues": "Prosegue invariato.",
+      "restarts": "Riparte con questo intervento.",
+      "completes": "Si conclude con questo intervento.",
+      "rival": "“{{name}}” richiede lo stesso posto.",
+      "goTo": "Vai a {{name}}",
+      "leaveOut": "Ometti {{name}}",
+      "summary": {
+        "title": "Risultato",
+        "nothing": "Così non viene creato nessun componente. Scegli nelle posizioni che cosa aggiungere.",
+        "new_one": "{{count}} componente nuovo",
+        "new_other": "{{count}} componenti nuovi",
+        "replaced": "Sostituito: {{names}}",
+        "swap": "{{position}}: {{after}} al posto di {{before}}",
+        "removed": "Verrà smontato: {{names}}",
+        "fromStock": "Dal magazzino: {{names}}",
+        "undecided": "Ancora da scegliere: {{names}}",
+        "open": "Resta libero: {{names}}",
+        "replacedCount_one": "{{count}} sostituito",
+        "replacedCount_other": "{{count}} sostituiti",
+        "kept_one": "{{count}} invariato",
+        "kept_other": "{{count}} invariati"
+      },
+      "details": "Dettagli del componente",
+      "children": "Sottocomponenti",
+      "childrenNone": "Nessuno selezionato"
+    },
     "shell": {
       "mounts": "Periodi di montaggio modificati",
       "cancelLater": "Puoi annullare la modifica più tardi nella cronologia."
@@ -6925,6 +7019,7 @@
       "freePositions": "Posizioni libere mantenute nel modello: {{positions}}"
     },
     "costs": {
+      "title": "Costi",
       "actions": {
         "changeSplit": "Modifica la ripartizione"
       },
@@ -7001,6 +7096,8 @@
         "loadFailed": "Impossibile caricare i documenti disponibili.",
         "downloading": "Download in corso…",
         "downloadFailed": "Impossibile scaricare il giustificativo.",
+        "evidenceOnly": "Il collegamento giustifica una registrazione esistente senza aggiungere una spesa.",
+        "requiresSplit": "Ripartisci il giustificativo per riconciliare più importi registrati.",
         "split": "Giustificativo ripartito",
         "deleted": "Giustificativo eliminato",
         "unnamed": "Giustificativo senza nome"
@@ -7010,9 +7107,17 @@
         "restFailed": "Impossibile verificare se il giustificativo è registrato per intero."
       },
       "decisions": {
+        "title": "Scegli cosa fare di ogni registrazione",
         "loading": "Caricamento delle registrazioni collegate…",
+        "loadFailed": "Non è stato possibile caricare le registrazioni.",
+        "choose": "Mantenere o stornare?",
         "keep": "Mantieni la registrazione",
-        "reverse": "Storna la registrazione"
+        "reverse": "Storna la registrazione",
+        "receiptsPreserved": "I giustificativi restano disponibili con qualsiasi scelta.",
+        "reverseHelp": "Lo storno rimuove l’importo dai totali e conserva i giustificativi.",
+        "duplicate": "Registrazione corrispondente",
+        "duplicateHelp": "Conferma che entrambe le registrazioni descrivono la stessa spesa. La registrazione mantenuta conserva i giustificativi di entrambe.",
+        "assemblyCost": "Questa registrazione si riferisce al lavoro creato dall’operazione sul gruppo."
       },
       "impact": {
         "title": "Effetti sui costi"
@@ -7024,7 +7129,10 @@
         "receipt": "Scegli il giustificativo.",
         "receiptUsed": "Questo giustificativo appartiene già a un’altra registrazione. Ripartiscilo o scegline un altro.",
         "splitRest": "Del giustificativo ripartito restano {{amount}}. L’importo non può essere più alto e deve essere nella stessa valuta.",
-        "splitUnpriced": "Un giustificativo ripartito è adatto solo a una registrazione con importo. Inserisci l’importo o deseleziona il giustificativo."
+        "splitUnpriced": "Un giustificativo ripartito è adatto solo a una registrazione con importo. Inserisci l’importo o deseleziona il giustificativo.",
+        "receiptCurrency": "L’importo sul giustificativo non ha una valuta.",
+        "posting": "Scegli la registrazione.",
+        "linked": "Il giustificativo appartiene già a questa registrazione."
       }
     },
     "rotation": {
@@ -7193,6 +7301,9 @@
         "activity_count_other": "{{value}} utilizzi",
         "elapsed_days_one": "{{value}} giorno",
         "elapsed_days_other": "{{value}} giorni"
+      },
+      "problems": {
+        "costs": "Completa i dati sui costi."
       }
     },
     "editor": {
@@ -7246,6 +7357,34 @@
       "used": "Usata",
       "volume": "Volume",
       "errors": {
+        "time": "Scegli un orario valido.",
+        "source": "Seleziona il componente originale.",
+        "type": "Scegli un tipo di componente.",
+        "name": "Inserisci un nome.",
+        "parent": "Scegli un punto di montaggio compatibile.",
+        "slot": "Scegli una posizione adatta alla configurazione.",
+        "occupied": "La posizione è occupata. Sostituisci il componente montato lì o scegli un’altra posizione.",
+        "unavailable": "Questa operazione non è disponibile per il componente all’ora scelta.",
+        "volume": "Inserisci un volume positivo.",
+        "fillChoice": "Scegli cosa fare del liquido.",
+        "count": "Inserisci un intero positivo inferiore alla dimensione del set.",
+        "replaceSet": "Scegli « Sostituisci il set completo » per sostituire tutti i pezzi.",
+        "unknownSize": "Conferma la sostituzione parziale del set.",
+        "setup": "Conferma la nuova configurazione.",
+        "closure": "Conferma che tutto è rimontato.",
+        "share": "Verifica la quota dal montaggio e il valore iniziale.",
+        "field": "Completa o rimuovi il campo personalizzato.",
+        "history": "Ricarica i dettagli prima di modificarli.",
+        "codes": "Controlla EAN/GTIN e codice articolo.",
+        "links": "Controlla i link: solo indirizzi http o https completi.",
+        "excluded": "Questa configurazione non ha posto per il componente. Modifica prima l’attrezzatura o il gruppo.",
+        "misfit": "Il nuovo componente non è adatto alla posizione di {{name}}. Scegline uno adatto.",
+        "replacement": "Il ricambio non è disponibile nel momento scelto o non è adatto qui. Scegline un altro.",
+        "exchange": "{{name}} non è adatto alla posizione di {{other}}. Scegli un’altra destinazione.",
+        "departure": "Scegli la posizione in cui montare {{name}}.",
+        "departureOccupied": "Lì è già montato {{other}}. Scegli un’altra posizione per {{name}}.",
+        "loading": "I dati per il momento scelto non sono ancora caricati.",
+        "unchanged": "Modifica prima un dato.",
         "above": "Risolvi prima i punti indicati più in alto nel modulo."
       },
       "refresh": "Annulla le modifiche e carica i dati di questa data",
@@ -7552,6 +7691,11 @@
         "install": "Monta: {{type}}",
         "pour": "Riempi con: {{type}}"
       },
+      "noDocuments": "Nessun documento",
+      "downloadDocument": "Scarica {{name}}",
+      "downloadFailed": "Non è stato possibile scaricare il documento.",
+      "attachDocument": "Aggiungi documento",
+      "uploadFailed": "Non è stato possibile caricare il documento.",
       "noEvidence": "Nessuna attività corrispondente",
       "evidenceCount_one": "{{count}} attività trovata",
       "evidenceCount_other": "{{count}} attività trovate",
@@ -7566,6 +7710,9 @@
       "coveredByOpening": "Incluso nel valore iniziale",
       "countedAtFirstActivity": "Apri il primo segmento conteggiato",
       "overrides": "Correzioni di assegnazione",
+      "fill": {
+        "initialUnknown": "Sconosciuto"
+      },
       "timeline": {
         "title": "Cronologia dei montaggi",
         "chart": "Cronologia",
@@ -7594,6 +7741,14 @@
         "earlier": "{{date}} o prima",
         "barMeaning": "Le barre mostrano per quanto tempo un componente è rimasto montato. Tempo in movimento e distanza provengono dalle tue attività.",
         "legendOpen": "Inizio o fine aperti"
+      },
+      "attach": {
+        "help": "Scegli un componente in magazzino da montare su {{name}}. Posizione e momento li imposti al passo successivo.",
+        "part": "Componente in magazzino",
+        "none": "Nessun componente adatto in magazzino.",
+        "choose": "Scegli un componente dal magazzino.",
+        "next": "Avanti",
+        "fromStock": "Monta un componente dal magazzino"
       },
       "age": {
         "label": "Età: {{age}}",
@@ -7627,7 +7782,9 @@
         "rear": "{{part}} posteriore",
         "unknown": "Posizione sconosciuta"
       },
-      "unknownType": "Tipo di componente sconosciuto"
+      "unknownType": "Tipo di componente sconosciuto",
+      "deleteDocument": "Elimina {{name}}",
+      "deleteDocumentFailed": "Impossibile eliminare il documento."
     },
     "header": {
       "today": "Oggi",
@@ -7688,6 +7845,13 @@
       "status": {
         "stays_one": "{{count}} componente resta montato.",
         "stays_other": "{{count}} componenti restano montati."
+      },
+      "opening": {
+        "title": "Valori iniziali",
+        "help": "Inserisci l’utilizzo totale fino al momento selezionato. Lascia vuoto un campo per conservarne il valore.",
+        "estimated": "Valore stimato: {{metric}}",
+        "existing": "Valore precedente {{value}} · {{date}}",
+        "recorded": "I valori iniziali registrati si modificano nella cronologia."
       },
       "zone": {
         "effect": "I momenti registrati restano gli stessi, ma il loro giorno di calendario può spostarsi. I piani di manutenzione esistenti mantengono il loro fuso orario."

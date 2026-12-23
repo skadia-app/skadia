@@ -6561,6 +6561,100 @@
     }
   },
   "workshop": {
+    "apply": {
+      "template": "Vorlage",
+      "changed": "Die Vorlage hat sich geändert. Den angezeigten Stand verwenden.",
+      "confirmChanged": "Bestätige oben, dass der angezeigte Stand der Vorlage gilt.",
+      "clear": "Alle Unterteile abwählen",
+      "consume": "Alte Füllung {{name}} verwerfen",
+      "createAssembly": "Baugruppe anlegen",
+      "createGear": "Ausrüstung anlegen",
+      "current": "Bisheriger Wert an {{name}}",
+      "defaults": "Vorgaben für {{name}}",
+      "excluded": "Durch die Auswahl ausgeschlossen",
+      "existing": "Vorhandenes Teil verwenden",
+      "incompatible": "Behalte die bisherige Regel oder lass diese Änderung aus, um die Historie zu erhalten.",
+      "keep": "Beibehalten",
+      "match": "Welche Aufgabe entspricht {{name}}?",
+      "measurements": "Messvorgaben übernehmen",
+      "new": "Neu anlegen",
+      "newTask": "Als eigene Aufgabe anlegen",
+      "none": "Keine Übernahme",
+      "omitted": "Diese Felder passen nicht zum Ziel oder die Aufgaben haben keine gültige Wiederholung. {{names}}",
+      "optional": "Optional",
+      "part": "Teil auswählen",
+      "performed": "Erledigte Aufgaben",
+      "positionsHelp": "Bei neuer Ausrüstung sind die festen Positionen als neue Teile vorgewählt. Lass aus, was nicht verbaut ist. Montierte Teile bleiben an ihrem Platz, bis du etwas änderst.",
+      "prior": "Vorgänger · {{name}}",
+      "replace": "Regel für {{name}} ersetzen und den neu berechneten Stand prüfen.",
+      "resolve": "Wert auswählen…",
+      "since": "Weiterzählen ab {{time}}",
+      "skip": "Auslassen",
+      "start": "Beginn beim Einbau · {{time}}",
+      "store": "{{name}} mit montierten Unterteilen einlagern",
+      "takeField": "{{name}} vom Vorgänger übernehmen",
+      "target": "Anwenden auf",
+      "templateFields": "Technische Eigenschaften der Vorlage übernehmen",
+      "templateTasks": "Wartungsregeln der Vorlage übernehmen",
+      "typeTasks": "Wartungsregeln des Teiletyps übernehmen",
+      "unchanged": "Keine Änderungen ausgewählt.",
+      "use": "„{{name}}“ übernehmen aus",
+      "workHelp": "Nur die ausgewählten Intervalle beginnen mit dieser Arbeit neu.",
+      "errors": {
+        "time": "Wähle eine gültige Montagezeit.",
+        "target": "Wähle ein passendes Ziel.",
+        "name": "Gib jedem neuen Exemplar einen Namen.",
+        "orphan": "Wähle die Baugruppe aus oder wähle ihre Unterteile ab.",
+        "occupied": "Diese Teile brauchen denselben Platz. Behalte eines davon.",
+        "part": "Wähle für jeden Platz ein verfügbares Teil.",
+        "excluded": "Ein ausgewähltes Teil widerspricht den Eingaben für die Vorlage.",
+        "cycle": "Entferne den Kreisverweis in der Vorlage.",
+        "defaults": "Klär die abweichenden Werte und bestätige das Ersetzen von Regeln.",
+        "history": "Lade die Details der ausgewählten Exemplare neu.",
+        "volume": "Gib die neue Füllmenge ein.",
+        "fill": "Bestätige, dass alles wieder zusammengebaut ist.",
+        "store": "Bestätige, was mit dem Vorgänger passiert.",
+        "missing": "Die Vorlage ist nicht mehr verfügbar. Wähle eine andere.",
+        "speed": "Die Gangzahlen stimmen nicht überein.",
+        "multiple": "Mehrere Teile teilen sich diesen Platz. Wechsle sie einzeln in der Werkstatt.",
+        "open": "Schließe die Baugruppe oder verwirf die Füllung, bevor du einen erforderlichen Platz leer lässt."
+      },
+      "takeAll_one": "Offene Position übernehmen",
+      "takeAll_other": "Alle {{count}} offenen Positionen übernehmen",
+      "chooseSource": "Quelle auswählen…",
+      "unplaced_one": "Ohne Position montiert, vielleicht hier: {{names}}",
+      "unplaced_other": "Ohne Position montiert, vielleicht hier: {{names}}",
+      "nested": "Über eine Baugruppe montiert: {{names}}",
+      "inAssembly": "{{part}} ({{assembly}})",
+      "lastDone": "„{{name}}“ zuletzt erledigt am (optional)",
+      "newPart": "Neues Teil",
+      "defaultsNew": "Vorgaben für das neue Teil",
+      "continues": "Läuft unverändert weiter.",
+      "restarts": "Beginnt mit dieser Arbeit neu.",
+      "completes": "Ist mit dieser Arbeit erledigt.",
+      "rival": "„{{name}}“ braucht denselben Platz.",
+      "goTo": "Zu {{name}}",
+      "leaveOut": "{{name}} auslassen",
+      "summary": {
+        "title": "Ergebnis",
+        "nothing": "So wird kein Teil angelegt. Wähle bei den Positionen, was dazukommen soll.",
+        "new_one": "{{count}} Teil neu",
+        "new_other": "{{count}} Teile neu",
+        "replaced": "Ersetzt: {{names}}",
+        "swap": "{{position}}: {{after}} statt {{before}}",
+        "removed": "Wird ausgebaut: {{names}}",
+        "fromStock": "Aus dem Bestand: {{names}}",
+        "undecided": "Noch zu wählen: {{names}}",
+        "open": "Bleibt frei: {{names}}",
+        "replacedCount_one": "{{count}} ersetzt",
+        "replacedCount_other": "{{count}} ersetzt",
+        "kept_one": "{{count}} unverändert",
+        "kept_other": "{{count}} unverändert"
+      },
+      "details": "Angaben zum Teil",
+      "children": "Unterteile",
+      "childrenNone": "Keine ausgewählt"
+    },
     "shell": {
       "mounts": "Geänderte Montagezeiträume",
       "cancelLater": "Du kannst die Änderung später in der Historie stornieren."
@@ -6925,6 +7019,7 @@
       "freePositions": "Freie Positionen, die die Vorlage behält: {{positions}}"
     },
     "costs": {
+      "title": "Kosten",
       "actions": {
         "changeSplit": "Aufteilung ändern"
       },
@@ -7001,6 +7096,8 @@
         "loadFailed": "Die verfügbaren Dokumente konnten nicht geladen werden.",
         "downloading": "Download läuft…",
         "downloadFailed": "Der Beleg konnte nicht heruntergeladen werden.",
+        "evidenceOnly": "Diese Verknüpfung belegt eine bestehende Buchung, ohne eine Ausgabe hinzuzufügen.",
+        "requiresSplit": "Verwende die Aufteilung, um mehrere gebuchte Beträge auf diesem Beleg abzugleichen.",
         "split": "Aufgeteilter Beleg",
         "deleted": "Beleg gelöscht",
         "unnamed": "Beleg ohne Namen"
@@ -7010,9 +7107,17 @@
         "restFailed": "Es ließ sich nicht prüfen, ob der Beleg vollständig verbucht ist."
       },
       "decisions": {
+        "title": "Folgen für jede Buchung festlegen",
         "loading": "Verknüpfte Buchungen werden geladen…",
+        "loadFailed": "Die Buchungen konnten nicht geladen werden.",
+        "choose": "Behalten oder stornieren?",
         "keep": "Buchung behalten",
-        "reverse": "Buchung stornieren"
+        "reverse": "Buchung stornieren",
+        "receiptsPreserved": "Die Belege bleiben bei jeder Auswahl erhalten.",
+        "reverseHelp": "Das Storno entfernt den Betrag aus den Summen und erhält die Belege.",
+        "duplicate": "Übereinstimmende Buchung",
+        "duplicateHelp": "Bestätige, dass beide Buchungen dieselbe Ausgabe beschreiben. Die verbleibende Buchung behält die Nachweise beider Einträge.",
+        "assemblyCost": "Diese Buchung bezieht sich auf Arbeit aus dem Baugruppenvorgang."
       },
       "impact": {
         "title": "Folgen für die Kosten"
@@ -7024,7 +7129,10 @@
         "receipt": "Wähle einen Beleg aus.",
         "receiptUsed": "Dieser Beleg gehört schon zu einer anderen Buchung. Teile ihn auf oder wähle einen anderen Beleg.",
         "splitRest": "Von dem aufgeteilten Beleg sind noch {{amount}} offen. Der Betrag darf nicht höher sein und braucht dieselbe Währung.",
-        "splitUnpriced": "Ein aufgeteilter Beleg passt nur zu einer Buchung mit Betrag. Gib den Betrag an oder wähle den Beleg ab."
+        "splitUnpriced": "Ein aufgeteilter Beleg passt nur zu einer Buchung mit Betrag. Gib den Betrag an oder wähle den Beleg ab.",
+        "receiptCurrency": "Der Betrag auf dem Beleg hat keine Währung.",
+        "posting": "Wähle eine Buchung aus.",
+        "linked": "Der Beleg gehört schon zu dieser Buchung."
       }
     },
     "rotation": {
@@ -7193,6 +7301,9 @@
         "activity_count_other": "{{value}} Einsätze",
         "elapsed_days_one": "{{value}} Tag",
         "elapsed_days_other": "{{value}} Tage"
+      },
+      "problems": {
+        "costs": "Vervollständige die Angaben zu den Kosten."
       }
     },
     "editor": {
@@ -7246,6 +7357,34 @@
       "used": "Gebraucht",
       "volume": "Menge",
       "errors": {
+        "time": "Wähle einen gültigen Zeitpunkt.",
+        "source": "Wähle das bisherige Teil.",
+        "type": "Wähle einen Teiletyp.",
+        "name": "Gib einen Namen ein.",
+        "parent": "Wähle einen passenden Montageort.",
+        "slot": "Wähle eine zum Aufbau passende Position.",
+        "occupied": "Die Position ist belegt. Wechsle das dort montierte Teil oder wähle eine andere Position.",
+        "unavailable": "Das Teil ist zum gewählten Zeitpunkt dafür nicht verfügbar.",
+        "volume": "Gib eine positive Menge ein.",
+        "fillChoice": "Entscheide, was mit der Füllung passiert.",
+        "count": "Gib eine positive ganze Zahl unter der Satzgröße ein.",
+        "replaceSet": "Wähle „Satz wechseln“ für einen vollständigen Austausch.",
+        "unknownSize": "Bestätige, dass du nur einen Teil des Satzes ersetzt hast.",
+        "setup": "Bestätige den geänderten Aufbau.",
+        "closure": "Bestätige, dass alles wieder zusammengebaut ist.",
+        "share": "Prüfe den Anteil seit Montage und den Anfangsstand.",
+        "field": "Ergänze das eigene Feld oder entferne es.",
+        "history": "Lade die Teiledaten vor dem Bearbeiten erneut.",
+        "codes": "Prüfe EAN/GTIN und Teilenummer.",
+        "links": "Prüfe die Links: nur vollständige http- oder https-Adressen.",
+        "excluded": "In diesem Aufbau gibt es keinen Platz für das Teil. Ändere zuerst die Ausstattung am Montageort.",
+        "misfit": "Das neue Teil passt nicht an die Position von {{name}}. Wähle ein passendes Teil.",
+        "replacement": "Das Ersatzteil ist zum gewählten Zeitpunkt nicht verfügbar oder passt hier nicht. Wähle ein anderes.",
+        "exchange": "{{name}} passt nicht an die Position von {{other}}. Wähle, wohin es sonst soll.",
+        "departure": "Wähle, an welcher Position {{name}} montiert wird.",
+        "departureOccupied": "Dort ist schon {{other}} montiert. Wähle eine andere Position für {{name}}.",
+        "loading": "Die Angaben zum gewählten Zeitpunkt sind noch nicht geladen.",
+        "unchanged": "Ändere zuerst eine Angabe.",
         "above": "Kläre zuerst die Hinweise oben im Formular."
       },
       "refresh": "Eingaben verwerfen und Angaben für diesen Zeitpunkt laden",
@@ -7552,6 +7691,11 @@
         "install": "{{type}} einbauen",
         "pour": "{{type}} einfüllen"
       },
+      "noDocuments": "Keine Dokumente",
+      "downloadDocument": "{{name}} herunterladen",
+      "downloadFailed": "Das Dokument konnte nicht heruntergeladen werden.",
+      "attachDocument": "Dokument hinzufügen",
+      "uploadFailed": "Das Dokument konnte nicht hochgeladen werden.",
       "noEvidence": "Keine passenden Aktivitäten",
       "evidenceCount_one": "{{count}} passende Aktivität",
       "evidenceCount_other": "{{count}} passende Aktivitäten",
@@ -7566,6 +7710,9 @@
       "coveredByOpening": "Im Anfangsstand enthalten",
       "countedAtFirstActivity": "Ersten gezählten Abschnitt öffnen",
       "overrides": "Korrekturen der Zuordnung",
+      "fill": {
+        "initialUnknown": "Unbekannt"
+      },
       "timeline": {
         "title": "Montagezeitleiste",
         "chart": "Zeitleiste",
@@ -7594,6 +7741,14 @@
         "earlier": "{{date}} oder früher",
         "barMeaning": "Balken zeigen, wie lange ein Teil montiert war. Bewegungszeit und Distanz stammen aus deinen Aktivitäten.",
         "legendOpen": "Beginn oder Ende offen"
+      },
+      "attach": {
+        "help": "Wähle ein Teil aus dem Lager, das an {{name}} angebracht wird. Position und Zeitpunkt legst du im nächsten Schritt fest.",
+        "part": "Teil aus dem Lager",
+        "none": "Im Lager liegt kein passendes Teil.",
+        "choose": "Wähle ein Teil aus dem Lager.",
+        "next": "Weiter",
+        "fromStock": "Teil aus dem Lager montieren"
       },
       "age": {
         "label": "Alter: {{age}}",
@@ -7627,7 +7782,9 @@
         "rear": "{{part}} hinten",
         "unknown": "Unbekannte Position"
       },
-      "unknownType": "Unbekannter Teiletyp"
+      "unknownType": "Unbekannter Teiletyp",
+      "deleteDocument": "{{name}} löschen",
+      "deleteDocumentFailed": "Der Beleg konnte nicht gelöscht werden."
     },
     "header": {
       "today": "Heute",
@@ -7688,6 +7845,13 @@
       "status": {
         "stays_one": "{{count}} Teil bleibt montiert.",
         "stays_other": "{{count}} Teile bleiben montiert."
+      },
+      "opening": {
+        "title": "Anfangsstände",
+        "help": "Erfasse die gesamte Nutzung bis zum gewählten Zeitpunkt. Leere Felder lassen den Anfangsstand unverändert.",
+        "estimated": "Geschätzt: {{metric}}",
+        "existing": "Bisher {{value}} · Stand {{date}}",
+        "recorded": "Erfasste Anfangsstände änderst du in der Historie."
       },
       "zone": {
         "effect": "Gespeicherte Zeitpunkte bleiben gleich, ihr Kalendertag kann sich dadurch verschieben. Bestehende Wartungspläne behalten ihre bisherige Zeitzone."
