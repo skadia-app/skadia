@@ -14,6 +14,7 @@ import { abortableSleep } from './abortableSleep'
 import { MultipartFilesPicker, SingleZipPicker } from './BackupImportFilePicker'
 import { BackupImportProgress, BackupImportResult } from './BackupImportStatus'
 import {
+  formatDataImportFailure,
   formatDataImportProgressMessage,
   parseImportResult,
   webImportPartLimitBytes,
@@ -114,7 +115,7 @@ export default function DataImportSection({
         return
       }
       if (status.status === 'failed') {
-        const errMsg = status.error ?? t('account.dataImport.failedGeneric')
+        const errMsg = formatDataImportFailure(status, t)
         addToast({ type: 'error', title: t('account.dataImport.failedTitle'), message: errMsg, duration: 0 })
         setResult({ imported: 0, skipped: 0, errors: [errMsg] })
         setPhase('result')

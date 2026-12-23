@@ -61,16 +61,14 @@ type monitoringFITResult struct {
 
 // monitoringImport carries the state of one module run across its archives.
 type monitoringImport struct {
+	ImportResult
 	params   ImportParams
 	batchID  *string
 	window   monitoringWindow
 	total    int
 	current  int
 	reported time.Time // last progress report
-	imported int
-	skipped  int
 	failed   int
-	errs     []string
 }
 
 // runMonitoringFITs imports the recognized non-activity FIT entries. It retains
@@ -82,7 +80,7 @@ func runMonitoringFITs(ctx context.Context, params ImportParams, total int) *mon
 	}
 	zips, err := exportFiles(params.Source, uploadsGlob)
 	if err != nil {
-		run.errs = []string{importutil.SafeErrorReason(err)}
+		run.Fail(importutil.FailedFileUnreadable, "", importutil.SafeErrorReason(err))
 		return run
 	}
 	if params.JobID != "" {
@@ -98,10 +96,10 @@ func runMonitoringFITs(ctx context.Context, params ImportParams, total int) *mon
 	if ctx.Err() == nil {
 		if err := run.window.refresh(ctx, params.DB); err != nil {
 			slog.Warn("garmin monitoring fit: daily refresh failed", "module", "monitoring", "reason", importutil.LogReason(err))
-			run.errs = append(run.errs, importutil.SafeErrorReason(err))
+			run.Fail(importutil.FailedProcessing, "", importutil.SafeErrorReason(err))
 		}
 	}
-	slog.Info("garmin monitoring fit: import done", "imported", run.imported, "fit_errors", run.failed)
+	slog.Info("garmin monitoring fit: import done", "imported", run.Imported, "fit_errors", run.failed)
 	return run
 }
 
@@ -111,7 +109,7 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 	}
 	zr, err := OpenExportZIP(r.params.Source, name)
 	if err != nil {
-		r.errs = append(r.errs, fmt.Sprintf("monitoring file %d (zip): %s", archive, importutil.SafeErrorReason(err)))
+		r.Fail(importutil.FailedFileUnreadable, name, fmt.Sprintf("monitoring file %d (zip): %s", archive, importutil.SafeErrorReason(err)))
 		slog.Warn("garmin monitoring fit: cannot open zip", "module", "monitoring", "zip_index", archive, "format", "zip", "reason", importutil.LogReason(err))
 		return
 	}
@@ -119,9 +117,9 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 	history := monitoringArchiveHistory{size: zr.info.Size()}
 	defer func() { history.finish(ctx) }()
 	entry := 0
-	fail := func(err error) {
+	fail := func(reason, name string, err error) {
 		slog.Warn("garmin monitoring fit: process failed", "module", "monitoring", "file_index", archive, "row", entry, "format", "fit", "reason", importutil.LogReason(err))
-		r.errs = append(r.errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", archive, entry, importutil.SafeErrorReason(err)))
+		r.Fail(reason, name, fmt.Sprintf("monitoring file %d row %d (fit): %s", archive, entry, importutil.SafeErrorReason(err)))
 		r.failed++
 	}
 	// A failed operation may have its own timeout. Only cancellation of the
@@ -147,13 +145,13 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 			if interrupted() {
 				return
 			}
-			fail(err)
+			fail(importutil.FailedFileUnreadable, f.Name, err)
 			history.failed(err)
 			continue
 		}
 		kind, err := probe.classify(nil)
 		if err != nil && err != errLateFITID {
-			fail(err)
+			fail(importutil.FailedFileUnreadable, f.Name, err)
 			history.failed(err)
 			if interrupted() {
 				return
@@ -184,8 +182,8 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 		if known {
 			begin()
 		}
-		failed := func(err error) bool {
-			fail(err)
+		failed := func(reason string, err error) bool {
+			fail(reason, f.Name, err)
 			if tracker != nil {
 				tracker.Error(context.WithoutCancel(ctx), err)
 			} else if known && importType == model.ImportTypeMonitoring {
@@ -195,14 +193,14 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 		}
 		data, err := readZipEntryContext(ctx, f)
 		if err != nil {
-			if failed(err) {
+			if failed(importutil.FailedFileUnreadable, err) {
 				return
 			}
 			continue
 		}
 		ftype, err := probe.classify(data)
 		if err != nil {
-			if failed(err) {
+			if failed(importutil.FailedFileUnreadable, err) {
 				return
 			}
 			continue
@@ -228,16 +226,16 @@ func (r *monitoringImport) importArchive(ctx context.Context, archive int, name 
 			_, err = routeFITByType(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID, ftype, &r.window)
 		}
 		if err != nil {
-			if failed(err) {
+			if failed(importutil.FailedEntryNotSaved, err) {
 				return
 			}
 			continue
 		}
 		if !created {
-			r.skipped++
+			r.Skipped++
 			tracker.Skipped(context.WithoutCancel(ctx), "", nil)
 		} else {
-			r.imported++
+			r.Imported++
 			if importType == model.ImportTypeMonitoring {
 				history.imported++
 			} else {
@@ -791,7 +789,7 @@ func (m *MonitoringFITImporter) Import(ctx context.Context, params ImportParams)
 		}
 	}
 	run := runMonitoringFITs(ctx, params, total)
-	return &ImportResult{Imported: run.imported, Skipped: run.skipped, Errors: run.errs}, ctx.Err()
+	return &run.ImportResult, ctx.Err()
 }
 
 // ImportTypeForFITType maps a FIT file_id type code to the corresponding

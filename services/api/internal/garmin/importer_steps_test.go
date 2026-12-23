@@ -366,11 +366,11 @@ func runJSONArchive(t *testing.T, p ImportParams, files map[string]string) []str
 	if len(detected) != 1 || !detected[0].Available {
 		t.Fatalf("health archive not detected: %+v", detected)
 	}
-	errs, err := registry.RunModules(t.Context(), nil, p)
+	report, err := registry.RunModules(t.Context(), nil, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return errs
+	return report.Errors
 }
 
 func TestStepsImporter_ObservationOrderAndPartialExports(t *testing.T) {

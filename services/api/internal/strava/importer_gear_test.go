@@ -47,6 +47,16 @@ func assertGearPredicate(t *testing.T, got gear.GearDefaultPredicate, sportType,
 	}
 }
 
+func TestStravaShoeTypesAreInTheCatalog(t *testing.T) {
+	for sports, want := range map[string]string{"Ride": "shoes.cycling", "Run": "shoes.running", "Trail Run": "shoes.running.trail", "Hike": "shoes.hiking",
+		"Walk": "shoes.hiking", "Rock Climbing": "shoes.climbing", "Weight Training": "shoes.training", "": "shoes"} {
+		key := mapStravaShoeType(sports)
+		if _, ok := gear.LookupGearType(key); !ok || key != want {
+			t.Errorf("%q = %q, in catalog %v", sports, key, ok)
+		}
+	}
+}
+
 func TestGearImporterReportsUnreadableFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "shoes.csv"), []byte("a,b\n1,2,3\n"), 0600); err != nil {

@@ -2,7 +2,7 @@ import { useState, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchTags } from '@/api/tags'
-import { routeSportOptions } from '@/lib/sportTaxonomy'
+import { OPEN_SPORT_TYPE, routeSportOptions } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { Tag } from '@/api/tags'
 
@@ -253,6 +253,9 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
             }}
             className={inputClass}
           >
+            {sportType === OPEN_SPORT_TYPE && (
+              <option value={`${sportType}:${subType}`}>{t('routesPage.openSport.choose')}</option>
+            )}
             {sportOptions.map(({ sportType, subType, label }) => (
               <option key={`${sportType}:${subType ?? ''}`} value={`${sportType}:${subType ?? ''}`}>
                 {label}

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ImportResult } from './backupImport'
@@ -100,6 +101,15 @@ export function BackupImportResult({ result, errorsExpanded, onToggleErrors, onR
             </ul>
           )}
         </div>
+      )}
+
+      {result.workshopNotice && (
+        <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-800/50">
+          {t('account.dataImport.workshopNotice')}{' '}
+          <Link to="/gear?tab=review" className="text-accent-DEFAULT hover:underline">
+            {t('account.dataImport.workshopNoticeLink')}
+          </Link>
+        </p>
       )}
 
       {/* Hint: enrichment */}

@@ -410,6 +410,19 @@ export async function updateRoute(id: string, route: Partial<PlannedRoute>): Pro
   return apiClient(`/routes/${id}`, { method: 'PATCH', body: route })
 }
 
+export interface RouteSportAssignment {
+  route_id: string
+  sport_type: string
+  sub_type?: string | null
+}
+
+/** Sets the sport of imported routes that have none yet; other routes stay unchanged. */
+export async function assignRouteSports(
+  assignments: RouteSportAssignment[],
+): Promise<{ assigned_route_ids: string[] }> {
+  return apiClient('/routes/sport-assignments', { method: 'POST', body: { assignments } })
+}
+
 export async function deleteRoute(id: string): Promise<void> {
   return apiClient(`/routes/${id}`, { method: 'DELETE' })
 }

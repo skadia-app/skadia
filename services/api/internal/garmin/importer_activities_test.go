@@ -49,11 +49,15 @@ func TestLoadActivitySummaryIndexShards(t *testing.T) {
 		}
 	}
 	want := map[int64]int64{1700000000: 101, 1700000001: 0, 1700000002: 0, 1700000004: 0}
+	wantShared := map[int64][]int64{1700000001: {102, 103, 106}, 1700000002: {104, 107}, 1700000004: {108, 109}}
 	src := NewDirSource(dir)
 	index := loadActivitySummaryIndex(src, &ImportResult{})
 	got, complete := index.byStartTime, index.complete
 	if !complete || !reflect.DeepEqual(got, want) {
 		t.Fatalf("map = %v, complete = %v; want %v, true", got, complete, want)
+	}
+	if !reflect.DeepEqual(index.sharedStart, wantShared) {
+		t.Fatalf("shared start times = %v, want %v", index.sharedStart, wantShared)
 	}
 	for ts, id := range want {
 		if resolved := resolveGarminActivityID(got, time.Unix(ts, 800000000)); resolved != id {

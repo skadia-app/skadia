@@ -24,8 +24,14 @@ func checkColumns(src ExportSource, file string, columns ...[]string) error {
 	if err != nil || len(rows) < 2 {
 		return nil
 	}
-	present := make(map[string]bool, 2*len(rows[0]))
-	for name := range CSVHeader(rows[0]) {
+	return requireColumns(rows[0], columns)
+}
+
+// requireColumns returns errUnknownColumns unless the header has at least one
+// of the given names for every column.
+func requireColumns(header []string, columns [][]string) error {
+	present := make(map[string]bool, len(header))
+	for name := range CSVHeader(header) {
 		present[name] = true
 		present[strings.ToLower(name)] = true // routes.csv is read in any case
 	}
@@ -52,12 +58,20 @@ func (*ActivitiesImporter) CheckSource(src ExportSource) error {
 	return nil
 }
 
+// The import leaves out and reports each gear file without its columns
+// (exportRows). Only an export without any other gear fails as a whole.
 func (*GearImporter) CheckSource(src ExportSource) error {
-	return cmp.Or(
-		checkColumns(src, "bikes.csv", []string{"Fahrradname"}),
-		checkColumns(src, "shoes.csv", []string{"Schuhname"}),
-		checkColumns(src, "components.csv", []string{"Fahrradname"}, []string{"Komponentenart"}),
-	)
+	var failed error
+	for file, columns := range gearColumns {
+		rows, err := src.ReadCSV(file)
+		if err != nil || len(rows) < 2 {
+			continue
+		}
+		if failed = checkColumns(src, file, columns...); failed == nil {
+			return nil
+		}
+	}
+	return failed
 }
 
 // Every profile column is optional, but one of them has to be readable.

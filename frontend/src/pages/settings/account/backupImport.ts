@@ -4,6 +4,7 @@ export interface ImportResult {
   imported: number
   skipped: number
   errors: string[]
+  workshopNotice?: boolean
 }
 
 export interface MultipartManifestPart {
@@ -24,6 +25,11 @@ export const webImportPartLimitBytes = 4 * 1024 * 1024 * 1024
 interface TranslationFn {
   (key: string): string
   (key: string, options: Record<string, unknown>): string
+}
+
+/** Explains a failed import by its error, or generically without one. */
+export function formatDataImportFailure(status: DataImportStatus, t: TranslationFn): string {
+  return status.error ?? t('account.dataImport.failedGeneric')
 }
 
 export function formatDataImportProgressMessage(status: DataImportStatus, t: TranslationFn): string | null {
@@ -80,6 +86,10 @@ export function formatBytes(bytes: number): string {
 }
 
 export function parseImportResult(status: DataImportStatus): ImportResult {
+  return { ...importCounts(status), workshopNotice: !!status.workshop_notice }
+}
+
+function importCounts(status: DataImportStatus): ImportResult {
   // The backend encodes final counts in metadata.message as JSON or
   // falls back to a plain message. We attempt a best-effort parse.
   if (

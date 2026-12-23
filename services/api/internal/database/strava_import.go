@@ -204,20 +204,3 @@ func (db *DB) GetActivityIDByStravaID(ctx context.Context, userID string, strava
 	).Scan(&id)
 	return id, err
 }
-
-// GearExistsByNameForUser checks whether a gear item with the given name already exists for this user.
-// Returns (exists, gearID, error).
-func (db *DB) GearExistsByNameForUser(ctx context.Context, userID, name string) (bool, string, error) {
-	var id string
-	err := db.Pool.QueryRow(ctx,
-		`SELECT id FROM gear WHERE user_id = $1 AND name = $2 LIMIT 1`,
-		userID, name,
-	).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "", nil
-	}
-	if err != nil {
-		return false, "", err
-	}
-	return true, id, nil
-}

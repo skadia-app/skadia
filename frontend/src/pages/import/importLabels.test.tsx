@@ -29,7 +29,7 @@ describe('importCurrentModuleLabel and ExportImportProgress', () => {
     expect(importCurrentModuleLabel('secret: 4/8', t)).toBe('Current module: Unknown import category')
     expect(importCurrentModuleLabel('activities: 3/10', t)).toBe('Current module: Activities (3/10)')
     expect(importCurrentModuleLabel('courses: 2/5', t)).toBe('Current module: Planned routes (2/5)')
-    expect(importCurrentModuleLabel('routes: 1/4', t)).toBe('Current module: Routes (1/4)')
+    expect(importCurrentModuleLabel('routes: 1/4', t)).toBe('Current module: Planned routes (1/4)')
     expect(importCurrentModuleLabel('privacy_zones: 1/2', t)).toBe('Current module: Privacy zones (1/2)')
     expect(importCurrentModuleLabel('gear: 2/4', t)).toBe('Current module: Gear (2/4)')
     expect(importCurrentModuleLabel('activities', t)).toBe('Current module: Activities')

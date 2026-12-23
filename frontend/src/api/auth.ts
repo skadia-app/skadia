@@ -45,6 +45,16 @@ export async function loginWithEmail(email: string, password: string): Promise<{
   return res.json() as Promise<{ token: string }>
 }
 
+/** A refused auth request with the server's error code and, if given, when to try again. */
+export class AuthRequestError extends Error {
+  constructor(
+    readonly code: string,
+    readonly retryAfterS?: number,
+  ) {
+    super(code)
+  }
+}
+
 export async function register(
   email: string,
   username: string,
@@ -58,7 +68,7 @@ export async function register(
   })
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
-    throw new Error(data.error ?? 'Registration failed')
+    throw new AuthRequestError(data.error ?? 'registration_failed', Number(res.headers.get('Retry-After')) || undefined)
   }
   return res.json() as Promise<{ status: string }>
 }
@@ -118,6 +128,8 @@ export interface MeData {
   registration_source?: string
   locale: SupportedLanguage
   units: UnitSystem
+  /** ISO code offered for new amounts, if the account sets one. */
+  currency?: string | null
   timezone?: string
 }
 
@@ -499,6 +511,8 @@ export interface UpdateMeData {
   display_name?: string
   locale?: SupportedLanguage
   units?: UnitSystem
+  /** An empty code removes the default. */
+  currency?: string
   timezone?: string
 }
 
@@ -634,6 +648,11 @@ export interface DataImportStatus {
   job_id: string
   status: 'uploading' | 'queued' | 'running' | 'completed' | 'failed'
   error?: string
+  /**
+   * Set when a restore left the backup's equipment records out and kept the
+   * account's own history; the workshop review explains the reason.
+   */
+  workshop_notice?: string
   progress_current?: number
   progress_total?: number
   phase?: number

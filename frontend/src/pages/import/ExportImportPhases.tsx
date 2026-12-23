@@ -93,7 +93,7 @@ export function ScanResultsView({ result, onContinue }: ScanResultsProps) {
           stats ? (
             <div key={cat} className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-3">
               <div className="font-medium text-sm">{importCategoryLabel(cat, t)}</div>
-              <div className="text-xs text-neutral-500 mt-0.5">{importFoundLabel(stats.found, t)}</div>
+              <div className="text-xs text-neutral-500 mt-0.5">{importFoundLabel(stats, t)}</div>
             </div>
           ) : null,
         )}
@@ -152,7 +152,7 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
                 className="w-4 h-4 accent-accent-DEFAULT"
               />
               <span className="flex-1 text-sm">{importCategoryLabel(cat, t)}</span>
-              <span className="text-xs text-neutral-400">{importFoundLabel(stats.found, t)}</span>
+              <span className="text-xs text-neutral-400">{importFoundLabel(stats, t)}</span>
             </label>
           )
         })}

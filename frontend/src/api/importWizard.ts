@@ -13,6 +13,8 @@ export interface CategoryStats {
   found: number
   existing: number
   new: number
+  /** Splits the found items if the category holds several kinds. */
+  kinds?: { kind: string; found: number }[]
 }
 
 export interface ScanResult {

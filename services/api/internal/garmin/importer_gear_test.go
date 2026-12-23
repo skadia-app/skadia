@@ -128,7 +128,7 @@ func TestMapGearTypeReturnsSchemaGearTypes(t *testing.T) {
 		"":                    "other",
 	}
 	for garminType, want := range cases {
-		got := mapGearType(garminType)
+		got, _ := mapGearType(garminType)
 		if got != want {
 			t.Errorf("mapGearType(%q) = %q, want %q", garminType, got, want)
 		}
@@ -159,7 +159,7 @@ func TestMapGearTypeNormalisesSpacesAndHyphens(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotType := mapGearType(tc.garminType)
+			gotType, _ := mapGearType(tc.garminType)
 			if gotType != tc.wantType {
 				t.Errorf("mapGearType(%q) = %q, want %q", tc.garminType, gotType, tc.wantType)
 			}
@@ -713,5 +713,27 @@ func TestGearFileDiagnosticsOmitPath(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "synthetic-private") {
 		t.Error("gear diagnostics include an export path")
+	}
+}
+
+func TestGarminGearTypesAreInTheCatalog(t *testing.T) {
+	for name, key := range garminGearTypes {
+		if _, ok := gear.LookupGearType(key); !ok {
+			t.Errorf("%s maps to %q, which the catalog does not have", name, key)
+		}
+	}
+	for name, want := range map[string]string{"Skis": "ski", "Bike": "bike", "Racket": "other", "": "other"} {
+		if key, known := mapGearType(name); key != want || known != (want != "other") {
+			t.Errorf("%q = %q, known %v", name, key, known)
+		}
+	}
+}
+
+func TestGarminDay(t *testing.T) {
+	for text, want := range map[string]string{"2023-03-01": "2023-03-01", "2023-03-01T00:00:00.0": "2023-03-01", "2023-03-01 00:00:00": "2023-03-01",
+		"2023-03-011": "", "2023-02-30": "", "0000-01-01": "", "soon": "", "": ""} {
+		if day, ok := garminDay(text); day != want || ok != (want != "") {
+			t.Errorf("%q = %q, %v", text, day, ok)
+		}
 	}
 }

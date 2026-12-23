@@ -3,6 +3,25 @@ import { scanGarminExport, scanStravaExport, type ImportOptions, type ScanResult
 
 export type ExportImportSource = 'garmin' | 'strava'
 
+/** Items of an import that share a reason, to check or failed; `names` lists some of them. */
+export interface ImportReviewNote {
+  reason: string
+  count: number
+  names: string[]
+}
+
+/** What became of the items of one kind. */
+export interface ImportKindResult {
+  kind: string
+  created: number
+  updated?: number
+  skipped: number
+  open: number
+  failed: number
+  failures?: ImportReviewNote[]
+  review?: ImportReviewNote[]
+}
+
 export interface ExportImportJob {
   id: string
   status: string
@@ -13,6 +32,7 @@ export interface ExportImportJob {
   completed_at: string | null
   created_at: string
   errors?: string[] | null
+  module_results?: ImportKindResult[]
 }
 
 function createExportImportApi(source: ExportImportSource, scan: (sourcePath: string) => Promise<ScanResult>) {

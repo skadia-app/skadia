@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -53,12 +54,134 @@ type ImportParams[S any] struct {
 	Options          importer.ImportOptions
 }
 
+// KindCounter is implemented by modules that import several kinds of items.
+type KindCounter[S any] interface {
+	// CountKinds counts the items of the source per kind.
+	CountKinds(src S) []KindCount
+}
+
+// KindCount is the number of items of one kind in a source.
+type KindCount struct {
+	Kind  string `json:"kind"`
+	Found int    `json:"found"`
+}
+
 // ImportResult summarises the outcome of a single module run.
 type ImportResult struct {
 	Imported int
 	Updated  int
 	Skipped  int
-	Errors   []string
+	// Open counts the items the account has to decide on.
+	Open int
+	// Errors are diagnostics in the vocabulary of importdiag: an item without
+	// its name or content, and a known reason. Fail records them together with
+	// what the account is told.
+	Errors []string
+	// Failures counts the errors by reason.
+	Failures []ReviewNote
+	// Review names what the account has to check.
+	Review []ReviewNote
+	// Kinds splits the counts if the module imports several kinds of items.
+	Kinds []KindResult
+}
+
+// KindResult counts the items of one kind by what became of them.
+type KindResult struct {
+	Kind    string `json:"kind"`
+	Created int    `json:"created"`
+	Updated int    `json:"updated"`
+	Skipped int    `json:"skipped"`
+	Open    int    `json:"open"`
+	Failed  int    `json:"failed"`
+	// Failures splits Failed by reason.
+	Failures []ReviewNote `json:"failures,omitempty"`
+	Review   []ReviewNote `json:"review,omitempty"`
+}
+
+// Fail records an error with its diagnostic and, by one of the Failed reasons,
+// for the account. name is the file or item it concerns; it is shown to the
+// account only and must not be part of the diagnostic.
+func (r *ImportResult) Fail(reason, name, diagnostic string) {
+	r.Errors = append(r.Errors, diagnostic)
+	addNote(&r.Failures, reason, name, 1)
+}
+
+// Fail counts items of the kind that failed for the same reason. The caller
+// adds the diagnostic to the result.
+func (k *KindResult) Fail(items int, reason, name string) {
+	k.Failed += items
+	addNote(&k.Failures, reason, name, items)
+}
+
+// AddKind adds the counts of one kind to the result.
+func (r *ImportResult) AddKind(k KindResult) {
+	r.Imported += k.Created
+	r.Updated += k.Updated
+	r.Skipped += k.Skipped
+	r.Open += k.Open
+	r.Kinds = append(r.Kinds, k)
+}
+
+// Reasons why an account has to check imported items.
+const (
+	ReviewGearMatch     = "gear_match"          // several records or a converted one match the gear
+	ReviewGearType      = "gear_type"           // the gear type is unknown, the gear was created as "other"
+	ReviewPurchaseDate  = "purchase_date"       // the purchase date is unreadable and was left out
+	ReviewPartGear      = "part_gear"           // the part names gear that is unknown or not unique
+	ReviewPartType      = "part_type"           // the part type is unknown
+	ReviewPartPlace     = "part_place"          // the export does not say when the part was mounted
+	ReviewActivityGear  = "activity_gear"       // the gear of the activity is unknown or not unique
+	ReviewNewActivity   = "new_activity_gear"   // the gear of a new activity is proposed
+	ReviewKnownActivity = "known_activity_gear" // the gear of an activity that was already there is proposed
+	ReviewInactiveGear  = "inactive_gear"       // the gear was stored or retired at the time of the activity
+	ReviewSimilar       = "similar"             // a new item resembles one that no item of the export stands for
+	ReviewRouteSport    = "route_sport"         // the sport of the route is unknown
+)
+
+// Reasons why items were not imported.
+const (
+	FailedFileUnreadable = "file_unreadable"       // a file of the export cannot be read
+	FailedFileNotStored  = "file_not_stored"       // the original file could not be stored
+	FailedEntryInvalid   = "entry_invalid"         // the entry holds an unreadable value
+	FailedEntryNotSaved  = "entry_not_saved"       // the entry could not be saved
+	FailedProcessing     = "processing_incomplete" // the entry was saved, its evaluation failed
+	FailedModule         = "module_aborted"        // the module ended early
+)
+
+// maxReviewNames limits the names a note lists; Count holds the full number.
+const maxReviewNames = 20
+
+// ReviewNote names the items to check for one reason.
+type ReviewNote struct {
+	Reason string   `json:"reason"`
+	Count  int      `json:"count"`
+	Names  []string `json:"names"`
+}
+
+// AddReview adds an item to the note of its reason. A name several items
+// share is listed once.
+func AddReview(notes *[]ReviewNote, reason, name string) {
+	addNote(notes, reason, name, 1)
+}
+
+// mailAddress matches an e-mail address inside the name of an exported file,
+// where the export separates it from the rest by an underscore.
+var mailAddress = regexp.MustCompile(`[^\s/@]+@[^\s/@_]+\.[^\s/@_.]{2,}_?`)
+
+// addNote leaves out e-mail addresses. Some exports put that of the account in
+// front of every file name, and results are shown in screenshots and reports.
+func addNote(notes *[]ReviewNote, reason, name string, count int) {
+	name = mailAddress.ReplaceAllString(name, "")
+	i := slices.IndexFunc(*notes, func(n ReviewNote) bool { return n.Reason == reason })
+	if i < 0 {
+		i = len(*notes)
+		*notes = append(*notes, ReviewNote{Reason: reason, Names: []string{}})
+	}
+	n := &(*notes)[i]
+	n.Count += count
+	if name != "" && len(n.Names) < maxReviewNames && !slices.Contains(n.Names, name) {
+		n.Names = append(n.Names, name)
+	}
 }
 
 // DetectedModule is returned by ImportRegistry.Detect.
@@ -67,6 +190,8 @@ type DetectedModule struct {
 	Description string `json:"description"`
 	Available   bool   `json:"available"`
 	ItemCount   int    `json:"item_count"`
+	// Kinds splits the count if the module imports several kinds of items.
+	Kinds []KindCount `json:"kinds,omitempty"`
 }
 
 // ImportRegistry holds all registered importers and dispatches them.
@@ -92,14 +217,52 @@ func (r *ImportRegistry[S]) Detect(src S) []DetectedModule {
 		// Detect errors are intentionally ignored — a failing detector means
 		// the module is not available for this export, not a fatal error.
 		available, count, _ := imp.Detect(src)
-		modules = append(modules, DetectedModule{
+		module := DetectedModule{
 			Name:        imp.Name(),
 			Description: imp.Description(),
 			Available:   available,
 			ItemCount:   count,
-		})
+		}
+		if counter, ok := imp.(KindCounter[S]); ok && available {
+			module.Kinds = counter.CountKinds(src)
+		}
+		modules = append(modules, module)
 	}
 	return modules
+}
+
+// RunReport is the outcome of an import run.
+type RunReport struct {
+	// Kinds lists the counts of every kind of item the run handled.
+	Kinds []KindResult
+	// Errors are the diagnostics of all modules.
+	Errors []string
+}
+
+// Failed reports whether the run met errors and achieved nothing else.
+func (r RunReport) Failed() bool {
+	return len(r.Errors) > 0 && !slices.ContainsFunc(r.Kinds, func(k KindResult) bool {
+		return k.Created+k.Updated+k.Skipped+k.Open > 0
+	})
+}
+
+func (r *RunReport) add(module string, result *ImportResult, err error) {
+	if result == nil {
+		result = &ImportResult{}
+	}
+	kinds := result.Kinds
+	if len(kinds) == 0 {
+		kinds = []KindResult{{Kind: module, Created: result.Imported, Updated: result.Updated, Skipped: result.Skipped,
+			Open: result.Open, Failed: len(result.Errors), Failures: result.Failures, Review: result.Review}}
+	}
+	for _, e := range result.Errors {
+		r.Errors = append(r.Errors, importdiag.ModuleError(module, e))
+	}
+	if err != nil {
+		kinds[len(kinds)-1].Fail(1, FailedModule, "")
+		r.Errors = append(r.Errors, importdiag.ModuleError(module, SafeErrorReason(err)))
+	}
+	r.Kinds = append(r.Kinds, kinds...)
 }
 
 // sourceChecker is implemented by importers that can tell beforehand whether
@@ -126,21 +289,29 @@ func (r *ImportRegistry[S]) CheckSource(src S, modules []string) (module string,
 // runModule imports nothing when the module cannot read its part of the source.
 func runModule[S any](ctx context.Context, imp DataImporter[S], params ImportParams[S]) (*ImportResult, error) {
 	if check, ok := imp.(sourceChecker[S]); ok {
-		if err := check.CheckSource(params.Source); err != nil {
+		if err := check.CheckSource(params.Source); errors.Is(err, ErrFatalImport) {
 			return nil, err
+		} else if err != nil {
+			result := &ImportResult{}
+			result.Fail(FailedFileUnreadable, "", SafeErrorReason(err))
+			return result, nil
 		}
 	}
 	return imp.Import(ctx, params)
 }
 
 // RunModules executes the requested modules (or all available ones when modules is empty).
-// The returned list includes module diagnostics even on a fatal error.
-func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, params ImportParams[S]) ([]string, error) {
+// A failing module is part of the report and does not stop the others. The
+// error is set if the run was cancelled or a module met a fatal error; the
+// report then holds what happened until there.
+func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, params ImportParams[S]) (RunReport, error) {
+	var report RunReport
 	// An export that cannot be read stops before any module has imported
 	// something.
 	if module, err := r.CheckSource(params.Source, modules); err != nil {
-		failure := fmt.Errorf("%s: %w", importdiag.Module(module), FatalError(err))
-		return []string{importdiag.ModuleError(module, SafeErrorReason(err))}, failure
+		module = importdiag.Module(module)
+		report.add(module, nil, err)
+		return report, fmt.Errorf("%s: %w", module, FatalError(err))
 	}
 
 	var toRun []DataImporter[S]
@@ -154,8 +325,9 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 			var err error
 			available, err = guard.DetectForRun(params.Source, modules)
 			if err != nil {
-				failure := fmt.Errorf("%s: %w", importdiag.Module(imp.Name()), FatalError(err))
-				return []string{importdiag.ModuleError(imp.Name(), SafeErrorReason(err))}, failure
+				module := importdiag.Module(imp.Name())
+				report.add(module, nil, err)
+				return report, fmt.Errorf("%s: %w", module, FatalError(err))
 			}
 		} else {
 			if len(modules) > 0 && !slices.Contains(modules, imp.Name()) {
@@ -172,37 +344,27 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 		}
 	}
 
-	total := len(toRun)
-	var allErrors []string
-
 	for i, imp := range toRun {
 		if ctx.Err() != nil {
-			return append(allErrors, SafeErrorReason(ctx.Err())), ctx.Err()
+			report.Errors = append(report.Errors, SafeErrorReason(ctx.Err()))
+			return report, ctx.Err()
 		}
 		module := importdiag.Module(imp.Name())
 		if params.OnProgress != nil {
 			params.OnProgress(0, 0, module)
 		}
 		result, err := runModule(ctx, imp, params)
-		if result != nil {
-			for _, e := range result.Errors {
-				allErrors = append(allErrors, importdiag.ModuleError(module, e))
-			}
-		}
 		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ErrFatalImport) {
-			return append(allErrors, importdiag.ModuleError(module, SafeErrorReason(ctxErr))), ctxErr
+			report.add(module, result, ctxErr)
+			return report, ctxErr
 		}
-		if err != nil {
-			allErrors = append(allErrors, importdiag.ModuleError(module, SafeErrorReason(err)))
-			if errors.Is(err, ErrFatalImport) {
-				return allErrors, fmt.Errorf("%s: %w", module, FatalError(err))
-			}
+		report.add(module, result, err)
+		if errors.Is(err, ErrFatalImport) {
+			return report, fmt.Errorf("%s: %w", module, FatalError(err))
 		}
 		if params.OnModuleComplete != nil {
-			params.OnModuleComplete(i+1, total, module)
+			params.OnModuleComplete(i+1, len(toRun), module)
 		}
 	}
-	// Non-fatal module errors are collected in allErrors so remaining modules
-	// can still run; fatal module errors abort immediately above.
-	return allErrors, nil
+	return report, nil
 }

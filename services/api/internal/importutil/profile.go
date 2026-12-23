@@ -25,7 +25,7 @@ func (params ImportParams[S]) SaveProfile(ctx context.Context, result *ImportRes
 		}
 	}
 	if failed {
-		result.Errors = append(result.Errors, "profile 1: database error")
+		result.Fail(FailedEntryNotSaved, "", "profile 1: database error")
 		return
 	}
 	result.Imported = 1

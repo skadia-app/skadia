@@ -65,7 +65,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 			}
 		}
 	} else if err != nil {
-		result.Errors = append(result.Errors, "profile file 1 (csv): "+importutil.SafeErrorReason(err))
+		result.Fail(importutil.FailedFileUnreadable, "profile.csv", "profile file 1 (csv): "+importutil.SafeErrorReason(err))
 	}
 
 	// --- 2. general_preferences.csv ---
@@ -90,7 +90,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 				}
 			}
 			if !parsed && dateStr != "" {
-				result.Errors = append(result.Errors, "profile file 2 (csv): invalid timestamp format")
+				result.Fail(importutil.FailedEntryInvalid, "", "profile file 2 (csv): invalid timestamp format")
 			}
 		}
 
@@ -120,7 +120,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 			}
 		}
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		result.Errors = append(result.Errors, "profile file 2 (csv): "+importutil.SafeErrorReason(err))
+		result.Fail(importutil.FailedFileUnreadable, "general_preferences.csv", "profile file 2 (csv): "+importutil.SafeErrorReason(err))
 	}
 
 	params.SaveProfile(ctx, result, imp, birthDate)

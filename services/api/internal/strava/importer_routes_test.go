@@ -5,11 +5,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 func TestStravaRouteTypeToSportTuple(t *testing.T) {
@@ -56,6 +58,34 @@ func ptrStringValue(v *string) string {
 		return ""
 	}
 	return *v
+}
+
+// A route whose sport the export does not name is imported and reported.
+func TestRoutesImporterReportsMissingSport(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	owner := insertStravaTestUser(t, db)
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "routes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	track := func(lat string) string {
+		return `<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>` +
+			`<trkpt lat="` + lat + `0" lon="1.0"/><trkpt lat="` + lat + `5" lon="1.1"/></trkseg></trk></gpx>`
+	}
+	write("routes.csv", "Route ID,Route Name,Filename,Sport Type\n1,Known,routes/1.gpx,Run\n2,Unnamed,routes/2.gpx,\n")
+	write("routes/1.gpx", track("1."))
+	write("routes/2.gpx", track("5."))
+	result, err := (&RoutesImporter{}).Import(t.Context(), ImportParams{Source: NewDirSource(dir), UserID: owner, DB: db})
+	want := []importutil.ReviewNote{{Reason: importutil.ReviewRouteSport, Count: 1, Names: []string{"Unnamed"}}}
+	if err != nil || result.Imported != 2 || len(result.Errors) != 0 || !reflect.DeepEqual(result.Review, want) {
+		t.Fatalf("import: %+v %v", result, err)
+	}
 }
 
 func TestStravaRouteGPXTypeToSport(t *testing.T) {
