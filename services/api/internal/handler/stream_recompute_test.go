@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
@@ -571,5 +573,106 @@ func TestStreamRecompute_NoFeedbackLoop(t *testing.T) {
 	e.assertStillStale(id, "stream recompute")
 	if e.srQueued() != 0 || e.srRunningJobs() != 0 {
 		t.Fatalf("queue %d, jobs %d after the recompute; it queued itself again", e.srQueued(), e.srRunningJobs())
+	}
+}
+
+// A full reprocess that cannot compute the training load finishes, and the
+// queue computes the load as soon as the values can be read again.
+func TestReprocessQueuesFailedTrainingLoad(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	working := &pmc.Service{DB: e.h.DB}
+	e.h.PMC = working
+	id, _ := e.activity(rvtFIT(t, 5000))
+	published := func() int {
+		return e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND computed_tss > 0 AND NOT 'load' = ANY(rule_unavailable_sources)`, id)
+	}
+
+	e.h.PMC = &pmc.Service{DB: &database.DB{Pool: testdb.OpenFailing(t, "FROM training_zones")}}
+	e.exec(`UPDATE activities SET fit_sport_id = 17, avg_heart_rate = 140, rule_unavailable_sources = '{load}' WHERE id = $1`, id)
+	e.exec(`DELETE FROM activity_derived_recompute_queue WHERE user_id = $1`, e.userID)
+	run := activityRecompute{h: e.h, activityID: id, userID: e.userID, scope: recomputeScopeFlags{allScope: true}}
+	if err := run.enrichActivity(e.ctx, &model.ActivityData{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := published(); n != 0 {
+		t.Fatal("a load was stored without its thresholds")
+	}
+	if n := e.srQueued(); n != 1 {
+		t.Fatalf("%d activities queued, want 1", n)
+	}
+	e.h.PMC = working
+	if _, err := e.h.DB.EnsureDerivedRecomputeJobs(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.srRun()
+	if n := published(); n != 1 || e.srQueued() != 0 {
+		t.Fatalf("published loads %d, queued %d; want 1 and 0", n, e.srQueued())
+	}
+}
+
+// A full reprocess marks the load as unavailable first. When it stops before the
+// load is calculated, the queue does that.
+func TestReprocessQueuesLoadWhenItStops(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	id, _ := e.activity(rvtFIT(t, 5000))
+	e.exec(`DELETE FROM activity_derived_recompute_queue WHERE user_id = $1`, e.userID)
+	working := e.h.DB
+	e.h.PMC = &pmc.Service{DB: working}
+	e.h.DB = &database.DB{Pool: testdb.OpenFailing(t, "INSERT INTO user_enrichment_settings")}
+	t.Cleanup(func() { e.h.DB = working })
+	run := activityRecompute{h: e.h, activityID: id, userID: e.userID, scope: recomputeScopeFlags{allScope: true, doStreamEnrichment: true}}
+	if err := run.enrichActivity(e.ctx, &model.ActivityData{HasGPS: true}, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want that of the failed read", err)
+	}
+	if n := e.srQueued(); n != 1 {
+		t.Fatalf("%d activities queued, want 1", n)
+	}
+}
+
+// The load that is there goes on counting while the queue tries to renew it,
+// also after the last attempt.
+func TestStreamRecompute_KeepsLoadWhenItFails(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	id := e.srBare(1, true)[0]
+	e.exec(`UPDATE activities SET computed_tss = 42 WHERE id = $1`, id)
+	e.h.PMC = &pmc.Service{DB: &database.DB{Pool: testdb.OpenFailing(t, "FROM training_zones")}}
+	for range 3 {
+		e.srRun()
+	}
+	if n := e.srQueued(); n != 0 {
+		t.Fatalf("%d rows left after the last attempt", n)
+	}
+	if ok, err := e.h.DB.HasTrainingLoad(e.ctx, e.userID, id); err != nil || !ok {
+		t.Errorf("the stored load no longer counts (%v)", err)
+	}
+}
+
+// A multisport parent has no streams. The queue renews the load it has, but
+// gives none to a parent whose parts alone carry the load.
+func TestStreamRecompute_MultisportParentLoad(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	e.h.PMC = &pmc.Service{DB: e.h.DB}
+	e.exec(`UPDATE users SET ftp_w = 300 WHERE id = $1`, e.userID)
+	ids := e.srBare(4, true)
+	loaded, bare := ids[0], ids[2]
+	for i, parent := range []string{loaded, bare} {
+		e.exec(`UPDATE activities SET sport_type = 'multisport', fit_sport_id = 2, moving_time_s = 3600, avg_power_w = 240 WHERE id = $1`, parent)
+		e.exec(`UPDATE activities SET parent_id = $2 WHERE id = $1`, ids[2*i+1], parent)
+	}
+	e.exec(`UPDATE activities SET computed_tss = 1 WHERE id = $1`, loaded)
+	for _, parent := range []string{loaded, bare} {
+		if _, err := e.h.recomputeStreamDerived(e.ctx, parent, e.userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND computed_tss BETWEEN 63 AND 65`, loaded); n != 1 {
+		t.Error("the stored load of the parent was not renewed")
+	}
+	if n := e.srCount(`SELECT count(*) FROM activities WHERE id = $1 AND computed_tss IS NULL`, bare); n != 1 {
+		t.Error("a parent without a load got one")
 	}
 }

@@ -187,7 +187,7 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 		}
 	}
 	if s.PMC != nil {
-		if err := s.PMC.ComputeStoredTSS(ctx, user, id); err != nil {
+		if err := s.PMC.ComputeOrQueueTSS(ctx, user, id); err != nil {
 			slog.Warn("compute import training load", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
 	}

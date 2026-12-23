@@ -453,9 +453,9 @@ func (h *Handler) storeLapPower(ctx context.Context, activityID string, recordin
 // recomputeStreamDerived recomputes the results derived from an activity's
 // stored streams through the effective loaders, under the activity's
 // post-process lock. It loads no file, so it works without a stored
-// original. A deleted activity, one of another user and a multisport
-// parent need nothing. It never writes the governed totals and never runs
-// lift detection.
+// original. A deleted activity and one of another user need nothing, a
+// multisport parent only its own training load. It never writes the governed
+// totals and never runs lift detection.
 func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID string) (streamDerivedResult, error) {
 	var res streamDerivedResult
 	if err := streamRecomputeFault("step", activityID); err != nil {
@@ -481,24 +481,24 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		return res, err
 	}
 	if parent {
-		// The parent's own training load still counts for its day.
-		res.Curve = true
-		return res, nil
+		return h.recomputeParentLoad(ctx, activityID, userID)
 	}
 
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
 	if err != nil || info == nil || info.UserID != userID {
 		return res, err
 	}
-	if info.ImportPending || info.TotalsUnavailable {
+	if act.ImportPendingHash != nil || info.TotalsUnavailable {
 		return res, fmt.Errorf("stream recompute inputs pending")
 	}
-	pending := []string{"load"}
 	if act.HasGPS {
-		pending = append(pending, "ascents", "intervals", "stops", "segments", "laps")
-	}
-	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, pending...); err != nil {
-		return res, err
+		// The load is not marked: the stored one goes on counting until the new
+		// one replaces it, also if no attempt succeeds. After a change of the
+		// values it is closer to the truth than a day without load.
+		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true,
+			"ascents", "intervals", "stops", "segments", "laps"); err != nil {
+			return res, err
+		}
 	}
 	var errs []error
 	if act.HasGPS {
@@ -548,4 +548,19 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 	}
 	res.Curve = true
 	return res, errors.Join(errs...)
+}
+
+// recomputeParentLoad renews the training load of a multisport parent, which
+// still counts for its day. An import computes none, so only a parent that has
+// one gets a new one. The caller holds the activity's post-process lock.
+func (h *Handler) recomputeParentLoad(ctx context.Context, activityID, userID string) (streamDerivedResult, error) {
+	res := streamDerivedResult{Curve: true}
+	loaded, err := h.DB.HasTrainingLoad(ctx, userID, activityID)
+	if err != nil || !loaded || h.PMC == nil {
+		return res, err
+	}
+	if err := h.PMC.ComputeStoredTSS(ctx, userID, activityID); err != nil {
+		return res, fmt.Errorf("training load: %w", err)
+	}
+	return res, nil
 }
