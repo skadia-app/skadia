@@ -412,7 +412,7 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 			}
 			wanted := storagePath
 			storagePath, written, fileHash, err = newFileBE.WriteNew(ctx, wanted, stream, expectedHash, func() (string, error) {
-				return u.freeName(ctx, wanted)
+				return freeName(ctx, u.pool, u.basePath, wanted, "")
 			})
 		}
 		if err != nil {
@@ -462,57 +462,18 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 		SizeBytes:      sizeBytes,
 		FileHash:       &fileHash,
 	}, maxUserBytes)
+	discard := func() {
+		discardUnregistered(ctx, u.pool, be, targetName, entry.UserID, storagePath, targetName == "s3" && !entry.DistinctUpload, opts)
+	}
 	if err != nil {
-		u.discardWritten(ctx, be, targetName, entry, storagePath, opts)
+		discard()
 		return FileRecord{}, fmt.Errorf("shadowfs: insert user_files: %w", err)
 	}
 	if entry.OncePerContent && (rec.StorageBackend != targetName || rec.StoragePath != storagePath) {
 		// Another import stored the same content in the meantime.
-		u.discardWritten(ctx, be, targetName, entry, storagePath, opts)
+		discard()
 	}
 	return rec, nil
-}
-
-// freeName returns path or, if that is taken, the next name that neither a
-// local file nor a record has. The file of a record can be missing.
-func (u *UnifiedShadowFS) freeName(ctx context.Context, path string) (string, error) {
-	var lookupErr error
-	name := resolveCollision(u.basePath, path, func(candidate string) bool {
-		if lookupErr != nil {
-			return false
-		}
-		registered := false
-		lookupErr = u.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_files
-			WHERE storage_backend = 'local' AND storage_path = $1)`, candidate).Scan(&registered)
-		return registered
-	})
-	return name, lookupErr
-}
-
-// discardWritten removes a file that was written but not registered. It stays
-// if a record refers to its path, which also happens when the confirmation of a
-// commit is lost; the lock waits for a commit that is still running. An S3 key
-// made from the content stays too, because another import may just be
-// registering the same object, unless the account is gone.
-func (u *UnifiedShadowFS) discardWritten(ctx context.Context, be StorageBackend, backend string, entry FileEntry, storagePath string, opts *BackendOpts) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	var keep bool
-	err := pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
-		if err := lockRegistration(ctx, tx, entry.UserID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM user_files WHERE storage_backend = $1 AND storage_path = $2)
-			    OR ($3 AND EXISTS (SELECT 1 FROM users WHERE id = $4))`,
-			backend, storagePath, backend == "s3" && !entry.DistinctUpload, entry.UserID).Scan(&keep)
-	})
-	if err == nil && !keep {
-		err = be.Delete(ctx, storagePath, opts)
-	}
-	if err != nil {
-		slog.Error("shadowfs: cleanup of an unregistered file failed", "reason", importdiag.LogReason(err))
-	}
 }
 
 // register adds a written file to user_files. With OncePerContent it returns
@@ -559,12 +520,6 @@ func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file Fi
 		return FileRecord{}, err
 	}
 	return rec, nil
-}
-
-// lockRegistration waits for the other registrations of the user.
-func lockRegistration(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, advisoryLockKey("shadowfs:register:"+userID))
-	return err
 }
 
 func insertFile(ctx context.Context, q database.Querier, entry FileEntry, file FileRecord) (FileRecord, error) {
