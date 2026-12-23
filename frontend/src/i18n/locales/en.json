@@ -7360,6 +7360,21 @@
         "unit": "Enter a unit.",
         "measurementLimit": "Enter the wear limit as a number.",
         "reading": "Enter the reading as a number."
+      },
+      "dependents": {
+        "title": "What should happen to the recorded entries?",
+        "work_one": "{{count}} completed job depends on this.",
+        "work_other": "{{count}} completed jobs depend on this.",
+        "readings_one": "{{count}} reading depends on this.",
+        "readings_other": "{{count}} readings depend on this.",
+        "keep": "Keep them",
+        "keepWork": "Completed work stays in the service log, without its link to the task.",
+        "keepReadings": "Readings stay in the service log as entries.",
+        "cancel": "Remove them too",
+        "kept_one": "{{count}} job stays anyway because it completes other tasks or belongs to a mounting or a fill.",
+        "kept_other": "{{count}} jobs stay anyway because they complete other tasks or belong to a mounting or a fill.",
+        "fixed": "An entry that cannot be changed depends on this, so it cannot be removed.",
+        "reading": "{{name}}: {{value}}"
       }
     },
     "editor": {

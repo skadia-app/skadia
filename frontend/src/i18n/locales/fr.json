@@ -7360,6 +7360,21 @@
         "unit": "Indique une unité.",
         "measurementLimit": "Indique le seuil d’usure sous forme de nombre.",
         "reading": "Indique la mesure sous forme de nombre."
+      },
+      "dependents": {
+        "title": "Que faire des entrées enregistrées ?",
+        "work_one": "{{count}} intervention effectuée en dépend.",
+        "work_other": "{{count}} interventions effectuées en dépendent.",
+        "readings_one": "{{count}} mesure en dépend.",
+        "readings_other": "{{count}} mesures en dépendent.",
+        "keep": "Les conserver",
+        "keepWork": "Les interventions effectuées restent dans le journal d’entretien, sans lien avec la tâche.",
+        "keepReadings": "Les mesures restent dans le journal d’entretien sous forme d’entrées.",
+        "cancel": "Les retirer aussi",
+        "kept_one": "{{count}} intervention est tout de même conservée, car elle concerne d’autres tâches ou fait partie d’un montage ou d’un remplissage.",
+        "kept_other": "{{count}} interventions sont tout de même conservées, car elles concernent d’autres tâches ou font partie d’un montage ou d’un remplissage.",
+        "fixed": "Une entrée qui ne peut pas être modifiée en dépend. Le retrait est donc impossible.",
+        "reading": "{{name}} : {{value}}"
       }
     },
     "editor": {

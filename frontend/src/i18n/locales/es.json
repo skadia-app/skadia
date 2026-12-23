@@ -7360,6 +7360,21 @@
         "unit": "Indica una unidad.",
         "measurementLimit": "Indica el límite de desgaste como número.",
         "reading": "Indica el valor medido como número."
+      },
+      "dependents": {
+        "title": "¿Qué quieres hacer con las entradas registradas?",
+        "work_one": "{{count}} trabajo realizado depende de esto.",
+        "work_other": "{{count}} trabajos realizados dependen de esto.",
+        "readings_one": "{{count}} medición depende de esto.",
+        "readings_other": "{{count}} mediciones dependen de esto.",
+        "keep": "Conservarlas",
+        "keepWork": "Los trabajos realizados siguen en el registro de mantenimiento, sin la referencia a la tarea.",
+        "keepReadings": "Las mediciones se conservan como entradas en el registro de mantenimiento.",
+        "cancel": "Quitarlas también",
+        "kept_one": "{{count}} trabajo se conserva de todos modos porque corresponde a otras tareas o forma parte de un montaje o un llenado.",
+        "kept_other": "{{count}} trabajos se conservan de todos modos porque corresponden a otras tareas o forman parte de un montaje o un llenado.",
+        "fixed": "De esto depende una entrada que no se puede cambiar, así que no es posible quitarlo.",
+        "reading": "{{name}}: {{value}}"
       }
     },
     "editor": {

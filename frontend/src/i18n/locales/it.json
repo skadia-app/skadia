@@ -7360,6 +7360,21 @@
         "unit": "Indica un’unità.",
         "measurementLimit": "Indica la soglia di usura come numero.",
         "reading": "Indica la misurazione come numero."
+      },
+      "dependents": {
+        "title": "Cosa vuoi fare delle voci registrate?",
+        "work_one": "Ne dipende {{count}} lavoro eseguito.",
+        "work_other": "Ne dipendono {{count}} lavori eseguiti.",
+        "readings_one": "Ne dipende {{count}} misurazione.",
+        "readings_other": "Ne dipendono {{count}} misurazioni.",
+        "keep": "Mantienile",
+        "keepWork": "I lavori eseguiti restano nel registro di manutenzione, senza il riferimento all’intervento.",
+        "keepReadings": "Le misurazioni restano come voci nel registro di manutenzione.",
+        "cancel": "Rimuovi anche queste",
+        "kept_one": "{{count}} lavoro resta comunque, perché riguarda altri interventi o fa parte di un montaggio o di un riempimento.",
+        "kept_other": "{{count}} lavori restano comunque, perché riguardano altri interventi o fanno parte di un montaggio o di un riempimento.",
+        "fixed": "Ne dipende una voce che non si può modificare, quindi la rimozione non è possibile.",
+        "reading": "{{name}}: {{value}}"
       }
     },
     "editor": {

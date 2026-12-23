@@ -7360,6 +7360,21 @@
         "unit": "Gib eine Einheit an.",
         "measurementLimit": "Gib die Verschleißgrenze als Zahl an.",
         "reading": "Gib den Messwert als Zahl an."
+      },
+      "dependents": {
+        "title": "Was soll mit den erfassten Einträgen geschehen?",
+        "work_one": "{{count}} erledigte Arbeit hängt davon ab.",
+        "work_other": "{{count}} erledigte Arbeiten hängen davon ab.",
+        "readings_one": "{{count}} Messwert hängt davon ab.",
+        "readings_other": "{{count}} Messwerte hängen davon ab.",
+        "keep": "Behalten",
+        "keepWork": "Erledigte Arbeiten bleiben im Protokoll, nur ohne Bezug zur Aufgabe.",
+        "keepReadings": "Messwerte bleiben als Einträge im Protokoll erhalten.",
+        "cancel": "Ebenfalls entfernen",
+        "kept_one": "{{count}} Arbeit bleibt trotzdem erhalten, weil sie weitere Aufgaben erledigt oder zu einer Montage oder Füllung gehört.",
+        "kept_other": "{{count}} Arbeiten bleiben trotzdem erhalten, weil sie weitere Aufgaben erledigen oder zu einer Montage oder Füllung gehören.",
+        "fixed": "Davon hängt ein Eintrag ab, der sich nicht ändern lässt. Deshalb ist das Entfernen nicht möglich.",
+        "reading": "{{name}}: {{value}}"
       }
     },
     "editor": {
