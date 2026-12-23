@@ -1,0 +1,127 @@
+import { useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { ArrowRight } from 'lucide-react'
+import type { WorkshopChange } from '@/api/workshop'
+import { useAuthSessionRevision } from '@/lib/authSession'
+import { useGearSchema } from '@/lib/gearSchema'
+import { useUser } from '@/providers/UserProvider'
+import { parentKey } from './editor/catalog'
+import { rowTitle } from './editor/fields'
+import { fieldClass, FormActions, inputClass, mutedClass, secondaryClass } from './controls'
+import { reportInvalidField, revealField } from '../formValidity'
+import { IdentityFields } from './editor/IdentityFields'
+import { initialDraft, planPart, type Draft, type EditorInput, type PartEditorContext } from './editor/plan'
+import { nameOf } from './rows'
+
+export type { PartEditorContext, PartEditorIntent } from './editor/plan'
+export interface PartEditorProps extends EditorInput {
+  renderTime: () => ReactNode
+  onReview: (changes: WorkshopChange[], context: PartEditorContext) => void
+  onCancel: () => void
+  pending?: boolean
+}
+
+/** Problems that another field settles than the one they are named after. */
+const fieldOf: Partial<Record<string, string>> = { misfit: 'type' }
+
+/** The owner keeps this form mounted while reviewing the atomic request. */
+export function PartEditor(props: PartEditorProps) {
+  const revision = useAuthSessionRevision()
+  return (
+    <EditorForm key={[revision, props.intent, props.row?.target.kind, props.row?.target.id].join('/')} {...props} />
+  )
+}
+function EditorForm(props: PartEditorProps) {
+  const { t } = useTranslation()
+  const schema = useGearSchema()
+  const { units } = useUser()
+  const { intent, row, inventory, equipment, onCancel, pending } = props
+  const [draft, setDraft] = useState(() => initialDraft(schema, props))
+  const [attempted, setAttempted] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+
+  const plan = planPart(schema, props, draft, units)
+  const { problem, source } = plan
+  const update = (patch: Partial<Draft>) => setDraft(prev => ({ ...prev, ...patch }))
+  const fields = { schema, plan, draft, update }
+  const registering = intent === 'create'
+  const editing = intent === 'edit'
+  const { context } = plan
+  function review() {
+    if (reportInvalidField(form.current)) return
+    if (problem) {
+      setAttempted(true)
+      const at = fieldOf[problem] ?? problem
+      const field = form.current?.querySelector<HTMLElement>(
+        '[data-error~="' + at + '"] input, [data-error~="' + at + '"] select',
+      )
+      if (field) revealField(field)
+      else
+        requestAnimationFrame(() =>
+          form.current?.querySelector<HTMLElement>('[role="alert"][data-error="' + problem + '"]')?.focus(),
+        )
+      return
+    }
+    props.onReview(plan.changes, context)
+  }
+  // A new part shows the time only once it goes somewhere.
+  const timed = !registering || !!draft.parent || problem === 'time'
+  const time = <div data-error="time unavailable">{props.renderTime()}</div>
+  return (
+    <form
+      ref={form}
+      noValidate
+      onSubmit={e => {
+        e.preventDefault()
+        review()
+      }}
+      className="min-w-0 text-sm wrap-anywhere"
+    >
+      <fieldset disabled={pending} className="min-w-0 space-y-4">
+        {source && (
+          <div>
+            <p className="font-semibold">{rowTitle(source)}</p>
+            {parentKey(source) && (
+              <p className={mutedClass}>
+                {[
+                  source.at.gearId && equipment.find(p => p.target.id === source.at.gearId)?.name,
+                  source.at.parentId && inventory.find(p => p.target.id === source.at.parentId)?.name,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            )}
+          </div>
+        )}
+        {!registering && time}
+        {(editing || plan.isNew) && <IdentityFields {...fields}>{registering && timed && time}</IdentityFields>}
+        {!editing && !registering && (
+          <label className={fieldClass}>
+            <span>{t('workshop.editor.reason')}</span>
+            <input className={inputClass} value={draft.note} onChange={e => update({ note: e.target.value })} />
+          </label>
+        )}
+        {problem && (attempted || problem === 'history') && (
+          <p role="alert" tabIndex={-1} data-error={problem} className="text-sm text-rose-700 dark:text-rose-300">
+            {t('workshop.editor.errors.' + problem, { name: source && nameOf(source) })}
+          </p>
+        )}
+        {problem === 'history' && editing && row?.identity && (
+          <button type="button" className={secondaryClass} onClick={() => setDraft(initialDraft(schema, props))}>
+            {t('workshop.editor.refresh')}
+          </button>
+        )}
+        <FormActions
+          problem={undefined}
+          label={
+            <>
+              {t('workshop.editor.review')}
+              <ArrowRight className="size-4" aria-hidden />
+            </>
+          }
+          onClose={onCancel}
+        />
+      </fieldset>
+    </form>
+  )
+}

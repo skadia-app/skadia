@@ -30,9 +30,9 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, type ComponentProps, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useWorkshop, type WorkshopOperation, type WorkshopView } from '@/api/workshop'
+import { useWorkshop, type WorkshopChange, type WorkshopOperation, type WorkshopView } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { authSession, resetAuthSession } from '@/lib/authSession'
 import { gearSchema } from '@/lib/generatedGearSchema'
@@ -40,6 +40,7 @@ import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/w
 import { CatalogManager } from './catalog/CatalogManager'
 import { pick } from '@/test/picker'
 import { mergeDraft } from './catalog/model'
+import { PartEditor } from './PartEditor'
 import { type StartReview, useConfirmation } from './WorkshopConfirmation'
 import { nameOf } from './rows'
 
@@ -59,6 +60,7 @@ vi.mock('@/providers/UserProvider', () => ({
 }))
 vi.mock('@/lib/auth', () => ({ isAuthenticated: () => auth.on, apiFetch }))
 
+const at = '2026-03-19T13:00:00Z'
 let server: WorkshopFakeServer
 // Every row name any rendered view has shown, in render order.
 const visible: string[] = []
@@ -148,6 +150,12 @@ function mount(ui: ReactNode) {
   client.setQueryData(['gear-schema', authSession.revision], { schema: gearSchema, etag: 'w1' })
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 }
+/** Drops every client-side cache and loads the view again from the server. */
+async function reload() {
+  const view = mount(<Page />)
+  await screen.findByRole('list', { name: 'Persisted' })
+  return view
+}
 const list = (name: string) =>
   within(screen.getByRole('list', { name }))
     .queryAllByRole('listitem')
@@ -157,8 +165,114 @@ const operations = () => list('Operations')
 
 const set = (name: string | RegExp, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } })
+function type(label: string) {
+  const input = screen.getByRole('combobox', { name: 'Type' })
+  fireEvent.focus(input)
+  fireEvent.change(input, { target: { value: label } })
+  fireEvent.click(screen.getByRole('option', { name: new RegExp(label, 'i') }))
+}
+const review = () => fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
 const apply = async () =>
   fireEvent.click(await screen.findByRole('button', { name: i18n.t('workshop.changes.preview.confirm') }))
+const mounted = (gearId: string, parentId?: string, slot?: string) => {
+  const location = { state: 'mounted', free: false, active: true, reminders: true, gearId, parentId, slot } as const
+  return { today: location, at: location }
+}
+const bike = fakeRow('gear', 'bike', 'Tourenrad', 'bike', { scope: 'bike' })
+const wheel = fakeRow('part', 'wheel', 'Laufrad alt', 'bike.wheel', { number: 1, ...mounted('bike') })
+const cassette = fakeRow('part', 'cassette', 'Kassette', 'bike.cassette', { number: 2, ...mounted('bike', 'wheel') })
+type EditorProps = Partial<ComponentProps<typeof PartEditor>> & { source?: string }
+const parts = (view: WorkshopView) => view.items.filter(row => row.target.kind === 'part')
+const gears = (view: WorkshopView) => view.items.filter(row => row.target.kind === 'gear')
+const partEditor =
+  ({ source, ...props }: EditorProps = {}) =>
+  ({ view, start }: EditorContext) => (
+    <PartEditor
+      at={at}
+      intent="create"
+      row={source ? view.items.find(r => r.target.id === source) : undefined}
+      equipment={gears(view)}
+      inventory={parts(view)}
+      onCancel={vi.fn()}
+      onReview={(changes: WorkshopChange[]) => start(changes, () => {})}
+      renderTime={() => null}
+      {...props}
+    />
+  )
+async function open(editor: ReturnType<typeof partEditor>) {
+  const view = mount(<Page editor={editor} />)
+  await screen.findByRole('list', { name: 'Persisted' })
+  return view
+}
+
+describe('part editor round trips', () => {
+  it('creates a part from its basic details and shows it after a reload', async () => {
+    connect({ a: { rows: [] } })
+    const editor = await open(partEditor())
+    type('Rim tape')
+    set('Name', 'Road')
+    review()
+    await apply()
+    await waitFor(() => expect(persisted()).toEqual(['Road #1|stored|-']))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual(['Road #1|stored|-'])
+    expect(operations()).toEqual(['create|Road'])
+  })
+
+  it('ignores a second click on the confirmation while the first is being saved', async () => {
+    connect({ a: { rows: [bike, wheel, cassette] } })
+    const editor = await open(partEditor({ intent: 'swap', source: 'wheel' }))
+    set('Name', 'Laufrad neu')
+    review()
+    const confirm = await screen.findByRole('button', { name: 'Apply change' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    await waitFor(() => expect(server.operations()).toHaveLength(2))
+    expect(server.commits()).toHaveLength(1)
+    editor.unmount()
+    await reload()
+    expect(persisted().filter(row => row.startsWith('Laufrad neu'))).toHaveLength(1)
+  })
+
+  it('applies a confirmation whose response was lost exactly once when it is retried', async () => {
+    connect({ a: { rows: [bike, wheel, cassette] } })
+    const editor = await open(partEditor({ intent: 'swap', source: 'wheel' }))
+    set('Name', 'Laufrad neu')
+    review()
+    server.loseNextCommitResponse()
+    await apply()
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be verified')
+    expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry saving' }))
+    await waitFor(() => expect(persisted()).toContain('Laufrad neu #3|mounted|Tourenrad'))
+    const [first, second] = server.commits()
+    expect((second.body as { requestId: string }).requestId).toBe((first.body as { requestId: string }).requestId)
+    editor.unmount()
+    await reload()
+    expect(persisted().filter(row => row.startsWith('Laufrad neu'))).toHaveLength(1)
+    expect(operations()).toEqual(['create|Laufrad neu', 'move|Laufrad neu'])
+  })
+})
+
+const sealant = fakeRow('part', 'sealant', 'Dichtmilch', 'bike.tubeless_sealant', {
+  number: 3,
+  ...mounted('bike', 'wheel'),
+})
+describe('assembly work round trips', () => {
+  it('keeps the fill with its wheel when the wheel goes into storage', async () => {
+    connect({ a: { rows: [bike, wheel, sealant] } })
+    const editor = await open(partEditor({ intent: 'store', source: 'wheel' }))
+    review()
+    await apply()
+    await waitFor(() => expect(server.operations()).toHaveLength(1))
+    editor.unmount()
+    await reload()
+    expect(persisted()).toEqual(['Tourenrad|active|-', 'Laufrad alt #1|stored|-', 'Dichtmilch #3|mounted|Laufrad alt'])
+    expect(operations()).toEqual(['move|Laufrad alt'])
+  })
+})
+
 describe('personal catalog round trips', () => {
   // The schema endpoint answers with the account's own saved layer on top of the shared definitions.
   beforeEach(() => {

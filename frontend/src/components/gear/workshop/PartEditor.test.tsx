@@ -1,0 +1,120 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { i18n } from '@/i18n/i18n'
+import { gearSchema } from '@/lib/generatedGearSchema'
+import { PartEditor, type PartEditorProps } from './PartEditor'
+import type { WorkshopRow } from '@/api/workshop'
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en')
+})
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ units: 'imperial', locale: 'en' }) }))
+function show(props: Partial<PartEditorProps> = {}) {
+  const review = vi.fn()
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <PartEditor
+        at="2026-03-19T13:00:00Z"
+        intent="create"
+        equipment={[]}
+        inventory={[]}
+        onCancel={vi.fn()}
+        onReview={review}
+        renderTime={() => null}
+        {...props}
+      />
+    </QueryClientProvider>,
+  )
+  return { review }
+}
+const set = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
+const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+function type(label: string) {
+  const input = screen.getByRole('combobox', { name: 'Type' })
+  fireEvent.focus(input)
+  fireEvent.change(input, { target: { value: label } })
+  fireEvent.click(screen.getByRole('option', { name: new RegExp(label, 'i') }))
+}
+const at = { state: 'stored' as const, free: true, active: false, reminders: true }
+const target = { id: 'a', kind: 'part' }
+const part: WorkshopRow = {
+  name: 'Spare',
+  typeKey: 'bike.spoke',
+  review: 'none',
+  target,
+  at,
+  today: at,
+  totals: {},
+  lifetime: {},
+  identity: {
+    typeKey: 'bike.spoke',
+    name: 'Spare',
+    condition: 'used',
+    serialNumber: '123',
+    freeFields: [{ key: 'alloy', label: 'Custom alloy', value: 'A' }],
+    attributes: { quantity: 32 },
+    definition: { typeKey: 'bike.spoke', target },
+  },
+}
+describe('PartEditor', () => {
+  it('labels the fields of the type like every other field', () => {
+    show()
+    type('Pedals')
+    const style = (name: string | RegExp) => {
+      const label = screen.getByText(name, { selector: 'label, label *' })
+      const styled = [
+        label,
+        ...(label.closest('label') ? [label.closest('label')!, label.closest('label')!.parentElement!] : []),
+      ]
+      return ['text-sm', 'text-xs', 'font-medium', 'text-neutral-600'].filter(name =>
+        styled.some(element => element.classList.contains(name)),
+      )
+    }
+    for (const name of ['Name', 'Brand', 'EAN/GTIN', 'Pedal type', 'Purchase date'])
+      expect([name, style(name)]).toEqual([name, ['text-sm', 'font-medium']])
+  })
+
+  it('uses the catalog aliases of a type and hands over what was entered', () => {
+    const { review } = show()
+    const tape = gearSchema.componentTypes?.find(t => t.key === 'bike.rim_tape')
+    type(tape?.workshop?.synonyms?.[0]?.en ?? 'Rim tape')
+    set('Name', 'Road')
+    set('Condition at purchase', 'used')
+    submit()
+    expect(review).toHaveBeenCalledOnce()
+    expect(review.mock.calls[0][0]).toMatchObject([
+      {
+        kind: 'create',
+        target: { localRef: 'newPart' },
+        data: { identity: { name: 'Road', condition: 'used', typeKey: 'bike.rim_tape' } },
+      },
+    ])
+  })
+  it('records trade item numbers and links of a part', () => {
+    const linked = { ...part, identity: { ...part.identity!, links: [{ url: 'https://shop.example/spokes' }] } }
+    const { review } = show({ intent: 'edit', row: linked, inventory: [linked] })
+    set('EAN/GTIN', '4006381333931')
+    set('Manufacturer part number', 'SP-2.0')
+    expect(screen.getByLabelText('Address')).toHaveProperty('value', 'https://shop.example/spokes')
+    submit()
+    expect(review.mock.calls[0][0][0].data.identity).toMatchObject({
+      attributes: { quantity: 32, gtin: '4006381333931', manufacturer_part_number: 'SP-2.0' },
+      links: [{ url: 'https://shop.example/spokes' }],
+    })
+  })
+  it('names the purchase date in the language of the user in the collapsed summary', () => {
+    const bought = { ...part, identity: { ...part.identity!, purchasedAt: '2026-08-21' } }
+    show({ intent: 'edit', row: bought, inventory: [bought] })
+    const summary = screen.getByText('Purchase and condition').nextElementSibling
+    expect(summary?.textContent).toBe('Used · Aug 21, 2026')
+  })
+  it('does not submit a trade item number with a wrong check digit', () => {
+    const { review } = show({ intent: 'edit', row: part, inventory: [part] })
+    set('EAN/GTIN', '4006381333932')
+    submit()
+    expect(review).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('EAN/GTIN').closest('details')?.open).toBe(true)
+  })
+})
