@@ -7160,6 +7160,7 @@
         "done": "Entièrement réparti",
         "missingShare": "Tout est réparti, mais une part n’a pas encore de montant.",
         "restFailed": "Impossible de vérifier si le justificatif est entièrement comptabilisé.",
+        "dissolves": "Avec une seule part, le justificatif n’est plus réparti et appartient entièrement à cette écriture.",
         "share": "Part {{number}}",
         "allocation": "Affecter à",
         "chooseAllocation": "Choisis une écriture ou une entrée d’entretien",

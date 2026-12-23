@@ -7160,6 +7160,7 @@
         "done": "Fully split",
         "missingShare": "Everything is allocated, but one share has no amount yet.",
         "restFailed": "Could not check whether the receipt is fully booked.",
+        "dissolves": "With a single share, the receipt is no longer split and belongs to this booking alone.",
         "share": "Allocation {{number}}",
         "allocation": "Allocate to",
         "chooseAllocation": "Choose a booking or a service entry",

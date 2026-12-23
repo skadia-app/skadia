@@ -618,6 +618,45 @@ describe('Workshop cost allocations and reports', () => {
     expect(screen.queryByRole('button', { name: /Beleg invoice-/ })).toBeNull()
   })
 
+  it('gives a split receipt back to its only booking left', () => {
+    const left: CostPosting = {
+      id: 'left',
+      kind: 'service',
+      state: 'booked',
+      target,
+      payerGearId: 'bike',
+      at,
+      amount: '20',
+      currency: 'EUR',
+      receiptIds: [receipt.id],
+    }
+    const costs = { ...base, receipts: [{ ...receipt, split: true }], postings: [left] }
+    show(
+      <SplitEditor
+        costs={costs}
+        rows={rows}
+        zone="Europe/Berlin"
+        query={{}}
+        receiptId={receipt.id}
+        events={events}
+        onReview={review}
+        onClose={vi.fn()}
+      />,
+    )
+    const help = /^Teile den Belegbetrag auf mindestens zwei/
+    expect(screen.getByText(help)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Anteil entfernen' }))
+    expect(screen.getByText(/^Mit nur einem Anteil ist der Beleg nicht mehr aufgeteilt/)).toBeVisible()
+    expect(screen.queryByText(help)).toBeNull()
+    expect(confirm()).toBeDisabled()
+    assign(/^Anteil \(EUR\)$/, '60')
+    fireEvent.click(confirm())
+    expect(review.mock.calls[0][0]).toMatchObject([
+      { data: { cost: { receipt: { ...receipt, split: false } } } },
+      { data: { cost: { posting: { amount: '60', receiptIds: [receipt.id] } } } },
+    ])
+  })
+
   describe('a split receipt after a cancelled share', () => {
     const share = (id: string, amount: string): CostPosting => ({
       id,

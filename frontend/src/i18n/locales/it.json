@@ -7160,6 +7160,7 @@
         "done": "Ripartito completamente",
         "missingShare": "Tutto è ripartito, ma una quota non ha ancora un importo.",
         "restFailed": "Impossibile verificare se il giustificativo è registrato per intero.",
+        "dissolves": "Con una sola quota il giustificativo non è più ripartito e appartiene interamente a questa registrazione.",
         "share": "Quota {{number}}",
         "allocation": "Assegna a",
         "chooseAllocation": "Scegli una registrazione o una voce di manutenzione",

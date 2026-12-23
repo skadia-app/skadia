@@ -7160,6 +7160,7 @@
         "done": "Repartido por completo",
         "missingShare": "Todo está repartido, pero una parte aún no tiene importe.",
         "restFailed": "No se pudo comprobar si el justificante está registrado por completo.",
+        "dissolves": "Con una sola parte, el justificante deja de estar dividido y pertenece por completo a este apunte.",
         "share": "Parte {{number}}",
         "allocation": "Asignar a",
         "chooseAllocation": "Elige un apunte o una entrada de mantenimiento",

@@ -72,7 +72,10 @@ export function SplitEditor({
   const normalizedCurrency = parseCurrency(currency)
   const shares = drafts.map(item => item.amount)
   const originalLinks = new Set(linkedPostings(selected).map(item => item.id))
-  const canSplit = exactSplit(amount, shares)
+  // Once at most one booking is left of a split receipt, the receipt can go back to belonging to one booking alone.
+  const least = originalLinks.size < 2 && ledger?.receipts?.some(item => item.id === selected && item.split) ? 1 : 2
+  const dissolves = drafts.length === 1
+  const canSplit = exactSplit(amount, shares, least)
   const remaining = remainingUnits(amount, shares)
   const duplicates = new Set(drafts.map(item => item.reference)).size < drafts.length
   const context = { zone, activities, operations }
@@ -165,7 +168,7 @@ export function SplitEditor({
         if (problem || !at.ok || !normalizedCurrency) return
         const changes: CostChange[] = [
           createReceipt(
-            { id: selected, amount: parseAmount(amount), currency: normalizedCurrency, split: true },
+            { id: selected, amount: parseAmount(amount), currency: normalizedCurrency, split: !dissolves },
             at.at,
             ledger,
           ),
@@ -195,7 +198,7 @@ export function SplitEditor({
         onReview(changes)
       }}
     >
-      <p className={mutedClass}>{t('workshop.costs.split.help')}</p>
+      {!dissolves && <p className={mutedClass}>{t('workshop.costs.split.help')}</p>}
       <ReceiptPicker
         single
         target={uploadTarget}
@@ -303,7 +306,7 @@ export function SplitEditor({
               </div>
               {fixed && <p className={mutedClass}>{t('workshop.costs.split.fixed')}</p>}
               {charged && <p className={mutedClass}>{t('workshop.costs.split.alreadyCharged')}</p>}
-              {drafts.length > 2 && !fixed && (
+              {drafts.length > least && !fixed && (
                 <button
                   className={linkClass}
                   type="button"
@@ -316,6 +319,7 @@ export function SplitEditor({
             </fieldset>
           )
         })}
+        {dissolves && <p className={mutedClass}>{t('workshop.costs.split.dissolves')}</p>}
         <button
           className={linkClass}
           type="button"
