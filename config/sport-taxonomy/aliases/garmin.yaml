@@ -73,6 +73,9 @@ aliases:
 - raw: obstacle_run
   sport_type: running
   sub_type: obstacle
+- raw: canicross
+  sport_type: running
+  sub_type: canicross
 - raw: virtual_run
   sport_type: running
   modifiers: {is_virtual: true}
@@ -117,6 +120,12 @@ aliases:
 - raw: skate_skiing_ws
   sport_type: cross_country_skiing
   sub_type: skate_skiing
+- raw: skijoring
+  sport_type: cross_country_skiing
+  sub_type: skijoring
+- raw: skijoring_ws
+  sport_type: cross_country_skiing
+  sub_type: skijoring
 - raw: resort_snowboarding
   sport_type: snowboarding
   sub_type: resort
@@ -155,6 +164,8 @@ aliases:
   sub_type: apnea_pool
 - raw: team_sport
   sport_type: unknown
+- raw: ultimate_disc
+  sport_type: ultimate
 - raw: video_gaming
   sport_type: unknown
 - raw: water_sport

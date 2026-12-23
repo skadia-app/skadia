@@ -41,6 +41,28 @@ func reconciled(data *model.ActivityData, raw string) (platform, file importer.S
 	return
 }
 
+func TestResolveGarminPlatformSportForSoftballUltimateAndDogPulledSports(t *testing.T) {
+	tests := []struct {
+		raw       string
+		wantSport string
+		wantSub   string
+	}{
+		{raw: "softball", wantSport: "softball"},
+		{raw: "ultimate_disc", wantSport: "ultimate"},
+		{raw: "canicross", wantSport: "running", wantSub: "canicross"},
+		{raw: "skijoring", wantSport: "cross_country_skiing", wantSub: "skijoring"},
+		{raw: "skijoring_ws", wantSport: "cross_country_skiing", wantSub: "skijoring"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			got, ok := resolveGarminPlatformSport(tt.raw)
+			if !ok || got.Sport != tt.wantSport || got.SubType != tt.wantSub {
+				t.Fatalf("sport = %s/%s (%t), want %s/%s", got.Sport, got.SubType, ok, tt.wantSport, tt.wantSub)
+			}
+		})
+	}
+}
+
 func TestReconcileGarminPlatformSport(t *testing.T) {
 	t.Run("refines broad cycling subtype without conflict", func(t *testing.T) {
 		data := &model.ActivityData{SportType: "cycling"}
