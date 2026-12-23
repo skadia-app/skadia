@@ -6578,6 +6578,15 @@
       "noLimit": "Nessun intervallo di sostituzione impostato"
     },
     "care": {
+      "stateHeading": "{{state}} · {{count}}",
+      "filters": {
+        "all": "Tutti",
+        "open": "Aperte",
+        "due": "Da fare ora",
+        "dueSoon": "In scadenza a breve",
+        "measurement": "Avvisi di misurazione",
+        "unclear": "Da chiarire"
+      },
       "states": {
         "wearLimit": "Soglia di usura raggiunta"
       },
@@ -6620,6 +6629,15 @@
         "forecastRange": "circa {{range}}, con utilizzo invariato",
         "insufficientForecast": "Ancora troppo pochi utilizzi per una stima",
         "estimateProgress": "Circa {{value}} di {{limit}}"
+      },
+      "counts": {
+        "due_one": "{{count}} da fare ora",
+        "due_other": "{{count}} da fare ora",
+        "dueSoon_one": "{{count}} in scadenza",
+        "dueSoon_other": "{{count}} in scadenza",
+        "unclear_one": "{{count}} da chiarire",
+        "unclear_other": "{{count}} da chiarire",
+        "stored": "{{count}} in magazzino"
       },
       "rule": {
         "single": "Dopo {{limits}}",

@@ -6578,6 +6578,15 @@
       "noLimit": "No change interval set"
     },
     "care": {
+      "stateHeading": "{{state}} · {{count}}",
+      "filters": {
+        "all": "All",
+        "open": "Open",
+        "due": "Due now",
+        "dueSoon": "Due soon",
+        "measurement": "Measurement notices",
+        "unclear": "To clarify"
+      },
       "states": {
         "wearLimit": "Wear limit reached"
       },
@@ -6620,6 +6629,15 @@
         "forecastRange": "around {{range}}, if usage stays the same",
         "insufficientForecast": "Not enough uses yet for an estimate",
         "estimateProgress": "About {{value}} of {{limit}}"
+      },
+      "counts": {
+        "due_one": "{{count}} due now",
+        "due_other": "{{count}} due now",
+        "dueSoon_one": "{{count}} due soon",
+        "dueSoon_other": "{{count}} due soon",
+        "unclear_one": "{{count}} to clarify",
+        "unclear_other": "{{count}} to clarify",
+        "stored": "{{count}} in stock"
       },
       "rule": {
         "single": "After {{limits}}",

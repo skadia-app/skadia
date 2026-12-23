@@ -6578,6 +6578,15 @@
       "noLimit": "Kein Wechselintervall festgelegt"
     },
     "care": {
+      "stateHeading": "{{state}} · {{count}}",
+      "filters": {
+        "all": "Alle",
+        "open": "Offen",
+        "due": "Jetzt fällig",
+        "dueSoon": "Bald fällig",
+        "measurement": "Messhinweise",
+        "unclear": "Stand klären"
+      },
       "states": {
         "wearLimit": "Verschleißgrenze erreicht"
       },
@@ -6620,6 +6629,15 @@
         "forecastRange": "ca. {{range}}, bei gleichbleibender Nutzung",
         "insufficientForecast": "Noch zu wenig Einsätze für eine Schätzung",
         "estimateProgress": "Etwa {{value}} von {{limit}}"
+      },
+      "counts": {
+        "due_one": "{{count}} jetzt fällig",
+        "due_other": "{{count}} jetzt fällig",
+        "dueSoon_one": "{{count}} bald fällig",
+        "dueSoon_other": "{{count}} bald fällig",
+        "unclear_one": "{{count}} zu klären",
+        "unclear_other": "{{count}} zu klären",
+        "stored": "{{count}} im Lager"
       },
       "rule": {
         "single": "Nach {{limits}}",

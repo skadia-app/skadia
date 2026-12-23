@@ -6578,6 +6578,15 @@
       "noLimit": "Sin intervalo de cambio"
     },
     "care": {
+      "stateHeading": "{{state}} · {{count}}",
+      "filters": {
+        "all": "Todos",
+        "open": "Abiertas",
+        "due": "Pendientes ahora",
+        "dueSoon": "Próximas a vencer",
+        "measurement": "Avisos de medición",
+        "unclear": "Por aclarar"
+      },
       "states": {
         "wearLimit": "Límite de desgaste alcanzado"
       },
@@ -6620,6 +6629,15 @@
         "forecastRange": "hacia {{range}}, con el mismo uso",
         "insufficientForecast": "Aún hay muy pocos usos para una estimación",
         "estimateProgress": "Aproximadamente {{value}} de {{limit}}"
+      },
+      "counts": {
+        "due_one": "{{count}} pendiente ahora",
+        "due_other": "{{count}} pendientes ahora",
+        "dueSoon_one": "{{count}} próxima a vencer",
+        "dueSoon_other": "{{count}} próximas a vencer",
+        "unclear_one": "{{count}} por aclarar",
+        "unclear_other": "{{count}} por aclarar",
+        "stored": "{{count}} en almacén"
       },
       "rule": {
         "single": "Después de {{limits}}",
