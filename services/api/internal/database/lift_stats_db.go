@@ -311,31 +311,10 @@ func (db *DB) warnIfLiftAggregatesExceedRaw(ctx context.Context, userID, activit
 // "No gear assigned" is not an error: the activity simply has no
 // activity_gear_assignments rows, nothing to refresh, return nil.
 func (db *DB) refreshActivityGearStatsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) ([]string, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT aga.gear_id::text
-		FROM activity_gear_assignments aga
-		JOIN activities a ON a.id = aga.activity_id
-		WHERE aga.activity_id = $1
-		  AND aga.user_id = $2
-		  AND a.user_id = $2`, activityID, userID)
+	gearIDs, err := loadGearIDsForUsageActivities(ctx, tx, []string{activityID}, userID, false)
 	if err != nil {
 		return nil, fmt.Errorf("read activity gear assignments: %w", err)
 	}
-	defer rows.Close()
-
-	var gearIDs []string
-	for rows.Next() {
-		var gearID string
-		if err := rows.Scan(&gearID); err != nil {
-			return nil, fmt.Errorf("scan activity gear assignment: %w", err)
-		}
-		gearIDs = append(gearIDs, gearID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read activity gear assignments: %w", err)
-	}
-	rows.Close()
-
 	if err := db.refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx, tx, gearIDs...); err != nil {
 		return nil, fmt.Errorf("update gear usage stats (gear_ids=%v): %w", gearIDs, err)
 	}

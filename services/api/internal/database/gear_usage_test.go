@@ -834,6 +834,16 @@ func TestGearUsageRefreshSkipsConvertedGear(t *testing.T) {
 	if err != nil || len(impacted) != 1 || impacted[0] != bikeID {
 		t.Fatalf("refreshed %v, %v; want %s", impacted, err, bikeID)
 	}
+	if err := db.RecomputeLiftStats(t.Context(), userID, activityID); err != nil {
+		t.Fatalf("lift totals: %v", err)
+	}
+	targets, err := loadRecordingGroupRefreshTargets(t.Context(), db.Pool, userID, []string{activityID}, nil)
+	if err == nil {
+		err = db.refreshRecordingGroupGearOn(t.Context(), db.Pool, targets)
+	}
+	if err != nil {
+		t.Fatalf("recording group: %v", err)
+	}
 }
 
 // TestGearUsageRuleFailsafeOnMalformedConditions verifies that a malformed
