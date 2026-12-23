@@ -6746,6 +6746,26 @@
       },
       "unknownType": "Tipo di componente sconosciuto"
     },
+    "header": {
+      "activities": {
+        "bike": "Uscite",
+        "shoes": "Corse",
+        "winter": "Escursioni",
+        "other": "Attività"
+      },
+      "useDayCount_one": "{{count}} giorno di utilizzo",
+      "useDayCount_other": "{{count}} giorni di utilizzo",
+      "activityCount": {
+        "bike_one": "{{count}} uscita",
+        "bike_other": "{{count}} uscite",
+        "shoes_one": "{{count}} corsa",
+        "shoes_other": "{{count}} corse",
+        "winter_one": "{{count}} escursione",
+        "winter_other": "{{count}} escursioni",
+        "other_one": "{{count}} attività",
+        "other_other": "{{count}} attività"
+      }
+    },
     "home": {
       "inStock": "In magazzino"
     },

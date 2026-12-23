@@ -6746,6 +6746,26 @@
       },
       "unknownType": "Tipo de pieza desconocido"
     },
+    "header": {
+      "activities": {
+        "bike": "Salidas",
+        "shoes": "Carreras",
+        "winter": "Rutas",
+        "other": "Actividades"
+      },
+      "useDayCount_one": "{{count}} día de uso",
+      "useDayCount_other": "{{count}} días de uso",
+      "activityCount": {
+        "bike_one": "{{count}} salida",
+        "bike_other": "{{count}} salidas",
+        "shoes_one": "{{count}} carrera",
+        "shoes_other": "{{count}} carreras",
+        "winter_one": "{{count}} ruta",
+        "winter_other": "{{count}} rutas",
+        "other_one": "{{count}} actividad",
+        "other_other": "{{count}} actividades"
+      }
+    },
     "home": {
       "inStock": "En el almacén"
     },

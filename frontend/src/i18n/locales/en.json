@@ -6746,6 +6746,26 @@
       },
       "unknownType": "Unknown part type"
     },
+    "header": {
+      "activities": {
+        "bike": "Rides",
+        "shoes": "Runs",
+        "winter": "Tours",
+        "other": "Activities"
+      },
+      "useDayCount_one": "{{count}} day of use",
+      "useDayCount_other": "{{count}} days of use",
+      "activityCount": {
+        "bike_one": "{{count}} ride",
+        "bike_other": "{{count}} rides",
+        "shoes_one": "{{count}} run",
+        "shoes_other": "{{count}} runs",
+        "winter_one": "{{count}} tour",
+        "winter_other": "{{count}} tours",
+        "other_one": "{{count}} activity",
+        "other_other": "{{count}} activities"
+      }
+    },
     "home": {
       "inStock": "In storage"
     },
