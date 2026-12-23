@@ -237,6 +237,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Equipment with components that have a purchase date or a mounting time loads again on the equipment detail pages and when a setup is captured, instead of failing.
 - Replacing a component through `POST /api/v1/gear/{id}/components/swap` mounts the new component in the named position.
 - Repeating a request with an `Idempotency-Key` no longer creates a second item when the earlier request cannot be checked; the request is rejected instead.
+- Merging or splitting activities keeps shoes, helmets and open gear suggestions.
 
 ### Security
 
