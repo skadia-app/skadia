@@ -57,3 +57,50 @@ func TestWorkshopPreviewNamesShareOfCancelledOpening(t *testing.T) {
 	cancel.Changes = append(cancel.Changes, WorkshopChange{Kind: "cancel", At: at.Add(time.Minute), Order: 1, Target: WorkshopRef{Kind: "part", ID: chain.ID}, Data: json.RawMessage(`{}`), Supersedes: share})
 	commitWorkshopTest(t, db, owner, cancel)
 }
+
+// A backdated change that empties the chain's old rotation group makes the
+// approval of the later recorded transfer stale; the preview names that
+// transfer.
+func TestWorkshopPreviewNamesStaleRotationApproval(t *testing.T) {
+	db, owner := gearTestDB(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	r := WorkshopRequest{RequestID: uuid.NewString(), Revision: "0"}
+	add := func(kind, target, ref, data string) {
+		r.Changes = append(r.Changes, WorkshopChange{Kind: kind, Target: WorkshopRef{Kind: target, LocalRef: ref}, At: at, Order: int64(len(r.Changes)), Data: json.RawMessage(data)})
+	}
+	add("takeover", "account", "", `{"zone":"UTC"}`)
+	for _, id := range []string{"road", "tour"} {
+		add("create", "gear", id, `{"identity":{"typeKey":"bike.road","templateKey":"bike","name":"`+id+`","attributes":{"bike.drivetrain_type":"chain_derailleur","bike.speeds":12}}}`)
+	}
+	add("create", "part", "chain", `{"identity":{"typeKey":"bike.chain","name":"Chain","attributes":{"bike.speeds":12}}}`)
+	add("rotation", "gear", "road", `{"rotation":{"kind":"create","group":{"position":"chain","memberIds":["chain"]}}}`)
+	result := commitWorkshopTest(t, db, owner, r)
+	road, tour, member := result.References["road"], result.References["tour"], result.References["chain"].ID
+	transfer := WorkshopRequest{RequestID: uuid.NewString(), Revision: result.Revision, Changes: []WorkshopChange{
+		{Kind: "rotation", At: at.Add(2 * time.Minute), Target: WorkshopRef{Kind: "gear", ID: tour.ID}, Data: json.RawMessage(`{"rotation":{"kind":"create","group":{"position":"chain","memberIds":["` + member + `"]}}}`)},
+	}}
+	preview, err := db.PreviewWorkshop(ctx, owner, transfer)
+	if err != nil || len(preview.Issues) != 1 || preview.Issues[0].Code != "rotation_transfer" {
+		t.Fatalf("transfer preview: %v %+v", err, preview.Issues)
+	}
+	transfer.Decisions = map[string]string{preview.Issues[0].Key: "transfer"}
+	result = commitWorkshopTest(t, db, owner, transfer)
+	s, err := loadWorkshopSnapshot(ctx, db.Pool, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var group string
+	for _, g := range s.projection.Rotations {
+		if g.GearID == road.ID {
+			group = g.ID
+		}
+	}
+	if group == "" {
+		t.Fatalf("groups %+v", s.projection.Rotations)
+	}
+	backdated := WorkshopRequest{RequestID: uuid.NewString(), Revision: result.Revision, Changes: []WorkshopChange{
+		{Kind: "rotation", At: at.Add(time.Minute), Target: WorkshopRef{Kind: "gear", ID: road.ID}, Data: json.RawMessage(`{"rotation":{"kind":"set","group":{"id":"` + group + `","position":"chain","memberIds":[]}}}`)},
+	}}
+	requireDependentIssue(t, db, owner, backdated, result.OperationIDs[0], "rotation", at.Add(2*time.Minute), tour)
+}

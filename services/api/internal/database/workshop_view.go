@@ -34,30 +34,31 @@ type WorkshopQuery struct {
 // WorkshopView keeps selected totals and counts independent of the page.
 // Section names the one collection requested by the caller.
 type WorkshopView struct {
-	Audit          []workshop.Operation `json:"audit"`
-	Costs          *WorkshopCostView    `json:"costs,omitempty"`
-	RedirectedFrom string               `json:"redirectedFrom,omitempty"`
-	Proposals      []WorkshopProposal   `json:"proposals"`
-	AnchorIssues   []WorkshopIssue      `json:"anchorIssues,omitempty"`
-	Revision       string               `json:"revision"`
-	Zone           string               `json:"zone"`
-	Activated      bool                 `json:"activated"`
-	TakenOverAt    *time.Time           `json:"takenOverAt,omitempty"`
-	Now            time.Time            `json:"now"`
-	AsOf           time.Time            `json:"asOf"`
-	Range          workshop.Window      `json:"range"`
-	SecondRange    *workshop.Window     `json:"secondRange,omitempty"`
-	View           string               `json:"view"`
-	Section        string               `json:"section"`
-	Mount          string               `json:"mount"`
-	Gear           *WorkshopRow         `json:"gear,omitempty"`
-	Part           *WorkshopRow         `json:"part,omitempty"`
-	Items          []WorkshopRow        `json:"items"`
-	Positions      []string             `json:"positions"`
-	TypeGroups     []string             `json:"typeGroups"`
-	StatusCounts   map[string]int       `json:"statusCounts"`
-	Intervals      []WorkshopInterval   `json:"intervals"`
-	Operations     []workshop.Operation `json:"operations"`
+	Audit          []workshop.Operation    `json:"audit"`
+	Rotations      []workshop.RotationView `json:"rotations"`
+	Costs          *WorkshopCostView       `json:"costs,omitempty"`
+	RedirectedFrom string                  `json:"redirectedFrom,omitempty"`
+	Proposals      []WorkshopProposal      `json:"proposals"`
+	AnchorIssues   []WorkshopIssue         `json:"anchorIssues,omitempty"`
+	Revision       string                  `json:"revision"`
+	Zone           string                  `json:"zone"`
+	Activated      bool                    `json:"activated"`
+	TakenOverAt    *time.Time              `json:"takenOverAt,omitempty"`
+	Now            time.Time               `json:"now"`
+	AsOf           time.Time               `json:"asOf"`
+	Range          workshop.Window         `json:"range"`
+	SecondRange    *workshop.Window        `json:"secondRange,omitempty"`
+	View           string                  `json:"view"`
+	Section        string                  `json:"section"`
+	Mount          string                  `json:"mount"`
+	Gear           *WorkshopRow            `json:"gear,omitempty"`
+	Part           *WorkshopRow            `json:"part,omitempty"`
+	Items          []WorkshopRow           `json:"items"`
+	Positions      []string                `json:"positions"`
+	TypeGroups     []string                `json:"typeGroups"`
+	StatusCounts   map[string]int          `json:"statusCounts"`
+	Intervals      []WorkshopInterval      `json:"intervals"`
+	Operations     []workshop.Operation    `json:"operations"`
 	// Exchanges tells by operation ID which part left and which came where.
 	Exchanges map[string][]WorkshopExchange `json:"exchanges,omitempty"`
 	// Batches names, for a corrected operation, the request that recorded

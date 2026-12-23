@@ -32,10 +32,11 @@ var (
 )
 
 type WorkshopRequest struct {
-	RequestID string           `json:"requestId"`
-	Revision  string           `json:"revision"`
-	Changes   []WorkshopChange `json:"changes"`
-	Digest    string           `json:"digest,omitempty"`
+	RequestID string            `json:"requestId"`
+	Revision  string            `json:"revision"`
+	Changes   []WorkshopChange  `json:"changes"`
+	Decisions map[string]string `json:"decisions,omitempty"`
+	Digest    string            `json:"digest,omitempty"`
 }
 
 type WorkshopRef struct {
@@ -717,7 +718,7 @@ func (s *workshopSnapshot) planRequest(ctx context.Context, tx pgx.Tx, r Worksho
 	if err := validateWorkshopCostDocuments(ctx, tx, s.owner, s.history, preview.Operations); err != nil {
 		return preview, p, err
 	}
-	p, err = workshop.Replay(history)
+	p, err = s.previewRotations(history, &preview, r.Decisions)
 	if err == nil {
 		err = p.CheckShares(preview.Operations)
 	}
