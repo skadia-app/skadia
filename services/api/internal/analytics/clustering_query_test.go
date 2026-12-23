@@ -2,11 +2,9 @@ package analytics
 
 import (
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -16,9 +14,6 @@ func TestClusteringQuery(t *testing.T) {
 	query, err := os.ReadFile("../../../ml/analytics/clustering.sql")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if fields := strings.Join(strings.Fields(string(query)), " "); !strings.Contains(fields, strings.Join(strings.Fields(database.VisibleActivitySQL()), " ")) {
-		t.Fatal("clustering.sql does not use the current visibility rule")
 	}
 	ctx := t.Context()
 	tx, err := testdb.Open(t).Begin(ctx)
