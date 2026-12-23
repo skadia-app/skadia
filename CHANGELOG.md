@@ -148,6 +148,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The chat assistant no longer reports routing segments as available when BRouter cannot read them.
 - `scripts/brouter-download-segments.sh` downloads segments again. It used file names the server does not have. It now runs in the API container, checks the format of each segment and replaces segments BRouter cannot read.
 - After you change the storage backend, `scripts/setup.sh` shows storage migration commands that work. The commands it showed before could not start the migration in the API container.
+- Skadia no longer overwrites a routing segment, or sets it aside, that `scripts/brouter-download-segments.sh` or `scripts/brouter-build-segments.sh` puts in place while Skadia works on the segment of the same tile. If another program changes a segment while Skadia downloads or builds it, Skadia keeps that segment instead of its own result. Segments of cells that need none are still removed. The programs coordinate through hidden `.<tile>.rd5.lock` files in the segments directory. Where the file system refuses file locks, they work without them as before; some network file systems lock only on one host, so programs on different hosts are not coordinated there. `scripts/brouter-build-segments.sh` still replaces segments without checking them.
 
 ### Security
 

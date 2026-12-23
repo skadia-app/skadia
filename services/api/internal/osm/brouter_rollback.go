@@ -1,6 +1,7 @@
 package osm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/fileutil"
 )
 
 // A change of the lookup version makes every installed segment unreadable
@@ -37,13 +40,27 @@ func SegmentRollbackDir(segmentsDir string, version int) string {
 	return filepath.Join(segmentsDir, segmentRollbackPrefix+strconv.Itoa(version))
 }
 
-// installSegmentFile renames newPath to outPath. A segment there of another
+// installSegmentFile renames newPath to outPath under the lock of the tile
+// when the segment at outPath is still before, the state the writer decided
+// on; otherwise it returns ErrSegmentChanged. A segment there of another
 // format version is kept for a rollback first; when that fails, it stays in
 // place and the error is returned.
-func installSegmentFile(newPath, outPath string) error {
+func installSegmentFile(ctx context.Context, newPath, outPath string, before segmentState) error {
 	version, err := SegmentFileVersion(newPath)
 	if err != nil {
 		return err
+	}
+	unlock, err := lockSegment(ctx, filepath.Dir(outPath), strings.TrimSuffix(filepath.Base(outPath), ".rd5"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	now, err := statSegment(outPath)
+	if err != nil {
+		return err
+	}
+	if !now.same(before) {
+		return ErrSegmentChanged
 	}
 	if err := keepOtherVersion(outPath, version); err != nil {
 		return err
@@ -57,11 +74,22 @@ func installSegmentFile(newPath, outPath string) error {
 // reports whether it did. A tile kept there earlier stays and the file is
 // only removed. Nothing happens to a missing file, to a readable one, which
 // may have replaced the unreadable one meanwhile, and with an error to one
-// that cannot be read at the moment, because it may be fine.
-func SetAsideSegment(segmentsDir, tile string, want int) (bool, error) {
+// that cannot be read at the moment, because it may be fine. It works under
+// the lock of the tile.
+func SetAsideSegment(ctx context.Context, segmentsDir, tile string, want int) (bool, error) {
 	if _, _, ok := ParseBRouterTileID(tile); !ok {
 		return false, fmt.Errorf("set segment aside: invalid tile %q", tile)
 	}
+	unlock, err := lockSegment(ctx, segmentsDir, tile)
+	if err != nil {
+		return false, fmt.Errorf("set segment aside: %w", err)
+	}
+	defer unlock()
+	return setAsideSegment(segmentsDir, tile, want)
+}
+
+// setAsideSegment is SetAsideSegment for a caller that holds the lock.
+func setAsideSegment(segmentsDir, tile string, want int) (bool, error) {
 	path := filepath.Join(segmentsDir, tile+".rd5")
 	dir := filepath.Join(segmentsDir, segmentRollbackPrefix+rollbackUnknown)
 	version, err := SegmentFileVersion(path)
@@ -103,6 +131,40 @@ func OtherSegmentVersion(path string, want int) (version int, other bool, err er
 		return 0, false, nil
 	}
 	return 0, false, err
+}
+
+// RemoveSegment removes the segment of tile in dir under the lock of the
+// tile, whoever wrote it: its callers decided that the cell needs no segment.
+// It returns the bytes freed and whether there was a segment. With a
+// lookup version want above 0, a segment of another format version is set
+// aside for a rollback instead and frees nothing, and one that cannot be read
+// at the moment stays with an error; with want 0 any segment is removed. An
+// entry that is not a regular file stays with an error.
+func RemoveSegment(ctx context.Context, dir, tile string, want int) (freed int64, removed bool, err error) {
+	if _, _, ok := ParseBRouterTileID(tile); !ok {
+		return 0, false, fmt.Errorf("remove segment: invalid tile %q", tile)
+	}
+	path := filepath.Join(dir, tile+".rd5")
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return 0, false, nil // nothing to do, and no lock file for it
+	}
+	unlock, err := lockSegment(ctx, dir, tile)
+	if err != nil {
+		return 0, false, fmt.Errorf("remove segment: %w", err)
+	}
+	defer unlock()
+	if want > 0 {
+		_, other, err := OtherSegmentVersion(path, want)
+		if err != nil {
+			return 0, false, err
+		}
+		if other {
+			moved, err := setAsideSegment(dir, tile, want)
+			return 0, moved, err
+		}
+	}
+	freed, err = fileutil.RemoveRegular(path, filepath.Base(path))
+	return freed, err == nil, err
 }
 
 // keepOtherVersion adds the segment at path to the rollback directory of its

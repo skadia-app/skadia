@@ -63,7 +63,7 @@ func TestInstallSegmentFileNeedsTheRollbackCopy(t *testing.T) {
 	putFile(t, out, osmtest.SegmentBody(10, 300, 'o'))
 	putFile(t, tmp, osmtest.SegmentBody(11, 300, 'n'))
 	putFile(t, SegmentRollbackDir(dir, 10), nil) // a file where the directory belongs
-	if err := installSegmentFile(tmp, out); err == nil {
+	if err := installSegmentFile(t.Context(), tmp, out, stateOf(t, out)); err == nil {
 		t.Fatal("replaced without a rollback copy")
 	}
 	wantVersion(t, out, 10)
@@ -77,7 +77,7 @@ func TestInstallSegmentFileKeepsAFileItCannotRead(t *testing.T) {
 	if err := os.Symlink("E5_N45.rd5", out); err != nil { // opening it fails, also for root
 		t.Fatal(err)
 	}
-	if err := installSegmentFile(tmp, out); err == nil {
+	if err := installSegmentFile(t.Context(), tmp, out, stateOf(t, out)); err == nil {
 		t.Fatal("replaced without a rollback copy")
 	}
 	if fi, err := os.Lstat(out); err != nil || fi.Mode().Type() != os.ModeSymlink {
@@ -107,7 +107,7 @@ func TestSetAsideSegment(t *testing.T) {
 	putFile(t, filepath.Join(dir, "W75_N0.rd5"), osmtest.SegmentBody(10, 300, '2'))
 	putFile(t, filepath.Join(dir, "E75_N25.rd5"), []byte("damaged"))
 	for _, tile := range []string{"W75_N0", "E75_N25", "E0_N0"} { // E0_N0 does not exist
-		if moved, err := SetAsideSegment(dir, tile, 11); err != nil || moved != (tile != "E0_N0") {
+		if moved, err := SetAsideSegment(t.Context(), dir, tile, 11); err != nil || moved != (tile != "E0_N0") {
 			t.Fatalf("%s: moved %v, %v", tile, moved, err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, tile+".rd5")); !os.IsNotExist(err) {
@@ -171,7 +171,7 @@ func TestSetAsideSegmentLeavesUnreadableFiles(t *testing.T) {
 	dir := t.TempDir()
 	foreign := filepath.Join(dir, "E5_N45.backup.rd5")
 	putFile(t, foreign, osmtest.SegmentBody(10, 300, 'o'))
-	if moved, err := SetAsideSegment(dir, "E5_N45.backup", 11); err == nil || moved {
+	if moved, err := SetAsideSegment(t.Context(), dir, "E5_N45.backup", 11); err == nil || moved {
 		t.Fatalf("a name that is no tile: moved %v, %v", moved, err)
 	}
 	wantVersion(t, foreign, 10)
@@ -179,7 +179,7 @@ func TestSetAsideSegmentLeavesUnreadableFiles(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil { // reading it fails, like an I/O error
 		t.Fatal(err)
 	}
-	if _, err := SetAsideSegment(dir, "E5_N45", 11); err == nil {
+	if _, err := SetAsideSegment(t.Context(), dir, "E5_N45", 11); err == nil {
 		t.Fatal("no error")
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -187,7 +187,7 @@ func TestSetAsideSegmentLeavesUnreadableFiles(t *testing.T) {
 	}
 	// Replaced by a readable one since the check.
 	putFile(t, filepath.Join(dir, "E10_N45.rd5"), osmtest.SegmentBody(11, 300, 'n'))
-	if moved, err := SetAsideSegment(dir, "E10_N45", 11); err != nil || moved {
+	if moved, err := SetAsideSegment(t.Context(), dir, "E10_N45", 11); err != nil || moved {
 		t.Fatalf("readable segment: moved %v, %v", moved, err)
 	}
 	wantVersion(t, filepath.Join(dir, "E10_N45.rd5"), 11)
@@ -195,7 +195,7 @@ func TestSetAsideSegmentLeavesUnreadableFiles(t *testing.T) {
 	if err := os.Symlink("nowhere", link); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := SetAsideSegment(dir, "E15_N45", 11); err != nil || !moved {
+	if moved, err := SetAsideSegment(t.Context(), dir, "E15_N45", 11); err != nil || !moved {
 		t.Fatalf("dangling link: moved %v, %v", moved, err)
 	}
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
@@ -204,7 +204,8 @@ func TestSetAsideSegmentLeavesUnreadableFiles(t *testing.T) {
 }
 
 // Two downloads of the same tile at once leave a whole file the router, which
-// runs as another user, can read.
+// runs as another user, can read. The first one installs its file; the
+// second finds the segment changed and keeps that file.
 func TestDownloadSameSegmentTwiceAtOnce(t *testing.T) {
 	body := osmtest.SegmentBody(testLookupVersion, 1<<20, 'n')
 	var both sync.WaitGroup
@@ -219,16 +220,22 @@ func TestDownloadSameSegmentTwiceAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	profiles := osmtest.ProfilesDir(t, testLookupVersion)
 	var wg sync.WaitGroup
-	for range 2 {
+	outcomes := make([]CellOutcome, 2)
+	for i := range 2 {
 		wg.Go(func() {
 			out, err := DownloadSegments(t.Context(), []string{"E5_N45"}, dir,
 				SegmentDownloadOptions{ProfilesDir: profiles, BaseURL: srv.URL, Client: client, Attempts: 1})
-			if err != nil || out[0].Outcome != CellDownloaded {
+			if err != nil || out[0].Err != nil {
 				t.Errorf("%+v, %v", out, err)
 			}
+			outcomes[i] = out[0].Outcome
 		})
 	}
 	wg.Wait()
+	slices.Sort(outcomes)
+	if want := []CellOutcome{CellDownloaded, CellSkipped}; !slices.Equal(outcomes, want) {
+		t.Fatalf("outcomes %v, want %v", outcomes, want)
+	}
 	path := filepath.Join(dir, "E5_N45.rd5")
 	if got, err := os.ReadFile(path); err != nil || !slices.Equal(got, body) {
 		t.Fatalf("damaged file: %d bytes, %v", len(got), err)

@@ -9,7 +9,9 @@
 #
 # Output:
 #   - rd5 segment files in data/brouter/segments/ (existing ones of the same
-#     name are overwritten without a copy)
+#     name are overwritten without a copy). Each move takes the lock file
+#     .<tile>.rd5.lock that the API takes to change a segment, when flock(1)
+#     is installed and the file system can lock files.
 set -euo pipefail
 
 PBF_FILE="${1:?Usage: $0 <pbf-file> [srtm-dir] [srtm-fallback-dir]}"
@@ -125,7 +127,14 @@ for segment in segments/*.rd5; do
     TMP_SEGMENT="$(mktemp "$SEGMENTS_DIR/$tile.XXXXXX.rd5.tmp")"
     cp "$segment" "$TMP_SEGMENT"
     chmod 0644 "$TMP_SEGMENT"
-    mv -f "$TMP_SEGMENT" "$SEGMENTS_DIR/$tile.rd5"
+    # The lock keeps the move out of the check and change of a segment by the
+    # API (services/api/internal/osm/segment_lock.go), which runs as another
+    # user: a new lock file must stay readable for it. Without flock(1), or
+    # when locking fails, the segment moves without it.
+    if ! { command -v flock >/dev/null 2>&1 &&
+        (umask 022 && flock "$SEGMENTS_DIR/.$tile.rd5.lock" mv -f "$TMP_SEGMENT" "$SEGMENTS_DIR/$tile.rd5"); }; then
+        [ ! -e "$TMP_SEGMENT" ] || mv -f "$TMP_SEGMENT" "$SEGMENTS_DIR/$tile.rd5"
+    fi
     TMP_SEGMENT=""
     rm -f "$segment"
 done

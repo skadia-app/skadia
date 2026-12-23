@@ -142,7 +142,7 @@ func TestCleanup_DeleteCellFilesTouchesOnlyTheCell(t *testing.T) {
 	writeFile(t, sentinel, "outside")
 
 	c, _ := ParseCell(KindCoverageTile, "47_11")
-	n, err := deleteCellFiles(cov, c)
+	n, err := deleteCellFiles(t.Context(), cov, c)
 	if err != nil || n != int64(4*len(layers)) {
 		t.Fatalf("deleteCellFiles = %d, %v", n, err)
 	}
@@ -157,7 +157,7 @@ func TestCleanup_DeleteCellFilesTouchesOnlyTheCell(t *testing.T) {
 	writeFile(t, filepath.Join(dem, "N47E011.hgt.aux.xml"), "aux")
 	writeFile(t, filepath.Join(dem, "N47E012.hgt"), "neighbour")
 	c, _ = ParseCell(KindDEMCell, "N47E011")
-	if _, err := deleteCellFiles(dem, c); err != nil {
+	if _, err := deleteCellFiles(t.Context(), dem, c); err != nil {
 		t.Fatal(err)
 	}
 	mustBeGone(t, filepath.Join(dem, "N47E011.hgt"))
