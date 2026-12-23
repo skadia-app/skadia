@@ -311,11 +311,11 @@ func (db *DB) DeleteBestEffortsForActivity(ctx context.Context, userID, activity
 	return nil
 }
 
-// rankingOrderExpr is the ORDER BY clause shared by all ranking queries.
-// TypeTimeLower categories have elapsed_time_s set, TypeValueHigher have value_numeric.
-const rankingOrderExpr = `
-	CASE WHEN be.elapsed_time_s IS NOT NULL THEN be.elapsed_time_s END ASC NULLS LAST,
-	CASE WHEN be.value_numeric  IS NOT NULL THEN be.value_numeric  END DESC NULLS LAST`
+// bestEffortPerformanceOrderSQL sorts the rows of best_efforts "be" within one
+// category and sport group from best to worst: time categories by
+// elapsed_time_s, power by value_numeric at the same duration, superlatives by
+// value_numeric alone. Rows that compare equal are the same performance.
+const bestEffortPerformanceOrderSQL = `be.elapsed_time_s ASC NULLS LAST, be.value_numeric DESC NULLS LAST`
 
 const sharedBestEffortActivityEligibilitySQL = `
 		      AND NOT COALESCE(%s.exclude_from_stats, false)
@@ -332,6 +332,19 @@ func bestEffortActivityEligibilitySQL(activityAlias string) string {
 		activityAlias,
 		activityAlias,
 	)
+}
+
+// bestEffortPoolFilterSQL limits best_efforts "be" joined with activities "a"
+// to the efforts that count for rankings and comparisons: the activity is
+// eligible and the user has not excluded the effort, alone or with '__all__'.
+func bestEffortPoolFilterSQL() string {
+	return bestEffortActivityEligibilitySQL("a") + `
+		      AND NOT EXISTS (
+		          SELECT 1 FROM public.best_effort_exclusions exc
+		          WHERE exc.user_id     = be.user_id
+		            AND exc.activity_id = be.activity_id
+		            AND (exc.category   = '__all__' OR exc.category = be.category)
+		      )`
 }
 
 // ErrBestEffortNearMissRead distinguishes a required near-miss query failure.
@@ -388,8 +401,7 @@ func (db *DB) GetOwnedActivityBestEffortDetail(ctx context.Context, userID, acti
 // Eligibility guards applied to ranked activities:
 //
 //	(activities use hard delete — ON DELETE CASCADE handles cleanup)
-//	- sharedBestEffortActivityEligibilitySQL
-//	- No active best_effort_exclusions for (user, activity, category OR '__all__')
+//	- bestEffortPoolFilterSQL
 //
 // Only ranks 1–3 are returned.
 func (db *DB) GetBestEffortsForActivity(ctx context.Context, activityID, userID string) ([]BestEffortRanked, error) {
@@ -413,18 +425,12 @@ func getBestEffortsForActivity(ctx context.Context, q dbQueryer, activityID, use
 		        be.suspicious,
 		        ROW_NUMBER() OVER (
 		            PARTITION BY be.user_id, be.sport_group, be.category
-		            ORDER BY `+rankingOrderExpr+`
+		            ORDER BY `+bestEffortPerformanceOrderSQL+`
 		        ) AS rank
 		    FROM public.best_efforts be
 		    JOIN public.activities a ON a.id = be.activity_id
 		    WHERE be.user_id = $2
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id    = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category  = '__all__' OR exc.category = be.category)
-		      )
+`+bestEffortPoolFilterSQL()+`
 		)
 		SELECT
 		    id, user_id, activity_id, category, sport_group,
@@ -484,7 +490,7 @@ func getBestEffortPersonalRecords(ctx context.Context, q dbQueryer, userID strin
 		        be.suspicious,
 		        ROW_NUMBER() OVER (
 		            PARTITION BY be.user_id, be.sport_group, be.category
-		            ORDER BY `+rankingOrderExpr+`
+		            ORDER BY `+bestEffortPerformanceOrderSQL+`
 		        ) AS rank
 		    FROM public.best_efforts be
 		    JOIN public.activities a ON a.id = be.activity_id
@@ -492,13 +498,7 @@ func getBestEffortPersonalRecords(ctx context.Context, q dbQueryer, userID strin
 		      AND ($2::text = '' OR be.sport_group = $2)
 		      AND ($4::timestamptz IS NULL OR be.achieved_at >= $4)
 		      AND ($5::timestamptz IS NULL OR be.achieved_at <  $5)
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id     = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category   = '__all__' OR exc.category = be.category)
-		      )
+`+bestEffortPoolFilterSQL()+`
 		)
 		SELECT
 		    id, user_id, activity_id, category, sport_group,
@@ -821,18 +821,11 @@ func getNearMisses(ctx context.Context, q dbQueryer, activityID, userID string) 
 		    JOIN public.activities a ON a.id = be.activity_id
 		    WHERE be.user_id = $2
 		      AND be.activity_id <> $1
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id     = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category   = '__all__' OR exc.category = be.category)
-		      )
+`+bestEffortPoolFilterSQL()+`
 		    ORDER BY
 		        be.category,
 		        be.sport_group,
-		        CASE WHEN be.elapsed_time_s IS NOT NULL THEN be.elapsed_time_s END ASC NULLS LAST,
-		        CASE WHEN be.value_numeric  IS NOT NULL THEN be.value_numeric  END DESC NULLS LAST
+		        `+bestEffortPerformanceOrderSQL+`
 		),
 		my_efforts AS (
 		    SELECT
@@ -844,13 +837,7 @@ func getNearMisses(ctx context.Context, q dbQueryer, activityID, userID string) 
 		    JOIN public.activities a ON a.id = be.activity_id
 		    WHERE be.activity_id = $1
 		      AND be.user_id     = $2
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions exc
-		          WHERE exc.user_id     = be.user_id
-		            AND exc.activity_id = be.activity_id
-		            AND (exc.category   = '__all__' OR exc.category = be.category)
-		      )
+`+bestEffortPoolFilterSQL()+`
 		)
 		SELECT
 		    me.category,
@@ -959,13 +946,7 @@ func getEffortPercentiles(ctx context.Context, q dbQueryer, activityID, userID s
 		    JOIN public.activities a ON a.id = be.activity_id
 		    WHERE be.user_id = $1
 		      AND (be.elapsed_time_s IS NOT NULL OR be.value_numeric IS NOT NULL)
-`+bestEffortActivityEligibilitySQL("a")+`
-		      AND NOT EXISTS (
-		          SELECT 1 FROM public.best_effort_exclusions ex
-		          WHERE ex.user_id     = be.user_id
-		            AND ex.activity_id = be.activity_id
-		            AND (ex.category   = '__all__' OR ex.category = be.category)
-		      )
+`+bestEffortPoolFilterSQL()+`
 		),
 		counts AS (
 		    SELECT category, sport_group, COUNT(*) AS cnt
@@ -974,21 +955,20 @@ func getEffortPercentiles(ctx context.Context, q dbQueryer, activityID, userID s
 		),
 		ranked AS (
 		    SELECT
-		        e.category,
-		        e.sport_group,
-		        e.activity_id,
+		        be.category,
+		        be.sport_group,
+		        be.activity_id,
 		        -- PERCENT_RANK: 0.0 = worst rank, 1.0 = best rank.
 		        -- For time-based (lower elapsed = better) we order ASC, which
 		        -- gives rank 0 to the slowest; we invert with (1 - pct_rank).
 		        -- For value-based (higher value = better) we order DESC, which
 		        -- gives rank 0 to the lowest; we invert with (1 - pct_rank).
 		        1.0 - PERCENT_RANK() OVER (
-		            PARTITION BY e.category, e.sport_group
+		            PARTITION BY be.category, be.sport_group
 		            ORDER BY
-		                CASE WHEN e.elapsed_time_s IS NOT NULL THEN e.elapsed_time_s END ASC  NULLS LAST,
-		                CASE WHEN e.value_numeric  IS NOT NULL THEN e.value_numeric  END DESC NULLS LAST
+		                `+bestEffortPerformanceOrderSQL+`
 		        ) AS pct_rank
-		    FROM eligible e
+		    FROM eligible be
 		)
 		SELECT r.category, r.sport_group, r.pct_rank
 		FROM ranked r
@@ -1032,8 +1012,7 @@ type PRHistoryEntry struct {
 // computed via a window function over the full eligible pool.
 //
 // Eligibility guards match GetBestEffortsForActivity:
-//   - sharedBestEffortActivityEligibilitySQL
-//   - No active best_effort_exclusions for (user, activity, category OR '__all__')
+//   - bestEffortPoolFilterSQL
 func (db *DB) GetPRHistory(ctx context.Context, userID, category, sportGroup string) ([]PRHistoryEntry, error) {
 	var result []PRHistoryEntry
 	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, "", func(tx pgx.Tx, accountID string) error {
@@ -1055,21 +1034,14 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 		        be.value_numeric,
 		        RANK() OVER (
 		            ORDER BY
-		                CASE WHEN be.elapsed_time_s IS NOT NULL THEN be.elapsed_time_s END ASC NULLS LAST,
-		                CASE WHEN be.value_numeric  IS NOT NULL THEN be.value_numeric  END DESC NULLS LAST
+		                `+bestEffortPerformanceOrderSQL+`
 		        ) AS rank
 		 FROM public.best_efforts be
 		 JOIN public.activities a ON a.id = be.activity_id
 		 WHERE be.user_id    = $1
 		   AND be.category   = $2
 		   AND be.sport_group = $3
-`+bestEffortActivityEligibilitySQL("a")+`
-		   AND NOT EXISTS (
-		       SELECT 1 FROM public.best_effort_exclusions exc
-		       WHERE exc.user_id     = be.user_id
-		         AND exc.activity_id = be.activity_id
-		         AND (exc.category   = '__all__' OR exc.category = be.category)
-		   )
+`+bestEffortPoolFilterSQL()+`
 		 ORDER BY a.started_at ASC
 		 LIMIT 200`,
 		userID, category, sportGroup,
