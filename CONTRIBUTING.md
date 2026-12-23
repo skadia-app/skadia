@@ -1,145 +1,95 @@
 # Contributing to Skadia
 
-Thanks for considering a contribution. This document covers the workflow,
-local setup, and conventions specific to this project. It applies to people
-and to AI coding agents working on their behalf.
+Thanks for considering a contribution. These rules apply to people and to AI
+coding agents working on their behalf.
 
 ## Reporting issues
 
-- **Security vulnerabilities:** see [SECURITY.md](SECURITY.md). Do not file
-  public issues for security reports.
-- **Bugs:** use the bug-report issue template; include reproduction steps,
-  expected vs. actual behaviour, your version (commit SHA or release date),
-  and the runtime context (Docker or Podman, Linux, WSL2, Git Bash).
-- **Feature requests:** use the feature-request template and link any
-  relevant prior discussion.
-- **Questions:** use GitHub Discussions so the issue tracker stays focused.
+- **Security vulnerabilities:** never in a public issue, see
+  [SECURITY.md](SECURITY.md).
+- **Bugs and feature requests:** use the issue templates.
+- **Questions:** use GitHub Discussions.
 
 ## Pull requests
 
-1. Fork the repository and create a topic branch from `main`.
-2. Activate the repository hooks before your first commit:
-   ```bash
-   git config core.hooksPath .githooks
-   ```
-   - `pre-commit` scans staged changes for personal data (activity and GPS
-     files, email addresses), secrets and key files, `.env` files, large
-     binaries, and new TypeScript errors beyond `frontend/.tsc-baseline`.
-     Optional tools are used when installed: `gitleaks`, `actionlint`,
-     `zizmor`, `hadolint`, `shellcheck`, and `gofmt` for staged Go files
-     under `services/api/`.
-   - `commit-msg` checks the commit message (see
-     [Commit messages](#commit-messages)).
-   - `pre-push` checks what a push would publish before anything is
-     uploaded: every new commit with the same content checks, the commit
-     and tag messages, branch and tag names, and the author and committer
-     addresses (your `user.email`, unless `skadia.guard.allowedEmail` lists
-     others). It asks the remote which commits it already has and blocks
-     the push when that fails.
-   - A finding belongs to its commit: `pre-push` and CI look at every
-     commit on its own, so a later commit that removes the content does not
-     clear it. Amend or rebase the commit that added it.
-   - A new or changed image, font or PDF file needs a line in
-     `.githooks/media-signoff.txt` once a person has looked at the file;
-     the hook's message says which line.
-   - The hooks need Bash 4 or newer and the GNU command line tools
-     (`grep`, `awk`, `sed`, `stat`, `date`, `timeout` and others); a hook
-     that misses one names it and stops. Linux and WSL2 have them. macOS
-     ships an older Bash and no `timeout`: install a current Bash and the
-     GNU core utilities first and put them ahead in `PATH`.
-   - To block words of your own (names, places, tags), put one extended
-     regular expression per line into `.githooks/private-patterns.local.re`.
-     Git ignores the file, matching ignores case, and a line that starts
-     with `#` is a comment. The hooks apply it on your machine; CI never
-     sees it.
-3. Keep commits focused: one logical change per commit, each one building
-   and passing its tests.
-4. Run the relevant checks locally (see [Tests](#tests)).
-5. Push your branch and open a PR. Fill in every section of the PR template,
-   including the AI tooling disclosure if any AI assistance was involved.
-6. CI must be green before review. It checks every commit of the PR and
-   its message with the hooks from `main`, not with those of the PR
-   (reproduce a content finding with
-   `.githooks/guard-scan --range <base>..HEAD`), and runs gitleaks, CodeQL,
-   actionlint, zizmor, hadolint, shellcheck, a file-size gate, the Go,
-   frontend, ML, migration, and generator tests, the frontend and ML
-   linters, and container image builds.
-7. Resolve every automated review comment before asking for human review.
+1. Fork the repository and create a branch from `main`.
+2. Activate the [repository hooks](#repository-hooks) before your first
+   commit: `git config core.hooksPath .githooks`
+3. Make one logical change per commit. Each commit must build and pass its
+   tests. Fold corrections into the commit they fix (`git commit --fixup` and
+   `git rebase -i --autosquash`).
+4. Run the [tests](#tests) for what you changed.
+5. Push your branch and open a PR. Fill in the template and delete the
+   sections and lines that do not apply.
+6. Before asking for human review, CI must be green and every automated
+   review comment resolved.
 
-### Branch protection and merging
+The maintainer chooses the merge method: squash for a single change, a merge
+commit when several self-contained commits should be kept. The rules for
+`main` are in [`.github/BRANCH_PROTECTION.md`](.github/BRANCH_PROTECTION.md).
 
-`main` accepts changes only through pull requests with all required status
-checks passing, the branch up to date with `main`, and all review
-conversations resolved. See [`.github/BRANCH_PROTECTION.md`](.github/BRANCH_PROTECTION.md)
-for the full configuration.
+### Repository hooks
 
-The maintainer chooses the merge method:
+The hooks look for personal data, secrets, large files and unsuitable commit
+messages before anything is published. CI repeats these checks for every
+commit, with the hooks from `main`.
 
-- **Squash:** the default for PRs that make one change and for any PR whose
-  commits mean nothing individually.
-- **Merge commit:** whenever two or more self-contained commits should be
-  kept, from small PRs with a few independent steps to large features; the
-  commits stay as they are and the merge commit groups them.
+- Amend or rebase the commit that contains the finding. Removing the content
+  in a later commit is not enough.
+- To reproduce a finding from CI, run
+  `.githooks/guard-scan --range <base>..HEAD`.
+- Optional: to also block names or places from your own life, list them in
+  `.githooks/private-patterns.local.re`, one regular expression per line. The
+  file stays on your machine.
+- The hooks need Bash 4 or newer and the GNU command line tools. On macOS,
+  install both and put them first in `PATH`.
 
-Rebase-merge is not used. For a merge commit every commit must build and pass
-its tests on its own. Fold corrections into the commit they fix
-(`git commit --fixup` and `git rebase -i --autosquash`) before asking for
-review. State the method you intend in the PR description.
+## Names and texts
 
-## Commit messages
+Names of files, branches and tests, comments, commit messages and PRs are
+public. Keep them neutral and factual: say what something does, not how the
+work was organised.
 
-Commit messages and PR titles are part of the public history.
+- Good: `fix/route-gap-after-removed-waypoint`
+- Not: `fix/agent-round-2`, `final-cleanup-v3`
 
-- Use [Conventional Commits](https://www.conventionalcommits.org/):
-  `type(scope): summary`, for example `fix(setup): keep existing server
-  settings`. Common types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`,
-  `build`, `ci`, `chore`, `style`.
-- Describe the change and why it was needed, not how the work was organised.
-  The `commit-msg` hook rejects:
-  - internal project-management and review jargon,
-  - AI tool or model names outside the `Assisted-by` trailer,
-  - local paths, coordinates, hashtag-style tags, and file names of
-    personal data (`.fit`, `.gpx`, images, documents, archives).
-- Reference issues as `(#123)` or `Closes #123`.
+Leave out local paths, coordinates, hashtags and the names of recordings,
+images, documents or archives, such as `.fit`, `.gpx`, `.png` or `.pdf` files.
+The hooks reject them.
 
-### AI attribution
+Commit messages and PR titles follow
+[Conventional Commits](https://www.conventionalcommits.org/), for example
+`fix(setup): keep existing server settings`. Describe the change and why it
+was needed, and reference issues as `(#123)` or `Closes #123`.
 
-AI-assisted commits end with one trailer per tool that contributed, naming
-the tool and the model that actually ran:
+## AI assistance
 
-```text
-Assisted-by: <Tool> (<Model>)
-```
+AI-assisted contributions are welcome. You are responsible for what you
+submit: read it, understand it and be ready to answer questions about it.
 
-For example `Assisted-by: ExampleAgent CLI (Example Model 2.1)`: both the
-tool and the model in parentheses are required.
+- **Name every AI tool and agent involved, with its model.** Add one line per
+  tool at the end of each commit message and of the PR description, instead
+  of `Co-authored-by`. An agent that opens the PR lists itself too:
 
-Use this instead of `Co-authored-by` lines for AI tools; not every tool has
-an address for them. End the PR description with the same lines.
+  ```text
+  Assisted-by: ExampleAgent CLI (Example Model 2.1)
+  ```
+
+  This helps reviewers; using AI is no reason to reject a PR. Name AI tools
+  only in these lines, not in titles or the rest of a commit message.
+- **Say what was really tried out.** State it under *Testing* in the PR, or
+  that nothing was tried out. "The agent said it works" is not enough.
 
 ## Local setup
 
-Follow the Quick Start in [README.md](README.md#quick-start) for Linux,
-Windows WSL2, or Git Bash:
+Install Skadia as described in the [Quick Start](README.md#quick-start). The
+commands for development are under
+[Local Development](README.md#local-development).
 
-```bash
-./scripts/setup.sh          # interactive; re-run any time to change settings
-./scripts/compose.sh up -d  # wrapper around docker/podman compose
-```
-
-For development (see [README.md](README.md#local-development)):
-
-- **Versions:** Go as in `services/api/go.mod`, Node.js 26 as in
-  `frontend/.nvmrc` (the same major as CI and the images; 22.12+ still
-  works but can behave differently), Python 3.13 for the ML service.
-- **Frontend dev server:** `cd frontend && npm ci && npm run dev`. Use
-  `npm ci` for reproducible installs; `npm install` only when you intend to
-  change `package-lock.json`.
-- **Backend:** rebuild the API container with
-  `./scripts/compose.sh up -d --build api`.
-- **ML service:** copy `docker-compose.override.example.yml` to
-  `docker-compose.override.yml` and opt in once with
-  `SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh`.
+- **Versions:** Go as in `services/api/go.mod`, Node.js as in
+  `frontend/.nvmrc`, Python 3.13 for the ML service.
+- **Frontend:** install with `npm ci`. Use `npm install` only to change
+  `package-lock.json`.
 
 ## Tests
 
@@ -147,75 +97,49 @@ Run what your change touches; CI runs everything.
 
 | Area | Command |
 | --- | --- |
-| Go API | `cd services/api && gofmt -l . && go vet ./... && go test ./...` (unit tests) or `./scripts/test_db.sh run -- sh -c 'cd services/api && go test -p 1 ./...'` (with PostgreSQL) |
+| Go API, unit tests | `cd services/api && gofmt -l . && go vet ./... && go test ./...` |
+| Go API with PostgreSQL | `./scripts/test_db.sh run -- sh -c 'cd services/api && go test -p 1 ./...'` |
+| Migrations | `./scripts/test_db.sh ensure` (needs PostgreSQL) |
 | Frontend | `cd frontend && npm run lint && npm run format:check && npm test && npm run build` |
 | ML service | `cd services/ml && ruff check . && ruff format --check . && pytest -q` (after installing `requirements.txt` and `requirements-dev.txt`) |
-| Container images | `docker build -f services/api/Dockerfile .`, `docker build frontend`, `docker build services/ml` (Podman works the same way) |
-| Setup and helper scripts | `scripts/setup_internal/test.sh`, `scripts/init_garage_internal/test.sh` |
-| Hooks | `scripts/commit_msg_guard_internal/test.sh`, `scripts/public_content_guard_internal/test.sh`; after a change under `.githooks/` also `scripts/guard_internal/test.sh` and `scripts/guard_internal/setup_test.sh` (several minutes each) |
-| Migrations | `./scripts/test_db.sh ensure` (needs PostgreSQL) |
-| Generated files | `scripts/generate-sport-taxonomy.sh --check` and the other `scripts/generate-*.sh --check` |
+| Container images | `docker build -f services/api/Dockerfile .`, `docker build frontend`, `docker build services/ml` (or with Podman) |
+| Setup scripts | `scripts/setup_internal/test.sh`, `scripts/init_garage_internal/test.sh` |
+| Hooks | `scripts/commit_msg_guard_internal/test.sh`, `scripts/public_content_guard_internal/test.sh`, `scripts/guard_internal/test.sh`, `scripts/guard_internal/setup_test.sh` (the last two take several minutes) |
+| Generated files | `scripts/generate-sport-taxonomy.sh --check` and the other `scripts/generate-*.sh` with `--check` |
 
-Linting starts from a baseline. `frontend/biome.json` turns off the rules
-the existing code does not satisfy yet; remove a rule from that list once
-the code passes it. `services/ml/ruff.toml` selects the enabled rule groups,
-and `ruff format` defines the Python formatting. The frontend formatting is
-defined in `frontend/biome.json`; `npm run format` applies it. Generated
-files under `frontend/src/lib/` are excluded from formatting.
-
-The commits that reformatted the code in bulk are listed in
-`.git-blame-ignore-revs`. GitHub's blame view skips them; for local
-`git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
+`npm run format` and `ruff format` apply the formatting. For local
+`git blame`, skip the bulk formatting commits with
+`git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 
 ## Coding conventions
 
-- **Comments in English.** Explain why a non-obvious choice was made, which
-  constraint applies, or which bug a workaround covers; do not restate what
-  the code does.
-- **User interface text is translated.** The frontend ships `de`, `en`,
-  `es`, `fr`, and `it` under `frontend/src/i18n/locales/`. Add every new
-  string to all five locales and follow the glossaries in
+- **Comments** are in English and explain why, not what.
+- **User interface text** goes into all five locales under
+  `frontend/src/i18n/locales/` and follows the glossaries in
   `frontend/src/i18n/glossary.*.md`.
-- **No third-party product names** in code, UI text, or comments unless
-  `THIRD_PARTY_NOTICES.md`, an upstream license, or package metadata already
-  names the source.
-- **Verify before claiming.** Check API names, struct fields, and config
-  keys against the source, not against memory or generated docs.
-- **Migrations are append-only.** Never edit a migration that is on `main`;
-  add a new one. Branches may use provisional numbers;
-  `scripts/finalize-migration.sh` renumbers them before merge and CI checks
-  the numbering.
-- **Configuration:** document new environment variables in `.env.example`.
-- **Synthetic test data only:** use made-up names, coordinates, IDs, and
-  file names in tests and fixtures.
+- **Names of other products and companies** are fine where Skadia works with
+  them: imports, connections, devices and file formats. Do not describe
+  features by comparing them with other products. License and attribution
+  notices stay as they are.
+- **Migrations** on `main` are never edited; add a new one. Before the merge,
+  fetch the current `main` and run
+  `BASE_REF=<remote>/main scripts/finalize-migration.sh` to assign the final
+  number. CI checks it.
+- **New environment variables** are documented in `.env.example`.
+- **Test data** is invented: names, coordinates, IDs and file names.
 
-### CHANGELOG
+### Changelog
 
-`CHANGELOG.md` uses dates instead of version numbers:
+Add one bullet to `CHANGELOG.md` for every change that users, administrators
+or API clients notice. Internal refactoring needs no entry.
 
-- New entries go at the top under a `## YYYY-MM-DD` heading; there is no
-  `[Unreleased]` section.
-- Sections: `### Added`, `### Changed`, `### Fixed`, `### Removed`,
-  `### Deprecated`, `### Security`.
-- One bullet per user-, administrator-, or API-visible change, written from
-  the reader's perspective; name the visible behaviour first, implementation
-  details after. Reference the PR or issue, for example `(#133)`.
-- Internal refactors need no entry.
-
-## AI assistance
-
-AI-assisted contributions are welcome under three conditions:
-
-1. **Disclose the tool and the model** in the PR template and with
-   `Assisted-by` trailers (see [AI attribution](#ai-attribution)). We use it
-   to read the diff, not to filter PRs.
-2. **Address every automated review comment before requesting human
-   review.**
-3. **State what you verified yourself.** "Tests pass and I read the diff" is
-   fine; "the agent said it works" is not. You remain accountable for the
-   change.
+- New entries go under `## Unreleased` at the top, in one of the sections
+  `Added`, `Changed`, `Fixed`, `Removed`, `Deprecated` or `Security`.
+- Start with the visible behaviour and reference the PR or issue, for example
+  `(#133)`.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the
-project's [GNU AGPL-3.0](LICENSE).
+By contributing, you confirm that you have the right to submit your
+contribution, and you agree that it is licensed under the project's
+[GNU AGPL-3.0](LICENSE).
