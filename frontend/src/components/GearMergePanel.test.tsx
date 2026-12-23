@@ -17,7 +17,7 @@ import type { WorkshopTotals, MergeRecord } from '@/api/workshop'
 import { i18n } from '@/i18n/i18n'
 import { resources } from '@/i18n/resources'
 import { MERGE_CONFLICT_REASONS } from './gear/merge/DirectMergeDialog'
-import GearMergePanel from './GearMergePanel'
+import GearMergePanel, { type GearMergePanelProps } from './GearMergePanel'
 
 vi.mock('@/api/gearMerge')
 vi.mock('@/api/gear', () => ({ fetchGear: vi.fn() }))
@@ -49,18 +49,19 @@ const preview: GearMergePreview = {
   digest: 'digest-1',
 }
 
-function renderPanel() {
+function renderPanel(props: Partial<GearMergePanelProps> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <GearMergePanel onClose={vi.fn()} />
+        <GearMergePanel onClose={vi.fn()} {...props} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
 }
 
-const compare = async () => fireEvent.click(await screen.findByRole('button', { name: 'Show consequences' }))
+// The suggestion comes first, the manual choice below has the same action.
+const compare = async () => fireEvent.click((await screen.findAllByRole('button', { name: 'Show consequences' }))[0])
 const confirmName = 'Merge “Road bike (import)” into “Road bike”'
 
 beforeEach(async () => {
@@ -158,6 +159,40 @@ describe('GearMergePanel', () => {
     vi.mocked(getGearDuplicateCandidates).mockResolvedValue([])
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('No duplicates found.')).toBeVisible()
+  })
+
+  it('compares parts only as a chosen pair of one type, through the workshop', async () => {
+    const merge = vi.fn((_source, _primary, done: () => void) => done())
+    const part = (id: string, name: string, typeKey: string) => ({
+      target: { kind: 'part', id },
+      name,
+      typeKey,
+      place: 'In storage',
+    })
+    vi.mocked(getGearDuplicateCandidates).mockResolvedValue([])
+    renderPanel({
+      workshop: {
+        parts: [
+          part('c1', 'Chain #1', 'bike.chain'),
+          part('c2', 'Chain #2', 'bike.chain'),
+          part('t', 'Tyre', 'bike.tire'),
+        ],
+        merge,
+      },
+    })
+    fireEvent.click(await screen.findByText('Choose two entries yourself'))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Parts' }))
+    fireEvent.change(screen.getByLabelText('Duplicate entry'), { target: { value: 'c1' } })
+    const remaining = screen.getByLabelText('This entry stays')
+    expect(within(remaining).queryByRole('option', { name: /Tyre/ })).toBeNull()
+    fireEvent.change(remaining, { target: { value: 'c2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show consequences' }))
+    expect(merge).toHaveBeenCalledWith({ kind: 'part', id: 'c1' }, { kind: 'part', id: 'c2' }, expect.any(Function))
+    expect(await screen.findByRole('link', { name: 'Open “Chain #2”' })).toHaveAttribute(
+      'href',
+      '/gear?tab=inventory&component=c2',
+    )
+    expect(previewGearMerge).not.toHaveBeenCalled()
   })
 
   it('has a message for every reason in every language', () => {

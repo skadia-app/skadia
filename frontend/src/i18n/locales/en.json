@@ -6912,6 +6912,15 @@
       "searchFailed": "The search for duplicates failed.",
       "found_one": "{{count}} possible duplicate found.",
       "found_other": "{{count}} possible duplicates found.",
+      "manual": "Choose two entries yourself",
+      "manualHint": "Choose two entries of the same type. You see all consequences before merging.",
+      "manualHintParts": "Parts are not suggested automatically because you often have several alike. Choose two entries of the same type. You see all consequences before merging.",
+      "kind": "What do you want to compare?",
+      "source": "Duplicate entry",
+      "primary": "This entry stays",
+      "choose": "Please choose",
+      "noPartner": "There is no second entry of this type.",
+      "chooseBoth": "Choose both entries.",
       "moved": {
         "activities_one": "{{count}} activity",
         "activities_other": "{{count}} activities",
@@ -6933,6 +6942,10 @@
         "rotations_other": "{{count}} chain rotations",
         "rules_one": "{{count}} rule",
         "rules_other": "{{count}} rules"
+      },
+      "kinds": {
+        "gear": "Gear",
+        "part": "Parts"
       }
     },
     "components": {

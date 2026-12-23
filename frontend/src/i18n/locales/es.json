@@ -6912,6 +6912,15 @@
       "searchFailed": "La búsqueda de duplicados ha fallado.",
       "found_one": "{{count}} posible duplicado encontrado.",
       "found_other": "{{count}} posibles duplicados encontrados.",
+      "manual": "Elegir dos entradas por tu cuenta",
+      "manualHint": "Elige dos entradas del mismo tipo. Antes de unirlas ves todas las consecuencias.",
+      "manualHintParts": "Las piezas no se sugieren automáticamente porque a menudo hay varias iguales. Elige dos entradas del mismo tipo. Antes de unirlas ves todas las consecuencias.",
+      "kind": "¿Qué quieres comparar?",
+      "source": "Entrada duplicada",
+      "primary": "Esta entrada se queda",
+      "choose": "Elegir",
+      "noPartner": "No hay una segunda entrada de este tipo.",
+      "chooseBoth": "Elige las dos entradas.",
       "moved": {
         "activities_one": "{{count}} actividad",
         "activities_other": "{{count}} actividades",
@@ -6933,6 +6942,10 @@
         "rotations_other": "{{count}} rotaciones de cadenas",
         "rules_one": "{{count}} regla",
         "rules_other": "{{count}} reglas"
+      },
+      "kinds": {
+        "gear": "Equipamiento",
+        "part": "Piezas"
       }
     },
     "components": {

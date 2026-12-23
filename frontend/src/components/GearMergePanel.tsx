@@ -7,9 +7,11 @@ import type { Gear } from '@/api/types'
 import type { WorkshopTarget } from '@/api/workshop'
 import { DirectMergeDialog, RuleList } from '@/components/gear/merge/DirectMergeDialog'
 import type { MergeNames } from '@/components/gear/merge/MergeComparison'
+import { type MergeItem, PairPicker } from '@/components/gear/merge/PairPicker'
 import { useGearDuplicates } from '@/components/gear/merge/useGearDuplicates'
 import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
 import { linkClass, mutedClass, secondaryClass } from '@/components/gear/workshop/controls'
+import { workshopLocation } from '@/components/gear/workshop/selection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 type Merged = MergeNames & { target: WorkshopTarget; revokedRules?: readonly GearMergeRuleRef[] }
@@ -17,11 +19,23 @@ type Merged = MergeNames & { target: WorkshopTarget; revokedRules?: readonly Gea
 const sameTarget = (a: WorkshopTarget, b: WorkshopTarget) => a.kind === b.kind && a.id === b.id
 
 export interface GearMergePanelProps {
-  onClose: () => void
+  /** Closes the panel where it opens on demand; a page that always shows it leaves this out. */
+  onClose?: () => void
+  /** Accounts that keep their history in the workshop merge there, with its preview. */
+  workshop?: {
+    parts: readonly MergeItem[]
+    merge: (source: WorkshopTarget, primary: WorkshopTarget, done: () => void) => void
+  }
+}
+
+function itemHref({ kind, id }: WorkshopTarget) {
+  return kind === 'gear'
+    ? `/gear/${encodeURIComponent(id)}`
+    : `/gear?${workshopLocation('', { tab: 'inventory', component: id })}`
 }
 
 /** Finds equipment recorded twice, remembers what is not, and leads to the merge of two entries. */
-export default function GearMergePanel({ onClose }: GearMergePanelProps) {
+export default function GearMergePanel({ onClose, workshop }: GearMergePanelProps) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [comparing, setComparing] = useState<Merged & { sourceId: string }>()
@@ -47,16 +61,23 @@ export default function GearMergePanel({ onClose }: GearMergePanelProps) {
   const kept = (distinct.data ?? []).flatMap(pair => both(pair.gear_ids))
   const queries = [suggestions, distinct, gear]
   const failed = queries.filter(query => query.isError)
-  const items = (gear.data ?? []).map(item => ({
-    target: { kind: 'gear', id: item.id } as const,
-    name: label(item),
-  }))
+  const items: MergeItem[] = [
+    ...(gear.data ?? [])
+      .filter(item => !workshop || !item.review_status || ['none', 'confirmed'].includes(item.review_status))
+      .map(item => ({
+        target: { kind: 'gear', id: item.id } as const,
+        typeKey: item.type,
+        name: label(item),
+      })),
+    ...(workshop?.parts ?? []),
+  ]
 
   function compare(source: WorkshopTarget, primary: WorkshopTarget) {
     const name = (target: WorkshopTarget) => items.find(item => sameTarget(item.target, target))?.name ?? ''
     const names = { source: name(source), primary: name(primary), target: primary }
     setMerged(undefined)
-    setComparing({ ...names, sourceId: source.id })
+    if (workshop) workshop.merge(source, primary, () => setMerged(names))
+    else setComparing({ ...names, sourceId: source.id })
   }
 
   return (
@@ -67,7 +88,7 @@ export default function GearMergePanel({ onClose }: GearMergePanelProps) {
           className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200"
         >
           <p>{t('gearPages.merge.done', { source: merged.source, primary: merged.primary })}</p>
-          <Link to={`/gear/${encodeURIComponent(merged.target.id)}`} className="font-medium underline">
+          <Link to={itemHref(merged.target)} className="font-medium underline">
             {t('gearPages.merge.open', { name: merged.primary })}
           </Link>
           {!!merged.revokedRules?.length && (
@@ -147,9 +168,24 @@ export default function GearMergePanel({ onClose }: GearMergePanelProps) {
           </ul>
         </details>
       )}
-      <button type="button" className={secondaryClass} onClick={onClose}>
-        {t('common.close')}
-      </button>
+      {items.length > 1 && (
+        <details className="text-sm">
+          <summary className="cursor-pointer rounded font-medium focus-visible:outline-2 focus-visible:outline-accent-DEFAULT">
+            {t('gearPages.merge.manual')}
+          </summary>
+          <div className="mt-2 space-y-3">
+            <p className={mutedClass}>
+              {t(workshop ? 'gearPages.merge.manualHintParts' : 'gearPages.merge.manualHint')}
+            </p>
+            <PairPicker items={items} onCompare={compare} />
+          </div>
+        </details>
+      )}
+      {onClose && (
+        <button type="button" className={secondaryClass} onClick={onClose}>
+          {t('common.close')}
+        </button>
+      )}
       {comparing && (
         <DirectMergeDialog
           sourceId={comparing.sourceId}

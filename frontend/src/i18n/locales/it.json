@@ -6912,6 +6912,15 @@
       "searchFailed": "La ricerca dei duplicati non è riuscita.",
       "found_one": "{{count}} possibile duplicato trovato.",
       "found_other": "{{count}} possibili duplicati trovati.",
+      "manual": "Scegli tu due voci",
+      "manualHint": "Scegli due voci dello stesso tipo. Prima di unirle vedi tutte le conseguenze.",
+      "manualHintParts": "I componenti non vengono proposti automaticamente, perché spesso ce ne sono diversi uguali. Scegli due voci dello stesso tipo. Prima di unirle vedi tutte le conseguenze.",
+      "kind": "Che cosa vuoi confrontare?",
+      "source": "Voce doppia",
+      "primary": "Questa voce resta",
+      "choose": "Scegli",
+      "noPartner": "Non c’è una seconda voce di questo tipo.",
+      "chooseBoth": "Scegli entrambe le voci.",
       "moved": {
         "activities_one": "{{count}} attività",
         "activities_other": "{{count}} attività",
@@ -6933,6 +6942,10 @@
         "rotations_other": "{{count}} rotazioni delle catene",
         "rules_one": "{{count}} regola",
         "rules_other": "{{count}} regole"
+      },
+      "kinds": {
+        "gear": "Attrezzatura",
+        "part": "Componenti"
       }
     },
     "components": {

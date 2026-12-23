@@ -6912,6 +6912,15 @@
       "searchFailed": "Die Suche nach Duplikaten ist fehlgeschlagen.",
       "found_one": "{{count}} mögliches Duplikat gefunden.",
       "found_other": "{{count}} mögliche Duplikate gefunden.",
+      "manual": "Zwei Einträge selbst auswählen",
+      "manualHint": "Wähle zwei Einträge desselben Typs. Vor dem Zusammenführen siehst du alle Folgen.",
+      "manualHintParts": "Teile werden nicht automatisch vorgeschlagen, weil es oft mehrere gleiche gibt. Wähle zwei Einträge desselben Typs. Vor dem Zusammenführen siehst du alle Folgen.",
+      "kind": "Was möchtest du vergleichen?",
+      "source": "Doppelter Eintrag",
+      "primary": "Dieser Eintrag bleibt",
+      "choose": "Bitte wählen",
+      "noPartner": "Es gibt keinen zweiten Eintrag dieses Typs.",
+      "chooseBoth": "Wähle beide Einträge aus.",
       "moved": {
         "activities_one": "{{count}} Aktivität",
         "activities_other": "{{count}} Aktivitäten",
@@ -6933,6 +6942,10 @@
         "rotations_other": "{{count}} Kettenrotationen",
         "rules_one": "{{count}} Regel",
         "rules_other": "{{count}} Regeln"
+      },
+      "kinds": {
+        "gear": "Ausrüstung",
+        "part": "Teile"
       }
     },
     "components": {

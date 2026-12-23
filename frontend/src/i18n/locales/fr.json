@@ -6912,6 +6912,15 @@
       "searchFailed": "La recherche de doublons a échoué.",
       "found_one": "{{count}} doublon possible trouvé.",
       "found_other": "{{count}} doublons possibles trouvés.",
+      "manual": "Choisir deux entrées toi-même",
+      "manualHint": "Choisis deux entrées du même type. Tu vois toutes les conséquences avant de fusionner.",
+      "manualHintParts": "Les pièces ne sont pas proposées automatiquement, car on en a souvent plusieurs identiques. Choisis deux entrées du même type. Tu vois toutes les conséquences avant de fusionner.",
+      "kind": "Que veux-tu comparer ?",
+      "source": "Entrée en double",
+      "primary": "Cette entrée reste",
+      "choose": "Choisir",
+      "noPartner": "Il n’y a pas de deuxième entrée de ce type.",
+      "chooseBoth": "Choisis les deux entrées.",
       "moved": {
         "activities_one": "{{count}} activité",
         "activities_other": "{{count}} activités",
@@ -6933,6 +6942,10 @@
         "rotations_other": "{{count}} rotations de chaînes",
         "rules_one": "{{count}} règle",
         "rules_other": "{{count}} règles"
+      },
+      "kinds": {
+        "gear": "Équipement",
+        "part": "Pièces"
       }
     },
     "components": {
