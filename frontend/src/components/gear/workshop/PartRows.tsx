@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, ChevronRight } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopMetric, WorkshopMount, WorkshopRow } from '@/api/workshop'
@@ -10,11 +10,13 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { PartFacts } from './PartFacts'
 import { countTexts } from './maintenance/noticeState'
 import { PartIcon, resolvePartIcon } from './PartIcon'
+import { offersSwap } from './editor/plan'
 import { PartMaintenance } from './PartMaintenance'
 import {
   partPositionLabel,
   partStateLabel,
   partTypeLabel,
+  type WorkshopPartChange,
   type WorkshopPartMaintenance,
   type WorkshopPartTaskState,
 } from './partPresentation'
@@ -25,6 +27,8 @@ import { usageMetricLabels } from '@/lib/gearUsageMetrics'
 import { partGroup, partGroupNamer } from './partGroups'
 import { groupPartRows, partTreeNodes, urgentFirst, type PartTreeNode } from './partTree'
 import { brandModelName } from './identityCodes'
+import { usePartActionLabel } from './usePartActionLabel'
+import { confirmed } from './rows'
 import { PartNumber } from './PartNumber'
 
 interface RowProps {
@@ -40,6 +44,7 @@ interface RowProps {
   zone: string
   template: WorkshopTemplate | undefined
   mount: WorkshopMount
+  onChange?: WorkshopPartChange
   /** Phones: parts that need attention come first. */
   compact?: boolean
 }
@@ -215,10 +220,10 @@ function PartTreeRow({
   const showsToday = former || !!props.maintenance?.get(row.target.id)?.tasks.length
   return (
     <div>
-      {/* Three columns: part, intervals, chevron. The part name stretches over the
+      {/* Four columns: part, intervals, swap, chevron. The part name stretches over the
           whole row, so a click anywhere selects it; other controls stay on top. */}
       <div
-        className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 border-t border-neutral-200 px-3 py-2.5 sm:px-4 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_auto] md:gap-x-3 dark:border-neutral-800 ${selected ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : 'hover:bg-neutral-50 dark:hover:bg-neutral-900/40'}`}
+        className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1.5 border-t border-neutral-200 px-3 py-2.5 sm:px-4 md:gap-x-3 ${props.gearId ? 'md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_6.5rem_auto]' : 'md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)_auto_auto]'} dark:border-neutral-800 ${selected ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15' : 'hover:bg-neutral-50 dark:hover:bg-neutral-900/40'}`}
       >
         <div
           className="col-start-1 row-start-1 flex min-w-0 items-center gap-1"
@@ -271,14 +276,17 @@ function PartTreeRow({
         </div>
         {showsToday && (
           <div
-            className="col-span-2 col-start-1 min-w-0 ps-(--indent) md:col-span-1 md:col-start-2 md:row-start-1 md:ps-0 [&_button]:relative [&_button]:z-10"
+            className="col-span-3 col-start-1 min-w-0 ps-(--indent) md:col-span-1 md:col-start-2 md:row-start-1 md:ps-0 [&_button]:relative [&_button]:z-10"
             style={{ '--indent': `${Math.min(depth, 3) * 28}px` } as CSSProperties}
           >
             <PartToday row={row} props={props} />
           </div>
         )}
+        <div className="relative z-10 col-start-2 row-start-1 md:col-start-3 md:justify-self-end">
+          <SwapAction row={row} props={props} />
+        </div>
         <ChevronRight
-          className="col-start-2 row-start-1 size-4 shrink-0 text-neutral-400 md:col-start-3 rtl:rotate-180"
+          className="col-start-3 row-start-1 size-4 shrink-0 text-neutral-400 md:col-start-4 rtl:rotate-180"
           aria-hidden="true"
         />
       </div>
@@ -369,6 +377,26 @@ function PartName({
         {children}
       </div>
     </div>
+  )
+}
+
+/** Replaces a part mounted on this equipment, straight from its row. */
+function SwapAction({ row, props }: { row: WorkshopRow; props: RowProps }) {
+  const schema = useGearSchema()
+  const actionLabel = usePartActionLabel()
+  const mountedHere = !!props.gearId && row.today.gearId === props.gearId
+  if (!props.onChange || !mountedHere || !confirmed(row) || !offersSwap(schema, row, row.today)) return null
+  const label = actionLabel('swap', row)
+  return (
+    <button
+      type="button"
+      className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-xs text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT max-md:min-h-9 max-md:min-w-9 max-md:justify-center dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white"
+      aria-label={`${label}: ${row.name}`}
+      onClick={() => props.onChange?.('swap', row)}
+    >
+      <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+      <span className="max-md:sr-only">{label}</span>
+    </button>
   )
 }
 

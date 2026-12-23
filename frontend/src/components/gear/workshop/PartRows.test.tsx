@@ -172,6 +172,33 @@ it('shows the latest chain elongation, also in stock', () => {
   expect(screen.getAllByText(/^Elongation: /).map(item => item.textContent)).toEqual(['Elongation: 0.45 %'])
 })
 
+it('offers the swap in the row of each part mounted on the equipment and leaves planning to the opened part', () => {
+  const onChange = vi.fn()
+  const chain = part('chain', 'Trail chain', 'bike.chain', { gearId: 'trail' })
+  const moved = part('moved', 'Moved chain', 'bike.chain', { gearId: 'other' })
+  render(
+    <PartGroups
+      rows={[chain, moved]}
+      onSelect={vi.fn()}
+      onChange={onChange}
+      metrics={[]}
+      maintenance={new Map([['chain', { tasks: [], hasRecurring: false }]])}
+      types={types}
+      zone="UTC"
+      mount="period"
+      gearId="trail"
+      template={undefined}
+      isCollapsed={() => false}
+      onToggle={vi.fn()}
+      expandResults={false}
+    />,
+  )
+  expect(screen.queryByText(/no regular maintenance planned/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: /swap.*Moved chain/i })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /swap.*Trail chain/i }))
+  expect(onChange).toHaveBeenCalledWith('swap', chain)
+})
+
 it('names type and position once when both read the same', () => {
   show([part('spare', 'Winter tread', 'bike.tire', { gearId: 'trail', position: 'Tire', slot: 'Tire' })])
   expect(screen.getByText('Trail bike · Tire')).toBeInTheDocument()
