@@ -6,6 +6,7 @@ import {
   gearSchemaLabel,
   gearSchemaLabelCandidates,
   gearTypeDefaultsToPrimary,
+  gearTypePathLabel,
 } from './gearSchemaHelpers'
 
 describe('gearSchemaLabel', () => {
@@ -65,5 +66,12 @@ describe('gearTypeDefaultsToPrimary', () => {
     expect(gearTypeDefaultsToPrimary(gearSchema, 'bike.road')).toBe(true)
     expect(gearTypeDefaultsToPrimary(gearSchema, 'helmet')).toBe(false)
     expect(gearTypeDefaultsToPrimary(gearSchema, 'not-a-type')).toBe(false)
+  })
+})
+
+describe('gearTypePathLabel', () => {
+  it('names a type like the one above it only once', () => {
+    expect(gearTypePathLabel(gearSchema, 'bike.gravel.gravelbike', 'de')).toBe('Fahrrad / Gravelbike')
+    expect(gearTypePathLabel(gearSchema, 'bike.gravel.cyclocross', 'de')).toBe('Fahrrad / Gravelbike / Cyclocross')
   })
 })

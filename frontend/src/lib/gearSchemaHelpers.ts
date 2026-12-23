@@ -58,10 +58,15 @@ function gearTypeAncestors(schema: GearSchema, typeKey: string): GearType[] {
   return path.reverse()
 }
 
+/** The names along a type path; a type named like the one above it is not repeated. */
+export function typePathNames(path: readonly Parameters<typeof gearSchemaLabel>[0][], language?: SupportedLanguage) {
+  return path.map(item => gearSchemaLabel(item, language)).filter((name, index, names) => name !== names[index - 1])
+}
+
 export function gearTypePathLabel(schema: GearSchema, typeKey: string, language?: SupportedLanguage): string {
   const path = gearTypeAncestors(schema, typeKey)
   if (path.length === 0) return typeKey
-  return path.map(item => gearSchemaLabel(item, language)).join(' / ')
+  return typePathNames(path, language).join(' / ')
 }
 
 const LEGACY_GEAR_TYPE_LABELS: Record<string, string> = {
