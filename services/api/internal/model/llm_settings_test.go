@@ -687,13 +687,13 @@ func TestLLMSettingsRevisionAndEffortJSON(t *testing.T) {
 		t.Fatalf("unexpected config JSON %s (%v)", b, err)
 	}
 	var update LLMSystemConfigUpdate
-	if err := json.Unmarshal([]byte(`{"revision":"9007199254740993","reasoning_effort":"low"}`), &update); err != nil || update.Revision == nil || *update.Revision != revision || !update.ReasoningEffortSet || update.ReasoningEffort == nil || *update.ReasoningEffort != "low" {
+	if err := json.Unmarshal([]byte(`{"revision":"9007199254740993","reasoning_effort":"low"}`), &update); err != nil || update.Revision == nil || *update.Revision != revision || !update.ReasoningEffort.Set || update.ReasoningEffort.Value == nil || *update.ReasoningEffort.Value != "low" {
 		t.Fatalf("explicit update = %+v (%v)", update, err)
 	}
-	if err := json.Unmarshal([]byte(`{"reasoning_effort":null}`), &update); err != nil || !update.ReasoningEffortSet || update.ReasoningEffort != nil || update.Revision != nil {
+	if err := json.Unmarshal([]byte(`{"reasoning_effort":null}`), &update); err != nil || !update.ReasoningEffort.Set || update.ReasoningEffort.Value != nil || update.Revision != nil {
 		t.Fatalf("reset = %+v (%v)", update, err)
 	}
-	if err := json.Unmarshal([]byte(`{}`), &update); err != nil || update.ReasoningEffortSet {
+	if err := json.Unmarshal([]byte(`{}`), &update); err != nil || update.ReasoningEffort.Set {
 		t.Fatalf("omitted = %+v (%v)", update, err)
 	}
 	for _, invalid := range []string{`{"revision":-1}`, `{"revision":0}`, `{"revision":"-1"}`, `{"revision":null}`, `{"revision":"9223372036854775808"}`, `{"reasoning_effort":1}`} {

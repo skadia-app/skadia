@@ -58,5 +58,6 @@ type UpdateMarkerRequest struct {
 	Description *string  `json:"description"`
 	Lat         *float64 `json:"lat"`
 	Lng         *float64 `json:"lng"`
-	Color       *string  `json:"color"`
+	// Color null removes the marker's own color, so it shows the map color.
+	Color Optional[string] `json:"color"`
 }

@@ -56,7 +56,7 @@ describe('CustomMapsPanel with stored colors that are not hex colors', () => {
     vi.mocked(updateCustomMapMarker).mockClear()
   })
 
-  it('saves an edited marker with the default color', async () => {
+  it('removes the stored value when the marker is saved', async () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <CustomMapsPanel onAddMarkerMode={vi.fn()} addMarkerModeMapID={null} onClose={vi.fn()} />
@@ -68,6 +68,6 @@ describe('CustomMapsPanel with stored colors that are not hex colors', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(updateCustomMapMarker).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(updateCustomMapMarker).mock.calls[0][2]).toMatchObject({ color: '#F97316' })
+    expect(vi.mocked(updateCustomMapMarker).mock.calls[0][2].color).toBeNull()
   })
 })

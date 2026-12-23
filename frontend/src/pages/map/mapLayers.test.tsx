@@ -22,6 +22,13 @@ vi.mock('@/lib/maplibre', async () => ({
   },
 }))
 
+vi.mock('@/api/customMaps', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/customMaps')>()),
+  listCustomMapMarkers: vi.fn(async () => [
+    { id: 'marker-1', map_id: 'map-1', name: 'Sample', lat: 2, lng: 1, color: null },
+  ]),
+}))
+
 function mapFixture() {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(['heatmap-settings'], {
@@ -176,6 +183,20 @@ describe('map page layers', () => {
     expect(style.cursor).toBe('crosshair')
     expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
     for (const args of map.on.mock.calls) expect(map.off).toHaveBeenCalledWith(...args)
+  })
+
+  it('draws a marker without its own color in the current map color', async () => {
+    const { mapRef, map, client, wrapper } = mapFixture()
+    const customMap = { id: 'map-1', color: '#2244FF', is_visible: true }
+    client.setQueryData(['custom-maps'], [customMap])
+    renderHook(() => useCustomMapMarkers(mapRef, 1, true), { wrapper })
+    const drawn = () => JSON.stringify(map.addSource.mock.calls.at(-1))
+    await waitFor(() => expect(drawn()).toContain('"color":"#2244FF"'))
+
+    act(() => {
+      client.setQueryData(['custom-maps'], [{ ...customMap, color: '#00AA00' }])
+    })
+    await waitFor(() => expect(drawn()).toContain('"color":"#00AA00"'))
   })
 
   it('restores rasters of the user and the installation with the selected visibility and opacity after a style change', () => {
